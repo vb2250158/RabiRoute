@@ -44,6 +44,7 @@ The user's current plugin architecture decision replaces the former mandatory Ho
 | Plugin implementation or resources | Advance the plugin's authoritative version. Validation-only files follow the production change. |
 | Independently packaged npm application | Advance its tracked `apps/<directory>/package.json` version and synchronize its existing lock metadata. |
 | Android APK | Use the affected module's Gradle `versionCode`. Advance the variant being shipped and preserve the other variant's installable upgrades. |
+| Unified RabiLink mobile projects | The candidate directories under `apps/rabi-mobile/` may carry forward the tracked legacy Android and iOS versions when first introduced. Subsequent shared Web resource changes require both the phone APK's Gradle `versionCode` and the iOS project's marketing version or build number to advance. These changes use platform release metadata. |
 | Web shell | Publish the Web resource revision and record it separately from Host SemVer. |
 | New native plugin | Initial version `0.1.1`. |
 | First legacy builtin source move | Accept exact old version → `0.1.1` only with the matching `package-migrations.json` declaration and original builtin identity. This exception is unavailable to an already canonical package or an external ecosystem. |

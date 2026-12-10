@@ -1,0 +1,525 @@
+import SwiftUI
+import UIKit
+import QuickLook
+import UniformTypeIdentifiers
+
+private enum PhoneAppearance: String, CaseIterable, Identifiable {
+    case system, light, dark
+
+    var id: Self { self }
+    var title: String {
+        switch self {
+        case .system: return "跟随系统"
+        case .light: return "清透青"
+        case .dark: return "夜幕青"
+        }
+    }
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+}
+
+private enum PhoneTheme {
+    static let accent = Color("MobileAccent")
+    static let canvas = Color("MobileCanvas")
+    static let surface = Color("MobileSurface")
+    static let heading = Color("MobileHeading")
+    static let text = Color("MobileText")
+    static let muted = Color("MobileMuted")
+    static let border = Color("MobileBorder")
+
+    static func webPalette(for colorScheme: ColorScheme) -> [String: String] {
+        let traits = UITraitCollection(userInterfaceStyle: colorScheme == .dark ? .dark : .light)
+        let assets = ["accent": "MobileAccent", "text": "MobileText", "muted": "MobileMuted",
+                      "surface": "MobileSurface", "input": "MobileInput", "border": "MobileBorder", "canvas": "MobileCanvas"]
+        return assets.compactMapValues { asset in
+            let color = UIColor(named: asset, in: nil, compatibleWith: traits)?.resolvedColor(with: traits)
+            var red: CGFloat = 0
+            var green: CGFloat = 0
+            var blue: CGFloat = 0
+            guard color?.getRed(&red, green: &green, blue: &blue, alpha: nil) == true else { return nil }
+            return String(format: "#%02x%02x%02x", Int((red * 255).rounded()), Int((green * 255).rounded()),
+                          Int((blue * 255).rounded()))
+        }
+    }
+}
+
+@MainActor
+struct PhoneHomeScreen: View {
+    @ObservedObject var model: PhoneConnectionModel
+    @AppStorage("mobileAppearance") private var appearance = PhoneAppearance.system
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var path: [Destination] = []
+    @State private var query = ""
+    @State private var scrollY = 0
+    @State private var menuConversation: PhoneConversation.ID?
+    @State private var accountName = ""
+    @State private var accountPassword = ""
+
+    private enum Destination: Hashable {
+        case conversation(PhoneConversation.ID)
+        case appearance
+        case connection
+        case location
+    }
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            MobileBundledView(surface: .workspace, state: workspaceState, receive: receiveWorkspace)
+                .background(PhoneTheme.surface)
+                .toolbar(.hidden, for: .navigationBar)
+                .navigationDestination(for: Destination.self) { destination in
+                    switch destination {
+                    case let .conversation(id):
+                        PhoneConversationScreen(id: id, model: model)
+                            .toolbar(.visible, for: .navigationBar)
+                    case .appearance:
+                        appearanceSettings
+                            .toolbar(.visible, for: .navigationBar)
+                    case .connection:
+                        connectionSettings
+                            .toolbar(.visible, for: .navigationBar)
+                    case .location:
+                        locationSettings
+                            .toolbar(.visible, for: .navigationBar)
+                    }
+                }
+        }
+        .tint(PhoneTheme.accent)
+        .preferredColorScheme(appearance.colorScheme)
+        .confirmationDialog("会话操作", isPresented: Binding(get: { menuConversation != nil }, set: { if !$0 { menuConversation = nil } }),
+                            presenting: menuConversation) { id in
+            let pinned = model.inbox.pinned.contains(id.workspaceId)
+            Button(pinned ? "取消置顶" : "置顶会话") { model.togglePin(id.workspaceId); menuConversation = nil }
+        }
+    }
+
+    private var conversations: [PhoneConversation] { PhoneConversation.group(model.inbox) }
+
+    private var workspaceState: [String: Any] {
+        let formatter = DateFormatter()
+        formatter.timeStyle = .short
+        return [
+            "query": query,
+            "scrollY": scrollY,
+            "palette": PhoneTheme.webPalette(for: colorScheme),
+            "status": [
+                "title": model.inboxError ?? (model.catalogLoading ? "正在更新会话" : "暂无会话"),
+                "detail": model.status,
+                "action": model.connected ? "reload" : "settings",
+                "actionLabel": model.connected ? "重新加载" : "打开设置",
+            ],
+            "shortcuts": [
+                ["action": "settings", "label": model.status],
+                ["action": "reload", "label": "刷新会话"],
+            ],
+            "settings": [
+                ["action": "settings", "label": "连接与电脑", "detail": model.status],
+                ["action": "appearance", "label": "皮肤与外观"],
+                ["action": "location", "label": "定位访问"],
+            ],
+            "conversations": conversations.map { conversation in
+                let workspaceId = conversation.id.workspaceId
+                var row: [String: Any] = [
+                    "id": workspaceId, "title": conversation.title, "source": conversation.computer,
+                    "preview": conversation.preview, "pinned": model.inbox.pinned.contains(workspaceId),
+                    "unread": conversation.messages.filter { ($0.createdAt ?? 0) > model.inbox.readTimes[workspaceId, default: 0] }.count,
+                    "actions": true,
+                ]
+                if conversation.latestTime > 0 {
+                    row["time"] = formatter.string(from: Date(timeIntervalSince1970: conversation.latestTime / 1000))
+                }
+                return row
+            },
+        ]
+    }
+
+    private func receiveWorkspace(_ event: [String: Any]) -> Bool {
+        switch event["action"] as? String {
+        case "open":
+            if let value = event["id"] as? String,
+               let conversation = conversations.first(where: { $0.id.workspaceId == value }) {
+                path.append(.conversation(conversation.id))
+            }
+        case "actions":
+            if let value = event["id"] as? String {
+                menuConversation = conversations.first(where: { $0.id.workspaceId == value })?.id
+            }
+        case "reload": model.reloadCatalogs()
+        case "settings": path.append(.connection)
+        case "appearance": path.append(.appearance)
+        case "location": path.append(.location)
+        case "query":
+            if let value = event["value"] as? String, value.utf16.count <= 2000 {
+                query = value
+                scrollY = 0
+            }
+        case "scroll":
+            if let value = event["y"] as? Int, value >= 0 { scrollY = value }
+        default: break
+        }
+        return true
+    }
+
+    private var appearanceSettings: some View {
+        Form {
+            Picker("皮肤与外观", selection: $appearance) {
+                ForEach(PhoneAppearance.allCases) { item in
+                    Text(item.title).tag(item)
+                }
+            }
+            .pickerStyle(.segmented)
+            .listRowBackground(PhoneTheme.surface)
+        }
+        .scrollContentBackground(.hidden)
+        .background(PhoneTheme.canvas)
+        .navigationTitle("皮肤与外观")
+    }
+
+    private var connectionSettings: some View {
+        Form {
+            Section("RabiLink Relay") {
+                Group {
+                    TextField("Relay 地址", text: $model.relayAddress)
+                        .textContentType(.URL)
+                        .keyboardType(.URL)
+                    TextField("设备名称", text: $model.deviceName)
+                }
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .disabled(model.connected || model.connecting || model.signingIn)
+                if model.connected || model.connecting {
+                    Button("断开连接", action: model.disconnect)
+                } else {
+                    TextField("账号", text: $accountName)
+                        .textContentType(.username)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .disabled(model.signingIn)
+                    SecureField("密码", text: $accountPassword)
+                        .textContentType(.password)
+                        .disabled(model.signingIn)
+                    Button("登录") {
+                        let password = accountPassword
+                        accountPassword = ""
+                        Task { await model.signIn(username: accountName, password: password) }
+                    }
+                    .disabled(model.signingIn || accountPassword.isEmpty || accountName.isEmpty || model.relayAddress.isEmpty)
+                    ForEach(model.applicationChoices) { application in
+                        Button(application.name ?? application.id) { Task { await model.chooseApplication(application) } }
+                            .disabled(model.signingIn)
+                    }
+                    DisclosureGroup("使用应用令牌") {
+                        SecureField("应用令牌", text: $model.token)
+                            .textContentType(.password)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        Button("连接 Rabi", action: model.connect)
+                    }
+                    .disabled(model.signingIn)
+                }
+                Text(model.status).foregroundStyle(PhoneTheme.muted)
+            }
+            .listRowBackground(PhoneTheme.surface)
+        }
+        .scrollContentBackground(.hidden)
+        .background(PhoneTheme.canvas)
+        .navigationTitle("连接与电脑")
+    }
+
+    private var locationSettings: some View {
+        Form {
+            Section {
+                Toggle("允许读取当前位置", isOn: Binding(get: { model.location.enabled }, set: model.setLocationAccess))
+                Button("申请系统定位权限", action: model.requestLocationPermission)
+                Text(permissionSummary).foregroundStyle(PhoneTheme.muted)
+            } footer: {
+                Text("读取当前位置需要 RabiLink 在前台。定位精度以 iPhone 的系统设置为准。")
+            }
+            .listRowBackground(PhoneTheme.surface)
+        }
+        .scrollContentBackground(.hidden)
+        .background(PhoneTheme.canvas)
+        .navigationTitle("定位访问")
+    }
+
+    private var permissionSummary: String {
+        switch model.location.permission {
+        case .none: return "尚未授予系统定位权限"
+        case .approximate: return "系统权限为近似定位"
+        case .precise: return "系统权限为精确定位"
+        }
+    }
+}
+
+private struct PhoneConversation: Identifiable {
+    struct ID: Hashable {
+        let worker: String
+        let route: String
+        var workspaceId: String { "\(worker.utf8.count):\(worker)\(route)" }
+
+        init(_ message: PhoneMessage) {
+            worker = message.sourceWorkerId ?? ""
+            route = message.routeProfileId ?? ""
+        }
+
+        init(worker: String, route: String) {
+            self.worker = worker
+            self.route = route
+        }
+    }
+
+    let id: ID
+    let messages: [PhoneMessage]
+    let outgoing: [PhoneOutgoingMessage]
+    let catalog: PhoneCatalog?
+
+    var title: String {
+        if let route = catalog?.routes.first(where: { $0.id == id.route }) {
+            if let name = route.personaDisplayName, !name.isEmpty { return name }
+            if let name = route.name, !name.isEmpty { return name }
+        }
+        if !id.route.isEmpty { return id.route }
+        if !id.worker.isEmpty { return id.worker }
+        return messages.last?.source.flatMap { $0.isEmpty ? nil : $0 } ?? "RabiLink"
+    }
+
+    var computer: String { catalog?.name ?? id.worker }
+    var latestTime: Double { max(messages.last?.createdAt ?? 0, Double(outgoing.last?.createdAt ?? 0)) }
+    var preview: String {
+        if let last = outgoing.last, Double(last.createdAt) >= (messages.last?.createdAt ?? 0) { return last.text }
+        return messages.last?.text ?? "还没有消息"
+    }
+
+    static func one(_ id: ID, in inbox: PhoneInbox) -> PhoneConversation {
+        PhoneConversation(id: id, messages: inbox.messages.values.filter { ID($0) == id }.sorted(by: earlier),
+                          outgoing: inbox.outgoing.values.filter { $0.worker == id.worker && $0.route == id.route }
+                              .sorted { $0.createdAt == $1.createdAt ? $0.id < $1.id : $0.createdAt < $1.createdAt },
+                          catalog: inbox.catalogs[id.worker])
+    }
+
+    static func group(_ inbox: PhoneInbox) -> [PhoneConversation] {
+        let incoming = Dictionary(grouping: inbox.messages.values, by: ID.init)
+        let outgoing = Dictionary(grouping: inbox.outgoing.values) { ID(worker: $0.worker, route: $0.route) }
+        let routes = inbox.catalogs.flatMap { worker, catalog in catalog.routes.map { ID(worker: worker, route: $0.id) } }
+        let ids = Set(incoming.keys).union(outgoing.keys).union(routes)
+        return ids.map { id in
+            PhoneConversation(id: id, messages: (incoming[id] ?? []).sorted(by: earlier),
+                              outgoing: (outgoing[id] ?? []).sorted { $0.createdAt == $1.createdAt ? $0.id < $1.id : $0.createdAt < $1.createdAt },
+                              catalog: inbox.catalogs[id.worker])
+        }.sorted {
+            if $0.latestTime != $1.latestTime { return $0.latestTime > $1.latestTime }
+            if $0.id.route != $1.id.route { return $0.id.route < $1.id.route }
+            return $0.id.worker < $1.id.worker
+        }
+    }
+
+    static func earlier(_ left: PhoneMessage, _ right: PhoneMessage) -> Bool {
+        let leftTime = left.createdAt ?? 0
+        let rightTime = right.createdAt ?? 0
+        return leftTime == rightTime ? left.id < right.id : leftTime < rightTime
+    }
+}
+
+@MainActor
+private struct PhoneConversationScreen: View {
+    let id: PhoneConversation.ID
+    @ObservedObject var model: PhoneConnectionModel
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.openURL) private var openURL
+    @State private var sentRevision = 0
+    @State private var questionDrafts: [String: String] = [:]
+    @State private var deliveryHelp: String?
+    @State private var previewURL: URL?
+    @State private var openingAttachment: Task<Void, Never>?
+    @State private var choosingAttachment = false
+    @State private var selectedAttachment: PhoneAttachmentSource?
+    @State private var preparingAttachment = false
+    @State private var attachmentError: String?
+    @State private var showingVoiceMemos = false
+    @State private var memoDirectory: URL?
+
+    var body: some View {
+        MobileBundledView(surface: .thread, state: state, receive: receive)
+            .background(PhoneTheme.canvas)
+            .navigationTitle(conversation.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .quickLookPreview($previewURL)
+            .fileImporter(isPresented: $choosingAttachment, allowedContentTypes: [.data]) { result in
+                do {
+                    selectedAttachment = .imported(try result.get())
+                    attachmentError = nil
+                } catch {
+                    attachmentError = error.localizedDescription
+                }
+            }
+            .sheet(isPresented: $showingVoiceMemos) {
+                if let memoDirectory {
+                    PhoneVoiceMemoSheet(directory: memoDirectory) { attachment in
+                        guard model.voiceMemoDirectory(workerId: id.worker, route: id.route) == memoDirectory else { return }
+                        selectedAttachment = attachment
+                        attachmentError = nil
+                    }
+                }
+            }
+            .onDisappear {
+                openingAttachment?.cancel()
+                openingAttachment = nil
+            }
+            .alert("消息送达", isPresented: Binding(get: { deliveryHelp != nil }, set: { if !$0 { deliveryHelp = nil } })) {
+                Button("关闭", role: .cancel) { deliveryHelp = nil }
+            } message: {
+                Text(deliveryHelp ?? "")
+            }
+    }
+
+    private var conversation: PhoneConversation {
+        PhoneConversation.one(id, in: model.inbox)
+    }
+
+    private var state: [String: Any] {
+        let conversation = conversation
+        var entries: [(time: Double, id: String, row: [String: Any])] = conversation.messages.compactMap { message in
+            if message.text.isEmpty && !message.isQuestion { return nil }
+            var row: [String: Any] = ["id": message.id, "role": "assistant", "time": message.createdAt ?? 0, "text": message.text]
+            if message.isQuestion {
+                row["label"] = "Agent 提问"
+                row["question"] = questionState(message)
+            }
+            return (message.createdAt ?? 0, message.id, row)
+        }
+        for message in conversation.messages {
+            for attachment in message.downloadable {
+                let entryId = attachmentId(message, attachment)
+                entries.append((message.createdAt ?? 0, entryId, [
+                    "id": entryId, "role": "assistant", "time": message.createdAt ?? 0,
+                    "attachment": ["label": attachment.fileName, "action": "attachment"],
+                ]))
+            }
+        }
+        for item in conversation.outgoing {
+            var row: [String: Any] = [
+                "id": item.id, "role": "user", "time": item.createdAt, "text": item.text, "delivery": item.state,
+            ]
+            if let file = item.localAttachment { row["attachment"] = ["label": file.fileName] }
+            entries.append((Double(item.createdAt), item.id, row))
+        }
+        let rows = entries.sorted { lhs, rhs in
+            lhs.time == rhs.time ? lhs.id < rhs.id : lhs.time < rhs.time
+        }.map { $0.row }
+        let systemClock = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current) ?? ""
+        return [
+            "messages": rows, "palette": PhoneTheme.webPalette(for: colorScheme),
+            "locale": Locale.current.languageCode ?? "zh",
+            "use24Hour": systemClock.contains("H") || systemClock.contains("k"),
+            "peer": ["title": conversation.title],
+            "canSend": conversation.catalog?.routes.contains(where: { $0.id == id.route }) == true,
+            "sentRevision": sentRevision, "draft": model.inbox.drafts[id.workspaceId, default: ""],
+            "canAttach": true, "canRecordVoice": model.voiceMemoDirectory(workerId: id.worker, route: id.route) != nil,
+            "selectedAttachment": selectedAttachment?.fileName ?? "",
+            "preparingAttachment": preparingAttachment, "allowSubmitAgain": attachmentError != nil,
+            "error": attachmentError ?? model.inboxError ?? "",
+        ]
+    }
+
+    private func receive(_ event: [String: Any]) -> Bool {
+        let action = event["action"] as? String
+        let value = event["value"] as? String ?? ""
+        let messageId = event["id"] as? String ?? ""
+        switch action {
+        case "read":
+            if let timestamp = conversation.messages.last?.createdAt { model.markRead(id.workspaceId, through: timestamp) }
+        case "draft":
+            model.saveDraft(value, key: id.workspaceId)
+        case "chooseAttachment":
+            guard !preparingAttachment, conversation.catalog?.routes.contains(where: { $0.id == id.route }) == true else { return false }
+            choosingAttachment = true
+        case "voiceMemos":
+            guard !preparingAttachment, let directory = model.voiceMemoDirectory(workerId: id.worker, route: id.route) else { return false }
+            memoDirectory = directory
+            showingVoiceMemos = true
+        case "removeAttachment":
+            guard !preparingAttachment else { return false }
+            selectedAttachment = nil
+            attachmentError = nil
+        case "send":
+            guard !preparingAttachment else { return false }
+            if let file = selectedAttachment {
+                preparingAttachment = true
+                attachmentError = nil
+                Task { @MainActor in
+                    defer { preparingAttachment = false }
+                    do {
+                        try await model.sendAttachment(file, text: value, workerId: id.worker, route: id.route, draftKey: id.workspaceId)
+                        selectedAttachment = nil
+                        sentRevision += 1
+                    } catch {
+                        attachmentError = "附件未加入发送队列。\(error.localizedDescription)"
+                    }
+                }
+            } else {
+                guard model.sendText(value, workerId: id.worker, route: id.route, draftKey: id.workspaceId) else { return false }
+                sentRevision += 1
+            }
+        case "link":
+            if let url = URL(string: value), let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
+               url.host?.isEmpty == false { openURL(url) }
+        case "delivery":
+            guard let item = model.inbox.outgoing[messageId], item.worker == id.worker, item.route == id.route else { return false }
+            deliveryHelp = item.failure ?? "请检查会话所属电脑和 Agent 的连接。"
+        case "attachment":
+            guard openingAttachment == nil, let attachment = conversation.messages.lazy.compactMap({ message in
+                message.downloadable.first { attachmentId(message, $0) == messageId }
+            }).first else { return false }
+            openingAttachment = Task { @MainActor in
+                defer { openingAttachment = nil }
+                do {
+                    let url = try await model.openAttachment(attachment)
+                    if !Task.isCancelled { previewURL = url }
+                } catch {
+                    if !Task.isCancelled { deliveryHelp = "附件暂时无法打开。\(error.localizedDescription)" }
+                }
+            }
+        case "questionDraft", "questionAnswer", "questionRetry":
+            guard let message = model.inbox.messages[messageId], PhoneConversation.ID(message) == id, message.isQuestion else { return false }
+            if action == "questionDraft" {
+                if value.utf16.count <= 2000 { questionDrafts[messageId] = value }
+            } else if action == "questionRetry" {
+                model.submitAnswer(messageId)
+            } else {
+                guard model.answer(message, text: value, optionId: event["optionId"] as? String ?? "",
+                                   skipped: event["skipped"] as? Bool ?? false) else { return false }
+                questionDrafts.removeValue(forKey: messageId)
+            }
+        default: break
+        }
+        return true
+    }
+
+    private func attachmentId(_ message: PhoneMessage, _ attachment: PhoneAttachment) -> String {
+        "\(message.id):attachment:\(attachment.id)"
+    }
+
+    private func questionState(_ question: PhoneMessage) -> [String: Any] {
+        var state: [String: Any] = [
+            "options": (question.questionOptions ?? []).map { ["id": $0.id, "label": $0.label] },
+            "draft": questionDrafts[question.id, default: ""],
+        ]
+        if let pending = model.inbox.pending[question.id] {
+            let sending = model.sendingAnswers.contains(question.id)
+            state["mode"] = sending ? "status" : "retry"
+            state["status"] = sending ? "正在提交回答" : pending.failure ?? "待发送"
+            state["canRetry"] = model.connected
+        } else if question.questionAnswered == true {
+            state["mode"] = "status"
+            state["status"] = "已提交回答"
+        } else {
+            state["mode"] = "answer"
+        }
+        return state
+    }
+}

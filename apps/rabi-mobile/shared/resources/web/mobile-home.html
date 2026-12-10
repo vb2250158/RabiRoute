@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>RabiLink</title>
+  <style>
+    :root { color-scheme: light; font-family: system-ui, sans-serif; --canvas:#f6f8fb; --surface:#fff; --text:#112033; --muted:#52677a; --border:#dbe5ea; --accent:#0b6f72; --input:#fbfdff; }
+    @media (prefers-color-scheme: dark) { :root { color-scheme: dark; --canvas:#121a22; --surface:#19242e; --text:#e9f2f7; --muted:#c4d3dd; --border:#31414f; --accent:#88edef; --input:#1d2934; } }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; background: var(--canvas); color: var(--text); }
+    header, main, nav { width: min(100%, 680px); margin: auto; }
+    header { position: sticky; top: 0; z-index: 1; display: grid; gap: 10px; padding: 14px 16px 10px; background: var(--surface); }
+    .titlebar { display:flex; justify-content:space-between; align-items:center; min-height:44px; gap:8px; }
+    .titlebar h1 { margin:0; font-size:24px; line-height:1.2; }
+    #shortcuts { display:flex; flex-wrap:wrap; align-items:center; gap:4px; }
+    #shortcuts button { display:inline-flex; gap:5px; align-items:center; }
+    #shortcuts .avatar { width:26px; height:26px; flex-basis:26px; }
+    button, input { color: inherit; font: inherit; }
+    button { cursor: pointer; border: 0; background: transparent; min-height: 44px; }
+    button:active { background: var(--input); }
+    button:focus-visible, input:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+    input { width: 100%; padding: 10px 12px; min-height:44px; border:1px solid var(--border); border-radius:12px; background:var(--input); }
+    input::placeholder { color:var(--muted); }
+    main { background: var(--surface); min-height: 240px; padding-bottom: max(62px, calc(54px + env(safe-area-inset-bottom))); }
+    .list { list-style:none; margin:0; padding:0 12px; }
+    .row { display:flex; border-bottom:1px solid var(--border); }
+    .row.pinned + .row:not(.pinned) { border-top:5px solid var(--canvas); }
+    .open { flex:1; min-width:0; display:flex; gap:11px; align-items:center; padding:10px 8px; text-align:start; min-height:64px; }
+    .avatar { flex:0 0 42px; width:42px; height:42px; display:grid; place-items:center; border-radius:50%; background:var(--input); color:var(--accent); font-weight:600; object-fit:cover; }
+    .copy { min-width: 0; flex:1; display:grid; gap:3px; }
+    .name, .preview { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .name { font-weight:650; }.preview, .meta, .setting-detail { color:var(--muted); font-size:13px; }
+    .meta { align-self:start; text-align:end; white-space:nowrap; }
+    .unread { display:block; margin-block-start:4px; color:var(--accent); font-weight:650; }
+    .more { min-width:44px; color:var(--muted); }
+    .state { margin:0; padding:28px 20px; color:var(--muted); }
+    .state b { display:block; color:var(--text); font-size:17px; margin-bottom:5px; }
+    .state button { margin-top:8px; color:var(--accent); font-weight:650; }
+    .setting { width:100%; padding:14px 10px; text-align:start; display:grid; border-bottom:1px solid var(--border); }
+    nav { position:fixed; inset:auto 0 0; display:grid; grid-template-columns:1fr 1fr; padding-bottom:env(safe-area-inset-bottom); border-top:1px solid var(--border); background:var(--surface); }
+    nav button[aria-current="page"] { color:var(--accent); font-weight:700; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="titlebar"><h1 id="title">消息</h1><div id="shortcuts"></div></div>
+    <input id="search" type="search" placeholder="搜索会话" aria-label="搜索会话" autocomplete="off">
+  </header>
+  <main id="page"></main>
+  <nav aria-label="主导航">
+    <button type="button" data-tab="messages" aria-current="page">消息</button>
+    <button type="button" data-tab="settings">设置</button>
+  </nav>
+  <script>
+    const page = document.getElementById("page");
+    const search = document.getElementById("search");
+    const shortcuts = document.getElementById("shortcuts");
+    let snapshot = {};
+    let tab = "messages";
+    let scrollBeforeSettings = 0;
+
+    function emit(action, fields = {}) {
+      const event = {action, ...fields};
+      if (window.webkit?.messageHandlers?.workspace) window.webkit.messageHandlers.workspace.postMessage(event);
+      else window.mobileWorkspace?.postMessage(JSON.stringify(event));
+    }
+
+    function element(tag, className, value) {
+      const element = document.createElement(tag);
+      if (className) element.className = className;
+      if (value !== undefined) element.textContent = value;
+      return element;
+    }
+
+    function actionButton(label, action, fields) {
+      const button = element("button", "", label);
+      button.type = "button";
+      button.addEventListener("click", () => emit(action, fields));
+      return button;
+    }
+
+    function showStatus(status) {
+      const view = element("div", "state");
+      view.append(element("b", "", status.title));
+      if (status.detail) view.append(element("div", "", status.detail));
+      if (status.action && status.actionLabel) view.append(actionButton(status.actionLabel, status.action));
+      return view;
+    }
+
+    function rowView(conversation) {
+      const row = element("li", conversation.pinned ? "row pinned" : "row");
+      const open = actionButton("", "open", { id: conversation.id });
+      open.className = "open";
+      const showsImage = avatarUrl(conversation.avatar);
+      const avatar = element(showsImage ? "img" : "span", "avatar", showsImage ? undefined : Array.from(conversation.title ?? "").slice(0, 1).join(""));
+      if (showsImage) { avatar.src = conversation.avatar; avatar.alt = ""; avatar.loading = "lazy"; }
+      else avatar.setAttribute("aria-hidden", "true");
+      const copy = element("span", "copy");
+      copy.append(element("strong", "name", conversation.title));
+      if (conversation.source) copy.append(element("span", "preview", conversation.source));
+      if (conversation.preview) copy.append(element("span", "preview", conversation.preview));
+      const meta = element("span", "meta", conversation.time ?? "");
+      if (conversation.unread > 0) {
+        const unread = element("span", "unread", conversation.unread > 99 ? "99+" : String(conversation.unread));
+        unread.setAttribute("aria-label", `${conversation.unread} 条未读消息`);
+        meta.append(unread);
+      }
+      open.append(avatar, copy, meta);
+      row.append(open);
+      if (conversation.actions) {
+        const options = actionButton("⋯", "actions", {id:conversation.id});
+        options.className = "more";
+        options.setAttribute("aria-label", `${conversation.title} 会话操作`);
+        row.append(options);
+      }
+      return row;
+    }
+
+    function avatarUrl(value) {
+      return typeof value === "string" && /^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(value);
+    }
+
+    function renderPage() {
+      document.getElementById("title").textContent = tab === "messages" ? "消息" : "设置";
+      search.hidden = tab !== "messages";
+      for (const button of document.querySelectorAll("[data-tab]")) {
+        if (button.dataset.tab === tab) button.setAttribute("aria-current", "page");
+        else button.removeAttribute("aria-current");
+      }
+      shortcuts.replaceChildren();
+      page.replaceChildren();
+      if (tab === "settings") {
+        for (const item of snapshot.settings ?? []) {
+          const button = actionButton("", item.action);
+          button.className = "setting";
+          button.append(element("span", "", item.label));
+          if (item.detail) button.append(element("span", "setting-detail", item.detail));
+          page.append(button);
+        }
+        return;
+      }
+      for (const item of snapshot.shortcuts ?? []) {
+        const button = actionButton(item.label, item.action);
+        if (avatarUrl(item.avatar)) {
+          const image = element("img", "avatar");
+          image.src = item.avatar;
+          image.alt = "";
+          button.prepend(image);
+        }
+        shortcuts.append(button);
+      }
+      const query = search.value.trim().toLocaleLowerCase();
+      const rows = (snapshot.conversations ?? []).filter(row => !query ||
+        [row.title, row.source, row.preview, row.destination].some(value => (value ?? "").toLocaleLowerCase().includes(query)));
+      if (!rows.length) {
+        page.append(showStatus(query ? {title:"未找到会话"} : snapshot.status ?? {title:"暂无会话"}));
+        return;
+      }
+      const list = element("ul", "list");
+      for (const row of [...rows.filter(row => row.pinned), ...rows.filter(row => !row.pinned)]) list.append(rowView(row));
+      page.append(list);
+    }
+
+    search.addEventListener("input", () => {
+      renderPage();
+      window.scrollTo(0,0);
+      emit("query", {value:search.value});
+    });
+    for (const button of document.querySelectorAll("[data-tab]")) {
+      button.addEventListener("click", () => {
+        if (tab === button.dataset.tab) return;
+        if (tab === "messages") scrollBeforeSettings = window.scrollY;
+        tab = button.dataset.tab;
+        renderPage();
+        window.scrollTo(0, tab === "messages" ? scrollBeforeSettings : 0);
+      });
+    }
+    let scrollTimer;
+    window.addEventListener("scroll", () => {
+      if (tab !== "messages") return;
+      clearTimeout(scrollTimer);
+      scrollTimer = setTimeout(() => emit("scroll", {y:Math.round(window.scrollY)}), 100);
+    });
+    window.renderMobileHome = next => {
+      const first = snapshot.conversations === undefined;
+      const scroll = window.scrollY;
+      snapshot = next;
+      if (first) search.value = next.query ?? "";
+      for (const [name, value] of Object.entries(next.palette ?? {})) {
+        document.documentElement.style.setProperty("--" + name,value);
+      }
+      renderPage();
+      window.scrollTo(0, first && tab === "messages" ? next.scrollY ?? 0 : scroll);
+    };
+  </script>
+</body>
+</html>

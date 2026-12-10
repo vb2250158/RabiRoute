@@ -1,0 +1,60 @@
+plugins {
+    id "com.android.application"
+}
+
+def mobileSlim = project.hasProperty("mobileSlim")
+
+android {
+    namespace "com.rabi.link.glass"
+    compileSdk 34
+
+    def rokidAiSdkAssetsDir = rootProject.file("out/reference/RokidAiSdkDemo/app/src/main/assets")
+
+    defaultConfig {
+        applicationId "com.rabi.link.glass"
+        minSdk 31
+        targetSdk 34
+        versionCode 10
+        versionName "0.2.2"
+        ndk {
+            abiFilters "armeabi-v7a"
+        }
+    }
+
+    sourceSets {
+        main {
+            java.srcDir("$rootDir/shared/src/main/java")
+            if (mobileSlim) {
+                java.exclude("**/GlassAsrProbeActivity.java", "**/GlassRokidAiSdkBridge.java")
+            } else if (rokidAiSdkAssetsDir.exists()) {
+                assets.srcDir(rokidAiSdkAssetsDir)
+            }
+        }
+        if (mobileSlim) {
+            debug.manifest.srcFile("src/mobileSlim/AndroidManifest.xml")
+            release.manifest.srcFile("src/mobileSlim/AndroidManifest.xml")
+        }
+    }
+
+    packagingOptions {
+        pickFirst "lib/armeabi-v7a/librlog.so"
+        pickFirst "lib/armeabi-v7a/libcaps.so"
+        pickFirst "lib/armeabi-v7a/libflora-cli.so"
+    }
+}
+
+dependencies {
+    implementation("com.rokid.cxr:cxr-service-bridge:1.8") {
+        exclude group: "androidx.test"
+        exclude group: "androidx.concurrent"
+    }
+    implementation "com.rokid.security:glass3.open.sdk:2.6.2-P"
+    if (!mobileSlim) {
+        implementation(name: "basic-1.4.3", ext: "aar")
+        implementation(name: "turenso-1.4.3", ext: "aar")
+        implementation(name: "nlpconsumer-1.4.3", ext: "aar")
+        implementation(name: "audioai-1.4.3", ext: "aar")
+        implementation "com.google.code.gson:gson:2.8.5"
+        implementation "io.reactivex.rxjava2:rxjava:2.1.12"
+    }
+}

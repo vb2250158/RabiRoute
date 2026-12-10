@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; media-src blob:; base-uri 'none'; form-action 'none'; frame-src 'none'">
+<title>语音助手</title>
+<link href="./screen.css" rel="stylesheet">
+</head>
+<body>
+<header>
+  <button id="back" class="back" aria-label="返回">‹</button>
+  <div><h1>语音助手</h1><p id="source">RabiLink</p></div>
+  <button id="refresh">刷新连接</button>
+</header>
+<section class="control">
+  <label class="switch">启用语音助手<input type="checkbox" id="enabled" role="switch"><span aria-hidden="true"></span></label>
+  <p id="aliases" hidden></p>
+  <p id="background" role="status"></p>
+  <div class="actions"><button id="asrSettings">后台转写设置</button><button id="recordings">转写记录</button><button id="clearContext" hidden>清除上下文</button></div>
+  <details id="liveModels">
+    <summary>实时语音模型</summary>
+    <label class="voice-mode">功能<select id="modelKind"><option value="asr">实时识别</option><option value="tts">实时播报</option></select></label>
+    <label class="voice-mode">机器<select id="modelMachine"></select></label>
+    <label class="voice-mode">模型<select id="modelChoice"></select></label>
+    <button id="applyModel" disabled>使用所选模型</button>
+    <p id="modelStatus" role="status"></p>
+  </details>
+  <p id="status" role="status">正在连接电脑</p>
+  <p id="issue" role="alert" hidden></p>
+</section>
+<main id="messages" aria-label="对话">
+  <div id="activeCanvas" hidden></div>
+  <button id="older" hidden>加载更早消息</button>
+  <p id="empty" hidden></p>
+  <ol id="history"></ol>
+</main>
+<footer>
+  <p id="transcript" aria-live="polite" hidden></p>
+  <p id="tool" role="status" hidden></p>
+  <p id="playing" role="status" hidden>正在播报 · 字幕跟随</p>
+  <div id="waveform" aria-label="收音波形" hidden></div>
+  <div class="actions"><button id="start" disabled>开始实时语音</button><button id="interrupt" hidden>停止本次播报</button><button id="mute" disabled>播报静音</button></div>
+  <div class="actions composer" id="composer" hidden><input id="messageText" aria-label="消息" placeholder="输入消息"><button id="sendText" disabled>发送</button></div>
+</footer>
+<dialog id="clearDialog" aria-labelledby="clearTitle">
+  <h2 id="clearTitle">清除这段对话？</h2>
+  <p>手机和电脑共用这段对话。确认后会清空聊天记录和模型上下文，并结束实时语音。</p>
+  <div class="actions"><button id="keepContext" autofocus>保留对话</button><button id="confirmClear">确认清除</button></div>
+</dialog>
+<dialog id="canvasZoom" aria-labelledby="canvasZoomTitle">
+  <div class="canvas-bar"><strong id="canvasZoomTitle"></strong><button id="canvasZoomClose" type="button">关闭</button></div>
+  <canvas id="canvasZoomDrawing"></canvas>
+</dialog>
+<script type="module" src="./entry.js"></script>
+</body>
+</html>

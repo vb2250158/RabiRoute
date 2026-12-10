@@ -448,6 +448,48 @@ jobs:
         Assert-True (@($unchanged.report.versionGate.findings | Where-Object rule -eq 'android-version-code-increase-required').Count -eq 1) 'Reject an APK change with unchanged version codes.'
     }
 
+    Invoke-Test "Unified mobile source migration carries platform versions and shared updates advance both apps" {
+        $repo = New-FixtureRepository 'unified-mobile-owner'
+        $oldAndroid = Join-Path $repo 'apps/rabi-mobile-android'
+        $newAndroid = Join-Path $repo 'apps/rabi-mobile/android'
+        $iosProject = 'RabiLinkPhone.xcodeproj/project.pbxproj'
+        $newIos = Join-Path $repo "apps/rabi-mobile/ios/$iosProject"
+        $shared = Join-Path $repo 'apps/rabi-mobile/shared/resources/web/mobile-thread.html'
+        $iosVersion = "CURRENT_PROJECT_VERSION = 1;`nMARKETING_VERSION = 0.1.0;`n"
+        Write-Utf8File "$oldAndroid/settings.gradle" "include ':app'"
+        Write-Utf8File "$oldAndroid/app/build.gradle" "defaultConfig {`n    versionCode mobileSlim ? 75 : 6`n}"
+        Write-Utf8File (Join-Path $repo "apps/rabi-mobile-ios/$iosProject") $iosVersion
+        Invoke-Git $repo @('add', '.') | Out-Null
+        Invoke-Git $repo @('commit', '-m', 'Add tracked platform projects') | Out-Null
+
+        Write-Utf8File "$newAndroid/settings.gradle" "include ':app'"
+        Write-Utf8File "$newAndroid/app/build.gradle" "defaultConfig {`n    versionCode mobileSlim ? 76 : 6`n}"
+        Write-Utf8File $newIos $iosVersion
+        Write-Utf8File $shared '<main>Shared chat</main>'
+        Write-Utf8File (Join-Path $repo 'apps/README.md') 'Mobile project directory'
+        foreach ($language in @('版本更新日志.md', '版本更新日志_en.md')) {
+            Write-Utf8File (Join-Path $repo $language) "# History`n`n## 0.2.0 - 2026-11-24`n`n- Unified mobile candidate.`n"
+        }
+        Invoke-Git $repo @('add', '.') | Out-Null
+        $migration = Invoke-Preflight $repo -Scope Staged
+        Assert-True ($migration.exitCode -eq 0 -and -not $migration.report.versionGate.hostVersionRequired) "Initial mobile migration should carry the platform versions: $($migration.text)"
+        Assert-True (@($migration.report.versionGate.applications | Where-Object initialSourceMigration).Count -eq 2) 'Record each platform migration separately.'
+        Invoke-Git $repo @('commit', '-m', 'Add unified mobile candidate') | Out-Null
+
+        Write-Utf8File $shared '<main>Shared chat update</main>'
+        foreach ($language in @('版本更新日志.md', '版本更新日志_en.md')) {
+            Write-Utf8File (Join-Path $repo $language) "# History`n`n## 0.2.0 - 2026-11-24`n`n- Update both mobile apps.`n"
+        }
+        $unchanged = Invoke-Preflight $repo
+        $failedRules = @($unchanged.report.versionGate.findings | ForEach-Object rule)
+        Assert-True ('android-version-code-increase-required' -in $failedRules -and 'ios-version-increase-required' -in $failedRules) 'Both consumers must advance when a shared resource changes.'
+        Write-Utf8File "$newAndroid/app/build.gradle" "defaultConfig {`n    versionCode mobileSlim ? 77 : 6`n}"
+        Write-Utf8File $newIos ($iosVersion.Replace('VERSION = 1;', 'VERSION = 2;'))
+        Invoke-Git $repo @('add', '.') | Out-Null
+        $advanced = Invoke-Preflight $repo -Scope Staged
+        Assert-True ($advanced.exitCode -eq 0 -and -not $advanced.report.versionGate.hostVersionRequired) "Shared mobile updates keep the Host version: $($advanced.text)"
+    }
+
     Invoke-Test "Web resource changes keep the Host version" {
         $repo = New-FixtureRepository 'web-owner'
         Write-Utf8File (Join-Path $repo 'ribiwebgui/src/Shell.vue') '<template><main>Updated</main></template>'

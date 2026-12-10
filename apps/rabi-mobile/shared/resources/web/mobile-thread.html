@@ -1,0 +1,366 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+  <title>聊天</title>
+  <style>
+    :root { font-family: system-ui, sans-serif; color-scheme: light dark; }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; }
+    body { display: flex; flex-direction: column; background: var(--canvas); color: var(--text); }
+    [hidden] { display: none !important; }
+    #viewport { flex: 1; min-height: 0; overflow-y: auto; }
+    main { width: min(100%, 54rem); margin-inline: auto; padding: 8px 12px 18px; }
+    .row { display: flex; align-items: flex-start; gap: 8px; margin-block-start: 12px; }
+    .row.mine { flex-direction: row-reverse; }
+    .row.joined { margin-block-start: 2px; }
+    .avatar { flex: 0 0 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; overflow: hidden; color: var(--accent); background: var(--input); font-size: .875rem; }
+    button.avatar { min-height: 34px; border: 0; padding: 0; }
+    .avatar img { width: 100%; height: 100%; object-fit: cover; }
+    .row.joined .avatar { visibility: hidden; height: 0; }
+    .group { min-width: 0; max-width: 85%; }
+    .bubble { border-radius: 14px; color: var(--text); background: var(--incoming, var(--surface)); padding: 8px 12px; overflow-wrap: anywhere; }
+    .mine .bubble { background: var(--outgoing, var(--input)); }
+    .joined .bubble { border-start-start-radius: 3px; }
+    .joins-next .bubble { border-end-start-radius: 3px; }
+    .mine.joined .bubble { border-start-start-radius: 14px; border-start-end-radius: 3px; }
+    .mine.joins-next .bubble { border-end-start-radius: 14px; border-end-end-radius: 3px; }
+    .content { white-space: pre-wrap; }
+    .content a { color: var(--accent); }
+    .separator, .status, .kind { color: var(--muted); font-size: .75rem; }
+    .separator { text-align: center; margin-block: 14px 6px; }
+    .status { margin-block: 4px 0; }
+    .mine .status { text-align: end; }
+    .kind { font-weight: 600; margin-block-end: 5px; }
+    button, input, textarea { font: inherit; }
+    button { min-height: 48px; border: 1px solid var(--border); border-radius: 9px; padding: 6px 12px; color: var(--accent); background: var(--surface); }
+    button:disabled { opacity: .5; }
+    .status button { font-size: inherit; border: 0; background: transparent; color: var(--error, #a53337); }
+    #empty, #error { color: var(--muted); text-align: center; margin-block: 2rem; }
+    #unread { align-self: center; margin: 4px; }
+    #compose, .question-actions { display: flex; align-items: flex-end; gap: 6px; }
+    #compose { flex-wrap: wrap; padding: 4px 12px; border-block-start: 1px solid var(--border); background: var(--surface); }
+    #compose textarea { flex: 1 1 0; min-width: 0; }
+    #file-draft { flex: 1 0 100%; min-width: 0; overflow: hidden; text-align: start; text-overflow: ellipsis; white-space: nowrap; }
+    #compose-actions { display: flex; flex: 0 0 auto; gap: 6px; }
+    @media (max-width: 350px) { #compose[data-voice="true"] #compose-actions { flex-basis: 100%; } }
+    #send { flex: 0 0 auto; min-width: 64px; white-space: nowrap; }
+    #compose textarea, .question input { width: 100%; resize: none; min-height: 48px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 9px; color: var(--text); background: var(--input); }
+    #compose textarea { max-height: 8rem; }
+    .question { display: grid; gap: 6px; margin-block-start: 6px; }
+    .question-actions > * { flex: 1; }
+    .choice { text-align: start; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  </style>
+</head>
+<body>
+  <div id="viewport"><main id="thread" aria-label="聊天记录"><p id="error" role="status" hidden></p><p id="empty" hidden>暂无消息</p></main></div>
+  <button id="unread" type="button" hidden>有新消息 · 查看</button>
+  <form id="compose" hidden>
+    <button id="file-draft" type="button" aria-label="移除附件" hidden></button>
+    <div id="compose-actions" hidden>
+      <button id="choose-file" type="button" aria-label="添加附件" hidden>附件</button>
+      <button id="voice-memos" type="button" aria-label="打开会话录音" hidden>录音</button>
+    </div>
+    <textarea id="draft" rows="1" aria-label="消息" placeholder="消息" maxlength="16000" enterkeyhint="send"></textarea>
+    <button id="send" type="submit" aria-label="发送消息" disabled>发送</button>
+  </form>
+  <script>
+    const get = id => document.getElementById(id);
+    const viewport = get("viewport");
+    const thread = get("thread");
+    const draft = get("draft");
+    const send = get("send");
+    const chooseFile = get("choose-file");
+    const fileDraft = get("file-draft");
+    const voiceMemos = get("voice-memos");
+    const min = 60000;
+    const standalone = new Set(["queued", "sending", "failed"]);
+    const attention = new Set(["failed", "desktop_unavailable", "agent_unavailable", "route_unavailable"]);
+    const labels = {
+      queued: "发送中", sending: "发送中", waiting_connection: "等待连接恢复", host_received: "主机已接收",
+      confirming_delivery: "正在核对送达", sent: "送达待确认", unconfirmed: "送达待确认", submitted: "回答已提交",
+      desktop_unavailable: "需要处理", agent_unavailable: "需要处理", route_unavailable: "需要处理", failed: "发送失败"
+    };
+    let state = {};
+    let sending = false;
+    let lastSeen = null;
+    const nodes = new Map();
+
+    function emit(action, value = {}) {
+      const event = { action, ...value };
+      if (window.webkit?.messageHandlers?.thread) window.webkit.messageHandlers.thread.postMessage(event);
+      else window.mobileThread?.postMessage(JSON.stringify(event));
+    }
+
+    function element(tag, className = "", value = "") {
+      const node = document.createElement(tag);
+      node.className = className;
+      node.textContent = value;
+      return node;
+    }
+
+    function button(value, onClick, className = "") {
+      const node = element("button", className, value);
+      node.type = "button";
+      node.addEventListener("click", onClick);
+      return node;
+    }
+
+    function day(date) {
+      return [date.getFullYear(), date.getMonth(), date.getDate()].join("/");
+    }
+
+    function placements(messages, clock, now) {
+      const today = day(now);
+      const previousDay = new Date(now);
+      previousDay.setDate(now.getDate() - 1);
+      const dates = messages.map(message => message.time > 0 ? new Date(message.time) : null);
+      let previousDated = -1;
+      let joinsPrevious = false;
+      return messages.map((message, index) => {
+        const date = dates[index];
+        const nextDate = dates[index + 1];
+        const next = messages[index + 1];
+        let separator = "";
+        if (date && (previousDated < 0 || day(date) !== day(dates[previousDated]) || date - dates[previousDated] >= 30 * min)) {
+          const dateKey = day(date);
+          const formatted = clock.format(date);
+          if (dateKey === today) separator = formatted;
+          else if (dateKey === day(previousDay)) {
+            separator = "昨天 " + String(date.getHours()).padStart(2, "0") + "时" + String(date.getMinutes()).padStart(2, "0") + "分";
+          } else {
+            const year = date.getFullYear() === now.getFullYear() ? "" : date.getFullYear() + "年";
+            separator = year + (date.getMonth() + 1) + "月" + date.getDate() + "日 " + formatted;
+          }
+        }
+        const gap = nextDate - date;
+        const joinsNext = Boolean(date && nextDate && day(date) === day(nextDate) && message.role === next.role
+          && gap >= 0 && gap < 5 * min && (message.role !== "user"
+          || (!standalone.has(message.delivery) && !standalone.has(next.delivery) && (message.delivery !== "sent" || next.delivery === "sent"))));
+        const placement = { joinsPrevious, joinsNext, separator };
+        joinsPrevious = joinsNext;
+        if (date) previousDated = index;
+        return placement;
+      });
+    }
+
+    function avatar(message, theme) {
+      const mine = message.role === "user";
+      const info = mine ? theme.self : theme.peer;
+      const node = mine && theme.canOpenProfile ? button("", () => emit("profile"), "avatar") : element("span", "avatar");
+      const title = info?.title || (mine ? "我" : "Rabi");
+      if (node.tagName === "BUTTON") node.setAttribute("aria-label", title);
+      if (/^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(info?.image ?? "")) {
+        const image = element("img");
+        image.alt = "";
+        image.src = info.image;
+        node.append(image);
+      } else node.textContent = Array.from(title)[0] || "R";
+      return node;
+    }
+
+    function content(value) {
+      const block = element("div", "content");
+      for (const part of (value || "").split(/(https?:\/\/[^\s<>"']+)/i)) {
+        if (/^https?:\/\//i.test(part)) {
+          const link = element("a", "", part);
+          link.href = part;
+          link.addEventListener("click", event => { event.preventDefault(); emit("link", { value: part }); });
+          block.append(link);
+        } else block.append(document.createTextNode(part));
+      }
+      return block;
+    }
+
+    function question(message) {
+      const form = element("form", "question");
+      const view = message.question;
+      if (view.mode !== "answer") {
+        form.append(element("div", "status", view.status));
+        if (view.mode === "retry") {
+          const retry = button("重试提交回答", () => emit("questionRetry", { id: message.id }));
+          retry.disabled = !view.canRetry;
+          form.append(retry);
+        }
+        return form;
+      }
+      const input = element("input");
+      input.maxLength = 2000;
+      input.placeholder = "输入其他答案";
+      input.setAttribute("aria-label", input.placeholder);
+      input.setAttribute("enterkeyhint", "send");
+      input.value = view.draft || "";
+      let submitting = false;
+      function submit(value, optionId = "", skipped = false) {
+        value = value.trim();
+        if (submitting || (!skipped && value.length === 0) || value.length > input.maxLength) return;
+        submitting = true;
+        submitButton.disabled = true;
+        emit("questionAnswer", { id: message.id, value, optionId, skipped });
+      }
+      for (const option of view.options || []) {
+        form.append(button(option.label, () => submit(option.label, option.id), "choice"));
+      }
+      const submitButton = element("button", "", "发送");
+      submitButton.type = "submit";
+      submitButton.disabled = !input.value.trim();
+      input.addEventListener("input", () => {
+        submitButton.disabled = submitting || !input.value.trim();
+        emit("questionDraft", { id: message.id, value: input.value });
+      });
+      const actions = element("div", "question-actions");
+      actions.append(button("跳过问题", () => submit("", "", true)), submitButton);
+      form.addEventListener("submit", event => { event.preventDefault(); submit(input.value); });
+      form.append(input, actions);
+      return form;
+    }
+
+    function draw(message, placement, current) {
+      const item = element("div");
+      item.dataset.messageId = message.id;
+      if (placement.separator) item.append(element("div", "separator", placement.separator));
+      const row = element("div", ["row", message.role === "user" ? "mine" : "", placement.joinsPrevious ? "joined" : "", placement.joinsNext ? "joins-next" : ""].join(" "));
+      const group = element("div", "group");
+      const bubble = element("div", "bubble");
+      if (message.label) bubble.append(element("div", "kind", message.label));
+      if (message.text) bubble.append(content(message.text));
+      if (message.attachment) {
+        const attachment = message.attachment;
+        bubble.append(attachment.action
+          ? button(attachment.label, () => emit(attachment.action, { id: message.id }))
+          : element("span", "", attachment.label));
+      }
+      if (message.question) bubble.append(question(message));
+      group.append(bubble);
+      if (message.role === "user" && Object.prototype.hasOwnProperty.call(labels, message.delivery)) {
+        const status = element("div", "status");
+        if (attention.has(message.delivery)) status.append(button(labels[message.delivery], () => emit("delivery", { id: message.id })));
+        else status.textContent = labels[message.delivery];
+        group.append(status);
+      }
+      row.append(avatar(message, current), group);
+      item.append(row);
+      return item;
+    }
+
+    function isAtBottom() {
+      return viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= 48;
+    }
+
+    function latestId(messages = []) {
+      return messages[messages.length - 1]?.id;
+    }
+
+    function seen() {
+      get("unread").hidden = true;
+      const latest = latestId(state.messages);
+      if (latest !== undefined && latest !== lastSeen) {
+        lastSeen = latest;
+        emit("read", { id: latest });
+      }
+    }
+
+    viewport.addEventListener("scroll", () => { if (isAtBottom()) seen(); }, { passive: true });
+    get("unread").addEventListener("click", () => { viewport.scrollTop = viewport.scrollHeight; seen(); });
+
+    function updateControls(composer = state) {
+      const waiting = sending || composer.preparingAttachment === true;
+      send.disabled = waiting || (!draft.value.trim() && !composer.selectedAttachment);
+      chooseFile.disabled = fileDraft.disabled = voiceMemos.disabled = waiting;
+    }
+
+    function updateSend() {
+      updateControls();
+      draft.style.height = "auto";
+      draft.style.height = Math.max(48, draft.scrollHeight + 2) + "px";
+    }
+    chooseFile.addEventListener("click", () => { if (state.canAttach && !chooseFile.disabled) emit("chooseAttachment"); });
+    fileDraft.addEventListener("click", () => { if (state.selectedAttachment && !fileDraft.disabled) emit("removeAttachment"); });
+    voiceMemos.addEventListener("click", () => { if (state.canRecordVoice && !voiceMemos.disabled) emit("voiceMemos"); });
+    draft.addEventListener("input", () => { updateSend(); emit("draft", { value: draft.value }); });
+    draft.addEventListener("keydown", event => {
+      if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+        event.preventDefault();
+        get("compose").requestSubmit();
+      }
+    });
+    get("compose").addEventListener("submit", event => {
+      event.preventDefault();
+      const value = draft.value.trim();
+      if (sending || state.preparingAttachment || !state.canSend || (!value && !state.selectedAttachment) || value.length > draft.maxLength) return;
+      sending = true;
+      updateSend();
+      emit("send", { value });
+    });
+
+    window.renderMobileThread = next => {
+      const messages = next.messages || [];
+      const newLatest = latestId(messages);
+      const previousLatest = latestId(state.messages);
+      const submitted = next.sentRevision !== state.sentRevision;
+      const following = state.messages === undefined || (submitted && next.sentRevision > 0) || isAtBottom();
+      const scroll = viewport.scrollTop;
+      if (state.messages === undefined || submitted || next.allowSubmitAgain) {
+        if (state.messages === undefined || submitted) draft.value = next.draft || "";
+        sending = false;
+        updateSend();
+      }
+      get("compose").hidden = !next.canSend;
+      get("compose").dataset.voice = String(next.canRecordVoice === true);
+      get("compose-actions").hidden = !next.canAttach && !next.canRecordVoice;
+      chooseFile.hidden = !next.canAttach;
+      voiceMemos.hidden = !next.canRecordVoice;
+      fileDraft.hidden = !next.selectedAttachment;
+      const fileLabel = next.selectedAttachment ? `移除附件 · ${next.selectedAttachment}` : "";
+      if (fileDraft.textContent !== fileLabel) fileDraft.textContent = fileLabel;
+      updateControls(next);
+      get("empty").hidden = messages.length > 0;
+      get("error").hidden = !next.error;
+      get("error").textContent = next.error || "";
+      for (const [name, value] of Object.entries(next.palette || {})) document.documentElement.style.setProperty("--" + name, value);
+      const options = { hour: next.use24Hour ? "2-digit" : "numeric", minute: "2-digit" };
+      if (typeof next.use24Hour === "boolean") options.hourCycle = next.use24Hour ? "h23" : "h12";
+      const clock = new Intl.DateTimeFormat(next.locale || undefined, options);
+      const timeline = placements(messages, clock, new Date(next.now || Date.now()));
+      const remaining = new Set(nodes.keys());
+      let after = get("empty");
+      for (const [index, message] of messages.entries()) {
+        const placement = timeline[index];
+        const rendered = nodes.get(message.id);
+        const signature = JSON.stringify([message, placement, next.peer, next.self, next.canOpenProfile]);
+        let node;
+        if (rendered && rendered.signature === signature && next.rejectedQuestion !== message.id) {
+          node = rendered.node;
+        } else {
+          node = draw(message, placement, next);
+          const focused = rendered?.node.contains(document.activeElement) ? document.activeElement : null;
+          const selection = focused && focused.tagName === "INPUT" ? [focused.value, focused.selectionStart, focused.selectionEnd] : null;
+          if (rendered) rendered.node.replaceWith(node);
+          if (selection && node.querySelector("input")) {
+            const input = node.querySelector("input");
+            [input.value, input.selectionStart, input.selectionEnd] = selection;
+            input.focus({ preventScroll: true });
+          }
+          nodes.set(message.id, { signature, node });
+        }
+        if (after.nextElementSibling !== node) after.after(node);
+        after = node;
+        remaining.delete(message.id);
+      }
+      for (const id of remaining) {
+        nodes.get(id).node.remove();
+        nodes.delete(id);
+      }
+      state = next;
+      if (following) { viewport.scrollTop = viewport.scrollHeight; seen(); }
+      else {
+        viewport.scrollTop = scroll;
+        if (newLatest !== previousLatest) get("unread").hidden = false;
+      }
+    };
+  </script>
+</body>
+</html>

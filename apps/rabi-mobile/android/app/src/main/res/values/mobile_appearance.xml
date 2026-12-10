@@ -1,0 +1,22 @@
+<resources>
+    <string-array name="mobile_navigation_ids">
+        <item>messages</item><item>settings</item>
+    </string-array>
+    <string-array name="mobile_navigation_names">
+        <item>消息</item><item>设置</item>
+    </string-array>
+    <array name="mobile_navigation_icons">
+        <item>@drawable/ic_ui_messages</item><item>@drawable/ic_ui_settings</item>
+    </array>
+    <string-array name="mobile_theme_ids">
+        <item>system</item><item>light</item><item>dark</item>
+    </string-array>
+    <string-array name="mobile_theme_names">
+        <item>跟随系统</item><item>浅色 · 清透青</item><item>深色 · 夜幕青</item>
+    </string-array>
+    <string-array name="mobile_theme_descriptions">
+        <item>随手机的深色模式自动切换</item>
+        <item>浅灰底色、白色卡片与青色强调</item>
+        <item>蓝灰底色、深色卡片与明亮青色强调</item>
+    </string-array>
+</resources>

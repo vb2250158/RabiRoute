@@ -1,0 +1,17 @@
+[简体中文](README.md) | English
+
+# RabiLink Mobile
+
+This directory is the unified RabiLink mobile project candidate. Android and iOS bundle the same conversation list, settings entry points, chat thread, and question controls from `shared/`. Native hosts own app startup, credentials, local persistence, media, and platform permissions.
+
+| Directory | Purpose |
+| --- | --- |
+| [`shared/`](shared/resources/web/) | Shared conversations, search, message composer, time grouping, delivery labels, and Agent questions. |
+| [`android/`](android/README_en.md) | Android phone app, bundled glasses applications, and the Gradle entry point. |
+| [`ios/`](ios/README_en.md) | Native iOS app, resources, and Xcode project. |
+
+The full Android APK retains its glasses companions, recording, voice calls, attachments, device health, and configuration features. The iOS candidate includes the route directory, text chat, question replies, receipts, attachment sending and previews, foreground chat recording, and foreground location. Calls, background capture and transcription, health, and glasses integration still need iOS implementations.
+
+Android shows the answer's delivery status on the original question card. If sending fails, use the card to check and retry the answer in its original queue. Answers awaiting delivery confirmation keep waiting for their original receipt.
+
+Run `node --test apps/rabi-mobile/shared/tests/chat-timeline.test.mjs` to verify the shared time grouping. Switch repository entry points and retire the old project paths after both builds, an Android upgrade installation, feature verification, and iOS device acceptance pass.

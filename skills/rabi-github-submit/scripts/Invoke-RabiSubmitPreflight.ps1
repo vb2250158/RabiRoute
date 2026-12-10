@@ -325,6 +325,19 @@ function Read-AndroidVersionCodes {
     return $null
 }
 
+function Read-IosAppVersion {
+    param([string]$Project)
+
+    $marketing = @([regex]::Matches($Project, '(?m)^\s*MARKETING_VERSION\s*=\s*([^;\r\n]+);') |
+        ForEach-Object { $_.Groups[1].Value.Trim() } | Select-Object -Unique)
+    $builds = @([regex]::Matches($Project, '(?m)^\s*CURRENT_PROJECT_VERSION\s*=\s*([^;\r\n]+);') |
+        ForEach-Object { $_.Groups[1].Value.Trim() } | Select-Object -Unique)
+    $build = 0L
+    if ($marketing.Count -ne 1 -or -not (Test-StrictVersion $marketing[0]) -or $builds.Count -ne 1 -or
+        $builds[0] -notmatch '^[1-9]\d*$' -or -not [long]::TryParse($builds[0], [ref]$build)) { return $null }
+    return @{ version = $marketing[0]; build = $build }
+}
+
 $pluginVersions = [System.Collections.Generic.List[object]]::new()
 $applicationVersions = [System.Collections.Generic.List[object]]::new()
 $hostPaths = [System.Collections.Generic.List[string]]::new()
@@ -400,19 +413,34 @@ if ($versionGateApplicable) {
         $pluginVersions.Add([pscustomobject]@{ sourceId = $id; versionFile = $versionPath; headVersion = $previous; candidateVersion = $current; initialSourceMigration = $migrationAccepted })
     }
     # The Android project builds its own APKs. Gradle owns each module's versionCode.
-    $androidRoot = 'apps/rabi-mobile-android'
+    $legacyAndroidRoot = 'apps/rabi-mobile-android'
+    $mobileRoot = 'apps/rabi-mobile'
+    $mobileAndroidRoot = "$mobileRoot/android"
+    $mobileIosRoot = "$mobileRoot/ios"
+    $legacyAndroidOwned = [bool](Get-GitObjectText -ObjectPath "HEAD:$legacyAndroidRoot/settings.gradle")
+    $mobileAndroidTracked = [bool](Get-GitObjectText -ObjectPath "HEAD:$mobileAndroidRoot/settings.gradle")
+    $mobileAndroidOwned = $mobileAndroidTracked -or ($legacyAndroidOwned -and
+        [bool](Get-ScopedFileText "$mobileAndroidRoot/settings.gradle"))
+    $mobileSharedChanged = @($versionChanges | Where-Object { $_.StartsWith("$mobileRoot/shared/resources/", [StringComparison]::Ordinal) -and
+        -not (Test-ValidationOnlyPath $_) }).Count -gt 0
+    $previousMobileAndroidRoot = if ($mobileAndroidTracked) { $mobileAndroidRoot } else { $legacyAndroidRoot }
+    $androidRoots = @(@{root=$legacyAndroidRoot; owned=$legacyAndroidOwned; previousRoot=$legacyAndroidRoot},
+        @{root=$mobileAndroidRoot; owned=$mobileAndroidOwned; previousRoot=$previousMobileAndroidRoot} |
+        Where-Object { $_.owned })
     $androidModules = @('app', 'glass-app', 'glass-video-app')
-    $androidOwned = [bool](Get-GitObjectText -ObjectPath "HEAD:$androidRoot/settings.gradle")
-    if ($androidOwned) {
+    foreach ($android in $androidRoots) {
+        $androidRoot = $android.root
+        $initialCandidate = $android.previousRoot -ne $androidRoot
         foreach ($module in $androidModules) {
             $directory = "$androidRoot/$module"
-            if (-not @($versionChanges | Where-Object {
+            $sharedPhoneInput = $mobileSharedChanged -and $androidRoot -eq $mobileAndroidRoot -and $module -eq 'app'
+            if (-not $sharedPhoneInput -and -not @($versionChanges | Where-Object {
                 $_.StartsWith("$directory/", [StringComparison]::Ordinal) -and
                     $_ -notmatch '/src/(?:test|androidTest)/|\.md$' -and -not (Test-ValidationOnlyPath $_)
             }).Count) { continue }
 
             $versionPath = "$directory/build.gradle"
-            $previous = Read-AndroidVersionCodes (Get-GitObjectText -ObjectPath "HEAD:$versionPath")
+            $previous = Read-AndroidVersionCodes (Get-GitObjectText -ObjectPath "HEAD:$($android.previousRoot)/$module/build.gradle")
             $current = Read-AndroidVersionCodes (Get-ScopedFileText -RelativePath $versionPath)
             if (-not $previous -or -not $current) {
                 Add-VersionFinding 'android-version-code-invalid' $versionPath 'Use the tracked Gradle versionCode declaration for the changed APK.'
@@ -426,13 +454,44 @@ if ($versionGateApplicable) {
                     $increased = $true
                 }
             }
-            if (-not $increased) {
+            if (-not $increased -and -not $initialCandidate) {
                 Add-VersionFinding 'android-version-code-increase-required' $versionPath 'Advance the versionCode of the APK variant being updated.'
             }
             $applicationVersions.Add([pscustomobject]@{
                 name = "rabi-mobile-android/$module"; directory = $directory; versionFile = $versionPath
                 headVersion = [string]$previous.default; candidateVersion = [string]$current.default
-                headVersionCodes = $previous; candidateVersionCodes = $current
+                headVersionCodes = $previous; candidateVersionCodes = $current; initialSourceMigration = $initialCandidate
+            })
+        }
+    }
+
+    $iosProject = 'RabiLinkPhone.xcodeproj/project.pbxproj'
+    $mobileIosVersionFile = "$mobileIosRoot/$iosProject"
+    $mobileIosHead = Get-GitObjectText -ObjectPath "HEAD:$mobileIosVersionFile"
+    $legacyIosHead = Get-GitObjectText -ObjectPath "HEAD:apps/rabi-mobile-ios/$iosProject"
+    $mobileIosCandidate = Get-ScopedFileText $mobileIosVersionFile
+    $mobileIosOwned = [bool]$mobileIosHead -or ([bool]$legacyIosHead -and [bool]$mobileIosCandidate)
+    $iosSourceChanged = @($versionChanges | Where-Object {
+        $_.StartsWith("$mobileIosRoot/", [StringComparison]::Ordinal) -and $_ -notmatch '\.md$' -and -not (Test-ValidationOnlyPath $_)
+    }).Count -gt 0
+    if ($mobileIosOwned -and ($iosSourceChanged -or $mobileSharedChanged)) {
+        $initialCandidate = -not [bool]$mobileIosHead
+        $previous = Read-IosAppVersion $(if ($initialCandidate) { $legacyIosHead } else { $mobileIosHead })
+        $current = Read-IosAppVersion $mobileIosCandidate
+        if (-not $previous -or -not $current) {
+            Add-VersionFinding 'ios-version-invalid' $mobileIosVersionFile 'Keep one valid marketing version and one positive build number across the iOS configurations.'
+        } else {
+            $older = [version]$current.version -lt [version]$previous.version -or
+                ($current.version -eq $previous.version -and $current.build -lt $previous.build)
+            if ($older) {
+                Add-VersionFinding 'ios-version-regression' $mobileIosVersionFile 'The iOS marketing version and build must preserve installable upgrades.'
+            } elseif (-not $initialCandidate -and $current.version -eq $previous.version -and $current.build -eq $previous.build) {
+                Add-VersionFinding 'ios-version-increase-required' $mobileIosVersionFile 'Advance the iOS marketing version or build for an app change.'
+            }
+            $applicationVersions.Add([pscustomobject]@{
+                name = 'rabi-mobile-ios'; directory = $mobileIosRoot; versionFile = $mobileIosVersionFile
+                headVersion = $previous.version; candidateVersion = $current.version
+                headBuild = $previous.build; candidateBuild = $current.build; initialSourceMigration = $initialCandidate
             })
         }
     }
@@ -441,7 +500,7 @@ if ($versionGateApplicable) {
     # HEAD establishes ownership; a new nested package cannot exempt an apps path.
     $applicationDirectories = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
     $changedApplicationRoots = @($versionChanges | Where-Object { -not (Test-ValidationOnlyPath $_) -and $_ -match '^apps/[^/]+/' } |
-        ForEach-Object { ($_ -split '/')[0..1] -join '/' } | Where-Object { -not $androidOwned -or $_ -ne $androidRoot } | Sort-Object -Unique)
+        ForEach-Object { ($_ -split '/')[0..1] -join '/' } | Where-Object { -not $legacyAndroidOwned -or $_ -ne $legacyAndroidRoot } | Sort-Object -Unique)
     foreach ($directory in $changedApplicationRoots) {
         $versionPath = "$directory/package.json"
         $previousMetadata = Read-VersionJson -File $versionPath -Head -OptionalHistorical
@@ -485,7 +544,11 @@ if ($versionGateApplicable) {
             $webChanged = $true
             continue
         }
-        if ($applicationOwned -or ($androidOwned -and $file.StartsWith("$androidRoot/", [StringComparison]::Ordinal))) { continue }
+        $androidOwnedPath = @($androidRoots | Where-Object { $file.StartsWith("$($_.root)/", [StringComparison]::Ordinal) }).Count -gt 0
+        $mobileOwnedPath = ($mobileIosOwned -and $file.StartsWith("$mobileIosRoot/", [StringComparison]::Ordinal)) -or
+            ($mobileAndroidOwned -and $mobileIosOwned -and ($file.StartsWith("$mobileRoot/shared/", [StringComparison]::Ordinal) -or
+                $file -in @("$mobileRoot/.gitignore", "$mobileRoot/README.md", "$mobileRoot/README_en.md")))
+        if ($applicationOwned -or $androidOwnedPath -or $mobileOwnedPath -or $file -in @('apps/README.md', 'apps/README_en.md')) { continue }
         if ($owned) { continue }
         if ($file -eq $relayManifest -or $file -eq 'scripts/deploy-rabilink-relay-windows.ps1' -or
             ($file -match '^scripts/(?:rabilink-|lib/(?:rabilink-|relay-timeouts\.mjs$))' -and $file -cin $relayRuntimePaths)) {

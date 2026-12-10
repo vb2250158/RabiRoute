@@ -1,0 +1,119 @@
+package com.rabi.link
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.util.Base64
+import android.webkit.JavascriptInterface
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.util.Locale
+
+/** Renders the bundled mobile workspace and forwards only structured UI actions. */
+internal class MobileWorkspaceView(
+    context: Context,
+    private val surface: Surface,
+    private val onAction: (JSONObject) -> Boolean,
+) : WebView(context) {
+    enum class Surface(val resource: String, val channel: String, val renderFunction: String) {
+        WORKSPACE("mobile-home", "mobileWorkspace", "renderMobileHome"),
+        THREAD("mobile-thread", "mobileThread", "renderMobileThread"),
+    }
+
+    private var loaded = false
+    private var snapshot: String? = null
+
+    init {
+        setBackgroundColor(Color.TRANSPARENT)
+        settings.javaScriptEnabled = true
+        settings.allowFileAccess = false
+        settings.allowContentAccess = false
+        settings.blockNetworkLoads = true
+        addJavascriptInterface(WorkspaceBridge(), surface.channel)
+        webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
+
+            override fun onPageFinished(view: WebView, url: String) {
+                loaded = true
+                presentSnapshot()
+            }
+        }
+        val html = context.assets.open("web/${surface.resource}.html").bufferedReader(Charsets.UTF_8).use { it.readText() }
+        loadDataWithBaseURL("https://appassets.androidplatform.net", html, "text/html", "UTF-8", null)
+    }
+
+    fun render(value: JSONObject) {
+        value.put("palette", JSONObject().apply {
+            put("canvas", cssColor(RabiMobileUi.background))
+            put("surface", cssColor(RabiMobileUi.surface))
+            put("text", cssColor(RabiMobileUi.text))
+            put("muted", cssColor(RabiMobileUi.muted))
+            put("border", cssColor(RabiMobileUi.border))
+            put("input", cssColor(RabiMobileUi.inputSurface))
+            put("accent", cssColor(RabiMobileUi.secondary))
+            put("error", cssColor(RabiMobileUi.error))
+            put("incoming", cssColor(androidx.core.graphics.ColorUtils.blendARGB(RabiMobileUi.background, RabiMobileUi.border, .42f)))
+            put("outgoing", cssColor(androidx.core.graphics.ColorUtils.blendARGB(RabiMobileUi.accentSurface, RabiMobileUi.accentBorder, .32f)))
+        })
+        val encoded = value.toString()
+        if (encoded == snapshot) return
+        snapshot = encoded
+        presentSnapshot()
+    }
+
+    private fun presentSnapshot() {
+        if (loaded && isAttachedToWindow) snapshot?.let {
+            evaluateJavascript("window.${surface.renderFunction}($it)", null)
+        }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        presentSnapshot()
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        loaded = false
+        removeJavascriptInterface(surface.channel)
+        destroy()
+    }
+
+    inner class WorkspaceBridge {
+        @JavascriptInterface
+        fun postMessage(value: String) {
+            if (value.length > 100_000) return
+            val message = runCatching { JSONObject(value) }.getOrNull() ?: return
+            post {
+                if (!isAttachedToWindow || onAction(message)) return@post
+                val state = snapshot?.let { JSONObject(it) } ?: return@post
+                state.put("allowSubmitAgain", true)
+                if (message.optString("action") == "questionAnswer") {
+                    state.put("rejectedQuestion", message.optString("id"))
+                }
+                evaluateJavascript("window.${surface.renderFunction}($state)", null)
+            }
+        }
+    }
+
+    private fun cssColor(color: Int): String = String.format(Locale.ROOT, "#%06x", color and 0xFFFFFF)
+
+    companion object {
+        fun avatarUri(bitmap: Bitmap): String? {
+            val width = bitmap.width
+            val height = bitmap.height
+            if (width <= 0 || height <= 0 || bitmap.isRecycled) return null
+            val ratio = minOf(1.0, 96.0 / maxOf(width, height))
+            val image = if (ratio == 1.0) bitmap else Bitmap.createScaledBitmap(
+                bitmap, (width * ratio).toInt().coerceAtLeast(1), (height * ratio).toInt().coerceAtLeast(1), true,
+            )
+            return ByteArrayOutputStream().use {
+                if (!image.compress(Bitmap.CompressFormat.PNG, 100, it)) return null
+                "data:image/png;base64," + Base64.encodeToString(it.toByteArray(), Base64.NO_WRAP)
+            }
+        }
+    }
+}

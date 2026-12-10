@@ -1,0 +1,29 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <instrumentation
+        android:name="com.rabi.link.test.DirectVideoInstrumentation"
+        android:targetPackage="${phoneUnderTestId}" />
+    <instrumentation android:name="com.rabi.link.test.MobileUxInstrumentation" android:targetPackage="${phoneUnderTestId}" />
+    <instrumentation android:name="com.rabi.link.test.MobileAvatarCacheInstrumentation" android:targetPackage="${phoneUnderTestId}" />
+    <instrumentation
+        android:name="com.rabi.link.test.MobileThemeInstrumentation"
+        android:targetPackage="${phoneUnderTestId}" />
+    <instrumentation
+        android:name="com.rabi.link.modules.xiaomi.MiHealthInstrumentation"
+        android:targetPackage="${phoneUnderTestId}" />
+    <instrumentation android:name="com.rabi.link.test.AsrTunnelInstrumentation" android:targetPackage="${phoneUnderTestId}" />
+    <instrumentation android:name="com.rabi.link.modules.rokid.AsrEventInstrumentation" android:targetPackage="${phoneUnderTestId}" />
+    <instrumentation android:name="com.rabi.link.test.AsrUiInstrumentation" android:targetPackage="${phoneUnderTestId}" />
+    <instrumentation android:name="com.rabi.link.test.StorageUiInstrumentation" android:targetPackage="${phoneUnderTestId}" />
+    <instrumentation android:name="com.rabi.link.test.ResourceCacheInstrumentation" android:targetPackage="${phoneUnderTestId}" />
+    <instrumentation android:name="com.rabi.link.test.RecordingLayoutInstrumentation" android:targetPackage="${phoneUnderTestId}" />
+    <instrumentation android:name="com.rabi.link.modules.wearable.WearableHealthCollectorInstrumentation" android:targetPackage="${phoneUnderTestId}" />
+    <instrumentation android:name="com.rabi.link.modules.wearable.WearableHealthOutboxInstrumentation" android:targetPackage="${phoneUnderTestId}" />
+    <instrumentation android:name="com.rabi.link.test.RecordingPaginationInstrumentation" android:targetPackage="${phoneUnderTestId}" />
+    <instrumentation android:name="com.rabi.link.test.RecordingAsrNavigationInstrumentation" android:targetPackage="${phoneUnderTestId}" />
+    <instrumentation android:name="com.rabi.link.test.RecordingRestoreInstrumentation" android:targetPackage="${phoneUnderTestId}" />
+    <instrumentation android:name="com.rabi.link.recording.ArchivePcmDataSourceTest" android:targetPackage="${phoneUnderTestId}" />
+    <instrumentation android:name="com.rabi.link.test.MobileCallInstrumentation" android:targetPackage="${phoneUnderTestId}" />
+    <instrumentation android:name="com.rabi.link.test.ManagerConnectionInstrumentation" android:targetPackage="${phoneUnderTestId}" />
+    <instrumentation android:name="com.rabi.link.test.LocationInstrumentation" android:targetPackage="${phoneUnderTestId}" />
+    <instrumentation android:name="com.rabi.link.test.PhoneScreenInstrumentation" android:targetPackage="${phoneUnderTestId}" />
+</manifest>

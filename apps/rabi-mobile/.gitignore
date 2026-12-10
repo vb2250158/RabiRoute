@@ -1,0 +1,13 @@
+**/.gradle/
+**/build/
+**/build-artifacts/
+**/out/
+**/secrets/
+**/local.properties
+**/xcuserdata/
+*.xcuserstate
+*.log
+*.keystore
+*.jks
+*.p12
+*.mobileprovision

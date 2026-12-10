@@ -1,0 +1,521 @@
+import SwiftUI
+
+@MainActor
+final class PhoneConnectionModel: ObservableObject {
+    @Published var relayAddress = UserDefaults.standard.string(forKey: "relayAddress") ?? ""
+    @Published var token = PhoneCredentialStore.read()
+    @Published var deviceName = UserDefaults.standard.string(forKey: "relayPhoneName") ?? "iPhone"
+    @Published private(set) var status = "未连接"
+    @Published private(set) var connected = false
+    @Published private(set) var connecting = false
+    @Published private(set) var location: PhoneLocationSettings
+    @Published private(set) var inbox = PhoneInbox()
+    @Published private(set) var sendingAnswers: Set<String> = []
+    @Published private(set) var inboxError: String?
+    @Published private(set) var catalogLoading = false
+    @Published private(set) var signingIn = false
+    @Published private(set) var applicationChoices: [PhoneAccountApplications.Application] = []
+
+    private let locationAccess = PhoneLocationAccess()
+    private var connection: Task<Void, Never>?
+    private var outgoingTask: Task<Void, Never>?
+    private var downloadTask: Task<Void, Never>?
+    private var catalogTask: Task<Void, Never>?
+    private var connectionId: UUID?
+    private var reconnectOnForeground = UserDefaults.standard.object(forKey: "relayAutoConnect") as? Bool ?? true
+    private var worker: RelayPhoneConnection?
+    private var inboxStore: PhoneInboxStore?
+    private var pendingAccount: (address: String, id: String)?
+
+    init() {
+        location = locationAccess.settings
+        locationAccess.onSettingsChanged = { [weak self] value in self?.location = value }
+        if !relayAddress.isEmpty && !token.isEmpty {
+            do { try openInbox(address: relayAddress, credential: token) }
+            catch { inboxError = "无法读取本机消息与待发队列。" }
+        }
+    }
+
+    func scenePhaseChanged(_ phase: ScenePhase) {
+        locationAccess.setForeground(phase == .active)
+        if phase == .background && connection != nil {
+            stopConnection()
+        } else if phase == .active && reconnectOnForeground && !relayAddress.isEmpty && !token.isEmpty {
+            connect()
+        }
+    }
+    func setLocationAccess(_ enabled: Bool) { locationAccess.setEnabled(enabled) }
+    func requestLocationPermission() { locationAccess.requestPermission() }
+
+    func openAttachment(_ attachment: PhoneAttachment) async throws -> URL {
+        guard let inboxStore else { throw RelayPhoneError.disconnected }
+        let target = try inboxStore.mediaURL(attachment)
+        if let size = try? target.resourceValues(forKeys: [.fileSizeKey]).fileSize, size == attachment.size { return target }
+        guard let worker, let connectionId, connected else { throw RelayPhoneError.disconnected }
+        try await worker.download(attachment, to: target)
+        guard self.connectionId == connectionId, !Task.isCancelled else { throw RelayPhoneError.disconnected }
+        return target
+    }
+
+    func signIn(username: String, password: String) async {
+        guard !signingIn, !connected, !connecting else { return }
+        signingIn = true
+        status = "正在登录"
+        defer { signingIn = false }
+        let address = relayAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            let account = try await RelayPhoneConnection.accountApplications(address: address, username: name, password: password)
+            pendingAccount = (address, account.account.id)
+            let options = account.available
+            if options.count == 1 { await selectApplication(options[0]) }
+            else { applicationChoices = options; status = "请选择要连接的应用" }
+        } catch {
+            status = error.localizedDescription
+        }
+    }
+
+    func chooseApplication(_ choice: PhoneAccountApplications.Application) async {
+        guard !signingIn, applicationChoices.contains(where: { $0.id == choice.id }) else { return }
+        signingIn = true
+        defer { signingIn = false }
+        await selectApplication(choice)
+    }
+
+    private func selectApplication(_ choice: PhoneAccountApplications.Application) async {
+        guard let pendingAccount, let applicationToken = choice.token else { return }
+        status = "正在验证应用连接"
+        do {
+            try await RelayPhoneConnection.verifyApplication(address: pendingAccount.address, token: applicationToken,
+                                                             appId: choice.id, accountId: pendingAccount.id)
+            relayAddress = pendingAccount.address
+            token = applicationToken
+            self.pendingAccount = nil
+            applicationChoices = []
+            connect()
+        } catch {
+            status = error.localizedDescription
+        }
+    }
+
+    func reloadCatalogs() {
+        guard catalogTask == nil, connected, let worker, let connectionId else { return }
+        catalogLoading = true
+        catalogTask = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if self.connectionId == connectionId { self.catalogTask = nil; self.catalogLoading = false }
+            }
+            do {
+                try await worker.refreshCatalogs({ directory in
+                    guard !Task.isCancelled, self.connectionId == connectionId else { return }
+                    let knownWorkers = Set(directory.map(\.id))
+                    var updated = self.inbox
+                    let filtered = updated.catalogs.filter { knownWorkers.contains($0.key) }
+                    if filtered.count != updated.catalogs.count {
+                        updated.catalogs = filtered
+                        try? self.saveInbox(updated)
+                    }
+                }, changed: { workerId, catalog in
+                    guard !Task.isCancelled, self.connectionId == connectionId else { return }
+                    var updated = self.inbox
+                    updated.catalogs[workerId] = catalog
+                    try? self.saveInbox(updated)
+                })
+            } catch { return }
+        }
+    }
+
+    func togglePin(_ key: String) {
+        var updated = inbox
+        if !updated.pinned.insert(key).inserted { updated.pinned.remove(key) }
+        try? saveInbox(updated)
+    }
+
+    func markRead(_ key: String, through timestamp: Double) {
+        guard timestamp > inbox.readTimes[key, default: 0] else { return }
+        var updated = inbox
+        updated.readTimes[key] = timestamp
+        try? saveInbox(updated)
+    }
+
+    func saveDraft(_ value: String, key: String) {
+        guard value.utf16.count <= 16_000, inboxStore != nil, value != inbox.drafts[key, default: ""] else { return }
+        var updated = inbox
+        updated.drafts[key] = value.isEmpty ? nil : value
+        try? saveInbox(updated)
+    }
+
+    func sendText(_ text: String, workerId: String, route: String, draftKey: String) -> Bool {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard inboxStore != nil, inbox.catalogs[workerId]?.routes.contains(where: { $0.id == route }) == true, !value.isEmpty,
+              value.utf16.count <= 16_000 else { return false }
+        let item = PhoneOutgoingMessage(worker: workerId, route: route, text: value)
+        do { try enqueue(item, draftKey: draftKey, submittedDraft: inbox.drafts[draftKey]) } catch { return false }
+        return true
+    }
+
+    func voiceMemoDirectory(workerId: String, route: String) -> URL? {
+        guard inbox.catalogs[workerId]?.routes.contains(where: { $0.id == route }) == true else { return nil }
+        return inboxStore?.voiceMemoDirectory(workerId: workerId, route: route)
+    }
+
+    func sendAttachment(_ file: PhoneAttachmentSource, text: String, workerId: String, route: String, draftKey: String) async throws {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let store = inboxStore, inbox.catalogs[workerId]?.routes.contains(where: { $0.id == route }) == true else {
+            throw RelayPhoneError.disconnected
+        }
+        guard value.utf16.count <= 16_000 else { throw RelayPhoneError.invalidResponse }
+        if case let .recorded(url, _) = file {
+            let directory = store.voiceMemoDirectory(workerId: workerId, route: route)
+            guard url.deletingLastPathComponent().standardizedFileURL == directory.standardizedFileURL,
+                  PhoneVoiceMemo.isFileName(url.lastPathComponent) else { throw RelayPhoneError.attachmentUnavailable }
+        }
+        let submittedDraft = inbox.drafts[draftKey]
+        var item = PhoneOutgoingMessage(worker: workerId, route: route, text: value)
+        let id = item.id
+        item.localAttachment = try await Task.detached(priority: .utility) { try store.stageAttachment(file, id: id) }.value
+        do {
+            try Task.checkCancellation()
+            guard inboxStore?.url == store.url, inbox.catalogs[workerId]?.routes.contains(where: { $0.id == route }) == true else {
+                throw RelayPhoneError.disconnected
+            }
+            try enqueue(item, draftKey: draftKey, submittedDraft: submittedDraft)
+        } catch {
+            store.discardStagedAttachment(id)
+            throw error
+        }
+    }
+
+    private func enqueue(_ item: PhoneOutgoingMessage, draftKey: String, submittedDraft: String?) throws {
+        var updated = inbox
+        updated.outgoing[item.id] = item
+        if updated.drafts[draftKey] == submittedDraft { updated.drafts.removeValue(forKey: draftKey) }
+        try saveInbox(updated)
+        startOutgoingTask()
+    }
+
+    private func startOutgoingTask() {
+        guard outgoingTask == nil, connected, let worker, let connectionId,
+              inbox.outgoing.values.contains(where: { !$0.terminal }) else { return }
+        outgoingTask = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if self.connectionId == connectionId {
+                    self.outgoingTask = nil
+                    if Task.isCancelled { self.startOutgoingTask() }
+                }
+            }
+            while !Task.isCancelled && self.connected && self.connectionId == connectionId {
+                let pending = self.inbox.outgoing.values.filter { !$0.terminal }.sorted { $0.createdAt < $1.createdAt }
+                if pending.isEmpty { return }
+                for item in pending {
+                    guard !Task.isCancelled, self.connectionId == connectionId else { return }
+                    await self.updateOutgoing(item, with: worker, connectionId: connectionId)
+                }
+                do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            }
+        }
+    }
+
+    private func startDownloadTask() {
+        guard downloadTask == nil, connected, let worker, let connectionId, !inbox.unconfirmedDownloads.isEmpty else { return }
+        downloadTask = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if self.connectionId == connectionId {
+                    self.downloadTask = nil
+                    if Task.isCancelled { self.startDownloadTask() }
+                }
+            }
+            while !Task.isCancelled && self.connected && self.connectionId == connectionId {
+                let downloads = self.inbox.unconfirmedDownloads
+                if downloads.isEmpty { return }
+                for message in downloads.prefix(12) {
+                    guard !Task.isCancelled, self.connectionId == connectionId else { return }
+                    await self.confirmDownload(message, with: worker, connectionId: connectionId)
+                }
+                do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            }
+        }
+    }
+
+    private func confirmDownload(_ message: PhoneMessage, with worker: RelayPhoneConnection, connectionId: UUID) async {
+        guard let deliveryId = message.deliveryId, let inboxStore else { return }
+        do {
+            for attachment in message.downloadable {
+                try await worker.download(attachment, to: inboxStore.mediaURL(attachment))
+            }
+        } catch RelayPhoneError.requestRejected(404) {
+            // Keep the cached message without claiming its expired attachment was downloaded.
+            closeDownload(message, connectionId: connectionId)
+            return
+        } catch { return }
+        do {
+            try await worker.confirmDelivery(deliveryId)
+        } catch RelayPhoneError.requestRejected(404) {
+            // Relay removed this receipt; the local message stays in its conversation.
+        } catch { return }
+        closeDownload(message, connectionId: connectionId)
+    }
+
+    private func closeDownload(_ message: PhoneMessage, connectionId: UUID) {
+        guard !Task.isCancelled, self.connectionId == connectionId, inbox.messages[message.id] != nil else { return }
+        var updated = inbox
+        updated.messages[message.id]?.receiptClosed = true
+        try? saveInbox(updated)
+    }
+
+    private func updateOutgoing(_ original: PhoneOutgoingMessage, with worker: RelayPhoneConnection,
+                                connectionId: UUID) async {
+        var item = original
+        do {
+            if let eventId = item.eventId {
+                let receipt = try await worker.messageReceipt(eventId)
+                item.terminal = ["done", "failed", "expired"].contains(receipt.status)
+                switch receipt.chatDeliveryStatus {
+                case "delivered", "desktop_unavailable", "agent_unavailable", "route_unavailable":
+                    item.state = receipt.chatDeliveryStatus ?? item.state
+                case "delivery_unconfirmed":
+                    item.state = item.terminal ? "unconfirmed" : "confirming_delivery"
+                default:
+                    if receipt.status == "failed" && receipt.chatDeliveryStatus != "host_received" {
+                        item.state = "failed"
+                    } else if item.terminal {
+                        item.state = "unconfirmed"
+                    } else if receipt.chatDeliveryStatus == "host_received" {
+                        item.state = "host_received"
+                    }
+                }
+            } else {
+                if let attachment = item.localAttachment, item.uploadedAttachment == nil {
+                    guard let store = inboxStore else { throw RelayPhoneError.disconnected }
+                    let source = try store.stagedAttachmentURL(item.id)
+                    guard let size = try? source.resourceValues(forKeys: [.fileSizeKey]).fileSize, size == attachment.size else {
+                        throw RelayPhoneError.attachmentUnavailable
+                    }
+                    let uploaded = try await worker.upload(attachment, from: source)
+                    guard !Task.isCancelled, self.connectionId == connectionId, inboxStore?.url == store.url else { return }
+                    var staged = item
+                    staged.uploadedAttachment = uploaded
+                    var updated = inbox
+                    updated.outgoing[staged.id] = staged
+                    try saveInbox(updated)
+                    // Persist the upload identity before dispatch so retries send the same message and attachment.
+                    item = staged
+                }
+                item.eventId = try await worker.submitMessage(item)
+                item.state = "sending"
+            }
+        } catch {
+            guard !Task.isCancelled, self.connectionId == connectionId else { return }
+            switch error {
+            case RelayPhoneError.requestRejected(404) where item.eventId != nil:
+                item.state = "unconfirmed"
+                item.terminal = true
+            case RelayPhoneError.requestRejected(let status) where (400..<500).contains(status) && status != 429:
+                item.state = "failed"
+                item.failure = error.localizedDescription
+                item.terminal = true
+            case RelayPhoneError.refused:
+                item.state = "waiting_connection"
+            case RelayPhoneError.attachmentUnavailable, RelayPhoneError.attachmentSize:
+                item.state = "failed"
+                item.failure = error.localizedDescription
+                item.terminal = true
+            default:
+                if item.eventId == nil { item.state = "waiting_connection" }
+            }
+        }
+        guard !Task.isCancelled, self.connectionId == connectionId,
+              item.state != original.state || item.terminal != original.terminal || item.eventId != original.eventId else { return }
+        var updated = inbox
+        updated.outgoing[item.id] = item
+        do {
+            try saveInbox(updated)
+            if item.localAttachment != nil && (item.eventId != nil || item.terminal) {
+                inboxStore?.discardStagedAttachment(item.id)
+            }
+        } catch { return }
+    }
+
+    func answer(_ question: PhoneMessage, text: String, optionId: String, skipped: Bool) -> Bool {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard question.isQuestion, let deliveryId = question.deliveryId, inboxStore != nil,
+              let current = inbox.messages[question.id], current.questionAnswered != true,
+              inbox.pending[question.id] == nil, skipped || !value.isEmpty, value.utf16.count <= 2000 else { return false }
+        let answer = PhoneQuestionAnswer(questionId: deliveryId, optionId: optionId, text: value, skipped: skipped)
+        var updated = inbox
+        updated.pending[question.id] = PhoneInbox.QueuedAnswer(answer: answer)
+        do { try saveInbox(updated) } catch { return false }
+        submitAnswer(question.id)
+        return true
+    }
+
+    func submitAnswer(_ questionId: String) {
+        guard connected, let worker, let answer = inbox.pending[questionId]?.answer,
+              sendingAnswers.insert(questionId).inserted else { return }
+        let account = inboxStore?.url
+        Task {
+            defer { if account == inboxStore?.url { sendingAnswers.remove(questionId) } }
+            do {
+                try await worker.submit(answer)
+                guard account == inboxStore?.url, inbox.pending[questionId]?.answer.clientMessageId == answer.clientMessageId else { return }
+            } catch {
+                guard account == inboxStore?.url, inbox.pending[questionId]?.answer.clientMessageId == answer.clientMessageId else { return }
+                if let urlError = error as? URLError, urlError.code != .appTransportSecurityRequiresSecureConnection { return }
+                if case let RelayPhoneError.requestRejected(status) = error, status >= 500 || status == 429 { return }
+                var updated = inbox
+                updated.pending[questionId]?.failure = error.localizedDescription
+                try? saveInbox(updated)
+                return
+            }
+            var updated = inbox
+            updated.markAnswered(questionId)
+            try? saveInbox(updated)
+        }
+    }
+
+    private func receiveMessages(_ page: PhoneMessagePage) throws {
+        if !page.messages.isEmpty {
+            var updated = inbox
+            updated.merge(page.messages)
+            try saveInbox(updated)
+            startDownloadTask()
+        }
+        for (questionId, pending) in inbox.pending where pending.failure == nil {
+            submitAnswer(questionId)
+        }
+    }
+
+    private func openInbox(address: String, credential: String) throws {
+        let store = try PhoneInboxStore(address: address, credential: credential)
+        guard store.url != inboxStore?.url else { return }
+        inbox = try store.load()
+        inboxStore = store
+        inboxError = nil
+        sendingAnswers.removeAll()
+    }
+
+    private func saveInbox(_ updated: PhoneInbox) throws {
+        do {
+            guard let inboxStore else { throw CocoaError(.fileWriteUnknown) }
+            try inboxStore.save(updated)
+            inbox = updated
+            inboxError = nil
+        } catch {
+            inboxError = "无法保存本机消息与待发队列，请检查手机存储后重试。"
+            throw error
+        }
+    }
+
+    func connect() {
+        guard connection == nil else { return }
+        let address = relayAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        let credential = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = String(deviceName.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
+        do {
+            _ = try PhoneRelayEndpoint(address: address, token: credential, phoneId: PhoneConnectionIdentity.id, secret: "")
+            try openInbox(address: address, credential: credential)
+            try PhoneCredentialStore.save(credential)
+        } catch {
+            status = error.localizedDescription
+            return
+        }
+        UserDefaults.standard.set(address, forKey: "relayAddress")
+        UserDefaults.standard.set(name, forKey: "relayPhoneName")
+        UserDefaults.standard.set(true, forKey: "relayAutoConnect")
+        reconnectOnForeground = true
+        let id = UUID()
+        connectionId = id
+        connecting = true
+        status = "正在连接"
+        connection = Task { [weak self] in
+            await self?.run(id: id, address: address, token: credential, name: name.isEmpty ? "iPhone" : name)
+        }
+    }
+
+    func disconnect() {
+        reconnectOnForeground = false
+        UserDefaults.standard.set(false, forKey: "relayAutoConnect")
+        stopConnection()
+    }
+
+    private func stopConnection() {
+        connectionId = nil
+        connection?.cancel()
+        connection = nil
+        outgoingTask?.cancel()
+        outgoingTask = nil
+        downloadTask?.cancel()
+        downloadTask = nil
+        catalogTask?.cancel()
+        catalogTask = nil
+        catalogLoading = false
+        worker = nil
+        connecting = false
+        connected = false
+        status = "未连接"
+    }
+
+    private func run(id: UUID, address: String, token: String, name: String) async {
+        defer {
+            if connectionId == id { connection = nil; connectionId = nil; connecting = false; connected = false }
+        }
+        var retryDelay = 1
+        while !Task.isCancelled && connectionId == id {
+            do {
+                let endpoint = try PhoneRelayEndpoint(address: address, token: token, phoneId: PhoneConnectionIdentity.id,
+                                                       secret: PhoneConnectionIdentity.secret())
+                let worker = RelayPhoneConnection(endpoint: endpoint, deviceName: name)
+                self.worker = worker
+                try await worker.run(ready: {
+                    guard self.connectionId == id else { return }
+                    retryDelay = 1
+                    self.connecting = false
+                    self.connected = true
+                    self.status = "已连接"
+                    self.startOutgoingTask()
+                    self.startDownloadTask()
+                    self.reloadCatalogs()
+                }, receiveMessages: { page in
+                    guard self.connectionId == id else { return }
+                    try self.receiveMessages(page)
+                }, execute: { request in
+                    await self.locationAccess.execute(request)
+                })
+            } catch {
+                guard !Task.isCancelled, connectionId == id else { return }
+                connected = false
+                outgoingTask?.cancel()
+                downloadTask?.cancel()
+                catalogTask?.cancel()
+                switch error {
+                case RelayPhoneError.refused, RelayPhoneError.unsupportedRelay, RelayPhoneError.credentialStorage:
+                    status = error.localizedDescription
+                    return
+                default:
+                    status = "连接中断，正在重连"
+                    connecting = true
+                    do { try await Task.sleep(for: .seconds(retryDelay)) } catch { return }
+                    retryDelay = min(10, retryDelay * 2)
+                }
+            }
+        }
+    }
+}
+
+@main
+@MainActor
+struct RabiLinkPhoneApp: App {
+    @StateObject private var model = PhoneConnectionModel()
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some Scene {
+        WindowGroup {
+            PhoneHomeScreen(model: model)
+                .task { model.scenePhaseChanged(scenePhase) }
+                .onChange(of: scenePhase) { phase in model.scenePhaseChanged(phase) }
+        }
+    }
+}
