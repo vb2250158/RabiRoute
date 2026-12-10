@@ -1,45 +1,61 @@
-import introClip from "./media/rabi-hero-h3.mp4";
+import introFrames from "./media/rabi-hero-h3.webp";
+
+const introDurationMs = 4460;
 
 export function setupHeroMotion(reducedMotion) {
   const stage = document.querySelector("[data-hero-stage]");
-  const video = stage?.querySelector("[data-hero-clip]");
   const replay = document.querySelector("[data-hero-replay]");
-  if (!video || !replay) return;
+  if (!stage || !replay) return;
 
   let visible = false;
-  let completed = false;
-  video.muted = true;
+  let played = false;
+  let unavailable = false;
+  let motion;
+  let timer;
 
-  function syncPlayback() {
-    replay.hidden = reducedMotion.matches || Boolean(video.error);
-    if (reducedMotion.matches) stage.removeAttribute("data-playing");
-    if (!visible || document.hidden || reducedMotion.matches || completed || video.error) {
-      video.pause();
-      return;
-    }
-    if (!video.getAttribute("src")) video.src = introClip;
-    video.play().catch(error => {
-      if (error.name !== "AbortError") stage.removeAttribute("data-playing");
-    });
+  function canPlay() {
+    return visible && !document.hidden && !reducedMotion.matches && !unavailable;
   }
 
-  video.addEventListener("playing", () => {
-    if (!reducedMotion.matches) stage.setAttribute("data-playing", "");
-  });
-  video.addEventListener("ended", () => {
-    completed = true;
+  function showPoster() {
+    clearTimeout(timer);
+    motion?.remove();
+    motion = undefined;
     stage.removeAttribute("data-playing");
-  });
-  video.addEventListener("error", () => {
-    stage.removeAttribute("data-playing");
-    replay.hidden = true;
-  });
-  replay.addEventListener("click", () => {
-    completed = false;
-    video.currentTime = 0;
-    syncPlayback();
-  });
+  }
 
+  function play() {
+    if (!canPlay()) return;
+    showPoster();
+
+    // Each run gets a fresh image element while reusing the same cached WebP.
+    const image = new Image();
+    image.className = "hero-motion";
+    image.alt = "";
+    motion = image;
+    image.addEventListener("load", () => {
+      if (motion !== image || !canPlay()) return;
+      played = true;
+      stage.append(image);
+      stage.setAttribute("data-playing", "");
+      timer = setTimeout(showPoster, introDurationMs);
+    }, { once: true });
+    image.addEventListener("error", () => {
+      if (motion !== image) return;
+      unavailable = true;
+      showPoster();
+      replay.hidden = true;
+    }, { once: true });
+    image.src = introFrames;
+  }
+
+  function syncPlayback() {
+    replay.hidden = reducedMotion.matches || unavailable;
+    if (!canPlay()) showPoster();
+    else if (!played && !motion) play();
+  }
+
+  replay.addEventListener("click", play);
   new IntersectionObserver(([entry]) => {
     visible = entry.isIntersecting;
     syncPlayback();
