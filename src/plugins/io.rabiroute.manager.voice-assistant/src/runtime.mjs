@@ -396,11 +396,13 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
     queueMicrotask(armWake);
   }
   function armWake() {
-    if (typeof speech.speechRuntimeControl?.openAssistantWake !== 'function' || !wakePublished || closed || !wakeDirty ||
+    if (!wakePublished || closed || !wakeDirty ||
       readOnly() || wakeRetiring || wakeCaptureBusy() || profileCommandBusy || arming) return;
     const revision = wakeCatalogRevision;
     arming = (async () => {
       await residentFlight;
+      // The Speech service port can reject property access while its owner changes.
+      if (typeof speech.speechRuntimeControl?.openAssistantWake !== 'function') return;
       if (!(await connectionSettings()).read().voiceEnabled) return;
       let rows;
       if(wakePersonaAliases)rows=await wakePersonaAliases();
@@ -421,7 +423,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       wake.arm(catalogue.aliases);
     })().catch(error => {
       if (revision===wakeCatalogRevision && !closed) {
-        wakeDirty=false;
+        wakeDirty=error?.status===409;
         wakeError = error.message || 'ASSISTANT_WAKE_CONFIGURATION_REQUIRED';
       }
     }).finally(() => { arming = undefined; if(revision!==wakeCatalogRevision)armWake(); });
@@ -1242,16 +1244,27 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       recordUsage(row,{audioSeconds:result?.duration});
       return {text:result.text, ...mobileProviderObservation({...result,...result.additions})};
     },
-    async selectWorkbenchSearch(allowed = () => true) {
+    async listWorkbenchSearch(allowed = () => true, { automatic = false } = {}) {
       const {modelServices} = await connectionSettings();
       assertCurrent();
-      const configured = modelServices.list().find(row => row.kind === 'search' && row.configured &&
+      const configured = modelServices.list().filter(row => row.kind === 'search' && row.configured &&
         modelServiceInvocation('search', row.provider) === 'search' && allowed('search', 'api:' + row.id));
-      if (configured) return {id: configured.id, provider: configured.provider, kind: 'search'};
+      const services = configured.map(({id, name, provider, kind}) => ({id, name, provider, kind}));
+      if (automatic && services.length) return services;
       const models = (await codexServices.list()).filter(row => allowed('llm', 'api:' + row.id) && allowed('search', 'api:' + row.id));
       assertCurrent();
-      const codex = models.find(row => row.model === 'gpt-6-luna') ?? models.find(row => row.model === 'gpt-6.2-sol');
-      return codex && {id: codex.id, provider: codex.provider, kind: 'llm', model: codex.model};
+      // Preserve the automatic preference and list the same search-capable models for explicit selection.
+      for (const model of ['gpt-6-luna', 'gpt-6.2-sol']) {
+        for (const row of models.filter(row => row.model === model)) {
+          const {id, name, provider, kind} = row;
+          services.push({id, name, provider, kind, model});
+        }
+      }
+      return services;
+    },
+    async selectWorkbenchSearch(allowed) {
+      const [selection] = await this.listWorkbenchSearch(allowed, {automatic:true});
+      return selection;
     },
     async searchWorkbench({selection, query, attribution}, requestSignal) {
       const guard = () => { assertWritable(); requestSignal?.throwIfAborted(); };

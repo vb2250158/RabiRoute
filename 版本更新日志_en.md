@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.190 - 2026-12-10
 
+- Voice Assistant 1.1.88 handles temporary Speech service unavailability during plugin switches so the Manager remains running. Workbench can still read the authorized web search service catalog.
+
 - Core Manager (`io.rabiroute.manager.core`) 0.1.153 makes the route summary on role cards more compact and moves the disabled status beside the role name. Hover to see full Agent names and automation rules.
 
 - Core Manager (`io.rabiroute.manager.core`) 0.1.152 replaces the connection line for disabled routes with a Route disabled status.

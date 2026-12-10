@@ -119,6 +119,22 @@ test('ambiguous aliases cannot activate a persona, and active voice or companion
     await waitFor(()=>aliases.length>0);
     assert.deepEqual(aliases,['夜雨','大肥鱼']);
     assert.equal((await f.owner.state()).hostSettings.wake.conflictingAliases,1);
+    const speechRuntime = f.args.speech.speechRuntimeControl;
+    const openWake = speechRuntime.openAssistantWake;
+    let speechRetiring = true;
+    Object.defineProperty(speechRuntime, 'openAssistantWake', {
+      get() {
+        if (speechRetiring) throw Object.assign(new Error('Speech activation is retiring'), { status: 409 });
+        return openWake;
+      }
+    });
+    f.owner.refreshWakePersonas();
+    await waitFor(async () => (await f.owner.state()).hostSettings.wake.error === 'Speech activation is retiring');
+    const previousWakeStream = wakeStream;
+    speechRetiring = false;
+    f.owner.refreshWakePersonas();
+    await waitFor(() => wakeStream !== previousWakeStream);
+    assert.deepEqual(aliases,['夜雨','大肥鱼']);
     activeCompanion='A';
     wake('大肥鱼',160);
     await delay(80);
