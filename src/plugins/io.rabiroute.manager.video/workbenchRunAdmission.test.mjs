@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -28,7 +29,7 @@ async function fixture(t, transform = run => {
   // A terminal-looking aggregate must not outrank the uncertain original attempt.
   run.state = "completed_with_errors";
   Object.assign(run.attempts.old, { state: "interrupted", uncertain: true, reason: "original_execution_liveness_unknown" });
-}) {
+}, { recoverLocks = false } = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "workbench-admission-"));
   const runtime = { stateRoot: root, workbenchRuntimeRoot: path.join(root, "current"),
     machineId: "test-machine", generation: "current-generation", workbenchBindings: async () => ({
@@ -44,11 +45,15 @@ async function fixture(t, transform = run => {
     return projects.saveCanvas(pid, cid, { ...canvas, workspaceBindingKey: "fixture", variables, graph: { nodes, edges, groups: [] } });
   };
   const oldCanvas = await save(id, project.defaultCanvasId, [settledNode("old", shared)]);
+  const runId = randomUUID();
   let notify, release;
   const launched = new Promise(resolve => { notify = resolve; });
   const exited = new Promise(resolve => { release = resolve; });
   const previous = new WorkbenchRuns({ ...runtime, generation: "old-generation", workbenchRuntimeRoot: path.join(root, "previous"),
-    launchWorkbenchProcess: () => { notify(); return { id: randomUUID(), settled: exited, cancel: async () => release({ exitCode: 0 }) }; } },
+    launchWorkbenchProcess: () => {
+      notify(JSON.parse(readFileSync(previous.file(runId), "utf8")).attempts.old);
+      return { id: randomUUID(), settled: exited, cancel: async () => release({ exitCode: 0 }) };
+    } },
   projects, { jobs: new Map() }, () => {});
   const audit = [];
   const current = new WorkbenchRuns({ ...runtime, queryWorkbenchProcess: () => ({ state: "unknown" }),
@@ -59,8 +64,10 @@ async function fixture(t, transform = run => {
     await Promise.all([previous.close(), current.close()]);
     await fs.rm(root, { recursive: true, force: true });
   });
-  const original = await previous.start(id, oldCanvas.id, { id: randomUUID(), revision: oldCanvas.revision });
-  await launched;
+  const original = await previous.start(id, oldCanvas.id, { id: runId, revision: oldCanvas.revision });
+  const dispatch = await launched;
+  assert.equal(dispatch.localProcessDispatch, "requested");
+  assert.equal(dispatch.leaseId, undefined);
   await previous.writes.get(original.id);
   const old = JSON.parse(await fs.readFile(previous.file(original.id), "utf8"));
   const proof = old.attempts.old;
@@ -72,6 +79,9 @@ async function fixture(t, transform = run => {
   await current.atomic(history, { id: old.id, projectId: old.projectId, canvasId: old.canvasId, state: "succeeded" });
   const malformed = randomUUID();
   await fs.writeFile(current.file(malformed), "{not an attributable run", "utf8");
+  if (recoverLocks) {
+    await fs.cp(path.join(previous.root, "locks"), path.join(current.root, "locks"), { recursive: true });
+  }
   await current.initialize();
   return { current, projects, project, fresh, old, save, history, audit, malformed };
 }
@@ -131,4 +141,45 @@ test("child start shares the admission gate; exact original retirement can remov
   const released = await f.current.start(p, target.id, { id: randomUUID(), revision: (await f.projects.readCanvas(p, target.id)).revision });
   assert.ok(released.resources.includes(shared));
   assert.equal((await f.current.read(f.old.id)).attempts.old.cancellationEvidence.leaseId, old.leaseId);
+});
+
+test("same-machine restart settles a cancelled run that durably stopped before local dispatch", async t => {
+  const f = await fixture(t, run => {
+    run.cancelRequested = true;
+    run.state = "cancelling";
+    run.attempts.old.localProcessDispatch = "preparing";
+    delete run.attempts.old.leaseId;
+  }, { recoverLocks: true });
+  const original = await f.current.read(f.old.id);
+  assert.equal(original.state, "cancelled");
+  assert.equal(original.attempts.old.state, "cancelled");
+  assert.equal(original.attempts.old.reason, "original_local_process_not_dispatched");
+  assert.equal(f.current.admission.hasUnsettled(f.old.id), false);
+  await f.current.admission.assertAvailable([shared]);
+});
+
+test("a durable dispatch request without a lease still holds the original resource", async t => {
+  const f = await fixture(t, run => {
+    run.cancelRequested = true;
+    run.state = "cancelling";
+    delete run.attempts.old.leaseId;
+  }, { recoverLocks: true });
+  const original = await f.current.read(f.old.id);
+  assert.equal(original.state, "cancelling");
+  assert.equal(original.attempts.old.uncertain, true);
+  await assert.rejects(f.current.admission.assertAvailable([shared]), orphan);
+});
+
+test("CLI-backed Agent cancellation also consumes exact local process retirement", async t => {
+  const f = await fixture(t, run => {
+    run.snapshot.graph.nodes[0].kind = "agent";
+    run.snapshot.graph.nodes[0].config = { cli: { provider: "codex" } };
+  });
+  await f.current.cancel(f.old.id);
+  f.current.runtime.queryWorkbenchProcessRetirement = async identity => ({ kind: "host_generation_job_empty",
+    ...identity, hostOperationId: "fixture-cli-host-operation", stoppedAt: new Date().toISOString() });
+  const original = await f.current.refresh(f.old.id);
+  assert.equal(original.state, "cancelled");
+  assert.equal(original.attempts.old.cancellationEvidence.leaseId, f.old.attempts.old.leaseId);
+  await f.current.admission.assertAvailable([shared]);
 });

@@ -391,15 +391,28 @@ export class WorkbenchRuns {
         }
         // The new registry cannot prove the original execution has stopped.
         let changed = false;
+        let confirmedUnstarted = false;
         for (const attempt of liveAttempts(run)) {
           if (attempt.state !== "running" && attempt.state !== "cancelling") continue;
           const node = run.snapshot.graph.nodes.find(node => node.id === attempt.nodeId);
+          if (run.generation !== this.runtime.generation && run.machineId === this.runtime.machineId &&
+              attempt.localProcessDispatch === "preparing" && !attempt.leaseId && !attempt.dispatchStarted && !attempt.uncertain &&
+              (node?.kind === "command" || node?.kind === "agent" && node.config.cli)) {
+            attempt.state = run.cancelRequested ? "cancelled" : "interrupted";
+            attempt.reason = "original_local_process_not_dispatched";
+            attempt.finishedAt = timestamp();
+            confirmedUnstarted = true;
+            changed = true;
+            continue;
+          }
           attempt.state = node?.kind === "agent" && attempt.dispatchStarted ? "waiting_agent" : "interrupted";
           attempt.reason = "original_execution_liveness_unknown";
           if (!run.itemAttempts?.[attempt.nodeId] || attempt.instanceKey !== undefined) attempt.uncertain = true;
           changed = true;
         }
-        if (run.cancelRequested) {
+        if (run.cancelRequested && confirmedUnstarted) {
+          this.summarize(run);
+        } else if (run.cancelRequested) {
           if (run.state === "cancelling" && !changed) continue;
           run.state = "cancelling";
         } else {
@@ -407,6 +420,7 @@ export class WorkbenchRuns {
           run.reason = "original_owner_reconciliation_required";
         }
         await this.persist(run);
+        if (confirmedUnstarted && terminalRuns.has(run.state) && !this.admission.hasUnsettled(run.id)) await this.release(run);
       }catch{signal?.throwIfAborted();this.recordIssues.push({id,scope:"runs",code:"unreadable_record"});}
     }
     signal?.throwIfAborted();
@@ -1364,7 +1378,10 @@ export class WorkbenchRuns {
       if (node.kind === "agent" && !node.config.manualContent && !node.config.cli && !node.config.apiModelId) {
         await this.agent(run,node,attempt); await this.persist(run); continue;
       }
-      attempt.state = "running"; attempt.startedAt = timestamp(); await this.persist(run);
+      attempt.state = "running"; attempt.startedAt = timestamp();
+      if (node.kind === "command" || node.kind === "agent" && node.config.cli && !node.config.manualContent &&
+          !this.runtime.workbenchTextAdapters?.has(node.config.cli.provider)) attempt.localProcessDispatch = "preparing";
+      await this.persist(run);
       if (run.cancelRequested || this.closing) { attempt.state = "cancelled"; continue; }
       await this.log(run, { attemptId: attempt.id, nodeId: node.id, stream: "status", kind: "start", text: this.startLine(node, run) });
       try {
@@ -1738,6 +1755,12 @@ export class WorkbenchRuns {
       const collectionDirectory = node.config.commandArtifactDirectory;
       const before = collectionRoot && await snapshotCommandFiles(run.binding.roots[collectionRoot], collectionDirectory);
       if (run.cancelRequested || this.closing) return;
+      if (attempt.localProcessDispatch === "preparing") {
+        // Only a committed preparation record proves that dispatch did not start.
+        attempt.localProcessDispatch = "requested";
+        await this.persist(run);
+        if (run.cancelRequested || this.closing) return;
+      }
       const handle = this.runtime.launchWorkbenchProcess({ attemptId: attempt.id, executable: tool.executable, argv, cwd, env, timeoutMs, ...(cli && { stdin: cli.prompt }) }, output);
       this.processes.set(attempt.id, handle);
       attempt.leaseId = handle.id;
@@ -2349,7 +2372,8 @@ export class WorkbenchRuns {
       return Boolean(attempt.leaseId && observation.leaseId === attempt.leaseId);
     }
     const processState = observation?.state;
-    if (processState === "running" || node.kind !== "command" || !attempt.leaseId || !attempt.startedAt
+    const localProcess = node.kind === "command" || node.kind === "agent" && node.config.cli;
+    if (processState === "running" || !localProcess || !attempt.leaseId || !attempt.startedAt
       || !run.generation || run.generation === this.runtime.generation || run.machineId !== this.runtime.machineId) return false;
     const identity = { generation: run.generation, machineId: run.machineId, attemptId: attempt.id,
       leaseId: attempt.leaseId, startedAt: attempt.startedAt };
