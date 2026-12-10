@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.192 - 2026-12-10
 
+- The website now shows messages reaching agents on multiple computers, continuing an existing session from another computer, and agents handing work to each other.
+
 - The website maintenance guide now covers the current demos, compatibility-data generation, and the download and deployment workflow.
 
 - Repository tests now exercise the unified Android project for SDK connectivity and wearable lifecycle, and run the shared mobile timeline, composer, and delivery checks.

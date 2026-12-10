@@ -8,11 +8,12 @@ The [website](https://rabiroute.cottongame.com/) introduces common RabiRoute tas
 
 | Scenario | Steps shown |
 | --- | --- |
-| Continue on your phone | Send a message from your phone, hand it to the original Codex chat, then receive the reply on your phone. |
-| Check progress from another device | Select the office PC, open the original chat, and read the latest progress. |
-| Turn steps into a workflow | Add a change list to the Workbench canvas, generate release notes with a text node, and preview the draft. |
+| Phone to multiple PCs | Two phone chats send messages to Codex on the work PC and DSH on the home PC. Each reply returns to its own chat. |
+| Continue from another PC | Open the existing work PC session from the computer at hand, read its history, and type a follow-up. |
+| Agent to agent | Codex hands a review to an existing DSH session, and DSH sends the result back to the original task. |
+| Build a workflow | Add a change list to the Workbench canvas, generate release notes with a text node, and preview the draft. |
 
-Each scenario opens with all steps visible. Switch scenarios with the mouse or keyboard. The play control highlights each step in order and supports pausing and replaying. The demos use examples and link to guides for the actual tasks.
+The first conversation demo plays once as it enters the viewport. It can also be paused, resumed or replayed. Matching chat bubbles and moving signals show delivery and replies in the three chat demos. Reduced-motion mode displays the complete conversation. All demos use sample content and link to the relevant guides.
 
 The hero first shows a still image. When motion is enabled, a WebP animation plays for about 4.5 seconds after the hero comes into view, then returns to the still image. Scrolling away, hiding the browser tab, or enabling reduced motion restores the still image. The same image is used for link previews. See [`hero-motion.js`](../site/hero-motion.js) and [`vite.config.ts`](../site/vite.config.ts).
 

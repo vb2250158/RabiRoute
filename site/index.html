@@ -3,10 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>RabiRoute · 让 Agent 连接我们的一切。</title>
-  <meta name="description" content="把聊天、电脑和模型服务接到你已经在用的 Agent。RabiRoute 可自行托管，采用 MIT 开源协议。">
+  <title>RabiRoute · 让我们的所有 Agent，连接我们的一切。</title>
+  <meta name="description" content="跨电脑续接原来的 Agent 会话，让 Agent 互相投递，并连接聊天、设备和服务。RabiRoute 可自行托管，采用 MIT 开源协议。">
   <meta property="og:title" content="RabiRoute">
-  <meta property="og:description" content="让 Agent 连接我们的一切。">
+  <meta property="og:description" content="让我们的所有 Agent，连接我们的一切。">
   <meta property="og:image" content="https://rabiroute.cottongame.com/hero.webp">
   <meta name="theme-color" content="#10161d">
   <link rel="icon" href="favicon.png" type="image/png">
@@ -37,8 +37,8 @@
       <div class="shell hero-layout">
         <div class="hero-copy">
           <p class="eyebrow" data-copy="license">MIT 开源 · 自托管</p>
-          <h1><span data-copy="headlineFirst">让 Agent 连接</span> <em data-copy="headlineLast">我们的一切。</em></h1>
-          <p class="intro" data-copy="intro">连起你的聊天、电脑与模型服务。换个设备，回到原来的 Agent 会话接着做。</p>
+          <h1><span data-copy="headlineFirst">让我们的所有 Agent，</span> <em data-copy="headlineLast">连接我们的一切。</em></h1>
+          <p class="intro" data-copy="intro">用 RabiRoute 连起你已有的 Agent、聊天、电脑、设备和服务。从手机或电脑接着原会话聊，也能让 Agent 调用这些连接，把任务交给另一个 Agent。</p>
           <div class="actions">
             <a id="windows-download" class="button primary" href="https://github.com/vb2250158/RabiRoute/releases/download/v0.15.175/RabiRoute-0.15.175-windows-x64-setup.exe" data-asset="setup"><span class="download-icon" aria-hidden="true"></span><span data-copy="downloadWindows">下载 Windows 版</span></a>
             <a class="button outline" href="#scenarios"><span class="play-icon" aria-hidden="true"></span><span data-copy="watchDemo">观看演示</span></a>
@@ -58,6 +58,158 @@
     </section>
 
     <!-- 支持的 Agent 端 -->
+    <!-- 场景演示 -->
+    <section class="section scenarios" id="scenarios">
+      <div class="shell">
+        <div class="section-head">
+          <h2 data-copy="scenariosTitle">看看 RabiRoute 怎么用</h2>
+          <p class="section-note" data-copy="scenariosNote">从手机分别给两台电脑发消息，换台电脑继续输入，或者让一个 Agent 把任务交给另一个 Agent。</p>
+        </div>
+
+        <div class="scenario-stage" data-scenario-stage>
+          <div class="scenario-tabs" role="tablist" aria-label="使用场景" data-label="scenarioTabs">
+            <button type="button" role="tab" id="tab-1" aria-controls="panel-1" aria-selected="true" data-scenario="0" data-copy="scenario1Title">手机聊多台电脑</button>
+            <button type="button" role="tab" id="tab-2" aria-controls="panel-2" aria-selected="false" tabindex="-1" data-scenario="1" data-copy="scenario2Title">电脑接着聊</button>
+            <button type="button" role="tab" id="tab-3" aria-controls="panel-3" aria-selected="false" tabindex="-1" data-scenario="2" data-copy="handoffTitle">Agent 之间接力</button>
+            <button type="button" role="tab" id="tab-4" aria-controls="panel-4" aria-selected="false" tabindex="-1" data-scenario="3" data-copy="scenario3Title">把步骤串成流程</button>
+          </div>
+
+          <div class="scenario-tools">
+            <small data-copy="scenarioSample">演示使用示例数据</small>
+            <button type="button" class="scenario-play" data-scenario-play hidden>
+              <span class="scenario-play-icon" aria-hidden="true"></span>
+              <span data-scenario-play-label data-copy="scenarioPlay">播放这段演示</span>
+            </button>
+          </div>
+
+          <article class="scenario-panel" role="tabpanel" id="panel-1" aria-labelledby="tab-1" data-panel="0">
+            <div class="panel-copy">
+              <h3 data-copy="scenario1Headline">一个 RabiLink，两台电脑各做各的</h3>
+              <p data-copy="scenario1Desc">给办公电脑上的 Codex 发测试请求，再给家里电脑上的 DSH 发整理任务。RabiRoute 把两条消息分别送进已绑定的原会话，回复也回到各自的聊天。</p>
+              <a class="text-link" href="https://github.com/vb2250158/RabiRoute/blob/main/docs/user-guide/first-route.md" data-doc="docs/user-guide/first-route" data-copy="scenario1Guide">怎么绑定会话</a>
+            </div>
+            <div class="sync-demo" data-sync-demo>
+              <div class="sync-columns">
+                <div class="sync-heading"><span class="sync-phone" aria-hidden="true"></span><strong>RabiLink</strong><small data-copy="syncPhone">手机</small></div>
+                <div class="sync-router"><img src="./favicon.png" width="24" height="24" alt=""><span>RabiRoute</span></div>
+                <div class="sync-heading"><span class="sync-desktop" aria-hidden="true"></span><strong data-copy="syncAgents">电脑上的原会话</strong></div>
+              </div>
+              <div class="sync-row">
+                <div class="sync-chat sync-conversation">
+                  <h4><span class="sync-dot" aria-hidden="true"></span><span data-copy="syncOffice">办公电脑</span></h4>
+                  <p class="sync-message sync-user" data-reveal="0" data-copy="demoMessage">跑一下登录测试</p>
+                  <p class="sync-message sync-answer" data-reveal="6" data-copy="demoReply">登录测试通过，12/12。</p>
+                </div>
+                <div class="sync-rail" data-send="1" data-return="5" aria-hidden="true"><span></span></div>
+                <div class="sync-chat sync-host">
+                  <h4><span class="sync-dot" aria-hidden="true"></span>Codex <small data-copy="syncOffice">办公电脑</small></h4>
+                  <p class="sync-message sync-user" data-reveal="2" data-copy="demoMessage">跑一下登录测试</p>
+                  <p class="sync-message sync-answer" data-reveal="4" data-copy="demoReply">登录测试通过，12/12。</p>
+                </div>
+              </div>
+              <div class="sync-row sync-secondary">
+                <div class="sync-chat sync-conversation">
+                  <h4><span class="sync-dot" aria-hidden="true"></span><span data-copy="syncHome">家里电脑</span></h4>
+                  <p class="sync-message sync-user" data-reveal="2" data-copy="demoHomeMessage">把这周的改动整理成发布说明</p>
+                  <p class="sync-message sync-answer" data-reveal="8" data-copy="demoHomeReply">发布说明草稿已整理好。</p>
+                </div>
+                <div class="sync-rail" data-send="3" data-return="7" aria-hidden="true"><span></span></div>
+                <div class="sync-chat sync-host">
+                  <h4><span class="sync-dot" aria-hidden="true"></span>DSH <small data-copy="syncHome">家里电脑</small></h4>
+                  <p class="sync-message sync-user" data-reveal="4" data-copy="demoHomeMessage">把这周的改动整理成发布说明</p>
+                  <p class="sync-message sync-answer" data-reveal="6" data-copy="demoHomeReply">发布说明草稿已整理好。</p>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <article class="scenario-panel" role="tabpanel" id="panel-2" aria-labelledby="tab-2" data-panel="1" hidden>
+            <div class="panel-copy">
+              <h3 data-copy="scenario2Headline">换到手边这台电脑，直接接着聊</h3>
+              <p data-copy="scenario2Desc">在 RabiRoute 网页里选中办公电脑和它的 Codex 会话，读完历史记录就能输入下一句。Codex 仍在办公电脑上使用原来的项目和上下文。</p>
+              <a class="text-link" href="https://github.com/vb2250158/RabiRoute/blob/main/docs/user-guide/agents-and-sessions.md" data-doc="docs/user-guide/agents-and-sessions" data-copy="scenario2Guide">查看会话使用指南</a>
+            </div>
+            <div class="sync-demo" data-sync-demo>
+              <div class="sync-columns">
+                <div class="sync-heading"><span class="sync-desktop" aria-hidden="true"></span><strong data-copy="syncHere">当前电脑</strong></div>
+                <div class="sync-router"><img src="./favicon.png" width="24" height="24" alt=""><span>RabiRoute</span></div>
+                <div class="sync-heading"><span class="sync-desktop" aria-hidden="true"></span><strong data-copy="syncOffice">办公电脑</strong></div>
+              </div>
+              <div class="sync-row">
+                <div class="sync-chat sync-conversation">
+                  <h4><span class="sync-dot" aria-hidden="true"></span><span data-copy="syncWeb">RabiRoute 网页</span></h4>
+                  <p class="sync-history" data-copy="syncSelected">办公电脑 · Codex · 登录测试</p>
+                  <p class="sync-message sync-user" data-reveal="0" data-copy="demoDesktopMessage">再跑一下密码重置测试</p>
+                  <p class="sync-message sync-answer" data-reveal="5" data-copy="demoDesktopReply">密码重置测试通过，4/4。</p>
+                </div>
+                <div class="sync-rail" data-send="1" data-return="4" aria-hidden="true"><span></span></div>
+                <div class="sync-chat sync-host">
+                  <h4><span class="sync-dot" aria-hidden="true"></span>Codex <small data-copy="syncOriginal">原会话</small></h4>
+                  <p class="sync-history" data-copy="demoReply">登录测试通过，12/12。</p>
+                  <p class="sync-message sync-user" data-reveal="2" data-copy="demoDesktopMessage">再跑一下密码重置测试</p>
+                  <p class="sync-message sync-answer" data-reveal="3" data-copy="demoDesktopReply">密码重置测试通过，4/4。</p>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <article class="scenario-panel" role="tabpanel" id="panel-3" aria-labelledby="tab-3" data-panel="2" hidden>
+            <div class="panel-copy">
+              <h3 data-copy="handoffHeadline">Agent 也可以找另一个 Agent 帮忙</h3>
+              <p data-copy="handoffDesc">Codex 做完登录修复，把核对发布说明的任务交给 DSH 的原会话。DSH 核对后把结果发回，Codex 在自己的任务里继续收尾。</p>
+              <a class="text-link" href="https://github.com/vb2250158/RabiRoute/blob/main/docs/rabi-agent-interfaces.md" data-doc="docs/rabi-agent-interfaces" data-doc-ja="en" data-copy="handoffGuide">查看 Agent 投递接口</a>
+            </div>
+            <div class="sync-demo" data-sync-demo>
+              <div class="sync-columns">
+                <div class="sync-heading"><span class="sync-desktop" aria-hidden="true"></span><strong data-copy="syncOffice">办公电脑</strong></div>
+                <div class="sync-router"><img src="./favicon.png" width="24" height="24" alt=""><span>RabiRoute</span></div>
+                <div class="sync-heading"><span class="sync-desktop" aria-hidden="true"></span><strong data-copy="syncHome">家里电脑</strong></div>
+              </div>
+              <div class="sync-row">
+                <div class="sync-chat sync-conversation">
+                  <h4><span class="sync-dot" aria-hidden="true"></span>Codex <small data-copy="handoffWork">登录修复</small></h4>
+                  <p class="sync-message sync-user" data-reveal="0" data-copy="handoffMessage">请核对发布说明里的登录修复。</p>
+                  <p class="sync-message sync-answer" data-reveal="5" data-copy="handoffReply">已核对，包含登录和密码重置修复。</p>
+                </div>
+                <div class="sync-rail" data-send="1" data-return="4" aria-hidden="true"><span></span></div>
+                <div class="sync-chat sync-host">
+                  <h4><span class="sync-dot" aria-hidden="true"></span>DSH <small data-copy="handoffNotes">发布说明</small></h4>
+                  <p class="sync-message sync-user" data-reveal="2" data-copy="handoffMessage">请核对发布说明里的登录修复。</p>
+                  <p class="sync-message sync-answer" data-reveal="3" data-copy="handoffReply">已核对，包含登录和密码重置修复。</p>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <article class="scenario-panel" role="tabpanel" id="panel-4" aria-labelledby="tab-4" data-panel="3" hidden>
+            <div class="panel-copy">
+              <h3 data-copy="scenario3Headline">把一份修改清单变成发布说明</h3>
+              <p data-copy="scenario3Desc">在工作台的画布上，把修改清单连到文本生成节点。运行后就在节点里看草稿，下一次发版还能用同一条流程。</p>
+              <a class="text-link" href="https://github.com/vb2250158/RabiRoute/blob/main/docs/workbench-canvas.md" data-doc="docs/workbench-canvas" data-doc-ja="en" data-copy="scenario3Guide">查看工作台操作指南</a>
+            </div>
+            <ol class="scenario-flow" role="list">
+              <li class="scenario-node">
+                <span class="scenario-source" data-copy="inputSource">输入</span>
+                <h4 data-copy="scenario3Step1">放入本次修改清单</h4>
+                <p class="scenario-sample" data-copy="demoInput">新增会话搜索，修复重连问题</p>
+              </li>
+              <li class="scenario-node">
+                <span class="scenario-source" data-copy="textSource">文本生成</span>
+                <h4 data-copy="scenario3Step2">让模型整理成发布说明</h4>
+                <p class="scenario-sample" data-copy="demoPrompt">按新功能、修复两类整理。</p>
+              </li>
+              <li class="scenario-node">
+                <span class="scenario-source" data-copy="outputSource">运行结果</span>
+                <h4 data-copy="scenario3Step3">预览发布说明草稿</h4>
+                <p class="scenario-sample demo-result" data-copy="demoOutput">新功能 · 会话搜索
+修复 · 设备重连</p>
+              </li>
+            </ol>
+          </article>
+        </div>
+      </div>
+    </section>
+
     <section class="section agents" id="agents">
       <div class="shell">
         <div class="agents-head">
@@ -91,108 +243,6 @@
           <p class="list-empty" data-empty hidden data-copy="listEmpty">没有匹配的 Agent 端。</p>
           <ul class="agent-list" data-agent-list></ul>
           <p class="list-source" data-copy="listSource">数据来自仓库的 plugins/profiles/desktop.json 与各适配器清单，数量与列表共用这一份发布数据。</p>
-        </div>
-      </div>
-    </section>
-
-    <!-- 场景演示 -->
-    <section class="section scenarios" id="scenarios">
-      <div class="shell">
-        <div class="section-head">
-          <h2 data-copy="scenariosTitle">看看 RabiRoute 怎么用</h2>
-          <p class="section-note" data-copy="scenariosNote">从手机继续电脑上的任务、换台电脑查进度，或者把修改清单做成发布说明。</p>
-        </div>
-
-        <div class="scenario-stage" data-scenario-stage>
-          <div class="scenario-tabs" role="tablist" aria-label="使用场景" data-label="scenarioTabs">
-            <button type="button" role="tab" id="tab-1" aria-controls="panel-1" aria-selected="true" data-scenario="0" data-copy="scenario1Title">手机接着聊</button>
-            <button type="button" role="tab" id="tab-2" aria-controls="panel-2" aria-selected="false" tabindex="-1" data-scenario="1" data-copy="scenario2Title">换设备看进度</button>
-            <button type="button" role="tab" id="tab-3" aria-controls="panel-3" aria-selected="false" tabindex="-1" data-scenario="2" data-copy="scenario3Title">把步骤串成流程</button>
-          </div>
-
-          <div class="scenario-tools">
-            <small data-copy="scenarioSample">演示使用示例数据</small>
-            <button type="button" class="scenario-play" data-scenario-play hidden>
-              <span class="scenario-play-icon" aria-hidden="true"></span>
-              <span data-scenario-play-label data-copy="scenarioPlay">播放这段演示</span>
-            </button>
-          </div>
-
-          <article class="scenario-panel" role="tabpanel" id="panel-1" aria-labelledby="tab-1" data-panel="0">
-            <div class="panel-copy">
-              <h3 data-copy="scenario1Headline">出门了，电脑上的任务还可以接着做</h3>
-              <p data-copy="scenario1Desc">你的 Codex 已经在电脑上检查构建。绑定会话后，在手机上发下一句，Codex 会沿用刚才的上下文，结果也能在手机上看。</p>
-              <a class="text-link" href="https://github.com/vb2250158/RabiRoute/blob/main/docs/user-guide/first-route.md" data-doc="docs/user-guide/first-route" data-copy="scenario1Guide">怎么绑定会话</a>
-            </div>
-            <ol class="scenario-flow" role="list">
-              <li class="scenario-node">
-                <span class="scenario-source">RabiLink <span data-copy="flowPhone">· 手机</span></span>
-                <h4 data-copy="scenario1Step1">发一条消息</h4>
-                <p class="scenario-sample message-out" data-copy="demoMessage">继续检查刚才的构建</p>
-              </li>
-              <li class="scenario-node">
-                <span class="scenario-source">RabiRoute <span data-copy="flowComputer">· 电脑</span></span>
-                <h4 data-copy="scenario1Step2">交给原来的 Codex 会话</h4>
-                <p class="scenario-sample" data-copy="flowContext">沿用这次构建之前的检查记录</p>
-              </li>
-              <li class="scenario-node">
-                <span class="scenario-source">RabiLink <span data-copy="flowPhone">· 手机</span></span>
-                <h4 data-copy="scenario1Step3">在手机上收到回复</h4>
-                <p class="scenario-sample demo-result" data-copy="demoReply">构建检查完成，0 个错误。</p>
-              </li>
-            </ol>
-          </article>
-
-          <article class="scenario-panel" role="tabpanel" id="panel-2" aria-labelledby="tab-2" data-panel="1" hidden>
-            <div class="panel-copy">
-              <h3 data-copy="scenario2Headline">在另一台电脑上，看原任务做到哪了</h3>
-              <p data-copy="scenario2Desc">两台电脑互联后，从手边这台打开办公电脑上的 Agent 会话，查看它已有的聊天记录和最新回复。</p>
-              <a class="text-link" href="https://github.com/vb2250158/RabiRoute/blob/main/docs/user-guide/agents-and-sessions.md" data-doc="docs/user-guide/agents-and-sessions" data-copy="scenario2Guide">查看会话使用指南</a>
-            </div>
-            <ol class="scenario-flow" role="list">
-              <li class="scenario-node">
-                <span class="scenario-source" data-copy="deviceSource">已连接的设备</span>
-                <h4 data-copy="scenario2Step1">选中办公电脑</h4>
-                <p class="scenario-sample" data-copy="demoDevice">办公电脑 · 在线</p>
-              </li>
-              <li class="scenario-node">
-                <span class="scenario-source" data-copy="sessionSource">办公电脑上的会话</span>
-                <h4 data-copy="scenario2Step2">打开构建检查会话</h4>
-                <p class="scenario-sample" data-copy="demoSession">Codex · 构建检查</p>
-              </li>
-              <li class="scenario-node">
-                <span class="scenario-source" data-copy="historySource">会话记录</span>
-                <h4 data-copy="scenario2Step3">读到最新进展</h4>
-                <p class="scenario-sample demo-result" data-copy="demoProgress">已检查依赖，正在运行测试。</p>
-              </li>
-            </ol>
-          </article>
-
-          <article class="scenario-panel" role="tabpanel" id="panel-3" aria-labelledby="tab-3" data-panel="2" hidden>
-            <div class="panel-copy">
-              <h3 data-copy="scenario3Headline">把一份修改清单变成发布说明</h3>
-              <p data-copy="scenario3Desc">在工作台的画布上，把修改清单连到文本生成节点。运行后就在节点里看草稿，下一次发版还能用同一条流程。</p>
-              <a class="text-link" href="https://github.com/vb2250158/RabiRoute/blob/main/docs/workbench-canvas.md" data-doc="docs/workbench-canvas" data-doc-ja="en" data-copy="scenario3Guide">查看工作台操作指南</a>
-            </div>
-            <ol class="scenario-flow" role="list">
-              <li class="scenario-node">
-                <span class="scenario-source" data-copy="inputSource">输入</span>
-                <h4 data-copy="scenario3Step1">放入本次修改清单</h4>
-                <p class="scenario-sample" data-copy="demoInput">新增会话搜索，修复重连问题</p>
-              </li>
-              <li class="scenario-node">
-                <span class="scenario-source" data-copy="textSource">文本生成</span>
-                <h4 data-copy="scenario3Step2">让模型整理成发布说明</h4>
-                <p class="scenario-sample" data-copy="demoPrompt">按新功能、修复两类整理。</p>
-              </li>
-              <li class="scenario-node">
-                <span class="scenario-source" data-copy="outputSource">运行结果</span>
-                <h4 data-copy="scenario3Step3">预览发布说明草稿</h4>
-                <p class="scenario-sample demo-result" data-copy="demoOutput">新功能 · 会话搜索
-修复 · 设备重连</p>
-              </li>
-            </ol>
-          </article>
         </div>
       </div>
     </section>

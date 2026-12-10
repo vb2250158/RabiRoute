@@ -12,6 +12,7 @@
   --rr-accent-strong: #9ff6ee;
   --rr-on-accent: #081d21;
   --rr-accent-surface: #143741;
+  --rr-sync-secondary: #bdc6ff;
   --rr-hero-light: #102735;
   --rr-verified: #6fdcae;
   --rr-experimental: #ecc56b;
@@ -148,7 +149,7 @@ h2 { font-size: clamp(1.75rem, 3.2vw, 2.8rem); line-height: 1.18; letter-spacing
   border-radius: var(--rr-radius);
   background: var(--rr-surface);
 }
-.scenario-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .4rem; padding: .35rem; border-radius: .85rem; background: var(--rr-canvas); }
+.scenario-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .4rem; padding: .35rem; border-radius: .85rem; background: var(--rr-canvas); }
 .scenario-tabs button {
   min-height: 2.9rem; padding: .5rem .45rem; border: 1px solid transparent; border-radius: .6rem;
   background: transparent; color: var(--rr-muted); cursor: pointer; font-weight: 650; line-height: 1.35;
@@ -185,7 +186,6 @@ h2 { font-size: clamp(1.75rem, 3.2vw, 2.8rem); line-height: 1.18; letter-spacing
   min-height: 3.4rem; padding: .55rem .6rem; border-radius: .45rem; background: var(--rr-subtle);
   color: var(--rr-text); font-size: .83rem; line-height: 1.45; overflow-wrap: anywhere; white-space: pre-line;
 }
-.scenario-sample.message-out { background: var(--rr-accent-surface); color: var(--rr-accent-strong); }
 .scenario-sample.demo-result { color: var(--rr-verified); border-inline-start: 2px solid var(--rr-verified); }
 .scenario-tools { display: flex; flex-wrap: wrap; gap: .55rem 1rem; justify-content: space-between; align-items: center; padding-top: .8rem; color: var(--rr-muted); }
 .scenario-play {
@@ -195,6 +195,58 @@ h2 { font-size: clamp(1.75rem, 3.2vw, 2.8rem); line-height: 1.18; letter-spacing
 .scenario-play:hover { border-color: var(--rr-accent); }
 .scenario-play-icon { width: 0; height: 0; border-style: solid; border-width: .35rem 0 .35rem .56rem; border-color: transparent transparent transparent currentColor; }
 .scenario-play[data-playing="true"] .scenario-play-icon { width: .56rem; height: .7rem; border: 0; border-inline: 2px solid currentColor; }
+
+/* Matching chat bubbles keep their space while a transfer is playing. */
+.sync-demo {
+  --sync-columns: minmax(0, 1fr) clamp(1rem, 6vw, 5.2rem) minmax(0, 1fr);
+  display: grid; gap: .65rem; min-width: 0; padding: clamp(.6rem, 1.65vw, 1.15rem);
+  border: 1px solid var(--rr-border); border-radius: .95rem;
+  background: radial-gradient(ellipse at 50% 0, var(--rr-hero-light), var(--rr-canvas) 78%);
+}
+.sync-columns, .sync-row { display: grid; grid-template-columns: var(--sync-columns); align-items: center; }
+.sync-heading { display: flex; min-width: 0; align-items: center; flex-wrap: wrap; column-gap: .45rem; row-gap: .2rem; }
+.sync-heading strong { font-size: .85rem; line-height: 1.3; overflow-wrap: anywhere; }
+.sync-heading small, .sync-chat small { color: var(--rr-muted); font-size: .72rem; font-weight: 500; }
+.sync-phone, .sync-desktop { display: inline-block; flex: none; border: 1px solid var(--rr-muted); }
+.sync-phone { width: .65rem; height: 1rem; border-radius: .18rem; }
+.sync-desktop { width: .98rem; height: .68rem; border-radius: .1rem; box-shadow: 0 3px 0 -1px var(--rr-muted); }
+.sync-router { display: grid; justify-items: center; gap: .13rem; color: var(--rr-muted); font-size: .63rem; }
+.sync-router img { width: 1.45rem; height: 1.45rem; object-fit: contain; }
+.sync-row { --sync-color: var(--rr-accent); }
+.sync-row.sync-secondary { --sync-color: var(--rr-sync-secondary); }
+.sync-chat {
+  display: grid; align-self: stretch; align-content: start; gap: .45rem;
+  min-width: 0; padding: .65rem; border: 1px solid var(--rr-border); border-radius: .7rem; background: var(--rr-surface);
+}
+.sync-chat h4 {
+  display: flex; align-items: baseline; gap: .3rem .4rem; flex-wrap: wrap;
+  margin: 0; padding-bottom: .45rem; border-bottom: 1px solid var(--rr-border-soft);
+  font-size: .82rem; line-height: 1.3; color: var(--rr-heading);
+}
+.sync-dot { align-self: center; flex: none; width: .4rem; height: .4rem; border-radius: 50%; background: var(--sync-color); }
+.sync-history { color: var(--rr-muted); font-size: .7rem; line-height: 1.4; }
+.sync-message {
+  width: fit-content; max-width: 100%; padding: .36rem .52rem; border-radius: .45rem;
+  line-height: 1.4; font-size: .84rem; overflow-wrap: anywhere; transition: opacity .2s ease;
+}
+.sync-user { justify-self: end; background: color-mix(in srgb, var(--sync-color) 17%, var(--rr-canvas)); color: var(--rr-heading); }
+.sync-answer { background: var(--rr-canvas); color: var(--sync-color); }
+.sync-unseen { visibility: hidden; opacity: 0; }
+.sync-rail { position: relative; height: 2px; width: 100%; background: color-mix(in srgb, var(--sync-color) 42%, var(--rr-border-soft)); }
+.sync-rail > span { position: absolute; inset: -.85rem 0; overflow: hidden; pointer-events: none; }
+.sync-rail > span::after {
+  content: ""; position: absolute; top: 50%; left: 0; width: .8rem; height: .45rem;
+  translate: -50% -50%; border-radius: 999px; background: var(--sync-color);
+  box-shadow: 0 0 .75rem var(--sync-color); opacity: 0;
+}
+.sync-rail.is-sending > span::after, .sync-rail.is-returning > span::after { animation: sync-packet .78s ease-in-out both paused; }
+.sync-rail.is-returning > span::after { animation-direction: reverse; }
+.sync-demo[data-playing="true"] .sync-rail > span::after { animation-play-state: running; }
+@keyframes sync-packet {
+  0% { left: 0; opacity: 0; }
+  18%, 76% { opacity: 1; }
+  100% { left: 100%; opacity: 0; }
+}
 
 /* 下载 */
 .download-section { background: var(--rr-surface); border-block: 1px solid var(--rr-border); }
@@ -231,7 +283,15 @@ h2 { font-size: clamp(1.75rem, 3.2vw, 2.8rem); line-height: 1.18; letter-spacing
   .hero-layout { padding-top: 2.75rem; }
   .hero-art { margin-inline: -1rem; }
   .agent-row { grid-template-columns: 1fr 1fr; grid-template-areas: "name name" "version status" "host session" "release release"; gap: .45rem .8rem; }
+  .scenario-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .scenario-tabs button { font-size: .825rem; }
+  .sync-demo { --sync-columns: minmax(0, 1fr) 1.4rem minmax(0, 1fr); }
+  .sync-router span { display: none; }
+  .sync-router img { width: 1.15rem; height: 1.15rem; }
+  .sync-heading { min-height: 2rem; }
+  .sync-heading strong, .sync-message { font-size: .76rem; }
+  .sync-chat { padding: .4rem; }
+  .sync-message { padding: .3rem .38rem; }
   .scenario-flow { grid-template-columns: 1fr; gap: 1rem; }
   .scenario-node { min-height: 0; gap: .4rem; padding: .7rem .8rem; }
   .scenario-node:not(:last-child)::after { top: calc(100% + .29rem); left: calc(50% - .24rem); translate: none; rotate: 135deg; }

@@ -305,47 +305,77 @@ function setupAgentList() {
 
 /* ---------- 场景演示 ---------- */
 
+const TRANSFER_MS = 820;
+const MESSAGE_MS = 1150;
 const SCENARIO_STEP_MS = 2300;
 const scenarioTabs = [...document.querySelectorAll("[data-scenario]")];
 const scenarioPanels = [...document.querySelectorAll("[data-panel]")];
 const scenarioPlay = document.querySelector("[data-scenario-play]");
 const scenarioPlayLabel = document.querySelector("[data-scenario-play-label]");
+const scenarioScenes = scenarioPanels.map(panel => {
+  const demo = panel.querySelector("[data-sync-demo]");
+  const messages = [...panel.querySelectorAll("[data-reveal]")];
+  const cards = [...panel.querySelectorAll(".scenario-node")];
+  const tracks = [...panel.querySelectorAll("[data-send][data-return]")];
+  const steps = demo ? 1 + Math.max(...messages.map(message => Number(message.dataset.reveal))) : cards.length;
+  return { demo, messages, cards, tracks, steps };
+});
 let scenarioIndex = 0;
 let scenarioStep = -1;
 let scenarioTimer = null;
-
-function activeScenarioNodes() {
-  return [...scenarioPanels[scenarioIndex].querySelectorAll(".scenario-node")];
-}
+let scenarioDeadline = 0;
+let scenarioRemaining = 0;
+let scenarioIntroObserver;
 
 function renderScenarioPlayback() {
-  const nodes = activeScenarioNodes();
-  for (const [index, node] of nodes.entries()) {
-    node.classList.toggle("is-current", index === scenarioStep || (scenarioStep === nodes.length && index === nodes.length - 1));
+  const { demo, messages, cards, tracks, steps } = scenarioScenes[scenarioIndex];
+  for (const [index, card] of cards.entries()) {
+    card.classList.toggle("is-current", index === Math.min(scenarioStep, steps - 1));
   }
 
   const playing = scenarioTimer !== null;
-  const label = playing ? "pause" : scenarioStep === nodes.length ? "replay" : scenarioStep >= 0 ? "play" : "scenarioPlay";
+  if (demo) {
+    demo.dataset.playing = String(playing);
+    for (const message of messages) {
+      message.classList.toggle("sync-unseen", scenarioStep >= 0 && Number(message.dataset.reveal) > scenarioStep);
+    }
+    for (const track of tracks) {
+      track.classList.toggle("is-sending", Number(track.dataset.send) === scenarioStep);
+      track.classList.toggle("is-returning", Number(track.dataset.return) === scenarioStep);
+    }
+  }
+  const label = playing ? "pause" : scenarioStep === steps ? "replay" : scenarioStep >= 0 ? "play" : "scenarioPlay";
   scenarioPlay.dataset.playing = String(playing);
   scenarioPlayLabel.textContent = translate(label);
 }
 
 function stopScenarioPlayback() {
+  if (scenarioTimer === null) return;
+  scenarioRemaining = Math.max(0, scenarioDeadline - performance.now());
   clearTimeout(scenarioTimer);
   scenarioTimer = null;
+}
+
+function scheduleScenarioPlayback() {
+  scenarioDeadline = performance.now() + scenarioRemaining;
+  scenarioTimer = setTimeout(advanceScenario, scenarioRemaining);
 }
 
 function advanceScenario() {
   scenarioTimer = null;
   scenarioStep += 1;
-  if (scenarioStep < activeScenarioNodes().length) {
-    scenarioTimer = setTimeout(advanceScenario, SCENARIO_STEP_MS);
+  const { demo, tracks, steps } = scenarioScenes[scenarioIndex];
+  if (scenarioStep < steps) {
+    const transfer = tracks.some(track => Number(track.dataset.send) === scenarioStep || Number(track.dataset.return) === scenarioStep);
+    scenarioRemaining = transfer ? TRANSFER_MS : demo ? MESSAGE_MS : SCENARIO_STEP_MS;
+    scheduleScenarioPlayback();
   }
   renderScenarioPlayback();
 }
 
 function selectScenario(index) {
   if (index === scenarioIndex) return;
+  scenarioIntroObserver?.disconnect();
   stopScenarioPlayback();
   scenarioTabs[scenarioIndex].setAttribute("aria-selected", "false");
   scenarioTabs[scenarioIndex].tabIndex = -1;
@@ -380,11 +410,12 @@ function setupScenarios() {
 
   scenarioPlay.hidden = false;
   scenarioPlay.addEventListener("click", () => {
+    scenarioIntroObserver?.disconnect();
     if (scenarioTimer !== null) {
       stopScenarioPlayback();
       renderScenarioPlayback();
-    } else if (scenarioStep >= 0 && scenarioStep < activeScenarioNodes().length) {
-      scenarioTimer = setTimeout(advanceScenario, SCENARIO_STEP_MS);
+    } else if (scenarioStep >= 0 && scenarioStep < scenarioScenes[scenarioIndex].steps) {
+      scheduleScenarioPlayback();
       renderScenarioPlayback();
     } else {
       scenarioStep = -1;
@@ -398,6 +429,21 @@ function setupScenarios() {
       renderScenarioPlayback();
     }
   });
+  scenarioIntroObserver = new IntersectionObserver(([entry]) => {
+    if (entry.intersectionRatio < .45 || document.hidden || reducedMotion.matches) return;
+    scenarioIntroObserver.disconnect();
+    advanceScenario();
+  }, { threshold: .45 });
+  scenarioIntroObserver.observe(scenarioScenes[0].demo);
+
+  reducedMotion.addEventListener("change", () => {
+    if (!reducedMotion.matches) return;
+    scenarioIntroObserver.disconnect();
+    stopScenarioPlayback();
+    scenarioStep = -1;
+    renderScenarioPlayback();
+  });
+
   renderScenarioPlayback();
 }
 
