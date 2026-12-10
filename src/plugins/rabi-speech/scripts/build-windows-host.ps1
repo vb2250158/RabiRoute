@@ -14,10 +14,11 @@ $repo = if ($ApplicationRoot -and $ApplicationRoot.Trim()) {
 $buildDeps = Join-Path $root ".builddeps"
 $runtime = Join-Path $root "runtime"
 $entry = Join-Path $PSScriptRoot "windows_host.py"
+$probeConfig = Join-Path $root "config.example.json"
 $patcher = Join-Path $repo "scripts\lib\patch-windows-executable.py"
 $icon = Join-Path $repo "assets\rabiroute-icon.ico"
 
-foreach ($required in @($entry, $patcher, $icon)) {
+foreach ($required in @($entry, $probeConfig, $patcher, $icon)) {
   if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
     throw "RabiSpeech Windows host build input is missing: $required. Pass -ApplicationRoot <RabiRoute source or SDK tools root>."
   }
@@ -35,10 +36,13 @@ $previousPythonHome = $env:PYTHONHOME
 $previousPath = $env:PATH
 $previousDependenciesRoot = $env:RABISPEECH_DEPS_ROOT
 $previousServiceRoot = $env:RABISPEECH_ROOT
-$dependenciesRoot = if ($previousDependenciesRoot) {
+$previousConfig = $env:RABISPEECH_CONFIG
+$probeDependenciesRoot = if ($previousDependenciesRoot) {
   [IO.Path]::GetFullPath($previousDependenciesRoot)
 } else {
-  Join-Path $root ".deps"
+  $installedDependencies = Join-Path $root ".deps"
+  # Source release builds install the launcher before the runtime dependencies.
+  if (Test-Path -LiteralPath $installedDependencies) { $installedDependencies } else { $buildDeps }
 }
 try {
   $env:PYTHONPATH = $buildDeps + $(if ($previousPythonPath) { ";$previousPythonPath" } else { "" })
@@ -66,12 +70,17 @@ try {
   $env:PYTHONHOME = $pythonHome
   $env:PATH = "$pythonHome;$previousPath"
   $env:RABISPEECH_ROOT = $root
-  $env:RABISPEECH_DEPS_ROOT = $dependenciesRoot
-  $probe = & $hostExe $entry --probe | ConvertFrom-Json
+  $env:RABISPEECH_DEPS_ROOT = $probeDependenciesRoot
+  $env:RABISPEECH_CONFIG = $probeConfig
+  $probeOutput = & $hostExe $entry --probe
+  if ($LASTEXITCODE -ne 0 -or -not $probeOutput) {
+    throw "RabiSpeech Windows host probe did not return runtime information (exit $LASTEXITCODE)."
+  }
+  $probe = $probeOutput | ConvertFrom-Json
   if ([IO.Path]::GetFullPath([string]$probe.service_root) -ne $root) {
     throw "RabiSpeech Windows host probe resolved the wrong runtime root."
   }
-  if ([IO.Path]::GetFullPath([string]$probe.dependencies) -ne $dependenciesRoot) {
+  if ([IO.Path]::GetFullPath([string]$probe.dependencies) -ne $probeDependenciesRoot) {
     throw "RabiSpeech Windows host probe resolved the wrong dependencies root."
   }
 } finally {
@@ -80,6 +89,7 @@ try {
   $env:PATH = $previousPath
   $env:RABISPEECH_DEPS_ROOT = $previousDependenciesRoot
   $env:RABISPEECH_ROOT = $previousServiceRoot
+  $env:RABISPEECH_CONFIG = $previousConfig
 }
 
 $hostExe = Join-Path $runtime "RabiSpeech.exe"

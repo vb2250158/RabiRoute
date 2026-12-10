@@ -148,6 +148,54 @@ def run_powershell(script: Path, args: list[str], environment: dict[str, str]) -
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+@pytest.mark.skipif(os.name != "nt", reason="requires the Windows Python launcher")
+def test_release_build_probes_clean_source_without_runtime_dependencies(tmp_path: Path) -> None:
+    launcher = shutil.which("py.exe")
+    if not launcher or subprocess.run([launcher, "-3.10", "-V"], capture_output=True, timeout=10).returncode:
+        pytest.skip("Python 3.10 is required for the default Windows host build")
+
+    repository = SCRIPT.parents[4]
+    plugin = tmp_path / "src" / "plugins" / "rabi-speech"
+    for relative in (
+        "src/plugins/rabi-speech/scripts/build-windows-host.ps1",
+        "src/plugins/rabi-speech/scripts/windows_host.py",
+        "src/plugins/rabi-speech/config.example.json",
+        "assets/rabiroute-icon.ico",
+    ):
+        target = tmp_path / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(repository / relative, target)
+
+    patcher = tmp_path / "scripts" / "lib" / "patch-windows-executable.py"
+    patcher.parent.mkdir(parents=True)
+    patcher.write_text(
+        "import shutil, sys\n"
+        "shutil.copyfile(sys.argv[sys.argv.index('--source') + 1], "
+        "sys.argv[sys.argv.index('--destination') + 1])\n",
+        encoding="utf-8",
+    )
+    build_dependencies = plugin / ".builddeps"
+    build_dependencies.mkdir()
+    # The builder only checks for this package. Keep the real executable probe offline.
+    (build_dependencies / "PyInstaller.py").touch()
+    user_config = tmp_path / "user-data" / "config.json"
+    user_config.parent.mkdir()
+    user_config.write_text("not a build input", encoding="utf-8")
+    environment = {
+        key: os.environ[key]
+        for key in ("PATHEXT", "SystemRoot", "WINDIR", "USERPROFILE", "LOCALAPPDATA", "TEMP", "TMP")
+        if key in os.environ
+    }
+    environment["PATH"] = os.pathsep.join((str(Path(launcher).parent), os.environ.get("PATH", "")))
+    environment["RABISPEECH_CONFIG"] = str(user_config)
+
+    run_powershell(plugin / "scripts" / "build-windows-host.ps1", [], environment)
+
+    assert (plugin / "runtime" / "RabiSpeech.exe").is_file()
+    assert not (plugin / ".deps").exists()
+    assert user_config.read_text(encoding="utf-8") == "not a build input"
+
+
 @pytest.mark.parametrize("external_dependencies", [False, True])
 def test_installer_writes_requested_dependencies_and_passes_them_to_host_builder(
     tmp_path: Path, external_dependencies: bool

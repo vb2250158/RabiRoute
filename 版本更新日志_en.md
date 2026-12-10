@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.190 - 2026-12-10
 
+- RabiSpeech (`rabi-speech`) 0.1.10 fixes the Windows launcher self-check when building from clean source. The check uses the bundled sample configuration, supports builds before runtime dependencies are installed, and validates dependency directories explicitly supplied by installers.
+
 - Apply joint Android and iOS version checks to the unified mobile shared resource directory. Other code in the shared directory keeps its existing ownership checks.
 
 - Add the unified RabiLink mobile source candidate. Android 0.3.97-dev shares the conversation, chat, and Agent question pages, including verified retries of the original answer. iOS uses the same pages, with recording and attachments awaiting device acceptance.
