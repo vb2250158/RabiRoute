@@ -157,6 +157,36 @@ test("relay stores mobile chat attachments per application and requires authenti
     assert.equal(preferenceTask.preferenceKind, "proactivity");
     assert.equal(preferenceTask.preferenceValue, "balanced");
     assert.equal(preferenceTask.explicitPreference, true);
+
+    const mediaInput = {
+      type: "rabilink.message", deliveryMode: "direct", source: "rabilink-phone-chat",
+      sourceDeviceKind: "phone", sourceDeviceId: "phone-owner", sessionId: "phone-owner",
+      routeProfileId: "route-companion", clientMessageId: "phone-text-cf865928-285a-4283-8587-3654eeb8f02c",
+      channelType: "chat", transport: "phone-chat-backend", text: "手机发送的媒体消息",
+      capturedAt: 1796832000000, attachments: [arbitraryAttachment],
+    };
+    const sendMedia = (body) => fetch(`${baseUrl}/api/rabilink/devices/input`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-rabilink-token": ownerToken,
+        "x-rabilink-portable-target": "pc-media", "x-rabilink-expected-worker-id": "pc-media" },
+      body: JSON.stringify(body),
+    });
+    const submitted = await sendMedia(mediaInput);
+    assert.equal(submitted.status, 202);
+    const { eventId } = await submitted.json();
+    const repeated = await sendMedia(mediaInput);
+    assert.equal(repeated.status, 202);
+    assert.equal((await repeated.json()).eventId, eventId);
+    assert.equal((await sendMedia({ ...mediaInput, attachments: [attachment] })).status, 409);
+    const mediaClaim = await fetch(`${baseUrl}/worker/tasks?taskFormat=opaque-v1&deviceId=pc-media&deviceGuid=guid-media&deviceName=Media%20PC&waitMs=0`, {
+      headers: { "x-rabilink-token": ownerToken },
+    });
+    assert.equal(mediaClaim.status, 200);
+    const mediaTasks = (await mediaClaim.json()).tasks;
+    assert.equal(mediaTasks.length, 1);
+    assert.equal(mediaTasks[0].id, eventId);
+    assert.deepEqual(mediaTasks[0].raw, mediaInput);
+
     const attachmentOnly = await fetch(`${baseUrl}/worker/messages`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-rabilink-token": ownerToken },
