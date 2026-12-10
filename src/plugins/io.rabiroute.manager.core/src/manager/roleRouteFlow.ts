@@ -1,14 +1,12 @@
-import { messageAdapterPolicyFor, normalizeMessageAdapters } from "@shared/gatewayConfigModel";
+import { messageAdapterPolicyFor, normalizeMessageAdapters, type GatewayDefinition } from "@rabiroute/host-api/shared/gatewayConfigModel";
 import {
   configuredRouteAgentTarget,
   isRouteAgentTargetEnabled,
   normalizeRouteAgentTargets
-} from "@shared/routeAgentTargets";
-import type { AgentAdapterType } from "@shared/agentAdapterCapabilities";
-import { defaultAgentRecipients } from "@shared/agentDeliveryTarget";
-import type { MessageEndpointType } from "@shared/messageEndpointTypes";
-import { isNonMessageEndpoint } from "../../../../../ribiwebgui/src/utils/gatewayHelpers";
-import type { GatewayDefinition } from "../../../../../ribiwebgui/src/types";
+} from "@rabiroute/host-api/shared/routeAgentTargets";
+import type { AgentAdapterType } from "@rabiroute/host-api/shared/agentAdapterCapabilities";
+import { defaultAgentRecipients } from "@rabiroute/host-api/shared/agentDeliveryTarget";
+import type { MessageEndpointType } from "@rabiroute/host-api/shared/messageEndpointTypes";
 
 /**
  * One Route drawn as a single line on its role card: message endpoints → primary Agent.
@@ -25,6 +23,7 @@ export type RouteFlow = Readonly<{
   inputsPaused: boolean;
   routeDisabled: boolean;
   agent: RouteFlowAgent | null;
+  automationNames?: readonly string[];
 }>;
 
 type FlowGateway = Pick<GatewayDefinition,
@@ -38,21 +37,17 @@ type FlowGateway = Pick<GatewayDefinition,
  */
 function configuredEndpoints(gateway: GatewayDefinition): MessageEndpointType[] {
   const configured = Array.isArray(gateway.messageAdapters) ? gateway.messageAdapters : [gateway.messageAdapterType || "napcat"];
-  return normalizeMessageAdapters(configured).filter(type => type !== "rolePanel" && !isNonMessageEndpoint(type));
+  return normalizeMessageAdapters(configured).filter(type => type !== "rolePanel" && type !== "wearable" && type !== "remoteAgent");
 }
 
-function automationInput(gateway: GatewayDefinition): RouteFlowEndpoint | undefined {
+function primaryAutomations(gateway: GatewayDefinition) {
   const primaryRecipients = new Set((gateway.agentRecipients ?? defaultAgentRecipients())
     .filter(recipient => recipient.executor === "primary").map(recipient => recipient.id));
-  const rules = (gateway.automationRules ?? []).filter(rule => {
+  return (gateway.automationRules ?? []).filter(rule => {
     const target = rule.action.type === "deliver_agent" ? rule.action.target : undefined;
-    return target?.kind === "recipient" && primaryRecipients.has(target.recipientId)
-      && (!rule.sourceRouteIds?.length || rule.sourceRouteIds.includes(gateway.id));
+    if (rule.sourceRouteIds?.length && !rule.sourceRouteIds.includes(gateway.id)) return false;
+    return target?.kind === "recipient" && primaryRecipients.has(target.recipientId);
   });
-  if (!rules.length) return undefined;
-  const paused = rules.every(rule => rule.enabled === false
-    || (rule.trigger.type === "schedule" && rule.trigger.schedule.enabled === false));
-  return { type: "automation", paused };
 }
 
 const localSessionNames: Readonly<Partial<Record<AgentAdapterType, keyof FlowGateway>>> = {
@@ -89,13 +84,18 @@ export function routeFlow(gateway: GatewayDefinition): RouteFlow {
     type,
     paused: disabledEndpoints.has(type) || !messageAdapterPolicyFor(gateway, type).inputEnabled
   }));
-  const automation = automationInput(gateway);
-  if (automation) endpoints.push(automation);
+  const automations = primaryAutomations(gateway);
+  if (automations.length) endpoints.push({
+    type: "automation",
+    paused: automations.every(rule => rule.enabled === false
+      || (rule.trigger.type === "schedule" && rule.trigger.schedule.enabled === false))
+  });
   return {
     routeId: gateway.id,
     endpoints,
     inputsPaused: gateway.messageInputsDisabled === true || (gateway.messageAdapters ?? [gateway.messageAdapterType]).includes("disabled"),
     routeDisabled: gateway.enabled === false,
-    agent: routeFlowAgent(gateway)
+    agent: routeFlowAgent(gateway),
+    ...(automations.length ? { automationNames: automations.map(rule => rule.name?.trim() || rule.id) } : {})
   };
 }

@@ -3,7 +3,7 @@ import fs from "node:fs";
 import test from "node:test";
 import type { GatewayDefinition, PersonaAutomationRuleDefinition } from "../src/types";
 import { remoteAgentTargetKey } from "../../src/shared/routeAgentTargets";
-import { routeFlow, routeFlowAgent } from "../../src/plugins/io.rabiroute.manager.core/web/pages/routeFlow";
+import { routeFlow, routeFlowAgent } from "../../src/plugins/io.rabiroute.manager.core/src/manager/roleRouteFlow";
 import { routeFlowTranslations } from "../../src/plugins/io.rabiroute.manager.core/web/routeFlowTranslations";
 
 const overviewSource = fs.readFileSync(new URL("../../src/plugins/io.rabiroute.manager.core/web/pages/OverviewPage.vue", import.meta.url), "utf8");

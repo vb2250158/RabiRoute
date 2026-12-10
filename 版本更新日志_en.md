@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.190 - 2026-12-10
 
+- Core Manager (`io.rabiroute.manager.core`) 0.1.151 shows remote message inputs and automation that delivers to the primary Agent on role cards. Hover to see rule names. The Manager keeps a local file cache of remote route summaries and refreshes it in the background.
+
 - The RabiRoute website follows the browser's language preferences for Simplified Chinese, English, and Japanese and offers Windows downloads. It shares the refreshed account interface, display name, and avatar with PC Web.
 
 - Usage Statistics (`io.rabiroute.manager.agent-usage`) 0.1.3 adds a sidebar page with daily line charts, collection coverage, and CSV export. Filter locally recorded token and request counts by computer, agent, model, and date.

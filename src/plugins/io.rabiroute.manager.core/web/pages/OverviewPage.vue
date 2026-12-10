@@ -8,7 +8,8 @@ import PersonaAvatar from "../../../../../ribiwebgui/src/components/PersonaAvata
 import AgentAvatar from "../../../../../ribiwebgui/src/components/AgentAvatar.vue";
 import MessageConnectorIcon from "../../../io.rabiroute.manager.message-adapter-control/web/components/MessageConnectorIcon.vue";
 import { agentAvatarPresentation } from "../../../../../ribiwebgui/src/agentAdapters/agentAvatarPresentation";
-import { routeFlow, type RouteFlow } from "./routeFlow";
+import { routeFlow, type RouteFlow } from "../../src/manager/roleRouteFlow";
+import type { PeerRoleOverview } from "../../src/manager/peerRoleOverviews";
 import { messageEndpointCatalog } from "../../../../../ribiwebgui/src/messageEndpoints/messageEndpointCatalog";
 import { registerPageSaveAction } from "../../../../../ribiwebgui/src/pageSaveAction";
 import { pluginCatalogStore } from "../../../../../ribiwebgui/src/pluginCatalogStore";
@@ -19,7 +20,8 @@ import { adapterLabel, gatewayAdapterTypes } from "../../../../../ribiwebgui/src
 import { personaSourceKey } from "../../../io.rabiroute.manager.persona/web/persona/personaSourcePresentation";
 import { RemotePersonaReadError, remotePersonaClient, type PersonaSourceDevice } from "../../../io.rabiroute.manager.persona/web/persona/remotePersonaReference";
 import { getTimeoutMs } from "../../../../../ribiwebgui/src/timeoutSettingsClient";
-import { readPreview, writePreview } from "../../../../../ribiwebgui/src/readPreviewCache";
+import { previewAccessDenied, readPreview, writePreview } from "../../../../../ribiwebgui/src/readPreviewCache";
+import { roleRequest } from "../../../../../ribiwebgui/src/roleConfigurationClient";
 
 const store = useGatewayStore();
 const roles = useRoleStore();
@@ -29,12 +31,13 @@ const cachedDevices = ref<Pick<PersonaSourceDevice, "deviceId" | "name">[]>(read
 const devices = ref<PersonaSourceDevice[]>([]);
 const devicesLoading = ref(false);
 const devicesError = ref("");
+const peerOverviews = ref(new Map<string, { routes: Map<string, RouteFlow[]>; stale: boolean }>());
 let discovery: AbortController | undefined;
 const gatewayActionId = ref("");
 const gatewayActionError = ref("");
 const deletingGatewayId = ref("");
 
-type RoleCard = { key: string; role?: RoleSummary; routes: GatewayDefinition[] };
+type RoleCard = { key: string; role?: RoleSummary; routes: GatewayDefinition[]; peerFlows?: readonly RouteFlow[] };
 
 const computers = computed(() => {
   const name = store.meta.rabiName?.trim() || store.meta.computerName?.trim();
@@ -58,8 +61,11 @@ const computers = computed(() => {
 const groups = computed(() => {
   const computerGroups = computers.value.map(computer => {
     const catalog = roles.catalogFor(computer.source);
-    const cards: RoleCard[] = computer.trusted ? catalog.items.map(role => ({ key: role.roleId, role, routes: [] })) : [];
-    return { ...computer, catalog, cards, byRoleId: new Map(cards.map(card => [card.key, card])) };
+    const overview = peerOverviews.value.get(computer.source);
+    const cards: RoleCard[] = computer.trusted ? catalog.items.map(role => ({
+      key: role.roleId, role, routes: [], peerFlows: overview?.routes.get(role.roleId)
+    })) : [];
+    return { ...computer, catalog, cards, overviewStale: overview?.stale, byRoleId: new Map(cards.map(card => [card.key, card])) };
   });
   const bySource = new Map(computerGroups.map(group => [group.source, group]));
   const otherRoutes: RoleCard[] = [];
@@ -73,7 +79,7 @@ const groups = computed(() => {
     }
   }
   return [...computerGroups, ...(otherRoutes.length ? [{
-    source: null, title: t("其他路由"), unavailable: "", catalog: null, cards: otherRoutes
+    source: null, title: t("其他路由"), unavailable: "", catalog: null, overviewStale: false, cards: otherRoutes
   }] : [])];
 });
 
@@ -102,8 +108,11 @@ function agentTitle(provider: string): string {
 }
 
 /** Each Route on a role card reads as one line: where messages come from → who handles them. */
-function flowsFor(card: RoleCard): RouteFlow[] {
-  return card.routes.map(routeFlow);
+function flowsFor(card: RoleCard): Array<{ key: string; flow: RouteFlow }> {
+  return [
+    ...card.routes.map(route => ({ key: `local:${route.id}`, flow: routeFlow(route) })),
+    ...(card.peerFlows ?? []).map(flow => ({ key: `peer:${flow.routeId}`, flow }))
+  ];
 }
 
 function agentTooltip(agent: NonNullable<RouteFlow["agent"]>): string {
@@ -124,12 +133,59 @@ function flowLabel(flow: RouteFlow): string {
   return [`${from} → ${to}`, ...flowStatuses(flow).map(status => t(status))].join(" · ");
 }
 
-function loadComputer(source: string, force: boolean, signal?: AbortSignal): Promise<void> {
-  const remoteSignal = signal && AbortSignal.any([signal, AbortSignal.timeout(getTimeoutMs("webgui.persona.remote", 25000))]);
+function flowInputTooltip(flow: RouteFlow, item: RouteFlow["endpoints"][number]): string {
+  const name = endpointTitle(item.type);
+  const status = item.paused ? ` · ${t("已暂停接收")}` : "";
+  const names = item.type === "automation" ? flow.automationNames : undefined;
+  return names?.length ? `${name}${status}\n${names.join("\n")}` : name + status;
+}
+
+async function loadPeerOverview(source: string, online: boolean, force: boolean, caller?: AbortSignal): Promise<void> {
+  const endpoint = `/api/rabilink/peer/role-overview/${encodeURIComponent(source)}`;
+  const read = async (refresh: boolean) => {
+    const timeout = AbortSignal.timeout(getTimeoutMs("webgui.persona.remote", 25000));
+    const signal = caller ? AbortSignal.any([caller, timeout]) : timeout;
+    const data = await roleRequest<PeerRoleOverview | null>(endpoint + (refresh ? "?refresh=1" : ""), { signal });
+    signal.throwIfAborted();
+    if (!data) {
+      peerOverviews.value.delete(source);
+      return data;
+    }
+    const routes = new Map<string, RouteFlow[]>();
+    for (const { roleId, flow } of data.routes) {
+      const previous = routes.get(roleId);
+      if (previous) previous.push(flow);
+      else routes.set(roleId, [flow]);
+    }
+    peerOverviews.value.set(source, { routes, stale: data.stale });
+    return data;
+  };
+  try {
+    const requestedAt = Date.now();
+    const preview = await read(false);
+    if (online && preview && (preview.stale || (force && preview.fetchedAt < requestedAt))) await read(true);
+  } catch (error) {
+    if (caller?.aborted) return;
+    if (previewAccessDenied((error as { status?: number }).status)) peerOverviews.value.delete(source);
+    else {
+      const previous = peerOverviews.value.get(source);
+      if (previous) peerOverviews.value.set(source, { ...previous, stale: true });
+    }
+  }
+}
+
+async function loadComputer(source: string, force: boolean, signal?: AbortSignal, online = true): Promise<void> {
+  if (source && !online) {
+    roles.restoreCatalogPreview(source);
+    await loadPeerOverview(source, false, false, signal);
+    return;
+  }
+  const timeout = AbortSignal.timeout(getTimeoutMs("webgui.persona.remote", 25000));
+  const remoteSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
   const options = { signal: source ? remoteSignal : undefined, connect: false };
   const read = force ? roles.loadCatalog(source, options) : roles.ensureCatalog(source, options);
   // Each catalog has its own status and retry. One failure does not affect the other computers.
-  return read.catch(() => {});
+  await Promise.all([read.catch(() => {}), source ? loadPeerOverview(source, online, force, signal) : undefined]);
 }
 
 async function loadComputers(force = false): Promise<void> {
@@ -146,7 +202,10 @@ async function loadComputers(force = false): Promise<void> {
     const trustedPeers = peers.filter(peer => peer.trusted && personaSourceKey(store.meta, peer.deviceId));
     const trustedIds = new Set(trustedPeers.map(peer => peer.deviceId));
     for (const device of [...cachedDevices.value, ...devices.value]) {
-      if (!trustedIds.has(device.deviceId)) roles.forgetCatalogPreview(device.deviceId);
+      if (!trustedIds.has(device.deviceId)) {
+        roles.forgetCatalogPreview(device.deviceId);
+        peerOverviews.value.delete(device.deviceId);
+      }
     }
     devices.value = peers;
     cachedDevices.value = [];
@@ -157,6 +216,7 @@ async function loadComputers(force = false): Promise<void> {
         for (const device of [...cachedDevices.value, ...devices.value]) roles.forgetCatalogPreview(device.deviceId);
         cachedDevices.value = [];
         devices.value = [];
+        peerOverviews.value.clear();
         writePreview(devicePreviewKey, undefined);
       }
       devicesError.value = userFacingError(error);
@@ -166,12 +226,12 @@ async function loadComputers(force = false): Promise<void> {
     if (!signal.aborted) devicesLoading.value = false;
   }
 
-  const sources = computers.value.filter(computer => computer.source && computer.online !== false);
+  const sources = computers.value.filter(computer => computer.source && computer.trusted);
   let next = 0;
   await Promise.all(Array.from({ length: Math.min(3, sources.length) }, async () => {
     while (!signal.aborted && next < sources.length) {
-      const source = sources[next++].source;
-      await loadComputer(source, force, signal);
+      const computer = sources[next++];
+      await loadComputer(computer.source, force, signal, computer.online);
     }
   }));
 }
@@ -184,6 +244,7 @@ watch(() => store.meta.managerInstanceId, (_id, previous) => {
   if (!previous) return;
   devices.value = [];
   cachedDevices.value = [];
+  peerOverviews.value.clear();
   void loadComputers();
 });
 onBeforeUnmount(() => discovery?.abort());
@@ -238,7 +299,7 @@ async function deleteGateway(gateway: GatewayDefinition): Promise<void> {
     <section v-for="group in groups" :key="group.source ?? 'other-routes'" class="role-computer-group">
         <header class="role-computer-heading">
           <h2 data-no-i18n>{{ group.title }}</h2>
-          <span v-if="group.unavailable || group.catalog?.cached">{{ t(group.unavailable || "上次读取") }}</span>
+          <span v-if="group.unavailable || group.catalog?.cached || group.overviewStale">{{ t(group.unavailable || "上次读取") }}</span>
         </header>
         <v-progress-linear v-if="group.catalog && !group.cards.length && !group.unavailable && (group.catalog.loading || (!group.catalog.loaded && !group.catalog.error))" indeterminate color="secondary" :aria-label="t('加载中')" />
         <v-alert v-if="group.catalog?.error && group.online !== false" :type="group.catalog.partial ? 'warning' : 'error'" variant="tonal" density="compact">
@@ -329,10 +390,10 @@ async function deleteGateway(gateway: GatewayDefinition): Promise<void> {
               </v-menu>
             </div>
             </div>
-            <ul v-if="card.routes.length" class="route-flow-list" :aria-label="t('消息路线')">
+            <ul v-if="card.routes.length || card.peerFlows?.length" class="route-flow-list" :aria-label="t('消息路线')">
               <li
-                v-for="flow in flowsFor(card)"
-                :key="flow.routeId"
+                v-for="{ key, flow } in flowsFor(card)"
+                :key="key"
                 class="route-flow"
                 :class="{ 'route-flow--paused': flow.routeDisabled || flow.inputsPaused || flow.agent?.paused, 'route-flow--incomplete': !flow.agent || !flow.endpoints.length }"
                 :aria-label="flowLabel(flow)"
@@ -343,7 +404,7 @@ async function deleteGateway(gateway: GatewayDefinition): Promise<void> {
                     :key="item.type"
                     class="route-flow-source"
                     :class="{ 'route-flow-source--paused': item.paused }"
-                    :title="item.paused ? `${endpointTitle(item.type)} · ${t('已暂停接收')}` : endpointTitle(item.type)"
+                    :title="flowInputTooltip(flow, item)"
                   >
                     <MessageConnectorIcon :endpoint="item.type" :fallback="endpointIcon(item.type)" :size="22" />
                     <span v-if="item.type === 'automation' && flow.endpoints.length === 1">{{ endpointTitle(item.type) }}</span>

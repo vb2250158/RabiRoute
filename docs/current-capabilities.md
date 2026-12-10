@@ -147,6 +147,7 @@ Manager 插件使用 schema/profile v2，明确选择 `in_process`、`isolated` 
 ## Manager 与 WebGUI
 
 - 角色列表、计划和记忆列表、消息渠道、部分会话历史和模型选项使用浏览器会话快照。刷新或重开选择器时先显示上次读取的内容，后台重新校验并更新。快照按当前连接、来源电脑和查询条件区分，最长保留 24 小时。计划与记忆快照只保留首屏标题和时间。消息快照保留有限的列表和文字预览，附件和实时 QQ 消息走原读取入口。账号凭据变更会清除这批快照。
+- 远端角色卡片显示来源电脑的消息入口、投递到主 Agent 的自动化规则及暂停状态。悬停在自动化图标上可查看规则名称。Manager 把显示摘要保存在 `data/rabilink/role-overview-cache-v1.json`，按连接和电脑区分。摘要在 1 分钟内直接复用，过期后先显示上次读取的结果并在后台刷新，最多保留 24 小时。规则正文和连接凭据不进入该文件。
 
 - Windows 安装版由唯一 RabiRoute Host 创建一代 Manager 与托盘子程序。两者加入同一 Windows Job；Manager 结构化 READY 身份匹配后才启动托盘，任一子程序异常都会触发有界整代重建，用户退出后不会由任何并行守护入口复活。
 - Linux 源码路径由最小 Linux Host（`scripts/linux-host.mjs`）拥有 Manager 生命周期、动态回环地址、`flock` 单实例与状态/重启/退出命令；界面复用 RibiWebGUI，不含 Windows/Qt 托盘、截图和全局快捷键。详见 [Linux Host](linux-host.md)。

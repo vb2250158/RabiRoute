@@ -3,6 +3,7 @@ import { definePlugin } from "@rabiroute/plugin-sdk";
 export const activate = definePlugin({
     async activate(context) {
         const shared = context.services.require("host.manager.core@2");
+        const peerPorts = context.services.require("host.manager.rabilink-relay@2");
         await shared.prepareModules(hostModules);
         const runtime = createImplementation(shared).createOwnedRuntime(shared);
         context.services.provide("manager.computer-settings-definition@1", runtime.computerSettingsDefinition());
@@ -306,7 +307,7 @@ export const activate = definePlugin({
         ctx.effect(async () => {
             const upgrades = runtime.managerPluginRoutes.registerUpgrades(context.identity.instanceId, [runtime.createLanAgentConnectionOperation()]);
             try {
-            const registration = await runtime.managerPluginRoutes.registerOperationsAsync(context.identity.instanceId, [...runtime.createCorePublicOperations(), ...runtime.createResourceCacheOperations(), ...runtime.createLanAgentReadOperations(lanAgentContext), ...runtime.createLanAgentTerminalOperations(lanAgentContext), ...runtime.createLanAgentComputerOperations(lanAgentContext), ...runtime.createLanAgentManagementOperations(lanAgentContext)], context.lifecycle.signal);
+            const registration = await runtime.managerPluginRoutes.registerOperationsAsync(context.identity.instanceId, [...runtime.createCorePublicOperations(), ...runtime.createResourceCacheOperations(), runtime.createPeerRoleOverviewOperation(peerPorts, context.lifecycle.signal), ...runtime.createLanAgentReadOperations(lanAgentContext), ...runtime.createLanAgentTerminalOperations(lanAgentContext), ...runtime.createLanAgentComputerOperations(lanAgentContext), ...runtime.createLanAgentManagementOperations(lanAgentContext)], context.lifecycle.signal);
             return async () => {
                 const errors = [];
                 try { upgrades.stopAccepting(); } catch (error) { errors.push(error); }

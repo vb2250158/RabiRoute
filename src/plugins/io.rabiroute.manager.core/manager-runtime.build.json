@@ -15,7 +15,8 @@
     "src/plugins/io.rabiroute.manager.core/src/manager/lanAgentComputerRoutes.ts",
     "src/plugins/io.rabiroute.manager.core/src/manager/lanAgentReadOperations.ts",
     "src/plugins/io.rabiroute.manager.core/src/manager/agentResourceCatalog.ts",
-    "src/plugins/io.rabiroute.manager.core/src/manager/resourceCacheOperations.ts"
+    "src/plugins/io.rabiroute.manager.core/src/manager/resourceCacheOperations.ts",
+    "src/plugins/io.rabiroute.manager.core/src/manager/peerRoleOverviews.ts"
   ],
   "packageId": "io.rabiroute.manager.core"
 }

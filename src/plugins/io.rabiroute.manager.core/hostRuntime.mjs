@@ -7,6 +7,7 @@ import { createLanAgentComputerOperations } from "./src/manager/lanAgentComputer
 import { createLanAgentReadOperations } from "./src/manager/lanAgentReadOperations.js";
 import { AgentResourceCatalog } from "./src/manager/agentResourceCatalog.js";
 import { createResourceCacheOperations } from "./src/manager/resourceCacheOperations.js";
+import { createPeerRoleOverviewOperation, PeerRoleOverviewCache } from "./src/manager/peerRoleOverviews.js";
 export function createOwnedRuntime(ports) {
     const definition = createDefinition(ports.createComputerSettingsDefinition);
     return Object.freeze({
@@ -30,6 +31,43 @@ export function createOwnedRuntime(ports) {
         createResourceCacheOperations: () => createResourceCacheOperations({ cache: ports.resourceCache, cacheOptions: ports.resourceCacheOptions,
             archive: ports.recordingArchiveRuntime, admin: ports.recordingArchiveAdminOptions }),
         createCorePublicOperations: () => ports.splitManagerBootstrapPublicOperations(ports.managerCorePublicOperations()).business,
+        createPeerRoleOverviewOperation: (peerPorts, signal) => {
+            const cache = new PeerRoleOverviewCache(peerPorts.path.join(peerPorts.rootDir, "data", "rabilink", "role-overview-cache-v1.json"), signal);
+            const scope = () => peerPorts.rabiLinkConnectionScope(peerPorts.rabiLinkRelayConfigForMeta());
+            return createPeerRoleOverviewOperation(cache, async input => {
+                const owner = peerPorts.activePeerTunnel;
+                if (!owner) throw new Error("Peer tunnel is not ready.");
+                const connectionScope = scope();
+                const assertCaller = () => {
+                    peerPorts.hasAuthenticatedConnectionRequest(input.request);
+                    try { owner.assertControl(input.request, input.url, false); }
+                    catch { throw Object.assign(new Error("Original peer request is not authorized."), { statusCode: 403 }); }
+                };
+                const getPeer = async () => {
+                    assertCaller();
+                    const { peers } = await owner.directory();
+                    const peer = peers.find(item => item.deviceId === input.path.deviceId && item.trusted);
+                    if (!peer || scope() !== connectionScope || peerPorts.activePeerTunnel !== owner) {
+                        throw Object.assign(new Error("Original peer is unavailable."), { statusCode: 403 });
+                    }
+                    assertCaller();
+                    return peer;
+                };
+                const peer = await getPeer();
+                return {
+                    scope: connectionScope, peer,
+                    assertCurrent: async () => { await getPeer(); },
+                    readRoutes: async requestSignal => {
+                        const response = await owner.fetch(peer.deviceId, "manager", "/gateways?summary=1&includeConfig=1", { signal: requestSignal });
+                        if (!response.ok) {
+                            await response.body?.cancel();
+                            throw Object.assign(new Error("Remote route configuration failed."), { statusCode: response.status });
+                        }
+                        return response.json();
+                    }
+                };
+            });
+        },
         jsonResponse: ports.jsonResponse,
         lanAgentRegistry: ports.lanAgentRegistry,
         lanAgentReleaseStore: ports.lanAgentReleaseStore,
