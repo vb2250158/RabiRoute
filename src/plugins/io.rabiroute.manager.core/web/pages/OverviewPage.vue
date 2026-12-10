@@ -121,8 +121,7 @@ function agentTooltip(agent: NonNullable<RouteFlow["agent"]>): string {
 
 function flowStatuses(flow: RouteFlow): string[] {
   const statuses: string[] = [];
-  if (flow.routeDisabled) statuses.push("路由已停用");
-  else if (flow.inputsPaused) statuses.push("入口已暂停");
+  if (flow.inputsPaused) statuses.push("入口已暂停");
   if (flow.agent?.paused) statuses.push("投递已暂停");
   return statuses;
 }
@@ -391,39 +390,43 @@ async function deleteGateway(gateway: GatewayDefinition): Promise<void> {
             </div>
             </div>
             <ul v-if="card.routes.length || card.peerFlows?.length" class="route-flow-list" :aria-label="t('消息路线')">
-              <li
-                v-for="{ key, flow } in flowsFor(card)"
-                :key="key"
-                class="route-flow"
-                :class="{ 'route-flow--paused': flow.routeDisabled || flow.inputsPaused || flow.agent?.paused, 'route-flow--incomplete': !flow.agent || !flow.endpoints.length }"
-                :aria-label="flowLabel(flow)"
-              >
-                <span class="route-flow-sources">
-                  <span
-                    v-for="item in flow.endpoints"
-                    :key="item.type"
-                    class="route-flow-source"
-                    :class="{ 'route-flow-source--paused': item.paused }"
-                    :title="flowInputTooltip(flow, item)"
-                  >
-                    <MessageConnectorIcon :endpoint="item.type" :fallback="endpointIcon(item.type)" :size="22" />
-                    <span v-if="item.type === 'automation' && flow.endpoints.length === 1">{{ endpointTitle(item.type) }}</span>
+              <template v-for="{ key, flow } in flowsFor(card)" :key="key">
+                <li v-if="flow.routeDisabled" class="route-flow route-flow--disabled">
+                  <span class="route-flow-badge">{{ t("路由已停用") }}</span>
+                </li>
+                <li
+                  v-else
+                  class="route-flow"
+                  :class="{ 'route-flow--paused': flow.inputsPaused || flow.agent?.paused, 'route-flow--incomplete': !flow.agent || !flow.endpoints.length }"
+                  :aria-label="flowLabel(flow)"
+                >
+                  <span class="route-flow-sources">
+                    <span
+                      v-for="item in flow.endpoints"
+                      :key="item.type"
+                      class="route-flow-source"
+                      :class="{ 'route-flow-source--paused': item.paused }"
+                      :title="flowInputTooltip(flow, item)"
+                    >
+                      <MessageConnectorIcon :endpoint="item.type" :fallback="endpointIcon(item.type)" :size="22" />
+                      <span v-if="item.type === 'automation' && flow.endpoints.length === 1">{{ endpointTitle(item.type) }}</span>
+                    </span>
+                    <span v-if="!flow.endpoints.length" class="route-flow-empty">{{ t("暂无消息入口") }}</span>
                   </span>
-                  <span v-if="!flow.endpoints.length" class="route-flow-empty">{{ t("暂无消息入口") }}</span>
-                </span>
-                <span class="route-flow-wire" aria-hidden="true"></span>
-                <span v-if="flow.agent" class="route-flow-agent" :class="{ 'route-flow-agent--paused': flow.agent.paused }" :title="agentTooltip(flow.agent)">
-                  <AgentAvatar :provider="flow.agent.provider" :size="22" />
-                  <span class="route-flow-agent-copy">
-                    <span class="route-flow-agent-name" data-no-i18n>{{ agentTitle(flow.agent.provider) }}</span>
-                    <span v-if="flow.agent.sessionName || flow.agent.remote" class="route-flow-agent-session" data-no-i18n>{{ flow.agent.sessionName || t("远端 Agent") }}</span>
+                  <span class="route-flow-wire" aria-hidden="true"></span>
+                  <span v-if="flow.agent" class="route-flow-agent" :class="{ 'route-flow-agent--paused': flow.agent.paused }" :title="agentTooltip(flow.agent)">
+                    <AgentAvatar :provider="flow.agent.provider" :size="22" />
+                    <span class="route-flow-agent-copy">
+                      <span class="route-flow-agent-name" data-no-i18n>{{ agentTitle(flow.agent.provider) }}</span>
+                      <span v-if="flow.agent.sessionName || flow.agent.remote" class="route-flow-agent-session" data-no-i18n>{{ flow.agent.sessionName || t("远端 Agent") }}</span>
+                    </span>
                   </span>
-                </span>
-                <span v-else class="route-flow-empty route-flow-empty--agent">{{ t("未选择 Agent") }}</span>
-                <span v-if="flowStatuses(flow).length" class="route-flow-statuses">
-                  <span v-for="status in flowStatuses(flow)" :key="status" class="route-flow-badge">{{ t(status) }}</span>
-                </span>
-              </li>
+                  <span v-else class="route-flow-empty route-flow-empty--agent">{{ t("未选择 Agent") }}</span>
+                  <span v-if="flowStatuses(flow).length" class="route-flow-statuses">
+                    <span v-for="status in flowStatuses(flow)" :key="status" class="route-flow-badge">{{ t(status) }}</span>
+                  </span>
+                </li>
+              </template>
             </ul>
           </v-card>
         </div>
@@ -684,9 +687,15 @@ a.route-card-identity:focus-visible .route-card-title {
   font-weight: 600;
 }
 
+.route-flow--disabled,
 .route-flow--paused {
   background: transparent;
   border-style: dashed;
+}
+
+.route-flow--disabled {
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
 }
 
 .route-flow--paused .route-flow-wire,

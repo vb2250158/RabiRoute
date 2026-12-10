@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.190 - 2026-12-10
 
+- Core Manager (`io.rabiroute.manager.core`) 0.1.152 replaces the connection line for disabled routes with a Route disabled status.
+
 - Codex 0.1.52 restores the Web assets that display the Codex logo in Agent-to-agent delivery history. Persona 0.1.121 shows brand logos for recorded Agent providers and uses a generic icon for explicitly unknown sources.
 
 - Core Manager (`io.rabiroute.manager.core`) 0.1.151 shows remote message inputs and automation that delivers to the primary Agent on role cards. Hover to see rule names. The Manager keeps a local file cache of remote route summaries and refreshes it in the background.
