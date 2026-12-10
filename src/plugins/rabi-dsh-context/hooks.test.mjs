@@ -31,7 +31,7 @@ test('DSH forwards lifecycle identity and obeys Manager decisions without local 
   const handlers = new Map();
   const requests = [];
   const injected = [];
-  const agent = { id: 'session-one', inject: value => injected.push(value) };
+  const agent = { id: 'session-one', session: { id: 'session-one', header: { cwd: '/work-one' } }, inject: value => injected.push(value) };
   apply({ on: (event, handler) => handlers.set(event, handler) }, {}, async request => {
     requests.push(request);
     return request.eventName === 'PreToolUse'
@@ -40,13 +40,16 @@ test('DSH forwards lifecycle identity and obeys Manager decisions without local 
   });
   handlers.get('agent/created')({ agent, source: 'resume' });
   const messages = [{ content: [{ type: 'text', text: 'hello' }] }];
-  const decision = await handlers.get('agent/pre-step')({ agent, messages, turn: 3 }, async () => ({ kind: 'enter', messages }));
+  const modelSelection = { provider: 'fixture-provider', model: 'fixture-model' };
+  const decision = await handlers.get('agent/pre-step')({ agent, messages, turn: 3, modelSelection }, async () => ({ kind: 'enter', messages }));
   assert.equal(decision.messages.length, 2);
   assert.deepEqual(decision.messages[1].source, { kind: 'rabi-dsh-context', form: 'notice', summary: 'Rabi 角色上下文' });
   assert.deepEqual(requests.slice(0, 2).map(item => item.eventName), ['SessionStart', 'UserPromptSubmit']);
+  assert.equal(requests[1].cwd, '/work-one');
+  assert.equal(requests[1].model, 'fixture-model');
   const requestCount = requests.length;
   const retainedContext = [decision.messages[1]];
-  await handlers.get('agent/pre-step')({ agent, messages: retainedContext, turn: 3 }, async () => ({ kind: 'enter', messages: retainedContext }));
+  await handlers.get('agent/pre-step')({ agent, messages: retainedContext, turn: 3, modelSelection }, async () => ({ kind: 'enter', messages: retainedContext }));
   assert.equal(requests.length, requestCount);
   let executed = false;
   const denied = await handlers.get('tools/pre-execute')({ agent, name: 'pwsh', arguments: {}, callId: 'call-1' }, async () => { executed = true; });
@@ -56,6 +59,7 @@ test('DSH forwards lifecycle identity and obeys Manager decisions without local 
   await handlers.get('agent/turn-stopping')({ agent, turn: 3 });
   assert.equal(requests.at(-1).lastAssistantMessage, 'done');
   assert.equal(requests.at(-1).sessionId, agent.id);
+  assert.equal(requests.at(-1).model, 'fixture-model');
 });
 
 test('DSH keeps independent execution when Manager is absent', async t => {

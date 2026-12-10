@@ -34,13 +34,20 @@ export function apply(ctx, config = {}, request = requestHook) {
   const nativeOwnsEvents = () => ctx.get?.('rabiAgentHooks')?.supportsCompanionTransport === true;
   const hostExecutable = config.hostExecutable?.trim();
   const hasConfiguredRoute = () => hasConfiguredHookRoute(hostExecutable);
-  const sendHook = hostExecutable
+  const requestManager = hostExecutable
     ? (input, options) => request(input, { ...options, hostExecutable })
     : request;
-  ctx.effect?.(() => ctx.provide('rabiDshHookTransport', { hasConfiguredRoute, request: sendHook }));
   const starts = new Map();
   const finals = new Map();
   const turns = new Map();
+  const workSources = new Map();
+  const sendHook = (input, options) => {
+    const source = workSources.get(input.sessionId);
+    return requestManager(source && source.turnId === input.turnId
+      ? { ...input, model: input.model ?? source.model, cwd: input.cwd ?? source.cwd }
+      : input, options);
+  };
+  ctx.effect?.(() => ctx.provide('rabiDshHookTransport', { hasConfiguredRoute, request: sendHook }));
   const progress = new WeakMap();
   const shutdown = new AbortController();
   ctx.effect?.(() => () => shutdown.abort());
@@ -100,9 +107,12 @@ export function apply(ctx, config = {}, request = requestHook) {
       if (!shutdown.signal.aborted) console.warn('[rabi-dsh-context] Progress delivery was not confirmed.');
     });
   }, { global: true });
-  ctx.on('agent/pre-step', async ({ agent, messages, turn }, next) => {
+  ctx.on('agent/pre-step', async ({ agent, messages, turn, modelSelection }, next) => {
     // Inject SessionStart and user-prompt context immediately before a turn.
     turns.set(agent.id, String(turn));
+    const session = agent.session;
+    workSources.set(session?.id ?? agent.id, { turnId: String(turn), model: modelSelection?.model,
+      cwd: session && (ctx.workingDirectory?.get(session) ?? session.header?.cwd) });
     const decision = await next();
     if (nativeOwnsEvents()) {
       starts.delete(agent.id);
@@ -146,5 +156,8 @@ export function apply(ctx, config = {}, request = requestHook) {
     finals.delete(agent.id);
   }, { global: true });
   // Remove all per-session state when DSH disposes the agent.
-  ctx.on('agent/disposed', ({ agent }) => { starts.delete(agent.id); finals.delete(agent.id); turns.delete(agent.id); }, { global: true });
+  ctx.on('agent/disposed', ({ agent }) => {
+    starts.delete(agent.id); finals.delete(agent.id); turns.delete(agent.id);
+    workSources.delete(agent.session?.id ?? agent.id);
+  }, { global: true });
 }
