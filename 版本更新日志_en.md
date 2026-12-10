@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.192 - 2026-12-10
 
+- The website demos now show three complete examples with concrete actions and results. Visitors choose when to switch or play a demo, and all steps remain visible on phones.
+
 - The website builds its hero and share images from the same artwork and preserves the compatibility list button state when switching languages.
 
 - The website deploys in a separate job after the build finishes uploading its Pages artifact.

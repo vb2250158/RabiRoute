@@ -1,12 +1,5 @@
 import { languages, translations } from "./i18n.js";
 import { setupHeroMotion } from "./hero-motion.js";
-import adaptersZh from "./media/webgui-adapters-zh.png";
-import adaptersEn from "./media/webgui-adapters-en.png";
-import devicesZh from "./media/readme-devices-zh.png";
-import devicesEn from "./media/readme-devices.png";
-import devicesJa from "./media/readme-devices-ja.png";
-import workbench from "./media/guide-workbench.png";
-
 // 品牌素材：路径与来源登记见 site/media/brands/SOURCES.md。
 import aiderLogo from "../src/plugins/io.rabiroute.agent.aider/web/assets/aider.svg";
 import ampLogo from "../src/plugins/io.rabiroute.agent.amp/web/assets/amp.svg";
@@ -84,13 +77,6 @@ let agentDataState = "loading";
 
 const repository = "vb2250158/RabiRoute";
 
-// 截图按界面语言切换；没有对应语言版本的素材回退到英文版。
-const screenshots = {
-  adapters: { zh: adaptersZh, en: adaptersEn },
-  devices: { zh: devicesZh, en: devicesEn, ja: devicesJa },
-  workbench: { zh: workbench, en: workbench },
-};
-
 let currentLanguage = "zh";
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
@@ -137,16 +123,9 @@ function applyLanguage(language) {
   for (const image of document.querySelectorAll("[data-alt]")) image.alt = translate(image.dataset.alt);
   for (const element of document.querySelectorAll("[data-placeholder]")) element.placeholder = translate(element.dataset.placeholder);
   for (const link of document.querySelectorAll("[data-doc]")) {
-    const suffix = language === "zh" ? "" : "_" + language;
+    const docLanguage = language === "ja" ? link.dataset.docJa ?? language : language;
+    const suffix = docLanguage === "zh" ? "" : "_" + docLanguage;
     link.href = `https://github.com/${repository}/blob/main/${link.dataset.doc}${suffix}.md`;
-  }
-  for (const image of document.querySelectorAll("[data-shot]")) {
-    const shot = screenshots[image.dataset.shot];
-    if (shot) image.src = shot[language] ?? shot.en;
-  }
-  for (const link of document.querySelectorAll("[data-shot-link]")) {
-    const shot = screenshots[link.dataset.shotLink];
-    if (shot) link.href = shot[language] ?? shot.en;
   }
   for (const button of document.querySelectorAll("[data-language]")) {
     button.setAttribute("aria-pressed", String(button.dataset.language === language));
@@ -157,7 +136,7 @@ function applyLanguage(language) {
 
   renderAgentSummary();
   renderAgentList();
-  renderScenarioChrome();
+  renderScenarioPlayback();
 }
 
 /* ---------- 兼容列表 ---------- */
@@ -326,217 +305,100 @@ function setupAgentList() {
 
 /* ---------- 场景演示 ---------- */
 
-const STEP_MS = 1700;
-const REST_MS = 2600;
-const scenarioStage = document.querySelector("[data-scenario-stage]");
-const tabs = [...document.querySelectorAll("[data-scenario]")];
-const panels = [...document.querySelectorAll("[data-panel]")];
-const toggleButton = document.querySelector("[data-scenario-toggle]");
-const toggleLabel = document.querySelector("[data-scenario-toggle-label]");
-const replayButton = document.querySelector("[data-scenario-replay]");
-const statusText = document.querySelector("[data-scenario-status]");
+const SCENARIO_STEP_MS = 2300;
+const scenarioTabs = [...document.querySelectorAll("[data-scenario]")];
+const scenarioPanels = [...document.querySelectorAll("[data-panel]")];
+const scenarioPlay = document.querySelector("[data-scenario-play]");
+const scenarioPlayLabel = document.querySelector("[data-scenario-play-label]");
+let scenarioIndex = 0;
+let scenarioStep = -1;
+let scenarioTimer = null;
 
-const scenario = {
-  index: 0, step: 0, userPaused: false, hovering: false, focused: false, inView: false,
-  manual: false, timer: null, remaining: STEP_MS, deadline: 0, resting: false,
-};
-
-function stepCount(index) {
-  return panels[index]?.querySelectorAll(".steps li").length ?? 1;
+function activeScenarioNodes() {
+  return [...scenarioPanels[scenarioIndex].querySelectorAll(".scenario-node")];
 }
 
-function shouldRun() {
-  return scenario.inView && !document.hidden && !reducedMotion.matches && !scenario.userPaused
-    && (scenario.manual || (!scenario.hovering && !scenario.focused));
-}
-
-function renderScenarioChrome() {
-  if (toggleLabel) toggleLabel.textContent = translate(scenario.userPaused ? "play" : "pause");
-  if (toggleButton) toggleButton.setAttribute("aria-pressed", String(scenario.userPaused));
-  for (const [position, tab] of tabs.entries()) {
-    const selected = position === scenario.index;
-    tab.setAttribute("aria-selected", String(selected));
-    tab.tabIndex = selected ? 0 : -1;
+function renderScenarioPlayback() {
+  const nodes = activeScenarioNodes();
+  for (const [index, node] of nodes.entries()) {
+    node.classList.toggle("is-current", index === scenarioStep || (scenarioStep === nodes.length && index === nodes.length - 1));
   }
-  for (const [position, panel] of panels.entries()) panel.hidden = position !== scenario.index;
-  renderScenarioStatus();
+
+  const playing = scenarioTimer !== null;
+  const label = playing ? "pause" : scenarioStep === nodes.length ? "replay" : scenarioStep >= 0 ? "play" : "scenarioPlay";
+  scenarioPlay.dataset.playing = String(playing);
+  scenarioPlayLabel.textContent = translate(label);
 }
 
-function renderScenarioStatus() {
-  const running = shouldRun();
-  if (scenarioStage) scenarioStage.dataset.motion = running ? "playing" : "paused";
-  if (!statusText) return;
-  if (!running) {
-    statusText.textContent = translate("paused");
-    return;
-  }
-  const steps = stepCount(scenario.index);
-  statusText.textContent = translate("scenarioStatus", {
-    scene: scenario.index + 1,
-    scenes: panels.length,
-    step: Math.min(Math.max(scenario.step, 1), steps),
-    steps,
-  });
-}
-
-function renderScenarioStep() {
-  const panel = panels[scenario.index];
-  if (!panel) return;
-  if (scenario.step <= 0) panel.removeAttribute("data-progress");
-  else panel.dataset.progress = String(Math.min(scenario.step, stepCount(scenario.index)));
-  renderScenarioStatus();
-}
-
-function syncScenarioPlayback() {
-  if (shouldRun()) {
-    if (scenario.timer === null) {
-      scenario.deadline = performance.now() + scenario.remaining;
-      scenario.timer = setTimeout(advanceScenario, scenario.remaining);
-    }
-  } else if (scenario.timer !== null) {
-    scenario.remaining = Math.max(0, scenario.deadline - performance.now());
-    clearTimeout(scenario.timer);
-    scenario.timer = null;
-  }
-  renderScenarioStatus();
-}
-
-function schedule(delay) {
-  clearTimeout(scenario.timer);
-  scenario.timer = null;
-  scenario.remaining = delay;
-  syncScenarioPlayback();
+function stopScenarioPlayback() {
+  clearTimeout(scenarioTimer);
+  scenarioTimer = null;
 }
 
 function advanceScenario() {
-  scenario.timer = null;
-  if (!shouldRun()) { syncScenarioPlayback(); return; }
-  const steps = stepCount(scenario.index);
-  if (scenario.step < steps) {
-    scenario.step += 1;
-    scenario.resting = false;
-    renderScenarioStep();
-    schedule(STEP_MS);
-    return;
+  scenarioTimer = null;
+  scenarioStep += 1;
+  if (scenarioStep < activeScenarioNodes().length) {
+    scenarioTimer = setTimeout(advanceScenario, SCENARIO_STEP_MS);
   }
-  if (!scenario.resting) {
-    // 播完最后一步后停在完成态，再轮切到下一个场景。
-    scenario.resting = true;
-    schedule(REST_MS);
-    return;
-  }
-  scenario.manual = false;
-  selectScenario((scenario.index + 1) % panels.length);
+  renderScenarioPlayback();
 }
 
-function selectScenario(index, { manual = false, focus = false } = {}) {
-  const changed = scenario.index !== index;
-  scenario.index = index;
-  scenario.step = 0;
-  scenario.resting = false;
-  if (manual) scenario.manual = true;
-  renderScenarioChrome();
-  renderScenarioStep();
-  if (focus) tabs[index]?.focus();
-  if (changed && scenario.inView && !document.hidden && !reducedMotion.matches) {
-    panels[index]?.animate?.(
-      [{ opacity: .62, transform: "translateY(5px)" }, { opacity: 1, transform: "translateY(0)" }],
-      { duration: 210, easing: "ease-out" },
-    );
-  }
-  schedule(STEP_MS);
-}
+function selectScenario(index) {
+  if (index === scenarioIndex) return;
+  stopScenarioPlayback();
+  scenarioTabs[scenarioIndex].setAttribute("aria-selected", "false");
+  scenarioTabs[scenarioIndex].tabIndex = -1;
+  scenarioPanels[scenarioIndex].hidden = true;
 
-function setUserPaused(paused) {
-  scenario.userPaused = paused;
-  scenario.manual = !paused;
-  renderScenarioChrome();
-  syncScenarioPlayback();
+  scenarioIndex = index;
+  scenarioStep = -1;
+  scenarioTabs[index].setAttribute("aria-selected", "true");
+  scenarioTabs[index].tabIndex = 0;
+  scenarioPanels[index].hidden = false;
+  renderScenarioPlayback();
 }
 
 function setupScenarios() {
-  if (!scenarioStage || panels.length === 0) return;
-
-  for (const [position, tab] of tabs.entries()) {
-    tab.addEventListener("click", () => selectScenario(position, { manual: true }));
+  for (const [index, tab] of scenarioTabs.entries()) {
+    tab.addEventListener("click", () => selectScenario(index));
     tab.addEventListener("keydown", event => {
-      const delta = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
-      if (delta === 0) return;
+      const count = scenarioTabs.length;
+      const destinations = {
+        ArrowLeft: (index + count - 1) % count,
+        ArrowRight: (index + 1) % count,
+        Home: 0,
+        End: count - 1,
+      };
+      if (!Object.hasOwn(destinations, event.key)) return;
       event.preventDefault();
-      const next = (position + delta + tabs.length) % tabs.length;
-      selectScenario(next, { manual: true, focus: true });
+      const next = destinations[event.key];
+      selectScenario(next);
+      scenarioTabs[next].focus();
     });
   }
 
-  toggleButton?.addEventListener("click", () => setUserPaused(!scenario.userPaused));
-  replayButton?.addEventListener("click", () => {
-    scenario.userPaused = false;
-    selectScenario(scenario.index, { manual: true });
+  scenarioPlay.hidden = false;
+  scenarioPlay.addEventListener("click", () => {
+    if (scenarioTimer !== null) {
+      stopScenarioPlayback();
+      renderScenarioPlayback();
+    } else if (scenarioStep >= 0 && scenarioStep < activeScenarioNodes().length) {
+      scenarioTimer = setTimeout(advanceScenario, SCENARIO_STEP_MS);
+      renderScenarioPlayback();
+    } else {
+      scenarioStep = -1;
+      advanceScenario();
+    }
   });
 
-  scenarioStage.addEventListener("pointerenter", event => {
-    if (event.pointerType !== "mouse") return;
-    scenario.hovering = true;
-    syncScenarioPlayback();
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden && scenarioTimer !== null) {
+      stopScenarioPlayback();
+      renderScenarioPlayback();
+    }
   });
-  scenarioStage.addEventListener("pointerleave", event => {
-    if (event.pointerType !== "mouse") return;
-    scenario.hovering = false;
-    syncScenarioPlayback();
-  });
-  scenarioStage.addEventListener("focusin", () => {
-    scenario.focused = true;
-    syncScenarioPlayback();
-  });
-  scenarioStage.addEventListener("focusout", event => {
-    scenario.focused = scenarioStage.contains(event.relatedTarget);
-    syncScenarioPlayback();
-  });
-
-  new IntersectionObserver(([entry]) => {
-    if (entry.isIntersecting === scenario.inView) return;
-    scenario.inView = entry.isIntersecting;
-    syncScenarioPlayback();
-  }).observe(scenarioStage);
-  document.addEventListener("visibilitychange", syncScenarioPlayback);
-
-  // 手机上左右滑动切换场景。
-  let touchStartX = null;
-  scenarioStage.addEventListener("touchstart", event => {
-    touchStartX = event.changedTouches[0]?.clientX ?? null;
-  }, { passive: true });
-  scenarioStage.addEventListener("touchend", event => {
-    if (touchStartX === null) return;
-    const delta = (event.changedTouches[0]?.clientX ?? touchStartX) - touchStartX;
-    touchStartX = null;
-    if (Math.abs(delta) < 48) return;
-    const next = (scenario.index + (delta < 0 ? 1 : -1) + panels.length) % panels.length;
-    selectScenario(next, { manual: true });
-  }, { passive: true });
-
-  reducedMotion.addEventListener("change", () => {
-    scenario.manual = false;
-    scenario.step = 0;
-    scenario.resting = false;
-    renderScenarioStep();
-    schedule(STEP_MS);
-  });
-
-  renderScenarioChrome();
-  renderScenarioStep();
-  schedule(STEP_MS);
-}
-
-/* ---------- 观看演示入口 ---------- */
-
-function setupWatchDemo() {
-  for (const link of document.querySelectorAll("[data-watch-demo]")) {
-    link.addEventListener("click", () => {
-      scenario.userPaused = false;
-      selectScenario(0, { manual: true });
-      window.setTimeout(() => tabs[0]?.focus({ preventScroll: true }), 400);
-    });
-  }
+  renderScenarioPlayback();
 }
 
 /* ---------- 下载链接 ---------- */
@@ -584,7 +446,6 @@ for (const button of document.querySelectorAll("[data-language]")) {
 setupAgentList();
 setupScenarios();
 setupHeroMotion(reducedMotion);
-setupWatchDemo();
 applyLanguage(savedLanguage());
 resolveWindowsDownloads();
 
