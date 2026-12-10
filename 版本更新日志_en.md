@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.192 - 2026-12-10
 
+- The website now plays a short H3 animation over the original hero artwork, with a static fallback. The agent session demo walks through four message steps, and the download section includes the Android APK.
+
 - Plugin selection and rollback reuse the verified installed version when the bundle carries a copy with the same version. Package imports still reject replacing a version with different bytes.
 
 - Voice Assistant (`io.rabiroute.manager.voice-assistant`) 1.1.89 records the input, output, and cached usage that subscription models report, including Codex web search. Failed calls retain their original errors.

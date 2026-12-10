@@ -6,192 +6,84 @@ import devicesEn from "./media/readme-devices.png";
 import devicesJa from "./media/readme-devices-ja.png";
 import workbench from "./media/guide-workbench.png";
 
-import cursorLogo from "./media/brands/cursor.svg";
-import openCodeLogo from "./media/brands/opencode.svg";
-import geminiLogo from "./media/brands/gemini-cli.png";
-import codexLogo from "../src/plugins/io.rabiroute.agent.codex/web/assets/codex.png";
-import dshLogo from "./media/brands/dsh.png";
-import workBuddyLogo from "../src/plugins/io.rabiroute.agent.workbuddy/web/assets/workbuddy.png";
+// 品牌素材：路径与来源登记见 site/media/brands/SOURCES.md。
+import aiderLogo from "../src/plugins/io.rabiroute.agent.aider/web/assets/aider.svg";
+import ampLogo from "../src/plugins/io.rabiroute.agent.amp/web/assets/amp.svg";
 import antigravityLogo from "../src/plugins/io.rabiroute.agent.antigravity/web/assets/antigravity.png";
 import astrbotLogo from "../src/plugins/io.rabiroute.agent.astrbot/web/assets/astrbot.svg";
-import copilotLogo from "../src/plugins/io.rabiroute.agent.copilot-cli/web/assets/copilot.svg";
+import claudeCodeLogo from "../src/plugins/io.rabiroute.agent.claude-code/web/assets/claude-code.svg";
+import clineLogo from "../src/plugins/io.rabiroute.agent.cline/web/assets/cline.svg";
+import codebuddyLogo from "../src/plugins/io.rabiroute.agent.codebuddy/web/assets/codebuddy.svg";
+import codexLogo from "../src/plugins/io.rabiroute.agent.codex/web/assets/codex.png";
+import copilotCliLogo from "../src/plugins/io.rabiroute.agent.copilot-cli/web/assets/copilot.svg";
+import crushLogo from "../src/plugins/io.rabiroute.agent.crush/web/assets/crush.svg";
+import cursorCliLogo from "./media/brands/cursor.svg";
+import deviceAgentLogo from "./media/brands/device-agent.png";
+import dshLogo from "./media/brands/dsh.png";
+import geminiCliLogo from "./media/brands/gemini-cli.png";
+import gooseLogo from "../src/plugins/io.rabiroute.agent.goose/web/assets/goose.svg";
+import grokBotLogo from "../src/plugins/io.rabiroute.agent.grok-bot/web/assets/grok.jpg";
+import iflowLogo from "../src/plugins/io.rabiroute.agent.iflow/web/assets/iflow.svg";
+import kiloCodeLogo from "../src/plugins/io.rabiroute.agent.kilo-code/web/assets/kilo-code.svg";
+import kimiCliLogo from "../src/plugins/io.rabiroute.agent.kimi-cli/web/assets/kimi-cli.svg";
+import kiroLogo from "../src/plugins/io.rabiroute.agent.kiro/web/assets/kiro.svg";
 import marvisLogo from "./media/brands/marvis.png";
+import openclawLogo from "../src/plugins/io.rabiroute.agent.openclaw/web/assets/openclaw.svg";
+import openCodeLogo from "./media/brands/opencode.svg";
+import openhandsLogo from "../src/plugins/io.rabiroute.agent.openhands/web/assets/openhands.svg";
+import qoderLogo from "../src/plugins/io.rabiroute.agent.qoder/web/assets/qoder.svg";
+import qwenCodeLogo from "../src/plugins/io.rabiroute.agent.qwen-code/web/assets/qwen-code.svg";
+import rooCodeLogo from "../src/plugins/io.rabiroute.agent.roo-code/web/assets/roo-code.svg";
+import traeLogo from "../src/plugins/io.rabiroute.agent.trae/web/assets/trae.svg";
+import warpLogo from "../src/plugins/io.rabiroute.agent.warp/web/assets/warp.svg";
+import windsurfLogo from "../src/plugins/io.rabiroute.agent.windsurf/web/assets/windsurf.svg";
+import workBuddyLogo from "../src/plugins/io.rabiroute.agent.workbuddy/web/assets/workbuddy.png";
+import zedLogo from "../src/plugins/io.rabiroute.agent.zed/web/assets/zed.svg";
 
 const brandLogos = {
-  "antigravity-cli": antigravityLogo,
-  "copilot-cli": copilotLogo,
-  "cursor-cli": cursorLogo,
-  "gemini-cli": geminiLogo,
+  aider: aiderLogo,
+  amp: ampLogo,
   antigravity: antigravityLogo,
+  'antigravity-cli': antigravityLogo,
   astrbot: astrbotLogo,
+  'claude-code': claudeCodeLogo,
+  cline: clineLogo,
+  codebuddy: codebuddyLogo,
   codex: codexLogo,
+  'copilot-cli': copilotCliLogo,
+  crush: crushLogo,
+  'cursor-cli': cursorCliLogo,
+  'device-agent': deviceAgentLogo,
   dsh: dshLogo,
+  'gemini-cli': geminiCliLogo,
+  goose: gooseLogo,
+  'grok-bot': grokBotLogo,
+  iflow: iflowLogo,
+  'kilo-code': kiloCodeLogo,
+  'kimi-cli': kimiCliLogo,
+  kiro: kiroLogo,
   marvis: marvisLogo,
+  openclaw: openclawLogo,
   opencode: openCodeLogo,
+  openhands: openhandsLogo,
+  qoder: qoderLogo,
+  'qwen-code': qwenCodeLogo,
+  'roo-code': rooCodeLogo,
+  trae: traeLogo,
+  warp: warpLogo,
+  windsurf: windsurfLogo,
   workbuddy: workBuddyLogo,
+  zed: zedLogo,
 };
+
 
 // 发布数据单独加载：读取失败时页面其余部分（语言切换、演示、下载）仍然可用。
 let agentData = null;
 let agentDataState = "loading";
 
-const translations = {
-  skip: ["跳到正文", "Skip to content", "本文へ移動"],
-  navigation: ["主导航", "Main navigation", "メインナビゲーション"],
-  languages: ["切换语言", "Change language", "言語を切り替える"],
-  docs: ["文档", "Docs", "ドキュメント"],
-  compatibility: ["兼容性", "Compatibility", "対応 Agent"],
-  github: ["GitHub", "GitHub", "GitHub"],
-  downloads: ["下载", "Download", "ダウンロード"],
-  license: ["开源 · 自行托管 · MIT", "Open source · Self-hosted · MIT", "オープンソース · セルフホスト · MIT"],
-  headlineFirst: ["让 Agent 连接", "Let Agents connect", "Agent で、"],
-  headlineLast: ["我们的一切。", "everything around us.", "身の回りのすべてをつなぐ。"],
-  intro: [
-    "连起你的聊天、电脑与模型服务。换个设备，回到原来的 Agent 会话接着做。",
-    "Connect your chats, computers, and model services. Switch devices and pick up the same agent session.",
-    "チャット、PC、モデルサービスをひとつにつなぎます。端末を替えても、元の Agent セッションから作業を続けられます。",
-  ],
-  downloadWindows: ["下载 Windows 版", "Download for Windows", "Windows 版をダウンロード"],
-  watchDemo: ["观看演示", "Watch the demo", "デモを見る"],
-  platform: ["Windows x64 · 安装版", "Windows x64 · Installer", "Windows x64 · インストーラー"],
-  agentsTitle: ["Agent 适配器", "Agent adapters", "Agent アダプター"],
-  agentsCountTail: ["个 Agent 适配器", "agent adapters", "個の Agent アダプター"],
-  agentsNote: [
-    "主线共收录这些适配器。Windows 发行版 {tag} 已包含 {release} 个，其余 {pending} 个待发布。",
-    "Windows release {tag} includes {release}; the other {pending} are available in the main branch.",
-    "Windows リリース {tag} には {release} 個が含まれ、残り {pending} 個は main ブランチで公開しています。",
-  ],
-  agentsNoteAll: [
-    "发行版 {tag} 已含全部 {release} 个。",
-    "Release {tag} ships all {release} of them.",
-    "リリース {tag} に {release} 個すべてが含まれます。",
-  ],
-  agentBadges: ["代表性 Agent 端", "Featured agent endpoints", "代表的な Agent エンドポイント"],
-  viewFullList: ["查看完整兼容列表", "View the full compatibility list", "対応一覧を見る"],
-  hideFullList: ["收起兼容列表", "Hide the compatibility list", "一覧を閉じる"],
-  filterStatus: ["筛选接入状态", "Filter by status", "対応状況で絞り込む"],
-  filterAll: ["全部", "All", "すべて"],
-  filterRelease: ["发行版已含", "In this release", "リリース収録"],
-  filterVerified: ["已验证", "Verified", "検証済み"],
-  filterExperimental: ["实验支持", "Experimental", "実験的"],
-  filterStub: ["人工接力", "Manual handoff", "手動引き継ぎ"],
-  searchLabel: ["搜索 Agent 名称", "Search agent names", "Agent 名で検索"],
-  searchPlaceholder: ["搜索 Agent 名称", "Search agent names", "Agent 名で検索"],
-  legendVerified: [
-    "已验证：项目内有完整实现、配置入口和自动化契约测试。",
-    "Verified: full implementation, configuration entry and automated contract tests in the project.",
-    "検証済み：完全な実装、設定入口、自動契約テストがプロジェクト内にあります。",
-  ],
-  legendExperimental: [
-    "实验支持：代码链路和配置入口已存在，真实环境端到端仍需按环境验收。",
-    "Experimental: the code path and configuration entry exist; end-to-end still needs verification in your environment.",
-    "実験的：実装と設定入口は存在しますが、実環境での端到端検証は別途必要です。",
-  ],
-  legendStub: [
-    "人工接力：只有有限集成，不应视为可靠后台投递。",
-    "Manual handoff: limited integration only; not a reliable background delivery.",
-    "手動引き継ぎ：限定的な統合のみで、信頼性の高いバックグラウンド配信ではありません。",
-  ],
-  listEmpty: ["没有匹配的 Agent 端。", "No matching agent endpoints.", "該当する Agent エンドポイントがありません。"],
-  listSource: [
-    "数据来自仓库的 plugins/profiles/desktop.json 与各适配器清单，数量与列表共用这一份发布数据。",
-    "Data comes from the repository's plugins/profiles/desktop.json and each adapter manifest; the count and the list share this one release dataset.",
-    "データはリポジトリの plugins/profiles/desktop.json と各アダプターマニフェストから取得し、件数と一覧は同じリリースデータを共有します。",
-  ],
-  maturityVerified: ["已验证", "Verified", "検証済み"],
-  maturityExperimental: ["实验支持", "Experimental", "実験的"],
-  maturityStub: ["人工接力", "Manual handoff", "手動引き継ぎ"],
-  sessionResume: ["可续接原会话", "Resumes the original session", "元セッションを継続"],
-  sessionNew: ["每次新会话", "New session each time", "毎回新規セッション"],
-  sessionManual: ["人工接力", "Manual handoff", "手動引き継ぎ"],
-  noHost: ["未声明宿主", "No host declared", "ホスト未宣言"],
-  releaseIn: ["发行版已含", "In this release", "リリース収録"],
-  releasePending: ["主线待发布", "On main, pending release", "main で次版待ち"],
-  loading: ["正在读取发布数据…", "Loading release data…", "リリースデータを読み込み中…"],
-  loadFailed: ["发布数据读取失败。", "Could not load the release data.", "リリースデータを読み込めませんでした。"],
+const translations = window.RR_TRANSLATIONS;
 
-  scenariosTitle: ["看看 RabiRoute 怎么用", "See RabiRoute in action", "RabiRoute の使い方を見る"],
-  scenariosNote: [
-    "从手机续接会话，到在电脑上编排任务。以下演示使用示例数据。",
-    "Resume a session from your phone, switch computers or run a workflow. The demos use sample data.",
-    "スマホで会話を継続したり、別の PC を使ったり、ワークフローを実行したりできます。デモではサンプルデータを使います。",
-  ],
-  scenarioTabs: ["演示场景", "Demo scenarios", "デモシーン"],
-  scenario1Title: ["续接 Agent 会话", "Resume an agent session", "Agent セッションを継続"],
-  scenario2Title: ["跨设备查看任务", "Check tasks across devices", "端末をまたいでタスクを確認"],
-  scenario3Title: ["在工作台编排任务", "Orchestrate tasks in the workbench", "ワークベンチでタスクを組み立て"],
-  scenario1Desc: [
-    "手机发消息，电脑上的原会话继续处理，手机看到结果。",
-    "Send from your phone; the original session on your computer keeps working and the result comes back.",
-    "スマホから送信すると、PC の元セッションが処理を続け、結果が戻ります。",
-  ],
-  scenario1Step1: ["手机发出「继续刚才的构建检查」", "The phone sends “Continue the build check”", "スマホから「ビルド確認を続行」と送信"],
-  scenario1Step2: ["RabiRoute 把消息投进已绑定的 Codex 会话", "RabiRoute delivers it to the bound Codex session", "RabiRoute が紐付け済みの Codex セッションに配信"],
-  scenario1Step3: ["原会话在原有上下文里继续处理", "The original session continues with its context", "元セッションが文脈を保ったまま処理"],
-  scenario1Step4: ["结果回到手机", "The result returns to the phone", "結果がスマホに戻る"],
-  demoMessage: ["继续刚才的构建检查", "Continue the build check", "ビルド確認を続けて"],
-  demoReply: ["构建检查完成，0 个错误。", "Build check complete. 0 errors.", "ビルド確認完了。エラーは 0 件です。"],
-  demoPcTitle: ["Codex · 构建检查", "Codex · Build check", "Codex · ビルド確認"],
-  scenario1Cap: ["查看会话绑定界面", "View the session binding screen", "セッションの紐付け画面を見る"],
-  scenario2Desc: [
-    "从一台设备找到另一台电脑上的 Agent 会话，打开并查看进展。",
-    "Find an agent session on another computer from this device, open it and check its progress.",
-    "この端末から別の PC の Agent セッションを探し、開いて進捗を確認します。",
-  ],
-  scenario2Step1: ["打开设备列表，找到另一台电脑", "Open the device list and find the other computer", "デバイス一覧を開き、別の PC を探す"],
-  scenario2Step2: ["选中这台电脑，列出它的 Agent 会话", "Select it and list its agent sessions", "その PC を選び、Agent セッションを一覧表示"],
-  scenario2Step3: ["打开会话，查看当前进展", "Open a session and check its progress", "セッションを開いて進捗を確認"],
-  scenario2Alt: ["RabiRoute 的设备列表界面", "RabiRoute device list screen", "RabiRoute のデバイス一覧画面"],
-  scenario2Cap: ["已连接设备列表界面", "Connected device list", "接続済みデバイス一覧画面"],
-  scenario3Desc: [
-    "把素材、提示词和生成步骤连起来，运行后看到产物。",
-    "Link assets, prompts and generation steps, run them and see the output.",
-    "素材・プロンプト・生成手順をつなぎ、実行して成果物を確認します。",
-  ],
-  scenario3Step1: ["把素材和提示词放到画布", "Place assets and prompts on the canvas", "素材とプロンプトをキャンバスに配置"],
-  scenario3Step2: ["连上生成步骤", "Connect the generation steps", "生成手順をつなぐ"],
-  scenario3Step3: ["运行，查看产物", "Run it and review the output", "実行して成果物を確認"],
-  scenario3Alt: ["RabiRoute 的工作台画布界面", "RabiRoute workbench canvas", "RabiRoute のワークベンチキャンバス"],
-  scenario3Cap: ["工作台画布界面", "Workbench canvas", "ワークベンチのキャンバス画面"],
-  pause: ["暂停", "Pause", "一時停止"],
-  play: ["继续", "Resume", "再開"],
-  replay: ["重播", "Replay", "もう一度"],
-  scenarioStatus: [
-    "场景 {scene}/{scenes} · 步骤 {step}/{steps}",
-    "Scenario {scene}/{scenes} · Step {step}/{steps}",
-    "シーン {scene}/{scenes} · ステップ {step}/{steps}",
-  ],
-  paused: ["已暂停", "Paused", "一時停止中"],
-
-  downloadTitle: ["下载 RabiRoute", "Get RabiRoute", "RabiRoute を入手"],
-  downloadText: [
-    "运行安装向导，从系统托盘打开 RabiRoute。",
-    "Run the installer, then open RabiRoute from the system tray.",
-    "インストーラーを実行し、システムトレイから RabiRoute を開きます。",
-  ],
-  releaseTag: ["发行版 {tag}", "Release {tag}", "リリース {tag}"],
-  portable: ["便携版", "Portable edition", "ポータブル版"],
-  checksums: ["SHA-256 校验", "SHA-256 checksums", "SHA-256 チェックサム"],
-  guide: ["安装指南", "Installation guide", "インストールガイド"],
-  releases: ["版本记录", "Release notes", "リリースノート"],
-  noscript: [
-    "本页的兼容列表与演示需要启用 JavaScript 才能显示。下载与文档入口仍可直接使用。",
-    "The compatibility list and demos need JavaScript. Download and docs links still work without it.",
-    "対応一覧とデモの表示には JavaScript が必要です。ダウンロードとドキュメントはそのまま使えます。",
-  ],
-  title: [
-    "RabiRoute · 让 Agent 连接我们的一切。",
-    "RabiRoute · Let Agents connect everything around us.",
-    "RabiRoute · Agent で、身の回りのすべてをつなぐ。",
-  ],
-  description: [
-    "把聊天、电脑与模型服务接到正在工作的 Agent。RabiRoute 可自行托管，采用 MIT 开源协议。",
-    "Connect your chats, computers, and model services to the agents you already use. Self-hosted and MIT-licensed.",
-    "チャット、PC、モデルサービスを AI エージェントにつなぐ、MIT ライセンスのセルフホスト型ツールです。",
-  ],
-};
-
-const languages = { zh: { index: 0, tag: "zh-CN" }, en: { index: 1, tag: "en" }, ja: { index: 2, tag: "ja" } };
+const languages = window.RR_LANGUAGES;
 const repository = "vb2250158/RabiRoute";
 
 // 截图按界面语言切换；没有对应语言版本的素材回退到英文版。
@@ -238,6 +130,7 @@ function applyLanguage(language) {
   currentLanguage = language;
   const { index, tag } = languages[language];
   document.documentElement.lang = tag;
+  document.documentElement.dataset.lang = language;
   document.title = translations.title[index];
   document.querySelector('meta[name="description"]').content = translations.description[index];
 
