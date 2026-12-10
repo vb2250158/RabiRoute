@@ -99,6 +99,7 @@
 
 ## 维护开发：架构、构建与诊断
 
+- [官网维护](site-homepage-redesign.md) — 首页演示、兼容清单、下载链接和 Pages 发布。
 - [插件源码、版本与公开配置](plugin-source-layout.md)
 
 - [已连接主机的远端 Agent 架构](connected-host-agent-architecture.md)：现状与目标图、连接/执行/投递拥有者、已完成的代码整理和待实施接线。

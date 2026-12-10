@@ -99,6 +99,7 @@ Start with the user guide for everyday operation, use the API reference for inte
 
 ## Maintainer: architecture, builds, and diagnostics
 
+- [Website maintenance](site-homepage-redesign_en.md) — Homepage demos, compatibility data, downloads, and Pages deployment.
 - [Plugin source, versions, and public configuration](plugin-source-layout_en.md)
 
 - [Camera events and HA recovery](home-camera-events_en.md): explicit persona binding, clip storage, elevated startup, bounded recovery and migration acceptance.
