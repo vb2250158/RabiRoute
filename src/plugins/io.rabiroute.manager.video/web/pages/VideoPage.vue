@@ -4604,7 +4604,7 @@ summary { cursor:pointer; }
 .workspace-heading .project-title { width:100%; min-width:0; max-width:300px; padding:6px 8px; border:1px solid transparent; border-radius:6px; background:transparent; color:var(--rr-text); font-size:14px; text-overflow:ellipsis; }
 .workspace-heading .project-title:is(:hover,:focus-within) { border-color:var(--rr-border); background:var(--rr-surface); }
 .workspace-heading :deep(.v-btn) { font-size:12px; letter-spacing:0; }
-.canvas-parameters { position:absolute; z-index:9; top:14px; left:16px; display:flex; flex-direction:column; align-items:stretch; gap:6px; width:392px; max-width:calc(100% - 32px); max-height:min(60%, 480px); cursor:default; overflow:auto; overscroll-behavior:contain; }
+.canvas-parameters { position:absolute; z-index:9; top:14px; left:16px; display:flex; flex-direction:column; align-items:stretch; gap:6px; width:392px; max-width:calc(100% - 32px); max-height:min(480px, max(110px, calc(50% - 68px))); cursor:default; overflow:auto; overscroll-behavior:contain; }
 .canvas-parameters:not(:has(.variable-toggle[aria-expanded="true"], .project-resources[open])) { width:148px; }
 .workspace-tools { position:absolute; z-index:6; left:16px; top:50%; transform:translateY(-50%); display:grid; gap:4px; padding:6px; border:1px solid var(--rr-border); border-radius:24px; background:var(--rr-surface); }
 .workspace-tools button { width:36px; height:40px; border-radius:18px; color:var(--rr-text); }

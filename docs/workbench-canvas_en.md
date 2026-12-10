@@ -145,9 +145,9 @@ Configure trusted machine-local tools and roots in the video component's `workbe
 
 Commands use toolKey, an argv string array, optional timeoutMs and validationOnly. Environment variables are referenced from trusted machine configuration. Processes use the existing ProcessLeaseRegistry with shell disabled and hidden windows. A working directory is not an OS sandbox.
 
-Open **Project resources** beside **Canvas parameters** to browse the current project. Select several files to create one Resource node, or add a Resource node from the canvas menu and enter one project-relative file path per line. After a run, each file is available as a separate input for downstream nodes.
+Open **Project resources** beside **Canvas parameters** to browse the current project in a single-column tree. Expand folders in place and select several file rows to create one Resource node. You can also add a Resource node from the canvas menu and enter one project-relative file path per line. After a run, each file is available as a separate input for downstream nodes.
 
-**Add attachments** on a Text node opens the project resource picker. Select existing files or click to upload in the picker or the Project resources panel. Drop files into the list to upload to the current directory, or onto a folder row to upload to that folder. Uploads from the project root go to `resources/`. Duplicate filenames are saved separately.
+**Add attachments** on a Text node opens the same project file tree. Select existing files or use **Upload files**. Drop files onto empty space to upload to the current directory, onto a folder row to upload to that folder, or onto a file row to upload to its containing directory. Uploads from the project root go to `resources/`. Duplicate filenames are saved separately.
 
 Command and CLI nodes run from the current Workbench project folder by default. Set `roots.project` in the workspace binding to override this, or set `cwd` on an individual command tool. An Agent session node also uses the project folder when its **Working directory** field is blank.
 
