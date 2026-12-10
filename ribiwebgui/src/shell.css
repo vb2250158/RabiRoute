@@ -328,6 +328,28 @@
 
 .mobile-action { display: none !important; }
 
+.role-services-tabs,
+.shell-main.has-role-services-tabs .rabi-voice-assistant {
+  box-sizing: border-box;
+  max-width: 1480px;
+  margin-inline: auto;
+  padding-inline: 32px;
+}
+.has-role-services-tabs .rabi-voice-assistant .assistant-page-heading {
+  justify-content: flex-end;
+}
+.has-role-services-tabs .rabi-voice-assistant .assistant-page-heading > h1 {
+  display: none;
+}
+@media (max-width: 960px) {
+  .role-services-tabs,
+  .shell-main.has-role-services-tabs .rabi-voice-assistant { padding-inline: 24px; }
+}
+@media (max-width: 720px) {
+  .role-services-tabs,
+  .shell-main.has-role-services-tabs .rabi-voice-assistant { padding-inline: 16px; }
+}
+
 /* ---------- Main content ---------- */
 .v-main .page-shell {
   padding-top: 12px;

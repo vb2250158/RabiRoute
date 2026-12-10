@@ -52,9 +52,13 @@ The remote entry uses the same Route page names. Replace `knowledge` with `overv
 
 Replace the final page with `overview` or another WebGUI route when needed. This remote entry does not use the LAN `webgui_token`; it uses the browser's Relay management login cookie, while the PC worker separately authenticates with its application token. Ordinary APIs, images, attachments, audio, downloads, and byte-range video playback return to the selected PC's loopback Manager, and Manager events refresh through remote SSE. If the shell opens but data, attachments, or live status do not, verify that the target PC is online in Relay, the RabiGUID is correct, and the Relay script plus `ribiwebgui/dist` were published together. Restarting only the local Manager does not update the public Relay.
 
+## Role services
+
+Open **Connected services → Role services**. The Roles tab opens by default. Select Voice assistant to switch tabs. Existing `#/overview` and `#/voice-assistant` links open their respective tabs. Workbench is also under Connected services.
+
 ## Agent sessions
 
-Reopening **Message History → Agent Sessions** restores the previous computer directory, local session list, and the last selected local session. Computer and session status refresh in the background. Selecting a Codex session opens its newest page. Use **Load older messages** to read earlier pages.
+Reopening **Connected services → Agent services** restores the previous computer directory, local session list, and the last selected local session. Computer and session status refresh in the background. Selecting a Codex session opens its newest page. Use **Load older messages** to read earlier pages.
 
 ## Model Services
 

@@ -7,6 +7,8 @@ import { activateCore } from "../../src/plugins/io.rabiroute.manager.core/web/co
 import { activateMessageAdapterControl } from "../../src/plugins/io.rabiroute.manager.message-adapter-control/web/contributions";
 import { activatePersona } from "../../src/plugins/io.rabiroute.manager.persona/web/contributions";
 import { activateSpeech } from "../../src/plugins/io.rabiroute.manager.speech/web/contributions";
+import { activate as activateVoiceAssistant } from "../../src/plugins/io.rabiroute.manager.voice-assistant/web/entry";
+import { activate as activateWorkbench } from "../../src/plugins/io.rabiroute.manager.video/web/entry";
 import { buildWebNavigation } from "../src/pluginNavigation";
 import { registeredWebPages, registerTrustedWebPage } from "../src/pluginPages";
 import { rolePathForSelection } from "../src/roleScopedNavigation";
@@ -21,6 +23,8 @@ const rendererByRoute: Readonly<Record<string, string>> = {
   "role.agent-sessions": "builtin.web-page.agent-sessions.v1",
   "route.persona-sync": "builtin.web-page.persona-sync.v1",
   "route.speech": "builtin.web-page.speech.v1",
+  "global.voice-assistant": "builtin.web-page.voice-assistant.v1",
+  "global.video": "builtin.web-page.video.v1",
   "global.performance": "builtin.web-page.performance.v1",
   "route.runtime": "builtin.web-page.runtime.v1",
   "global.settings": "builtin.web-page.settings.v1",
@@ -120,9 +124,9 @@ test("Web navigation resolves activated page routes and registered slots", () =>
   assert.deepEqual(groups.routePrimary.map(item => item.to), []);
   assert.deepEqual(groups.personaSecondary, [], "removed persona sync contributions cannot restore a navigation entry");
   assert.deepEqual(groups.utility.map(item => item.to), [
-    `/routes/${encodeURIComponent(selected)}/overview`,
     "/settings"
   ], "the speech page redirects to model services and no longer registers navigation");
+  assert.deepEqual(groups.interconnection.map(item => item.to), [`/routes/${encodeURIComponent(selected)}/overview`]);
   assert.deepEqual(groups.footer.map(item => item.to), ["/docs"]);
 });
 
@@ -193,9 +197,39 @@ test("legacy Route editing has no independent sidebar navigation", () => {
   ], "");
 
   assert.deepEqual(groups.routePrimary, []);
-  assert.deepEqual(groups.utility.map(item => [item.id, item.to]), [
+  assert.deepEqual(groups.interconnection.map(item => [item.id, item.to]), [
     ["overview", "/overview"]
   ]);
+});
+
+test("roles and voice assistant share one connected services entry alongside Workbench", () => {
+  const voiceOwner = builtinOwner("voice-assistant");
+  const workbenchOwner = builtinOwner("video");
+  const register = (owner: PluginOwner, activate: typeof activateVoiceAssistant) =>
+    activateWebPluginForTest(owner, api => [activate({
+      instanceIds: [owner.instanceId],
+      forInstance: () => api,
+      registerTranslations: () => () => {}
+    })]);
+  const disposeVoice = register(voiceOwner, activateVoiceAssistant);
+  const disposeWorkbench = register(workbenchOwner, activateWorkbench);
+  try {
+    const voice = pair({ id: "voice-assistant", owner: voiceOwner, routeId: "global.voice-assistant", label: "语音助手", icon: "mdi-microphone-message", slot: "utility", order: 51 });
+    const groups = buildWebNavigation([
+      ...voice,
+      ...pair({ id: "overview", owner: builtinOwner("core"), routeId: "route.overview", label: "角色列表", icon: "mdi-view-dashboard-outline", slot: "utility", order: 40 }),
+      ...pair({ id: "workbench", owner: workbenchOwner, routeId: "global.video", label: "工作台", icon: "mdi-view-dashboard-outline", slot: "utility", order: 51 })
+    ], "");
+    assert.deepEqual(groups.utility, []);
+    assert.deepEqual(groups.interconnection.map(item => [item.title, item.to]), [
+      ["角色服务", "/overview"],
+      ["工作台", "/workbench"]
+    ]);
+    assert.deepEqual(buildWebNavigation(voice, "").interconnection.map(item => item.to), ["/voice-assistant"]);
+  } finally {
+    disposeWorkbench();
+    disposeVoice();
+  }
 });
 
 

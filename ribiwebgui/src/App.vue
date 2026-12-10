@@ -19,7 +19,7 @@ import RabiAccountDock from "./components/RabiAccountDock.vue";
 import { useI18n } from "./i18n/index";
 import { routeScopedPageFromPath, routeScopedPathForCurrentPage, routeKeyFromWebguiHash, showsRouteSwitcher } from "./routeScopedNavigation";
 import { pluginCatalogStore } from "./pluginCatalogStore";
-import { buildWebNavigation } from "./pluginNavigation";
+import { buildWebNavigation, roleServicesTabs, roleServicesTitle } from "./pluginNavigation";
 import { gatewayPersonaDisplayName } from "./personaPresentation";
 import { useGatewayStore } from "./stores/gatewayStore";
 import { configNameFor } from "./utils/gatewayHelpers";
@@ -34,7 +34,7 @@ import {
   resolveWebThemeResource,
   type WebThemeId
 } from "./pluginThemes";
-import { isWebPageRouteActive, webPageDataRequirements } from "./pluginPages";
+import { isWebPageRouteActive, resolveRegisteredWebPagePath, webPageDataRequirements } from "./pluginPages";
 import { PLUGIN_RECOVERY_ROUTE_NAME } from "./router";
 import { managerEventSource, pageRefreshEvent } from "./managerApi";
 import { API_REFERENCE_CHANGED } from "./docs/apiReferenceClient";
@@ -204,11 +204,16 @@ const pluginCatalogDiagnosticLabels = computed(() => pluginCatalogStore.diagnost
 }).filter(Boolean));
 const navigationGroups = computed(() => buildWebNavigation(pluginCatalogStore.contributions.value, selectedRouteKey.value, roles.selectedRoleId));
 const navItems = computed(() => navigationGroups.value.routePrimary.map(item => ({ ...item, title: t(item.title), to: item.to.startsWith("/roles/") ? { path: item.to, query: roleSourceQuery.value } : item.to })));
-const utilityNavItems = computed(() => navigationGroups.value.utility.filter(item => item.order < SYSTEM_NAVIGATION_ORDER).map(item => ({
-  ...item,
-  title: t(routeScopedPageFromPath(item.to) === "overview" ? "角色列表" : item.title)
-})));
-const interconnectionNavItems = computed(() => navigationGroups.value.interconnection.map(item => ({
+const activePluginRouteId = computed(() => String(route.meta.pluginRouteId ?? ""));
+const roleServicesActive = computed(() => roleServicesTabs.some(tab => tab.routeId === activePluginRouteId.value));
+const roleServicesTabLinks = computed(() => roleServicesTabs
+  .filter(tab => isWebPageRouteActive(pluginCatalogStore.pages.value, tab.routeId))
+  .map(tab => ({ ...tab, to: resolveRegisteredWebPagePath(tab.routeId, selectedRouteKey.value) })));
+const showRoleServicesTabs = computed(() => roleServicesActive.value && roleServicesTabLinks.value.length === roleServicesTabs.length);
+const interconnectionNavItems = computed(() => [
+  ...navigationGroups.value.interconnection,
+  ...navigationGroups.value.utility.filter(item => item.order < SYSTEM_NAVIGATION_ORDER)
+].sort((left, right) => left.order - right.order).map(item => ({
   ...item,
   title: t(item.title),
   to: item.to.startsWith("/roles/") ? { path: item.to, query: roleSourceQuery.value } : item.to
@@ -219,7 +224,6 @@ const systemNavItems = computed(() => navigationGroups.value.utility.filter(item
 })));
 const sidebarGroups = computed(() => [
   { title: "当前角色", items: navItems.value },
-  { title: "本机服务", items: utilityNavItems.value },
   { title: "互联服务", items: interconnectionNavItems.value },
   { title: "系统", items: systemNavItems.value, plugins: true }
 ].filter(group => group.items.length || group.plugins));
@@ -232,7 +236,9 @@ const hasUnsavedChanges = computed(() => store.dirty || roles.dirty || activePag
 const pageCommands = computed(() => webCommandsInSlot(pluginCatalogStore.commands.value, "topbar-primary", route.path)
   .filter(command => command.handlerId !== "web.save-page"));
 const pageTitle = computed(() => t(route.name === PLUGIN_RECOVERY_ROUTE_NAME && webPluginPageLoading(pluginCatalogStore.status.value)
-  ? "页面已切换，正在加载内容" : String(route.meta.title || "RibiWebGUI")));
+  ? "页面已切换，正在加载内容"
+  : showRoleServicesTabs.value || activePluginRouteId.value === roleServicesTabs[0].routeId
+    ? roleServicesTitle : String(route.meta.title || "RibiWebGUI")));
 const pageContext = computed(() => {
   if (showRoleSwitcher.value) return roles.catalog.find(role => role.roleId === roles.selectedRoleId)?.title || roles.selectedRoleId;
   const gateway = showRouteSwitcher.value ? store.selectedGateway : undefined;
@@ -585,7 +591,8 @@ function selectGateway(id: string): void {
       <nav class="sidebar-scroll" :aria-label="t('导航')">
         <div v-for="group in sidebarGroups" :key="group.title" class="sidebar-group">
           <div class="sidebar-group-label">{{ t(group.title) }}</div>
-          <router-link v-for="item in group.items" :key="item.key" :to="item.to" class="sidebar-link" active-class="is-active">
+          <router-link v-for="item in group.items" :key="item.key" :to="item.to" class="sidebar-link" active-class="is-active"
+            :class="{ 'is-active': item.routeId === roleServicesTabs[0].routeId && roleServicesActive }">
             <v-icon :icon="item.icon" />
             <span class="sidebar-link-label">{{ item.title }}</span>
           </router-link>
@@ -645,8 +652,10 @@ function selectGateway(id: string): void {
       </div>
     </v-navigation-drawer>
 
-    <v-main class="shell-main" :style="{ '--rr-content-height': `calc(100dvh - ${embeddedPlanView ? 0 : pageHeaderHeight}px)` }" :class="{ 'navigation-collapsed': !drawer, 'is-embedded': embeddedPlanView }">
-    <header v-if="!embeddedPlanView" ref="pageHeader" class="page-bar">
+    <v-main class="shell-main" :style="{ '--rr-content-height': `calc(100dvh - ${embeddedPlanView ? 0 : pageHeaderHeight}px)` }"
+      :class="{ 'navigation-collapsed': !drawer, 'is-embedded': embeddedPlanView, 'has-role-services-tabs': showRoleServicesTabs }">
+    <div v-if="!embeddedPlanView" ref="pageHeader">
+    <header class="page-bar">
       <v-btn icon="mdi-menu" variant="text" :aria-label="t('导航')" :aria-expanded="drawer" @click="drawer = !drawer" />
       <div class="page-bar-heading">
         <div v-if="pageContext" class="page-bar-context" data-no-i18n>{{ pageContext }}</div>
@@ -687,6 +696,15 @@ function selectGateway(id: string): void {
         </template>
       </div>
     </header>
+    <div v-if="showRoleServicesTabs" class="role-services-tabs">
+      <v-tabs :model-value="activePluginRouteId" :aria-label="t(roleServicesTitle)" color="primary" show-arrows>
+        <v-tab v-for="tab in roleServicesTabLinks" :key="tab.routeId" :id="`role-services-tab-${tab.routeId}`"
+          :value="tab.routeId" :to="tab.to" :prepend-icon="tab.icon" aria-controls="role-services-panel">
+          {{ t(tab.title) }}
+        </v-tab>
+      </v-tabs>
+    </div>
+    </div>
       <v-alert v-if="pluginCatalogStore.lastRefreshError.value || pluginCatalogStore.partial.value" type="warning" variant="tonal" class="ma-4" role="status">
         <div v-if="pluginCatalogStore.lastRefreshError.value">{{ t(pluginCatalogStore.lastRefreshError.value) }}</div>
         <div v-if="pluginCatalogStore.partial.value">{{ t("部分插件目录项暂不可用，其余功能可继续使用。") }}</div>
@@ -703,11 +721,18 @@ function selectGateway(id: string): void {
           <PluginPageHost
             :component="Component"
             :route-id="String(activeRoute.meta.pluginRouteId || '')"
+            :id="showRoleServicesTabs ? 'role-services-panel' : undefined"
+            :role="showRoleServicesTabs ? 'tabpanel' : undefined"
+            :aria-labelledby="showRoleServicesTabs ? `role-services-tab-${activePluginRouteId}` : undefined"
             v-if="activeRoute.meta.keepAlive"
             :key="`${String(activeRoute.meta.pluginRouteId || activeRoute.name || activeRoute.path)}:${String(activeRoute.params.roleId || activeRoute.params.id || '')}:${String(activeRoute.query.source || '')}`"
           />
         </KeepAlive>
-        <PluginPageHost :component="Component" :route-id="String(activeRoute.meta.pluginRouteId || '')" v-if="!activeRoute.meta.keepAlive" :key="`${String(activeRoute.meta.pluginRouteId || activeRoute.name || activeRoute.path)}:${String(activeRoute.params.roleId || activeRoute.params.id || '')}:${String(activeRoute.query.source || '')}`" />
+        <PluginPageHost :component="Component" :route-id="String(activeRoute.meta.pluginRouteId || '')" v-if="!activeRoute.meta.keepAlive"
+          :id="showRoleServicesTabs ? 'role-services-panel' : undefined"
+          :role="showRoleServicesTabs ? 'tabpanel' : undefined"
+          :aria-labelledby="showRoleServicesTabs ? `role-services-tab-${activePluginRouteId}` : undefined"
+          :key="`${String(activeRoute.meta.pluginRouteId || activeRoute.name || activeRoute.path)}:${String(activeRoute.params.roleId || activeRoute.params.id || '')}:${String(activeRoute.query.source || '')}`" />
       </router-view>
     </v-main>
 

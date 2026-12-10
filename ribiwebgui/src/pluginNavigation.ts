@@ -12,6 +12,7 @@ export type WebNavigationSlot = string;
 export type WebNavigationItem = Readonly<{
   key: string;
   id: string;
+  routeId: WebPageRouteId;
   title: string;
   icon: string;
   to: string;
@@ -43,7 +44,16 @@ type NavigationTemplate = Readonly<{
 type JsonRecord = Record<string, unknown>;
 
 const renderedSlots = new Set(["route-primary", "persona-secondary", "utility", "footer"]);
-const interconnectionRoutes = new Set<WebPageRouteId>(["role.agent-sessions", "role.message-history", "global.lan-agents", "global.device-link", "global.model-services"]);
+export const roleServicesTitle = "角色服务";
+export const roleServicesTabs = [
+  { routeId: "route.overview", title: "角色列表", icon: "mdi-view-dashboard-outline" },
+  { routeId: "global.voice-assistant", title: "语音助手", icon: "mdi-microphone-message" }
+] as const;
+const [roleList, voiceAssistant] = roleServicesTabs;
+const interconnectionRoutes = new Set<WebPageRouteId>([
+  roleList.routeId, voiceAssistant.routeId, "global.video", "role.agent-sessions", "role.message-history",
+  "global.lan-agents", "global.device-link", "global.model-services"
+]);
 
 function isRecord(value: unknown): value is JsonRecord {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -130,10 +140,13 @@ export function buildWebNavigation(
 ): WebNavigationGroups {
   const pageCatalog = resolveWebPageCatalog(contributions, contributions === null ? "loading" : "ready");
   const seenPaths = new Set<string>();
-  const items = (contributions ?? [])
+  const navigation = (contributions ?? [])
     .map((value, sequence) => parseNavigationContribution(value, sequence))
     .filter((value): value is NavigationTemplate => value !== undefined)
-    .filter(item => isWebNavigationPageActive(pageCatalog, item.instanceId, item.pluginId, item.routeId))
+    .filter(item => isWebNavigationPageActive(pageCatalog, item.instanceId, item.pluginId, item.routeId));
+  const hasRoleList = navigation.some(item => item.routeId === roleList.routeId);
+  const items = navigation
+    .filter(item => !hasRoleList || item.routeId !== voiceAssistant.routeId)
     .sort((left, right) => left.order - right.order || left.sequence - right.sequence)
     .flatMap((item): WebNavigationItem[] => {
       let to = "";
@@ -147,7 +160,8 @@ export function buildWebNavigation(
       return [{
         key: item.key,
         id: item.id,
-        title: item.title,
+        routeId: item.routeId,
+        title: item.routeId === roleList.routeId ? roleServicesTitle : item.title,
         icon: item.icon,
         to,
         slot: interconnectionRoutes.has(item.routeId) ? "interconnection" : item.slot,

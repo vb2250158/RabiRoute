@@ -412,6 +412,7 @@ export const englishCatalog: Record<string, string> = {
 
   "控制台": "Console",
   "角色列表": "Roles",
+  "角色服务": "Role services",
   "暂无角色": "No roles",
   "其他路由": "Other routes",
   "设置": "Settings",
@@ -1055,7 +1056,6 @@ export const englishCatalog: Record<string, string> = {
 
   "已验证": "Verified",
   "导航": "Navigation",
-  "本机服务": "Local services",
   "互联服务": "Connected services",
   "正在保存": "Saving",
   "保存失败，重试": "Retry failed save",

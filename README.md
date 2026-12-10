@@ -45,9 +45,7 @@ Screenshots use the Chinese interface with fictional data. Open any image for a 
 
 **Current role**　[Role settings](#role-settings) · [Plans and memory](#plans-and-memory)
 
-**Local services**　[Roles](#roles) · [Voice assistant](#voice-assistant) · [Workbench](#workbench)
-
-**Connected services**　[Message history](#message-history) · [Device control](#device-control) · [Connectivity settings](#connectivity-settings) · [Model services](#model-services)
+**Connected services**　[Role services](#role-services) · [Workbench](#workbench) · [Message history](#message-history) · [Device control](#device-control) · [Connectivity settings](#connectivity-settings) · [Model services](#model-services)
 
 **System**　[Log diagnostics](#log-diagnostics) · [Settings](#settings) · [Plugins](#plugins)
 
@@ -69,9 +67,13 @@ Open a role’s plan to see its goal, progress and linked task. Keep decisions i
 
 [![Plans and memory in the WebGUI with sample data](assets/screenshots/guide-plans-memory.png)](assets/screenshots/guide-plans-memory.png)
 
-## Local services
+## Connected services
 
-### Roles
+### Role services
+
+Open Role services to switch between the Roles and Voice assistant tabs.
+
+#### Roles
 
 Browse roles by computer, including roles on connected hosts. The host name distinguishes roles with the same name and helps you open the right settings.
 
@@ -79,7 +81,7 @@ Browse roles by computer, including roles on connected hosts. The host name dist
 
 [![Roles in the WebGUI with sample data](assets/screenshots/guide-roles.png)](assets/screenshots/guide-roles.png)
 
-### Voice assistant
+#### Voice assistant
 
 Speak into the microphone, send the transcript to the selected chat model and hear the reply. The assistant maintains its own conversation history.
 
@@ -94,8 +96,6 @@ Connect assets, prompts and generation steps on a canvas, then preview the outpu
 [Build and run a Workbench canvas](docs/workbench-canvas_en.md) · [How it works](assets/feature-guide/workbench-en.svg)
 
 [![Workbench in the WebGUI with sample data](assets/screenshots/guide-workbench.png)](assets/screenshots/guide-workbench.png)
-
-## Connected services
 
 ### Message history
 
