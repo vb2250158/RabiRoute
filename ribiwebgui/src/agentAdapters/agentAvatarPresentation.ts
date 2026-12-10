@@ -1,5 +1,6 @@
 import type { AgentAdapterCatalogMetadata } from '../pluginRenderers';
-import type { PersonaChatReply } from '@shared/personaChatHistory';
+import type { PersonaChatReply, PersonaChatTaskOwner } from '@shared/personaChatHistory';
+import { RABI_MESSAGE_UNKNOWN } from '@shared/rabiMessage';
 
 const providerAliases:Readonly<Record<string,string>>={
   'codex-desktop':'codex', 'codexDesktop':'codex', 'codexApp':'codex',
@@ -14,6 +15,10 @@ export function agentAvatarPresentation(provider:string|undefined,catalog:readon
 }
 export function historyMessageAgentProvider(entry:PersonaChatReply):string|undefined {
   if(entry.kind==='user_delivery'||entry.kind==='aiui_user')return undefined;
-  // The saved-history contract uses Codex for legacy local tasks without an owner.
-  return entry.sourceTaskOwner?.provider??'codex';
+  return historyTaskAgentProvider(entry.sourceTaskOwner,entry.sessionTitle);
+}
+
+export function historyTaskAgentProvider(owner:PersonaChatTaskOwner|undefined,title:string|undefined):string {
+  // Legacy local tasks default to Codex. An explicitly unidentified source has no brand.
+  return owner?.provider??(title===RABI_MESSAGE_UNKNOWN?'':'codex');
 }

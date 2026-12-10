@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {agentAvatarPresentation,historyMessageAgentProvider} from '../src/agentAdapters/agentAvatarPresentation';
+import {agentAvatarPresentation,historyMessageAgentProvider,historyTaskAgentProvider} from '../src/agentAdapters/agentAvatarPresentation';
 import {registerAgentAdapterRenderer} from '../src/agentAdapters/registerAgentAdapterRenderer';
 import {registerTrustedWebSettingsRenderer,resolveWebSettingsCatalog} from '../src/pluginRenderers';
 import type {PersonaChatReply} from '../../src/shared/personaChatHistory';
@@ -18,6 +18,8 @@ test('history avatars follow provider identity, never a title or another partici
   assert.equal(historyMessageAgentProvider({...entry,kind:'user_delivery'}),undefined);
   assert.equal(historyMessageAgentProvider({...entry,kind:'aiui_user'}),undefined);
   assert.equal(historyMessageAgentProvider({...entry,sourceTaskOwner:undefined}),'codex');
+  assert.equal(historyMessageAgentProvider({...entry,sourceTaskOwner:undefined,sessionTitle:'未知'}),'');
+  assert.equal(historyTaskAgentProvider(entry.targetTaskOwner,'未知'),'workbuddy');
   assert.equal(agentAvatarPresentation('codex',[]).url,undefined);
 });
 

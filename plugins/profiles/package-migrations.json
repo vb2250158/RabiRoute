@@ -94,9 +94,10 @@
         "0.1.47",
         "0.1.48",
         "0.1.49",
-        "0.1.50"
+        "0.1.50",
+        "0.1.51"
       ],
-      "toVersion": "0.1.51"
+      "toVersion": "0.1.52"
     },
     {
       "packageId": "io.rabiroute.agent.copilot-cli",
@@ -842,9 +843,10 @@
         "0.1.116",
         "0.1.117",
         "0.1.118",
-        "0.1.119"
+        "0.1.119",
+        "0.1.120"
       ],
-      "toVersion": "0.1.120"
+      "toVersion": "0.1.121"
     },
     {
       "packageId": "io.rabiroute.manager.plan-feedback-delivery",
