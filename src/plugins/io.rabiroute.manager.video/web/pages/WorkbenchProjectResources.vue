@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, ref, shallowReactive, watch } from "vue";
+import { computed, onBeforeUnmount, reactive, ref, shallowReactive, watch, type Directive } from "vue";
 import { projectAttachmentType } from "../../workbenchGraph.mjs";
 
 type Entry = { name: string; path: string; directory: boolean };
@@ -12,6 +12,11 @@ const openFolders = reactive(new Set<string>());
 const selected = reactive(new Set<string>());
 const directories = shallowReactive(new Map<string, Directory>());
 const directoryRequests = new Map<string, AbortController>();
+const folderEmpty = reactive(new Map<string, boolean>());
+const emptyRequests = new Map<string, AbortController>();
+const observedFolders = new WeakMap<Element, string>();
+const visibleFolders = new Set<string>();
+let folderObserver: IntersectionObserver | undefined;
 const uploadFolder = ref("");
 const fileInput = ref<HTMLInputElement>();
 const uploading = ref(false);
@@ -33,13 +38,60 @@ const rows = computed(() => {
 let uploadController: AbortController | undefined;
 onBeforeUnmount(() => {
   uploadController?.abort();
+  folderObserver?.disconnect();
   for (const controller of directoryRequests.values()) controller.abort();
+  for (const controller of emptyRequests.values()) controller.abort();
 });
+
+async function checkFolder(path: string) {
+  if (directoryRequests.has(path) || emptyRequests.has(path)) return;
+  const controller = new AbortController();
+  emptyRequests.set(path, controller);
+  try {
+    const query = new URLSearchParams({ path, checkEmpty: "1" });
+    const response = await fetch(resourceBase.value + "?" + query,
+      { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]) });
+    if (!response.ok) {
+      if (!controller.signal.aborted) folderEmpty.delete(path);
+      return;
+    }
+    const data = await response.json();
+    if (!controller.signal.aborted && typeof data.empty === "boolean") folderEmpty.set(path, data.empty);
+  } catch {
+    if (!controller.signal.aborted) folderEmpty.delete(path);
+  } finally { emptyRequests.delete(path); }
+}
+
+const vObserveFolder: Directive<HTMLElement, string | undefined> = {
+  mounted(element, { value: path }) {
+    if (path === undefined || typeof IntersectionObserver === "undefined") return;
+    observedFolders.set(element, path);
+    folderObserver ??= new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        const folder = observedFolders.get(entry.target);
+        if (folder === undefined) continue;
+        if (entry.isIntersecting) {
+          visibleFolders.add(folder);
+          if (!openFolders.has(folder)) void checkFolder(folder);
+        } else visibleFolders.delete(folder);
+      }
+    });
+    folderObserver.observe(element);
+  },
+  unmounted(element) {
+    const path = observedFolders.get(element);
+    if (path === undefined) return;
+    visibleFolders.delete(path);
+    observedFolders.delete(element);
+    folderObserver?.unobserve(element);
+  },
+};
 
 async function loadDirectory(path: string, replacePending = false) {
   const pending = directoryRequests.get(path);
   if (pending && !replacePending) return;
   pending?.abort();
+  emptyRequests.get(path)?.abort();
   const controller = new AbortController();
   directoryRequests.set(path, controller);
   const entries = directories.get(path)?.entries ?? [];
@@ -50,11 +102,15 @@ async function loadDirectory(path: string, replacePending = false) {
       { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]) });
     const data = await response.json();
     if (!response.ok) throw new Error(data.message || "无法读取项目资源。");
-    if (!controller.signal.aborted) directories.set(path, { entries: data.entries, loading: false, error: "" });
+    if (!controller.signal.aborted) {
+      directories.set(path, { entries: data.entries, loading: false, error: "" });
+      folderEmpty.set(path, data.entries.length === 0);
+    }
   } catch (cause) {
-    if (!controller.signal.aborted) directories.set(path, {
-      entries, loading: false, error: cause instanceof Error ? cause.message : "无法读取项目资源。",
-    });
+    if (!controller.signal.aborted) {
+      folderEmpty.delete(path);
+      directories.set(path, { entries, loading: false, error: cause instanceof Error ? cause.message : "无法读取项目资源。" });
+    }
   } finally {
     if (directoryRequests.get(path) === controller) directoryRequests.delete(path);
   }
@@ -65,6 +121,9 @@ function refresh() {
   void loadDirectory("");
   for (const row of rows.value) {
     if (row.directory && openFolders.has(row.path)) void loadDirectory(row.path);
+  }
+  for (const path of visibleFolders) {
+    if (!openFolders.has(path)) void checkFolder(path);
   }
 }
 
@@ -114,6 +173,8 @@ async function upload(files: File[], target = uploadFolder.value || "resources")
         });
         const entry = await response.json();
         if (!response.ok) throw new Error(entry.message || "上传失败");
+        emptyRequests.get(target)?.abort();
+        folderEmpty.set(target, false);
         if (!props.picker || projectAttachmentType(entry.path)) selected.add(entry.path);
         uploaded = true;
       } catch (cause) {
@@ -167,7 +228,8 @@ defineExpose({ clearSelection: () => selected.clear(), refresh });
         <li v-for="row in rows" :key="row.path" :style="{ '--resource-indent': row.depth * 16 + 'px' }"
           @dragover.stop.prevent="markDrop($event, row.directory ? row.path : row.parent)"
           @dragleave.stop="leaveDrop" @drop.stop.prevent="fromDrop($event, (row.directory ? row.path : row.parent) || 'resources')">
-          <button type="button" class="resource-entry" :title="row.path"
+          <button v-observe-folder="row.directory ? row.path : undefined" type="button" class="resource-entry" :title="row.path"
+            :aria-label="row.name" :aria-description="row.directory && folderEmpty.get(row.path) ? '空文件夹' : undefined"
             :aria-expanded="row.directory ? openFolders.has(row.path) : undefined"
             :aria-pressed="row.directory ? undefined : selected.has(row.path)"
             :class="{ 'drag-over': row.directory && dropTarget === row.path }"
@@ -176,6 +238,7 @@ defineExpose({ clearSelection: () => selected.clear(), refresh });
             <span v-else class="resource-caret" aria-hidden="true" />
             <v-icon :icon="row.directory ? (openFolders.has(row.path) ? 'mdi-folder-open-outline' : 'mdi-folder-outline') : fileIcon(row.path)" size="16" />
             <span class="resource-name">{{ row.name }}</span>
+            <span v-if="row.directory && folderEmpty.get(row.path)" class="resource-empty" aria-hidden="true">空</span>
           </button>
           <p v-if="row.directory && openFolders.has(row.path) && directories.get(row.path)?.error" class="resource-status folder-status" role="alert">{{ directories.get(row.path)?.error }}</p>
           <p v-else-if="row.directory && openFolders.has(row.path) && directories.get(row.path)?.loading && !directories.get(row.path)?.entries.length"
@@ -212,6 +275,7 @@ summary:hover { color:var(--rr-accent-text); }
 .resource-entry:disabled { color:var(--rr-muted); cursor:default; }
 .resource-caret { flex:0 0 14px; }
 .resource-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.resource-empty { flex:none; margin-inline-start:4px; color:var(--rr-muted); font-size:11px; }
 .resource-status { margin:4px 8px; color:var(--rr-muted); }
 .folder-status { padding-inline-start:calc(34px + var(--resource-indent)); }
 .resource-picker { border:0; box-shadow:none; }

@@ -16,6 +16,8 @@ const uuid = /^[a-f0-9-]{36}$/;
 const digest = value => createHash("sha256").update(value).digest("hex");
 const now = () => new Date().toISOString();
 const absent = error => { if (error.code === "ENOENT") return undefined; throw error; };
+const isVisibleResource = row => (row.isFile() || row.isDirectory()) &&
+  !row.name.startsWith(".") && !["project.json", "canvas.json"].includes(row.name);
 const isSummary = row => row && uuid.test(row.id) && typeof row.updatedAt === "string" && typeof row.name === "string";
 const pools = new Map();
 function pool(root) { if (!pools.has(root)) pools.set(root, { queues: new Map(), indexBuilds: new Map() }); return pools.get(root); }
@@ -49,7 +51,7 @@ export class WorkbenchProjects {
     if (!(await fs.lstat(directory)).isDirectory()) throw new VideoError("项目目录不可用。", 403);
     return directory;
   }
-  async listProjectResources(id, relative, access) {
+  async listProjectResources(id, relative, access, checkEmpty = false) {
     await this.readProject(id, access);
     const fs = checkedFs(access);
     const root = await fs.realpath(await this.projectResourceDirectory(id, access));
@@ -61,12 +63,24 @@ export class WorkbenchProjects {
       if (!directory) throw new VideoError("资源目录不存在。", 404);
       if (!this.within(root, directory)) throw new VideoError("资源目录越出项目。", 403);
     }
-    const rows = await fs.readdir(directory, { withFileTypes: true }).catch(error => {
+    const missingDirectory = error => {
       if (error.code === "ENOTDIR" || error.code === "ENOENT") throw new VideoError("资源目录不存在。", 404);
       throw error;
-    });
-    return { entries: rows.filter(row => row.isFile() || row.isDirectory())
-      .filter(row => !row.name.startsWith(".") && !["project.json", "canvas.json"].includes(row.name))
+    };
+    if (checkEmpty) {
+      const entries = await fs.opendir(directory).catch(missingDirectory);
+      try {
+        for (;;) {
+          access?.assert();
+          const entry = await entries.read();
+          access?.assert();
+          if (!entry) return { empty: true };
+          if (isVisibleResource(entry)) return { empty: false };
+        }
+      } finally { await entries.close(); }
+    }
+    const rows = await fs.readdir(directory, { withFileTypes: true }).catch(missingDirectory);
+    return { entries: rows.filter(isVisibleResource)
       .map(row => ({ name: row.name, path: relative ? `${relative}/${row.name}` : row.name, directory: row.isDirectory() }))
       .sort((a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name, "zh-Hans", { numeric: true })) };
   }

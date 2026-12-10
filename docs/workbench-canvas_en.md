@@ -145,7 +145,7 @@ Configure trusted machine-local tools and roots in the video component's `workbe
 
 Commands use toolKey, an argv string array, optional timeoutMs and validationOnly. Environment variables are referenced from trusted machine configuration. Processes use the existing ProcessLeaseRegistry with shell disabled and hidden windows. A working directory is not an OS sandbox.
 
-Open **Project resources** in the upper-right corner of the canvas to browse the current project in a single-column tree. Expand folders in place and select several file rows to create one Resource node. You can also add a Resource node from the canvas menu and enter one project-relative file path per line. After a run, each file is available as a separate input for downstream nodes.
+Open **Project resources** in the upper-right corner of the canvas to browse the current project in a single-column tree. Folders without visible resources are marked empty and still accept dropped files. Expand folders in place and select several file rows to create one Resource node. You can also add a Resource node from the canvas menu and enter one project-relative file path per line. After a run, each file is available as a separate input for downstream nodes.
 
 **Add attachments** on a Text node opens the same project file tree. Select existing files or use **Upload files**. Drop files onto empty space to upload to the current directory, onto a folder row to upload to that folder, or onto a file row to upload to its containing directory. Uploads from the project root go to `resources/`. Duplicate filenames are saved separately.
 

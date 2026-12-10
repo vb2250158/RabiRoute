@@ -61,7 +61,7 @@ export type VideoOperationsContext = {
   assets: VideoNativeAssets; computeAssets: VideoNativeAssets;
   projects: { recordIssues?: readonly unknown[]; definition?: unknown; list(access: VideoRequestAccess, timing?: ReadTiming): Promise<unknown[]>; create(body: unknown, access: VideoRequestAccess): Promise<unknown>; read(id: string, access: VideoRequestAccess): Promise<unknown>; save(id: string, body: unknown, access: VideoRequestAccess): Promise<{ revision: number }>;
     readProject(id: string, access: VideoRequestAccess): Promise<unknown>; createProjectV2(body: unknown, access: VideoRequestAccess): Promise<unknown>; saveProject(id: string, body: unknown, access: VideoRequestAccess): Promise<unknown>;
-    listProjectResources(id: string, relative: string, access: VideoRequestAccess): Promise<unknown>;
+    listProjectResources(id: string, relative: string, access: VideoRequestAccess, checkEmpty?: boolean): Promise<unknown>;
     projectResourceContent(id: string, relative: string, request: IncomingMessage, access: VideoRequestAccess, signal: AbortSignal): Promise<VideoMediaContent>;
     uploadProjectResource(id: string, name: string | null, relative: string, request: IncomingMessage, access: VideoRequestAccess, signal: AbortSignal): Promise<unknown>;
     readCanvas(project: string, canvas: string, access: VideoRequestAccess): Promise<unknown>; saveCanvas(project: string, canvas: string, body: unknown, access: VideoRequestAccess, collaborative?: boolean): Promise<unknown>;
@@ -336,8 +336,11 @@ export function createVideoOperations(context: VideoOperationsContext) {
   add("workbench.projects-create", "POST", "/v2/projects", (input,saved) => projects.createProjectV2(input.body,saved.access), workbenchBody);
   add("workbench.project-read", "GET", "/v2/projects/:projectId", (input,saved) => projects.readProject(input.path.projectId,saved.access), {noStore:true});
   add("workbench.project-resources", "GET", "/v2/projects/:projectId/resources", (input, saved) =>
-    projects.listProjectResources(input.path.projectId, input.url.searchParams.get("path") ?? "", saved.access),
-  { noStore: true, workbenchOnly: true, query: { type: "object", properties: { path: { type: "string", description: "Project-relative directory. Omit for the project root." } } } });
+    projects.listProjectResources(input.path.projectId, input.url.searchParams.get("path") ?? "", saved.access, input.url.searchParams.get("checkEmpty") === "1"),
+  { noStore: true, workbenchOnly: true, query: { type: "object", properties: {
+    path: { type: "string", description: "Project-relative directory. Omit for the project root." },
+    checkEmpty: { type: "string", enum: ["1"], description: "Return whether the directory has any visible entries." },
+  } } });
   add("workbench.project-save", "PUT", "/v2/projects/:projectId", (input,saved) => projects.saveProject(input.path.projectId,input.body,saved.access), workbenchBody);
   add("workbench.project-migrate", "POST", "/v2/projects/:projectId/migrate", (input,saved) => projects.migrateProject(input.path.projectId,input.body,saved.access), workbenchBody);
   add("workbench.canvases-list", "GET", "/v2/projects/:projectId/canvases", (input, saved, timing) => projects.listCanvases(input.path.projectId, Object.fromEntries(input.url.searchParams), saved.access, timing), { noStore: true, listTiming: true });

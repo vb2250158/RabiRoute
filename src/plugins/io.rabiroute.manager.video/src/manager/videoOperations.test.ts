@@ -320,11 +320,18 @@ test("Workbench projects accept raw resource uploads, list relative paths, and s
   const f = await fixture(t), id = randomUUID();
   const project = "/api/workbench/v2/projects/" + id;
   assert.equal((await f.request("/api/workbench/v2/projects", "POST", { id, title: "Resource fixture" })).status, 200);
+  const folder = path.join(f.projects.projectDirectory(id), "resources");
+  await fs.mkdir(folder);
+  await fs.writeFile(path.join(folder, ".upload-pending"), "staged");
+  const emptyQuery = project + "/resources?path=resources&checkEmpty=1";
+  assert.deepEqual(await f.request(emptyQuery).then(response => response.json()), { empty: true });
+  assert.equal((await f.request(project + "/resources?path=..&checkEmpty=1")).status, 400);
   const upload = await f.request(project + "/resources/upload?" + new URLSearchParams({ name: "参考.txt" }), "POST",
     Buffer.from("fixture preview"), { "content-type": "application/octet-stream" });
   assert.equal(upload.status, 201, await upload.clone().text());
   const entry = await upload.json();
   assert.equal(entry.path, "resources/参考.txt");
+  assert.deepEqual(await f.request(emptyQuery).then(response => response.json()), { empty: false });
   const listed = await f.request(project + "/resources?path=resources").then(response => response.json());
   assert.deepEqual(listed.entries, [entry]);
   const preview = await f.request(project + "/resources/content?" + new URLSearchParams({ path: entry.path }));
