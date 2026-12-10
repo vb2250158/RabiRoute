@@ -3,6 +3,64 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { relativeMaterialPath } from "./workbenchGraph.mjs";
 
+const scanEntryLimit = 20_000;
+const skippedDirectories = new Set(["node_modules", "__pycache__"]);
+
+/** Compare bounded directory snapshots around a command. Only changed regular files are hashed. */
+export async function snapshotCommandFiles(root, folder) {
+  const snapshot = new Map();
+  const base = await fs.realpath(root).catch(error => { if (error.code !== "ENOENT") throw error; });
+  if (!base) return snapshot;
+  const pending = [folder || ""];
+  let count = 0;
+  while (pending.length) {
+    const prefix = pending.pop();
+    const directory = prefix ? await ownedFile(base, prefix).catch(error => { if (error.code !== "ENOENT") throw error; }) : base;
+    if (!directory) continue;
+    const entries = await fs.opendir(directory).catch(error => { if (error.code !== "ENOENT") throw error; });
+    if (!entries) continue;
+    for await (const entry of entries) {
+      if (++count > scanEntryLimit) throw new Error("产物目录条目过多，请缩小自动收集目录。");
+      if (entry.name.startsWith(".") || entry.name.includes(":") || entry.name.includes("\\") || /[\x00-\x1f]/.test(entry.name)) continue;
+      const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
+      if (entry.isDirectory() && !skippedDirectories.has(entry.name)) pending.push(relative);
+      if (!entry.isFile()) continue;
+      const info = await fs.lstat(path.join(directory, entry.name)).catch(error => { if (error.code !== "ENOENT") throw error; });
+      if (info?.isFile()) snapshot.set(relative, `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`);
+    }
+  }
+  return snapshot;
+}
+
+export async function collectCommandFiles(roots, root, folder, before, attemptId, machineId) {
+  const after = await snapshotCommandFiles(roots[root], folder);
+  const artifacts = [];
+  for (const relative of [...after.keys()].sort()) {
+    if (before.get(relative) === after.get(relative)) continue;
+    const evidence = await fingerprint(roots[root], relative).catch(error => { if (error.code !== "ENOENT") throw error; });
+    if (!evidence) continue;
+    artifacts.push({ ...evidence, artifactId: randomUUID(), attemptId, machineId, autoCollected: true,
+      key: `auto-file/${relative}`, root, path: relative });
+  }
+  return artifacts;
+}
+export async function mergeCommandArtifacts(roots, declared, collected) {
+  if (!declared.length || !collected.length) return collected;
+  const identity = async file => {
+    const resolved = await ownedFile(roots[file.root], file.path);
+    return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+  };
+  const seen = new Set(await Promise.all(declared.map(identity)));
+  const unique = [];
+  for (const file of collected) {
+    const key = await identity(file);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(file);
+  }
+  return unique;
+}
+
 export async function ownedFile(root, relative) {
   relativeMaterialPath(relative);
   const base = await fs.realpath(root), file = await fs.realpath(path.join(base, relative));
@@ -57,8 +115,9 @@ export async function inspectRequirements(requirements, roots) {
   return records;
 }
 export async function validateArtifacts(node, roots, baseline, receipt, attemptId, machineId) {
-  const artifacts = await inspectRequirements(node.requirements, roots), results = [];
-  for (const requirement of node.requirements || []) {
+  const requirements = node.requirements ?? [];
+  const artifacts = await inspectRequirements(requirements, roots), results = [];
+  for (const requirement of requirements) {
     const matches = artifacts.filter(row => row.key === requirement.key);
     let valid = matches.length >= (requirement.minCount || 1);
     for (const file of matches) {

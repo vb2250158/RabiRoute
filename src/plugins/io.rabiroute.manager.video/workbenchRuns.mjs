@@ -11,8 +11,9 @@ const hostedRules = new Map(AUTODL_WORKFLOWS.map(row => [row.id,row.input_rules]
 import { isHostedVideo, hostedCommand } from "./hostedVideo.mjs";
 import { VideoError, isCliImageModel } from "./service.mjs";
 import { validateCanvas, validateHostedVideoNodes, relativeMaterialPath, projectResourceRefs, projectAttachmentType, expandVariables,resolveTemplates,resolveLinkedText, TEXT_LIMIT_CHARS, isCliNode, producesWorkbenchText,
-  AGENT_REPLY_ARTIFACT_KEY, AGENT_REPLY_FILENAME, includesAgentReplyArtifact, supportsAgentReplyArtifact } from "./workbenchGraph.mjs";
-import { fingerprint, fingerprintHandle, inspectRequirements, validateArtifacts, ownedFile } from "./workbenchArtifacts.mjs";
+  AGENT_REPLY_ARTIFACT_KEY, AGENT_REPLY_FILENAME, includesAgentReplyArtifact, supportsAgentReplyArtifact,
+  collectsCommandArtifacts, matchesCollectedArtifact } from "./workbenchGraph.mjs";
+import { collectCommandFiles, fingerprint, fingerprintHandle, inspectRequirements, mergeCommandArtifacts, snapshotCommandFiles, validateArtifacts, ownedFile } from "./workbenchArtifacts.mjs";
 import definition from "./workbench-definition.json" with {type:"json"};
 import {openMedia} from "./media.mjs";
 import {triggerWorkbench} from "./workbenchTriggers.mjs";
@@ -494,7 +495,7 @@ export class WorkbenchRuns {
     const outputs = new Map(canvas.graph.nodes.map(node => [node.id, {
       node, requirements: node.kind === "asset" ? [{ key: node.config.artifactKey || "asset" }] : node.kind === "resource" ? projectResourceRefs(node) :
         [...(node.requirements ?? []), ...(includesAgentReplyArtifact(node) ? [{ key: AGENT_REPLY_ARTIFACT_KEY }] : [])],
-    }]).filter(([, entry]) => entry.requirements.length));
+    }]).filter(([, entry]) => entry.requirements.length || collectsCommandArtifacts(entry.node)));
     const history = [];
     let cursor;
     do {
@@ -549,6 +550,15 @@ export class WorkbenchRuns {
           if (verified.length || requirement.previewExistingAudio !== true) continue;
           const existing = await this.existingAudioFile(run, canvas, entry.node, requirement).catch(() => undefined);
           if (existing) matched.push({ runId: run.id, existingNodeId: nodeId, key: requirement.key, path: existing.relative });
+        }
+        if (collectsCommandArtifacts(entry.node)) {
+          const original = run.snapshot.graph.nodes.find(node => node.id === nodeId);
+          for (const artifact of attempt.artifacts ?? []) {
+            if (matchesCollectedArtifact(entry.node, original, artifact)) {
+              const { artifactId, key, path } = artifact;
+              matched.push({ runId: run.id, artifactId, key, path });
+            }
+          }
         }
         if (!matched.length) {
           if (supportsAgentReplyArtifact(entry.node)) outputs.delete(nodeId);
@@ -1364,6 +1374,12 @@ export class WorkbenchRuns {
         if (run.cancelRequested || this.closing) { attempt.state = "cancelled"; delete attempt.uncertain; continue; }
         if (!receipt.completed) throw new Error("执行未取得完成证据。");
         Object.assign(attempt, await validateArtifacts(node, run.binding.roots, attempt.baseline, receipt, attempt.id, run.machineId));
+        if (receipt.collectedArtifacts) {
+          const verifiedKeys = new Set(attempt.validation.filter(row => row.passed).map(row => row.key));
+          const declared = attempt.artifacts.filter(file => verifiedKeys.has(file.key));
+          attempt.artifacts.push(...await mergeCommandArtifacts(run.binding.roots, declared, receipt.collectedArtifacts));
+          delete receipt.collectedArtifacts;
+        }
         if (receipt.outputText !== undefined) attempt.outputText = receipt.outputText;
         await this.archiveAgentReply(run, node, attempt, receipt.agentReply ?? receipt.outputText);
         if(node.kind==="asset")attempt.artifacts.push({artifactId:randomUUID(),attemptId:attempt.id,machineId:run.machineId,key:node.config.artifactKey||"asset",root:node.config.ref.root,path:node.config.ref.path,...receipt.asset});
@@ -1380,6 +1396,7 @@ export class WorkbenchRuns {
       parents: dependencies,
       nodes, attempts: run.attempts,
       isTerminal: attempt => this.projects.definition.nodeStates[attempt.state]?.terminal,
+      exclusive: collectsCommandArtifacts,
       earlyReady,
       stopping: () => run.cancelRequested || this.closing,
       execute: async id => {
@@ -1690,6 +1707,14 @@ export class WorkbenchRuns {
         ...(tool.argvPrefix || []).map(arg => expandRootReferences(arg, run.binding.roots)),
         ...await resolveCommandInputArgs(args, node, run, attempt, artifact => this.artifactLocation(run, artifact)),
       ];
+      let collectionRoot;
+      if (collectsCommandArtifacts(node)) {
+        const root = node.config.commandArtifactRoot ?? "output";
+        collectionRoot = root === "project" && !run.binding.roots.project ? "workbenchProject" : root;
+      }
+      const collectionDirectory = node.config.commandArtifactDirectory;
+      const before = collectionRoot && await snapshotCommandFiles(run.binding.roots[collectionRoot], collectionDirectory);
+      if (run.cancelRequested || this.closing) return;
       const handle = this.runtime.launchWorkbenchProcess({ attemptId: attempt.id, executable: tool.executable, argv, cwd, env, timeoutMs, ...(cli && { stdin: cli.prompt }) }, output);
       this.processes.set(attempt.id, handle);
       attempt.leaseId = handle.id;
@@ -1721,7 +1746,10 @@ export class WorkbenchRuns {
         const detail = diagnostics.get("stderr")?.trim() || diagnostics.get("stdout")?.trim();
         throw new Error(`命令退出码：${receipt.exitCode}${detail ? "\n" + detail : ""}`);
       }
-      return { ...receipt, completed: true, ...(node.config.validationOnly ? { validated: attempt.inputEvidence.filter(row => row.ref).map(row => ({ path: row.ref.path, sha256: row.sha256 })) } : {}) };
+      const collectedArtifacts = collectionRoot && !run.cancelRequested && !this.closing ?
+        await collectCommandFiles(run.binding.roots, collectionRoot, collectionDirectory, before, attempt.id, run.machineId) : undefined;
+      return { ...receipt, completed: true, ...(collectedArtifacts && { collectedArtifacts }),
+        ...(node.config.validationOnly ? { validated: attempt.inputEvidence.filter(row => row.ref).map(row => ({ path: row.ref.path, sha256: row.sha256 })) } : {}) };
     } finally {
       this.processes.delete(attempt.id);
       if (evidence) await evidence.dispose().catch(() => this.runtime.auditWorkbench?.("workbench_run_evidence_cleanup_failed", attempt.id, "failed"));

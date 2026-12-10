@@ -1,6 +1,6 @@
 // Persist only the references needed by this selection. Resolve selected producers
 // from their actual attempts when the dependent node becomes runnable.
-import { producesWorkbenchText, TEXT_LIMIT_CHARS, AGENT_REPLY_ARTIFACT_KEY, includesAgentReplyArtifact, projectResourceRefs } from "./workbenchGraph.mjs";
+import { producesWorkbenchText, TEXT_LIMIT_CHARS, AGENT_REPLY_ARTIFACT_KEY, includesAgentReplyArtifact, projectResourceRefs, matchesCollectedArtifact } from "./workbenchGraph.mjs";
 export async function prepareScopedInputs(owner, run, canvas, access, history = new Map()) {
   const selected = new Set(run.selected);
   const nodes = new Map(run.snapshot.graph.nodes.map(node => [node.id, node]));
@@ -119,6 +119,7 @@ export async function prepareScopedInputs(owner, run, canvas, access, history = 
         const current = nodes.get(producerId);
         const artifacts = (old?.attempt.artifacts ?? []).filter(row => {
           if (old.roots[row.root] !== run.binding.roots[row.root] || old.node?.kind !== current?.kind) return false;
+          if (row.autoCollected) return matchesCollectedArtifact(current, old.node, row);
           if (row.key === AGENT_REPLY_ARTIFACT_KEY && row.root === 'canvas' && includesAgentReplyArtifact(old.node)) {
             return includesAgentReplyArtifact(current);
           }

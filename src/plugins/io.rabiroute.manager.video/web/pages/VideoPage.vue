@@ -1627,6 +1627,7 @@ function resolveEdgeKind(from: string, to: string): PortKind | undefined {
     from, to,
     sourceNode: workflowNodeForCard(from),
     targetNode: workflowNodeForCard(to),
+    sourceArtifacts: nodeArtifactsFor(from),
     textSourceIds: textSources.value.filter(row=>row.kind==="text").map(row => row.id),
     mediaIds: canvasItems.value.map(row => row.id),
   });
@@ -2603,7 +2604,7 @@ async function connectPort(target: string, forced?: PortKind) {
     return;
   }
   if (kind === "input") {
-    const keys = workflowArtifactKeys(flowNodesById.value.get(wire.from));
+    const keys = workflowArtifactKeys(flowNodesById.value.get(wire.from), nodeArtifactsFor(wire.from));
     if (!keys.length) return;
     selectNodeForPanel(target);
     const input = { from: wire.from, to: target, keys };
@@ -2625,7 +2626,8 @@ async function confirmPendingInput(key: string) {
 async function linkWorkflowInput(input: { from: string; to: string }, artifactKey: string) {
   const definition = workspaceDefinition.value;
   if (!definition) return;
-  await commitWorkflow(current => ({ ...current, graph: connectWorkflowInput(current.graph, definition, input.from, input.to, artifactKey) }));
+  const artifacts = nodeArtifactsFor(input.from);
+  await commitWorkflow(current => ({ ...current, graph: connectWorkflowInput(current.graph, definition, input.from, input.to, artifactKey, artifacts) }));
   pendingInput.value = undefined;
 }
 async function removeWorkflowInput(from: string, to: string, artifactKey?: string) {
@@ -4229,7 +4231,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
             :notify-node-save-failure="message => { notice = message }" @run-error="showCanvasRunError">
             <template #references>
               <div v-if="pendingInput && pendingInput.to === parameterNodeId" class="canvas-reference-chips" role="group" aria-label="选择上游材料">
-                <button v-for="key in pendingInput.keys" :key="key" @click="action(() => confirmPendingInput(key))">{{ key }}</button>
+                <button v-for="key in pendingInput.keys" :key="key" @click="action(() => confirmPendingInput(key))">{{ key.startsWith('auto-file/') ? key.slice('auto-file/'.length) : key }}</button>
                 <button @click="pendingInput=undefined">取消</button>
               </div>
               <CanvasAttachments :items="workflowAttachments" :addable="selectedWorkflowNode.config.textOutput === true" :disabled="busy" @add="openAttachmentPicker" @remove="removePanelAttachment"/>

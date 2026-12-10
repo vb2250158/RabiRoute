@@ -9,6 +9,7 @@ export const AGENT_REPLY_FILENAME: '最终回复.md';
 
 export function isCliNode(node?: WorkflowNode): boolean;
 export function projectResourceRefs(node?: WorkflowNode): { key: string; root: "workbenchProject"; path: string }[];
+export function collectsCommandArtifacts(node?: WorkflowNode): boolean;
 export function projectAttachmentType(path: string): { kind: "text" | "image" | "audio" | "video"; mime: string } | undefined;
 export function producesWorkbenchText(node?: WorkflowNode): boolean;
 export function includesAgentReplyArtifact(node?: WorkflowNode, hasOtherProducts?: boolean): boolean;

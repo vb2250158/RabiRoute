@@ -10,6 +10,8 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
 import WorkbenchItemListSettings from "./WorkbenchItemListSettings.vue";
 import WorkbenchRunPanel from "./WorkbenchRunPanel.vue";
+import SettingsHelp from "../../../../../ribiwebgui/src/components/SettingsHelp.vue";
+import { collectsCommandArtifacts } from "../../workbenchGraph.mjs";
 import WorkbenchMediaBindings from './WorkbenchMediaBindings.vue';
 import WorkbenchNodeFields from "./WorkbenchNodeFields.vue";
 import WorkbenchCanvasList from "./WorkbenchCanvasList.vue";
@@ -193,6 +195,19 @@ const finalReplyArtifactOptions = [
   { title: "不包含", value: "exclude" },
   { title: "包含", value: "include" },
 ];
+const commandArtifactModes = [
+  { title: "自动", value: "auto" },
+  { title: "仅自定义", value: "manual" },
+  { title: "包括自动收集和自定义", value: "combined" },
+];
+const commandArtifactHelp = "自动：有自定义项就沿用自定义，空着才自动收集。仅自定义：按填写的产物检查收录。包括自动收集和自定义：两种方式一起执行，同一文件保留自定义的产物名称。";
+const commandArtifactRoots = [
+  { title: "输出目录", value: "output" },
+  { title: "项目目录", value: "project" },
+];
+const commandCollectsFiles = computed(() => parsedNode.value && collectsCommandArtifacts({
+  kind: activeNode.value?.kind, config: parsedNode.value.config, requirements: parsedNode.value.requirements,
+}));
 const agentRun = computed(() => nodeRunner.value?.conversationRun);
 const agentConfig = computed(() => agentRun.value?.config ?? parsedNode.value?.config);
 const agentSelection = computed(() => agentSelectionFromConfig(agentConfig.value));
@@ -901,6 +916,21 @@ onBeforeUnmount(()=>{
               </div>
               <button class="add-row" @click="addRow('inputs')">＋ 添加材料输入</button>
               <div class="node-panel-sub">产物检查</div>
+              <template v-if="activeNode.kind === 'command'">
+                <v-autocomplete label="产物收集方式" :items="commandArtifactModes" :model-value="parsedNode.config.commandArtifactMode ?? 'manual'"
+                  density="compact" variant="outlined" hide-details
+                  @update:model-value="mode => updateConfig({...parsedNode.config, commandArtifactMode: mode ?? 'manual'})">
+                  <template #append-inner><SettingsHelp :text="commandArtifactHelp" /></template>
+                </v-autocomplete>
+                <template v-if="commandCollectsFiles">
+                  <v-autocomplete label="收集位置" :items="commandArtifactRoots" :model-value="parsedNode.config.commandArtifactRoot ?? 'output'"
+                    density="compact" variant="outlined" hide-details
+                    @update:model-value="root => updateConfig({...parsedNode.config, commandArtifactRoot: root ?? 'output'})" />
+                  <label>收集子目录<input :value="parsedNode.config.commandArtifactDirectory ?? ''" placeholder="例如 studio/out"
+                    @change="updateConfig({...parsedNode.config, commandArtifactDirectory: ($event.target as HTMLInputElement).value.trim()})" /></label>
+                  <p class="node-panel-empty">收集命令成功后新增或修改的文件。选择项目目录时，请填写子目录。</p>
+                </template>
+              </template>
               <div v-for="(item,index) in parsedNode.requirements||[]" :key="'out'+index" class="requirement-row">
                 <label>产物名称<input :value="item.key" @input="updateRows('requirements',index,'key',($event.target as HTMLInputElement).value)"/></label><label>位置<select :value="item.root" @change="updateRows('requirements',index,'root',($event.target as HTMLSelectElement).value)"><option v-for="root in ['output','canvas','materials','runtime']" :key="root">{{root}}</option></select></label><label>相对路径<input :value="item.path" @input="updateRows('requirements',index,'path',($event.target as HTMLInputElement).value)"/></label><label>检查方式<select :value="item.freshness" @change="updateRows('requirements',index,'freshness',($event.target as HTMLSelectElement).value)"><option value="produced">本次生成</option><option value="validated">本次核验</option><option value="reused">复用原产物</option></select></label>
                 <button class="text-danger" @click="removeRow('requirements',index)">移除检查</button>

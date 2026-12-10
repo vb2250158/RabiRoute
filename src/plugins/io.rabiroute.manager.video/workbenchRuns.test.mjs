@@ -43,6 +43,61 @@ function deferred() {
   const promise=new Promise(done=>{resolve=done;});
   return{promise,resolve};
 }
+test("command auto collection registers changed files, displays them and passes them as scoped input", async t => {
+  const f = await fixture(t);
+  const directory = path.join(f.output, "generated");
+  await fs.mkdir(directory);
+  await fs.writeFile(path.join(directory, "old.txt"), "untouched");
+  await fs.writeFile(path.join(directory, "updated.txt"), "before");
+  const producer = { id: "produce", kind: "command", config: {
+    toolKey: "node", commandArtifactMode: "auto", commandArtifactDirectory: "generated",
+    argv: ["-e", `const f=require('node:fs');const p=require('node:path');const d=${JSON.stringify(directory)};f.mkdirSync(p.join(d,'nested'));f.writeFileSync(p.join(d,'nested','new.txt'),'new');f.writeFileSync(p.join(d,'updated.txt'),'updated text');f.writeFileSync(p.join(d,'.hidden'),'private');`],
+  }};
+  const consumer = { id: "consume", kind: "command", config: {
+    toolKey: "node", argv: ["-e", `const f=require('node:fs');if(f.readFileSync(process.argv[1],'utf8')!=='new')process.exit(2)`, "{input:report}"],
+  }, inputs: [{ producerNodeId: producer.id, artifactKey: "auto-file/generated/nested/new.txt", parameter: "report" }] };
+  const run = await f.run([producer, consumer], [], { nodeId: producer.id });
+  assert.equal(run.attempts.produce.state, "succeeded", run.attempts.produce.reason);
+  const expected = ["generated/nested/new.txt", "generated/updated.txt"];
+  assert.deepEqual(run.attempts.produce.artifacts.map(row => row.path), expected);
+  const view = await f.owner.canvasActivity(f.project.id, f.canvas.id);
+  assert.deepEqual(view.artifacts.produce.map(row => row.path), expected);
+  const next = await f.run([producer, consumer], [], { nodeId: consumer.id, upstreamMode: "auto" });
+  assert.deepEqual(Object.keys(next.attempts), [consumer.id]);
+  assert.equal(next.attempts.consume.state, "succeeded", next.attempts.consume.reason);
+});
+
+test("command auto collection is opt-in and excludes files from unsuccessful executions", async t => {
+  const f = await fixture(t);
+  const write = id => ({ id, kind: "command", config: { toolKey: "node", argv: ["-e",
+    `require('node:fs').writeFileSync(${JSON.stringify(path.join(f.output, `${id}.txt`))},'new');${id === "failed" ? "process.exit(1)" : ""}`,
+  ] } });
+  const manual = write("manual"), failed = write("failed");
+  failed.config.commandArtifactMode = "auto";
+  const run = await f.run([manual, failed]);
+  assert.equal(run.attempts.manual.state, "succeeded");
+  assert.deepEqual(run.attempts.manual.artifacts, []);
+  assert.equal(run.attempts.failed.state, "failed");
+  assert.ok(!run.attempts.failed.artifacts?.length);
+});
+
+test("command collection modes prefer custom checks and deduplicate the same file across roots", async t => {
+  const f = await fixture(t);
+  const command = { id: "produce", kind: "command", config: { toolKey: "node", argv: ["-e",
+    `const fs=require('node:fs'); for(const file of ${JSON.stringify([path.join(f.output,"listed.txt"),path.join(f.output,"extra.txt")])})fs.appendFileSync(file,'new');`,
+  ] }, requirements: [{ key: "named", root: "runtime", path: "output/listed.txt", type: "file", freshness: "produced" }] };
+  for (const [mode, expected] of [
+    ["auto", ["named"]],
+    ["manual", ["named"]],
+    ["combined", ["named", "auto-file/extra.txt"]],
+  ]) {
+    const record = await f.run([{ ...command, config: { ...command.config, commandArtifactMode: mode } }]);
+    assert.equal(record.attempts.produce.state, "succeeded", record.attempts.produce.reason);
+    assert.deepEqual(record.attempts.produce.artifacts.map(file => file.key), expected);
+    const view = await f.owner.canvasActivity(f.project.id, f.canvas.id);
+    assert.deepEqual(view.artifacts.produce.map(file => file.key), expected);
+  }
+});
 test("stalled model preparation does not block another run or commit after timing out", async t => {
   const f = await fixture(t);
   const checking = deferred(), modelReady = deferred();

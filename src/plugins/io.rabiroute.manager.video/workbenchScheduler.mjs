@@ -36,10 +36,11 @@ export function scopedDependencies(snapshot, selectedIds, incoming, links = snap
 }
 
 /** A parked human/agent is revisited on an external event. A slow sibling never holds a wave open. */
-export async function advanceReadyNodes({ parents, nodes, attempts, isTerminal, earlyReady, stopping, execute, subscribe }) {
+export async function advanceReadyNodes({ parents, nodes, attempts, isTerminal, earlyReady, stopping, execute, subscribe, exclusive }) {
   const active = new Set();
   const visited = new Map();
   let epoch = 0, failure, signal = Promise.withResolvers();
+  let exclusiveActive = false;
   const wake = () => signal.resolve();
   const unsubscribe = subscribe(() => { epoch++; wake(); });
   try {
@@ -51,16 +52,19 @@ export async function advanceReadyNodes({ parents, nodes, attempts, isTerminal, 
         if (key && (active.has(id) || (attempt.dispatchStarted && !isTerminal(attempt)))) resources.set(key, id);
       }
       for (const [id, deps] of parents) {
-        if (failure || stopping()) break;
+        if (failure || stopping() || exclusiveActive) break;
         if (active.has(id) || isTerminal(attempts[id]) || visited.get(id) === epoch) continue;
         if ([...deps].some(parent => !earlyReady?.(id, parent) && (active.has(parent) || !isTerminal(attempts[parent])))) continue;
         const key = nodes.get(id).resourceKey;
         if (key && resources.has(key) && resources.get(key) !== id) continue;
+        const requiresExclusive = exclusive?.(nodes.get(id)) === true;
+        if (requiresExclusive && active.size) break;
         if (key) resources.set(key, id);
+        exclusiveActive = requiresExclusive;
         visited.set(id, epoch);
         active.add(id);
         Promise.resolve().then(() => execute(id)).catch(error => { failure ??= error; })
-          .finally(() => { active.delete(id); wake(); });
+          .finally(() => { active.delete(id); if (requiresExclusive) exclusiveActive = false; wake(); });
       }
       if (!active.size) break;
       await signal.promise;

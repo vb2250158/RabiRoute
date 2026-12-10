@@ -1,5 +1,5 @@
 // Presentation geometry and form metadata. Persistence and DAG rules stay with the original owner.
-import { validateGraph, resolveLinkedText, isCliNode, producesWorkbenchText, includesAgentReplyArtifact, projectResourceRefs,
+import { validateGraph, resolveLinkedText, isCliNode, producesWorkbenchText, includesAgentReplyArtifact, projectResourceRefs, collectsCommandArtifacts,
   AGENT_REPLY_ARTIFACT_KEY, AGENT_REPLY_FILENAME } from "../../workbenchGraph.mjs";
 import type { NodeLayout } from "./useVideoCanvas";
 import type { CanvasOutput } from "./workbenchCanvasOutputs";
@@ -153,13 +153,16 @@ export function workflowInputLinks(nodes: readonly FlowNode[]) {
   }
   return linksByTarget;
 }
-export function workflowArtifactKeys(node?: FlowNode): string[] {
+export function workflowArtifactKeys(node?: FlowNode, observed: readonly { key?: string }[] = []): string[] {
   if (node?.kind === "resource") return projectResourceRefs(node).map(ref => ref.key);
   if (node?.kind === "asset" && !node.config.legacyCardId && typeof node.config.ref?.path === "string" && node.config.ref.path) {
     const key = node.config.artifactKey ?? "asset";
     return [typeof key === "string" && key ? key : "asset"];
   }
   const declared = (node?.requirements ?? []).map(item => item?.key).filter((key): key is string => typeof key === "string" && key.length > 0);
+  if (collectsCommandArtifacts(node)) for (const item of observed) {
+    if (item.key?.startsWith("auto-file/")) declared.push(item.key);
+  }
   return [...new Set(includesAgentReplyArtifact(node) ? [...declared, AGENT_REPLY_ARTIFACT_KEY] : declared)];
 }
 export function workflowArtifactPath(node: FlowNode | undefined, key: string): string | undefined {
@@ -180,6 +183,7 @@ export function resolveEdgeKind(input: {
   to: string;
   sourceNode?: FlowNode;
   targetNode?: FlowNode;
+  sourceArtifacts?: readonly { key?: string }[];
   textSourceIds?: readonly string[];
   mediaIds?: readonly string[];
 }): EdgeKind | undefined {
@@ -191,15 +195,15 @@ export function resolveEdgeKind(input: {
     return input.sourceNode && !mediaTargets.has(input.from) ? "step" : undefined;
   }
   if (textSources.has(input.from) && mediaTargets.has(input.to)) return "content";
-  if (input.sourceNode && input.targetNode && workflowArtifactKeys(input.sourceNode).length) return "input";
+  if (input.sourceNode && input.targetNode && workflowArtifactKeys(input.sourceNode, input.sourceArtifacts).length) return "input";
   if (input.targetNode?.config.textOutput === true && (mediaTargets.has(input.from) || producesWorkbenchText(input.sourceNode))) return "content";
   if (!input.sourceNode || !input.targetNode) return undefined;
   return "step";
 }
-export function connectWorkflowInput(graph: FlowGraph, definition: WorkbenchDefinition, from: string, to: string, artifactKey: string) {
+export function connectWorkflowInput(graph: FlowGraph, definition: WorkbenchDefinition, from: string, to: string, artifactKey: string, observed?: readonly { key?: string }[]) {
   const source = graph.nodes.find(node => node.id === from);
   const target = graph.nodes.find(node => node.id === to);
-  if (!target || !workflowArtifactKeys(source).includes(artifactKey)) throw new Error("找不到要连接的节点或产物。");
+  if (!target || !workflowArtifactKeys(source, observed).includes(artifactKey)) throw new Error("找不到要连接的节点或产物。");
   if (target.inputs?.some(input => input.producerNodeId === from && input.artifactKey === artifactKey)) return graph;
   const changed = { ...target, inputs: [...(target.inputs ?? []), { producerNodeId: from, artifactKey }] };
   const connected = { ...graph, nodes: graph.nodes.map(node => node.id === to ? changed : node) };

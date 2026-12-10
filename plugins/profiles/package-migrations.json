@@ -1201,9 +1201,10 @@
         "0.2.188",
         "0.2.189",
         "0.2.190",
-        "0.2.191"
+        "0.2.191",
+        "0.2.192"
       ],
-      "toVersion": "0.2.192"
+      "toVersion": "0.2.193"
     },
     {
       "packageId": "io.rabiroute.manager.wearable-companion",

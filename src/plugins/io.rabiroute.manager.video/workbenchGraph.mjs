@@ -59,6 +59,16 @@ export function projectResourceRefs(node) {
   if (node?.kind !== "resource") return [];
   return (node.config.paths ?? []).map(path => ({ key: path, root: "workbenchProject", path }));
 }
+export function collectsCommandArtifacts(node) {
+  if (node?.kind !== "command") return false;
+  const mode = node.config?.commandArtifactMode;
+  return mode === "combined" || (mode === "auto" && !node.requirements?.length);
+}
+export function matchesCollectedArtifact(node, original, artifact) {
+  return artifact.autoCollected === true && collectsCommandArtifacts(node) && collectsCommandArtifacts(original) &&
+    (node.config.commandArtifactRoot ?? "output") === (original.config.commandArtifactRoot ?? "output") &&
+    (node.config.commandArtifactDirectory ?? "") === (original.config.commandArtifactDirectory ?? "");
+}
 const textFileTypes = /\.(?:txt|md|jsonl?|csv|srt|vtt|ya?ml|log)$/i;
 const projectMediaTypes = {
   png: ["image", "image/png"], jpg: ["image", "image/jpeg"], jpeg: ["image", "image/jpeg"],
@@ -100,6 +110,13 @@ export function validateGraph(graph, definition) {
     }
     if (node.kind === "agent" && node.config.finalReplyArtifact !== undefined &&
       !["auto", "exclude", "include"].includes(node.config.finalReplyArtifact)) fail("最终回复收录方式无效。");
+    if (node.kind === "command") {
+      const { commandArtifactMode, commandArtifactRoot, commandArtifactDirectory } = node.config;
+      if (commandArtifactMode !== undefined && !["manual", "auto", "combined"].includes(commandArtifactMode)) fail("命令产物收集方式无效。");
+      if (commandArtifactRoot !== undefined && !["output", "project"].includes(commandArtifactRoot)) fail("命令产物收集位置无效。");
+      if (commandArtifactDirectory !== undefined && commandArtifactDirectory !== "") relativeMaterialPath(commandArtifactDirectory);
+      if (collectsCommandArtifacts(node) && commandArtifactRoot === "project" && !commandArtifactDirectory) fail("请选择项目中的产物子目录。");
+    }
     if (node.kind === "web-search" && (typeof node.config.query !== "string" || node.config.query.length > 2000))
       fail("搜索词须为最多 2,000 字符的文本。");
     const list = node.config.itemList;
