@@ -3890,10 +3890,13 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
       <v-btn v-if="mediaLoadError" size="small" variant="text" @click="loadCanvasMedia">重试加载媒体</v-btn>
     </div>
     <div ref="viewport" class="video-workspace" tabindex="0" aria-label="画布编辑区" :class="{'canvas-dragging':dragging,'canvas-hand':canPan,'linking-port':!!workflowWire}" :style="canvasGrid" @contextmenu="openCanvasMenu" @pointerdown.capture="workspacePointerDownCapture" @pointerdown="backgroundPointerDown" @auxclick.capture.middle.prevent @dblclick="backgroundDoubleClick" @pointermove="moveWorkspacePointer" @pointerup="endWorkspaceGesture" @pointercancel="cancelWorkspaceGesture" @lostpointercapture.self="cancelWorkspaceGesture" @pointerleave="leaveWorkspaceGesture" @click.capture="canvas.preventDragClick" @wheel="canvas.wheel" @focusout="keepCanvasFocus" @keydown="canvasKeyDown" @keydown.esc="closeCanvasOverlays">
-      <aside v-if="canvasOpen && workspaceGraph" class="canvas-parameters" aria-label="画布设置与资源"
+      <aside v-if="canvasOpen && workspaceGraph" class="canvas-parameters" aria-label="画布参数"
         @pointerdown.stop @contextmenu.stop @dblclick.stop @wheel.stop @keydown.stop>
         <WorkbenchPanel ref="canvasParameters" :key="projectId + ':' + workspaceGraph.id" mode="parameters"
           :project-id="projectId" :canvas-id="workspaceGraph.id" :live-canvas="workspaceGraph" :commit="saveInspectorDraft" />
+      </aside>
+      <aside v-if="canvasOpen && workspaceGraph" class="canvas-resources" aria-label="项目资源"
+        @pointerdown.stop @contextmenu.stop @dblclick.stop @wheel.stop @keydown.stop>
         <WorkbenchProjectResources ref="projectResourcesPanel" :key="projectId + ':' + workspaceGraph.id" :project-id="projectId"
           :importing="importingResources" @import="paths => action(() => importProjectResources(paths))" />
       </aside>
@@ -4604,8 +4607,10 @@ summary { cursor:pointer; }
 .workspace-heading .project-title { width:100%; min-width:0; max-width:300px; padding:6px 8px; border:1px solid transparent; border-radius:6px; background:transparent; color:var(--rr-text); font-size:14px; text-overflow:ellipsis; }
 .workspace-heading .project-title:is(:hover,:focus-within) { border-color:var(--rr-border); background:var(--rr-surface); }
 .workspace-heading :deep(.v-btn) { font-size:12px; letter-spacing:0; }
-.canvas-parameters { position:absolute; z-index:9; top:14px; left:16px; display:flex; flex-direction:column; align-items:stretch; gap:6px; width:392px; max-width:calc(100% - 32px); max-height:min(480px, max(110px, calc(50% - 68px))); cursor:default; overflow:auto; overscroll-behavior:contain; }
-.canvas-parameters:not(:has(.variable-toggle[aria-expanded="true"], .project-resources[open])) { width:148px; }
+.canvas-parameters,.canvas-resources { position:absolute; z-index:9; top:14px; display:flex; flex-direction:column; width:392px; max-width:calc(50% - 20px); cursor:default; overflow:auto; overscroll-behavior:contain; }
+.canvas-parameters { left:16px; max-height:min(480px, max(110px, calc(50% - 68px))); }
+.canvas-resources { right:16px; max-height:min(60%, 480px); }
+.canvas-parameters:not(:has(.variable-toggle[aria-expanded="true"])),.canvas-resources:not(:has(.project-resources[open])) { width:148px; }
 .workspace-tools { position:absolute; z-index:6; left:16px; top:50%; transform:translateY(-50%); display:grid; gap:4px; padding:6px; border:1px solid var(--rr-border); border-radius:24px; background:var(--rr-surface); }
 .workspace-tools button { width:36px; height:40px; border-radius:18px; color:var(--rr-text); }
 .composer :deep(.v-field__input) { font-size:13px; line-height:1.7; }
@@ -4625,7 +4630,9 @@ summary { cursor:pointer; }
   .workspace-heading .canvas-status { display:none; }
 
 
-  .canvas-parameters { top:10px; left:10px; max-width:calc(100% - 20px); }
+  .canvas-parameters,.canvas-resources { top:10px; max-width:calc(50% - 14px); }
+  .canvas-parameters { left:10px; }
+  .canvas-resources { right:10px; }
   .workspace-tools { left:10px; }
   .mode-tabs { padding:8px 8px 0; gap:3px; }
   .mode-tabs button { flex:1; padding:8px 4px; font-size:11px; }

@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.190 - 2026-12-10
 
+- Workbench 0.2.190 moves Project resources to the upper-right corner of the canvas. Canvas parameters stays in the upper-left corner.
+
 - Workbench 0.2.189 uses a single-column file tree for the project resources panel and the attachment picker. Expand folders in place, select multiple file rows, and drop files into the list or onto a specific folder.
 
 - Workbench 0.2.188 adds the Project resources panel and Resource nodes that reference multiple project-relative paths. Text nodes pick attachments from the project. The panel and picker support click-to-upload and dropping files into the list or onto a folder. Canvas parameters retains a horizontal header when collapsed. Command, CLI, and Agent session nodes default to the current project directory and respect explicitly configured working directories.
