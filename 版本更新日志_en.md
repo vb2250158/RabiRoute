@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.192 - 2026-12-10
 
+- RabiLink Android 0.3.99-dev keeps the loaded conversations and restores the scroll position when returning to Messages. Background sync updates the conversations that changed.
+
 - The website selects the browser language automatically and bundles the translations with its main script.
 
 - The website now plays a short H3 animation over the original hero artwork, with a static fallback. The agent session demo walks through four message steps, and the download section includes the Android APK.

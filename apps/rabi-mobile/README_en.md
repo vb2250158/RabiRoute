@@ -14,4 +14,6 @@ The full Android APK retains its glasses companions, recording, voice calls, att
 
 Android shows the answer's delivery status on the original question card. If sending fails, use the card to check and retry the answer in its original queue. Answers awaiting delivery confirmation keep waiting for their original receipt.
 
+The mobile app retains the loaded conversations and search query when switching between Messages and Settings. Background updates refresh individual conversations, and returning to Messages restores the previous scroll position.
+
 Run `node --test apps/rabi-mobile/shared/tests/chat-timeline.test.mjs` to verify the shared time grouping. Switch repository entry points and retire the old project paths after both builds, an Android upgrade installation, feature verification, and iOS device acceptance pass.

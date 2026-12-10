@@ -70,15 +70,24 @@
       <input id="search" type="search" placeholder="搜索会话" aria-label="搜索会话" autocomplete="off">
     </label>
   </header>
-  <main id="page"></main>
+  <main id="page">
+    <div id="messages">
+      <ul id="conversations" class="list" hidden></ul>
+      <div id="message-status" hidden></div>
+    </div>
+    <div id="settings" hidden></div>
+  </main>
   <nav id="navigation" aria-label="主导航">
     <button type="button" data-tab="messages" aria-current="page">消息</button>
     <button type="button" data-tab="settings">设置</button>
   </nav>
   <script>
-    const page = document.getElementById("page");
     const search = document.getElementById("search");
     const shortcuts = document.getElementById("shortcuts");
+    const messages = document.getElementById("messages");
+    const list = document.getElementById("conversations");
+    const messageStatus = document.getElementById("message-status");
+    const settings = document.getElementById("settings");
     const icons = {
       devices: "M3,3 L17,3 L17,15 L3,15 Z M7,19 L13,19 M10,15 L10,19 M19,9 L23,9 L23,21 L17,21 L17,18",
       history: "M6,3h12a2,2 0,0 1,2 2v14a2,2 0,0 1,-2 2H6a2,2 0,0 1,-2 -2V5a2,2 0,0 1,2 -2M8,8h8M8,12h8M8,16h5",
@@ -86,8 +95,13 @@
       pin: "M16,3 L16,8 L20,12 L20,14 L4,14 L4,12 L8,8 L8,3 M6,3 L18,3 M12,14 L12,22",
     };
     let snapshot = {};
+    let renderedRows = new Map();
+    let renderedStatus;
+    let hasAccountShortcut = false;
+    let hasSnapshot = false;
     let tab = "messages";
     let scrollBeforeSettings = 0;
+    let scrollTimer;
 
     function emit(action, fields = {}) {
       const event = {action, ...fields};
@@ -223,63 +237,113 @@
       return typeof value === "string" && /^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(value);
     }
 
-    function renderPage() {
+    function showTab() {
+      const showingMessages = tab === "messages";
       const title = document.getElementById("title");
-      title.textContent = tab === "messages" ? "消息" : "设置";
-      title.hidden = false;
-      document.getElementById("search-box").hidden = tab !== "messages";
+      title.textContent = showingMessages ? "消息" : "设置";
+      title.hidden = showingMessages && hasAccountShortcut;
+      document.getElementById("search-box").hidden = !showingMessages;
+      shortcuts.hidden = !showingMessages;
+      messages.hidden = !showingMessages;
+      settings.hidden = showingMessages;
       for (const button of document.querySelectorAll("[data-tab]")) {
         if (button.dataset.tab === tab) button.setAttribute("aria-current", "page");
         else button.removeAttribute("aria-current");
       }
-      shortcuts.replaceChildren();
-      page.replaceChildren();
-      if (tab === "settings") {
-        for (const item of snapshot.settings ?? []) {
-          const button = actionButton("", item.action);
-          button.className = "setting";
-          button.append(element("span", "", item.label));
-          if (item.detail) button.append(element("span", "setting-detail", item.detail));
-          page.append(button);
-        }
-        return;
+    }
+
+    function sameItem(previous, next) {
+      if (!previous || !next) return previous === next;
+      const keys = Object.keys(previous);
+      return keys.length === Object.keys(next).length && keys.every(key => previous[key] === next[key]);
+    }
+
+    function sameItems(previous = [], next = []) {
+      return previous.length === next.length && previous.every((item, index) => sameItem(item, next[index]));
+    }
+
+    function renderSettings() {
+      settings.replaceChildren();
+      for (const item of snapshot.settings ?? []) {
+        const button = actionButton("", item.action);
+        button.className = "setting";
+        button.append(element("span", "", item.label));
+        if (item.detail) button.append(element("span", "setting-detail", item.detail));
+        settings.append(button);
       }
-      title.hidden = renderShortcuts();
+    }
+
+    function renderMessages() {
       const query = search.value.trim().toLocaleLowerCase();
       const rows = (snapshot.conversations ?? []).filter(row => !query ||
         [row.title, row.source, row.preview, row.destination].some(value => (value ?? "").toLocaleLowerCase().includes(query)));
-      if (!rows.length) {
-        page.append(showStatus(query ? {title:"未找到会话"} : snapshot.status ?? {title:"暂无会话"}));
-        return;
+      const nextRows = new Map();
+      const focused = list.contains(document.activeElement) ? document.activeElement : null;
+      let nextFocus = focused;
+      let position = list.firstElementChild;
+      for (const row of [...rows.filter(row => row.pinned), ...rows.filter(row => !row.pinned)]) {
+        let entry = renderedRows.get(row.id);
+        if (!sameItem(entry?.row, row)) {
+          const node = rowView(row);
+          if (entry) {
+            if (focused && entry.node.contains(focused)) {
+              const action = focused.matches(".more") ? node.querySelector(".more") : null;
+              nextFocus = action ?? node.querySelector(".open");
+            }
+            if (position === entry.node) position = node;
+            entry.node.replaceWith(node);
+          }
+          entry = {row, node};
+        }
+        if (entry.node !== position) list.insertBefore(entry.node, position);
+        position = entry.node.nextElementSibling;
+        nextRows.set(row.id, entry);
       }
-      const list = element("ul", "list");
-      for (const row of [...rows.filter(row => row.pinned), ...rows.filter(row => !row.pinned)]) list.append(rowView(row));
-      page.append(list);
+      while (position) {
+        const next = position.nextElementSibling;
+        position.remove();
+        position = next;
+      }
+      renderedRows = nextRows;
+      list.hidden = !rows.length;
+      messageStatus.hidden = Boolean(rows.length);
+      if (nextFocus && nextFocus !== document.activeElement && list.contains(nextFocus)) {
+        nextFocus.focus({preventScroll:true});
+      }
+      if (!rows.length) {
+        const status = query ? {title:"未找到会话"} : snapshot.status ?? {title:"暂无会话"};
+        if (!sameItem(renderedStatus, status)) {
+          messageStatus.replaceChildren(showStatus(status));
+          renderedStatus = status;
+        }
+      }
     }
 
     search.addEventListener("input", () => {
-      renderPage();
+      renderMessages();
       window.scrollTo(0,0);
       emit("query", {value:search.value});
     });
     for (const button of document.querySelectorAll("[data-tab]")) {
       button.addEventListener("click", () => {
         if (tab === button.dataset.tab) return;
+        clearTimeout(scrollTimer);
         if (tab === "messages") scrollBeforeSettings = window.scrollY;
         tab = button.dataset.tab;
-        renderPage();
+        showTab();
         window.scrollTo(0, tab === "messages" ? scrollBeforeSettings : 0);
       });
     }
-    let scrollTimer;
     window.addEventListener("scroll", () => {
       if (tab !== "messages") return;
       clearTimeout(scrollTimer);
       scrollTimer = setTimeout(() => emit("scroll", {y:Math.round(window.scrollY)}), 100);
     });
     window.renderMobileHome = next => {
-      const first = snapshot.conversations === undefined;
-      const scroll = window.scrollY;
+      const first = !hasSnapshot;
+      const shortcutsChanged = !sameItems(snapshot.shortcuts, next.shortcuts);
+      const settingsChanged = !sameItems(snapshot.settings, next.settings);
+      hasSnapshot = true;
       snapshot = next;
       document.getElementById("navigation").hidden = next.nativeNavigation === true;
       document.body.classList.toggle("native-navigation", next.nativeNavigation === true);
@@ -287,8 +351,14 @@
       for (const [name, value] of Object.entries(next.palette ?? {})) {
         document.documentElement.style.setProperty("--" + name,value);
       }
-      renderPage();
-      window.scrollTo(0, first && tab === "messages" ? next.scrollY ?? 0 : scroll);
+      if (shortcutsChanged) {
+        shortcuts.replaceChildren();
+        hasAccountShortcut = renderShortcuts();
+      }
+      if (settingsChanged) renderSettings();
+      renderMessages();
+      if (first || shortcutsChanged) showTab();
+      if (first && tab === "messages") window.scrollTo(0, next.scrollY ?? 0);
     };
   </script>
 </body>

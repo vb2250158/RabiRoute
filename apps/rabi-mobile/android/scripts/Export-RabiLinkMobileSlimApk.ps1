@@ -198,7 +198,7 @@ if (($SkipBuild -or $WithoutMobileWake) -and ($MobileWakeAar -or $MobileWakeMode
     throw 'Pass keyword wake input paths only when building a keyword wake APK.'
 }
 if (-not $SkipBuild) {
-    $gradleArguments = @(':app:testDebugUnitTest', ':app:assembleDebug', '-PmobileSlim', '--rerun-tasks', '--no-daemon')
+    $gradleArguments = @('--project-dir', $ProjectDir, ':app:testDebugUnitTest', ':app:assembleDebug', '-PmobileSlim', '--rerun-tasks', '--no-daemon')
     if (-not $WithoutMobileWake) {
         if (-not $MobileWakeAar -or -not (Test-Path -LiteralPath $MobileWakeAar -PathType Leaf) -or
             -not $MobileWakeModelDir -or -not (Test-Path -LiteralPath $MobileWakeModelDir -PathType Container)) {
