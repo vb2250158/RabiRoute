@@ -119,7 +119,10 @@ class MainActivity : Activity() {
     private var lastReadChatSignature = ""
     private var pendingCallRouteId = ""
     private var mobileWorkspace: MobileWorkspaceView? = null
+    private var messageViewScope: Triple<String, String, String>? = null
+    private var retainedThread: Pair<String, MobileWorkspaceView>? = null
     private var workspaceRows = emptyMap<String, ConversationRow>()
+    private var workspaceSummaries: Map<String, RabiChatStore.Summary>? = null
     private val workspaceAvatars = mutableMapOf<WorkspaceAvatarKey, WorkspaceAvatar>()
     private var workspaceAccountAvatar: Pair<android.graphics.Bitmap, String?>? = null
     private var callPanel: LinearLayout? = null
@@ -182,6 +185,7 @@ class MainActivity : Activity() {
                 Intent.ACTION_DATE_CHANGED, Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED ->
                     if (screen == Screen.CHAT) renderChat()
                 RabiChatStore.ACTION_CHANGED -> {
+                    workspaceSummaries = null
                     val changedId = intent.getStringExtra(RabiChatStore.EXTRA_CONVERSATION_ID)
                     val activeChatChanged = screen == Screen.CHAT &&
                         !intent.getBooleanExtra(RabiChatStore.EXTRA_LIST_STATE_ONLY, false) &&
@@ -210,6 +214,7 @@ class MainActivity : Activity() {
     private fun showLogin(restore: Boolean = true, message: String = "") {
         screen = Screen.LOGIN
         unregisterRuntime()
+        releaseMessageViews()
         pcHistory?.close(); pcHistory = null
         val saved = RabiLinkRelaySettings.load(this)
         loginView = RabiMobileLoginView(this, saved.baseUrl, ::signIn) { restoreLegacyConnection() }
@@ -373,7 +378,6 @@ class MainActivity : Activity() {
             accountProfileSaving = false
             accountRefreshPending = false
         }
-        drawAccountProfile()
         if (pendingAccountStatus != null || accountProfileSaving) {
             accountRefreshPending = accountRefreshPending || force
             return
@@ -608,7 +612,7 @@ class MainActivity : Activity() {
         screen = Screen.SETTINGS
         showingSettings = true
         avatarTargets.clear()
-        mobileThread = null; mobileWorkspace = null
+        mobileThread = null
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(RabiMobileUi.background) }
         root.addView(RabiMobileUi.title(this, "设置", 23f).apply { setPadding(dp(20), dp(16), dp(20), dp(12)); setBackgroundColor(RabiMobileUi.surface) })
         root.addView(buildUi(), LinearLayout.LayoutParams(-1, 0, 1f))
@@ -641,6 +645,7 @@ class MainActivity : Activity() {
     }
 
     private fun showConversationList() {
+        prepareMessageViews()
         runtimeHandler.removeCallbacks(refreshChatActivity)
         if (screen == Screen.CHAT) currentFocus?.let { focused ->
             getSystemService(android.view.inputmethod.InputMethodManager::class.java)
@@ -655,17 +660,49 @@ class MainActivity : Activity() {
         chatHeaderName = null
         chatHeaderStatus = null
         mobileThread = null
-        workspaceRows = emptyMap()
-        workspaceAvatars.clear()
-        val root = MobileWorkspaceView(this, MobileWorkspaceView.Surface.WORKSPACE) { message ->
+        val root = mobileWorkspace ?: MobileWorkspaceView(this, MobileWorkspaceView.Surface.WORKSPACE) { message ->
             handleWorkspaceAction(message)
             true
-        }
-        mobileWorkspace = root
+        }.also { mobileWorkspace = it }
+        (root.parent as? android.view.ViewGroup)?.removeView(root)
         setContentView(root)
         refreshAccountProfile()
-        renderConversationList()
-        loadRouteTargets()
+        val hasContent = root.hasContent
+        if (!hasContent) renderConversationList()
+        root.post {
+            if (screen == Screen.CONVERSATIONS && mobileWorkspace === root) {
+                if (hasContent) renderConversationList()
+                loadRouteTargets()
+            }
+        }
+    }
+
+    private fun prepareMessageViews() {
+        val relay = RabiLinkRelaySettings.load(this)
+        val scope = Triple(relay.baseUrl, relay.token, RabiLinkRelaySettings.accountId(this))
+        if (messageViewScope == scope) return
+        if (messageViewScope != null) {
+            availableRoutes = RabiRouteMetadataCache.load(this, relay)
+            routesLoaded = false
+            routeLoadFailed = false
+            conversationQuery = ""
+            listScrollY = 0
+        }
+        releaseMessageViews()
+        messageViewScope = scope
+    }
+
+    private fun releaseMessageViews() {
+        mobileWorkspace?.release()
+        retainedThread?.second?.release()
+        mobileWorkspace = null
+        retainedThread = null
+        mobileThread = null
+        messageViewScope = null
+        workspaceRows = emptyMap()
+        workspaceSummaries = null
+        workspaceAvatars.clear()
+        workspaceAccountAvatar = null
     }
 
     private fun handleWorkspaceAction(message: JSONObject) {
@@ -692,9 +729,10 @@ class MainActivity : Activity() {
     }
 
     private fun showConversationDetail(routeProfileId: String) {
-        mobileWorkspace = null
         val routeId = routeProfileId.trim()
         if (routeId.isBlank()) return showConversationList()
+        prepareMessageViews()
+        val retained = retainedThread?.takeIf { it.first == routeId }?.second
         screen = Screen.CHAT
         showingSettings = false
         activeRouteId = routeId
@@ -702,7 +740,7 @@ class MainActivity : Activity() {
         chatRows = emptyMap()
         chatLatestId = ""
         lastReadChatSignature = ""
-        chatSentRevision = 0
+        if (retained == null) chatSentRevision = 0
         chatAvatar = null
         chatHeaderAvatar = null
         avatarTargets.clear()
@@ -717,9 +755,10 @@ class MainActivity : Activity() {
         callPanel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(12), dp(16), dp(12)); setBackgroundColor(RabiMobileUi.surface) }
         root.addView(callPanel)
         renderCallPanel()
-        val thread = MobileWorkspaceView(this, MobileWorkspaceView.Surface.THREAD) { message ->
+        val thread = retained ?: MobileWorkspaceView(this, MobileWorkspaceView.Surface.THREAD) { message ->
             if (activeRouteId != routeId || screen != Screen.CHAT) false else handleThreadAction(message)
         }
+        (thread.parent as? android.view.ViewGroup)?.removeView(thread)
         mobileThread = thread
         root.addView(thread, LinearLayout.LayoutParams(-1, 0, 1f))
         chatMediaPanel = row().apply {
@@ -745,6 +784,10 @@ class MainActivity : Activity() {
             RabiGuidanceTone.WARNING,
         )).apply { setOnClickListener { showSettings() } }.also(root::addView)
         setContentView(root)
+        if (retained == null) {
+            retainedThread?.second?.release()
+            retainedThread = routeId to thread
+        }
         root.isFocusableInTouchMode = true
         root.requestFocus()
         refreshAccountProfile()
@@ -927,9 +970,6 @@ class MainActivity : Activity() {
         routeRequest = relay
         routeRefreshPending = false
         routeRequestAt = now
-        routesLoaded = false
-        routeLoadFailed = false
-        routeLoadMessage = "正在读取 Rabi PC 上的聊天角色…"
         val previous = availableRoutes
         runAsync({
             val workers = sdk.getMobileState(relay.baseUrl, relay.token).workers
@@ -1008,7 +1048,7 @@ class MainActivity : Activity() {
             JSONObject().put("title", title).put("detail", detail).put("action", id).put("actionLabel", caption)
 
         val shortcuts = org.json.JSONArray()
-        val account = action("account", accountProfile?.profile?.displayName?.ifBlank { "已登录" } ?: "账号")
+        val account = action("account", accountProfile?.profile?.displayName?.ifBlank { "已登录" } ?: "已登录")
         accountProfile?.avatar?.let { bitmap ->
             val cached = workspaceAccountAvatar?.takeIf { it.first === bitmap }
                 ?: (bitmap to MobileWorkspaceView.avatarUri(bitmap)).also { workspaceAccountAvatar = it }
@@ -1016,7 +1056,8 @@ class MainActivity : Activity() {
         }
         shortcuts.put(account)
         (pendingAccountStatus ?: accountProfile?.profile?.status)?.let {
-            shortcuts.put(action("status", accountStatusLabel(it)))
+            shortcuts.put(action("status", accountStatusLabel(it))
+                .put("color", String.format(Locale.ROOT, "#%06x", accountStatusColor(it) and 0xFFFFFF)))
         }
         shortcuts.put(action("devices", "设备")).put(action("history", "消息记录")).put(action("assistant", "语音助手"))
         val settings = org.json.JSONArray()
@@ -1026,6 +1067,7 @@ class MainActivity : Activity() {
         val snapshot = JSONObject()
             .put("query", conversationQuery)
             .put("scrollY", listScrollY)
+            .put("nativeNavigation", true)
             .put("shortcuts", shortcuts)
             .put("settings", settings)
         fun showEmpty(empty: JSONObject) {
@@ -1041,7 +1083,9 @@ class MainActivity : Activity() {
             showEmpty(status("正在加载会话", routeLoadMessage, "reload", "重新加载"))
             return
         }
-        val summaries = try { RabiChatStore(this).summaries() } catch (error: Exception) {
+        val summaries = try {
+            workspaceSummaries ?: RabiChatStore(this).summaries().also { workspaceSummaries = it }
+        } catch (error: Exception) {
             showEmpty(status("无法读取会话状态", "本机消息或置顶状态读取失败。", "retry", "重试"))
             return
         }
@@ -1091,11 +1135,13 @@ class MainActivity : Activity() {
         workspaceAvatars[key] = entry
         RabiPersonaAvatarCache.loadBitmap(this, "${relay.baseUrl}\u0000${relay.token}\u0000$worker", role, version,
             { readPersonaAvatar(relay, worker, role, version) }) { bitmap ->
-            if (mobileWorkspace === workspace && screen == Screen.CONVERSATIONS && workspaceAvatars[key] === entry) {
+            if (mobileWorkspace === workspace && workspaceAvatars[key] === entry) {
                 val uri = MobileWorkspaceView.avatarUri(bitmap)
                 if (entry.uri != uri) {
                     entry.uri = uri
-                    workspace.post { if (mobileWorkspace === workspace) renderConversationList() }
+                    if (screen == Screen.CONVERSATIONS) {
+                        workspace.post { if (mobileWorkspace === workspace) renderConversationList() }
+                    }
                 }
             }
         }
@@ -1735,6 +1781,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        workspaceSummaries = null
         if (isFinishing) return
         if (screen == Screen.LOGIN) {
             if (RabiLinkRelaySettings.accountId(this).isNotBlank()) openAuthenticatedEntry()
@@ -2311,6 +2358,7 @@ class MainActivity : Activity() {
     private fun panel(color: Int, stroke: Int, radius: Int) = RabiMobileUi.panel(this, color, stroke, radius)
     private fun dp(value: Int) = RabiMobileUi.dp(this, value)
     override fun onDestroy() {
+        releaseMessageViews()
         accountProfileEditor?.dismiss()
         personaHome?.dismiss()
         pcHistory?.close()

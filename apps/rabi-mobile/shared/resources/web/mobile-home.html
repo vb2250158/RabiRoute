@@ -12,30 +12,48 @@
     [hidden] { display: none !important; }
     body { margin: 0; background: var(--canvas); color: var(--text); }
     header, main, nav { width: min(100%, 680px); margin: auto; }
-    header { position: sticky; top: 0; z-index: 1; display: grid; gap: 10px; padding: 14px 16px 10px; background: var(--surface); }
-    .titlebar { display:flex; justify-content:space-between; align-items:center; min-height:44px; gap:8px; }
+    header { position: sticky; top: 0; z-index: 1; display: grid; padding: 5px 0 6px; background: var(--surface); }
+    .titlebar { display:flex; justify-content:space-between; align-items:center; min-height:48px; padding:0 8px 0 16px; }
     .titlebar h1 { margin:0; font-size:24px; line-height:1.2; }
-    #shortcuts { display:flex; flex-wrap:wrap; align-items:center; gap:4px; }
-    #shortcuts button { display:inline-flex; gap:5px; align-items:center; }
-    #shortcuts .avatar { width:26px; height:26px; flex-basis:26px; }
+    #shortcuts { display:flex; flex:1; min-width:0; align-items:center; }
+    #shortcuts:empty { display:none; }
+    .account-avatar { display:grid; place-items:center; flex:0 0 44px; padding:0 8px 0 0; }
+    .account-avatar .avatar { width:36px; height:36px; }
+    .account-copy { flex:1; min-width:0; display:grid; text-align:start; margin-inline:2px 8px; }
+    .account-name, .account-status { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:start; padding:0; }
+    .account-name { min-height:24px; font-size:18px; font-weight:650; }
+    .account-status { min-height:24px; font-size:12px; color:var(--muted); }
+    .status-dot { display:inline-block; width:7px; height:7px; border-radius:50%; margin-inline-end:5px; background:currentColor; }
+    .shortcut { flex:0 0 48px; min-height:48px; display:grid; place-items:center; border-radius:12px; padding:0; }
+    .shortcut-text { padding-inline:8px; }
+    .icon { width:24px; height:24px; flex:none; }
     button, input { color: inherit; font: inherit; }
     button { cursor: pointer; border: 0; background: transparent; min-height: 44px; }
     button:active { background: var(--input); }
     button:focus-visible, input:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
-    input { width: 100%; padding: 10px 12px; min-height:44px; border:1px solid var(--border); border-radius:12px; background:var(--input); }
+    .search { display:flex; gap:10px; align-items:center; margin:2px 16px 0; padding-inline:14px; border-radius:14px; background:var(--input); color:var(--muted); }
+    .search .icon { width:18px; height:18px; }
+    input { width: 100%; min-width:0; padding:8px 0; min-height:44px; border:0; background:transparent; color:var(--text); }
     input::placeholder { color:var(--muted); }
-    main { background: var(--surface); min-height: 240px; padding-bottom: max(62px, calc(54px + env(safe-area-inset-bottom))); }
-    .list { list-style:none; margin:0; padding:0 12px; }
-    .row { display:flex; border-bottom:1px solid var(--border); }
-    .row.pinned + .row:not(.pinned) { border-top:5px solid var(--canvas); }
-    .open { flex:1; min-width:0; display:flex; gap:11px; align-items:center; padding:10px 8px; text-align:start; min-height:64px; }
-    .avatar { flex:0 0 42px; width:42px; height:42px; display:grid; place-items:center; border-radius:50%; background:var(--input); color:var(--accent); font-weight:600; object-fit:cover; }
-    .copy { min-width: 0; flex:1; display:grid; gap:3px; }
+    main { background:var(--surface); min-height:calc(100vh - 106px); padding-bottom:max(62px, calc(54px + env(safe-area-inset-bottom))); }
+    body.native-navigation main { padding-bottom:0; }
+    .list { list-style:none; margin:0; padding:0; }
+    .row { display:flex; align-items:center; border-bottom:1px solid var(--border); }
+    .row.pinned + .row:not(.pinned) { border-top:1px solid var(--canvas); }
+    .open { flex:1; min-width:0; display:flex; gap:10px; align-items:center; padding:8px 16px; text-align:start; min-height:64px; }
+    .avatar { flex:0 0 40px; width:40px; height:40px; display:grid; place-items:center; border-radius:50%; background:var(--input); color:var(--accent); font-weight:600; object-fit:cover; }
+    .copy { min-width:0; flex:1; display:grid; gap:2px; }
+    .heading { min-width:0; display:flex; align-items:center; gap:8px; }
     .name, .preview { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-    .name { font-weight:650; }.preview, .meta, .setting-detail { color:var(--muted); font-size:13px; }
-    .meta { align-self:start; text-align:end; white-space:nowrap; }
-    .unread { display:block; margin-block-start:4px; color:var(--accent); font-weight:650; }
-    .more { min-width:44px; color:var(--muted); }
+    .name { font-size:17px; font-weight:500; }
+    .has-unread .name { font-weight:700; }
+    .source { flex:0 0 auto; min-width:0; max-width:min(96px, 50%); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; padding:2px 6px; border-radius:6px; background:var(--input); color:var(--muted); font-size:10px; }
+    .preview, .setting-detail { color:var(--muted); font-size:13px; }
+    .meta { display:grid; justify-items:end; gap:4px; margin-inline-start:2px; color:var(--muted); font-size:12px; white-space:nowrap; }
+    .meta time { display:flex; gap:4px; align-items:center; }
+    .meta .icon { width:12px; height:12px; }
+    .unread { min-width:20px; height:20px; padding:0 5px; border-radius:10px; background:var(--accent); color:var(--surface); text-align:center; line-height:20px; font-weight:650; }
+    .more { min-width:40px; color:var(--muted); }
     .state { margin:0; padding:28px 20px; color:var(--muted); }
     .state b { display:block; color:var(--text); font-size:17px; margin-bottom:5px; }
     .state button { margin-top:8px; color:var(--accent); font-weight:650; }
@@ -47,10 +65,13 @@
 <body>
   <header>
     <div class="titlebar"><h1 id="title">消息</h1><div id="shortcuts"></div></div>
-    <input id="search" type="search" placeholder="搜索会话" aria-label="搜索会话" autocomplete="off">
+    <label class="search" id="search-box" for="search">
+      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M21,21 L16.65,16.65 M19,11 A8,8 0,1 1,3,11 A8,8 0,1 1,19,11"/></svg>
+      <input id="search" type="search" placeholder="搜索会话" aria-label="搜索会话" autocomplete="off">
+    </label>
   </header>
   <main id="page"></main>
-  <nav aria-label="主导航">
+  <nav id="navigation" aria-label="主导航">
     <button type="button" data-tab="messages" aria-current="page">消息</button>
     <button type="button" data-tab="settings">设置</button>
   </nav>
@@ -58,6 +79,12 @@
     const page = document.getElementById("page");
     const search = document.getElementById("search");
     const shortcuts = document.getElementById("shortcuts");
+    const icons = {
+      devices: "M3,3 L17,3 L17,15 L3,15 Z M7,19 L13,19 M10,15 L10,19 M19,9 L23,9 L23,21 L17,21 L17,18",
+      history: "M6,3h12a2,2 0,0 1,2 2v14a2,2 0,0 1,-2 2H6a2,2 0,0 1,-2 -2V5a2,2 0,0 1,2 -2M8,8h8M8,12h8M8,16h5",
+      assistant: "M12,3a3,3 0,0 0,-3 3v6a3,3 0,0 0,6 0V6a3,3 0,0 0,-3 -3M5,10v2a7,7 0,0 0,14 0v-2M12,19v3M8,22h8",
+      pin: "M16,3 L16,8 L20,12 L20,14 L4,14 L4,12 L8,8 L8,3 M6,3 L18,3 M12,14 L12,22",
+    };
     let snapshot = {};
     let tab = "messages";
     let scrollBeforeSettings = 0;
@@ -82,6 +109,61 @@
       return button;
     }
 
+    function icon(name) {
+      const namespace = "http://www.w3.org/2000/svg";
+      const svg = document.createElementNS(namespace, "svg");
+      for (const [key, value] of Object.entries({
+        class:"icon", viewBox:"0 0 24 24", fill:"none", stroke:"currentColor",
+        "stroke-width":"1.8", "stroke-linecap":"round", "stroke-linejoin":"round", "aria-hidden":"true",
+      })) svg.setAttribute(key, value);
+      const path = document.createElementNS(namespace, "path");
+      path.setAttribute("d", icons[name]);
+      svg.append(path);
+      return svg;
+    }
+
+    function avatarView(title, url) {
+      const image = avatarUrl(url);
+      const avatar = element(image ? "img" : "span", "avatar", image ? undefined : Array.from(title ?? "")[0]);
+      if (image) { avatar.src = url; avatar.alt = ""; }
+      else avatar.setAttribute("aria-hidden", "true");
+      return avatar;
+    }
+
+    function renderShortcuts() {
+      const items = snapshot.shortcuts ?? [];
+      const account = items.find(item => item.action === "account");
+      const status = items.find(item => item.action === "status");
+      if (account) {
+        const avatar = actionButton("", "account");
+        avatar.className = "account-avatar";
+        avatar.setAttribute("aria-label", "我的账号");
+        avatar.append(avatarView(account.label, account.avatar));
+        const copy = element("div", "account-copy");
+        const name = actionButton(account.label, "account");
+        name.className = "account-name";
+        copy.append(name);
+        if (status) {
+          const button = actionButton(status.label, "status");
+          button.className = "account-status";
+          const dot = element("span", "status-dot");
+          if (/^#[a-fA-F0-9]{6}$/.test(status.color ?? "")) dot.style.color = status.color;
+          button.prepend(dot);
+          copy.append(button);
+        }
+        shortcuts.append(avatar, copy);
+      }
+      for (const item of items) {
+        if (item === account || item === status) continue;
+        const button = actionButton(icons[item.action] ? "" : item.label, item.action);
+        button.className = icons[item.action] ? "shortcut" : "shortcut-text";
+        button.setAttribute("aria-label", item.label);
+        if (icons[item.action]) button.append(icon(item.action));
+        shortcuts.append(button);
+      }
+      return Boolean(account);
+    }
+
     function showStatus(status) {
       const view = element("div", "state");
       view.append(element("b", "", status.title));
@@ -91,26 +173,44 @@
     }
 
     function rowView(conversation) {
-      const row = element("li", conversation.pinned ? "row pinned" : "row");
+      const row = element("li", conversation.unread > 0 ? "row has-unread" : "row");
+      if (conversation.pinned) row.classList.add("pinned");
       const open = actionButton("", "open", { id: conversation.id });
       open.className = "open";
-      const showsImage = avatarUrl(conversation.avatar);
-      const avatar = element(showsImage ? "img" : "span", "avatar", showsImage ? undefined : Array.from(conversation.title ?? "").slice(0, 1).join(""));
-      if (showsImage) { avatar.src = conversation.avatar; avatar.alt = ""; avatar.loading = "lazy"; }
-      else avatar.setAttribute("aria-hidden", "true");
+      const avatar = avatarView(conversation.title, conversation.avatar);
+      if (avatar.tagName === "IMG") avatar.loading = "lazy";
       const copy = element("span", "copy");
-      copy.append(element("strong", "name", conversation.title));
-      if (conversation.source) copy.append(element("span", "preview", conversation.source));
+      const heading = element("span", "heading");
+      heading.append(element("strong", "name", conversation.title));
+      if (conversation.source) {
+        const source = element("span", "source", conversation.source);
+        source.setAttribute("aria-label", `人格来源电脑：${conversation.source}`);
+        heading.append(source);
+      }
+      copy.append(heading);
       if (conversation.preview) copy.append(element("span", "preview", conversation.preview));
-      const meta = element("span", "meta", conversation.time ?? "");
+      const meta = element("span", "meta");
+      if (conversation.time || conversation.pinned) {
+        const time = element("time", "", conversation.time ?? "");
+        if (conversation.pinned) {
+          time.setAttribute("aria-label", ["已置顶", conversation.time].filter(Boolean).join("，"));
+          time.prepend(icon("pin"));
+        }
+        meta.append(time);
+      }
       if (conversation.unread > 0) {
         const unread = element("span", "unread", conversation.unread > 99 ? "99+" : String(conversation.unread));
         unread.setAttribute("aria-label", `${conversation.unread} 条未读消息`);
         meta.append(unread);
       }
-      open.append(avatar, copy, meta);
+      open.append(avatar, copy);
+      if (meta.childElementCount) open.append(meta);
       row.append(open);
       if (conversation.actions) {
+        open.addEventListener("contextmenu", event => {
+          event.preventDefault();
+          emit("actions", {id:conversation.id});
+        });
         const options = actionButton("⋯", "actions", {id:conversation.id});
         options.className = "more";
         options.setAttribute("aria-label", `${conversation.title} 会话操作`);
@@ -124,8 +224,10 @@
     }
 
     function renderPage() {
-      document.getElementById("title").textContent = tab === "messages" ? "消息" : "设置";
-      search.hidden = tab !== "messages";
+      const title = document.getElementById("title");
+      title.textContent = tab === "messages" ? "消息" : "设置";
+      title.hidden = false;
+      document.getElementById("search-box").hidden = tab !== "messages";
       for (const button of document.querySelectorAll("[data-tab]")) {
         if (button.dataset.tab === tab) button.setAttribute("aria-current", "page");
         else button.removeAttribute("aria-current");
@@ -142,16 +244,7 @@
         }
         return;
       }
-      for (const item of snapshot.shortcuts ?? []) {
-        const button = actionButton(item.label, item.action);
-        if (avatarUrl(item.avatar)) {
-          const image = element("img", "avatar");
-          image.src = item.avatar;
-          image.alt = "";
-          button.prepend(image);
-        }
-        shortcuts.append(button);
-      }
+      title.hidden = renderShortcuts();
       const query = search.value.trim().toLocaleLowerCase();
       const rows = (snapshot.conversations ?? []).filter(row => !query ||
         [row.title, row.source, row.preview, row.destination].some(value => (value ?? "").toLocaleLowerCase().includes(query)));
@@ -188,6 +281,8 @@
       const first = snapshot.conversations === undefined;
       const scroll = window.scrollY;
       snapshot = next;
+      document.getElementById("navigation").hidden = next.nativeNavigation === true;
+      document.body.classList.toggle("native-navigation", next.nativeNavigation === true);
       if (first) search.value = next.query ?? "";
       for (const [name, value] of Object.entries(next.palette ?? {})) {
         document.documentElement.style.setProperty("--" + name,value);

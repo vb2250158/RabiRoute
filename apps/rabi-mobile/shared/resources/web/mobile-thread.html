@@ -12,7 +12,7 @@
     body { display: flex; flex-direction: column; background: var(--canvas); color: var(--text); }
     [hidden] { display: none !important; }
     #viewport { flex: 1; min-height: 0; overflow-y: auto; }
-    main { width: min(100%, 54rem); margin-inline: auto; padding: 8px 12px 18px; }
+    main { width: min(100%, 54rem); margin-inline: auto; padding: 6px 12px 18px; }
     .row { display: flex; align-items: flex-start; gap: 8px; margin-block-start: 12px; }
     .row.mine { flex-direction: row-reverse; }
     .row.joined { margin-block-start: 2px; }
@@ -27,13 +27,13 @@
     .joins-next .bubble { border-end-start-radius: 3px; }
     .mine.joined .bubble { border-start-start-radius: 14px; border-start-end-radius: 3px; }
     .mine.joins-next .bubble { border-end-start-radius: 14px; border-end-end-radius: 3px; }
-    .content { white-space: pre-wrap; }
+    .content { white-space: pre-wrap; font-size: 15px; line-height: 1.45; }
     .content a { color: var(--accent); }
     .separator, .status, .kind { color: var(--muted); font-size: .75rem; }
     .separator { text-align: center; margin-block: 14px 6px; }
     .status { margin-block: 4px 0; }
     .mine .status { text-align: end; }
-    .kind { font-weight: 600; margin-block-end: 5px; }
+    .kind { font-size: 11px; font-weight: 650; margin-block-end: 5px; }
     button, input, textarea { font: inherit; }
     button { min-height: 48px; border: 1px solid var(--border); border-radius: 9px; padding: 6px 12px; color: var(--accent); background: var(--surface); }
     button:disabled { opacity: .5; }

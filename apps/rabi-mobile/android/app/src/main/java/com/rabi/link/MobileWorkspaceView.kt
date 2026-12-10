@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.util.Base64
+import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -24,7 +25,10 @@ internal class MobileWorkspaceView(
     }
 
     private var loaded = false
+    private var disposed = false
     private var snapshot: String? = null
+    private var presentedSnapshot: String? = null
+    val hasContent: Boolean get() = presentedSnapshot != null
 
     init {
         setBackgroundColor(Color.TRANSPARENT)
@@ -37,7 +41,9 @@ internal class MobileWorkspaceView(
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
 
             override fun onPageFinished(view: WebView, url: String) {
+                if (disposed) return
                 loaded = true
+                presentedSnapshot = null
                 presentSnapshot()
             }
         }
@@ -46,6 +52,7 @@ internal class MobileWorkspaceView(
     }
 
     fun render(value: JSONObject) {
+        if (disposed) return
         value.put("palette", JSONObject().apply {
             put("canvas", cssColor(RabiMobileUi.background))
             put("surface", cssColor(RabiMobileUi.surface))
@@ -65,8 +72,10 @@ internal class MobileWorkspaceView(
     }
 
     private fun presentSnapshot() {
-        if (loaded && isAttachedToWindow) snapshot?.let {
-            evaluateJavascript("window.${surface.renderFunction}($it)", null)
+        if (loaded && isAttachedToWindow) snapshot?.let { encoded ->
+            if (encoded == presentedSnapshot) return
+            presentedSnapshot = encoded
+            evaluateJavascript("window.${surface.renderFunction}($encoded)", null)
         }
     }
 
@@ -75,10 +84,14 @@ internal class MobileWorkspaceView(
         presentSnapshot()
     }
 
-    override fun onDetachedFromWindow() {
-        super.onDetachedFromWindow()
-        loaded = false
+    fun release() {
+        if (disposed) return
+        disposed = true
+        (parent as? ViewGroup)?.removeView(this)
+        snapshot = null
+        presentedSnapshot = null
         removeJavascriptInterface(surface.channel)
+        stopLoading()
         destroy()
     }
 
@@ -88,7 +101,7 @@ internal class MobileWorkspaceView(
             if (value.length > 100_000) return
             val message = runCatching { JSONObject(value) }.getOrNull() ?: return
             post {
-                if (!isAttachedToWindow || onAction(message)) return@post
+                if (disposed || !isAttachedToWindow || onAction(message)) return@post
                 val state = snapshot?.let { JSONObject(it) } ?: return@post
                 state.put("allowSubmitAgain", true)
                 if (message.optString("action") == "questionAnswer") {

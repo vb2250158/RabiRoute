@@ -230,11 +230,12 @@ class MobileUxInstrumentation : Instrumentation() {
         val run = runCatching {
             requireFixturePackage()
             val saved = RabiLinkRelaySettings.load(targetContext)
+            val savedAccount = RabiLinkRelaySettings.accountId(targetContext)
             check(!saved.configured || (saved.token == "test-token" && saved.baseUrl.startsWith("http://127.0.0.1:")))
             val suffix = System.nanoTime()
             val route = "question-acceptance-$suffix"
             MobileCallInstrumentation.Fixture(route).use { fixture ->
-                RabiLinkRelaySettings.save(targetContext, fixture.base, "test-token")
+                RabiLinkRelaySettings.saveAuthenticated(targetContext, fixture.base, "test-token", "navigation-fixture")
                 try {
                     val store = RabiChatStore(targetContext)
                     fun seed(id: String, prompt: String, label: String, alternate: String) {
@@ -271,6 +272,8 @@ class MobileUxInstrumentation : Instrumentation() {
                         SystemClock.sleep(50)
                     }
                     awaitDocument(main)
+                    checkMessageNavigation(main, route)
+                    result.putString("navigation", "PASS: Android message list and chat reuse their loaded documents; list layout, search and cached row survive navigation")
                     screenshot("agent-questions")
                     check(webCheck(main, """(() => {
                         const option = [...document.querySelectorAll(".choice")].find(node => node.textContent === "使用稳定版");
@@ -345,13 +348,79 @@ class MobileUxInstrumentation : Instrumentation() {
                     result.putString("questions", "PASS: original answer identity and route preserved on retry; unconfirmed answer has no retry; options, text, skip and duplicate-click checks passed")
                 } finally {
                     com.rabi.link.RabiConversationService.stop(targetContext)
-                    RabiLinkRelaySettings.save(targetContext, saved.baseUrl, saved.token)
+                    if (savedAccount.isBlank()) RabiLinkRelaySettings.save(targetContext, saved.baseUrl, saved.token)
+                    else RabiLinkRelaySettings.saveAuthenticated(targetContext, saved.baseUrl, saved.token, savedAccount)
                 }
             }
         }
         runOnMainSync { activity?.finish() }
         run.exceptionOrNull()?.let { result.putString("error", it.stackTraceToString()) }
         finish(if (run.isSuccess) Activity.RESULT_OK else Activity.RESULT_CANCELED, result)
+    }
+
+    private fun checkMessageNavigation(main: MainActivity, route: String) {
+        fun show(method: String, routeId: String? = null) {
+            runOnMainSync {
+                if (routeId == null) {
+                    MainActivity::class.java.getDeclaredMethod(method).apply { isAccessible = true }.invoke(main)
+                } else {
+                    MainActivity::class.java.getDeclaredMethod(method, String::class.java)
+                        .apply { isAccessible = true }.invoke(main, routeId)
+                }
+            }
+        }
+        fun webView(): WebView {
+            var view: WebView? = null
+            runOnMainSync { view = views(main.window.decorView).filterIsInstance<WebView>().single() }
+            return checkNotNull(view)
+        }
+        val chat = webView()
+        evaluate(main, "window.chatNavigationProbe = document.querySelector('.row')")
+        runOnMainSync {
+            // Supply the recently read catalogue. The question fixture only serves the
+            // legacy route endpoint and does not proxy Manager reads.
+            val row = RabiRouteInfo(
+                id = route, name = "Test Persona", configName = "", routeName = "Test Persona",
+                enabled = true, running = true, agentRoleId = "test-persona", personaDisplayName = "Test Persona",
+                messageAdapters = listOf("rabilink"), agentAdapters = emptyList(), codexCwd = "", codexThreadName = "",
+                avatarConfigured = false, avatarVersion = "",
+                rawJson = JSONObject().put("ownerWorkerId", "fixture-pc").put("ownerComputerName", "Test Computer"),
+            )
+            MainActivity::class.java.getDeclaredField("availableRoutes").apply { isAccessible = true }.set(main, listOf(row))
+        }
+        show("showConversationList")
+        awaitDocument(main)
+        val list = webView()
+        check(webCheck(main, """(() => {
+            const row = document.querySelector('.row');
+            return document.getElementById('navigation').hidden &&
+                document.querySelector('.account-name').textContent === '已登录' &&
+                [...document.querySelectorAll('.shortcut')].map(button => button.ariaLabel).join() === '设备,消息记录,语音助手' &&
+                row.querySelector('.heading .source')?.textContent === 'Test Computer' &&
+                row.querySelector('.preview') && row.getBoundingClientRect().height < 72;
+        })()""")) { "The Android message list layout differs from the compact layout" }
+        screenshot("message-list")
+        evaluate(main, """search.value = 'Test Persona'; search.dispatchEvent(new Event('input'));
+            window.listNavigationProbe = search;""")
+        runOnMainSync {
+            MainActivity::class.java.getDeclaredMethod("showSettings", com.rabi.link.RabiLinkRelayConfig::class.java)
+                .apply { isAccessible = true }.invoke(main, RabiLinkRelaySettings.load(main))
+        }
+        show("showConversationList")
+        check(webView() === list) { "Returning from settings replaced the conversation WebView" }
+        check(webCheck(main, "window.listNavigationProbe === search")) { "Returning from settings loaded a new document" }
+        check(webCheck(main, "search.value === 'Test Persona' && !!document.querySelector('.row')")) {
+            "Returning from settings lost the search or its cached rows"
+        }
+        show("showConversationDetail", route)
+        check(webView() === chat && webCheck(main, "Boolean(window.chatNavigationProbe && document.querySelector('.row'))")) {
+            "Reopening the same chat reloaded its timeline"
+        }
+        show("showConversationList")
+        check(webView() === list && webCheck(main, "window.listNavigationProbe === search && !!document.querySelector('.row')")) {
+            "Returning from a chat reloaded the conversation list"
+        }
+        show("showConversationDetail", route)
     }
 
     private fun awaitQuestionInput(fixture: MobileCallInstrumentation.Fixture, id: String) {

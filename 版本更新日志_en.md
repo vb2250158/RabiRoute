@@ -46,6 +46,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Add the unified RabiLink mobile source candidate. Android 0.3.97-dev shares the conversation, chat, and Agent question pages, including verified retries of the original answer. iOS uses the same pages, with recording and attachments awaiting device acceptance.
 
+- RabiLink Android 0.3.98-dev restores the compact message layout with an account and status header, icon shortcuts, and a source computer badge next to each conversation name. The message list, last open chat, and their scroll positions stay available when switching screens while updates run in the background. The shared layout is included in the iOS 0.1.1 source.
+
 - rabi-dsh-context 0.1.7 fills in the model and working directory for native events from the same turn, while preserving values provided by the event.
 
 - rabi-dsh-context 0.1.8 fixes a service lookup that could stop a Bot’s first turn. The Hook retains the model for that turn and uses the session directory when the working-directory service is unavailable.
