@@ -12,7 +12,7 @@ export function activatePersona(api: WebContributionApi): readonly (() => void)[
     {
       routeId: "role.agent-sessions", rendererId: "builtin.web-page.agent-sessions.v1",
       loader: () => import("./pages/RoleAgentSessionsPage.vue"),
-      paths: [{ path: "/roles/agent-sessions", title: "Agent服务" }, { path: "/roles/:roleId/agent-sessions", title: "Agent服务" }],
+      paths: [{ path: "/roles/agent-sessions", title: "Agent会话" }, { path: "/roles/:roleId/agent-sessions", title: "Agent会话" }],
       navigation: { scope: "role", resolvePath: roleAgentSessionsPath, allowedSlots: ["route-primary"], allowedIcons: ["mdi-forum-outline"] }
     },
     {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onBeforeUnmount, ref, watch, type VNodeRef } from 'vue';
+import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch, type VNodeRef } from 'vue';
 import { createHistoryDeviceRows, historyConversationRows, type HistoryConversationDevice, type HistoryConversationItem, type HistoryDeviceRow } from '../../../../../ribiwebgui/src/historyConversationPresentation';
 import { useHistoryConversationLayout } from '../../../../../ribiwebgui/src/historyConversationLayout';
 import { bindChatHistoryScroll } from '../../../../../ribiwebgui/src/personaChatHistoryLayout';
@@ -10,7 +10,7 @@ const props = defineProps<{items:HistoryConversationItem[];grouped?:boolean;comp
   /** Count for a caller that renders its own list through the list slot. */
   conversationCount?:number;
   /** Two-level device tree; omitted keeps the original single-group list. */
-  devices?:HistoryConversationDevice[];deviceLoading?:ReadonlySet<string>;deviceError?:ReadonlyMap<string,string>}>();
+  devices?:HistoryConversationDevice[];deviceLoading?:ReadonlySet<string>;deviceStatus?:ReadonlyMap<string,string>;revealSelected?:boolean}>();
 const emit = defineEmits<{select:[string];search:[];'update:search':[string];'update:detailOpen':[boolean];'update:infoOpen':[boolean];back:[];expandDevice:[string]}>();
 const {t,locale} = useI18n();
 const collapsedGroups = ref(new Set<string>()), expandedGroups = ref(new Set<string>()), collapsedDevices = ref(new Set<string>());
@@ -34,7 +34,7 @@ const items = computed(() => props.items);
 const collapsedKeys = computed(() => new Set([...collapsedDevices.value, ...collapsedGroups.value]));
 const deviceRows = computed(() => props.devices && createHistoryDeviceRows(items.value, props.devices));
 const rows = computed(():HistoryDeviceRow[] => deviceRows.value
-  ? deviceRows.value(collapsedKeys.value, { limit: previewLimit.value, expanded: expandedGroups.value })
+  ? deviceRows.value(collapsedKeys.value, { limit: previewLimit.value, expanded: expandedGroups.value, status: props.deviceStatus })
   : (historyConversationRows(items.value, Boolean(props.grouped), collapsedGroups.value,
       props.projectPreviewLimit ? { limit: props.projectPreviewLimit, expanded: expandedGroups.value } : undefined) as HistoryDeviceRow[]));
 const rowHeight = computed(() => props.compact ? 30 : 40);
@@ -69,6 +69,21 @@ function toggleGroup(key:string) {
   if (next.has(key)) next.delete(key); else next.add(key);
   collapsedGroups.value = next;
 }
+const conversationList = ref<{scrollToIndex(index: number): void}>();
+const selectedItem = computed(() => props.revealSelected ? items.value.find(item => item.key === props.selected) : undefined);
+watch([() => selectedItem.value?.key, () => selectedItem.value?.device?.key, () => selectedItem.value?.group?.key], async ([key, device, project]) => {
+  if (!key || !device || project === undefined) return;
+  const deviceKey = `device:${device}`, projectKey = `project:${device}:${project}`;
+  seededDevices.add(deviceKey);
+  seededProjects.add(projectKey);
+  collapsedDevices.value.delete(deviceKey);
+  collapsedGroups.value.delete(projectKey);
+  if (!rows.value.some(row => row.key === key)) expandGroup(projectKey);
+  await nextTick();
+  if (selectedItem.value?.key !== key || root.value?.querySelector('.history-session-row.v-list-item--active')) return;
+  const index = rows.value.findIndex(row => row.key === key);
+  if (index !== -1) conversationList.value?.scrollToIndex(index);
+}, { flush: 'post', immediate: true });
 const localDetail = ref(false), localInfo = ref(false), root = ref<HTMLElement>(), scrollElement = ref<HTMLElement>(), scrollContent = ref<HTMLElement>();
 let scrollBinding: ReturnType<typeof bindChatHistoryScroll> | undefined;
 onMounted(() => { if (scrollElement.value && scrollContent.value) scrollBinding = bindChatHistoryScroll(scrollElement.value, scrollContent.value); });
@@ -105,7 +120,7 @@ watch(() => props.selected, () => { if(props.infoOpen===undefined) infoOpen.valu
           <div v-for="index in 6" :key="'history-skeleton:'+index" class="history-skeleton"><v-skeleton-loader type="list-item-one-line" /></div>
         </template>
         <template v-else>
-        <v-virtual-scroll :items="rows" item-key="key" :item-height="rowHeight" :renderless="true"><template #default="{item:row,itemRef}:{item:HistoryDeviceRow;itemRef?:VNodeRef}">
+        <v-virtual-scroll ref="conversationList" :items="rows" item-key="key" :item-height="rowHeight" :renderless="true"><template #default="{item:row,itemRef}:{item:HistoryDeviceRow;itemRef?:VNodeRef}">
         <!-- 设备层：这一台电脑 / 实例，折叠后只剩一行 -->
         <v-list-item v-if="row.kind==='device'" :ref="itemRef" :key="row.key" class="history-device-row" :class="{'is-collapsed':!deviceExpanded(row.key),'is-offline':row.device.status==='offline','is-unknown':row.device.status==='unknown'}"
           :aria-expanded="deviceExpanded(row.key)" @click="toggleDevice(row)">
@@ -122,6 +137,9 @@ watch(() => props.selected, () => { if(props.infoOpen===undefined) infoOpen.valu
               <time v-if="row.latest" class="history-device-time" :datetime="row.latest">{{ date(row.latest) }}</time>
             </template>
           </template>
+        </v-list-item>
+        <v-list-item v-else-if="row.kind==='status'" :ref="itemRef" :key="row.key" class="history-device-notice" role="status">
+          <v-list-item-title class="history-device-state">{{ t(row.label) }}</v-list-item-title>
         </v-list-item>
         <!-- 项目层：设备下的工作目录，再折叠一次 -->
         <v-list-item v-else-if="row.kind==='group'" :ref="itemRef" :key="row.key" class="history-project-heading" :class="{ 'is-collapsed':collapsedGroups.has(row.key) }" @click="toggleGroup(row.key)">
@@ -191,6 +209,7 @@ watch(() => props.selected, () => { if(props.infoOpen===undefined) infoOpen.valu
 
 /* 设备层 */
 .history-device-row{font-weight:600;}
+.history-session-scroll :deep(.history-device-notice){padding-inline-start:36px;}
 .history-device-row :deep(.v-list-item__prepend){margin-inline-end:2px;}
 .history-device-icon{opacity:.8;}
 .history-device-title{display:flex;align-items:center;gap:2px;font-size:12.5px;font-weight:600;line-height:18px;}

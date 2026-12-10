@@ -9,6 +9,8 @@ import { createAgentSessionClient, personaSessionAgents, agentSessionProject, ag
 import { deviceSystemIcon } from '../src/deviceSystem';
 import type { GatewayDefinition } from '../../src/shared/gatewayConfigModel';
 import { remoteAgentTargetKey } from '../../src/shared/routeAgentTargets';
+import { readAgentSessionSelection, writeAgentSessionSelection } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionCache';
+import { WEBGUI_TOKEN_SESSION_KEY } from '../src/webguiAccessToken';
 
 const native = (sequence: number, type: string, payload: Record<string, unknown>) => ({ sequence, record: { type, payload } });
 const dsh = (seq: number, type: string, data: Record<string, unknown>) => ({ type: 'event', event: { seq, type, data } });
@@ -152,7 +154,8 @@ test('explicit DSH origin and enrolled LAN instance keep their original instance
 
 test('the Agent sessions grid stays within the viewport for long session titles and messages', () => {
   const source = fs.readFileSync(new URL('../../src/plugins/io.rabiroute.manager.persona/web/pages/RoleAgentSessionsPage.vue', import.meta.url), 'utf8');
-  assert.match(source, /\.page-shell\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/);
+  assert.match(source, /\.agent-services-page\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/);
+  assert.match(source, /\.agent-services-page--sessions\s*\{[^}]*grid-template-rows:\s*auto minmax\(0,\s*1fr\)/);
 });
 
 
@@ -198,6 +201,46 @@ test('the device tree keeps selected session identity while projects collapse an
   const presentation = fs.readFileSync(new URL('../src/historyConversationPresentation.ts', import.meta.url), 'utf8');
   assert.match(presentation, /`device:\$\{device\.key\}`/);
   assert.match(presentation, /`project:\$\{device\.key\}/);
+});
+
+test('the last selection survives independently of session pages and stays scoped to the role and computer', t => {
+  const storage = () => {
+    const entries = new Map<string, string>();
+    return { getItem: (key: string) => entries.get(key) ?? null, setItem: (key: string, value: string) => entries.set(key, value) };
+  };
+  const browser = { localStorage: storage(), sessionStorage: storage(), __RABI_MANAGER_API_BASE__: '/manager/one' };
+  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: browser });
+  t.after(() => {
+    if (previousWindow) Object.defineProperty(globalThis, 'window', previousWindow);
+    else Reflect.deleteProperty(globalThis, 'window');
+  });
+  const selected = { entry: 'peer:one\u0000provider', taskId: 'opaque-older-session' };
+  assert.deepEqual(readAgentSessionSelection('', 'Role', selected), selected);
+  writeAgentSessionSelection('', 'Role', selected);
+  assert.deepEqual(readAgentSessionSelection('', 'Role'), selected);
+  assert.equal(readAgentSessionSelection('other', 'Role'), undefined);
+  assert.equal(readAgentSessionSelection('', 'OtherRole'), undefined);
+  browser.__RABI_MANAGER_API_BASE__ = '/manager/two';
+  assert.equal(readAgentSessionSelection('', 'Role'), undefined);
+  browser.__RABI_MANAGER_API_BASE__ = '/manager/one';
+  browser.sessionStorage.setItem(WEBGUI_TOKEN_SESSION_KEY, 'session token fixture');
+  assert.equal(readAgentSessionSelection('', 'Role'), undefined);
+  writeAgentSessionSelection('', 'Role', null);
+  assert.equal(readAgentSessionSelection('', 'Role', selected), undefined);
+});
+
+test('restoring an older session uses its exact peer and session ID', async () => {
+  const paths: string[] = [];
+  const remote = createAgentSessionClient((async (url: string) => {
+    paths.push(url);
+    return Response.json({ code: 0, data: { id: paths.length === 1 ? 'previous/session' : 'different-session', title: 'Older session' } });
+  }) as typeof fetch, '', { node: () => ({ id: 'peer:one', deviceId: 'one', kind: 'peer', name: 'Peer', online: true }) });
+  const agent = { id: 'remote', key: 'remote', provider: 'codex', routes: [], nodeKind: 'peer' as const };
+  const signal = new AbortController().signal;
+  assert.deepEqual(await remote.session(agent, 'previous/session', signal), {id: 'previous/session', title: 'Older session'});
+  assert.equal(await remote.session(agent, 'previous/session', signal), undefined);
+  assert.deepEqual(paths, Array(2).fill('/api/rabilink/peer/http/one/manager/api/agent/providers/codex/sessions/previous%2Fsession'));
 });
 
 

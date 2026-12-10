@@ -10,6 +10,7 @@ export type HistoryConversationRow =
   | { kind:'conversation'; key:string; conversation:HistoryConversationItem };
 export type HistoryDeviceRow =
   | { kind:'device'; key:string; device:HistoryConversationDevice; count:number; latest:string; loaded:boolean }
+  | { kind:'status'; key:string; label:string }
   | { kind:'group'; key:string; deviceKey:string; title:string; path:string; count:number; latest:string }
   | { kind:'more'; key:string; groupKey:string; title:string; remaining:number }
   | { kind:'conversation'; key:string; conversation:HistoryConversationItem };
@@ -19,7 +20,7 @@ export function historyTimeValue(value:string|undefined):number {
   const time = value ? Date.parse(value) : Number.NaN;
   return Number.isFinite(time) ? time : Number.NEGATIVE_INFINITY;
 }
-type HistoryDeviceRowOptions = { limit:number; expanded:ReadonlySet<string> };
+type HistoryDeviceRowOptions = { limit:number; expanded:ReadonlySet<string>; status?:ReadonlyMap<string,string> };
 
 function runningFirst<T>(items:readonly T[], running:(item:T)=>boolean):T[] {
   const active:T[] = [], idle:T[] = [];
@@ -84,6 +85,8 @@ export function createHistoryDeviceRows(items:readonly HistoryConversationItem[]
       rows.push(header);
       if (collapsed?.has(header.key)) continue;
       const { device } = header;
+      const status = !projects.length && options?.status?.get(device.key);
+      if (status) rows.push({ kind:'status', key:`status:${device.key}`, label:status });
       const orderedProjects = runningFirst(projects, ([, project]) => project.sessions.some(({ item }) => item.running));
       for (const [projectKey, project] of orderedProjects) {
         const { heading, latest, sessions } = project;

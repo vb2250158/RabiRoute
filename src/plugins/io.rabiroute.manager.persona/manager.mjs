@@ -65,7 +65,7 @@ export const activate = definePlugin({
                 "id": "agent-sessions-page",
                 "value": {
                     "surface": "web.pages",
-                    "label": { "fallback": "Agent服务" },
+                    "label": { "fallback": "Agent会话" },
                     "routeId": "role.agent-sessions",
                     "rendererId": "builtin.web-page.agent-sessions.v1",
                     "slot": "route",

@@ -328,6 +328,21 @@ export function createAgentSessionClient(request: typeof fetch, sourceDeviceId =
       const items = body.threads as PersonaAgentTask[];
       return { items, nextOffset: body.nextOffset as number | null ?? null };
     },
+    async session(agent: PersonaSessionAgent, taskId: string, signal: AbortSignal): Promise<PersonaAgentTask | undefined> {
+      let task: Partial<PersonaAgentTask> | undefined;
+      if (!agent.binding && (agent.provider === 'codex' || agent.provider === 'dsh' && !agent.dshBaseUrl)) {
+        const path = `/api/agent/providers/${agent.provider}/sessions/${encodeURIComponent(taskId)}`;
+        const response = await request(targetPath(undefined, path), { signal });
+        const body = await response.json();
+        if (!response.ok || body.code !== 0) return undefined;
+        task = body.data;
+      } else {
+        const body = await execute(agent, { action: 'read', threadId: taskId }, signal);
+        task = body.thread;
+      }
+      if (task?.id !== taskId) return undefined;
+      return { ...task, id: taskId, title: typeof task.title === 'string' ? task.title : '' };
+    },
     async activeCodexSessions(signal: AbortSignal) {
       const response = await request(targetPath(undefined, '/api/agent/providers/codex/activity'), { signal });
       if (!response.ok) return undefined;

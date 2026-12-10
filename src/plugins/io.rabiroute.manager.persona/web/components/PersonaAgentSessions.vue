@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch, type VNodeRef } from 'vue';
 import { createAgentSessionClient, agentSessionProject, agentSessionMembersAvailable, agentNodeLabel, agentSessionRunning, type AgentNode, type PersonaSessionAgent, type PersonaAgentTask } from '../persona/agentSessionClient';
-import { readAgentSessionOverview, writeAgentSessionOverview, type SessionSelection } from '../persona/agentSessionCache';
+import { readAgentSessionOverview, readAgentSessionSelection, writeAgentSessionOverview, writeAgentSessionSelection, type SessionSelection } from '../persona/agentSessionCache';
 import { usePersonaService } from '../persona/personaServiceClient';
 import { previewAccessDenied } from '../../../../../ribiwebgui/src/readPreviewCache';
 import type { HistoryConversationDevice, HistoryConversationItem } from '../../../../../ribiwebgui/src/historyConversationPresentation';
@@ -46,7 +46,7 @@ const nodeLoading = ref(false), nodeError = ref('');
 const entries = reactive(new Map<string, SessionEntry>());
 const deviceLoading = reactive(new Set<string>());
 const deviceErrors = reactive(new Map<string, string>());
-const loadedDevices = reactive(new Set<string>());
+const deviceResults = reactive(new Map<string, 'ready' | 'no-agents' | 'partial'>());
 /** Every node keeps its own client so a read can never borrow another computer's owner. */
 const clients = new Map<string, ReturnType<typeof createAgentSessionClient>>();
 const deviceRequests = new Map<string, AbortController>();
@@ -200,8 +200,21 @@ const visibleItems = computed(() => {
   // A session may arrive without a title; the fallback keeps one untitled row from breaking search.
   return items.value.filter(item => (item.title || '').toLowerCase().includes(needle) || (item.group?.title || '').toLowerCase().includes(needle));
 });
+const deviceStatus = computed(() => {
+  const withSessions = new Set(items.value.map(item => item.device?.key));
+  const status = new Map<string, string>();
+  for (const { id, online } of nodes.value) {
+    if (!online) continue;
+    const result = deviceResults.get(id);
+    if (deviceLoading.has(id)) status.set(id, '正在读取会话…');
+    else if (deviceErrors.has(id) || result === 'partial') status.set(id, '会话读取未完成');
+    else if (result === 'no-agents') status.set(id, '暂无可读取的 Agent');
+    else if (result === 'ready') status.set(id, withSessions.has(id) ? '没有匹配的会话。' : '暂无会话。');
+  }
+  return status;
+});
 
-const selection = ref<{ entry: string; taskId: string }>();
+const selection = ref<SessionSelection>();
 const selectedEntry = computed(() => selection.value ? entries.get(selection.value.entry) : undefined);
 const agent = computed(() => selectedEntry.value?.agent);
 const selected = computed(() => selectedEntry.value?.tasks.find(task => task.id === selection.value?.taskId));
@@ -242,17 +255,16 @@ let directoryReady = false;
 
 function storeOverview() {
   if (!directoryReady) return;
-  writeAgentSessionOverview(personaSource, loadedRole, { nodes: nodes.value, pages: [...entries.values()], selection: selection.value });
+  writeAgentSessionOverview(personaSource, loadedRole, { nodes: nodes.value, pages: [...entries.values()] });
 }
 
 function restoreOverview(roleId: string) {
   const saved = readAgentSessionOverview(personaSource, roleId);
+  selection.value = readAgentSessionSelection(personaSource, roleId, saved?.selection);
+  if (saved?.selection && selection.value) writeAgentSessionSelection(personaSource, roleId, selection.value);
   if (!saved) return;
   nodes.value = [...saved.nodes];
   for (const page of saved.pages) entries.set(page.key, { ...page, tasks: [...page.tasks], loading: false, error: '', live: false });
-  if (saved.selection && entries.get(saved.selection.entry)?.tasks.some(task => task.id === saved.selection?.taskId)) {
-    selection.value = saved.selection;
-  }
 }
 
 async function loadNodes() {
@@ -272,6 +284,7 @@ async function loadNodes() {
         directoryReady = false;
         entries.clear(); nodes.value = [localNode]; selection.value = undefined;
         writeAgentSessionOverview(personaSource, loadedRole, undefined);
+        if ((error as { status?: number })?.status !== 404) writeAgentSessionSelection(personaSource, loadedRole, null);
       }
       nodeError.value = userFacingError(error);
     }
@@ -284,9 +297,9 @@ async function loadNodes() {
  * because a closed device only needs its name, status and icon — reading a dozen endpoints
  * on nine idle computers would spend the user's bandwidth for rows nobody has opened.
  */
-async function prefetchDevices(list: readonly AgentNode[]) {
-  const local = list.find(node => node.kind === 'local' && node.online !== false && !loadedDevices.has(node.id));
-  if (local) await loadDevice(local);
+async function prefetchDevices(list: readonly AgentNode[], force = false) {
+  const selectedNode = selection.value?.entry.split(SEPARATOR, 1)[0];
+  await Promise.all(list.filter(node => node.kind === 'local' || node.id === selectedNode).map(node => loadDevice(node, force)));
 }
 
 /** Reading a node loads its Agent endpoints once and their first session page. */
@@ -296,7 +309,8 @@ function loadDevice(node: AgentNode, force = false): Promise<void> {
   // returns are always the ones produced after the caller cleared the list.
   const running = force ? undefined : deviceFlights.get(node.id);
   if (running) return running;
-  if (!force && (loadedDevices.has(node.id) || node.online === false)) return Promise.resolve();
+  const result = deviceResults.get(node.id);
+  if (!force && (result === 'ready' || result === 'no-agents')) return Promise.resolve();
   if (node.online === false) return Promise.resolve();
   const flight = readDevice(node, force).finally(() => { if (deviceFlights.get(node.id) === flight) deviceFlights.delete(node.id); });
   deviceFlights.set(node.id, flight);
@@ -307,6 +321,7 @@ async function readDevice(node: AgentNode, force: boolean): Promise<void> {
   const request = new AbortController();
   deviceRequests.set(node.id, request);
   activityRequests.get(node.id)?.abort();
+  deviceResults.delete(node.id);
   deviceLoading.add(node.id); deviceErrors.delete(node.id);
   try {
     const client = clientFor(node);
@@ -322,7 +337,15 @@ async function readDevice(node: AgentNode, force: boolean): Promise<void> {
       const cached = entries.get(key);
       if (!force && cached?.live && !cached.error) continue;
       if (cached) cached.loading = true;
-      pages.push(readTaskPage(node, item, 0, request.signal).then(page => {
+      pages.push(readTaskPage(node, item, 0, request.signal).then(async page => {
+        if (request.signal.aborted) return;
+        const remembered = selection.value;
+        if (remembered?.entry === key && !page.items.some(task => task.id === remembered.taskId)) {
+          // A local or remote session may have moved beyond the first page since it was selected.
+          const signal = AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]);
+          const task = await client.session(item, remembered.taskId, signal).catch(() => undefined);
+          if (task && selection.value === remembered) page.items = [...page.items, task];
+        }
         if (request.signal.aborted) return;
         if (!page.items.length) { entries.delete(key); return; }
         entries.set(key, { key, node, agent: item, tasks: page.items, nextOffset: page.nextOffset, loading: false, error: '', readAt: Date.now(), live: true });
@@ -337,7 +360,7 @@ async function readDevice(node: AgentNode, force: boolean): Promise<void> {
     await Promise.all(pages);
     if (!request.signal.aborted) {
       for (const [key, entry] of entries) if (entry.node.id === node.id && !currentKeys.has(key)) entries.delete(key);
-      if (!failed) loadedDevices.add(node.id);
+      deviceResults.set(node.id, failed ? 'partial' : currentKeys.size ? 'ready' : 'no-agents');
       storeOverview();
     }
   } catch (error) {
@@ -374,6 +397,7 @@ async function loadMore(entry: SessionEntry) {
 }
 async function refreshAll() {
   taskError.value = '';
+  const previouslyRead = new Set([...deviceResults.keys(), ...deviceRequests.keys(), ...deviceErrors.keys()]);
   // Cancel every in-flight node read first: a superseded flight must not write rows after
   // the lists below are cleared.
   for (const request of deviceRequests.values()) request.abort();
@@ -382,8 +406,10 @@ async function refreshAll() {
   deviceLoading.clear();
   for (const request of moreRequests.values()) request.abort();
   moreRequests.clear();
-  loadedDevices.clear(); deviceErrors.clear();
-  for (const node of nodes.value) if (node.kind === 'local') await loadDevice(node, true);
+  deviceResults.clear(); deviceErrors.clear();
+  const selectedNode = selection.value?.entry.split(SEPARATOR, 1)[0];
+  await Promise.all(nodes.value.filter(node => node.kind === 'local' || node.id === selectedNode || previouslyRead.has(node.id))
+    .map(node => loadDevice(node, true)));
 }
 
 async function loadMembers(more = false) {
@@ -408,6 +434,7 @@ function chooseRoot(key: string) {
   selectedMember.value = undefined;
   membersOpen.value = false;
   selection.value = { entry, taskId };
+  writeAgentSessionSelection(personaSource, loadedRole, selection.value);
 }
 function chooseMember(task: PersonaAgentTask) { selectedMember.value = task; membersOpen.value = false; }
 function back() { if (selectedMember.value) selectedMember.value = undefined; else selection.value = undefined; }
@@ -472,7 +499,7 @@ watch(() => [props.roleId, props.active], () => {
     for (const request of activityRequests.values()) request.abort();
     deviceRequests.clear(); deviceFlights.clear();
     deviceLoading.clear();
-    entries.clear(); loadedDevices.clear(); deviceErrors.clear();
+    entries.clear(); deviceResults.clear(); deviceErrors.clear();
     selection.value = undefined; events.value = []; members.value = [];
     loadedRole = props.roleId;
     directoryReady = false;
@@ -497,8 +524,7 @@ watch(() => [selection.value?.entry, selection.value?.taskId, selectedEntry.valu
 watch(() => [membersOpen.value, selection.value?.taskId, selectedEntry.value?.live], () => {
   if (membersOpen.value) void loadMembers();
 });
-watch(selection, storeOverview);
-watch(() => [currentSessionId.value, selectedEntry.value?.live], () => {
+watch(() => [selection.value?.entry, currentSessionId.value, selectedEntry.value?.live], () => {
   historyRequest?.abort();
   events.value = []; olderHistory.value = null; historyError.value = ''; partialHistory.value = false; expanded.value = new Set();
   if (currentSessionId.value && selectedEntry.value?.live) void loadHistory();
@@ -516,8 +542,8 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="agent-session-history">
-    <HistoryConversationLayout :items="visibleItems" :devices="devices" :device-loading="deviceLoading" :device-error="deviceErrors"
-      :compact="true" :project-preview-limit="5" :selected="selection ? selection.entry + '\u0000' + selection.taskId : ''"
+    <HistoryConversationLayout :items="visibleItems" :devices="devices" :device-loading="deviceLoading" :device-status="deviceStatus"
+      :compact="true" :project-preview-limit="5" reveal-selected :selected="selection ? selection.entry + '\u0000' + selection.taskId : ''"
       v-model:search="query" :loading="loadingTasks" :detail-open="Boolean(selected)" :has-details="membersAvailable&&Boolean(selected)"
       details-title="子 Agent" v-model:info-open="membersOpen" @select="chooseRoot" @back="back" @expand-device="expandDevice">
       <template #list-actions>

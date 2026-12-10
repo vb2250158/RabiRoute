@@ -292,3 +292,12 @@ test('Agent sessions render a device and project tree without session previews',
   assert.doesNotMatch(layout,/<v-list-item-subtitle/);
   assert.match(layout,/toggleDevice\(row\)/);
 });
+
+test('device notices appear only beneath expanded nodes without visible sessions', async () => {
+  const { historyDeviceRows } = await import('../src/historyConversationPresentation');
+  const devices = ['empty', 'unavailable', 'collapsed', 'loaded'].map(key => ({key, title:key, online:true}));
+  const items = [{key:'session',title:'Match',preview:'',time:'',device:devices[3]}];
+  const status = new Map([['empty','暂无会话。'],['unavailable','暂无可读取的 Agent'],['collapsed','会话读取未完成'],['loaded','没有匹配的会话。']]);
+  const rows = historyDeviceRows(items, devices, new Set(['device:collapsed']), {limit:5, expanded:new Set(), status});
+  assert.deepEqual(rows.filter(row=>row.kind==='status').map(row=>row.label), ['暂无会话。','暂无可读取的 Agent']);
+});

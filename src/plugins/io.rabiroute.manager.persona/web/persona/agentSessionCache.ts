@@ -1,5 +1,6 @@
 import type { AgentNode, PersonaAgentTask, PersonaSessionAgent } from './agentSessionClient';
 import { readPersistentPreview, writePersistentPreview } from '../../../../../ribiwebgui/src/readPreviewCache';
+import { WEBGUI_TOKEN_SESSION_KEY } from '../../../../../ribiwebgui/src/webguiAccessToken';
 
 export type SessionSelection = { entry: string; taskId: string };
 type SessionPage = { key: string; node: AgentNode; agent: PersonaSessionAgent; tasks: readonly PersonaAgentTask[];
@@ -8,6 +9,24 @@ export type AgentSessionOverview = { nodes: readonly AgentNode[]; pages: readonl
 
 const retentionMs = 2 * 60 * 60 * 1000;
 const key = (source: string, role: string) => ['agent-session-overview', source, role];
+const selectionKey = (source: string, role: string) =>
+  'rabiroute:agent-session-selection:v1:' + JSON.stringify([window.__RABI_MANAGER_API_BASE__ || '', source, role]);
+const selectionStorage = () => window.sessionStorage.getItem(WEBGUI_TOKEN_SESSION_KEY) ? window.sessionStorage : window.localStorage;
+
+export function readAgentSessionSelection(source: string, role: string, previous?: SessionSelection): SessionSelection | undefined {
+  try {
+    const stored = selectionStorage().getItem(selectionKey(source, role));
+    const selection = stored === null ? previous : JSON.parse(stored);
+    return typeof selection?.entry === 'string' && selection.entry.indexOf('\u0000') > 0 &&
+      typeof selection.taskId === 'string' && selection.taskId && !selection.taskId.includes('\u0000')
+      ? { entry: selection.entry, taskId: selection.taskId } : undefined;
+  } catch { return undefined; }
+}
+
+export function writeAgentSessionSelection(source: string, role: string, selection: SessionSelection | null): void {
+  try { selectionStorage().setItem(selectionKey(source, role), JSON.stringify(selection)); }
+  catch { /* A live selection still works if browser storage is unavailable. */ }
+}
 
 export function readAgentSessionOverview(source: string, role: string): AgentSessionOverview | undefined {
   const saved = readPersistentPreview<AgentSessionOverview>(key(source, role), retentionMs);
@@ -29,5 +48,5 @@ export function writeAgentSessionOverview(source: string, role: string, overview
     return { key: page.key, node: nodes.find(node => node.id === page.node.id) ?? page.node,
       tasks, nextOffset: page.nextOffset, readAt: page.readAt, agent: { id, key, provider, label, nodeId, nodeName, nodeKind, binding, routes: [] } };
   });
-  writePersistentPreview(key(source, role), { nodes, pages, selection: overview.selection });
+  writePersistentPreview(key(source, role), { nodes, pages });
 }
