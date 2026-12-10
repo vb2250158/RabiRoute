@@ -150,8 +150,8 @@ test('explicit DSH origin and enrolled LAN instance keep their original instance
 });
 
 
-test('the role history grid keeps its implicit minimum within the viewport for long Agent tabs and messages', () => {
-  const source = fs.readFileSync(new URL('../../src/plugins/io.rabiroute.manager.persona/web/pages/RoleMessageHistoryPage.vue', import.meta.url), 'utf8');
+test('the Agent sessions grid stays within the viewport for long session titles and messages', () => {
+  const source = fs.readFileSync(new URL('../../src/plugins/io.rabiroute.manager.persona/web/pages/RoleAgentSessionsPage.vue', import.meta.url), 'utf8');
   assert.match(source, /\.page-shell\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/);
 });
 

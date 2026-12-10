@@ -43,7 +43,7 @@ type NavigationTemplate = Readonly<{
 type JsonRecord = Record<string, unknown>;
 
 const renderedSlots = new Set(["route-primary", "persona-secondary", "utility", "footer"]);
-const interconnectionRoutes = new Set<WebPageRouteId>(["role.message-history", "global.lan-agents", "global.device-link", "global.model-services"]);
+const interconnectionRoutes = new Set<WebPageRouteId>(["role.agent-sessions", "role.message-history", "global.lan-agents", "global.device-link", "global.model-services"]);
 
 function isRecord(value: unknown): value is JsonRecord {
   return value !== null && typeof value === "object" && !Array.isArray(value);

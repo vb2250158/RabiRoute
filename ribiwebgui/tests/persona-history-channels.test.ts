@@ -13,7 +13,7 @@ test.after(await registerSourcePluginTranslations());
 const endpoints=[{type:'napcat',title:'NapCat / OneBot',icon:'mdi-message-badge-outline'},{type:'speech',title:'语音消息端',icon:'mdi-microphone-message'}] as MessageEndpointCatalogEntry[];
 test('built-in delivery history stays available alongside configured endpoint names and icons',()=>{
   const channels=historyChannels({adapters:['speech','napcat','heartbeat','napcat'],chatCategories:['agent','panel','replies','aiui']},endpoints);
-  assert.equal(channels.length,10);
+  assert.equal(channels.length,9);
   const planFeedback = channels.find(channel => channel.category === 'panel')!;
   assert.equal(planFeedback.label, '计划审批与反馈');
   assert.equal(translateText(planFeedback.label, 'en'), 'Plan approvals and feedback');
@@ -21,7 +21,7 @@ test('built-in delivery history stays available alongside configured endpoint na
   for(const endpoint of endpoints){const channel=channels.find(item=>item.adapter===endpoint.type)!;assert.equal(channel.label,endpoint.title);assert.equal(channel.icon,endpoint.icon);}
   assert.equal(channels.some(channel=>/全部|all/i.test(channel.id+channel.label)),false);
   assert.deepEqual(historyChannelTabs(channels, false).map(row => row.id), [
-    'agent:sessions', 'chat:agent', 'chat:panel', automationHistoryGroup.id, 'endpoint:system',
+    'chat:agent', 'chat:panel', automationHistoryGroup.id, 'endpoint:system',
   ]);
   const automationTabs = ['endpoint:automation-message', 'endpoint:heartbeat', 'endpoint:automation-agent', 'chat:replies'];
   assert.deepEqual(historyChannelTabs(channels, true).map(row => row.id), [...automationTabs, 'endpoint:speech', 'endpoint:napcat']);

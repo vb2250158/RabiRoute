@@ -1,5 +1,5 @@
 import { type WebContributionApi, registerContributionPages } from "../../../../ribiwebgui/src/pluginWebContributionApi";
-import { roleConfigPath, roleKnowledgePath, roleMessageHistoryPath } from "../../../../ribiwebgui/src/roleScopedNavigation";
+import { roleAgentSessionsPath, roleConfigPath, roleKnowledgePath, roleMessageHistoryPath } from "../../../../ribiwebgui/src/roleScopedNavigation";
 
 export function activatePersona(api: WebContributionApi): readonly (() => void)[] {
   return registerContributionPages(api, [
@@ -8,6 +8,12 @@ export function activatePersona(api: WebContributionApi): readonly (() => void)[
       loader: () => import("./pages/PersonaTemplatePage.vue"),
       paths: [{ path: "/roles", title: "角色配置" }, { path: "/roles/:roleId/config", title: "角色配置" }, { path: "/routes/:id/persona", title: "角色配置" }, { path: "/persona/:id?", title: "角色配置" }],
       navigation: { scope: "role", resolvePath: roleConfigPath, allowedSlots: ["route-primary"], allowedIcons: ["mdi-account-heart-outline"] }
+    },
+    {
+      routeId: "role.agent-sessions", rendererId: "builtin.web-page.agent-sessions.v1",
+      loader: () => import("./pages/RoleAgentSessionsPage.vue"),
+      paths: [{ path: "/roles/agent-sessions", title: "Agent服务" }, { path: "/roles/:roleId/agent-sessions", title: "Agent服务" }],
+      navigation: { scope: "role", resolvePath: roleAgentSessionsPath, allowedSlots: ["route-primary"], allowedIcons: ["mdi-forum-outline"] }
     },
     {
       routeId: "role.message-history", rendererId: "builtin.web-page.message-history.v1",

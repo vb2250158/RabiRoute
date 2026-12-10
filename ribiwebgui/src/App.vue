@@ -8,7 +8,7 @@ import { DATA_UPGRADE_STATUS_EVENT, type DataUpgradeStatus } from "../../src/sha
 import { useTheme } from "vuetify";
 import { useRoute, useRouter } from "vue-router";
 import { findFirstAvailableRole, useRoleStore } from "./stores/roleStore";
-import { isRolePage, roleConfigPath, roleMessageHistoryPath } from "./roleScopedNavigation";
+import { isRolePage, rolePathForSelection } from "./roleScopedNavigation";
 import { personaMessagesLocation } from "../../src/plugins/io.rabiroute.manager.persona/web/persona/personaMessageRoutes";
 import LocaleSwitcher from "./components/LocaleSwitcher.vue";
 import PluginPageHost from "./components/PluginPageHost.vue";
@@ -374,13 +374,13 @@ async function syncRolePage(): Promise<void> {
     if (savedSelection?.roleId) {
       const savedSource = savedSelection.sourceDeviceId;
       lastSavedRoleSelection = JSON.stringify(savedSelection);
-      await router.replace({ path: route.path.endsWith("/message-history") ? roleMessageHistoryPath(savedSelection.roleId) : route.path.endsWith("/knowledge") ? `/roles/${encodeURIComponent(savedSelection.roleId)}/knowledge` : roleConfigPath(savedSelection.roleId), query: savedSource ? { source: savedSource } : {} });
+      await router.replace({ path: rolePathForSelection(route.path, savedSelection.roleId), query: savedSource ? { source: savedSource } : {} });
       return;
     }
     roles.sourceDeviceId = source;
     const first = await findFirstAvailableRole(source);
     if (version !== roleNavigationVersion) return;
-    if (first) await router.replace({ path: route.path.endsWith("/message-history") ? roleMessageHistoryPath(first.roleId) : route.path.endsWith("/knowledge") ? `/roles/${encodeURIComponent(first.roleId)}/knowledge` : roleConfigPath(first.roleId), query: source ? { source } : {} });
+    if (first) await router.replace({ path: rolePathForSelection(route.path, first.roleId), query: source ? { source } : {} });
     else await roles.select("", source);
     return;
   }
@@ -395,8 +395,7 @@ watch([() => route.path, () => route.query.source], () => {
 }, { immediate: true });
 function selectRole(id: string, source = roles.sourceDeviceId): void {
   if (!id || (id === roles.selectedRoleId && source === roles.sourceDeviceId)) return;
-  const suffix = route.path.endsWith("/message-history") ? "message-history" : route.path.includes("/knowledge") || route.path.includes("/plan/") ? "knowledge" : "config";
-  void router.push({ path: `/roles/${encodeURIComponent(id)}/${suffix}`, query: { ...(source ? { source } : {}), ...(route.query.tab === "messages" ? { tab: "messages" } : {}) } });
+  void router.push({ path: rolePathForSelection(route.path, id), query: { ...(source ? { source } : {}), ...(route.query.tab === "messages" ? { tab: "messages" } : {}) } });
 }
 const releaseRoleGuard = router.beforeEach(async to => {
   if (!roles.dirty || !isRolePage(to.path)) return true;

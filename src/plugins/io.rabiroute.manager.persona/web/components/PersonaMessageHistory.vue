@@ -12,7 +12,6 @@ import { previewAccessDenied, readPreview, writePreview } from '../../../../../r
 import EndpointConversationHistory from './EndpointConversationHistory.vue';
 import PersonaTaskHistory from './PersonaTaskHistory.vue';
 import NapcatConversationHistory from './NapcatConversationHistory.vue';
-import PersonaAgentSessions from './PersonaAgentSessions.vue';
 import PersonaSearchTestDialog from './PersonaSearchTestDialog.vue';
 import PersonaRoleTimeline from './PersonaRoleTimeline.vue';
 
@@ -101,7 +100,7 @@ watch(() => props.roleId, () => {
   visited.value = new Set<string>();
   automationOpen.value = false;
   automationChannel.value = '';
-  selected.value = '';
+  selected.value = channels.value[0]?.id ?? '';
   void refreshCatalog();
 }, { immediate: true });
 watch(channels,list=>{
@@ -155,8 +154,7 @@ onBeforeUnmount(() => { request?.abort(); });
     <v-alert v-for="warning in recordingOpen ? [] : warnings" :key="warning" type="warning" variant="tonal" class="mb-3">{{ t(warning) }}</v-alert>
     <template v-for="channel in channels" :key="channel.id">
       <div v-if="visited.has(channel.id)" v-show="!recordingOpen && selected === channel.id" class="history-channel-panel" :data-history-channel="channel.id" role="tabpanel" :aria-label="t(channel.label)">
-        <PersonaAgentSessions v-if="channel.agentSessions" :role-id="roleId" :active="!recordingOpen && selected === channel.id" />
-        <PersonaTaskHistory v-else-if="channel.category" :role-id="roleId" :version="version" :active="!recordingOpen && selected === channel.id" :category="channel.category" />
+        <PersonaTaskHistory v-if="channel.category" :role-id="roleId" :version="version" :active="!recordingOpen && selected === channel.id" :category="channel.category" />
         <NapcatConversationHistory v-else-if="channel.adapter==='napcat'" :role-id="roleId" :version="catalogVersion"
           :active="!recordingOpen && selected === channel.id" :routes="catalog.qqRoutes??[]" :message-version="messageVersion"
           :gateway-connection-change="gatewayConnectionChange" />

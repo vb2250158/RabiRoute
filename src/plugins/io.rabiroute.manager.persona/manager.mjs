@@ -60,6 +60,32 @@ export const activate = definePlugin({
             subscribeChanged: listener => runtime.dsBotAutomationRuleOwner.subscribeChanged(listener)
         }));
         for (const contribution of [
+            {
+                "kind": "page",
+                "id": "agent-sessions-page",
+                "value": {
+                    "surface": "web.pages",
+                    "label": { "fallback": "Agent服务" },
+                    "routeId": "role.agent-sessions",
+                    "rendererId": "builtin.web-page.agent-sessions.v1",
+                    "slot": "route",
+                    "hosts": ["web"],
+                    "order": 34
+                }
+            },
+            {
+                "kind": "navigation",
+                "id": "agent-sessions",
+                "value": {
+                    "surface": "web.navigation",
+                    "label": { "fallback": "Agent服务" },
+                    "routeId": "role.agent-sessions",
+                    "slot": "route-primary",
+                    "hosts": ["web"],
+                    "order": 34,
+                    "icon": "mdi-forum-outline"
+                }
+            },
 {
     "kind": "page",
     "id": "message-history-page",
