@@ -11,6 +11,7 @@ RabiRoute 把 Agent 接到用户已有的一切：聊天消息、桌面操作、
 - 用户要求安装或更新 Rabi 时，按[安装更新规范](INSTALL.md)执行。
 
 - 改动按[实装流程](skills/rabiroute-build/SKILL.md#交付与实装)核对本机、中转和节点的活动基线，只替换受影响组件，其余核对相关链路。远端整机按用户明确要求实装。用户限定范围或暂停时按其指示执行。
+- 插件切换失败或超时后，先确认现场状态并恢复服务，再沿原任务按[生命周期故障恢复](skills/source-hot-patch-development/SKILL.md#生命周期故障恢复)复现、修复和复验。已有授权覆盖的下一步由当前 Agent 继续执行。
 - 写插件、适配器、插件页面或平台能力前读[现有扩展点](skills/source-hot-patch-development/SKILL.md#先定扩展点)。平台实现放 `src/plugins/`，复用安装版公开合同，指出具体缺口。
 - 手机验收默认沿用正式应用 ID。必须独立安装时标明「测试」，收尾[卸载并回读](apps/rabi-mobile-android/README.md#手机测试包)。
 

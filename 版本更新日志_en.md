@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.190 - 2026-12-10
 
+- Document recovery after failed plugin activation or retirement timeouts, including checks of the running instance, service routes, and loaded resources.
+
 - Update the model call history, video API, and Workbench guides with caller attribution, cross-computer caching, queue progress, canvas links, and original-run receipt lookup.
 
 - Rabi Agent 0.4.43 retries Windows remote desktop encoders that fail before the first frame, offers JPEG previews on request, and refreshes the original region when input refers to a stale frame. Queued uploads recheck authorization, terminal input acknowledges a sequence after writing, and deliveries resume in order per target.
