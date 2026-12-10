@@ -8,6 +8,6 @@ The collector reads reported usage from local Codex, DeepSeek Harness, WorkBuddy
 
 The page also reads the Model Services call ledger on each computer. The Agent or service filter can show these calls on their own. Call IDs prevent duplicate totals, and input without reported cache attribution is shown separately.
 
-Each full Rabi host runs its own collector. WebGUI queries hosts through the configured Manager connections. Coverage identifies offline hosts, missing collectors, lightweight nodes and unavailable log sources. The browser receives daily aggregates by agent and model.
+Each full Rabi host runs its own collector. WebGUI queries hosts through the configured Manager connections. Coverage identifies offline hosts, missing collectors, lightweight nodes and unavailable log sources. Each host aggregates agent sessions by day, agent, and model. Model Services usage comes from the authorized call ledger.
 
 `GET /api/agent-usage/snapshot` accepts inclusive `from` and `to` dates (YYYY-MM-DD) and an IANA `timeZone`. The endpoint returns usage and source coverage for the current Manager’s computer. The initial response may be `collecting`. The process caches parsed records and rereads files whose contents or requested coverage have changed.
