@@ -10,7 +10,7 @@
 // 用法：
 //   node site/generate-agent-data.mjs [--release v0.15.175] [--source <ref>] [--out site/agents-data.js]
 //
-// --release  访客实际下载的发行版标签，默认读取 GitHub 最新正式发行。
+// --release  访客实际下载的正式发行标签。默认查 GitHub，断网时复用上次生成的发行标签。
 // --source   主线待发布部分读取的 ref，默认读当前工作区。发布前可用 --source HEAD 固定到已提交状态。
 
 import { execFileSync } from "node:child_process";
@@ -49,17 +49,74 @@ function git(args) {
   return execFileSync("git", args, { cwd: repoRoot, encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
 }
 
-async function latestReleaseTag() {
+// 探测性调用：失败只返回 null，不把 git 的错误输出混进脚本自己的 stderr。
+function tryGit(args) {
+  try {
+    return execFileSync("git", args, {
+      cwd: repoRoot,
+      encoding: "utf8",
+      maxBuffer: 32 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+  } catch {
+    return null;
+  }
+}
+
+const releaseTagPattern = /^v\d+\.\d+\.\d+$/;
+
+// 发行版标签必须带一份可读的桌面端清单，否则后面的读取必然失败，
+// 这样的标签不算「取到了发行版」。
+function requireReleaseRef(tag) {
+  if (!releaseTagPattern.test(tag)) throw new Error("正式发行标签应为 vX.Y.Z。");
+  const ref = `refs/tags/${tag}`;
+  if (tryGit(["cat-file", "-e", `${ref}:${profilePath}`]) === null) {
+    throw new Error(`本地缺少 ${tag} 的桌面端清单。先获取该发行标签，再重新生成。`);
+  }
+  return ref;
+}
+
+async function latestReleaseTagFromGitHub() {
   const response = await fetch("https://api.github.com/repos/vb2250158/RabiRoute/releases/latest", {
     headers: { Accept: "application/vnd.github+json" },
     signal: AbortSignal.timeout(10000),
   });
   if (!response.ok) throw new Error("无法读取 GitHub 最新正式发行：" + response.status);
   const release = await response.json();
-  if (release.draft || release.prerelease || !/^v\d+\.\d+\.\d+$/.test(release.tag_name)) {
+  if (release.draft || release.prerelease || !releaseTagPattern.test(release.tag_name)) {
     throw new Error("GitHub 最新发行没有可用的稳定版本标签");
   }
   return release.tag_name;
+}
+
+function lastGeneratedReleaseTag() {
+  try {
+    const raw = readFileSync(join(repoRoot, "site", "agents-data.js"), "utf8");
+    const payload = raw.match(/^export const agentData = ([\s\S]+);\s*$/m)?.[1];
+    if (!payload) return null;
+    const tag = JSON.parse(payload)?.release?.tag;
+    return typeof tag === "string" && releaseTagPattern.test(tag) ? tag : null;
+  } catch (error) {
+    if (error.code === "ENOENT" || error instanceof SyntaxError) return null;
+    throw error;
+  }
+}
+
+async function resolveReleaseTag() {
+  try {
+    const tag = await latestReleaseTagFromGitHub();
+    console.log(`[数据源] GitHub 最新正式发行 ${tag}`);
+    return tag;
+  } catch (error) {
+    console.warn(`[数据源] 无法查询 GitHub 最新发行：${error.message}`);
+  }
+
+  const cachedTag = lastGeneratedReleaseTag();
+  if (!cachedTag) {
+    throw new Error("没有可复用的发行数据。联网后重试，或通过 --release 指定已正式发布的标签。");
+  }
+  console.log(`[数据源] 沿用上次生成的正式发行 ${cachedTag}`);
+  return cachedTag;
 }
 
 function readProfileFromTree(ref) {
@@ -87,10 +144,12 @@ function enabledAgentInstances(profile) {
 }
 
 const options = parseArgs(process.argv.slice(2));
-const releaseTag = options.release || (await latestReleaseTag());
+
+const releaseTag = options.release || (await resolveReleaseTag());
+const releaseRef = requireReleaseRef(releaseTag);
 
 const mainProfile = readProfileFromTree(options.source);
-const releaseProfile = readProfileFromTree(releaseTag);
+const releaseProfile = readProfileFromTree(releaseRef);
 const mainAgents = enabledAgentInstances(mainProfile);
 const releaseAgents = new Map(enabledAgentInstances(releaseProfile).map(instance => [instance.id, instance.version]));
 
@@ -98,7 +157,7 @@ const agents = mainAgents.map(instance => {
   const type = instance.id.slice("agent:".length);
   const releaseVersion = releaseAgents.get(instance.id) ?? null;
   // 发行版已含的适配器以发行版内的清单为准，保证官网展示与访客下载的版本一致。
-  const manifest = (releaseVersion !== null && readManifest(instance.package, releaseTag)) || readManifest(instance.package, options.source);
+  const manifest = (releaseVersion !== null && readManifest(instance.package, releaseRef)) || readManifest(instance.package, options.source);
   if (!manifest) throw new Error(`缺少适配器清单：${instance.package}`);
   const { manifest: meta = {}, sessionBinding = {} } = manifest;
   return {
