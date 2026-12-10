@@ -20,7 +20,7 @@ export function usageOperation(owner) {
         path: { type: "object", additionalProperties: false },
         query: {
           type: "object", required: ["from", "to", "timeZone"], additionalProperties: false,
-          properties: { from: { ...string, pattern: "^\\d{4}-\\d{2}-\\d{2}$" }, to: { ...string, pattern: "^\\d{4}-\\d{2}-\\d{2}$" }, timeZone: { ...string, minLength: 1, maxLength: 80 } }
+          properties: { from: { ...string, pattern: "^\\d{4}-\\d{2}-\\d{2}$" }, to: { ...string, pattern: "^\\d{4}-\\d{2}-\\d{2}$" }, timeZone: { ...string, minLength: 1, maxLength: 80 }, refresh: { ...string, enum: ["1"] } }
         }
       },
       responses: { "200": envelope, "400": envelope },
@@ -37,7 +37,7 @@ export function usageOperation(owner) {
       const range = parseUsageRange(query);
       const headers = { "cache-control": "private, no-store" };
       if (!range) return { status: 400, headers, body: { code: -1, message: "INVALID_USAGE_RANGE" } };
-      return { status: 200, headers, body: { code: 0, data: owner.read(range) } };
+      return { status: 200, headers, body: { code: 0, data: owner.read(range, query.refresh === "1") } };
     }
   };
 }

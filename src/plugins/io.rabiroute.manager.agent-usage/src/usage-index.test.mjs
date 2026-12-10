@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile, appendFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile, appendFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -64,4 +64,53 @@ test("index deduplicates archived Codex and separates DSH inherited history, cac
   }));
   const refreshed = await index.query(range, Date.now() + 61000);
   assert.equal(refreshed.rows.find(row => row.agent === "Codex").input, 140);
+});
+
+test("reuses the historical index after restart and discovers backfill and wider ranges on demand", async t => {
+  const parent = await realpath(tmpdir());
+  const home = await mkdtemp(join(parent, "rabi-usage-cache-"));
+  const filename = join(home, "cache.sqlite");
+  const open = () => createUsageIndex({ home, env: {}, filename });
+  let index = open();
+  t.after(async () => {
+    index.close();
+    assert.equal(dirname(await realpath(home)), parent);
+    await rm(home, { recursive: true, force: true });
+  });
+  const now = Date.parse("2026-12-10T12:00:00Z");
+  const timeZone = "Asia/Hong_Kong";
+  const range = parseUsageRange({ from: "2026-12-04", to: "2026-12-04", timeZone });
+  async function codexFile(root, name, day, input) {
+    await mkdir(root, { recursive: true });
+    const events = [
+      { type: "session_meta", payload: { id: name } },
+      { timestamp: `${day}T06:00:00Z`, type: "event_msg", payload: { type: "token_count",
+        info: { last_token_usage: { input_tokens: input, output_tokens: 12 } } } }
+    ];
+    await writeFile(join(root, `${name}.jsonl`), events.map(event => JSON.stringify(event)).join("\n") + "\n");
+  }
+  const sessions = join(home, ".codex", "sessions");
+  await codexFile(sessions, "first", "2026-12-04", 100);
+  const before = await index.query(range, now);
+  assert.equal(before.rows[0].input, 100);
+  index.close();
+  index = open();
+  const customRoot = join(home, "extra-codex");
+  await codexFile(join(customRoot, "sessions"), "backfill", "2026-12-04", 70);
+  const archived = join(home, ".codex", "archived_sessions");
+  await codexFile(archived, "first", "2026-12-04", 100);
+  await codexFile(archived, "older", "2026-12-02", 20);
+  const warm = await index.query(range, now + 1000);
+  assert.equal(warm.indexedAt, before.indexedAt);
+  assert.deepEqual(warm.rows, before.rows);
+  const wider = await index.query(parseUsageRange({ from: "2026-12-02", to: "2026-12-04", timeZone }), now + 2000);
+  assert.deepEqual(wider.rows.map(row => [row.day, row.input]).sort(), [["2026-12-02", 20], ["2026-12-04", 100]]);
+  index.close();
+  index = createUsageIndex({ home, env: { CODEX_HOME: customRoot }, filename });
+  const discovered = await index.query(range, now + 3000);
+  assert.equal(discovered.rows[0].input, 170);
+  assert.equal(discovered.rows[0].requests, 2);
+  await codexFile(sessions, "manual", "2026-12-04", 40);
+  const forced = await index.query(range, now + 4000, undefined, true);
+  assert.equal(forced.rows[0].input, 210);
 });

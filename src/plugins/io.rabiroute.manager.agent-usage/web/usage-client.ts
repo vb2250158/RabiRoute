@@ -32,10 +32,14 @@ export function readDevices(signal: AbortSignal) {
   return read<{ computers: UsageDevice[]; sourceErrors?: unknown[] }>("/api/computers", signal);
 }
 
-export async function readSnapshot(device: UsageDevice, range: DateRange, timeZone: string, signal: AbortSignal) {
+export async function readSnapshot(device: UsageDevice, range: DateRange, timeZone: string, signal: AbortSignal, refresh = false) {
   const query = new URLSearchParams({ ...range, timeZone });
+  const path = peerManagerPath(device.ownerDeviceId || "", `/api/agent-usage/snapshot?${query}`);
   try {
-    const snapshot = await read<UsageSnapshot>(peerManagerPath(device.ownerDeviceId || "", `/api/agent-usage/snapshot?${query}`), signal);
+    const snapshot = await read<UsageSnapshot>(refresh ? `${path}&refresh=1` : path, signal).catch(error => {
+      if (refresh && error instanceof UsageRequestError && error.status === 400) return read<UsageSnapshot>(path, signal);
+      throw error;
+    });
     if (!Array.isArray(snapshot.rows) || !Array.isArray(snapshot.sources)) throw new Error("Invalid usage snapshot");
     return { snapshot, state: snapshot.state } as const;
   } catch (error) {

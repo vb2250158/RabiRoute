@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readModelUsage, toModelCallRow, uniqueModelCalls } from "./model-service-usage";
+import { createModelUsageReader, toModelCallRow, uniqueModelCalls } from "./model-service-usage";
 import { uncachedInput } from "./usage-client";
 
 test("retains measured media and text tokens, separates cache-unknown input, and counts each model call once", () => {
@@ -29,7 +29,7 @@ test("paginates the original model-call cursor, uses the selected time zone, and
     if (!path.includes("cursor=")) return Response.json({ items: samples, nextCursor: "original cursor" });
     return Response.json({ items: [samples[0], { ...samples[0], id: "previous-day", startedAt: "2026-12-04T15:59:00Z" }], nextCursor: "unused" });
   });
-  const snapshot = await readModelUsage(
+  const snapshot = await createModelUsageReader()(
     { id: "here", instanceId: "here", kind: "host", local: true, status: "online" },
     { from: "2026-12-05", to: "2026-12-05" }, "Asia/Hong_Kong", new AbortController().signal
   );
@@ -39,4 +39,37 @@ test("paginates the original model-call cursor, uses the selected time zone, and
   assert.equal(snapshot.rows[0].day, "2026-12-05");
   assert.equal(paths.length, 2);
   assert.ok(paths[1].endsWith("cursor=original+cursor"));
+});
+
+test("reuses completed days, refreshes recent receipts, and isolates a different computer", async t => {
+  let clock = Date.parse("2026-12-10T12:00:00Z");
+  const read = createModelUsageReader(() => clock);
+  const signal = new AbortController().signal;
+  const device = { id: "here", instanceId: "here", kind: "host", local: true, status: "online" } as const;
+  const range = { from: "2026-12-04", to: "2026-12-10" };
+  const historic = { from: "2026-12-04", to: "2026-12-06" };
+  let requests = 0;
+  let current = 5;
+  let allow = true;
+  t.mock.method(globalThis, "fetch", async () => {
+    requests++;
+    if (!allow) return new Response(null, { status: 403 });
+    return Response.json({ items: [
+      { id: "today", startedAt: "2026-12-10T10:00:00Z", status: "succeeded", usage: { outputTokens: current } },
+      { id: "historic", startedAt: "2026-12-04T10:00:00Z", status: "succeeded", usage: { inputTokens: 10 } }
+    ] });
+  });
+  assert.equal((await read(device, range, "UTC", signal)).rows.length, 2);
+  clock += 61_000;
+  assert.deepEqual((await read(device, historic, "UTC", signal)).rows.map(row => row.requestId), ["historic"]);
+  assert.equal(requests, 1);
+  current = 20;
+  const combined = await read(device, range, "UTC", signal);
+  assert.deepEqual(combined.rows.map(row => [row.requestId, row.input + row.output]), [["historic", 10], ["today", 20]]);
+  assert.equal(requests, 2);
+  await read({ ...device, id: "new-computer", ownerDeviceId: "peer" }, historic, "UTC", signal);
+  assert.equal(requests, 3);
+  allow = false;
+  assert.deepEqual(await read(device, historic, "UTC", signal, true), { rows: [], unreported: 0, state: "unavailable" });
+  assert.equal((await read(device, historic, "UTC", signal)).rows.length, 0);
 });

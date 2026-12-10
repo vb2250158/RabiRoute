@@ -1,5 +1,5 @@
 import { peerManagerPath } from "../../../../ribiwebgui/src/peerManagerTarget";
-import type { DateRange, UsageDevice, UsageRow } from "./usage-client";
+import { DAY_MS, shiftDay, type DateRange, type UsageDevice, type UsageRow } from "./usage-client";
 
 type CallReceipt = {
   id: string;
@@ -21,6 +21,9 @@ export type ModelUsageResult = {
   unreported: number;
   state: "ready" | "partial" | "unavailable" | "uninstalled";
 };
+type ModelUsageDay = Pick<ModelUsageResult, "rows" | "unreported"> & { pending: boolean };
+type ModelUsagePage = { days: Map<string, ModelUsageDay>; state: ModelUsageResult["state"]; accessDenied?: boolean };
+const emptyDay = (): ModelUsageDay => ({ rows: [], unreported: 0, pending: false });
 const count = (v: number | undefined) => typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : undefined;
 
 export function toModelCallRow(receipt: CallReceipt, day: string): ModelCallRow | undefined {
@@ -38,8 +41,8 @@ export function toModelCallRow(receipt: CallReceipt, day: string): ModelCallRow 
   };
 }
 
-export async function readModelUsage(device: UsageDevice, range: DateRange, timeZone: string, signal: AbortSignal): Promise<ModelUsageResult> {
-  const result: ModelUsageResult = { rows: [], unreported: 0, state: "ready" };
+async function fetchModelUsage(device: UsageDevice, range: DateRange, timeZone: string, signal: AbortSignal): Promise<ModelUsagePage> {
+  const result: ModelUsagePage = { days: new Map(), state: "ready" };
   const formatter = new Intl.DateTimeFormat("en-CA", {
     timeZone, year: "numeric", month: "2-digit", day: "2-digit", calendar: "iso8601", numberingSystem: "latn"
   });
@@ -55,6 +58,7 @@ export async function readModelUsage(device: UsageDevice, range: DateRange, time
         cache: "no-store", signal: budget
       });
       if (response.status === 404 && !cursor) return { ...result, state: "uninstalled" };
+      if (response.status === 401 || response.status === 403) return { days: new Map(), state: "unavailable", accessDenied: true };
       if (!response.ok) throw new Error("Model call history unavailable");
       const page: { items: CallReceipt[]; nextCursor?: string | null } = await response.json();
       if (!Array.isArray(page.items)) throw new Error("Invalid model call page");
@@ -70,11 +74,14 @@ export async function readModelUsage(device: UsageDevice, range: DateRange, time
         }
         if (day > range.to) continue;
         seen.add(receipt.id);
+        const totals = result.days.get(day) ?? emptyDay();
+        result.days.set(day, totals);
         const row = toModelCallRow(receipt, day);
-        if (row) result.rows.push(row);
+        if (row) totals.rows.push(row);
+        else if (receipt.status === "queued" || receipt.status === "running") totals.pending = true;
         else if ((receipt.kind === "llm" || (receipt.kind === "search" && receipt.provider === "codex-subscription")) &&
             receipt.status === "succeeded" &&
-            count(receipt.usage?.inputTokens) === undefined && count(receipt.usage?.outputTokens) === undefined) result.unreported++;
+            count(receipt.usage?.inputTokens) === undefined && count(receipt.usage?.outputTokens) === undefined) totals.unreported++;
       }
       cursor = beforeRange ? "" : page.nextCursor || "";
       if (cursor && cursors.has(cursor)) throw new Error("Repeated model call cursor");
@@ -84,6 +91,52 @@ export async function readModelUsage(device: UsageDevice, range: DateRange, time
     result.state = seen.size ? "partial" : "unavailable";
   }
   return result;
+}
+
+export function createModelUsageReader(now = Date.now) {
+  type CachedDay = { value: ModelUsageDay; checkedAt: number };
+  const cache = new Map<string, Map<string, CachedDay>>();
+
+  return async function readModelUsage(device: UsageDevice, range: DateRange, timeZone: string, signal: AbortSignal, refresh = false): Promise<ModelUsageResult> {
+    const key = JSON.stringify([device.id, device.ownerDeviceId, device.instanceId, timeZone]);
+    const saved = cache.get(key) ?? new Map<string, CachedDay>();
+    const checkedAt = now();
+    const recentDay = new Intl.DateTimeFormat("en-CA", {
+      timeZone, year: "numeric", month: "2-digit", day: "2-digit", calendar: "iso8601", numberingSystem: "latn"
+    }).format(checkedAt - 3 * DAY_MS);
+    const days: string[] = [];
+    const stale: string[] = [];
+    for (let day = range.from; day <= range.to; day = shiftDay(day, 1)) {
+      days.push(day);
+      const entry = saved.get(day);
+      const interval = day >= recentDay || entry?.value.pending ? 60000 : 6 * 3600000;
+      if (refresh || !entry || checkedAt - entry.checkedAt >= interval) stale.push(day);
+    }
+    const result: ModelUsagePage = stale.length
+      ? await fetchModelUsage(device, { from: stale[0], to: stale[stale.length - 1] }, timeZone, signal)
+      : { days: new Map(), state: "ready" };
+    if (result.accessDenied) {
+      cache.delete(key);
+      return { rows: [], unreported: 0, state: "unavailable" };
+    }
+    if (!signal.aborted && result.state === "ready" && stale.length) {
+      for (const day of days) {
+        if (day < stale[0] || day > stale[stale.length - 1]) continue;
+        saved.delete(day);
+        saved.set(day, { value: result.days.get(day) ?? emptyDay(), checkedAt });
+      }
+      while (saved.size > 90) saved.delete(saved.keys().next().value!);
+      cache.set(key, saved);
+    }
+    const available = days.map(day => result.state === "ready"
+      ? result.days.get(day) ?? saved.get(day)?.value
+      : saved.get(day)?.value ?? result.days.get(day));
+    return {
+      state: result.state,
+      rows: uniqueModelCalls(available.flatMap(day => day?.rows ?? [])),
+      unreported: available.reduce((count, day) => count + (day?.unreported ?? 0), 0)
+    };
+  };
 }
 
 export function uniqueModelCalls<T extends ModelCallRow>(rows: T[]): T[] {

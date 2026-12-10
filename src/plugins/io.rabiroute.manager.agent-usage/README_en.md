@@ -10,4 +10,6 @@ The page also reads the Model Services call ledger on each computer. The Agent o
 
 Each full Rabi host runs its own collector. WebGUI queries hosts through the configured Manager connections. Coverage identifies offline hosts, missing collectors, lightweight nodes and unavailable log sources. Each host aggregates agent sessions by day, agent, and model. Model Services usage comes from the authorized call ledger.
 
-`GET /api/agent-usage/snapshot` accepts inclusive `from` and `to` dates (YYYY-MM-DD) and an IANA `timeZone`. The endpoint returns usage and source coverage for the current Manager’s computer. The initial response may be `collecting`. The process caches parsed records and rereads files whose contents or requested coverage have changed.
+The collector keeps parsed usage and file signatures in a local SQLite index that survives restarts. Queries covering the past three days check for changes after a minute. Older ranges recheck after six hours. Expanding the date range, changing source configuration, or selecting Refresh also checks for backfill. A scan parses only new files, changed files, and files that need wider coverage. The page reuses completed Model Services results by computer and day, with more frequent checks for recent days and calls in progress.
+
+`GET /api/agent-usage/snapshot` accepts inclusive `from` and `to` dates (YYYY-MM-DD) and an IANA `timeZone`. Use `refresh=1` to check sources immediately. The endpoint returns usage and source coverage for the current Manager’s computer. The initial response may be `collecting`.

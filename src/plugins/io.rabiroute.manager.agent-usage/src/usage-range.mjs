@@ -1,5 +1,10 @@
 export const DAY_MS = 86400000;
 export const MAX_USAGE_DAYS = 90;
+export const RECENT_USAGE_MS = 3 * DAY_MS;
+
+export function usageRefreshInterval(range, now) {
+  return range.end > now - RECENT_USAGE_MS ? 60000 : 6 * 3600000;
+}
 
 function dayStart(value, fmt) {
   const nominal = Date.parse(value + "T00:00:00Z");

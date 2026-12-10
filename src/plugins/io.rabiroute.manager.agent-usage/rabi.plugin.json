@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "io.rabiroute.manager.agent-usage",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "displayName": "用量统计",
   "description": "按电脑、Agent 和模型查看本地日志中的 Token 用量",
   "icon": "mdi-chart-box-outline",

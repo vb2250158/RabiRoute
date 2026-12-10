@@ -1,12 +1,12 @@
 import { Worker } from "node:worker_threads";
+import { usageRefreshInterval } from "./usage-range.mjs";
 
-const refreshIntervalMs = 60000;
-
-export function createUsageOwner() {
+export function createUsageOwner(cacheDirectory) {
   const snapshots = new Map();
   let worker;
   let pending;
   let stopped = false;
+  let latestIndexedAt;
 
   function store(key, value) {
     snapshots.delete(key);
@@ -26,17 +26,19 @@ export function createUsageOwner() {
 
   function getWorker() {
     if (worker) return worker;
-    const owner = new Worker(new URL("./usage-worker.mjs", import.meta.url), { execArgv: [] });
+    const owner = new Worker(new URL("./usage-worker.mjs", import.meta.url), { execArgv: [], workerData: { cacheDirectory } });
     owner.on("message", ({ key, snapshot, failed, progress }) => {
       if (worker !== owner || pending?.key !== key) return;
       if (progress) {
-        store(key, { ...snapshot, incomplete: true });
+        const previous = snapshots.get(key);
+        if (!previous?.indexedAt || previous.incomplete) store(key, { ...snapshot, incomplete: true });
         return;
       }
       pending = undefined;
       if (failed) {
         store(key, { ...snapshots.get(key), refreshError: true, checkedAt: new Date().toISOString() });
       } else {
+        latestIndexedAt = snapshot.indexedAt;
         store(key, snapshot);
       }
     });
@@ -47,14 +49,16 @@ export function createUsageOwner() {
   }
 
   return {
-    read(range) {
+    read(range, refresh = false) {
       const key = `${range.from}/${range.to}/${range.timeZone}`;
       const previous = snapshots.get(key);
-      const expired = !previous || Date.now() - Date.parse(previous.checkedAt) >= refreshIntervalMs;
-      if (!stopped && expired && !pending) {
+      const now = Date.now();
+      const expired = !previous || (!previous.refreshError && previous.indexedAt !== latestIndexedAt) ||
+        now - Date.parse(previous.checkedAt) >= (previous.refreshError ? 60000 : usageRefreshInterval(range, now));
+      if (!stopped && (refresh || expired) && !pending) {
         try {
           pending = { key };
-          getWorker().postMessage({ key, range });
+          getWorker().postMessage({ key, range, refresh });
         } catch {
           pending = undefined;
           store(key, { ...previous, refreshError: true, checkedAt: new Date().toISOString() });

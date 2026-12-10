@@ -2,7 +2,7 @@
 import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from "vue";
 import { translateText as t, useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 import UsageTrendChart from "./UsageTrendChart.vue";
-import { readModelUsage, uniqueModelCalls, type ModelUsageResult } from "../model-service-usage";
+import { createModelUsageReader, uniqueModelCalls, type ModelUsageResult } from "../model-service-usage";
 import {
   addCounts, downloadUsageCsv, emptyCounts, rangeLength, readDevices, readSnapshot, shiftDay, uncachedInput,
   type Counts, type DateRange, type UsageDevice, type UsageRow, type UsageSnapshot
@@ -18,10 +18,12 @@ type ComputerRow = UsageRow & { deviceId: string; computer: string };
 
 const { locale } = useI18n();
 const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-const calendarToday = new Intl.DateTimeFormat("en-CA", {
+const calendar = new Intl.DateTimeFormat("en-CA", {
   timeZone, year: "numeric", month: "2-digit", day: "2-digit"
-}).format(new Date());
-const range = ref<DateRange>({ from: shiftDay(calendarToday, -6), to: calendarToday });
+});
+const calendarToday = ref(calendar.format(new Date()));
+const range = ref<DateRange>({ from: shiftDay(calendarToday.value, -6), to: calendarToday.value });
+const readModelUsage = createModelUsageReader();
 const from = ref(range.value.from);
 const to = ref(range.value.to);
 const deviceFilter = ref("");
@@ -112,12 +114,13 @@ function clearRequest() {
   timer = undefined;
 }
 
-async function refresh(readDirectory = true) {
+async function refresh(readDirectory = true, force = false) {
   clearRequest();
+  calendarToday.value = calendar.format(new Date());
   const current = new AbortController();
   request = current;
   const signal = current.signal;
-  if (readDirectory) loading.value = true;
+  if (readDirectory && (!results.value.length || force)) loading.value = true;
   try {
     let devices = results.value.map(result => result.device);
     if (readDirectory) {
@@ -158,7 +161,8 @@ async function refresh(readDirectory = true) {
     await Promise.all(Array.from({ length: Math.min(4, indices.length) }, async () => {
       for (let index = indices.shift(); index !== undefined && !signal.aborted; index = indices.shift()) {
         const device = devices[index];
-        const agentRead = readSnapshot(device, range.value, timeZone, signal).then(reply => {
+        const recheck = force || previous.get(device.id)?.state === "offline";
+        const agentRead = readSnapshot(device, range.value, timeZone, signal, recheck).then(reply => {
           if (signal.aborted) return;
           results.value[index] = {
             ...results.value[index], state: reply.state,
@@ -166,14 +170,16 @@ async function refresh(readDirectory = true) {
           };
         });
         const modelRead = readDirectory || !previous.get(device.id)?.modelUsage
-          ? readModelUsage(device, range.value, timeZone, signal).then(modelUsage => {
+          ? readModelUsage(device, range.value, timeZone, signal, recheck).then(modelUsage => {
             if (!signal.aborted) results.value[index] = { ...results.value[index], modelUsage };
           }) : undefined;
         await Promise.all([agentRead, modelRead]);
       }
     }));
-    if (!signal.aborted && results.value.some(result => result.state === "collecting" || result.snapshot?.refreshing)) {
-      timer = setTimeout(() => void refresh(false), 2500);
+    if (!signal.aborted) {
+      const inProgress = results.value.some(result => result.state === "collecting" || result.snapshot?.refreshing);
+      const recent = range.value.to >= shiftDay(calendarToday.value, -3);
+      timer = setTimeout(() => void refresh(!inProgress), inProgress ? 2500 : recent ? 60000 : 300000);
     }
   } finally {
     if (!signal.aborted) loading.value = false;
@@ -195,8 +201,9 @@ function applyRange() {
 }
 
 function preset(days: number) {
-  from.value = shiftDay(calendarToday, 1 - days);
-  to.value = calendarToday;
+  calendarToday.value = calendar.format(new Date());
+  from.value = shiftDay(calendarToday.value, 1 - days);
+  to.value = calendarToday.value;
   applyRange();
 }
 
@@ -224,7 +231,7 @@ onBeforeUnmount(clearRequest);
           <v-btn variant="tonal" size="small" @click="preset(7)">{{ t("近 7 天") }}</v-btn>
           <v-btn variant="tonal" size="small" @click="preset(30)">{{ t("近 30 天") }}</v-btn>
           <v-btn icon="mdi-refresh" size="small" variant="text" :loading="loading"
-            :aria-label="t('刷新用量')" :title="t('刷新用量')" @click="refresh()" />
+            :aria-label="t('刷新用量')" :title="t('刷新用量')" @click="refresh(true, true)" />
         </div>
       </form>
       <p v-if="dateError" role="alert" class="usage-note">{{ t("最多查询 90 天，请检查起止日期。") }}</p>

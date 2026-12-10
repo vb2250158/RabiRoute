@@ -1,8 +1,9 @@
 import { readdir, stat } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { dayFormatter, dayKey, DAY_MS } from "./usage-range.mjs";
+import { dayFormatter, dayKey, DAY_MS, usageRefreshInterval } from "./usage-range.mjs";
 import { readBuddy, readClaude, readCodex, readDsh, readOpenCode } from "./usage-readers.mjs";
 
 const ignored = new Set(["artifacts", "attachments", "blobs", "node_modules", ".git", "tool-results"]);
@@ -37,14 +38,27 @@ async function* logFiles(root, match, coverage) {
   }
 }
 
-export function createUsageIndex({ home = homedir(), env = process.env } = {}) {
-  const database = new DatabaseSync(":memory:");
-  database.exec(`CREATE TABLE usage (
+export function createUsageIndex({ home = homedir(), env = process.env, filename = ":memory:" } = {}) {
+  const database = new DatabaseSync(filename, { timeout: 3000 });
+  try {
+    if (filename !== ":memory:") database.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;");
+    database.exec(`CREATE TABLE IF NOT EXISTS usage (
     path TEXT NOT NULL, agent TEXT NOT NULL, request TEXT NOT NULL, time INTEGER NOT NULL,
     model TEXT NOT NULL, input INTEGER NOT NULL, cached INTEGER NOT NULL,
     output INTEGER NOT NULL, written INTEGER NOT NULL, PRIMARY KEY(path, request)
   );
-  CREATE INDEX by_usage_time ON usage(time);`);
+  CREATE INDEX IF NOT EXISTS by_usage_time ON usage(time);
+  CREATE TABLE IF NOT EXISTS usage_files (
+    path TEXT PRIMARY KEY, agent TEXT NOT NULL, signature TEXT NOT NULL, invalid INTEGER NOT NULL, cutoff INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS usage_scan (
+    id INTEGER PRIMARY KEY CHECK(id = 1), scope TEXT NOT NULL, start INTEGER NOT NULL,
+    scanned_at INTEGER NOT NULL, statuses TEXT NOT NULL, in_progress INTEGER NOT NULL
+  );`);
+  } catch (error) {
+    database.close();
+    throw error;
+  }
   const catalog = sources(home, env);
   const unsupported = [
     ["Antigravity", join(home, ".gemini", "antigravity", "conversations")],
@@ -52,14 +66,43 @@ export function createUsageIndex({ home = homedir(), env = process.env } = {}) {
     ["GitHub Copilot", join(home, ".copilot", "session-state")],
     ["Gemini CLI", join(home, ".gemini", "tmp")]
   ];
-  const files = new Map();
+  const scope = createHash("sha256").update(JSON.stringify(catalog.map(({ agent, roots }) => [agent, roots]))).digest("hex");
+  const savedScan = database.prepare("SELECT start, scanned_at, statuses, in_progress FROM usage_scan WHERE id = 1 AND scope = ?").get(scope);
+  const markScanStarted = database.prepare("UPDATE usage_scan SET in_progress = 1 WHERE id = 1");
+  const saveScan = database.prepare("INSERT OR REPLACE INTO usage_scan VALUES (1, ?, ?, ?, ?, 0)");
+  const files = new Map(database.prepare("SELECT * FROM usage_files").all().map(file => [file.path, file]));
   const remove = database.prepare("DELETE FROM usage WHERE path = ?");
+  const removeFile = database.prepare("DELETE FROM usage_files WHERE path = ?");
+  const saveFile = database.prepare("INSERT OR REPLACE INTO usage_files VALUES (?, ?, ?, ?, ?)");
   const insert = database.prepare("INSERT OR REPLACE INTO usage VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
   const select = database.prepare(`SELECT agent, time, MAX(model) AS model, input, cached, output, written
     FROM usage WHERE time >= ? AND time < ? GROUP BY agent, request`);
-  const statuses = new Map();
-  let indexedStart = Infinity;
-  let indexedAt = 0;
+  const statuses = new Map(savedScan ? JSON.parse(savedScan.statuses) : []);
+  let indexedStart = savedScan?.start ?? Infinity;
+  let indexedAt = savedScan?.scanned_at ?? 0;
+  let interrupted = savedScan?.in_progress === 1;
+
+  function updateFile(path, file, events = []) {
+    database.exec("BEGIN");
+    try {
+      remove.run(path);
+      if (file) {
+        for (const row of events) {
+          if (row.time < file.cutoff) continue;
+          insert.run(path, file.agent, row.key, row.time, row.model, row.input, row.cached, row.output, row.cacheWrite);
+        }
+        saveFile.run(path, file.agent, file.signature, file.invalid, file.cutoff);
+      } else {
+        removeFile.run(path);
+      }
+      database.exec("COMMIT");
+    } catch (error) {
+      database.exec("ROLLBACK");
+      throw error;
+    }
+    if (file) files.set(path, file);
+    else files.delete(path);
+  }
 
   async function scan(source, cutoff) {
     const coverage = { agent: source.agent, present: false, files: 0, invalid: 0, failed: 0 };
@@ -82,19 +125,7 @@ export function createUsageIndex({ home = homedir(), env = process.env } = {}) {
         const health = { invalid: 0 };
         const events = await source.read(path, health, cutoff);
         coverage.invalid += health.invalid;
-        database.exec("BEGIN");
-        try {
-          remove.run(path);
-          for (const row of events) {
-            if (row.time < cutoff) continue;
-            insert.run(path, source.agent, row.key, row.time, row.model, row.input, row.cached, row.output, row.cacheWrite);
-          }
-          database.exec("COMMIT");
-        } catch (error) {
-          database.exec("ROLLBACK");
-          throw error;
-        }
-        files.set(path, { agent: source.agent, signature, invalid: health.invalid, cutoff });
+        updateFile(path, { agent: source.agent, signature, invalid: health.invalid, cutoff }, events);
       } catch (error) {
         if (!source.database || error.code !== "ENOENT") coverage.failed++;
       }
@@ -111,8 +142,7 @@ export function createUsageIndex({ home = homedir(), env = process.env } = {}) {
     if (!coverage.failed) {
       for (const [path, file] of files) {
         if (file.agent !== source.agent || seen.has(path)) continue;
-        remove.run(path);
-        files.delete(path);
+        updateFile(path, undefined);
       }
     }
     statuses.set(source.agent, coverage);
@@ -152,11 +182,17 @@ export function createUsageIndex({ home = homedir(), env = process.env } = {}) {
   }
 
   return {
-    async query(range, now = Date.now(), progress) {
+    async query(range, now = Date.now(), progress, refresh = false) {
       const scanStart = range.start - DAY_MS;
-      if (scanStart < indexedStart || now - indexedAt >= 60000) {
+      if (refresh || interrupted || scanStart < indexedStart || now - indexedAt >= usageRefreshInterval(range, now)) {
         const cutoff = Math.min(indexedStart, scanStart);
         let lastReport = 0;
+        if (progress && indexedAt && scanStart >= indexedStart) {
+          lastReport = Date.now();
+          progress(await summarize(range, indexedAt));
+        }
+        markScanStarted.run();
+        interrupted = true;
         for (const source of catalog) {
           await scan(source, cutoff);
           if (progress && Date.now() - lastReport > 1500) {
@@ -164,8 +200,10 @@ export function createUsageIndex({ home = homedir(), env = process.env } = {}) {
             progress(await summarize(range, lastReport));
           }
         }
+        saveScan.run(scope, cutoff, now, JSON.stringify([...statuses]));
         indexedStart = cutoff;
-        indexedAt = Date.now();
+        indexedAt = now;
+        interrupted = false;
       }
       return summarize(range, indexedAt);
     },

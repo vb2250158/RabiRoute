@@ -1,4 +1,5 @@
 import { definePlugin } from "@rabiroute/plugin-sdk";
+import { isAbsolute, join } from "node:path";
 import { createUsageOwner } from "./src/usage-owner.mjs";
 import { usageOperation } from "./src/usage-operation.mjs";
 
@@ -25,7 +26,9 @@ export const activate = definePlugin({
     });
 
     context.effects.add(async () => {
-      const owner = createUsageOwner();
+      const stateRoot = process.env.RABIROUTE_STATE_ROOT;
+      const cacheDirectory = stateRoot && isAbsolute(stateRoot) ? join(stateRoot, "data", "agent-usage") : undefined;
+      const owner = createUsageOwner(cacheDirectory);
       try {
         const registration = await api.registerOperationsAsync([usageOperation(owner)], context.lifecycle.signal);
         return async () => {
