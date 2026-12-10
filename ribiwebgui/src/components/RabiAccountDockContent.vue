@@ -5,7 +5,6 @@ import { isLoopbackHostname } from "../webguiLanRedirect";
 
 const props = withDefaults(defineProps<{
   endpoint: string;
-  website?: boolean;
   language?: string;
   relay?: { url?: string; enabled?: boolean } | null;
   generation?: string;
@@ -206,13 +205,7 @@ async function submit(action: "login" | "register" | "logout") {
       if (response.ok) throw failure;
       return null;
     });
-    if (!response.ok) {
-      const labels = copy.value;
-      const websiteErrors: Record<number, string> = {
-        400: labels.invalidInput, 401: labels.invalidCredentials, 409: labels.taken, 429: labels.tryLater,
-      };
-      throw new Error(props.website ? websiteErrors[response.status] || labels.failure : data?.message || labels.failure);
-    }
+    if (!response.ok) throw new Error(data?.message || copy.value.failure);
     if (account.value?.id !== data.account?.id) avatar.value = avatarUnavailable.value = "";
     account.value = data.account;
     dialog.value = null;
@@ -350,8 +343,8 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="rabi-account-dock" :class="{ 'rabi-account-website': website }">
-    <v-menu v-if="account" v-model="menu" :location="website ? 'bottom end' : 'top start'" :offset="8" content-class="rabi-account-popover" :close-on-content-click="false">
+  <div class="rabi-account-dock">
+    <v-menu v-if="account" v-model="menu" location="top start" :offset="8" content-class="rabi-account-popover" :close-on-content-click="false">
       <template #activator="{ props }">
         <v-btn v-bind="props" block variant="text" class="sidebar-footer-btn rabi-account-trigger" :class="{ 'is-open': menu }">
           <v-avatar size="28" color="secondary" variant="tonal">
@@ -359,7 +352,7 @@ onBeforeUnmount(() => {
             <template v-else>{{ initial }}</template>
           </v-avatar>
           <bdi class="rabi-account-name" data-no-i18n>{{ displayName }}</bdi>
-          <v-icon :icon="website ? 'mdi-chevron-down' : 'mdi-chevron-up'" size="16" class="rabi-account-chevron" />
+          <v-icon icon="mdi-chevron-up" size="16" class="rabi-account-chevron" />
         </v-btn>
       </template>
       <v-list density="compact" class="rabi-account-menu">
@@ -374,15 +367,11 @@ onBeforeUnmount(() => {
             <div v-else class="rabi-account-caption">{{ copy.account }}</div>
           </div>
         </div>
-        <v-list-item class="rabi-account-action" prepend-icon="mdi-account-edit-outline" :title="website ? copy.editProfile : copy.profile" @click="open('profile')" />
+        <v-list-item class="rabi-account-action" prepend-icon="mdi-account-edit-outline" :title="copy.profile" @click="open('profile')" />
         <v-list-item class="rabi-account-action" prepend-icon="mdi-logout" :title="copy.logout" :disabled="busy" @click="submit('logout')" />
         <p v-if="error" role="alert" class="text-error px-3 pb-2">{{ error }}</p>
       </v-list>
     </v-menu>
-    <div v-else-if="website" class="rabi-account-guest">
-      <v-btn variant="text" class="rabi-site-register" @click="open('register')">{{ copy.register }}</v-btn>
-      <v-btn variant="outlined" class="rabi-site-login" @click="open('login')">{{ copy.login }}</v-btn>
-    </div>
     <v-btn v-else block color="secondary" variant="tonal" prepend-icon="mdi-account-outline" class="sidebar-footer-btn rabi-account-trigger" @click="openAccount">
       登录 Rabi 账号
     </v-btn>
@@ -396,10 +385,10 @@ onBeforeUnmount(() => {
         </div>
         <div class="rabi-auth-heading">
           <h2>{{ dialog === "register" ? copy.registerTitle : copy.loginTitle }}</h2>
-          <p>{{ website ? copy.websiteIntro : dialog === "register" ? copy.registerIntro : copy.loginIntro }}</p>
+          <p>{{ dialog === "register" ? copy.registerIntro : copy.loginIntro }}</p>
         </div>
         <div class="rabi-auth-body">
-          <v-btn v-if="!website && !relay?.enabled" variant="text" color="primary" class="mb-2"
+          <v-btn v-if="!relay?.enabled" variant="text" color="primary" class="mb-2"
             @click="serverUrl = configuredServer; open('configure')">{{ copy.enableServer }}</v-btn>
           <form @submit.prevent="submit(dialog === 'register' ? 'register' : 'login')">
             <v-text-field v-model="username" variant="outlined" :label="copy.username" name="username" autocomplete="username" :disabled="busy" autofocus />
@@ -423,12 +412,12 @@ onBeforeUnmount(() => {
       </v-card>
     </v-dialog>
 
-    <v-dialog :model-value="dialog === 'profile'" max-width="480" :persistent="busy" :aria-label="website ? copy.editProfile : copy.profile"
+    <v-dialog :model-value="dialog === 'profile'" max-width="480" :persistent="busy" :aria-label="copy.profile"
       @update:model-value="value => { if (!value) dialog = null; }">
       <v-card class="rabi-profile-card">
         <div class="rabi-profile-head">
           <div class="rabi-profile-heading">
-            <h2>{{ website ? copy.editProfile : copy.profile }}</h2>
+            <h2>{{ copy.profile }}</h2>
             <div class="rabi-profile-account">
               <span>{{ copy.accountUsername }}</span>
               <bdi data-no-i18n>{{ account?.username }}</bdi>
@@ -495,11 +484,6 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.rabi-account-guest { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
-.rabi-account-guest .v-btn { min-width: 0; padding-inline: 10px; height: 36px; letter-spacing: 0; text-transform: none; }
-.rabi-site-login.v-btn { color: var(--rr-accent-strong); border-radius: 8px; }
-.rabi-account-website { max-width: min(230px, calc(100vw - 32px)); }
-.rabi-account-website .rabi-account-trigger { color: var(--rr-text); }
 .rabi-auth-card.v-card { border: 1px solid var(--rr-border); border-radius: 20px; background: var(--rr-surface); color: var(--rr-text); }
 .rabi-auth-top { display: flex; justify-content: space-between; align-items: flex-start; padding: 24px 24px 0; }
 .rabi-auth-mark { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; color: var(--rr-accent-text); background: var(--rr-accent-surface); }

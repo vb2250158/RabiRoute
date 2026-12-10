@@ -42,11 +42,9 @@ Windows 部署使用 `scripts/deploy-rabilink-relay-windows.ps1`。`scripts/rabi
 
 回滚包提供 `rollback-rabilink-relay.ps1 -Root <服务目录> -BackupRoot <该次 backups/code-...>`。该脚本先核验代码快照哈希，恢复原代码和计划任务，移除该次新增文件；保留部署后产生的实时数据。data 私有快照只供单独调查和明确授权的数据恢复，不随代码回滚覆盖。回滚后重新读取本地/公网 `/health`、原账号/任务 ID 和连接目录。
 
-## 官网页面与账号
+## 官网
 
 [官网](https://rabiroute.cottongame.com/)由 Caddy 提供静态页面。浏览器按语言偏好选择简体中文、英语或日语，访客可以手动切换。Windows 下载使用 GitHub 的最新正式发行，发行查询失败时使用页面保留的已验证发行包。
-
-官网与 PC Web 共用账号组件、账号和资料。官网的 `/api/rabilink/site-account` 使用 HTTPS 浏览器 Cookie 建立独立会话。登录、注册和登出通过该路径提交 `action`，昵称和头像通过同一路径下的 `/profile` 与 `/avatar` 读写。官网登出只结束浏览器会话。PC 连接和 `/manage` 管理控制台各自保留原有会话。
 
 ## 连接元数据
 

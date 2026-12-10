@@ -876,111 +876,7 @@ const hostAccountService = createHostAccountService({ readStore: readAppStore, w
   avatarDirectory: path.join(dataDir, 'account-avatars'), onProfileChanged: publishMobileAccountChanged });
 const pcPairingRequestWindows = new Map();
 const hostAccountRequestWindows = new Map();
-const siteAccountSessions = new Map();
-const siteAccountRate = new Map();
-const siteAccountPath = "/api/rabilink/site-account";
-const siteAccountCookie = "rabilink_site_session";
-const siteAccountSessionSeconds = 7 * 86400;
 
-function siteAccountSessionToken(req) {
-  const match = String(req.headers.cookie || "").match(/(?:^|;\s*)rabilink_site_session=([A-Za-z0-9_-]{43})(?:;|$)/);
-  return match?.[1];
-}
-
-function siteAccountCookieHeader(token = "") {
-  return `${siteAccountCookie}=${token}; Path=${siteAccountPath}; Secure; HttpOnly; SameSite=Strict; Max-Age=${token ? siteAccountSessionSeconds : 0}`;
-}
-
-function siteAccountWriteOrigin(req) {
-  // The Windows deployment binds Relay to loopback. Caddy owns its public HTTPS origin.
-  const host = String(req.headers.host || "");
-  const loopback = ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress);
-  const privateHttp = loopback && /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/.test(host);
-  return ((loopback && req.headers['x-forwarded-proto'] === 'https') || req.socket.encrypted || privateHttp)
-    && req.headers.origin === `${privateHttp ? 'http' : 'https'}://${host}`
-    && /^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || "");
-}
-
-function permitSiteAccountAuthentication(req, now) {
-  // One bounded budget covers the public endpoint. Load from outside the website
-  // cannot bypass it merely by supplying a different Origin or client address.
-  const key = req.socket.remoteAddress || "unknown";
-  for (const [address, entry] of siteAccountRate) {
-    if (entry.until <= now) siteAccountRate.delete(address);
-  }
-  const window = siteAccountRate.get(key) || { count: 0, until: now + 60000 };
-  if (window.count >= 48 || siteAccountRate.size >= 1024) return false;
-  window.count += 1;
-  siteAccountRate.set(key, window);
-  return true;
-}
-
-async function handleSiteAccount(req, url, res) {
-  const headers = { 'cache-control': 'no-store' };
-  const path = url.pathname.slice(siteAccountPath.length);
-  const token = siteAccountSessionToken(req);
-  const session = siteAccountSessions.get(token);
-  const now = Date.now();
-  const accountId = session?.expiresAt > now ? session.accountId : null;
-  if (session && !accountId) siteAccountSessions.delete(token);
-  const reply = (status, data, extra = {}) => sendJson(res, status, data, { ...headers, ...extra });
-  const fail = (status, code) => reply(status, { code });
-  try {
-    if (req.method === "POST" && !siteAccountWriteOrigin(req)) return fail(403, "SITE_ACCOUNT_ORIGIN");
-    if (!path && req.method === "GET") {
-      if (!accountId) return reply(200, { account: null });
-      return reply(200, { account: hostAccountService.readApplicationOwnerProfile(accountId).account });
-    }
-    if (!path && req.method === "POST") {
-      const body = await readBody(req, { maxBytes: 4096, label: "Website account" });
-      if (body?.action === "logout") {
-        siteAccountSessions.delete(token);
-        return reply(200, { account: null }, { 'set-cookie': siteAccountCookieHeader() });
-      }
-      if (!["login", "register"].includes(body?.action) || typeof body.username !== "string"
-        || typeof body.password !== "string" || !body.password || body.password.length > 256) {
-        return fail(400, "SITE_ACCOUNT_CREDENTIALS");
-      }
-      if (!permitSiteAccountAuthentication(req, now)) return reply(429, { code: "SITE_ACCOUNT_TRY_LATER" }, { 'retry-after': '60' });
-      for (const [key, current] of siteAccountSessions) {
-        if (current.expiresAt <= now) siteAccountSessions.delete(key);
-      }
-      if (siteAccountSessions.size >= 10000 && !accountId) return fail(503, "SITE_ACCOUNT_TRY_LATER");
-      const account = body.action === "register" ? createAccount(body) : loginAccount(body);
-      siteAccountSessions.delete(token);
-      const next = randomBytes(32).toString("base64url");
-      siteAccountSessions.set(next, { accountId: account.id, expiresAt: now + siteAccountSessionSeconds * 1000 });
-      return reply(200, { account: { id: account.id, username: account.username, nickname: account.nickname ?? null } },
-        { 'set-cookie': siteAccountCookieHeader(next) });
-    }
-    if (!["/profile", "/avatar"].includes(path) || !["GET", "POST"].includes(req.method)) {
-      return fail(404, "SITE_ACCOUNT_NOT_FOUND");
-    }
-    if (!accountId) return fail(401, "SITE_ACCOUNT_REQUIRED");
-    const field = path === "/profile" ? "nickname" : "avatar";
-    let result;
-    if (req.method === "POST") {
-      const body = await readBody(req, { maxBytes: field === "avatar" ? 176000 : 4096, label: "Website profile" });
-      if (typeof body?.[field] !== "string") return fail(400, "SITE_ACCOUNT_INPUT");
-      result = hostAccountService.updateApplicationOwnerProfile(accountId, { accountId: body.accountId, [field]: body[field] });
-    } else {
-      result = hostAccountService.readApplicationOwnerProfile(accountId);
-    }
-    const { id, username, nickname } = result.account;
-    return reply(200, field === "nickname" ? { accountId: id, username, nickname } : { accountId: id, avatar: result.avatar });
-  } catch (error) {
-    const status = Number(error.statusCode || 500);
-    if (status === 404 && accountId) {
-      siteAccountSessions.delete(token);
-      return !path && req.method === "GET"
-        ? reply(200, { account: null }, { 'set-cookie': siteAccountCookieHeader() })
-        : fail(401, "SITE_ACCOUNT_REQUIRED");
-    }
-    if (status >= 500) writeEvent("site_account_request_failed", { path, status });
-    const codes = { 400: "SITE_ACCOUNT_INPUT", 401: "SITE_ACCOUNT_CREDENTIALS", 409: "SITE_ACCOUNT_CONFLICT", 413: "SITE_ACCOUNT_INPUT" };
-    return fail(status, codes[status] || "SITE_ACCOUNT_TRY_LATER");
-  }
-}
 
 function hasEnabledRabiLinkApps() {
   return readAppStore().apps.some((app) => app.enabled !== false && app.token);
@@ -6170,9 +6066,6 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname.startsWith("/manage/api/")) {
       return await handleAdminApi(req, url, res);
-    }
-    if (url.pathname === siteAccountPath || url.pathname.startsWith(siteAccountPath + "/")) {
-      return await handleSiteAccount(req, url, res);
     }
     if (url.pathname === '/api/rabilink/host-account/avatar' && (req.method === 'GET' || req.method === 'POST')) {
       const body = req.method === 'POST' ? await readBody(req, { maxBytes: 176000, label: 'Host account avatar' }) : undefined;

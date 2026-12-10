@@ -106,10 +106,3 @@ h2 { font-size: clamp(1.85rem, 3.5vw, 3.05rem); line-height: 1.16; letter-spacin
   .features { gap: .65rem; }
   .product { gap: 1.25rem; }
 }
-
-.nav-controls { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; }
-#site-account:empty { display: none; }
-@media (max-width: 650px) {
-  .nav-controls { gap: .45rem; }
-  .nav:has(#site-account:not(:empty)) .nav-controls { flex: 1 1 100%; justify-content: space-between; }
-}
