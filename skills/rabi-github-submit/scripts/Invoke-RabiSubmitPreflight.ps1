@@ -546,7 +546,7 @@ if ($versionGateApplicable) {
         }
         $androidOwnedPath = @($androidRoots | Where-Object { $file.StartsWith("$($_.root)/", [StringComparison]::Ordinal) }).Count -gt 0
         $mobileOwnedPath = ($mobileIosOwned -and $file.StartsWith("$mobileIosRoot/", [StringComparison]::Ordinal)) -or
-            ($mobileAndroidOwned -and $mobileIosOwned -and ($file.StartsWith("$mobileRoot/shared/", [StringComparison]::Ordinal) -or
+            ($mobileAndroidOwned -and $mobileIosOwned -and ($file.StartsWith("$mobileRoot/shared/resources/", [StringComparison]::Ordinal) -or
                 $file -in @("$mobileRoot/.gitignore", "$mobileRoot/README.md", "$mobileRoot/README_en.md")))
         if ($applicationOwned -or $androidOwnedPath -or $mobileOwnedPath -or $file -in @('apps/README.md', 'apps/README_en.md')) { continue }
         if ($owned) { continue }

@@ -488,6 +488,9 @@ jobs:
         Invoke-Git $repo @('add', '.') | Out-Null
         $advanced = Invoke-Preflight $repo -Scope Staged
         Assert-True ($advanced.exitCode -eq 0 -and -not $advanced.report.versionGate.hostVersionRequired) "Shared mobile updates keep the Host version: $($advanced.text)"
+        Write-Utf8File (Join-Path $repo 'apps/rabi-mobile/shared/unowned.js') 'export const unmanaged = true;'
+        $unowned = Invoke-Preflight $repo
+        Assert-True ($unowned.report.versionGate.hostVersionRequired) 'Only the shared resource directory inherits mobile ownership.'
     }
 
     Invoke-Test "Web resource changes keep the Host version" {

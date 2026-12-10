@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.190 - 2026-12-10
 
+- Apply joint Android and iOS version checks to the unified mobile shared resource directory. Other code in the shared directory keeps its existing ownership checks.
+
 - Add the unified RabiLink mobile source candidate. Android 0.3.97-dev shares the conversation, chat, and Agent question pages, including verified retries of the original answer. iOS uses the same pages, with recording and attachments awaiting device acceptance.
 
 - rabi-dsh-context 0.1.7 fills in the model and working directory for native events from the same turn, while preserving values provided by the event.
