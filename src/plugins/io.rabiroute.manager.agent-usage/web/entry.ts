@@ -14,8 +14,7 @@ export function activate(api: WebTranslationModuleApi & {
       routeId: "global.agent-usage",
       rendererId: "builtin.web-page.agent-usage.v1",
       loader: () => import("./pages/AgentUsagePage.vue"),
-      paths: [{ path, title: "用量统计" }],
-      navigation: { resolvePath: () => path, allowedSlots: ["utility"], allowedIcons: ["mdi-chart-box-outline"] }
+      paths: [{ path, title: "用量统计" }]
     }]));
   }
   return () => { for (const dispose of disposers.reverse()) dispose(); };

@@ -17,14 +17,6 @@ export const activate = definePlugin({
         rendererId: "builtin.web-page.agent-usage.v1", slot: "route", hosts: ["web"], order: 72
       }
     });
-    context.contributions.register({
-      kind: "navigation", id: "agent-usage",
-      value: {
-        surface: "web.navigation", label, routeId: "global.agent-usage",
-        icon: "mdi-chart-box-outline", slot: "utility", hosts: ["web"], order: 72
-      }
-    });
-
     context.effects.add(async () => {
       const stateRoot = process.env.RABIROUTE_STATE_ROOT;
       const cacheDirectory = stateRoot && isAbsolute(stateRoot) ? join(stateRoot, "data", "agent-usage") : undefined;

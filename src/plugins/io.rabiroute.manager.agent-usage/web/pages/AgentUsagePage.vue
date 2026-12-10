@@ -17,6 +17,7 @@ type DeviceResult = {
 type ComputerRow = UsageRow & { deviceId: string; computer: string };
 
 const { locale } = useI18n();
+defineProps<{ embedded?: boolean }>();
 const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 const calendar = new Intl.DateTimeFormat("en-CA", {
   timeZone, year: "numeric", month: "2-digit", day: "2-digit"
@@ -221,7 +222,7 @@ onBeforeUnmount(clearRequest);
 </script>
 
 <template>
-  <main class="page-shell usage-page">
+  <main class="usage-page" :class="{ 'page-shell': !embedded }">
     <section class="usage-panel usage-filters" :aria-label="t('查询')">
       <form class="range-form" @submit.prevent="applyRange">
         <v-text-field v-model="from" type="date" :label="t('起始日期')" density="compact" variant="outlined" hide-details />
@@ -331,6 +332,7 @@ onBeforeUnmount(clearRequest);
 
 <style scoped>
 .usage-page { display: grid; gap: 16px; padding-block: 24px 36px; }
+.usage-page:not(.page-shell) { padding: 0; }
 .section-title, .filter-footer, .usage-coverage summary {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
 }
