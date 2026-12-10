@@ -6,6 +6,8 @@ Open **Usage statistics** in the Rabi sidebar. Apply a date range, then filter b
 
 The collector reads reported usage from local Codex, DeepSeek Harness, WorkBuddy, CodeBuddy, Claude Code, and OpenCode sessions. Missing model attribution is displayed as **Model unreported**. Total tokens are input plus output. Input includes cache reads and separately reported cache writes. Providers own subscription quotas and invoices.
 
+The page also reads the Model Services call ledger on each computer. The Agent or service filter can show these calls on their own. Call IDs prevent duplicate totals, and input without reported cache attribution is shown separately.
+
 Each full Rabi host runs its own collector. WebGUI queries hosts through the configured Manager connections. Coverage identifies offline hosts, missing collectors, lightweight nodes and unavailable log sources. The browser receives daily aggregates by agent and model.
 
 `GET /api/agent-usage/snapshot` accepts inclusive `from` and `to` dates (YYYY-MM-DD) and an IANA `timeZone`. The endpoint returns usage and source coverage for the current Manager’s computer. The initial response may be `collecting`. The process caches parsed records and rereads files whose contents or requested coverage have changed.

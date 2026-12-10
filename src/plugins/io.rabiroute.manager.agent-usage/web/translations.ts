@@ -1,8 +1,10 @@
 export const pluginTranslations = {
   en: {
-    "用量统计": "Usage statistics", "跨设备用量来自各电脑的 Agent 日志。": "Usage is collected from Agent logs on each computer.",
+    "用量统计": "Usage statistics",
+    "全部 Agent 和服务": "All agents and services", "Agent 或服务": "Agent or service", "Rabi 模型服务": "Rabi Model Services",
+    "输入 Token 缺少缓存记录": "input tokens without cache attribution", "次模型调用未报告 Token": "model calls without reported tokens",
     "起始日期": "Start date", "结束日期": "End date", "近 7 天": "Last 7 days", "近 30 天": "Last 30 days",
-    "查询": "Apply", "刷新": "Refresh", "全部电脑": "All computers", "全部 Agent": "All agents",
+    "查询": "Apply", "刷新用量": "Refresh usage", "全部电脑": "All computers", "全部 Agent": "All agents",
     "全部模型": "All models", "模型未记录": "Model unreported", "今天的数据持续更新": "Today’s totals continue to change",
     "总 Token": "Total tokens", "未命中缓存输入": "Uncached input", "缓存输入": "Cached input",
     "输出 Token": "Output tokens", "请求": "Requests", "日均 Token": "Average per day",
@@ -19,9 +21,11 @@ export const pluginTranslations = {
     "本机": "This computer", "暂无采集器": "Collector unavailable"
   },
   ja: {
-    "用量统计": "使用量統計", "跨设备用量来自各电脑的 Agent 日志。": "各 PC のエージェントログから使用量を集計します。",
+    "用量统计": "使用量統計",
+    "全部 Agent 和服务": "すべてのエージェントとサービス", "Agent 或服务": "エージェントまたはサービス", "Rabi 模型服务": "Rabi モデルサービス",
+    "输入 Token 缺少缓存记录": "キャッシュ情報のない入力トークン", "次模型调用未报告 Token": "件のモデル呼び出しでトークンが未報告",
     "起始日期": "開始日", "结束日期": "終了日", "近 7 天": "過去7日間", "近 30 天": "過去30日間",
-    "查询": "適用", "刷新": "更新", "全部电脑": "すべての PC", "全部 Agent": "すべてのエージェント",
+    "查询": "適用", "刷新用量": "使用量を更新", "全部电脑": "すべての PC", "全部 Agent": "すべてのエージェント",
     "全部模型": "すべてのモデル", "模型未记录": "モデル記録なし", "今天的数据持续更新": "本日の使用量は随時更新されます",
     "总 Token": "合計トークン", "未命中缓存输入": "キャッシュ未使用の入力", "缓存输入": "キャッシュ済み入力",
     "输出 Token": "出力トークン", "请求": "リクエスト", "日均 Token": "日平均トークン",

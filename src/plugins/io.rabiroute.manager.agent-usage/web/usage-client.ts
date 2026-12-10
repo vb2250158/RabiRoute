@@ -1,7 +1,7 @@
 import { peerManagerPath } from "../../../../ribiwebgui/src/peerManagerTarget";
 
 export const DAY_MS = 86400000;
-export type Counts = { input: number; cached: number; output: number; cacheWrite: number; requests: number };
+export type Counts = { input: number; cached: number; output: number; cacheWrite: number; requests: number; unknownCacheInput?: number };
 export type UsageRow = Counts & { day: string; agent: string; model: string };
 export type SourceCoverage = {
   agent: string; failed: number; invalid: number; state: "ready" | "empty" | "missing" | "partial" | "unsupported";
@@ -55,12 +55,14 @@ export function rangeLength({ from, to }: DateRange) {
 }
 
 export const emptyCounts = (): Counts => ({ input: 0, cached: 0, output: 0, cacheWrite: 0, requests: 0 });
+export const uncachedInput = (row: Counts) => row.input - row.cached - (row.unknownCacheInput ?? 0);
 export function addCounts(total: Counts, row: Counts) {
   total.input += row.input;
   total.cached += row.cached;
   total.output += row.output;
   total.cacheWrite += row.cacheWrite;
   total.requests += row.requests;
+  total.unknownCacheInput = (total.unknownCacheInput ?? 0) + (row.unknownCacheInput ?? 0);
   return total;
 }
 
@@ -70,9 +72,10 @@ const csvCell = (value: string | number) => {
 };
 
 export function downloadUsageCsv(rows: (UsageRow & { computer: string })[], fileName: string) {
-  const lines: (string | number)[][] = [["date", "computer", "agent", "model", "total_tokens", "input_tokens", "cached_input_tokens", "output_tokens", "cache_write_tokens", "requests"]];
+  const lines: (string | number)[][] = [["date", "computer", "agent_or_service", "model", "total_tokens", "input_tokens", "cached_input_tokens", "known_uncached_input_tokens", "input_tokens_with_unknown_cache", "output_tokens", "cache_write_tokens", "requests"]];
   for (const row of rows) {
-    lines.push([row.day, row.computer, row.agent, row.model, row.input + row.output, row.input, row.cached, row.output, row.cacheWrite, row.requests]);
+    lines.push([row.day, row.computer, row.agent, row.model, row.input + row.output, row.input, row.cached,
+      uncachedInput(row), row.unknownCacheInput ?? 0, row.output, row.cacheWrite, row.requests]);
   }
   const uri = URL.createObjectURL(new Blob(["\uFEFF", lines.map(line => line.map(csvCell).join(",")).join("\r\n")], { type: "text/csv;charset=utf-8" }));
   const link = document.createElement("a");

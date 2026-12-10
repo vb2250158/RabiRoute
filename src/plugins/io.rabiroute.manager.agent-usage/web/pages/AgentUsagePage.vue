@@ -2,8 +2,9 @@
 import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from "vue";
 import { translateText as t, useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 import UsageTrendChart from "./UsageTrendChart.vue";
+import { readModelUsage, uniqueModelCalls, type ModelUsageResult } from "../model-service-usage";
 import {
-  addCounts, downloadUsageCsv, emptyCounts, rangeLength, readDevices, readSnapshot, shiftDay,
+  addCounts, downloadUsageCsv, emptyCounts, rangeLength, readDevices, readSnapshot, shiftDay, uncachedInput,
   type Counts, type DateRange, type UsageDevice, type UsageRow, type UsageSnapshot
 } from "../usage-client";
 
@@ -11,6 +12,7 @@ type DeviceResult = {
   device: UsageDevice;
   state: UsageSnapshot["state"] | "offline" | "unsupported" | "uninstalled";
   snapshot?: UsageSnapshot;
+  modelUsage?: ModelUsageResult;
 };
 type ComputerRow = UsageRow & { deviceId: string; computer: string };
 
@@ -43,8 +45,13 @@ const exact = (value: number) => new Intl.NumberFormat(locale.value).format(valu
 const compact = (value: number) => new Intl.NumberFormat(locale.value, { notation: "compact", maximumFractionDigits: 2 }).format(value);
 const clock = (value: string) => new Intl.DateTimeFormat(locale.value, { dateStyle: "short", timeStyle: "short", timeZone }).format(new Date(value));
 const dayCount = computed(() => rangeLength(range.value));
-const availableRows = computed<ComputerRow[]>(() => results.value.flatMap(({ device, snapshot }) =>
-  (snapshot?.rows ?? []).map(row => ({ ...row, deviceId: device.id, computer: deviceTitle(device) }))));
+const availableRows = computed<ComputerRow[]>(() => {
+  const agents = results.value.flatMap(({ device, snapshot }) => (snapshot?.rows ?? [])
+    .map(row => ({ ...row, deviceId: device.id, computer: deviceTitle(device) })));
+  const modelCalls = uniqueModelCalls(results.value.flatMap(({ device, modelUsage }) => (modelUsage?.rows ?? [])
+    .map(row => ({ ...row, deviceId: device.id, computer: deviceTitle(device) }))));
+  return [...agents, ...modelCalls];
+});
 const byDevice = computed(() => availableRows.value.filter(row => !deviceFilter.value || row.deviceId === deviceFilter.value));
 const byAgent = computed(() => byDevice.value.filter(row => !agentFilter.value || row.agent === agentFilter.value));
 const filtered = computed(() => byAgent.value.filter(row => !modelFilter.value || (row.model || "\u0000") === modelFilter.value));
@@ -53,8 +60,8 @@ const totals = computed(() => dayFiltered.value.reduce(addCounts, emptyCounts())
 
 const devices = computed(() => [{ title: t("全部电脑"), value: "" }, ...results.value.map(({ device }) =>
   ({ title: deviceTitle(device), value: device.id }))]);
-const agents = computed(() => [{ title: t("全部 Agent"), value: "" },
-  ...[...new Set(byDevice.value.map(row => row.agent))].sort().map(agent => ({ title: agent, value: agent }))]);
+const agents = computed(() => [{ title: t("全部 Agent 和服务"), value: "" },
+  ...[...new Set(byDevice.value.map(row => row.agent))].sort().map(agent => ({ title: t(agent), value: agent }))]);
 const models = computed(() => [{ title: t("全部模型"), value: "" },
   ...[...new Set(byAgent.value.map(row => row.model))].sort().map(model => ({ title: labelModel(model), value: model || "\u0000" }))]);
 
@@ -82,10 +89,12 @@ const detailRows = computed(() => {
 });
 const pageCount = computed(() => Math.max(1, Math.ceil(detailRows.value.length / pageSize)));
 const visibleRows = computed(() => detailRows.value.slice((page.value - 1) * pageSize, page.value * pageSize));
-const successful = computed(() => results.value.filter(result => result.snapshot?.indexedAt).length);
+const successful = computed(() => results.value.filter(result => result.snapshot?.indexedAt ||
+  result.modelUsage?.state === "ready" || result.modelUsage?.rows.length).length);
 const collecting = computed(() => loading.value || results.value.some(result => result.state === "collecting" || result.snapshot?.refreshing));
 const hasGaps = computed(() => directoryError.value || results.value.some(result =>
   ["offline", "unsupported", "uninstalled", "unavailable"].includes(result.state) ||
+  (result.modelUsage && (result.modelUsage.state !== "ready" || result.modelUsage.unreported > 0)) ||
   result.snapshot?.sources.some(source => source.state === "partial" || source.state === "unsupported")));
 
 const statusText = (status: string) => ({
@@ -127,9 +136,9 @@ async function refresh(readDirectory = true) {
     const previous = new Map(results.value.map(result => [result.device.id, result]));
     results.value = devices.map(device => {
       const saved = previous.get(device.id);
-      if (device.status === "offline") return { device, state: "offline", snapshot: saved?.snapshot };
+      if (device.status === "offline") return { device, state: "offline", snapshot: saved?.snapshot, modelUsage: saved?.modelUsage };
       if (device.kind === "node") return { device, state: "unsupported" };
-      return { device, state: "collecting", snapshot: saved?.snapshot };
+      return { device, state: "collecting", snapshot: saved?.snapshot, modelUsage: saved?.modelUsage };
     });
     const indices = results.value.map((_, index) => index).filter(index => {
       const result = results.value[index];
@@ -149,12 +158,18 @@ async function refresh(readDirectory = true) {
     await Promise.all(Array.from({ length: Math.min(4, indices.length) }, async () => {
       for (let index = indices.shift(); index !== undefined && !signal.aborted; index = indices.shift()) {
         const device = devices[index];
-        const reply = await readSnapshot(device, range.value, timeZone, signal);
-        if (signal.aborted) return;
-        results.value[index] = {
-          device, state: reply.state,
-          snapshot: reply.snapshot?.indexedAt ? reply.snapshot : previous.get(device.id)?.snapshot
-        };
+        const agentRead = readSnapshot(device, range.value, timeZone, signal).then(reply => {
+          if (signal.aborted) return;
+          results.value[index] = {
+            ...results.value[index], state: reply.state,
+            snapshot: reply.snapshot?.indexedAt ? reply.snapshot : previous.get(device.id)?.snapshot
+          };
+        });
+        const modelRead = readDirectory || !previous.get(device.id)?.modelUsage
+          ? readModelUsage(device, range.value, timeZone, signal).then(modelUsage => {
+            if (!signal.aborted) results.value[index] = { ...results.value[index], modelUsage };
+          }) : undefined;
+        await Promise.all([agentRead, modelRead]);
       }
     }));
     if (!signal.aborted && results.value.some(result => result.state === "collecting" || result.snapshot?.refreshing)) {
@@ -200,14 +215,6 @@ onBeforeUnmount(clearRequest);
 
 <template>
   <main class="page-shell usage-page">
-    <header class="usage-header">
-      <div>
-        <h1>{{ t("用量统计") }}</h1>
-        <p>{{ t("跨设备用量来自各电脑的 Agent 日志。") }}</p>
-      </div>
-      <v-btn variant="outlined" prepend-icon="mdi-refresh" :loading="loading" @click="refresh()">{{ t("刷新") }}</v-btn>
-    </header>
-
     <section class="usage-panel usage-filters" :aria-label="t('查询')">
       <form class="range-form" @submit.prevent="applyRange">
         <v-text-field v-model="from" type="date" :label="t('起始日期')" density="compact" variant="outlined" hide-details />
@@ -216,13 +223,15 @@ onBeforeUnmount(clearRequest);
         <div class="date-presets">
           <v-btn variant="tonal" size="small" @click="preset(7)">{{ t("近 7 天") }}</v-btn>
           <v-btn variant="tonal" size="small" @click="preset(30)">{{ t("近 30 天") }}</v-btn>
+          <v-btn icon="mdi-refresh" size="small" variant="text" :loading="loading"
+            :aria-label="t('刷新用量')" :title="t('刷新用量')" @click="refresh()" />
         </div>
       </form>
       <p v-if="dateError" role="alert" class="usage-note">{{ t("最多查询 90 天，请检查起止日期。") }}</p>
       <div class="dimension-filters">
         <v-autocomplete v-model="deviceFilter" :items="devices" :label="t('电脑')" variant="outlined" density="compact" hide-details
           @update:model-value="agentFilter = ''; modelFilter = ''" />
-        <v-autocomplete v-model="agentFilter" :items="agents" label="Agent" variant="outlined" density="compact" hide-details
+        <v-autocomplete v-model="agentFilter" :items="agents" :label="t('Agent 或服务')" variant="outlined" density="compact" hide-details
           @update:model-value="modelFilter = ''" />
         <v-autocomplete :model-value="modelFilter" :items="models" :label="t('模型')" variant="outlined" density="compact" hide-details
           @update:model-value="normalizeModelFilter" />
@@ -246,8 +255,9 @@ onBeforeUnmount(clearRequest);
         <small v-if="successful">{{ t("日均 Token") }} {{ compact(Math.round(total(totals) / (chosenDay ? 1 : dayCount))) }}</small>
       </div>
       <div class="usage-panel metric"><div>{{ t("缓存输入") }}</div><strong :title="exact(totals.cached)">{{ successful ? compact(totals.cached) : "—" }}</strong>
-        <small v-if="totals.input">{{ new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 1 }).format(totals.cached / totals.input) }}</small></div>
-      <div class="usage-panel metric"><div>{{ t("未命中缓存输入") }}</div><strong :title="exact(totals.input - totals.cached)">{{ successful ? compact(totals.input - totals.cached) : "—" }}</strong></div>
+        <small v-if="totals.input > (totals.unknownCacheInput ?? 0)">{{ new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 1 }).format(totals.cached / (totals.input - (totals.unknownCacheInput ?? 0))) }}</small></div>
+      <div class="usage-panel metric"><div>{{ t("未命中缓存输入") }}</div><strong :title="exact(uncachedInput(totals))">{{ successful ? compact(uncachedInput(totals)) : "—" }}</strong>
+        <small v-if="totals.unknownCacheInput">{{ compact(totals.unknownCacheInput) }} {{ t("输入 Token 缺少缓存记录") }}</small></div>
       <div class="usage-panel metric"><div>{{ t("输出 Token") }}</div><strong :title="exact(totals.output)">{{ successful ? compact(totals.output) : "—" }}</strong>
         <small v-if="successful">{{ exact(totals.requests) }} {{ t("请求") }}</small></div>
     </section>
@@ -272,12 +282,12 @@ onBeforeUnmount(clearRequest);
       <p v-if="!detailRows.length" class="usage-note">{{ t(collecting ? "正在读取电脑和日志" : "暂无匹配用量") }}</p>
       <div v-else class="table-scroll">
         <table class="usage-table">
-          <thead><tr><th>{{ t("电脑") }}</th><th>Agent</th><th>{{ t("模型") }}</th><th>{{ t("总 Token") }}</th>
+          <thead><tr><th>{{ t("电脑") }}</th><th>{{ t("Agent 或服务") }}</th><th>{{ t("模型") }}</th><th>{{ t("总 Token") }}</th>
             <th>{{ t("缓存输入") }}</th><th>{{ t("未命中缓存输入") }}</th><th>{{ t("输出 Token") }}</th><th>{{ t("请求") }}</th></tr></thead>
           <tbody><tr v-for="[key, row] in visibleRows" :key="key">
-            <td>{{ row.computer }}</td><td>{{ row.agent }}</td><td>{{ labelModel(row.model) }}</td>
+            <td>{{ row.computer }}</td><td>{{ t(row.agent) }}</td><td>{{ labelModel(row.model) }}</td>
             <td><strong>{{ exact(total(row)) }}</strong></td><td>{{ exact(row.cached) }}</td>
-            <td>{{ exact(row.input - row.cached) }}</td><td>{{ exact(row.output) }}</td><td>{{ exact(row.requests) }}</td>
+            <td>{{ exact(uncachedInput(row)) }}</td><td>{{ exact(row.output) }}</td><td>{{ exact(row.requests) }}</td>
           </tr></tbody>
         </table>
       </div>
@@ -297,8 +307,12 @@ onBeforeUnmount(clearRequest);
           <small v-if="result.snapshot?.indexedAt">{{ clock(result.snapshot.indexedAt) }}</small>
         </div>
         <span>{{ statusText(result.state) }}</span>
-        <ul v-if="result.snapshot?.sources.length" class="coverage-sources">
-          <li v-for="source in result.snapshot.sources" :key="source.agent">
+        <ul v-if="result.snapshot?.sources.length || result.modelUsage" class="coverage-sources">
+          <li v-if="result.modelUsage">
+            <span>{{ t("Rabi 模型服务") }}</span> <span>{{ statusText(result.modelUsage.state) }}</span>
+            <span v-if="result.modelUsage.unreported"> · {{ result.modelUsage.unreported }} {{ t("次模型调用未报告 Token") }}</span>
+          </li>
+          <li v-for="source in result.snapshot?.sources ?? []" :key="source.agent">
             <span>{{ source.agent }}</span> <span>{{ source.state === "unsupported" ? t("暂无采集器") : statusText(source.state) }}</span>
           </li>
         </ul>
@@ -310,19 +324,17 @@ onBeforeUnmount(clearRequest);
 
 <style scoped>
 .usage-page { display: grid; gap: 16px; padding-block: 24px 36px; }
-.usage-header, .section-title, .filter-footer, .usage-coverage summary {
+.section-title, .filter-footer, .usage-coverage summary {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
 }
-.usage-header h1 { margin: 0; font-size: clamp(1.5rem, 2.5vw, 2rem); font-weight: 650; }
-.usage-header p, .usage-footnote, .usage-note, .filter-footer, .metric small, .coverage-row small { color: var(--rr-muted); }
-.usage-header p { margin-top: 4px; }
+.usage-footnote, .usage-note, .filter-footer, .metric small, .coverage-row small { color: var(--rr-muted); }
 .usage-panel {
   min-width: 0; padding: 18px; background: var(--rr-surface); color: var(--rr-text);
   border: 1px solid var(--rr-border); border-radius: var(--rr-radius-l);
 }
 .usage-filters { display: grid; gap: 12px; }
 .range-form { display: grid; grid-template-columns: minmax(140px, 1fr) minmax(140px, 1fr) auto auto; gap: 10px; align-items: center; }
-.date-presets { display: flex; flex-wrap: wrap; gap: 8px; }
+.date-presets { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .dimension-filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .filter-footer, .usage-footnote, .metric small, .coverage-row small { font-size: .82rem; }
 .usage-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
@@ -344,5 +356,5 @@ onBeforeUnmount(clearRequest);
 @media (max-width: 800px) { .usage-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .range-form { grid-template-columns: 1fr 1fr auto; } .date-presets { grid-column: 1 / -1; } }
 @media (max-width: 520px) { .usage-panel { padding: 12px; } .dimension-filters { grid-template-columns: 1fr; }
-  .range-form { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .usage-header { align-items: start; } }
+  .range-form { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
 </style>

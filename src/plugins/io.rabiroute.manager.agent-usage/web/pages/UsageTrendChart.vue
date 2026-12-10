@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { translateText as t, useI18n } from "../../../../../ribiwebgui/src/i18n/index";
-import type { Counts } from "../usage-client";
+import { uncachedInput, type Counts } from "../usage-client";
 
 const props = defineProps<{ days: (Counts & { day: string })[]; selected: string }>();
 const emit = defineEmits<{ select: [day: string] }>();
@@ -10,7 +10,7 @@ const { locale } = useI18n();
 const metrics = [
   { id: "total", label: "总 Token", value: (day: Counts) => day.input + day.output },
   { id: "cached", label: "缓存输入", value: (day: Counts) => day.cached },
-  { id: "uncached", label: "未命中缓存输入", value: (day: Counts) => day.input - day.cached },
+  { id: "uncached", label: "未命中缓存输入", value: uncachedInput },
   { id: "output", label: "输出 Token", value: (day: Counts) => day.output },
   { id: "requests", label: "请求", value: (day: Counts) => day.requests }
 ] as const;
