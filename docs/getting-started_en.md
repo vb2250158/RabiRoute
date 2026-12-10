@@ -10,7 +10,7 @@ For an agent-assisted installation or update, ask it to follow the remote reposi
 
 ## Install on Windows
 
-1. [Windows installer](https://vb2250158.github.io/RabiRoute/#windows-download) — Download and run Setup. If the link opens the GitHub release, choose `RabiRoute-<version>-windows-x64-setup.exe` under **Assets**.
+1. [Windows installer](https://rabiroute.cottongame.com/#windows-download) — Download and run Setup. If the link opens the GitHub release, choose `RabiRoute-<version>-windows-x64-setup.exe` under **Assets**.
 2. Open **RabiRoute** from the Windows Start menu.
 3. Right-click the RabiRoute icon in the notification area and choose **Open RabiRoute WebGUI** (打开 RabiRoute WebGUI). Expand the hidden icons if needed.
 

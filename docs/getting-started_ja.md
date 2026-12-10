@@ -10,7 +10,7 @@ Agent に依頼する場合は、このコンピューターでリモートリ�
 
 ## Windows にインストールする
 
-1. [Windows インストーラー](https://vb2250158.github.io/RabiRoute/#windows-download) — セットアップをダウンロードして実行します。GitHub のリリースページが開いた場合は、**Assets** の `RabiRoute-<バージョン>-windows-x64-setup.exe` を選びます。
+1. [Windows インストーラー](https://rabiroute.cottongame.com/#windows-download) — セットアップをダウンロードして実行します。GitHub のリリースページが開いた場合は、**Assets** の `RabiRoute-<バージョン>-windows-x64-setup.exe` を選びます。
 2. Windows のスタートメニューから **RabiRoute** を開きます。
 3. 通知領域の RabiRoute アイコンを右クリックし、**RabiRoute WebGUI を開く**（打开 RabiRoute WebGUI）を選びます。アイコンが見当たらない場合は、隠れているインジケーターを表示します。
 

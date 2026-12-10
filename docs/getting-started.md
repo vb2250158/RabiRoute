@@ -10,7 +10,7 @@
 
 ## Windows 安装包
 
-1. [Windows 安装包](https://vb2250158.github.io/RabiRoute/#windows-download) — 点击下载并运行安装向导。若打开 GitHub 发布页，在 **Assets** 选择 `RabiRoute-<版本号>-windows-x64-setup.exe`。
+1. [Windows 安装包](https://rabiroute.cottongame.com/#windows-download) — 点击下载并运行安装向导。若打开 GitHub 发布页，在 **Assets** 选择 `RabiRoute-<版本号>-windows-x64-setup.exe`。
 2. 从 Windows 开始菜单打开 **RabiRoute**。
 3. 在任务栏通知区域右键点击 RabiRoute 图标，选择 **打开 RabiRoute WebGUI**。如果图标被折叠，先展开隐藏图标。
 

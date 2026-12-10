@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.190 - 2026-12-10
 
+- The RabiRoute website follows the browser's language preferences for Simplified Chinese, English, and Japanese and offers Windows downloads. It shares the refreshed account interface, display name, and avatar with PC Web.
+
 - Usage Statistics (`io.rabiroute.manager.agent-usage`) 0.1.3 adds a sidebar page with daily line charts, collection coverage, and CSV export. Filter locally recorded token and request counts by computer, agent, model, and date.
 
 - Core Manager (`io.rabiroute.manager.core`) 0.1.148 shows automation rules that deliver to the primary Agent as an input on role cards. The input icon is dimmed when all matching rules for the route are paused.

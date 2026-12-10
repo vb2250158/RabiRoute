@@ -42,6 +42,12 @@ When disk space is limited, use `-ReusePrivateStateBackup code-YYYYMMDD-HHMMSS` 
 
 The bundle includes `rollback-rabilink-relay.ps1 -Root <service-directory> -BackupRoot <that backups/code-... snapshot>`. It verifies snapshot hashes before restoring original code and scheduled tasks and removing files introduced by that deployment. Live data created after deployment is preserved. Private data snapshots support separate investigation and explicitly authorized data recovery, never automatic code rollback. Recheck local/public `/health`, original account/task IDs and connection directories afterward.
 
+## Website and accounts
+
+Caddy serves the [official website](https://rabiroute.cottongame.com/) as a static page. The browser selects Simplified Chinese, English, or Japanese from its language preferences. Visitors can override the selection. Windows downloads follow the latest stable GitHub release and use the verified release assets linked in the page if discovery is unavailable.
+
+The website and PC Web share the account component, account records, and profiles. The website uses a separate HTTPS browser cookie at `/api/rabilink/site-account`. Sign-in, registration, and sign-out submit an `action` to that path. Read or update the display name and avatar under `/profile` and `/avatar`. Website sign-out ends the browser session. PC connections and the `/manage` console keep their existing sessions.
+
 ## Connection metadata
 
 Android Messages reads the signed-in profile from `GET /api/rabilink/mobile/account`. The request uses the application credential in `X-RabiLink-Token`. Relay resolves its owner and returns the account ID, username, nickname, status, and optional 160 × 160 PNG avatar (Base64). `PATCH /api/rabilink/mobile/account/status` uses the same credential to save the account's status. Send `online`, `away`, `busy`, or `do-not-disturb` in the `status` field. Relay returns the account ID and the saved status. The default is Online.
