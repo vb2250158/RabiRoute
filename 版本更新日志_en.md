@@ -12,6 +12,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.190 - 2026-12-10
 
+- Core Manager (`io.rabiroute.manager.core`) 0.1.154 aligns the heights and headings of role cards across enabled, disabled and unconfigured routes.
+
 - Voice Assistant 1.1.88 handles temporary Speech service unavailability during plugin switches so the Manager remains running. Workbench can still read the authorized web search service catalog.
 
 - Core Manager (`io.rabiroute.manager.core`) 0.1.153 makes the route summary on role cards more compact and moves the disabled status beside the role name. Hover to see full Agent names and automation rules.

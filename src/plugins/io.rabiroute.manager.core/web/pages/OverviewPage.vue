@@ -461,6 +461,7 @@ async function deleteGateway(gateway: GatewayDefinition): Promise<void> {
 .route-card-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: 1fr;
   gap: 14px;
 }
 
@@ -512,7 +513,7 @@ async function deleteGateway(gateway: GatewayDefinition): Promise<void> {
   display: flex;
   flex-direction: column;
   gap: 7px;
-  min-height: 62px;
+  min-height: 94px;
   padding: 12px 14px !important;
   transition: border-color var(--rr-duration-base, .2s) ease, box-shadow var(--rr-duration-base, .2s) ease;
 }
@@ -523,6 +524,7 @@ async function deleteGateway(gateway: GatewayDefinition): Promise<void> {
 
 .route-card-head {
   gap: 8px;
+  min-height: 40px;
 }
 
 .route-card-identity {
