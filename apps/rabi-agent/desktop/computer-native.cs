@@ -73,7 +73,7 @@ public static class RabiComputer {
     [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(Point point,uint flags);
     [DllImport("shcore.dll")] static extern int GetDpiForMonitor(IntPtr monitor,int kind,out uint x,out uint y);
 
-    static long physicalInputEpoch,physicalMouseEpoch,physicalKeyboardEpoch,activePhysicalEpoch,activeMouseEpoch,activeKeyboardEpoch,activeDeadlineUtcMs,batchGeneration;
+    static long physicalInputEpoch,physicalMouseEpoch,physicalKeyboardEpoch,activePhysicalEpoch,activeMouseEpoch,activeKeyboardEpoch,activeDeadlineUtcMs,batchGeneration,foregroundInputEpoch;
     static volatile bool sharedControl,activeSharedInput,activePointerInput,activeKeyboardInput,activeRequiresForeground;
     static readonly int[] physicalHeld=new int[256];
     static string presentationPhase="ready",presentationRequestId;static bool nativeBarMode=true;
@@ -138,7 +138,15 @@ public static class RabiComputer {
     // Owned by the UI thread. A result can arrive before a detached row is first painted.
     class AgentPresentation { public string label,icon;public long expires; }
     static readonly Dictionary<string,AgentPresentation> agentPresentations=new Dictionary<string,AgentPresentation>();
-    class Frame : IDisposable { public string id;public Bitmap bitmap;public Rectangle bounds;public Dictionary<string,object> source;public DateTime created;public bool shared;public Dictionary<string,Size> imageItems=new Dictionary<string,Size>(); public void Dispose(){if(!shared)bitmap.Dispose();} }
+    class Frame : IDisposable { public string id;public Bitmap bitmap;public Rectangle bounds;public Dictionary<string,object> source;public DateTime created;public long physicalEpoch,foregroundEpoch;public bool shared;public Dictionary<string,Size> imageItems=new Dictionary<string,Size>(); public void Dispose(){if(!shared)bitmap.Dispose();} }
+    sealed class StaleInputSource : Exception {
+        public readonly Dictionary<string,object> observationScope;
+        public StaleInputSource(string reason,Dictionary<string,object> source) : base(reason) {
+            if(!source.ContainsKey("scope"))return;
+            observationScope=CaptureSpec(new Dictionary<string,object>{{"source",source}});
+            observationScope.Remove("layoutRevision");
+        }
+    }
     class Tracking { public string id,layerId,sourceKey;public int version,targetCount;public long created=Stopwatch.GetTimestamp();public double lastCostMs;public object engine;public MethodInfo step;public Dictionary<string,object> request,status;public volatile bool stopped;public volatile bool inFlight;public volatile bool initialized;public bool finalized;public string stopReason;public Dictionary<string,object> pendingSettings;public DateTime? expires;public double rate;public long due; }
     static object Get(Dictionary<string,object> value,string key,object fallback=null){object result;return value!=null&&value.TryGetValue(key,out result)?result:fallback;}
     static string Str(Dictionary<string,object> value,string key,string fallback=""){return Convert.ToString(Get(value,key,fallback));}
@@ -358,7 +366,22 @@ public static class RabiComputer {
             if(key==0)throw new ArgumentException("The exit shortcut needs a non-modifier key.");exitKey=key;physicalExitPending=false;hotkeyRegistered=RegisterHotKey(bar.Handle,1,modifiers|0x4000,key);if(!hotkeyRegistered)hotkeyError=new Win32Exception(Marshal.GetLastWin32Error()).Message;
         }catch(Exception error){hotkeyError=error.Message;}
     }
-    static uint Inject(Input value,bool cleanup=false){lock(stateLock){if(!cleanup)CheckInput(activeInputSession,activeInputRequest);uint count=SendInput(1,new[]{value},Marshal.SizeOf(typeof(Input)));if(count!=1)throw new InvalidOperationException("SendInput inserted "+count+" of 1 events. The target desktop or OS integrity level may block injection.");return count;}}
+    const uint AbsoluteVirtualMouseMove=0x0001|0x8000|0x4000;
+    static void RecordForegroundInput(Input value,bool cleanup){
+        // Cursor return runs after captureAfter. It only restores the pointer, so
+        // it must not invalidate the just-captured source for the next batch.
+        if(!cleanup||value.type!=0||value.value.mouse.flags!=AbsoluteVirtualMouseMove)
+            Interlocked.Increment(ref foregroundInputEpoch);
+    }
+    static uint Inject(Input value,bool cleanup=false){
+        lock(stateLock){
+            if(!cleanup)CheckInput(activeInputSession,activeInputRequest);
+            uint count=SendInput(1,new[]{value},Marshal.SizeOf(typeof(Input)));
+            if(count!=1)throw new InvalidOperationException("SendInput inserted "+count+" of 1 events. The target desktop or OS integrity level may block injection.");
+            RecordForegroundInput(value,cleanup);
+            return count;
+        }
+    }
     static uint Key(ushort key,ushort scan,uint flags,bool cleanup=false){return Inject(new Input{type=1,value=new InputUnion{key=new KeyInput{key=key,scan=scan,flags=flags,extra=injectionMarker}}},cleanup);}
     static uint Mouse(int x,int y,uint flags,uint data=0,bool cleanup=false){return Inject(new Input{type=0,value=new InputUnion{mouse=new MouseInput{x=x,y=y,flags=flags,data=data,extra=injectionMarker}}},cleanup);}
     static int MouseVirtualKey(uint up){return up==16?2:up==64?4:1;}
@@ -409,24 +432,41 @@ public static class RabiComputer {
     static bool IsCaptureSourceReference(Dictionary<string,object> source){
         return Str(source,"frameId")!=""&&Str(source,"imageItemId")!=""&&source.Count==(source.ContainsKey("imageView")?3:2);
     }
-    static Dictionary<string,object> ValidateSource(Dictionary<string,object> request,Dictionary<string,object> source,bool reference=false){
+    static Dictionary<string,object> ValidateSource(Dictionary<string,object> request,Dictionary<string,object> source,bool reference=false,bool requireFresh=false){
         string target=Str(request,"instanceId");
         if(target!=""&&Str(source,"instanceId")!=""&&Str(source,"instanceId")!=target)throw new InvalidOperationException("The source belongs to a different computer instance.");
-        string layout=Str(source,"layoutRevision");if(layout!=""&&layout!=LayoutRevision())throw new InvalidOperationException("The source display layout changed; observe again.");
+        string layout=Str(source,"layoutRevision");if(layout!=""&&layout!=LayoutRevision()){
+            if(requireFresh)throw new StaleInputSource("The source display layout changed; observe again.",source);
+            throw new InvalidOperationException("The source display layout changed; observe again.");
+        }
         string frameId=Str(source,"frameId");if(frameId==""){if(source.ContainsKey("imageView"))throw new ArgumentException("imageView requires a cached capture source frame.");return source;}
         Dictionary<string,object> original;
-        lock(frameLock){Frame frame;if(!frames.TryGetValue(frameId,out frame))throw new InvalidOperationException("The referenced original source frame is no longer cached; observe the target again.");original=new Dictionary<string,object>(frame.source);}
+        Frame originalFrame;
+        lock(frameLock){
+            if(!frames.TryGetValue(frameId,out originalFrame)){
+                const string missing="The referenced original source frame is no longer cached; observe the target again.";
+                if(requireFresh)throw new StaleInputSource(missing,source);
+                throw new InvalidOperationException(missing);
+            }
+            original=new Dictionary<string,object>(originalFrame.source);
+        }
         if(target!=""&&Str(original,"instanceId")!=target)throw new InvalidOperationException("The source frame does not match the target computer/window identity.");
         if(reference){
             string cachedLayout=Str(original,"layoutRevision");
-            if(cachedLayout!=""&&cachedLayout!=LayoutRevision())throw new InvalidOperationException("The source display layout changed; observe again.");
+            if(cachedLayout!=""&&cachedLayout!=LayoutRevision()){
+                if(requireFresh)throw new StaleInputSource("The source display layout changed; observe again.",original);
+                throw new InvalidOperationException("The source display layout changed; observe again.");
+            }
         }else{
             if(Str(original,"instanceId")!=Str(source,"instanceId")||Str(original,"kind")!=Str(source,"kind")||Str(original,"windowId")!=Str(source,"windowId")||Str(original,"pid")!=Str(source,"pid"))throw new InvalidOperationException("The source frame does not match the target computer/window identity.");
             if(SourceKey(original)!=SourceKey(source))throw new InvalidOperationException("The source frame scope/display/region/layout identity changed.");
         }
         string imageItemId=Str(source,"imageItemId"),variant=Str(source,"coordinateVariant","image");
         Size expectedSize;
-        lock(frameLock){Frame frame;if(!frames.TryGetValue(frameId,out frame))throw new InvalidOperationException("The source frame expired during validation.");
+        lock(frameLock){Frame frame;if(!frames.TryGetValue(frameId,out frame)){
+                if(requireFresh)throw new StaleInputSource("The source frame expired during validation.",original);
+                throw new InvalidOperationException("The source frame expired during validation.");
+            }
             if(imageItemId!=""){
                 if(!frame.imageItems.TryGetValue(imageItemId,out expectedSize))throw new InvalidOperationException("The delivered imageItemId does not belong to this source frame.");
             }else{
@@ -436,6 +476,12 @@ public static class RabiComputer {
             if(variant=="raw")expectedSize=frame.bitmap.Size;else if(variant!="image")throw new ArgumentException("Unknown source coordinateVariant.");
         }
         if(!reference&&(Num(source,"width")!=expectedSize.Width||Num(source,"height")!=expectedSize.Height))throw new InvalidOperationException("Coordinate source dimensions do not match its cached image variant.");
+        if(requireFresh){
+            if((DateTime.UtcNow-originalFrame.created).TotalMilliseconds>FrameCacheAge(RequestSettings(request)))
+                throw new StaleInputSource("The source frame is past its configured cache age; observe again.",original);
+            if(originalFrame.physicalEpoch!=Interlocked.Read(ref physicalInputEpoch)||originalFrame.foregroundEpoch!=Interlocked.Read(ref foregroundInputEpoch))
+                throw new StaleInputSource("The desktop received input after the source frame was captured; observe again.",original);
+        }
         original["width"]=expectedSize.Width;original["height"]=expectedSize.Height;original["coordinateVariant"]=variant;
         if(imageItemId!="")original["imageItemId"]=imageItemId;
         if(source.ContainsKey("imageView")){
@@ -450,7 +496,11 @@ public static class RabiComputer {
         if(Str(original,"kind")=="window"){
             IntPtr window=new IntPtr(Convert.ToInt64(Str(original,"windowId"),16));Rect rect;uint pid=Convert.ToUInt32(Get(original,"pid"));
             if(!IsWindow(window)||Pid(window)!=pid||!GetWindowRect(window,out rect))throw new InvalidOperationException("The original window no longer exists.");
-            var before=Obj(Get(original,"bounds"));if(rect.right-rect.left!=Num(before,"width")||rect.bottom-rect.top!=Num(before,"height"))throw new InvalidOperationException("The original window layout changed; observe its new frame before coordinate input.");
+            var before=Obj(Get(original,"bounds"));if(rect.right-rect.left!=Num(before,"width")||rect.bottom-rect.top!=Num(before,"height")){
+                const string changed="The original window layout changed; observe its new frame before coordinate input.";
+                if(requireFresh)throw new StaleInputSource(changed,original);
+                throw new InvalidOperationException(changed);
+            }
             original["bounds"]=Bounds(new Rectangle(rect.left,rect.top,rect.right-rect.left,rect.bottom-rect.top));
         }
         return original;
@@ -633,7 +683,7 @@ public static class RabiComputer {
             int x=(int)Math.Round((anchor.cursor.X-area.Left)*65535.0/Math.Max(1,area.Width-1));
             int y=(int)Math.Round((anchor.cursor.Y-area.Top)*65535.0/Math.Max(1,area.Height-1));
             if(ReturnCursorAnchorCurrent(anchor)){
-                Mouse(x,y,0x0001|0x8000|0x4000,0,true);
+                Mouse(x,y,AbsoluteVirtualMouseMove,0,true);
                 if(ReturnCursorAnchorCurrent(anchor))result["cursor"]=Cursor.Position==anchor.cursor?"restored":"partial";
                 else YieldInputReturn(anchor,result);
             }else YieldInputReturn(anchor,result);
@@ -761,7 +811,7 @@ public static class RabiComputer {
                     activeDeadlineUtcMs=(long)Num(request,"deadlineUtcMs");activeInputRequest=requestId;activeInputSession=id;
                 }
                 bool useCaptureReference=IsCaptureSourceReference(source);
-                source=ValidateSource(request,source,useCaptureReference);
+                source=ValidateSource(request,source,useCaptureReference,Bool(request,"requireFreshSource"));
                 if(useCaptureReference&&Bool(request,"captureAfter")){
                     request["source"]=source;
                     CaptureSpec(request);
@@ -797,6 +847,9 @@ public static class RabiComputer {
                         catch(Exception error){if(captured!=null){captured.Dispose();captured=null;}result["capture"]=new{state="unavailable",reason=error.Message};CheckInput(id,requestId);}
                     }
                 }
+            }catch(StaleInputSource error){
+                result["state"]="failed";result["errorCode"]="COMPUTER_INPUT_SOURCE_STALE";result["reason"]=error.Message;
+                if(error.observationScope!=null)result["observationScope"]=error.observationScope;
             }catch(OperationCanceledException error){result["state"]="cancelled";result["reason"]=error.Message;}
             catch(Exception error){result["state"]="failed";result["reason"]=error.Message;}
             finally{
@@ -1104,6 +1157,7 @@ public static class RabiComputer {
         return Str(spec,"scope")+":"+Str(spec,"displayId")+":"+Str(spec,"windowId")+":"+Str(spec,"pid")+":"+Str(spec,"layoutRevision")+":"+Num(region,"x")+","+Num(region,"y")+","+Num(region,"width")+","+Num(region,"height");
     }
     static Frame Capture(Dictionary<string,object> request,Bitmap reusable=null,bool visibleOnly=false){
+        long physicalEpoch=Interlocked.Read(ref physicalInputEpoch),foregroundEpoch=Interlocked.Read(ref foregroundInputEpoch);
         var spec=CaptureSpec(request);var supplied=Obj(Get(request,"source"));IntPtr target;uint expected;
         string action=Str(request,"action");
         bool background=action=="screen.capture.background"||action=="recording.frame";
@@ -1131,7 +1185,7 @@ public static class RabiComputer {
                 if(confirmed==null||confirmed.revision!=client.revision)client=null;
             }
             if(layoutRevision!=LayoutRevision())throw new InvalidOperationException("Display layout changed during capture; query displays.list again.");
-            var result=new Frame{id=Guid.NewGuid().ToString(),bitmap=bitmap,bounds=bounds,created=DateTime.UtcNow,source=new Dictionary<string,object>(spec)};
+            var result=new Frame{id=Guid.NewGuid().ToString(),bitmap=bitmap,bounds=bounds,created=DateTime.UtcNow,physicalEpoch=physicalEpoch,foregroundEpoch=foregroundEpoch,source=new Dictionary<string,object>(spec)};
             result.source["kind"]=target==IntPtr.Zero?"desktop":"window";result.source["coordinateSpace"]="capture";result.source["coordinateVariant"]="raw";result.source["bounds"]=Bounds(bounds);result.source["rawBounds"]=Bounds(bounds);result.source["layoutRevision"]=layoutRevision;
             result.source["instanceId"]=Get(supplied,"instanceId",Get(request,"instanceId"));result.source["frameId"]=result.id;result.source["capturedAt"]=result.created.ToString("o");result.source["width"]=bitmap.Width;result.source["height"]=bitmap.Height;
             if(visibleOnly)result.source["captureMethod"]="visible-desktop";
@@ -1307,25 +1361,36 @@ public static class RabiComputer {
             else Emit(new{id=Get(request,"id"),error=new{code="COMPUTER_NATIVE_FAILED",message=failure.Message,uncertain=false}});
         });
     }
+    static readonly Lazy<ImageCodecInfo> desktopJpegEncoder=new Lazy<ImageCodecInfo>(()=>
+        ImageCodecInfo.GetImageEncoders().First(encoder=>encoder.FormatID==ImageFormat.Jpeg.Guid));
     static object EncodeFrame(Frame frame,Dictionary<string,object> request,bool metadataOnly=false){
         bool cached=false;
         try{
             int maximum=(int)Num(request,"maxWidth",frame.bitmap.Width);if(maximum<1||maximum>3840&&request.ContainsKey("maxWidth"))throw new ArgumentException("maxWidth must be 1..3840.");
             int width=Math.Min(maximum,frame.bitmap.Width),height=Math.Max(1,(int)((long)frame.bitmap.Height*width/frame.bitmap.Width));
+            bool jpeg=Bool(request,"desktopJpeg",false);
             string data="";
             if(!metadataOnly)using(var scaled=width==frame.bitmap.Width?null:new Bitmap(frame.bitmap,new Size(width,height)))using(var bytes=new MemoryStream()){
-                (scaled??frame.bitmap).Save(bytes,ImageFormat.Png);if(bytes.Length>8388608)throw new InvalidOperationException("Screenshot PNG exceeds 8 MiB; select maxWidth or a smaller display region.");
-                data=Convert.ToBase64String(bytes.ToArray());
+                Bitmap output=scaled??frame.bitmap;
+                if(jpeg){
+                    using(var parameters=new EncoderParameters(1)){
+                        parameters.Param[0]=new EncoderParameter(System.Drawing.Imaging.Encoder.Quality,82L);
+                        output.Save(bytes,desktopJpegEncoder.Value,parameters);
+                    }
+                }else output.Save(bytes,ImageFormat.Png);
+                if(bytes.Length>8388608)throw new InvalidOperationException("Screenshot exceeds 8 MiB; select maxWidth or a smaller display region.");
+                data=Convert.ToBase64String(bytes.GetBuffer(),0,(int)bytes.Length);
             }
             var source=new Dictionary<string,object>(frame.source);source["width"]=width;source["height"]=height;
             string imageItemId=Guid.NewGuid().ToString();source["imageItemId"]=imageItemId;source["coordinateVariant"]="image";frame.imageItems[imageItemId]=new Size(width,height);
             lock(frameLock){frames.Add(frame.id,frame);frameOrder.Add(frame.id);EvictFrames(RequestSettings(request));cached=frames.ContainsKey(frame.id);}
             if(!cached)throw new InvalidOperationException("Raw frame exceeds the configured frame cache budget; select a smaller region or increase the saved cache budget.");
-            return new{mimeType="image/png",width=width,height=height,bounds=Bounds(frame.bounds),rawBounds=Bounds(frame.bounds),layoutRevision=Get(source,"layoutRevision"),capturedAt=frame.created.ToString("o"),frameId=frame.id,imageItemId=imageItemId,source=source,
+            return new{mimeType=jpeg?"image/jpeg":"image/png",width=width,height=height,bounds=Bounds(frame.bounds),rawBounds=Bounds(frame.bounds),layoutRevision=Get(source,"layoutRevision"),capturedAt=frame.created.ToString("o"),frameId=frame.id,imageItemId=imageItemId,source=source,
                 transform=new{viewport=new{x=0,y=0,width=frame.bitmap.Width,height=frame.bitmap.Height},scaleX=(double)width/frame.bitmap.Width,scaleY=(double)height/frame.bitmap.Height},data=data};
         }finally{if(!cached)frame.Dispose();}
     }
-    static void EvictFrames(Dictionary<string,object> snapshot=null){var config=Obj(Get(Obj(Get(snapshot??settings,"annotation")),"tracking"));int count=(int)Num(config,"frameCacheFrames",6);double bytes=Num(config,"frameCacheBytes",134217728),age=Num(config,"frameCacheAgeMs",30000);long total=0;foreach(var item in frames.Values)total+=(long)item.bitmap.Width*item.bitmap.Height*4;while(frameOrder.Count>0){var frame=frames[frameOrder[0]];if(frameOrder.Count<=count&&total<=bytes&&(DateTime.UtcNow-frame.created).TotalMilliseconds<=age)break;total-=(long)frame.bitmap.Width*frame.bitmap.Height*4;frames.Remove(frame.id);frameOrder.RemoveAt(0);frame.Dispose();}}
+    static double FrameCacheAge(Dictionary<string,object> snapshot){return Num(Obj(Get(Obj(Get(snapshot??settings,"annotation")),"tracking")),"frameCacheAgeMs",30000);}
+    static void EvictFrames(Dictionary<string,object> snapshot=null){var config=Obj(Get(Obj(Get(snapshot??settings,"annotation")),"tracking"));int count=(int)Num(config,"frameCacheFrames",6);double bytes=Num(config,"frameCacheBytes",134217728),age=FrameCacheAge(snapshot);long total=0;foreach(var item in frames.Values)total+=(long)item.bitmap.Width*item.bitmap.Height*4;while(frameOrder.Count>0){var frame=frames[frameOrder[0]];if(frameOrder.Count<=count&&total<=bytes&&(DateTime.UtcNow-frame.created).TotalMilliseconds<=age)break;total-=(long)frame.bitmap.Width*frame.bitmap.Height*4;frames.Remove(frame.id);frameOrder.RemoveAt(0);frame.Dispose();}}
     class CaptureBuffer:IDisposable {
         public Frame frame;public byte[] pixels;public object prepared;public double captureMs,preprocessMs;
         public void Read(Dictionary<string,object> request,Type engineType){

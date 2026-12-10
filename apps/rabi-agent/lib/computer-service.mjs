@@ -91,8 +91,13 @@ export class ComputerService {
   async execute(input, context = {}) {
     context = { getDefinition:this.getDefinition, getSettings: this.getSettings, instanceId: typeof this.instanceId === "function" ? this.instanceId() : this.instanceId, ...context };
     if (input.action === "windows.activate" || /^(?:control\.|input\.|annotation\.)/.test(String(input.action))) return this.control.execute(input, context);
-    context.guard?.();
-    if (!computerActionDefinition(input.action)?.recovery) (context.getDefinition?.()??bootstrapDefinition).assertAction(context.getSettings?.() ?? context.settings, input.action, context.instanceId);
+    const assertAuthorized = () => {
+      context.guard?.();
+      if (!computerActionDefinition(input.action)?.recovery) {
+        (context.getDefinition?.() ?? bootstrapDefinition).assertAction(context.getSettings?.() ?? context.settings, input.action, context.instanceId);
+      }
+    };
+    assertAuthorized();
     if (this.stopped) throw new Error("Computer service is stopped.");
     if (this.maxConcurrentIo > 0 && this.pending >= this.maxConcurrentIo) throw capacityError("RABI_AGENT_COMPUTER_MAX_CONCURRENT_IO", this.maxConcurrentIo);
     this.pending++; this.onChange();
@@ -102,7 +107,7 @@ export class ComputerService {
         return await this.recording.execute(input, context.guard, context.sourceLabel, input.purpose === "operation-group");
       }
       if (input.action === "file.stat" || input.action === "file.read") return await this.readFile(input);
-      if (String(input.action).startsWith("upload.")) return await this.upload(input);
+      if (String(input.action).startsWith("upload.")) return await this.upload(input, assertAuthorized);
       if (["windows.list", "windows.inspect", "displays.list", "screen.capture", "screen.capture.background", "screen.wait"].includes(input.action)) return await this.desktop(input, context);
       throw new Error("Unsupported computer operation.");
     } finally { this.pending--; this.onChange(); }
@@ -129,10 +134,10 @@ export class ComputerService {
         size: before.size, eof: input.offset + bytesRead === before.size, data: bytes.toString("base64"), sha256: digest(bytes) };
     } finally { await file.close(); }
   }
-  upload(input) {
+  upload(input, assertAuthorized) {
     if (typeof input.uploadId !== "string" || !new RegExp(COMPUTER_LIMITS.uploadIdPattern).test(input.uploadId)) throw new Error("A stable UUID uploadId is required.");
     const previous = this.uploadQueues.get(input.uploadId) ?? Promise.resolve();
-    const current = previous.catch(() => {}).then(() => this.uploadOwned(input));
+    const current = previous.catch(() => {}).then(() => this.uploadOwned(input, assertAuthorized));
     this.uploadQueues.set(input.uploadId, current);
     const release = () => { if (this.uploadQueues.get(input.uploadId) === current) this.uploadQueues.delete(input.uploadId); };
     void current.then(release, release);
@@ -154,7 +159,8 @@ export class ComputerService {
       item.hash = undefined; item.chunks = undefined;
     } catch (error) { item.cleanupError = error; throw error; }
   }
-  async uploadOwned(input) {
+  async uploadOwned(input, assertAuthorized) {
+    assertAuthorized();
     if (this.stopped) throw new Error("Computer service is stopped.");
     let target;
     if (input.action === "upload.begin") {
@@ -164,6 +170,7 @@ export class ComputerService {
     let item = this.uploads.get(input.uploadId);
     if (!item) {
       const cold = await this.history.read(input.uploadId);
+      assertAuthorized();
       if (this.stopped) throw new Error("Computer service is stopped.");
       if (cold) {
         const original = cold.upload;
@@ -190,6 +197,7 @@ export class ComputerService {
         const terminal = closed.find(value => value.archived) ?? closed[0];
         if (!terminal) break; // A hot-history target must not reject independent active uploads.
         await this.persistTerminal(terminal);
+        assertAuthorized();
         if (this.uploads.get(terminal.id) === terminal && terminal.archived) this.uploads.delete(terminal.id);
       }
       if (fs.existsSync(target)) throw new Error("Upload destination already exists; select a new path.");

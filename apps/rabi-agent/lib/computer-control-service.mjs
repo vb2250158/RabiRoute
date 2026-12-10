@@ -378,6 +378,8 @@ export class ComputerControlService {
       source: input.source, captureSpec: useFrameScope ? undefined : normalizeComputerCaptureSpec(input),
       maxWidth: input.maxWidth, captureAfter: input.captureAfter === true && !captureIssue,
       instanceId: this.target(context), settings: this.settings(context, input.action), ...(inputMode === undefined ? {} : { inputMode }),
+      ...(input.action === "input.perform" && input.source?.frameId && !context.sourceId?.startsWith("webgui:")
+        ? { requireFreshSource: true } : {}),
       ...(webLiveInput ? { webLiveInput: true } : {}),
       ...(sharedWithBrowser ? { sharedWithBrowser: true } : {})
     }, { beforeSend: () => {
@@ -435,7 +437,9 @@ export class ComputerControlService {
     this.check(action, context);
     const normalized = normalizeComputerCaptureSpec(input);
     const captureSpec = input.captureSpec !== undefined || hasCaptureSelector(input) || normalized.layoutRevision !== undefined ? normalized : undefined;
-    const { desktopVideoOffer, desktopVideoMetadata, desktopPreviousFrameHash, desktopStream, ...captureInput } = input;
+    const { desktopVideoOffer, desktopVideoMetadata, desktopPreviousFrameHash, desktopStream, desktopImageFormat, ...captureInput } = input;
+    const desktopJpeg = desktopImageFormat === "jpeg" && action === "screen.capture"
+      && context.sourceId?.startsWith("webgui:") === true && ["virtual", "display"].includes(normalized.scope);
     const video = this.desktopVideo;
     const ownsVideo = () => action === "screen.capture" && this.session?.state === "active"
       && this.session.controlSessionId === input.controlSessionId && this.session.source.id === this.source(context).id
@@ -447,6 +451,7 @@ export class ComputerControlService {
     }
     const readCapture = (omitImage = false) => this.native.request(action, {
       ...captureInput, captureSpec, maxWidth: input.maxWidth, action: undefined, desktopVideoMetadataOnly: omitImage,
+      desktopJpeg,
       instanceId: this.target(context), settings: this.settings(context, action),
       observerLabel: this.source(context).label, observerOwner: this.gamepadOwner(context), inlineObservation: context.operationInput?.action === "input.perform"
     });
@@ -624,6 +629,18 @@ export class ComputerControlService {
     } catch (error) {
       const capture = context.signal?.aborted ? { state: "cancelled" } : { state: "unavailable", reason: error.message };
       return { ...result, capture };
+    }
+  }
+  async recoverStaleInputSource(result, context, sharedWithBrowser) {
+    const { observationScope, ...receipt } = result;
+    const released = receipt.controlCleanup?.state === "ended" || (sharedWithBrowser && receipt.releaseState === "released");
+    if (!observationScope || !released || context.signal?.aborted) {
+      return { ...receipt, capture: { state: "unavailable", reason: "Observe the target again before sending new input." } };
+    }
+    try {
+      return { ...receipt, capture: await this.capture({ action: "screen.capture", captureSpec: observationScope }, context) };
+    } catch (error) {
+      return { ...receipt, capture: { state: "unavailable", reason: error.message } };
     }
   }
   gamepadOwner(context) {
@@ -821,7 +838,12 @@ export class ComputerControlService {
             ? this.injectInput(input, context, entry, session) : this.performInput(input, context, entry));
         });
         this.inputQueue = queued.catch(() => {});
-        return observation ? queued.then(result => this.captureAfterChange(result, observation, context, Boolean(entry.sharedControlSessionId))) : queued;
+        if (session) return queued;
+        return queued.then(result => {
+          const sharedWithBrowser = Boolean(entry.sharedControlSessionId);
+          if (result.errorCode === "COMPUTER_INPUT_SOURCE_STALE") return this.recoverStaleInputSource(result, context, sharedWithBrowser);
+          return observation ? this.captureAfterChange(result, observation, context, sharedWithBrowser) : result;
+        });
       }
       if (input.action === "annotation.show") {
         const previous = this.layers.get(input.layerId);

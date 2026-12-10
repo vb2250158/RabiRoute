@@ -95,7 +95,16 @@ export class DeliveryStore {
     return this.selectScheduled(1, options, true)[0]?.next_attempt;
   }
   selectScheduled(limit, { ordered = false, activeTargets = [], excludeIds = [], perTarget = limit }, findDeadline) {
-    const earlier = ordered ? ` AND (d.manager_cancel_pending=1 OR NOT EXISTS(SELECT 1 FROM deliveries earlier WHERE coalesce(earlier.target_key,earlier.id)=coalesce(d.target_key,d.id) AND earlier.seq<d.seq AND earlier.state NOT IN ('delivered','cancelled') AND (earlier.kind<>'agent-delivery' OR earlier.state IN ('pending','sending'))))` : "";
+    const retryableBlock = alias => `${alias}.state='blocked' AND ${alias}.last_error IN
+      ('DELIVERY_HTTP_401','DELIVERY_HTTP_403','DELIVERY_MANAGER_CHANGED','DELIVERY_MANAGER_IDENTITY_UNAVAILABLE')`;
+    // A head that has never crossed the send boundary still owns its FIFO slot
+    // during auth/identity recovery. Unknown effects and final rejections do not.
+    const earlier = ordered ? ` AND (d.manager_cancel_pending=1 OR NOT EXISTS(
+      SELECT 1 FROM deliveries earlier
+      WHERE coalesce(earlier.target_key,earlier.id)=coalesce(d.target_key,d.id) AND earlier.seq<d.seq
+        AND earlier.state NOT IN ('delivered','cancelled')
+        AND (earlier.kind<>'agent-delivery' OR earlier.state IN ('pending','sending')
+          OR (earlier.attempts=0 AND ${retryableBlock("earlier")}))))` : "";
     const excluded = excludeIds.length ? ` AND d.id NOT IN (${excludeIds.map(() => "?").join(",")})` : "";
     const slots = activeTargets.length ? `CASE target_key ${activeTargets.map(() => "WHEN ? THEN ?").join(" ")} ELSE ? END` : "?";
     const timeFilter = findDeadline ? "" : " AND d.next_attempt<=?";
@@ -104,9 +113,9 @@ export class DeliveryStore {
     return this.db.prepare(`WITH ranked AS (
       SELECT d.id,d.seq,d.next_attempt,d.manager_cancel_pending,coalesce(d.target_key,d.id) AS target_key,
         row_number() OVER(PARTITION BY coalesce(d.target_key,d.id) ORDER BY ${rankOrder}) AS target_rank
-      FROM deliveries d WHERE (d.state NOT IN ('delivered','blocked','cancelled') OR (d.state='cancelled' AND d.manager_cancel_pending=1) OR (d.state='blocked' AND d.last_error IN ('DELIVERY_HTTP_401','DELIVERY_HTTP_403','DELIVERY_MANAGER_CHANGED','DELIVERY_MANAGER_IDENTITY_UNAVAILABLE')))
+      FROM deliveries d WHERE (d.state NOT IN ('delivered','blocked','cancelled') OR (d.state='cancelled' AND d.manager_cancel_pending=1) OR (${retryableBlock("d")}))
         ${timeFilter}${earlier}${excluded}
-        AND (d.kind<>'agent-delivery' OR d.manager_cancel_pending=1 OR (d.attempts=0 AND (d.state='pending' OR (d.state='blocked' AND d.last_error IN ('DELIVERY_HTTP_401','DELIVERY_HTTP_403','DELIVERY_MANAGER_CHANGED','DELIVERY_MANAGER_IDENTITY_UNAVAILABLE'))))))
+        AND (d.kind<>'agent-delivery' OR d.manager_cancel_pending=1 OR (d.attempts=0 AND (d.state='pending' OR (${retryableBlock("d")})))))
       SELECT id,next_attempt FROM ranked WHERE target_rank<=${slots} ORDER BY ${resultOrder} LIMIT ?`)
       .all(...(findDeadline ? [] : [this.now()]), ...excludeIds, ...activeTargets.flatMap(item => [item.targetKey, item.slots]), perTarget, limit);
   }

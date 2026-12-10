@@ -87,6 +87,7 @@ export function desktopRtpPacer({ send, fail, kbps, now = () => performance.now(
     queued.push(complete);
     queuedBytes += complete.size;
     if (timer === undefined) void drain();
+    return true;
   }
   return { push, stats, requestKeyframe() { stats.pli++; recover(); },
     close() { closed = true; cancel(timer); recover(); frame = undefined; } };
@@ -168,6 +169,37 @@ export function desktopEncoderCommands({ bounds, width, height, fps, singleDispl
 
 export const DESKTOP_MP4_CHUNK_BYTES = 48 * 1024;
 
+// FFmpeg can write ftyp/moov before it has encoded a picture. Keep the
+// producer private until a complete media fragment is ready for the browser.
+async function readFirstDesktopFragment(iterator) {
+  const limit = 8 * 1024 * 1024;
+  let buffered = Buffer.allocUnsafe(64 * 1024);
+  let length = 0, offset = 0, haveFragmentHeader = false;
+  for (;;) {
+    const next = await iterator.next();
+    if (next.done || length + next.value.length > limit) return;
+    if (length + next.value.length > buffered.length) {
+      const larger = Buffer.allocUnsafe(Math.min(limit, Math.max(buffered.length * 2, length + next.value.length)));
+      buffered.copy(larger, 0, 0, length);
+      buffered = larger;
+    }
+    next.value.copy(buffered, length);
+    length += next.value.length;
+    while (length - offset >= 8) {
+      let size = buffered.readUInt32BE(offset);
+      const header = size === 1 ? 16 : 8;
+      if (length - offset < header) break;
+      if (header === 16) size = Number(buffered.readBigUInt64BE(offset + 8));
+      if (size < header || size > limit - offset) return;
+      if (length - offset < size) break;
+      const type = buffered.toString("ascii", offset + 4, offset + 8);
+      if (type === "moof") haveFragmentHeader = true;
+      if (haveFragmentHeader && type === "mdat" && size > header) return buffered.subarray(0, length);
+      offset += size;
+    }
+  }
+}
+
 export async function startDesktopMp4(geometry, fps, signal) {
   for (const args of desktopEncoderCommands({ ...geometry, fps, format: "mp4" })) {
     signal.throwIfAborted();
@@ -180,13 +212,12 @@ export async function startDesktopMp4(geometry, fps, signal) {
     if (signal.aborted) stop();
     const iterator = child.stdout[Symbol.asyncIterator]();
     const watchdog = setTimeout(stop, 2300);
-    let initial;
-    try { initial = await iterator.next(); }
+    let buffered;
+    try { buffered = await readFirstDesktopFragment(iterator); }
     catch { /* Try the next supported encoder before exposing any bytes. */ }
     finally { clearTimeout(watchdog); }
     signal.throwIfAborted();
-    if (!initial || initial.done) { stop(); continue; }
-    let buffered = initial.value;
+    if (!buffered) { stop(); continue; }
     return { async read() {
       signal.throwIfAborted();
       if (!buffered.length) {
@@ -200,7 +231,7 @@ export async function startDesktopMp4(geometry, fps, signal) {
       return bytes;
     } };
   }
-  throw new Error("No fragmented MP4 desktop encoder is available.");
+  throw new Error("No fragmented MP4 desktop encoder produced a complete media fragment.");
 }
 
 export function validDesktopOffer(offer) {
@@ -252,16 +283,22 @@ export async function startDesktopVideo(offer, geometry, signal, onMediaStats, o
     socket.setRecvBufferSize(4 * 1024 * 1024);
     socket.on("error", close);
     const candidates = desktopEncoderCommands({ ...geometry, fps: offer.fps, port: socket.address().port });
+    const { sender } = peer.addTransceiver(track, { direction: "sendonly" });
+    const kbps = desktopBitrate(geometry.width, geometry.height, offer.fps);
     let next = 0, delivered = false;
     function encode() {
       if (closed || delivered || next >= candidates.length) return close();
+      // A new FFmpeg process chooses its own RTP sequence and timestamp.
+      pacer?.close();
+      pacer = desktopRtpPacer({ kbps, send: packet => sender.sendRtp(packet), fail: close });
       const proc = child = spawn(defaultRecorderExecutable(), candidates[next++], { windowsHide: true, stdio: "ignore" });
       watchdog = setTimeout(() => proc.kill(), 2200);
       proc.once("error", close);
       proc.once("close", () => { clearTimeout(watchdog); encode(); });
     }
     socket.on("message", bytes => {
-      if (closed || bytes.length < 12 || bytes[0] >> 6 !== 2 || (bytes[1] & 127) !== 96) return;
+      // SPS/PPS or a partial initial picture must not pin a failed encoder.
+      if (closed || !pacer?.push(bytes)) return;
       if (!delivered) {
         clearTimeout(watchdog);
         delivered = true;
@@ -270,7 +307,6 @@ export async function startDesktopVideo(offer, geometry, signal, onMediaStats, o
       } else {
         mediaIdle.refresh();
       }
-      pacer.push(bytes);
       if (onMediaStats && !mediaStats && !closed) {
         mediaStats = setTimeout(() => {
           mediaStats = undefined;
@@ -279,12 +315,9 @@ export async function startDesktopVideo(offer, geometry, signal, onMediaStats, o
         mediaStats.unref();
       }
     });
-    const { sender } = peer.addTransceiver(track, { direction: "sendonly" });
-    pacer = desktopRtpPacer({ kbps: desktopBitrate(geometry.width, geometry.height, offer.fps),
-      send: packet => sender.sendRtp(packet), fail: close });
     // werift retransmits NACKs from its packet history. On PLI restore decoder
     // state at the next scheduled IDR, also during sparse desktop updates.
-    sender.onPictureLossIndication.subscribe(() => pacer.requestKeyframe());
+    sender.onPictureLossIndication.subscribe(() => pacer?.requestKeyframe());
     peer.connectionStateChange.subscribe(state => {
       if (state === "connected" && !child && !closed) { clearTimeout(watchdog); encode(); }
       if (["failed", "closed", "disconnected"].includes(state)) close();

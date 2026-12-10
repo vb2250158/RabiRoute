@@ -66,9 +66,9 @@ export class TerminalService {
         return this.snapshot(item);
       }
       if (input.sequence !== item.nextInputSequence) throw new Error("Input sequence mismatch; query the terminal before continuing.");
+      this.write(item, { action: "input", data: input.data });
       item.inputs.set(input.sequence, digest); item.nextInputSequence++;
       if (item.inputs.size > TERMINAL_LIMITS.inputReceipts) item.inputs.delete(item.inputs.keys().next().value);
-      this.write(item, { action: "input", data: input.data });
       return this.snapshot(item);
     }
     if (input.action === "resize") {

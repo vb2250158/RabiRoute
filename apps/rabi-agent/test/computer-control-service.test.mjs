@@ -117,6 +117,62 @@ test("opening a browser waits for the preceding short Agent batch to release", a
   }
 });
 
+test("a stale Agent batch releases its lease before returning a fresh observation and keeps its original receipt", async () => {
+  const f = fixture();
+  const observationScope = { scope: "region", displayId: "fixture-display", region: { x: 8, y: 9, width: 50, height: 40 } };
+  const source = { frameId: "frame-before", imageItemId: "image-before" };
+  const batch = request("input.perform", { source, actions: [{ type: "click", x: 12, y: 16 }] });
+  f.native.inject = () => ({ state: "failed", errorCode: "COMPUTER_INPUT_SOURCE_STALE", completedActions: 0,
+    releaseState: "released", observationScope });
+  f.native.capture = body => {
+    assert.equal(f.native.calls.at(-2).action, "control.end");
+    assert.deepEqual(body.captureSpec, observationScope);
+    return { frameId: "frame-after", data: "fixture" };
+  };
+  try {
+    const result = await f.owner.execute(batch, f.context);
+    assert.equal(result.state, "failed");
+    assert.equal(result.errorCode, "COMPUTER_INPUT_SOURCE_STALE");
+    assert.equal(result.completedActions, 0);
+    assert.equal(result.controlCleanup.state, "ended");
+    assert.equal(result.capture.frameId, "frame-after");
+    assert.equal(result.observationScope, undefined);
+    const duplicate = await f.owner.execute(batch, f.context);
+    assert.equal(duplicate.capture.state, "not-retained");
+    const injections = f.native.calls.filter(call => call.action === "input.execute");
+    assert.equal(injections.length, 1);
+    assert.equal(injections[0].body.requireFreshSource, true);
+    assert.equal(f.native.calls.filter(call => call.action === "screen.capture").length, 1);
+  } finally {
+    await f.owner.stop();
+  }
+});
+
+test("stale recovery does not broaden an unknown frame scope or capture while cleanup is uncertain", async () => {
+  const f = fixture();
+  const body = { source: { frameId: "frame-before", imageItemId: "image-before" }, actions: [{ type: "click", x: 12, y: 16 }] };
+  const nativeRequest = f.native.request.bind(f.native);
+  f.native.request = async (action, params) => {
+    if (action === "control.end" && f.failCleanup) throw Error("control release uncertain");
+    return nativeRequest(action, params);
+  };
+  const stale = { state: "failed", errorCode: "COMPUTER_INPUT_SOURCE_STALE", completedActions: 0, releaseState: "released" };
+  try {
+    f.native.inject = () => stale;
+    const unknownScope = await f.owner.execute(request("input.perform", body), f.context);
+    assert.equal(unknownScope.capture.state, "unavailable");
+    f.failCleanup = true;
+    f.native.inject = () => ({ ...stale, observationScope: { scope: "virtual" } });
+    const uncertain = await f.owner.execute(request("input.perform", body), f.context);
+    assert.equal(uncertain.controlCleanup.state, "uncertain");
+    assert.equal(uncertain.capture.state, "unavailable");
+    assert.equal(f.native.calls.some(call => call.action === "screen.capture"), false);
+  } finally {
+    f.failCleanup = false;
+    await f.owner.stop();
+  }
+});
+
 test("an Agent task stop cancels only its shared browser batch", async () => {
   const f = fixture();
   const browser = { ...f.context, sourceId: "webgui:browser" };

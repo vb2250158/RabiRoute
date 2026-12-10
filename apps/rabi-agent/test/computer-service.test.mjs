@@ -22,6 +22,72 @@ test("upload status recovery never reads malformed feature settings or enables n
   await service.stop();
 });
 
+test("queued upload input rechecks authorization before changing its original offset", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "rabi-upload-queue-auth-"));
+  const service = new ComputerService({ uploadHistoryRoot: path.join(root, "history") });
+  let enterLookup, releaseLookup;
+  const lookupStarted = new Promise(resolve => { enterLookup = resolve; });
+  const lookupGate = new Promise(resolve => { releaseLookup = resolve; });
+  t.after(async () => { releaseLookup(); await service.stop(); removePrivateFixture(root); });
+  const read = service.history.read.bind(service.history);
+  service.history.read = async id => { enterLookup(); await lookupGate; return read(id); };
+  const uploadId = randomUUID();
+  const bytes = Buffer.from("fixture");
+  const target = path.join(root, "fixture.bin");
+  const begin = { action: "upload.begin", uploadId, path: target, size: bytes.length, sha256: sha(bytes) };
+  const write = { action: "upload.write", uploadId, offset: 0, data: bytes.toString("base64"), sha256: sha(bytes) };
+  const opening = service.execute(begin);
+  await lookupStarted;
+
+  let authorized = true;
+  const denied = assert.rejects(service.execute(write, {
+    guard() { if (!authorized) throw new Error("Original connection was revoked"); },
+  }), /Original connection was revoked/);
+  let filesEnabled = true;
+  const disabled = assert.rejects(service.execute(write, {
+    getSettings: () => ({ features: { files: filesEnabled } }),
+  }), { code: "COMPUTER_FEATURE_DISABLED" });
+  authorized = false;
+  filesEnabled = false;
+  releaseLookup();
+  await opening;
+  await Promise.all([denied, disabled]);
+
+  assert.equal((await service.execute({ action: "upload.status", uploadId })).offset, 0);
+  assert.equal((await service.execute(write)).offset, bytes.length);
+  assert.equal((await service.execute(write)).offset, bytes.length);
+  await service.execute({ action: "upload.commit", uploadId });
+  assert.deepEqual(fs.readFileSync(target), bytes);
+});
+
+test("upload begin rechecks authorization after cold receipt lookup before it reserves a file", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "rabi-upload-cold-auth-"));
+  const service = new ComputerService({ uploadHistoryRoot: path.join(root, "history") });
+  let enterLookup, releaseLookup;
+  const lookupStarted = new Promise(resolve => { enterLookup = resolve; });
+  const lookupGate = new Promise(resolve => { releaseLookup = resolve; });
+  t.after(async () => { releaseLookup(); await service.stop(); removePrivateFixture(root); });
+  const read = service.history.read.bind(service.history);
+  service.history.read = async id => { enterLookup(); await lookupGate; return read(id); };
+  const uploadId = randomUUID();
+  const target = path.join(root, "fixture.bin");
+  const begin = { action: "upload.begin", uploadId, path: target, size: 0, sha256: sha("") };
+  let authorized = true;
+  const denied = assert.rejects(service.execute(begin, {
+    guard() { if (!authorized) throw new Error("Original connection was revoked"); },
+  }), /Original connection was revoked/);
+  await lookupStarted;
+
+  authorized = false;
+  releaseLookup();
+  await denied;
+  assert.equal((await service.execute({ action: "upload.status", uploadId })).state, "absent");
+  assert.equal(fs.existsSync(path.join(root, ".rabi-upload-" + uploadId + ".tmp")), false);
+  assert.equal((await service.execute(begin)).state, "uploading");
+  const disabled = { getSettings: () => ({ features: { files: false } }) };
+  assert.equal((await service.execute({ action: "upload.abort", uploadId }, disabled)).state, "aborted");
+});
+
 test("computer stop joins the actual helper close before confirming cleanup", async t => {
   const child = spawn(process.execPath, ["-e", "console.log('ready');setInterval(()=>{},1000)"], { windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
   let closed = false;

@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.190 - 2026-12-10
 
+- Rabi Agent 0.4.43 retries Windows remote desktop encoders that fail before the first frame, offers JPEG previews on request, and refreshes the original region when input refers to a stale frame. Queued uploads recheck authorization, terminal input acknowledges a sequence after writing, and deliveries resume in order per target.
+
 - Unified search includes enabled semantic knowledge results and preserves exact matches. Codex sessions can discover cross-computer Agent queries at startup.
 
 ## 0.15.189 - 2026-12-10

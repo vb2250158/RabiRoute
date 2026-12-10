@@ -1,10 +1,50 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
-import { desktopEncoderCommands, desktopRtpPacer, validDesktopOffer } from "../lib/desktop-video.mjs";
+import processTools from "node:child_process";
+import { EventEmitter } from "node:events";
+import { syncBuiltinESMExports } from "node:module";
+import { Readable } from "node:stream";
+import { mock, test } from "node:test";
+import { desktopEncoderCommands, desktopRtpPacer, startDesktopMp4, validDesktopOffer } from "../lib/desktop-video.mjs";
 import { ComputerControlService } from "../lib/computer-control-service.mjs";
 
 const bounds = { x: 0, y: 0, width: 1920, height: 1080 };
 const offer = { sdp: "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=recvonly\r\na=rtpmap:96 H264/90000\r\n", fps: 60 };
+test("fragmented MP4 tries another encoder when the first exits after its init segment", async () => {
+  const box = (kind, payload = Buffer.alloc(0)) => {
+    const header = Buffer.alloc(8);
+    header.writeUInt32BE(header.length + payload.length);
+    header.write(kind, 4, "ascii");
+    return Buffer.concat([header, payload]);
+  };
+  const init = Buffer.concat([box("ftyp"), box("moov")]);
+  const fragment = Buffer.concat([box("moof"), box("mdat", Buffer.from("sample"))]);
+  const streams = [
+    [init],
+    [init, fragment.subarray(0, 5), fragment.subarray(5, 18), fragment.subarray(18)],
+  ];
+  const spawn = mock.method(processTools, "spawn", () => {
+    const producer = new EventEmitter();
+    const chunks = streams.shift();
+    assert.ok(chunks);
+    producer.stdout = Readable.from(chunks);
+    producer.stdout.once("close", () => producer.emit("close"));
+    producer.kill = () => producer.stdout.destroy();
+    return producer;
+  });
+  syncBuiltinESMExports();
+  const controller = new AbortController();
+  try {
+    const reader = await startDesktopMp4({bounds, width: 1920, height: 1080}, 60, controller.signal);
+    assert.equal(spawn.mock.callCount(), 2);
+    assert.deepEqual(await reader.read(), Buffer.concat([init, fragment]));
+    assert.equal(await reader.read(), null);
+  } finally {
+    controller.abort();
+    spawn.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
 test("desktop offers accept receive-only H.264 and at most one ordered SCTP media section", () => {
   assert.ok(validDesktopOffer(offer));
   const input = "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=sctp-port:5000\r\n";
@@ -57,7 +97,7 @@ function pacerFixture() {
     bytes[0] = 0x80; bytes[1] = marker ? 0xe0 : 0x60;
     bytes.writeUInt16BE(seq,2); bytes.writeUInt32BE(ts,4);
     Buffer.from(payload).copy(bytes,12);
-    pacer.push(bytes);
+    return pacer.push(bytes);
   };
   async function flush() {
     await new Promise(resolve => setImmediate(resolve));
@@ -71,8 +111,11 @@ function pacerFixture() {
 }
 test("complete H.264 frames are paced, damaged access units and their dependents stay off the wire", async () => {
   const {pacer,packet,sent,flush} = pacerFixture();
-  packet(65531,0,true,[0x61]);
-  packet(65532,1,false,[28,0x85]); packet(65533,1,false,[28,5]); packet(65534,1,true,[28,0x45]);
+  assert.equal(packet(65530,0,false,[0x67]), undefined); // SPS alone isn't a ready picture.
+  assert.equal(packet(65531,0,true,[0x61]), undefined);
+  assert.equal(packet(65532,1,false,[28,0x85]), undefined); // First IDR fragment.
+  packet(65533,1,false,[28,5]);
+  assert.equal(packet(65534,1,true,[28,0x45]), true);
   packet(65535,2,false,[28,0x81]); packet(1,2,true,[28,0x41]); // Lost FU-A in the middle of a P frame.
   packet(2,3,true,[0x61]);
   packet(3,4,true,[24,0,1,0x65]); // STAP-A containing an IDR
@@ -95,6 +138,23 @@ test("a blocked encoder burst cannot accumulate stale delta pictures ahead of a 
   assert.equal(pacer.stats.discardedFrames,200);
   pacer.close();
 });
+test("JPEG encoding is requested only for opt-in WebGUI desktop snapshots", async () => {
+  const requests = [];
+  const control = new ComputerControlService({ native: { request: async (action, payload) => {
+    requests.push([action, payload.desktopJpeg, payload.desktopImageFormat]);
+    return { mimeType: payload.desktopJpeg ? "image/jpeg" : "image/png", data: "fixture" };
+  } } });
+  const snapshot = { action: "screen.capture", scope: "virtual", desktopImageFormat: "jpeg" };
+  const web = { sourceId: "webgui:viewer" };
+  assert.equal((await control.capture(snapshot, web)).mimeType, "image/jpeg");
+  assert.equal((await control.capture({ ...snapshot, desktopImageFormat: undefined }, web)).mimeType, "image/png");
+  assert.equal((await control.capture({ ...snapshot, desktopJpeg: true }, { sourceId: "agent:viewer" })).mimeType, "image/png");
+  assert.equal((await control.capture({ ...snapshot, scope: "window", windowId: "1", pid: 1 }, web)).mimeType, "image/png");
+  assert.deepEqual(requests.map(([, jpeg, format]) => [jpeg, format]), [
+    [true, undefined], [false, undefined], [false, undefined], [false, undefined],
+  ]);
+});
+
 test("video is scoped to the live web owner and retired on layout change, end and observation disable", async () => {
   let layout = "a", attempts = 0, last, frameId = 0;
   const png = "x".repeat(1_000_000);

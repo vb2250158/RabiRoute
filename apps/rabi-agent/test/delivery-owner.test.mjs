@@ -272,6 +272,58 @@ test("pending cancellation cannot be stranded by an earlier blocked intent for t
   await owner.tick(); assert.equal(store.get("cancelled").managerCancelPending, undefined); assert.equal(store.get("earlier").state, "blocked");
 });
 
+test("ordered recovery waits behind a recoverable head while other targets and settled gaps progress", async t => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1000 });
+  const { configPath, root, file } = fixture(t);
+  const store = new DeliveryStore(file, { now: Date.now });
+  const due = t.mock.method(store, "due");
+  const sent = [];
+  const owner = new DeliveryOwner({ configPath, config: { nodeId: "node", managerGuid: "fixture-guid" },
+    store, now: Date.now, sendEvent: () => false, client: () => ({ request: async (method, route, options) => {
+      assert.equal(method, "POST");
+      assert.equal(route, "/api/agent/threads");
+      const id = options.body.deliveryId;
+      sent.push(id);
+      return response(200, { status: "delivered", delivery: { status: "accepted", deliveryId: id } });
+    } }) });
+  t.after(async () => { await owner.close(); fs.rmSync(root, { recursive: true, force: true }); });
+
+  const seed = (id, targetKey) => {
+    const input = intent(id);
+    store.submit(id, "agent-delivery", { ...input, nodeId: "node", request: { ...input.request, threadId: targetKey } },
+      { managerGuid: "fixture-guid", targetKey });
+  };
+  seed("recoverable-head", "ordered");
+  seed("after-head", "ordered");
+  seed("healthy", "healthy");
+  seed("terminal-head", "terminal");
+  seed("after-terminal", "terminal");
+  seed("unknown-head", "unknown");
+  seed("after-unknown", "unknown");
+  seed("attempted-rejection", "already-attempted");
+  seed("after-rejection", "already-attempted");
+  store.update("recoverable-head", "blocked", { error: "DELIVERY_HTTP_401", delayMs: 100 });
+  store.update("terminal-head", "blocked", { error: "DELIVERY_HTTP_422" });
+  store.update("unknown-head", "unknown", { attempt: true });
+  store.update("attempted-rejection", "blocked", { error: "DELIVERY_HTTP_401", attempt: true });
+
+  const settleCurrentTurn = () => new Promise(resolve => setImmediate(resolve));
+  owner.start();
+  await settleCurrentTurn();
+  assert.deepEqual(sent, ["healthy", "after-terminal", "after-unknown", "after-rejection"]);
+  assert.equal(store.get("after-head").state, "pending");
+  const readsBeforeDeadline = due.mock.callCount();
+  t.mock.timers.tick(99);
+  await settleCurrentTurn();
+  assert.equal(due.mock.callCount(), readsBeforeDeadline, "the delayed target head sets the next wake deadline");
+  t.mock.timers.tick(1);
+  await settleCurrentTurn();
+  assert.deepEqual(sent.slice(4), ["recoverable-head", "after-head"]);
+  assert.equal(store.get("recoverable-head").attempts, 1);
+  assert.equal(store.get("unknown-head").state, "unknown");
+  assert.equal(store.get("attempted-rejection").attempts, 1);
+});
+
 test("canonical durable JSON preserves wire semantics for optional terminal result fields", () => {
   const body = { taskId: "fixture", status: "completed", error: undefined, nested: { missing: undefined, list: [undefined, "text"] } };
   assert.deepEqual(JSON.parse(canonicalJson(body)), JSON.parse(JSON.stringify(body)));

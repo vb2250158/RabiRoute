@@ -258,8 +258,9 @@ export const computerRequestSchema = { description: [
       exact({ action: { const: "read" }, streamId: uploadId, sequence: { type: "integer", minimum: 0 } }),
       exact({ action: { const: "close" }, streamId: uploadId })
     ] },
-    desktopVideoMetadata: { ...bool, description: "For a negotiated WebGUI video session, omit PNG bytes while the capture source still matches the live video." },
-    desktopPreviousFrameHash: { ...hash, description: "For WebGUI desktop viewing, omit the PNG when it matches this previously received frame." },
+    desktopImageFormat: { const: "jpeg", description: "Prefer a JPEG frame for WebGUI desktop viewing. Older nodes may return PNG." },
+    desktopVideoMetadata: { ...bool, description: "For a negotiated WebGUI video session, omit image bytes while the capture source still matches the live video." },
+    desktopPreviousFrameHash: { ...hash, description: "For WebGUI desktop viewing, omit the image when it matches this previously received frame." },
     captureSpec: { type: "object", properties: computerCaptureFields, additionalProperties: false },
     maxWidth: { type: "integer", minimum: 1, maximum: 3840, description: "An output width cap that only downsizes the capture. Omit it to preserve native pixels for any scope. Select a smaller width when the PNG or pixel budget is exceeded." } })
 ] };
@@ -279,7 +280,7 @@ export const computerResponseSchema = { anyOf: [
   } }, truncated: bool, visited: integer }),
   exact({ windows: { type: "array", items: { ...windowSummary,
     properties: { ...windowSummary.properties, clientWidth: clientExtent, clientHeight: clientExtent } } }, truncated: bool }),
-  { type: "object", required: ["mimeType", "width", "height", "bounds", "capturedAt", "data"], additionalProperties: true, properties: { frameId: text, source: computerSourceSchema, desktopVideoAnswer: exact({ sdp: text }), desktopVideoMetadataSupported: bool, desktopVideoMetadata: bool, desktopFrameHash: hash, desktopFrameUnchanged: bool, mimeType: { const: "image/png" }, width: { ...integer, minimum: 1 }, height: { ...integer, minimum: 1 }, bounds, capturedAt: text, data: text } },
+  { type: "object", required: ["mimeType", "width", "height", "bounds", "capturedAt", "data"], additionalProperties: true, properties: { frameId: text, source: computerSourceSchema, desktopVideoAnswer: exact({ sdp: text }), desktopVideoMetadataSupported: bool, desktopVideoMetadata: bool, desktopFrameHash: hash, desktopFrameUnchanged: bool, mimeType: { enum: ["image/png", "image/jpeg"] }, width: { ...integer, minimum: 1 }, height: { ...integer, minimum: 1 }, bounds, capturedAt: text, data: text } },
   exact({ state: { const: "streaming" }, streamId: uploadId, mimeType: { const: "video/mp4" }, source: computerSourceSchema, width: integer, height: integer }),
   exact({ state: { const: "chunk" }, streamId: uploadId, sequence: integer, data: { type: "string" }, eof: bool }),
   exact({ state: { const: "closed" }, streamId: uploadId }),

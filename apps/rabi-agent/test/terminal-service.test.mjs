@@ -11,6 +11,34 @@ const packageRoot = fileURLToPath(new URL("..", import.meta.url));
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function waitFor(check, timeoutMs = 15000) { const end = Date.now() + timeoutMs; while(Date.now() < end){if(check())return;await delay(40);}throw new Error("Terminal fixture timed out."); }
 const alive = pid => {try{process.kill(pid,0);return true;}catch{return false;}};
+
+test("input rejected before enqueue keeps the original sequence available for retry", async () => {
+  const service = new TerminalService({ defaultCwd: os.tmpdir(), emit: () => {} });
+  const terminalId = randomUUID();
+  const writes = [];
+  const stdin = {
+    writable: true,
+    writableLength: Number.MAX_SAFE_INTEGER,
+    write: frame => writes.push(JSON.parse(frame)),
+  };
+  service.start = item => {
+    item.state = "running";
+    item.ready = Promise.resolve();
+    item.child = { stdin };
+  };
+  await service.execute({ action: "open", terminalId, shell: service.shells[0] });
+  const input = { action: "input", terminalId, sequence: 1, data: "fixture\r" };
+
+  await assert.rejects(service.execute(input), /backpressured/);
+  assert.deepEqual(writes, []);
+  assert.equal((await service.execute({ action: "get", terminalId })).nextInputSequence, 1);
+
+  stdin.writableLength = 0;
+  assert.equal((await service.execute(input)).nextInputSequence, 2);
+  assert.equal((await service.execute(input)).nextInputSequence, 2);
+  assert.deepEqual(writes, [{ action: "input", data: input.data }]);
+});
+
 for(const shell of ["cmd","powershell"]) test(`${shell}: native session, Unicode, input receipts, query and owned exit`, {skip:process.platform!=="win32"}, async t=>{
   const events=[]; let sequence=1;
   const service=new TerminalService({defaultCwd:os.tmpdir(),emit:e=>events.push(e)});
