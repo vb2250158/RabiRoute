@@ -1,9 +1,27 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { activeCallSeconds, callStageProgress, legacyMatches } from '../../src/plugins/io.rabiroute.manager.core/web/components/modelCallActivity';
+import { activeCallSeconds, callStageProgress, formatModelCallDuration, legacyMatches } from '../../src/plugins/io.rabiroute.manager.core/web/components/modelCallActivity';
 
 const call = { kind: 'video', startedAt: '2026-12-09T12:00:00Z', executionStartedAt: '2026-12-09T12:02:00Z' };
 const now = Date.parse('2026-12-09T12:02:12Z');
+
+test('elapsed labels retain seconds and carry rounding across minute and hour boundaries', () => {
+  const number = new Intl.NumberFormat('en', { maximumFractionDigits: 1 });
+  const cases = [
+    [4.4, '4.4 s'],
+    [59.949, '59.9 s'],
+    [59.95, '1 m 0 s'],
+    [60, '1 m 0 s'],
+    [308.4, '5 m 8.4 s'],
+    [3599.949, '59 m 59.9 s'],
+    [3599.95, '1 h 0 m 0 s'],
+    [3600, '1 h 0 m 0 s'],
+    [3669.4, '1 h 1 m 9.4 s'],
+  ] as const;
+  for (const [seconds, label] of cases) {
+    assert.equal(formatModelCallDuration(seconds, number), label);
+  }
+});
 
 test('waiting and running count from distinct timestamps', () => {
   assert.equal(activeCallSeconds({ ...call, status: 'queued' }, now), 132);

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, inject } from 'vue';
 import { useI18n } from '../../../../../ribiwebgui/src/i18n/index';
-import { activeCallSeconds, callHistoryClock, callStageProgress, isActiveCall, type RunTiming } from './modelCallActivity';
+import { activeCallSeconds, callHistoryClock, callStageProgress, formatModelCallDuration, isActiveCall, type RunTiming } from './modelCallActivity';
 
 const props = defineProps<{ call: RunTiming & { finishedAt?: string | null }; statusLabel: string;
   observedAt?: number; clockOffset?: number; connected: boolean }>();
@@ -18,18 +18,16 @@ const duration = computed(() => {
   if (!active.value) {
     if (!call.finishedAt) return '';
     const seconds = (Date.parse(call.finishedAt) - Date.parse(call.executionStartedAt || call.startedAt)) / 1000;
-    return Number.isFinite(seconds) && seconds >= 0 ? number.value.format(seconds) + ' s' : '';
+    return Number.isFinite(seconds) && seconds >= 0 ? formatModelCallDuration(seconds, number.value) : '';
   }
   const now = (stale.value && props.observedAt != null ? props.observedAt : clock?.value ?? Date.now()) - (props.clockOffset ?? 0);
   const seconds = activeCallSeconds(call, now);
   const sinceSubmission = seconds === undefined && call.status === 'running';
   const value = seconds ?? (sinceSubmission ? activeCallSeconds({ ...call, status: 'queued' }, now) : undefined);
   if (value === undefined) return copy('时长未上报', 'Time not reported');
-  const units = value < 60 ? `${value}s` : value < 3600 ? `${Math.floor(value / 60)}m ${value % 60}s`
-    : `${Math.floor(value / 3600)}h ${Math.floor(value / 60) % 60}m`;
   const prefix = sinceSubmission ? copy('提交后', 'Since submission') : call.status === 'queued'
     ? copy('已等待', 'Queued for') : copy('已运行', 'Running for');
-  return prefix + ' ' + units;
+  return `${prefix} ${formatModelCallDuration(value, number.value)}`;
 });
 const stage = computed(() => props.call.progressStage ? t(props.call.progressStage)
   : copy('进度未上报', 'Progress not reported'));

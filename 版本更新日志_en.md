@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.191 - 2026-12-10
 
+- Core Manager (`io.rabiroute.manager.core`) 0.1.156 formats queued, running, and completed model calls consistently with hours, minutes, and seconds, retaining seconds for long calls.
+
 - Windows Setup recognizes a Host started with `--command activate` and shuts down the matching generation before upgrading.
 
 - Message Connectors (`io.rabiroute.manager.message-adapter-control`) 0.1.35 reads the last observed card statuses from disk and updates each card as background checks finish. On a first visit without cached data, Agent cards show “No status yet”.

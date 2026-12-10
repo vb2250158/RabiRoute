@@ -16,6 +16,17 @@ export type RunTiming = {
 
 export const isActiveCall = (status: string): boolean => status === 'queued' || status === 'running';
 
+export function formatModelCallDuration(seconds: number, number: Intl.NumberFormat): string {
+  const tenths = Math.round(seconds * 10);
+  const hours = Math.floor(tenths / 36000);
+  const minutes = Math.floor(tenths / 600) % 60;
+  const secondsLabel = `${number.format((tenths % 600) / 10)} s`;
+
+  if (hours > 0) return `${number.format(hours)} h ${minutes} m ${secondsLabel}`;
+  if (minutes > 0) return `${minutes} m ${secondsLabel}`;
+  return secondsLabel;
+}
+
 export function activeCallSeconds(call: RunTiming, now: number): number | undefined {
   if (!isActiveCall(call.status)) return;
   const media = call.kind === 'image' || call.kind === 'video';
