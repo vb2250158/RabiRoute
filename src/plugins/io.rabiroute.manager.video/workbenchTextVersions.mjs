@@ -349,7 +349,11 @@ export class WorkbenchTextVersions {
   }
   async readBody(scope, revision, bytes, access) {
     if (!digest.test(revision)) return undefined;
-    return readVersionBytes(this.root, `${directoryPart(scope)}/bodies/${revision}.txt`, { sha256: revision, bytes }, access);
+    return readVersionBytes(this.root, this.bodyPath(scope, revision), { sha256: revision, bytes }, access);
+  }
+  bodyPath(scope, revision) {
+    if (!digest.test(revision)) throw new Error("文字历史版本无效。");
+    return `${directoryPart(scope)}/bodies/${revision}.txt`;
   }
   async atomic(relative, data, access) {
     const authorized = checkedFs(access);

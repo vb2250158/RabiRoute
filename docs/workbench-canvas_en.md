@@ -127,7 +127,7 @@ Run history records each round's state, input evidence, artifacts, and errors. A
 
 After connecting an upstream file to a command node, name its path parameter under **Input materials**, for example `report`. Put `{input:report}` on its own line in **Command arguments**. The command receives the absolute path of one verified local file as a single argument, preserving spaces in the filename.
 
-Run this node executes the selected node using existing prerequisite results and artifacts. The canvas identifies the blocked node when a required result or input is unavailable. Clearing prerequisite run state from the card's context menu reruns the prerequisite nodes on the next run. When a command node produces archived text, double-click the card body or select View full text to read it. Run logs are available under Execution result in the parameters panel.
+Run this node reuses verified prerequisite results and runs any prerequisites with missing results. When a working text file is overwritten, Workbench can use the archived copy that matches the successful run's receipt. Clearing prerequisite run state from the card's context menu reruns all prerequisites on the next run. When a command node produces archived text, double-click the card body or select View full text to read it. Run logs are available under Execution result in the parameters panel.
 
 If the submission receipt is delayed, Workbench checks the original run ID in the background. Once the receipt arrives, the node shows that run's state and any failure reason. Select Check original request to check immediately.
 

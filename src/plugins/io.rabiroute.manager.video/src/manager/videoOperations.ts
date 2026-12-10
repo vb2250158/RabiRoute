@@ -361,7 +361,7 @@ export function createVideoOperations(context: VideoOperationsContext) {
       resumeRunId: { description: "Existing run to resume. With instanceKey, retry in this parent run and use id as the retry request UUID." },
       instanceKey: { description: "Retry this failed list item in resumeRunId. Requires nodeId and the current attemptId. Reuse the same request ID on transport retries." },
       attemptId: { description: "Current failed or stopped item attempt UUID. Detects a stale retry request." },
-      upstreamMode: { description: "Optional for a single target. Use reuse for existing upstream results or rerun to rerun prerequisites." },
+      upstreamMode: { description: "Optional for a single target. Use auto to reuse verified inputs and run missing prerequisites, reuse to check existing inputs only, or rerun to run all prerequisites." },
     } }),
   });
   add("workbench.runs-list", "GET", "/v2/projects/:projectId/canvases/:canvasId/runs", input => runs.list(input.path.projectId,input.path.canvasId,Object.fromEntries(input.url.searchParams)), {noStore:true});

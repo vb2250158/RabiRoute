@@ -31,7 +31,7 @@ export function itemWaitSatisfied(run, edge) {
   return !!rows && rows.length >= edge.waitForItems && rows.slice(0, edge.waitForItems).every(row => row.state === "succeeded");
 }
 
-export async function readItemList(run, node) {
+export async function readItemList(run, node, locateArtifact) {
   const { source, keyField, valueField } = node.config.itemList;
   const parent = source.producerNodeId && (run.attempts[source.producerNodeId] ?? run.scopedInputs?.[node.id]?.listSource);
   if (source.producerNodeId && parent?.state !== "succeeded") throw new Error("清单来源尚未成功。");
@@ -42,10 +42,12 @@ export async function readItemList(run, node) {
       throw new Error("清单产物未通过校验。");
     const files = source.ref ? [source.ref] : parent.artifacts?.filter(row => row.key === source.artifactKey);
     if (files?.length !== 1) throw new Error("清单来源须对应一份 JSON 文件。");
-    const ref = files[0], root = run.binding.roots[ref.root];
+    const ref = files[0];
+    const { root, path: relative } = source.artifactKey && locateArtifact
+      ? locateArtifact(ref) : { root: run.binding.roots[ref.root], path: ref.path };
     if (!root) throw new Error("清单文件缺少目录绑定。");
     evidence = source.ref ? run.frozenInputs[node.id].find(row => row.ref?.root === ref.root && row.ref?.path === ref.path) : ref;
-    const file = await fs.open(await ownedFile(root, ref.path), "r");
+    const file = await fs.open(await ownedFile(root, relative), "r");
     try {
       const limit = 2 * 1024 * 1024;
       const stat = await file.stat();

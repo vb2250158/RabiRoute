@@ -22,7 +22,7 @@ export function expandRootReferences(value, roots) {
 }
 
 /** A linked file is passed as a single argv element, using live-verified evidence for this attempt. */
-export async function resolveCommandInputArgs(args, node, run, attempt) {
+export async function resolveCommandInputArgs(args, node, run, attempt, locateArtifact) {
   const roots = run.binding.roots;
   const resolved = new Map();
   const result = [];
@@ -62,11 +62,13 @@ export async function resolveCommandInputArgs(args, node, run, attempt) {
       ref = input.ref;
       verified = evidence.find(row => row.ref?.root === ref?.root && row.ref?.path === ref?.path);
     }
-    const root = roots[ref?.root];
+    const location = input.producerNodeId && locateArtifact && ref
+      ? locateArtifact(ref) : { root: roots[ref?.root], path: ref?.path };
+    const root = location.root;
     if (!verified || typeof root !== 'string' || !path.isAbsolute(root)) {
       throw new Error(`命令路径参数缺少本机文件校验：${name}。`);
     }
-    const file = await ownedFile(root, ref.path);
+    const file = await ownedFile(root, location.path);
     const actual = await fingerprint(path.dirname(file), path.basename(file));
     if (actual.sha256 !== verified.sha256 || actual.bytes !== verified.bytes) {
       throw new Error(`命令路径参数的文件已发生变化：${name}。`);

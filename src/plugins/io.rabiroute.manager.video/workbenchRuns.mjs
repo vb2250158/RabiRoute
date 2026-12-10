@@ -657,8 +657,9 @@ export class WorkbenchRuns {
       const singleTarget = !body.mode && !body.untilNodeId && !previous
         ? body.nodeId ?? (body.upstreamMode !== undefined && Array.isArray(nodeIds) && nodeIds.length === 1 ? nodeIds[0] : undefined)
         : undefined;
-      if (body.upstreamMode !== undefined && (!singleTarget || !["reuse", "rerun"].includes(body.upstreamMode)))
+      if (body.upstreamMode !== undefined && (!singleTarget || !["reuse", "auto", "rerun"].includes(body.upstreamMode)))
         throw new VideoError("前置复用方式仅适用于新建的单节点运行。", 400);
+      const autoPrerequisites = singleTarget && body.upstreamMode === "auto";
       const explicitSelection = nodeIds !== undefined;
       const targetOnly = Boolean(singleTarget && body.upstreamMode !== "rerun");
       const scoped = explicitSelection || targetOnly;
@@ -696,7 +697,8 @@ export class WorkbenchRuns {
             if (link.parameter !== undefined) continue;
             const producer = byCard.get(link.from), consumer = byCard.get(link.to);
             if (!producer || !consumer || (producer.config.legacyCardId && producer.kind === "asset") ||
-                (body.upstreamMode !== "rerun" && producer.textPreview?.manual === true)) continue;
+                (producer.textPreview?.manual === true && (body.upstreamMode !== "rerun" ||
+                  !(producer.config.cli || producer.config.apiModelId || producer.config.agentBindingKey || producer.config.target)))) continue;
             const parents = contentParents.get(consumer.id) ?? [];
             parents.push(producer.id);
             contentParents.set(consumer.id, parents);
@@ -730,10 +732,10 @@ export class WorkbenchRuns {
         for(const id of selected){for(const edge of graph.incoming.get(id))selected.add(edge.from);for(const input of graph.nodes.get(id).inputs||[])if(input.producerNodeId)selected.add(input.producerNodeId);}
       }
       scopedDependencies(snapshot, selected, graph.incoming, canvas.mediaLinks ?? [], parents => repairBarriers(parents, graph.repairs));
-      const resources = runResources(projectId, canvasId, snapshot, selected);
+      let resources = runResources(projectId, canvasId, snapshot, selected);
       await this.admission.assertAvailable(resources);
-      const selectedNodes = snapshot.graph.nodes.filter(node => selected.has(node.id));
-      const independentReviewers = selectedNodes.filter(node => node.enabled !== false && node.config.independentFromNodeIds !== undefined);
+      let selectedNodes = snapshot.graph.nodes.filter(node => selected.has(node.id));
+      let independentReviewers = selectedNodes.filter(node => node.enabled !== false && node.config.independentFromNodeIds !== undefined);
       if (preview && !independentReviewers.length) return;
       // Self-contained selections use the canvas itself; executable tools and external
       // file roots still come exclusively from a configured workspace binding.
@@ -743,6 +745,24 @@ export class WorkbenchRuns {
       if (canvasOnly && selectedNodes.some(node => node.config.cli) && !(access?.modelServicesAllowed || inheritedModelAccess))
         throw new VideoError("当前请求没有调用本机 CLI 生成文本的权限。",403);
       const binding = canvasOnly ? {roots:{}} : await this.bindings({ ...canvas, variables: runVariables });
+      const inputErrors = Object.create(null);
+      let scopedInputs;
+      let outputBaselines;
+      if (autoPrerequisites) {
+        binding.roots = { ...binding.roots, canvas: this.projects.canvasDirectory(projectId, canvasId) };
+        const scope = { projectId, canvasId, snapshot, binding, machineId: this.runtime.machineId };
+        const plan = await this.selectMissingPrerequisites(scope, selected, canvas, graph, access);
+        scopedInputs = plan.inputs;
+        outputBaselines = plan.outputBaselines;
+        Object.assign(inputErrors, plan.errors);
+        scopedDependencies(snapshot, selected, graph.incoming, canvas.mediaLinks ?? [], parents => repairBarriers(parents, graph.repairs));
+        resources = runResources(projectId, canvasId, snapshot, selected);
+        await this.admission.assertAvailable(resources);
+        selectedNodes = snapshot.graph.nodes.filter(node => selected.has(node.id));
+        independentReviewers = selectedNodes.filter(node => node.enabled !== false && node.config.independentFromNodeIds !== undefined);
+        if (canvasOnly && selectedNodes.some(node => node.config.cli) && !(access?.modelServicesAllowed || inheritedModelAccess))
+          throw new VideoError("当前请求没有调用本机 CLI 生成文本的权限。",403);
+      }
       if (independentReviewers.length) {
         if (!this.runtime.agentTasks) throw new VideoError("独立核验需要可用的原生 Agent 投递服务。", 409);
         assertIndependentReviewers(independentReviewers, new Map(snapshot.graph.nodes.map(node => [node.id, node])), binding);
@@ -770,7 +790,7 @@ export class WorkbenchRuns {
       }
       for (const node of agents) {
         delete node.config.manualContent;
-        if (!body.nodeId && node.config.textOutput && typeof node.config.text === "string" && !node.config.textPrompt?.trim() && !node.config.cli && !node.config.apiModelId && !node.config.agentBindingKey && !node.config.target)
+        if (body.nodeId !== node.id && node.config.textOutput && typeof node.config.text === "string" && !node.config.textPrompt?.trim() && !node.config.cli && !node.config.apiModelId && !node.config.agentBindingKey && !node.config.target)
           node.config.manualContent = true;
       }
       const modelServicesAllowed = access?.modelServicesAllowed === true || inheritedModelAccess;
@@ -780,7 +800,6 @@ export class WorkbenchRuns {
         if (isHostedVideo(model) || this.media.catalog?.models?.find(row => row.id === model)?.mode === "video")
           throw new VideoError("按清单执行请选择图像模型。", 400);
       }
-      const inputErrors = Object.create(null);
       if (hostedNodes.length) {
         if (!modelServicesAllowed) throw new VideoError("当前请求没有调用云端视频模型的权限。", 403);
         const models = await this.media.videoModels?.listModels();
@@ -885,10 +904,13 @@ export class WorkbenchRuns {
         ...(modelNodes.length ? { apiModelRevisions } : {}),
         ...(searchSelection ? { searchSelection } : {}),
         ...(previous ? { resumedFromRunId: previous.id } : {}) };
-      if (useLiveContent || (singleTarget && body.upstreamMode === "rerun")) {
+      if (autoPrerequisites) {
+        run.scopedInputs = scopedInputs;
+        if (outputBaselines) run.outputBaselines = outputBaselines;
+      } else if (useLiveContent || (singleTarget && body.upstreamMode === "rerun")) {
         run.scopedInputs = await prepareScopedInputs(this, run, canvas, access);
       }
-      if (targetOnly || body.updatedFromNodeId !== undefined) {
+      if ((targetOnly && !autoPrerequisites) || body.updatedFromNodeId !== undefined) {
         Object.assign(inputErrors, await this.checkExternalControl(run, graph.incoming, access));
       }
       run.frozenInputs={};
@@ -1045,7 +1067,45 @@ export class WorkbenchRuns {
       yield source;
     }
   }
-  async checkExternalControl(run, incoming, access) {
+  async selectMissingPrerequisites(run, selected, canvas, graph, access) {
+    const history = new Map();
+    for (;;) {
+      run.selected = [...selected];
+      run.scopedInputs = await prepareScopedInputs(this, run, canvas, access, history);
+      const add = new Set();
+      const include = producerId => {
+        const producer = graph.nodes.get(producerId);
+        if (!producer || producer.enabled === false || (producer.kind === "asset" && producer.config.legacyCardId) || selected.has(producerId)) return false;
+        add.add(producerId);
+        return true;
+      };
+      for (const targetId of selected) {
+        const target = graph.nodes.get(targetId);
+        if (target.enabled === false) continue;
+        const entry = run.scopedInputs[targetId];
+        const hasArtifact = (from, key) => entry?.artifacts?.[from]?.artifacts.some(row => row.key === key);
+        for (const input of target.inputs ?? []) {
+          if (input.producerNodeId && !hasArtifact(input.producerNodeId, input.artifactKey)) include(input.producerNodeId);
+        }
+        const list = target.config.itemList?.source;
+        if (list?.producerNodeId && (list.artifactKey ? !hasArtifact(list.producerNodeId, list.artifactKey) : !entry?.listSource?.outputText?.trim())) include(list.producerNodeId);
+        for (const source of entry?.sources ?? []) {
+          const producer = graph.nodes.get(source.id);
+          if (source.current || source.manual) continue;
+          if (source.kind === "text" ? producesWorkbenchText(producer) && !source.text?.trim() :
+              producer?.kind === "generate" && !source.assetId && !source.jobId && !source.draftAudio) include(source.id);
+        }
+      }
+      const errors = await this.checkExternalControl(run, graph.incoming, access, edge => {
+        const artifactSource = run.scopedInputs[edge.to]?.artifacts?.[edge.from];
+        if (!edge.waitForItems && artifactSource?.artifacts.length) return true;
+        return graph.nodes.get(edge.to)?.enabled !== false && include(edge.from);
+      });
+      if (!add.size) return { inputs: run.scopedInputs, errors, outputBaselines: run.outputBaselines };
+      for (const producer of add) selected.add(producer);
+    }
+  }
+  async checkExternalControl(run, incoming, access, recover) {
     const selected = new Set(run.selected);
     const external = run.selected.flatMap(id => incoming.get(id).filter(edge => !selected.has(edge.from)));
     const needed = new Set(external.map(edge => edge.from));
@@ -1057,17 +1117,19 @@ export class WorkbenchRuns {
         const attempt = source.attempts[id];
         if (!attempt || !this.projects.definition.nodeStates[attempt.state]?.terminal) continue;
         if (!["succeeded", "skipped"].includes(attempt.state) && !attempt.startedAt && !attempt.dispatchStarted) continue;
-        needed.delete(id);
+        if (!recover) needed.delete(id);
         const before = source.snapshot.graph.nodes.find(node => node.id === id);
         if (!before || !sameExecutionNode(before, nodes.get(id), attempt.outputText) ||
             !sameCanvasValue(incomingConditions(run, id), incomingConditions(source, id))) continue;
         try {
           for (const row of attempt.inputEvidence ?? []) {
             const ref = row.ref ?? row;
-            const current = await fingerprint(run.binding.roots[ref.root], ref.path);
+            const location = this.artifactLocation(run, ref);
+            const current = await fingerprint(location.root, location.path);
             if (current.sha256 !== row.sha256 || current.bytes !== row.bytes) throw new Error("前置材料已变化。");
           }
-          states.set(id, attempt.state);
+          if (!states.has(id) || attempt.state === "succeeded") states.set(id, attempt.state);
+          if (attempt.state === "succeeded") needed.delete(id);
         } catch { /* The external prerequisite has no current compatible receipt. */ }
       }
       if (!needed.size) break;
@@ -1076,11 +1138,11 @@ export class WorkbenchRuns {
     for (const { from, to, condition, allowSkip, waitForItems } of external) {
       const state = states.get(from);
       if (waitForItems) {
-        errors[to] = "前 N 项等待需要在同一运行中选择清单与后继节点。";
+        if (!recover?.({ from, to, waitForItems })) errors[to] = "前 N 项等待需要在同一运行中选择清单与后继节点。";
         continue;
       }
       const accepted = state === "skipped" ? condition === "completed" && allowSkip : state && (condition === "completed" || state === "succeeded");
-      if (!accepted) errors[to] ??= `前置节点「${nodes.get(from)?.title || from}」缺少有效运行结果。`;
+      if (!accepted && !recover?.({ from, to })) errors[to] ??= `前置节点「${nodes.get(from)?.title || from}」缺少有效运行结果。`;
     }
     return errors;
   }
@@ -1191,7 +1253,8 @@ export class WorkbenchRuns {
             (row.artifacts ?? []).filter(file => file.key === input.artifactKey)) : artifact;
           if ((!listRows && parent?.state !== "succeeded") || !files?.length) throw new Error(`输入未就绪：${input.producerNodeId}/${input.artifactKey}`);
           for (const row of files) {
-            const current=await fingerprint(run.binding.roots[row.root],row.path);
+            const location = this.artifactLocation(run, row);
+            const current=await fingerprint(location.root,location.path);
             if(current.sha256!==row.sha256||current.bytes!==row.bytes)throw new Error("上游产物在完成后发生变化。");
             inputEvidence.push({...row,...current});
           }
@@ -1407,7 +1470,7 @@ export class WorkbenchRuns {
   async executeItemList(run, node, aggregate) {
     let items = Object.hasOwn(run.itemAttempts, node.id) ? run.itemAttempts[node.id] : undefined;
     if (!items) {
-      try { items = await readItemList(run, node); }
+      try { items = await readItemList(run, node, artifact => this.artifactLocation(run, artifact)); }
       catch (error) { aggregate.state = "failed"; aggregate.reason = error.message; return; }
       if (run.cancelRequested || this.closing) return;
       Object.defineProperty(run.itemAttempts, node.id, { value: items, enumerable: true, writable: true, configurable: true });
@@ -1603,7 +1666,7 @@ export class WorkbenchRuns {
       }
       const argv = cli ? args : [
         ...(tool.argvPrefix || []).map(arg => expandRootReferences(arg, run.binding.roots)),
-        ...await resolveCommandInputArgs(args, node, run, attempt),
+        ...await resolveCommandInputArgs(args, node, run, attempt, artifact => this.artifactLocation(run, artifact)),
       ];
       const handle = this.runtime.launchWorkbenchProcess({ attemptId: attempt.id, executable: tool.executable, argv, cwd: cli?.cwd ?? run.binding.roots.runtime, env, timeoutMs, ...(cli && { stdin: cli.prompt }) }, output);
       this.processes.set(attempt.id, handle);
@@ -1671,7 +1734,7 @@ export class WorkbenchRuns {
       const label = (parentNode && parentNode.title) || input.producerNodeId;
       const picked = (parent.artifacts ?? []).filter(row => !input.artifactKey || row.key === input.artifactKey);
       for (const artifact of picked) {
-        const root = run.binding.roots[artifact.root];
+        const { root, path: relative } = this.artifactLocation(run, artifact);
         if (!root) continue;
         const ext = path.extname(artifact.path).toLowerCase();
         const textExt = [".json", ".jsonl", ".md", ".txt", ".csv", ".yaml", ".yml", ".log"];
@@ -1684,7 +1747,7 @@ export class WorkbenchRuns {
           rows.push({ node: label, path: artifact.path, skipped: "超出总预算" });
           continue;
         }
-        const absolute = await ownedFile(root, artifact.path);
+        const absolute = await ownedFile(root, relative);
         const bytes = await fs.readFile(absolute);
         if (bytes.length !== artifact.bytes || createHash("sha256").update(bytes).digest("hex") !== artifact.sha256)
           throw new Error("上游产物在完成后发生变化。");
@@ -2319,6 +2382,7 @@ export class WorkbenchRuns {
         attemptId: attempt.id, state: attempt.state, startedAt: attempt.startedAt,
         ...(attempt.finishedAt ? { finishedAt: attempt.finishedAt } : {}),
         ...(Number.isSafeInteger(attempt.receipt?.exitCode) ? { exitCode: attempt.receipt.exitCode } : {}),
+        ...(attempt.reason && attempt.state === "failed" ? { error: attempt.reason } : {}),
         ...(output ? { output: output.slice(0, cliResultTextChars) } : {}),
         ...(attempt.cliResultFile ? { fileAvailable: true } : {}),
         logAvailable: false, lines: [], truncated: output.length > cliResultTextChars,
@@ -2338,7 +2402,7 @@ export class WorkbenchRuns {
           const result = byAttemptId.get(row?.attemptId);
           if (!result || typeof row.text !== "string") continue;
           if (row.stream === "status" && row.kind === "error") {
-            result.error = row.text.slice(0, cliResultLineChars);
+            result.error ??= row.text.slice(0, cliResultLineChars);
           } else if ((row.stream === "stdout" || row.stream === "stderr") && row.text.trim()) {
             if (result.lines.length === cliResultLineLimit) {
               result.lines.shift();
@@ -2507,6 +2571,27 @@ export class WorkbenchRuns {
   async currentArtifactEvidence(root, artifact, signal) {
     return this.#checkArtifactEvidence(artifact, await fingerprint(root, artifact.path, signal));
   }
+  artifactLocation(run, artifact) {
+    if (!artifact.archiveNodeId) return { root: run.binding.roots[artifact.root], path: artifact.path };
+    const scope = { projectId: run.projectId, canvasId: run.canvasId, nodeId: artifact.archiveNodeId };
+    return { root: this.textVersions.root, path: this.textVersions.bodyPath(scope, artifact.sha256) };
+  }
+  async archivedTextArtifact(run, nodeId, artifact, access) {
+    if (!this.textVersions || !editableArtifactExtensions.has(path.extname(artifact.path).toLowerCase())) return;
+    const scope = { projectId: run.projectId, canvasId: run.canvasId, nodeId };
+    if (await this.textVersions.readBody(scope, artifact.sha256, artifact.bytes, access)) {
+      return { ...artifact, archiveNodeId: nodeId };
+    }
+  }
+  async scopedArtifactEvidence(run, nodeId, artifact, access) {
+    let live;
+    try { live = await this.currentArtifactEvidence(run.binding.roots[artifact.root], artifact); }
+    catch (error) {
+      if (error.status !== 409 && !["ENOENT", "ENOTDIR"].includes(error.code)) throw error;
+    }
+    access?.assert();
+    return live ?? await this.archivedTextArtifact(run, nodeId, artifact, access);
+  }
   async #checkArtifactEvidence(artifact, current) {
     if (current.sha256 === artifact.sha256 && current.bytes === artifact.bytes) return artifact;
     const edit = await fs.readFile(this.artifactEditRecord(artifact, current.sha256), "utf8")
@@ -2646,14 +2731,23 @@ export class WorkbenchRuns {
     if (!selected) throw new VideoError("该文件不是本次执行的画布对外产物。", 404);
     return this.#openArtifact(record, request, access, signal, true);
   }
-  async #openArtifact({ artifact, root }, request, access, signal, attachment = false) {
+  async #openArtifact({ run, attempt, artifact, root }, request, access, signal, attachment = false) {
     const extension=path.extname(artifact.path).toLowerCase(),mime=artifactAudioTypes.get(extension) || {".png":"image/png",".jpg":"image/jpeg",".jpeg":"image/jpeg",".webp":"image/webp",".mp4":"video/mp4",".txt":"text/plain; charset=utf-8",".json":"text/plain; charset=utf-8",".md":"text/plain; charset=utf-8"}[extension]||"application/octet-stream";
     const filename = path.basename(artifact.path);
     if (!attachment) {
-      await this.currentArtifactEvidence(root, artifact, signal);
-      const file = await ownedFile(root, artifact.path);
-      access?.assert();
-      return openMedia(request, file, mime, filename, access, { signal });
+      try {
+        await this.currentArtifactEvidence(root, artifact, signal);
+        const file = await ownedFile(root, artifact.path);
+        access?.assert();
+        return openMedia(request, file, mime, filename, access, { signal });
+      } catch (error) {
+        if (error.status !== 409 && !["ENOENT", "ENOTDIR"].includes(error.code)) throw error;
+        const archived = await this.archivedTextArtifact(run, attempt.nodeId, artifact, access);
+        if (!archived) throw error;
+        const location = this.artifactLocation(run, archived);
+        root = location.root;
+        artifact = { ...artifact, path: location.path };
+      }
     }
     signal?.throwIfAborted();
     const file = await ownedFile(root, artifact.path);

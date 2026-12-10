@@ -959,6 +959,66 @@ test("a stale prerequisite blocks a single-node run without starting predecessor
   assert.equal(next.state, "succeeded");
   assert.equal(await fs.readFile(path.join(f.output, "source.txt"), "utf8"), "beforeafter");
 });
+
+test("ordinary canvas execution fills missing dependencies, reuses good output, and resets only on request", async t => {
+  const f = await fixture(t);
+  const available = f.command("available"), missing = f.command("missing"), unused = f.command("unused");
+  const shared = f.command("shared");
+  missing.inputs = [{ producerNodeId: "shared", artifactKey: "result" }];
+  const target = f.command("target");
+  target.config.argv = ["-e", `require('node:fs').appendFileSync(${JSON.stringify(path.join(f.output, "target.txt"))},'x')`];
+  target.inputs = [available, missing, shared].map(node => ({ producerNodeId: node.id, artifactKey: "result" }));
+  const nodes = [shared, available, missing, unused, target];
+  const edges = [f.edge("available", "target"), f.edge("missing", "target")];
+  const ready = await f.run(nodes, edges, { nodeId: "available" });
+  assert.equal(ready.attempts.available.state,"succeeded");
+  const first = await f.run(nodes, edges, { nodeIds: ["target"], upstreamMode: "auto" });
+  assert.equal(first.state, "succeeded");
+  assert.deepEqual(Object.keys(first.attempts), ["shared", "missing", "target"]);
+  assert.equal(first.attempts.target.inputEvidence[0].attemptId, ready.attempts.available.id);
+  const normal = await f.run(nodes, edges, { nodeId: "target", upstreamMode: "auto" });
+  assert.deepEqual(Object.keys(normal.attempts), ["target"]);
+  assert.equal(normal.state, "succeeded");
+  for (const node of [shared, available, missing]) {
+    node.config.argv = ["-e", `require('node:fs').appendFileSync(${JSON.stringify(path.join(f.output, node.id + ".txt"))},'r')`];
+  }
+  const reset = await f.run(nodes, edges, { nodeId: "target", upstreamMode: "rerun" });
+  assert.deepEqual(Object.keys(reset.attempts), ["shared", "available", "missing", "target"]);
+  assert.equal(reset.state, "succeeded");
+});
+
+test("after a producer overwrites its output and fails, normal run and download use the verified text version", async t => {
+  const f = await fixture(t);
+  const source = f.command("source", "verified material");
+  const consumer = { id: "consumer", kind: "agent", config: { textOutput: true, textPrompt: "Summarize", apiModelId: "fixture" },
+    inputs: [{ producerNodeId: "source", artifactKey: "result" }] };
+  const execution = [];
+  f.owner.modelServices = { revision: async () => "fixture", generate: async ({ input }) => {
+    execution.push(input);
+    return "done";
+  }};
+  const access = { beforeMutation() {}, assert() {}, modelServicesAllowed: true };
+  const nodes = [source, consumer], edges = [f.edge("source", "consumer")];
+  const good = await f.run(nodes, edges, { nodeId: "source" });
+  const artifact = good.attempts.source.artifacts[0];
+  const file = path.join(f.output, "source.txt");
+  source.config.argv = ["-e", `require('node:fs').writeFileSync(${JSON.stringify(file)},'partial');process.exit(1)`];
+  const failed = await f.run(nodes, edges, { nodeId: "consumer", upstreamMode: "rerun" }, access);
+  assert.equal(failed.attempts.source.state, "failed");
+  assert.equal(failed.attempts.consumer.state, "blocked");
+  assert.deepEqual(execution, []);
+  const reused = await f.run(nodes, edges, { nodeId: "consumer", upstreamMode: "auto" }, access);
+  assert.deepEqual(Object.keys(reused.attempts), ["consumer"]);
+  assert.equal(reused.attempts.consumer.state, "succeeded");
+  assert.equal(reused.attempts.consumer.inputEvidence[0].sha256, artifact.sha256);
+  assert.match(execution[0], /verified material/);
+  assert.doesNotMatch(execution[0], /partial/);
+  const opened = await f.owner.artifactContent(good.id, artifact.artifactId, { headers: {} }, access);
+  const pieces = [];
+  for await (const chunk of opened.frames) pieces.push(chunk);
+  assert.equal(Buffer.concat(pieces).toString(), "verified material");
+  assert.equal(await fs.readFile(file, "utf8"), "partial");
+});
 test("a failed earlier check never restarts the completed prerequisite chain for a single-node run", async t => {
   const f = await fixture(t);
   const command = (id, code = 0) => ({ id, kind:"command", config:{toolKey:"node", argv:["-e", `process.exit(${code})`]} });

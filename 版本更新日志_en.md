@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.190 - 2026-12-10
 
+- Workbench 0.2.187 reuses verified upstream artifacts when running a single node and automatically runs prerequisites with missing artifacts. Clearing prerequisite run state reruns all prerequisites on the next run. Downstream nodes can read the archived successful version after a failed upstream run overwrites the working file. Node cards show the actual failure reason.
+
 - RabiSpeech (`rabi-speech`) 0.1.10 fixes the Windows launcher self-check when building from clean source. The check uses the bundled sample configuration, supports builds before runtime dependencies are installed, and validates dependency directories explicitly supplied by installers.
 
 - Apply joint Android and iOS version checks to the unified mobile shared resource directory. Other code in the shared directory keeps its existing ownership checks.

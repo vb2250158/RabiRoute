@@ -33,7 +33,7 @@ const props = defineProps<{
   mode?: "node" | "settings" | "list" | "run" | "parameters";
   contentCount?: number;
   initialNodeIds?: string[];
-  upstreamMode?: "reuse" | "rerun";
+  upstreamMode?: "reuse" | "auto" | "rerun";
   generationModels?: { id: string; label: string; provider?: string }[];
   prepareRun?: () => Promise<number>;
   waitForNodeSave?: () => Promise<unknown>;

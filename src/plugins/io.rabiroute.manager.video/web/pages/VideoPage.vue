@@ -1045,7 +1045,7 @@ function rememberUpstreamReset(nodeId: string, reset: boolean) {
 }
 function upstreamMode(nodeId?: string) {
   if (!nodeId) return undefined;
-  return upstreamResets.value.includes(upstreamResetKey(nodeId)) ? "rerun" as const : "reuse" as const;
+  return upstreamResets.value.includes(upstreamResetKey(nodeId)) ? "rerun" as const : "auto" as const;
 }
 const workflowPanel = ref<"settings" | "run">();
 const workflowDialog = ref<InstanceType<typeof WorkbenchPanel>>();
@@ -2747,7 +2747,7 @@ const cardPreviews = computed(() => {
     if (node.config.textOutput === true && nodeText(node) && !artifact) continue;
     const cli = cliResultFor(node.id);
     if (cli?.result) {
-      const recent = cli.result.lines.at(-1)?.text || cli.result.error || cli.result.output || cliResultBody(cli.result);
+      const recent = cli.result.error || cli.result.output || cli.result.lines.at(-1)?.text || cliResultBody(cli.result);
       rows.set(node.id, { mode:"text", ...previewText(`${cliResultHeading(cli.result)}\n${recent}`) });
     } else if (cli) {
       rows.set(node.id, { mode:"none", reason:cli.loading ? "正在读取执行结果…" : "执行结果暂不可读，可查看原运行记录。" });

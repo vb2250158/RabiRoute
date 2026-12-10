@@ -1,7 +1,7 @@
 // Persist only the references needed by this selection. Resolve selected producers
 // from their actual attempts when the dependent node becomes runnable.
 import { producesWorkbenchText, TEXT_LIMIT_CHARS, AGENT_REPLY_ARTIFACT_KEY, includesAgentReplyArtifact } from "./workbenchGraph.mjs";
-export async function prepareScopedInputs(owner, run, canvas, access) {
+export async function prepareScopedInputs(owner, run, canvas, access, history = new Map()) {
   const selected = new Set(run.selected);
   const nodes = new Map(run.snapshot.graph.nodes.map(node => [node.id, node]));
   const byCard = new Map(canvas.graph.nodes.map(node => [node.config.legacyCardId || node.id, node]));
@@ -71,16 +71,23 @@ export async function prepareScopedInputs(owner, run, canvas, access) {
     }
   }
   if (externalIds.size) {
-    const records = [];
-    let cursor;
-    do {
-      const page = await owner.list(run.projectId, run.canvasId, { limit:100, cursor });
-      records.push(...page.runs);
-      cursor = page.nextCursor;
-    } while (cursor);
+    if (!history.has("records")) {
+      const records = [];
+      let cursor;
+      do {
+        const page = await owner.list(run.projectId, run.canvasId, { limit:100, cursor });
+        records.push(...page.runs);
+        cursor = page.nextCursor;
+      } while (cursor);
+      history.set("records", records.sort((a,b) => b.createdAt.localeCompare(a.createdAt)));
+    }
     const latest = new Map();
-    for (const record of records.sort((a,b) => b.createdAt.localeCompare(a.createdAt))) {
-      const prior = await owner.read(record.id);
+    for (const record of history.get("records")) {
+      if (!history.has(record.id)) history.set(record.id, owner.readRecord(record.id).catch(error => {
+        if (error.status !== 404 && error.status !== 409) throw error;
+      }));
+      const prior = await history.get(record.id);
+      if (!prior) continue;
       if (prior.machineId !== run.machineId) continue;
       for (const id of externalIds) {
         const attempt = prior.attempts[id];
@@ -120,15 +127,16 @@ export async function prepareScopedInputs(owner, run, canvas, access) {
           const original = old.node.requirements?.find(requirement => requirement.key === row.key);
           return declared && original && declared.path === original.path && (declared.root || 'output') === (original.root || 'output');
         });
-        const resolved = await Promise.all(artifacts.map(row => {
+        const verified = artifacts.filter(row => !old.attempt.validation?.some(check => check.key === row.key && check.passed === false));
+        const resolved = await Promise.all(verified.map(row => {
           if (!currentArtifacts.has(row.artifactId)) {
-            const evidence = owner.currentArtifactEvidence(run.binding.roots[row.root], row).catch(() => row);
+            const evidence = owner.scopedArtifactEvidence(run, producerId, row, access);
             currentArtifacts.set(row.artifactId, evidence);
           }
           return currentArtifacts.get(row.artifactId);
         }));
         const validation = old?.attempt.validation;
-        return [producerId, { state:'succeeded', artifacts: resolved, ...(validation?.length && { validation }) }];
+        return [producerId, { state:'succeeded', artifacts: resolved.filter(Boolean), ...(validation?.length && { validation }) }];
       })));
       if (entry.externalList) {
         const { producerNodeId, artifactKey } = entry.externalList;
