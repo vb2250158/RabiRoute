@@ -29,6 +29,10 @@ function contextMessage(text) {
     source: { kind: 'rabi-dsh-context', form: 'notice', summary: 'Rabi 角色上下文' } };
 }
 
+function sessionWorkingDirectory(ctx, session) {
+  return ctx.get?.('workingDirectory')?.get(session) ?? session.header?.cwd;
+}
+
 /** Thin lifecycle adapter: all decisions and context remain owned by Manager. */
 export function apply(ctx, config = {}, request = requestHook) {
   const nativeOwnsEvents = () => ctx.get?.('rabiAgentHooks')?.supportsCompanionTransport === true;
@@ -97,7 +101,7 @@ export function apply(ctx, config = {}, request = requestHook) {
     // When the native Hook owns routing, use its companion route only if it actually selected one.
     if (shutdown.signal.aborted || nativeOwnsEvents() && !hasConfiguredRoute()) return;
     const input = { agentType: 'dsh', sessionId: session.id, eventName: 'AssistantProgress', turnId: String(active.turn),
-      messageId: message.id, observedAt: Date.now(), cwd: ctx.workingDirectory?.get(session) ?? session.header?.cwd,
+      messageId: message.id, observedAt: Date.now(), cwd: sessionWorkingDirectory(ctx, session),
       lastAssistantMessage: message.text };
     void sendHook(input, { signal: shutdown.signal }).then(result => {
       if (result?.completionDeliveries?.some(item => item.status === 'failed')) {
@@ -112,7 +116,7 @@ export function apply(ctx, config = {}, request = requestHook) {
     turns.set(agent.id, String(turn));
     const session = agent.session;
     workSources.set(session?.id ?? agent.id, { turnId: String(turn), model: modelSelection?.model,
-      cwd: session && (ctx.workingDirectory?.get(session) ?? session.header?.cwd) });
+      cwd: session && sessionWorkingDirectory(ctx, session) });
     const decision = await next();
     if (nativeOwnsEvents()) {
       starts.delete(agent.id);

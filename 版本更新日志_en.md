@@ -18,6 +18,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - rabi-dsh-context 0.1.7 fills in the model and working directory for native events from the same turn, while preserving values provided by the event.
 
+- rabi-dsh-context 0.1.8 fixes a service lookup that could stop a Bot’s first turn. The Hook retains the model for that turn and uses the session directory when the working-directory service is unavailable.
+
 - Workbench 0.2.186 shows linked artifact filenames and previews in the attachments area. Run preparation stays outside receipt creation, so other submissions can proceed and a preparation timeout gives a clear error.
 
 - Document recovery after failed plugin activation or retirement timeouts, including checks of the running instance, service routes, and loaded resources.

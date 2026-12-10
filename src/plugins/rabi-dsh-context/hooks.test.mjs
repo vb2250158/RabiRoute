@@ -27,12 +27,20 @@ test('DSH consumes the startup discovery budget and verified Manager request bud
   assert.equal(result.additionalContext, 'fixture');
 });
 
+function hookContext(handlers, workingDirectory) {
+  return {
+    on: (name, handler) => handlers.set(name, handler),
+    get: name => name === 'workingDirectory' ? workingDirectory : undefined,
+    get workingDirectory() { throw new Error('cannot get property "workingDirectory" without inject'); },
+  };
+}
+
 test('DSH forwards lifecycle identity and obeys Manager decisions without local policies', async () => {
   const handlers = new Map();
   const requests = [];
   const injected = [];
   const agent = { id: 'session-one', session: { id: 'session-one', header: { cwd: '/work-one' } }, inject: value => injected.push(value) };
-  apply({ on: (event, handler) => handlers.set(event, handler) }, {}, async request => {
+  apply(hookContext(handlers), {}, async request => {
     requests.push(request);
     return request.eventName === 'PreToolUse'
       ? { toolDecision: { permissionDecision: 'deny', reason: 'persona policy' } }
@@ -77,7 +85,7 @@ test('DSH publishes only committed public prose proven to precede another step',
   const requests = [];
   const session = { id: 'original-session', header: { cwd: '/project' } };
   const other = { id: 'another-session' };
-  apply({ on: (name, fn) => handlers.set(name, fn) }, {}, async input => {
+  apply(hookContext(handlers, { get: () => '/current-project' }), {}, async input => {
     requests.push(input);
     if (input.messageId === 'reply-1') throw new Error('isolated network failure');
     return {};
@@ -117,7 +125,7 @@ test('DSH publishes only committed public prose proven to precede another step',
   ]);
   assert.equal(requests[0].turnId, '2');
   assert.equal(requests[0].sessionId, session.id);
-  assert.equal(requests[0].cwd, '/project');
+  assert.equal(requests[0].cwd, '/current-project');
   assert.ok(Math.abs(Date.now() - requests[0].observedAt) < 1000);
   assert.equal(warning.mock.calls.length, 1);
 });
