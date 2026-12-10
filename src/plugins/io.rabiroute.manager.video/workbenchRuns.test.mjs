@@ -43,6 +43,38 @@ function deferred() {
   const promise=new Promise(done=>{resolve=done;});
   return{promise,resolve};
 }
+test("stalled model preparation does not block another run or commit after timing out", async t => {
+  const f = await fixture(t);
+  const checking = deferred(), modelReady = deferred();
+  f.owner.runtime.getTimeoutMs = () => 4000;
+  f.owner.modelServices = {
+    revision: async () => {
+      checking.resolve();
+      await modelReady.promise;
+      return "fixture-revision";
+    },
+    generate: async () => assert.fail("expired run must not reach the model"),
+  };
+  t.after(() => modelReady.resolve());
+  const api = { id: "api", kind: "agent", config: { textOutput: true, apiModelId: "fixture-model", textPrompt: "test" } };
+  const independent = { id: "manual", kind: "agent", config: { textOutput: true, text: "ready" } };
+  const saved = await f.projects.saveCanvas(f.project.id, f.canvas.id, { ...f.canvas, graph: { nodes: [api, independent], edges: [], groups: [] } });
+  const access = { beforeMutation() {}, assert() {}, modelServicesAllowed: true };
+  const stalledId = randomUUID();
+  const stalled = assert.rejects(
+    f.owner.start(f.project.id, saved.id, { id: stalledId, revision: saved.revision, nodeId: api.id }, access),
+    { status: 408 },
+  );
+  await checking.promise;
+  const accepted = await f.owner.start(f.project.id, saved.id, { id: randomUUID(), revision: saved.revision, nodeId: independent.id }, access);
+  assert.ok(accepted.attempts[independent.id]);
+  await assert.rejects(f.owner.read(stalledId), { status: 404 });
+  await stalled;
+  modelReady.resolve();
+  await f.owner.flights.get(accepted.id);
+  await assert.rejects(f.owner.read(stalledId), { status: 404 });
+});
+
 test("web search uses the connected query and passes fresh sources to the downstream text node", async t => {
   const f = await fixture(t);
   const selection = {id:"native",kind:"llm",model:"gpt-6-luna"};

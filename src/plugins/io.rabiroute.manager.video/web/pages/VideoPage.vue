@@ -1785,16 +1785,29 @@ async function attachFiles(files: File[]) {
   if (project!==projectId.value || canvasId!==mediaCanvasId.value) throw new Error("画布已切换。");
   await saveWorkflowNodes(nodes=>nodes.map(node=>node.id===target ? {...node,config:{...node.config,attachments:[...(node.config.attachments??[]),...added]}} : node));
 }
-const workflowAttachments = computed<CanvasAttachment[]>(() => {
+type WorkflowPanelAttachment = CanvasAttachment & { material?: { from: string; artifactKey: string } };
+const workflowAttachments = computed<WorkflowPanelAttachment[]>(() => {
   const sources = new Map(linkedTextTiles(parameterNodeId.value).map(item => [item.key, item]));
-  const linked = (mergedInputsByTarget.value.get(parameterNodeId.value) ?? []).map<CanvasAttachment>(row => {
+  const linked = (mergedInputsByTarget.value.get(parameterNodeId.value) ?? []).flatMap<WorkflowPanelAttachment>(row => {
     const text = sources.get(row.from);
     const media = canvasItems.value.find(item => item.id === row.from);
     if (media) {
       const url = media.kind === "image" ? imageSource(media) : media.kind === "audio" ? audioSource(media) : media.kind === "video" ? canvasVideoUrl(media) : undefined;
-      return { key: row.from, name: row.title, kind: media.kind, url, text: media.kind === "text" ? media.text : undefined };
+      return [{ key: row.from, name: row.title, kind: media.kind, url, text: media.kind === "text" ? media.text : undefined }];
     }
-    return text ?? { key: row.from, name: row.title, kind: "file" };
+    const available = nodeArtifactsFor(row.from);
+    const materials = row.artifactKeys.map<WorkflowPanelAttachment>(artifactKey => {
+      const artifact = available.find(item => item.key === artifactKey);
+      const file = workflowArtifactPath(flowNodesById.value.get(row.from), artifactKey);
+      const name = artifact?.name ?? file?.split(/[\\/]/).at(-1) ?? artifactKey;
+      const preview = previewFor(artifact, managerResourceUrl);
+      return {
+        key: JSON.stringify([row.from, artifactKey]), name, material: { from: row.from, artifactKey },
+        kind: preview.mode === "none" ? "file" : preview.mode,
+        ...(preview.mode === "text" ? { textUrl: preview.url } : preview.mode !== "none" ? { url: preview.url } : {}),
+      };
+    });
+    return text ? [...materials, text] : materials;
   });
   const files:SavedAttachment[] = selectedWorkflowNode.value?.config.attachments ?? [];
   return [...linked,...files.map(file=>({...file,url:file.assetId ? managerResourceUrl("/api/video/assets/"+file.assetId) : undefined}))];
@@ -1805,8 +1818,16 @@ function removePanelAttachment(key: string) {
     void action(()=>saveWorkflowNodes(nodes=>nodes.map(node=>node.id===id ? {...node,config:{...node.config,attachments:node.config.attachments.filter((file:SavedAttachment)=>file.key!==key)}} : node)));
     return;
   }
+  const material = workflowAttachments.value.find(item => item.key === key)?.material;
+  if (material) {
+    void action(() => removeWorkflowInput(material.from, id, material.artifactKey));
+    return;
+  }
   const row = mergedInputsByTarget.value.get(id)?.find(item => item.from === key);
-  if (row) void action(() => removeMergedInputAction(row, id));
+  if (row) {
+    const textLink = workspaceGraph.value?.mediaLinks?.some(link => link.from === key && link.to === id);
+    void action(() => textLink ? removeContentLink(key, id) : removeMergedInputAction(row, id));
+  }
 }
 function mediaPrompt(id: string, value: string) {
   const upstream = linkedText(textSources.value, workspaceGraph.value?.mediaLinks ?? [], id);
@@ -2579,9 +2600,10 @@ async function linkWorkflowInput(input: { from: string; to: string }, artifactKe
   await commitWorkflow(current => ({ ...current, graph: connectWorkflowInput(current.graph, definition, input.from, input.to, artifactKey) }));
   pendingInput.value = undefined;
 }
-async function removeWorkflowInput(from: string, to: string) {
+async function removeWorkflowInput(from: string, to: string, artifactKey?: string) {
   await saveWorkflowNodes(nodes => nodes.map(node => node.id === to ? {
-    ...node, inputs: node.inputs?.filter(input => input.producerNodeId !== from)
+    ...node, inputs: node.inputs?.filter(input => input.producerNodeId !== from ||
+      (artifactKey !== undefined && input.artifactKey !== artifactKey))
   } : node));
 }
 async function removeContentLink(from: string, to: string) {

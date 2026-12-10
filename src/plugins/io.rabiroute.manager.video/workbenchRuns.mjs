@@ -611,10 +611,10 @@ export class WorkbenchRuns {
         throw new VideoError("画布仍被原运行占用，请在运行记录中核对原执行。", 409);
       }
     }
-    const operation = async () => {
+    const prepare = async () => {
       access?.beforeMutation();
       const existing = preview ? undefined : await existingRun();
-      if (existing) return existing;
+      if (existing) return { existing };
       const project = await this.projects.readProject(projectId, access), canvas = preview ?? await this.projects.readCanvas(projectId, canvasId, access);
       if (body.revision !== canvas.revision) throw new VideoError("画布已更新，请重读后运行。", 409);
       // A caller may override declared variables for this one run. Rewriting the canvas
@@ -909,8 +909,30 @@ export class WorkbenchRuns {
         run.attempts[validator].maxRounds = edge.maxRounds;
       }
       for (const [id, reason] of Object.entries(inputErrors)) Object.assign(run.attempts[id], {state:"blocked",reason});
-      await this.admission.assertAvailable(resources);
       run.resources = resources;
+      return { run, previous };
+    };
+    let timer;
+    const preparationTimeout = this.runtime.getTimeoutMs?.("backend.manager.workbench.runPrepare", 20000) ?? 20000;
+    const prepared = await Promise.race([
+      prepare(),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          this.runtime.auditWorkbench?.("workbench_run_prepare_timeout", body.id, "failed");
+          reject(new VideoError("准备运行超时，尚未启动节点。请重试。", 408));
+        }, preparationTimeout);
+      }),
+    ]).finally(() => clearTimeout(timer));
+    if (!prepared || prepared.existing) return prepared?.existing;
+    const { run, previous } = prepared;
+    const commit = async () => {
+      access?.beforeMutation();
+      if (this.closing || this.runtime.readOnly) throw new VideoError("运行拥有者不可用或只读。", 423);
+      const existing = await existingRun();
+      if (existing) return existing;
+      const current = await this.projects.readCanvas(projectId, canvasId, access);
+      if (run.canvasRevision !== current.revision) throw new VideoError("画布已更新，请重读后运行。", 409);
+      await this.admission.assertAvailable(run.resources);
       const acquired = await this.acquireResources(run);
       try {
         access?.beforeMutation();
@@ -921,7 +943,7 @@ export class WorkbenchRuns {
       await this.log(run, { stream: "status", kind: "scope", text: this.scopeLine(run) }).catch(() => {});
       this.pump(run, previous); return structuredClone(run);
     };
-    return internal?.key === insideAdmission ? operation() : this.serializeStart(operation);
+    return internal?.key === insideAdmission ? commit() : this.serializeStart(commit);
   }
   async acquireResources(run) {
     const acquired = [];

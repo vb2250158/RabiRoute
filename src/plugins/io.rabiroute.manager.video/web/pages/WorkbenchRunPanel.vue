@@ -263,12 +263,12 @@ async function start(resume=false){
     if(!props.nodeId)locate(original.id);
     submission.value="submitting";
     try {
-      const result=await api<Run>(`/api/workbench/v2/projects/${props.projectId}/canvases/${props.canvasId}/runs`,"POST",original,AbortSignal.timeout(12000));
+      const result=await api<Run>(`/api/workbench/v2/projects/${props.projectId}/canvases/${props.canvasId}/runs`,"POST",original,AbortSignal.timeout(30000));
       if(disposed||token!==epoch)return;
       recordAccepted(result,original.id);
     } catch(cause) {
       if(disposed||token!==epoch)return;
-      if(cause instanceof ApiError && [400,401,403,404,409,422,423].includes(cause.status)){
+      if(cause instanceof ApiError && [400,401,403,404,408,409,422,423].includes(cause.status)){
         keepRequest(undefined);
         throw cause;
       }

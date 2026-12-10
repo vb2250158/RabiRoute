@@ -89,6 +89,8 @@ Text nodes can use local Codex CLI, WorkBuddy CLI, or a registered API model. CL
 
 API models with streaming output show text on the card as it arrives. The complete text is saved to the node and made available to connected nodes after generation succeeds.
 
+Connect a material to an Agent or Text node to see the generated file by name in the attachments area. Click it to preview supported formats. Workbench reads linked text artifacts when it runs the node, so the prompt can describe the task directly.
+
 Under **Model services → Large language models**, WorkBuddy API, Codex API, and Grok API each have one row. Open **Details** to see the models discovered for that service. Rabi can connect to the signed-in WorkBuddy desktop account and import enabled Codex and Grok authorizations from the local DSH subscription plugin. Rabi manages subsequent calls and token refreshes. Select the specific model in the Workbench text node.
 
 WorkBuddy API streams text through `/v2/chat/completions` and sends the default system message `You are a helpful assistant.`. Codex API and Grok API use their respective `/responses` endpoints.

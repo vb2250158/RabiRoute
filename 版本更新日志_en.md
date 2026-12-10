@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.190 - 2026-12-10
 
+- Workbench 0.2.186 shows linked artifact filenames and previews in the attachments area. Run preparation stays outside receipt creation, so other submissions can proceed and a preparation timeout gives a clear error.
+
 - Document recovery after failed plugin activation or retirement timeouts, including checks of the running instance, service routes, and loaded resources.
 
 - Update the model call history, video API, and Workbench guides with caller attribution, cross-computer caching, queue progress, canvas links, and original-run receipt lookup.
