@@ -13,7 +13,7 @@
 - [手机控制与定位访问方案](mobile-device-control.md)涵盖统一接口、Android 与 iPhone 执行端和高德复用。
 
 - [宿主与插件边界](host-plugin-boundaries.md)
-- [工作台画布](workbench-canvas.md)：独立画布目录、复制、节点运行与迁移边界。
+- [工作台画布](workbench-canvas.md)：核对运行版本、配置和运行画布、迁移旧项目。
 
 - [Agent 调用记录](agent-call-history.md) — 日志诊断标签卡、请求与返回正文、MCP / CLI 关联和捕获范围。
 

@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.191 - 2026-12-10
 
+- The Workbench canvas guide explains how to check the running plugin version in Plugins or through the Manager API. It lists the first versions with resource nodes, command artifact collection and per-node search selection.
+
 - Core Manager (`io.rabiroute.manager.core`) 0.1.155 adds a shared footer to role cards for message flows, disabled routes, unconfigured routes and unavailable remote route status.
 
 - Workbench (`io.rabiroute.manager.video`) 0.2.195 adds a searchable list of authorized services to web search nodes. Each node can save its own service or use automatic selection.

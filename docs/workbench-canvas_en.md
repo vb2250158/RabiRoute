@@ -2,6 +2,24 @@ English | [简体中文](workbench-canvas.md)
 
 # Workbench canvases
 
+## Check the running Workbench version
+
+In the target computer's WebGUI, open **Plugins → Workbench** and check **Running status** and **Running version** under **Plugin information**. Workbench ships with the full app and can be updated separately. The `versions/…/dist/plugins/packages/` directory holds bundled versions, and `data/plugins/packages/` holds separately imported versions. An older bundled copy can remain on disk while an updated plugin runs.
+
+| Feature | First Workbench plugin version | Where to check |
+| --- | --- | --- |
+| Resource node | 0.2.188 | **Resource** in the canvas context menu |
+| Automatic artifact collection for command nodes | 0.2.193 | **Execution settings → Input materials and artifacts** on a command node |
+| Per-node search service selection | 0.2.195 | **Search service** on a Web Search node |
+
+Before editing a canvas through the API, check the version and capabilities on the Manager that owns the canvas.
+
+1. Call `manager.plugins.instances.read`. Find `instanceId: "manager:video"` and check `status: "active"` and `runningVersion`. The `version` field is the configured selection.
+2. Call `manager.workbench.definition` for available nodes. The top-level `version` identifies the definition format.
+3. To choose a search service, call `manager.workbench.search-services` and set `config.searchServiceId` to one of the returned `services[].id` values. Omit the field to use automatic selection.
+
+## Use the canvas
+
 Right-click an empty area to add a Web Search node. Enter a query or link an upstream text node. Use Search service to select an authorized search service or Codex subscription. Automatic prefers a configured search service, then a Codex subscription that supports search. Link the output to a downstream text node to pass along result titles, URLs, and available snippets.
 
 Choose Delete from the context menu or press `Delete` to remove the selected nodes and their connections from the canvas immediately. You can keep editing while the deletion saves in the background. If saving fails, the affected nodes return and Workbench prompts you to try again.
@@ -73,11 +91,13 @@ When you reopen the workbench, project lists, canvas lists, and model menus show
 | Video | Source footage and generated shots | Use a prompt, first and last frames, or reference media. A workflow step can wait for the media job. |
 | Audio | Reference sounds and voice-over | Upload a recording or synthesize written lines with a voice model. Preview or download the result. |
 | Agent | Hand work to an Agent session or CLI | Enter the task, select its executor and specify input or output files when needed. |
+| Resource | Pass existing project files downstream | Enter one project-relative file path per line. Connect the files as materials. |
+| Web Search | Gather public web sources | Enter or connect a query and choose a search service. Pass the results to a downstream Text or Agent node. |
 | Command | Run a configured workspace tool | Choose the tool and arguments. Inspect its exit state and artifacts. |
 | Human check | Pause for review | Set the review instructions. Record who confirmed the result and on what evidence. |
 | Sub-canvas | Reuse another workflow in the project | Select a canvas, pass parameters and configure whether to wait for completion. |
 
-Call `manager.workbench.definition` before creating or editing a canvas through the API. The response lists node kinds under `capabilities` and provides three configuration examples under `capabilities.agent.executionModes`.
+[Check the running Workbench version](#check-the-running-workbench-version) on the target Manager before creating or editing a canvas through the API. The `manager.workbench.definition` response provides three configuration examples under `capabilities.agent.executionModes`.
 
 - **Agent session** reuses an existing session's context and tools. Use `config.agentBindingKey` or specify the source and target sessions.
 - **Agent CLI** can handle research that needs project files or CLI tools. Set `kind: "agent"` and put the provider and optional model in `config.cli`. Use `manager.workbench.cli-list` to check available providers and models on the execution computer.
@@ -101,7 +121,7 @@ Legacy notes open as editable text nodes. Use Agent for rehearsals. Existing ass
 
 ## Editing and execution
 
-The graph supports command, agent, human, generate and asset nodes, control edges, variables and group contracts. When a canvas contains media, the media editor shares its revision and stores its draft as a referenced material.
+Use control edges, variables and groups to organize the workflow. When a canvas contains media, the media editor shares its revision and stores its draft as a referenced material.
 
 Drag a card's bottom-right handle to resize its preview, or focus the handle and use the arrow keys. The canvas saves the size and updates its connections and minimap. Click an output icon at the lower right of a card to choose which file to preview and download. Double-click a text card to read or edit the full text. Generated text and saved edits appear in the version history on the right. Selecting an earlier version makes it current and updates the nodes that directly use it. Prerequisite conditions and approvals still apply.
 
@@ -128,6 +148,8 @@ Run history records each round's state, input evidence, artifacts, and errors. A
 After connecting an upstream file to a command node, name its path parameter under **Input materials**, for example `report`. Put `{input:report}` on its own line in **Command arguments**. The command receives the absolute path of one verified local file as a single argument, preserving spaces in the filename.
 
 Choose a collection mode under **Execution settings → Input materials and artifacts**. **Auto** uses custom artifact checks when specified and collects files automatically otherwise. **Custom only** uses the configured checks. **Automatic and custom** combines both and keeps the custom artifact name when both find the same file. Automatic collection registers files added or modified in a successful run, within the output directory or a specified project subdirectory. Collected files can be linked as downstream inputs.
+
+Through the API, set `config.commandArtifactMode` to `auto`, `manual`, or `combined` for these three modes. Existing nodes that omit this field use Custom only. To collect files from a project subdirectory, set `config.commandArtifactRoot: "project"` and supply the relative subdirectory in `config.commandArtifactDirectory`.
 
 Run this node reuses verified prerequisite results and runs any prerequisites with missing results. When a working text file is overwritten, Workbench can use the archived copy that matches the successful run's receipt. Clearing prerequisite run state from the card's context menu reruns all prerequisites on the next run. When a command node produces archived text, double-click the card body or select View full text to read it. Run logs are available under Execution result in the parameters panel.
 

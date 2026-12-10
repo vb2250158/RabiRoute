@@ -13,7 +13,7 @@ Start with the user guide for everyday operation, use the API reference for inte
 - [Phone control and location access proposal](mobile-device-control_en.md) covers the shared API, Android and iPhone executors, and the existing Amap integration.
 
 - [Host and plugin boundaries](host-plugin-boundaries_en.md)
-- [Workbench canvases](workbench-canvas_en.md): independent folders, copying, graph execution and migration boundaries.
+- [Workbench canvases](workbench-canvas_en.md): check the running version, configure and run canvases, and migrate legacy projects.
 
 - [Agent call history](agent-call-history_en.md) — diagnostics tabs, request and response payloads, MCP / CLI correlation and capture coverage.
 
