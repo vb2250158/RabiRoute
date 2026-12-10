@@ -50,8 +50,8 @@ function mergeRecord(base, edited, current, path = "") {
 
 /** Three-way merge of the editable canvas definition. Storage and run metadata belong to the current record. */
 export function mergeCanvasEdits(base, edited, current) {
-  const fields = ({ name, workspaceBindingKey, variables, graph, mediaLinks, outputs }) => ({
-    name, workspaceBindingKey, variables, graph, mediaLinks: mediaLinks ?? [], outputs: outputs ?? [],
+  const fields = ({ name, workspaceBindingKey, variables, graph, mediaLinks, outputs, view }) => ({
+    name, workspaceBindingKey, variables, graph, mediaLinks: mediaLinks ?? [], outputs: outputs ?? [], view,
   });
   const changes = Object.hasOwn(edited, "outputs") ? edited : { ...edited, outputs: base.outputs };
   const merged = { ...current, ...mergeRecord(fields(base), fields(changes), fields(current)) };

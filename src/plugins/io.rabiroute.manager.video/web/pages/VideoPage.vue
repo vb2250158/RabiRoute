@@ -2358,12 +2358,14 @@ async function flushCanvasSaves() {
   await nextTick();
   await canvasParameters.value?.flushNodeEdits();
   await waitForNodeSave();
+  await saveCanvasView();
   do {
     await workflowLayoutFlight;
     await graphSaveTail;
     await saveCanvasDraft();
     if (draftFailure.value) throw new Error(draftFailure.value);
     if (layoutSaveFailure.value) throw new Error(layoutSaveFailure.value);
+    await saveCanvasView();
   } while (workflowLayoutFlight || graphSaveTail);
 }
 async function prepareNodeRun() {
@@ -3133,6 +3135,7 @@ function endWorkspaceGesture(event: PointerEvent) {
   if (base) pointerLayoutBase = undefined;
   if (canvas.end(event)) persistWorkflowLayout(base, ids);
   applyDeferredWorkflowLayouts();
+  scheduleCanvasViewSave();
 }
 function capturePointerLayout(pointerId: number) {
   if (!pointerLayoutBase && workspaceGraph.value && canvas.layoutGestureIds(pointerId).length) {
@@ -3321,6 +3324,42 @@ function discardLocalLayout() {
   applyDeferredWorkflowLayouts();
   queueCanvasRefresh();
 }
+// 画布视图存档：记住用户最后停留的位置与缩放，退出画布、切换画布和刷新后回到原处。
+let archivedViewTimer: ReturnType<typeof setTimeout> | undefined;
+let savedCanvasView = "";
+function canvasViewKey(view: { scale: number; x: number; y: number } | undefined) {
+  return view ? `${view.scale.toFixed(4)}:${view.x.toFixed(2)}:${view.y.toFixed(2)}` : "";
+}
+/** 有存档时回到上次的视图；没有存档才沿用原来的落点逻辑。 */
+function applyArchivedCanvasView() {
+  const view = workspaceGraph.value?.view;
+  if (!view || !canvas.applyView(view)) return false;
+  savedCanvasView = canvasViewKey(canvas.viewState());
+  return true;
+}
+function scheduleCanvasViewSave() {
+  if (projectHome.value || !mediaCanvasId.value || !workspaceGraph.value || canvas.dragging.value) return;
+  clearTimeout(archivedViewTimer);
+  archivedViewTimer = setTimeout(() => void saveCanvasView(), 600);
+}
+async function saveCanvasView() {
+  clearTimeout(archivedViewTimer);
+  archivedViewTimer = undefined;
+  if (projectHome.value || !workspaceGraph.value) return;
+  // 打开画布后还有一次后台刷新会把 draftLoaded 短暂置回 false，
+  // 这时不能丢掉这次存档，等它恢复后再试。
+  if (!draftLoaded.value) { scheduleCanvasViewSave(); return; }
+  const view = canvas.viewState(), key = canvasViewKey(view);
+  if (!view || key === savedCanvasView) return;
+  savedCanvasView = key;
+  try {
+    await commitWorkflow(current => ({ ...current, view }));
+  } catch (failure) {
+    savedCanvasView = "";
+    notice.value = failure instanceof Error ? failure.message : "画布视图位置保存失败。";
+  }
+}
+watch([scale, () => canvas.offset.value.x, () => canvas.offset.value.y], scheduleCanvasViewSave, { flush: "post" });
 // 画布分组：组框渲染、Ctrl+G 成组、整组拖动、右下角缩放、取消分组
 type GroupRect = { x: number; y: number; width: number; height: number };
 const GROUP_HEAD = 26;
@@ -3659,6 +3698,9 @@ async function restoreCanvasDraft(record: DraftRecord<SavedCanvas>, background =
   try {
     draftFailure.value = "";
     draftWriteFailed.value = false;
+    // 视口尺寸要等这一帧渲染完才可测，视图存档的恢复依赖它。
+    await nextTick();
+    if (!background) savedCanvasView = "";
     for (const url of generatedAudio.keys()) URL.revokeObjectURL(url);
     generatedAudio.clear();
     draftRevision = record.revision;
@@ -3698,7 +3740,7 @@ async function restoreCanvasDraft(record: DraftRecord<SavedCanvas>, background =
         value.items.some(item => item.id === id) || (background && flowNodesById.value.has(id)));
       selectedCanvasId.value = selectedIds.value[0] || value.active;
       const focus = value.active || selectedCanvasId.value || value.items[0]?.id;
-      if (!background && focus) canvas.center(focus);
+      if (!background && !applyArchivedCanvasView() && focus) canvas.center(focus);
     }
     if (!record.value && flowNodes.value.length) {
       serviceDeviceId.value = "";
@@ -3712,8 +3754,10 @@ async function restoreCanvasDraft(record: DraftRecord<SavedCanvas>, background =
       // 步骤多的画布不再一进来就缩成全图：先给一个可读的落点，全貌交给「适应画布」。
       const anchor = flowNodes.value[0]?.id;
       if (!background) {
-        if (flowNodes.value.length > 6 && anchor) { canvas.zoom(1); canvas.center(anchor); }
-        else canvas.fit();
+        if (!applyArchivedCanvasView()) {
+          if (flowNodes.value.length > 6 && anchor) { canvas.zoom(1); canvas.center(anchor); }
+          else canvas.fit();
+        }
       }
     } else if (!record.value) {
       if (mediaCanvasId.value && record.title === "新画布") projectTitle.value = "未命名画布";
@@ -3727,7 +3771,13 @@ async function restoreCanvasDraft(record: DraftRecord<SavedCanvas>, background =
     }
   } catch (failure) {
     draftFailure.value = failure instanceof Error ? failure.message : "草稿恢复失败，原内容未覆盖。";
-  } finally { await nextTick(); draftLoaded.value = true; }
+  } finally {
+    await nextTick();
+    draftLoaded.value = true;
+    // 打开画布的落点也要算存档：watcher 在 draftLoaded 置位前触发过一次，
+    // 这里补一次调度，刷新后不用先退出画布才有记录。
+    if (!background) scheduleCanvasViewSave();
+  }
   connectModelService();
 }
 function protectUnsavedDraft(event: BeforeUnloadEvent) {

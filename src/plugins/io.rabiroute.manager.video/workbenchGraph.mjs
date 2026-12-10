@@ -358,6 +358,12 @@ export function validateCanvas(value, definition) {
     }
   }
   validateMediaLinks(value);
+  // The editor archives where the user left the canvas; anything that is not a
+  // finite view is rejected here so the stored record always survives a reopen.
+  if (value.view !== undefined && (!object(value.view) ||
+    ![value.view.scale, value.view.x, value.view.y].every(item => typeof item === "number" && Number.isFinite(item)))) {
+    fail("画布视图存档无效。");
+  }
   return validated;
 }
 export function expandVariables(value, variables, preserve) {

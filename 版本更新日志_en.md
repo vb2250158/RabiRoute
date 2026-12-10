@@ -8,6 +8,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Workbench (`io.rabiroute.manager.video` 0.2.210) remembers the canvas view position and zoom: leaving the canvas, switching canvases, or refreshing the page returns to where the user left off. The archive is written when the canvas opens and when zooming or dragging ends, so the same world point stays at the viewport centre after a window size change.
+
+- Collaborative saves treat the canvas view as an ordinary canvas edit: a commit that only renames the canvas does not overwrite the archived view, two different views still raise the existing field-level conflict, and a legacy canvas without a view accepts its first archive.
+
 - Fix the 0.15.197 build and type checks: restore the Agent adapter contract clauses required by the build check, correct the Doubao CLI card, workbench run-variable and attachment-reference typing, and move the core and workbench package migration targets to the versions shipped in the current release.
 
 ## 0.15.198 - 2026-12-11

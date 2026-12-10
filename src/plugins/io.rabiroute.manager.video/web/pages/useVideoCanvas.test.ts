@@ -336,3 +336,30 @@ test("space temporarily pans and layout history treats a group move as one chang
   assert.equal(canvas.canRedo.value, false);
   assert.deepEqual(canvas.positions.value, { a: { x: 10, y: 0 }, b: { x: 730, y: 0 } });
 });
+
+function sizeViewport(canvas: Awaited<ReturnType<typeof fixture>>, width: number, height: number) {
+  const element = canvas.viewport.value!;
+  Object.defineProperty(element, "clientWidth", { value: width, configurable: true });
+  Object.defineProperty(element, "clientHeight", { value: height, configurable: true });
+}
+test("the archived view returns the same world centre in any viewport size", async () => {
+  const canvas = await fixture();
+  sizeViewport(canvas, 1000, 700);
+  canvas.scale.value = 0.5;
+  canvas.offset.value = { x: -300, y: -200 };
+  const archived = canvas.viewState();
+  assert.deepEqual(archived, { scale: 0.5, x: 1600, y: 1100 });
+  // 换一个窗口尺寸后恢复，同一世界点仍在视口中心。
+  sizeViewport(canvas, 1600, 900);
+  assert.equal(canvas.applyView(archived), true);
+  assert.deepEqual(canvas.viewState(), archived);
+  assert.deepEqual(canvas.viewportSize.value, { x: 1600, y: 900 });
+  // 非法存档不改动当前视图，也不接受越界缩放。
+  const current = canvas.viewState();
+  for (const value of [null, undefined, {}, { scale: Number.NaN, x: 0, y: 0 }, { scale: 1, x: "2", y: 0 }]) {
+    assert.equal(canvas.applyView(value), false);
+    assert.deepEqual(canvas.viewState(), current);
+  }
+  assert.equal(canvas.applyView({ scale: 99, x: 0, y: 0 }), true);
+  assert.equal(canvas.scale.value, 2);
+});
