@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.190 - 2026-12-10
 
+- Usage Statistics (`io.rabiroute.manager.agent-usage`) 0.1.1 adds a token usage page with computer, agent, model, and date filters.
+
 - Core Manager (`io.rabiroute.manager.core`) 0.1.148 shows automation rules that deliver to the primary Agent as an input on role cards. The input icon is dimmed when all matching rules for the route are paused.
 
 - WebGUI combines Roles and Voice assistant as tabs under Role services. Role services and Workbench move to Connected services, and existing page links still work.

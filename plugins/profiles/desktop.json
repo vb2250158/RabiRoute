@@ -200,6 +200,14 @@
       "grants": []
     },
     {
+      "id": "manager:agent-usage",
+      "package": "io.rabiroute.manager.agent-usage",
+      "version": "0.1.1",
+      "enabled": true,
+      "config": {},
+      "grants": []
+    },
+    {
       "id": "manager:desktop",
       "package": "io.rabiroute.manager.desktop",
       "version": "0.1.9",

@@ -1,0 +1,40 @@
+export const pluginTranslations = {
+  en: {
+    "用量统计": "Usage statistics", "跨设备用量来自各电脑的 Agent 日志。": "Usage is collected from Agent logs on each computer.",
+    "起始日期": "Start date", "结束日期": "End date", "近 7 天": "Last 7 days", "近 30 天": "Last 30 days",
+    "查询": "Apply", "刷新": "Refresh", "全部电脑": "All computers", "全部 Agent": "All agents",
+    "全部模型": "All models", "模型未记录": "Model unreported", "今天的数据持续更新": "Today’s totals continue to change",
+    "总 Token": "Total tokens", "未命中缓存输入": "Uncached input", "缓存输入": "Cached input",
+    "输出 Token": "Output tokens", "请求": "Requests", "日均 Token": "Average per day",
+    "每日用量": "Daily usage", "查看全天": "Show full range", "用量明细": "Usage breakdown",
+    "电脑": "Computer", "模型": "Model", "导出 CSV": "Export CSV", "上一页": "Previous page", "下一页": "Next page",
+    "暂无匹配用量": "No matching usage", "正在读取电脑和日志": "Reading computers and logs",
+    "正在采集": "Collecting", "采集覆盖": "Collection coverage", "已读取": "Read",
+    "已读取部分日志": "Partial logs", "没有用量记录": "No usage records", "没有找到日志来源": "Log source not found",
+    "当前离线": "Offline", "未安装采集模块": "Collector unavailable", "轻量节点未接入": "Lightweight node unsupported",
+    "读取失败": "Read failed", "读取设备列表失败": "Could not read device directory",
+    "最多查询 90 天，请检查起止日期。": "Choose a valid date range of up to 90 days.",
+    "有设备或日志来源未覆盖，当前只显示已读取的用量。": "The totals reflect the devices and log sources that could be read.",
+    "仅统计日志记录的模型请求。缓存输入已包含在总量里。": "Totals use logged model requests and include cached input.",
+    "本机": "This computer", "暂无采集器": "Collector unavailable"
+  },
+  ja: {
+    "用量统计": "使用量統計", "跨设备用量来自各电脑的 Agent 日志。": "各 PC のエージェントログから使用量を集計します。",
+    "起始日期": "開始日", "结束日期": "終了日", "近 7 天": "過去7日間", "近 30 天": "過去30日間",
+    "查询": "適用", "刷新": "更新", "全部电脑": "すべての PC", "全部 Agent": "すべてのエージェント",
+    "全部模型": "すべてのモデル", "模型未记录": "モデル記録なし", "今天的数据持续更新": "本日の使用量は随時更新されます",
+    "总 Token": "合計トークン", "未命中缓存输入": "キャッシュ未使用の入力", "缓存输入": "キャッシュ済み入力",
+    "输出 Token": "出力トークン", "请求": "リクエスト", "日均 Token": "日平均トークン",
+    "每日用量": "日別使用量", "查看全天": "期間全体", "用量明细": "使用量の内訳",
+    "电脑": "PC", "模型": "モデル", "导出 CSV": "CSV 出力", "上一页": "前のページ", "下一页": "次のページ",
+    "暂无匹配用量": "該当する使用量なし", "正在读取电脑和日志": "PC とログを読み込み中",
+    "正在采集": "収集中", "采集覆盖": "収集状況", "已读取": "取得済み",
+    "已读取部分日志": "一部のログを取得", "没有用量记录": "使用量の記録なし", "没有找到日志来源": "ログの取得元なし",
+    "当前离线": "オフライン", "未安装采集模块": "収集モジュール未導入", "轻量节点未接入": "軽量ノード未対応",
+    "读取失败": "取得に失敗", "读取设备列表失败": "機器一覧を取得できませんでした",
+    "最多查询 90 天，请检查起止日期。": "90日以内の有効な期間を選択してください。",
+    "有设备或日志来源未覆盖，当前只显示已读取的用量。": "取得済みの機器とログの使用量を表示しています。",
+    "仅统计日志记录的模型请求。缓存输入已包含在总量里。": "ログに記録されたモデルの呼び出しを集計します。合計にはキャッシュ済み入力を含みます。",
+    "本机": "この PC", "暂无采集器": "収集モジュールなし"
+  }
+};

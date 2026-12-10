@@ -325,6 +325,13 @@
       "versionFile": "rabi.plugin.json"
     },
     {
+      "sourceId": "io.rabiroute.manager.agent-usage",
+      "directory": "src/plugins/io.rabiroute.manager.agent-usage",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.manager.agent-usage",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
       "sourceId": "io.rabiroute.manager.bilibili-history",
       "directory": "src/plugins/io.rabiroute.manager.bilibili-history",
       "ecosystem": "rabiroute",

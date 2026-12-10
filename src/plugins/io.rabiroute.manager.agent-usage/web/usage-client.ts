@@ -1,0 +1,83 @@
+import { peerManagerPath } from "../../../../ribiwebgui/src/peerManagerTarget";
+
+export const DAY_MS = 86400000;
+export type Counts = { input: number; cached: number; output: number; cacheWrite: number; requests: number };
+export type UsageRow = Counts & { day: string; agent: string; model: string };
+export type SourceCoverage = {
+  agent: string; failed: number; invalid: number; state: "ready" | "empty" | "missing" | "partial" | "unsupported";
+};
+export type UsageSnapshot = {
+  rows: UsageRow[]; sources: SourceCoverage[]; state: "ready" | "collecting" | "unavailable";
+  refreshing: boolean; indexedAt?: string;
+};
+export type UsageDevice = {
+  id: string; name?: string; hostname?: string; instanceId: string; ownerDeviceId?: string;
+  local: boolean; status: string; kind: "host" | "node";
+};
+export type DateRange = { from: string; to: string };
+
+class UsageRequestError extends Error {
+  constructor(public status: number) { super(`Usage HTTP ${status}`); }
+}
+
+async function read<T>(path: string, signal: AbortSignal): Promise<T> {
+  const response = await fetch(path, { cache: "no-store", signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]) });
+  if (!response.ok) throw new UsageRequestError(response.status);
+  const value = await response.json();
+  if (value.code !== 0 || !value.data) throw new UsageRequestError(response.status);
+  return value.data as T;
+}
+
+export function readDevices(signal: AbortSignal) {
+  return read<{ computers: UsageDevice[]; sourceErrors?: unknown[] }>("/api/computers", signal);
+}
+
+export async function readSnapshot(device: UsageDevice, range: DateRange, timeZone: string, signal: AbortSignal) {
+  const query = new URLSearchParams({ ...range, timeZone });
+  try {
+    const snapshot = await read<UsageSnapshot>(peerManagerPath(device.ownerDeviceId || "", `/api/agent-usage/snapshot?${query}`), signal);
+    if (!Array.isArray(snapshot.rows) || !Array.isArray(snapshot.sources)) throw new Error("Invalid usage snapshot");
+    return { snapshot, state: snapshot.state } as const;
+  } catch (error) {
+    return { snapshot: undefined, state: error instanceof UsageRequestError && error.status === 404 ? "uninstalled" : "unavailable" } as const;
+  }
+}
+
+export function shiftDay(day: string, offset: number) {
+  return new Date(Date.parse(day) + offset * DAY_MS).toISOString().slice(0, 10);
+}
+
+export function rangeLength({ from, to }: DateRange) {
+  if (![from, to].every(value => /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value)) return 0;
+  const length = (Date.parse(to) - Date.parse(from)) / DAY_MS + 1;
+  return length >= 1 && length <= 90 ? length : 0;
+}
+
+export const emptyCounts = (): Counts => ({ input: 0, cached: 0, output: 0, cacheWrite: 0, requests: 0 });
+export function addCounts(total: Counts, row: Counts) {
+  total.input += row.input;
+  total.cached += row.cached;
+  total.output += row.output;
+  total.cacheWrite += row.cacheWrite;
+  total.requests += row.requests;
+  return total;
+}
+
+const csvCell = (value: string | number) => {
+  const safe = typeof value === "string" && /^\s*[=+@-]/.test(value) ? "'" + value : String(value);
+  return '"' + safe.replaceAll('"', '""') + '"';
+};
+
+export function downloadUsageCsv(rows: (UsageRow & { computer: string })[], fileName: string) {
+  const lines: (string | number)[][] = [["date", "computer", "agent", "model", "total_tokens", "input_tokens", "cached_input_tokens", "output_tokens", "cache_write_tokens", "requests"]];
+  for (const row of rows) {
+    lines.push([row.day, row.computer, row.agent, row.model, row.input + row.output, row.input, row.cached, row.output, row.cacheWrite, row.requests]);
+  }
+  const uri = URL.createObjectURL(new Blob(["\uFEFF", lines.map(line => line.map(csvCell).join(",")).join("\r\n")], { type: "text/csv;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = uri;
+  link.download = fileName;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(uri), 1000);
+}

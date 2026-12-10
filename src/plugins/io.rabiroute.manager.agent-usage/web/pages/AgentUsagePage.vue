@@ -1,0 +1,348 @@
+<script setup lang="ts">
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from "vue";
+import { translateText as t, useI18n } from "../../../../../ribiwebgui/src/i18n/index";
+import UsageTrendChart from "./UsageTrendChart.vue";
+import {
+  addCounts, downloadUsageCsv, emptyCounts, rangeLength, readDevices, readSnapshot, shiftDay,
+  type Counts, type DateRange, type UsageDevice, type UsageRow, type UsageSnapshot
+} from "../usage-client";
+
+type DeviceResult = {
+  device: UsageDevice;
+  state: UsageSnapshot["state"] | "offline" | "unsupported" | "uninstalled";
+  snapshot?: UsageSnapshot;
+};
+type ComputerRow = UsageRow & { deviceId: string; computer: string };
+
+const { locale } = useI18n();
+const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+const calendarToday = new Intl.DateTimeFormat("en-CA", {
+  timeZone, year: "numeric", month: "2-digit", day: "2-digit"
+}).format(new Date());
+const range = ref<DateRange>({ from: shiftDay(calendarToday, -6), to: calendarToday });
+const from = ref(range.value.from);
+const to = ref(range.value.to);
+const deviceFilter = ref("");
+const agentFilter = ref("");
+const modelFilter = ref("");
+const chosenDay = ref("");
+const page = ref(1);
+const results = ref<DeviceResult[]>([]);
+const loading = ref(false);
+const directoryError = ref(false);
+const dateError = ref(false);
+const coverageOpen = ref(false);
+const pageSize = 15;
+let request: AbortController | undefined;
+let timer: ReturnType<typeof setTimeout> | undefined;
+
+const deviceTitle = (device: UsageDevice) => device.name || device.hostname || (device.local ? t("本机") : device.instanceId || device.id);
+const labelModel = (model: string) => model || t("模型未记录");
+const total = (counts: Counts) => counts.input + counts.output;
+const exact = (value: number) => new Intl.NumberFormat(locale.value).format(value);
+const compact = (value: number) => new Intl.NumberFormat(locale.value, { notation: "compact", maximumFractionDigits: 2 }).format(value);
+const clock = (value: string) => new Intl.DateTimeFormat(locale.value, { dateStyle: "short", timeStyle: "short", timeZone }).format(new Date(value));
+const dayCount = computed(() => rangeLength(range.value));
+const availableRows = computed<ComputerRow[]>(() => results.value.flatMap(({ device, snapshot }) =>
+  (snapshot?.rows ?? []).map(row => ({ ...row, deviceId: device.id, computer: deviceTitle(device) }))));
+const byDevice = computed(() => availableRows.value.filter(row => !deviceFilter.value || row.deviceId === deviceFilter.value));
+const byAgent = computed(() => byDevice.value.filter(row => !agentFilter.value || row.agent === agentFilter.value));
+const filtered = computed(() => byAgent.value.filter(row => !modelFilter.value || (row.model || "\u0000") === modelFilter.value));
+const dayFiltered = computed(() => filtered.value.filter(row => !chosenDay.value || row.day === chosenDay.value));
+const totals = computed(() => dayFiltered.value.reduce(addCounts, emptyCounts()));
+
+const devices = computed(() => [{ title: t("全部电脑"), value: "" }, ...results.value.map(({ device }) =>
+  ({ title: deviceTitle(device), value: device.id }))]);
+const agents = computed(() => [{ title: t("全部 Agent"), value: "" },
+  ...[...new Set(byDevice.value.map(row => row.agent))].sort().map(agent => ({ title: agent, value: agent }))]);
+const models = computed(() => [{ title: t("全部模型"), value: "" },
+  ...[...new Set(byAgent.value.map(row => row.model))].sort().map(model => ({ title: labelModel(model), value: model || "\u0000" }))]);
+
+const chart = computed(() => {
+  const grouped = new Map<string, Counts>();
+  for (const row of filtered.value) {
+    const counts = grouped.get(row.day) ?? emptyCounts();
+    addCounts(counts, row);
+    grouped.set(row.day, counts);
+  }
+  return Array.from({ length: dayCount.value }, (_, index) => {
+    const day = shiftDay(range.value.from, index);
+    return { day, ...(grouped.get(day) ?? emptyCounts()) };
+  });
+});
+const detailRows = computed(() => {
+  const grouped = new Map<string, ComputerRow>();
+  for (const row of dayFiltered.value) {
+    const key = JSON.stringify([row.deviceId, row.agent, row.model]);
+    const previous = grouped.get(key);
+    if (previous) addCounts(previous, row);
+    else grouped.set(key, { ...row });
+  }
+  return [...grouped.entries()].sort(([, a], [, b]) => total(b) - total(a));
+});
+const pageCount = computed(() => Math.max(1, Math.ceil(detailRows.value.length / pageSize)));
+const visibleRows = computed(() => detailRows.value.slice((page.value - 1) * pageSize, page.value * pageSize));
+const successful = computed(() => results.value.filter(result => result.snapshot?.indexedAt).length);
+const collecting = computed(() => loading.value || results.value.some(result => result.state === "collecting" || result.snapshot?.refreshing));
+const hasGaps = computed(() => directoryError.value || results.value.some(result =>
+  ["offline", "unsupported", "uninstalled", "unavailable"].includes(result.state) ||
+  result.snapshot?.sources.some(source => source.state === "partial" || source.state === "unsupported")));
+
+const statusText = (status: string) => ({
+  ready: t("已读取"), partial: t("已读取部分日志"), empty: t("没有用量记录"),
+  missing: t("没有找到日志来源"), offline: t("当前离线"), unsupported: t("轻量节点未接入"),
+  uninstalled: t("未安装采集模块"), unavailable: t("读取失败"), collecting: t("正在采集")
+})[status] ?? status;
+
+watch([deviceFilter, agentFilter, modelFilter, chosenDay, range], () => { page.value = 1; });
+watch(pageCount, count => { page.value = Math.min(page.value, count); });
+
+function clearRequest() {
+  request?.abort();
+  if (timer) clearTimeout(timer);
+  timer = undefined;
+}
+
+async function refresh(readDirectory = true) {
+  clearRequest();
+  const current = new AbortController();
+  request = current;
+  const signal = current.signal;
+  if (readDirectory) loading.value = true;
+  try {
+    let devices = results.value.map(result => result.device);
+    if (readDirectory) {
+      try {
+        const directory = await readDevices(signal);
+        if (signal.aborted) return;
+        devices = directory.computers;
+        directoryError.value = Boolean(directory.sourceErrors?.length);
+      } catch {
+        if (signal.aborted) return;
+        directoryError.value = true;
+        if (!devices.length) devices = [{ id: "local", instanceId: "local", local: true, status: "online", kind: "host" }];
+      }
+    }
+    if (signal.aborted) return;
+    const previous = new Map(results.value.map(result => [result.device.id, result]));
+    results.value = devices.map(device => {
+      const saved = previous.get(device.id);
+      if (device.status === "offline") return { device, state: "offline", snapshot: saved?.snapshot };
+      if (device.kind === "node") return { device, state: "unsupported" };
+      return { device, state: "collecting", snapshot: saved?.snapshot };
+    });
+    const indices = results.value.map((_, index) => index).filter(index => {
+      const result = results.value[index];
+      if (result.state !== "collecting") return false;
+      if (readDirectory) return true;
+      const prior = previous.get(result.device.id);
+      if (prior?.state === "ready" && !prior.snapshot?.refreshing) {
+        results.value[index] = prior;
+        return false;
+      }
+      if (prior?.state === "uninstalled" || prior?.state === "unavailable") {
+        results.value[index] = prior;
+        return false;
+      }
+      return true;
+    });
+    await Promise.all(Array.from({ length: Math.min(4, indices.length) }, async () => {
+      for (let index = indices.shift(); index !== undefined && !signal.aborted; index = indices.shift()) {
+        const device = devices[index];
+        const reply = await readSnapshot(device, range.value, timeZone, signal);
+        if (signal.aborted) return;
+        results.value[index] = {
+          device, state: reply.state,
+          snapshot: reply.snapshot?.indexedAt ? reply.snapshot : previous.get(device.id)?.snapshot
+        };
+      }
+    }));
+    if (!signal.aborted && results.value.some(result => result.state === "collecting" || result.snapshot?.refreshing)) {
+      timer = setTimeout(() => void refresh(false), 2500);
+    }
+  } finally {
+    if (!signal.aborted) loading.value = false;
+  }
+}
+
+function applyRange() {
+  const next = { from: from.value, to: to.value };
+  dateError.value = !rangeLength(next);
+  if (dateError.value) return;
+  if (next.from !== range.value.from || next.to !== range.value.to) {
+    results.value = results.value.map(({ device, state }) => ({ device, state }));
+    chosenDay.value = "";
+    agentFilter.value = "";
+    modelFilter.value = "";
+  }
+  range.value = next;
+  void refresh();
+}
+
+function preset(days: number) {
+  from.value = shiftDay(calendarToday, 1 - days);
+  to.value = calendarToday;
+  applyRange();
+}
+
+function normalizeModelFilter(value: string) {
+  modelFilter.value = value || "";
+}
+function exportCsv() {
+  downloadUsageCsv(dayFiltered.value, "rabi-usage-" + range.value.from + "-" + range.value.to + ".csv");
+}
+
+onMounted(() => { if (!request) void refresh(); });
+onActivated(() => { if (!request || request.signal.aborted) void refresh(); });
+onDeactivated(clearRequest);
+onBeforeUnmount(clearRequest);
+</script>
+
+<template>
+  <main class="page-shell usage-page">
+    <header class="usage-header">
+      <div>
+        <h1>{{ t("用量统计") }}</h1>
+        <p>{{ t("跨设备用量来自各电脑的 Agent 日志。") }}</p>
+      </div>
+      <v-btn variant="outlined" prepend-icon="mdi-refresh" :loading="loading" @click="refresh()">{{ t("刷新") }}</v-btn>
+    </header>
+
+    <section class="usage-panel usage-filters" :aria-label="t('查询')">
+      <form class="range-form" @submit.prevent="applyRange">
+        <v-text-field v-model="from" type="date" :label="t('起始日期')" density="compact" variant="outlined" hide-details />
+        <v-text-field v-model="to" type="date" :label="t('结束日期')" density="compact" variant="outlined" hide-details />
+        <v-btn type="submit" color="primary">{{ t("查询") }}</v-btn>
+        <div class="date-presets">
+          <v-btn variant="tonal" size="small" @click="preset(7)">{{ t("近 7 天") }}</v-btn>
+          <v-btn variant="tonal" size="small" @click="preset(30)">{{ t("近 30 天") }}</v-btn>
+        </div>
+      </form>
+      <p v-if="dateError" role="alert" class="usage-note">{{ t("最多查询 90 天，请检查起止日期。") }}</p>
+      <div class="dimension-filters">
+        <v-autocomplete v-model="deviceFilter" :items="devices" :label="t('电脑')" variant="outlined" density="compact" hide-details
+          @update:model-value="agentFilter = ''; modelFilter = ''" />
+        <v-autocomplete v-model="agentFilter" :items="agents" label="Agent" variant="outlined" density="compact" hide-details
+          @update:model-value="modelFilter = ''" />
+        <v-autocomplete :model-value="modelFilter" :items="models" :label="t('模型')" variant="outlined" density="compact" hide-details
+          @update:model-value="normalizeModelFilter" />
+      </div>
+      <div class="filter-footer">
+        <span>{{ timeZone }}</span>
+        <span v-if="range.to >= calendarToday">{{ t("今天的数据持续更新") }}</span>
+      </div>
+    </section>
+
+    <v-progress-linear v-if="collecting" indeterminate color="primary" :aria-label="t('正在读取电脑和日志')" />
+    <div v-if="hasGaps" class="usage-note" role="status">
+      {{ t("有设备或日志来源未覆盖，当前只显示已读取的用量。") }}
+      <v-btn size="small" variant="text" @click="coverageOpen = true">{{ t("采集覆盖") }}</v-btn>
+    </div>
+
+    <section class="usage-metrics" aria-live="polite">
+      <div class="usage-panel metric metric-primary">
+        <div>{{ t("总 Token") }}</div>
+        <strong :title="exact(total(totals))">{{ successful ? compact(total(totals)) : "—" }}</strong>
+        <small v-if="successful">{{ t("日均 Token") }} {{ compact(Math.round(total(totals) / (chosenDay ? 1 : dayCount))) }}</small>
+      </div>
+      <div class="usage-panel metric"><div>{{ t("缓存输入") }}</div><strong :title="exact(totals.cached)">{{ successful ? compact(totals.cached) : "—" }}</strong>
+        <small v-if="totals.input">{{ new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 1 }).format(totals.cached / totals.input) }}</small></div>
+      <div class="usage-panel metric"><div>{{ t("未命中缓存输入") }}</div><strong :title="exact(totals.input - totals.cached)">{{ successful ? compact(totals.input - totals.cached) : "—" }}</strong></div>
+      <div class="usage-panel metric"><div>{{ t("输出 Token") }}</div><strong :title="exact(totals.output)">{{ successful ? compact(totals.output) : "—" }}</strong>
+        <small v-if="successful">{{ exact(totals.requests) }} {{ t("请求") }}</small></div>
+    </section>
+
+    <section class="usage-panel usage-trend">
+      <header class="section-title">
+        <h2>{{ t("每日用量") }}</h2>
+        <v-btn v-if="chosenDay" variant="text" size="small" @click="chosenDay = ''">{{ chosenDay }} · {{ t("查看全天") }}</v-btn>
+      </header>
+      <p v-if="!filtered.length" class="usage-note">{{ t(collecting ? "正在读取电脑和日志" : "暂无匹配用量") }}</p>
+      <UsageTrendChart v-else :days="chart" :selected="chosenDay"
+        @select="day => chosenDay = chosenDay === day ? '' : day" />
+    </section>
+
+    <section class="usage-panel usage-detail">
+      <header class="section-title">
+        <h2>{{ t("用量明细") }}</h2>
+        <v-btn variant="outlined" size="small" prepend-icon="mdi-download-outline" :disabled="!dayFiltered.length" @click="exportCsv">
+          {{ t("导出 CSV") }}
+        </v-btn>
+      </header>
+      <p v-if="!detailRows.length" class="usage-note">{{ t(collecting ? "正在读取电脑和日志" : "暂无匹配用量") }}</p>
+      <div v-else class="table-scroll">
+        <table class="usage-table">
+          <thead><tr><th>{{ t("电脑") }}</th><th>Agent</th><th>{{ t("模型") }}</th><th>{{ t("总 Token") }}</th>
+            <th>{{ t("缓存输入") }}</th><th>{{ t("未命中缓存输入") }}</th><th>{{ t("输出 Token") }}</th><th>{{ t("请求") }}</th></tr></thead>
+          <tbody><tr v-for="[key, row] in visibleRows" :key="key">
+            <td>{{ row.computer }}</td><td>{{ row.agent }}</td><td>{{ labelModel(row.model) }}</td>
+            <td><strong>{{ exact(total(row)) }}</strong></td><td>{{ exact(row.cached) }}</td>
+            <td>{{ exact(row.input - row.cached) }}</td><td>{{ exact(row.output) }}</td><td>{{ exact(row.requests) }}</td>
+          </tr></tbody>
+        </table>
+      </div>
+      <div v-if="pageCount > 1" class="usage-pagination">
+        <v-btn icon="mdi-chevron-left" size="small" variant="text" :aria-label="t('上一页')" :disabled="page === 1" @click="page--" />
+        <span>{{ page }} / {{ pageCount }}</span>
+        <v-btn icon="mdi-chevron-right" size="small" variant="text" :aria-label="t('下一页')" :disabled="page === pageCount" @click="page++" />
+      </div>
+    </section>
+
+    <details class="usage-panel usage-coverage" :open="coverageOpen" @toggle="coverageOpen = ($event.target as HTMLDetailsElement).open">
+      <summary><strong>{{ t("采集覆盖") }}</strong><span>{{ successful }} / {{ results.length }} {{ t("电脑") }}</span></summary>
+      <p v-if="directoryError" class="usage-note">{{ t("读取设备列表失败") }}</p>
+      <div v-for="result in results" :key="result.device.id" class="coverage-row">
+        <div>
+          <strong>{{ deviceTitle(result.device) }}</strong>
+          <small v-if="result.snapshot?.indexedAt">{{ clock(result.snapshot.indexedAt) }}</small>
+        </div>
+        <span>{{ statusText(result.state) }}</span>
+        <ul v-if="result.snapshot?.sources.length" class="coverage-sources">
+          <li v-for="source in result.snapshot.sources" :key="source.agent">
+            <span>{{ source.agent }}</span> <span>{{ source.state === "unsupported" ? t("暂无采集器") : statusText(source.state) }}</span>
+          </li>
+        </ul>
+      </div>
+    </details>
+    <p class="usage-footnote">{{ t("仅统计日志记录的模型请求。缓存输入已包含在总量里。") }}</p>
+  </main>
+</template>
+
+<style scoped>
+.usage-page { display: grid; gap: 16px; padding-block: 24px 36px; }
+.usage-header, .section-title, .filter-footer, .usage-coverage summary {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+}
+.usage-header h1 { margin: 0; font-size: clamp(1.5rem, 2.5vw, 2rem); font-weight: 650; }
+.usage-header p, .usage-footnote, .usage-note, .filter-footer, .metric small, .coverage-row small { color: var(--rr-muted); }
+.usage-header p { margin-top: 4px; }
+.usage-panel {
+  min-width: 0; padding: 18px; background: var(--rr-surface); color: var(--rr-text);
+  border: 1px solid var(--rr-border); border-radius: var(--rr-radius-l);
+}
+.usage-filters { display: grid; gap: 12px; }
+.range-form { display: grid; grid-template-columns: minmax(140px, 1fr) minmax(140px, 1fr) auto auto; gap: 10px; align-items: center; }
+.date-presets { display: flex; flex-wrap: wrap; gap: 8px; }
+.dimension-filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.filter-footer, .usage-footnote, .metric small, .coverage-row small { font-size: .82rem; }
+.usage-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.metric { display: grid; align-content: start; gap: 5px; }
+.metric strong { font-size: clamp(1.3rem, 2.6vw, 2rem); font-variant-numeric: tabular-nums; }
+.metric-primary { border-color: rgb(var(--v-theme-primary)); }
+.section-title h2 { margin: 0; font-size: 1.05rem; font-weight: 650; }
+.table-scroll { overflow-x: auto; }
+.usage-note { margin: 6px 0; }
+.usage-table { width: 100%; min-width: 760px; border-collapse: collapse; margin-top: 12px; font-variant-numeric: tabular-nums; }
+.usage-table th, .usage-table td { text-align: left; border-bottom: 1px solid var(--rr-border); padding: 10px 8px; }
+.usage-table th { color: var(--rr-muted); font-size: .82rem; white-space: nowrap; }
+.usage-table td:nth-child(n+4), .usage-table th:nth-child(n+4) { text-align: right; white-space: nowrap; }
+.usage-pagination { display: flex; justify-content: end; align-items: center; gap: 8px; margin-top: 8px; }
+.usage-coverage summary { cursor: pointer; }
+.coverage-row { display: flex; gap: 8px 16px; align-items: baseline; flex-wrap: wrap; padding: 12px 0 0; }
+.coverage-row > div { display: flex; gap: 8px; flex-wrap: wrap; }
+.coverage-sources { display: flex; flex: 0 0 100%; flex-wrap: wrap; gap: 4px 14px; list-style: none; padding: 0; color: var(--rr-muted); font-size: .84rem; }
+@media (max-width: 800px) { .usage-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .range-form { grid-template-columns: 1fr 1fr auto; } .date-presets { grid-column: 1 / -1; } }
+@media (max-width: 520px) { .usage-panel { padding: 12px; } .dimension-filters { grid-template-columns: 1fr; }
+  .range-form { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .usage-header { align-items: start; } }
+</style>
