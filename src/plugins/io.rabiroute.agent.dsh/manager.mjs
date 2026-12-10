@@ -49,7 +49,7 @@ export const activate = definePlugin({
   "writeCommandId": "agent.dsh.route.write",
   "order": 40,
   "catalog": {
-    "title": "DSH（DeepSeek Harness）",
+    "title": descriptor.manifest.label,
     "note": "投递到本机 DSH 的已有会话",
     "icon": "mdi-brain",
     "order": 40,

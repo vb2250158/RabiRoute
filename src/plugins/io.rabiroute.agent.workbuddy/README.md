@@ -1,6 +1,6 @@
 简体中文 | [English](./README_en.md)
 
-# WorkBuddy（腾讯 AI 办公工作台）
+# WorkBuddy
 
 通过公共 `POST /api/agent/threads` 指定 `agentAdapter: "workbuddy"` 与 `agentTargetId: "local:workbuddy"`，可直接列出任务、读取任务详情，并按完整 `threadId` 查询原生聊天记录。查询使用 `action: "read"` 和 `history: { limit: 200 }`，续页原样传回 `history.cursor`。记录按文件顺序返回，保留原始事件，坏行及未写完的尾行在 `coverage` 和 `warnings` 中报告。查询与指定 ID 投递可独立使用，角色绑定用于默认路由。
 

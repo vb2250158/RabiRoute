@@ -49,7 +49,7 @@ export const activate = definePlugin({
   "writeCommandId": "agent.codex.route.write",
   "order": 0,
   "catalog": {
-    "title": "Codex（ChatGPT 中的编码 Agent）",
+    "title": descriptor.manifest.label,
     "note": "消息由桌面任务执行并实时显示",
     "icon": "mdi-monitor-dashboard",
     "order": 0,

@@ -49,7 +49,7 @@ export const activate = definePlugin({
   "writeCommandId": "agent.workbuddy.route.write",
   "order": 50,
   "catalog": {
-    "title": "WorkBuddy（腾讯 AI 办公工作台）",
+    "title": descriptor.manifest.label,
     "note": "通过会话网关投递到已有任务",
     "icon": "mdi-briefcase-outline",
     "order": 50,

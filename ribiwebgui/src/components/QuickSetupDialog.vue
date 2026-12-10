@@ -6,6 +6,7 @@ import { useGatewayStore } from "../stores/gatewayStore";
 import type { AgentAdapterType, AgentMaturity, AgentScanResult, AgentScanSession, MessageAdapterType } from "../types";
 import { isNonMessageEndpoint, adapterDefaultWebhookPath, adapterLabel, adapterSourceAliases, defaultHeartbeatMessage, gatewayAdapterTypes, isWebhookLikeAdapter } from "../utils/gatewayHelpers";
 import { bindAgentSessionsForSave } from "@shared/codexSessionBinding";
+import { agentAdapterManifest } from "@shared/agentAdapterCapabilities";
 import { agentAdapterValues } from "@shared/gatewayConfigModel";
 import PersonaAvatar from "./PersonaAvatar.vue";
 import { codexThreadItems, selectCodexThread, type CodexThreadSummary } from "@shared/codexThreadSelection";
@@ -95,13 +96,13 @@ const adapterChoices: Array<{ type: MessageAdapterType; title: string; note: str
 ];
 
 const quickAgentChoices: Array<{ type: AgentAdapterType; title: string; note: string; icon: string }> = [
-  { type: "codex", title: "Codex Agent", note: "真实消息由 Codex/ChatGPT Desktop 当前任务执行", icon: "mdi-monitor-dashboard" },
+  { type: "codex", title: agentAdapterManifest("codex").label, note: "真实消息由 Codex/ChatGPT Desktop 当前任务执行", icon: "mdi-monitor-dashboard" },
   { type: "copilotCli", title: "Copilot CLI", note: "实验支持，需要本机登录状态", icon: "mdi-robot-outline" },
   { type: "marvis", title: "Marvis", note: "占位支持，人工接力模式", icon: "mdi-message-processing-outline" },
   { type: "astrbot", title: "AstrBot", note: "实验支持，可绑定 ChatUI 会话", icon: "mdi-robot-happy-outline" },
-  { type: "dsh", title: "DSH（DeepSeek Harness）", note: "实验支持，通过 session.prompt API 投递消息", icon: "mdi-brain" },
-  { type: "workbuddy", title: "WorkBuddy（腾讯 AI 办公工作台）", note: "实验支持，投递到本机 WorkBuddy 任务的会话网关", icon: "mdi-briefcase-outline" },
-  { type: "antigravity", title: "Antigravity（Google 的 Agent 开发环境）", note: "实验支持，通过官方 agy agentapi 投递到本机会话", icon: "mdi-rocket-launch-outline" }
+  { type: "dsh", title: agentAdapterManifest("dsh").label, note: "实验支持，通过 session.prompt API 投递消息", icon: "mdi-brain" },
+  { type: "workbuddy", title: agentAdapterManifest("workbuddy").label, note: "实验支持，投递到本机 WorkBuddy 任务的会话网关", icon: "mdi-briefcase-outline" },
+  { type: "antigravity", title: agentAdapterManifest("antigravity").label, note: "实验支持，通过官方 agy agentapi 投递到本机会话", icon: "mdi-rocket-launch-outline" }
 ];
 
 const agentModelChoices: string[] = [

@@ -67,7 +67,7 @@ async function initializeTask() {
     <v-alert v-if="notice" type="info" variant="tonal" class="mb-3">{{ notice }}</v-alert>
     <v-switch v-if="instance.local" v-model="draft.enabled" label="启用此执行程序" :disabled="!instance.connected || busy" />
     <v-text-field v-model="draft.name" label="Agent 名称" />
-    <v-select v-if="!agent.agentId" v-model="draft.provider" label="此 Agent 的执行程序" :items="[{ title: 'Codex Desktop', value: 'codex-desktop' }, { title: 'DSH', value: 'dsh' }]" />
+    <v-select v-if="!agent.agentId" v-model="draft.provider" label="此 Agent 的执行程序" :items="[{ title: 'Codex Desktop', value: 'codex-desktop' }, { title: 'DeepSeek Harness', value: 'dsh' }]" />
     <v-text-field v-if="draft.provider === 'dsh'" v-model="draft.dshBaseUrl" label="该电脑上的 DSH 服务地址" hint="使用该电脑实际运行的本机 DSH 地址" persistent-hint />
     <v-combobox v-model="draft.workspace" :items="projects" label="工作目录" />
     <v-combobox v-if="instance.local" v-model="draft.sessionId" label="任务（名称与 ID）" :items="sessions.map(session => ({ title: `${session.name} · ${session.id}`, value: session.id }))" :return-object="false" />

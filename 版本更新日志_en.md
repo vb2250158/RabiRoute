@@ -6,6 +6,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## 0.15.191 - 2026-12-10
+
+- WebGUI, Persona 0.1.122, Codex 0.1.53, DeepSeek Harness 0.1.27, WorkBuddy 0.1.22, and Google Antigravity 0.1.11 use consistent Agent display names. Message Connectors, Quick Setup, and automation pickers use the product names.
+
 ## 0.15.190 - 2026-12-10
 
 - Voice Assistant 1.1.88 handles temporary Speech service unavailability during plugin switches so the Manager remains running. Workbench can still read the authorized web search service catalog.

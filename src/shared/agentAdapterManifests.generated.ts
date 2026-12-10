@@ -28,7 +28,7 @@ export const installedAgentAdapterManifests = [
   },
   {
     "type": "antigravity",
-    "label": "Antigravity（Google 的 Agent 开发环境）",
+    "label": "Google Antigravity",
     "maturity": "experimental",
     "transport": {
       "protocol": "agentapi",
@@ -115,7 +115,7 @@ export const installedAgentAdapterManifests = [
   },
   {
     "type": "codex",
-    "label": "Codex（ChatGPT 中的编码 Agent）",
+    "label": "Codex",
     "maturity": "verified",
     "transport": {
       "protocol": "Codex Desktop IPC",
@@ -187,7 +187,7 @@ export const installedAgentAdapterManifests = [
   },
   {
     "type": "dsh",
-    "label": "DSH（DeepSeek Harness）",
+    "label": "DeepSeek Harness",
     "maturity": "experimental",
     "transport": {
       "protocol": "http",
@@ -445,7 +445,7 @@ export const installedAgentAdapterManifests = [
   },
   {
     "type": "workbuddy",
-    "label": "WorkBuddy（腾讯 AI 办公工作台）",
+    "label": "WorkBuddy",
     "maturity": "experimental",
     "transport": {
       "protocol": "http",

@@ -3,7 +3,7 @@
   "capability": "agent.adapter.antigravity@1",
   "manifest": {
     "type": "antigravity",
-    "label": "Antigravity（Google 的 Agent 开发环境）",
+    "label": "Google Antigravity",
     "maturity": "experimental",
     "transport": {
       "protocol": "agentapi",

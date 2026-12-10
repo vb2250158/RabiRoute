@@ -10,7 +10,7 @@ import { postRouteAgentThreadAction } from "../../../../../ribiwebgui/src/routeA
 import { usePersonaService } from "../persona/personaServiceClient";
 const personaService = usePersonaService();
 import { resolvePrimaryAgentTarget, type RouteAgentTarget } from "@shared/routeAgentTargets";
-import { agentAdapterSupportsManagedTaskFeature } from "@shared/agentAdapterCapabilities";
+import { agentAdapterManifest, agentAdapterSupportsManagedTaskFeature } from "@shared/agentAdapterCapabilities";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 import { automationAgentDirectory, automationDeviceKey, automationDirectoryTargets, configuredAutomationAgents, chooseDsBot, readDsBotCatalog, type AutomationDeviceAgent, type DsBotCatalog, changeDeliveryType, changeSendMode, chooseDeliverySession, chooseSenderIdentity, deliverySessions, isGroupSession, senderIdentities, type DeliverySession, type SessionTarget } from "./automationAgentTargetModel";
 
@@ -41,7 +41,7 @@ const choices = computed(() => [...recipients.value.map(item => {
   return { title: t(item.executor === "primary" && item.name === "主角色" ? "主控 Agent" : item.name), value: item.id, description: reason || (item.executor === "primary" ? primaryDescription.value : ""), props: { disabled: Boolean(reason) } };
 }), { title: t("自定义"), value: "$session", description: t("选择 Agent 和已有会话"), props: { disabled: !agents.value.length } }].filter(item => !item.props.disabled
   || item.value === (target.value.kind === "recipient" ? target.value.recipientId : "$session")));
-const agentName = (provider: string) => provider === "codex" ? "Codex" : provider === "dsh" ? "DSH" : provider === "grokBot" ? "Grok Bot" : provider;
+const agentName = (provider: string) => agentAdapterManifest(provider).label;
 const directoryAgents = ref<AutomationDeviceAgent[]>([]);
 const providerError = ref("");
 let disposed = false;

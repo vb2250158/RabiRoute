@@ -49,7 +49,7 @@ export const activate = definePlugin({
   "writeCommandId": "agent.antigravity.route.write",
   "order": 60,
   "catalog": {
-    "title": "Antigravity（Google 的 Agent 开发环境）",
+    "title": descriptor.manifest.label,
     "note": "通过官方接口投递到已有会话",
     "icon": "mdi-rocket-launch-outline",
     "order": 60,

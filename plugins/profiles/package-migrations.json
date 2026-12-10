@@ -13,9 +13,10 @@
         "0.1.7",
         "0.1.8",
         "0.1.9",
-        "1.0.0"
+        "1.0.0",
+        "0.1.10"
       ],
-      "toVersion": "0.1.10"
+      "toVersion": "0.1.11"
     },
     {
       "packageId": "io.rabiroute.agent.antigravity-cli",
@@ -95,9 +96,10 @@
         "0.1.48",
         "0.1.49",
         "0.1.50",
-        "0.1.51"
+        "0.1.51",
+        "0.1.52"
       ],
-      "toVersion": "0.1.52"
+      "toVersion": "0.1.53"
     },
     {
       "packageId": "io.rabiroute.agent.copilot-cli",
@@ -153,9 +155,10 @@
         "0.1.23",
         "0.1.24",
         "1.0.0",
-        "0.1.25"
+        "0.1.25",
+        "0.1.26"
       ],
-      "toVersion": "0.1.26"
+      "toVersion": "0.1.27"
     },
     {
       "packageId": "io.rabiroute.agent.grok-bot",
@@ -204,9 +207,10 @@
         "0.1.18",
         "0.1.19",
         "0.1.20",
-        "1.0.0"
+        "1.0.0",
+        "0.1.21"
       ],
-      "toVersion": "0.1.21"
+      "toVersion": "0.1.22"
     },
     {
       "packageId": "io.rabiroute.endpoint.feishu",
@@ -846,9 +850,10 @@
         "0.1.117",
         "0.1.118",
         "0.1.119",
-        "0.1.120"
+        "0.1.120",
+        "0.1.121"
       ],
-      "toVersion": "0.1.121"
+      "toVersion": "0.1.122"
     },
     {
       "packageId": "io.rabiroute.manager.plan-feedback-delivery",

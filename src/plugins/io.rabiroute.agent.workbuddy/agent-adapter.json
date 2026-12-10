@@ -4,7 +4,7 @@
   "initializationModes": { "manager": "independent", "gateway": "independent" },
   "manifest": {
     "type": "workbuddy",
-    "label": "WorkBuddy（腾讯 AI 办公工作台）",
+    "label": "WorkBuddy",
     "maturity": "experimental",
     "transport": {
       "protocol": "http",

@@ -3,7 +3,7 @@
   "capability": "agent.adapter.dsh@1",
   "manifest": {
     "type": "dsh",
-    "label": "DSH（DeepSeek Harness）",
+    "label": "DeepSeek Harness",
     "maturity": "experimental",
     "transport": {
       "protocol": "http",

@@ -46,7 +46,7 @@
 
 ## 1. 目标与范围
 
-把 WorkBuddy（腾讯 AI 办公工作台）接成 RabiRoute 的一个 **Agent 处理端**：RabiRoute 收到消息后，把正文投递到用户配置好的 WorkBuddy 任务（会话）里，由该任务真实执行，结果回到 RabiRoute 现有回传链路。
+把 WorkBuddy接成 RabiRoute 的一个 **Agent 处理端**：RabiRoute 收到消息后，把正文投递到用户配置好的 WorkBuddy 任务（会话）里，由该任务真实执行，结果回到 RabiRoute 现有回传链路。
 
 本文覆盖查询、发现与投递，并记录创建、打开和自动初始化的目标及未完成项。不包含：
 
@@ -335,7 +335,7 @@ create 幂等键：`agentProfile + normalizedWorkspace + requestedName`，single
 // 已落地的声明（只声明已经成立的事实）
 workbuddy: {
   type: "workbuddy",
-  label: "WorkBuddy（腾讯 AI 办公工作台）",
+  label: "WorkBuddy",
   maturity: "experimental",
   transport: { protocol: "http", mode: "session-gateway" },
   host: { name: "WorkBuddy Desktop", required: true },

@@ -1,6 +1,6 @@
 简体中文 | [English](./README_en.md)
 
-# Codex（ChatGPT 中的编码 Agent）
+# Codex
 
 本包拥有此 Agent 的配置卡片、扫描、会话操作和投递实现。Manager 与 Gateway 使用同一原生插件 profile；停用后拒绝新工作，已受理操作沿原租约完成，保留原会话与外部执行 owner。能力及成熟度由包内 agent-adapter.json 声明。
 

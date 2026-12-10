@@ -1,6 +1,6 @@
 [简体中文](./README.md) | English
 
-# WorkBuddy（腾讯 AI 办公工作台）
+# WorkBuddy
 
 Call public `POST /api/agent/threads` with `agentAdapter: "workbuddy"` and `agentTargetId: "local:workbuddy"` to list tasks, read task metadata, and query native transcripts by exact `threadId`. Use `action: "read"` with `history: { limit: 200 }`, then pass the returned cursor unchanged as `history.cursor`. Pages preserve original events in file order. `coverage` and `warnings` report malformed rows and incomplete trailing records. Queries and explicit-ID delivery work independently, while persona bindings select default routing destinations.
 

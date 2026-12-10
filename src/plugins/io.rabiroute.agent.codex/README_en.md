@@ -1,6 +1,6 @@
 [简体中文](./README.md) | English
 
-# Codex（ChatGPT 中的编码 Agent）
+# Codex
 
 This package owns the Agent's settings card, discovery, session operations, and delivery implementation. Manager and Gateway use the same native plugin profile. Disabling rejects new work while admitted operations retain their original leases, sessions, and external execution owners. Package metadata declares supported capabilities and maturity.
 
