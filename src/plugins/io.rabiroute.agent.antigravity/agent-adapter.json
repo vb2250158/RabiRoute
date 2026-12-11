@@ -3,8 +3,12 @@
   "capability": "agent.adapter.antigravity@1",
   "agentServices": {
     "listSessions": true,
+    "readMessageHistory": true,
     "sendMessages": true
   },
+  "rabiEnhancements": [
+    { "id": "hook", "label": "Hook" }
+  ],
   "manifest": {
     "type": "antigravity",
     "label": "Google Antigravity",

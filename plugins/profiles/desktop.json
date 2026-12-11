@@ -377,7 +377,7 @@
     {
       "id": "agent:antigravity",
       "package": "io.rabiroute.agent.antigravity",
-      "version": "0.1.13",
+      "version": "0.1.14",
       "enabled": true,
       "config": {},
       "grants": []

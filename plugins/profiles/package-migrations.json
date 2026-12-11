@@ -15,9 +15,10 @@
         "0.1.9",
         "1.0.0",
         "0.1.10",
-        "0.1.11"
+        "0.1.11",
+        "0.1.13"
       ],
-      "toVersion": "0.1.13"
+      "toVersion": "0.1.14"
     },
     {
       "packageId": "io.rabiroute.agent.antigravity-cli",
