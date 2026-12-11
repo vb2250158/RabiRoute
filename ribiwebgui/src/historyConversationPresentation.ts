@@ -1,5 +1,7 @@
 import type { PersonaChatReply } from '@shared/personaChatHistory';
 import { personaHistoryTaskKey } from '@shared/personaChatHistory';
+import type { MessageContextRecord } from '../../src/messageContextStore';
+import { qqTimeBreak } from './qqChatLayout';
 
 /** A node owns sessions: this Manager, a RabiLink computer or an enrolled Agent instance. */
 export type HistoryConversationDevice = { key:string; title:string; path?:string; icon?:string; online?:boolean; status?:string; defaultOpen?:boolean };
@@ -137,6 +139,56 @@ export function historyConversationRows(items:readonly HistoryConversationItem[]
 export function taskHistoryOutgoing(record:PersonaChatReply,taskKey?:string):boolean {
   return taskKey?record.kind!=='user_delivery'&&(record.sourceTaskKey||personaHistoryTaskKey(record.sessionId,record.sourceTaskOwner))===taskKey:record.kind==='user_delivery';
 }
+
+export function sameMessageGroupTime(before: number, after: number): boolean {
+  return Number.isFinite(before) && Number.isFinite(after) && before > 0 && after >= before && !qqTimeBreak(after, before);
+}
+
+/** Compute both edges before rendering, including neighbours outside a virtual viewport. */
+export function groupAdjacentMessages<T>(
+  messages: readonly T[],
+  key: (message: T) => string,
+  canJoin: (previous: T, current: T) => boolean,
+) {
+  const joinsPrevious = new Set<string>();
+  const joinsNext = new Set<string>();
+  for (let index = 1; index < messages.length; index++) {
+    const previous = messages[index - 1]!;
+    const current = messages[index]!;
+    if (canJoin(previous, current)) {
+      joinsNext.add(key(previous));
+      joinsPrevious.add(key(current));
+    }
+  }
+  return { joinsPrevious, joinsNext };
+}
+
+/** Match the mobile grouping window while keeping each recorded sender's task identity. */
+export function taskHistoryJoins(previous: PersonaChatReply, next: PersonaChatReply): boolean {
+  if ((previous.kind ?? 'final_reply') !== (next.kind ?? 'final_reply')
+    || previous.deliveryStatus === 'unconfirmed' || next.deliveryStatus === 'unconfirmed'
+    || !previous.sessionId || !next.sessionId
+    || !sameMessageGroupTime(Date.parse(previous.receivedAt) / 1000, Date.parse(next.receivedAt) / 1000)) return false;
+  const previousSender = previous.sourceTaskKey || personaHistoryTaskKey(previous.sessionId, previous.sourceTaskOwner);
+  const nextSender = next.sourceTaskKey || personaHistoryTaskKey(next.sessionId, next.sourceTaskOwner);
+  return previousSender === nextSender;
+}
+
+const groupableDeliveryStatuses = new Set([undefined, 'sent', 'accepted', 'delivered', 'received', 'retained']);
+
+export function endpointHistoryJoins(previous: MessageContextRecord, next: MessageContextRecord,
+  senderIdentity: (message: MessageContextRecord) => string | undefined): boolean {
+  if (previous.direction === 'system' || previous.direction !== next.direction
+    || previous.adapter !== next.adapter || previous.adapter === 'system' || previous.adapter === 'heartbeat'
+    || previous.conversationKey !== next.conversationKey || previous.gatewayId !== next.gatewayId
+    || previous.instanceId !== next.instanceId || previous.sourceDeviceId !== next.sourceDeviceId
+    || previous.target !== next.target || previous.status !== next.status || !groupableDeliveryStatuses.has(previous.status)
+    || !sameMessageGroupTime(previous.time, next.time)) return false;
+
+  const sender = senderIdentity(previous);
+  return Boolean(sender && sender === senderIdentity(next));
+}
+
 export function taskHistoryCounterparty(record:PersonaChatReply,taskKey?:string):string {
   if(record.kind==='user_delivery')return record.sourceLabel||'用户';
   return taskHistoryOutgoing(record,taskKey)?record.targetSessionTitle||record.targetSessionId||'':record.sessionTitle||record.sessionId;

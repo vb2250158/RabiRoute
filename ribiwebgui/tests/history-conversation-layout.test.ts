@@ -5,11 +5,58 @@ import { transformSync } from 'esbuild';
 import ts from 'typescript';
 import { parse } from '@vue/compiler-sfc';
 import { computed, effectScope, nextTick, reactive, ref, watch } from 'vue';
-import { historyConversationRows, type HistoryConversationItem } from '../src/historyConversationPresentation';
+import { endpointHistoryJoins, groupAdjacentMessages, historyConversationRows, taskHistoryJoins, type HistoryConversationItem } from '../src/historyConversationPresentation';
+import type { PersonaChatReply } from '../../src/shared/personaChatHistory';
+import type { MessageContextRecord } from '../../src/messageContextStore';
 import { qqConfiguredRoute, qqConversationIdentity } from '../src/qqMessagePresentation';
 import { conversationListWidth, conversationPaneWidths, HISTORY_DEFAULT_WIDTH, HISTORY_DETAILS_WIDTH_KEY } from '../src/historyConversationLayout';
 import { agentNodeLabel, agentSessionProject, agentSessionMembersAvailable, agentSessionRunning } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionClient';
 import { peerManagerPath } from '../src/peerManagerTarget';
+
+test('adjacent Agent deliveries join by source task within five minutes on the same day', () => {
+  const local = new Date(2026, 11, 9, 12, 24);
+  const first: PersonaChatReply = {
+    id: 'first', sessionId: 'task-a', sessionTitle: 'Same title', kind: 'agent_delivery',
+    receivedAt: local.toISOString(), deliveryStatus: 'delivered', text: 'First message',
+  };
+  const later = (elapsed: number, fields: Partial<PersonaChatReply> = {}) => ({
+    ...first, id: 'next', receivedAt: new Date(local.getTime() + elapsed).toISOString(), ...fields,
+  });
+  assert.equal(taskHistoryJoins(first, later(299_999, { sessionTitle: 'Renamed' })), true);
+  assert.equal(taskHistoryJoins(first, later(300_000)), false);
+  assert.equal(taskHistoryJoins(first, later(-1)), false);
+  assert.equal(taskHistoryJoins(first, later(1, { sessionId: 'task-b' })), false);
+  assert.equal(taskHistoryJoins(first, later(1, {
+    sourceTaskOwner: { kind: 'instance', provider: 'codex', agentId: 'codex', nodeId: 'remote' },
+  })), false);
+  assert.equal(taskHistoryJoins(first, later(1, { deliveryStatus: 'unconfirmed' })), false);
+  assert.equal(taskHistoryJoins(first, later(1, { receivedAt: '' })), false);
+  assert.equal(taskHistoryJoins(first, later(1, { kind: 'user_delivery' })), false);
+  assert.equal(taskHistoryJoins({ ...first, kind: 'user_delivery' }, later(1, { kind: 'user_delivery' })), true);
+  assert.equal(taskHistoryJoins(
+    { ...first, receivedAt: new Date(2026, 11, 9, 23, 59).toISOString() },
+    later(0, { receivedAt: new Date(2026, 11, 10, 0, 1).toISOString() }),
+  ), false);
+});
+
+test('endpoint grouping keeps row identity and breaks on a new sender or unsafe delivery state', () => {
+  const entry: MessageContextRecord = {
+    id: 'qq-1', adapter: 'napcat', conversationKey: 'group', direction: 'inbound',
+    status: 'accepted', sender: 'Same nickname', qqSenderId: '1', time: 1796819040, text: 'First standard message',
+  };
+  const next = { ...entry, id: 'qq-2', time: entry.time + 50 };
+  const differentSender = { ...next, id: 'qq-3', qqSenderId: '2' };
+  const canJoin = (previous: MessageContextRecord, current: MessageContextRecord) =>
+    endpointHistoryJoins(previous, current, record => record.qqSenderId);
+  const grouped = groupAdjacentMessages([entry, next, differentSender], row => row.id!, canJoin);
+  assert.deepEqual([...grouped.joinsNext], ['qq-1']);
+  assert.deepEqual([...grouped.joinsPrevious], ['qq-2']);
+  assert.equal(canJoin(entry, { ...next, qqSenderId: undefined }), false);
+  assert.equal(canJoin(entry, { ...next, direction: 'outbound' }), false);
+  assert.equal(canJoin({ ...entry, status: 'failed' }, { ...next, status: 'failed' }), false);
+  assert.equal(canJoin(entry, { ...next, conversationKey: 'different group' }), false);
+  assert.equal(canJoin(entry, { ...next, sourceDeviceId: 'another-device' }), false);
+});
 
 test('all channels reserve reading space without discarding a wider stored preference',()=>{
   assert.equal(conversationListWidth(360,1200,true),360);

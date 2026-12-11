@@ -5,6 +5,7 @@ import { readAgentSessionOverview, readAgentSessionSelection, writeAgentSessionO
 import { usePersonaService } from '../persona/personaServiceClient';
 import { previewAccessDenied } from '../../../../../ribiwebgui/src/readPreviewCache';
 import type { HistoryConversationDevice, HistoryConversationItem } from '../../../../../ribiwebgui/src/historyConversationPresentation';
+import { groupAdjacentMessages, sameMessageGroupTime } from '../../../../../ribiwebgui/src/historyConversationPresentation';
 import { agentHistoryMessages, latestAgentConversationPage, type AgentHistoryEvent, type AgentSessionMessage, type LoadOlderAgentHistory } from '../../../../../ribiwebgui/src/agentSessionHistory';
 import { useI18n } from '../../../../../ribiwebgui/src/i18n/index';
 import { pluginCatalogStore } from '../../../../../ribiwebgui/src/pluginCatalogStore';
@@ -229,6 +230,9 @@ const sessionTitle = (task:PersonaAgentTask) => task.agentNickname || task.title
 const events = ref<AgentHistoryEvent[]>([]), expanded = ref(new Set<string>());
 const listElement = ref<HTMLElement>(), virtualList = ref<{scrollToIndex(index:number):void}>();
 const messages = computed(() => agentHistoryMessages(agent.value?.provider || '', events.value));
+const grouping = computed(() => groupAdjacentMessages(messages.value, message => message.id, (previous, next) =>
+  !previous.instructionHeading && !next.instructionHeading && previous.role === next.role
+    && sameMessageGroupTime(Date.parse(previous.time) / 1000, Date.parse(next.time) / 1000)));
 const offset = ref<number | null>(null), olderHistory = ref<LoadOlderAgentHistory | null>(null);
 const loadingHistory = ref(false), loadingTasks = computed(() => !entries.size && (nodeLoading.value || deviceLoading.has('local')));
 const taskError = ref(''), historyError = ref(''), partialHistory = ref(false);
@@ -570,7 +574,7 @@ onBeforeUnmount(() => {
         <v-alert v-else-if="partialHistory" type="info" variant="tonal" density="compact" class="mb-4">{{ t('已读取最近一部分历史，可继续加载更早消息。') }}</v-alert>
         <div class="session-messages">
           <v-btn v-if="olderHistory" variant="text" size="small" class="mb-4" block :loading="loadingHistory" @click="loadHistory(true)">{{ t('加载更早的消息') }}</v-btn>
-          <template v-for="(message, index) in messages" :key="message.id">
+          <template v-for="message in messages" :key="message.id">
             <div v-if="message.instructionHeading" class="session-instruction">
               <button type="button" class="session-instruction-toggle" :aria-expanded="expanded.has(message.id)" @click="toggle(message.id)">
                 <v-icon :icon="expanded.has(message.id) ? 'mdi-chevron-up' : 'mdi-chevron-down'" size="14" />
@@ -578,11 +582,12 @@ onBeforeUnmount(() => {
               </button>
               <div v-if="expanded.has(message.id)" class="session-instruction-body markdown-preview" data-no-i18n v-html="renderInstructionMarkdown(message.text)" />
             </div>
-            <article v-else class="session-message" :class="{ 'session-user': message.role === 'user' }" :data-message-role="message.role" :data-entry-id="message.id">
-              <AgentAvatar :provider="agent?.provider" :kind="message.role === 'user' ? 'user' : 'agent'" />
+            <article v-else class="session-message" :class="{ 'session-user': message.role === 'user', 'joins-previous': grouping.joinsPrevious.has(message.id), 'joins-next': grouping.joinsNext.has(message.id) }" :data-message-role="message.role" :data-entry-id="message.id">
+              <AgentAvatar v-if="!grouping.joinsPrevious.has(message.id)" :provider="agent?.provider" :kind="message.role === 'user' ? 'user' : 'agent'" :size="36" />
+              <span v-else class="session-avatar-spacer" aria-hidden="true" />
               <div class="session-message-content">
-                <div class="session-sender">{{ message.role === 'user' ? t('用户') : t('最终回复') }}<time v-if="message.time" :datetime="message.time">{{ new Date(message.time).toLocaleString(locale) }}</time></div>
-                <div class="session-bubble"><ChatMessageBody :expanded="expanded.has(message.id)" @toggle="toggle(message.id)"><div class="markdown-preview" data-no-i18n v-html="renderMarkdownPreview(message.text)" /></ChatMessageBody></div>
+                <div v-if="!grouping.joinsPrevious.has(message.id)" class="session-sender">{{ message.role === 'user' ? t('用户') : t('最终回复') }}<time v-if="message.time" :datetime="message.time">{{ new Date(message.time).toLocaleString(locale) }}</time></div>
+                <div class="session-bubble" :title="grouping.joinsPrevious.has(message.id) ? new Date(message.time).toLocaleString(locale) : undefined"><ChatMessageBody :expanded="expanded.has(message.id)" @toggle="toggle(message.id)"><div class="markdown-preview" data-no-i18n v-html="renderMarkdownPreview(message.text)" /></ChatMessageBody></div>
               </div>
             </article>
           </template>
@@ -631,6 +636,10 @@ onBeforeUnmount(() => {
 .session-user{flex-direction:row-reverse;}
 .session-user .session-sender{justify-content:flex-end;}
 .session-user .session-bubble{border-radius:14px 4px 14px 14px;background:rgba(var(--v-theme-secondary),.12);}
+.session-avatar-spacer{flex:0 0 36px;}
+.session-message.joins-next{margin-bottom:3px;}
+.session-message.joins-next:not(.session-user) .session-bubble{border-end-start-radius:3px;}
+.session-user.joins-next .session-bubble{border-end-end-radius:3px;}
 .session-bubble .markdown-preview{max-inline-size:900px;}
 .markdown-preview{font-size:.9375rem;line-height:1.5;}
 .markdown-preview :deep(> * + *){margin-block-start:.75rem;}

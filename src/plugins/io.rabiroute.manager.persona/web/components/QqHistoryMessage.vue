@@ -5,16 +5,17 @@ import QqAvatar from './QqAvatar.vue';
 import QqMessageContent from './QqMessageContent.vue';
 import ChatMessageBody from './ChatMessageBody.vue';
 
-defineProps<{ record: QqHistoryRecord; avatarId?: string; senderName?: string; selection?: QqSelection; names?: Record<string, string>; active: boolean; readable?:boolean; expanded: boolean }>();
+defineProps<{ record: QqHistoryRecord; avatarId?: string; senderName?: string; selection?: QqSelection; names?: Record<string, string>; active: boolean; readable?:boolean; expanded: boolean; joinsPrevious?: boolean; joinsNext?: boolean }>();
 defineEmits<{ expand: []; details: []; image:[{blob:Blob;name:string}];quote:[QqHistoryMessage] }>();
 const { t } = useI18n();
 </script>
 
 <template>
-  <div class="qq-message-row" :class="{'qq-row-outgoing':record.direction==='outbound'}">
-    <QqAvatar :id="avatarId" :name="senderName" :size="36" />
+  <div class="qq-message-row" :class="{'qq-row-outgoing':record.direction==='outbound','joins-previous':joinsPrevious,'joins-next':joinsNext}">
+    <QqAvatar v-if="!joinsPrevious" :id="avatarId" :name="senderName" :size="36" />
+    <span v-else class="qq-avatar-spacer" aria-hidden="true" />
     <div class="qq-message-stack">
-      <div class="qq-sender" data-no-i18n>{{ senderName }}</div>
+      <div v-if="!joinsPrevious" class="qq-sender" data-no-i18n>{{ senderName }}</div>
       <div class="qq-bubble-line">
         <article class="history-record qq-bubble" :class="{outgoing:record.direction==='outbound'}" :data-entry-id="record.id" @contextmenu.prevent="$emit('details')">
           <ChatMessageBody :expanded="expanded" @toggle="$emit('expand')">
@@ -37,6 +38,11 @@ const { t } = useI18n();
 .qq-row-outgoing .qq-bubble-line {flex-direction:row-reverse;}
 .qq-bubble {width:fit-content;min-width:0;padding:9px 12px;border-radius:10px;background:rgba(var(--v-theme-on-surface),.075);overflow-wrap:anywhere;}
 .qq-bubble.outgoing {background:rgba(var(--v-theme-secondary),.14);}
+.qq-avatar-spacer {flex:0 0 36px;}
+.joins-previous .qq-bubble:not(.outgoing) {border-start-start-radius:3px;}
+.joins-next .qq-bubble:not(.outgoing) {border-end-start-radius:3px;}
+.joins-previous .qq-bubble.outgoing {border-start-end-radius:3px;}
+.joins-next .qq-bubble.outgoing {border-end-end-radius:3px;}
 .qq-message-details {flex:none;opacity:0;}
 .qq-message-row:hover .qq-message-details,.qq-message-row:focus-within .qq-message-details {opacity:1;}
 @media(hover:none) {.qq-message-details {opacity:1;}}

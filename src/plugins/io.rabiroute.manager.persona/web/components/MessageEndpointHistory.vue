@@ -14,7 +14,7 @@ import QqMessageContent from './QqMessageContent.vue';
 import QqReadNotice from './QqReadNotice.vue';
 import { qqTimeBreak, qqMessageTime } from '../../../../../ribiwebgui/src/qqChatLayout';
 import {qqNavigationRead} from '../../../../../ribiwebgui/src/qqPreviewQueue';
-import { historyPageForDisplay,mergeSavedHistoryWindow } from '../../../../../ribiwebgui/src/historyConversationPresentation';
+import { endpointHistoryJoins, groupAdjacentMessages, historyPageForDisplay, mergeSavedHistoryWindow } from '../../../../../ribiwebgui/src/historyConversationPresentation';
 import { previewAccessDenied, readPreview, writePreview } from '../../../../../ribiwebgui/src/readPreviewCache';
 import { qqHistoryRecord,mergeQqHistoryWindow, type QqHistoryMessage as QqNativeHistoryMessage, type QqHistoryRecord, type QqSelection } from '../../../../../ribiwebgui/src/qqMessagePresentation';
 
@@ -44,6 +44,15 @@ let pendingUpdate=false;
 const key = (record: MessageContextRecord) => record.id || `${record.adapter}:${record.conversationKey}:${record.sequence}:${record.time}`;
 const timeBreaks = computed(()=>new Set(entries.value.filter((row,index)=>row.time>0&&qqTimeBreak(row.time,entries.value[index-1]?.time||undefined)).map(key)));
 const avatarId=(record:MessageContextRecord)=>record.direction==='outbound'?record.qqSenderId||props.ownQqId:record.qqSenderId||(props.qqSelection?.kind==='private'?props.qqSelection.target:props.senderAvatars?.[record.sender??'']);
+function senderIdentity(record: MessageContextRecord): string | undefined {
+  if (record.adapter !== 'napcat') return record.sender;
+  // A displayed QQ nickname is not a member ID in a group.
+  if (record.qqSenderId) return record.qqSenderId;
+  if (record.direction === 'outbound') return props.ownQqId;
+  return props.qqSelection?.kind === 'private' ? props.qqSelection.target : undefined;
+}
+const grouping = computed(() => groupAdjacentMessages(props.bubble ? entries.value : [], key,
+  (previous, next) => endpointHistoryJoins(previous, next, senderIdentity)));
 async function load(older = false,update=false) {
   if(nativeWindow&&!props.qqLive){connectionLost.value=true;return;}
   if (request) { if (!older){pendingUpdate=pending?pendingUpdate&&update:update;pending=true;} return; }
@@ -197,10 +206,15 @@ onActivated(()=>{if(entries.value.length&&props.active)void load(false,true);});
     <v-alert v-if="showEmptyHistory" type="info" variant="tonal">{{ t('此渠道暂无消息记录。') }}</v-alert>
     <div ref="listElement" class="endpoint-history-list" :class="{'qq-history':bubble}" :aria-busy="loading" aria-live="polite">
       <template v-if="bubble">
-        <div v-for="item in entries" :key="key(item)" class="endpoint-history-item">
+        <div v-for="item in entries" :key="key(item)" class="endpoint-history-item"
+          :class="{'joins-next':grouping.joinsNext.has(key(item))}">
           <div v-if="timeBreaks.has(key(item))" class="qq-time-divider"><time :datetime="new Date(item.time*1000).toISOString()" :title="new Date(item.time*1000).toLocaleString(locale)">{{ qqMessageTime(item.time,undefined,locale) }}</time></div>
-          <QqHistoryMessage v-if="adapter==='napcat'" :record="item" :avatar-id="avatarId(item)" :sender-name="senderNames?.[item.sender??'']||item.qqSenderName||item.sender" :selection="qqSelection" :names="senderNames" :active="active" :expanded="expanded.has(key(item))" @expand="expanded.has(key(item))?expanded.delete(key(item)):expanded.add(key(item))" @details="detailsRecord=item" :readable="qqLive" @image="imagePreview=$event" @quote="quotedMessage=$event" />
-          <HistoryEndpointMessage v-else :record="item" :expanded="expanded.has(key(item))" @expand="expanded.has(key(item))?expanded.delete(key(item)):expanded.add(key(item))" />
+          <QqHistoryMessage v-if="adapter==='napcat'" :record="item" :avatar-id="avatarId(item)" :sender-name="senderNames?.[item.sender??'']||item.qqSenderName||item.sender" :selection="qqSelection" :names="senderNames" :active="active" :expanded="expanded.has(key(item))"
+            :joins-previous="grouping.joinsPrevious.has(key(item))" :joins-next="grouping.joinsNext.has(key(item))"
+            @expand="expanded.has(key(item))?expanded.delete(key(item)):expanded.add(key(item))" @details="detailsRecord=item" :readable="qqLive" @image="imagePreview=$event" @quote="quotedMessage=$event" />
+          <HistoryEndpointMessage v-else :record="item" :expanded="expanded.has(key(item))"
+            :joins-previous="grouping.joinsPrevious.has(key(item))" :joins-next="grouping.joinsNext.has(key(item))"
+            @expand="expanded.has(key(item))?expanded.delete(key(item)):expanded.add(key(item))" />
         </div>
       </template>
       <v-virtual-scroll v-else-if="entries.length" ref="virtualList" :items="entries" item-key="id" :renderless="true" :item-height="180">
@@ -241,5 +255,6 @@ summary { cursor: pointer; }
 .qq-new-messages {position:fixed;bottom:20px;left:50%;transform:translateX(-50%);z-index:6;}
 .qq-time-divider {text-align:center;font-size:12px;color:rgba(var(--v-theme-on-surface),.45);margin:8px 0 20px;}
 .qq-history .endpoint-history-item {padding-bottom:20px;}
+.qq-history .endpoint-history-item.joins-next {padding-bottom:3px;}
 @media(max-width:760px) {.qq-chat-surface {padding:0 10px 12px!important;} .qq-chat-header {margin:0 -10px 16px!important;padding:8px 10px;}}
 </style>

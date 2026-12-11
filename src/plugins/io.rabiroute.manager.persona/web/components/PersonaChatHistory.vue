@@ -4,7 +4,7 @@ import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, ref, watch, type VNodeRef } from "vue";
 import ChatMessageBody from './ChatMessageBody.vue';
 import { qqTimeBreak, qqMessageTime } from '../../../../../ribiwebgui/src/qqChatLayout';
-import { taskHistoryOutgoing } from '../../../../../ribiwebgui/src/historyConversationPresentation';
+import { groupAdjacentMessages, taskHistoryJoins, taskHistoryOutgoing } from '../../../../../ribiwebgui/src/historyConversationPresentation';
 import { historyMessageAgentProvider } from '../../../../../ribiwebgui/src/agentAdapters/agentAvatarPresentation';
 import AgentAvatar from '../../../../../ribiwebgui/src/components/AgentAvatar.vue';
 import type { PersonaChatHistoryPage, PersonaChatReply } from "@shared/personaChatHistory";
@@ -41,6 +41,12 @@ let gapBoundaryId: string | undefined;
 let gapAfterId: string | undefined;
 let request: AbortController | undefined;
 let pendingUpdate = false;
+
+const grouping = computed(() => {
+  const gapStartId = gapCursor.value === null ? undefined : gapBoundaryId;
+  return groupAdjacentMessages(props.conversation ? displayedEntries.value : [], entry => entry.id,
+    (previous, next) => previous.id !== gapStartId && taskHistoryJoins(previous, next));
+});
 
 async function load(older = false, resumeGap = false, newer = false, refreshMetadata = false): Promise<void> {
   if (request) { if (!older) pendingUpdate = true; return; }
@@ -227,12 +233,13 @@ onActivated(()=>{if(entries.value.length&&props.active)void load();});
     <div ref="listElement" class="chat-history-list" aria-live="polite" :aria-busy="loading">
       <v-virtual-scroll v-if="entries.length" ref="virtualList" :items="displayedEntries" item-key="id" :renderless="true" :item-height="180">
       <template #default="{ item: entry, itemRef }: { item: PersonaChatReply; itemRef?: VNodeRef }">
-      <div :ref="itemRef" class="chat-history-item">
+      <div :ref="itemRef" class="chat-history-item" :class="{'joins-previous':grouping.joinsPrevious.has(entry.id),'joins-next':grouping.joinsNext.has(entry.id)}">
       <div v-if="conversation&&timeBreaks.has(entry.id)" class="history-time-divider" :title="entry.receivedAt">{{qqMessageTime(messageTime(entry),undefined,locale)}}</div>
       <div :class="{'conversation-message-row':conversation,'conversation-row-outgoing':conversation&&taskHistoryOutgoing(entry,taskKey)}">
-      <AgentAvatar v-if="conversation" :provider="historyMessageAgentProvider(entry)" :kind="entry.kind==='user_delivery'||entry.kind==='aiui_user'?'user':'agent'" />
+      <AgentAvatar v-if="conversation&&!grouping.joinsPrevious.has(entry.id)" :size="36" :provider="historyMessageAgentProvider(entry)" :kind="entry.kind==='user_delivery'||entry.kind==='aiui_user'?'user':'agent'" />
+      <span v-else-if="conversation" class="conversation-avatar-spacer" aria-hidden="true" />
       <div class="conversation-message-stack" :class="{'conversation-stack-active':conversation}">
-      <div v-if="conversation" class="conversation-sender" :title="senderName(entry)" data-no-i18n>{{senderName(entry)}}<v-icon v-if="entry.deliveryStatus==='unconfirmed'" size="12" class="ml-1" :title="t('记录时尚未确认送达')">mdi-clock-outline</v-icon></div>
+      <div v-if="conversation&&!grouping.joinsPrevious.has(entry.id)" class="conversation-sender" :title="senderName(entry)" data-no-i18n>{{senderName(entry)}}<v-icon v-if="entry.deliveryStatus==='unconfirmed'" size="12" class="ml-1" :title="t('记录时尚未确认送达')">mdi-clock-outline</v-icon></div>
       <div :class="{'conversation-bubble-line':conversation}">
       <article :key="entry.id" :data-entry-id="entry.id" class="chat-reply" :class="{'conversation-outgoing':conversation&&taskHistoryOutgoing(entry,taskKey)}">
         <template v-if="!conversation"><div class="text-caption text-medium-emphasis mb-2">
@@ -327,6 +334,12 @@ onActivated(()=>{if(entries.value.length&&props.active)void load();});
 .conversation-surface .chat-task-source,.conversation-surface .chat-task-target{flex:initial;text-align:left;}
 .conversation-surface .chat-task-node{display:inline;margin-left:6px;}
 .conversation-surface .chat-history-item{padding-bottom:22px;}
+.conversation-surface .chat-history-item.joins-next{padding-bottom:3px;}
+.conversation-avatar-spacer{flex:0 0 36px;}
+.joins-previous .chat-reply:not(.conversation-outgoing){border-start-start-radius:3px;}
+.joins-next .chat-reply:not(.conversation-outgoing){border-end-start-radius:3px;}
+.joins-previous .conversation-outgoing{border-start-end-radius:3px;}
+.joins-next .conversation-outgoing{border-end-end-radius:3px;}
 .conversation-message-meta{display:flex;align-items:baseline;gap:12px;justify-content:space-between;}
 .conversation-message-meta>span{min-width:0;overflow-wrap:anywhere;}
 .conversation-message-meta>time{flex-shrink:0;}
