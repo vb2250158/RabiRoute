@@ -2,7 +2,7 @@
 
 # 豆包 CLI
 
-在运行 RabiRoute 的电脑上安装 [豆包官方 CLI](https://www.npmjs.com/package/@bytedance/doubao-cli)，运行 `doubao login` 登录。进入「角色配置 → 消息连接器 → 添加 Agent」，搜索「豆包 CLI」。选择豆包工作任务与本机工作目录，然后保存。也可以输入完整会话 ID。
+在运行 RabiRoute 的电脑上安装 [豆包官方 CLI](https://www.npmjs.com/package/@bytedance/doubao-cli)，运行 `doubao login` 登录。在「角色配置 → 消息连接器 → 添加 Agent」选中「豆包 CLI」即可添加。需要它处理角色消息时，在「基础资料」选为主控 Agent，首次绑定时选择已有豆包工作任务及其工作目录并保存。也可输入完整会话 ID。
 
 路由通过官方 ACP 向选中的豆包工作任务投递文本。需要交互授权时，本轮会取消该操作，请在豆包中处理。投递结果待确认时，可用 `doubao --export <会话ID>` 查看原会话记录。
 

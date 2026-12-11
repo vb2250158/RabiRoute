@@ -51,6 +51,17 @@ test("a DSH bot destination does not require ordinary session fields or a networ
   assert.equal(routeAgentNeedsPrimarySetup(draft, "local:dsh"), false);
 });
 
+test("Doubao CLI asks for a native task and workspace only when used as primary", () => {
+  const draft = Object.assign(route(), { doubaoCliSessionId: "", doubaoCliCwd: "" });
+  addRouteAgent(draft, "doubaoCli");
+  assert.equal(draft.primaryAgentTarget, "local:codex");
+  assert.equal(routeAgentNeedsPrimarySetup(draft, "local:doubaoCli"), true);
+  draft.doubaoCliSessionId = "doubao-task";
+  assert.equal(routeAgentNeedsPrimarySetup(draft, "local:doubaoCli"), true);
+  draft.doubaoCliCwd = "C:/Doubao";
+  assert.equal(routeAgentNeedsPrimarySetup(draft, "local:doubaoCli"), false);
+});
+
 test("a peer setup uses only its Route reference and keeps different owners independent", () => {
   const draft = route();
   addRouteAgent(draft, "dsh", first.instanceId, first.agentId, "pc-a");

@@ -15,7 +15,7 @@ export function addRouteAgent(gateway: GatewayDefinition, provider: AgentAdapter
 }
 
 const withoutSelectableSession = new Set(["aider", "deviceAgent", "marvis", "trae", "voice-assistant", "warp", "windsurf", "zed"]);
-const sessionAndWorkspaceRequired = new Set(["antigravityCli", "dsh", "minimaxCode", "workbuddy"]);
+const sessionAndWorkspaceRequired = new Set(["antigravityCli", "doubaoCli", "dsh", "minimaxCode", "workbuddy"]);
 
 function filled(value: string | undefined): boolean {
   return Boolean(value?.trim());
@@ -32,12 +32,16 @@ export function routeAgentNeedsPrimarySetup(gateway: GatewayDefinition, targetId
   const pluginFields = gateway as GatewayDefinition & {
     antigravityCliSessionId?: string;
     antigravityCliCwd?: string;
+    doubaoCliSessionId?: string;
+    doubaoCliCwd?: string;
     minimaxCodeSessionId?: string;
     minimaxCodeCwd?: string;
   };
   switch (target.provider) {
     case "antigravityCli":
       return !filled(pluginFields.antigravityCliSessionId) || !filled(pluginFields.antigravityCliCwd);
+    case "doubaoCli":
+      return !filled(pluginFields.doubaoCliSessionId) || !filled(pluginFields.doubaoCliCwd);
     case "minimaxCode":
       return !filled(pluginFields.minimaxCodeSessionId) || !filled(pluginFields.minimaxCodeCwd);
     case "dsh":
