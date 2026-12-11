@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- The Agent sessions tab and Agent capabilities button preserve their original capitalization in WebGUI.
+
 - RabiLink Mobile (Android 0.3.110-dev and iOS 0.1.2 build 10) adds a chat text size slider with a live preview and a device-local preference. Long bubbles wrap at the opposite bubble edge.
 
 - RabiLink Mobile (Android 0.3.108-dev and iOS 0.1.2 build 8) shows icons for pictures, files, and recordings in the chat toolbox.
