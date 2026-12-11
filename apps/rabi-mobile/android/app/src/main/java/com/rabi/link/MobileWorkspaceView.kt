@@ -55,6 +55,7 @@ internal class MobileWorkspaceView(
 
     fun render(value: JSONObject) {
         if (disposed) return
+        if (surface == Surface.THREAD) value.put("chatFontSize", RabiMobileTheme.chatFontSize(context))
         value.put("palette", JSONObject().apply {
             put("canvas", cssColor(RabiMobileUi.background))
             put("surface", cssColor(RabiMobileUi.surface))

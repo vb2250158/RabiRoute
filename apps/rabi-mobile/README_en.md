@@ -24,7 +24,7 @@ Pinned conversations appear first with a subtle background tint. Both pinned and
 
 Bottom navigation uses themed icons and labels. A rounded highlight slides to the selected tab, and tabs briefly scale down when pressed. With system animations disabled, selection changes immediately.
 
-Chat bubbles sit closer to their avatars and give text more horizontal room. Message text defaults to 17 pixels with a 25.5-pixel line height. Short messages still fit their content.
+Chat bubbles sit closer to their avatars. Long bubbles stop at the opposite bubble edge, and short messages fit their content. In Settings → Appearance, drag the chat text size slider to preview and adjust message text. The default is 17, with a range of 14 to 24. Each device saves its own preference.
 
 Android 0.3.102-dev uses the current sign-in to access conversations and persona settings on the same PC through the Relay when the legacy handshake is rejected. It selects the connection before dispatch and checks the target runtime and operation ID for writes.
 

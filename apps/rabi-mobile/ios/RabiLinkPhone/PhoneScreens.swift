@@ -52,6 +52,7 @@ private enum PhoneTheme {
 struct PhoneHomeScreen: View {
     @ObservedObject var model: PhoneConnectionModel
     @AppStorage("mobileAppearance") private var appearance = PhoneAppearance.system
+    @AppStorage(PhoneChatAppearance.fontSizeKey) private var chatFontSize = PhoneChatAppearance.defaultFontSize
     @Environment(\.colorScheme) private var colorScheme
     @State private var path: [Destination] = []
     @State private var query = ""
@@ -160,7 +161,31 @@ struct PhoneHomeScreen: View {
     }
 
     private var appearanceSettings: some View {
-        Form {
+        let size = PhoneChatAppearance.clamped(chatFontSize)
+        let fontSize = Binding(
+            get: { Double(PhoneChatAppearance.clamped(chatFontSize)) },
+            set: { chatFontSize = PhoneChatAppearance.clamped(Int($0.rounded())) }
+        )
+        let range = PhoneChatAppearance.fontSizes
+        return Form {
+            Section {
+                HStack {
+                    Text("聊天字号")
+                    Spacer()
+                    Text("\(size)").monospacedDigit().foregroundStyle(PhoneTheme.muted)
+                }
+                Slider(value: fontSize, in: Double(range.lowerBound)...Double(range.upperBound), step: 1)
+                    .accessibilityLabel(Text("聊天字号"))
+                    .accessibilityValue(Text("\(size)"))
+                Text("这是一条聊天消息。\n拖动滑条试试看。")
+                    .font(.system(size: CGFloat(size)))
+                    .lineSpacing(CGFloat(size) * 0.3)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(PhoneTheme.canvas, in: RoundedRectangle(cornerRadius: 12))
+            }
+            .listRowBackground(PhoneTheme.surface)
             Picker("皮肤与外观", selection: $appearance) {
                 ForEach(PhoneAppearance.allCases) { item in
                     Text(item.title).tag(item)

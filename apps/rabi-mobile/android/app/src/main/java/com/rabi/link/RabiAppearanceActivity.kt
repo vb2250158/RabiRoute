@@ -2,12 +2,16 @@ package com.rabi.link
 
 import android.app.Activity
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.os.Bundle
+import android.util.TypedValue
 import android.view.Gravity
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
+import kotlin.math.roundToInt
 
 class RabiAppearanceActivity : Activity() {
     override fun onCreate(state: Bundle?) {
@@ -23,6 +27,7 @@ class RabiAppearanceActivity : Activity() {
             addView(RabiMobileUi.title(this@RabiAppearanceActivity, "皮肤与外观", 20f), LinearLayout.LayoutParams(0, -2, 1f))
         })
         content.addView(RabiMobileUi.note(this, "选择后立即生效，自动保存在这台手机。"))
+        content.addView(chatFontSettings(), LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
         val selected = RabiMobileTheme.preference(this)
         val ids = resources.getStringArray(R.array.mobile_theme_ids)
         val names = resources.getStringArray(R.array.mobile_theme_names)
@@ -59,6 +64,55 @@ class RabiAppearanceActivity : Activity() {
             content.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
         }
         setContentView(ScrollView(this).apply { setBackgroundColor(RabiMobileUi.background); addView(content) })
+    }
+
+    private fun chatFontSettings(): LinearLayout {
+        val size = RabiMobileTheme.chatFontSize(this)
+        val value = RabiMobileUi.note(this, "")
+        val preview = TextView(this).apply {
+            text = "这是一条聊天消息。\n拖动滑条试试看。"
+            setTextColor(RabiMobileUi.text)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = RabiMobileUi.panel(this@RabiAppearanceActivity, RabiMobileUi.inputSurface, RabiMobileUi.border)
+        }
+        fun showSize(fontSize: Int) {
+            value.text = fontSize.toString()
+            preview.textSize = fontSize.toFloat()
+            preview.setLineHeight(TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_SP, fontSize * 1.5f, resources.displayMetrics,
+            ).roundToInt())
+        }
+        showSize(size)
+        return RabiMobileUi.card(this).apply {
+            addView(LinearLayout(this@RabiAppearanceActivity).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(RabiMobileUi.title(this@RabiAppearanceActivity, "聊天字号"), LinearLayout.LayoutParams(0, -2, 1f))
+                addView(value)
+            })
+            addView(SeekBar(this@RabiAppearanceActivity).apply {
+                min = RabiMobileTheme.chatFontSizes.first
+                max = RabiMobileTheme.chatFontSizes.last
+                progress = size
+                keyProgressIncrement = 1
+                minimumHeight = dp(48)
+                contentDescription = "聊天字号"
+                stateDescription = size.toString()
+                val tint = ColorStateList.valueOf(RabiMobileUi.secondary)
+                progressTintList = tint
+                thumbTintList = tint
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
+                        if (!fromUser) return
+                        showSize(progress)
+                        bar.stateDescription = progress.toString()
+                        RabiMobileTheme.saveChatFontSize(this@RabiAppearanceActivity, progress)
+                    }
+                    override fun onStartTrackingTouch(bar: SeekBar) = Unit
+                    override fun onStopTrackingTouch(bar: SeekBar) = Unit
+                })
+            }, LinearLayout.LayoutParams(-1, -2))
+            addView(preview, LinearLayout.LayoutParams(-1, -2))
+        }
     }
 
     private fun dp(value: Int) = RabiMobileUi.dp(this, value)

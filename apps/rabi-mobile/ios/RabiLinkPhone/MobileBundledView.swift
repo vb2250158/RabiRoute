@@ -1,6 +1,14 @@
 import SwiftUI
 import WebKit
 
+enum PhoneChatAppearance {
+    static let fontSizeKey = "mobileChatFontSize"
+    static let defaultFontSize = 17
+    static let fontSizes = 14...24
+
+    static func clamped(_ size: Int) -> Int { min(max(size, fontSizes.lowerBound), fontSizes.upperBound) }
+}
+
 @MainActor
 struct MobileBundledView: UIViewRepresentable {
     enum Surface: Equatable {
@@ -14,6 +22,13 @@ struct MobileBundledView: UIViewRepresentable {
     let surface: Surface
     let state: [String: Any]
     let receive: ([String: Any]) -> Bool
+    @AppStorage(PhoneChatAppearance.fontSizeKey) private var chatFontSize = PhoneChatAppearance.defaultFontSize
+
+    init(surface: Surface, state: [String: Any], receive: @escaping ([String: Any]) -> Bool) {
+        self.surface = surface
+        self.state = state
+        self.receive = receive
+    }
 
     func makeCoordinator() -> Coordinator { Coordinator(view: self) }
 
@@ -77,6 +92,7 @@ struct MobileBundledView: UIViewRepresentable {
         func render(_ webView: WKWebView, rejected: [String: Any]? = nil) {
             guard loaded else { return }
             var state = view.state
+            if view.surface == .thread { state["chatFontSize"] = PhoneChatAppearance.clamped(view.chatFontSize) }
             if let rejected {
                 state["allowSubmitAgain"] = true
                 state["rejectedQuestion"] = rejected["action"] as? String == "questionAnswer" ? rejected["id"] : nil

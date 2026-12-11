@@ -31,7 +31,7 @@
     .joins-next .bubble { border-end-start-radius: 3px; }
     .mine.joined .bubble { border-start-start-radius: 14px; border-start-end-radius: 3px; }
     .mine.joins-next .bubble { border-end-start-radius: 14px; border-end-end-radius: 3px; }
-    .content { white-space: pre-wrap; font-size: 1.0625rem; line-height: 1.5; }
+    .content { white-space: pre-wrap; font-size: var(--chat-font-size, 1.0625rem); line-height: 1.5; }
     .content a { color: var(--accent); }
     .separator, .status, .kind { color: var(--muted); font-size: .75rem; }
     .separator { text-align: center; margin-block: 14px 6px; }
@@ -374,6 +374,10 @@
       get("error").hidden = !next.error;
       get("error").textContent = next.error || "";
       for (const [name, value] of Object.entries(next.palette || {})) document.documentElement.style.setProperty("--" + name, value);
+      if (next.chatFontSize !== state.chatFontSize) {
+        const size = next.chatFontSize;
+        document.documentElement.style.setProperty("--chat-font-size", Number.isFinite(size) ? `${size / 16}rem` : "");
+      }
       const timeline = placements(messages, new Date(next.now || Date.now()));
       const remaining = new Set(nodes.keys());
       let after = get("empty");

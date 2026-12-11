@@ -10,6 +10,7 @@ const timeScript = readFileSync(new URL("../resources/web/mobile-chat-time.js", 
 function createThread() {
   const elements = new Map();
   const events = [];
+  const styles = new Map();
   const get = id => {
     if (!elements.has(id)) {
       const listeners = new Map();
@@ -26,11 +27,22 @@ function createThread() {
     return elements.get(id);
   };
   const window = { mobileThread: { postMessage: event => events.push(JSON.parse(event)) } };
-  const context = vm.createContext({ document: { getElementById: get, documentElement: { style: { setProperty() {} } } }, window });
+  const documentElement = { style: { setProperty: (name, value) => styles.set(name, value) } };
+  const context = vm.createContext({ document: { getElementById: get, documentElement }, window });
   vm.runInContext(timeScript, context);
   vm.runInContext(renderer, context);
-  return { context, get, events, render: window.renderMobileThread };
+  return { context, get, events, styles, render: window.renderMobileThread };
 }
+
+test("applies the selected chat text size on a live thread and can fall back to the default", () => {
+  const { render, styles } = createThread();
+  render({ messages: [], chatFontSize: 14 });
+  assert.equal(styles.get("--chat-font-size"), "0.875rem");
+  render({ messages: [], chatFontSize: 24 });
+  assert.equal(styles.get("--chat-font-size"), "1.5rem");
+  render({ messages: [] });
+  assert.equal(styles.get("--chat-font-size"), "");
+});
 const { context } = createThread();
 const placements = vm.runInContext("placements", context);
 const now = new Date("2026-11-29T04:00:00Z");
