@@ -1,0 +1,21 @@
+{
+  "ownedPrefixes": [
+    "src/plugins/io.rabiroute.agent.doubao-cli/"
+  ],
+  "scopedEnvironment": true,
+  "hostSources": [],
+  "packageId": "io.rabiroute.agent.doubao-cli",
+  "exports": [
+    {
+      "source": "src/plugins/io.rabiroute.agent.doubao-cli/src/manager.ts",
+      "name": "createManager"
+    }
+  ],
+  "workers": [
+    {
+      "source": "src/plugins/io.rabiroute.agent.doubao-cli/src/discovery.ts",
+      "target": "workers/scan.mjs",
+      "mode": "host-factory"
+    }
+  ]
+}

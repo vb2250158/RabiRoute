@@ -1,0 +1,39 @@
+{
+  "endpointType": "agent:doubaoCli",
+  "agentType": "doubaoCli",
+  "capability": "agent.adapter.doubao-cli@1",
+  "routeKeys": [
+    "doubaoCliSessionId",
+    "doubaoCliSessionName",
+    "doubaoCliCwd"
+  ],
+  "runtimeFields": {
+    "doubaoCliSessionId": {
+      "paths": [
+        "doubaoCliSessionId"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "doubaoCliSessionName": {
+      "paths": [
+        "doubaoCliSessionName"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "doubaoCliCwd": {
+      "paths": [
+        "doubaoCliCwd"
+      ],
+      "default": "",
+      "trim": true,
+      "format": "workspace"
+    }
+  },
+  "environmentFields": {
+    "DOUBAO_ACP_SESSION_ID": "doubaoCliSessionId",
+    "DOUBAO_ACP_SESSION_NAME": "doubaoCliSessionName",
+    "DOUBAO_ACP_CWD": "doubaoCliCwd"
+  }
+}

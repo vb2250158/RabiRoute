@@ -391,6 +391,14 @@
       "grants": []
     },
     {
+      "id": "agent:doubao-cli",
+      "package": "io.rabiroute.agent.doubao-cli",
+      "version": "0.1.1",
+      "enabled": true,
+      "config": {},
+      "grants": []
+    },
+    {
       "id": "agent:device-agent",
       "package": "io.rabiroute.agent.device-agent",
       "version": "0.1.9",

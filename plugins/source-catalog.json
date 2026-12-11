@@ -94,6 +94,13 @@
       "versionFile": "rabi.plugin.json"
     },
     {
+      "sourceId": "io.rabiroute.agent.doubao-cli",
+      "directory": "src/plugins/io.rabiroute.agent.doubao-cli",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.agent.doubao-cli",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
       "sourceId": "io.rabiroute.agent.dsh",
       "directory": "src/plugins/io.rabiroute.agent.dsh",
       "ecosystem": "rabiroute",
