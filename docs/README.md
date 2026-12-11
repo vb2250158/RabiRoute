@@ -21,6 +21,7 @@
 
 - [RibiWebGUI 使用手册](user-guide/README.md)：按任务找到配置、操作和排障步骤。
 - [快速上手](getting-started.md)：完成安装，启动应用并打开控制台。
+- [让 Agent 安装并配置第一个连接](../INSTALL.md)。Agent 先检查前置，再根据你的用途配置。[首次安装提示词](agent-install-prompt.md)
 - [跑通第一条 Route](user-guide/first-route.md)：完成一次真实投递，并确认目标任务收到消息。
 - [界面与状态](user-guide/interface-and-status.md)：看懂连接、运行状态和未保存修改。
 - [查看消息记录](message-history.md)：按任务查看全部收发、往来任务和各消息端历史。

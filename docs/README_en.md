@@ -21,6 +21,7 @@ Start with the user guide for everyday operation, use the API reference for inte
 
 - [RibiWebGUI user guide](user-guide/README_en.md): find setup, operation, and troubleshooting instructions by task.
 - [Getting started](getting-started_en.md): install the application, start it, and open the console.
+- [Ask an Agent to install and set up the first connection](../INSTALL_en.md). It checks prerequisites and guides you through the connection you choose. [First-install prompt](agent-install-prompt_en.md)
 - [Complete the first Route](user-guide/first-route_en.md): perform a real delivery and confirm that the target task receives it.
 - [Interface and status](user-guide/interface-and-status_en.md): understand connections, runtime status, and unsaved changes.
 - [Review message history](message-history_en.md): inspect incoming/outgoing task messages, task contacts and endpoint histories.

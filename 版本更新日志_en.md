@@ -8,7 +8,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
-- The first-install prompt explains message connectors, Agents and Routes. The Agent checks prerequisites, then configures and verifies the connection the user chooses.
+- The first-install prompt explains message connectors, Agents, sessions, Routes and RabiLink. After checking prerequisites, the Agent guides and verifies local sessions, chat platforms, phone messaging, schedules, cross-computer sessions or computer control.
 
 ## 0.15.192 - 2026-12-10
 
