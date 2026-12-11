@@ -1064,9 +1064,25 @@ const availableAgentsToAdd = computed(() => [
 
 const addableAgentByKey = computed(() => new Map(availableAgentsToAdd.value.map(agent => [agent.key, agent])));
 const addAgentDevices = computed(() => [...new Map(availableAgentsToAdd.value.map(({ device }) => [device.value, device])).values()]);
-const addAgentItems = computed(() => availableAgentsToAdd.value.map(agent => ({
-  id: agent.key, title: agent.title, subtitle: agent.subtitle, device: agent.device.value
-})));
+// Reviewed against the 2026 Stack Overflow and JetBrains developer surveys,
+// with open-source and Chinese-market adoption as supplementary evidence.
+const addAgentPriority = new Map<AgentAdapterType, number>(([
+  "claudeCode", "copilotCli", "codex", "cursorCli", "opencode",
+  "antigravity", "antigravityCli", "openclaw", "workbuddy", "trae",
+  "windsurf", "warp", "cline", "qwenCode", "codebuddy", "kimiCli",
+  "qoder", "geminiCli", "kiloCode", "aider"
+] satisfies AgentAdapterType[]).map((type, index) => [type, index]));
+
+function addAgentOrder(type: AgentAdapterType): number {
+  // The upstream iFlow CLI service ended in April 2026.
+  return addAgentPriority.get(type) ?? (type === "iflow" ? addAgentPriority.size + 1 : addAgentPriority.size);
+}
+
+const addAgentItems = computed(() => [...availableAgentsToAdd.value]
+  .sort((a, b) => addAgentOrder(a.type) - addAgentOrder(b.type))
+  .map(agent => ({
+    id: agent.key, title: agent.title, subtitle: agent.subtitle, device: agent.device.value
+  })));
 
 const addingAgent = ref<(typeof availableAgentsToAdd.value)[number]>();
 const addingAgentSession = ref<AgentTargetSession>();

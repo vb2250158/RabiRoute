@@ -154,7 +154,7 @@
     {
       "id": "manager:message-adapter-control",
       "package": "io.rabiroute.manager.message-adapter-control",
-      "version": "0.1.36",
+      "version": "0.1.37",
       "enabled": true,
       "config": {},
       "grants": []
