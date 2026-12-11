@@ -3,7 +3,7 @@ import rawFs from "node:fs/promises";
 import { randomUUID, createHash } from "node:crypto";
 import { checkedFs } from "./requestAccess.mjs";
 import { VideoError } from "./service.mjs";
-import { validateCanvas, cloneGraph, remapCanvasOutputs, relativeMaterialPath, externalDependencies, projectAttachmentType } from "./workbenchGraph.mjs";
+import { validateCanvas, cloneGraph, remapCanvasOutputs, relativeMaterialPath, externalDependencies, workbenchPreviewMime } from "./workbenchGraph.mjs";
 import { openMedia } from "./media.mjs";
 import { importWorkbench,exportLinear } from "./workbenchImport.mjs";
 import {projectRules} from "./contracts.mjs";
@@ -94,8 +94,8 @@ export class WorkbenchProjects {
     if (!file) throw new VideoError("项目资源不存在。", 404);
     if (!this.within(root, file)) throw new VideoError("资源路径越出项目。", 403);
     if (!(await fs.stat(file)).isFile()) throw new VideoError("项目资源必须是文件。", 400);
-    const type = projectAttachmentType(relative);
-    return openMedia(request, file, type?.mime ?? "application/octet-stream", path.basename(relative), access, { signal, attachment: !type });
+    const mime = workbenchPreviewMime(relative);
+    return openMedia(request, file, mime ?? "application/octet-stream", path.basename(relative), access, { signal, attachment: !mime });
   }
   async uploadProjectResource(id, name, relative, request, access, signal) {
     if (this.runtime.readOnly) throw new VideoError("项目资源当前只读。", 423);

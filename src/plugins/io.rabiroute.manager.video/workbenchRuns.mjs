@@ -13,7 +13,7 @@ import { isHostedVideo, hostedCommand } from "./hostedVideo.mjs";
 import { VideoError, isCliImageModel } from "./service.mjs";
 import { validateCanvas, validateHostedVideoNodes, relativeMaterialPath, projectResourceRefs, projectAttachmentType, expandVariables,resolveTemplates,resolveLinkedText, TEXT_LIMIT_CHARS, isCliNode, producesWorkbenchText,
   AGENT_REPLY_ARTIFACT_KEY, AGENT_REPLY_FILENAME, includesAgentReplyArtifact, supportsAgentReplyArtifact,
-  collectsCommandArtifacts, matchesCollectedArtifact } from "./workbenchGraph.mjs";
+  collectsCommandArtifacts, matchesCollectedArtifact, workbenchPreviewMime } from "./workbenchGraph.mjs";
 import { collectCommandFiles, fingerprint, fingerprintHandle, inspectRequirements, mergeCommandArtifacts, snapshotCommandFiles, validateArtifacts, ownedFile } from "./workbenchArtifacts.mjs";
 import definition from "./workbench-definition.json" with {type:"json"};
 import {openMedia} from "./media.mjs";
@@ -28,10 +28,6 @@ import { archiveGeneratedTextVersions, editableArtifactExtensions, generatedVers
 
 const hash = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const artifactEditByteLimit = TEXT_LIMIT_CHARS * 4 + 3;
-const artifactAudioTypes = new Map(Object.entries({
-  ".wav": "audio/wav", ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".aac": "audio/aac",
-  ".flac": "audio/flac", ".ogg": "audio/ogg", ".opus": "audio/ogg",
-}));
 const terminalRuns = new Set(Object.entries(definition.runStates).filter(([,row])=>row.terminal).map(([state])=>state));
 const cliResultLineLimit = 18;
 const cliResultLineChars = 360;
@@ -362,7 +358,7 @@ export class WorkbenchRuns {
       await this.atomic(path.join(this.root, "history", `${record.id}.json`), {
         id: record.id, projectId: record.projectId, canvasId: record.canvasId, state: record.state,
         createdAt: record.createdAt, canvasRevision: record.canvasRevision,
-        ...(record.textVersionsTracked ? { textVersionsTracked: true } : {}),
+        ...(record.textVersionsTracked ? { textVersionsTracked: record.textVersionsTracked } : {}),
       }).catch(() => this.noteRecordIssue(record.id, "history_projection_write_failed", "history"));
       this.runtime.auditWorkbench?.("workbench_run_saved", record.id, "committed");
       this.publish("workbench.changed", { state: record.state, projectId: record.projectId, canvasId: record.canvasId, ...runAttemptActivity(record) });
@@ -553,8 +549,9 @@ export class WorkbenchRuns {
     }
     return{runs:rows.slice(0,limit),nextCursor:rows.length>limit?rows[limit-1].id:null,recordIssues:this.recordIssues};
   }
-  async listTextVersionRuns(projectId, canvasId, cursor) {
-    return this.list(projectId, canvasId, { cursor, limit: 12 }, row => !row.textVersionsTracked);
+  async listTextVersionRuns(projectId, canvasId, cursor, includeReadOnly = false) {
+    return this.list(projectId, canvasId, { cursor, limit: 12 },
+      row => !row.textVersionsTracked || (includeReadOnly && row.textVersionsTracked === true));
   }
   async canvasActivity(projectId, canvasId, access) {
     const canvas = await this.projects.readCanvas(projectId, canvasId, access);
@@ -1005,7 +1002,8 @@ export class WorkbenchRuns {
       const run = { id: body.id, intent, projectId, canvasId, projectRevision: project.revision, canvasRevision: canvas.revision,
         generation: this.runtime.generation, machineId: this.runtime.machineId, createdAt: timestamp(), state: "running", snapshot,
         binding: structuredClone(binding), selected: [...selected], scoped, dependencyLinks: canvas.mediaLinks ?? [], attempts: {}, sequence: 0,
-        textVersionsTracked: Boolean(this.textVersions),
+        // Older receipts used true and did not archive read-only text.
+        textVersionsTracked: this.textVersions ? 2 : false,
         ...(requiresCliImage ? { cliImageAllowed: true } : {}), ...(modelServicesAllowed ? { modelServicesAllowed: true } : {}),
         ...(modelNodes.length ? { apiModelRevisions } : {}),
         ...(searchNodes.length ? { searchSelections } : {}),
@@ -2755,8 +2753,8 @@ export class WorkbenchRuns {
     const producer = run.snapshot.graph.nodes.find(row => row.id === node.id);
     if (run.attempts[node.id]?.state !== "succeeded" || producer?.kind !== node.kind) return;
     const relative = expandVariables(requirement.path, run.snapshot.variables);
-    const mime = artifactAudioTypes.get(path.extname(relative).toLowerCase());
-    if (!mime || relative.includes("*")) return;
+    const mime = workbenchPreviewMime(relative);
+    if (!mime?.startsWith("audio/") || relative.includes("*")) return;
     const root = run.binding.roots.output;
     const bindings = await this.runtime.workbenchBindings();
     const current = bindings.workspaces?.[canvas.workspaceBindingKey];
@@ -3002,7 +3000,7 @@ export class WorkbenchRuns {
     return this.#openArtifact(record, request, access, signal, true);
   }
   async #openArtifact({ run, attempt, artifact, root }, request, access, signal, attachment = false) {
-    const extension=path.extname(artifact.path).toLowerCase(),mime=artifactAudioTypes.get(extension) || {".png":"image/png",".jpg":"image/jpeg",".jpeg":"image/jpeg",".webp":"image/webp",".mp4":"video/mp4",".txt":"text/plain; charset=utf-8",".json":"text/plain; charset=utf-8",".md":"text/plain; charset=utf-8"}[extension]||"application/octet-stream";
+    const mime = workbenchPreviewMime(artifact.path) ?? "application/octet-stream";
     const filename = path.basename(artifact.path);
     if (!attachment) {
       try {

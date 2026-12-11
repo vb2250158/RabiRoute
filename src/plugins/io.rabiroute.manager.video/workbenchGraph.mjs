@@ -84,6 +84,18 @@ export function projectAttachmentType(file) {
   const [kind, mime] = projectMediaTypes[extension];
   return { kind, mime };
 }
+const additionalPreviewMediaTypes = {
+  bmp: "image/bmp", avif: "image/avif", mov: "video/quicktime", webm: "video/webm",
+  mkv: "video/x-matroska", avi: "video/x-msvideo", m4v: "video/mp4",
+  mp3: "audio/mpeg", m4a: "audio/mp4", aac: "audio/aac", flac: "audio/flac",
+  ogg: "audio/ogg", opus: "audio/ogg",
+};
+export function workbenchPreviewMime(file) {
+  const mime = projectAttachmentType(file)?.mime;
+  const extension = file.slice(file.lastIndexOf(".") + 1).toLowerCase();
+  return mime ?? (file.includes(".") && Object.hasOwn(additionalPreviewMediaTypes, extension)
+    ? additionalPreviewMediaTypes[extension] : undefined);
+}
 function unique(rows, label) {
   if (!Array.isArray(rows) || rows.length > 10000) fail(`${label}列表无效。`);
   const ids = new Set();

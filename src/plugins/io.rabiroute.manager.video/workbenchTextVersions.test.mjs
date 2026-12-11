@@ -6,7 +6,7 @@ import os from "node:os";
 import { randomUUID } from "node:crypto";
 import { VideoProjects } from "./projects.mjs";
 import { WorkbenchRuns } from "./workbenchRuns.mjs";
-import { queryNodeTextVersions, readNodeTextVersion, WorkbenchTextVersions, recoverVersionText, versionDigest } from "./workbenchTextVersions.mjs";
+import { archiveGeneratedTextVersions, queryNodeTextVersions, readNodeTextVersion, WorkbenchTextVersions, recoverVersionText, versionDigest } from "./workbenchTextVersions.mjs";
 
 test("text history is node-scoped, append-only and deduplicates retry receipts rather than content", async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "workbench-text-versions-"));
@@ -33,6 +33,45 @@ test("legacy recovery preserves evidence rather than mistaking unrelated text fo
   const bytes = Buffer.from("\ufeff第一行\r\n第二行\r\n");
   assert.ok(recoverVersionText("第一行\n第二行", { bytes: bytes.length, sha256: versionDigest(bytes) })?.equals(bytes));
   assert.equal(recoverVersionText("替换后的稿件", { bytes: bytes.length, sha256: versionDigest(bytes) }), undefined);
+});
+
+test("resource text and a failed CLI run remain readable from history after their source is replaced", async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "workbench-readonly-versions-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const nodes = [{ id: "resource", kind: "resource", config: { paths: ["guide.md"] } },
+    { id: "cli", kind: "command", config: {} }];
+  const snapshot = { graph: { nodes } };
+  const run = {
+    id: randomUUID(), projectId: randomUUID(), canvasId: randomUUID(), snapshot,
+    createdAt: "2026-12-11T08:00:00.000Z", binding: { roots: { workbenchProject: root } },
+  };
+  const evidence = text => ({ bytes: Buffer.byteLength(text), sha256: versionDigest(text) });
+  const attempts = {
+    resource: { id: randomUUID(), nodeId: "resource", state: "succeeded", artifacts: [
+      { artifactId: randomUUID(), key: "guide.md", path: "guide.md", root: "workbenchProject", ...evidence("旧规范") },
+    ] },
+    cli: { id: randomUUID(), nodeId: "cli", state: "failed", cliResultFile: evidence("退出码 1") },
+  };
+  run.attempts = attempts;
+  const owner = {
+    root, textVersions: new WorkbenchTextVersions(root), projects: { readCanvas: async () => snapshot },
+    nodeResultLocation: () => ({ root, relative: "cli.txt" }),
+    listTextVersionRuns: async (_project, _canvas, _cursor, includeReadOnly) => ({ runs: includeReadOnly ? [run] : [] }),
+    readRecord: async id => id === run.id ? run : undefined,
+  };
+  await fs.writeFile(path.join(root, "guide.md"), "旧规范");
+  await fs.writeFile(path.join(root, "cli.txt"), "退出码 1");
+  const history = node => queryNodeTextVersions(owner, run.projectId, run.canvasId, { node });
+  assert.equal((await history("resource")).versions[0].available, true);
+  assert.equal((await history("cli")).versions[0].available, true);
+  for (const node of nodes) await archiveGeneratedTextVersions(owner, run, node, attempts[node.id]);
+  await fs.writeFile(path.join(root, "guide.md"), "新规范");
+  await fs.writeFile(path.join(root, "cli.txt"), "不同执行");
+  for (const [node, expected] of [["resource", "旧规范"], ["cli", "退出码 1"]]) {
+    const { versions: [version] } = await history(node);
+    const result = await queryNodeTextVersions(owner, run.projectId, run.canvasId, { node, version: version.id });
+    assert.equal(result.text, expected);
+  }
 });
 
 test("the first canvas text save creates a real file and later layout saves do not create versions", async t => {

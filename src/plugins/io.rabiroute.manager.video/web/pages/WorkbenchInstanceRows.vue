@@ -17,7 +17,7 @@ function artifactHref(id: string) {
 </script>
 
 <template>
-  <section class="instance-results" @pointerdown.stop @dblclick.stop @wheel.stop>
+  <section class="instance-results" @pointerdown.stop @dblclick="($event.target as HTMLElement).closest('button,a,summary') && $event.stopPropagation()" @wheel.stop>
     <template v-if="list">
       <progress v-if="rows.length" :max="rows.length" :value="finished" :aria-label="`已完成 ${finished} / ${rows.length} 项`" />
       <p v-else>{{ reason ? reasonLabels[reason] ?? reason : expanded ? '清单为空' : '等待读取清单' }}</p>

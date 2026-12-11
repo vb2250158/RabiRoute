@@ -3,7 +3,7 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { checkedFs } from "./requestAccess.mjs";
 import { ownedFile } from "./workbenchArtifacts.mjs";
-import { TEXT_LIMIT_CHARS } from "./workbenchGraph.mjs";
+import { isCliNode, supportsAgentReplyArtifact, TEXT_LIMIT_CHARS } from "./workbenchGraph.mjs";
 import { VideoError } from "./service.mjs";
 
 const uuid = /^[a-f0-9-]{36}$/;
@@ -104,21 +104,33 @@ export function legacyEditVersionId(run, artifact, revision) {
   return generatedVersionId(run, { id: `edit:${artifact.artifactId}` }, { artifactId: revision, path: artifact.path });
 }
 
-function textArtifacts(node, attempt) {
+function textArtifacts(attempt) {
   return (attempt.artifacts ?? []).filter(artifact =>
-    node.requirements?.some(requirement => requirement.key === artifact.key) &&
     editableArtifactExtensions.has(path.extname(artifact.path).toLowerCase()) &&
     !attempt.validation?.some(row => row.key === artifact.key && row.passed === false));
 }
 
 const completedProduct = attempt => attempt?.state === "succeeded" && !attempt.reusedFromAttemptId;
-const legacyVersionBytes = async (run, attempt, artifact, access) =>
+const cliVersion = (run, attempt) => ({
+  ...generatedVersion(run, attempt), key: "cli-result", file: "执行结果.txt",
+});
+const cliVersionBytes = (owner, run, attempt, access) => {
+  const { root, relative } = owner.nodeResultLocation(run.id, attempt.id);
+  return readVersionBytes(root, relative, attempt.cliResultFile, access);
+};
+const legacyVersionBytes = async (owner, run, attempt, artifact, access) =>
   recoverVersionText(attempt.outputText, artifact) ??
-  (run.binding.roots[artifact.root] ? await readVersionBytes(run.binding.roots[artifact.root], artifact.path, artifact, access).catch(error => {
+  await readArtifactVersionBytes(owner, run, artifact, access);
+
+async function readArtifactVersionBytes(owner, run, artifact, access) {
+  const root = artifact.root === "workbenchRunEvidence" ? owner.root : run.binding.roots[artifact.root];
+  if (!root) return undefined;
+  return readVersionBytes(root, artifact.path, artifact, access).catch(error => {
     access?.assert();
     if (error.code !== "ENOENT" && error.code !== "ENOTDIR" && error.code !== "EACCES" &&
         error.code !== "EPERM" && error.message !== "文件越出绑定根。") throw error;
-  }) : undefined);
+  });
+}
 
 async function readLegacyEdits(owner, scope, run, attempt, artifact, access, signal, selectedId) {
   if (!owner.root || !uuid.test(artifact.artifactId)) return [];
@@ -149,20 +161,26 @@ async function readLegacyEdits(owner, scope, run, attempt, artifact, access, sig
     const version = { ...scope, id, source: "edited", revision, at: date.toISOString(),
       key: artifact.key, file: path.basename(artifact.path) };
     rows.push({ version, bytes: async () => await owner.textVersions.readBody(scope, revision, edit.bytes, access) ??
-      await legacyVersionBytes(run, attempt, evidence, access) });
+      await legacyVersionBytes(owner, run, attempt, evidence, access) });
   }
   return rows;
 }
 
 export async function archiveGeneratedTextVersions(owner, run, node, attempt) {
-  if (!owner.textVersions || !completedProduct(attempt) || node.config.manualContent) return;
-  for (const artifact of textArtifacts(node, attempt)) {
-    const bytes = await legacyVersionBytes(run, attempt, artifact);
-    if (decodeVersionText(bytes) !== undefined) await owner.textVersions.record(generatedVersion(run, attempt, artifact), bytes);
+  if (!owner.textVersions || node.config.manualContent) return;
+  if (completedProduct(attempt)) {
+    for (const artifact of textArtifacts(attempt)) {
+      const bytes = await legacyVersionBytes(owner, run, attempt, artifact);
+      if (decodeVersionText(bytes) !== undefined) await owner.textVersions.record(generatedVersion(run, attempt, artifact), bytes);
+    }
+    if (attempt.textResultFile && typeof attempt.outputText === "string") {
+      const bytes = recoverVersionText(attempt.outputText, attempt.textResultFile);
+      if (bytes) await owner.textVersions.record(generatedVersion(run, attempt), bytes);
+    }
   }
-  if (attempt.textResultFile && typeof attempt.outputText === "string") {
-    const bytes = recoverVersionText(attempt.outputText, attempt.textResultFile);
-    if (bytes) await owner.textVersions.record(generatedVersion(run, attempt), bytes);
+  if (isCliNode(node) && attempt.cliResultFile && !attempt.reusedFromAttemptId) {
+    const bytes = await cliVersionBytes(owner, run, attempt);
+    if (decodeVersionText(bytes) !== undefined) await owner.textVersions.record(cliVersion(run, attempt), bytes);
   }
 }
 
@@ -175,29 +193,36 @@ async function readLegacyRunVersions(owner, scope, runId, access, signal, select
   if (run?.projectId !== scope.projectId || run.canvasId !== scope.canvasId) return [];
   const attempt = run.attempts[scope.nodeId];
   const node = run.snapshot.graph.nodes.find(node => node.id === scope.nodeId);
-  if (!node || !completedProduct(attempt) || node.config.manualContent) return [];
-  const artifacts = textArtifacts(node, attempt);
+  if (!node || !attempt || node.config.manualContent) return [];
+  const completed = completedProduct(attempt);
+  const artifacts = completed ? textArtifacts(attempt) : [];
   const versions = artifacts.map(artifact => ({
     version: { ...generatedVersion(run, attempt, artifact), revision: artifact.sha256 },
     bytes: async () => await owner.textVersions.readBody(scope, artifact.sha256, artifact.bytes, access) ??
-      await legacyVersionBytes(run, attempt, artifact, access),
+      await legacyVersionBytes(owner, run, attempt, artifact, access),
   }));
   for (const artifact of artifacts) {
     for (const row of await readLegacyEdits(owner, scope, run, attempt, artifact, access, signal, selectedId)) versions.push(row);
   }
-  if (isPlainTextNode(node) && typeof attempt.outputText === "string" && !artifacts.length) {
+  if (completed && isPlainTextNode(node) && typeof attempt.outputText === "string" && !artifacts.length) {
     const bytes = Buffer.from(attempt.outputText);
     const version = { ...generatedVersion(run, attempt), revision: versionDigest(bytes) };
     versions.push({ version, bytes: () => bytes });
   }
+  if (isCliNode(node) && attempt.cliResultFile && !attempt.reusedFromAttemptId) {
+    versions.push({
+      version: { ...cliVersion(run, attempt), revision: attempt.cliResultFile.sha256 },
+      bytes: () => cliVersionBytes(owner, run, attempt, access),
+    });
+  }
   return versions;
 }
 
-async function listLegacyVersions(owner, scope, before, access, signal) {
+async function listLegacyVersions(owner, scope, before, access, signal, includeReadOnly) {
   const limit = 25;
   const start = before[1], offset = Number(before[2] ?? 0);
   if (!Number.isSafeInteger(offset)) throw new VideoError("文字版本分页无效。", 400);
-  const page = await owner.listTextVersionRuns(scope.projectId, scope.canvasId, start === "start" ? undefined : start);
+  const page = await owner.listTextVersionRuns(scope.projectId, scope.canvasId, start === "start" ? undefined : start, includeReadOnly);
   const seen = await owner.textVersions.ids(scope, access);
   const entries = [];
   for (const summary of page.runs) entries.push(...await readLegacyRunVersions(owner, scope, summary.id, access, signal));
@@ -233,7 +258,9 @@ export async function queryNodeTextVersions(owner, projectId, canvasId, query, a
   if (typeof nodeId !== "string" || !nodeId || nodeId.length > 200) throw new VideoError("节点无效。", 400);
   const scope = { projectId, canvasId, nodeId };
   const canvas = await owner.projects.readCanvas(projectId, canvasId, access);
-  if (!canvas.graph.nodes.some(node => node.id === nodeId)) throw new VideoError("节点不属于此画布。", 404);
+  const node = canvas.graph.nodes.find(node => node.id === nodeId);
+  if (!node) throw new VideoError("节点不属于此画布。", 404);
+  const includeReadOnly = node.kind === "resource" || isCliNode(node) || supportsAgentReplyArtifact(node);
   signal?.throwIfAborted();
   if (query.version !== undefined) {
     const { text, version } = await readNodeTextVersion(owner, scope, query.version, access, signal);
@@ -241,14 +268,14 @@ export async function queryNodeTextVersions(owner, projectId, canvasId, query, a
   }
   const cursor = query.cursor;
   const legacy = legacyCursor.exec(cursor);
-  if (legacy) return listLegacyVersions(owner, scope, legacy, access, signal);
+  if (legacy) return listLegacyVersions(owner, scope, legacy, access, signal, includeReadOnly);
   if (cursor !== undefined && !recordName.test(cursor)) throw new VideoError("文字版本分页无效。", 400);
   const limit = 25;
   const rows = await owner.textVersions.list(scope, { before: cursor, limit: limit + 1 }, access);
-  if (!rows.length) return listLegacyVersions(owner, scope, legacyCursor.exec("legacy-start"), access, signal);
+  if (!rows.length) return listLegacyVersions(owner, scope, legacyCursor.exec("legacy-start"), access, signal, includeReadOnly);
   const versions = rows.slice(0, limit).map(publicTextVersion);
   const nextCursor = rows.length > limit ? manifestName(versions.at(-1)) :
-    (await owner.listTextVersionRuns(scope.projectId, scope.canvasId)).runs.length ? "legacy-start" : undefined;
+    (await owner.listTextVersionRuns(scope.projectId, scope.canvasId, undefined, includeReadOnly)).runs.length ? "legacy-start" : undefined;
   access?.assert();
   return { versions, ...(nextCursor ? { nextCursor } : {}) };
 }

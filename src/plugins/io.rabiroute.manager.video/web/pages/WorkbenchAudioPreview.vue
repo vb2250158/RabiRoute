@@ -102,7 +102,7 @@ function reportError() {
 </script>
 
 <template>
-  <div class="artifact-audio-player" role="group" :aria-label="label" @pointerdown.stop @dblclick.stop>
+  <div class="artifact-audio-player" role="group" :aria-label="label" @pointerdown.stop>
     <audio v-if="playbackSource" :key="playbackSource" ref="audio" :src="playbackSource" preload="metadata"
       @loadedmetadata="updateMediaTime" @durationchange="updateMediaTime" @timeupdate="updateMediaTime"
       @play="playing = true" @pause="playing = false; buffering = false" @ended="playing = false; buffering = false"
@@ -114,10 +114,10 @@ function reportError() {
           :class="{ played: (index + .5) / peaks.length <= progress }" />
       </div>
       <input type="range" min="0" :max="duration || 1" step="0.01" :value="elapsed" :disabled="!duration"
-        aria-label="播放进度" :aria-valuetext="displayTime" @input="seek" />
+        aria-label="播放进度" :aria-valuetext="displayTime" @input="seek" @dblclick.stop />
     </div>
     <div class="artifact-audio-controls">
-      <button type="button" :disabled="loading" :aria-label="playing ? '暂停' : '播放'" @click="togglePlayback">
+      <button type="button" :disabled="loading" :aria-label="playing ? '暂停' : '播放'" @click="togglePlayback" @dblclick.stop>
         <v-icon :icon="playing ? 'mdi-pause' : 'mdi-play'" size="16" aria-hidden="true" />
       </button>
       <span v-if="error" class="artifact-audio-error" role="status">{{ error }}</span>

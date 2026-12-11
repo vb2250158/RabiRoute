@@ -8,7 +8,7 @@ import { autodlVideoModels, sharedAutodlVideoModels, autodlCommand } from './aut
 import { readApiModelCatalog, readSharedApiModels } from '../../../../../ribiwebgui/src/components/apiModelCatalog';
 import { cachedLocalCliProviders, localCliCatalogRoute, localCliImageOptions, readLocalCliProviders, readPeerCliProviders } from "../../../../../ribiwebgui/src/localCliCatalog";
 import { wireBend } from "../../workbenchThumbnail.mjs";
-import { projectAttachmentType } from "../../workbenchGraph.mjs";
+import { projectAttachmentType, projectResourceRefs } from "../../workbenchGraph.mjs";
 import { attachmentMention, replaceLegacyParameterMentions } from "../../workbenchAttachmentReferences.mjs";
 import TtsModelParameters from "../../../../../ribiwebgui/src/components/TtsModelParameters.vue";
 import {normalizeTtsParameters,ttsCommandSettings,type TtsParameters} from "../../../io.rabiroute.manager.speech/web/speech/ttsParameters";
@@ -1085,6 +1085,17 @@ const nodeEditorVersionId = ref<string>();
 const nodeEditorSize = ref(16);
 const nodeEditorError = ref("");
 const nodeEditorArtifact = shallowRef<{ id: string; name: string; key: string; route: string; revision: string }>();
+type NodeEditorTab = ArtifactPreviewChoice & { kind: "file" | "text" | "cli" | "empty" };
+const nodeEditorTabs = shallowRef<NodeEditorTab[]>([]);
+const nodeEditorTabId = ref("");
+const nodeEditorLoading = ref(false);
+const nodeEditorFileFailed = ref(false);
+const nodeEditorTextLoaded = ref(false);
+const nodeEditorTab = computed(() => nodeEditorTabs.value.find(tab => tab.id === nodeEditorTabId.value));
+const nodeEditorFile = computed(() => nodeEditorTab.value?.artifact ? previewFor(nodeEditorTab.value.artifact, managerResourceUrl) : undefined);
+const nodeEditorWritable = computed(() => nodeEditorTextLoaded.value &&
+  (nodeEditorTab.value?.kind === "text" || !!nodeEditorArtifact.value));
+let nodeEditorRead: AbortController | undefined;
 type EditableArtifactText = { text: string; revision: string };
 type NodeTextVersion = {
   id: string; file?: string; key?: string; revision: string; at: string;
@@ -1107,6 +1118,11 @@ const nodeHistoryCurrent = computed(() => {
 let nodeHistoryRead: AbortController | undefined;
 let nodeEditorBase: WorkbenchCanvas | undefined;
 function closeNodeEditor() {
+  nodeEditorRead?.abort();
+  nodeEditorRead = undefined;
+  nodeEditorTabs.value = [];
+  nodeEditorTabId.value = "";
+  nodeEditorLoading.value = false;
   nodeHistoryRead?.abort();
   nodeHistoryRead = undefined;
   nodeHistory.value = [];
@@ -1153,7 +1169,7 @@ async function loadNodeHistory(more = false) {
 }
 async function saveNodeEditor(restoredText?: string, restoredTarget = nodeEditorArtifact.value, versionId?: string) {
   const base = nodeEditorBase, id = nodeEditorId.value;
-  if (!base || !id) return false;
+  if (!base || !id || !nodeEditorWritable.value) return false;
   const text = restoredText ?? nodeEditorDraft.value;
   const artifact = restoredTarget;
   const changed = text !== nodeEditorSavedText.value || artifact?.id !== nodeEditorArtifact.value?.id;
@@ -1251,7 +1267,7 @@ async function updateVersionConsumers(nodeId: string, artifactKey?: string) {
   refreshCanvasActivity();
 }
 async function selectNodeTextVersion(versionId: string) {
-  if (nodeHistoryPending.value) return;
+  if (nodeEditorLoading.value || nodeHistoryPending.value) return;
   if (versionId === nodeHistoryCurrent.value) {
     nodeHistoryPreview.value = undefined;
     return;
@@ -1269,13 +1285,18 @@ async function selectNodeTextVersion(versionId: string) {
     const result = await request<{ text: string; version: NodeTextVersion }>(nodeHistoryRoute(new URLSearchParams({ version: versionId })),
       { signal: AbortSignal.timeout(15000) });
     if (disposed || nodeEditorId.value !== nodeId || nodeHistoryPending.value !== versionId) return;
+    if (!nodeEditorWritable.value) {
+      nodeHistoryPreview.value = { id: versionId, name: version.file ?? "历史正文", text: result.text };
+      return;
+    }
     let target = nodeEditorArtifact.value;
     if (version.key && (version.key !== target?.key || version.file !== target?.name)) {
       const artifact = nodeArtifactsFor(nodeId).find(row => row.key === version.key && row.name === version.file && row.textRoute);
       if (artifact?.textRoute) {
-        const current = await request<EditableArtifactText>(artifact.textRoute, { signal: AbortSignal.timeout(15000) });
-        target = { id: artifact.id, key: version.key, name: artifact.name, route: artifact.textRoute, revision: current.revision };
-      } else {
+        const current = await request<EditableArtifactText>(artifact.textRoute, { signal: AbortSignal.timeout(15000) }).catch(() => undefined);
+        target = current ? { id: artifact.id, key: version.key, name: artifact.name, route: artifact.textRoute, revision: current.revision } : undefined;
+      }
+      if (!artifact?.textRoute || !target) {
         nodeHistoryPreview.value = { id: versionId, name: version.file ?? "历史正文", text: result.text };
         return;
       }
@@ -1288,6 +1309,7 @@ async function selectNodeTextVersion(versionId: string) {
     if (await saveNodeEditor(result.text, target, versionId)) {
       nodeHistoryPreview.value = undefined;
       if (target) {
+        if (nodeEditorTabs.value.some(tab => tab.id === target.id)) nodeEditorTabId.value = target.id;
         const output = outputChoicesByNode.value.get(nodeId)?.find(choice => choice.artifact?.id === target.id);
         if (output) outputSelection.value = { ...outputSelection.value, [nodeId]: output.id };
       }
@@ -1878,8 +1900,7 @@ const workflowAttachments = computed<WorkflowPanelAttachment[]>(() => {
   return [...linked, ...savedPanelAttachments.value.map(file => {
     if (file.parameterName) return { ...file, ...parameterAttachmentPreview(file.parameterName) };
     if (file.projectPath) {
-      const query = new URLSearchParams({ path: file.projectPath });
-      const url = managerResourceUrl(`/api/workbench/v2/projects/${encodeURIComponent(projectId.value)}/resources/content?${query}`);
+      const url = managerResourceUrl(projectResourceHref(file.projectPath));
       return { ...file, ...(file.kind === "text" ? { textUrl: url } : { url }) };
     }
     return { ...file, url: file.assetId ? managerResourceUrl("/api/video/assets/" + file.assetId) : undefined };
@@ -2416,46 +2437,106 @@ async function downloadNodeContent(node: FlowNode) {
   }
   notice.value = "这个节点还没有可下载的内容。";
 }
+function projectResourceHref(path: string) {
+  return `/api/workbench/v2/projects/${encodeURIComponent(projectId.value)}/resources/content?${new URLSearchParams({ path })}`;
+}
+function nodePreviewTabs(node: FlowNode): NodeEditorTab[] {
+  const artifacts = node.kind === "resource"
+    ? projectResourceRefs(node).map(({ path }): PreviewArtifact => ({
+        id: `resource:${path}`, path, name: path.split("/").at(-1) || path, href: projectResourceHref(path),
+      }))
+    : nodeArtifactsFor(node.id);
+  const tabs: NodeEditorTab[] = artifactPreviewChoices(artifacts, (node.requirements ?? []).filter(row => !row.auxiliary))
+    .map(choice => ({ ...choice, kind: "file" }));
+  const cli = isCliNode(node);
+  if (!tabs.some(tab => tab.artifact) && (!cli || (node.config.textOutput === true && nodeText(node))) && node.kind !== "resource") {
+    tabs.unshift({ id: "node-text", kind: "text", name: node.title || node.id, path: "", icon: "" });
+  }
+  if (cli) tabs.push({ id: "cli-result", kind: "cli", name: "执行结果", path: "", icon: "" });
+  if (!tabs.length) tabs.push({ id: "empty", kind: "empty", name: node.title || node.id, path: "", icon: "" });
+  return tabs;
+}
+async function selectNodePreview(tabId: unknown) {
+  const node = nodeEditorNode.value;
+  const tab = nodeEditorTabs.value.find(row => row.id === tabId);
+  if (!node || !tab || (busy.value && nodeEditorTabId.value) || nodeHistoryPending.value) return;
+  if (nodeEditorTabId.value === tab.id && !nodeEditorError.value) {
+    nodeHistoryPreview.value = undefined;
+    return;
+  }
+  if (nodeEditorDraft.value !== nodeEditorSavedText.value) {
+    nodeEditorError.value = "正文有未保存的修改。请先保存，再切换产物。";
+    return;
+  }
+  nodeEditorRead?.abort();
+  const controller = new AbortController();
+  nodeEditorRead = controller;
+  nodeEditorTabId.value = tab.id;
+  nodeHistoryPreview.value = undefined;
+  nodeEditorArtifact.value = undefined;
+  nodeEditorVersionId.value = undefined;
+  nodeEditorDraft.value = nodeEditorSavedText.value = "";
+  nodeEditorTextLoaded.value = nodeEditorLoading.value = nodeEditorFileFailed.value = false;
+  nodeEditorError.value = "";
+  const artifact = tab.artifact;
+  if (artifact && nodeArtifactsFor(node.id).some(row => row.id === artifact.id)) {
+    const output = outputChoicesByNode.value.get(node.id)?.find(row => row.id === tab.id);
+    if (output) selectOutput(node.id, output);
+  }
+  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]);
+  try {
+    let draft: string;
+    if (tab.kind === "text") {
+      const runText = node.textPreview?.manual ? undefined : canvasTextResultRefs.value[node.id];
+      nodeEditorVersionId.value = runText?.versionId ?? node.textPreview?.attemptId;
+      nodeEditorLoading.value = !!runText;
+      draft = runText ? await readFullArtifactText(nodeResultFileHref(runText.runId, node.id), signal) : nodeText(node);
+    } else if (artifact && nodeEditorFile.value?.mode === "text") {
+      nodeEditorLoading.value = true;
+      const { textRoute, key } = artifact;
+      const loaded = textRoute && key
+        ? await request<EditableArtifactText>(textRoute, { signal }).catch(() => undefined)
+        : undefined;
+      if (loaded && textRoute && key) {
+        if (controller.signal.aborted) return;
+        draft = loaded.text;
+        nodeEditorArtifact.value = { id: artifact.id, name: artifact.name, key, route: textRoute, revision: loaded.revision };
+      } else {
+        draft = await readFullArtifactText(nodeEditorFile.value.url, signal);
+      }
+    } else return;
+    if (controller.signal.aborted) return;
+    nodeEditorDraft.value = nodeEditorSavedText.value = draft;
+    nodeEditorTextLoaded.value = true;
+  } catch (error) {
+    if (!controller.signal.aborted) nodeEditorError.value = error instanceof Error ? error.message : "无法读取正文。";
+  } finally {
+    if (nodeEditorRead === controller) {
+      nodeEditorRead = undefined;
+      nodeEditorLoading.value = false;
+    }
+  }
+}
 async function openNodeEditor(node: FlowNode) {
-  if (node.kind === "web-search" || node.kind === "resource") { selectNodeForPanel(node.id); return; }
-  const base = workspaceGraph.value, originProject = projectId.value;
+  if (nodeEditorId.value) return;
+  if (node.kind === "web-search") { selectNodeForPanel(node.id); return; }
+  const base = workspaceGraph.value;
   if (!base) return;
-  const choice = selectedOutputByNode.value.get(node.id);
-  const artifact = choice?.artifact;
-  if (choice && !artifact) {
-    notice.value = "产物尚未生成。";
-    return;
-  }
-  const textNode = node.kind === "agent" && node.config.textOutput === true && !node.requirements?.length;
-  const runText = !artifact && textNode && !node.textPreview?.manual ? canvasTextResultRefs.value[node.id] : undefined;
-  if (!artifact && !textNode && isCliNode(node) && cliSourceFor(node.id)) {
-    selectNodeForPanel(node.id);
-    return;
-  }
-  let draft = nodeText(node);
-  let target: typeof nodeEditorArtifact.value;
-  if (artifact) {
-    const route = artifact.textRoute;
-    if (!route || !artifact.key || artifactKind(artifact.path) !== "text") throw new Error("此产物不支持正文编辑。");
-    const loaded = await request<EditableArtifactText>(route, { signal: AbortSignal.timeout(15000) });
-    draft = loaded.text;
-    target = { id: artifact.id, name: artifact.name, key: artifact.key, route, revision: loaded.revision };
-  } else if (runText) {
-    draft = await readFullArtifactText(nodeResultFileHref(runText.runId, node.id), AbortSignal.timeout(15000));
-  }
-  if (disposed || originProject !== projectId.value || base.id !== workspaceGraph.value?.id) return;
   closeNodeEditor();
   nodeEditorBase = cloneJson(base);
-  nodeEditorVersionId.value = runText?.versionId ?? (node.textPreview?.manual ? node.textPreview.attemptId : undefined);
-  nodeEditorDraft.value = nodeEditorSavedText.value = draft;
-  nodeEditorArtifact.value = target;
-  nodeEditorError.value = "";
-  selectedIds.value = [node.id];
-  openPanelId.value = node.id;
+  nodeEditorDraft.value = nodeEditorSavedText.value = "";
+  const tabs = nodePreviewTabs(node);
+  const selected = selectedOutputByNode.value.get(node.id);
+  const preferred = tabs.find(tab => tab.id === selected?.id ||
+    (node.kind === "resource" && tab.path === selected?.path));
+  nodeEditorTabs.value = tabs;
+  selectNodeForPanel(node.id);
   nodeEditorId.value = node.id;
+  const load = selectNodePreview((preferred ?? tabs.find(tab => tab.kind !== "file" || tab.artifact) ?? tabs[0])?.id);
   void loadNodeHistory();
   await nextTick();
-  viewport.value?.querySelector<HTMLTextAreaElement>(".canvas-editor textarea")?.focus();
+  viewport.value?.querySelector<HTMLElement>('.canvas-editor [role="tab"][aria-selected="true"]')?.focus();
+  await load;
 }
 /**
  * The toolbar sits in the workspace layer (outside the zoomed world), so it has to
@@ -2773,13 +2854,14 @@ function cliResultFor(nodeId: string) {
   return { runId: source.runId, result: result?.attemptId === source.attemptId ? result : undefined, loading: run === undefined };
 }
 const selectedCliResult = computed(() => cliResultFor(parameterNodeId.value));
+const previewCliResult = computed(() => nodeEditorTab.value?.kind === "cli" ? cliResultFor(nodeEditorId.value) : undefined);
 const visibleCliSources = computed(() => {
   const known = new Map(cardPrimaryArtifacts.value.map(row => [row.nodeId, row.first]));
   return visibleFlowNodes.value.filter(isCliNode).flatMap(node => {
     const source = cliSourceFor(node.id);
     if (!source) return [];
     const artifact = known.get(node.id);
-    if (node.id !== selectedWorkflowNodeId.value && artifact && artifactCanPreview(artifact)) return [];
+    if (node.id !== selectedWorkflowNodeId.value && node.id !== nodeEditorId.value && artifact && artifactCanPreview(artifact)) return [];
     return [{ nodeId: node.id, ...source }];
   });
 });
@@ -4103,7 +4185,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
           <span v-if="node.kind !== 'resource' && workflowWire?.pointer !== undefined && workflowWire.from !== node.id" class="canvas-input-hit-area" data-card-port="in" :data-card-id="node.id" aria-hidden="true" />
           <div class="workflow-card-body canvas-text-card" :data-audio-preview="cardPreviews.get(node.id)?.mode === 'audio' || undefined"
             :class="{ 'workflow-card-succeeded': nodeRunStates?.[node.id] === 'succeeded', 'workflow-card-failed': nodeRunStates?.[node.id] === 'failed' }"
-            tabindex="0" @keydown.enter.self.prevent="action(() => openNodeEditor(node))" @dblclick.stop="action(() => openNodeEditor(node))"
+            tabindex="0" @keydown.enter.self.prevent="!busy && openNodeEditor(node)" @dblclick.stop="!busy && openNodeEditor(node)"
             @mouseenter="showNodeTip(node, $event)" @mousemove="moveNodeTip($event)" @mouseleave="hideNodeTip">
             <Transition name="node-water" appear>
               <WorkbenchRunningWater v-if="nodeRunStates?.[node.id] === 'running'" />
@@ -4259,7 +4341,8 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
           <button type="button" aria-label="缩小字号" title="缩小字号" @click="action(async () => stepTextSize(toolbarNode!, -1))">A-</button>
           <button type="button" aria-label="放大字号" title="放大字号" @click="action(async () => stepTextSize(toolbarNode!, 1))">A+</button>
         </template>
-        <button type="button" aria-label="编辑内容" title="编辑内容" @click="action(() => openNodeEditor(toolbarNode!))">编辑</button>
+        <button type="button" :aria-label="isCliNode(toolbarNode) || toolbarNode.kind === 'resource' ? '预览内容' : '编辑内容'"
+          :disabled="busy" @click="openNodeEditor(toolbarNode)">{{ isCliNode(toolbarNode) || toolbarNode.kind === 'resource' ? '预览' : '编辑' }}</button>
         <button type="button" aria-label="下载内容" title="下载内容" @click="action(() => downloadNodeContent(toolbarNode!))">下载</button>
       </div>
       <div v-if="nodeTip" class="canvas-node-tip" role="tooltip" :style="{ left: `${nodeTip.x}px`, top: `${nodeTip.y}px` }">
@@ -4355,20 +4438,43 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
         </v-card>
       </v-dialog>
       <div v-if="nodeEditorNode" class="canvas-editor-backdrop" @pointerdown.self="!busy && closeNodeEditor()">
-        <section class="canvas-editor" role="dialog" aria-modal="true" :aria-label="`${nodeEditorNode.title || '节点'}内容`" @pointerdown.stop>
+        <section class="canvas-editor" role="dialog" aria-modal="true" :aria-label="`${nodeEditorNode.title || '节点'}内容`"
+          @pointerdown.stop @wheel.stop @keydown.stop @keydown.esc="!busy && closeNodeEditor()">
           <header>
-            <strong>{{ nodeHistoryPreview?.name || nodeEditorArtifact?.name || nodeEditorNode.title || nodeEditorNode.id }}</strong>
-            <span class="canvas-editor-size">{{ nodeEditorSize }}px</span>
-            <button type="button" aria-label="缩小字号" @click="nodeEditorSize = Math.max(11, nodeEditorSize - 1)">A-</button>
-            <button type="button" aria-label="放大字号" @click="nodeEditorSize = Math.min(34, nodeEditorSize + 1)">A+</button>
+            <v-tabs :model-value="nodeEditorTabId" class="canvas-editor-tabs" aria-label="节点产物" color="primary"
+              height="36" show-arrows :disabled="busy || !!nodeHistoryPending" @update:model-value="selectNodePreview">
+              <v-tab v-for="tab in nodeEditorTabs" :key="tab.id" :value="tab.id" :title="tab.path || tab.name">
+                <span>{{ tab.name }}</span>
+              </v-tab>
+            </v-tabs>
+            <template v-if="nodeEditorTextLoaded || nodeHistoryPreview || previewCliResult?.result">
+              <span class="canvas-editor-size">{{ nodeEditorSize }}px</span>
+              <button type="button" aria-label="缩小字号" @click="nodeEditorSize = Math.max(11, nodeEditorSize - 1)">A-</button>
+              <button type="button" aria-label="放大字号" @click="nodeEditorSize = Math.min(34, nodeEditorSize + 1)">A+</button>
+            </template>
             <button v-if="nodeHistoryPreview" type="button" :disabled="busy" @click="nodeHistoryPreview=undefined">返回当前产物</button>
-            <button v-else type="button" aria-label="保存内容" :disabled="busy" @click="action(() => saveNodeEditor())">{{ busy ? '保存中…' : '保存' }}</button>
+            <button v-else-if="nodeEditorWritable" type="button" aria-label="保存内容" :disabled="busy" @click="action(() => saveNodeEditor())">{{ busy ? '保存中…' : '保存' }}</button>
+            <a v-else-if="nodeEditorTab?.artifact" :href="managerResourceUrl(nodeEditorTab.artifact.href)" :download="nodeEditorTab.name">下载</a>
             <button type="button" aria-label="关闭内容窗口" :disabled="busy" @click="closeNodeEditor">关闭</button>
           </header>
-          <p v-if="nodeHistoryPreview" class="canvas-editor-history-note">这份历史产物可查看。当前节点已改用其他产物。</p>
+          <p v-if="nodeHistoryPreview" class="canvas-editor-history-note">历史版本 · {{ nodeHistoryPreview.name }}</p>
           <div class="canvas-editor-content">
             <textarea v-if="nodeHistoryPreview" :value="nodeHistoryPreview.text" readonly :style="{ fontSize: `${nodeEditorSize}px` }" :aria-label="`${nodeHistoryPreview.name}全文`" />
-            <textarea v-else v-model="nodeEditorDraft" :readonly="busy" :style="{ fontSize: `${nodeEditorSize}px` }" :aria-label="`${nodeEditorNode.title || '节点'}全文`" />
+            <textarea v-else-if="nodeEditorTextLoaded" :key="nodeEditorTabId" v-model="nodeEditorDraft" :readonly="busy || !nodeEditorWritable"
+              :style="{ fontSize: `${nodeEditorSize}px` }" :aria-label="`${nodeEditorTab?.name || '节点'}全文`" />
+            <textarea v-else-if="previewCliResult?.result" :value="`${cliResultHeading(previewCliResult.result)}\n\n${cliResultBody(previewCliResult.result)}`"
+              readonly :style="{ fontSize: `${nodeEditorSize}px` }" aria-label="执行结果全文" />
+            <div v-else :key="nodeEditorTabId" class="canvas-editor-preview">
+              <p v-if="nodeEditorLoading || previewCliResult?.loading" role="status">正在读取内容…</p>
+              <p v-else-if="nodeEditorFileFailed" role="alert">无法预览此文件，可下载查看。</p>
+              <img v-else-if="nodeEditorFile?.mode === 'image'" :src="nodeEditorFile.url" :alt="nodeEditorTab?.name" @error="nodeEditorFileFailed = true" />
+              <video v-else-if="nodeEditorFile?.mode === 'video'" :src="nodeEditorFile.url" controls playsinline @error="nodeEditorFileFailed = true" />
+              <audio v-else-if="nodeEditorFile?.mode === 'audio'" :src="nodeEditorFile.url" controls @error="nodeEditorFileFailed = true" />
+              <p v-else-if="nodeEditorFile?.mode === 'none'">{{ nodeEditorFile.reason }}</p>
+              <p v-else-if="nodeEditorError"><button type="button" @click="selectNodePreview(nodeEditorTabId)">重试读取</button></p>
+              <p v-else-if="nodeEditorTab?.kind === 'cli'">{{ previewCliResult ? '执行结果暂不可读，可查看原运行记录。' : '暂无执行结果。' }}</p>
+              <p v-else>{{ nodeEditorTab?.kind === 'file' ? '产物尚未生成。' : '请先在节点参数中填写项目资源路径。' }}</p>
+            </div>
             <WorkbenchNodeHistory :versions="nodeHistoryRows" :selected-id="nodeHistoryPreview?.id ?? nodeHistoryCurrent" :current-id="nodeHistoryCurrent"
               :pending-id="nodeHistoryPending" :loading="nodeHistoryLoading" :loading-more="nodeHistoryLoadingMore"
               :has-more="!!nodeHistoryCursor" :error="nodeHistoryError"
@@ -4553,12 +4659,24 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
 /* §1.1：内容窗口是画布级覆盖层，编辑全文后写回节点自身。 */
 .canvas-editor-backdrop { position:absolute; inset:0; z-index:20; display:grid; place-items:center; background:rgba(0,0,0,.42); }
 .canvas-editor { display:flex; flex-direction:column; width:min(1260px,calc(100% - 40px)); height:min(680px,calc(100% - 40px)); border:1px solid var(--rr-border-strong); border-radius:14px; background:var(--rr-surface); box-shadow:var(--rr-shadow-menu); overflow:hidden; }
-.canvas-editor > header { display:flex; align-items:center; gap:6px; padding:10px 12px; border-bottom:1px solid var(--rr-border); }
-.canvas-editor > header strong { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13px; }
+.canvas-editor > header { display:flex; align-items:center; gap:4px; padding:5px 8px 0; border-bottom:1px solid var(--rr-border); }
+.canvas-editor-tabs { flex:1; min-width:0; }
+.canvas-editor-tabs :deep(.v-tab) { min-width:0; max-width:min(250px,45vw); padding-inline:12px; border-radius:8px 8px 0 0; text-transform:none; letter-spacing:normal; }
+.canvas-editor-tabs :deep(.v-tab--selected) { background:var(--rr-subtle); }
+.canvas-editor-tabs :deep(.v-tab span) { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .canvas-editor-size { color:var(--rr-muted); font-size:11px; }
-.canvas-editor > header button { padding:4px 9px; border-radius:8px; color:var(--rr-muted); font-size:12px; }
-.canvas-editor > header button:is(:hover,:focus-visible) { color:var(--rr-heading); background:var(--rr-subtle); }
+.canvas-editor > header > :is(button,a) { flex:none; padding:4px 6px; border-radius:8px; color:var(--rr-muted); font-size:12px; }
+.canvas-editor > header > :is(button,a):is(:hover,:focus-visible) { color:var(--rr-heading); background:var(--rr-subtle); }
 .canvas-editor-content { flex:1; min-height:0; display:grid; grid-template-columns:minmax(0,1fr) clamp(146px,24%,245px); }
+.canvas-editor-preview { min-height:0; display:grid; place-items:center; overflow:auto; padding:12px; color:var(--rr-muted); }
+.canvas-editor-preview :is(img,video) { max-width:100%; max-height:100%; object-fit:contain; }
+.canvas-editor-preview audio { width:min(100%,460px); }
+.canvas-editor-preview button { color:var(--rr-accent); }
+@media (max-width:600px) {
+  .canvas-editor { width:calc(100% - 16px); height:calc(100% - 16px); }
+  .canvas-editor-tabs :deep(.v-slide-group__next), .canvas-editor-tabs :deep(.v-slide-group__prev) { min-width:22px; }
+  .canvas-editor-content { grid-template-columns:minmax(0,1fr) minmax(110px,30%); }
+}
 .canvas-editor textarea { min-width:0; min-height:0; padding:16px 20px; border:0; outline:none; resize:none; background:transparent; color:var(--rr-text); font-family:inherit; line-height:1.7; }
 .canvas-editor-error { padding:8px 16px; color:var(--rr-error-text); }
 .canvas-editor-history-note { padding:8px 16px; color:var(--rr-muted); font-size:12px; }
@@ -4644,10 +4762,9 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
 /* P0-4：停用是状态，不是类型。虚线边框 + 降透明度 + 标题划线，运行时由 run 跳过。 */
 .workflow-card-disabled { opacity:.62; outline:1px dashed var(--rr-border-strong); outline-offset:-1px; }
 .workflow-card-disabled .canvas-drag-handle { text-decoration:line-through; }
-/* Dotted canvas texture: 78px pitch with a 2px dot, taken from the reference
-   layout. The dot colour stays on the theme token so light and dark both work. */
 .video-workspace { position:relative; flex:1; min-height:0; overflow:clip; touch-action:none;
-  background-image:radial-gradient(circle, var(--rr-grid-line) 0 1px, transparent 1px);
+  background-image:radial-gradient(circle,
+    color-mix(in srgb, var(--rr-text) 28%, transparent) 0 1px, transparent 1.75px);
   background-size:78px 78px; background-repeat:repeat; }
 .video-workspace:focus { outline:none; }
 .creation-stage { position:absolute; width:calc(var(--canvas-card-width,206px) + 260px); display:flex; flex-direction:column; align-items:center; }

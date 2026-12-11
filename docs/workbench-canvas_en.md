@@ -123,7 +123,7 @@ Legacy notes open as editable text nodes. Use Agent for rehearsals. Existing ass
 
 Use control edges, variables and groups to organize the workflow. When a canvas contains media, the media editor shares its revision and stores its draft as a referenced material.
 
-Drag a card's bottom-right handle to resize its preview, or focus the handle and use the arrow keys. The canvas saves the size and updates its connections and minimap. Click an output icon at the lower right of a card to choose which file to preview and download. Double-click a text, resource, or CLI card to open the content window. Click a filename in the title bar to switch files. CLI cards also have an execution result tab.
+Drag a card's bottom-right handle to resize its preview, or focus the handle and use the arrow keys. The canvas saves the size and updates its connections and minimap. Click an output icon at the lower right of a card to choose which file to preview and download. Double-click a text, resource, or CLI card to open the content window. Click a filename in the title bar to switch files. The window displays text and images and plays video and audio. CLI cards also have an execution result tab.
 
 Saved text, resource text, and archived CLI text appear in the version history on the right. Selecting a read-only version previews it. Restoring an editable version updates the downstream nodes that use it directly. Prerequisite conditions and approvals still apply.
 
