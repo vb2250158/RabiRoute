@@ -18,7 +18,7 @@ function unsettled(attempt, node, recovered) {
   // lease write: a command may already have launched after its running state was saved.
   if (attempt.dispatchStarted && !attempt.completionConfirmed && node.kind === "agent") return true;
   return typeof attempt.startedAt === "string" && ["running", "cancelling"].includes(attempt.state) &&
-    (["command", "generate", "canvas"].includes(node.kind) || node.kind === "agent" && !node.config?.manualContent);
+    (["command", "generate", "canvas", "web-search"].includes(node.kind) || node.kind === "agent" && !node.config?.manualContent);
 }
 
 /** Admission cache derived only from durable run records. History summaries are not execution evidence. */
@@ -105,6 +105,11 @@ export class WorkbenchRunAdmission {
   }
 
   hasUnsettled(id) { return this.byRun.has(id); }
+
+  pendingRecovery(resources) {
+    const selected = resources && new Set(resources);
+    return [...this.byRun].filter(([, keys]) => !selected || keys.some(key => selected.has(key))).map(([id]) => id);
+  }
 
   needsReconciliation(run, attempt, node) {
     return this.recovered.has(run.id) && Boolean(node) && unsettled(attempt, node, true);

@@ -14,6 +14,7 @@ function bindings() {
     open: fn("void * __stdcall OpenJobObjectW(uint32_t access, int inherit, str16 name)"),
     assign: fn("int __stdcall AssignProcessToJobObject(void *job, void *process)"),
     currentProcess: fn("void * __stdcall GetCurrentProcess()"),
+    sessionId: fn("int __stdcall ProcessIdToSessionId(uint32_t processId, _Out_ uint32_t *sessionId)"),
     openProcess: fn("void * __stdcall OpenProcess(uint32_t access, int inherit, uint32_t id)"),
     processId: fn("uint32_t __stdcall GetProcessId(void *process)"),
     processTimes: fn("int __stdcall GetProcessTimes(void *process, _Out_ void *creation, _Out_ void *exit, _Out_ void *kernel, _Out_ void *user)"),
@@ -247,4 +248,32 @@ export function joinCurrentProcessToJob(name) {
   const borrowed = checked(api.open(1, 0, name), "Open protected process Job", api);
   try { checked(api.assign(borrowed, api.currentProcess()), "Assign current bootstrap to Job", api); }
   finally { checked(api.close(borrowed), "Close borrowed Job handle", api); }
+}
+
+export function readWindowsHostJobNamespace(generation) {
+  const api = bindings();
+  const sessionId = [0];
+  if (!api.sessionId(process.pid, sessionId)) return;
+  for (const namespace of ["Local", "Global"]) {
+    const job = api.open(4, 0, `${namespace}\\RabiRoute.Generation.${generation}`);
+    if (!job) continue;
+    try {
+      const member = [0], limits = Buffer.alloc(api.pointerBytes === 8 ? 144 : 112);
+      if (!api.processInJob(api.currentProcess(), job, member) || !member[0] ||
+          !api.query(job, 9, limits, limits.length, null)) continue;
+      const flags = limits.readUInt32LE(16);
+      // The outer Host Job must kill children on close and disallow breakaway.
+      if ((flags & 0x3800) === 0x2000) return { namespace, sessionId: sessionId[0] };
+    } finally {
+      checked(api.close(job), "Close queried Host generation Job", api);
+    }
+  }
+}
+
+export function isWindowsHostGenerationJobAbsent(generation, namespace) {
+  const api = bindings();
+  const job = api.open(4, 0, `${namespace}\\RabiRoute.Generation.${generation}`);
+  if (!job) return api.error() === 2; // ERROR_FILE_NOT_FOUND. Access denied is inconclusive.
+  checked(api.close(job), "Close queried Host generation Job", api);
+  return false;
 }

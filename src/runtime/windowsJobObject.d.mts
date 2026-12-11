@@ -11,3 +11,5 @@ export class WindowsJobTree {
   abandonUnstarted(): void;
 }
 export function joinCurrentProcessToJob(name: string): void;
+export function readWindowsHostJobNamespace(generation: string): { namespace: "Local" | "Global"; sessionId: number } | undefined;
+export function isWindowsHostGenerationJobAbsent(generation: string, namespace: "Local" | "Global"): boolean;

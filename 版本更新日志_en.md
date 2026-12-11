@@ -26,6 +26,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - The first-install prompt explains message connectors, Agents, sessions, Routes and RabiLink. After checking prerequisites, the Agent guides and verifies local sessions, chat platforms, phone messaging, schedules, cross-computer sessions or computer control.
 
+## 0.15.195 - 2026-12-11
+
+- Workbench 0.2.200 reconciles interrupted executions at startup and before a new submission. When Windows confirms the original Host job is gone, Workbench can release resources held by local commands and CLI runs even if the process lease never made it to disk. Startup clears incomplete lock writes, and external execution still uses its original receipt.
+
 ## 0.15.194 - 2026-12-11
 
 - Added the MiniMax Code adapter (`io.rabiroute.agent.minimax-code` 0.1.1). Discover and bind an existing official `mcode` session in Message Connectors, then deliver into its full session ID.

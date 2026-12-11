@@ -178,6 +178,8 @@ Manager 另持有按当前用户与产品安装身份派生的操作系统命名
 
 每次启动 generation 时，Host 创建新的 Windows Job。Manager 与托盘都以 `CREATE_SUSPENDED` 创建，先加入 Job，再恢复执行；因此 Host 退出或 Job 被关闭时，本代子程序不能变成孤儿。Manager 先启动，Host 只接受带匹配 `applicationGenerationId`、Manager PID、`managerInstanceId` 与回环 `baseUrl` 的结构化 READY；验证通过后才启动托盘。
 
+工作台启动本机命令或原生 CLI 前会保存已核实的 Host Job 作用域。发生进程异常、重启或升级时，同一电脑、同一 Windows 会话和 Job 命名空间内的 Manager 可通过原命名 Job 已消失确认本地进程树退出。恢复只结清原执行占用，不推断退出码、产物或外部调用结果。缺少作用域的历史记录、其他 Windows 会话及访问失败仍需原执行证据。
+
 发布包继续在 `versions/<releaseId>/node.exe` 保存经过清单校验的 Node.js。Host 启动 Manager 前会把该文件校验并同步到安装根目录固定的 `runtime/RabiRoute.Runtime.exe`，所有 Manager、Route 和工作进程都从这个固定路径启动。升级只切换版本内容，不再改变 Windows 看到的网络程序路径，因此启用局域网 WebGUI 或 RabiLink 局域网远端访问后，防火墙不会随每个 `releaseId` 重复询问。`runtime/RabiRoute.Runtime.exe` 与当前发布副本不一致时由 Host 修复；卸载只在哈希匹配时删除它，其他文件保持不动。
 
 Host 同时向 Manager 与 Desktop 提供只读的发布目录（`RABIROUTE_PACKAGE_ROOT`）和稳定的运行数据目录（`RABIROUTE_STATE_ROOT`）。Desktop 从发布目录读取程序和图标，但截图图片、框选历史、贴图状态、滑词设置和 COM 生成缓存等可写内容只进入安装根目录。`versions/<releaseId>` 不接收运行数据；发布清单用于构建和安装工具，不在正常启动或状态读取时扫描整个版本。

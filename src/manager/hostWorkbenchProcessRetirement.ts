@@ -1,6 +1,7 @@
 import { lstat, open, readdir, realpath } from "node:fs/promises";
 import path from "node:path";
 import type { ManagerHostIdentity } from "./hostLifecycle.js";
+import { isWindowsHostGenerationJobAbsent, readWindowsHostJobNamespace } from "../runtime/windowsJobObject.mjs";
 
 export type WorkbenchProcessLeaseReference = Readonly<{
   generation: string;
@@ -29,6 +30,70 @@ const leaseId = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f
 const auditName = /^lifecycle-audit-(\d{8})\.jsonl$/;
 const utcTimestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,7})?(?:Z|\+00:00)$/;
 const maxAuditFileBytes = 8 * 1024 * 1024;
+
+export type WorkbenchHostProcessScope = Readonly<{
+  kind: "windows_host_generation_job";
+  generation: string;
+  machineId: string;
+  namespace: "Local" | "Global";
+  sessionId: number;
+}>;
+
+export type WorkbenchHostProcessReference = Readonly<{
+  generation: string;
+  machineId: string;
+  attemptId: string;
+  startedAt: string;
+  hostProcessScope: unknown;
+}>;
+
+type WindowsHostJobObservation = Readonly<{
+  current: typeof readWindowsHostJobNamespace;
+  absent: typeof isWindowsHostGenerationJobAbsent;
+}>;
+
+const windowsHostJob = { current: readWindowsHostJobNamespace, absent: isWindowsHostGenerationJobAbsent };
+
+export function createWorkbenchHostProcessRecovery(
+  identity: ManagerHostIdentity | null,
+  machineId: string,
+  observation: WindowsHostJobObservation = windowsHostJob,
+) {
+  const generation = identity?.applicationGenerationId;
+  let scope: WorkbenchHostProcessScope | undefined;
+  try {
+    const current = machineId && generation && hostId.test(generation) && observation.current(generation);
+    if (current && generation) scope = Object.freeze({ ...current, kind: "windows_host_generation_job", generation, machineId });
+  } catch {
+    // An unverified local namespace cannot establish Workbench process retirement.
+  }
+  return {
+    workbenchHostProcessScope: scope,
+    queryWorkbenchHostProcessRetirement(reference: WorkbenchHostProcessReference) {
+      const priorScope = reference.hostProcessScope as Partial<WorkbenchHostProcessScope> | null | undefined;
+      const started = utcTimestamp.test(reference.startedAt) ? Date.parse(reference.startedAt) : NaN;
+      if (!scope || priorScope?.kind !== scope.kind || reference.generation === scope.generation ||
+        !hostId.test(reference.generation) || priorScope.generation !== reference.generation ||
+        reference.machineId !== scope.machineId || priorScope.machineId !== scope.machineId ||
+        priorScope.sessionId !== scope.sessionId || priorScope.namespace !== scope.namespace ||
+        !leaseId.test(reference.attemptId) || !Number.isFinite(started) || started > Date.now()) return;
+      try {
+        if (!observation.absent(reference.generation, scope.namespace)) return;
+      } catch {
+        return;
+      }
+      return {
+        kind: "host_generation_job_absent" as const,
+        generation: reference.generation,
+        machineId: reference.machineId,
+        attemptId: reference.attemptId,
+        startedAt: reference.startedAt,
+        hostProcessScope: priorScope,
+        stoppedAt: new Date().toISOString(),
+      };
+    },
+  };
+}
 
 function utcDay(time: number): string {
   return new Date(time).toISOString().slice(0, 10).replaceAll("-", "");

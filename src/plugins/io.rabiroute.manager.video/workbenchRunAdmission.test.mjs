@@ -29,7 +29,7 @@ async function fixture(t, transform = run => {
   // A terminal-looking aggregate must not outrank the uncertain original attempt.
   run.state = "completed_with_errors";
   Object.assign(run.attempts.old, { state: "interrupted", uncertain: true, reason: "original_execution_liveness_unknown" });
-}, { recoverLocks = false } = {}) {
+}, { recoverLocks = false, beforeRecovery } = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "workbench-admission-"));
   const runtime = { stateRoot: root, workbenchRuntimeRoot: path.join(root, "current"),
     machineId: "test-machine", generation: "current-generation", workbenchBindings: async () => ({
@@ -82,6 +82,7 @@ async function fixture(t, transform = run => {
   if (recoverLocks) {
     await fs.cp(path.join(previous.root, "locks"), path.join(current.root, "locks"), { recursive: true });
   }
+  await beforeRecovery?.(current, old);
   await current.initialize();
   return { current, projects, project, fresh, old, save, history, audit, malformed };
 }
@@ -131,7 +132,7 @@ test("child start shares the admission gate; exact original retirement can remov
   const result = await f.current.read(parent.id);
   assert.match(result.attempts.invoke.reason, orphan.message);
   assert.equal(result.attempts.invoke.subRunId, undefined);
-  assert.equal((await f.current.read(f.old.id)).state, "running");
+  assert.equal((await f.current.read(f.old.id)).state, "interrupted");
   await f.current.cancel(f.old.id);
   assert.equal((await f.current.read(f.old.id)).state, "cancelling");
   const old = f.old.attempts.old;
@@ -182,4 +183,100 @@ test("CLI-backed Agent cancellation also consumes exact local process retirement
   assert.equal(original.state, "cancelled");
   assert.equal(original.attempts.old.cancellationEvidence.leaseId, f.old.attempts.old.leaseId);
   await f.current.admission.assertAvailable([shared]);
+});
+
+test("startup recovers a missing lease without a lock after the exact Windows Host job is gone", async t => {
+  const f = await fixture(t, run => {
+    const attempt = run.attempts.old;
+    attempt.hostProcessScope = { generation: run.generation };
+    delete attempt.leaseId;
+  }, {
+    beforeRecovery(current) {
+      current.runtime.queryWorkbenchHostProcessRetirement = async identity => ({
+        ...identity, kind: "host_generation_job_absent", stoppedAt: new Date().toISOString(),
+      });
+    },
+  });
+  const result = await f.current.read(f.old.id);
+  assert.equal(result.state, "completed_with_errors");
+  assert.equal(result.attempts.old.state, "interrupted");
+  assert.equal(result.attempts.old.cancellationEvidence.kind, "host_generation_job_absent");
+  await f.current.admission.assertAvailable([shared]);
+});
+
+test("a different Host generation receipt keeps the original resource fenced", async t => {
+  const f = await fixture(t, run => {
+    run.attempts.old.hostProcessScope = { generation: run.generation };
+    delete run.attempts.old.leaseId;
+  }, {
+    beforeRecovery(current) {
+      current.runtime.queryWorkbenchHostProcessRetirement = async identity => ({
+        ...identity, generation: "some-other-generation", kind: "host_generation_job_absent", stoppedAt: new Date().toISOString(),
+      });
+    },
+  });
+  assert.equal((await f.current.read(f.old.id)).attempts.old.uncertain, true);
+  await assert.rejects(f.current.assertAvailable([shared]), orphan);
+});
+
+test("an uncommitted resource reservation clears after restart, while a damaged record keeps the lock", async t => {
+  const absentKey = "crashed-before-run-commit";
+  const damagedKey = "canonical-run-damaged";
+  const emptyKey = "crashed-before-owner-commit";
+  const partialKey = "crashed-before-owner-rename";
+  const directory = (owner, resource) => path.join(owner.root, "locks",
+    createHash("sha256").update(JSON.stringify(resource)).digest("hex"));
+  const f = await fixture(t, undefined, {
+    async beforeRecovery(current) {
+      for (const resource of [absentKey, damagedKey]) {
+        const runId = randomUUID();
+        await current.atomic(path.join(directory(current, resource), "owner.json"), { runId, resource, machineId: current.runtime.machineId });
+        if (resource === damagedKey) await fs.writeFile(current.file(runId), "{malformed");
+      }
+      await fs.mkdir(directory(current, emptyKey));
+      await fs.mkdir(directory(current, partialKey));
+      await fs.writeFile(path.join(directory(current, partialKey), `owner.json.${randomUUID()}.tmp`), "{partial");
+    },
+  });
+  await assert.rejects(fs.stat(directory(f.current, absentKey)), { code: "ENOENT" });
+  await assert.rejects(fs.stat(directory(f.current, emptyKey)), { code: "ENOENT" });
+  await assert.rejects(fs.stat(directory(f.current, partialKey)), { code: "ENOENT" });
+  assert.ok((await fs.stat(directory(f.current, damagedKey))).isDirectory());
+});
+
+test("a failed canonical recovery write preserves the fence and a subsequent start can retry it", async t => {
+  const f = await fixture(t, run => {
+    run.state = "cancelling";
+    run.cancelRequested = true;
+    Object.assign(run.attempts.old, { state: "interrupted", uncertain: true });
+  });
+  f.current.runtime.queryWorkbenchProcessRetirement = async identity => ({
+    ...identity, kind: "host_generation_job_empty", hostOperationId: "fixture", stoppedAt: new Date().toISOString(),
+  });
+  const atomic = f.current.atomic.bind(f.current);
+  let fail = true;
+  f.current.atomic = (file, data) => {
+    if (fail && file === f.current.file(f.old.id)) {
+      fail = false;
+      throw Object.assign(new Error("Simulated sharing violation"), { code: "EBUSY" });
+    }
+    return atomic(file, data);
+  };
+  await assert.rejects(f.current.assertAvailable([shared]), orphan);
+  assert.equal((await f.current.read(f.old.id)).attempts.old.uncertain, true);
+  await f.current.assertAvailable([shared]);
+  const durable = JSON.parse(await fs.readFile(f.current.file(f.old.id), "utf8"));
+  assert.equal(durable.state, "cancelled");
+  assert.equal(durable.attempts.old.uncertain, undefined);
+});
+
+test("a committed run interrupted before its first dispatch releases its reservation without dispatching", async t => {
+  const f = await fixture(t, run => {
+    run.state = "running";
+    run.attempts.old = { id: run.attempts.old.id, nodeId: "old", state: "pending" };
+  }, { recoverLocks: true });
+  const recovered = await f.current.read(f.old.id);
+  assert.equal(recovered.state, "completed_with_errors");
+  assert.equal(recovered.attempts.old.reason, "original_dispatch_not_started");
+  assert.deepEqual(await fs.readdir(path.join(f.current.root, "locks")), []);
 });

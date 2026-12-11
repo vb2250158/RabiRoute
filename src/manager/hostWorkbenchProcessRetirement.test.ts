@@ -3,7 +3,7 @@ import { appendFile, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/prom
 import os from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
-import { createFixtureHostWorkbenchProcessRetirement } from "./hostWorkbenchProcessRetirement.js";
+import { createFixtureHostWorkbenchProcessRetirement, createWorkbenchHostProcessRecovery } from "./hostWorkbenchProcessRetirement.js";
 
 const reference = {
   generation: "00000000000000000000000000000001",
@@ -92,4 +92,70 @@ test("no audit payload, foreign path or redirect can substitute for the local Ho
   await rm(f.root, { recursive: true });
   await symlink(foreign, f.root, "junction");
   assert.equal(await f.query(reference), undefined);
+});
+
+test("verified Host Job absence retires an exact same-session attempt without a lease", () => {
+  const { leaseId: _legacyLease, ...original } = reference;
+  const originalHost = createWorkbenchHostProcessRecovery(
+    { ...identity, applicationGenerationId: original.generation }, original.machineId,
+    { current: () => ({ namespace: "Local", sessionId: 3 }), absent: () => false },
+  );
+  const queried: Array<[string, string]> = [];
+  const recoveredHost = createWorkbenchHostProcessRecovery(identity, original.machineId, {
+    current: generation => {
+      assert.equal(generation, identity.applicationGenerationId);
+      return { namespace: "Local", sessionId: 3 };
+    },
+    absent: (generation, namespace) => {
+      queried.push([generation, namespace]);
+      return true;
+    },
+  });
+  const saved = { ...original, hostProcessScope: originalHost.workbenchHostProcessScope };
+  const result = recoveredHost.queryWorkbenchHostProcessRetirement(saved);
+  assert.ok(result);
+  assert.deepEqual(result, { ...saved, kind: "host_generation_job_absent", stoppedAt: result.stoppedAt });
+  assert.ok(Date.parse(result.stoppedAt) >= Date.parse(original.startedAt));
+  assert.deepEqual(queried, [[original.generation, "Local"]]);
+});
+
+test("legacy records, wrong host/session/namespace, present Jobs and denied access stay unresolved", () => {
+  const verifiedNamespace = { namespace: "Local", sessionId: 3 } as const;
+  const past = createWorkbenchHostProcessRecovery(
+    { ...identity, applicationGenerationId: reference.generation }, reference.machineId,
+    { current: () => verifiedNamespace, absent: () => false },
+  ).workbenchHostProcessScope;
+  const saved = { ...reference, hostProcessScope: past };
+  let queries = 0;
+  const probe = createWorkbenchHostProcessRecovery(identity, reference.machineId, {
+    current: () => verifiedNamespace,
+    absent: () => { queries++; return false; },
+  });
+  for (const rejected of [
+    { ...saved, hostProcessScope: undefined },
+    { ...saved, machineId: "different" },
+    { ...saved, hostProcessScope: { ...past, machineId: "different" } },
+    { ...saved, hostProcessScope: { ...past, sessionId: 4 } },
+    { ...saved, hostProcessScope: { ...past, namespace: "Global" } },
+    { ...saved, hostProcessScope: { ...past, generation: identity.applicationGenerationId } },
+    { ...saved, generation: identity.applicationGenerationId, hostProcessScope: probe.workbenchHostProcessScope },
+    { ...saved, attemptId: "" },
+    { ...saved, startedAt: "9999-06-01T23:55:37.407Z" },
+  ]) assert.equal(probe.queryWorkbenchHostProcessRetirement(rejected), undefined);
+  assert.equal(queries, 0);
+  assert.equal(probe.queryWorkbenchHostProcessRetirement(saved), undefined);
+  assert.equal(queries, 1);
+  const denied = createWorkbenchHostProcessRecovery(identity, reference.machineId, {
+    current: () => verifiedNamespace,
+    absent: () => { throw new Error("access denied"); },
+  });
+  assert.equal(denied.queryWorkbenchHostProcessRetirement(saved), undefined);
+  for (const noCurrentHost of [null, identity]) {
+    const unverifiable = createWorkbenchHostProcessRecovery(noCurrentHost, reference.machineId, {
+      current: () => undefined,
+      absent: () => { assert.fail("Job absence must be verified in the original namespace"); },
+    });
+    assert.equal(unverifiable.workbenchHostProcessScope, undefined);
+    assert.equal(unverifiable.queryWorkbenchHostProcessRetirement(saved), undefined);
+  }
 });

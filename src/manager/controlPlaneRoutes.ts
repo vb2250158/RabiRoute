@@ -279,6 +279,7 @@ import {
   managerHostIdentityFromEnvironment,
   managerReadyLine
 } from "./hostLifecycle.js";
+import { createWorkbenchHostProcessRecovery } from "./hostWorkbenchProcessRetirement.js";
 import {
   handleManagerLanDiscoveryRequest,
   MANAGER_DISCOVERY_PROTOCOL_VERSION
@@ -8304,6 +8305,10 @@ export async function startManager(options: StartManagerOptions = {}): Promise<v
   resolvePublishedPluginService = capability => managerPluginKernel?.current().services.services.get(capability)?.value;
   publishedPluginGeneration = () => managerPluginKernel?.current();
   const managerPluginProcessLeases = new ProcessLeaseRegistry();
+  const workbenchHostProcessRecovery = createWorkbenchHostProcessRecovery(
+    process.platform === "win32" ? managerHostIdentity : null,
+    process.env.COMPUTERNAME || process.env.HOSTNAME || managerInstanceId,
+  );
   managerRuntimeOwner.register("manager_plugin_process_leases", () => managerPluginProcessLeases.disposeAll());
   let loadedManagerPluginProfile: LoadedPluginProfile | undefined;
   let pendingManagerPluginProfile: LoadedPluginProfile | undefined;
@@ -8961,6 +8966,7 @@ agentTasks: Object.freeze({
     return {state:delivery.state,deliveryId:delivery.deliveryId,request};
   }
 }),
+...workbenchHostProcessRecovery,
 get managerPluginProcessLeases() { return managerPluginProcessLeases; },
 get managerReadOnly() { return managerReadOnly; },
 get activePeerTunnel() { return activePeerTunnel; },

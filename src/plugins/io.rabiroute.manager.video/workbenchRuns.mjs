@@ -165,6 +165,7 @@ export class WorkbenchRuns {
     this.recordIssues=[]; this.agentEventStream=undefined; this.agentEventFlight=undefined;
     this.admission = this.root && new WorkbenchRunAdmission(this.root, runtime, (id, code) => this.noteRecordIssue(id, code, "runs"));
     this.agentRetryRequests = new Set();
+    this.reconciliations = new Map();
     this.modelRequests = new Map();
     this.modelPreviews = new Map();
     this.modelPreviewNotices = new Map();
@@ -349,7 +350,7 @@ export class WorkbenchRuns {
   file(id) { this.projects.id(id); return path.join(this.root, "runs", `${id}.json`); }
   persist(run) {
     const previous = this.writes.get(run.id) ?? Promise.resolve();
-    const operation = previous.then(async () => {
+    const operation = previous.catch(() => {}).then(async () => {
       await this.admission.load();
       // Index the exact snapshot that committed, not the live run other nodes can change during I/O.
       const record = structuredClone(run);
@@ -359,7 +360,7 @@ export class WorkbenchRuns {
         id: record.id, projectId: record.projectId, canvasId: record.canvasId, state: record.state,
         createdAt: record.createdAt, canvasRevision: record.canvasRevision,
         ...(record.textVersionsTracked ? { textVersionsTracked: true } : {}),
-      });
+      }).catch(() => this.noteRecordIssue(record.id, "history_projection_write_failed", "history"));
       this.runtime.auditWorkbench?.("workbench_run_saved", record.id, "committed");
       this.publish("workbench.changed", { state: record.state, projectId: record.projectId, canvasId: record.canvasId, ...runAttemptActivity(record) });
     });
@@ -373,11 +374,36 @@ export class WorkbenchRuns {
     await this.admission.load(signal);
     signal?.throwIfAborted();
     const names = await fs.readdir(path.join(this.root, "locks")).catch(error => { if (error.code === "ENOENT") return []; throw error; });
-    const activeIds=new Set();
+    const activeIds = new Set(this.admission.pendingRecovery());
     for(const name of names.filter(name=>/^[a-f0-9]{64}$/.test(name))) {
       signal?.throwIfAborted();
-      try{const owner=JSON.parse(await fs.readFile(path.join(this.root,"locks",name,"owner.json"),{encoding:"utf8",signal}));activeIds.add(this.projects.id(owner.runId));}
-      catch{signal?.throwIfAborted();this.recordIssues.push({id:name,scope:"run-locks",code:"unreadable_record"});}
+      const directory = path.join(this.root, "locks", name);
+      try {
+        const owner = JSON.parse(await fs.readFile(path.join(directory, "owner.json"), { encoding: "utf8", signal }));
+        const id = this.projects.id(owner.runId);
+        if (typeof owner.resource !== "string" || hash(owner.resource) !== name) throw new Error("Invalid resource owner");
+        const exists = await fs.stat(this.file(id)).then(() => true, error => { if (error.code !== "ENOENT") throw error; return false; });
+        if (exists) activeIds.add(id);
+        else if (!this.runtime.readOnly && owner.machineId === this.runtime.machineId) {
+          // No run can dispatch until its canonical record is committed. Initialization follows previous-owner retirement.
+          await this.removeAcquiredResources([directory]);
+        } else throw new Error("Original run is unavailable");
+      } catch (error) {
+        signal?.throwIfAborted();
+        if (error.code === "ENOENT" && !this.runtime.readOnly) {
+          try {
+            const folder = await fs.lstat(directory);
+            const entries = folder.isDirectory() && await fs.readdir(directory, { withFileTypes: true });
+            if (!entries || !entries.every(entry => entry.isFile() && /^owner\.json\.[a-f0-9-]{36}\.tmp$/.test(entry.name))) {
+              throw new Error("Resource reservation contains unrecognized data");
+            }
+            for (const entry of entries) await fs.unlink(path.join(directory, entry.name));
+            await fs.rmdir(directory);
+            continue;
+          } catch (cleanup) { if (cleanup.code === "ENOENT") continue; }
+        }
+        this.noteRecordIssue(name, "unreadable_record", "run-locks");
+      }
     }
     for (const id of activeIds) {
       signal?.throwIfAborted();
@@ -385,21 +411,41 @@ export class WorkbenchRuns {
         await this.read(id);
         signal?.throwIfAborted();
         const run = this.runs.get(id);
-        if (terminalRuns.has(run.state)) {
-          if (!this.admission.hasUnsettled(run.id)) await this.release(run);
+        if (this.runtime.readOnly) continue;
+        if (terminalRuns.has(run.state) && !this.admission.hasUnsettled(run.id)) { await this.release(run); continue; }
+        const originalAttempts = liveAttempts(run);
+        const unstarted = row => !row.startedAt && !row.jobId && !row.dispatchStarted && ["pending", "ready"].includes(row.state);
+        if (!this.admission.hasUnsettled(run.id) && originalAttempts.length
+            && originalAttempts.every(row => this.projects.definition.nodeStates[row.state]?.terminal || unstarted(row))) {
+          const stopped = structuredClone(run);
+          const notDispatched = liveAttempts(stopped).filter(unstarted);
+          if (notDispatched.length) stopped.reason = "original_dispatch_not_started";
+          for (const attempt of notDispatched) {
+            attempt.state = stopped.cancelRequested ? "cancelled" : "interrupted";
+            attempt.reason = stopped.reason;
+            attempt.finishedAt = timestamp();
+          }
+          this.summarize(stopped);
+          if (stopped.state === "interrupted") stopped.state = "completed_with_errors";
+          await this.persist(stopped);
+          Object.assign(run, stopped);
+          if (terminalRuns.has(run.state)) await this.release(run);
           continue;
         }
+        if (!this.admission.hasUnsettled(run.id) && isWaitingHuman(run.state)) continue;
+        const initial = structuredClone(run);
         // The new registry cannot prove the original execution has stopped.
         let changed = false;
         let confirmedUnstarted = false;
         for (const attempt of liveAttempts(run)) {
           if (attempt.state !== "running" && attempt.state !== "cancelling") continue;
           const node = run.snapshot.graph.nodes.find(node => node.id === attempt.nodeId);
-          if (run.generation !== this.runtime.generation && run.machineId === this.runtime.machineId &&
+          if (run.machineId === this.runtime.machineId &&
               attempt.localProcessDispatch === "preparing" && !attempt.leaseId && !attempt.dispatchStarted && !attempt.uncertain &&
               (node?.kind === "command" || node?.kind === "agent" && node.config.cli)) {
             attempt.state = run.cancelRequested ? "cancelled" : "interrupted";
             attempt.reason = "original_local_process_not_dispatched";
+            attempt.recoveryEvidence = { kind: "local_dispatch_not_requested" };
             attempt.finishedAt = timestamp();
             confirmedUnstarted = true;
             changed = true;
@@ -410,17 +456,17 @@ export class WorkbenchRuns {
           if (!run.itemAttempts?.[attempt.nodeId] || attempt.instanceKey !== undefined) attempt.uncertain = true;
           changed = true;
         }
-        if (run.cancelRequested && confirmedUnstarted) {
-          this.summarize(run);
-        } else if (run.cancelRequested) {
-          if (run.state === "cancelling" && !changed) continue;
-          run.state = "cancelling";
-        } else {
-          run.state = "interrupted";
-          run.reason = "original_owner_reconciliation_required";
+        if (changed || !run.cancelRequested && !terminalRuns.has(run.state) && run.state !== "interrupted") {
+          run.state = run.cancelRequested ? "cancelling" : "interrupted";
+          if (!run.cancelRequested) run.reason = "original_owner_reconciliation_required";
+          try { await this.persist(run); }
+          catch (error) {
+            for (const key of Object.keys(run)) if (!Object.hasOwn(initial, key)) delete run[key];
+            Object.assign(run, initial);
+            throw error;
+          }
         }
-        await this.persist(run);
-        if (confirmedUnstarted && terminalRuns.has(run.state) && !this.admission.hasUnsettled(run.id)) await this.release(run);
+        await this.reconcileRun(run, undefined, confirmedUnstarted, true);
       }catch{signal?.throwIfAborted();this.recordIssues.push({id,scope:"runs",code:"unreadable_record"});}
     }
     signal?.throwIfAborted();
@@ -769,7 +815,7 @@ export class WorkbenchRuns {
       }
       scopedDependencies(snapshot, selected, graph.incoming, canvas.mediaLinks ?? [], parents => repairBarriers(parents, graph.repairs));
       let resources = runResources(projectId, canvasId, snapshot, selected);
-      await this.admission.assertAvailable(resources);
+      await this.assertAvailable(resources);
       let selectedNodes = snapshot.graph.nodes.filter(node => selected.has(node.id));
       let independentReviewers = selectedNodes.filter(node => node.enabled !== false && node.config.independentFromNodeIds !== undefined);
       if (preview && !independentReviewers.length) return;
@@ -795,7 +841,7 @@ export class WorkbenchRuns {
         Object.assign(inputErrors, plan.errors);
         scopedDependencies(snapshot, selected, graph.incoming, canvas.mediaLinks ?? [], parents => repairBarriers(parents, graph.repairs));
         resources = runResources(projectId, canvasId, snapshot, selected);
-        await this.admission.assertAvailable(resources);
+        await this.assertAvailable(resources);
         selectedNodes = snapshot.graph.nodes.filter(node => selected.has(node.id));
         independentReviewers = selectedNodes.filter(node => node.enabled !== false && node.config.independentFromNodeIds !== undefined);
         if (canvasOnly && selectedNodes.some(node => node.config.cli) && !(access?.modelServicesAllowed || inheritedModelAccess))
@@ -1009,7 +1055,7 @@ export class WorkbenchRuns {
       if (existing) return existing;
       const current = await this.projects.readCanvas(projectId, canvasId, access);
       if (run.canvasRevision !== current.revision) throw new VideoError("画布已更新，请重读后运行。", 409);
-      await this.admission.assertAvailable(run.resources);
+      await this.assertAvailable(run.resources);
       const acquired = await this.acquireResources(run);
       try {
         access?.beforeMutation();
@@ -1089,7 +1135,7 @@ export class WorkbenchRuns {
       }
     }
     next.state = "running";
-    await this.admission.assertAvailable(next.resources);
+    await this.assertAvailable(next.resources);
     const acquired = await this.acquireResources(next);
     try {
       access?.beforeMutation();
@@ -1247,7 +1293,11 @@ export class WorkbenchRuns {
     this.agentEventFlight=(async()=>{for await(const frame of stream.frames){
       if(this.closing)break;
       if(frame.event!=='agent_requests_changed'&&frame.event!=='ready')continue;
-      for(const run of this.runs.values())if(!run.cancelRequested&&!terminalRuns.has(run.state)&&Object.values(run.attempts).some(attempt=>attempt.dispatchStarted&&!attempt.completionConfirmed))this.pump(run);
+      for (const run of this.runs.values()) {
+        if (!liveAttempts(run).some(attempt => attempt.dispatchStarted && !attempt.completionConfirmed)) continue;
+        if (run.cancelRequested) this.reconcileInBackground(run);
+        else if (!terminalRuns.has(run.state)) this.pump(run);
+      }
     }})().catch(error=>{if(!this.closing)this.recordIssues.push({scope:'agent-events',code:'subscription_interrupted'});}).finally(()=>{this.agentEventStream=undefined;this.agentEventFlight=undefined;});
   }
   async advance(run, previous, retryPreparedAgent) {
@@ -1757,6 +1807,7 @@ export class WorkbenchRuns {
       if (run.cancelRequested || this.closing) return;
       if (attempt.localProcessDispatch === "preparing") {
         // Only a committed preparation record proves that dispatch did not start.
+        attempt.hostProcessScope = this.runtime.workbenchHostProcessScope;
         attempt.localProcessDispatch = "requested";
         await this.persist(run);
         if (run.cancelRequested || this.closing) return;
@@ -1942,7 +1993,8 @@ export class WorkbenchRuns {
     }, undefined, run.modelServicesAllowed === true, { searchServiceIds: run.childSearchServiceIds });
     attempt.subRunId = child.id;
     if (node.config.waitForCompletion !== false) {
-      const settled = await this.waitForRun(child.id);
+      await this.persist(run);
+      const settled = await this.waitForRun(child.id, run);
       attempt.subRunState = settled;
       if (settled !== "succeeded") throw new Error(`子画布未成功：${settled}`);
       return { completed: true, subRunId: child.id };
@@ -1962,14 +2014,15 @@ export class WorkbenchRuns {
    * Wait for a child run to settle. A child stuck on a human gate would otherwise hold
    * this loop forever, so the parent reports that state instead of spinning in silence.
    */
-  async waitForRun(id) {
-    for (;;) {
+  async waitForRun(id, parent) {
+    while (!parent.cancelRequested && !this.closing) {
       const current = await this.read(id);
       if (terminalRuns.has(current.state)) return current.state;
       const waiting = Object.values(current.attempts ?? {}).find(row => isWaitingHuman(row.state));
       if (waiting) return `${current.state}:${waiting.nodeId}`;
       await new Promise(resolve => setTimeout(resolve, 2000));
     }
+    return "parent_stopped";
   }
   async attachmentFile(file, run) {
     if (file.projectPath) {
@@ -2057,6 +2110,7 @@ export class WorkbenchRuns {
       const outputText = parts.length
         ? await this.modelServices.generateWithAttachments({...request,parts},controller.signal)
         : await this.modelServices.generate(request, controller.signal);
+      controller.signal.throwIfAborted();
       // 2026-12-06：API 文字节点也能落盘。requirements 里声明了路径的，把
       // outputText 原样写进去，并把 sha256 作为 writes 回报给产物校验。
       // 这样「采编用 API 出字 + 产出 选题-{date}.json」可以同时成立。
@@ -2098,6 +2152,7 @@ export class WorkbenchRuns {
         return body + "\n";
       };
       for (const requirement of node.requirements ?? []) {
+        controller.signal.throwIfAborted();
         if (typeof outputText !== "string" || !outputText.length) break;
         const rootKey = requirement.root || "output";
         const root = roots[rootKey];
@@ -2373,8 +2428,21 @@ export class WorkbenchRuns {
     }
     const processState = observation?.state;
     const localProcess = node.kind === "command" || node.kind === "agent" && node.config.cli;
-    if (processState === "running" || !localProcess || !attempt.leaseId || !attempt.startedAt
+    if (processState === "running" || !localProcess || !attempt.startedAt
       || !run.generation || run.generation === this.runtime.generation || run.machineId !== this.runtime.machineId) return false;
+    if (attempt.hostProcessScope && attempt.localProcessDispatch === "requested") {
+      const identity = { generation: run.generation, machineId: run.machineId, attemptId: attempt.id,
+        startedAt: attempt.startedAt, hostProcessScope: attempt.hostProcessScope };
+      const proof = await this.runtime.queryWorkbenchHostProcessRetirement?.(identity);
+      if (proof?.kind === "host_generation_job_absent" && proof.generation === identity.generation
+        && proof.machineId === identity.machineId && proof.attemptId === identity.attemptId
+        && proof.startedAt === identity.startedAt
+        && Date.parse(proof.stoppedAt) >= Date.parse(identity.startedAt) && Date.parse(proof.stoppedAt) <= Date.now()) {
+        attempt.cancellationEvidence = proof;
+        return true;
+      }
+    }
+    if (!attempt.leaseId) return false;
     const identity = { generation: run.generation, machineId: run.machineId, attemptId: attempt.id,
       leaseId: attempt.leaseId, startedAt: attempt.startedAt };
     const evidence = await this.runtime.queryWorkbenchProcessRetirement?.(identity);
@@ -2386,19 +2454,88 @@ export class WorkbenchRuns {
     return true;
   }
 
+  async assertAvailable(resources) {
+    for (const id of this.admission.pendingRecovery(resources)) {
+      try {
+        await this.read(id);
+        await this.reconcileRun(this.runs.get(id));
+      } catch {
+        this.noteRecordIssue(id, "execution_recovery_failed", "runs");
+      }
+    }
+    await this.admission.assertAvailable(resources);
+  }
+
+  reconcileRun(run, access, changed = false, previousOwnerRetired = false) {
+    if (this.runtime.readOnly || this.flights.has(run.id)) return;
+    const current = this.reconciliations.get(run.id);
+    if (current) return current;
+    const operation = this.reconcileRunEvidence(run, access, changed, previousOwnerRetired)
+      .finally(() => this.reconciliations.delete(run.id));
+    this.reconciliations.set(run.id, operation);
+    return operation;
+  }
+
+  reconcileInBackground(run) {
+    if (this.closing || this.reconciliations.has(run.id)) return;
+    void this.reconcileRun(run)?.catch(() => this.noteRecordIssue(run.id, "execution_recovery_failed", "runs"));
+  }
+
+  async reconcileRunEvidence(original, access, changed, previousOwnerRetired) {
+    const run = structuredClone(original);
+    const nodes = new Map(run.snapshot.graph.nodes.map(node => [node.id, node]));
+    for (const attempt of liveAttempts(run).filter(row => row.uncertain)) {
+      const node = nodes.get(attempt.nodeId);
+      if (!node) continue;
+      let stopped = false;
+      try {
+        if (node.kind === "agent" && !node.config.cli && !node.config.apiModelId && !node.config.manualContent) {
+          if (run.cancelRequested && await this.reconcileCancelledAgent(run, node, attempt, access)) {
+            stopped = true;
+            attempt.completionConfirmed = true;
+          }
+        } else if (node.kind === "generate") {
+          const jobId = attempt.jobId ?? this.media.submissionReceipt?.(attempt.id)?.id;
+          const job = this.media.jobs.get(jobId);
+          stopped = Boolean(job && this.media.catalog?.states[job.status]?.terminal);
+          if (stopped) {
+            attempt.jobId = jobId;
+            attempt.cancellationEvidence = { kind: "original_media_terminal", jobId, status: job.status };
+          }
+        } else if (node.kind === "command" || node.kind === "agent" && node.config.cli && !node.config.manualContent) {
+          stopped = await this.reconcileCancelledProcess(run, node, attempt);
+        } else if (previousOwnerRetired && run.machineId === this.runtime.machineId
+          && (["asset", "resource", "web-search", "canvas"].includes(node.kind) || node.kind === "agent")) {
+          // These nodes cannot publish a Workbench result after their owner retires. A child has its own run and fence.
+          stopped = true;
+          attempt.cancellationEvidence = { kind: "workbench_owner_retired" };
+        }
+      } catch {
+        this.noteRecordIssue(run.id, "execution_evidence_unavailable", "runs");
+        continue;
+      }
+      if (!stopped) continue;
+      attempt.state = run.cancelRequested ? "cancelled" : "interrupted";
+      attempt.finishedAt ??= timestamp();
+      delete attempt.uncertain;
+      changed = true;
+    }
+    if (changed) {
+      this.summarize(run);
+      if (!run.cancelRequested && run.state === "interrupted"
+        && !liveAttempts(run).some(row => row.uncertain || row.dispatchStarted && !row.completionConfirmed)) {
+        run.state = "completed_with_errors";
+      }
+      await this.persist(run);
+      Object.assign(original, run);
+    }
+    if (terminalRuns.has(run.state) && !this.admission.hasUnsettled(run.id)) await this.release(run);
+  }
+
   async refresh(id,access) {
     this.observeAgentEvents();
     access?.beforeMutation();await this.read(id);const run=this.runs.get(id);
-    if(run.cancelRequested) {
-      for(const attempt of liveAttempts(run).filter(attempt=>attempt.uncertain)) {
-        const node=run.snapshot.graph.nodes.find(node=>node.id===attempt.nodeId);
-        const exited=node.kind==="agent"&&!node.config.cli&&!node.config.apiModelId? await this.reconcileCancelledAgent(run,node,attempt,access)
-          :node.kind==="generate"? this.media.catalog?.states[this.media.jobs.get(attempt.jobId)?.status]?.terminal
-          :await this.reconcileCancelledProcess(run,node,attempt);
-        if(exited){attempt.state="cancelled";delete attempt.uncertain;}
-      }
-      this.summarize(run);await this.persist(run);if(run.state==="cancelled")await this.release(run);
-    }
+    await this.reconcileRun(run, access);
     if(!run.cancelRequested && Object.values(run.attempts).some(attempt=>attempt.state==="waiting_agent"||attempt.state==="running"&&attempt.dispatchStarted))this.pump(run, undefined, true);
     return this.read(id);
   }
@@ -2452,6 +2589,9 @@ export class WorkbenchRuns {
   onMediaChanged(jobId) {
     const job=this.media.jobs.get(jobId);if(!job||!this.media.catalog?.states[job.status]?.terminal)return;
     for(const resolve of this.mediaWaiters.get(jobId)?.values()||[])resolve(job);this.mediaWaiters.delete(jobId);
+    for (const run of this.runs.values()) {
+      if (liveAttempts(run).some(attempt => attempt.uncertain && attempt.jobId === jobId)) this.reconcileInBackground(run);
+    }
   }
   waitForMedia(jobId,attemptId) {
     const job=this.media.jobs.get(jobId);if(!job)return Promise.reject(new Error("原媒体任务不存在。"));
@@ -2933,7 +3073,12 @@ export class WorkbenchRuns {
     attempt.state = "succeeded"; attempt.finishedAt = timestamp(); await this.persist(run); this.pump(run); return this.read(id);
   }
   async cancel(id, access) {
-    access?.beforeMutation();await this.read(id);const run = this.runs.get(id);
+    access?.beforeMutation();
+    await this.read(id);
+    const reconciliation = this.reconciliations.get(id);
+    if (reconciliation) await reconciliation.catch(() => {});
+    access?.beforeMutation();
+    const run = this.runs.get(id);
     if (terminalRuns.has(run.state) && !this.admission.hasUnsettled(run.id)) return this.read(id);
     run.cancelRequested = true; run.state = "cancelling";
     for (const attempt of liveAttempts(run)) {
@@ -2945,7 +3090,7 @@ export class WorkbenchRuns {
       }
       else if (process) {
         attempt.state = "cancelling";let timer;
-        try {await Promise.race([process.cancel(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error("termination_unconfirmed")),3000);})]);attempt.state="cancelled";}
+        try {await Promise.race([Promise.all([process.cancel(), process.settled]),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error("termination_unconfirmed")),3000);})]);attempt.state="cancelled";delete attempt.uncertain;}
         catch {attempt.uncertain=true;}finally{clearTimeout(timer);}
       }
       else if (["pending", "ready", "waiting_human", "waiting_approval"].includes(attempt.state)) attempt.state = "cancelled";
@@ -2957,16 +3102,21 @@ export class WorkbenchRuns {
         attempt.state = "interrupted"; attempt.uncertain = true; attempt.reason = "original_execution_liveness_unknown";
       }
     }
-    this.summarize(run); await this.persist(run); if (run.state === "cancelled") await this.release(run); return this.read(id);
+    this.summarize(run); await this.persist(run);
+    if (run.state === "cancelled") await this.release(run);
+    else await this.reconcileRun(run, access);
+    return this.read(id);
   }
   release(run) {
     if(this.releases.has(run.id)) return this.releases.get(run.id);
     const flight=(async()=>{for (const resource of run.resources) {
       const directory = path.join(this.root, "locks", hash(resource)), text=await fs.readFile(path.join(directory,"owner.json"),"utf8").catch(missing);
       if(!text)continue;const owner=JSON.parse(text);
-      if (owner.runId !== run.id) throw new Error("运行资源锁归属变化。");
-      await fs.unlink(path.join(directory, "owner.json")); await fs.rmdir(directory);
-    }})();this.releases.set(run.id,flight);return flight;
+      if (owner.runId !== run.id) continue;
+      await fs.unlink(path.join(directory, "owner.json")).catch(missing);
+      await fs.rmdir(directory).catch(missing);
+    }})();this.releases.set(run.id,flight);
+    return flight.finally(() => this.releases.delete(run.id));
   }
   async close(closeStage = (_stage, operation) => operation()) {
     this.closing = true;
@@ -2982,6 +3132,6 @@ export class WorkbenchRuns {
         await this.agentEventFlight;
       }),
     ]);
-    await closeStage("workbench-run-flights", () => Promise.all([...this.flights.values(), this.serial]));
+    await closeStage("workbench-run-flights", () => Promise.all([...this.flights.values(), ...this.reconciliations.values(), this.serial]));
   }
 }

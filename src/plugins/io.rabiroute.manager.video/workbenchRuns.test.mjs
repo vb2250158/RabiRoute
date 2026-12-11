@@ -1848,7 +1848,7 @@ test("cancelling a prepared Agent attempt retains its lock until the original de
   assert.deepEqual(await fs.readdir(locks), []);
   const originalBinding = { deliveryId, requestId: request.id, callerDeliveryId,
     sourceThreadId: "original-source", targetThreadId: "original-target", targetProvider: "test" };
-  assert.deepEqual(verificationCalls, [originalBinding, originalBinding]);
+  assert.deepEqual(verificationCalls, [originalBinding, originalBinding, originalBinding]);
   assert.deepEqual(finished.attempts.agent.cancellationEvidence, {
     kind: "original_agent_delivery_frozen", deliveryId, requestId: request.id, callerDeliveryId, frozenAt,
   });

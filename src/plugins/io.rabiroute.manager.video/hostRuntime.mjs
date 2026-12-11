@@ -28,7 +28,10 @@ export function createOwnedRuntime(ports) {
             }, ports.modelSharingForRequest);
             const modelCallHistory = createModelCallHistory(ports.rootDir, () => runtime.auditWorkbench?.("model_call_history_write_failed", "model-services", "failed"));
             return Object.freeze({ ...runtime, modelCallHistory, externalModelApi: ports.externalModelApi, sharedModelAllowed: ports.sharedVideoModelAllowed, agentTasks: ports.agentTasks,
-                queryWorkbenchProcessRetirement: ports.queryHostWorkbenchProcessRetirement, readWorkBuddyCatalog: runWorkBuddyCli,
+                queryWorkbenchProcessRetirement: ports.queryHostWorkbenchProcessRetirement,
+                workbenchHostProcessScope: ports.workbenchHostProcessScope,
+                queryWorkbenchHostProcessRetirement: ports.queryWorkbenchHostProcessRetirement,
+                readWorkBuddyCatalog: runWorkBuddyCli,
                 workBuddyDesktopAuth: async () => (await (desktopAuth ??= readDesktopAuth(ports.rootDir)))?.() });
         },
     });

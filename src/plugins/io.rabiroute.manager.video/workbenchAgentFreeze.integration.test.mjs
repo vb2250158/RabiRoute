@@ -40,7 +40,7 @@ for (const dispatchWins of [false, true]) {
     const target = { threadId, agentAdapter: provider, agentType: "agent", endpoint: {
       kind: "local", managerInstanceId, sessionId: threadId, provider, agentId: "local:dsh", authorizationIncarnation: "fixture-epoch",
     } };
-    let firstInput, sendCalls = 0, retryDispatches = 0, freezeCalls = 0, releaseAfterInspect = false;
+    let firstInput, sendCalls = 0, retryDispatches = 0, freezeCalls = 0, releaseAfterInspect = false, freezeAvailable = false;
     const options = retrying => ({
       store: ledger, managerInstanceId, authorize() {},
       resolveSource: () => source,
@@ -89,10 +89,14 @@ for (const dispatchWins of [false, true]) {
         }
         return snapshot;
       },
-      freezeUnsent(binding) {
-        freezeCalls++;
-        assert.equal(binding.sourceThreadId, "");
-        return ledger.freezeUnsentEndpointDelivery(binding);
+      get freezeUnsent() {
+        // Preserve a legacy pending record until the original side-effect authority is available again.
+        if (!freezeAvailable) return undefined;
+        return binding => {
+          freezeCalls++;
+          assert.equal(binding.sourceThreadId, "");
+          return ledger.freezeUnsentEndpointDelivery(binding);
+        };
       },
     };
     const runtime = { stateRoot: root, workbenchRuntimeRoot: path.join(root, "workbench"), machineId: "fixture-machine",
@@ -136,6 +140,7 @@ for (const dispatchWins of [false, true]) {
     void retry.catch(() => {});
     await retryVerifying.promise;
     releaseAfterInspect = dispatchWins;
+    freezeAvailable = true;
     const refreshed = await recovered.refresh(run.id);
     releaseRetry.resolve();
     settleDispatch.resolve();
