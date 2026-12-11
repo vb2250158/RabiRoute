@@ -522,7 +522,7 @@ class MobileUxInstrumentation : Instrumentation() {
                     "播放语音", "重播语音", "播放失败 · 重试", "等待播放…", "语音暂不可播放", "主机已接收", "送达待确认", "发送失败", "发送中"
                 ];
                 if (has("Agent-TTS.wav") || has("已送达") || !expected.every(has)) return false;
-                if (!Array.from(document.querySelectorAll(".separator")).some(node => node.textContent === "昨天 17时35分")) return false;
+                if (!Array.from(document.querySelectorAll(".separator")).some(node => node.textContent === "昨天 17:35")) return false;
                 if (!Array.from(document.querySelectorAll(".separator")).some(node => node.textContent.startsWith("$historicalDate "))) return false;
                 const first = corners("我把分镜排好了。");
                 const mid = corners("先看开头的三个镜头。");

@@ -67,6 +67,7 @@
     <textarea id="draft" rows="1" aria-label="消息" placeholder="消息" maxlength="16000" enterkeyhint="send"></textarea>
     <button id="send" type="submit" aria-label="发送消息" disabled>发送</button>
   </form>
+  <script src="mobile-chat-time.js"></script>
   <script>
     const get = id => document.getElementById(id);
     const viewport = get("viewport");
@@ -109,14 +110,8 @@
       return node;
     }
 
-    function day(date) {
-      return [date.getFullYear(), date.getMonth(), date.getDate()].join("/");
-    }
-
-    function placements(messages, clock, now) {
-      const today = day(now);
-      const previousDay = new Date(now);
-      previousDay.setDate(now.getDate() - 1);
+    function placements(messages, now) {
+      const formatTime = mobileChatTimeFormatter(now);
       const dates = messages.map(message => message.time > 0 ? new Date(message.time) : null);
       let previousDated = -1;
       let joinsPrevious = false;
@@ -125,19 +120,11 @@
         const nextDate = dates[index + 1];
         const next = messages[index + 1];
         let separator = "";
-        if (date && (previousDated < 0 || day(date) !== day(dates[previousDated]) || date - dates[previousDated] >= 30 * min)) {
-          const dateKey = day(date);
-          const formatted = clock.format(date);
-          if (dateKey === today) separator = formatted;
-          else if (dateKey === day(previousDay)) {
-            separator = "昨天 " + String(date.getHours()).padStart(2, "0") + "时" + String(date.getMinutes()).padStart(2, "0") + "分";
-          } else {
-            const year = date.getFullYear() === now.getFullYear() ? "" : date.getFullYear() + "年";
-            separator = year + (date.getMonth() + 1) + "月" + date.getDate() + "日 " + formatted;
-          }
+        if (date && (previousDated < 0 || mobileChatDay(date) !== mobileChatDay(dates[previousDated]) || date - dates[previousDated] >= 30 * min)) {
+          separator = formatTime(date);
         }
         const gap = nextDate - date;
-        const joinsNext = Boolean(date && nextDate && day(date) === day(nextDate) && message.role === next.role
+        const joinsNext = Boolean(date && nextDate && mobileChatDay(date) === mobileChatDay(nextDate) && message.role === next.role
           && gap >= 0 && gap < 5 * min && (message.role !== "user"
           || (!standalone.has(message.delivery) && !standalone.has(next.delivery) && (message.delivery !== "sent" || next.delivery === "sent"))));
         const placement = { joinsPrevious, joinsNext, separator };
@@ -321,10 +308,7 @@
       get("error").hidden = !next.error;
       get("error").textContent = next.error || "";
       for (const [name, value] of Object.entries(next.palette || {})) document.documentElement.style.setProperty("--" + name, value);
-      const options = { hour: next.use24Hour ? "2-digit" : "numeric", minute: "2-digit" };
-      if (typeof next.use24Hour === "boolean") options.hourCycle = next.use24Hour ? "h23" : "h12";
-      const clock = new Intl.DateTimeFormat(next.locale || undefined, options);
-      const timeline = placements(messages, clock, new Date(next.now || Date.now()));
+      const timeline = placements(messages, new Date(next.now || Date.now()));
       const remaining = new Set(nodes.keys());
       let after = get("empty");
       for (const [index, message] of messages.entries()) {

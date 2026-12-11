@@ -28,8 +28,11 @@ struct MobileBundledView: UIViewRepresentable {
         webView.scrollView.isScrollEnabled = surface == .workspace
         webView.navigationDelegate = context.coordinator
         if let resource = Bundle.main.url(forResource: surface.resource, withExtension: "html", subdirectory: "web"),
-           let html = try? String(contentsOf: resource, encoding: .utf8) {
-            webView.loadHTMLString(html, baseURL: nil)
+           let html = try? String(contentsOf: resource, encoding: .utf8),
+           let script = Bundle.main.url(forResource: "mobile-chat-time", withExtension: "js", subdirectory: "web"),
+           let timeScript = try? String(contentsOf: script, encoding: .utf8) {
+            webView.loadHTMLString(html.replacingOccurrences(of: #"<script src="mobile-chat-time.js"></script>"#,
+                                                             with: "<script>\(timeScript)</script>"), baseURL: nil)
         }
         return webView
     }

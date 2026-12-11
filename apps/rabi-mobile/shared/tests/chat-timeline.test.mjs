@@ -6,6 +6,7 @@ import vm from "node:vm";
 process.env.TZ = "Asia/Hong_Kong";
 const html = readFileSync(new URL("../resources/web/mobile-thread.html", import.meta.url), "utf8");
 const renderer = html.match(/<script>([\s\S]+)<\/script>/)[1];
+const timeScript = readFileSync(new URL("../resources/web/mobile-chat-time.js", import.meta.url), "utf8");
 function createThread() {
   const elements = new Map();
   const events = [];
@@ -22,12 +23,12 @@ function createThread() {
   };
   const window = { mobileThread: { postMessage: event => events.push(JSON.parse(event)) } };
   const context = vm.createContext({ document: { getElementById: get, documentElement: { style: { setProperty() {} } } }, window });
+  vm.runInContext(timeScript, context);
   vm.runInContext(renderer, context);
   return { context, get, events, render: window.renderMobileThread };
 }
 const { context } = createThread();
 const placements = vm.runInContext("placements", context);
-const clock = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const now = new Date("2026-11-29T04:00:00Z");
 const at = (time, role = "assistant", delivery = "") => ({ time: time ? Date.parse(time) : 0, role, delivery });
 const rowValues = rows => Array.from(rows, row => [row.joinsPrevious, row.joinsNext, row.separator]);
@@ -36,43 +37,42 @@ test("groups same-sender messages under five minutes and marks a thirty-minute p
   const rows = placements([
     at("2026-11-29T01:00:00Z"), at("2026-11-29T01:01:00Z"), at("2026-11-29T01:02:00Z"),
     at("2026-11-29T01:03:00Z", "user"), at("2026-11-29T01:08:00Z", "user"), at("2026-11-29T01:38:00Z", "user"),
-  ], clock, now);
+  ], now);
   assert.deepEqual(rowValues(rows), [
     [false, true, "09:00"], [true, true, ""], [true, false, ""],
     [false, false, ""], [false, false, ""], [false, false, "09:38"],
   ]);
 });
 
-test("uses local dates and the configured device clock independently", () => {
-  const twelveHour = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", hourCycle: "h12" });
+test("formats local dates and 24-hour times on both sides of midnight", () => {
   const rows = placements([
     at("2025-12-31T07:00:00Z"), at("2026-11-27T07:00:00Z"), at("2026-11-28T15:00:00Z"),
     at("2026-11-28T15:59:00Z"), at("2026-11-28T16:00:00Z"),
-  ], twelveHour, now);
-  assert.deepEqual(Array.from(rows, row => row.separator.replace(/[\u202f\u00a0]/g, " ")), [
-    "2025年12月31日 3:00 PM", "11月27日 3:00 PM", "昨天 23时00分", "昨天 23时59分", "12:00 AM",
+  ], now);
+  assert.deepEqual(Array.from(rows, row => row.separator), [
+    "2025/12/31 15:00", "11/27 15:00", "昨天 23:00", "昨天 23:59", "00:00",
   ]);
 });
 
 test("keeps yesterday relative across New Year at device midnight", () => {
   const rows = placements([
     at("2026-12-30T15:59:00Z"), at("2026-12-31T15:59:00Z"), at("2026-12-31T16:00:00Z"),
-  ], clock, new Date("2027-01-01T04:00:00Z"));
-  assert.deepEqual(Array.from(rows, row => row.separator), ["2026年12月30日 23:59", "昨天 23时59分", "00:00"]);
+  ], new Date("2027-01-01T04:00:00Z"));
+  assert.deepEqual(Array.from(rows, row => row.separator), ["2026/12/30 23:59", "昨天 23:59", "00:00"]);
 });
 
 test("keeps historical dates on repeated separators for the same day", () => {
   const rows = placements([
     at("2026-11-27T01:00:01Z"), at("2026-11-27T01:00:20Z"), at("2026-11-27T01:02:00Z", "user"),
     at("2026-11-27T01:03:00Z", "user"), at("2026-11-27T01:33:00Z"),
-  ], clock, now);
-  assert.deepEqual(Array.from(rows, row => row.separator), ["11月27日 09:00", "", "", "", "11月27日 09:33"]);
+  ], now);
+  assert.deepEqual(Array.from(rows, row => row.separator), ["11/27 09:00", "", "", "", "11/27 09:33"]);
 });
 
 test("keeps a pending or failed outgoing message apart", () => {
   const messages = ["sent", "sent", "queued", "sending", "failed", "sent", "sent", ""]
     .map((status, i) => at("2026-11-29T01:0" + i + ":00Z", "user", status));
-  const rows = placements(messages, clock, now);
+  const rows = placements(messages, now);
   assert.deepEqual(rowValues(rows), [
     [false, true, "09:00"], [true, false, ""], [false, false, ""], [false, false, ""],
     [false, false, ""], [false, true, ""], [true, false, ""], [false, false, ""],
@@ -82,7 +82,7 @@ test("keeps a pending or failed outgoing message apart", () => {
 test("preserves ledger order around missing or older timestamps", () => {
   const rows = placements([
     at("2026-11-29T01:02:00Z"), at(null), at("2026-11-29T01:03:00Z"), at("2026-11-29T01:01:00Z"),
-  ], clock, now);
+  ], now);
   assert.deepEqual(rowValues(rows), [[false, false, "09:02"], [false, false, ""], [false, false, ""], [false, false, ""]]);
 });
 

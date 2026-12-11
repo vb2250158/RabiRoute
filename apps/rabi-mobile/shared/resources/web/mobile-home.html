@@ -53,7 +53,7 @@
     .meta time { display:flex; gap:4px; align-items:center; }
     .meta .icon { width:12px; height:12px; }
     .unread { min-width:20px; height:20px; padding:0 5px; border-radius:10px; background:var(--accent); color:var(--surface); text-align:center; line-height:20px; font-weight:650; }
-    .more { min-width:40px; color:var(--muted); }
+    .open { -webkit-touch-callout:none; user-select:none; }
     .state { margin:0; padding:28px 20px; color:var(--muted); }
     .state b { display:block; color:var(--text); font-size:17px; margin-bottom:5px; }
     .state button { margin-top:8px; color:var(--accent); font-weight:650; }
@@ -81,6 +81,7 @@
     <button type="button" data-tab="messages" aria-current="page">消息</button>
     <button type="button" data-tab="settings">设置</button>
   </nav>
+  <script src="mobile-chat-time.js"></script>
   <script>
     const search = document.getElementById("search");
     const shortcuts = document.getElementById("shortcuts");
@@ -102,6 +103,7 @@
     let tab = "messages";
     let scrollBeforeSettings = 0;
     let scrollTimer;
+    let suppressTap = false;
 
     function emit(action, fields = {}) {
       const event = {action, ...fields};
@@ -186,7 +188,46 @@
       return view;
     }
 
-    function rowView(conversation) {
+    function bindConversationActions(open, id) {
+      let press;
+      let timer;
+      const cancel = () => {
+        clearTimeout(timer);
+        press = undefined;
+      };
+      const showActions = () => {
+        cancel();
+        if (!suppressTap && renderedRows.has(id)) {
+          suppressTap = true;
+          emit("actions", {id});
+        }
+      };
+      open.addEventListener("touchstart", event => {
+        cancel();
+        if (event.touches.length === 1) {
+          press = event.touches[0];
+          timer = setTimeout(showActions, 500);
+        }
+      }, {passive:true});
+      open.addEventListener("touchmove", event => {
+        const touch = event.touches[0];
+        if (press && Math.hypot(touch.clientX - press.clientX, touch.clientY - press.clientY) > 10) cancel();
+      }, {passive:true});
+      open.addEventListener("touchend", cancel);
+      open.addEventListener("touchcancel", cancel);
+      open.addEventListener("contextmenu", event => {
+        event.preventDefault();
+        if (press || event.pointerType !== "touch") showActions();
+      });
+    }
+
+    // Background updates can replace a row while the native menu is opening.
+    list.addEventListener("pointerdown", () => { suppressTap = false; }, true);
+    list.addEventListener("click", event => {
+      if (suppressTap && event.detail !== 0) event.stopImmediatePropagation();
+    }, true);
+
+    function rowView(conversation, timeLabel) {
       const row = element("li", conversation.unread > 0 ? "row has-unread" : "row");
       if (conversation.pinned) row.classList.add("pinned");
       const open = actionButton("", "open", { id: conversation.id });
@@ -204,10 +245,10 @@
       copy.append(heading);
       if (conversation.preview) copy.append(element("span", "preview", conversation.preview));
       const meta = element("span", "meta");
-      if (conversation.time || conversation.pinned) {
-        const time = element("time", "", conversation.time ?? "");
+      if (timeLabel || conversation.pinned) {
+        const time = element("time", "", timeLabel);
         if (conversation.pinned) {
-          time.setAttribute("aria-label", ["已置顶", conversation.time].filter(Boolean).join("，"));
+          time.setAttribute("aria-label", ["已置顶", timeLabel].filter(Boolean).join("，"));
           time.prepend(icon("pin"));
         }
         meta.append(time);
@@ -220,16 +261,7 @@
       open.append(avatar, copy);
       if (meta.childElementCount) open.append(meta);
       row.append(open);
-      if (conversation.actions) {
-        open.addEventListener("contextmenu", event => {
-          event.preventDefault();
-          emit("actions", {id:conversation.id});
-        });
-        const options = actionButton("⋯", "actions", {id:conversation.id});
-        options.className = "more";
-        options.setAttribute("aria-label", `${conversation.title} 会话操作`);
-        row.append(options);
-      }
+      if (conversation.actions) bindConversationActions(open, conversation.id);
       return row;
     }
 
@@ -281,19 +313,20 @@
       const focused = list.contains(document.activeElement) ? document.activeElement : null;
       let nextFocus = focused;
       let position = list.firstElementChild;
+      const formatTime = mobileChatTimeFormatter(new Date());
       for (const row of [...rows.filter(row => row.pinned), ...rows.filter(row => !row.pinned)]) {
         let entry = renderedRows.get(row.id);
-        if (!sameItem(entry?.row, row)) {
-          const node = rowView(row);
+        const timeLabel = row.time > 0 ? formatTime(new Date(row.time)) : "";
+        if (!sameItem(entry?.row, row) || entry.timeLabel !== timeLabel) {
+          const node = rowView(row, timeLabel);
           if (entry) {
             if (focused && entry.node.contains(focused)) {
-              const action = focused.matches(".more") ? node.querySelector(".more") : null;
-              nextFocus = action ?? node.querySelector(".open");
+              nextFocus = node.querySelector(".open");
             }
             if (position === entry.node) position = node;
             entry.node.replaceWith(node);
           }
-          entry = {row, node};
+          entry = {row, node, timeLabel};
         }
         if (entry.node !== position) list.insertBefore(entry.node, position);
         position = entry.node.nextElementSibling;

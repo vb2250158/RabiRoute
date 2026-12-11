@@ -47,7 +47,9 @@ internal class MobileWorkspaceView(
                 presentSnapshot()
             }
         }
+        val timeScript = context.assets.open("web/mobile-chat-time.js").bufferedReader(Charsets.UTF_8).use { it.readText() }
         val html = context.assets.open("web/${surface.resource}.html").bufferedReader(Charsets.UTF_8).use { it.readText() }
+            .replace("<script src=\"mobile-chat-time.js\"></script>", "<script>$timeScript</script>")
         loadDataWithBaseURL("https://appassets.androidplatform.net", html, "text/html", "UTF-8", null)
     }
 

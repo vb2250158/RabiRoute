@@ -101,9 +101,7 @@ struct PhoneHomeScreen: View {
     private var conversations: [PhoneConversation] { PhoneConversation.group(model.inbox) }
 
     private var workspaceState: [String: Any] {
-        let formatter = DateFormatter()
-        formatter.timeStyle = .short
-        return [
+        [
             "query": query,
             "scrollY": scrollY,
             "palette": PhoneTheme.webPalette(for: colorScheme),
@@ -122,18 +120,14 @@ struct PhoneHomeScreen: View {
                 ["action": "appearance", "label": "皮肤与外观"],
                 ["action": "location", "label": "定位访问"],
             ],
-            "conversations": conversations.map { conversation in
+            "conversations": conversations.map { conversation -> [String: Any] in
                 let workspaceId = conversation.id.workspaceId
-                var row: [String: Any] = [
+                return [
                     "id": workspaceId, "title": conversation.title, "source": conversation.computer,
                     "preview": conversation.preview, "pinned": model.inbox.pinned.contains(workspaceId),
                     "unread": conversation.messages.filter { ($0.createdAt ?? 0) > model.inbox.readTimes[workspaceId, default: 0] }.count,
-                    "actions": true,
+                    "actions": true, "time": conversation.latestTime,
                 ]
-                if conversation.latestTime > 0 {
-                    row["time"] = formatter.string(from: Date(timeIntervalSince1970: conversation.latestTime / 1000))
-                }
-                return row
             },
         ]
     }
@@ -411,11 +405,8 @@ private struct PhoneConversationScreen: View {
         let rows = entries.sorted { lhs, rhs in
             lhs.time == rhs.time ? lhs.id < rhs.id : lhs.time < rhs.time
         }.map { $0.row }
-        let systemClock = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current) ?? ""
         return [
             "messages": rows, "palette": PhoneTheme.webPalette(for: colorScheme),
-            "locale": Locale.current.languageCode ?? "zh",
-            "use24Hour": systemClock.contains("H") || systemClock.contains("k"),
             "peer": ["title": conversation.title],
             "canSend": conversation.catalog?.routes.contains(where: { $0.id == id.route }) == true,
             "sentRevision": sentRevision, "draft": model.inbox.drafts[id.workspaceId, default: ""],

@@ -16,6 +16,8 @@ Android shows the answer's delivery status on the original question card. If sen
 
 The mobile app retains the loaded conversations and search query when switching between Messages and Settings. Background updates refresh individual conversations, and returning to Messages restores the previous scroll position.
 
+The conversation list and chat use the same time format, for example `17:35`, `昨天 17:35` (yesterday), or `12/09 17:35`. Earlier years use `2025/12/09 17:35`. Touch and hold a conversation to open its actions.
+
 Android 0.3.102-dev uses the current sign-in to access conversations and persona settings on the same PC through the Relay when the legacy handshake is rejected. It selects the connection before dispatch and checks the target runtime and operation ID for writes.
 
 Run `node --test apps/rabi-mobile/shared/tests/chat-timeline.test.mjs` to verify the shared time grouping. Switch repository entry points and retire the old project paths after both builds, an Android upgrade installation, feature verification, and iOS device acceptance pass.

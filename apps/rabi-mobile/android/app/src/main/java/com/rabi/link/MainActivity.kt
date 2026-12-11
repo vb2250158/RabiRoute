@@ -22,8 +22,6 @@ import android.widget.*
 import androidx.core.content.FileProvider
 import androidx.core.content.ContextCompat
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 import com.rabiroute.sdk.RabiLinkPc
 import com.rabiroute.sdk.RabiHttpException
@@ -1114,7 +1112,7 @@ class MainActivity : Activity() {
         for (row in rows) {
             val result = JSONObject().put("id", row.id).put("title", row.title)
                 .put("destination", conversationDestination(row)).put("preview", preview(row.latest))
-                .put("time", formatListTime(row.latest?.createdAt ?: 0L)).put("unread", row.unread)
+                .put("time", row.latest?.createdAt ?: 0L).put("unread", row.unread)
                 .put("pinned", row.pinned).put("actions", true)
                 .put("source", RabiConversationRules.personaComputerName(row.route))
             row.route?.let { workspaceAvatar(it, relay, workspace)?.let { uri -> result.put("avatar", uri) } }
@@ -1267,9 +1265,7 @@ class MainActivity : Activity() {
             .put("canSend", canSend)
             .put("canOpenProfile", RabiLinkRelaySettings.accountId(this).isNotBlank())
             .put("sentRevision", chatSentRevision)
-            .put("self", self).put("peer", peer)
-            .put("locale", Locale.getDefault().toLanguageTag())
-            .put("use24Hour", android.text.format.DateFormat.is24HourFormat(this)))
+            .put("self", self).put("peer", peer))
     }
 
     private fun handleThreadAction(event: JSONObject): Boolean {
@@ -1726,15 +1722,6 @@ class MainActivity : Activity() {
             .isSuccess
     }
 
-    private fun formatMessageDay(createdAt: Long): String = if (createdAt <= 0) "" else SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(createdAt))
-    private fun formatMessageTime(createdAt: Long): String = if (createdAt <= 0) "" else SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(createdAt))
-    private fun formatListTime(createdAt: Long): String {
-        if (createdAt <= 0) return ""
-        if (android.text.format.DateUtils.isToday(createdAt)) return formatMessageTime(createdAt)
-        val yesterday = java.util.Calendar.getInstance().apply { add(java.util.Calendar.DAY_OF_YEAR, -1) }
-        if (formatMessageDay(createdAt) == formatMessageDay(yesterday.timeInMillis)) return "昨天"
-        return SimpleDateFormat("MM-dd", Locale.getDefault()).format(Date(createdAt))
-    }
     private fun messageKindLabel(kind: String): String = when (kind) {
         "aiui" -> "眼镜 AIUI"; "voice" -> "语音转写"; "image" -> "图片"; "video" -> "视频"
         "audio-file" -> "音频文件"; "file" -> "文件"; "configuration" -> "配置请求"; else -> ""
