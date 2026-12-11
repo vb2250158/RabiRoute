@@ -2355,6 +2355,45 @@ test("registered API text preserves the configured task brief without private me
   assert.equal(input, "执行任务书\n\n## 本次要求\n\n按任务书生成");
 });
 
+test("text node @ references use the run's parameter values and preserve unreferenced content", async t => {
+  const f = await fixture(t);
+  const variables = [
+    { name: "idea", type: "string", value: "default" },
+    { name: "draft", type: "boolean", value: true },
+    { name: "count", type: "number", value: 0 },
+    { name: "unused", type: "string", value: "without an inline reference" },
+  ];
+  await f.projects.saveCanvas(f.project.id, f.canvas.id, { ...f.canvas, variables });
+  const calls = [];
+  f.owner.modelServices = {
+    async revision() { return "r1"; },
+    async generate(request) { calls.push(request.input); return "ok"; },
+  };
+  const node = { id: "text", kind: "agent", config: {
+    textOutput: true, apiModelId: "model",
+    textPrompt: "题材：@idea，草稿：@draft，数量：@count。@unknown mail@idea；查阅 @{a b.txt}。",
+    attachments: [
+      ...variables.map(({ name }) => ({ key: name, kind: "text", name, parameterName: name })),
+      { key: "note", kind: "text", name: "a b.txt", text: "正文中的 @idea" },
+    ],
+  } };
+  const access = { assert() {}, beforeMutation() {}, modelServicesAllowed: true };
+  const first = await f.run([node], [], { variables: { idea: "本次 @count", draft: false } }, access);
+  const second = await f.run([node], [], {}, access);
+  assert.equal(first.state, "succeeded");
+  assert.equal(second.state, "succeeded");
+  assert.deepEqual(calls, [
+    "题材：本次 @count，草稿：false，数量：0。@unknown mail@idea；查阅 「a b.txt」。\n\na b.txt\n正文中的 @idea",
+    "题材：default，草稿：true，数量：0。@unknown mail@idea；查阅 「a b.txt」。\n\na b.txt\n正文中的 @idea",
+  ]);
+  const cliBrief = await f.owner.agentBrief(second, node, second.attempts.text);
+  assert.match(cliBrief, /^题材：default/);
+  assert.doesNotMatch(cliBrief, /without an inline reference/);
+  const saved = await f.projects.readCanvas(f.project.id, f.canvas.id);
+  assert.deepEqual(saved.variables, variables);
+  assert.equal(saved.graph.nodes[0].config.textPrompt, node.config.textPrompt);
+});
+
 for (const provider of ["codex", "workbuddy"]) test(provider + " generates node text from parameters, literal attachments and an image on an unbound canvas", async t => {
   const f = await fixture(t);
   delete f.canvas.workspaceBindingKey;

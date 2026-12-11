@@ -1,4 +1,6 @@
 // Pure graph contracts are shared by persistence, execution and the web editor.
+import { canvasParameterNamePattern } from "./workbenchAttachmentReferences.mjs";
+
 export class WorkbenchValidationError extends Error {}
 const fail = message => { throw new WorkbenchValidationError(message); };
 const object = value => value && typeof value === "object" && !Array.isArray(value);
@@ -143,7 +145,11 @@ export function validateGraph(graph, definition) {
       for (const file of files) {
         if (!object(file) || file.jobId !== undefined || typeof file.key !== "string" || !file.key || keys.has(file.key) || typeof file.name !== "string" || !file.name || file.name.length > 255) fail("附件标识无效。");
         keys.add(file.key);
-        if (file.projectPath !== undefined) {
+        if (file.parameterName !== undefined) {
+          if (node.kind !== "agent" || node.config.textOutput !== true || file.kind !== "text" ||
+              typeof file.parameterName !== "string" || !canvasParameterNamePattern.test(file.parameterName) ||
+              file.projectPath !== undefined || file.text !== undefined || file.assetId !== undefined) fail("画布参数附件无效。");
+        } else if (file.projectPath !== undefined) {
           relativeMaterialPath(file.projectPath);
           if (file.kind !== projectAttachmentType(file.projectPath)?.kind || file.text !== undefined || file.assetId !== undefined)
             fail("项目附件类型或路径无效。");
@@ -317,7 +323,7 @@ export function validateCanvas(value, definition) {
   if (!Array.isArray(value.variables)) fail("画布变量无效。");
   const names = new Set();
   for (const row of value.variables) {
-    if (!object(row) || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(row.name) || names.has(row.name) || !definition.variableTypes.includes(row.type)) fail("变量名称或类型无效。");
+    if (!object(row) || !canvasParameterNamePattern.test(row.name) || names.has(row.name) || !definition.variableTypes.includes(row.type)) fail("变量名称或类型无效。");
     names.add(row.name);
     if (row.type === "date" ? typeof row.value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(row.value) || !Number.isFinite(Date.parse(row.value)) || new Date(row.value).toISOString().slice(0, 10) !== row.value
       : typeof row.value !== row.type || row.type === "number" && !Number.isFinite(row.value)) fail(`变量 ${row.name} 的值无效。`);

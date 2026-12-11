@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Workbench (`io.rabiroute.manager.video` 0.2.202) adds `@` suggestions for canvas parameters and attachments in text nodes. Selecting a parameter attaches it and uses its value for the current run. Resolved mentions are colored inline, media mentions show a type icon, and clicking a mention opens its preview. Use **+ Attachment** below the prompt to pick project files or attach multiple parameters.
+
 - Workbench (`io.rabiroute.manager.video` 0.2.201) and Voice Assistant (`io.rabiroute.manager.voice-assistant` 1.1.90) list each Codex model as one web search service. When an account hits a rate or quota limit or needs to sign in again, the request tries another authorized account for the same model.
 
 - MiniMax Code (`io.rabiroute.agent.minimax-code` 0.1.6) shows workspace, session selection, sign-in status, and discovery errors in the role’s Message Connectors, and fixes slow CLI startup during Windows background discovery.

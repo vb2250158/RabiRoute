@@ -16,7 +16,7 @@
     {
       "id": "manager:video",
       "package": "io.rabiroute.manager.video",
-      "version": "0.2.201",
+      "version": "0.2.202",
       "enabled": true,
       "config": {},
       "grants": [],

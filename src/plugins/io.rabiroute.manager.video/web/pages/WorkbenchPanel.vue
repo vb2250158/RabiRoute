@@ -4,6 +4,7 @@ import { readWorkbenchPreview, workbenchCanvasListKey, writeWorkbenchPreview } f
 import { loadWorkbenchDefinition } from "./workbenchDefinition";
 import WorkbenchAgentPicker from "./WorkbenchAgentPicker.vue";
 import WorkbenchAgentChat from "./WorkbenchAgentChat.vue";
+import WorkbenchPromptInput, { type PromptAttachment } from "./WorkbenchPromptInput.vue";
 import WorkbenchTextModelPicker from "./WorkbenchTextModelPicker.vue";
 import { agentSelectionFromConfig, applyAgentSelection, type WorkbenchAgentSelection } from "./workbenchAgentCatalog";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
@@ -31,6 +32,8 @@ const props = defineProps<{
   newTextNodeConfig?: (config: Record<string, unknown>) => Promise<Record<string, unknown>>;
   nodeId?: string;
   materialInputs?: FlowNode["inputs"];
+  promptAttachments?: PromptAttachment[];
+  attachmentPickerDisabled?: boolean;
   edgeId?: string;
   mode?: "node" | "settings" | "list" | "run" | "parameters";
   contentCount?: number;
@@ -44,7 +47,7 @@ const props = defineProps<{
   saveResult?: (nodeId: string, result: TextPreview, startedFrom: { text?: string } | undefined) => Promise<WorkbenchCanvas>;
 
 }>();
-const emit = defineEmits<{back:[];media:[canvasId:string,runId?:string,revision?:number];canvasPreview:[canvasId:string];runSelected:[runId:string];cliSettings:[];focusNode:[nodeId:string];runActivity:[activity:WorkbenchRunActivity];runError:[message:string];prerequisitesRerun:[nodeId:string]}>();
+const emit = defineEmits<{back:[];media:[canvasId:string,runId?:string,revision?:number];canvasPreview:[canvasId:string];runSelected:[runId:string];cliSettings:[];focusNode:[nodeId:string];runActivity:[activity:WorkbenchRunActivity];runError:[message:string];prerequisitesRerun:[nodeId:string];addAttachment:[];previewAttachment:[item:PromptAttachment]}>();
 const project=ref<{title:string;revision:number;defaultCanvasId:string}>();
 const loadedDefinition=ref<WorkbenchDefinition>();
 const definition=computed(() => props.liveDefinition ?? loadedDefinition.value);
@@ -517,6 +520,27 @@ function applyNode() {
 }
 function select(node:FlowNode){if(selected.value===node.id)return;applyNode();selected.value=node.id;selectedEdge.value="";editor.value=JSON.stringify({config:node.config,inputs:node.inputs||[],requirements:node.requirements||[]},null,2);}
 function updateConfig(config:Record<string,unknown>){if(!parsedNode.value)return;editor.value=JSON.stringify({...parsedNode.value,config},null,2);dirty.value=true;}
+function insertPromptAttachment(textPrompt: string, item: PromptAttachment) {
+  const config = parsedNode.value?.config;
+  if (!config) return;
+  const attachments = config.attachments ?? [];
+  const name = item.parameterName;
+  if (!name || attachments.some((file: { parameterName?: string }) => file.parameterName === name)) {
+    updateConfig({ ...config, textPrompt });
+    return;
+  }
+  if (attachments.length >= 24) {
+    error.value = "每个节点最多添加 24 个附件。请先移除一个附件。";
+    return;
+  }
+  updateConfig({ ...config, textPrompt, attachments: [
+    ...attachments, { key: browserUuid(), name, kind: "text", parameterName: name },
+  ] });
+}
+const inlinePromptAttachments = computed(() => {
+  const attached = new Set((parsedNode.value?.config.attachments ?? []).map((file: { parameterName?: string }) => file.parameterName));
+  return props.promptAttachments?.map(item => item.parameterName ? { ...item, attached: attached.has(item.parameterName) } : item);
+});
 function updateRows(kind:"inputs"|"requirements",index:number,key:string,next:unknown){if(!parsedNode.value)return;const parsed=JSON.parse(editor.value),rows=parsed[kind]||[];rows[index]={...rows[index],[key]:next};editor.value=JSON.stringify({...parsed,[kind]:rows},null,2);dirty.value=true;}
 function updateRef(index:number,key:string,next:string){const current=parsedNode.value?.inputs?.[index]?.ref||{};updateRows("inputs",index,"ref",{...current,[key]:next});}
 function addRow(kind:"inputs"|"requirements"){if(!parsedNode.value)return;const parsed=JSON.parse(editor.value),rows=parsed[kind]||[];rows.push(kind==="inputs"?{ref:{root:"canvas",path:""}}:{key:`output-${rows.length+1}`,root:"output",path:"",type:"file",required:true,freshness:"produced"});editor.value=JSON.stringify({...parsed,[kind]:rows},null,2);dirty.value=true;}
@@ -789,7 +813,7 @@ onBeforeUnmount(()=>{
       </ul>
     </div>
     <template v-if="mode === 'parameters' && value">
-      <p class="variable-hint">节点中用 <code>${参数名}</code> 引用。</p>
+      <p class="variable-hint">在文字节点输入 <code>@</code>，选择参数即可引用。</p>
       <p v-if="variableError" class="variable-error" role="alert">{{ variableError }}</p>
       <ul v-if="variableList.length" class="variable-rows">
         <li v-for="row in variableList" :key="row.name">
@@ -859,8 +883,12 @@ onBeforeUnmount(()=>{
             <slot name="references"/>
             <template v-if="activeNode.kind==='agent' && parsedNode">
               <small v-if="typeof parsedNode.config.textPrompt !== 'string' && parsedNode.config.briefRef?.path">已有任务书：{{ parsedNode.config.briefRef.path }}</small>
-              <textarea class="creative-prompt" :value="parsedNode.config.textPrompt" aria-label="任务要求" rows="2"
-                :placeholder="parsedNode.config.textOutput ? '描述要生成的文本…' : '写下交给 Agent 的任务…'" @input="updateConfig({...parsedNode.config,textPrompt:($event.target as HTMLTextAreaElement).value})"/>
+              <WorkbenchPromptInput :model-value="parsedNode.config.textPrompt" :attachments="inlinePromptAttachments" :disabled="attachmentPickerDisabled"
+                :placeholder="parsedNode.config.textOutput ? '描述要生成的文本…' : '写下交给 Agent 的任务…'"
+                @add="emit('addAttachment')"
+                @preview="item => emit('previewAttachment', item)"
+                @reference="insertPromptAttachment"
+                @update:model-value="textPrompt => updateConfig({...parsedNode!.config,textPrompt})"/>
 
             </template>
             <template v-else-if="activeNode.kind==='command'">
@@ -1087,7 +1115,6 @@ onBeforeUnmount(()=>{
   .workbench-catalog .workbench-content > .list-tools > input { flex:1 1 100%; max-width:none; }
 }
 .creative-inspector { gap:8px; }
-.creative-inspector .creative-prompt { font-size:14px; line-height:1.6; }
 .creative-footer { display:flex; justify-content:space-between; align-items:flex-start; gap:8px; }
 .creative-footer > span { color:var(--rr-muted); font-size:12px; padding:7px 0; overflow-wrap:anywhere; }
 .node-details { display:grid; gap:10px; }
@@ -1132,7 +1159,7 @@ onBeforeUnmount(()=>{
 .node-panel .node-fields label { margin:9px 0; }
 .node-panel .node-fields input, .node-panel .node-fields textarea, .node-panel .node-fields select { padding:7px 9px; font-size:12.5px; }
 
-.workbench .node-panel textarea.creative-prompt,.workbench .node-panel textarea.node-panel-argv {width:100%;background:transparent;border:0;border-radius:0;padding:6px 0;resize:none;field-sizing:content;min-height:50px;max-height:28vh;color:var(--rr-text)}
+.workbench .node-panel textarea.node-panel-argv {width:100%;background:transparent;border:0;border-radius:0;padding:6px 0;resize:none;field-sizing:content;min-height:50px;max-height:28vh;color:var(--rr-text)}
 .node-settings{font-size:12px;color:var(--rr-muted);padding:0 12px}.workbench .editor-layout .node-settings{margin:4px 0}
 .workbench-inline {
   --wb-text: var(--rr-text);

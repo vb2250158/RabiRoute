@@ -123,7 +123,9 @@ Legacy notes open as editable text nodes. Use Agent for rehearsals. Existing ass
 
 Use control edges, variables and groups to organize the workflow. When a canvas contains media, the media editor shares its revision and stores its draft as a referenced material.
 
-Drag a card's bottom-right handle to resize its preview, or focus the handle and use the arrow keys. The canvas saves the size and updates its connections and minimap. Click an output icon at the lower right of a card to choose which file to preview and download. Double-click a text card to read or edit the full text. Generated text and saved edits appear in the version history on the right. Selecting an earlier version makes it current and updates the nodes that directly use it. Prerequisite conditions and approvals still apply.
+Drag a card's bottom-right handle to resize its preview, or focus the handle and use the arrow keys. The canvas saves the size and updates its connections and minimap. Click an output icon at the lower right of a card to choose which file to preview and download. Double-click a text, resource, or CLI card to open the content window. Click a filename in the title bar to switch files. CLI cards also have an execution result tab.
+
+Saved text, resource text, and archived CLI text appear in the version history on the right. Selecting a read-only version previews it. Restoring an editable version updates the downstream nodes that use it directly. Prerequisite conditions and approvals still apply.
 
 When dragging a connection from an output, drop it anywhere along the target card's left edge. The line snaps to the input port.
 
@@ -159,7 +161,11 @@ Submitting an Agent node switches the same panel to its conversation. Bound sess
 
 In Task settings, open Inputs and outputs to choose whether to include the final reply. Auto is the default and saves the reply as a Markdown artifact when the turn produced no artifacts. Exclude keeps only the turn's artifacts. Include saves the reply alongside them. The reply remains in the conversation in all three modes.
 
-The Canvas Parameters panel floats in the upper-left corner. Expand it to add, remove, or edit text, number, toggle, and date parameters. Nodes reference values with `${parameterName}`, and sub-canvas nodes can override them when calling the canvas.
+The Canvas Parameters panel floats in the upper-left corner. Expand it to add, remove, or edit text, number, toggle, and date parameters. Sub-canvas nodes can override these values. Structured fields such as command arguments still accept `${parameterName}`.
+
+In a text node, type `@` in the task prompt to search canvas parameters and attached files. Use the arrow keys to highlight a suggestion, then press Enter or Tab to select it. Selecting a canvas parameter also attaches it. A mention uses the value for the current run or the canvas default when there is no override. Use **+ Attachment** below the prompt to add project files or multiple parameters. Adding parameters there converts matching `${parameterName}` placeholders to `@parameterName`.
+
+Resolved mentions are colored in the prompt, and media mentions show a type icon. Click a mention to see the parameter default, read the text, preview the image, or play the audio or video.
 
 Workbench automatically saves canvas settings, canvas parameters, and node parameters. Click outside the canvas settings dialog to save and close it. When you click Run, it saves the current edits and runs the saved revision. If the JSON is invalid or saving fails, the editor displays the reason and keeps your edits. Exports include the current variables and node positions.
 

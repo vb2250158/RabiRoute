@@ -1,4 +1,5 @@
 import { prepareScopedInputs, resolveScopedContent } from "./workbenchScopedInputs.mjs";
+import { resolveAttachmentMentions } from "./workbenchAttachmentReferences.mjs";
 import fs from "node:fs/promises";
 import { prepareLinearRunEvidence } from "./workbenchRunEvidence.mjs";
 import { scopedDependencies, advanceReadyNodes } from "./workbenchScheduler.mjs";
@@ -1928,7 +1929,9 @@ export class WorkbenchRuns {
     //   textPrompt = 本次要它做什么的短指令，拼在上下文包之后。
     // 这样 API 文字节点也能「看全量原料 + 按一句指令产出」，
     // 模型的 Read 工具在非交互环境会被权限拒绝，这条路才走得通。
-    const prompt = typeof node.config.textPrompt === "string" ? node.config.textPrompt.trim() : "";
+    const files = node.config.attachments ?? [];
+    const { text: prompt, namedFiles } = resolveAttachmentMentions(
+      typeof node.config.textPrompt === "string" ? node.config.textPrompt.trim() : "", files, run.snapshot.variables ?? []);
     let brief = "";
     const ref = node.config.briefRef;
     if (ref) {
@@ -1937,8 +1940,8 @@ export class WorkbenchRuns {
     }
     if (prompt) brief = brief ? brief + "\n\n## 本次要求\n\n" + prompt : prompt;
     let attachedChars = 0;
-    for (const file of node.config.attachments ?? []) {
-      if (file.kind !== "text") continue;
+    for (const file of files) {
+      if (file.kind !== "text" || file.parameterName) continue;
       let text = file.text;
       if (file.projectPath) {
         const { location, record } = await this.attachmentFile(file, run);
@@ -1947,7 +1950,7 @@ export class WorkbenchRuns {
       }
       attachedChars += text.length;
       if (attachedChars > TEXT_LIMIT_CHARS) throw new Error("文本附件总长超过 500,000 字符。");
-      brief += "\n\n" + file.name + "\n" + text;
+      brief += "\n\n" + (namedFiles.has(file.key) ? file.projectPath ?? file.name : file.name) + "\n" + text;
     }
     if (!brief && includeExecutionEvidence) throw new Error("Agent 节点缺少任务书、提示词或文本附件。");
     if (node.config.linkedMediaContext) brief += "\n\n引用的画布文本：\n" + node.config.linkedMediaContext;
@@ -1970,7 +1973,8 @@ export class WorkbenchRuns {
     const attached = await this.inputAttachments(run, node);
     if (attached.text) brief += "\n\n" + attached.text;
     if (!includeExecutionEvidence) return brief.trim();
-    return brief + "\n\n" + JSON.stringify({attemptId:attempt.id,variables:run.snapshot.variables,context:node.config.context||{},parameters:node.config.parameterValues||{},requirements:node.requirements||[],roots:run.binding.roots,inputAttachments:attached.rows});
+    const variables = files.some(file => file.parameterName) ? [] : run.snapshot.variables;
+    return brief + "\n\n" + JSON.stringify({attemptId:attempt.id,variables,context:node.config.context||{},parameters:node.config.parameterValues||{},requirements:node.requirements||[],roots:run.binding.roots,inputAttachments:attached.rows});
   }
   /**
    * A sub-canvas node starts another canvas as its own run and optionally waits for it.

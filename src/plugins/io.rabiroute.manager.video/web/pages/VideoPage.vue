@@ -9,6 +9,7 @@ import { readApiModelCatalog, readSharedApiModels } from '../../../../../ribiweb
 import { cachedLocalCliProviders, localCliCatalogRoute, localCliImageOptions, readLocalCliProviders, readPeerCliProviders } from "../../../../../ribiwebgui/src/localCliCatalog";
 import { wireBend } from "../../workbenchThumbnail.mjs";
 import { projectAttachmentType } from "../../workbenchGraph.mjs";
+import { attachmentMention, replaceLegacyParameterMentions } from "../../workbenchAttachmentReferences.mjs";
 import TtsModelParameters from "../../../../../ribiwebgui/src/components/TtsModelParameters.vue";
 import {normalizeTtsParameters,ttsCommandSettings,type TtsParameters} from "../../../io.rabiroute.manager.speech/web/speech/ttsParameters";
 import AudioPromptEditor from "../components/AudioPromptEditor.vue";
@@ -1759,22 +1760,53 @@ function linkedTextTiles(id: string): CanvasAttachment[] {
     };
   });
 }
-type SavedAttachment = { key:string; name:string; kind:AssetKind | "text"; assetId?:string; text?:string; projectPath?:string };
+type SavedAttachment = { key:string; name:string; kind:AssetKind | "text"; assetId?:string; text?:string; projectPath?:string; parameterName?:string };
+type AttachmentParameter = { name: string; type: string; value: string | number | boolean };
+const attachmentParameters = computed(() => new Map(
+  (workspaceGraph.value?.variables as AttachmentParameter[] | undefined ?? []).map(row => [row.name, row])));
+const savedPanelAttachments = computed<SavedAttachment[]>(() => selectedWorkflowNode.value?.config.attachments ?? []);
+const promptAttachments = computed(() => selectedWorkflowNode.value?.config.textOutput === true ? [
+  ...[...attachmentParameters.value.keys()].map(name => ({
+    key: "parameter:" + name, name, mention: attachmentMention({ parameterName: name }), parameterName: name,
+  })),
+  ...savedPanelAttachments.value.filter(file => !file.parameterName).map(file => ({
+    key: file.key, name: file.name, mention: attachmentMention(file), kind: file.kind, attached: true,
+  })),
+] : undefined);
+const attachedParameterNames = computed(() => new Set(savedPanelAttachments.value.map(file => file.parameterName)));
+const parameterTypeLabels: Record<string, string> = { string: "文本", number: "数字", boolean: "开关", date: "日期" };
 const attachmentPicker = ref<{ project: string; canvas: string; node: string }>();
+const attachmentPickerTab = ref("files");
+const parameterSearch = ref("");
+const selectedParameters = ref<string[]>([]);
+const filteredParameters = computed(() => [...attachmentParameters.value.values()].filter(row =>
+  row.name.toLowerCase().includes(parameterSearch.value.trim().toLowerCase())));
+function toggleAttachmentParameter(name: string, checked: boolean) {
+  selectedParameters.value = checked ? [...selectedParameters.value, name] : selectedParameters.value.filter(item => item !== name);
+}
 const addingProjectAttachments = ref(false);
 const attachmentPickerError = ref("");
 function openAttachmentPicker() {
+  attachmentPickerTab.value = "files";
+  parameterSearch.value = "";
+  selectedParameters.value = [];
   attachmentPickerError.value = "";
   attachmentPicker.value = { project: projectId.value, canvas: mediaCanvasId.value, node: parameterNodeId.value };
 }
-async function attachProjectResources(paths: string[]) {
+function attachProjectResources(paths: string[]) {
+  return addPanelAttachments(paths, []);
+}
+async function addPanelAttachments(paths: string[], parameterNames: string[]) {
   const context = attachmentPicker.value;
   if (!context || addingProjectAttachments.value) return;
   addingProjectAttachments.value = true;
   attachmentPickerError.value = "";
   try {
-    if (context.project !== projectId.value || context.canvas !== mediaCanvasId.value) throw new Error("画布已切换。");
-    const added = paths.map(projectPath => {
+    await nodeInspector.value?.flushNodeEdits();
+    await canvasParameters.value?.flushNodeEdits();
+    if (context.project !== projectId.value || context.canvas !== mediaCanvasId.value || context.node !== parameterNodeId.value)
+      throw new Error("节点已切换，请重新打开附件选择。");
+    const added: SavedAttachment[] = paths.map(projectPath => {
       const type = projectAttachmentType(projectPath);
       if (!type) throw new Error("所选文件类型无法用作节点附件。");
       return { key: browserUuid(), name: projectPath.split("/").at(-1)!, kind: type.kind, projectPath } satisfies SavedAttachment;
@@ -1783,18 +1815,43 @@ async function attachProjectResources(paths: string[]) {
       const node = current.graph.nodes.find(row => row.id === context.node && row.config.textOutput === true);
       if (!node) throw new Error("文本节点已不存在。");
       const attachments: SavedAttachment[] = node.config.attachments ?? [];
-      const next = [...attachments, ...added.filter(file => !attachments.some(existing => existing.projectPath === file.projectPath))];
+      const declared = new Set((current.variables as AttachmentParameter[]).map(row => row.name));
+      const parameters = parameterNames.map(name => {
+        if (!declared.has(name)) throw new Error(`画布参数 ${name} 已不存在，请重新选择。`);
+        return { key: browserUuid(), name, kind: "text", parameterName: name } satisfies SavedAttachment;
+      });
+      const next = [...attachments,
+        ...added.filter(file => !attachments.some(existing => existing.projectPath === file.projectPath)),
+        ...parameters.filter(file => !attachments.some(existing => existing.parameterName === file.parameterName))];
       if (next.length > 24) throw new Error("每个节点最多添加 24 个附件。");
       if (next.length === attachments.length) return current;
-      const edited = { ...node, config: { ...node.config, attachments: next } };
+      const config: FlowNode["config"] = { ...node.config, attachments: next };
+      if (typeof config.textPrompt === "string" && parameters.length)
+        config.textPrompt = replaceLegacyParameterMentions(config.textPrompt, new Set(parameterNames));
+      const edited = { ...node, config };
       return { ...current, graph: { ...current.graph, nodes: current.graph.nodes.map(row => row.id === node.id ? edited : row) } };
     }, undefined, false);
     if (attachmentPicker.value === context) attachmentPicker.value = undefined;
   } catch (cause) {
-    attachmentPickerError.value = cause instanceof Error ? cause.message : "无法添加项目附件。";
+    attachmentPickerError.value = cause instanceof Error ? cause.message : "无法添加附件。";
   } finally { addingProjectAttachments.value = false; }
 }
 type WorkflowPanelAttachment = CanvasAttachment & { material?: { from: string; artifactKey: string } };
+const panelAttachmentPreview = ref<InstanceType<typeof CanvasAttachments>>();
+function parameterAttachmentPreview(name: string) {
+  const parameter = attachmentParameters.value.get(name);
+  return {
+    kind: "text" as const, parameter: true,
+    text: parameter ? `默认值：${parameter.value === "" ? "（空）" : parameter.value}\n运行时使用本次运行的参数值。`
+      : "此画布参数已不存在，请移除此附件后重新选择。",
+  };
+}
+function previewPromptAttachment(item: { key: string; name: string; parameterName?: string }) {
+  const attachment = item.parameterName
+    ? { key: item.key, name: item.name, ...parameterAttachmentPreview(item.parameterName) }
+    : workflowAttachments.value.find(file => file.key === item.key);
+  if (attachment) void panelAttachmentPreview.value?.open(attachment);
+}
 const workflowAttachments = computed<WorkflowPanelAttachment[]>(() => {
   const sources = new Map(linkedTextTiles(parameterNodeId.value).map(item => [item.key, item]));
   const linked = (mergedInputsByTarget.value.get(parameterNodeId.value) ?? []).flatMap<WorkflowPanelAttachment>(row => {
@@ -1818,8 +1875,8 @@ const workflowAttachments = computed<WorkflowPanelAttachment[]>(() => {
     });
     return text ? [...materials, text] : materials;
   });
-  const files:SavedAttachment[] = selectedWorkflowNode.value?.config.attachments ?? [];
-  return [...linked, ...files.map(file => {
+  return [...linked, ...savedPanelAttachments.value.map(file => {
+    if (file.parameterName) return { ...file, ...parameterAttachmentPreview(file.parameterName) };
     if (file.projectPath) {
       const query = new URLSearchParams({ path: file.projectPath });
       const url = managerResourceUrl(`/api/workbench/v2/projects/${encodeURIComponent(projectId.value)}/resources/content?${query}`);
@@ -4130,6 +4187,10 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
           <button v-for="tab in [{id:'text',label:'文生视频'},{id:'image',label:'首尾帧'},{id:'reference',label:'多模态参考'}]" :key="tab.id" :class="{active:mode===tab.id}" :aria-pressed="mode===tab.id" @click="setMode(tab.id)">{{ tab.label }}</button>
         </div>
         <div class="composer-body">
+          <CanvasAttachments :items="linkedTextTiles(activeVideo.id)" @remove="source => action(() => removeContentLink(source, activeVideoId))"/>
+          <v-textarea v-if="!cloudVideo" v-model="prompt"
+            :label="mode === 'text' ? '描述画面中的主体、动作和镜头。' : '描述画面和参考素材的用法。'"
+            rows="3" max-rows="5" auto-grow variant="plain" :maxlength="12000" hide-details />
           <div v-if="mode === 'image'" class="frame-pair">
             <div v-for="first in [true,false]" :key="String(first)" class="frame-slot">
               <CanvasAttachments v-if="first ? firstFrame : lastFrame" :items="[{key:first?'first':'last',name:(first?firstName:lastName) || (first?'首帧':'尾帧'),role:first?'首帧':'尾帧',kind:'image',url:'data:image/png;base64,'+(first?firstFrame:lastFrame)}]" @remove="clearImage(first)"/>
@@ -4153,10 +4214,6 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
             </details>
             <v-checkbox v-if="references.some(a=>a.kind==='video' && a.hasAudio)" :model-value="referenceVideoSound" label="使用参考视频的原声" hide-details density="compact" @update:model-value="setVideoSound" />
           </section>
-          <CanvasAttachments :items="linkedTextTiles(activeVideo.id)" @remove="source => action(() => removeContentLink(source, activeVideoId))"/>
-          <v-textarea v-if="!cloudVideo" v-model="prompt"
-            :label="mode === 'text' ? '描述画面中的主体、动作和镜头。' : '描述画面和参考素材的用法。'"
-            rows="3" max-rows="5" auto-grow variant="plain" :maxlength="12000" hide-details />
 
         </div>
         <AutoDlFields v-if="cloudOption" :key="cloudOption.id" v-model="cloudValues" :rules="cloudOption.workflow.input_rules" :upload-media="uploadCloudMedia" />
@@ -4217,14 +4274,16 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
 <div class="workflow-parameters-scroll">
           <WorkbenchPanel ref="nodeInspector" :key="projectId + ':' + mediaCanvasId + ':' + parameterNodeId" mode="node" @cli-settings="openCliCatalog" @run-selected="focusedRunId = $event" @run-activity="applyPanelRunActivity" @prerequisites-rerun="nodeId => rememberUpstreamReset(nodeId, false)" :project-id="projectId" :canvas-id="mediaCanvasId" :upstream-mode="upstreamMode(parameterNodeId)"
             :generation-models="workflowGenerationModels" :live-canvas="workspaceGraph" :live-definition="workspaceDefinition"
-            :node-id="parameterNodeId" :material-inputs="selectedWorkflowNode.inputs" :commit="saveInspectorDraft" :prepare-run="prepareNodeRun" :wait-for-node-save="waitForNodeSave" :save-result="saveNodeResult" :content-count="contentRefs.get(parameterNodeId)?.length"
+            :node-id="parameterNodeId" :material-inputs="selectedWorkflowNode.inputs" :prompt-attachments="promptAttachments"
+            :attachment-picker-disabled="busy" @add-attachment="openAttachmentPicker" @preview-attachment="previewPromptAttachment"
+            :commit="saveInspectorDraft" :prepare-run="prepareNodeRun" :wait-for-node-save="waitForNodeSave" :save-result="saveNodeResult" :content-count="contentRefs.get(parameterNodeId)?.length"
             :notify-node-save-failure="message => { notice = message }" @run-error="showCanvasRunError">
             <template #references>
               <div v-if="pendingInput && pendingInput.to === parameterNodeId" class="canvas-reference-chips" role="group" aria-label="选择上游材料">
                 <button v-for="key in pendingInput.keys" :key="key" @click="action(() => confirmPendingInput(key))">{{ key.startsWith('auto-file/') ? key.slice('auto-file/'.length) : key }}</button>
                 <button @click="pendingInput=undefined">取消</button>
               </div>
-              <CanvasAttachments :items="workflowAttachments" :addable="selectedWorkflowNode.config.textOutput === true" :disabled="busy" @add="openAttachmentPicker" @remove="removePanelAttachment"/>
+              <CanvasAttachments ref="panelAttachmentPreview" :items="workflowAttachments" :named="selectedWorkflowNode.config.textOutput === true" :disabled="busy" @remove="removePanelAttachment"/>
             </template>
             <template #artifacts>
               <details v-for="group in nodeArtifactGroups" :key="group.label" class="canvas-node-artifacts" :open="group.open">
@@ -4259,14 +4318,39 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
       </div>
       <v-dialog :model-value="!!attachmentPicker" max-width="560" :persistent="addingProjectAttachments"
         @update:model-value="open => { if (!open) attachmentPicker = undefined; }">
-        <v-card v-if="attachmentPicker" aria-label="选择项目资源">
+        <v-card v-if="attachmentPicker" aria-label="添加附件">
           <v-card-title class="d-flex align-center justify-space-between">
-            <span>选择项目资源</span>
-            <v-btn icon="mdi-close" variant="text" size="small" aria-label="关闭项目资源选择" :disabled="addingProjectAttachments" @click="attachmentPicker = undefined" />
+            <span>添加附件</span>
+            <v-btn icon="mdi-close" variant="text" size="small" aria-label="关闭附件选择" :disabled="addingProjectAttachments" @click="attachmentPicker = undefined" />
           </v-card-title>
-          <WorkbenchProjectResources :key="attachmentPicker.project + ':' + attachmentPicker.node" picker
+          <v-tabs v-model="attachmentPickerTab" density="compact" color="primary" :disabled="addingProjectAttachments" aria-label="附件来源">
+            <v-tab value="files" prepend-icon="mdi-folder-outline">项目文件</v-tab>
+            <v-tab value="parameters" prepend-icon="mdi-variable">画布参数</v-tab>
+          </v-tabs>
+          <WorkbenchProjectResources v-show="attachmentPickerTab === 'files'" :key="attachmentPicker.project + ':' + attachmentPicker.node" picker
             :project-id="attachmentPicker.project" :importing="addingProjectAttachments"
             @changed="projectResourcesPanel?.refresh()" @import="attachProjectResources" />
+          <section v-if="attachmentPickerTab === 'parameters'" class="parameter-attachment-picker" aria-label="选择画布参数">
+            <v-text-field v-if="attachmentParameters.size" v-model="parameterSearch" label="搜索画布参数"
+              prepend-inner-icon="mdi-magnify" variant="outlined" density="compact" hide-details />
+            <div class="parameter-attachment-list">
+              <label v-for="row in filteredParameters" :key="row.name" class="parameter-attachment-row">
+                <input type="checkbox"
+                  :checked="attachedParameterNames.has(row.name) || selectedParameters.includes(row.name)"
+                  :disabled="attachedParameterNames.has(row.name) || addingProjectAttachments"
+                  @change="toggleAttachmentParameter(row.name, ($event.target as HTMLInputElement).checked)" />
+                <span><strong>{{ row.name }}</strong><small>{{ parameterTypeLabels[row.type] }} · {{ row.value === '' ? '无默认值' : row.value }}</small></span>
+                <small v-if="attachedParameterNames.has(row.name)">已添加</small>
+              </label>
+              <p v-if="!filteredParameters.length" class="parameter-attachment-empty">{{ attachmentParameters.size
+                ? '没有匹配的画布参数' : '请先在画布左上角添加参数。' }}</p>
+            </div>
+            <div class="parameter-attachment-actions">
+              <small>也可在任务要求里输入 @，直接选择参数。</small>
+              <v-btn size="small" variant="tonal" color="primary" :loading="addingProjectAttachments"
+                :disabled="!selectedParameters.length" @click="addPanelAttachments([], selectedParameters)">添加附件（{{ selectedParameters.length }}）</v-btn>
+            </div>
+          </section>
           <v-alert v-if="attachmentPickerError" type="error" density="compact" class="ma-3">{{ attachmentPickerError }}</v-alert>
         </v-card>
       </v-dialog>
@@ -4645,6 +4729,16 @@ summary { cursor:pointer; }
 .canvas-parameters { left:16px; max-height:min(480px, max(110px, calc(50% - 68px))); }
 .canvas-resources { right:16px; max-height:min(60%, 480px); }
 .canvas-parameters:not(:has(.variable-toggle[aria-expanded="true"])),.canvas-resources:not(:has(.project-resources[open])) { width:148px; }
+.parameter-attachment-picker { display:grid; gap:10px; padding:12px 16px 14px; min-width:0; }
+.parameter-attachment-list { display:grid; max-height:min(40vh,320px); overflow:auto; }
+.parameter-attachment-row { display:flex; align-items:center; gap:10px; min-width:0; padding:8px; border-radius:var(--rr-radius-s); cursor:pointer; }
+.parameter-attachment-row:hover,.parameter-attachment-row:has(input:checked) { background:var(--rr-subtle); }
+.parameter-attachment-row input { appearance:auto; accent-color:rgb(var(--v-theme-primary)); flex:none; }
+.parameter-attachment-row span { flex:1; min-width:0; display:grid; }
+.parameter-attachment-row strong,.parameter-attachment-row span small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.parameter-attachment-row small,.parameter-attachment-actions small,.parameter-attachment-empty { color:var(--rr-muted); }
+.parameter-attachment-empty { padding:8px; margin:0; }
+.parameter-attachment-actions { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; }
 .workspace-tools { position:absolute; z-index:6; left:16px; top:50%; transform:translateY(-50%); display:grid; gap:4px; padding:6px; border:1px solid var(--rr-border); border-radius:24px; background:var(--rr-surface); }
 .workspace-tools button { width:36px; height:40px; border-radius:18px; color:var(--rr-text); }
 .composer :deep(.v-field__input) { font-size:13px; line-height:1.7; }
