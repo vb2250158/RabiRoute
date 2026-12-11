@@ -307,6 +307,8 @@ function setupAgentList() {
 
 const TRANSFER_MS = 820;
 const MESSAGE_MS = 1150;
+const LOOP_RESULT_MS = 2800;
+const LOOP_VISIBLE_RATIO = .45;
 const SCENARIO_STEP_MS = 2300;
 const scenarioTabs = [...document.querySelectorAll("[data-scenario]")];
 const scenarioPanels = [...document.querySelectorAll("[data-panel]")];
@@ -325,7 +327,8 @@ let scenarioStep = -1;
 let scenarioTimer = null;
 let scenarioDeadline = 0;
 let scenarioRemaining = 0;
-let scenarioIntroObserver;
+let scenarioLoopInView = false;
+let scenarioResumeOnView = false;
 
 function renderScenarioPlayback() {
   const { demo, messages, cards, tracks, steps } = scenarioScenes[scenarioIndex];
@@ -365,17 +368,40 @@ function advanceScenario() {
   scenarioTimer = null;
   scenarioStep += 1;
   const { demo, tracks, steps } = scenarioScenes[scenarioIndex];
+  const loop = scenarioIndex === 0 && !reducedMotion.matches;
+  if (loop && scenarioStep === steps) scenarioStep = 0;
+
   if (scenarioStep < steps) {
     const transfer = tracks.some(track => Number(track.dataset.send) === scenarioStep || Number(track.dataset.return) === scenarioStep);
-    scenarioRemaining = transfer ? TRANSFER_MS : demo ? MESSAGE_MS : SCENARIO_STEP_MS;
+    if (loop && scenarioStep === steps - 1) scenarioRemaining = LOOP_RESULT_MS;
+    else scenarioRemaining = transfer ? TRANSFER_MS : demo ? MESSAGE_MS : SCENARIO_STEP_MS;
     scheduleScenarioPlayback();
   }
   renderScenarioPlayback();
 }
 
+function syncScenarioLoop() {
+  if (scenarioIndex !== 0 || reducedMotion.matches) return;
+  if (!scenarioLoopInView || document.hidden) {
+    if (scenarioTimer !== null) {
+      scenarioResumeOnView = true;
+      stopScenarioPlayback();
+      renderScenarioPlayback();
+    }
+    return;
+  }
+  if (scenarioResumeOnView) {
+    scenarioResumeOnView = false;
+    scheduleScenarioPlayback();
+    renderScenarioPlayback();
+  } else if (scenarioStep === -1) {
+    advanceScenario();
+  }
+}
+
 function selectScenario(index) {
   if (index === scenarioIndex) return;
-  scenarioIntroObserver?.disconnect();
+  scenarioResumeOnView = false;
   stopScenarioPlayback();
   scenarioTabs[scenarioIndex].setAttribute("aria-selected", "false");
   scenarioTabs[scenarioIndex].tabIndex = -1;
@@ -387,6 +413,7 @@ function selectScenario(index) {
   scenarioTabs[index].tabIndex = 0;
   scenarioPanels[index].hidden = false;
   renderScenarioPlayback();
+  syncScenarioLoop();
 }
 
 function setupScenarios() {
@@ -410,7 +437,7 @@ function setupScenarios() {
 
   scenarioPlay.hidden = false;
   scenarioPlay.addEventListener("click", () => {
-    scenarioIntroObserver?.disconnect();
+    scenarioResumeOnView = false;
     if (scenarioTimer !== null) {
       stopScenarioPlayback();
       renderScenarioPlayback();
@@ -424,21 +451,24 @@ function setupScenarios() {
   });
 
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden && scenarioTimer !== null) {
+    if (scenarioIndex === 0 && !reducedMotion.matches) {
+      syncScenarioLoop();
+    } else if (document.hidden && scenarioTimer !== null) {
       stopScenarioPlayback();
       renderScenarioPlayback();
     }
   });
-  scenarioIntroObserver = new IntersectionObserver(([entry]) => {
-    if (entry.intersectionRatio < .45 || document.hidden || reducedMotion.matches) return;
-    scenarioIntroObserver.disconnect();
-    advanceScenario();
-  }, { threshold: .45 });
-  scenarioIntroObserver.observe(scenarioScenes[0].demo);
+  new IntersectionObserver(([entry]) => {
+    scenarioLoopInView = entry.intersectionRatio >= LOOP_VISIBLE_RATIO;
+    syncScenarioLoop();
+  }, { threshold: LOOP_VISIBLE_RATIO }).observe(scenarioScenes[0].demo);
 
   reducedMotion.addEventListener("change", () => {
-    if (!reducedMotion.matches) return;
-    scenarioIntroObserver.disconnect();
+    if (!reducedMotion.matches) {
+      syncScenarioLoop();
+      return;
+    }
+    scenarioResumeOnView = false;
     stopScenarioPlayback();
     scenarioStep = -1;
     renderScenarioPlayback();

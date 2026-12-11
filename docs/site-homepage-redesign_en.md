@@ -13,7 +13,7 @@ The [website](https://rabiroute.cottongame.com/) introduces common RabiRoute tas
 | Agent to agent | Codex hands a review to an existing DSH session, and DSH sends the result back to the original task. |
 | Build a workflow | Add a change list to the Workbench canvas, generate release notes with a text node, and preview the draft. |
 
-The first conversation demo plays once as it enters the viewport. It can also be paused, resumed or replayed. Matching chat bubbles and moving signals show delivery and replies in the three chat demos. Reduced-motion mode displays the complete conversation. All demos use sample content and link to the relevant guides.
+The first conversation demo loops while visible and holds the full replies at the end of each round. It pauses out of view or in a background tab and resumes on return. Visitors can also pause and resume it manually. Matching chat bubbles and moving signals show delivery and replies in the three chat demos. Reduced-motion mode displays the complete conversation. All demos use sample content and link to the relevant guides.
 
 The hero first shows a still image. When motion is enabled, a WebP animation plays for about 4.5 seconds after the hero comes into view, then returns to the still image. Scrolling away, hiding the browser tab, or enabling reduced motion restores the still image. The same image is used for link previews. See [`hero-motion.js`](../site/hero-motion.js) and [`vite.config.ts`](../site/vite.config.ts).
 
