@@ -20,6 +20,12 @@ Maintain the implementation in `src/plugins/<stable package ID>/`. The `rabi.plu
 
 Register providers through the SDK and declare workers and Web renderers where applicable. Verify Manager, Gateway, and Web adoption independently. Upgrade under the existing instance ID and settings. Stop admitting work before draining accepted operations and releasing resources. External applications own their own startup and shutdown. The plugin cleans up its own CLI children and workers. Exclusive resources wait for the original instance to retire. Verify independent initialization before enabling it. [Host boundaries](host-plugin-boundaries_en.md) · [Plugin lifecycle](plugin-publication-lifecycle_en.md) · [Independent builds](plugin-source-layout_en.md)
 
+## Adding an Agent connector and configuring the primary Agent
+
+- In a role's Message Connectors, select a device and its Agent. Selecting the Agent adds the connector and saves its device and instance in one step. Its card shows installation, sign-in, or connectivity status.
+- When the user selects a primary Agent in Basic Info, check the role's saved binding against that Agent's native requirements. Apply the selection directly if its configuration is ready. If required settings are missing, open Primary Agent Configuration and apply the selection after it is saved. Closing the dialog keeps the previous primary Agent.
+- Store the native session and execution directory with the binding that uses them. Primary Agent Configuration shows only the fields the provider needs or supports. Explicit deliveries, plans, and tasks choose their own session where applicable. Adding or browsing a connector and choosing a primary Agent do not create sessions or send messages.
+
 ## Delivery to an existing binding
 
 1. Use the stable identities for the source device, Agent instance, and complete native session ID, as applicable. Names are for display or an explicitly supported lookup. Validate workspaces against the native contract. For Codex, the full task ID addresses the original Desktop task; the Route's execution directory may differ from the task's remembered default. For workspace-bound providers, validate native workspace ownership.
@@ -36,6 +42,8 @@ Preserve both the RabiRoute and native authorization boundaries. Each owner prot
 
 ## Capabilities, discovery, and UI
 
+The Agent Services capability table reads active `agent-adapter` registrations from `GET /api/plugins/catalog?host=web`. Each adapter declares `agentServices` in its own `agent-adapter.json` and publishes it with its Manager provider as `manifest.capabilities.agentServices`. The keys are `listSessions`, `readMessageHistory`, `sendMessages`, `viewSubagents`, and `usageStatistics`. Set a key to `true` when the feature is integrated into Agent Services. Usage additionally requires the usage module and collected records. Feature requests still reach their native owners through the [unified Agent API](unified-agent-api_en.md).
+
 - Derive supported behavior from active registration and the native owner. See the [Agent capability type](../src/shared/agentAdapterCapabilities.ts). Verify `managedTasks.agentThreads`, plan and memory tasks, hooks, attachments, and receipt recovery independently. `nativeThreadOperations` denotes the provider's native thread operation. `sessionOperations` denotes the shared list/read/send contract, with creation and receipt observation when declared. A single HTTP acknowledgement does not establish recoverable history.
 - Use the [unified Agent API](unified-agent-api_en.md) to discover, describe, and call actual operations. External clients resolve the current Manager through the Host or READY report and verify its identity with `/meta`. Register the schema, `discovery`, and parameter sources with the native handler. Host hooks and enhancements cover internal events, tool injection, permission enforcement, or UI. Plans, memory, and routing use the shared owners.
 - Expose installation, sign-in, projects, sessions, health, and repair as supported. Scans provide bounded discovery. Aggregation reports each provider's result separately. Reuse observations scoped to the Route, Agent instance, and owner; initial need, target changes, explicit refresh, or paging can request a scan. Typing, blur, save, and polling must avoid repeated full scans or implicit sign-in, creation, or message delivery.
@@ -51,7 +59,7 @@ Preserve both the RabiRoute and native authorization boundaries. Each owner prot
 
 | Where applicable | Acceptance evidence |
 | --- | --- |
-| Registration and configuration | Read back the catalog, instance and saved fields. A missing or inactive package or a single-provider failure preserves the existing binding. Test existing data. |
+| Registration and configuration | Selecting an Agent adds its connector in one step. Choosing an unconfigured primary Agent opens configuration, a ready binding switches directly, and closing the dialog keeps the previous primary Agent. Read back the catalog, instance, and saved fields. Verify missing packages, inactive instances, and existing data. |
 | Delivery and continuation | Verify the native target, input, accepted/completed stage, and original identifier through the real entry. Use two distinct test messages to verify continuation in the same session. Cover unavailable owners, incorrect instances, bad IDs, timeouts, and recovery. |
 | Session listing or creation | Check paging, filtering, duplicates, and path semantics. Exercise concurrent saves, first delivery failure, and retry. Keep reading and browsing side-effect free. |
 | Desktop, hooks, permissions, or enhancements | Verify the actual owner, visible events, and tool permissions. Confirm the native host and RabiRoute can start on their own. Accept baseline and enhancements separately. |

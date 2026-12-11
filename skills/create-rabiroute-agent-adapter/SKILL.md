@@ -22,6 +22,8 @@ description: 新增、改造或评审 RabiRoute Agent 端。核对原生会话�
 
 用户输入、浏览或探测不创建会话、不投递。按原生合同解析精确目标，支持创建时沿用共享预留和同号恢复。对已绑定会话避免全量拉取，取消或超时按原阶段核查。记录共享请求 ID 与该端原生回执，按实际证据区分启动、提交、完成和待查。
 
+按 [添加与主控配置](../../docs/agent-adapter-standard-requirements.md#添加-agent-端与主控-agent-配置) 实现界面。选中连接即添加。只有选择尚缺必需设置的主控 Agent 时才自动打开配置，已有配置直接切换。
+
 Agent 的工具、模型、权限和执行生命周期由原生 owner 管理。Rabi 持有路由、计划、记忆等共享状态和业务策略。插件按实际归属清理自身工作，在途请求保留原租约。 [宿主边界](../../docs/host-plugin-boundaries.md#agent-会话与桌面连接器) · [投递合同](../../docs/rabi-agent-interfaces.md)
 
 ## 验收

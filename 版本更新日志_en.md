@@ -54,6 +54,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - The first-install prompt explains message connectors, Agents, sessions, Routes and RabiLink. After checking prerequisites, the Agent guides and verifies local sessions, chat platforms, phone messaging, schedules, cross-computer sessions or computer control.
 
+- Clarified Agent connector setup and primary session binding requirements and acceptance checks.
+
 ## 0.15.195 - 2026-12-11
 
 - Workbench 0.2.200 reconciles interrupted executions at startup and before a new submission. When Windows confirms the original Host job is gone, Workbench can release resources held by local commands and CLI runs even if the process lease never made it to disk. Startup clears incomplete lock writes, and external execution still uses its original receipt.

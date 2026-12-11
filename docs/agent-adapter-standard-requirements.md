@@ -20,6 +20,12 @@
 
 通过 SDK 注册原生 provider、按需声明 worker 和 Web renderer。Manager、Gateway 和 Web 分别核对实际发布。插件升级沿用实例 ID 和已有配置，停止接收新请求后处理已受理请求并释放资源。外部软件的启动和退出继续由其自身管理。由本包启动的 CLI 子进程和 worker 由本包清理。独占资源须等原实例退出，独立初始化需要实测依据。 [宿主边界](host-plugin-boundaries.md#agent-会话与桌面连接器) · [插件生命周期](plugin-publication-lifecycle.md) · [单包构建](plugin-source-layout.md#版本与构建)
 
+## 添加 Agent 端与主控 Agent 配置
+
+- 在角色的「消息连接器」中选择「设备 → Agent 端」，选中即添加，并保存该连接的设备和 Agent 实例。添加只需这一步。安装、登录或服务连通状态显示在连接卡片上。
+- 在「基础资料」选择主控 Agent 时，按该端的原生要求检查本角色已保存的绑定。已有可用配置时直接切换。缺少必需设置时自动打开「主控 Agent 配置」，保存成功后切换。关闭弹窗保留原主控 Agent。
+- 原生会话和执行工作目录归使用它们的绑定保存。主控 Agent 配置仅展示该端实际需要或支持的字段。其他明确指定会话的投递、计划和任务在自己的入口选目标。添加、浏览连接和选择主控 Agent 都不创建会话或发送消息。
+
 ## 已绑定会话的投递路径
 
 1. 在本端可见的范围内用稳定身份锁定来源设备、Agent 实例和完整原生会话 ID。名称用于显示或明确支持的查找；工作目录按原生合同校验。Codex 用完整任务 ID 定位原 Desktop 任务，Route 的执行目录可区别于任务保存的默认目录。固定工作区的端按原生归属校验。
@@ -36,6 +42,8 @@
 
 ## 能力、发现与界面
 
+Agent 服务能力表读取 `GET /api/plugins/catalog?host=web` 中已启用适配器的 `agent-adapter` 注册记录。各适配器在自己的 `agent-adapter.json` 声明 `agentServices`，由其 Manager 入口随原 provider 发布到 `manifest.capabilities.agentServices`。键为 `listSessions`、`readMessageHistory`、`sendMessages`、`viewSubagents`、`usageStatistics`。仅把已接入 Agent 服务页面的功能设为 `true`。用量统计还依赖用量模块及实际采集记录。操作仍沿 [统一 Agent API](unified-agent-api.md) 路由到各自的原生拥有者。
+
 - 能力从真实注册与 owner 行为取得。持久化模型见 [Agent 能力类型](../src/shared/agentAdapterCapabilities.ts)。`managedTasks.agentThreads`、计划或记忆任务、Hook、附件、回执恢复分别验证。`nativeThreadOperations` 表示原 provider 提供原生线程操作；`sessionOperations` 对应共享线程 API 的 list/read/send 合同，按声明扩展创建或回执观察。一次 HTTP 受理不能证明存在可恢复历史。
 - 读取 [统一 Agent API](unified-agent-api.md) 发现、描述和调用实际业务接口。外部客户端从 Host/READY 动态发现当前 Manager 并用 `/meta` 核对身份。新增公共原生操作随本端 handler 注册 Schema、`discovery` 和参数来源。宿主 Hook 或增强只补本端内部事件、工具注入、权限执行和界面，计划、记忆与路由复用公共真源。
 - 按本包实际支持提供安装、登录、项目、会话、健康及排障。扫描是有界的发现操作，聚合按端返回成功与失败。Web 优先复用对应 Route、Agent 实例与 owner 的扫描结果；首次需要、目标变化、显式刷新或分页可触发。输入、失焦、保存和定时轮询不能反复触发全量扫描，也不能顺带登录、创建会话或发送正文。
@@ -51,7 +59,7 @@
 
 | 适用范围 | 应核对的证据 |
 | --- | --- |
-| 通用注册与配置 | 目录、实例与配置回读；缺包、停用或单端故障时原绑定保留；兼容已有数据。 |
+| 通用注册与配置 | 选中 Agent 端一步添加。选择未配置的主控 Agent 自动打开配置，已有绑定直接切换，关闭弹窗保留原主控 Agent。回读目录、实例和保存字段；验证缺包、停用及旧数据。 |
 | 投递、续接 | 从实际入口验证原生目标、输入、受理或完成和原编号。用两个可区分的测试输入证明续接留在同一会话；覆盖离线、错误实例、无效 ID、超时和恢复。 |
 | 会话列表或创建 | 分页、过滤、重名和路径语义；并发保存、首次投递失败和重试；读取或浏览保持只读。 |
 | Desktop、Hook、权限或增强 | 验证真实 owner、可见事件和工具权限；宿主与 RabiRoute 可按各自生命周期启动；基础能力与增强分别验收。 |
