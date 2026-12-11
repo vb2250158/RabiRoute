@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- WebGUI buttons and tabs preserve label capitalization, including the primary Agent configuration button.
+
 - Role services now appears directly above Message services in the WebGUI sidebar.
 
 - RabiLink Mobile (Android 0.3.111-dev and iOS 0.1.2 build 11) opens the chat toolbox with a 20-pixel paperclip icon.

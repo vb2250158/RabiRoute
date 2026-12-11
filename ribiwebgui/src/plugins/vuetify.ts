@@ -30,7 +30,7 @@ export const vuetify = createVuetify({
   defaults: {
     VBtn: {
       rounded: "lg",
-      textTransform: "none"
+      class: "text-none"
     },
     VCard: {
       rounded: "lg"

@@ -488,11 +488,6 @@
   to { transform: translateX(100%); }
 }
 
-.agent-services-toolbar #agent-services-tab-sessions,
-.agent-services-toolbar .agent-capabilities-trigger {
-  text-transform: none;
-}
-
 /* ---------- Narrow screens ---------- */
 @media (max-width: 720px) {
   .page-bar { gap: 8px; padding: 16px 16px 8px; min-height: 80px; }
