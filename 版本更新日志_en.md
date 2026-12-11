@@ -8,7 +8,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
-- Adds the Doubao CLI Agent (`io.rabiroute.agent.doubao-cli` 0.1.1). After signing in, select a Doubao work task and a local working directory under Add Agent to send text to the existing session.
+- Adds the Doubao CLI Agent (`io.rabiroute.agent.doubao-cli` 0.1.2). After signing in, select a Doubao work task and a local working directory under Add Agent to send text to the existing session.
 
 - Core Management (`io.rabiroute.manager.core` 0.1.161) brings device controls and connectivity settings together under **Device Connectivity**. It opens the device list by default, and existing links still open the relevant tab.
 

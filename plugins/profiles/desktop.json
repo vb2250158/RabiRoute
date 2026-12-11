@@ -393,7 +393,7 @@
     {
       "id": "agent:doubao-cli",
       "package": "io.rabiroute.agent.doubao-cli",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "enabled": true,
       "config": {},
       "grants": []

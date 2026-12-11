@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "io.rabiroute.agent.doubao-cli",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "displayName": "豆包 CLI",
   "description": "通过豆包官方 CLI 续接已绑定的工作任务。",
   "icon": "mdi-console-line",
