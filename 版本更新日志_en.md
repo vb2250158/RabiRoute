@@ -12,14 +12,6 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - The first-install prompt explains message connectors, Agents, sessions, Routes and RabiLink. After checking prerequisites, the Agent guides and verifies local sessions, chat platforms, phone messaging, schedules, cross-computer sessions or computer control.
 
-## 0.15.193 - 2026-12-11
-
-- Add Agent in Message Connectors uses a searchable two-level picker. Choose a device on the left and an Agent on the right (`io.rabiroute.manager.message-adapter-control` 0.1.36).
-
-- Agent labels use the official product names. OpenCode (`io.rabiroute.agent.opencode` 0.1.1), GitHub Copilot CLI (`io.rabiroute.agent.copilot-cli` 0.1.6), Cursor Agent CLI (`io.rabiroute.agent.cursor-cli` 0.1.1), CodeBuddy Code (`io.rabiroute.agent.codebuddy` 0.1.1), Claude Code (`io.rabiroute.agent.claude-code` 0.1.1), TRAE (`io.rabiroute.agent.trae` 0.1.1), and Windsurf (`io.rabiroute.agent.windsurf` 0.1.1).
-
-- Persona (`io.rabiroute.manager.persona` 0.1.125) updates the shared two-level Agent picker and groups consecutive Agent-to-Agent messages sent by the same task less than five minutes apart. The first message shows the avatar and task name, and each message keeps its own details.
-
 ## 0.15.192 - 2026-12-10
 
 - Log Diagnostics 0.1.22 moves Message history to its own tab under Log Diagnostics. Existing message history links still work.
