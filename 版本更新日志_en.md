@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Message Connectors (`io.rabiroute.manager.message-adapter-control` 0.1.38 and `io.rabiroute.manager.persona` 0.1.127) opens centered dialogs to add Agents and message endpoints. Both support search, with Agents organized by device and message endpoints grouped by purpose.
+
 - Workbench (`io.rabiroute.manager.video` 0.2.208) uses a 54-pixel canvas dot grid with softer dots.
 
 - Workbench (`io.rabiroute.manager.video` 0.2.206) accepts per-run parameters in the Run dialog. Direct runs queue on the current canvas and display progress there. Independent runs create dated private copies that can execute in parallel. Agents use the same entry point, and sub-canvas nodes run independently by default.

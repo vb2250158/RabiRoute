@@ -6,6 +6,8 @@ Use Role configuration → Message connectors to add, enable, disable, and check
 
 Use the DSH card's gear under Message connectors to manage the service address and authorization. Primary Agent settings use that connection to read sessions and models.
 
+Select Add message endpoint or Add Agent to open the picker. Browse message endpoints by purpose or search by name or purpose. Browse Agents by device or search by device or Agent name. Selecting a connector opens its connection settings.
+
 Agent plugins can publish connection controls in `route.adapters.agent-connection-settings`. Message connectors match the controls by Agent type and published instance.
 
 This built-in Manager plugin uses the original scan service and message-adapter probes through `host.manager.message-adapter-control@1`, and provides `manager.message-adapter-control@1`. Page and navigation entries remain plugin contributions.

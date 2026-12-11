@@ -38,7 +38,7 @@
     {
       "id": "manager:persona",
       "package": "io.rabiroute.manager.persona",
-      "version": "0.1.126",
+      "version": "0.1.127",
       "enabled": true,
       "config": {},
       "grants": []
@@ -154,7 +154,7 @@
     {
       "id": "manager:message-adapter-control",
       "package": "io.rabiroute.manager.message-adapter-control",
-      "version": "0.1.37",
+      "version": "0.1.38",
       "enabled": true,
       "config": {},
       "grants": []

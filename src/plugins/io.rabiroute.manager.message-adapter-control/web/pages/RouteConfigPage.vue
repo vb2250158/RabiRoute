@@ -369,6 +369,17 @@ const endpointCards = computed(() => messageEndpointGroups(
   addedAdapters.value.filter(type => !isNonMessageEndpoint(type))
 ).flatMap(group => group.choices));
 const availableEndpoints = computed(() => endpointCatalog.value.filter(item => !addedAdapters.value.includes(item.type)));
+const endpointPickerOpen = ref(false);
+const endpointPickerQuery = ref("");
+const endpointPickerSearch = ref<{ focus: () => void }>();
+let pendingEndpoint: MessageEndpointType | undefined;
+const endpointPickerGroups = computed(() => {
+  const query = endpointPickerQuery.value.trim().toLocaleLowerCase();
+  return messageEndpointGroups(availableEndpoints.value.filter(item =>
+    [item.type, translateText(item.title), translateText(item.group.title)]
+      .some(value => value.toLocaleLowerCase().includes(query))
+  ), []);
+});
 const openEndpoint = computed(() => endpointCards.value.find(card => card.type === openEndpointType.value)
   ?? endpointCatalog.value.find(item => item.type === openEndpointType.value));
 // These login flows require the route and its runtime instance before they can start.
@@ -673,6 +684,17 @@ async function openEndpointSetup(type: MessageEndpointType): Promise<void> {
   addingEndpoint.value = type;
   openEndpointType.value = type;
   if (endpointNeedsRouteForLogin.value || type === "xiaomiHome") await connectEndpoint(type);
+}
+
+function chooseEndpoint(type: MessageEndpointType) {
+  pendingEndpoint = type;
+  endpointPickerOpen.value = false;
+}
+
+function applyPendingEndpoint() {
+  const type = pendingEndpoint;
+  pendingEndpoint = undefined;
+  if (type !== undefined) void openEndpointSetup(type);
 }
 
 async function resumeXiaomiActivation(): Promise<void> {
@@ -1754,18 +1776,36 @@ if (!primaryOnly.value) {
           <div>
             <div class="section-title">消息端</div>
           </div>
-          <v-menu location="bottom end">
-            <template #activator="{ props: menuProps }">
-              <v-btn v-bind="menuProps" variant="tonal" size="small" prepend-icon="mdi-plus"
-                :disabled="store.saving || availableEndpoints.length === 0">添加消息端</v-btn>
+          <v-dialog v-model="endpointPickerOpen" max-width="960" :aria-label="translateText('添加消息端')"
+            @after-enter="endpointPickerSearch?.focus()" @after-leave="applyPendingEndpoint">
+            <template #activator="{ props: dialogProps }">
+              <v-btn v-bind="dialogProps" variant="tonal" size="small" prepend-icon="mdi-plus"
+                :disabled="store.saving || availableEndpoints.length === 0"
+                @click="endpointPickerQuery = ''; pendingEndpoint = undefined">{{ translateText('添加消息端') }}</v-btn>
             </template>
-            <v-list density="compact">
-              <v-list-item v-for="item in availableEndpoints" :key="item.type" :title="item.title"
-                @click="openEndpointSetup(item.type)">
-                <template #prepend><MessageConnectorIcon :endpoint="item.type" :fallback="item.icon" :size="28" class="me-3" /></template>
-              </v-list-item>
-            </v-list>
-          </v-menu>
+            <v-card class="endpoint-picker-dialog">
+              <v-card-title class="d-flex align-center justify-space-between">
+                <span>{{ translateText('添加消息端') }}</span>
+                <v-btn icon="mdi-close" variant="text" density="comfortable" :aria-label="translateText('关闭')" @click="endpointPickerOpen = false" />
+              </v-card-title>
+              <v-text-field ref="endpointPickerSearch" v-model="endpointPickerQuery" autofocus prepend-inner-icon="mdi-magnify"
+                :label="translateText('搜索消息端')" density="compact" variant="outlined" hide-details class="ma-3" />
+              <v-card-text class="endpoint-picker-results">
+                <v-list v-if="endpointPickerGroups.length" class="pa-0">
+                  <template v-for="group in endpointPickerGroups" :key="group.title">
+                    <v-list-subheader>{{ translateText(group.title) }}</v-list-subheader>
+                    <div class="endpoint-picker-options">
+                      <v-list-item v-for="item in group.choices" :key="item.type" :title="translateText(item.title)"
+                        :disabled="store.saving" @click="chooseEndpoint(item.type)">
+                        <template #prepend><MessageConnectorIcon :endpoint="item.type" :fallback="item.icon" :size="28" class="me-3" /></template>
+                      </v-list-item>
+                    </div>
+                  </template>
+                </v-list>
+                <p v-else role="status" class="text-body-2 text-medium-emphasis">{{ translateText('没有匹配的消息端') }}</p>
+              </v-card-text>
+            </v-card>
+          </v-dialog>
         </div>
 
         <div class="message-endpoint-grid">
@@ -1835,7 +1875,8 @@ if (!primaryOnly.value) {
           <div class="section-title">Agent 端</div>
           <AutomationDeviceAgentPicker
             :devices="addAgentDevices" :agents="addAgentItems" :loading="lanAgentLoading"
-            :device-label="translateText('设备')" @open="refreshLanAgentNodes" @update:model-value="openAgentSetup">
+            :device-label="translateText('设备')" :dialog-title="translateText('添加 Agent')"
+            @open="refreshLanAgentNodes" @update:model-value="openAgentSetup">
             <template #activator="{ props }">
               <v-btn
                 v-bind="props"
@@ -2446,6 +2487,20 @@ if (!primaryOnly.value) {
 </template>
 
 <style scoped>
+.endpoint-picker-dialog { max-height: min(680px, calc(100dvh - 48px)); }
+.endpoint-picker-dialog .v-text-field { flex: 0 0 auto; }
+.endpoint-picker-dialog .endpoint-picker-results { overflow-y: auto; padding: 0 12px 12px; }
+.endpoint-picker-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px 8px;
+}
+@media (max-width: 760px) {
+  .endpoint-picker-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 540px) {
+  .endpoint-picker-options { grid-template-columns: minmax(0, 1fr); }
+}
 .primary-agent-profile {
   padding-block-start: 16px;
   border-block-start: 1px solid var(--rr-border);

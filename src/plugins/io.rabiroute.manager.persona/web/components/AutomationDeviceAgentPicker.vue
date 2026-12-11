@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, resolveComponent } from "vue";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 
 const props = defineProps<{
@@ -8,12 +8,17 @@ const props = defineProps<{
   modelValue?: string;
   loading?: boolean;
   deviceLabel?: string;
+  dialogTitle?: string;
 }>();
 const emit = defineEmits<{ "update:modelValue": [id: string]; open: [] }>();
 const { t } = useI18n();
 const open = ref(false);
 const query = ref("");
 const device = ref("");
+const searchField = ref<{ focus: () => void }>();
+const dialog = resolveComponent("VDialog");
+const menu = resolveComponent("VMenu");
+let pendingAgent: string | undefined;
 const selected = computed(() => props.agents.find(agent => agent.id === props.modelValue));
 const label = computed(() => {
   if (!selected.value) return t("选择设备和 Agent 端");
@@ -32,19 +37,31 @@ const visibleAgents = computed(() => props.agents.filter(agent => agent.device =
 function toggle(value: boolean) {
   open.value = value;
   if (value) {
+    pendingAgent = undefined;
     query.value = "";
     device.value = selected.value?.device ?? props.devices[0]?.value ?? "";
     emit("open");
   }
 }
 function choose(id: string) {
-  emit("update:modelValue", id);
+  if (props.dialogTitle) pendingAgent = id;
+  else emit("update:modelValue", id);
   toggle(false);
+}
+
+function applyPendingAgent() {
+  const id = pendingAgent;
+  pendingAgent = undefined;
+  if (id !== undefined) emit("update:modelValue", id);
 }
 </script>
 
 <template>
-  <v-menu :model-value="open" :close-on-content-click="false" :location="$slots.activator ? 'bottom end' : 'bottom start'" :offset="4" @update:model-value="toggle">
+  <component :is="dialogTitle ? dialog : menu" :model-value="open"
+    v-bind="dialogTitle
+      ? { maxWidth: 960, 'aria-label': dialogTitle }
+      : { closeOnContentClick: false, location: $slots.activator ? 'bottom end' : 'bottom start', offset: 4 }"
+    @update:model-value="toggle" @after-enter="searchField?.focus()" @after-leave="applyPendingAgent">
     <template #activator="{ props: menuProps }">
       <slot name="activator" :props="menuProps">
         <v-btn v-bind="menuProps" class="agent-picker-trigger text-none" block variant="outlined" append-icon="mdi-menu-down">
@@ -52,8 +69,12 @@ function choose(id: string) {
         </v-btn>
       </slot>
     </template>
-    <v-card class="agent-picker-panel" @keydown.esc.stop.prevent="toggle(false)">
-      <v-text-field v-model="query" autofocus prepend-inner-icon="mdi-magnify" :label="t('搜索设备或 Agent 端')"
+    <v-card class="agent-picker-panel" :class="{ 'agent-picker-dialog': dialogTitle }" @keydown.esc.stop.prevent="toggle(false)">
+      <v-card-title v-if="dialogTitle" class="d-flex align-center justify-space-between">
+        <span>{{ dialogTitle }}</span>
+        <v-btn icon="mdi-close" variant="text" density="comfortable" :aria-label="t('关闭')" @click="toggle(false)" />
+      </v-card-title>
+      <v-text-field ref="searchField" v-model="query" autofocus prepend-inner-icon="mdi-magnify" :label="t('搜索设备或 Agent 端')"
         density="compact" variant="outlined" hide-details class="ma-3" />
       <div class="agent-picker-columns">
         <v-list :aria-label="deviceLabel ?? t('接收设备')" density="compact">
@@ -63,17 +84,19 @@ function choose(id: string) {
         </v-list>
         <v-list :key="activeDevice?.value" :aria-label="t('Agent 端')" density="compact">
           <v-list-subheader>{{ t('Agent 端') }}</v-list-subheader>
-          <v-list-item v-for="agent in visibleAgents" :key="agent.id" :title="agent.title" :subtitle="agent.subtitle"
-            :active="agent.id === modelValue" @click="choose(agent.id)">
-            <template v-if="$slots['agent-prepend']" #prepend><slot name="agent-prepend" :agent="agent" /></template>
-          </v-list-item>
+          <div class="agent-picker-options">
+            <v-list-item v-for="agent in visibleAgents" :key="agent.id" :title="agent.title" :subtitle="agent.subtitle"
+              :active="agent.id === modelValue" @click="choose(agent.id)">
+              <template v-if="$slots['agent-prepend']" #prepend><slot name="agent-prepend" :agent="agent" /></template>
+            </v-list-item>
+          </div>
           <v-progress-linear v-if="loading && !visibleAgents.length" indeterminate />
           <v-list-item v-else-if="!visibleAgents.length" :title="t('没有匹配的 Agent 端')" />
         </v-list>
       </div>
-      <slot name="footer" />
+      <div v-if="$slots.footer" class="agent-picker-footer"><slot name="footer" /></div>
     </v-card>
-  </v-menu>
+  </component>
 </template>
 
 <style scoped>
@@ -83,9 +106,39 @@ function choose(id: string) {
 .agent-picker-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .agent-picker-columns > * { max-height: min(320px, 32vh); overflow-y: auto; }
 .agent-picker-columns > :last-child { border-inline-start: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
+.agent-picker-options { display: contents; }
+.agent-picker-dialog {
+  width: 100%;
+  height: min(680px, calc(100dvh - 48px));
+  display: flex;
+  flex-direction: column;
+}
+.agent-picker-dialog .v-text-field { flex: 0 0 auto; }
+.agent-picker-dialog .agent-picker-columns {
+  flex: 1 1 auto;
+  min-height: 0;
+  grid-template-columns: minmax(160px, 24%) minmax(0, 1fr);
+}
+.agent-picker-dialog .agent-picker-columns > * { max-height: none; min-height: 0; }
+.agent-picker-dialog .agent-picker-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 8px;
+  padding-inline: 8px;
+}
+.agent-picker-dialog .agent-picker-options :deep(.v-list-item) { min-height: 48px; }
+.agent-picker-dialog .agent-picker-footer { max-height: 28%; overflow: auto; }
+@media (max-width: 760px) {
+  .agent-picker-dialog .agent-picker-options { grid-template-columns: minmax(0, 1fr); }
+}
 @media (max-width: 540px) {
   .agent-picker-columns { grid-template-columns: minmax(0, 1fr); }
   .agent-picker-columns > * { max-height: min(184px, 24vh); }
   .agent-picker-columns > :last-child { border-inline-start: 0; border-block-start: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
+  .agent-picker-dialog .agent-picker-columns {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, max-content) minmax(0, 1fr);
+  }
+  .agent-picker-dialog .agent-picker-columns > :first-child { max-height: min(144px, 24dvh); }
 }
 </style>

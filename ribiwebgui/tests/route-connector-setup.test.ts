@@ -95,7 +95,14 @@ test("a new Xiaomi endpoint only joins the route if its setup is still open and 
 
 test("message endpoint setup stages membership, and a switch preserves configuration", async t => {
   const { model, route, saves } = fixture(t);
-  await model.openEndpointSetup("webhook");
+  model.endpointPickerOpen.value = true;
+  model.endpointPickerQuery.value = "WEBHOOK";
+  assert.equal(model.endpointPickerGroups.value.length, 1);
+  assert.equal(model.endpointPickerGroups.value[0].choices[0].type, "webhook");
+  model.chooseEndpoint("webhook");
+  assert.equal(model.endpointPickerOpen.value, false);
+  assert.equal(model.openEndpoint.value, undefined);
+  model.applyPendingEndpoint();
   assert.equal(model.openEndpoint.value.type, "webhook");
   assert.equal(route.messageAdapters?.includes("webhook"), false);
   model.closeEndpoint();
@@ -133,14 +140,14 @@ test("Agent setup previews the candidate and only adds it on confirmation", asyn
   const { model, route, saves } = fixture(t);
   const candidate = model.availableAgentsToAdd.value.find((entry: { type: string }) => entry.type === "dsh");
   assert.ok(candidate);
-  model.openAgentSetup(candidate);
+  model.openAgentSetup(candidate.key);
   assert.equal(model.agentSettingsTarget.value, "local:dsh");
   assert.equal(model.localAgentSettingsItems.value.some((entry: { type: string }) => entry.type === "dsh"), true);
   assert.deepEqual([...route.agentAdapters!], ["codex"]);
   model.closeAgentSettings();
   assert.equal(saves.length, 0);
 
-  model.openAgentSetup(candidate);
+  model.openAgentSetup(candidate.key);
   await model.saveAgentSettings();
   assert.equal(model.agentSettingsTarget.value, undefined);
   assert.deepEqual(saves[0]?.agentAdapters, ["codex", "dsh"]);

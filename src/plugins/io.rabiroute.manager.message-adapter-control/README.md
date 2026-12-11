@@ -6,6 +6,8 @@
 
 在「消息连接器」打开 DSH 卡片的齿轮，即可管理服务地址和授权。主控 Agent 配置使用这条连接读取会话和模型。
 
+点击「添加消息端」或「添加 Agent」打开选择弹窗。消息端按用途分组，可搜索名称或用途。Agent 端可按设备浏览，也可搜索设备或 Agent 名称。选中后进入连接配置。
+
 Agent 插件可通过 `route.adapters.agent-connection-settings` 提供连接控件。消息连接器按 Agent 类型和发布实例匹配控件。
 
 内置 Manager 插件，通过 `host.manager.message-adapter-control@1` 使用原扫描服务与消息端探针，提供 `manager.message-adapter-control@1`。页面和导航继续通过插件贡献注册。
