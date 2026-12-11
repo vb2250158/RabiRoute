@@ -2,11 +2,14 @@
 
 # 安装更新规范
 
-在要安装或更新 Rabi 的电脑上，新开一个 Agent 会话，说这一句即可：
+在目标电脑上打开你平时用的 Agent，将对应的一句发给它。
 
-> 看看远端仓库的安装更新规范，更新一下 Rabi。
+- **首次使用**。请先读完 https://github.com/vb2250158/RabiRoute/blob/main/docs/agent-install-prompt.md ，检查这台电脑的安装前置，再结合当前情况问我想配置哪种连接。
+- **更新已有安装**。请按 https://github.com/vb2250158/RabiRoute/blob/main/INSTALL.md 检查并更新这台电脑的 RabiRoute。
 
-## Agent 执行步骤
+Agent 收到首次安装请求时，先完整阅读[首次安装提示词](docs/agent-install-prompt.md)，按步骤执行。下方流程用于确认平台、选择渠道和安装 Host。
+
+## 安装或更新 Host
 
 1. **读取当前规范。** 打开[官方仓库 main 的安装更新规范](https://github.com/vb2250158/RabiRoute/blob/main/INSTALL.md)。从本次读取的同一提交取得需要的脚本。新电脑可以单独下载脚本，无需克隆仓库或准备编译环境。
 2. **识别这台电脑。** 核对系统、已有安装目录、实际运行版本及更新渠道。已有安装沿用原目录和渠道，新装 Windows x64 默认使用公开稳定版。轻量远端节点沿用[节点更新流程](docs/lan-rabi-agent-bootstrap.md)，其他平台见[快速开始](docs/getting-started.md)。

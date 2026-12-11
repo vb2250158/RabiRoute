@@ -6,7 +6,7 @@ English | <a href="./getting-started.md">简体中文</a> | <a href="./getting-s
 
 # Getting Started
 
-For an agent-assisted installation or update, ask it to follow the remote repository’s [install and update guide](../INSTALL_en.md) on this computer.
+To install with an Agent, send it the [first-use request](../INSTALL_en.md). It reads the installation prompt, checks the prerequisites and asks which message connector and Agent you'd like to set up.
 
 ## Install on Windows
 
