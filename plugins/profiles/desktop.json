@@ -369,7 +369,7 @@
     {
       "id": "agent:workbuddy",
       "package": "io.rabiroute.agent.workbuddy",
-      "version": "0.1.23",
+      "version": "0.1.24",
       "enabled": true,
       "config": {},
       "grants": []

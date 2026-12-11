@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Agent Capabilities shows the existing Rabi Hook integration for WorkBuddy. (`io.rabiroute.agent.workbuddy` 0.1.24)
+
 - RabiLink Mobile (Android 0.3.105-dev) orders conversations by the latest message and keeps pinned conversations at the top with a subtle background tint.
 
 - RabiLink Mobile (Android 0.3.104-dev) uses the same timestamp format in the conversation list and inside chats. Touch and hold a conversation to access the actions previously shown under the three-dot button.

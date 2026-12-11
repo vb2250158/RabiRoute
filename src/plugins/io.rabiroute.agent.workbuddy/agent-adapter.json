@@ -8,6 +8,9 @@
     "sendMessages": true,
     "usageStatistics": true
   },
+  "rabiEnhancements": [
+    { "id": "hook", "label": "Hook" }
+  ],
   "manifest": {
     "type": "workbuddy",
     "label": "WorkBuddy",
