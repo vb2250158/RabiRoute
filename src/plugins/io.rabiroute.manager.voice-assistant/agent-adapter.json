@@ -1,6 +1,10 @@
 {
   "type": "voice-assistant",
   "capability": "agent.adapter.voice-assistant@1",
+  "agentServices": {
+    "listSessions": true,
+    "sendMessages": true
+  },
   "manifest": {
     "type": "voice-assistant",
     "label": "语音助手",

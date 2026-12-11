@@ -24,7 +24,11 @@ export const activate=definePlugin({async activate(context){
   const assertCurrent=()=>context.lifecycle.signal.throwIfAborted();
   const descriptor=JSON.parse(await readFile(new URL('./agent-adapter.json',import.meta.url),'utf8'));
   owner.agent=implementation.createVoiceAssistantAgent(owner,context.identity,assertCurrent,managerPort.deliveryAuthorityId());
-  const provider=ownAgentAdapter(context,{...descriptor,...owner.agent,dispose:()=>owner.dispose()});
+  const provider=ownAgentAdapter(context,{
+    ...descriptor,...owner.agent,
+    manifest:{...descriptor.manifest,capabilities:{...descriptor.manifest.capabilities,agentServices:descriptor.agentServices}},
+    dispose:()=>owner.dispose()
+  });
   agentSender=managerPort.bindAgentSender(provider);
   context.services.provide('manager.voice-assistant@1',Object.freeze({instanceId:context.identity.instanceId,state:owner.state,command:owner.command,
     ...(managerPort.prepareCompanionContext?{

@@ -1,6 +1,9 @@
 {
   "type": "claudeCode",
   "capability": "agent.adapter.claude-code@1",
+  "agentServices": {
+    "usageStatistics": true
+  },
   "manifest": {
     "type": "claudeCode",
     "label": "Claude Code",

@@ -1,6 +1,13 @@
 {
   "type": "codex",
   "capability": "agent.adapter.codex@1",
+  "agentServices": {
+    "listSessions": true,
+    "readMessageHistory": true,
+    "sendMessages": true,
+    "viewSubagents": true,
+    "usageStatistics": true
+  },
   "manifest": {
     "type": "codex",
     "label": "Codex",

@@ -1,6 +1,12 @@
 {
   "type": "dsh",
   "capability": "agent.adapter.dsh@1",
+  "agentServices": {
+    "listSessions": true,
+    "readMessageHistory": true,
+    "sendMessages": true,
+    "usageStatistics": true
+  },
   "manifest": {
     "type": "dsh",
     "label": "DeepSeek Harness",

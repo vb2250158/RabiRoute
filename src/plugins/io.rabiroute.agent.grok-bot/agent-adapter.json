@@ -2,6 +2,10 @@
   "type": "grokBot",
   "capability": "agent.adapter.grok-bot@1",
   "initializationModes": { "gateway": "independent" },
+  "agentServices": {
+    "listSessions": true,
+    "sendMessages": true
+  },
   "manifest": {
     "type": "grokBot",
     "label": "Grok Bot",

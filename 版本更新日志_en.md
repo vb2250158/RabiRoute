@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Persona (`io.rabiroute.manager.persona` 0.1.132) shows each adapter's icon and compares support for browsing sessions, reading message history, sending messages, viewing subagents, and reporting usage. The Agent adapters publish their declarations in the active plugin catalog (`io.rabiroute.agent.antigravity` 0.1.13, `io.rabiroute.agent.claude-code` 0.1.2, `io.rabiroute.agent.codebuddy` 0.1.2, `io.rabiroute.agent.codex` 0.1.54, `io.rabiroute.agent.device-agent` 0.1.10, `io.rabiroute.agent.dsh` 0.1.29, `io.rabiroute.agent.grok-bot` 0.1.8, `io.rabiroute.agent.opencode` 0.1.3, `io.rabiroute.agent.workbuddy` 0.1.23, `io.rabiroute.manager.voice-assistant` 1.1.91).
+
 - Adds the Doubao CLI Agent (`io.rabiroute.agent.doubao-cli` 0.1.2). After signing in, select a Doubao work task and a local working directory under Add Agent to send text to the existing session.
 
 - Core Management (`io.rabiroute.manager.core` 0.1.161) brings device controls and connectivity settings together under **Device Connectivity**. It opens the device list by default, and existing links still open the relevant tab.

@@ -2,6 +2,12 @@
   "type": "workbuddy",
   "capability": "agent.adapter.workbuddy@1",
   "initializationModes": { "manager": "independent", "gateway": "independent" },
+  "agentServices": {
+    "listSessions": true,
+    "readMessageHistory": true,
+    "sendMessages": true,
+    "usageStatistics": true
+  },
   "manifest": {
     "type": "workbuddy",
     "label": "WorkBuddy",

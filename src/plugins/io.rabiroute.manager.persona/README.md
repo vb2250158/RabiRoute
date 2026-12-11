@@ -4,7 +4,7 @@
 
 内置 Manager 插件。实例 `manager:persona` 提供 `manager.persona@1`。实现只通过 `@rabiroute/plugin-sdk` 和清单声明的版本化能力访问宿主资源。
 
-在 **Agent 服务 → Agent 会话** 右上角点击 **Agent 能力支持列表**，可对照当前服务已启用的适配器及其声明的能力。
+在 **Agent 服务 → Agent 会话** 右上角点击 **Agent 能力支持列表**，可对照已启用的适配器是否支持查看会话列表、查看消息历史、发送消息、查看子 Agent 和用量统计。
 
 ## 角色 Skill
 

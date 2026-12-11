@@ -1,6 +1,9 @@
 {
   "type": "codebuddy",
   "capability": "agent.adapter.codebuddy@1",
+  "agentServices": {
+    "usageStatistics": true
+  },
   "manifest": {
     "type": "codebuddy",
     "label": "CodeBuddy Code",

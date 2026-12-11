@@ -1,6 +1,9 @@
 {
   "type": "opencode",
   "capability": "agent.adapter.opencode@1",
+  "agentServices": {
+    "usageStatistics": true
+  },
   "manifest": {
     "type": "opencode",
     "label": "OpenCode",

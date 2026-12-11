@@ -1,36 +1,39 @@
 <script setup lang="ts">
 import { ref, shallowRef, watch } from "vue";
-import type { AgentAdapterCapabilities, AgentAdapterManifest } from "@shared/agentAdapterCapabilities";
+import type { AgentAdapterManifest } from "@shared/agentAdapterCapabilities";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 import { pluginCatalogClient, type WebPluginCatalog } from "../../../../../ribiwebgui/src/pluginCatalogClient";
+import AgentAvatar from "../../../../../ribiwebgui/src/components/AgentAvatar.vue";
 
 const { t } = useI18n();
 const open = ref(false);
 const loading = ref(false);
 const failed = ref(false);
 const partial = ref(false);
-const adapters = shallowRef<Array<{ key: string; manifest: AgentAdapterManifest }>>([]);
+const usageEnabled = ref(false);
 
-const columns: Array<{ label: string; supports: (capabilities: AgentAdapterCapabilities) => boolean }> = [
-  { label: "会话管理", supports: c => Boolean(c.managedTasks?.agentThreads || c.sessionOperations || c.nativeThreadOperations) },
-  { label: "新建会话", supports: c => c.sessionOperations?.create === "with-initial-message" },
-  { label: "消息处理", supports: c => c.managedTasks?.messageProcessingAgent === true },
-  { label: "计划助手", supports: c => c.managedTasks?.planAssistantSessions === true },
-  { label: "记忆整理", supports: c => c.managedTasks?.memoryConsolidationAgent === true },
-  { label: "生命周期 Hook", supports: c => c.managedTasks?.hooks === true },
-  { label: "图片附件", supports: c => c.managedTasks?.imageAttachments === true },
-  { label: "跟踪投递", supports: c => c.sessionOperations?.observeDelivery === true },
-  { label: "回执恢复", supports: c => c.managedTasks?.deliveryReceiptRecovery === true },
-];
+const columns = [
+  { feature: "listSessions", label: "会话列表" },
+  { feature: "readMessageHistory", label: "消息历史" },
+  { feature: "sendMessages", label: "发送消息" },
+  { feature: "viewSubagents", label: "查看子 Agent" },
+  { feature: "usageStatistics", label: "用量统计" },
+] as const;
+type Feature = (typeof columns)[number]["feature"];
+type PublishedManifest = AgentAdapterManifest & {
+  capabilities: { agentServices?: Partial<Record<Feature, true>> };
+};
+type AdapterRow = { key: string; manifest: PublishedManifest };
+const adapters = shallowRef<AdapterRow[]>([]);
 
 function adapterRows(catalog: WebPluginCatalog) {
   const active = new Map(catalog.plugins.filter(plugin => plugin.status === "active").map(plugin => [plugin.instanceId, plugin]));
-  const rows = new Map<string, { key: string; manifest: AgentAdapterManifest }>();
+  const rows = new Map<string, AdapterRow>();
   for (const value of catalog.contributions) {
     if (!value || typeof value !== "object") continue;
     const { kind, instanceId, pluginId, type, capability, manifest } = value as {
       kind?: string; instanceId?: string; pluginId?: string; type?: string;
-      capability?: string; manifest?: AgentAdapterManifest;
+      capability?: string; manifest?: PublishedManifest;
     };
     if (kind !== "agent-adapter" || !instanceId || !type || !capability || manifest?.type !== type
       || typeof manifest.label !== "string" || !manifest.capabilities || typeof manifest.capabilities !== "object") continue;
@@ -53,6 +56,8 @@ watch([open, reload], async ([visible], _, onCleanup) => {
     const catalog = await pluginCatalogClient.readWeb();
     if (!current) return;
     adapters.value = adapterRows(catalog);
+    usageEnabled.value = catalog.plugins.some(plugin => plugin.status === "active"
+      && plugin.manifest.capabilities.includes("manager.agent-usage@1"));
     partial.value = catalog.partial === true;
   } catch {
     if (current) failed.value = true;
@@ -75,7 +80,7 @@ watch([open, reload], async ([visible], _, onCleanup) => {
         <v-btn icon="mdi-close" variant="text" size="small" :aria-label="t('关闭')" @click="open = false" />
       </div>
       <v-card-subtitle class="agent-capabilities-caption">
-        {{ t('当前服务已启用的适配器。✓ 表示已声明支持，— 表示未声明。') }}
+        {{ t('已启用适配器在「Agent 服务」中的功能。✓ 已接入，— 未接入。会话需连接 Agent，用量需有采集记录。') }}
       </v-card-subtitle>
       <v-card-text>
         <v-progress-linear v-if="loading" indeterminate color="primary" :aria-label="t('正在读取 Agent 能力')" />
@@ -90,20 +95,25 @@ watch([open, reload], async ([visible], _, onCleanup) => {
             <thead>
               <tr>
                 <th scope="col">{{ t('适配器') }}</th>
-                <th v-for="column in columns" :key="column.label" scope="col">{{ t(column.label) }}</th>
+                <th v-for="column in columns" :key="column.feature" scope="col">{{ t(column.label) }}</th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="adapter in adapters" :key="adapter.key">
-                <th scope="row">{{ adapter.manifest.label }}</th>
-                <td v-for="column in columns" :key="column.label">
-                  <template v-if="column.supports(adapter.manifest.capabilities)">
+                <th scope="row">
+                  <span class="agent-capabilities-adapter">
+                    <AgentAvatar :provider="adapter.manifest.type" :size="24" aria-hidden="true" />
+                    {{ adapter.manifest.label }}
+                  </span>
+                </th>
+                <td v-for="column in columns" :key="column.feature">
+                  <template v-if="adapter.manifest.capabilities.agentServices?.[column.feature] === true && (column.feature !== 'usageStatistics' || usageEnabled)">
                     <span class="agent-capabilities-supported" aria-hidden="true">✓</span>
-                    <span class="agent-capabilities-status-label">{{ t('已声明支持') }}</span>
+                    <span class="agent-capabilities-status-label">{{ t('已接入') }}</span>
                   </template>
                   <template v-else>
                     <span aria-hidden="true">—</span>
-                    <span class="agent-capabilities-status-label">{{ t('未声明') }}</span>
+                    <span class="agent-capabilities-status-label">{{ t('未接入') }}</span>
                   </template>
                 </td>
               </tr>
@@ -130,6 +140,12 @@ watch([open, reload], async ([visible], _, onCleanup) => {
 .agent-capabilities-table th:not(:first-child),
 .agent-capabilities-table td { text-align: center; }
 .agent-capabilities-table tbody th { font-weight: 500; }
+.agent-capabilities-adapter {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  vertical-align: middle;
+}
 .agent-capabilities-supported { color: rgb(var(--v-theme-success)); }
 .agent-capabilities-status-label {
   position: absolute;

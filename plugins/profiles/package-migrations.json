@@ -14,9 +14,10 @@
         "0.1.8",
         "0.1.9",
         "1.0.0",
-        "0.1.10"
+        "0.1.10",
+        "0.1.11"
       ],
-      "toVersion": "0.1.11"
+      "toVersion": "0.1.13"
     },
     {
       "packageId": "io.rabiroute.agent.antigravity-cli",
@@ -97,9 +98,10 @@
         "0.1.49",
         "0.1.50",
         "0.1.51",
-        "0.1.52"
+        "0.1.52",
+        "0.1.53"
       ],
-      "toVersion": "0.1.53"
+      "toVersion": "0.1.54"
     },
     {
       "packageId": "io.rabiroute.agent.copilot-cli",
@@ -124,9 +126,10 @@
         "0.1.6",
         "0.1.7",
         "0.1.8",
-        "1.0.0"
+        "1.0.0",
+        "0.1.9"
       ],
-      "toVersion": "0.1.9"
+      "toVersion": "0.1.10"
     },
     {
       "packageId": "io.rabiroute.agent.dsh",
@@ -157,9 +160,10 @@
         "0.1.24",
         "1.0.0",
         "0.1.25",
-        "0.1.26"
+        "0.1.26",
+        "0.1.27"
       ],
-      "toVersion": "0.1.27"
+      "toVersion": "0.1.29"
     },
     {
       "packageId": "io.rabiroute.agent.grok-bot",
@@ -170,9 +174,10 @@
         "0.1.4",
         "0.1.5",
         "0.1.6",
-        "1.0.0"
+        "1.0.0",
+        "0.1.7"
       ],
-      "toVersion": "0.1.7"
+      "toVersion": "0.1.8"
     },
     {
       "packageId": "io.rabiroute.agent.marvis",
@@ -209,9 +214,10 @@
         "0.1.19",
         "0.1.20",
         "1.0.0",
-        "0.1.21"
+        "0.1.21",
+        "0.1.22"
       ],
-      "toVersion": "0.1.22"
+      "toVersion": "0.1.23"
     },
     {
       "packageId": "io.rabiroute.endpoint.feishu",
@@ -868,9 +874,10 @@
         "0.1.125",
         "0.1.126",
         "0.1.127",
-        "0.1.128"
+        "0.1.128",
+        "0.1.129"
       ],
-      "toVersion": "0.1.129"
+      "toVersion": "0.1.132"
     },
     {
       "packageId": "io.rabiroute.manager.plan-feedback-delivery",
@@ -1032,9 +1039,10 @@
         "1.1.86",
         "1.1.87",
         "1.1.88",
-        "1.1.89"
+        "1.1.89",
+        "1.1.90"
       ],
-      "toVersion": "1.1.90"
+      "toVersion": "1.1.91"
     },
     {
       "packageId": "io.rabiroute.manager.speech",

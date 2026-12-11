@@ -1,6 +1,10 @@
 {
   "type": "antigravity",
   "capability": "agent.adapter.antigravity@1",
+  "agentServices": {
+    "listSessions": true,
+    "sendMessages": true
+  },
   "manifest": {
     "type": "antigravity",
     "label": "Google Antigravity",
