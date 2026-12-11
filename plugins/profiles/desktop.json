@@ -537,7 +537,7 @@
     {
       "id": "agent:minimax-code",
       "package": "io.rabiroute.agent.minimax-code",
-      "version": "0.1.4",
+      "version": "0.1.5",
       "enabled": true,
       "config": {},
       "grants": []

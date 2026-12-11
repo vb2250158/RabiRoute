@@ -3,6 +3,7 @@ import { statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
+import { setTimeout as delay } from "node:timers/promises";
 import { stopChildProcessTree } from "@rabiroute/host-api/runtime/windowsProcessTree";
 
 export const agentType = "minimaxCode";
@@ -75,7 +76,7 @@ export type NativeSession = { sessionId: string; cwd: string; title?: string; up
 export async function listMcodeSessions(launch: Launch, callerSignal?: AbortSignal): Promise<{
   version?: string; sessions: NativeSession[]; hasMore: boolean;
 }> {
-  const timeout = AbortSignal.timeout(40_000);
+  const timeout = AbortSignal.timeout(75_000);
   const signal = callerSignal ? AbortSignal.any([callerSignal, timeout]) : timeout;
   signal.throwIfAborted();
   const child = launchMcode(launch, os.homedir(), ["acp"], { ...process.env, MCODE_OFFLINE: "1" });
@@ -85,7 +86,9 @@ export async function listMcodeSessions(launch: Launch, callerSignal?: AbortSign
   let version: string | undefined;
   try {
     return await new Promise((resolve, reject) => {
-      const abort = () => reject(new Error("MiniMax Code 会话发现已取消或超时。"));
+      const abort = () => reject(new Error(version
+        ? "MiniMax Code 已启动，但未及时返回会话列表。请刷新会话。"
+        : "MiniMax Code 未及时启动会话发现接口。请刷新会话。"));
       signal.addEventListener("abort", abort, { once: true });
       void closed.then(() => {
         signal.removeEventListener("abort", abort);
@@ -123,9 +126,14 @@ export async function listMcodeSessions(launch: Launch, callerSignal?: AbortSign
   } finally {
     lines.close();
     child.stdin.end();
-    if (child.exitCode === null) await Promise.race([closed, new Promise<void>(resolve => setTimeout(resolve, 350))]);
-    if (child.exitCode === null) await stop(child);
-    await closed;
+    await Promise.race([closed, delay(750, undefined, { ref: false })]);
+    if (child.exitCode === null && child.signalCode === null) {
+      await Promise.race([stop(child), delay(2000, undefined, { ref: false })]);
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
+    }
+    child.stdout.destroy();
+    child.stderr.destroy();
+    child.stdin.destroy();
   }
 }
 

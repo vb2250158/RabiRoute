@@ -56,6 +56,9 @@ function chooseSession(value: unknown): void {
     <v-combobox :model-value="binding?.minimaxCodeSessionId" :items="sessions" :disabled="!binding"
       item-title="title" item-value="value" :return-object="false" :label="t('MiniMax Code 会话')"
       :hint="t('可搜索已有会话，也可输入完整会话 ID。')" persistent-hint density="compact" clearable @update:model-value="chooseSession" />
-    <v-alert v-if="context.scanError" class="mt-3" type="warning" variant="tonal" density="compact">{{ context.scanError }}</v-alert>
+    <v-alert v-if="context.scanError || scan?.warnings?.length" class="mt-3" type="warning" variant="tonal" density="compact">
+      <div v-if="context.scanError">{{ context.scanError }}</div>
+      <div v-for="warning in scan?.warnings" :key="warning">{{ warning }}</div>
+    </v-alert>
   </div>
 </template>
