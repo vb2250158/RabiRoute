@@ -45,9 +45,10 @@
         "0.1.6",
         "0.1.7",
         "0.1.8",
+        "0.1.9",
         "1.0.0"
       ],
-      "toVersion": "0.1.9"
+      "toVersion": "0.1.10"
     },
     {
       "packageId": "io.rabiroute.agent.codex",
