@@ -95,6 +95,10 @@ export async function readDshCodexSearch(response, onUsage) {
       if (['response.failed', 'response.incomplete', 'error'].includes(event.type)) {
         const sample = observedResponseTokens(event.response);
         if (sample) onUsage?.(sample);
+        const code = event.response?.error?.code ?? event.error?.code ?? event.code;
+        if (!searched && !sample && ['usage_limit_reached', 'rate_limit_exceeded', 'insufficient_quota'].includes(code)) {
+          throw Error('MODEL_SERVICE_CODEX_RATE_LIMITED');
+        }
         break;
       }
     }

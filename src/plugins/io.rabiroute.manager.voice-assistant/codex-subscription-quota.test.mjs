@@ -23,6 +23,73 @@ test('Codex web search returns provider-reported citations only after a complete
   assert.deepEqual(await readDshCodexSearch(early), {
     sources:[{title:'example.org',url:'https://example.org/result',snippet:''}],
   });
+
+  const limit = {type:'response.failed', response:{error:{code:'usage_limit_reached'}}};
+  await assert.rejects(readDshCodexSearch(Readable.from(['data: '+JSON.stringify(limit)+'\n'])), {
+    message:'MODEL_SERVICE_CODEX_RATE_LIMITED',
+  });
+});
+
+test('Codex search lists a stable service per model and switches only among its authorized accounts', async () => {
+  const model = 'gpt-6-luna';
+  const rateLimited = 'MODEL_SERVICE_CODEX_RATE_LIMITED';
+  let accounts = ['first', 'second', 'third'].map(id => ({id, models:[{id:model, name:'Luna'}]}));
+  const attempts = [];
+  const service = codexSubscriptionServices({
+    importedAccounts: async () => accounts,
+    discoverModels: async () => [],
+    searchAccount: async ({id}, selectedModel, query) => {
+      attempts.push({id, selectedModel, query});
+      if (id === 'first') throw Error(rateLimited);
+      if (id === 'third') throw Error('MODEL_SERVICE_CODEX_SIGNIN_REQUIRED');
+      return {sources:[{url:'https://example.org/'}]};
+    },
+  });
+  const [first, second, third] = await service.listSearch(() => true, false);
+  const [pool, ...duplicates] = await service.listSearch(() => true, true);
+  assert.deepEqual(duplicates, []);
+  assert.deepEqual(pool.aliases, [first.id, second.id, third.id]);
+  assert.equal(await service.searchPool(pool, 'query', undefined).then(result => result.model), model);
+  assert.deepEqual(attempts.map(attempt => attempt.id), ['first', 'second']);
+  attempts.length = 0;
+  await service.searchPool(pool, 'query', undefined);
+  assert.deepEqual(attempts.map(attempt => attempt.id), ['second']);
+
+  const [restricted] = await service.listSearch((kind, id) => id === 'api:' + first.id ||
+    (kind === 'llm' && id === 'api:' + second.id), true);
+  assert.equal(restricted.id, pool.id);
+  assert.deepEqual(restricted.aliases, [first.id]);
+  attempts.length = 0;
+  await assert.rejects(service.searchPool(restricted, 'query', undefined), {message:rateLimited});
+  assert.deepEqual(attempts, []);
+
+  accounts = [accounts[2], accounts[1]];
+  service.invalidate();
+  const [updated] = await service.listSearch(() => true, true);
+  assert.equal(updated.id, pool.id);
+  assert.deepEqual(updated.aliases, [third.id, second.id]);
+  await service.searchPool(updated, 'query', undefined);
+  assert.deepEqual(attempts.map(attempt => attempt.id), ['third', 'second']);
+});
+
+test('Codex search stops on cancellation or an unclassified provider failure', async () => {
+  const model = 'gpt-6-luna';
+  const accounts = ['first', 'second'].map(id => ({id, models:[{id:model, name:'Luna'}]}));
+  const attempts = [];
+  const cancelled = new AbortController();
+  const service = codexSubscriptionServices({
+    importedAccounts: async () => accounts,
+    discoverModels: async () => [],
+    searchAccount: async ({id}, _, query) => {
+      attempts.push(id);
+      if (query === 'cancel') cancelled.abort();
+      throw Error(query === 'cancel' ? 'MODEL_SERVICE_CODEX_RATE_LIMITED' : 'MODEL_SERVICE_CODEX_SEARCH_UNCONFIRMED');
+    },
+  });
+  const [pool] = await service.listSearch(() => true, true);
+  await assert.rejects(service.searchPool(pool, 'failure'), {message:'MODEL_SERVICE_CODEX_SEARCH_UNCONFIRMED'});
+  await assert.rejects(service.searchPool(pool, 'cancel', cancelled.signal), {name:'AbortError'});
+  assert.deepEqual(attempts, ['first', 'first']);
 });
 
 test('Codex API quota keeps numeric windows separate across imported accounts and isolates a failed account', async () => {

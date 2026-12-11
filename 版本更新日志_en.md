@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Workbench (`io.rabiroute.manager.video` 0.2.201) and Voice Assistant (`io.rabiroute.manager.voice-assistant` 1.1.90) list each Codex model as one web search service. When an account hits a rate or quota limit or needs to sign in again, the request tries another authorized account for the same model.
+
 - MiniMax Code (`io.rabiroute.agent.minimax-code` 0.1.6) shows workspace, session selection, sign-in status, and discovery errors in the role’s Message Connectors, and fixes slow CLI startup during Windows background discovery.
 
 - Android 0.3.102-dev uses the current sign-in to access conversations, Agent status and persona settings on the original PC through the Relay when the legacy handshake is rejected, preserving runtime checks and operation IDs for writes.

@@ -16,7 +16,7 @@
     {
       "id": "manager:video",
       "package": "io.rabiroute.manager.video",
-      "version": "0.2.200",
+      "version": "0.2.201",
       "enabled": true,
       "config": {},
       "grants": [],
@@ -409,7 +409,7 @@
     {
       "id": "manager:voice-assistant",
       "package": "io.rabiroute.manager.voice-assistant",
-      "version": "1.1.89",
+      "version": "1.1.90",
       "enabled": true,
       "config": {},
       "grants": []

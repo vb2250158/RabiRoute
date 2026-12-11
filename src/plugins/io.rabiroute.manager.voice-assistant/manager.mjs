@@ -34,8 +34,8 @@ export const activate=definePlugin({async activate(context){
   context.services.provide('manager.model-services.video@1',owner.videoModelService);
   context.services.provide('manager.model-services.inference@1',createExternalInferenceModels(owner,speech.speechControl,operation=>provider.runAcceptedWork(operation)));
   context.services.provide('manager.model-services.text@1',Object.freeze({revision:owner.chatModelServiceRevision,generate:owner.generateModelServiceText,generateWithAttachments:owner.generateModelServiceText,
-    listSearch: allowed => provider.runAcceptedWork(() => owner.listWorkbenchSearch(allowed)),
-    selectSearch: allowed => provider.runAcceptedWork(() => owner.selectWorkbenchSearch(allowed)),
+    listSearch: (allowed, options) => provider.runAcceptedWork(() => owner.listWorkbenchSearch(allowed, options)),
+    selectSearch: (allowed, options) => provider.runAcceptedWork(() => owner.selectWorkbenchSearch(allowed, options)),
     search: (request, signal) => provider.runAcceptedWork(() => owner.searchWorkbench(request, signal))}));
   context.contributions.register({kind:'page',id:'voice-assistant-page',value:{surface:'web.pages',label:{fallback:'语音助手'},routeId:'global.voice-assistant',rendererId:'builtin.web-page.voice-assistant.v1',slot:'route',hosts:['web'],order:51}});
   context.contributions.register({kind:'navigation',id:'voice-assistant',value:{surface:'web.navigation',label:{fallback:'语音助手'},routeId:'global.voice-assistant',icon:'mdi-microphone-message',slot:'utility',hosts:['web'],order:51}});

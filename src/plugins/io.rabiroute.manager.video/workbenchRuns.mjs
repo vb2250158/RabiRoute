@@ -253,8 +253,10 @@ export class WorkbenchRuns {
   }
   async listSearchServices(access) {
     if (!access.modelServicesAllowed) throw new VideoError("当前请求没有调用联网搜索服务的权限。", 403);
-    const services = await this.modelServices?.listSearch?.(access.modelSharing) ?? [];
-    return { services: services.map(({id, name, provider, model}) => ({id, name, provider, ...(model ? {model} : {})})) };
+    const services = await this.modelServices?.listSearch?.(access.modelSharing, { pooled: true }) ?? [];
+    return { services: services.map(({id, name, provider, model, aliases}) => ({
+      id, name, provider, ...(model ? {model} : {}), ...(aliases ? {aliases} : {}),
+    })) };
   }
   /** A new state is written only once the published definition declares it; readers accept both. */
   approvalState() { return Object.hasOwn(this.projects.definition?.nodeStates ?? {}, "waiting_approval") ? "waiting_approval" : "waiting_human"; }
@@ -913,7 +915,7 @@ export class WorkbenchRuns {
       const hasChildCanvas = selectedNodes.some(node => node.kind === "canvas" && node.enabled !== false);
       let searchServices;
       if (modelServicesAllowed && (searchIds.size || hasChildCanvas && searchAllowed))
-        searchServices = await this.modelServices?.listSearch?.(searchAllowed) ?? [];
+        searchServices = await this.modelServices?.listSearch?.(searchAllowed, { pooled: true }) ?? [];
       if (searchNodes.length) {
         if (!modelServicesAllowed) throw new VideoError("当前请求没有调用联网搜索服务的权限。", 403);
         if (!this.modelServices?.selectSearch || !this.modelServices.search) throw new VideoError("当前模型服务尚未提供工作台联网搜索。", 503);
@@ -921,16 +923,19 @@ export class WorkbenchRuns {
           if (!node.config.query.trim() && !receivesContent.has(node.id)) throw new VideoError(`${node.title || "联网搜索"}：请填写搜索词或连接上游文本。`, 400);
         }
         const automatic = searchNodes.some(node => !node.config.searchServiceId)
-          ? await this.modelServices.selectSearch(searchAllowed) : undefined;
-        const services = new Map(searchServices?.map(service => [service.id, service]));
+          ? await this.modelServices.selectSearch(searchAllowed, { pooled: true }) : undefined;
+        const services = new Map(searchServices?.flatMap(service =>
+          [service.id, ...(service.aliases ?? [])].map(id => [id, service])));
         for (const node of searchNodes) {
           const id = node.config.searchServiceId;
           const selection = id ? services.get(id) : automatic;
           if (!selection) throw new VideoError(id
             ? `${node.title || "联网搜索"}：所选搜索服务不可用，请重新选择。`
             : "没有已授权的搜索服务。请在 API 管理中配置搜索服务，或连接支持搜索的 Codex 订阅。", 409);
-          const {id:serviceId, provider, kind, model} = selection;
-          searchSelections[node.id] = { id:serviceId, kind, ...(provider ? {provider} : {}), ...(model ? {model} : {}) };
+          const {id:serviceId, provider, kind, model, aliases} = selection;
+          searchSelections[node.id] = {
+            id:serviceId, kind, ...(provider ? {provider} : {}), ...(model ? {model} : {}), ...(aliases ? {aliases} : {}),
+          };
         }
       }
       const useLiveContent = scoped || searchNodes.length > 0;
@@ -1003,7 +1008,9 @@ export class WorkbenchRuns {
         ...(requiresCliImage ? { cliImageAllowed: true } : {}), ...(modelServicesAllowed ? { modelServicesAllowed: true } : {}),
         ...(modelNodes.length ? { apiModelRevisions } : {}),
         ...(searchNodes.length ? { searchSelections } : {}),
-        ...(hasChildCanvas && searchAllowed && searchServices ? { childSearchServiceIds: searchServices.map(service => service.id) } : {}),
+        ...(hasChildCanvas && searchAllowed && searchServices ? {
+          childSearchServiceIds: searchServices.flatMap(service => service.aliases ?? [service.id]),
+        } : {}),
         ...(previous ? { resumedFromRunId: previous.id } : {}) };
       if (autoPrerequisites) {
         run.scopedInputs = scopedInputs;

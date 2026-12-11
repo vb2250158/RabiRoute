@@ -1246,26 +1246,19 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       recordUsage(row,{audioSeconds:result?.duration});
       return {text:result.text, ...mobileProviderObservation({...result,...result.additions})};
     },
-    async listWorkbenchSearch(allowed = () => true, { automatic = false } = {}) {
+    async listWorkbenchSearch(allowed = () => true, { automatic = false, pooled = false } = {}) {
       const {modelServices} = await connectionSettings();
       assertCurrent();
       const configured = modelServices.list().filter(row => row.kind === 'search' && row.configured &&
         modelServiceInvocation('search', row.provider) === 'search' && allowed('search', 'api:' + row.id));
       const services = configured.map(({id, name, provider, kind}) => ({id, name, provider, kind}));
       if (automatic && services.length) return services;
-      const models = (await codexServices.list()).filter(row => allowed('llm', 'api:' + row.id) && allowed('search', 'api:' + row.id));
+      const models = await codexServices.listSearch(allowed, pooled);
       assertCurrent();
-      // Preserve the automatic preference and list the same search-capable models for explicit selection.
-      for (const model of ['gpt-6-luna', 'gpt-6.2-sol']) {
-        for (const row of models.filter(row => row.model === model)) {
-          const {id, name, provider, kind} = row;
-          services.push({id, name, provider, kind, model});
-        }
-      }
-      return services;
+      return [...services, ...models];
     },
-    async selectWorkbenchSearch(allowed) {
-      const [selection] = await this.listWorkbenchSearch(allowed, {automatic:true});
+    async selectWorkbenchSearch(allowed, options) {
+      const [selection] = await this.listWorkbenchSearch(allowed, {...options, automatic:true});
       return selection;
     },
     async searchWorkbench({selection, query, attribution}, requestSignal) {
@@ -1275,8 +1268,11 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       if (selection.kind === 'search') return this.searchModelService({id:selection.id,query}, requestSignal, guard, attribution);
       const abort = AbortSignal.any([signal, requestSignal].filter(Boolean));
       let usage;
+      const observeUsage = sample => { usage = sample; };
       const result = await callHistory.track(callDetails('workbench','search',selection,attribution),
-        () => codexServices.search(selection.id, query, abort, sample=>{usage=sample;}),
+        () => selection.aliases
+          ? codexServices.searchPool(selection, query, abort, observeUsage)
+          : codexServices.search(selection.id, query, abort, observeUsage),
         {signal:abort,usage:()=>usage});
       guard();
       return result;

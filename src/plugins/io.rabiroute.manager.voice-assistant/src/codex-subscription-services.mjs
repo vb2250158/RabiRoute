@@ -3,11 +3,16 @@ import { discoverDshCodexModels, generateWithDshCodex, readDshCodexQuota, search
 import { subscriptionTokenUsername } from './subscription-oauth.mjs';
 import { readSubscriptionQuotas } from './subscription-quota.mjs';
 
-export function codexSubscriptionServices({ lifecycleSignal, importedAccounts = async () => [], discoverModels = discoverDshCodexModels, readQuota = readDshCodexQuota, snapshots, catalogSnapshots } = {}) {
+const searchModels = ['gpt-6-luna', 'gpt-6.2-sol'];
+const rateLimited = 'MODEL_SERVICE_CODEX_RATE_LIMITED';
+const signInRequired = 'MODEL_SERVICE_CODEX_SIGNIN_REQUIRED';
+
+export function codexSubscriptionServices({ lifecycleSignal, importedAccounts = async () => [], discoverModels = discoverDshCodexModels, readQuota = readDshCodexQuota, searchAccount = searchWithDshCodex, snapshots, catalogSnapshots } = {}) {
   const deadline = (ms, signal) => AbortSignal.any([AbortSignal.timeout(ms), lifecycleSignal, signal].filter(Boolean));
   const idFor = (identity, model) => 'codex-sub-' + createHash('sha256').update(identity + '\0' + model).digest('hex').slice(0, 40);
   let cache = { rows: [], accountByService: new Map(), expires: 0 };
   let flight, restoring, restored, revision = 0;
+  const searchCooldowns = new Map();
   const catalogKey = account => 'codex:' + account.id;
   const catalogScope = account => JSON.stringify([account.id, account.accountId]);
 
@@ -103,6 +108,7 @@ export function codexSubscriptionServices({ lifecycleSignal, importedAccounts = 
     restoring = undefined;
     restored = undefined;
     cache = { rows: [], accountByService: new Map(), expires: 0 };
+    searchCooldowns.clear();
   }
 
   async function generate(id, prompt, parts, signal, onPreview, onUsage) {
@@ -119,9 +125,63 @@ export function codexSubscriptionServices({ lifecycleSignal, importedAccounts = 
     if (!row) throw Error('MODEL_SERVICE_CODEX_SEARCH_UNAVAILABLE');
     const account = (await importedAccounts()).find(entry => entry.id === cache.accountByService.get(id));
     if (!account) throw Error('MODEL_SERVICE_CODEX_SIGNIN_REQUIRED');
-    return { ...await searchWithDshCodex(account, row.model, query, deadline(60_000, signal), onUsage), provider: 'Codex', model: row.model };
+    return { ...await searchAccount(account, row.model, query, deadline(60_000, signal), onUsage), provider: 'Codex', model: row.model };
   }
 
-  return { list, quota, generate, search, invalidate, displayList, displaySnapshot: () =>
+  async function listSearch(allowed, pooled) {
+    const models = (await list()).filter(({id}) => allowed('llm', 'api:' + id) && allowed('search', 'api:' + id));
+    return searchModels.flatMap(model => {
+      const rows = models.filter(row => row.model === model);
+      if (!rows.length) return [];
+      const {name, provider, kind} = rows[0];
+      if (!pooled) return rows.map(({id}) => ({id, name, provider, kind, model}));
+      return [{id: 'codex-search-' + model, name, provider, kind, model, aliases: rows.map(row => row.id)}];
+    });
+  }
+
+  async function searchPool({model, aliases}, query, signal, onUsage) {
+    const requestSignal = deadline(60_000, signal);
+    requestSignal.throwIfAborted();
+    const serviceIds = new Set(aliases);
+    let current = revision;
+    let accounts = new Map((await importedAccounts()).map(account => [account.id, account]));
+    const candidates = [...accounts.keys()].filter(accountId => serviceIds.has(idFor(accountId, model)));
+    let failure;
+    for (const accountId of candidates) {
+      while (current !== revision) {
+        requestSignal.throwIfAborted();
+        current = revision;
+        accounts = new Map((await importedAccounts()).map(account => [account.id, account]));
+      }
+      requestSignal.throwIfAborted();
+      const account = accounts.get(accountId);
+      if (!account) continue;
+      const cooldownKey = idFor(accountId, model);
+      if (searchCooldowns.get(cooldownKey) > Date.now()) {
+        failure = Error(rateLimited);
+        continue;
+      }
+      searchCooldowns.delete(cooldownKey);
+      try {
+        const result = await searchAccount(account, model, query, requestSignal, onUsage);
+        requestSignal.throwIfAborted();
+        return { ...result, provider: 'Codex', model };
+      } catch (error) {
+        requestSignal.throwIfAborted();
+        if (error.message === rateLimited) {
+          searchCooldowns.set(cooldownKey, Date.now() + (error.retryAfterMs ?? 60_000));
+          failure = error;
+        } else if (error.message === signInRequired) {
+          failure ??= error;
+        } else {
+          throw error;
+        }
+      }
+    }
+    requestSignal.throwIfAborted();
+    throw failure ?? Error(signInRequired);
+  }
+
+  return { list, quota, generate, search, listSearch, searchPool, invalidate, displayList, displaySnapshot: () =>
     cache.expires > Date.now() ? cache.rows : restored?.expires > Date.now() ? restored.rows : [] };
 }

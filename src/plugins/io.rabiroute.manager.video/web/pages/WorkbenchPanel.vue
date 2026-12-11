@@ -291,11 +291,14 @@ async function api<T>(suffix:string,method="GET",body?:unknown,options:{root?:st
   }
   return response.json();
 }
-type SearchService = { id: string; name: string; provider: string; model?: string };
+type SearchService = { id: string; name: string; provider: string; model?: string; aliases?: string[] };
 const searchServices = ref<SearchService[]>([]);
 const searchServicesLoading = ref(false);
 const searchServicesMessage = ref("");
-const searchServiceValue = computed(() => String(parsedNode.value?.config.searchServiceId ?? ""));
+const searchServiceValue = computed(() => {
+  const id = String(parsedNode.value?.config.searchServiceId ?? "");
+  return searchServices.value.find(service => service.aliases?.includes(id))?.id ?? id;
+});
 const searchServiceOptions = computed(() => {
   const totals = new Map<string, number>();
   for (const { name } of searchServices.value) totals.set(name, (totals.get(name) ?? 0) + 1);

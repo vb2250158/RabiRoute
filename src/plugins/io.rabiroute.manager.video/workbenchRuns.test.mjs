@@ -162,6 +162,39 @@ test("web search selects each node's service and rejects a service outside the s
   assert.equal(run.snapshot.graph.nodes.find(node => node.id === "specific").config.searchServiceId, "search-subscription");
 });
 
+test("a search node saved with a Codex account ID uses the authorized model pool", async t => {
+  const f = await fixture(t);
+  const pool = {id:"codex-search-gpt-6-luna", name:"Codex · Luna", provider:"codex-subscription", kind:"llm", model:"gpt-6-luna"};
+  const seen = [];
+  f.owner.modelServices = {
+    async listSearch(allowed = () => true, {pooled} = {}) {
+      assert.equal(pooled, true);
+      return [{...pool, aliases:["codex-sub-first", "codex-sub-second"].filter(id => allowed("search", "api:" + id))}];
+    },
+    async selectSearch(allowed, options) { return (await this.listSearch(allowed, options))[0]; },
+    async search({selection}) {
+      seen.push(selection);
+      return {sources:[{title:"Source", url:"https://example.org/"}]};
+    },
+  };
+  const node = {id:"search", kind:"web-search", config:{query:"Search", searchServiceId:"codex-sub-first"}};
+  const access = {assert(){}, beforeMutation(){}, modelServicesAllowed:true};
+  const {services} = await f.owner.listSearchServices(access);
+  assert.deepEqual(services.map(({id, aliases}) => ({id, aliases})), [{
+    id:pool.id, aliases:["codex-sub-first", "codex-sub-second"],
+  }]);
+  const run = await f.run([node], [], {}, access);
+  assert.equal(run.state, "succeeded");
+  assert.equal(seen[0].id, pool.id);
+  assert.deepEqual(seen[0].aliases, ["codex-sub-first", "codex-sub-second"]);
+
+  const restricted = {...access, modelSharing:(_, id) => id === "api:codex-sub-second"};
+  await assert.rejects(f.start([node], [], {}, restricted), {status:409});
+  const restrictedRun = await f.run([{...node, config:{...node.config, searchServiceId:pool.id}}], [], {}, restricted);
+  assert.equal(restrictedRun.state, "succeeded");
+  assert.deepEqual(seen[1].aliases, ["codex-sub-second"]);
+});
+
 test("web search uses the connected query and passes fresh sources to the downstream text node", async t => {
   const f = await fixture(t);
   const selection = {id:"native",kind:"llm",model:"gpt-6-luna"};

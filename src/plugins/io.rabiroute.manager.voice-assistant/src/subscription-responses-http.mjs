@@ -22,7 +22,15 @@ export async function withSubscriptionResponse(provider, url, account, signal, c
     });
     const code = 'MODEL_SERVICE_' + provider + '_';
     if (response.statusCode === 401 || response.statusCode === 403) throw Error(code + 'SIGNIN_REQUIRED');
-    if (response.statusCode === 429) throw Error(code + 'RATE_LIMITED');
+    if (response.statusCode === 429) {
+      const error = Error(code + 'RATE_LIMITED');
+      const retryAfter = response.headers['retry-after'];
+      if (typeof retryAfter === 'string') {
+        const delay = /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000 : Date.parse(retryAfter) - Date.now();
+        if (Number.isSafeInteger(delay) && delay >= 0) error.retryAfterMs = delay;
+      }
+      throw error;
+    }
     if (response.statusCode < 200 || response.statusCode >= 300) throw Error(code + 'HTTP_' + response.statusCode);
     return await consume(response);
   } finally {

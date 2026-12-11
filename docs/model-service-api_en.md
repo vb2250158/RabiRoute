@@ -14,6 +14,8 @@ Clients with model settings access can read `GET /api/model-services/codex-subsc
 
 Configure standalone search providers under **Model services → API management → Search services**. Grant access in the API key's model permissions and call the service through `/search`.
 
+The Workbench **Web search** node lists each Codex model once. If an account reaches its rate or quota limit or needs to sign in again, Workbench tries another authorized account for the same model. To see each account's quota, open **Codex accounts**.
+
 ## View media model quota
 
 The model library's Size / quota column reads the AutoDL wallet balance and remaining Doubao TTS package characters from the selected model host. Packages with an expiry show a countdown. The model host uses separate quota credentials and keeps using the existing API keys for inference.
