@@ -1,0 +1,52 @@
+{
+  "endpointType": "googlechat",
+  "routeKeys": [
+    "googlechatServiceAccountJson",
+    "googlechatVerificationToken",
+    "googlechatWebhookPort",
+    "googlechatWebhookPath",
+    "googlechatApiBaseUrl"
+  ],
+  "runtimeFields": {
+    "googlechatServiceAccountJson": {
+      "paths": [
+        "googlechatServiceAccountJson"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "googlechatVerificationToken": {
+      "paths": [
+        "googlechatVerificationToken"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "googlechatWebhookPort": {
+      "paths": [
+        "googlechatWebhookPort",
+        "gatewayPort"
+      ],
+      "default": 0,
+      "format": "number"
+    },
+    "googlechatWebhookPath": {
+      "paths": [
+        "googlechatWebhookPath"
+      ],
+      "default": "/googlechat",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "googlechatApiBaseUrl": {
+      "paths": [
+        "googlechatApiBaseUrl"
+      ],
+      "default": "https://chat.googleapis.com/v1",
+      "trim": true,
+      "emptyDefault": true
+    }
+  }
+}

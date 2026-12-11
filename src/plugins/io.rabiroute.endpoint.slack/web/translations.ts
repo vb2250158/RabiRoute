@@ -1,0 +1,41 @@
+export const pluginTranslations = {
+  "en": {
+    "Bot Token": "Bot token",
+    "App-Level Token": "App-level token",
+    "API 地址": "API base URL",
+    "可留空使用 https://slack.com/api": "Leave empty to use https://slack.com/api",
+    "Bot Token 用于发消息，App-Level Token（xapp-）用于 Socket Mode 接收事件；两项都需要在 Slack 应用里开启。": "The bot token sends messages; the app-level token (xapp-) receives events over Socket Mode. Both must be enabled in the Slack app.",
+    "已启用": "Enabled",
+    "未启用": "Not enabled",
+    "传输已连接": "Transport connected",
+    "已连接": "Connected",
+    "未连接": "Not connected",
+    "已鉴权": "Authenticated",
+    "未鉴权": "Not authenticated",
+    "可外发": "Can send",
+    "不可外发": "Cannot send",
+    "最近消息": "Last message",
+    "Slack 消息端通过 Socket Mode 接收频道与私聊消息，并使用 chat.postMessage 发送。": "The Slack endpoint receives channel and direct messages over Socket Mode and sends with chat.postMessage.",
+    "Slack 适配器日志": "Slack adapter log",
+    "连接、鉴权、消息接收和错误日志。": "Connection, authentication, message-receive, and error logs.",
+    "暂无 Slack 适配器日志": "No Slack adapter log"
+  },
+  "ja": {
+    "API 地址": "API ベース URL",
+    "可留空使用 https://slack.com/api": "空の場合は https://slack.com/api を使用します",
+    "已启用": "有効",
+    "未启用": "無効",
+    "传输已连接": "接続済み",
+    "已连接": "接続済み",
+    "未连接": "未接続",
+    "已鉴权": "認証済み",
+    "未鉴权": "未認証",
+    "可外发": "送信可能",
+    "不可外发": "送信不可",
+    "最近消息": "最新メッセージ",
+    "Slack 消息端通过 Socket Mode 接收频道与私聊消息，并使用 chat.postMessage 发送。": "Slack 入力は Socket Mode でチャンネルと DM を受信し、chat.postMessage で送信します。",
+    "Slack 适配器日志": "Slack アダプターログ",
+    "连接、鉴权、消息接收和错误日志。": "接続、認証、メッセージ受信、エラーのログ。",
+    "暂无 Slack 适配器日志": "Slack アダプターログがありません"
+  }
+} as const;

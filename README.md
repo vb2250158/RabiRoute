@@ -6,167 +6,62 @@ English | <a href="./README_zh.md">简体中文</a> | <a href="./README_ja.md">�
 
 # RabiRoute
 
-![RabiRoute connects Agent conversations, computers and model services](assets/rabiroute-hero-connections.webp)
+![RabiRoute](assets/rabiroute-hero-connections.webp)
 
-<h2 align="center">Let Agents connect everything around us.</h2>
+**Connect your Agents to the tools and devices you already use.**
 
-<p align="center">A self-hosted hub that connects the Agents, computers and model services you already use.</p>
-
-<p align="center">
-  <a href="https://github.com/vb2250158/RabiRoute/commits/main"><img alt="Last commit" src="https://img.shields.io/github/last-commit/vb2250158/RabiRoute?color=19bfc1"></a>
-  <a href="./LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-f2c744"></a>
-  <img alt="Current version: 0.15.198" src="https://img.shields.io/badge/version-0.15.198-3178c6">
-  <img alt="Status: active development" src="https://img.shields.io/badge/status-active%20development-19bfc1">
-  <a href="#community"><img alt="QQ community: 1130935416" src="https://img.shields.io/badge/QQ-1130935416-12b9bf?logo=qq&amp;logoColor=white"></a>
+<p>
+  <img alt="Current version: 0.15.199" src="https://img.shields.io/badge/version-0.15.199-3178c6">
+  <a href="./LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-f2c744"></a>
 </p>
 
-**[Official website](https://rabiroute.cottongame.com/)** · [Download for Windows](https://github.com/vb2250158/RabiRoute/releases/latest) · [Send your first message](#get-started) · [Watch the demos](https://rabiroute.cottongame.com/#scenarios) · [Documentation](docs/README_en.md)
+The repository version is 0.15.199.
 
-Send “continue checking the build” from your phone, and RabiRoute delivers it to the Codex conversation already handling the build on your PC. With a reply channel configured, the result comes back to your phone.
+RabiRoute is a self-hosted gateway for your Agents. It connects QQ, phones, and other message sources to Agents such as Codex, routes instructions to the session you choose, and returns results through a configured channel.
+
+[Download for Windows](https://github.com/vb2250158/RabiRoute/releases/latest) · [Open the user guide](docs/user-guide/README_en.md) · [Watch the product demos](https://rabiroute.cottongame.com/#scenarios)
+
+## From a QQ message to an Agent session
+
+Ask “Can you finish checking the build?” in a QQ group. NapCat brings the message into RabiRoute. A matching rule delivers it to your selected Codex task. The conversation stays available in QQ and the WebGUI. With replies enabled, the result can go back to the same group.
+
+[![QQ Message services preview with chats on the left, conversation history in the middle, and group members on the right](assets/readme-preview/message-services-en.webp)](assets/readme-preview/message-services-en.webp)
+
+This is the WebGUI’s QQ (NapCat) view with sample accounts, groups, and messages. [Browse QQ conversations and see what the connection can read](docs/user-guide/message-services_en.md)
 
 ## Get started
 
-Use one Windows PC and an existing Codex Desktop task. The delivery test works without a chat account.
+1. [Install RabiRoute](https://github.com/vb2250158/RabiRoute/releases/latest) and open the WebGUI from the Windows tray. Keep an existing Codex Desktop task open.
+2. Select or create a local role. Under **Role settings → Message connectors**, bind the task as the primary Agent, confirm its working directory, and save.
+3. Open **Channel check** and click **Test delivery** on the Codex node. **The first delivery succeeds when the same test ID appears in the original task.**
 
-1. Download the Windows x64 setup `*.exe` from the [latest release](https://github.com/vb2250158/RabiRoute/releases/latest). Launch RabiRoute from Start and open the WebGUI from its tray menu.
-2. Select or create a local role. Under **Role settings → Message connectors**, add a message route if prompted. Choose **Add Agent**, select Codex and its existing task, verify the working directory, set Codex as the **Primary Agent**, and save.
-3. Keep Codex Desktop open. Under **Channel check**, choose **Delivery test** on the Codex node. **Delivery is working when the same test ID appears in the original Codex conversation.**
+The first test works without signing into QQ. [First delivery and troubleshooting](docs/user-guide/first-route_en.md) · [Run from source](docs/getting-started_en.md) · [Ask an Agent to install it](INSTALL_en.md)
 
-[First delivery and troubleshooting](docs/user-guide/first-route_en.md) · [Run from source](docs/getting-started_en.md) · [Ask an Agent to install or update RabiRoute](INSTALL_en.md)
+## Find the page for your task
 
-## What you can do
-
-| I want to… | Start here |
+| Task | Start here |
 | --- | --- |
-| Give an existing Agent task another instruction | [Connect a chat channel or schedule](docs/user-guide/personas-and-rules_en.md) |
-| Find a conversation or check a task on another computer | [Browse messages and Agent conversations](docs/message-history_en.md) |
-| Use another computer’s terminal, files or desktop | [Connect a second computer](docs/lan-rabi-agent-bootstrap_en.md) · [Control a connected computer](docs/user-guide/computer-control_en.md) |
-| Build a workflow with prompts, models and generated assets | [Run a Workbench canvas](docs/workbench-canvas_en.md) |
+| Connect QQ or another endpoint and browse chats | [Message services](docs/user-guide/message-services_en.md) |
+| Find Agent projects and continue an existing session | [Agent services](docs/user-guide/agents-and-sessions_en.md) |
+| Route messages to the right Agent and track progress | [Roles and rules](docs/user-guide/personas-and-rules_en.md) · [Plans and memory](docs/plan-and-memory-model_en.md) |
+| Connect a computer or phone and use supported terminal, file, and desktop controls | [Device Connectivity and computer control](docs/user-guide/computer-control_en.md) |
+| Build generation workflows, view models, or add integrations | [Workbench](docs/workbench-canvas_en.md) · [Model Services](docs/model-service-api_en.md) · [Plugins](docs/user-guide/plugins_en.md) |
+| Check connection status and trace a delivery | [Interface and status](docs/user-guide/interface-and-status_en.md) · [Logs and troubleshooting](docs/user-guide/operations-and-troubleshooting_en.md) |
 
-## Support and extensions
+QQ (NapCat / OneBot) to Codex Desktop is a verified integration path. See the [capability matrix](docs/current-capabilities_en.md) for other platforms, devices, and Agents. The source version is `0.15.199`. [Release packages](https://github.com/vb2250158/RabiRoute/releases) · [Changelog](版本更新日志_en.md)
 
-The repository version is `0.15.198`. Check the release page for the version of the downloadable installer. [Windows releases](https://github.com/vb2250158/RabiRoute/releases/latest)
+## Develop and extend
 
-- **Chat platforms and Agent hosts.** The project has verified the QQ (NapCat / OneBot) to Codex Desktop path. Check each integration’s maturity and setup requirements for other platforms and hosts. [Capability matrix](docs/current-capabilities_en.md) · [Agent compatibility list](https://rabiroute.cottongame.com/#agents)
-- **Other devices.** Available actions depend on the host platform and connected services. [Linux, mobile and wearable clients](apps/README_en.md)
-- **Develop an extension.** RabiRoute routes messages and records delivery. The selected Agent host runs the task and manages tool permissions. Plugins expose operations to Agents through HTTP, CLI and MCP. [API reference](docs/api-reference_en.md) · [Architecture](docs/architecture_en.md) · [Contributing](CONTRIBUTING.md)
+Manager owns configuration and plugin lifecycle. Gateway routes messages and records deliveries. The Agent host owns the session and executes the work. HTTP, CLI, and MCP share the same operation catalog.
 
-[User guide](docs/user-guide/README_en.md) · [Documentation index](docs/README_en.md) · [Changelog](版本更新日志_en.md)
+| Directory | Source |
+| --- | --- |
+| [`src/`](src/) · [`src/plugins/`](src/plugins/) · [`plugins/`](plugins/) | Manager, Gateway, plugin kernel, integration implementations, SDK, and package configuration |
+| [`ribiwebgui/`](ribiwebgui/) · [`desktop/`](desktop/) | Web console, Windows Host, tray, and launcher |
+| [`apps/`](apps/README_en.md) · [`packages/`](packages/README_en.md) | RabiLink mobile, remote Rabi Agent, the Rabi MCP server, shared SDKs, and API contracts |
+| [`site/`](site/) · [`docs/`](docs/README_en.md) · [`examples/`](examples/README_en.md) | Public website, user and developer documentation, and reusable configurations |
 
-## Explore the interface
-
-<details>
-<summary>Show WebGUI screenshots and feature guides</summary>
-
-These examples use fictional data and a Chinese-language interface. Select an image to view it at full size.
-
-### Current role
-
-#### Role settings
-
-Choose which messages or scheduled events a role receives and bind it to an Agent, workspace and task. Send a delivery test to check where the message lands.
-
-[Configure a role and its rules](docs/user-guide/personas-and-rules_en.md) · [How it works](assets/feature-guide/role-settings-en.svg)
-
-[![Role settings in the WebGUI with sample data](assets/screenshots/guide-role-settings.png)](assets/screenshots/guide-role-settings.png)
-
-#### Plans and memory
-
-Open a role’s plan to see its goal, progress and linked task. Keep decisions in memory so you can find them by topic the next time you need them.
-
-[Manage plans, memories and task bindings](docs/plan-and-memory-model_en.md) · [How it works](assets/feature-guide/plans-memory-en.svg)
-
-[![Plans and memory in the WebGUI with sample data](assets/screenshots/guide-plans-memory.png)](assets/screenshots/guide-plans-memory.png)
-
-### Connected services
-
-#### Role services
-
-Open Role services to switch between the Roles and Voice assistant tabs.
-
-##### Roles
-
-Browse roles by computer, including roles on connected hosts. The host name distinguishes roles with the same name and helps you open the right settings.
-
-[Find and switch roles](docs/user-guide/interface-and-status_en.md) · [How it works](assets/feature-guide/roles-en.svg)
-
-[![Roles in the WebGUI with sample data](assets/screenshots/guide-roles.png)](assets/screenshots/guide-roles.png)
-
-##### Voice assistant
-
-Speak into the microphone, send the transcript to the selected chat model and hear the reply. The assistant maintains its own conversation history.
-
-[Set up voice conversations and models](src/plugins/io.rabiroute.manager.voice-assistant/README_en.md) · [How it works](assets/feature-guide/voice-en.svg)
-
-[![Voice assistant in the WebGUI with sample data](assets/screenshots/guide-voice.png)](assets/screenshots/guide-voice.png)
-
-#### Workbench
-
-Connect assets, prompts and generation steps on a canvas, then preview the output in the project. Commands, Agent tasks and human review can be part of the same workflow.
-
-[Build and run a Workbench canvas](docs/workbench-canvas_en.md) · [How it works](assets/feature-guide/workbench-en.svg)
-
-[![Workbench in the WebGUI with sample data](assets/screenshots/guide-workbench.png)](assets/screenshots/guide-workbench.png)
-
-#### Message history
-
-Search a keyword across messages, plans and searchable sessions, then follow a match to its source. Browse a host’s original conversations or trace delivery receipts between tasks.
-
-[Browse conversations and delivery history](docs/message-history_en.md) · [Search by source](docs/agent-search-architecture_en.md) · [How it works](assets/feature-guide/history-en.svg)
-
-[![Message history in the WebGUI with sample data](assets/screenshots/guide-history.png)](assets/screenshots/guide-history.png)
-
-#### Device control
-
-See which machines are online and start manual control. An Agent can find a device by name or tag and use the terminal, file or desktop operations that host supports.
-
-[Select a device, start control and review its history](docs/user-guide/computer-control_en.md) · [How it works](assets/feature-guide/devices-en.svg)
-
-[![Device control in the WebGUI with sample data](assets/screenshots/guide-devices.png)](assets/screenshots/guide-devices.png)
-
-#### Connectivity settings
-
-Bring a second computer online. Pair another RabiRoute host through RabiLink, or install a lightweight connector to expose computer operations. Manage connected devices and the services you share.
-
-[Connect another computer](docs/lan-rabi-agent-bootstrap_en.md) · [Pair RabiLink hosts](docs/rabilink-pc-pairing_en.md) · [How it works](assets/feature-guide/connections-en.svg)
-
-[![Connectivity settings in the WebGUI with sample data](assets/screenshots/guide-connections.png)](assets/screenshots/guide-connections.png)
-
-#### Model services
-
-Browse models by host and purpose, including chat, speech and media generation. Workbench can use a registered chat API or send generation to a host sharing a model and bring the result back to your project.
-
-[Select a compute host and use shared models](docs/video-generation-plugin_en.md) · [Use remote speech services](docs/user-guide/speech-api_en.md) · [How it works](assets/feature-guide/models-en.svg)
-
-[![Model services in the WebGUI with sample data](assets/screenshots/guide-models.png)](assets/screenshots/guide-models.png)
-
-### System
-
-#### Log diagnostics
-
-If a reply never arrives, follow the incoming event, the delivery receipt and the outgoing message to see which step needs attention.
-
-[Troubleshoot a delivery step by step](docs/user-guide/operations-and-troubleshooting_en.md) · [How it works](assets/feature-guide/diagnostics-en.svg)
-
-[![Log diagnostics in the WebGUI with sample data](assets/screenshots/guide-diagnostics.png)](assets/screenshots/guide-diagnostics.png)
-
-#### Settings
-
-Set desktop shortcuts, storage locations and LAN access on the current host. When several computers are connected, check which host you are configuring.
-
-[Review host configuration](docs/configuration_en.md) · [Themes and desktop shortcuts](docs/user-guide/interface-and-status_en.md) · [How it works](assets/feature-guide/settings-en.svg)
-
-[![Settings in the WebGUI with sample data](assets/screenshots/guide-settings.png)](assets/screenshots/guide-settings.png)
-
-#### Plugins
-
-Inspect installed plugins and their running versions. Switch an instance to an updated package, verify the active version and switch back if needed.
-
-[Install, switch and roll back plugins](docs/user-guide/plugins_en.md) · [How it works](assets/feature-guide/plugins-en.svg)
-
-[![Plugins in the WebGUI with sample data](assets/screenshots/guide-plugins.png)](assets/screenshots/guide-plugins.png)
-
-</details>
+[Architecture](docs/architecture_en.md) · [Source map](docs/project-function-map_en.md) · [API reference](docs/api-reference_en.md) · [Contributing](CONTRIBUTING.md)
 
 ## Community
 

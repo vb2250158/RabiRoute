@@ -1,0 +1,28 @@
+{
+  "exports": [
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.slack/src/slack.ts",
+      "name": "sendSlackMessage"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.slack/src/slack.ts",
+      "name": "disposeSlackClients"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.slack/src/slackVariant.ts",
+      "name": "slackTextVariant"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.slack/src/slackVariant.ts",
+      "name": "sendSlackTextVariant"
+    }
+  ],
+  "ownedSources": [
+    "src/plugins/io.rabiroute.endpoint.slack/src/slack.ts",
+    "src/plugins/io.rabiroute.endpoint.slack/src/slackVariant.ts"
+  ],
+  "packageId": "io.rabiroute.endpoint.slack",
+  "ownedPrefixes": [
+    "src/plugins/io.rabiroute.endpoint.slack/"
+  ]
+}

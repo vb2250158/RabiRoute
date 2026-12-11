@@ -1,0 +1,61 @@
+{
+  "endpointType": "teams",
+  "routeKeys": [
+    "teamsAppId",
+    "teamsAppPassword",
+    "teamsTenantId",
+    "teamsWebhookPort",
+    "teamsWebhookPath",
+    "teamsAllowedServiceUrlPrefixes"
+  ],
+  "runtimeFields": {
+    "teamsAppId": {
+      "paths": [
+        "teamsAppId"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "teamsAppPassword": {
+      "paths": [
+        "teamsAppPassword"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "teamsTenantId": {
+      "paths": [
+        "teamsTenantId"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "teamsWebhookPort": {
+      "paths": [
+        "teamsWebhookPort",
+        "gatewayPort"
+      ],
+      "default": 0,
+      "format": "number"
+    },
+    "teamsWebhookPath": {
+      "paths": [
+        "teamsWebhookPath"
+      ],
+      "default": "/teams",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "teamsAllowedServiceUrlPrefixes": {
+      "paths": [
+        "teamsAllowedServiceUrlPrefixes"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    }
+  }
+}

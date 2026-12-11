@@ -1,0 +1,29 @@
+{
+  "exports": [
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.email/src/email.ts",
+      "name": "sendEmailMessage"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.email/src/email.ts",
+      "name": "disposeEmailClients"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.email/src/emailVariant.ts",
+      "name": "emailTextVariant"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.email/src/emailVariant.ts",
+      "name": "sendEmailTextVariant"
+    }
+  ],
+  "ownedSources": [
+    "src/plugins/io.rabiroute.endpoint.email/src/email.ts",
+    "src/plugins/io.rabiroute.endpoint.email/src/emailVariant.ts",
+    "src/plugins/io.rabiroute.endpoint.email/src/emailEndpoint.ts"
+  ],
+  "packageId": "io.rabiroute.endpoint.email",
+  "ownedPrefixes": [
+    "src/plugins/io.rabiroute.endpoint.email/"
+  ]
+}

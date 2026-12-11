@@ -361,6 +361,7 @@ export type GatewayDefinition = {
   agentRecipients?: AgentRecipientDefinition[];
   id: string;
   roleConnection?: boolean;
+  messageServiceConnection?: boolean;
   name?: string;
   enabled?: boolean;
   messageAdapterType?: MessageAdapterType;
@@ -456,6 +457,7 @@ export type GatewayDefinition = {
   codexMemoryConsolidationAgentModel?: string;
   codexHooks?: CodexHookSettings;
   copilotThreadName?: string;
+  copilotSessionId?: string;
   copilotCwd?: string;
   copilotCliBin?: string;
   /**
@@ -876,7 +878,10 @@ function defaultRouteKindsForMessageAdapter(adapter: MessageEndpointType): strin
   if (adapter === "weixin") return ["weixin_message"];
   if (adapter === "feishu") return ["feishu_message"];
   if (adapter === "xiaomiHome") return ["xiaomi_home_event"];
-  return [];
+  // A message endpoint package that is not one of the host's built-in adapters
+  // shares the generic endpoint route kind. This keeps a newly installed
+  // endpoint usable without extending the host's route enumeration.
+  return ["endpoint_message"];
 }
 
 function defaultRuleNameForMessageAdapter(adapter: MessageEndpointType): string {
@@ -1873,6 +1878,7 @@ export function normalizeGatewayDefinition(definition: GatewayDefinition, option
         }
       : undefined,
     copilotThreadName: definition.copilotThreadName?.trim() || undefined,
+    copilotSessionId: definition.copilotSessionId?.trim() || undefined,
     groupNotificationTemplate: normalizeOptionalTemplate(definition.groupNotificationTemplate),
     groupAtNotificationTemplate: normalizeOptionalTemplate(definition.groupAtNotificationTemplate),
     groupDirectReplyNotificationTemplate: normalizeOptionalTemplate(definition.groupDirectReplyNotificationTemplate),

@@ -1,0 +1,85 @@
+{
+  "endpointType": "email",
+  "routeKeys": [
+    "emailSmtpHost",
+    "emailSmtpPort",
+    "emailSmtpSecure",
+    "emailImapHost",
+    "emailImapPort",
+    "emailUsername",
+    "emailPassword",
+    "emailFrom",
+    "emailDisplayName"
+  ],
+  "runtimeFields": {
+    "emailSmtpHost": {
+      "paths": [
+        "emailSmtpHost"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "emailSmtpPort": {
+      "paths": [
+        "emailSmtpPort"
+      ],
+      "default": 465,
+      "format": "number"
+    },
+    "emailSmtpSecure": {
+      "paths": [
+        "emailSmtpSecure"
+      ],
+      "default": true,
+      "format": "boolean"
+    },
+    "emailImapHost": {
+      "paths": [
+        "emailImapHost"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "emailImapPort": {
+      "paths": [
+        "emailImapPort"
+      ],
+      "default": 993,
+      "format": "number"
+    },
+    "emailUsername": {
+      "paths": [
+        "emailUsername"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "emailPassword": {
+      "paths": [
+        "emailPassword"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "emailFrom": {
+      "paths": [
+        "emailFrom"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "emailDisplayName": {
+      "paths": [
+        "emailDisplayName"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    }
+  }
+}

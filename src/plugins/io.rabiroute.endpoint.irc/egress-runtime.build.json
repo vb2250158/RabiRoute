@@ -1,0 +1,29 @@
+{
+  "exports": [
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.irc/src/irc.ts",
+      "name": "sendIrcMessage"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.irc/src/irc.ts",
+      "name": "disposeIrcClients"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.irc/src/ircVariant.ts",
+      "name": "ircTextVariant"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.irc/src/ircVariant.ts",
+      "name": "sendIrcTextVariant"
+    }
+  ],
+  "ownedSources": [
+    "src/plugins/io.rabiroute.endpoint.irc/src/irc.ts",
+    "src/plugins/io.rabiroute.endpoint.irc/src/ircVariant.ts",
+    "src/plugins/io.rabiroute.endpoint.irc/src/ircEndpoint.ts"
+  ],
+  "packageId": "io.rabiroute.endpoint.irc",
+  "ownedPrefixes": [
+    "src/plugins/io.rabiroute.endpoint.irc/"
+  ]
+}

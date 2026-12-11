@@ -1,0 +1,43 @@
+{
+  "endpointType": "zulip",
+  "routeKeys": [
+    "zulipSiteUrl",
+    "zulipBotEmail",
+    "zulipApiKey",
+    "zulipDefaultTopic"
+  ],
+  "runtimeFields": {
+    "zulipSiteUrl": {
+      "paths": [
+        "zulipSiteUrl"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "zulipBotEmail": {
+      "paths": [
+        "zulipBotEmail"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "zulipApiKey": {
+      "paths": [
+        "zulipApiKey"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "zulipDefaultTopic": {
+      "paths": [
+        "zulipDefaultTopic"
+      ],
+      "default": "RabiRoute",
+      "trim": true,
+      "emptyDefault": true
+    }
+  }
+}

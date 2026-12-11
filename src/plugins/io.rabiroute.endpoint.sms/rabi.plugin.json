@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 2,
+  "id": "io.rabiroute.endpoint.sms",
+  "version": "0.1.1",
+  "entries": {
+    "manager": {
+      "execution": "in_process",
+      "module": "./manager.mjs"
+    },
+    "gateway": {
+      "execution": "in_process",
+      "module": "./gateway.mjs"
+    },
+    "web": {
+      "execution": "in_process",
+      "module": "./web/client.mjs"
+    }
+  },
+  "provides": [
+    "endpoint.sms@1",
+    "endpoint.sms.egress@1"
+  ],
+  "requires": [
+    "host.message-endpoints@1"
+  ],
+  "optional": [],
+  "permissions": [],
+  "displayName": "短信",
+  "description": "连接 Twilio 兼容短信网关",
+  "icon": "mdi-message-sms"
+}

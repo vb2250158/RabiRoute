@@ -1,0 +1,43 @@
+{
+  "endpointType": "matrix",
+  "routeKeys": [
+    "matrixHomeserverUrl",
+    "matrixAccessToken",
+    "matrixPassword",
+    "matrixUserId"
+  ],
+  "runtimeFields": {
+    "matrixHomeserverUrl": {
+      "paths": [
+        "matrixHomeserverUrl"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "matrixAccessToken": {
+      "paths": [
+        "matrixAccessToken"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "matrixPassword": {
+      "paths": [
+        "matrixPassword"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "matrixUserId": {
+      "paths": [
+        "matrixUserId"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    }
+  }
+}

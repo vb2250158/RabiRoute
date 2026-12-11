@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 2,
+  "id": "io.rabiroute.endpoint.line",
+  "version": "0.1.1",
+  "entries": {
+    "manager": {
+      "execution": "in_process",
+      "module": "./manager.mjs"
+    },
+    "gateway": {
+      "execution": "in_process",
+      "module": "./gateway.mjs"
+    },
+    "web": {
+      "execution": "in_process",
+      "module": "./web/client.mjs"
+    }
+  },
+  "provides": [
+    "endpoint.line@1",
+    "endpoint.line.egress@1"
+  ],
+  "requires": [
+    "host.message-endpoints@1"
+  ],
+  "optional": [],
+  "permissions": [],
+  "displayName": "LINE",
+  "description": "连接 LINE Messaging API",
+  "icon": "mdi-chat"
+}

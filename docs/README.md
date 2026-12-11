@@ -6,42 +6,24 @@
 
 # RabiRoute 文档
 
-第一次使用从使用手册开始；接入开发者查看接口参考；架构、构建和迁移资料位于维护开发分组。实验功能与历史资料保留各自状态。
-
-- [电脑控制](user-guide/computer-control.md)：平级电脑目录、可见功能开关、输入、截图和静态/动态标注。
-- [电脑视觉操作](computer-control-visual-workflow.md)：单屏与区域截图、图像送达、整批输入归还和操作提示。
-- [手机控制与定位访问方案](mobile-device-control.md)涵盖统一接口、Android 与 iPhone 执行端和高德复用。
-
-- [宿主与插件边界](host-plugin-boundaries.md)
-- [工作台画布](workbench-canvas.md)：核对运行版本、配置和运行画布、迁移旧项目。
-
-- [Agent 调用记录](agent-call-history.md) — 日志诊断标签卡、请求与返回正文、MCP / CLI 关联和捕获范围。
-
 ## 先看这里
 
-- [RibiWebGUI 使用手册](user-guide/README.md)：按任务找到配置、操作和排障步骤。
-- [快速上手](getting-started.md)：完成安装，启动应用并打开控制台。
-- [让 Agent 安装并配置第一个连接](../INSTALL.md)。Agent 先检查前置，再根据你的用途配置。[首次安装提示词](agent-install-prompt.md)
-- [跑通第一条 Route](user-guide/first-route.md)：完成一次真实投递，并确认目标任务收到消息。
-- [界面与状态](user-guide/interface-and-status.md)：看懂连接、运行状态和未保存修改。
-- [查看消息记录](message-history.md)：按任务查看全部收发、往来任务和各消息端历史。
-- [运行、日志与排障](user-guide/operations-and-troubleshooting.md)：消息没有送达时，逐项找到断点。
-- [安全、回传与数据](user-guide/safety-and-data.md)：确认外部回复和诊断资料的权限与隐私边界。
-- [当前能力与成熟度](current-capabilities.md)：核对已验证、实验和待验收范围。
+| 读者 | 入口 |
+| --- | --- |
+| 第一次使用 | [安装与启动](getting-started.md) · [首次投递](user-guide/first-route.md) · [让 Agent 协助安装](../INSTALL.md) |
+| 已经在用 | [WebGUI 使用手册](user-guide/README.md) · [界面与状态](user-guide/interface-and-status.md) · [回传与数据](user-guide/safety-and-data.md) |
+| 开发接入 | [接口与 OpenAPI](api-reference.md) · [HTTP、CLI 和 MCP](unified-agent-api.md) · [插件源码归属](plugin-source-layout.md) |
+| 项目维护 | [系统架构](architecture.md) · [源码功能地图](project-function-map.md) · [宿主与插件边界](host-plugin-boundaries.md) |
 
 ## 按场景使用
 
-| 你想完成的事 | 从这里开始 |
-| --- | --- |
-| 接入 QQ、微信、企业微信或飞书 | [通讯与消息入口](user-guide/routes-and-adapters.md) |
-| 查看家庭设备、状态并测试动作 | [智能设备](user-guide/home-devices.md) |
-| 从手机发起 Agent 语音通话 | [手机通话](mobile-voice-call.md) |
-| 在手机保存位置轨迹并导出 | [手机位置记录](mobile-location-recording.md) |
-| 按日期查看电脑与手机记录 | [角色全天记录](persona-all-day-recording.md)（新增实现，查看采集来源与记录缺口） |
-| 开启桌宠观看、游戏或工作陪伴 | [桌宠陪伴模式](companion-mode.md)（实验功能） |
-| 操作其他电脑的终端、文件与画面 | [主控与远端电脑客户端](remote-computer-client.md) |
-| 调整浅色、深色和桌面主题 | [界面主题](user-guide/interface-theme.md) |
-| 查看、启停消息端及其他插件 | [管理插件](user-guide/plugins.md) |
+- [连接 QQ，查看群聊、私聊和转发记录](user-guide/message-services.md)。
+- [设置角色规则](user-guide/personas-and-rules.md)，[续接 Agent 会话](user-guide/agents-and-sessions.md)，[追踪投递回执](user-guide/operations-and-troubleshooting.md)。
+- [连接远端电脑](user-guide/computer-control.md)，[使用视觉操控](computer-control-visual-workflow.md)，[查看手机控制支持](mobile-device-control.md)。
+- [使用手机通话](mobile-voice-call.md)、[记录位置](mobile-location-recording.md)、[查看全天记录](persona-all-day-recording.md)或[接入智能设备](user-guide/home-devices.md)。
+- [使用工作台](workbench-canvas.md)、[调用模型](model-service-api.md)、[更换主题](user-guide/interface-theme.md)或[配置桌宠陪伴](companion-mode.md)。
+
+[当前能力与成熟度](current-capabilities.md)记录各平台的验证范围。[Agent 调用记录](agent-call-history.md)说明请求、回复与来源信息如何保留。
 
 ## 本机安装、配置与恢复
 
@@ -109,7 +91,6 @@
 
 - [开发候选匹配验证](developer-candidate-admission.md)：冻结输入、候选证明复用及原发布入口的统一准入。
 
-- [开发验证路径与计时](development-validation.md)：候选路径、隔离试点结果和安装验收边界。
 
 - [角色消息配置升级](persona-message-config-upgrade.md) — 将旧规则迁入角色配置，先预览、离线备份迁移，并按快照还原。
 
@@ -159,6 +140,7 @@
 - [安装目录文件恢复与离线台词提取](yeyu-install-file-recovery.md) — 维护者使用的兼容入口、脚本参数及候选数据限制；不包含安装操作。
 - [企业微信接入](wecom-integration.md) — WeCom 智能机器人 WebSocket 与 Outbox 回发。
 - [飞书独立消息端接入](feishu-integration.md) — 飞书应用事件订阅、签名/加密回调、持久去重与来源 chat 回发。
+- [通用消息端路由](message-endpoint-generic-route.md) — **接入基础**。第三方消息端统一走 `endpoint_message`，宿主不再逐平台扩展路由枚举；Telegram、Discord、Slack、钉钉、Teams、Google Chat、Matrix、Mattermost、WhatsApp 按同一骨架接入。
 - [视频生成插件](video-generation-plugin.md) — 选择本机或已连接电脑的模型，提交生成任务，并在当前工作台保存、预览和下载作品。
 - [语音交互工作站](voice-interaction-workstation.md) — 历史工作站接线记录；FenneNote/OumuQ 已停止维护，现行入口是 RabiPC + RabiSpeech。
 - [RabiSpeech 本机 TTS / ASR 服务](rabispeech-plugin.md) — 本机直接 API、热投递/角色关键词唤醒、角色声线与语言、双向 ASR/TTS 记录、不透明声纹/聚类证据和 RabiLink 中转。滑词菜单的朗读子功能会把选中文字送进本机 TTS 队列。

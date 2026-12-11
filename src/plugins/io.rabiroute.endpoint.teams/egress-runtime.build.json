@@ -1,0 +1,28 @@
+{
+  "exports": [
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.teams/src/teams.ts",
+      "name": "sendTeamsMessage"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.teams/src/teams.ts",
+      "name": "disposeTeamsClients"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.teams/src/teamsVariant.ts",
+      "name": "teamsTextVariant"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.teams/src/teamsVariant.ts",
+      "name": "sendTeamsTextVariant"
+    }
+  ],
+  "ownedSources": [
+    "src/plugins/io.rabiroute.endpoint.teams/src/teams.ts",
+    "src/plugins/io.rabiroute.endpoint.teams/src/teamsVariant.ts"
+  ],
+  "packageId": "io.rabiroute.endpoint.teams",
+  "ownedPrefixes": [
+    "src/plugins/io.rabiroute.endpoint.teams/"
+  ]
+}

@@ -1,0 +1,34 @@
+{
+  "endpointType": "discord",
+  "routeKeys": [
+    "discordBotToken",
+    "discordApplicationId",
+    "discordApiBaseUrl"
+  ],
+  "runtimeFields": {
+    "discordBotToken": {
+      "paths": [
+        "discordBotToken"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "discordApplicationId": {
+      "paths": [
+        "discordApplicationId"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "discordApiBaseUrl": {
+      "paths": [
+        "discordApiBaseUrl"
+      ],
+      "default": "https://discord.com/api/v10",
+      "trim": true,
+      "emptyDefault": true
+    }
+  }
+}

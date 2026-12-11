@@ -71,7 +71,7 @@ export function conversationSituationForIdentity(
   const routeKind = input.routeKind;
   const target = routeKind === "private" || routeKind === "weixin_message" || routeKind === "qqbot_private"
     ? "private"
-    : routeKind === "group_message" || routeKind === "direct_at" || routeKind === "direct_reply" || routeKind === "indirect_reply" || routeKind === "wecom_message" || routeKind === "feishu_message" || routeKind === "qqbot_group"
+    : routeKind === "group_message" || routeKind === "direct_at" || routeKind === "direct_reply" || routeKind === "indirect_reply" || routeKind === "wecom_message" || routeKind === "feishu_message" || routeKind === "qqbot_group" || routeKind === "endpoint_message"
       ? "group"
       : routeKind === "heartbeat" || routeKind === "manual_trigger" || routeKind === "plan_feedback" || routeKind === "role_panel_message" || routeKind === "xiaomi_home_event" || isCaptureEventRouteKind(routeKind ?? "")
         ? "system"

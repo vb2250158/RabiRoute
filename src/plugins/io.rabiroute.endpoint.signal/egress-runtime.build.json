@@ -1,0 +1,28 @@
+{
+  "exports": [
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.signal/src/signal.ts",
+      "name": "sendSignalMessage"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.signal/src/signal.ts",
+      "name": "disposeSignalClients"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.signal/src/signalVariant.ts",
+      "name": "signalTextVariant"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.signal/src/signalVariant.ts",
+      "name": "sendSignalTextVariant"
+    }
+  ],
+  "ownedSources": [
+    "src/plugins/io.rabiroute.endpoint.signal/src/signal.ts",
+    "src/plugins/io.rabiroute.endpoint.signal/src/signalVariant.ts"
+  ],
+  "packageId": "io.rabiroute.endpoint.signal",
+  "ownedPrefixes": [
+    "src/plugins/io.rabiroute.endpoint.signal/"
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "source": "src/plugins/io.rabiroute.endpoint.googlechat/src/adapters/googlechatAdapter.ts",
+  "factory": "createGoogleChatAdapter",
+  "packageId": "io.rabiroute.endpoint.googlechat",
+  "ownedPrefixes": [
+    "src/plugins/io.rabiroute.endpoint.googlechat/"
+  ]
+}

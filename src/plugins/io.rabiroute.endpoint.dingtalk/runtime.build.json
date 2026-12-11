@@ -1,0 +1,8 @@
+{
+  "source": "src/plugins/io.rabiroute.endpoint.dingtalk/src/adapters/dingtalkAdapter.ts",
+  "factory": "createDingtalkAdapter",
+  "packageId": "io.rabiroute.endpoint.dingtalk",
+  "ownedPrefixes": [
+    "src/plugins/io.rabiroute.endpoint.dingtalk/"
+  ]
+}

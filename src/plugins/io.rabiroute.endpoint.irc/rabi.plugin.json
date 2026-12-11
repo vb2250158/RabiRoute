@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 2,
+  "id": "io.rabiroute.endpoint.irc",
+  "version": "0.1.1",
+  "entries": {
+    "manager": {
+      "execution": "in_process",
+      "module": "./manager.mjs"
+    },
+    "gateway": {
+      "execution": "in_process",
+      "module": "./gateway.mjs"
+    },
+    "web": {
+      "execution": "in_process",
+      "module": "./web/client.mjs"
+    }
+  },
+  "provides": [
+    "endpoint.irc@1",
+    "endpoint.irc.egress@1"
+  ],
+  "requires": [
+    "host.message-endpoints@1"
+  ],
+  "optional": [],
+  "permissions": [],
+  "displayName": "IRC",
+  "description": "连接 IRC 频道与私聊消息",
+  "icon": "mdi-console-network"
+}

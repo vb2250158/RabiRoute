@@ -1,0 +1,28 @@
+{
+  "exports": [
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.zulip/src/zulip.ts",
+      "name": "sendZulipMessage"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.zulip/src/zulip.ts",
+      "name": "disposeZulipClients"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.zulip/src/zulipVariant.ts",
+      "name": "zulipTextVariant"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.zulip/src/zulipVariant.ts",
+      "name": "sendZulipTextVariant"
+    }
+  ],
+  "ownedSources": [
+    "src/plugins/io.rabiroute.endpoint.zulip/src/zulip.ts",
+    "src/plugins/io.rabiroute.endpoint.zulip/src/zulipVariant.ts"
+  ],
+  "packageId": "io.rabiroute.endpoint.zulip",
+  "ownedPrefixes": [
+    "src/plugins/io.rabiroute.endpoint.zulip/"
+  ]
+}

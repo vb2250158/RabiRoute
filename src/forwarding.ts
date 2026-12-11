@@ -11,7 +11,7 @@ import { isRouteAgentTargetEnabled, resolvePrimaryAgentTarget, peerRouteAgentSes
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import type { AgentAdapterType } from "./agentAdapters/types.js";
-import { agentAdapterSupportsLifecycleHooks, isPlanAssistantAgentType, type PlanAssistantAgentType } from "./shared/agentAdapterCapabilities.js";
+import { agentAdapterManifest, agentAdapterSupportsLifecycleHooks, agentAdapterSupportsManagedTaskFeature, isPlanAssistantAgentType, type PlanAssistantAgentType } from "./shared/agentAdapterCapabilities.js";
 import {
   measurePerformanceOperation,
   measureSyncPerformanceOperation
@@ -45,7 +45,7 @@ import {
 } from "./automation/personaAutomationRuntime.js";
 import { recordPersonaAutomationMessage, type AutomationMessage } from "./automation/personaAutomationHistory.js";
 import { buildAgentPacket } from "./routing/agentPacket.js";
-import { fetchPrimaryAgentSession, fetchRoleContextProjection } from "./manager/roleContextProjection.js";
+import { fetchPrimaryAgentSession, fetchRoleContextProjection, RoleContextProjectionError } from "./manager/roleContextProjection.js";
 import { projectAllDayMessage } from "./manager/allDayMessageIngress.js";
 import { requiresExplicitEventRule, messageEventCategory } from "./shared/personaEventTypes.js";
 import { fetchRemotePersonaSnapshot, routeWithRemotePersonaConfig, type RemotePersonaSnapshot } from "./routing/remotePersonaClient.js";
@@ -81,6 +81,7 @@ import {
 import { messageContextScopeForForward } from "./routing/messageContextScope.js";
 import { logicalMessageAdapterForRecord } from "./routing/messageContextScope.js";
 import {
+  MessageGroupDeliveryNotReplayableError,
   MessageGroupingQueue,
   messageGroupingStatePath,
   type PendingMessageGroup
@@ -119,7 +120,7 @@ export type ForwardAdapterOutcome = {
   routeId: string;
   ruleId: string;
   adapter: AgentAdapterType;
-  status: "delivered" | "failed";
+  status: "delivered" | "handed_off" | "failed";
   error?: string;
   deliveryWasNotStarted?: boolean;
   pendingReceiptId?: string;
@@ -149,6 +150,23 @@ export type ForwardDeliveryResult = {
   reason?: ForwardDeliveryReason;
 };
 
+function agentDeliveryNeedsConfirmation(error: unknown): boolean {
+  return (error as { code?: unknown } | undefined)?.code === "AGENT_DELIVERY_UNCONFIRMED";
+}
+
+export function assertMessageGroupDeliveryResult(
+  groupId: string,
+  result: Pick<ForwardDeliveryResult, "status" | "adapterOutcomes">
+): void {
+  if (result.status !== "failed") return;
+  const errors = result.adapterOutcomes.map(outcome => outcome.error).filter(Boolean).join("; ");
+  const message = `Message group ${groupId}: ${errors || "delivery failed"}`;
+  if (result.adapterOutcomes.some(outcome => outcome.deliveryNeedsConfirmation || outcome.status !== "failed")) {
+    throw new MessageGroupDeliveryNotReplayableError(message);
+  }
+  throw new Error(message);
+}
+
 export type ForwardMessageOptions = {
   appendRoleRecord?: boolean;
   logReplayAttempt?: boolean;
@@ -159,6 +177,7 @@ export type ForwardMessageOptions = {
   messageGroup?: PendingMessageGroup;
   signal?: AbortSignal;
   builtinRabiLinkChat?: boolean;
+  builtinRoleChat?: boolean;
   onRabiLinkChatDelivered?: () => void;
   rabiLinkAnswerTarget?: AgentSessionDestination;
   scheduledAutomation?: Readonly<{ route: RouteProfile; skipWhenAgentBusy: boolean; scheduledAt?: string }>;
@@ -417,11 +436,13 @@ async function deliverPacketToMessageAgent(
         ruleId,
         adapter,
         status: "failed",
-        error: error instanceof Error ? error.message : String(error)
+        error: error instanceof Error ? error.message : String(error),
+        ...(agentDeliveryNeedsConfirmation(error) ? { deliveryNeedsConfirmation: true } : {})
       }];
     }
   }
   const requirementId = messageProcessingRequirementId(group, routeId);
+  let canonicalRequirementId = requirementId;
   const sourceEvidence = collectMessageGroupSourceEvidence(group, config.memoryDataDir);
   let replyContext: Record<string, unknown> | undefined;
   try {
@@ -463,8 +484,12 @@ async function deliverPacketToMessageAgent(
       ? registrationData.requirement as Record<string, unknown>
       : registrationData;
     const registrationOutcome = String(registrationData.outcome || "");
-    const canonicalRequirementId = String(registered.id || requirementId);
+    canonicalRequirementId = String(registered.id || requirementId);
     const registeredStatus = String(registered.status || (registrationOutcome === "replay_suppressed" ? "not_required" : "pending_dispatch"));
+    if (registeredStatus === "dispatch_unconfirmed") {
+      return [{ routeId, ruleId, adapter, status: "failed", deliveryNeedsConfirmation: true,
+        error: `Message processing requirement ${canonicalRequirementId} is awaiting Agent confirmation. ${registered.lastError ?? ""}`.trim() }];
+    }
     if (registeredStatus !== "pending_dispatch" && registeredStatus !== "send_failed") {
       appendAdapterLogToDir("router", {
         event: "message_processing_duplicate_suppressed",
@@ -526,17 +551,33 @@ async function deliverPacketToMessageAgent(
     }
     return [{ routeId, ruleId, adapter, status: "delivered" }];
   } catch (error) {
-    void sendMessageProcessingManagerCommand(managerBaseUrl(), {
-      action: "dispatch_failed",
-      requirementId,
-      error: error instanceof Error ? error.message : String(error)
-    }).catch(() => undefined);
+    const deliveryNeedsConfirmation = agentDeliveryNeedsConfirmation(error);
+    const message = error instanceof Error ? error.message : String(error);
+    const boardUpdate = sendMessageProcessingManagerCommand(managerBaseUrl(), {
+      action: deliveryNeedsConfirmation ? "dispatch_unconfirmed" : "dispatch_failed",
+      requirementId: canonicalRequirementId,
+      error: message
+    });
+    if (deliveryNeedsConfirmation) {
+      await boardUpdate.catch(boardError => {
+        appendAdapterLogToDir("router", {
+          event: "message_processing_confirmation_state_write_failed",
+          level: "warning",
+          message: `Unable to record the unconfirmed Agent receipt for requirementId=${canonicalRequirementId}.`,
+          error: boardError,
+          data: { requirementId: canonicalRequirementId, deliveryError: message }
+        }, config.dataDir);
+      });
+    } else {
+      void boardUpdate.catch(() => undefined);
+    }
     return [{
       routeId,
       ruleId,
       adapter,
       status: "failed",
-      error: error instanceof Error ? error.message : String(error)
+      error: message,
+      ...(deliveryNeedsConfirmation ? { deliveryNeedsConfirmation: true } : {})
     }];
   }
 }
@@ -553,10 +594,7 @@ function activeMessageGroupingQueue(): MessageGroupingQueue {
         merged.extraValues,
         { appendRoleRecord: false, recordInbound: false, messageGroup: group }
       );
-      if (result.status === "failed") {
-        const errors = result.adapterOutcomes.map((outcome) => outcome.error).filter(Boolean).join("; ");
-        throw new Error(errors || `Message group ${group.groupId} delivery failed.`);
-      }
+      assertMessageGroupDeliveryResult(group.groupId, result);
     }
   );
   return messageGroupingQueue;
@@ -670,7 +708,10 @@ async function heartbeatShouldSkipForBusyAgent(routeKind: ForwardRouteKind, skip
   }
 }
 
-function logKindForRoute(routeKind: ForwardRouteKind): ForwardLogKind {
+/** Agent packet logs keep the historical coarse kinds; new endpoint traffic groups as a mention. */
+type AgentPacketLogKind = "private" | "group_mention" | "heartbeat" | "manual_trigger" | "role_panel_message" | "plan_feedback" | "voice_transcript" | "rabilink" | "wearable_health_alert" | "wecom_message" | "weixin_message" | "feishu_message" | "xiaomi_home_event";
+
+function logKindForRoute(routeKind: ForwardRouteKind): AgentPacketLogKind {
   if (routeKind === "heartbeat") {
     return "heartbeat";
   }
@@ -699,6 +740,7 @@ function logKindForRoute(routeKind: ForwardRouteKind): ForwardLogKind {
     return "weixin_message";
   }
   if (routeKind === "feishu_message") return "feishu_message";
+  if (routeKind === "endpoint_message") return "group_mention";
   if (routeKind === "xiaomi_home_event") return "xiaomi_home_event";
   return routeKind === "private" || routeKind === "qqbot_private" ? "private" : "group_mention";
 }
@@ -741,11 +783,12 @@ export async function deliverPacketToPrimaryAgentAdapter(
     const bot = routePrimaryDsBot(config);
     if (bot) return await deliverPacketToPrimaryDsBot(bot, routeId, ruleId, envelope, imagePaths);
     await dispatch(adapter, envelope, imagePaths, target);
+    const manifest = agentAdapterManifest(adapter);
     return [{
       routeId,
       ruleId,
       adapter,
-      status: "delivered"
+      status: manifest.maturity === "stub" && manifest.transport.protocol === "manual" ? "handed_off" : "delivered"
     }];
   } catch (error) {
     return [{
@@ -753,7 +796,8 @@ export async function deliverPacketToPrimaryAgentAdapter(
       ruleId,
       adapter,
       status: "failed",
-      error: error instanceof Error ? error.message : String(error)
+      error: error instanceof Error ? error.message : String(error),
+      ...(agentDeliveryNeedsConfirmation(error) ? { deliveryNeedsConfirmation: true } : {})
     }];
   }
 }
@@ -1211,10 +1255,14 @@ async function forwardMessageToRouteInternal(
   }
 
   const builtinChat = options.builtinRabiLinkChat === true && routeKind === "rabilink";
+  const roleChat = options.builtinRoleChat === true && routeKind === "role_panel_message";
   if (builtinChat) route = { ...route, notificationRules: [options.rabiLinkAnswerTarget
     ? { ...builtinRabiLinkChatRule, agentTarget: options.rabiLinkAnswerTarget }
     : builtinRabiLinkChatRule] };
-  const recordOnlyRules = builtinChat || options.replayPackets ? [] : matchingRecordOnlyAutomations(route, routeKind, record, extraValues);
+  if (roleChat) route = { ...route, notificationRules: [{
+    ...builtinRabiLinkChatRule, id: "role-chat", name: "角色聊天", routeKinds: ["role_panel_message"]
+  }] };
+  const recordOnlyRules = builtinChat || roleChat || options.replayPackets ? [] : matchingRecordOnlyAutomations(route, routeKind, record, extraValues);
   const recordOnly = recordOnlyRules.length > 0;
   if (recordOnly) {
     for (const rule of recordOnlyRules) recordMessageRuleTrigger(route, rule, routeKind, record);
@@ -1284,7 +1332,11 @@ async function forwardMessageToRouteInternal(
         includePendingConsolidation: routeKind === "manual_trigger"
           && String(extraValues.triggerId || "") === "memory-consolidation",
         consolidationTrigger: routeKind === "manual_trigger" ? "manual" : undefined,
+        ...(builtinChat ? { waitForReady: true, timeoutMs: getTimeoutMs("persona.mobileChat.contextReady", 8_000) } : {}),
         signal: options.signal
+      }).catch(error => {
+        if (builtinChat && error instanceof RoleContextProjectionError && error.code === "ROLE_CONTEXT_WARMING") return null;
+        throw error;
       })
     : undefined;
   if (!remotePersona && roleContext.roleDir) {
@@ -1373,6 +1425,8 @@ async function forwardMessageToRouteInternal(
       if (original?.delivery) packet.delivery = structuredClone(original.delivery);
       let selectedTarget = rule.agentTarget;
       const executor = selectedTarget && resolveAgentDeliveryExecutor(selectedTarget, original?.recipients ?? config.agentRecipients);
+      const primaryProvider = executor === "primary" ? configuredPrimaryAgentAdapter() : undefined;
+      const ownsRecovery = Boolean(primaryProvider && agentAdapterSupportsManagedTaskFeature(primaryProvider, "configuredSessionRecovery"));
       const primaryBot = !original && executor === "primary" ? mobilePrimaryBot ?? routePrimaryDsBot(config) : undefined;
       const turnOptions: SessionDeliveryTurnOptions = original ? { model: original.model, reasoningEffort: original.reasoningEffort }
         : executor === "plan_secretary" ? { model: config.codexPlanAssistantModel }
@@ -1381,7 +1435,7 @@ async function forwardMessageToRouteInternal(
         selectedTarget = primaryBot;
         const text = packet.messageSource.type === "message_adapter" ? packet.message : undefined;
         packet.delivery = primaryDsBotEnvelope(packet.delivery, imagePaths, text);
-      } else if (!original && executor === "primary" && isPlanAssistantAgentType(configuredPrimaryAgentAdapter())) {
+      } else if (!original && executor === "primary" && (ownsRecovery || isPlanAssistantAgentType(primaryProvider))) {
         const { binding } = managedAgentExecution();
         const configuredSession: AgentSessionDestination | undefined = binding ? { kind: "session", agentTargetId: config.primaryAgentTarget,
           agentAdapter: binding.agentAdapter, sessionId: binding.sessionId, sessionName: binding.sessionName, workspace: binding.workspace } : undefined;
@@ -1389,10 +1443,11 @@ async function forwardMessageToRouteInternal(
         const resolved = primary && !primary.binding && projectionIdentity.capability
           ? await resolvePrimarySessionOnce(path.join(config.dataDir, "automation-deliveries", "primary-sessions", `${deliveryId}.json`), async () => {
               try {
-                return await fetchPrimaryAgentSession({ ...projectionIdentity, signal: options.signal }) ?? configuredSession;
+                return await fetchPrimaryAgentSession({ ...projectionIdentity, signal: options.signal,
+                  ...(ownsRecovery ? { timeoutMs: getTimeoutMs("agent.configuredSessionRecovery", 120_000) } : {}) }) ?? configuredSession;
               } catch (error) {
                 options.signal?.throwIfAborted();
-                if (!configuredSession) throw error;
+                if (ownsRecovery || !configuredSession) throw error;
                 // Keep the configured identity available for the original reservation during an outage.
                 return configuredSession;
               }
@@ -1434,7 +1489,7 @@ async function forwardMessageToRouteInternal(
           options.messageGroup ?? immediateMessageAgentGroup(routeKind, record, extraValues)),
         ds_bot: target => deliverPacketToSession(route.id, rule.id, target, packet.delivery, recordId(record),
           replayPacket.usesPrimaryBot ? [] : imagePaths, undefined, undefined, Boolean(original), replayPacket.scheduledAt,
-          undefined, options.requireStoredReplayState),
+          undefined, options.requireStoredReplayState, mobilePrimaryBot ? String(packet.templateValues.lastReadMessageIndex ?? "") : undefined),
         session: target => deliverPacketToSession(route.id, rule.id, target, packet.delivery, recordId(record), imagePaths,
           turnOptions, !route.agentRoleDeviceId
             ? originalChatFromIngress({ ...JSON.parse(String(packet.templateValues.replyContextJson || "{}")), roleId: roleContext.roleId },
@@ -1496,10 +1551,13 @@ async function forwardMessageAndWaitInternal(
   options: ForwardMessageOptions = {}
 ): Promise<ForwardDeliveryResult> {
   const builtinChat = options.builtinRabiLinkChat === true && routeKind === "rabilink";
-  const candidates = builtinChat
+  const roleChat = options.builtinRoleChat === true && routeKind === "role_panel_message";
+  const candidates = builtinChat || roleChat
     ? activeRouteProfiles().filter(route => "routeProfileId" in record && route.id.toLowerCase() === record.routeProfileId?.trim().toLowerCase())
     : routeProfilesForRecord(record);
-  const routes = options.scheduledAutomation ? [options.scheduledAutomation.route] : requiresExplicitEventRule(routeKind)
+  const routes = options.scheduledAutomation ? [options.scheduledAutomation.route] : roleChat
+    ? candidates.filter(route => !route.agentRoleDeviceId && "roleId" in record && rolePathsForRoute(route).roleId === record.roleId)
+    : requiresExplicitEventRule(routeKind)
     ? candidates.filter(route => !route.agentRoleDeviceId && "routeProfileId" in record && rolePathsForRoute(route).roleId === record.routeProfileId)
     : candidates;
   const packets: DeliveryReplayPacket[] = [];

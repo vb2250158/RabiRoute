@@ -248,6 +248,27 @@
       "versionFile": "rabi.plugin.json"
     },
     {
+      "sourceId": "io.rabiroute.endpoint.dingtalk",
+      "directory": "src/plugins/io.rabiroute.endpoint.dingtalk",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.endpoint.dingtalk",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
+      "sourceId": "io.rabiroute.endpoint.discord",
+      "directory": "src/plugins/io.rabiroute.endpoint.discord",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.endpoint.discord",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
+      "sourceId": "io.rabiroute.endpoint.email",
+      "directory": "src/plugins/io.rabiroute.endpoint.email",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.endpoint.email",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
       "sourceId": "io.rabiroute.endpoint.feishu",
       "directory": "src/plugins/io.rabiroute.endpoint.feishu",
       "ecosystem": "rabiroute",
@@ -255,10 +276,45 @@
       "versionFile": "rabi.plugin.json"
     },
     {
+      "sourceId": "io.rabiroute.endpoint.googlechat",
+      "directory": "src/plugins/io.rabiroute.endpoint.googlechat",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.endpoint.googlechat",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
       "sourceId": "io.rabiroute.endpoint.heartbeat",
       "directory": "src/plugins/io.rabiroute.endpoint.heartbeat",
       "ecosystem": "rabiroute",
       "publicationName": "io.rabiroute.endpoint.heartbeat",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
+      "sourceId": "io.rabiroute.endpoint.irc",
+      "directory": "src/plugins/io.rabiroute.endpoint.irc",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.endpoint.irc",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
+      "sourceId": "io.rabiroute.endpoint.line",
+      "directory": "src/plugins/io.rabiroute.endpoint.line",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.endpoint.line",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
+      "sourceId": "io.rabiroute.endpoint.matrix",
+      "directory": "src/plugins/io.rabiroute.endpoint.matrix",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.endpoint.matrix",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
+      "sourceId": "io.rabiroute.endpoint.mattermost",
+      "directory": "src/plugins/io.rabiroute.endpoint.mattermost",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.endpoint.mattermost",
       "versionFile": "rabi.plugin.json"
     },
     {
@@ -283,10 +339,45 @@
       "versionFile": "rabi.plugin.json"
     },
     {
+      "sourceId": "io.rabiroute.endpoint.signal",
+      "directory": "src/plugins/io.rabiroute.endpoint.signal",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.endpoint.signal",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
+      "sourceId": "io.rabiroute.endpoint.slack",
+      "directory": "src/plugins/io.rabiroute.endpoint.slack",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.endpoint.slack",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
+      "sourceId": "io.rabiroute.endpoint.sms",
+      "directory": "src/plugins/io.rabiroute.endpoint.sms",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.endpoint.sms",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
       "sourceId": "io.rabiroute.endpoint.speech",
       "directory": "src/plugins/io.rabiroute.endpoint.speech",
       "ecosystem": "rabiroute",
       "publicationName": "io.rabiroute.endpoint.speech",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
+      "sourceId": "io.rabiroute.endpoint.teams",
+      "directory": "src/plugins/io.rabiroute.endpoint.teams",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.endpoint.teams",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
+      "sourceId": "io.rabiroute.endpoint.telegram",
+      "directory": "src/plugins/io.rabiroute.endpoint.telegram",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.endpoint.telegram",
       "versionFile": "rabi.plugin.json"
     },
     {
@@ -308,6 +399,20 @@
       "directory": "src/plugins/io.rabiroute.endpoint.weixin",
       "ecosystem": "rabiroute",
       "publicationName": "io.rabiroute.endpoint.weixin",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
+      "sourceId": "io.rabiroute.endpoint.whatsapp",
+      "directory": "src/plugins/io.rabiroute.endpoint.whatsapp",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.endpoint.whatsapp",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
+      "sourceId": "io.rabiroute.endpoint.zulip",
+      "directory": "src/plugins/io.rabiroute.endpoint.zulip",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.endpoint.zulip",
       "versionFile": "rabi.plugin.json"
     },
     {

@@ -1,0 +1,40 @@
+export const pluginTranslations = {
+  "en": {
+    "Microsoft Teams": "Microsoft Teams",
+    "App ID（Microsoft App ID）": "App ID (Microsoft App ID)",
+    "App Password（客户端密码）": "App Password (client secret)",
+    "Tenant ID（可选，单租户机器人填写）": "Tenant ID (optional, single-tenant bots only)",
+    "回调端口（0 表示使用 Gateway 端口）": "Callback port (0 uses the Gateway port)",
+    "回调路径": "Callback path",
+    "额外 serviceUrl 前缀（逗号分隔，可留空）": "Extra serviceUrl prefixes (comma separated, optional)",
+    "回调地址": "Callback URL",
+    "Azure Bot 的 Messaging endpoint 填上面的回调地址（经反向代理暴露到公网）。": "Use the callback URL above as the Azure Bot Messaging endpoint, exposed publicly through a reverse proxy.",
+    "已启用": "Enabled",
+    "传输已连接": "Transport connected",
+    "已鉴权": "Authenticated",
+    "可外发": "Can send",
+    "否，缺少 App ID / App Password": "No, App ID or App Password is missing",
+    "否，尚未收到带 Bearer 的活动": "No, no activity with a bearer header has arrived yet",
+    "否，需先收到入站活动以缓存 serviceUrl": "No, an inbound activity must arrive before serviceUrl is cached",
+    "Teams 消息端使用 Bot Framework HTTP 回调接收活动，并用机器人令牌向最近活动的 serviceUrl 回复。": "The Teams endpoint receives activities through the Bot Framework HTTP callback and replies with the bot token to the serviceUrl of the most recent activity."
+  },
+  "ja": {
+    "Microsoft Teams": "Microsoft Teams",
+    "App ID（Microsoft App ID）": "App ID（Microsoft App ID）",
+    "App Password（客户端密码）": "App Password（クライアントシークレット）",
+    "Tenant ID（可选，单租户机器人填写）": "Tenant ID（任意、シングルテナントボットのみ）",
+    "回调端口（0 表示使用 Gateway 端口）": "コールバックポート（0 は Gateway ポート）",
+    "回调路径": "コールバックパス",
+    "额外 serviceUrl 前缀（逗号分隔，可留空）": "追加 serviceUrl プレフィックス（カンマ区切り、任意）",
+    "回调地址": "コールバック URL",
+    "Azure Bot 的 Messaging endpoint 填上面的回调地址（经反向代理暴露到公网）。": "上記のコールバック URL を Azure Bot の Messaging endpoint に設定し、リバースプロキシ経由で公開してください。",
+    "已启用": "有効",
+    "传输已连接": "传输接続済み",
+    "已鉴权": "認証済み",
+    "可外发": "送信可能",
+    "否，缺少 App ID / App Password": "いいえ、App ID または App Password がありません",
+    "否，尚未收到带 Bearer 的活动": "いいえ、Bearer ヘッダー付きのアクティビティはまだ届いていません",
+    "否，需先收到入站活动以缓存 serviceUrl": "いいえ、serviceUrl をキャッシュするには受信アクティビティが必要です",
+    "Teams 消息端使用 Bot Framework HTTP 回调接收活动，并用机器人令牌向最近活动的 serviceUrl 回复。": "Teams 入力は Bot Framework の HTTP コールバックでアクティビティを受信し、ボットトークンで最新アクティビティの serviceUrl に返信します。"
+  }
+} as const;

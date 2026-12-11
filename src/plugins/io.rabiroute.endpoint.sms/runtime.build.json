@@ -1,0 +1,8 @@
+{
+  "source": "src/plugins/io.rabiroute.endpoint.sms/src/adapters/smsAdapter.ts",
+  "factory": "createSmsAdapter",
+  "packageId": "io.rabiroute.endpoint.sms",
+  "ownedPrefixes": [
+    "src/plugins/io.rabiroute.endpoint.sms/"
+  ]
+}

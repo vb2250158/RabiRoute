@@ -1,0 +1,33 @@
+{
+  "endpointType": "telegram",
+  "routeKeys": [
+    "telegramBotToken",
+    "telegramApiBaseUrl",
+    "telegramPollTimeoutSeconds"
+  ],
+  "runtimeFields": {
+    "telegramBotToken": {
+      "paths": [
+        "telegramBotToken"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "telegramApiBaseUrl": {
+      "paths": [
+        "telegramApiBaseUrl"
+      ],
+      "default": "https://api.telegram.org",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "telegramPollTimeoutSeconds": {
+      "paths": [
+        "telegramPollTimeoutSeconds"
+      ],
+      "default": 30,
+      "format": "number"
+    }
+  }
+}

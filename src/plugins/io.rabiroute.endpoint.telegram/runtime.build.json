@@ -1,0 +1,8 @@
+{
+  "source": "src/plugins/io.rabiroute.endpoint.telegram/src/adapters/telegramAdapter.ts",
+  "factory": "createTelegramAdapter",
+  "packageId": "io.rabiroute.endpoint.telegram",
+  "ownedPrefixes": [
+    "src/plugins/io.rabiroute.endpoint.telegram/"
+  ]
+}

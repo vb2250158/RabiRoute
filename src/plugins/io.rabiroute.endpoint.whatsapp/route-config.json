@@ -1,0 +1,70 @@
+{
+  "endpointType": "whatsapp",
+  "routeKeys": [
+    "whatsappPhoneNumberId",
+    "whatsappAccessToken",
+    "whatsappVerifyToken",
+    "whatsappAppSecret",
+    "whatsappWebhookPort",
+    "whatsappWebhookPath",
+    "whatsappGraphBaseUrl"
+  ],
+  "runtimeFields": {
+    "whatsappPhoneNumberId": {
+      "paths": [
+        "whatsappPhoneNumberId"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "whatsappAccessToken": {
+      "paths": [
+        "whatsappAccessToken"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "whatsappVerifyToken": {
+      "paths": [
+        "whatsappVerifyToken"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "whatsappAppSecret": {
+      "paths": [
+        "whatsappAppSecret"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "whatsappWebhookPort": {
+      "paths": [
+        "whatsappWebhookPort",
+        "gatewayPort"
+      ],
+      "default": 0,
+      "format": "number"
+    },
+    "whatsappWebhookPath": {
+      "paths": [
+        "whatsappWebhookPath"
+      ],
+      "default": "/whatsapp",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "whatsappGraphBaseUrl": {
+      "paths": [
+        "whatsappGraphBaseUrl"
+      ],
+      "default": "https://graph.facebook.com/v21.0",
+      "trim": true,
+      "emptyDefault": true
+    }
+  }
+}

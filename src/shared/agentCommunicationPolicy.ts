@@ -10,7 +10,8 @@ const explicitMessageRouteKinds = new Set([
   "rabilink",
   "wecom_message",
   "weixin_message",
-  "feishu_message"
+  "feishu_message",
+  "endpoint_message"
 ]);
 
 export function communicationModeForRouteKind(routeKind: unknown): AgentCommunicationMode {

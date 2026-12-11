@@ -1,0 +1,8 @@
+{
+  "source": "src/plugins/io.rabiroute.endpoint.discord/src/adapters/discordAdapter.ts",
+  "factory": "createDiscordAdapter",
+  "packageId": "io.rabiroute.endpoint.discord",
+  "ownedPrefixes": [
+    "src/plugins/io.rabiroute.endpoint.discord/"
+  ]
+}

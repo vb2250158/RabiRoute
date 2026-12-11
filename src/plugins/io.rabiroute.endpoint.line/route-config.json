@@ -1,0 +1,61 @@
+{
+  "endpointType": "line",
+  "routeKeys": [
+    "lineChannelAccessToken",
+    "lineChannelSecret",
+    "lineBotUserId",
+    "lineWebhookPort",
+    "lineWebhookPath",
+    "lineApiBaseUrl"
+  ],
+  "runtimeFields": {
+    "lineChannelAccessToken": {
+      "paths": [
+        "lineChannelAccessToken"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "lineChannelSecret": {
+      "paths": [
+        "lineChannelSecret"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "lineBotUserId": {
+      "paths": [
+        "lineBotUserId"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "lineWebhookPort": {
+      "paths": [
+        "lineWebhookPort",
+        "gatewayPort"
+      ],
+      "default": 0,
+      "format": "number"
+    },
+    "lineWebhookPath": {
+      "paths": [
+        "lineWebhookPath"
+      ],
+      "default": "/line",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "lineApiBaseUrl": {
+      "paths": [
+        "lineApiBaseUrl"
+      ],
+      "default": "https://api.line.me",
+      "trim": true,
+      "emptyDefault": true
+    }
+  }
+}

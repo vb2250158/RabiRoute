@@ -5,7 +5,7 @@ import { normalizePersonaAutomationRules, personaAutomationRulesFromNotification
 
 export const AGENT_DELIVERY_CONFIGURATION_VERSION = 1;
 // Frozen migration semantics of the retired implicit routing switches.
-const groupedKinds = new Set(["private", "group_message", "direct_at", "direct_reply", "indirect_reply", "role_panel_message", "rabilink", "wecom_message", "weixin_message", "feishu_message", "heartbeat"]);
+const groupedKinds = new Set(["private", "group_message", "direct_at", "direct_reply", "indirect_reply", "role_panel_message", "rabilink", "wecom_message", "weixin_message", "feishu_message", "endpoint_message", "heartbeat"]);
 const otherKinds = ["manual_trigger", "plan_feedback", "voice_transcript", "wearable_health_alert", "xiaomi_home_event"];
 const recipient = (recipientId: string): AgentDeliveryTarget => ({ kind: "recipient", recipientId });
 

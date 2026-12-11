@@ -1,0 +1,28 @@
+{
+  "exports": [
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.line/src/line.ts",
+      "name": "sendLineMessage"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.line/src/line.ts",
+      "name": "disposeLineClients"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.line/src/lineVariant.ts",
+      "name": "lineTextVariant"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.line/src/lineVariant.ts",
+      "name": "sendLineTextVariant"
+    }
+  ],
+  "ownedSources": [
+    "src/plugins/io.rabiroute.endpoint.line/src/line.ts",
+    "src/plugins/io.rabiroute.endpoint.line/src/lineVariant.ts"
+  ],
+  "packageId": "io.rabiroute.endpoint.line",
+  "ownedPrefixes": [
+    "src/plugins/io.rabiroute.endpoint.line/"
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "source": "src/plugins/io.rabiroute.endpoint.mattermost/src/adapters/mattermostAdapter.ts",
+  "factory": "createMattermostAdapter",
+  "packageId": "io.rabiroute.endpoint.mattermost",
+  "ownedPrefixes": [
+    "src/plugins/io.rabiroute.endpoint.mattermost/"
+  ]
+}

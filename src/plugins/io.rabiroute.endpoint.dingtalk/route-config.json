@@ -1,0 +1,52 @@
+{
+  "endpointType": "dingtalk",
+  "routeKeys": [
+    "dingtalkClientId",
+    "dingtalkClientSecret",
+    "dingtalkRobotCode",
+    "dingtalkWebhookUrl",
+    "dingtalkApiBaseUrl"
+  ],
+  "runtimeFields": {
+    "dingtalkClientId": {
+      "paths": [
+        "dingtalkClientId"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "dingtalkClientSecret": {
+      "paths": [
+        "dingtalkClientSecret"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "dingtalkRobotCode": {
+      "paths": [
+        "dingtalkRobotCode"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "dingtalkWebhookUrl": {
+      "paths": [
+        "dingtalkWebhookUrl"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "dingtalkApiBaseUrl": {
+      "paths": [
+        "dingtalkApiBaseUrl"
+      ],
+      "default": "https://api.dingtalk.com",
+      "trim": true,
+      "emptyDefault": true
+    }
+  }
+}

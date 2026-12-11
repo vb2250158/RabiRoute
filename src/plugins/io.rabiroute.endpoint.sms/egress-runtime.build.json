@@ -1,0 +1,28 @@
+{
+  "exports": [
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.sms/src/sms.ts",
+      "name": "sendSmsMessage"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.sms/src/sms.ts",
+      "name": "disposeSmsClients"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.sms/src/smsVariant.ts",
+      "name": "smsTextVariant"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.sms/src/smsVariant.ts",
+      "name": "sendSmsTextVariant"
+    }
+  ],
+  "ownedSources": [
+    "src/plugins/io.rabiroute.endpoint.sms/src/sms.ts",
+    "src/plugins/io.rabiroute.endpoint.sms/src/smsVariant.ts"
+  ],
+  "packageId": "io.rabiroute.endpoint.sms",
+  "ownedPrefixes": [
+    "src/plugins/io.rabiroute.endpoint.sms/"
+  ]
+}

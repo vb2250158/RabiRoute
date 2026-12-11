@@ -1,0 +1,28 @@
+{
+  "exports": [
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.whatsapp/src/whatsapp.ts",
+      "name": "sendWhatsappMessage"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.whatsapp/src/whatsapp.ts",
+      "name": "disposeWhatsappClients"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.whatsapp/src/whatsappVariant.ts",
+      "name": "whatsappTextVariant"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.whatsapp/src/whatsappVariant.ts",
+      "name": "sendWhatsappTextVariant"
+    }
+  ],
+  "ownedSources": [
+    "src/plugins/io.rabiroute.endpoint.whatsapp/src/whatsapp.ts",
+    "src/plugins/io.rabiroute.endpoint.whatsapp/src/whatsappVariant.ts"
+  ],
+  "packageId": "io.rabiroute.endpoint.whatsapp",
+  "ownedPrefixes": [
+    "src/plugins/io.rabiroute.endpoint.whatsapp/"
+  ]
+}

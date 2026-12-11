@@ -1,0 +1,29 @@
+{
+  "exports": [
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.telegram/src/telegram.ts",
+      "name": "sendTelegramMessage"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.telegram/src/telegram.ts",
+      "name": "disposeTelegramClients"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.telegram/src/telegramVariant.ts",
+      "name": "telegramTextVariant"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.telegram/src/telegramVariant.ts",
+      "name": "sendTelegramTextVariant"
+    }
+  ],
+  "ownedSources": [
+    "src/plugins/io.rabiroute.endpoint.telegram/src/telegram.ts",
+    "src/plugins/io.rabiroute.endpoint.telegram/src/telegramVariant.ts",
+    "src/plugins/io.rabiroute.endpoint.telegram/src/telegramEndpoint.ts"
+  ],
+  "packageId": "io.rabiroute.endpoint.telegram",
+  "ownedPrefixes": [
+    "src/plugins/io.rabiroute.endpoint.telegram/"
+  ]
+}

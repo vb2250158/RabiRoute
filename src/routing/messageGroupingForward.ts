@@ -23,7 +23,8 @@ const conversationalRouteKinds = new Set<ForwardRouteKind>([
   "rabilink",
   "wecom_message",
   "weixin_message",
-  "feishu_message"
+  "feishu_message",
+  "endpoint_message"
 ]);
 
 const routePriority: Partial<Record<ForwardRouteKind, number>> = {
@@ -35,6 +36,7 @@ const routePriority: Partial<Record<ForwardRouteKind, number>> = {
   wecom_message: 70,
   weixin_message: 70,
   feishu_message: 70,
+  endpoint_message: 70,
   role_panel_message: 70,
   voice_transcript: 60,
   rabilink: 60

@@ -29,6 +29,12 @@ description: 新增、改造或评审 RabiRoute 消息端。核对插件注册�
 
 参考 [Webhook 插件](../../src/plugins/io.rabiroute.endpoint.webhook) 的监听与卡片注册、[NapCat 插件](../../src/plugins/io.rabiroute.endpoint.napcat) 的多实例与出站、[飞书插件](../../src/plugins/io.rabiroute.endpoint.feishu) 的平台回调，以及 [语音消息端](../../src/plugins/io.rabiroute.endpoint.speech) 与共享语音服务的生命周期划分。公开服务以目标安装版回读为准。
 
+## 第三方聊天平台
+
+Telegram、Discord、Slack、钉钉、Teams、Google Chat、Matrix、Mattermost、Zulip、WhatsApp、LINE、Signal、IRC、邮件和短信这类平台统一走宿主通用路由类型 `endpoint_message`，不要扩展宿主的 `ForwardRouteKind`。平台身份放在消息记录的 `adapterType`，宿主据此做上下文、分组和身份定位。完整文件骨架、`EndpointMessageRecord` 字段表、`sendVariants` 声明和验收清单见 [消息端插件骨架](references/endpoint-package-skeleton.md)；路由设计原因见 [通用消息端路由](../../docs/message-endpoint-generic-route.md)。
+
+现成参考按入站形态选：轮询型看 [telegram](../../src/plugins/io.rabiroute.endpoint.telegram)、长连接型看 [discord](../../src/plugins/io.rabiroute.endpoint.discord) 与 [钉钉](../../src/plugins/io.rabiroute.endpoint.dingtalk)、HTTP 回调型看 [whatsapp](../../src/plugins/io.rabiroute.endpoint.whatsapp) 与 [飞书](../../src/plugins/io.rabiroute.endpoint.feishu)、原始 TCP 型看 [irc](../../src/plugins/io.rabiroute.endpoint.irc) 与 [邮件](../../src/plugins/io.rabiroute.endpoint.email)。
+
 ## 账号、授权与实例
 
 需要认证时读 [消息端授权与凭据合同](references/authentication-and-credentials.md)。从消息端卡片发起平台支持的授权，呈现账号身份、当前动作与实际结果。共享账号使用稳定引用，Route 各自保存订阅、角色和发送策略。已有端点的账号归属和 API 按各自实现核对。

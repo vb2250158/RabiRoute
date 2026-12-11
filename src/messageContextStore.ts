@@ -107,6 +107,7 @@ export type MessageContextHistoryKind =
   | "private"
   | "wecom"
   | "feishu"
+  | "endpoint"
   | "voice"
   | "heartbeat"
   | "manual_trigger"
@@ -147,6 +148,8 @@ export type AppendMessageContextResult = {
 export type RecentMessageContextQuery = {
   limit: number;
   adapter?: string;
+  /** Restrict endpoint browsing to the selected Route and account before paging. */
+  endpointScope?: { gatewayId: string; instanceId?: string; routeOwned: boolean; allowLegacyInstance: boolean };
   channel?: string;
   kind?: string;
   sender?: string;
@@ -1007,6 +1010,16 @@ export function messageContextFromHistoryRecord(
       kind: optionalText(item.messageType) || "message", status: self ? "sent" : "accepted", sender: optionalText(item.senderName ?? item.userId),
       target, text, messageId, replyToMessageId, attachments: safeAttachments(item.attachments ?? item.segments) });
   }
+  if (historyKind === "endpoint") {
+    const adapter = optionalText(item.adapterType) || adapterOverride || "endpoint";
+    const target = optionalText(item.conversationId ?? item.chatId ?? item.groupId ?? item.userId);
+    return normalizeRecord({ time, direction: self ? "outbound" : "inbound", adapter, transport: transport || adapter,
+      gatewayId, instanceId, channel: adapter,
+      conversationKey: resolveMessageConversationKey({ adapter, gatewayId, instanceId, conversationId: item.conversationId, chatId: item.chatId, groupId: item.groupId, userId: item.userId, sessionId: item.sessionId }),
+      kind: optionalText(item.messageType) || "message", status: self ? "sent" : "accepted",
+      sender: optionalText(self ? item.botNickname ?? item.senderName : item.senderName ?? item.senderId ?? item.userId),
+      target, text, messageId, replyToMessageId, attachments: safeAttachments(item.attachments ?? item.segments) });
+  }
   if (historyKind === "voice") {
     const outbound = self || item.kind === "tts";
     const adapter = optionalText(item.adapterType) || adapterOverride || "speech";
@@ -1182,6 +1195,12 @@ function queryTerms(query: RecentMessageContextQuery): string[] {
 
 function matchesMessageQuery(item: MessageContextRecord, query: RecentMessageContextQuery, terms: readonly string[]): boolean {
   if (query.adapter && item.adapter !== query.adapter) return false;
+  const endpoint = query.endpointScope;
+  if (endpoint) {
+    if (item.gatewayId !== endpoint.gatewayId && (item.gatewayId || !endpoint.routeOwned)) return false;
+    if (endpoint.instanceId && item.instanceId !== endpoint.instanceId
+      && (item.instanceId || !endpoint.routeOwned || !endpoint.allowLegacyInstance)) return false;
+  }
   if (query.channel && item.channel !== query.channel) return false;
   if (query.kind && item.kind !== query.kind) return false;
   if (query.sender && item.sender !== query.sender) return false;

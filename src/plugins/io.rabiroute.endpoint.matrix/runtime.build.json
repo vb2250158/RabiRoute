@@ -1,0 +1,8 @@
+{
+  "source": "src/plugins/io.rabiroute.endpoint.matrix/src/adapters/matrixAdapter.ts",
+  "factory": "createMatrixAdapter",
+  "packageId": "io.rabiroute.endpoint.matrix",
+  "ownedPrefixes": [
+    "src/plugins/io.rabiroute.endpoint.matrix/"
+  ]
+}

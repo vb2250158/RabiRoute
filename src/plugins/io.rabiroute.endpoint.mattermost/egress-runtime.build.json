@@ -1,0 +1,28 @@
+{
+  "exports": [
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.mattermost/src/mattermost.ts",
+      "name": "sendMattermostMessage"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.mattermost/src/mattermost.ts",
+      "name": "disposeMattermostClients"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.mattermost/src/mattermostVariant.ts",
+      "name": "mattermostTextVariant"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.mattermost/src/mattermostVariant.ts",
+      "name": "sendMattermostTextVariant"
+    }
+  ],
+  "ownedSources": [
+    "src/plugins/io.rabiroute.endpoint.mattermost/src/mattermost.ts",
+    "src/plugins/io.rabiroute.endpoint.mattermost/src/mattermostVariant.ts"
+  ],
+  "packageId": "io.rabiroute.endpoint.mattermost",
+  "ownedPrefixes": [
+    "src/plugins/io.rabiroute.endpoint.mattermost/"
+  ]
+}

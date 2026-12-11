@@ -1,0 +1,8 @@
+{
+  "source": "src/plugins/io.rabiroute.endpoint.line/src/adapters/lineAdapter.ts",
+  "factory": "createLineAdapter",
+  "packageId": "io.rabiroute.endpoint.line",
+  "ownedPrefixes": [
+    "src/plugins/io.rabiroute.endpoint.line/"
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "source": "src/plugins/io.rabiroute.endpoint.slack/src/adapters/slackAdapter.ts",
+  "factory": "createSlackAdapter",
+  "packageId": "io.rabiroute.endpoint.slack",
+  "ownedPrefixes": [
+    "src/plugins/io.rabiroute.endpoint.slack/"
+  ]
+}

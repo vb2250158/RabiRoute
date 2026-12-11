@@ -1,0 +1,34 @@
+{
+  "endpointType": "slack",
+  "routeKeys": [
+    "slackBotToken",
+    "slackAppToken",
+    "slackApiBaseUrl"
+  ],
+  "runtimeFields": {
+    "slackBotToken": {
+      "paths": [
+        "slackBotToken"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "slackAppToken": {
+      "paths": [
+        "slackAppToken"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "slackApiBaseUrl": {
+      "paths": [
+        "slackApiBaseUrl"
+      ],
+      "default": "https://slack.com/api",
+      "trim": true,
+      "emptyDefault": true
+    }
+  }
+}

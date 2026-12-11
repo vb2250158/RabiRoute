@@ -1,0 +1,70 @@
+{
+  "endpointType": "sms",
+  "routeKeys": [
+    "smsAccountSid",
+    "smsAuthToken",
+    "smsFrom",
+    "smsApiBaseUrl",
+    "smsWebhookPort",
+    "smsWebhookPath",
+    "smsPublicWebhookUrl"
+  ],
+  "runtimeFields": {
+    "smsAccountSid": {
+      "paths": [
+        "smsAccountSid"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "smsAuthToken": {
+      "paths": [
+        "smsAuthToken"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "smsFrom": {
+      "paths": [
+        "smsFrom"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "smsApiBaseUrl": {
+      "paths": [
+        "smsApiBaseUrl"
+      ],
+      "default": "https://api.twilio.com",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "smsWebhookPort": {
+      "paths": [
+        "smsWebhookPort",
+        "gatewayPort"
+      ],
+      "default": 0,
+      "format": "number"
+    },
+    "smsWebhookPath": {
+      "paths": [
+        "smsWebhookPath"
+      ],
+      "default": "/sms",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "smsPublicWebhookUrl": {
+      "paths": [
+        "smsPublicWebhookUrl"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    }
+  }
+}

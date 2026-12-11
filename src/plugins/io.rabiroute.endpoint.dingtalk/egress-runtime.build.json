@@ -1,0 +1,29 @@
+{
+  "exports": [
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.dingtalk/src/dingtalk.ts",
+      "name": "sendDingtalkMessage"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.dingtalk/src/dingtalk.ts",
+      "name": "disposeDingtalkClients"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.dingtalk/src/dingtalkVariant.ts",
+      "name": "dingtalkTextVariant"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.dingtalk/src/dingtalkVariant.ts",
+      "name": "sendDingtalkTextVariant"
+    }
+  ],
+  "ownedSources": [
+    "src/plugins/io.rabiroute.endpoint.dingtalk/src/dingtalk.ts",
+    "src/plugins/io.rabiroute.endpoint.dingtalk/src/dingtalkEndpoint.ts",
+    "src/plugins/io.rabiroute.endpoint.dingtalk/src/dingtalkVariant.ts"
+  ],
+  "packageId": "io.rabiroute.endpoint.dingtalk",
+  "ownedPrefixes": [
+    "src/plugins/io.rabiroute.endpoint.dingtalk/"
+  ]
+}

@@ -1,0 +1,34 @@
+{
+  "endpointType": "mattermost",
+  "routeKeys": [
+    "mattermostBaseUrl",
+    "mattermostBotToken",
+    "mattermostTeamId"
+  ],
+  "runtimeFields": {
+    "mattermostBaseUrl": {
+      "paths": [
+        "mattermostBaseUrl"
+      ],
+      "default": "http://localhost:8065",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "mattermostBotToken": {
+      "paths": [
+        "mattermostBotToken"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "mattermostTeamId": {
+      "paths": [
+        "mattermostTeamId"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    }
+  }
+}

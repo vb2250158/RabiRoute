@@ -1,0 +1,8 @@
+{
+  "source": "src/plugins/io.rabiroute.endpoint.whatsapp/src/adapters/whatsappAdapter.ts",
+  "factory": "createWhatsappAdapter",
+  "packageId": "io.rabiroute.endpoint.whatsapp",
+  "ownedPrefixes": [
+    "src/plugins/io.rabiroute.endpoint.whatsapp/"
+  ]
+}

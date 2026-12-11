@@ -1,0 +1,8 @@
+{
+  "source": "src/plugins/io.rabiroute.endpoint.irc/src/adapters/ircAdapter.ts",
+  "factory": "createIrcAdapter",
+  "packageId": "io.rabiroute.endpoint.irc",
+  "ownedPrefixes": [
+    "src/plugins/io.rabiroute.endpoint.irc/"
+  ]
+}

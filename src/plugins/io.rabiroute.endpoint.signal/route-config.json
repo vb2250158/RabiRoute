@@ -1,0 +1,25 @@
+{
+  "endpointType": "signal",
+  "routeKeys": [
+    "signalBaseUrl",
+    "signalNumber"
+  ],
+  "runtimeFields": {
+    "signalBaseUrl": {
+      "paths": [
+        "signalBaseUrl"
+      ],
+      "default": "http://127.0.0.1:8080",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "signalNumber": {
+      "paths": [
+        "signalNumber"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    }
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "source": "src/plugins/io.rabiroute.endpoint.signal/src/adapters/signalAdapter.ts",
+  "factory": "createSignalAdapter",
+  "packageId": "io.rabiroute.endpoint.signal",
+  "ownedPrefixes": [
+    "src/plugins/io.rabiroute.endpoint.signal/"
+  ]
+}

@@ -1,0 +1,68 @@
+{
+  "endpointType": "irc",
+  "routeKeys": [
+    "ircHost",
+    "ircPort",
+    "ircTls",
+    "ircNick",
+    "ircChannels",
+    "ircServerPassword",
+    "ircNickPassword"
+  ],
+  "runtimeFields": {
+    "ircHost": {
+      "paths": [
+        "ircHost"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "ircPort": {
+      "paths": [
+        "ircPort"
+      ],
+      "default": 6667,
+      "format": "number"
+    },
+    "ircTls": {
+      "paths": [
+        "ircTls"
+      ],
+      "default": false,
+      "format": "boolean"
+    },
+    "ircNick": {
+      "paths": [
+        "ircNick"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "ircChannels": {
+      "paths": [
+        "ircChannels"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "ircServerPassword": {
+      "paths": [
+        "ircServerPassword"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "ircNickPassword": {
+      "paths": [
+        "ircNickPassword"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    }
+  }
+}

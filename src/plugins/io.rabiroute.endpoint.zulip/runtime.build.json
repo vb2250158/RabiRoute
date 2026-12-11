@@ -1,0 +1,8 @@
+{
+  "source": "src/plugins/io.rabiroute.endpoint.zulip/src/adapters/zulipAdapter.ts",
+  "factory": "createZulipAdapter",
+  "packageId": "io.rabiroute.endpoint.zulip",
+  "ownedPrefixes": [
+    "src/plugins/io.rabiroute.endpoint.zulip/"
+  ]
+}

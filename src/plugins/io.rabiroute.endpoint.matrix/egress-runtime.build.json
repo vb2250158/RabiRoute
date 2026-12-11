@@ -1,0 +1,28 @@
+{
+  "exports": [
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.matrix/src/matrix.ts",
+      "name": "sendMatrixMessage"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.matrix/src/matrix.ts",
+      "name": "disposeMatrixClients"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.matrix/src/matrixVariant.ts",
+      "name": "matrixTextVariant"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.matrix/src/matrixVariant.ts",
+      "name": "sendMatrixTextVariant"
+    }
+  ],
+  "ownedSources": [
+    "src/plugins/io.rabiroute.endpoint.matrix/src/matrix.ts",
+    "src/plugins/io.rabiroute.endpoint.matrix/src/matrixVariant.ts"
+  ],
+  "packageId": "io.rabiroute.endpoint.matrix",
+  "ownedPrefixes": [
+    "src/plugins/io.rabiroute.endpoint.matrix/"
+  ]
+}

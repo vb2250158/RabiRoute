@@ -1,0 +1,28 @@
+{
+  "exports": [
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.discord/src/discord.ts",
+      "name": "sendDiscordMessage"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.discord/src/discord.ts",
+      "name": "disposeDiscordClients"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.discord/src/discordVariant.ts",
+      "name": "discordTextVariant"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.discord/src/discordVariant.ts",
+      "name": "sendDiscordTextVariant"
+    }
+  ],
+  "ownedSources": [
+    "src/plugins/io.rabiroute.endpoint.discord/src/discord.ts",
+    "src/plugins/io.rabiroute.endpoint.discord/src/discordVariant.ts"
+  ],
+  "packageId": "io.rabiroute.endpoint.discord",
+  "ownedPrefixes": [
+    "src/plugins/io.rabiroute.endpoint.discord/"
+  ]
+}

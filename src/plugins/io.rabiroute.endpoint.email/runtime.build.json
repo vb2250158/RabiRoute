@@ -1,0 +1,8 @@
+{
+  "source": "src/plugins/io.rabiroute.endpoint.email/src/adapters/emailAdapter.ts",
+  "factory": "createEmailAdapter",
+  "packageId": "io.rabiroute.endpoint.email",
+  "ownedPrefixes": [
+    "src/plugins/io.rabiroute.endpoint.email/"
+  ]
+}

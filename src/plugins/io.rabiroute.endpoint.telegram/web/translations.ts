@@ -1,0 +1,40 @@
+export const pluginTranslations = {
+  "en": {
+    "Telegram 机器人令牌": "Telegram bot token",
+    "可留空使用 https://api.telegram.org": "Leave empty for https://api.telegram.org",
+    "长轮询超时（秒）": "Long-poll timeout (seconds)",
+    "已启用": "Enabled",
+    "未启用": "Not enabled",
+    "传输已连接": "Transport connected",
+    "已连接": "Connected",
+    "未连接": "Disconnected",
+    "已鉴权": "Authenticated",
+    "未鉴权": "Not authenticated",
+    "可外发": "Can send",
+    "不可外发": "Cannot send",
+    "使用 @BotFather 创建机器人后填入令牌；长轮询要求该机器人没有设置 webhook。": "Create a bot with @BotFather and paste its token; long polling requires the bot to have no webhook configured.",
+    "Telegram 使用 getUpdates 长轮询接入私聊与群聊，模板变量对齐 NapCat 的 conversationId、sender、message 和 messageId。": "Telegram receives private and group messages through getUpdates long polling; template variables align with NapCat's conversationId, sender, message, and messageId.",
+    "Telegram 适配器日志": "Telegram adapter log",
+    "连接、鉴权、消息接收和错误日志。": "Connection, authentication, message-receive, and error logs.",
+    "暂无 Telegram 适配器日志": "No Telegram adapter log"
+  },
+  "ja": {
+    "Telegram 机器人令牌": "Telegram ボットトークン",
+    "可留空使用 https://api.telegram.org": "空の場合は https://api.telegram.org を使用します",
+    "长轮询超时（秒）": "ロングポーリングのタイムアウト（秒）",
+    "已启用": "有効",
+    "未启用": "未設定",
+    "传输已连接": "接続状態",
+    "已连接": "接続済み",
+    "未连接": "未接続",
+    "已鉴权": "認証済み",
+    "未鉴权": "未認証",
+    "可外发": "送信可能",
+    "不可外发": "送信不可",
+    "使用 @BotFather 创建机器人后填入令牌；长轮询要求该机器人没有设置 webhook。": "@BotFather でボットを作成し、トークンを入力してください。ロングポーリングには webhook 未設定のボットが必要です。",
+    "Telegram 使用 getUpdates 长轮询接入私聊与群聊，模板变量对齐 NapCat 的 conversationId、sender、message 和 messageId。": "Telegram は getUpdates のロングポーリングで個人チャットとグループを接続します。テンプレート変数は NapCat の conversationId、sender、message、messageId に対応します。",
+    "Telegram 适配器日志": "Telegram アダプターログ",
+    "连接、鉴权、消息接收和错误日志。": "接続、認証、メッセージ受信、エラーのログ。",
+    "暂无 Telegram 适配器日志": "Telegram アダプターログがありません"
+  }
+} as const;

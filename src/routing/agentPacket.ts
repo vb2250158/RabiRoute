@@ -14,7 +14,7 @@ import { toProjectRelativePath } from "../shared/projectPaths.js";
 import { resolveSpeechRouteProfile } from "../shared/speechControlContract.js";
 import { recentMessageLimitFor } from "../shared/gatewayConfigModel.js";
 import { memoryConsolidationResultMutationLines } from "../shared/roleStorageMutationContract.js";
-import { normalizeRabiMessageContent, renderRabiDelivery, renderRabiDeliveryContent, type RabiDeliveryEnvelope, type RabiMessageSource } from "../shared/rabiMessage.js";
+import { formatRabiDeliveryTime, normalizeRabiMessageContent, renderRabiDelivery, renderRabiDeliveryContent, type RabiDeliveryEnvelope, type RabiMessageSource } from "../shared/rabiMessage.js";
 import {
   currentPlanStep,
   getPlan,
@@ -88,7 +88,8 @@ export type BuildAgentPacketOptions = {
   /** Explicit full projection for callers needing the existing detailed contract. Default deliveries are brief. */
   contextDetail?: "brief" | "full";
   /** Manager-fenced projection for an isolated Gateway/Speech child. */
-  roleKnowledge?: RoleKnowledgeSnapshot;
+  /** null keeps the configured persona while optional recall is still warming. */
+  roleKnowledge?: RoleKnowledgeSnapshot | null;
   /** Request-scoped remote owner snapshot; never interpreted as a local role directory. */
   remotePersona?: RemotePersonaSnapshot;
   /** The accepted phone chat entry bound to a primary DS Bot's direct text reply. */
@@ -846,6 +847,10 @@ function eventTitleForRoute(routeKind: RouteDecision["routeKind"], record?: Rout
   if (routeKind === "wecom_message") return "企业微信群聊消息提醒";
   if (routeKind === "weixin_message") return "个人微信消息提醒";
   if (routeKind === "feishu_message") return "飞书群聊消息提醒";
+  if (routeKind === "endpoint_message") {
+    const adapterName = record && "adapterType" in record ? String(record.adapterType ?? "").trim() : "";
+    return adapterName ? `${adapterName} 消息提醒` : "通用消息端提醒";
+  }
   if (routeKind === "qqbot_private") return "QQ 机器人单聊";
   if (routeKind === "qqbot_group") return "QQ 机器人群内 @";
   if (routeKind === "xiaomi_home_event") return "米家设备事件";
@@ -1273,7 +1278,7 @@ function buildAgentMessage(
   const replyLocator = sendRequest && !mobileReply ? JSON.stringify({ routeId: sendRequest.routeId, channel: sendRequest.channel, params: sendRequest.params }) : "";
   const delivery: RabiDeliveryEnvelope = {
     messageSource,
-    sentAt: new Date().toLocaleString("zh-CN", { hour12: false }),
+    sentAt: formatRabiDeliveryTime(),
     messageContent: [raw, !companion && supplement ? section("补充", [supplement]) : ""].filter(Boolean).join("\n\n"),
     contextBlocks: contexts.filter(Boolean),
     controlBlocks: mobileReply ? [mobileReply] : companion ? [] : [section("查询入口", ["GET /api/agent/help", optionalLine("回传定位", replyLocator)])],
@@ -1321,7 +1326,7 @@ function buildDetailedAgentMessage(
         consolidationTrigger: shouldAttachMemoryConsolidation ? "manual" : undefined
       } as const
     : null;
-  const contextResolution = contextTrigger
+  const contextResolution = contextTrigger && options.roleKnowledge !== null
     ? options.roleKnowledge
       ? rabiContextManager.resolveProjection(contextTrigger, options.roleKnowledge)
       : rabiContextManager.resolve(contextTrigger)
@@ -1558,7 +1563,7 @@ function buildDetailedAgentMessage(
 
   const delivery: RabiDeliveryEnvelope = {
     messageSource,
-    sentAt: new Date().toLocaleString("zh-CN", { hour12: false }),
+    sentAt: formatRabiDeliveryTime(),
     messageContent: [
       String(values.message || record.rawMessage || ""),
       routeKind === "manual_trigger" || routeKind === "heartbeat" ? section("事件执行要求", [

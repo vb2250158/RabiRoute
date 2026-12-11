@@ -20,6 +20,7 @@ export function messageContextHistoryKindForRouteKind(routeKind: ForwardRouteKin
   if (routeKind === "wecom_message") return "wecom";
   if (routeKind === "weixin_message") return "private";
   if (routeKind === "feishu_message") return "feishu";
+  if (routeKind === "endpoint_message") return "endpoint";
   if (routeKind === "heartbeat") return "heartbeat";
   if (routeKind === "manual_trigger") return "manual_trigger";
   if (routeKind === "role_panel_message") return "role_panel";
@@ -33,6 +34,7 @@ export function logicalMessageAdapterForRecord(routeKind: ForwardRouteKind, reco
   if (routeKind === "wecom_message") return "wecom";
   if (routeKind === "weixin_message") return "weixin";
   if (routeKind === "feishu_message") return "feishu";
+  if (routeKind === "endpoint_message") return "endpoint_message";
   if (["group_message", "direct_at", "direct_reply", "indirect_reply", "private"].includes(routeKind)) return "napcat";
   return undefined;
 }
@@ -58,6 +60,11 @@ export function messageContextScopeForForward(
   if (!contextRecord) return undefined;
   const endpoint = RECENT_MESSAGE_ENDPOINTS.includes(contextRecord.adapter as RecentMessageEndpoint)
     ? contextRecord.adapter as RecentMessageEndpoint
-    : undefined;
+    // Endpoint packages declare their own adapter type at activation time, so a
+    // generic endpoint message legitimately carries an adapter the host constant
+    // list predates. Whitelisting it here would silently drop its grouping scope.
+    : routeKind === "endpoint_message" && contextRecord.adapter
+      ? contextRecord.adapter as RecentMessageEndpoint
+      : undefined;
   return { record: contextRecord, endpoint };
 }

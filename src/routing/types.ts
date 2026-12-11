@@ -1,5 +1,6 @@
 import type { CaptureEventRouteKind } from "../shared/personaEventTypes.js";
 import type {
+  EndpointMessageRecord,
   GroupMessageRecord,
   HeartbeatEventRecord,
   ManualTriggerRecord,
@@ -35,10 +36,11 @@ export type ForwardRouteKind =
   | "wecom_message"
   | "weixin_message"
   | "feishu_message"
+  | "endpoint_message"
   | "xiaomi_home_event"
   | CaptureEventRouteKind;
 
-export type ForwardLogKind = "private" | "group_mention" | "heartbeat" | "manual_trigger" | "role_panel_message" | "plan_feedback" | "voice_transcript" | "rabilink" | "wearable_health_alert" | "wecom_message" | "weixin_message" | "feishu_message" | "xiaomi_home_event";
+export type ForwardLogKind = "private" | "group_mention" | "heartbeat" | "manual_trigger" | "role_panel_message" | "plan_feedback" | "voice_transcript" | "rabilink" | "wearable_health_alert" | "wecom_message" | "weixin_message" | "feishu_message" | "endpoint_message" | "xiaomi_home_event";
 
 export interface MessageGroupForwardMetadata {
   messageGroupId?: string;
@@ -56,6 +58,7 @@ export type ForwardRecord = (
   | WeComMessageRecord
   | FeishuMessageRecord
   | WeixinMessageRecord
+  | EndpointMessageRecord
   | VoiceTranscriptEventRecord
 ) & MessageGroupForwardMetadata;
 

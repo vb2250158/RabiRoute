@@ -200,6 +200,41 @@ export type WeComMessageRecord = {
   raw?: unknown;
 };
 
+/**
+ * A third-party chat endpoint message (Telegram, Discord, Slack, ...).
+ *
+ * Host routing treats every such endpoint as one generic kind so installing a
+ * new endpoint package never has to extend the host route enum. `adapterType`
+ * carries the endpoint identity and is what message context, identity lookup
+ * and history scoping read back.
+ */
+export type EndpointMessageRecord = {
+  time: number;
+  rawMessage: string;
+  messageId: number | string;
+  adapterType: string;
+  /** Mirrors adapterType; kept explicit for records produced by endpoint packages. */
+  endpointType?: string;
+  instanceId?: string;
+  senderName?: string;
+  conversationId: string;
+  chatId?: string;
+  groupId?: string;
+  userId?: string;
+  senderId?: string;
+  senderStableId?: string;
+  senderIdentityTrusted?: boolean;
+  /** Stable non-secret identity of the configured message endpoint, when available. */
+  identityNamespace?: string;
+  messageType?: string;
+  repliedMessageId?: string;
+  isSelf?: boolean;
+  segments?: unknown[];
+  attachments?: MessageAttachmentRecord[];
+  botUserId?: string;
+  raw?: unknown;
+};
+
 export type WeixinMessageRecord = {
   time: number;
   rawMessage: string;
