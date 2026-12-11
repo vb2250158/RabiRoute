@@ -8,7 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
-- Connected services adds Message services above Agent services. Endpoint plugins declare their tabs, with chat history and connection settings available per endpoint. Persona 0.1.133, Message Connectors 0.1.41, and NapCat / OneBot 0.1.36. （io.rabiroute.manager.persona 0.1.133、io.rabiroute.manager.message-adapter-control 0.1.41、io.rabiroute.endpoint.napcat 0.1.36）
+- RabiLink Mobile (Android 0.3.111-dev and iOS 0.1.2 build 11) opens the chat toolbox with a 20-pixel paperclip icon.
+
 - The Agent sessions tab and Agent capabilities button preserve their original capitalization in WebGUI.
 
 - RabiLink Mobile (Android 0.3.110-dev and iOS 0.1.2 build 10) adds a chat text size slider with a live preview and a device-local preference. Long bubbles wrap at the opposite bubble edge.

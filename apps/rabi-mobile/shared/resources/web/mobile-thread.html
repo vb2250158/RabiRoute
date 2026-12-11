@@ -49,9 +49,8 @@
     #compose textarea { flex: 1 1 0; min-width: 0; }
     #file-draft { flex: 1 0 100%; min-width: 0; overflow: hidden; text-align: start; text-overflow: ellipsis; white-space: nowrap; }
     #tools-toggle { flex: 0 0 48px; display: grid; place-items: center; padding: 0; }
-    #tools-toggle span { font-size: 25px; line-height: 1; }
+    #tools-toggle svg { width: 20px; height: 20px; }
     #tools-toggle[aria-expanded="true"] { background: var(--input); }
-    #tools-toggle[aria-expanded="true"] span { transform: rotate(45deg); }
     #compose-actions { flex: 1 0 100%; display: flex; gap: 8px; padding-block: 8px 6px; border-block-start: 1px solid var(--border); }
     #compose-actions button { flex: 1; display: grid; justify-items: center; align-content: center; gap: 5px; min-height: 68px; padding-inline: 4px; background: var(--input); font-size: .875rem; }
     #compose-actions svg { width: 24px; height: 24px; }
@@ -69,7 +68,11 @@
   <button id="unread" type="button" hidden>有新消息 · 查看</button>
   <form id="compose" hidden>
     <button id="file-draft" type="button" aria-label="移除附件" hidden></button>
-    <button id="tools-toggle" type="button" aria-label="聊天工具" aria-expanded="false" aria-controls="compose-actions" hidden><span aria-hidden="true">+</span></button>
+    <button id="tools-toggle" type="button" aria-label="聊天附件与工具" aria-expanded="false" aria-controls="compose-actions" hidden>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+        <path d="M21,11.5 L12,20.5 C9.5,23 5.5,23 3,20.5 C0.5,18 0.5,14 3,11.5 L12,2.5 C13.7,0.8 16.3,0.8 18,2.5 C19.7,4.2 19.7,6.8 18,8.5 L9,17.5 C8.2,18.3 6.8,18.3 6,17.5 C5.2,16.7 5.2,15.3 6,14.5 L14,6.5"/>
+      </svg>
+    </button>
     <textarea id="draft" rows="1" aria-label="消息" placeholder="消息" maxlength="16000" enterkeyhint="send"></textarea>
     <button id="send" type="submit" aria-label="发送消息" disabled>发送</button>
     <div id="compose-actions" role="group" aria-label="聊天工具" hidden>
