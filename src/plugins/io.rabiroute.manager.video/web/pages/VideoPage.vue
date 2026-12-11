@@ -4773,8 +4773,8 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
 .workflow-card-disabled .canvas-drag-handle { text-decoration:line-through; }
 .video-workspace { position:relative; flex:1; min-height:0; overflow:clip; touch-action:none;
   background-image:radial-gradient(circle,
-    color-mix(in srgb, var(--rr-text) 28%, transparent) 0 1px, transparent 1.75px);
-  background-size:78px 78px; background-repeat:repeat; }
+    color-mix(in srgb, var(--rr-text) 19%, transparent) 0 1px, transparent 1.75px);
+  background-size:54px 54px; background-repeat:repeat; }
 .video-workspace:focus { outline:none; }
 .creation-stage { position:absolute; width:calc(var(--canvas-card-width,206px) + 260px); display:flex; flex-direction:column; align-items:center; }
 .preview-stage { flex-shrink:0; width:var(--canvas-card-width,206px); height:var(--canvas-card-height,214px); background:var(--rr-surface); border:1px solid var(--rr-border-strong); border-radius:10px; overflow:hidden; display:flex; align-items:center; justify-content:center; color:var(--rr-text); box-shadow:var(--rr-shadow-card); }
