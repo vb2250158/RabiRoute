@@ -186,6 +186,20 @@ export const installedAgentAdapterManifests = [
     }
   },
   {
+    "type": "doubaoCli",
+    "label": "豆包 CLI",
+    "maturity": "experimental",
+    "transport": {
+      "protocol": "acp",
+      "mode": "stdio"
+    },
+    "host": {
+      "name": "豆包 CLI",
+      "required": true
+    },
+    "capabilities": {}
+  },
+  {
     "type": "dsh",
     "label": "DeepSeek Harness",
     "maturity": "experimental",

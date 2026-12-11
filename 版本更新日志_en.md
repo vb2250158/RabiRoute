@@ -6,21 +6,17 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## 0.15.202 - 2026-12-12
+
+- Added 15 third-party message endpoints: Telegram, Discord, Slack, DingTalk, Microsoft Teams, Google Chat, Matrix, Mattermost, Zulip, WhatsApp, LINE, Signal, IRC, Email, and SMS. The host gained one generic route kind, `endpoint_message`, which carries the platform identity in the message record's `adapterType`, so a new endpoint no longer extends the host route enumeration; inbound traffic uses the shared record, context and identity lookup, and proactive sending is declared per endpoint through `sendVariants`. All plugins start at `0.1.1`: `io.rabiroute.endpoint.telegram`, `io.rabiroute.endpoint.discord`, `io.rabiroute.endpoint.slack`, `io.rabiroute.endpoint.dingtalk`, `io.rabiroute.endpoint.teams`, `io.rabiroute.endpoint.googlechat`, `io.rabiroute.endpoint.matrix`, `io.rabiroute.endpoint.mattermost`, `io.rabiroute.endpoint.zulip`, `io.rabiroute.endpoint.whatsapp`, `io.rabiroute.endpoint.line`, `io.rabiroute.endpoint.signal`, `io.rabiroute.endpoint.irc`, `io.rabiroute.endpoint.email`, and `io.rabiroute.endpoint.sms`.
+
 ## Unreleased
 
-- Message template settings under Role → Automation → Message rules let you set the role’s default delivery instructions.
+- Workbench (`io.rabiroute.manager.video` 0.2.210) remembers the canvas view position and zoom: leaving the canvas, switching canvases, or refreshing the page returns to where the user left off. The archive is written when the canvas opens and when zooming or dragging ends, so the same world point stays at the viewport centre after a window size change.
 
-- New message envelopes show the time zone. Agent deliveries to the same destination session show that sender session's last confirmed delivery time and how long ago it was.
+- Collaborative saves treat the canvas view as an ordinary canvas edit: a commit that only renames the canvas does not overwrite the archived view, two different views still raise the existing field-level conflict, and a legacy canvas without a view accepts its first archive.
 
-- Background transcripts in PC Voice Assistant 1.1.93 and Android 0.3.113-dev use the chat history time dividers. Transcripts appear in chronological order, with a time shown when the date changes or the gap reaches five minutes. Opening the panel shows the latest transcript.
-
-## 0.15.199 - 2026-12-12
-
-- Fixed Relay retirement blocked by open connections and stalled response bodies. RabiLink Relay is now `0.1.15`.
-- Mobile direct chat retains the configured persona and original message while the optional knowledge index warms.
-- Primary adapters that declare recovery can start their configured local owner. A confirmed archived or deleted session is replaced and initialized in the same workspace before delivery resumes through the original ledger. Codex `0.1.58` and DeepSeek Harness `0.1.32`.
-- On Windows, Codex opens the original chat and verifies its owner when Desktop reports a connection event. After an interrupted connection repair, the next delivery can resume the original, verified Desktop connection.
-- Added 15 third-party message endpoints: Telegram, Discord, Slack, DingTalk, Microsoft Teams, Google Chat, Matrix, Mattermost, Zulip, WhatsApp, LINE, Signal, IRC, Email, and SMS. The host gained one generic route kind, `endpoint_message`, which carries the platform identity in the message record's `adapterType`, so a new endpoint no longer extends the host route enumeration; inbound traffic uses the shared record and identity lookup, and proactive sending is declared per endpoint through `sendVariants`. All plugins start at `0.1.1`: `io.rabiroute.endpoint.telegram`, `io.rabiroute.endpoint.discord`, `io.rabiroute.endpoint.slack`, `io.rabiroute.endpoint.dingtalk`, `io.rabiroute.endpoint.teams`, `io.rabiroute.endpoint.googlechat`, `io.rabiroute.endpoint.matrix`, `io.rabiroute.endpoint.mattermost`, `io.rabiroute.endpoint.zulip`, `io.rabiroute.endpoint.whatsapp`, `io.rabiroute.endpoint.line`, `io.rabiroute.endpoint.signal`, `io.rabiroute.endpoint.irc`, `io.rabiroute.endpoint.email`, and `io.rabiroute.endpoint.sms`.
+- Fix the Windows package build and type checks: restore the Agent adapter contract clauses required by the build check, correct the Doubao CLI card, workbench run-variable and attachment-reference typing, move the core and workbench package migration targets to the versions shipped in the current release, and update the Agent adapter contract check for the rescan that runs after gateway or capability changes.
 
 ## 0.15.198 - 2026-12-11
 
@@ -30,11 +26,11 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - WebGUI buttons and tabs preserve label capitalization, including the primary Agent configuration button.
 
+- Role services now appears directly above Message services in the WebGUI sidebar.
+
 - RabiLink Mobile (Android 0.3.111-dev and iOS 0.1.2 build 11) opens the chat toolbox with a 20-pixel paperclip icon.
 
 - The Agent sessions tab and Agent capabilities button preserve their original capitalization in WebGUI.
-
-- Role services now appears directly above Message services in the WebGUI sidebar.
 
 - RabiLink Mobile (Android 0.3.110-dev and iOS 0.1.2 build 10) adds a chat text size slider with a live preview and a device-local preference. Long bubbles wrap at the opposite bubble edge.
 
@@ -42,15 +38,13 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Agent Capabilities shows session history and the Rabi Hook integration for Google Antigravity. (`io.rabiroute.agent.antigravity` 0.1.14)
 
+- RabiLink Mobile (Android 0.3.107-dev) gives conversation bubbles more room and uses 17px message text. Bottom navigation uses a sliding rounded highlight and press feedback.
+
 - The website compatibility section now lists chat, voice, device and automation inputs. The compatibility data and download links use the latest stable release.
 
 - Agent Capabilities shows the existing Rabi Hook integration for WorkBuddy. (`io.rabiroute.agent.workbuddy` 0.1.24)
 
-- RabiLink Mobile (Android 0.3.107-dev) gives conversation bubbles more room and uses 17px message text. Bottom navigation uses a sliding rounded highlight and press feedback.
-
 - RabiLink Mobile (Android 0.3.106-dev and iOS 0.1.2) has a slightly smaller Send button and a plus button to the left of the text field for pictures, files, and other available chat tools.
-
-- Connected services adds Message services above Agent services. Endpoint plugins declare their tabs, with chat history and connection settings available per endpoint. Persona 0.1.133, Message Connectors 0.1.41, and NapCat / OneBot 0.1.36. （io.rabiroute.manager.persona 0.1.133、io.rabiroute.manager.message-adapter-control 0.1.41、io.rabiroute.endpoint.napcat 0.1.36）
 
 - RabiLink Mobile (Android 0.3.105-dev) orders conversations by the latest message and keeps pinned conversations at the top with a subtle background tint.
 
@@ -58,23 +52,23 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Persona (`io.rabiroute.manager.persona` 0.1.132) shows each adapter's icon and compares support for browsing sessions, reading message history, sending messages, viewing subagents, and reporting usage. The Agent adapters publish their declarations in the active plugin catalog (`io.rabiroute.agent.antigravity` 0.1.13, `io.rabiroute.agent.claude-code` 0.1.2, `io.rabiroute.agent.codebuddy` 0.1.2, `io.rabiroute.agent.codex` 0.1.54, `io.rabiroute.agent.device-agent` 0.1.10, `io.rabiroute.agent.dsh` 0.1.29, `io.rabiroute.agent.grok-bot` 0.1.8, `io.rabiroute.agent.opencode` 0.1.3, `io.rabiroute.agent.workbuddy` 0.1.23, `io.rabiroute.manager.voice-assistant` 1.1.91).
 
-- Core Management (`io.rabiroute.manager.core` 0.1.161) brings device controls and connectivity settings together under **Device Connectivity**. It opens the device list by default, and existing links still open the relevant tab.
-
-- Workbench (`io.rabiroute.manager.video` 0.2.209) shows the text, number, toggle, or calendar icon before the selected canvas parameter type, matching the dropdown.
-
 - Adds the Doubao CLI Agent (`io.rabiroute.agent.doubao-cli` 0.1.2). After signing in, select a Doubao work task and a local working directory under Add Agent to send text to the existing session.
 
-- RabiLink Mobile adds a dedicated Agent Services tab. Select an online computer to view its Agent sessions and usage statistics.
+- Core Management (`io.rabiroute.manager.core` 0.1.161) brings device controls and connectivity settings together under **Device Connectivity**. It opens the device list by default, and existing links still open the relevant tab.
 
 - Persona (`io.rabiroute.manager.persona` 0.1.129) adds an Agent Capabilities button to the top right of Agent Sessions. Its dialog compares the declared capabilities of adapters enabled on the current service.
 
-- Message Connectors (`io.rabiroute.manager.message-adapter-control` 0.1.38 and `io.rabiroute.manager.persona` 0.1.127) opens centered dialogs to add Agents and message endpoints. Both support search, with Agents organized by device and message endpoints grouped by purpose.
+- Workbench (`io.rabiroute.manager.video` 0.2.209) shows the text, number, toggle, or calendar icon before the selected canvas parameter type, matching the dropdown.
 
-- The website adds a community section with the existing QQ group QR code and a searchable group ID. All three READMEs now link directly to the official homepage.
+- Core management (`io.rabiroute.manager.core` 0.1.159) standardizes Agent terminology in the Chinese, English, and Japanese WebGUI and user guides. Node management and upload settings use consistent labels, and setup instructions match the current Message connectors and Add Agent controls.
+
+- Message Connectors (`io.rabiroute.manager.message-adapter-control` 0.1.38 and `io.rabiroute.manager.persona` 0.1.127) opens centered dialogs to add Agents and message endpoints. Both support search, with Agents organized by device and message endpoints grouped by purpose.
 
 - Workbench (`io.rabiroute.manager.video` 0.2.208) uses a 54-pixel canvas dot grid with softer dots.
 
 - Workbench (`io.rabiroute.manager.video` 0.2.206) accepts per-run parameters in the Run dialog. Direct runs queue on the current canvas and display progress there. Independent runs create dated private copies that can execute in parallel. Agents use the same entry point, and sub-canvas nodes run independently by default.
+
+- The website adds a community section with the existing QQ group QR code and a searchable group ID. All three READMEs now link directly to the official homepage.
 
 - Workbench (`io.rabiroute.manager.video` 0.2.205) restores the attachment thumbnail layout in text nodes and uses a 46-pixel square add button. The `@` hint appears in the prompt placeholder, and inline references remain clickable.
 
@@ -84,9 +78,9 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Workbench (`io.rabiroute.manager.video` 0.2.201) and Voice Assistant (`io.rabiroute.manager.voice-assistant` 1.1.90) list each Codex model as one web search service. When an account hits a rate or quota limit or needs to sign in again, the request tries another authorized account for the same model.
 
-- Core management (`io.rabiroute.manager.core` 0.1.159) standardizes Agent terminology in the Chinese, English, and Japanese WebGUI and user guides. Node management and upload settings use consistent labels, and setup instructions match the current Message connectors and Add Agent controls.
-
 - MiniMax Code (`io.rabiroute.agent.minimax-code` 0.1.6) shows workspace, session selection, sign-in status, and discovery errors in the role’s Message Connectors, and fixes slow CLI startup during Windows background discovery.
+
+- Android 0.3.102-dev uses the current sign-in to access conversations, Agent status and persona settings on the original PC through the Relay when the legacy handshake is rejected, preserving runtime checks and operation IDs for writes.
 
 - The first website chat demo loops while visible and holds the complete replies before the next round.
 
@@ -94,11 +88,9 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - The Agent adapter requirements now match plugin registration, native session binding, and delivery receipts. Acceptance follows each adapter's declared capabilities, and the binding test covers every Agent in the current catalog.
 
-- Message Adapter Discovery (`io.rabiroute.manager.message-adapter-control` 0.1.37) ranks Add Agent options by public adoption signals. Widely used Agents appear first for each device and in filtered results.
-
 - Persona 0.1.126 extends adjacent message grouping to task history, QQ, other message channels, and Agent sessions. Consecutive messages share a sender header and remain individually viewable.
 
-- Android 0.3.102-dev uses the current sign-in to access conversations, Agent status and persona settings on the original PC through the Relay when the legacy handshake is rejected, preserving runtime checks and operation IDs for writes.
+- Message Adapter Discovery (`io.rabiroute.manager.message-adapter-control` 0.1.37) ranks Add Agent options by public adoption signals. Widely used Agents appear first for each device and in filtered results.
 
 - Workbench `io.rabiroute.manager.video` 0.2.199 moves loading and error notices from below the canvas toolbar to the bottom-right corner, with their existing retry, dismiss, and recovery actions.
 
@@ -116,15 +108,6 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - RabiLink Android `0.3.103-dev` reads Agent activity once when entering a chat, resuming, or reconnecting, then updates from Relay events.
 - DSH Agent plugin `0.1.30` uses the native session stream for turn activity. A completed turn attributed to one phone input returns its final text to that phone with a stable receipt. Cancellation and errors clear activity. Mixed-input turns retain explicit sending.
-
-## 0.15.196 - 2026-12-11
-
-- Selecting an Agent in a role's Message Connectors adds it immediately. Only an attempted switch to a primary Agent with missing required settings opens configuration. Existing sessions and working directories for MiniMax Code and Doubao CLI are selected there. Updated `io.rabiroute.manager.message-adapter-control 0.1.40`, `io.rabiroute.agent.minimax-code 0.1.7`, and `io.rabiroute.agent.doubao-cli 0.1.3`.
-- The message grouping queue and board preserve partially accepted and unconfirmed deliveries. The queue keeps the original group and error while its receipt is checked. Explicit failures remain retryable. Updated `io.rabiroute.manager.message-processing-control 0.1.7`.
-- The Codex Desktop integration guide now matches Route saving behavior. Ordinary saves persist the binding fields. Explicit initialization and real delivery resolve or create the task.
-- Agent delivery resumes by native session ID and distinguishes host acceptance, unconfirmed receipts, explicit failures, and manual handoffs. A missing configured target preserves the original target and failure stage for diagnosis.
-- Qwen Code uses its native approval defaults. GitHub Copilot CLI saves the native session ID and supports exact matches for existing name bindings. OpenHands traces conversation creation by delivery ID, and OpenClaw resolves and sends to the original session through the configured Gateway.
-- Updated Agent plugins `io.rabiroute.agent.amp 0.1.1`, `io.rabiroute.agent.antigravity 0.1.12`, `io.rabiroute.agent.astrbot 0.1.10`, `io.rabiroute.agent.cline 0.1.1`, `io.rabiroute.agent.copilot-cli 0.1.7`, `io.rabiroute.agent.cursor-cli 0.1.2`, `io.rabiroute.agent.gemini-cli 0.1.1`, `io.rabiroute.agent.goose 0.1.1`, `io.rabiroute.agent.iflow 0.1.1`, `io.rabiroute.agent.kilo-code 0.1.1`, `io.rabiroute.agent.kimi-cli 0.1.1`, `io.rabiroute.agent.kiro 0.1.1`, `io.rabiroute.agent.openclaw 0.1.1`, `io.rabiroute.agent.opencode 0.1.2`, `io.rabiroute.agent.openhands 0.1.1`, `io.rabiroute.agent.qoder 0.1.1`, `io.rabiroute.agent.qwen-code 0.1.1`, `io.rabiroute.agent.roo-code 0.1.1`, `io.rabiroute.agent.trae 0.1.2`.
 
 ## 0.15.195 - 2026-12-11
 
@@ -164,9 +147,9 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - The website uses an animated WebP made from the H3 clip and honors reduced-motion preferences.
 
-- The website selects the browser language automatically and bundles the translations with its main script.
-
 - RabiLink Android 0.3.99-dev keeps the loaded conversations and restores the scroll position when returning to Messages. Background sync updates the conversations that changed.
+
+- The website selects the browser language automatically and bundles the translations with its main script.
 
 - The website now plays a short H3 animation over the original hero artwork, with a static fallback. The agent session demo walks through four message steps, and the download section includes the Android APK.
 
@@ -192,11 +175,11 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - The website restores the original RabiRoute slogan with new Rabi artwork. The Agent compatibility list shows product marks and release filters, and three interactive demos can be switched, paused or replayed.
 
+- The Workbench canvas guide explains how to check the running plugin version in Plugins or through the Manager API. It lists the first versions with resource nodes, command artifact collection and per-node search selection.
+
 - Core Manager (`io.rabiroute.manager.core`) 0.1.155 adds a shared footer to role cards for message flows, disabled routes, unconfigured routes and unavailable remote route status.
 
 - Workbench (`io.rabiroute.manager.video`) 0.2.195 adds a searchable list of authorized services to web search nodes. Each node can save its own service or use automatic selection.
-
-- The Workbench canvas guide explains how to check the running plugin version in Plugins or through the Manager API. It lists the first versions with resource nodes, command artifact collection and per-node search selection.
 
 - WebGUI, Persona 0.1.122, Codex 0.1.53, DeepSeek Harness 0.1.27, WorkBuddy 0.1.22, and Google Antigravity 0.1.11 use consistent Agent display names. Message Connectors, Quick Setup, and automation pickers use the product names.
 
@@ -210,9 +193,9 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Core Manager (`io.rabiroute.manager.core`) 0.1.152 replaces the connection line for disabled routes with a Route disabled status.
 
-- Core Manager (`io.rabiroute.manager.core`) 0.1.151 shows remote message inputs and automation that delivers to the primary Agent on role cards. Hover to see rule names. The Manager keeps a local file cache of remote route summaries and refreshes it in the background.
-
 - Codex 0.1.52 restores the Web assets that display the Codex logo in Agent-to-agent delivery history. Persona 0.1.121 shows brand logos for recorded Agent providers and uses a generic icon for explicitly unknown sources.
+
+- Core Manager (`io.rabiroute.manager.core`) 0.1.151 shows remote message inputs and automation that delivers to the primary Agent on role cards. Hover to see rule names. The Manager keeps a local file cache of remote route summaries and refreshes it in the background.
 
 - The RabiRoute website follows the browser's language preferences for Simplified Chinese, English, and Japanese and offers Windows downloads. The site provides project information and downloads. PC Web has refreshed sign-in and registration screens.
 
@@ -245,11 +228,11 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - RabiSpeech (`rabi-speech`) 0.1.10 fixes the Windows launcher self-check when building from clean source. The check uses the bundled sample configuration, supports builds before runtime dependencies are installed, and validates dependency directories explicitly supplied by installers.
 
-- RabiLink Android 0.3.98-dev restores the compact message layout with an account and status header, icon shortcuts, and a source computer badge next to each conversation name. The message list, last open chat, and their scroll positions stay available when switching screens while updates run in the background. The shared layout is included in the iOS 0.1.1 source.
-
 - Apply joint Android and iOS version checks to the unified mobile shared resource directory. Other code in the shared directory keeps its existing ownership checks.
 
 - Add the unified RabiLink mobile source candidate. Android 0.3.97-dev shares the conversation, chat, and Agent question pages, including verified retries of the original answer. iOS uses the same pages, with recording and attachments awaiting device acceptance.
+
+- RabiLink Android 0.3.98-dev restores the compact message layout with an account and status header, icon shortcuts, and a source computer badge next to each conversation name. The message list, last open chat, and their scroll positions stay available when switching screens while updates run in the background. The shared layout is included in the iOS 0.1.1 source.
 
 - rabi-dsh-context 0.1.7 fills in the model and working directory for native events from the same turn, while preserving values provided by the event.
 
@@ -309,29 +292,13 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Core Manager (`io.rabiroute.manager.core`) 0.1.146 shows model calls across all computers by default, displays cached records and media previews first, and refreshes elapsed time, queue status, and reported steps independently. The model library shows ComfyUI and AutoDL workflows and quota reset times. Pending generation notices appear in generation service settings.
 
-- Workbench adds a Web Search node that can read a query from upstream text and pass search sources to downstream nodes.
-
-
-- Agent Session Manager 0.1.16 adds cross-computer thread listing, detail reads, and search through Rabi. Background refresh keeps activity snapshots available from memory and identifies offline, stale, and unsupported sources. Rabi-provided prompts use these operations for cross-Agent lookup.
-
 - Persona 0.1.118 reads local session catalogs directly when opening Message History, using the native Codex and DSH endpoints. Previously read sessions stay visible during background refresh.
-
-- Core 0.1.135 visualizes remaining quota and reset times within the existing model library row heights and abbreviates subscription account names.
 
 - Persona 0.1.116 restores the saved computer directory and local session list when reopening Agent Sessions, then updates activity in the background. Codex adapter 0.1.51 reads the newest page directly from the native transcript and provides a cursor for older messages.
 
-- Workbench 0.2.168 prefetches the first canvas or the canvas under the pointer. Opening a canvas immediately shows its loading state. Canvas Settings and Outputs reuse the open canvas and wait for related writes when saving.
-
-- Workbench 0.2.166 cancels read-only CLI discovery during plugin retirement and waits for started probes to exit. Slow retirement reports the components still pending.
+- Core 0.1.135 visualizes remaining quota and reset times within the existing model library row heights and abbreviates subscription account names.
 
 - Persona Manager 0.1.115 labels automatic device preview refreshes in the device control history. WebGUI requests without a recorded source device show their web origin and device attribution status.
-
-- Core Manager 0.1.134 groups the two local ComfyUI MiniMax H3 entries in one model library row, with separate IDs and capabilities for text and image to video and multimodal references. The image-to-video help shows how to send the first or last frame as PNG Base64.
-
-- Workbench 0.2.165 caches project and default-canvas summaries and detects file changes made by other writers. Legacy projects keep only list fields in this cache, so revisiting the project list avoids parsing large media drafts again.
-
-
-- Workbench 0.2.163 shows workflow nodes and parameters while media drafts load in the background. Reopening the same saved revision can reuse its draft, and failed media reads can be retried in the canvas. The project list avoids duplicate lookups for migrated projects and their legacy records.
 
 - Core Manager 0.1.133 adds separate service and provider switches to the API key dialog. Pausing a branch preserves its model selections. The service row’s bulk buttons change model selections, and saving includes only active permissions.
 
@@ -339,29 +306,31 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Core Manager 0.1.131 groups API key permissions into service tabs. Allow all available models, choose specific models, or disable a service. Search across services and use collapsible provider groups to switch models on or off in bulk or individually.
 
+- Workbench 0.2.161 serves model call details and an optional storage limit for API images and videos, with indefinite media retention by default.
+
+- Workbench 0.2.159 uses the model host's invocation metadata and video workflow definitions to list supported models, including newly registered providers and workflows.
+
 - Voice Assistant 1.1.83 shares the subscription catalog cache on the model host across the model library, Workbench, and remote APIs. The host restores the catalog from disk after restart and coalesces concurrent refreshes in the background. OpenCode connection and Codex account changes invalidate the applicable catalog entries.
 
 - Desktop Assistant 0.2.8 supplies an internal credential revision so the model catalog cache detects API key changes.
 
+- Workbench 0.2.158 removes selected canvas nodes immediately and saves deletions in order in the background. Node deletion remains available during a media draft conflict. A failed deletion restores the affected nodes and prompts you to retry.
+
 - Core 0.1.130 and Voice Assistant 1.1.82 show usernames next to Codex API quotas and add an account manager. Add accounts signed in through DSH on the model computer. Confirming removal updates the model catalog and quota.
+
+- Core 0.1.129 redesigns model call filters, usage and media previews, and aligns success and failure colors across both history pages. Persona source 0.1.114 includes the device history component that Core bundles into the live Device Control page.
+
+- Voice Assistant 1.1.81 records the key name, provider, and model connection for external model calls.
 
 - Core Manager 0.1.127 keeps the Local option available when the remote model host directory is unavailable. The dropdown reports the remote directory issue.
 
-- Core 0.1.129 adds call history filters, usage details, and media previews and aligns success and failure colors for model calls and device control. Workbench 0.2.161 serves call details and an optional storage limit for API images and videos, with indefinite retention by default. Voice Assistant 1.1.81 records the key name and model connection for external calls.
-
 - Voice Assistant 1.1.80 reports invocation methods in both local and shared model catalogs and includes the input definition for video workflows.
-
-- Workbench 0.2.159 uses the model host's invocation metadata and video workflow definitions to list supported models, including newly registered providers and workflows.
-
-- Voice Assistant 1.1.79 stores the last quota by subscription account or API connection and exposes a read-only preview. Temporary lookup failures preserve the applicable snapshot. Changes to the account or key require a read for the current configuration.
-
-- Workbench 0.2.158 removes selected canvas nodes immediately and saves deletions in order in the background. Node deletion remains available during a media draft conflict. A failed deletion restores the affected nodes and prompts you to retry.
-
-- Core Manager 0.1.124 and Voice Assistant 1.1.78 show remaining OpenCode Go, WorkBuddy, Codex, and Grok quota in the model library’s Size / Quota column. WorkBuddy displays credits. Other subscriptions show the remaining percentage and reset times supplied by the provider.
 
 - Workbench 0.2.157 restores project, canvas, and default model previews when reopened and refreshes them in the background. Model lists are scoped by computer and type, and refresh preserves saved defaults.
 
-- Agent queues resume in original order when a target recovers, while other targets continue delivering. The Gateway can recover a batch by original IDs and report each outcome separately. External send receipts can be queried in batches.
+- Voice Assistant 1.1.79 stores the last quota by subscription account or API connection and exposes a read-only preview. Temporary lookup failures preserve the applicable snapshot. Changes to the account or key require a read for the current configuration.
+
+- Core Manager 0.1.124 and Voice Assistant 1.1.78 show remaining OpenCode Go, WorkBuddy, Codex, and Grok quota in the model library’s Size / Quota column. WorkBuddy displays credits. Other subscriptions show the remaining percentage and reset times supplied by the provider.
 
 - Core Manager 0.1.123 aligns the sharing list in Interconnection Settings with Model Services. It shows downloaded local models, models from installed CLIs, and configured API models.
 
@@ -369,9 +338,9 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - The Workbench 0.2.156 text model picker uses the names shown in Model Services. OpenCode uses its registered connection name, such as “OpenCode API.” Icons appear before provider and model names.
 
-- RabiLink Android shows chat timestamps only in separators, with distinct formats for today, yesterday, earlier dates in the current year, and past years. The delivery notice clears when the destination confirms receipt.
-
 - Document page caching and cover PNG and JPEG remote desktop responses in contract tests.
+
+- Core Manager 0.1.121 adds downloadable enrollment scripts with one-time tickets, keeps device and model lists visible during refresh, and recognizes JPEG captures when supported by the node.
 
 - The plugin list keeps its last loaded entries visible during a background refresh and explains refresh failures.
 
@@ -383,29 +352,25 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Workbench 0.2.155 lets a generation node generate images from a list, track results, retry individual items, and release downstream nodes after a specified prefix succeeds. A validator can send its actual error back to the draft node for a bounded number of repair rounds.
 
-- Workbench 0.2.152 makes the canvas node definition discoverable in Rabi search and explains when to use Agent sessions, Agent CLI, direct API models and command nodes. The definition includes Agent configuration examples.
-
 - Core Manager `io.rabiroute.manager.core` 0.1.118 shows remaining usage and reset times for each Codex API subscription account and links to WorkBuddy API and Grok API usage. It drops the Runtime and Official source columns. OpenCode API models are grouped by connection.
+
+- Workbench 0.2.152 makes the canvas node definition discoverable in Rabi search and explains when to use Agent sessions, Agent CLI, direct API models and command nodes. The definition includes Agent configuration examples.
 
 - Voice Assistant 1.1.75 supports OpenCode Go connections in Model Services and sends the required session identifier. Version 1.1.76 loads eligible chat models from Go and groups them by connection in the model library.
 
 - Desktop pets retry temporary animation catalog failures and resume playback from the selected pack when the catalog is available.
 
-- Selected plugin builds track the selected versions and verify their complete inputs and Web resource digests. Developer Channel can preview a generation switch without applying it. Device control dispatches directly to the current Core operation, and node enrollment uses the installer from the matching plugin revision.
-
 - Core Manager 0.1.115 adds the Call History tab in Model Services. Workbench 0.2.151 joins external API and canvas calls, and Voice Assistant 1.1.74 records chat, speech recognition, speech synthesis, and search. View the caller, model, execution computer, status, duration, and usage reported by the provider.
+
+- Core Manager 0.1.114 keeps the existing device card size, with information and controls on the left and a preview on the right. The device list reuses thumbnail files stored by the browser and staggers updates once per minute while visible. Online devices sort by name and offline devices by most recent activity.
 
 - Workbench plugin 0.2.149 uses Workbench names for its page and API while keeping existing addresses and runs usable. Configure published canvas files and look them up by run ID. Agents can read files on the execution computer or stream authorized downloads for any file type.
 
 - Workbench plugin 0.2.148 loads the full archived text when previewing a linked upstream attachment. Text nodes support editing, saving, and viewing version history in the content window.
 
-- Core Manager 0.1.114 keeps the existing device card size, with information and controls on the left and a preview on the right. The device list reuses thumbnail files stored by the browser and staggers updates once per minute while visible. Online devices sort by name and offline devices by most recent activity.
-
 - Workbench plugin 0.2.147 shows the current CLI default model in the text node toolbar and menu. Selecting the default option continues to follow the CLI setting.
 
 - Workbench plugin 0.2.146 fixes CLI Agent cards that opened the parameters panel when double-clicked. Double-click the card body or select View full text to read the full text archived for that run.
-
-- Core Manager 0.1.121 adds downloadable enrollment scripts with one-time tickets, keeps device and model lists visible during refresh, and recognizes JPEG captures when supported by the node.
 
 - Workbench exposes canvas progress by run ID. Agents, automations, and external programs can read remaining node counts, running nodes and groups, and nodes waiting for input.
 

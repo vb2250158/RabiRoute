@@ -2,6 +2,8 @@ import { computed, onBeforeUnmount, onMounted, readonly, ref, watch } from "vue"
 
 type Point = { x: number; y: number };
 export type NodeLayout = Point & { width?: number; height?: number };
+/** Archived view: the world point at the viewport centre plus the zoom factor. */
+export type CanvasView = { scale: number; x: number; y: number };
 type CardSize = { width: number; height: number };
 const CARD_LEFT = 130;
 const CARD_HEADER = 34;
@@ -26,6 +28,17 @@ function selectionWith(existing: string[], ids: string[], mode: SelectionMode): 
 /** Minimums follow the prototype: a card never shrinks below 140x80. */
 function resizedCard(width: number, height: number, minimumHeight: number): CardSize {
   return { width: Math.round(Math.max(140, Math.min(1600, width))), height: Math.round(Math.max(minimumHeight, Math.min(1200, height))) };
+}
+/**
+ * An archived view only counts when all three numbers are real. Anything else
+ * falls back to the normal opening placement instead of pinning the canvas to
+ * an origin it cannot render.
+ */
+export function normalizedView(value: unknown): CanvasView | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const row = value as Record<keyof CanvasView, unknown>;
+  if (![row.scale, row.x, row.y].every(item => typeof item === "number" && Number.isFinite(item))) return undefined;
+  return { scale: Math.max(MIN_SCALE, Math.min(MAX_SCALE, row.scale as number)), x: row.x as number, y: row.y as number };
 }
 type SelectionCard = { id: string; left: number; top: number; right: number; bottom: number };
 
@@ -179,6 +192,24 @@ export function useVideoCanvas(defaultHeight: (id: string) => number = () => 214
     if (!size.x || !size.y) return false;
     viewportSize.value = size;
     previousSize = size;
+    return true;
+  }
+  /** The archive keeps the viewport centre in world space, so another window size lands on the same region. */
+  function viewState(): CanvasView | undefined {
+    const element = viewport.value;
+    if (!element?.clientWidth || !element?.clientHeight) return undefined;
+    const current = scale.value;
+    return {
+      scale: current,
+      x: (element.clientWidth / 2 - offset.value.x) / current,
+      y: (element.clientHeight / 2 - offset.value.y) / current,
+    };
+  }
+  function applyView(value: unknown) {
+    const view = normalizedView(value), element = viewport.value;
+    if (!view || !element || !rememberViewportSize(element)) return false;
+    scale.value = view.scale;
+    offset.value = { x: element.clientWidth / 2 - view.x * view.scale, y: element.clientHeight / 2 - view.y * view.scale };
     return true;
   }
   function begin(event: PointerEvent, id?: string, select?: () => void) {
@@ -417,5 +448,5 @@ export function useVideoCanvas(defaultHeight: (id: string) => number = () => 214
     if (gesture.started) return Object.keys(origins);
     return selectedIds.value.includes(gesture.id!) ? [...selectedIds.value] : [gesture.id!];
   }
-  return { selectedIds, marquee, minimap, locateMinimap, viewport, viewportSize: readonly(viewportSize), scale, offset, handMode, spacePan, canPan, dragging, changingLayout, positions, transform, grid, visibleBounds, visibleCardIds, add, position, cardSize, cardRect, portOffsets, zoom, center, fit, begin, beginResize, resizeWithKeyboard, backgroundDown, move, moving, layoutGestureIds, end, cancel, leave, clearDragClick, preventDragClick, wheel, nudge, world, canUndo, canRedo, restoreLayout, clearHistory, applyLayout };
+  return { selectedIds, marquee, minimap, locateMinimap, viewport, viewportSize: readonly(viewportSize), scale, offset, handMode, spacePan, canPan, dragging, changingLayout, positions, transform, grid, visibleBounds, visibleCardIds, add, position, cardSize, cardRect, portOffsets, zoom, center, fit, viewState, applyView, begin, beginResize, resizeWithKeyboard, backgroundDown, move, moving, layoutGestureIds, end, cancel, leave, clearDragClick, preventDragClick, wheel, nudge, world, canUndo, canRedo, restoreLayout, clearHistory, applyLayout };
 }

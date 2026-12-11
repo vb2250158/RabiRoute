@@ -13,4 +13,10 @@
 
 Codex Desktop 通过原任务 IPC 接纳正文，匹配完整任务 ID。用于元数据的隔离 app-server 不执行正文。Windows 上保留 Desktop 对自身端口和启动环境的控制。 [Codex Desktop 验收](../../../docs/codex-desktop-agent-acceptance.md)
 
+## 身份与链路
+
+同一 session ID ≠ 同一 live task owner。会话标识只说明历史归属，真实投递前必须确认该任务当前由哪个进程持有，恢复原 owner 后再继续原任务。
+
+RabiRoute event -> adapter -> transport -> exact session/task owner -> turn -> observable result：按这条链路逐段取证，缺任何一段都不能宣称已经投递。
+
 真实投递使用已授权测试目标。记录请求、原生目标、首次与再次续接的可核对证据。包存在、配置选版、原生模型/工具实际可用、投递受理和完成分别记录。仅当证据覆盖声明范围时标记 `verified`。

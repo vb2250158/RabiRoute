@@ -56,6 +56,21 @@ test("collaborative canvas saves merge independent edits, notify committed revis
   assert.deepEqual(await store.readCanvas(id, base.id), saved);
   assert.deepEqual(notifications, [1, 2, 3].map(revision => ({ projectId: id, canvasId: base.id, revision })));
 });
+test("collaborative saves archive the canvas view and refuse a malformed one", async t => {
+  const { store, id, project } = await fixture(t);
+  const base = await store.readCanvas(id, project.defaultCanvasId);
+  const archived = await store.saveCanvas(id, base.id,
+    { base, edited: { ...structuredClone(base), view: { scale: 0.6, x: 120, y: -40 } } }, undefined, true);
+  assert.deepEqual(archived.view, { scale: 0.6, x: 120, y: -40 });
+  // 只改名称的协作提交不会把已存档的视图冲掉。
+  const renamed = await store.saveCanvas(id, base.id,
+    { base: archived, edited: { ...structuredClone(archived), name: "改名" } }, undefined, true);
+  assert.equal(renamed.name, "改名");
+  assert.deepEqual(renamed.view, { scale: 0.6, x: 120, y: -40 });
+  await assert.rejects(store.saveCanvas(id, base.id, { ...renamed, view: { scale: "big", x: 0, y: 0 } }),
+    error => error.message.includes("视图"));
+  assert.deepEqual((await store.readCanvas(id, base.id)).view, { scale: 0.6, x: 120, y: -40 });
+});
 test("migration is explicit and lossless with a recoverable original", async t => {
   const stateRoot = await fs.mkdtemp(path.join(os.tmpdir(), "workbench-migration-"));
   t.after(() => fs.rm(stateRoot, { recursive: true, force: true }));
