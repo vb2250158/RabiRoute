@@ -1,0 +1,24 @@
+{
+  "type": "minimaxCode",
+  "capability": "agent.adapter.minimax-code@1",
+  "manifest": {
+    "type": "minimaxCode",
+    "label": "MiniMax Code",
+    "maturity": "experimental",
+    "transport": {
+      "protocol": "process",
+      "mode": "mcode-headless"
+    },
+    "host": {
+      "name": "MiniMax Code",
+      "required": true
+    },
+    "capabilities": {}
+  },
+  "sessionBinding": {
+    "sessionId": "minimaxCodeSessionId",
+    "sessionName": "minimaxCodeSessionName",
+    "workspace": "minimaxCodeCwd",
+    "defaultName": "MiniMax Code"
+  }
+}

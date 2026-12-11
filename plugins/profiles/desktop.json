@@ -535,6 +535,14 @@
       "grants": []
     },
     {
+      "id": "agent:minimax-code",
+      "package": "io.rabiroute.agent.minimax-code",
+      "version": "0.1.1",
+      "enabled": true,
+      "config": {},
+      "grants": []
+    },
+    {
       "id": "agent:goose",
       "package": "io.rabiroute.agent.goose",
       "version": "0.1.0",

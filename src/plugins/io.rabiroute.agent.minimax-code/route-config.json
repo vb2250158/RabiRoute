@@ -1,0 +1,40 @@
+{
+  "endpointType": "agent:minimaxCode",
+  "agentType": "minimaxCode",
+  "capability": "agent.adapter.minimax-code@1",
+  "routeKeys": [
+    "minimaxCodeSessionId",
+    "minimaxCodeSessionName",
+    "minimaxCodeCwd"
+  ],
+  "runtimeFields": {
+    "minimaxCodeSessionId": {
+      "paths": [
+        "minimaxCodeSessionId"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "minimaxCodeSessionName": {
+      "paths": [
+        "minimaxCodeSessionName"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "minimaxCodeCwd": {
+      "paths": [
+        "minimaxCodeCwd"
+      ],
+      "default": "",
+      "trim": true,
+      "format": "workspace",
+      "defaultFrom": "stateRoot"
+    }
+  },
+  "environmentFields": {
+    "RABI_MINIMAX_CODE_SESSION_ID": "minimaxCodeSessionId",
+    "RABI_MINIMAX_CODE_SESSION_NAME": "minimaxCodeSessionName",
+    "RABI_MINIMAX_CODE_CWD": "minimaxCodeCwd"
+  }
+}

@@ -321,6 +321,20 @@ export const installedAgentAdapterManifests = [
     "capabilities": {}
   },
   {
+    "type": "minimaxCode",
+    "label": "MiniMax Code",
+    "maturity": "experimental",
+    "transport": {
+      "protocol": "process",
+      "mode": "mcode-headless"
+    },
+    "host": {
+      "name": "MiniMax Code",
+      "required": true
+    },
+    "capabilities": {}
+  },
+  {
     "type": "openclaw",
     "label": "OpenClaw",
     "maturity": "experimental",

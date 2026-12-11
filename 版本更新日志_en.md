@@ -24,6 +24,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - The first-install prompt explains message connectors, Agents, sessions, Routes and RabiLink. After checking prerequisites, the Agent guides and verifies local sessions, chat platforms, phone messaging, schedules, cross-computer sessions or computer control.
 
+## 0.15.194 - 2026-12-11
+
+- Added the MiniMax Code adapter (`io.rabiroute.agent.minimax-code` 0.1.1). Discover and bind an existing official `mcode` session in Message Connectors, then deliver into its full session ID.
+
 ## 0.15.193 - 2026-12-11
 
 - Add Agent in Message Connectors uses a searchable two-level picker. Choose a device on the left and an Agent on the right (`io.rabiroute.manager.message-adapter-control` 0.1.36).

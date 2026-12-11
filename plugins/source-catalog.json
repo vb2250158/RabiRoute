@@ -157,6 +157,13 @@
       "versionFile": "rabi.plugin.json"
     },
     {
+      "sourceId": "io.rabiroute.agent.minimax-code",
+      "directory": "src/plugins/io.rabiroute.agent.minimax-code",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.agent.minimax-code",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
       "sourceId": "io.rabiroute.agent.openclaw",
       "directory": "src/plugins/io.rabiroute.agent.openclaw",
       "ecosystem": "rabiroute",

@@ -1,0 +1,13 @@
+{
+  "ownedPrefixes": [
+    "src/plugins/io.rabiroute.agent.minimax-code/"
+  ],
+  "scopedEnvironment": true,
+  "packageId": "io.rabiroute.agent.minimax-code",
+  "exports": [
+    {
+      "source": "src/plugins/io.rabiroute.agent.minimax-code/src/gateway.ts",
+      "name": "createAgentOperations"
+    }
+  ]
+}

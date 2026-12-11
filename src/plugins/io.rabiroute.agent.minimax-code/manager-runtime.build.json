@@ -1,0 +1,20 @@
+{
+  "ownedPrefixes": [
+    "src/plugins/io.rabiroute.agent.minimax-code/"
+  ],
+  "scopedEnvironment": true,
+  "packageId": "io.rabiroute.agent.minimax-code",
+  "exports": [
+    {
+      "source": "src/plugins/io.rabiroute.agent.minimax-code/src/manager.ts",
+      "name": "createManager"
+    }
+  ],
+  "workers": [
+    {
+      "source": "src/plugins/io.rabiroute.agent.minimax-code/src/scan.ts",
+      "target": "workers/scan.mjs",
+      "mode": "host-factory"
+    }
+  ]
+}
