@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- The WebGUI browser tab now shows “Rabi连接我们的一切！” (“Rabi connects everything we use!”).
+
 - WebGUI buttons and tabs preserve label capitalization, including the primary Agent configuration button.
 
 - Role services now appears directly above Message services in the WebGUI sidebar.
