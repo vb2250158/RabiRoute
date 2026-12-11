@@ -1,10 +1,11 @@
 #!/usr/bin/env node
-// 生成官网「支持 N 个 Agent 端」板块使用的发布数据。
+// 生成官网消息入口和 Agent 适配器使用的发布数据。
 // 数量与兼容列表共用这一份输出，页面不另外维护计数。
 //
 // 数据来源（全部是仓库内已有真源，不手写数字）：
-//   plugins/profiles/desktop.json          已启用的 Agent 适配器与版本
+//   plugins/profiles/desktop.json          已启用的消息入口、Agent 适配器与版本
 //   src/plugins/<package>/agent-adapter.json  名称、成熟度、宿主、传输方式、会话绑定
+//   src/plugins/<package>/rabi.plugin.json     消息入口名称和说明
 //   <release tag>:plugins/profiles/desktop.json  访客实际下载的发行版是否已含该适配器
 //
 // 用法：
@@ -125,8 +126,8 @@ function readProfileFromTree(ref) {
 }
 
 // ref 为空时读工作区；给定 ref 时读该提交里的清单，读取失败返回 null 由调用方回退。
-function readManifest(packageName, ref) {
-  const relativePath = `src/plugins/${packageName}/agent-adapter.json`;
+function readManifest(packageName, ref, filename = "agent-adapter.json") {
+  const relativePath = `src/plugins/${packageName}/${filename}`;
   if (ref) {
     try {
       return JSON.parse(git(["cat-file", "-p", `${ref}:${relativePath}`]));
@@ -190,6 +191,47 @@ agents.sort((a, b) => {
   return a.label.localeCompare(b.label, "en");
 });
 
+// 米家和穿戴消息从 Manager 插件接入，桌面清单里的 ID 不以 endpoint: 开头。
+const chatMessageSources = [
+  "endpoint:napcat",
+  "endpoint:qqbot",
+  "endpoint:weixin",
+  "endpoint:wecom",
+  "endpoint:feishu",
+  "endpoint:rabilink",
+];
+const otherMessageSources = new Set([
+  "endpoint:speech",
+  "endpoint:webhook",
+  "endpoint:heartbeat",
+  "manager:xiaomi-home",
+  "manager:wearable-companion",
+]);
+const messageSourceOrder = [...chatMessageSources, ...otherMessageSources];
+
+function enabledMessageSources(profile) {
+  return (profile.instances ?? []).filter(instance => instance.enabled === true
+    && (instance.id?.startsWith("endpoint:") || otherMessageSources.has(instance.id)));
+}
+
+const releaseSources = new Map(enabledMessageSources(releaseProfile).map(instance => [instance.id, instance.version]));
+const sourceRank = id => messageSourceOrder.includes(id) ? messageSourceOrder.indexOf(id) : messageSourceOrder.length;
+const messageSources = enabledMessageSources(mainProfile).map(instance => {
+  const releaseVersion = releaseSources.get(instance.id) ?? null;
+  const ref = releaseVersion === null ? options.source : releaseRef;
+  const manifest = readManifest(instance.package, ref, "rabi.plugin.json");
+  if (!manifest) throw new Error(`缺少消息入口清单：${instance.package}`);
+  return {
+    id: instance.id,
+    type: instance.id.split(":")[1],
+    group: otherMessageSources.has(instance.id) ? "other" : "chat",
+    label: manifest.displayName,
+    description: manifest.description ?? "",
+    inRelease: releaseVersion !== null,
+  };
+});
+messageSources.sort((a, b) => sourceRank(a.id) - sourceRank(b.id) || a.id.localeCompare(b.id, "en"));
+
 const count = list => list.length;
 const data = {
   release: { tag: releaseTag },
@@ -202,6 +244,7 @@ const data = {
     stub: count(agents.filter(agent => agent.maturity === "stub")),
   },
   agents,
+  messageSources,
 };
 
 const banner = `// 由 site/generate-agent-data.mjs 生成，请勿手改。\n// 发行版 ${releaseTag} · 共 ${data.counts.total} 个已启用 Agent 适配器（发行版已含 ${data.counts.inRelease} 个）\n`;

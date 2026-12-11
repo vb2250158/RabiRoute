@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- The website compatibility section now lists chat, voice, device and automation inputs. The compatibility data and download links use the latest stable release.
+
 - Agent Capabilities shows the existing Rabi Hook integration for WorkBuddy. (`io.rabiroute.agent.workbuddy` 0.1.24)
 
 - RabiLink Mobile (Android 0.3.105-dev) orders conversations by the latest message and keeps pinned conversations at the top with a subtle background tint.

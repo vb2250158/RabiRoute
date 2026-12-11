@@ -19,7 +19,7 @@ The hero first shows a still image. When motion is enabled, a WebP animation pla
 
 ## Compatibility and downloads
 
-[`agents-data.js`](../site/agents-data.js) supplies the compatibility list and counts. To regenerate it, run this command from the repository root.
+[`agents-data.js`](../site/agents-data.js) supplies both the message input and Agent catalogs. Release membership comes from the desktop plugin profile at the published tag. The page groups chat apps separately from voice, devices and triggers. Localized descriptions are in [`i18n.js`](../site/i18n.js). To regenerate the catalog, run this command from the repository root.
 
 ```powershell
 node site/generate-agent-data.mjs --source HEAD

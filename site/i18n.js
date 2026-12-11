@@ -29,6 +29,20 @@ export const translations = {
   downloadWindows: ["下载 Windows 版", "Download for Windows", "Windows 版をダウンロード"],
   watchDemo: ["观看演示", "Watch the demo", "デモを見る"],
   platform: ["Windows x64 · 安装版", "Windows x64 · Installer", "Windows x64 · インストーラー"],
+  messageEndpointsTitle: ["支持哪些消息端？", "Where can messages come from?", "対応メッセージサービス"],
+  messageEndpointsIntro: [
+    "从你常用的聊天软件发消息，RabiRoute 把它送到你选定的 Agent 会话。",
+    "Send a message from the app you already use. RabiRoute delivers it to the agent session you choose.",
+    "普段使っているチャットアプリから送信すると、RabiRoute が指定した Agent セッションに届けます。",
+  ],
+  messageEndpointsGuide: ["查看接入方式", "See setup options", "接続方法を見る"],
+  messageGroupChat: ["聊天消息", "Chat apps", "チャットアプリ"],
+  messageGroupOther: ["语音、设备与自动触发", "Voice, devices and triggers", "音声・デバイス・自動トリガー"],
+  messageEndpointsRelease: [
+    "Windows 发行版 {tag} 已包含其中 {release} 个入口。使用前请按平台完成连接或授权。",
+    "Windows release {tag} includes {release} of these inputs. Connect or authorize each platform before use.",
+    "Windows 版 {tag} には、このうち {release} 個の入口が含まれます。利用前に各サービスの接続や認証が必要です。",
+  ],
   agentsTitle: ["Agent 适配器", "Agent adapters", "Agent アダプター"],
   agentsCountTail: ["个 Agent 适配器", "agent adapters", "個の Agent アダプター"],
   agentsNote: [
@@ -188,3 +202,63 @@ export const translations = {
 };
 
 export const languages = { zh: { index: 0, tag: "zh-CN" }, en: { index: 1, tag: "en" }, ja: { index: 2, tag: "ja" } };
+
+
+// 每种入口按语言保留平台名称和一条简短接入说明。
+export const messageSourceCopy = {
+  napcat: [
+    ["QQ（NapCat / OneBot）", "接收 QQ 群聊和私聊"],
+    ["QQ (NapCat / OneBot)", "Connect QQ group and direct messages"],
+    ["QQ（NapCat / OneBot）", "QQ のグループと個人チャットを接続"],
+  ],
+  qqbot: [
+    ["QQ 官方机器人", "连接 QQ 开放平台机器人"],
+    ["Official QQ Bot", "Connect a bot from the QQ Open Platform"],
+    ["QQ 公式ボット", "QQ オープンプラットフォームのボットを接続"],
+  ],
+  weixin: [
+    ["微信机器人", "通过腾讯 iLink 连接微信"],
+    ["WeChat Bot", "Connect WeChat through Tencent iLink"],
+    ["WeChat ボット", "Tencent iLink 経由で WeChat を接続"],
+  ],
+  wecom: [
+    ["企业微信", "连接企业微信智能机器人"],
+    ["WeCom", "Connect a WeCom bot"],
+    ["WeCom（企業微信）", "WeCom のボットを接続"],
+  ],
+  feishu: [
+    ["飞书", "通过飞书应用接收消息"],
+    ["Feishu", "Receive messages through a Feishu app"],
+    ["飛書（Feishu）", "飛書アプリでメッセージを受信"],
+  ],
+  rabilink: [
+    ["RabiLink 手机端", "从手机接续电脑上的会话"],
+    ["RabiLink Mobile", "Continue a session on your computer from your phone"],
+    ["RabiLink モバイル", "スマホから PC のセッションを継続"],
+  ],
+  speech: [
+    ["RabiSpeech 语音", "把语音转写交给 Agent"],
+    ["RabiSpeech", "Send speech transcripts to an agent"],
+    ["RabiSpeech", "音声の文字起こしを Agent に届ける"],
+  ],
+  webhook: [
+    ["通用 Webhook", "接收外部服务的 HTTP 回调"],
+    ["Webhook", "Receive HTTP callbacks from external services"],
+    ["Webhook", "外部サービスの HTTP コールバックを受信"],
+  ],
+  heartbeat: [
+    ["定时任务", "按计划通知 Agent 或运行脚本"],
+    ["Scheduled tasks", "Notify an agent or run a script on a schedule"],
+    ["スケジュール", "指定時刻にタスクを実行"],
+  ],
+  "xiaomi-home": [
+    ["米家", "通过 Home Assistant 连接米家设备"],
+    ["Xiaomi Home", "Connect Xiaomi Home devices through Home Assistant"],
+    ["Xiaomi Home", "Home Assistant 経由でデバイスを接続"],
+  ],
+  "wearable-companion": [
+    ["穿戴健康事件", "将手表或手环的健康提醒交给 Agent"],
+    ["Wearable health events", "Route watch or fitness band health alerts to an agent"],
+    ["ウェアラブルの健康イベント", "腕時計やバンドの健康通知を Agent に届ける"],
+  ],
+};

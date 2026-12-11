@@ -259,6 +259,28 @@ h2 { font-size: clamp(1.75rem, 3.2vw, 2.8rem); line-height: 1.18; letter-spacing
 .support-links a, .text-link { color: var(--rr-accent-strong); text-decoration: underline; text-underline-offset: .24rem; }
 .footer { display: flex; justify-content: space-between; align-items: center; gap: 1.2rem; flex-wrap: wrap; padding-block: 2rem; }
 
+/* 消息入口 */
+.message-endpoints { padding-top: 0; }
+.message-endpoints-head { display: flex; justify-content: space-between; align-items: end; flex-wrap: wrap; gap: .9rem 1.5rem; }
+.message-endpoints-head .text-link { font-size: .9rem; }
+.message-endpoints-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 1rem; }
+.message-endpoints-group {
+  min-width: 0; padding: clamp(1rem, 2.6vw, 1.65rem);
+  border: 1px solid var(--rr-border); border-radius: var(--rr-radius); background: var(--rr-surface);
+}
+.message-endpoints-group[hidden] { display: none; }
+.message-endpoints-group h3 { color: var(--rr-accent-strong); font-size: .88rem; font-weight: 650; }
+.message-endpoints-list { margin-top: .85rem; }
+.message-endpoints-list li {
+  display: grid; grid-template-columns: minmax(8rem, .85fr) minmax(0, 1.15fr); gap: .25rem .8rem;
+  align-items: baseline; padding-block: .78rem;
+  border-top: 1px solid var(--rr-border-soft); font-size: .9rem; line-height: 1.4;
+}
+.message-endpoints-list strong { color: var(--rr-heading); }
+.message-endpoints-description, .message-endpoints-note { color: var(--rr-muted); font-size: .82rem; }
+.message-endpoints-note { margin-top: .85rem; }
+.message-endpoints-list .release-flag { grid-column: 1 / -1; justify-self: start; }
+
 /* 社区 */
 .community-section { padding-block: clamp(2.7rem, 6vw, 5rem) 0; }
 .community-layout {
@@ -335,6 +357,7 @@ h2 { font-size: clamp(1.75rem, 3.2vw, 2.8rem); line-height: 1.18; letter-spacing
   .scenario-node { min-height: 0; gap: .4rem; padding: .7rem .8rem; }
   .scenario-node:not(:last-child)::after { top: calc(100% + .29rem); left: calc(50% - .24rem); translate: none; rotate: 135deg; }
   .scenario-sample { min-height: 0; }
+  .message-endpoints-grid { grid-template-columns: minmax(0, 1fr); }
   .community-layout { grid-template-columns: minmax(0, 1fr); }
   .community-scan {
     border-inline-start: 0; border-top: 1px dashed var(--rr-border);

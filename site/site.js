@@ -1,4 +1,4 @@
-import { languages, translations } from "./i18n.js";
+import { languages, messageSourceCopy, translations } from "./i18n.js";
 import { setupHeroMotion } from "./hero-motion.js";
 // 品牌素材：路径与来源登记见 site/media/brands/SOURCES.md。
 import aiderLogo from "../src/plugins/io.rabiroute.agent.aider/web/assets/aider.svg";
@@ -134,6 +134,7 @@ function applyLanguage(language) {
   const tagLabel = document.querySelector("[data-release-tag]");
   if (tagLabel) tagLabel.textContent = translate("releaseTag", { tag: currentReleaseTag() });
 
+  renderMessageSources();
   renderAgentSummary();
   renderAgentList();
   renderScenarioPlayback();
@@ -181,6 +182,39 @@ function createAgentLogo(agent) {
   image.dataset.brand = agent.type;
   image.src = src;
   return image;
+}
+
+function renderMessageSources() {
+  const sources = agentData?.messageSources ?? [];
+  const released = sources.filter(source => source.inRelease).length;
+  const note = document.querySelector("[data-message-endpoints-note]");
+  note.textContent = agentDataState === "ready"
+    ? translate("messageEndpointsRelease", { tag: agentData.release.tag, release: released })
+    : translate(agentDataState === "failed" ? "loadFailed" : "loading");
+
+  for (const group of document.querySelectorAll("[data-message-group]")) {
+    const entries = sources.filter(source => source.group === group.dataset.messageGroup);
+    group.hidden = entries.length === 0;
+
+    group.querySelector("ul").replaceChildren(...entries.map(source => {
+      const [label, description] = messageSourceCopy[source.type]?.[languages[currentLanguage].index]
+        ?? [source.label, source.description];
+      const row = document.createElement("li");
+      const name = document.createElement("strong");
+      name.textContent = label;
+      const detail = document.createElement("span");
+      detail.className = "message-endpoints-description";
+      detail.textContent = description;
+      row.append(name, detail);
+      if (!source.inRelease) {
+        const badge = document.createElement("span");
+        badge.className = "release-flag pending";
+        badge.textContent = translate("releasePending");
+        row.append(badge);
+      }
+      return row;
+    }));
+  }
 }
 
 function renderAgentSummary() {
@@ -537,6 +571,7 @@ import("./agents-data.js")
     agentDataState = "failed";
   })
   .finally(() => {
+    renderMessageSources();
     renderAgentSummary();
     renderAgentList();
   });

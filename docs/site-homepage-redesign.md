@@ -19,7 +19,7 @@
 
 ## 兼容清单与下载
 
-[`agents-data.js`](../site/agents-data.js) 提供兼容清单和计数。更新时从仓库根目录运行：
+[`agents-data.js`](../site/agents-data.js) 提供消息端与 Agent 兼容清单，发布状态由桌面插件清单与正式发行标签生成。消息端按聊天消息、语音设备与自动触发分组；文案说明见 [`i18n.js`](../site/i18n.js)。更新时从仓库根目录运行：
 
 ```powershell
 node site/generate-agent-data.mjs --source HEAD
