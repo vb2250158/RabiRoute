@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.203 - 2026-12-12
 
+- AstrBot migrates existing 0.1.9 and 0.1.10 installations to 0.1.11.
+
 - Agent Sessions now lists native sessions and reads history for 24 providers. Twenty-one providers can send into the original session. Crush, Qoder, Warp, and Zed expose native read-only subagents. Session read errors are shown by provider, and delivery retains the native receipt identifier when available. Updated `io.rabiroute.manager.persona 0.1.136` and `io.rabiroute.manager.agent-thread-control 0.1.17`.
 
 - Selecting an Agent in a role's Message Connectors adds it immediately. Only an attempted switch to a primary Agent with missing required settings opens configuration. MiniMax Code's session and working directory are set there. Updated `io.rabiroute.manager.message-adapter-control 0.1.41` and `io.rabiroute.agent.minimax-code 0.1.8`.
