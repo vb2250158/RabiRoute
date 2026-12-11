@@ -258,7 +258,7 @@ Cordis 同一 Fiber 的多个 disposer 通过 `Promise.all(...)` 并行执行，
 
 | 需求 | 优先看 | 注意 |
 | --- | --- | --- |
-| 新增消息入口 | `src/adapters/<name>Adapter.ts`、`src/adapters/messageAdapter.ts`、`src/index.ts`、`src/shared/gatewayConfigModel.ts` | 不要塞进 NapCat adapter；route kind 和配置 normalize 要补齐 |
+| 新增消息入口 | `src/plugins/<稳定包ID>/`、[消息端接入规范](../skills/create-rabiroute-message-adapter/SKILL.md) | 由插件注册传输、卡片和平台操作，复用共享配置、事件与发送合同 |
 | 新增处理端 | `src/agentAdapters/types.ts`、`src/agentAdapters/agentAdapter.ts`、`src/agentAdapters/managerApi.ts` | Agent adapter 只投递 AgentPacket，不定义路由语义 |
 | 改 Codex 投递 | `src/plugins/io.rabiroute.agent.codex/src/codexRuntime.ts`、`src/plugins/io.rabiroute.agent.codex/src/codexDesktopBridge.ts`；空任务元数据才看 `src/plugins/io.rabiroute.agent.codex/src/codexAppServerClient.ts` | Desktop IPC 是唯一真实消息主链；有效 ID 优先，任务无法加载就失败，不加第二 Runtime、WebSocket 或 fallback；模型、工具和审批由目标 Desktop 任务拥有 |
 | 改自动化触发或动作 | `src/automation/personaAutomationRuntime.ts`、`src/plugins/io.rabiroute.endpoint.heartbeat/src/adapters/heartbeatAdapter.ts`、`src/routing/routeDecision.ts`、`src/shared/gatewayConfigModel.ts` | 消息匹配不要在 adapter 或前端复制；脚本路径校验由执行器负责，不交给角色模板决定 |

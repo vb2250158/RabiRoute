@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- The message endpoint development guide now covers plugin registration, account authorization, inbound source identity, send receipts, and acceptance checks. Repository guidance and the function map link to the updated guide.
+
 - Persona 0.1.126 extends adjacent message grouping to task history, QQ, other message channels, and Agent sessions. Consecutive messages share a sender header and remain individually viewable.
 
 - Message Adapter Discovery (`io.rabiroute.manager.message-adapter-control` 0.1.37) ranks Add Agent options by public adoption signals. Widely used Agents appear first for each device and in filtered results.

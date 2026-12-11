@@ -58,7 +58,7 @@ RabiRoute 把 Agent 接到用户已有的一切：聊天消息、桌面操作、
 
 ## 开发、构建与运行
 
-- Agent 适配器改动先读 `skills/create-rabiroute-agent-adapter/SKILL.md`；Rokid/CXR 改动先读 `skills/rokid-development/SKILL.md`，采用项目当前 CXR 技术路线。
+- 消息端改动与评审先读 [消息端接入规范](skills/create-rabiroute-message-adapter/SKILL.md)。Agent 适配器改动先读 `skills/create-rabiroute-agent-adapter/SKILL.md`。Rokid/CXR 改动先读 `skills/rokid-development/SKILL.md`，采用项目当前 CXR 技术路线。
 - 宿主管路由、授权、账本和生命周期。插件联动按[事件与能力合同](docs/host-plugin-boundaries.md#插件联动)执行。
 - 公共实现采用通用配置、契约与插件。私有业务、凭据和运行数据保存在经 git check-ignore 与跟踪状态确认的本地私有位置；公开代码、示例、日志和产物使用通用标识与脱敏值。
 - 回读健康与目标行为。热补丁核对同一 Manager/PID 的代码版本和候选 hash，切换核对新 generation；页面核对根 HTML 及实际资源 hash。

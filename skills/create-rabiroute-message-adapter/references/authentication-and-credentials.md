@@ -1,6 +1,18 @@
 # 消息端授权与凭据合同
 
-当消息端 `requiresAuth=true`，实现、改造和评审必须读取本页。目标是让用户从消息端卡片完成授权，同时让账号、Route、秘密凭据和 Manager 瞬时状态各自只有一个拥有者。
+适用于需要平台认证的消息端。用户从消息端卡片完成授权。账号、Route、秘密凭据与授权挑战分别由负责这些状态的组件管理。
+
+## 现行入口与新接入合同
+
+下文的统一账户模型、状态结构及路径供新增和迁移使用。现有端点沿用自己的原生操作与状态回读，接入前核对实际归属。
+
+| 消息端 | 当前入口 |
+| --- | --- |
+| 微信机器人 | 卡片按 Route 发起登录、提交验证码和退出。Manager 注册 `/api/message/weixin/routes/:routeId/*`，按该 Route 的 Gateway 登录状态核对 `attemptId`。 |
+| NapCat | 按已保存的实例管理 OneBot 和 NapCat WebUI。WebUI 登录由消息端插件执行，OneBot 连接和登录资料单独核对。 |
+| 米家 | 米家集成包管理 Home Assistant 凭据并保存稳定账户 ID。按其设置、授权与健康入口接入。 |
+
+源码入口见 [微信 Manager](../../../src/plugins/io.rabiroute.endpoint.weixin/manager.mjs)、[NapCat Manager](../../../src/plugins/io.rabiroute.endpoint.napcat/manager.mjs) 与 [米家凭据](../../../src/plugins/io.rabiroute.manager.xiaomi-home/src/integrations/xiaomiHome/credentials.ts)。
 
 ## 所有权
 
@@ -105,7 +117,7 @@ DELETE /api/message/<type>/accounts/<endpointAccountId>/auth
 - mutation 携带当前 `applicationGenerationId`、`managerInstanceId`、稳定幂等键和需要时的 `authAttemptId`。
 - 旧 generation、旧 Manager instance、过期挑战、重复完成和账号不匹配全部失败关闭。
 - secret 只允许在需要它的单次 mutation request body 中出现；服务端完成受保护存储后不回显。
-- 状态、健康、日志和错误响应只返回非敏感摘要。
+- 状态、健康、日志和错误响应只返回非敏感摘要。当前授权挑战所需的二维码、用户码或临时授权 URL 仅交给有权限的卡片，绑定本次尝试与有效期，禁止写入持久化状态、常规诊断和日志。
 - 取消、刷新、退出是显式动作；超时负责释放轮询、临时回调和挑战资源。
 
 ## 卡片与插件边界
