@@ -22,6 +22,10 @@ The conversation list and chat use the same time format, for example `17:35`, `æ
 
 Pinned conversations appear first with a subtle background tint. Both pinned and unpinned conversations are ordered by their latest message, newest first.
 
+Bottom navigation uses themed icons and labels. A rounded highlight slides to the selected tab, and tabs briefly scale down when pressed. With system animations disabled, selection changes immediately.
+
+Chat bubbles sit closer to their avatars and give text more horizontal room. Message text defaults to 17 pixels with a 25.5-pixel line height. Short messages still fit their content.
+
 Android 0.3.102-dev uses the current sign-in to access conversations and persona settings on the same PC through the Relay when the legacy handshake is rejected. It selects the connection before dispatch and checks the target runtime and operation ID for writes.
 
 Run `node --test apps/rabi-mobile/shared/tests/chat-timeline.test.mjs` to verify the shared time grouping. Switch repository entry points and retire the old project paths after both builds, an Android upgrade installation, feature verification, and iOS device acceptance pass.

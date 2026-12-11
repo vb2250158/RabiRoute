@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- RabiLink Mobile (Android 0.3.107-dev) gives conversation bubbles more room and uses 17px message text. Bottom navigation uses a sliding rounded highlight and press feedback.
+
 - The website compatibility section now lists chat, voice, device and automation inputs. The compatibility data and download links use the latest stable release.
 
 - Agent Capabilities shows the existing Rabi Hook integration for WorkBuddy. (`io.rabiroute.agent.workbuddy` 0.1.24)
