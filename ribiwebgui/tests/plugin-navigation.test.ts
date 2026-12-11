@@ -29,7 +29,6 @@ const rendererByRoute: Readonly<Record<string, string>> = {
   "route.runtime": "builtin.web-page.runtime.v1",
   "global.settings": "builtin.web-page.settings.v1",
   "global.device-link": "builtin.web-page.device-link.v1",
-  "global.lan-agents": "builtin.web-page.lan-agents.v1",
   "global.model-services": "builtin.web-page.model-services.v1",
   "global.docs": "builtin.web-page.docs.v1"
 };
@@ -238,8 +237,7 @@ test("connected services gives Agent sessions and message history separate role 
   const contributions = [
     ...pair({ id: "agent-sessions", owner, routeId: "role.agent-sessions", label: "Agent服务", icon: "mdi-forum-outline", slot: "route-primary", order: 34 }),
     ...pair({ id: "history", owner, routeId: "role.message-history", label: "消息记录", icon: "mdi-message-text-outline", slot: "route-primary", order: 35 }),
-    ...pair({ id: "device-link", owner: builtinOwner("core"), routeId: "global.device-link", label: "设备控制", icon: "mdi-monitor-cellphone", slot: "utility", order: 64 }),
-    ...pair({ id: "lan-agents", owner: builtinOwner("core"), routeId: "global.lan-agents", label: "RabiLink", icon: "mdi-lan-connect", slot: "utility", order: 65 }),
+    ...pair({ id: "device-link", owner: builtinOwner("core"), routeId: "global.device-link", label: "设备互联", icon: "mdi-monitor-cellphone", slot: "utility", order: 64 }),
     ...pair({ id: "model-services", owner: builtinOwner("core"), routeId: "global.model-services", label: "模型服务", icon: "mdi-cube-outline", slot: "utility", order: 66 }),
     ...pair({ id: "knowledge", owner, routeId: "route.knowledge", label: "计划与记忆", icon: "mdi-notebook-check-outline", slot: "route-primary", order: 30 })
   ];
@@ -247,7 +245,8 @@ test("connected services gives Agent sessions and message history separate role 
   assert.deepEqual(nav.routePrimary.map(item => item.to), ["/roles/demo%20role/knowledge"]);
   assert.deepEqual(nav.utility, []);
   assert.equal(nav.interconnection[0].title, "Agent服务");
-  assert.deepEqual(nav.interconnection.map(item => item.to), ["/roles/demo%20role/agent-sessions", "/roles/demo%20role/message-history", "/device-link", "/rabilink", "/model-services"]);
+  assert.deepEqual(nav.interconnection.map(item => item.to), ["/roles/demo%20role/agent-sessions", "/roles/demo%20role/message-history", "/device-link", "/model-services"]);
+  assert.equal(nav.interconnection[2].title, "设备互联");
   assert.deepEqual(buildWebNavigation(contributions, "", "").interconnection.slice(0, 2).map(item => item.to),
     ["/roles/agent-sessions", "/roles/message-history"]);
   assert.equal(rolePathForSelection("/roles/agent-sessions", "demo role"), "/roles/demo%20role/agent-sessions");

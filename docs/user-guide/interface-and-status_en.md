@@ -22,7 +22,7 @@ http://<Rabi-PC-LAN-IP>:<current-manager-port>/#/routes/<Route-config-name>/over
 
 The main sidebar entries are Role settings and Plans and memory. Their independent persona selector includes every non-archived persona, including those without Routes. Open Role settings → Message connectors to manage that persona's message Routes, endpoints and Agent. Switch between multiple Routes or explicitly assign an unbound Route. Choose **Create role** in the lower sidebar to add a role.
 
-Canonical links are `#/roles/<RoleId>/config`, `#/roles/<RoleId>/config?tab=messages`, `#/roles/<RoleId>/document` and `#/roles/<RoleId>/knowledge`. Existing `#/routes/<Route-config-name>/adapters` links open the associated persona's Message connectors tab with the same Route selected. Unbound Routes retain the old editor for assigning a persona, then use the persona entry. Performance, Connectivity Settings and Settings remain host-wide. See [configuration upgrades](../persona-message-config-upgrade_en.md) for older data.
+Canonical links are `#/roles/<RoleId>/config`, `#/roles/<RoleId>/config?tab=messages`, `#/roles/<RoleId>/document` and `#/roles/<RoleId>/knowledge`. Existing `#/routes/<Route-config-name>/adapters` links open the associated persona's Message connectors tab with the same Route selected. Unbound Routes retain the old editor for assigning a persona, then use the persona entry. Performance, Device Connectivity and Settings remain host-wide. See [configuration upgrades](../persona-message-config-upgrade_en.md) for older data.
 
 Clicking any sidebar page label updates the selected state, top title, and URL first, then immediately shows **Page switched. Loading content…**. Roles, Message connectors, Role Configuration, Plans & Memory, Speech Service, Performance, Runtime Diagnostics, and Settings load their page code and data asynchronously instead of delaying the tab switch until the complete page is ready. If a page chunk fails to load, WebGUI refreshes once and restores the intended page.
 
@@ -32,7 +32,7 @@ http://<Rabi-PC-LAN-IP>:<current-manager-port>/#/roles/<RoleId>/knowledge?webgui
 
 The browser URL identifies the selected role or Route and page. Refresh, bookmarks and browser history restore that selection. Role pages do not require a Route binding, and selecting a role does not rewrite Route references.
 
-When you reopen or reload a page in the same browser tab, Message Connectors and Installed Plugins show recent results while they refresh in the background. Returning to the device list in Connectivity Settings keeps the current list visible until the new results arrive.
+When you reopen or reload a page in the same browser tab, Message Connectors and Installed Plugins show recent results while they refresh in the background. Returning to the device list in Device Connectivity keeps the current list visible until the new results arrive.
 
 The Route configuration name is URL-encoded. Any Route-scoped link selects that Route before rendering the page. Switching the sidebar Route updates the current browser session to the same page type under the new Route. To bookmark, reopen, or share the shortcut with an authorized device on the same LAN, use a complete keyed link rather than the address bar after WebGUI has removed the key.
 
@@ -68,11 +68,11 @@ The quota column shows the last available result for the same account or connect
 
 Go to **Model Services → Model Library → Language models**. The Codex API row shows remaining usage and reset times for each subscription account under **Size / quota**. Select **Refresh quota** to check again. The WorkBuddy API and Grok API rows link to their providers' usage pages.
 
-## Connectivity Settings
+## Device Connectivity
 
-Go to **Connectivity Settings → Configuration → Model services** to browse local models by their Model services categories. Open a category to pause sharing for that category. Text-to-speech, speech recognition, speaker recognition, and local image and video generation also have individual model switches. Turning a category back on restores your saved model choices. The switch at the top controls all categories. API and CLI entries with a local-only workflow are labeled **Local use only**.
+Go to **Device Connectivity → Configuration → Model services** to browse local models by their Model services categories. Open a category to pause sharing for that category. Text-to-speech, speech recognition, speaker recognition, and local image and video generation also have individual model switches. Turning a category back on restores your saved model choices. The switch at the top controls all categories. API and CLI entries with a local-only workflow are labeled **Local use only**.
 
-Open **Connectivity Settings** to find **Home**, **Node management**, and **Configuration** at `#/rabilink?tab=home`, `#/rabilink?tab=agents`, and `#/rabilink?tab=config`. The old `#/lan-agents` link redirects to **Node management**.
+Open **Device Connectivity** in the sidebar to see the **Device list**. The same page includes **Control history**, **Control instructions**, **Connected devices**, **Node management**, and **Configuration**. Existing `#/rabilink` and `#/lan-agents` links still open their corresponding tabs.
 
 Configuration shows the instance GUID and saves the instance name, Relay URL and application token, connection switch, advanced timeouts, speech proxy, and Agent upload limits. These fields no longer appear in Settings; directories, LAN access, and desktop features remain there.
 
@@ -95,7 +95,7 @@ If unconfigured, open Configuration. For connection, authentication, or read fai
 | Speech Service | Host TTS, ASR, microphone, and playback | Inspect status, adjust parameters, and test speech |
 | Performance | Manager, Route, and speech-service runtime metrics | Inspect live state and history |
 | Log Diagnostics | Find path breaks and run real tests | Start, restart, trigger, and inspect logs |
-| Connectivity Settings | Home, Remote Agent, and Configuration | Connect Relay, manage remote Agents, and configure instance identity, speech proxy, and upload limits |
+| Device Connectivity | Control computers and phones, view connected devices, and manage nodes and connections | Review control history, connect Relay, and configure instance identity, speech proxy, and upload limits |
 | Settings | Desktop & chat, Storage & folders, LAN access, and Timeouts | Configure themes, shortcuts, folders, access keys, and operation timeouts |
 | User Guide | Task-based product instructions | Search, change page, and open deeper material |
 
@@ -145,7 +145,7 @@ Role settings, documents, and Plans and memory use an independent persona select
 
 The selected value and menu items show the role name. The top-bar title shows only the current page name.
 
-Shared navigation includes **Speech Service**, **Performance**, **Connectivity Settings**, **Log Diagnostics**, and **Settings**, above **User Guide**.
+Shared navigation includes **Speech Service**, **Performance**, **Device Connectivity**, **Log Diagnostics**, and **Settings**, above **User Guide**.
 
 ## Interface theme
 
@@ -192,7 +192,7 @@ The footer contains four supporting actions:
 | 中 / EN / 日 | Switches between Simplified Chinese, English and Japanese in this browser without changing Route data |
 | Refresh status | Reloads Manager, configuration, and runtime state; does not save edits |
 | Add message Route | Adds a Route in the persona’s Message connectors tab |
-| Save configuration | Saves the current Route on Route pages; on **Connectivity Settings → Configuration**, saves instance identity, Relay, speech proxy, and upload limits; on **Settings**, saves desktop features, selected-text menu, directories, and LAN WebGUI access together; on **Performance monitor**, saves the performance-recording settings |
+| Save configuration | Saves the current Route on Route pages; on **Device Connectivity → Configuration**, saves instance identity, Relay, speech proxy, and upload limits; on **Settings**, saves desktop features, selected-text menu, directories, and LAN WebGUI access together; on **Performance monitor**, saves the performance-recording settings |
 
 When the unsaved-changes notice appears, save before switching Routes or leaving. Refresh is not Save, and Restart does not save form edits.
 

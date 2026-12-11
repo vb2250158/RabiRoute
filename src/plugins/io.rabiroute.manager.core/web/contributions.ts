@@ -11,15 +11,9 @@ export function activateCore(api: WebContributionApi): readonly (() => void)[] {
         navigation: { resolvePath: routeScopedOverviewPath, allowedSlots: ["utility"], allowedIcons: ["mdi-view-dashboard-outline"] }
       },
       {
-        routeId: "global.lan-agents", rendererId: "builtin.web-page.lan-agents.v1",
-        loader: () => import("./pages/RabiLinkPage.vue"),
-        paths: [{ path: "/rabilink", title: "互联设置" }],
-        navigation: { resolvePath: () => "/rabilink", allowedSlots: ["utility"], allowedIcons: ["mdi-lan-connect"] }
-      },
-      {
         routeId: "global.device-link", rendererId: "builtin.web-page.device-link.v1",
         loader: () => import("./pages/RabiLinkPage.vue"),
-        paths: [{ path: "/device-link", title: "设备控制" }],
+        paths: [{ path: "/device-link", title: "设备互联" }, { path: "/rabilink", title: "设备互联" }],
         navigation: { resolvePath: () => "/device-link", allowedSlots: ["utility"], allowedIcons: ["mdi-monitor-cellphone"] }
       },
       {

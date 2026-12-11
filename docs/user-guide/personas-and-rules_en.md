@@ -180,7 +180,7 @@ User-facing copy uses **role**. Existing `roleId`, `/api/roles/*`, and `data/rol
 
 Role data synchronization is retired: the feature is removed, not disabled by default. **Multi-PC role sync**, Changed Files, **Pull and synchronize**, and the conflict-resolution workspace are no longer operating entry points. No background persona-file merge remains.
 
-Use [Connectivity Settings](interface-and-status_en.md#connectivity-settings) to access roles, Agents, and data on the target PC without creating a synchronized copy. Remote access remains subject to target permissions and connection state; it does not authorize arbitrary writes.
+Use [Device Connectivity](interface-and-status_en.md#device-connectivity) to access roles, Agents, and data on the target PC without creating a synchronized copy. Remote access remains subject to target permissions and connection state; it does not authorize arbitrary writes.
 
 Existing roles, plans, memories, conversations, pet assets, historical synchronization archives, and conflict evidence are retained. Retirement requires no deletion or relocation of user data. See [Synchronization retirement and data retention](../persona-data-sync_en.md). This describes source boundaries, not an installed update or completed physical-device acceptance.
 

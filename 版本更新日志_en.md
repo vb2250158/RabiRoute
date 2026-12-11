@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Core Management (`io.rabiroute.manager.core` 0.1.161) brings device controls and connectivity settings together under **Device Connectivity**. It opens the device list by default, and existing links still open the relevant tab.
+
 - Persona (`io.rabiroute.manager.persona` 0.1.129) adds an Agent Capabilities button to the top right of Agent Sessions. Its dialog compares the declared capabilities of adapters enabled on the current service.
 
 - Core management (`io.rabiroute.manager.core` 0.1.159) standardizes Agent terminology in the Chinese, English, and Japanese WebGUI and user guides. Node management and upload settings use consistent labels, and setup instructions match the current Message connectors and Add Agent controls.

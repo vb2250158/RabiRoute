@@ -88,7 +88,7 @@ These are Manager process environment settings, applied after a restart through 
 | `RABIROUTE_AGENT_UPLOAD_MAX_FILES` | 100 | Stored and reserved upload count |
 | `RABIROUTE_AGENT_UPLOAD_TTL_MS` | 86400000 | Retention for new uploads in milliseconds |
 
-The three storage settings accept positive safe integers; existing files retain their original expiry. Set the single-file quota in WebGUI Connectivity Settings → Configuration or `agentUploads.maxFileMiB` in `data/Config.json`. Its default is 2048 MiB; integers from 1 to 8589934591 are accepted (the upper bound comes from exact byte-count representation), with no extra 2 GiB clamp. Restart Manager after saving. Lowering new-upload admission does not mark previously accepted files as corrupt. Actual destination-platform responses determine whether that platform supports the file size.
+The three storage settings accept positive safe integers; existing files retain their original expiry. Set the single-file quota in WebGUI Device Connectivity → Configuration or `agentUploads.maxFileMiB` in `data/Config.json`. Its default is 2048 MiB; integers from 1 to 8589934591 are accepted (the upper bound comes from exact byte-count representation), with no extra 2 GiB clamp. Restart Manager after saving. Lowering new-upload admission does not mark previously accepted files as corrupt. Actual destination-platform responses determine whether that platform supports the file size.
 
 QQ sticker previews preserve valid upstream `image/*` MIME types, including AVIF, BMP and SVG. Non-image responses and invalid MIME types fail explicitly. Client image rendering capabilities determine whether a format can be displayed; a fixed extension list no longer hides images.
 

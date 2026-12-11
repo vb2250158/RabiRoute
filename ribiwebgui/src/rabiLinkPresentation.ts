@@ -2,9 +2,17 @@ import type { MetaPayload } from "./types";
 import { DEFAULT_AGENT_DELIVERY_MODE, isAgentDeliveryMode } from "@shared/agentDeliveryTarget";
 import { rabiLinkModelScope, rabiLinkModelServices } from "@shared/rabiLinkModelServices";
 
-export type RabiLinkTab = "home" | "agents" | "computer" | "config";
-export function rabiLinkTab(value: unknown): RabiLinkTab {
-  return value === "agents" || value === "computer" || value === "config" ? value : "home";
+export const rabiLinkTabs = [
+  { id: "computer", label: "设备列表" },
+  { id: "history", label: "操控记录" },
+  { id: "instructions", label: "操控指令列表" },
+  { id: "home", label: "已连接设备" },
+  { id: "agents", label: "节点管理" },
+  { id: "config", label: "配置" }
+] as const;
+
+export function rabiLinkTab(value: unknown, path: string) {
+  return rabiLinkTabs.find(tab => tab.id === value)?.id ?? (path === "/rabilink" ? "home" : "computer");
 }
 
 /** The Relay management page lives at /manage on the configured server origin.
