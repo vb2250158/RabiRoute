@@ -350,22 +350,40 @@ class MainActivity : Activity() {
 
     private fun intentRoute(intent: Intent?): String = intent?.getStringExtra("route_profile_id")?.trim().orEmpty()
 
+    private val workspaceContent by lazy { FrameLayout(this) }
+    private val workspaceNavigation by lazy {
+        RabiBottomNavigation(this) { key ->
+            when (key) {
+                "messages" -> if (screen != Screen.CONVERSATIONS) showConversationList()
+                "settings" -> if (screen != Screen.SETTINGS) showSettings()
+            }
+        }
+    }
+    private val workspaceShell by lazy {
+        LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(workspaceContent, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(workspaceNavigation, LinearLayout.LayoutParams(-1, -2))
+        }
+    }
+
     override fun setContentView(view: View) {
-        val shell = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        shell.addView(view, LinearLayout.LayoutParams(-1, 0, 1f))
-        if (screen != Screen.CHAT) {
+        val shell = workspaceShell
+        if (workspaceContent.getChildAt(0) !== view) {
+            workspaceContent.removeAllViews()
+            (view.parent as? android.view.ViewGroup)?.removeView(view)
+            workspaceContent.addView(view, FrameLayout.LayoutParams(-1, -1))
+        }
+        val showNavigation = screen != Screen.CHAT
+        if (showNavigation) {
             val selectedTab = when (screen) {
                 Screen.SETTINGS, Screen.CONFIG_ASSISTANT -> "settings"
                 else -> "messages"
             }
-            shell.addView(RabiMobileUi.bottomNavigation(this, selectedTab) { key ->
-                when (key) {
-                    "messages" -> if (screen != Screen.CONVERSATIONS) showConversationList()
-                    "settings" -> if (screen != Screen.SETTINGS) showSettings()
-                }
-            })
+            workspaceNavigation.select(selectedTab, animate = workspaceNavigation.isShown)
         }
-        super.setContentView(shell)
+        workspaceNavigation.visibility = if (showNavigation) View.VISIBLE else View.GONE
+        if (shell.parent == null) super.setContentView(shell)
     }
 
     private fun refreshAccountProfile(force: Boolean = false) {
