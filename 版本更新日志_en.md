@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Fix the 0.15.197 build and type checks: restore the Agent adapter contract clauses required by the build check, correct the Doubao CLI card, workbench run-variable and attachment-reference typing, and move the core and workbench package migration targets to the versions shipped in the current release.
+
 ## 0.15.198 - 2026-12-11
 
 - Voice Assistant on PC (`io.rabiroute.manager.voice-assistant` 1.1.92 and `io.rabiroute.manager.speech` 0.1.20) and Android 0.3.112-dev adds a compact background transcription control with a writing animation and recent completed transcripts. Common actions use icons, and Android model and transcription options sit under Settings. The start screen offers persona selection, and the text composer appears in the chat.

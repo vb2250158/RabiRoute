@@ -19,6 +19,10 @@ const submissionLabel=computed(() => submission.value === "preparing" ? "正在�
   submission.value === "submitting" ? "正在提交运行" : submission.value === "checking" ? "正在核对原请求" : "");
 const variableDraft = ref<Record<string, CanvasVariable["value"]>>({});
 const variableValue = (row: CanvasVariable) => Object.hasOwn(variableDraft.value, row.name) ? variableDraft.value[row.name] : row.value;
+const variableInputValue = (row: CanvasVariable): string | number => {
+  const value = variableValue(row);
+  return typeof value === "boolean" ? String(value) : value;
+};
 function setVariable(row: CanvasVariable, event: Event) {
   const input = event.target as HTMLInputElement | HTMLTextAreaElement;
   let value: CanvasVariable["value"] = input.value;
@@ -381,8 +385,8 @@ onBeforeUnmount(()=>{disposed=true;epoch++;historyEpoch++;actionEpoch++;controll
       <label v-for="row in variables" :key="row.name">
         <span>{{ row.name }}</span>
         <input v-if="row.type === 'boolean'" type="checkbox" :checked="variableValue(row) === true" @change="setVariable(row, $event)"/>
-        <textarea v-else-if="row.type === 'string'" rows="1" :value="variableValue(row)" @input="setVariable(row, $event)"/>
-        <input v-else :type="row.type" :value="variableValue(row)"
+        <textarea v-else-if="row.type === 'string'" rows="1" :value="variableInputValue(row)" @input="setVariable(row, $event)"/>
+        <input v-else :type="row.type" :value="variableInputValue(row)"
           :step="row.type === 'number' ? 'any' : undefined" @input="setVariable(row, $event)"/>
       </label>
     </fieldset>

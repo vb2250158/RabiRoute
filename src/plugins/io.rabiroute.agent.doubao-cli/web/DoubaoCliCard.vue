@@ -9,11 +9,13 @@ type Fields = { doubaoCliSessionId?: string; doubaoCliSessionName?: string; doub
 type Option = { title: string; value: string; cwd?: string };
 const route = computed(() => store.selectedGateway?.id === props.context.routeId ? store.selectedGateway as Fields : undefined);
 const scan = computed(() => props.context.scanState.agents.doubaoCli);
-const sessions = computed<Option[]>(() => (scan.value?.sessions ?? []).map(session => ({
-  title: session.name,
-  value: session.id,
-  cwd: session.projectPath
-})));
+const sessions = computed<Option[]>(() => (scan.value?.sessions ?? [])
+  .filter(session => typeof session.id === "string" && session.id.length > 0)
+  .map(session => ({
+    title: session.name,
+    value: session.id as string,
+    cwd: session.projectPath
+  })));
 const selected = computed(() => {
   const id = route.value?.doubaoCliSessionId;
   return id ? sessions.value.find(session => session.value === id)
