@@ -69,8 +69,8 @@ assert.match(sessionInitialization, /Desktop owner/);
 assert.match(routeConfig, /onMounted\(\(\) => \{[\s\S]*?syncConnectionView\(\);\s*\}\);/);
 assert.match(routeConfig, /function syncConnectionView\(\): void \{[\s\S]*?scanAgentsOnEntry\(\);/);
 assert.match(routeConfig, /if \(connectionViewVisible\(\)\) agentScanner\.enter\(enabledLocalAgentTypes\.value\);/);
-assert.equal((routeConfig.match(/scanAgentsOnEntry\(\)/g) ?? []).length, 2,
-  "Route settings enter the same scan owner once; card mounting must not start another scan.");
+assert.equal((routeConfig.match(/scanAgentsOnEntry\(\)/g) ?? []).length, 3,
+  "Route settings enter the same scan owner from the initial connection view and from gateway or capability changes; card mounting must not start another scan.");
 assert.equal((codexCard.match(/runAgentScan\(\)/g) ?? []).length, 1,
   "The native Codex card declares one explicit refresh action; mounting cannot invoke it.");
 assert.match(codexCard, /async function runAgentScan\(\)[\s\S]{0,40}props\.context\.refreshScan\(\)/);

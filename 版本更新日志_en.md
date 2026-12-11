@@ -12,7 +12,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Collaborative saves treat the canvas view as an ordinary canvas edit: a commit that only renames the canvas does not overwrite the archived view, two different views still raise the existing field-level conflict, and a legacy canvas without a view accepts its first archive.
 
-- Fix the 0.15.197 build and type checks: restore the Agent adapter contract clauses required by the build check, correct the Doubao CLI card, workbench run-variable and attachment-reference typing, and move the core and workbench package migration targets to the versions shipped in the current release.
+- Fix the Windows package build and type checks: restore the Agent adapter contract clauses required by the build check, correct the Doubao CLI card, workbench run-variable and attachment-reference typing, move the core and workbench package migration targets to the versions shipped in the current release, and update the Agent adapter contract check for the rescan that runs after gateway or capability changes.
 
 ## 0.15.198 - 2026-12-11
 
