@@ -1181,9 +1181,14 @@ function mobileChatReplyControl(deliveryId: string, source: RabiMessageSource, r
   const { sourceMessageId, targetDeviceIds } = request.params ?? {};
   if (!sourceMessageId || !Array.isArray(targetDeviceIds) || targetDeviceIds.length !== 1) return "";
   const [deviceId] = targetDeviceIds;
+  const automaticText = source.messageAdapter === "rabilink" && Boolean(source.routeId)
+    && /^rabilink-relay-chat-[a-f0-9]{64}$/.test(source.messageId)
+    && /^rabi-phone-[a-z0-9._-]{1,89}$/.test(source.senderId ?? "");
   return [
     "### 手机回传",
-    "用 `rabiroute_agent_send` 回复本条消息并读取回执。结果待确认时，按同一个 `deliveryId` 查询。",
+    automaticText
+      ? "直接给出回复正文，系统会在轮次结束后回传手机。需要主动发送附件时可用 `rabiroute_agent_send`，并按同一个 `deliveryId` 查询回执。"
+      : "用 `rabiroute_agent_send` 回复本条消息并读取回执。结果待确认时，按同一个 `deliveryId` 查询。",
     `- \`deliveryId\`：\`reply-${deliveryId}\``,
     `- \`routeId\`：${request.routeId === source.routeId ? "取消息路线 ID" : `\`${request.routeId}\``}。\`channel\`：\`rabilink\`。`,
     `- \`params.sourceMessageId\`：${sourceMessageId === source.messageId ? "取消息 ID" : `\`${sourceMessageId}\``}。\`params.targetDeviceIds\`：只填${deviceId === source.senderId ? "发送者 ID" : ` \`${deviceId}\``}。`,

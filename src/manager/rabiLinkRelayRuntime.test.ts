@@ -526,6 +526,8 @@ test("global Relay runtime forwards media ranges and Manager SSE events without 
       response.write("event: ready\ndata: {}\n\n");
       response.write(": keepalive\n\n");
       response.write("event: gateway_status\ndata: {\"gatewayId\":\"route-a\",\"running\":true}\n\n");
+      response.write("event: route_agent_activity_changed\ndata: {\"routeId\":\"route-a\",\"status\":\"working\"}\n\n");
+      response.write("event: route_agent_activity_changed\ndata: {\"routeId\":\"route-a\",\"status\":\"idle\"}\n\n");
       return;
     }
     if (request.method === "GET" && request.url === "/api/roles/Rabi/plans/plan-a/attachments/video-a") {
@@ -545,6 +547,7 @@ test("global Relay runtime forwards media ranges and Manager SSE events without 
 
   let claimCount = 0;
   let eventPostCount = 0;
+  const activityEvents: Record<string, unknown>[] = [];
   const relayState: {
     finishedBody?: Record<string, unknown>;
     eventBody?: Record<string, unknown>;
@@ -589,7 +592,9 @@ test("global Relay runtime forwards media ranges and Manager SSE events without 
       const chunks: Buffer[] = [];
       request.on("data", chunk => chunks.push(Buffer.from(chunk)));
       request.on("end", () => {
-        relayState.eventBody = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
+        const event = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
+        if (event.eventType === "gateway_status") relayState.eventBody = event;
+        else activityEvents.push(event);
         response.writeHead(202, { "content-type": "application/json" });
         response.end(JSON.stringify({ ok: true }));
       });
@@ -617,7 +622,7 @@ test("global Relay runtime forwards media ranges and Manager SSE events without 
   await waitForRelayRuntime(
     runtime,
     "the ranged media completion and Manager event forward",
-    () => relayState.finishedBody !== undefined && relayState.eventBody !== undefined,
+    () => relayState.finishedBody !== undefined && relayState.eventBody !== undefined && activityEvents.length === 2,
     () => ({
       relayReceiptReceived: relayState.finishedBody !== undefined,
       managerEventReceived: relayState.eventBody !== undefined
@@ -639,7 +644,15 @@ test("global Relay runtime forwards media ranges and Manager SSE events without 
     deviceId: "pc-range",
     deviceGuid: "guid-range"
   });
-  assert.equal(eventPostCount, 1);
+  assert.deepEqual(activityEvents, ["working", "idle"].map(status => ({
+    streamPath: "/api/events",
+    eventType: "route_agent_activity_changed",
+    data: { routeId: "route-a", status, workerId: "pc-range" },
+    deliveryChannel: "connection",
+    deviceId: "pc-range",
+    deviceGuid: "guid-range"
+  })));
+  assert.equal(eventPostCount, 3);
 });
 
 test("global Relay runtime hot-forwards supported SSE channels without finite-response self-proxy leaks", async (t) => {

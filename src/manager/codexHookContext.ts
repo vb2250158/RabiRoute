@@ -186,6 +186,7 @@ export type CodexHookContextServiceOptions = {
     name: string; phase: "started" | "completed" | "failed"; startMs: number; durationMs?: number;
   }) => void;
   recordOriginalChatTurn?: (request: CodexHookContextRequest) => Promise<void>;
+  onFinalStop?: (request: CodexHookContextRequest) => void;
   observeCodexProgress?: (request: CodexHookContextRequest) => void;
   readContext?: (input: CodexHookContextReadRequest) => Promise<CodexHookContextReadReply>;
   deliverAgentCompletion?: (request: CodexHookContextRequest, roleIds?: readonly string[]) => Promise<import("./agentCompletionDelivery.js").CompletionDeliveryResult[]>;
@@ -516,6 +517,7 @@ export class CodexHookContextService {
   private readonly onChatHistoryChanged?: CodexHookContextServiceOptions["onChatHistoryChanged"];
 
   private readonly deliverAgentCompletion?: CodexHookContextServiceOptions["deliverAgentCompletion"];
+  private readonly onFinalStop?: CodexHookContextServiceOptions["onFinalStop"];
   private readonly resolveFollowupSource?: CodexHookContextServiceOptions["resolveFollowupSource"];
 
   constructor(options: CodexHookContextServiceOptions) {
@@ -524,6 +526,7 @@ export class CodexHookContextService {
     this.onHookStage = options.onHookStage;
     this.readContext = options.readContext;
     this.deliverAgentCompletion = options.deliverAgentCompletion;
+    this.onFinalStop = options.onFinalStop;
     this.resolveFollowupSource = options.resolveFollowupSource;
     this.rolesRoot = options.rolesRoot;
     this.storePath = path.resolve(options.storePath);
@@ -670,10 +673,12 @@ export class CodexHookContextService {
     if (request.eventName === "Stop") {
       const followup = await measure("plan-followup", () => this.planFollowup(request, planRoleIds));
       const result = await this.handleStop(request, enabled, planRoleIds, measure, followup);
-      if (!result.followup && !result.completionDeferred && !result.additionalContext.trim() && result.planTaskCompletion?.status !== "failed"
-        && result.agentRequestStop?.status !== "failed" && result.projectFileChangeReminder?.status !== "failed"
-        && this.deliverAgentCompletion) {
-        result.completionDeliveries = await measure("completion-delivery", () => this.deliverAgentCompletion!(request, planRoleIds));
+      if (!result.followup && !result.completionDeferred && !result.additionalContext.trim()) {
+        this.onFinalStop?.(request);
+        if (result.planTaskCompletion?.status !== "failed" && result.agentRequestStop?.status !== "failed"
+          && result.projectFileChangeReminder?.status !== "failed" && this.deliverAgentCompletion) {
+          result.completionDeliveries = await measure("completion-delivery", () => this.deliverAgentCompletion!(request, planRoleIds));
+        }
       }
       return result;
     }

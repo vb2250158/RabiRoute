@@ -144,8 +144,7 @@ class MainActivity : Activity() {
     private var accountRefreshPending = false
     private var availableRoutes: List<RabiRouteInfo> = emptyList()
     private var routeComputers: Pair<RabiLinkRelayConfig, Map<String, RabiLinkPc>>? = null
-    private var chatAgentActivity: String? = null
-    private var chatActivityLoading = false
+    private val chatAgentActivity = RabiChatAgentActivity()
     private var routeRequest: RabiLinkRelayConfig? = null
     private var routeRequestAt = 0L
     private var routeRefreshPending = false
@@ -161,7 +160,6 @@ class MainActivity : Activity() {
         }
     }
     private val refreshComputerCatalog = Runnable { loadRouteTargets(force = true) }
-    private val refreshChatActivity = Runnable { loadChatAgentActivity() }
     private val avatarTargets = mutableMapOf<String, MutableList<AvatarTarget>>()
     private data class AvatarDirectory(val relay: RabiLinkRelayConfig, val loadedAt: Long, val workers: List<RabiLinkPc>)
     private val avatarDirectoryLock = Any()
@@ -180,6 +178,14 @@ class MainActivity : Activity() {
                         runtimeHandler.postDelayed(refreshComputerCatalog, 350L)
                     }
                 }
+                RabiConversationService.ACTION_RELAY_EVENTS_READY -> {
+                    val relay = RabiLinkRelaySettings.load(this@MainActivity)
+                    if (screen == Screen.CHAT && relay.configured &&
+                        intent.getStringExtra(RabiConversationService.EXTRA_ACCOUNT_SCOPE) == AiuiGlassesClient.accountScope(relay)) {
+                        loadChatAgentActivity(refresh = true)
+                    }
+                }
+                RabiConversationService.ACTION_ROUTE_AGENT_ACTIVITY_CHANGED -> updateChatAgentActivity(intent)
                 RabiPersonaAvatarEvents.ACTION_CHANGED ->
                     refreshPersonaAvatar(intent.getStringExtra(RabiPersonaAvatarEvents.EXTRA_ROLE_ID).orEmpty())
                 Intent.ACTION_DATE_CHANGED, Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED ->
@@ -646,7 +652,7 @@ class MainActivity : Activity() {
 
     private fun showConversationList() {
         prepareMessageViews()
-        runtimeHandler.removeCallbacks(refreshChatActivity)
+        chatAgentActivity.select(null)
         if (screen == Screen.CHAT) currentFocus?.let { focused ->
             getSystemService(android.view.inputmethod.InputMethodManager::class.java)
                 .hideSoftInputFromWindow(focused.windowToken, 0)
@@ -736,7 +742,7 @@ class MainActivity : Activity() {
         screen = Screen.CHAT
         showingSettings = false
         activeRouteId = routeId
-        chatAgentActivity = null
+        chatAgentActivity.select(null)
         chatRows = emptyMap()
         chatLatestId = ""
         lastReadChatSignature = ""
@@ -1002,7 +1008,7 @@ class MainActivity : Activity() {
                 val route = routes.firstOrNull { it.id == activeRouteId }
                 chatHeaderName?.text = routeTitle(activeRouteId)
                 chatHeaderStatus?.text = routeStatus(route)
-                if (!runtimeHandler.hasCallbacks(refreshChatActivity)) loadChatAgentActivity()
+                loadChatAgentActivity()
                 if (route != null) chatHeaderAvatar?.let { avatar ->
                     val oldTarget = avatarTargets[route.agentRoleId]?.any { it.image === avatar } == true
                     bindPersonaAvatar(route, avatar, null, register = !oldTarget)
@@ -1023,7 +1029,7 @@ class MainActivity : Activity() {
             if (isDestroyed || RabiLinkRelaySettings.load(this) != relay) return@runAsync
             routesLoaded = true; routeLoadFailed = true
             routeComputers = null
-            chatAgentActivity = null
+            chatAgentActivity.select(null)
             val unauthorized = error.message.orEmpty().contains("unauthorized", ignoreCase = true) || error.message.orEmpty().contains("401")
             routeLoadMessage = if (unauthorized) {
                 "移动端登录已失效，请到设置重新粘贴登录码。"
@@ -1607,40 +1613,55 @@ class MainActivity : Activity() {
 
     private fun routeStatus(route: RabiRouteInfo?): String {
         if (route == null) return if (!routesLoaded) "正在确认角色状态…" else "历史会话 · 只读"
-        val computers = routeComputers?.takeIf { it.first == RabiLinkRelaySettings.load(this) }?.second.orEmpty()
-        return RabiConversationRules.personaStatus(route, computers, chatAgentActivity)
+        val relay = RabiLinkRelaySettings.load(this)
+        val computers = routeComputers?.takeIf { it.first == relay }?.second.orEmpty()
+        return RabiConversationRules.personaStatus(route, computers, chatAgentActivity.currentStatus(chatActivityTarget(route, relay)))
     }
 
-    private fun loadChatAgentActivity() {
-        if (!resumed || screen != Screen.CHAT || chatActivityLoading) return
-        runtimeHandler.removeCallbacks(refreshChatActivity)
-        val header = chatHeaderStatus ?: return
-        val route = availableRoutes.firstOrNull { it.id == activeRouteId } ?: return
-        val relay = RabiLinkRelaySettings.load(this)
-        val computers = routeComputers?.takeIf { it.first == relay }?.second ?: return
-        val worker = computers[route.rawJson.optString("ownerWorkerId")]
-        if (worker?.online != true || route.rawJson.optBoolean("isPersonaOnly")) {
-            chatAgentActivity = null
-            header.text = routeStatus(route)
-            return
+    private fun chatActivityTarget(route: RabiRouteInfo?, relay: RabiLinkRelayConfig): RabiChatAgentActivity.Target? {
+        if (!relay.configured || route == null || route.rawJson.optBoolean("isPersonaOnly")) return null
+        val computers = routeComputers?.takeIf { it.first == relay }?.second ?: return null
+        val worker = computers[route.rawJson.optString("ownerWorkerId")]?.takeIf { it.online } ?: return null
+        return RabiChatAgentActivity.Target(AiuiGlassesClient.accountScope(relay), worker.id, RabiConversationRules.wireRouteId(route))
+    }
+
+    private fun updateChatAgentActivity(intent: Intent) {
+        if (!resumed || screen != Screen.CHAT) return
+        val route = availableRoutes.firstOrNull { it.id == activeRouteId }
+        val target = chatActivityTarget(route, RabiLinkRelaySettings.load(this)) ?: return
+        if (intent.getStringExtra(RabiConversationService.EXTRA_ACCOUNT_SCOPE) != target.accountScope ||
+            intent.getStringExtra(RabiConversationService.EXTRA_ACTIVITY_WORKER_ID) != target.workerId ||
+            intent.getStringExtra(RabiConversationService.EXTRA_ACTIVITY_ROUTE_ID) != target.routeId) return
+        chatAgentActivity.select(target)
+        if (chatAgentActivity.applyEvent(target, intent.getStringExtra(RabiConversationService.EXTRA_AGENT_ACTIVITY).orEmpty())) {
+            chatHeaderStatus?.text = routeStatus(route)
         }
-        chatActivityLoading = true
-        fun update(status: String?) {
+    }
+
+    private fun loadChatAgentActivity(refresh: Boolean = false) {
+        if (!resumed || screen != Screen.CHAT) return
+        val header = chatHeaderStatus ?: return
+        val route = availableRoutes.firstOrNull { it.id == activeRouteId }
+        val relay = RabiLinkRelaySettings.load(this)
+        val target = chatActivityTarget(route, relay)
+        chatAgentActivity.select(target)
+        header.text = routeStatus(route)
+        val snapshot = chatAgentActivity.beginSnapshot(refresh) ?: return
+        val worker = routeComputers?.second?.get(snapshot.target.workerId) ?: return
+        fun update(status: String, complete: Boolean = true) {
             if (isDestroyed || !resumed || screen != Screen.CHAT || chatHeaderStatus !== header ||
                 RabiLinkRelaySettings.load(this) != relay) return
-            chatAgentActivity = status
-            header.text = routeStatus(availableRoutes.firstOrNull { it.id == activeRouteId })
+            val current = availableRoutes.firstOrNull { it.id == activeRouteId }
+            if (chatActivityTarget(current, relay) == snapshot.target && chatAgentActivity.applySnapshot(snapshot, status, complete)) {
+                header.text = routeStatus(current)
+            }
         }
-        val timeout = Runnable { update("timeout") }
+        val timeout = Runnable { update("timeout", complete = false) }
         runtimeHandler.postDelayed(timeout, 15_000L)
         runAsync({
-            sdk.getMobileRouteAgentActivity(relay.baseUrl, relay.token, worker, RabiConversationRules.wireRouteId(route))
-        }, ::update, complete = {
+            sdk.getMobileRouteAgentActivity(relay.baseUrl, relay.token, worker, snapshot.target.routeId)
+        }, { update(it) }, complete = {
             runtimeHandler.removeCallbacks(timeout)
-            chatActivityLoading = false
-            if (resumed && !isDestroyed && screen == Screen.CHAT) {
-                runtimeHandler.postDelayed(refreshChatActivity, if (chatHeaderStatus === header) 15_000L else 0L)
-            }
         }, error = { error ->
             val status = when {
                 error is RabiHttpException -> when (error.statusCode) {
@@ -1789,7 +1810,7 @@ class MainActivity : Activity() {
         }
         registerRuntime()
         if (screen == Screen.CONVERSATIONS || screen == Screen.CHAT) loadRouteTargets()
-        if (screen == Screen.CHAT) loadChatAgentActivity()
+        if (screen == Screen.CHAT) loadChatAgentActivity(refresh = true)
     }
 
     private fun registerRuntime() {
@@ -1803,6 +1824,8 @@ class MainActivity : Activity() {
                     addAction(RabiChatStore.ACTION_CHANGED)
                     addAction(RabiConversationService.ACTION_ACCOUNT_PROFILE_CHANGED)
                     addAction(RabiConversationService.ACTION_COMPUTER_DIRECTORY_CHANGED)
+                    addAction(RabiConversationService.ACTION_RELAY_EVENTS_READY)
+                    addAction(RabiConversationService.ACTION_ROUTE_AGENT_ACTIVITY_CHANGED)
                     addAction(Intent.ACTION_DATE_CHANGED)
                     addAction(Intent.ACTION_TIME_CHANGED)
                     addAction(Intent.ACTION_TIMEZONE_CHANGED)
@@ -1821,6 +1844,7 @@ class MainActivity : Activity() {
     }
     override fun onPause() {
         resumed = false
+        chatAgentActivity.select(null)
         unregisterRuntime()
         super.onPause()
     }
@@ -1828,7 +1852,6 @@ class MainActivity : Activity() {
     private fun unregisterRuntime() {
         runtimeHandler.removeCallbacks(refreshFromChatStore)
         runtimeHandler.removeCallbacks(refreshComputerCatalog)
-        runtimeHandler.removeCallbacks(refreshChatActivity)
         if (runtimeReceiverRegistered) {
             unregisterReceiver(runtimeReceiver)
             runtimeReceiverRegistered = false

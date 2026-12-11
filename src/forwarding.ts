@@ -20,6 +20,7 @@ import { PERFORMANCE_OPERATIONS } from "./shared/performanceOperations.js";
 import { currentAgentAdapterGeneration, publishedAgentAdapterProviders } from "./runtime/agentAdapterProviders.js";
 import { config, rolePathsForRoute, runtimeLayout, type NotificationRule, type RouteProfile } from "./config.js";
 import { originalChatFromIngress, registerOriginalChat, registerRabiLinkMessageSource, type OriginalChat } from "./automation/originalChat.js";
+import { prepareMobileDsBotReply } from "./automation/mobileDsBotReply.js";
 import { renderPeerRouteSourceContext } from "./shared/rabiMessage.js";
 import {
   appendAgentPacketToDir,
@@ -775,7 +776,7 @@ function primaryDsBotEnvelope(envelope: RabiDeliveryEnvelope, imagePaths: string
 async function deliverPacketToSession(
   routeId: string, ruleId: string, target: AgentSessionDestination | AgentDsBotDestination,
   envelope: RabiDeliveryEnvelope, messageId: string, imagePaths: string[], turnOptions?: SessionDeliveryTurnOptions, originalChat?: OriginalChat, replay = false,
-  scheduledAt?: string, recoverySignal?: AbortSignal, requireStoredState?: boolean
+  scheduledAt?: string, recoverySignal?: AbortSignal, requireStoredState?: boolean, mobileReplyReadIndex?: string
 ): Promise<ForwardAdapterOutcome[]> {
   if (target.kind === "session" && !isRouteAgentTargetEnabled(config, target.agentTargetId)) throw new Error("The selected Agent is disabled for this route.");
   const configuredRemote = config.remoteAgentTargets.find(item => item.id === target.agentTargetId);
@@ -787,6 +788,16 @@ async function deliverPacketToSession(
   const statePath = path.join(config.dataDir, "automation-deliveries", `${deliveryId}.json`);
   const originalChatDirectory = path.join(runtimeLayout.stateRoot, "data", "automation-original-chat");
   const messageSource = envelope.messageSource;
+  if (!remote && target.kind === "ds_bot" && ruleId === builtinRabiLinkChatRule.id
+    && messageSource.type === "message_adapter" && messageSource.messageAdapter === "rabilink"
+    && /^rabilink-relay-chat-[a-f0-9]{64}$/.test(messageSource.messageId)
+    && messageSource.routeId && /^rabi-phone-[a-z0-9._-]{1,89}$/.test(messageSource.senderId ?? "")
+    && /^automation-[a-f0-9]{64}$/.test(envelope.deliveryId ?? "")) {
+    prepareMobileDsBotReply(originalChatDirectory, {
+      deliveryId, replyDeliveryId: `reply-${envelope.deliveryId}`, source: messageSource, target,
+      ...(mobileReplyReadIndex ? { lastReadMessageIndex: mobileReplyReadIndex } : {})
+    }, replay || fs.existsSync(statePath));
+  }
   if (!replay && !remote && ruleId === builtinRabiLinkChatRule.id && target.kind === "session"
     && messageSource.type === "message_adapter" && messageSource.messageAdapter === "rabilink"
     && /^rabilink-relay-chat-[a-f0-9]{64}$/.test(messageSource.messageId)) {

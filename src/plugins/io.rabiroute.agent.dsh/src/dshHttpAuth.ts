@@ -299,9 +299,35 @@ export async function dshAuthenticatedFetch(baseUrl: string, method: string, bod
 }
 
 async function authenticatedFetch(baseUrl: string, method: string, body: string, assertAuthorized: (() => void | Promise<void>) | undefined, signal: AbortSignal | undefined, recoverRead: boolean): Promise<Response> {
-  await assertAuthorized?.();
-  const origin = originOf(baseUrl);
   if (method !== 'bot' && !/^[A-Za-z][A-Za-z0-9]*(?:[./][A-Za-z][A-Za-z0-9]*)+$/.test(method)) throw new Error('DSH RPC method is invalid.');
+  const { origin, cookie, invalidate } = await prepareDshAuthentication(baseUrl, assertAuthorized, signal);
+  let response: Response;
+  try {
+    response = await fetch(`${origin}/api/${method}`, {
+      method: 'POST', redirect: 'manual', signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(getTimeoutMs("agent.dsh.request", 30000))]) : AbortSignal.timeout(getTimeoutMs("agent.dsh.request", 30000)),
+      headers: { 'content-type': 'application/json', ...(cookie ? { cookie } : {}) }, body
+    });
+  } catch {
+    await assertAuthorized?.();
+    throw new Error('DSH RPC transport failed; result may be unknown, check the original receipt before retrying.');
+  }
+  await assertAuthorized?.();
+  if (response.status === 401) {
+    invalidate();
+    if (recoverRead && method.replace('.', '/') === 'session/list') {
+      await response.body?.cancel();
+      return authenticatedFetch(baseUrl, method, body, assertAuthorized, signal, false);
+    }
+    throw new DshConnectionError('DSH authentication required or expired. Reconnect DSH in the local RabiRoute WebGUI; this RPC was not replayed.', 401);
+  }
+  return response;
+}
+
+/** Prepare the original owner's credential for either HTTP or the Gateway WebSocket. */
+export async function prepareDshAuthentication(baseUrl: string, assertAuthorized?: () => void | Promise<void>, signal?: AbortSignal) {
+  await assertAuthorized?.();
+  signal?.throwIfAborted();
+  const origin = originOf(baseUrl);
   const store = currentConnectionStore();
   let saved = store.resolve(origin);
   if (saved?.state === 'disconnected') throw new DshConnectionError('DSH authorization was explicitly disconnected; reconnect in WebGUI.', 401);
@@ -336,25 +362,9 @@ async function authenticatedFetch(baseUrl: string, method: string, body: string,
   }
   if (current?.state === 'connected') cookie = current.cookie;
   await assertAuthorized?.();
-  let response: Response;
-  try {
-    response = await fetch(`${origin}/api/${method}`, {
-      method: 'POST', redirect: 'manual', signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(getTimeoutMs("agent.dsh.request", 30000))]) : AbortSignal.timeout(getTimeoutMs("agent.dsh.request", 30000)),
-      headers: { 'content-type': 'application/json', ...(cookie ? { cookie } : {}) }, body
-    });
-  } catch {
-    await assertAuthorized?.();
-    throw new Error('DSH RPC transport failed; result may be unknown, check the original receipt before retrying.');
-  }
-  await assertAuthorized?.();
-  if (response.status === 401) {
+  signal?.throwIfAborted();
+  return { origin, cookie, invalidate() {
     if (current?.state === 'connected' && cookie) currentConnectionStore().invalidate(origin, cookie);
     if (logPath && cookies.get(`${origin}\n${logPath}`)?.value === cookie) cookies.delete(`${origin}\n${logPath}`);
-    if (recoverRead && method.replace('.', '/') === 'session/list') {
-      await response.body?.cancel();
-      return authenticatedFetch(baseUrl, method, body, assertAuthorized, signal, false);
-    }
-    throw new DshConnectionError('DSH authentication required or expired. Reconnect DSH in the local RabiRoute WebGUI; this RPC was not replayed.', 401);
-  }
-  return response;
+  } };
 }

@@ -62,6 +62,11 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Selecting Doubao CLI as the primary Agent opens configuration when its work task or working directory is missing. Message Connectors updates to `io.rabiroute.manager.message-adapter-control 0.1.40`, and the bilingual setup guide ships with `io.rabiroute.agent.doubao-cli 0.1.3`.
 
+## 0.15.197 - 2026-12-11
+
+- RabiLink Android `0.3.103-dev` reads Agent activity once when entering a chat, resuming, or reconnecting, then updates from Relay events.
+- DSH Agent plugin `0.1.30` uses the native session stream for turn activity. A completed turn attributed to one phone input returns its final text to that phone with a stable receipt. Cancellation and errors clear activity. Mixed-input turns retain explicit sending.
+
 ## 0.15.195 - 2026-12-11
 
 - Workbench 0.2.200 reconciles interrupted executions at startup and before a new submission. When Windows confirms the original Host job is gone, Workbench can release resources held by local commands and CLI runs even if the process lease never made it to disk. Startup clears incomplete lock writes, and external execution still uses its original receipt.

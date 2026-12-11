@@ -1,4 +1,5 @@
 import { DshConnectionStore } from "../dshConnectionStore.js";
+import { observeDshMobileSession, type DshMobileRecordListener, type DshMobileSnapshotListener } from "../dshMobileSessionFollow.js";
 import { createDshNativeOperations, readDshNativeHistory } from "../manager/providerNativeOperations.js";
 import { sendDshTask } from "../../apps/rabi-agent/lib/dsh.mjs";
 import * as endpointOwner from "./dshOwnerExecution.js";
@@ -19,6 +20,15 @@ export function createManager(options: AgentManagerImplementationOptions, descri
         baseUrl: payload.baseUrl, beforeSeq: payload.cursor === undefined ? undefined : Number(payload.cursor),
         maxMessages: payload.limit, signal: invocation?.signal, assertAuthorized: invocation?.assertCurrent
       }),
+      "mobile-dsbot.observe": (payload, invocation) => {
+        const [onRecord, onSnapshotReady] = Array.isArray(invocation?.nativeArgs) ? invocation.nativeArgs : [];
+        if (typeof onRecord !== "function" || (onSnapshotReady !== undefined && typeof onSnapshotReady !== "function")) {
+          throw new Error("The native DSH session listeners are required.");
+        }
+        return observeDshMobileSession({ sessionId: payload.sessionId, baseUrl: payload.baseUrl,
+          onRecord: onRecord as DshMobileRecordListener, onSnapshotReady: onSnapshotReady as DshMobileSnapshotListener | undefined,
+          signal: invocation?.signal ? AbortSignal.any([signal, invocation.signal]) : signal, assertAuthorized: invocation?.assertCurrent });
+      },
       "ds-bot.request": (payload, invocation) => {
         const guard = Array.isArray(invocation?.nativeArgs) ? invocation.nativeArgs[0] : undefined;
         if (guard !== undefined && typeof guard !== "function") throw new Error("Original new-task admission callback is invalid.");

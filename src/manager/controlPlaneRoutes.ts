@@ -519,6 +519,9 @@ import { createGatewayRouteActivationOwner } from "./gatewayRouteActivationOwner
 import { mergeEndpointRouteDeclarations, readEndpointRouteDeclarations, readInstalledEndpointRouteDeclarations, type EndpointRouteConfigDeclaration } from "../plugin-runtime-host/messageEndpointRouteConfig.js";
 import type { RouteCatalogApplicationContext } from "./routeCatalogStartupLifecycle.js";
 import { RabiLinkRelayRuntime } from "./rabiLinkRelayRuntime.js";
+import { RabiLinkAgentActivity, type RabiLinkActivityTurn } from "./rabiLinkAgentActivity.js";
+import { MobileDsBotTurns, readMobileDsBotAdmissions, readMobileDsBotReplyCompletion, recordMobileDsBotAdmission, recordMobileDsBotCompletion, type CompletedMobileDsBotReply,
+  type DshMobileTurnRecord, type MobileDsBotAdmission, type MobileDsBotReply } from "../automation/mobileDsBotReply.js";
 import { assertRabiLinkSpeechPolicySupport, rabiLinkSpeechPolicyHeaders } from "./rabiLinkSpeechModelPolicy.js";
 import { allowsRabiLinkSpeechModelRequest, isNewRabiLinkWorkbenchModelRequest, providesRabiLinkModel, rabiLinkCategoryModelSharingEnabled, rabiLinkSpeechCatalogScope, speechRequestNeedsEngine, type RabiLinkModelCategory } from "../shared/rabiLinkModelServices.js";
 import { RuntimeRegistry, type GatewayRuntime } from "./runtimeRegistry.js";
@@ -1028,8 +1031,12 @@ function routeAgentActivityError(error: unknown): RouteAgentActivity {
 async function readRouteAgentActivity(definition: GatewayDefinition, signal?: AbortSignal): Promise<RouteAgentActivity> {
   const target = resolvePrimaryAgentTarget(definition);
   if (!target) return "unconfigured";
-  const threadId = primaryAgentSessionFields(definition, target.provider).sessionId?.trim();
-  if (!threadId) return "unconfigured";
+  const bot = routePrimaryDsBot(definition);
+  const binding = routeAgentActivityBinding(definition);
+  const threadId = bot
+    ? binding && rabiLinkAgentActivity.session(definition.id, binding)
+    : primaryAgentSessionFields(definition, target.provider).sessionId?.trim();
+  if (!threadId) return bot ? "unsupported" : "unconfigured";
   const request: AgentThreadRequest = {
     action: "read", agentAdapter: target.provider, threadId,
     instanceBinding: target.binding
@@ -1045,7 +1052,7 @@ async function readRouteAgentActivity(definition: GatewayDefinition, signal?: Ab
       }, 8_000);
     });
     const read = handleAgentThreadRequest(request, agentThreadRequestOptions(request, {
-      requestSignal, dshBaseUrl: definition.dshBaseUrl
+      requestSignal, dshBaseUrl: bot?.dshBaseUrl ?? definition.dshBaseUrl
     })).then((result): RouteAgentActivity => {
       if (result.statusCode === 504 || result.statusCode === 408) return "timeout";
       if (result.statusCode === 404 && result.data.resolution === "missing") return "session_missing";
@@ -1145,7 +1152,26 @@ async function handleAgentThreadRequest(request: AgentThreadRequest, options: Ag
   options.requestAuthority?.();
   const remote = instanceThreadTransport ? await routeInstanceThread(request, instanceThreadTransport) : undefined;
   options.requestAuthority?.();
-  if (!remote) return handleLocalAgentThreadRequest(request, options);
+  if (!remote) {
+    const result = await handleLocalAgentThreadRequest(request, options);
+    if (!managerReadOnly && !options.remoteSource && !request.instanceBinding && request.agentAdapter === "dsh"
+      && (request.action === "ds_bot_deliver" || request.action === "ds_bot_reconcile") && result.statusCode === 200) {
+      try {
+        options.requestAuthority?.();
+        const admission = recordMobileDsBotAdmission(originalChatRoot, request.deliveryId ?? "", options.dshBaseUrl, result.data);
+        if (admission) {
+          const completed = readMobileDsBotReplyCompletion(originalChatRoot, admission);
+          if (completed) queueMobileDsBotReply(completed);
+          observeMobileDsBotSession(admission);
+        }
+      } catch (error) {
+        managerOperationalLog.record("warn", "mobile_reply_admission_unavailable", {
+          action: request.deliveryId, error: managerOperationalError(error, rootDir)
+        });
+      }
+    }
+    return result;
+  }
   return remote;
 }
 
@@ -1798,6 +1824,9 @@ function publishManagerEvent(eventType: string, data: unknown): void {
     for (const listener of wakePersonaListeners) listener();
   }
 }
+const rabiLinkAgentActivity = new RabiLinkAgentActivity((routeId, status) =>
+  publishManagerEvent("route_agent_activity_changed", { routeId, status }));
+
 export function createManagerEventOperationDefinition(): ApiOperationDefinition { return createManagerEventsOperation(managerEventHub); }
 
 export type ManagerSignalTarget = {
@@ -2060,6 +2089,183 @@ function isAttributedHookSource(request: CodexHookContextRequest): boolean {
   return source?.sessionId === request.sessionId && source.provider === request.agentType && source.nodeId === request.sourceInstance.instanceId;
 }
 
+function dsBotActivityBinding(bot: AgentDsBotDestination): string {
+  return JSON.stringify([bot.agentTargetId, bot.botScopeId, bot.botId, bot.dshBaseUrl]);
+}
+
+function routeAgentActivityBinding(definition: GatewayDefinition): string | undefined {
+  const target = resolvePrimaryAgentTarget(definition);
+  if (definition.enabled === false || !target) return;
+  const bot = routePrimaryDsBot(definition);
+  if (bot) return dsBotActivityBinding(bot);
+  const sessionId = primaryAgentSessionFields(definition, target.provider).sessionId?.trim();
+  if (sessionId) return planBindingTargetKey({ agentType: target.provider, sessionId, instanceBinding: target.binding, baseUrl: definition.dshBaseUrl });
+}
+
+function mobileDsBotReplyRuntime(reply: MobileDsBotReply): GatewayRuntime | undefined {
+  const routeId = reply.source.routeId;
+  const runtime = routeId && runtimeForAgentSendRoute(routeId);
+  if (!runtime || runtime.definition.enabled === false
+    || runtime.definition.routeProfiles?.some(profile => profile.id === routeId && profile.enabled === false)) return;
+  const current = routePrimaryDsBot(runtime.definition);
+  if (current && dsBotActivityBinding(current) === dsBotActivityBinding(reply.target)) return runtime;
+}
+
+function rabiLinkActivityTurn(request: CodexHookContextRequest): RabiLinkActivityTurn | undefined {
+  const turnId = request.turnId?.trim();
+  if (!turnId || request.peerEndpoint || !isAttributedHookSource(request)) return;
+  const source = completionHookPlanSource(request);
+  return {
+    agentType: request.agentType || "codex", sessionId: request.sessionId, turnId,
+    scope: JSON.stringify(source.sourceInstance ? [source.sourceInstance.ownerDeviceId,
+      source.sourceInstance.instanceId, source.sourceInstance.agentId] : [])
+  };
+}
+
+function startRabiLinkActivity(request: CodexHookContextRequest): void {
+  const turn = rabiLinkActivityTurn(request);
+  if (!turn) return;
+  const source = completionHookPlanSource(request);
+  for (const { definition } of runtimes.values()) {
+    if (routePrimaryDsBot(definition)) continue;
+    const target = resolvePrimaryAgentTarget(definition);
+    const binding = target && routeAgentActivityBinding(definition);
+    if (binding && target && planBindingMatchesSource({
+      sessionId: primaryAgentSessionFields(definition, target.provider).sessionId?.trim() ?? "",
+      agentType: target.provider, instanceBinding: target.binding
+    }, source, true)) rabiLinkAgentActivity.start(definition.id, binding, turn);
+  }
+}
+
+function stopRabiLinkActivity(request: CodexHookContextRequest): void {
+  const turn = rabiLinkActivityTurn(request);
+  if (!turn) return;
+  rabiLinkAgentActivity.stop(turn, routeId => {
+    const definition = runtimes.get(routeId)?.definition;
+    return definition && routeAgentActivityBinding(definition);
+  });
+}
+
+const mobileDsBotObservers = new Map<string, { key: string; controller: AbortController }>();
+
+function recoverMobileDsBotReplies(): void {
+  if (managerReadOnly) return;
+  try {
+    const restoredRoutes = new Set<string>();
+    for (const admission of readMobileDsBotAdmissions(originalChatRoot)) {
+      const runtime = mobileDsBotReplyRuntime(admission.reply);
+      if (!runtime) continue;
+      const completion = readMobileDsBotReplyCompletion(originalChatRoot, admission);
+      if (completion) queueMobileDsBotReply(completion);
+      const routeId = runtime.definition.id;
+      if (!restoredRoutes.has(routeId)) {
+        restoredRoutes.add(routeId);
+        observeMobileDsBotSession(admission);
+      }
+    }
+  } catch (error) {
+    managerOperationalLog.record("warn", "mobile_dsbot_recovery_unavailable", { error: managerOperationalError(error, rootDir) });
+  }
+}
+
+function observeMobileDsBotSession(admission: MobileDsBotAdmission, retry = true): void {
+  const { reply, sessionId } = admission;
+  const owner = mobileDsBotReplyRuntime(reply);
+  if (!owner || !reply.target.dshBaseUrl) return;
+  const routeId = owner.definition.id;
+  const binding = dsBotActivityBinding(reply.target);
+  const key = JSON.stringify([binding, sessionId, publishedPluginGeneration()?.id]);
+  const original = mobileDsBotObservers.get(routeId);
+  if (original?.key === key) return;
+  original?.controller.abort();
+  const observation = { key, controller: new AbortController() };
+  mobileDsBotObservers.set(routeId, observation);
+  const active = () => mobileDsBotObservers.get(routeId) === observation
+    && mobileDsBotReplyRuntime(reply)?.definition.id === routeId;
+  const turn = (turnId: string): RabiLinkActivityTurn =>
+    ({ agentType: "dsh", sessionId, turnId, scope: key });
+  let opening = true;
+  let workingTurn: string | undefined;
+  const nativeTurns = new MobileDsBotTurns({
+    started(turnId) {
+      workingTurn = turnId;
+      if (!opening) rabiLinkAgentActivity.start(routeId, binding, turn(turnId));
+    },
+    stopped(turnId, deliveryId, text) {
+      workingTurn = undefined;
+      if (!opening) rabiLinkAgentActivity.stop(turn(turnId), route => {
+        const current = runtimes.get(route)?.definition;
+        return current && routeAgentActivityBinding(current);
+      });
+      if (!deliveryId || !text) return;
+      const completion = recordMobileDsBotCompletion(originalChatRoot, deliveryId, sessionId, text,
+        prepared => mobileDsBotReplyRuntime(prepared)?.definition.id === routeId);
+      if (completion) queueMobileDsBotReply(completion);
+    }
+  });
+  const onRecord = (record: DshMobileTurnRecord) => {
+    if (active()) nativeTurns.observe(record);
+    else observation.controller.abort();
+  };
+  let sawNativeBoundary = false;
+  const onSnapshotReady = ({ hasMore }: { hasMore: boolean }) => {
+    opening = false;
+    if (!active()) return;
+    if (workingTurn) rabiLinkAgentActivity.start(routeId, binding, turn(workingTurn));
+    else if (!hasMore || sawNativeBoundary) rabiLinkAgentActivity.observeIdle(routeId, binding, sessionId);
+  };
+  void invokePublishedAgentOperation("dsh", "mobile-dsbot.observe",
+    { sessionId, baseUrl: reply.target.dshBaseUrl },
+    { nativeArgs: [(record: DshMobileTurnRecord) => {
+      if (record.type === "turn/start" || record.type === "turn/end") sawNativeBoundary = true;
+      onRecord(record);
+    }, onSnapshotReady], signal: observation.controller.signal })
+    .catch(error => {
+      if (!observation.controller.signal.aborted) {
+        managerOperationalLog.record("warn", "mobile_dsbot_observation_unavailable", {
+          action: sessionId, error: managerOperationalError(error, rootDir)
+        });
+      }
+    }).finally(() => {
+      if (mobileDsBotObservers.get(routeId) !== observation) return;
+      mobileDsBotObservers.delete(routeId);
+      if (retry && !observation.controller.signal.aborted && mobileDsBotReplyRuntime(reply)?.definition.id === routeId) {
+        setTimeout(() => {
+          if (!mobileDsBotObservers.has(routeId) && !observation.controller.signal.aborted) observeMobileDsBotSession(admission, false);
+        }, 1_000).unref();
+      }
+    });
+}
+
+async function deliverMobileDsBotReply({ reply, text, sessionId }: CompletedMobileDsBotReply): Promise<void> {
+  if (readAgentSendReceipt(rootDir, reply.replyDeliveryId) || !mobileDsBotReplyRuntime(reply)) return;
+  const response = await performAgentSend({
+    deliveryId: reply.replyDeliveryId,
+    sender: { agentType: "primary_persona", sessionId },
+    routeId: reply.source.routeId,
+    channel: "rabilink",
+    styleValidation: 1,
+    ...(reply.lastReadMessageIndex ? { conversationContext: { lastReadMessageIndex: reply.lastReadMessageIndex } } : {}),
+    params: { sourceMessageId: reply.source.messageId, targetDeviceIds: [reply.source.senderId],
+      targetDeviceKinds: ["phone"], proactive: false, presentation: ["text"] },
+    payload: { type: "text", text }
+  }, { requestAuthority: () => {
+    if (!mobileDsBotReplyRuntime(reply)) throw new Error("The original mobile DSBot Route has changed.");
+  } });
+  managerOperationalLog.record(response.statusCode < 300 ? "info" : "warn", "mobile_dsbot_reply", {
+    action: reply.replyDeliveryId, outcome: String(response.body.status ?? ""), result: String(response.statusCode)
+  });
+}
+
+function queueMobileDsBotReply(completion: CompletedMobileDsBotReply): void {
+  // Style review and delivery can continue after the native Stop hook returns.
+  void deliverMobileDsBotReply(completion).catch(error => {
+    managerOperationalLog.record("warn", "mobile_dsbot_reply_unavailable", {
+      action: completion.reply.replyDeliveryId, error: managerOperationalError(error, rootDir)
+    });
+  });
+}
+
 const agentCompletionDelivery = new AgentCompletionDeliveryService({
   resolveOriginalChat: ({ roleId }, request) => readOriginalChat(originalChatRoot, request, roleId),
   resolveRemoteSource: request => completionHookPlanSource(request).sourceInstance,
@@ -2243,9 +2449,25 @@ const codexHookContextService = new CodexHookContextService({
   observeCodexProgress,
   recordOriginalChatTurn: async request => {
     if (managerReadOnly) return;
+    try { startRabiLinkActivity(request); }
+    catch (error) {
+      managerOperationalLog.record("warn", "rabilink_activity_start_unavailable", {
+        action: request.sessionId, error: managerOperationalError(error, rootDir)
+      });
+    }
     try { await bindOriginalChatTurn(originalChatRoot, request, id => agentRequests.readEndpointDelivery(id)); }
     catch (error) {
       managerOperationalLog.record("warn", "completion_original_chat_unavailable", {
+        action: request.sessionId, error: managerOperationalError(error, rootDir)
+      });
+    }
+  },
+  onFinalStop: request => {
+    if (managerReadOnly || !isAttributedHookSource(request)) return;
+    try {
+      stopRabiLinkActivity(request);
+    } catch (error) {
+      managerOperationalLog.record("warn", "rabilink_activity_stop_unavailable", {
         action: request.sessionId, error: managerOperationalError(error, rootDir)
       });
     }
@@ -10505,9 +10727,14 @@ createManagerEventOperationDefinition
     });
   };
   planStorageStartupLifecycle.onReady(() => startPlanDependentBackground());
+  managerRuntimeOwner.register("mobile_dsbot_activity", () => {
+    for (const observation of mobileDsBotObservers.values()) observation.controller.abort();
+    mobileDsBotObservers.clear();
+  });
   routeCatalogStartupLifecycle.onReady(() => {
     syncRunningGateways();
     messageEndpointManagers.ready();
+    recoverMobileDsBotReplies();
     if (!planDependentBackgroundStarted) {
       startPlanDependentBackground();
     } else {

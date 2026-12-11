@@ -161,9 +161,10 @@
         "1.0.0",
         "0.1.25",
         "0.1.26",
-        "0.1.27"
+        "0.1.27",
+        "0.1.29"
       ],
-      "toVersion": "0.1.29"
+      "toVersion": "0.1.30"
     },
     {
       "packageId": "io.rabiroute.agent.grok-bot",

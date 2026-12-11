@@ -79,6 +79,8 @@ public final class RabiGlassPcBackend {
         void onPersonaAvatarChanged(String roleId, String avatarVersion, String avatarUrl);
         default void onAccountProfileChanged() {}
         default void onComputerDirectoryChanged() {}
+        default void onRelayEventsReady(String accountScope) {}
+        default void onRouteAgentActivityChanged(String accountScope, String workerId, String routeId, String status) {}
         void onError(String message);
         /** Local capture cannot be durably accepted. Owner must stop hardware; never emitted for network failures. */
         default void onCaptureBlocked(String reason) { }
@@ -1661,6 +1663,17 @@ public final class RabiGlassPcBackend {
                             }
                             if ("mobile_account_changed".equals(event)) listener.onAccountProfileChanged();
                             if ("peer_changed".equals(event)) listener.onComputerDirectoryChanged();
+                            if (connection == eventConnection && !eventReconnectRequested.get()
+                                    && eventBase.equals(baseUrl) && eventToken.equals(token)) {
+                                if ("ready".equals(event)) listener.onRelayEventsReady(eventScope);
+                                if ("route_agent_activity_changed".equals(event)) {
+                                    try {
+                                        JSONObject data = new JSONObject(eventData.toString());
+                                        listener.onRouteAgentActivityChanged(eventScope, data.optString("workerId", ""),
+                                                data.optString("routeId", ""), data.optString("status", ""));
+                                    } catch (org.json.JSONException ignored) { }
+                                }
+                            }
                             if ("persona_avatar_changed".equals(event)) {
                                 try {
                                     JSONObject data = new JSONObject(eventData.toString());

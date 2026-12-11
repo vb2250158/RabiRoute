@@ -255,10 +255,12 @@ async function publishWebguiEvent(
   options: Required<Pick<RabiLinkRelayRuntimeOptions, "relayWriteAttempts" | "relayWriteTimeoutMs">>,
   signal: AbortSignal
 ): Promise<void> {
+  const connectionEvent = eventType === "persona_avatar_changed" || eventType === "route_agent_activity_changed";
+  const payload = eventType === "route_agent_activity_changed" ? { ...data, workerId: config.deviceId } : data;
   await relayJsonReliably(config, "/worker/webgui-events", {
     method: "POST",
     headers: relayHeaders(config, true),
-    body: JSON.stringify({ streamPath, eventType, data, deliveryChannel: eventType === 'persona_avatar_changed' ? 'connection' : 'manager', ...workerIdentity(config) })
+    body: JSON.stringify({ streamPath, eventType, data: payload, deliveryChannel: connectionEvent ? "connection" : "manager", ...workerIdentity(config) })
   }, options.relayWriteAttempts, options.relayWriteTimeoutMs, signal);
 }
 

@@ -48,7 +48,42 @@ import com.rabi.link.modules.wearable.WearableHealthController;
 public final class RabiConversationService extends Service {
     static final String ACTION_ACCOUNT_PROFILE_CHANGED = "com.rabi.link.account.PROFILE_CHANGED";
     static final String ACTION_COMPUTER_DIRECTORY_CHANGED = "com.rabi.link.computers.DIRECTORY_CHANGED";
+    static final String ACTION_RELAY_EVENTS_READY = "com.rabi.link.relay.EVENTS_READY";
+    static final String ACTION_ROUTE_AGENT_ACTIVITY_CHANGED = "com.rabi.link.conversation.AGENT_ACTIVITY_CHANGED";
+    static final String EXTRA_ACCOUNT_SCOPE = "accountScope";
+    static final String EXTRA_ACTIVITY_WORKER_ID = "workerId";
+    static final String EXTRA_ACTIVITY_ROUTE_ID = "wireRouteId";
+    static final String EXTRA_AGENT_ACTIVITY = "agentActivity";
     private static volatile RabiConversationService currentInstance;
+    private static Object foregroundGlassesSession;
+
+    /** On the main thread, yield the glasses control channel while the app opens on the glasses. */
+    public static boolean acquireGlassesAppSession(Object owner) {
+        if (foregroundGlassesSession != null) return foregroundGlassesSession == owner;
+        foregroundGlassesSession = owner;
+        RabiConversationService current = currentInstance;
+        if (current != null && current.glassController != null) {
+            current.stopGlassesBackend();
+            current.reconcileAudioSource();
+            current.updateRuntime("glasses", "正在打开眼镜界面 · 使用手机收音");
+        }
+        return true;
+    }
+
+    /** Called after the Activity disconnects. Resume monitoring only if recording still calls for it. */
+    public static void releaseGlassesAppSession(Object owner) {
+        if (foregroundGlassesSession != owner) return;
+        foregroundGlassesSession = null;
+        RabiConversationService current = currentInstance;
+        if (current == null || current.shutdownComplete || !current.voiceServiceActive || current.voiceCall != null) return;
+        AllDayRecordingSettings settings = AllDayRecordingSettings.load(current);
+        if (!settings.running || !"audio".equals(settings.mode)) return;
+        try {
+            current.startGlassesBackend();
+        } catch (RuntimeException error) {
+            current.updateRuntime("glasses", "眼镜暂不可用 · 使用手机，稍后重试");
+        }
+    }
     private com.rabi.link.modules.rokid.RabiDeviceAgentWakeConsumer deviceAgentWake;
     private com.rabi.link.transport.RabiManagerHttpTransport managerHttpTransport;
     private com.rabi.link.transport.RabiPhoneEyeBridge phoneEyeBridge;
@@ -708,6 +743,17 @@ public final class RabiConversationService extends Service {
             }
             @Override public void onComputerDirectoryChanged() {
                 sendBroadcast(new Intent(ACTION_COMPUTER_DIRECTORY_CHANGED).setPackage(getPackageName()));
+            }
+            @Override public void onRelayEventsReady(String accountScope) {
+                sendBroadcast(new Intent(ACTION_RELAY_EVENTS_READY).setPackage(getPackageName())
+                        .putExtra(EXTRA_ACCOUNT_SCOPE, accountScope));
+            }
+            @Override public void onRouteAgentActivityChanged(String accountScope, String workerId, String routeId, String status) {
+                sendBroadcast(new Intent(ACTION_ROUTE_AGENT_ACTIVITY_CHANGED).setPackage(getPackageName())
+                        .putExtra(EXTRA_ACCOUNT_SCOPE, accountScope)
+                        .putExtra(EXTRA_ACTIVITY_WORKER_ID, workerId)
+                        .putExtra(EXTRA_ACTIVITY_ROUTE_ID, routeId)
+                        .putExtra(EXTRA_AGENT_ACTIVITY, status));
             }
             @Override public void onPersonaAvatarChanged(String roleId, String avatarVersion, String avatarUrl) {
                 String role = roleId == null ? "" : roleId.trim();
