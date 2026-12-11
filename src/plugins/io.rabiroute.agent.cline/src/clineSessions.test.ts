@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   clineHistoryTitle,
-  latestClineSessionId,
   normalizeClinePath,
   parseClineHistoryJson,
   resolveClineSessionTarget,
@@ -92,19 +91,8 @@ test("按项目路径过滤会话时忽略大小写与斜杠差异", () => {
   assert.equal(normalizeClinePath("C:\\Work\\Repo-A\\"), normalizeClinePath("c:/work/repo-a"));
 });
 
-test("resolver：有效会话 ID 直接续接，名称与 workspace 不能否定它", () => {
+test("旧名称绑定按名称和工作目录取唯一最新会话", () => {
   const target = resolveClineSessionTarget({
-    savedId: "s1",
-    savedName: "完全不同名字",
-    workspace: "D:\\other",
-    records: [record("s1", { name: "任务一" })]
-  });
-  assert.deepEqual(target, { mode: "resume", sessionId: "s1", reason: "id" });
-});
-
-test("resolver：ID 失效时按名称 + workspace 取唯一最新", () => {
-  const target = resolveClineSessionTarget({
-    savedId: "gone",
     savedName: "任务一",
     workspace: "C:\\work\\repo-a",
     records: [
@@ -126,13 +114,9 @@ test("resolver：最新时间并列时报告 ambiguous，不按数组顺序猜",
   if (target.mode === "ambiguous") assert.deepEqual([...target.candidates], ["a", "b"]);
 });
 
-test("resolver：零匹配返回 create，并区分归档 ID 与无 ID", () => {
-  const archived = resolveClineSessionTarget({ savedId: "gone", savedName: "任务一", records: [] });
-  assert.deepEqual(archived, { mode: "create", reason: "archived-id" });
-  const none = resolveClineSessionTarget({ records: [] });
-  assert.deepEqual(none, { mode: "create", reason: "no-id" });
-  const idOnly = resolveClineSessionTarget({ savedId: "gone", records: [] });
-  assert.deepEqual(idOnly, { mode: "create", reason: "archived-id" });
+test("旧名称绑定零匹配时允许新建", () => {
+  const target = resolveClineSessionTarget({ savedName: "任务一", records: [] });
+  assert.deepEqual(target, { mode: "create", reason: "no-id" });
 });
 
 test("resolver：workspace 不一致时不会把别的项目会话当目标", () => {
@@ -142,15 +126,4 @@ test("resolver：workspace 不一致时不会把别的项目会话当目标", ()
     records: [record("s1", { name: "任务一", workspace: "C:\\work\\repo-a" })]
   });
   assert.equal(target.mode, "create");
-});
-
-test("latestClineSessionId 跳过 subagent，并可按时间下限取新建会话", () => {
-  const records = [
-    record("old", { updatedAtMs: Date.parse("2026-12-01T00:00:00.000Z") }),
-    record("sub", { isSubagent: true, updatedAtMs: Date.parse("2026-12-09T00:00:00.000Z") }),
-    record("fresh", { updatedAtMs: Date.parse("2026-12-09T01:00:00.000Z") })
-  ];
-  assert.equal(latestClineSessionId(records), "fresh");
-  assert.equal(latestClineSessionId(records, Date.parse("2026-12-09T00:30:00.000Z")), "fresh");
-  assert.equal(latestClineSessionId(records, Date.parse("2026-12-09T02:00:00.000Z")), "");
 });

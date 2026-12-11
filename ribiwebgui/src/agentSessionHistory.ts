@@ -30,13 +30,14 @@ export function agentHistoryEvents(provider: string, page: JsonRecord): AgentHis
       return [{ id: `codex:${sequence}`, role, text, sequence, stream: record.type, time: timestamp(record.timestamp) }];
     });
   }
-  if (provider === 'workbuddy') {
-    return (page.entries ?? []).flatMap((entry:unknown) => {
+  if (provider !== 'dsh') {
+    const entries: unknown[] = Array.isArray(page.entries) ? page.entries : [];
+    return entries.flatMap(entry => {
       const row = object(entry), record = object(row.record), sequence = Number(row.sequence);
       if (!Number.isSafeInteger(sequence) || record.type !== 'message' || !['user','assistant'].includes(record.role)) return [];
       const text = agentMessageText(record.content);
       if (!text.trim()) return [];
-      return [{id:`workbuddy:${sequence}`,role:record.role,text,sequence,time:timestamp(record.timestamp)}];
+      return [{ id: `${provider}:${sequence}`, role: record.role, text, sequence, time: timestamp(record.timestamp) }];
     });
   }
   if (provider === 'dsh') {
@@ -84,7 +85,7 @@ export function agentHistoryMessages(provider: string, events: readonly AgentHis
 }
 
 export function agentHistoryNextCursor(provider: string, page: JsonRecord): string | null {
-  if (provider === 'codex' || provider === 'workbuddy') return page.nextCursor ?? null;
+  if (provider !== 'dsh') return typeof page.nextCursor === 'string' && page.nextCursor ? page.nextCursor : null;
   if (provider === 'dsh' && page.hasMore) {
     const sequences = (page.records ?? []).map((row: unknown) => object(object(row).event).seq).filter(Number.isSafeInteger);
     if (!sequences.length) throw new Error('历史分页未返回下一页位置。');

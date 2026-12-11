@@ -6,10 +6,9 @@ import { normalizeKiloPath, resolveKiloSessionTarget } from "./kiloSessions.js";
  *
  * One `kilo run --format json` child process per message. When the Route saved a
  * session id or a session name, the target is resolved first through the owner's
- * own `kilo session list --format json`; a live id is used verbatim, a dead id
- * falls back to the saved name + workspace, and only zero matches create a new
- * session. Confirming the id first matters because `kilo run --session <unknown>`
- * exits 1 with "Session not found" instead of recovering.
+ * own `kilo session list --format json` to find its working directory. A saved
+ * ID always goes to the CLI as-is. Name lookup and creation only apply when the
+ * Route has no ID.
  *
  * Scanning never reaches this function: `resolveKiloSessionTarget` is a pure
  * lookup and the create decision happens only at this delivery commit point.
@@ -112,7 +111,7 @@ export async function deliverKiloMessage(
       reason: target.reason,
       sessionId: target.sessionId,
       workspace,
-      sessionLookup: mismatch ? "degraded" : "ok"
+      sessionLookup: mismatch || target.reason === "id-unverified" ? "degraded" : "ok"
     };
   }
 

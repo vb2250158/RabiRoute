@@ -11,7 +11,7 @@ test("a missing descriptor or removed host in a bad Agent update retains the exa
     let runtime: Awaited<ReturnType<typeof mountAgentPluginRuntime>> | undefined;
     try {
         const instances = [];
-        for (const name of ["first", "second"]) {
+        for (const name of ["first", "second", "third"]) {
             const packageId = `io.fixture.${name}`, directory = path.join(root, "packages", packageId, "1.0.0");
             await fs.mkdir(directory, { recursive: true });
             await fs.cp("plugins/contracts/plugin-sdk", path.join(directory, "sdk"), { recursive: true });
@@ -23,11 +23,19 @@ test("a missing descriptor or removed host in a bad Agent update retains the exa
         }
         const profilePath = path.join(root, "profile.json");
         await fs.writeFile(profilePath, JSON.stringify({ schemaVersion: 2, readyRequires: [], instances: [null, ...instances] }));
-        runtime = await mountAgentPluginRuntime({ host: "manager", profilePath, settingsRoot: path.join(root, "settings"), packageRoots: [path.join(root, "packages")], runtimeRoot: path.join(root, "runtime"), hostPorts: createAgentAdapterHostPorts(), watch: false });
+        runtime = await mountAgentPluginRuntime({ host: "manager", profilePath, settingsRoot: path.join(root, "settings"), packageRoots: [path.join(root, "packages")], runtimeRoot: path.join(root, "runtime"), hostPorts: createAgentAdapterHostPorts(), watch: false, initialProvider: "first" });
         const read = () => publishedAgentAdapterProviders(runtime!.current());
-        const first = read().get("first")!, second = read().get("second")!;
+        const first = read().get("first")!;
+        assert.deepEqual([...read().keys()], ["first"]);
+        await Promise.all([runtime.ensureProvider("second"), runtime.ensureProvider("second")]);
+        const second = read().get("second")!;
         assert.ok(first);
         assert.ok(second);
+        assert.equal(read().get("first")!.identity.activationId, first.identity.activationId);
+        assert.equal(read().has("third"), false);
+        await runtime.ensureProvider();
+        assert.equal(read().has("third"), true);
+        assert.equal(read().get("second")!.identity.activationId, second.identity.activationId);
         assert.equal(runtime.diagnostics().filter(item => item.rowIndex === 0 && item.instanceId === undefined).length, 1,
             "A bad profile row is visible once without a fabricated instance ID or blocking either healthy owner.");
         await fs.rm(path.join(root, "packages/io.fixture.first/1.0.0/agent-adapter.json"));

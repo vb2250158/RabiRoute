@@ -1,4 +1,4 @@
-import { withAgentManagerInvocation } from "../agentAdapters/managerInvocation.js";
+import { agentSessionUsesOwnerDirectory, withAgentManagerInvocation } from "../agentAdapters/managerInvocation.js";
 import { createHash } from "node:crypto";
 import path from 'node:path';
 import { storeWebChatAttachments } from './agentWebChatAttachments.js';
@@ -140,11 +140,14 @@ export function createAgentEndpointDelivery(context: AgentEndpointDeliveryContex
   async function localTargetParty(provider: AgentAdapterType, sessionId: string, type: string, request: AgentThreadRequest): Promise<AgentRequestParty> {
     const summary = await context.readLocal(provider, sessionId, context.localOptions({ ...request, threadId: sessionId, agentAdapter: provider }));
     if (summary.id !== sessionId || summary.archived) throw new Error("Exact local task owner is unavailable.");
+    if (summary.readOnly) throw new Error("This native Agent session is read-only.");
     // An exact local Codex ID identifies the Desktop owner. The configured execution
     // directory can be a current drive mapping even if the saved cwd is stale.
-    if (provider !== "codex") assertEndpointOwnerDirectory(summary.cwd);
-    else if (!(typeof request.cwd === "string" && request.cwd.trim()) && !summary.cwd?.trim()) {
-      throw new Error("Endpoint execution requires an existing absolute owner directory.");
+    if (agentSessionUsesOwnerDirectory(provider)) {
+      if (provider !== "codex") assertEndpointOwnerDirectory(summary.cwd);
+      else if (!(typeof request.cwd === "string" && request.cwd.trim()) && !summary.cwd?.trim()) {
+        throw new Error("Endpoint execution requires an existing absolute owner directory.");
+      }
     }
     const agentId = `local:${provider}`;
     return { agentAdapter: provider, agentType: type, threadId: sessionId, threadName: summary.title, workspace: summary.cwd,

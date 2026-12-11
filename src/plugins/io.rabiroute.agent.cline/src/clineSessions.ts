@@ -92,17 +92,6 @@ export function parseClineHistoryJson(stdout: string): ClineHistoryRecord[] | un
   return records;
 }
 
-/** The session id `cline history` reports as most recently updated, if any. */
-export function latestClineSessionId(records: readonly ClineHistoryRecord[], sinceMs = 0): string {
-  let best: ClineHistoryRecord | undefined;
-  for (const record of records) {
-    if (record.isSubagent) continue;
-    if (record.updatedAtMs < sinceMs) continue;
-    if (!best || record.updatedAtMs > best.updatedAtMs) best = record;
-  }
-  return best?.sessionId ?? "";
-}
-
 /**
  * Maps real CLI history rows to the shared scan contract.
  *
@@ -137,42 +126,27 @@ export function normalizeClinePath(value: string | undefined): string {
 }
 
 export type ClineSessionTarget =
-  | Readonly<{ mode: "resume"; sessionId: string; reason: "id" | "name" }>
-  | Readonly<{ mode: "create"; reason: "no-id" | "unknown-id" | "archived-id" }>
+  | Readonly<{ mode: "resume"; sessionId: string; reason: "name" }>
+  | Readonly<{ mode: "create"; reason: "no-id" }>
   | Readonly<{ mode: "ambiguous"; reason: "duplicate-latest"; candidates: readonly string[] }>;
 
 /**
  * Owner-first resolution of one delivery target, kept pure so every branch is
  * testable without a CLI.
  *
- * Order (matching the shared Agent P0 contract):
- * 1. A saved full session id that still exists in `cline history` wins outright; the
- *    saved name, the row title and the row workspace can never invalidate a live id.
- * 2. An id that no longer exists falls back to the explicitly saved name + workspace.
- *    The newest readable `updatedAt` wins; a tie is reported as ambiguous instead of
- *    picking by array order.
- * 3. Zero matches (or no saved id at all) means create — the caller owns that
- *    idempotent commit point, never a scan.
+ * Resolve a legacy name-only binding in its configured workspace. Time orders
+ * candidates, and a tie requires the user to select a full ID.
  */
 export function resolveClineSessionTarget(input: Readonly<{
-  savedId?: string;
   savedName?: string;
   workspace?: string;
   records: readonly ClineHistoryRecord[];
 }>): ClineSessionTarget {
   const records = input.records.filter(record => !record.isSubagent);
-  const savedId = input.savedId?.trim() ?? "";
-  if (savedId) {
-    const exact = records.find(record => record.sessionId === savedId);
-    if (exact) return { mode: "resume", sessionId: exact.sessionId, reason: "id" };
-  }
-
   const wantedName = input.savedName?.trim() ?? "";
   const wantedWorkspace = normalizeClinePath(input.workspace);
   if (!wantedName) {
-    return savedId
-      ? { mode: "create", reason: "archived-id" }
-      : { mode: "create", reason: "no-id" };
+    return { mode: "create", reason: "no-id" };
   }
 
   const byName = records.filter(record => {
@@ -181,7 +155,7 @@ export function resolveClineSessionTarget(input: Readonly<{
     return true;
   });
   if (byName.length === 0) {
-    return savedId ? { mode: "create", reason: "archived-id" } : { mode: "create", reason: "no-id" };
+    return { mode: "create", reason: "no-id" };
   }
 
   const newestFirst = [...byName].sort((left, right) => right.updatedAtMs - left.updatedAtMs);

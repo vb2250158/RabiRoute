@@ -3,9 +3,11 @@ import {
   ampThreadEntries,
   readAmpThreadLedger,
   recordAmpThreadDelivery,
+  reserveAmpThread,
   resolveAmpThreadTarget,
   writeAmpThreadLedger,
-  type AmpThreadEntry
+  type AmpThreadEntry,
+  type AmpThreadReservation
 } from "./ampThreads.js";
 
 /**
@@ -36,6 +38,7 @@ export type AmpDeliveryDeps = Readonly<{
   /** `amp threads continue <id> --execute --stream-json` with the prompt on stdin. */
   execute?: (message: string, options: Readonly<{ threadId: string }>) => Promise<void>;
   readEntries?: () => Promise<AmpThreadEntry[]>;
+  reserveThread?: (record: AmpThreadReservation) => Promise<void>;
   recordDelivery?: (record: Readonly<{
     threadId: string;
     name?: string;
@@ -113,6 +116,7 @@ export async function deliverAmpMessage(message: string, options: AmpDeliveryOpt
   }
 
   if (target.mode === "resume") {
+    await execute(message, { threadId: target.threadId });
     await recordDelivery({
       threadId: target.threadId,
       ...(savedName ? { name: savedName } : {}),
@@ -120,7 +124,6 @@ export async function deliverAmpMessage(message: string, options: AmpDeliveryOpt
       ...(gatewayId ? { gatewayId } : {}),
       deliveredAt: now().toISOString()
     });
-    await execute(message, { threadId: target.threadId });
     return { mode: "resume", reason: target.reason, threadId: target.threadId };
   }
 
@@ -128,19 +131,26 @@ export async function deliverAmpMessage(message: string, options: AmpDeliveryOpt
   if (!createThread) {
     throw new Error("尚未绑定 Amp 线程：请先在设置里选择或粘贴线程 ID，或让本端在一次真实投递里新建线程（需要可用的 Amp CLI）。");
   }
+  const reserveThread = deps.reserveThread ?? (dataDir
+    ? async (record: AmpThreadReservation) => {
+      const ledger = await readAmpThreadLedger(dataDir);
+      await writeAmpThreadLedger(dataDir, reserveAmpThread(ledger, record));
+    } : undefined);
+  if (!reserveThread) throw new Error("Amp creation requires Route thread reservation storage.");
   const created = await createThread({});
   const threadId = normalizeAmpThreadId(created);
   if (!threadId) {
     throw new Error(`amp threads new 返回了无法识别的线程 ID：${JSON.stringify(created)}。请手动粘贴 ampcode.com/threads/… 链接作为线程 ID。`);
   }
-  // Persist before the turn: a failed first turn must not create a second thread.
-  await recordDelivery({
+  const thread = {
     threadId,
     ...(savedName ? { name: savedName } : {}),
     ...(workspace ? { workspace } : {}),
-    ...(gatewayId ? { gatewayId } : {}),
-    deliveredAt: now().toISOString()
-  });
+    ...(gatewayId ? { gatewayId } : {})
+  };
+  // Preserve the native ID before the first turn and count only completed turns.
+  await reserveThread({ ...thread, createdAt: now().toISOString() });
   await execute(message, { threadId });
+  await recordDelivery({ ...thread, deliveredAt: now().toISOString() });
   return { mode: "create", reason: target.reason, threadId };
 }

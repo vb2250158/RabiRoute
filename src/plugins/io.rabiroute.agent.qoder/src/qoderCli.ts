@@ -218,10 +218,10 @@ export function buildQoderInvocation(input: QoderInvocationInput): QoderInvocati
       "在路线配置中选择项目目录（qoderCwd），或确认该 Agent 挂载的路线带有工作目录。"
     );
   }
-  if (sessionId && input.resumeArgs.length === 0) {
+  if (sessionId && !input.resumeArgs.some(argument => argument.includes("{sessionId}"))) {
     throw failure(
       "QODER_RESUME_UNVERIFIED",
-      "已绑定 Qoder 会话，但没有配置经确认的会话续接参数，RabiRoute 不会改用新会话投递。",
+      "已绑定 Qoder 会话。请在续接参数 qoderResumeArgs 中加入 {sessionId}，以指定本次要投递的完整会话。",
       "先在终端执行 `qodercli --help` 确认会话续接参数（例如 --resume 或 --session-id），再把参数模板写入路线字段 qoderResumeArgs（QODER_RESUME_ARGS），如 [\"--resume\",\"{sessionId}\"]。"
     );
   }
@@ -262,18 +262,24 @@ export function truncate(value: string, maxLength = 4000): string {
 export function waitForQoderProcess(
   child: ChildProcess,
   timeoutMs: number,
-  stopProcessTree: (child: ChildProcess) => Promise<void> = stopChildProcessTree
+  stopProcessTree: (child: ChildProcess) => Promise<void> = stopChildProcessTree,
+  abortSignal?: AbortSignal
 ): Promise<{ stdout: string; stderr: string; code: number | null; signal: NodeJS.Signals | null }> {
   return new Promise((resolve, reject) => {
     let stdout = "";
     let stderr = "";
     let processError: Error | undefined;
     let termination: Promise<void> | undefined;
-    const timer = setTimeout(() => {
-      termination = Promise.resolve().then(() => stopProcessTree(child));
+    const terminate = () => {
+      termination ??= Promise.resolve().then(() => stopProcessTree(child));
       void termination.catch(() => {});
-    }, timeoutMs);
+    };
+    const timer = setTimeout(terminate, timeoutMs);
+    abortSignal?.addEventListener("abort", terminate, { once: true });
+    if (abortSignal?.aborted) terminate();
 
+    child.stdout?.setEncoding?.("utf8");
+    child.stderr?.setEncoding?.("utf8");
     child.stdout?.on("data", data => {
       stdout += data.toString();
     });
@@ -286,6 +292,12 @@ export function waitForQoderProcess(
     });
     child.once("close", async (code, signal) => {
       clearTimeout(timer);
+      abortSignal?.removeEventListener("abort", terminate);
+      if (abortSignal?.aborted && termination) {
+        await termination.catch(() => undefined);
+        reject(new Error("Qoder 投递已取消，请在原会话核对结果。"));
+        return;
+      }
       if (termination) {
         try {
           await termination;
@@ -327,6 +339,27 @@ export function waitForQoderProcess(
       resolve({ stdout, stderr, code, signal });
     });
   });
+}
+
+/** Official native CLI exact continuation. Prompt stays on stdin, including through a Windows launcher. */
+export async function runQoderNativeTurn(input: { cliPath: string; workspace: string; sessionId: string; variant: QoderVariant;
+  home: string; prompt: string; signal: AbortSignal; beforeWrite: () => void | Promise<void> }) {
+  input.signal.throwIfAborted();
+  const args = ["--resume", input.sessionId, "--print", "--input-format", "text", "--output-format", "stream-json"];
+  const shim = process.platform === "win32" && /\.(cmd|bat)$/i.test(input.cliPath);
+  const launcher = shim ? [input.cliPath.replace(CMD_META, "^$1"), ...args.map(commandScriptArgument)].join(" ") : "";
+  await input.beforeWrite();
+  input.signal.throwIfAborted();
+  const child = spawn(shim ? process.env.ComSpec || "cmd.exe" : input.cliPath,
+    shim ? ["/d", "/s", "/c", `"${launcher}"`] : args, {
+      cwd: input.workspace, windowsHide: true, shell: false,
+      env: { ...process.env, [qoderVariantProfiles[input.variant].configDirectoryEnvironmentVariable]: input.home },
+      ...(shim ? { windowsVerbatimArguments: true } : {})
+    });
+  child.stdin.on("error", () => {});
+  const result = waitForQoderProcess(child, qoderTimeoutMs(), stopChildProcessTree, input.signal);
+  child.stdin.end(input.prompt);
+  return result;
 }
 
 export type QoderDeliveryTarget = Readonly<{
@@ -431,8 +464,8 @@ export function runQoderCli(target: QoderDeliveryTarget, message: string, prompt
   return output;
 }
 
-export async function notifyQoderCli(message: string): Promise<void> {
-  notificationQueue = notificationQueue.catch(() => undefined).then(() => notifyQoderCliInternal(message));
+export async function notifyQoderCli(message: string, options: Readonly<{ sessionId?: string; workspace?: string }> = {}): Promise<void> {
+  notificationQueue = notificationQueue.catch(() => undefined).then(() => notifyQoderCliInternal(message, options));
   return notificationQueue;
 }
 
@@ -492,15 +525,15 @@ export function appendQoderOutput(
   }
 }
 
-async function notifyQoderCliInternal(message: string): Promise<void> {
+async function notifyQoderCliInternal(message: string, options: Readonly<{ sessionId?: string; workspace?: string }>): Promise<void> {
   const state = readState();
   const now = new Date();
   const id = `${now.getTime()}-${Math.random().toString(36).slice(2)}`;
   const promptPath = path.join(config.dataDir, "qoder-prompts", `${id}.txt`);
   const outputPath = path.join(config.dataDir, "qoder-output.jsonl");
 
-  const workspace = qoderWorkspace();
-  const sessionId = qoderSessionId();
+  const workspace = options.workspace?.trim() || qoderWorkspace();
+  const sessionId = options.sessionId?.trim() || qoderSessionId();
   const sessionName = qoderSessionName() || "Qoder";
 
   try {

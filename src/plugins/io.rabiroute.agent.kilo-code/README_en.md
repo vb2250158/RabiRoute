@@ -159,10 +159,10 @@ the card reports `Not installed` with copyable install commands.
   dropdown shows `title`, falling back to the id when the title is empty.
 - A saved id is matched exactly and resumed with `--session`; name, title and directory can
   never invalidate a live id.
-- A dead id falls back to "saved name + workspace", taking the newest `updated`; a tie in the
+- Without a saved ID, look up "saved name + workspace", taking the newest `updated`; a tie in the
   newest timestamp asks for the full id instead of picking by array order.
-- Only zero matches create a session, and the saved name becomes `--title` so a later name
-  lookup can find it.
+- With no saved ID and no name match, create a session using the saved name as `--title`.
+  Read the created ID from this run's JSON events. If the ID is missing, ask the user to check the result.
 - Typing a new name clears the stale id first.
 - Scanning, refreshing status and typing never create sessions; creation happens only at the
   real delivery commit point.

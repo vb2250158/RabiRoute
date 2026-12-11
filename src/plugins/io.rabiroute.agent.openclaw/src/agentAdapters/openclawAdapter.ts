@@ -68,6 +68,7 @@ export type OpenClawNotifyOptions = Readonly<
     /** Explicit route values; defaults to the environment projection. */
     route?: OpenClawRouteValues;
     promptDir?: string;
+    deliveryId?: string;
   }
 >;
 
@@ -87,6 +88,8 @@ async function notifyOpenClawInternal(message: string, options: OpenClawNotifyOp
       message,
       sessionId,
       agentId: route.agentId,
+      deliveryId: options.deliveryId,
+      gatewayUrl: route.gatewayUrl,
       runtimeRoot: route.runtimeRoot || undefined,
       timeoutMs: route.timeoutMs,
       ...(promptDir ? { promptDir } : {})
@@ -123,6 +126,7 @@ export function createOpenClawAdapter() {
   return {
     async deliver(envelope: RabiDeliveryEnvelope, options?: AgentDeliveryOptions): Promise<void> {
       await notifyOpenClaw(renderRabiDelivery(envelope), {
+        deliveryId: envelope.deliveryId,
         ...(options?.threadId ? { threadId: options.threadId } : {}),
         ...(options?.workspace ? { workspace: options.workspace } : {})
       });

@@ -7,6 +7,32 @@ import path from "node:path";
 import { ChildProcess, spawn } from "node:child_process";
 import { PassThrough } from "node:stream";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { readCopilotSessions, resolveCopilotSessionId } from "./copilotSessions.js";
+
+const SESSION_ID = "e39968e9-719d-401f-ba96-1462d88b8b32";
+const OTHER_SESSION_ID = "46530e26-e9be-47fd-8d6c-c4f73c7bf46a";
+
+async function fixtureSession(home: string, id: string, name: string, cwd: string): Promise<void> {
+  const folder = path.join(home, "session-state", id);
+  await fs.mkdir(folder, { recursive: true });
+  await fs.writeFile(path.join(folder, "workspace.yaml"), `id: ${id}\nname: ${JSON.stringify(name)}\ncwd: ${JSON.stringify(cwd)}\n`, "utf8");
+}
+
+test("Copilot resolves legacy names only to a unique full native ID", async t => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "rabi-copilot-sessions-"));
+  t.after(() => fs.rm(home, { recursive: true, force: true }));
+  const cwd = path.join(home, "a");
+  const otherCwd = path.join(home, "b");
+  await fixtureSession(home, SESSION_ID, "Session & quote", cwd);
+  await fixtureSession(home, OTHER_SESSION_ID, "Session & quote", otherCwd);
+  assert.equal(readCopilotSessions(home).length, 2);
+  assert.equal(resolveCopilotSessionId({ name: "SESSION & QUOTE", cwd, home }), SESSION_ID);
+  assert.equal(resolveCopilotSessionId({ id: SESSION_ID, name: "Renamed", cwd: otherCwd, home }), SESSION_ID);
+  assert.throws(() => resolveCopilotSessionId({ id: SESSION_ID.slice(0, 7), name: "Session & quote", home }), /找不到原/);
+  assert.throws(() => resolveCopilotSessionId({ name: "Session & quote", home }), /多个同名/);
+  assert.throws(() => resolveCopilotSessionId({ name: "Missing", cwd, home }), /未找到旧配置/);
+  assert.equal(resolveCopilotSessionId({ cwd, home }), "");
+});
 
 test("Copilot session names have a dedicated configuration source", () => {
   assert.equal(resolveCopilotSessionName(" Copilot Route ", "Configured Copilot"), "Copilot Route");
@@ -74,6 +100,8 @@ async function controlledDelivery(t: test.TestContext, input: string, options: {
   });
   const cwd = path.join(root, "project & space");
   await fs.mkdir(cwd);
+  const copilotHome = path.join(root, "copilot-home");
+  if (!options.native) await fixtureSession(copilotHome, SESSION_ID, 'Session & quote " value %PATH% !literal! ^', cwd);
   const inputFile = path.join(root, "controlled-input.json");
   const resultFile = path.join(root, "controlled-result.json");
   const receiver = path.join(root, "controlled-receiver.cjs");
@@ -98,6 +126,7 @@ async function controlledDelivery(t: test.TestContext, input: string, options: {
       RABIROUTE_STATE_ROOT: root, RABIROUTE_PACKAGE_ROOT: path.resolve(sourceRoot, ".."), DATA_DIR: path.join(root, "data"),
       ROLES_DIR: path.join(root, "roles"), GATEWAY_ID: "", GATEWAY_MANAGER_URL: "http://127.0.0.1:1",
       COPILOT_CLI_BIN: options.native ? process.execPath : wrapper, COPILOT_CLI_ARGS: JSON.stringify(args),
+      COPILOT_HOME: copilotHome, COPILOT_SESSION_ID: "",
       COPILOT_CWD: options.native ? "" : cwd, COPILOT_THREAD_NAME: options.native ? "" : 'Session & quote " value %PATH% !literal! ^',
       COPILOT_CLI_TIMEOUT_MS: options.timeout ? "2000" : "5000", RABIROUTE_COPILOT_PROMPT_FILE: undefined,
       CONTROLLED_INPUT: inputFile, CONTROLLED_RESULT: resultFile, CONTROLLED_NATIVE: options.native ? "1" : "0",
@@ -145,7 +174,8 @@ async function controlledDelivery(t: test.TestContext, input: string, options: {
   } else {
     assert.equal(capture.promptFile, promptPath);
     assert.equal(capture.text, input);
-    assert.deepEqual(capture.argv.slice(0, 3), ["-C", cwd, '--name=Session & quote " value %PATH% !literal! ^']);
+    assert.equal(rows[0].sessionId, SESSION_ID);
+    assert.deepEqual(capture.argv.slice(0, 3), ["-C", cwd, `--resume=${SESSION_ID}`]);
     if (options.stdin) {
       assert.equal(capture.stdin, SCRIPT_PROMPT);
       assert.deepEqual(capture.argv.slice(3), ["--silent"]);

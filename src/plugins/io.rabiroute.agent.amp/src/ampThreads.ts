@@ -19,6 +19,8 @@ export type AmpThreadEntry = {
   /** ISO timestamp of the last real delivery into this thread. */
   updatedAt: string;
   deliveries: number;
+  /** Creation is persisted before the first turn, separately from delivery success. */
+  createdAt?: string;
   /** Gateway process that delivered last; lets one Route resume its own thread. */
   gatewayId?: string;
 };
@@ -51,6 +53,7 @@ export function parseAmpThreadLedger(value: unknown): AmpThreadLedger {
       threadId,
       updatedAt: typeof entry?.updatedAt === "string" ? entry.updatedAt : new Date(0).toISOString(),
       deliveries: Number.isSafeInteger(entry?.deliveries) ? Number(entry?.deliveries) : 0,
+      ...(typeof entry?.createdAt === "string" ? { createdAt: entry.createdAt } : {}),
       ...(typeof entry?.name === "string" && entry.name ? { name: entry.name } : {}),
       ...(typeof entry?.workspace === "string" && entry.workspace ? { workspace: entry.workspace } : {}),
       ...(typeof entry?.gatewayId === "string" && entry.gatewayId ? { gatewayId: entry.gatewayId } : {})
@@ -100,11 +103,21 @@ export function recordAmpThreadDelivery(ledger: AmpThreadLedger, record: AmpThre
     threadId,
     updatedAt: record.deliveredAt,
     deliveries: (previous?.deliveries ?? 0) + 1,
+    ...(previous?.createdAt ? { createdAt: previous.createdAt } : {}),
     ...(record.name?.trim() || previous?.name ? { name: record.name?.trim() || previous?.name } : {}),
     ...(record.workspace?.trim() || previous?.workspace ? { workspace: record.workspace?.trim() || previous?.workspace } : {}),
     ...(record.gatewayId?.trim() || previous?.gatewayId ? { gatewayId: record.gatewayId?.trim() || previous?.gatewayId } : {})
   };
   return { version: 1, threads: { ...ledger.threads, [threadId]: next } };
+}
+
+export type AmpThreadReservation = Omit<AmpThreadRecord, "deliveredAt"> & { createdAt: string };
+
+export function reserveAmpThread(ledger: AmpThreadLedger, record: AmpThreadReservation): AmpThreadLedger {
+  const threadId = normalizeAmpThreadId(record.threadId);
+  if (!threadId || ledger.threads[threadId]) return ledger;
+  const entry = { ...record, threadId, updatedAt: "", deliveries: 0 };
+  return { version: 1, threads: { ...ledger.threads, [threadId]: entry } };
 }
 
 export function ampThreadEntries(ledger: AmpThreadLedger): AmpThreadEntry[] {
@@ -113,7 +126,11 @@ export function ampThreadEntries(ledger: AmpThreadLedger): AmpThreadEntry[] {
 
 /** Newest first; entries without a readable time go last. */
 export function sortAmpThreadEntries(entries: readonly AmpThreadEntry[]): AmpThreadEntry[] {
-  return [...entries].sort((left, right) => (right.updatedAt ?? "").localeCompare(left.updatedAt ?? ""));
+  return [...entries].sort((left, right) => threadActivityTime(right).localeCompare(threadActivityTime(left)));
+}
+
+function threadActivityTime(entry: AmpThreadEntry): string {
+  return entry.updatedAt || entry.createdAt || "";
 }
 
 /**
@@ -164,7 +181,7 @@ function latest(candidates: readonly AmpThreadEntry[]): { entry: AmpThreadEntry;
   const sorted = sortAmpThreadEntries(candidates);
   const first = sorted[0]!;
   const second = sorted[1];
-  return { entry: first, tied: Boolean(second) && (second!.updatedAt ?? "") === (first.updatedAt ?? "") };
+  return { entry: first, tied: Boolean(second) && threadActivityTime(second!) === threadActivityTime(first) };
 }
 
 /**

@@ -91,7 +91,7 @@ Qwen Code 是 **Gemini CLI 的 fork**，所以两者共享 `--output-format json
 | `qwenCwd` | `QWEN_CODE_CWD` | 本轮执行目录，也是 `--resume` 命中的项目空间 |
 | `qwenCliBin` | `QWEN_CODE_BIN` | 自定义入口路径；留空自动探测 |
 | `qwenModel` | `QWEN_CODE_MODEL` | `--model`，例如 `qwen3-coder-plus` |
-| `qwenApprovalMode` | `QWEN_CODE_APPROVAL_MODE` | 默认 `yolo`；无人值守投递需要它 |
+| `qwenApprovalMode` | `QWEN_CODE_APPROVAL_MODE` | 留空时沿用 Qwen Code 自身的审批配置；显式填写时覆盖本次调用 |
 | `qwenTimeoutMs` | `QWEN_CODE_TIMEOUT_MS` | 默认 10 分钟 |
 
 认证不在 Rabi 里保存：卡片只显示状态。需要环境变量认证时，在运行 Rabi 的环境里设置 `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `GEMINI_API_KEY` 之一；Qwen 账号登录则先在本机终端运行一次 `qwen` 并使用 `/auth`。

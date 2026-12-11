@@ -15,6 +15,7 @@ const outcome = (patch: Partial<OpencodeProcessOutcome> = {}): OpencodeProcessOu
 const stepStart = JSON.stringify({ type: "step_start", sessionID: "ses_test", part: { type: "step-start" } });
 const textEvent = (text: string) => JSON.stringify({ type: "text", sessionID: "ses_test", part: { type: "text", text } });
 const stepFinish = JSON.stringify({ type: "step_finish", sessionID: "ses_test", part: { type: "step-finish", cost: 0.001 } });
+const forSession = (sessionId: string, reply: string) => [stepStart, textEvent(reply), stepFinish].join("\n").replaceAll("ses_test", sessionId);
 
 function scratchState(): string {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "rabiroute-opencode-"));
@@ -147,7 +148,7 @@ test("a successful delivery uses the session's own directory and reads the reply
     runner: async input => {
       calls.push({ args: input.args, stdin: input.stdin, cwd: input.cwd });
       if (input.args[0] === "db") return outcome({ stdout: '[{"id":"ses_abc","directory":"C:\\\\work"}]' });
-      return outcome({ stdout: [stepStart, textEvent("RabiRoute injection OK."), stepFinish].join("\n") });
+      return outcome({ stdout: forSession("ses_abc", "RabiRoute injection OK.") });
     },
     report: state => { reports.push(state as unknown as Record<string, unknown>); }
   });
@@ -172,11 +173,34 @@ test("a second delivery keeps counting on the same session without creating anot
     if (input.args[0] === "db") return outcome({ stdout: '[{"id":"ses_abc","directory":"C:\\\\work"}]' });
     const session = input.args[input.args.indexOf("--session") + 1];
     sessions.add(session);
-    return outcome({ stdout: [stepStart, textEvent("ok"), stepFinish].join("\n") });
+    return outcome({ stdout: forSession(session, "ok") });
   };
   const first = await deliverOpencode({ message: "one", sessionId: "ses_abc", bin: "opencode", stateFile: statePath }, { runner, report: () => {} });
   const second = await deliverOpencode({ message: "two", sessionId: "ses_abc", bin: "opencode", stateFile: statePath }, { runner, report: () => {} });
   assert.equal(first.sessionId, second.sessionId);
   assert.deepEqual([...sessions], ["ses_abc"]);
   assert.equal(JSON.parse(fs.readFileSync(statePath, "utf8")).notificationCount, 2);
+});
+
+test("mismatched, missing, and incomplete native receipts do not count as successful delivery", async t => {
+  for (const [label, stdout, code] of [
+    ["another session", forSession("ses_foreign", "wrong"), "OPENCODE_SESSION_MISMATCH"],
+    ["mixed sessions", [forSession("ses_abc", "first"), forSession("ses_foreign", "wrong")].join("\n"), "OPENCODE_SESSION_MISMATCH"],
+    ["no output", "", "OPENCODE_OUTPUT_UNREADABLE"],
+    ["start only", stepStart.replace("ses_test", "ses_abc"), "OPENCODE_OUTPUT_UNREADABLE"]
+  ] as const) {
+    await t.test(label, async () => {
+      const statePath = scratchState();
+      await assert.rejects(() => deliverOpencode({ message: "fixture", sessionId: "ses_abc", bin: "opencode", stateFile: statePath }, {
+        runner: async ({ args }) => args[0] === "db"
+          ? outcome({ stdout: '[{"id":"ses_abc","directory":"C:\\\\work"}]' })
+          : outcome({ stdout }),
+        report: () => {}
+      }), { code });
+      const state = JSON.parse(fs.readFileSync(statePath, "utf8"));
+      assert.equal(state.monitorThreadId, "ses_abc");
+      assert.equal(state.lastNotificationErrorCode, code);
+      assert.equal(state.notificationCount, 0);
+    });
+  }
 });

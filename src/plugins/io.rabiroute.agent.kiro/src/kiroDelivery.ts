@@ -1,7 +1,7 @@
 import {
   KIRO_EXIT_AGENT_UNAVAILABLE,
-  findKiroSessionId,
   isKiroSessionId,
+  kiroFailureError,
   normalizeKiroWorkspace,
   type KiroLedger,
   type KiroSessionRecord
@@ -76,8 +76,12 @@ export function buildKiroDeliveryPlan(input: KiroDeliveryPlanInput): KiroDeliver
   else warnings.push("未指定 Kiro agent harness（--v2/--v3），本次运行沿用 Kiro 的默认引擎；升级后默认值可能变化。");
 
   const requestedSession = input.sessionId?.trim() ?? "";
-  if (isKiroSessionId(requestedSession)) args.push("--resume-id", requestedSession);
-  else if (requestedSession) warnings.push("保存的 Kiro 会话 ID 格式无效，已按新建会话处理。");
+  if (requestedSession) {
+    if (!isKiroSessionId(requestedSession)) throw kiroFailureError({
+      kind: "session-not-found", message: "Kiro 会话 ID 无效。请重新选择会话。"
+    });
+    args.push("--resume-id", requestedSession);
+  }
 
   const mode = normalizeKiroSessionMode(input.sessionMode);
   if (mode) {
@@ -178,7 +182,11 @@ function pickSessionId(row: Record<string, unknown>): string | undefined {
  * for cloud runs, so a session id can still be learned when a JSONL record was truncated.
  */
 export function extractKiroSessionId(stdout: string | undefined, stderr: string | undefined): string | undefined {
-  return findKiroSessionId(stderr) ?? findKiroSessionId(stdout);
+  for (const output of [stderr, stdout]) {
+    const id = /^(?:Resume with:\s*kiro-cli chat --resume-id|\[cloud\] session)\s+([^\s]+)\s*$/im.exec(output ?? "")?.[1];
+    if (isKiroSessionId(id)) return id;
+  }
+  return undefined;
 }
 
 export type KiroDeliveryTarget =

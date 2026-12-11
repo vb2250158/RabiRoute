@@ -1,6 +1,7 @@
 {
   "type": "kiro",
   "capability": "agent.adapter.kiro@1",
+  "agentServices": { "listSessions": true, "readMessageHistory": true, "sendMessages": true },
   "manifest": {
     "type": "kiro",
     "label": "Kiro",
@@ -13,7 +14,10 @@
       "name": "Kiro CLI",
       "required": true
     },
-    "capabilities": {}
+    "capabilities": {
+      "managedTasks": { "agentThreads": true },
+      "sessionOperations": {}
+    }
   },
   "sessionBinding": {
     "sessionId": "kiroSessionId",

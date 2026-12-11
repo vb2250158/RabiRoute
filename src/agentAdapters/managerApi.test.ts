@@ -97,8 +97,7 @@ test("Codex scan exposes the project-local bootstrap runtime without changing de
   assert.equal(scan.installed, true);
   assert.equal(scan.hostReady, true);
   assert.deepEqual(scan.installCandidates, [{ label: "@openai/codex", path: runtimePath }]);
-  assert.match(scan.label, /Codex/);
-  assert.match(scan.label, /ChatGPT/);
+  assert.equal(scan.label, "Codex");
   assert.deepEqual(scan.transport, { protocol: "Codex Desktop IPC", mode: "desktop-owner" });
 });
 

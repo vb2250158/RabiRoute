@@ -52,6 +52,7 @@ async function refresh(): Promise<void> {
 }
 
 export const pluginCatalogStore = {
+  currentCatalog: () => catalog.value,
   contributions,
   hasActivePlugin: (pluginId: string) => catalog.value?.plugins.some(plugin => plugin.pluginId === pluginId && plugin.status === "active") === true,
   status: readonly(status),

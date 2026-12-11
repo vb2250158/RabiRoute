@@ -24,7 +24,7 @@ Deliver chat messages to the OpenClaw runtime bundled with QClaw on this machine
 | QClaw desktop app | User / QClaw | Read-only discovery; never started or stopped here. |
 | OpenClaw gateway process | User / QClaw | Health checks only. The user runs `openclaw gateway`. |
 | Runtime (real turn) | OpenClaw gateway | The only owner. No second runtime is created. |
-| Transport | Official `openclaw agent` CLI → gateway WebSocket | One real message path. |
+| Transport | Official `openclaw gateway call agent` → gateway WebSocket | The configured Gateway owns execution. |
 | Session | `sessionId` in `~/.openclaw/agents/<agent>/sessions/sessions.json` | The full UUID is the session identity. |
 | Turn / Tool / Approval | OpenClaw gateway | Tools and approvals stay with OpenClaw. |
 | `~/.openclaw` user data | OpenClaw | Read-only here; no config writes, no pairing approval. |
@@ -32,15 +32,11 @@ Deliver chat messages to the OpenClaw runtime bundled with QClaw on this machine
 ## The single real message path
 
 ```text
-RabiRoute delivery → openclaw agent --agent <id> --session-id <uuid> --message <text> --json
+RabiRoute delivery → openclaw gateway call agent --params <json> --expect-final --json
                    → OpenClaw gateway → the turn of that session
 ```
 
-Three hard rules:
-
-1. **Explicit addressing** — every delivery carries `--session-id` (or at least `--agent`), never "the most recent session".
-2. **Embedded fallback is refused** — when the gateway is unavailable the official CLI falls back to an embedded runtime and prints `Gateway agent failed; falling back to embedded`. This package reports that as a failure even at exit code 0, so a local run can never masquerade as gateway delivery.
-3. **Serial delivery** — deliveries for one route queue in-process, avoiding concurrent starts on the same session key.
+For a binding, resolve the full native `sessionId` through the same Gateway and send to the resulting session key. An unbound route uses the configured `agentId`. The original delivery ID provides deduplication. A terminal Gateway success increments the delivered count. After a lost connection or missing terminal receipt, check the original session. Deliveries on the same route run in order.
 
 ## Scan and status
 
@@ -68,18 +64,17 @@ The scan is read-only: it creates no session, runs no turn, starts no process an
 | `OPENCLAW_PAIRING_REQUIRED` | Pairing not approved / insufficient scope |
 | `OPENCLAW_AUTH_REJECTED` | Gateway rejected the token or password |
 | `OPENCLAW_MODEL_AUTH_MISSING` | Gateway got the message, the agent has no model credentials |
-| `OPENCLAW_EMBEDDED_FALLBACK_REFUSED` | CLI fell back to the embedded runtime |
 | `OPENCLAW_SESSION_REQUIRED` | Neither session id nor agent id was provided |
-| `OPENCLAW_PROTOCOL_ERROR` | Exit 0 without a parseable JSON result |
-| `OPENCLAW_DELIVERY_TIMEOUT` | Delivery timed out; the gateway may still be running |
+| `OPENCLAW_SESSION_UNAVAILABLE` | The Gateway could not resolve the original session. No turn was submitted. |
+| `AGENT_DELIVERY_UNCONFIRMED` | A timeout or missing terminal receipt requires checking the original delivery and session |
 
-Classes with `mayHaveCreatedSession: true` (embedded fallback, timeout, missing model auth) mean the target may already hold a local session record — inspect the session list before retrying.
+The Gateway may still be running after a timeout. Check the original session and delivery ID before retrying.
 
 ## Limits
 
 - **No gateway auto-start**: starting `openclaw gateway` rewrites `~/.openclaw/openclaw.json` and regenerates `identity/device-auth.json` (measured on this host). That is user data, so the card only offers the command and the docs link.
 - **No pairing approval**: `openclaw devices approve` widens this device's scopes and must be run by the user.
-- **Local only**: targets a `127.0.0.1` gateway.
+- Leave the Gateway field blank to use OpenClaw's default. An explicit Gateway uses the official CLI's connection and credential contract.
 - **No project concept**: `hasProject=false`.
 - **The session store is internal**: `sessions.json` is OpenClaw-internal. Field names are read through candidates (`sessionId`/`id`, `updatedAt`/`updatedAtMs`) and the CLI list is the fallback; re-check that file after an OpenClaw upgrade.
 - **No `agentThreads` capability**: no thread bridge is declared, so Plan and memory consolidation cannot bind an unverified session surface.
@@ -106,7 +101,7 @@ Measured on 2026-12-09 on this host (QClaw `0.2.23.532`, OpenClaw `2026.4.21`):
 - ✅ `openclaw gateway` listens on `127.0.0.1:18789`; `openclaw health` reports agent and session store.
 - ✅ Unpaired state rejects `gateway call status` and `agent` with `pairing required: device is asking for more scopes than currently approved (requestId: …)`.
 - ✅ Gateway down: `gateway closed (1006 abnormal closure (no close frame)): no close reason`.
-- ✅ Embedded fallback marker: `Gateway agent failed; falling back to embedded`.
+- Isolated fixtures cover the Gateway RPC target, terminal receipt, and failures.
 - ✅ Missing model credentials: `No API key found for provider "openai". Auth store: …auth-profiles.json`.
 - ❌ Not done: two real same-session deliveries with approved pairing and model credentials.
 

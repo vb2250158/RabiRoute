@@ -6,6 +6,7 @@ import { config } from "@rabiroute/host-api/config";
 import { reportAgentState } from "@rabiroute/host-api/agentAdapters/stateReporter";
 import { recordDataMutationAudit } from "@rabiroute/host-api/observability/dataMutationAudit";
 import { stopChildProcessTree } from "@rabiroute/host-api/runtime/windowsProcessTree";
+import { resolveCopilotSessionId } from "./copilotSessions.js";
 
 type CopilotCliState = {
   agentAdapterType: "copilotCli";
@@ -155,21 +156,19 @@ export function resolveCopilotSessionName(
 }
 
 function copilotSessionName(): string {
-  return resolveCopilotSessionName(process.env.COPILOT_THREAD_NAME, config.copilotThreadName);
+  return process.env.COPILOT_THREAD_NAME?.trim() ?? "";
 }
 
-function argsForPrompt(message: string): { args: string[]; writePromptToStdin: boolean } {
+function argsForPrompt(message: string, sessionId: string, cwd: string): { args: string[]; writePromptToStdin: boolean } {
   const baseArgs = parseCopilotArgs();
 
-  // Prepend: [-C <cwd>] [--name=<name>]
-  // NOTE: --resume=<Chinese> crashes on Windows (libuv UV_HANDLE_CLOSING, code 3221226505).
-  // Use --name= instead: it attaches to an existing named session or creates a new one with that name.
   const prefix: string[] = [];
-  const cwd = copilotCwd();
   if (cwd) prefix.push("-C", cwd);
-  const sessionName = copilotSessionName();
-  if (sessionName) {
-    prefix.push(`--name=${sessionName}`);
+  if (sessionId) {
+    if (baseArgs.some(arg => /^(?:-r|--resume|--continue|--connect|--session-id|--name)(?:=|$)/.test(arg))) {
+      throw new Error("Copilot CLI 已有会话绑定。请从 COPILOT_CLI_ARGS 移除额外的会话选择参数。");
+    }
+    prefix.push(`--resume=${sessionId}`);
   }
 
   const args = [...prefix, ...baseArgs];
@@ -259,34 +258,35 @@ export function waitForCopilotProcess(child: ChildProcess, timeoutMs: number, st
       clearTimeout(timer);
       if (termination) {
         try { await termination; }
-        catch (cause) { reject(new Error(`Copilot CLI timed out after ${timeoutMs}ms. Process tree termination failed.`, { cause })); return; }
-        reject(new Error(`Copilot CLI timed out after ${timeoutMs}ms.`));
+        catch (cause) { reject(Object.assign(new Error(`Copilot CLI timed out after ${timeoutMs}ms. Process tree termination failed.`, { cause }), { code: "AGENT_DELIVERY_UNCONFIRMED" })); return; }
+        reject(Object.assign(new Error(`Copilot CLI timed out after ${timeoutMs}ms.`), { code: "AGENT_DELIVERY_UNCONFIRMED" }));
         return;
       }
       if (processError) {
         reject(new Error(`Copilot CLI failed to start. Set COPILOT_CLI_BIN to the CLI executable path. ${processError.message}`));
         return;
       }
-      if (signal) { reject(new Error(`Copilot CLI terminated by ${signal}.`)); return; }
+      if (signal) { reject(Object.assign(new Error(`Copilot CLI terminated by ${signal}.`), { code: "AGENT_DELIVERY_UNCONFIRMED" })); return; }
       if (code && code !== 0) {
         reject(new Error(`Copilot CLI exited with code ${code}: ${truncate(stderr || stdout)}`));
         return;
       }
+      if (code !== 0) { reject(Object.assign(new Error("Copilot CLI exited without a final status."), { code: "AGENT_DELIVERY_UNCONFIRMED" })); return; }
       resolve({ stdout, stderr, code, signal });
     });
 
   });
 }
 
-function runCopilotCli(message: string, promptPath: string) {
+function runCopilotCli(message: string, promptPath: string, sessionId: string, cwd: string) {
   const command = copilotCommand();
   const script = isWindowsCommandScript(command);
   const childPrompt = script ? SCRIPT_PROMPT : message;
-  const { args, writePromptToStdin } = argsForPrompt(childPrompt);
+  const { args, writePromptToStdin } = argsForPrompt(childPrompt, sessionId, cwd);
   const commandLine = script ? [command.replace(CMD_META, '^$1'), ...args.map(commandScriptArgument)].join(" ") : "";
   const child = spawn(script ? process.env.ComSpec || "cmd.exe" : command,
     script ? ["/d", "/s", "/c", `"${commandLine}"`] : args, {
-    cwd: copilotCwd(),
+    cwd,
     env: script ? { ...process.env, RABIROUTE_COPILOT_PROMPT_FILE: promptPath } : process.env,
     shell: false,
     ...(script ? { windowsVerbatimArguments: true } : {}),
@@ -297,15 +297,18 @@ function runCopilotCli(message: string, promptPath: string) {
   return output;
 }
 
-export async function notifyCopilotCli(message: string): Promise<void> {
+export async function notifyCopilotCli(message: string, options: { sessionId?: string; workspace?: string } = {}, assertCurrent?: () => void): Promise<void> {
   notificationQueue = notificationQueue
     .catch(() => undefined)
-    .then(() => notifyCopilotCliInternal(message));
+    .then(() => {
+      assertCurrent?.();
+      return notifyCopilotCliInternal(message, options);
+    });
 
   return notificationQueue;
 }
 
-async function notifyCopilotCliInternal(message: string): Promise<void> {
+async function notifyCopilotCliInternal(message: string, options: { sessionId?: string; workspace?: string }): Promise<void> {
   const state = readState();
   const now = new Date();
   const id = `${now.getTime()}-${Math.random().toString(36).slice(2)}`;
@@ -324,12 +327,21 @@ async function notifyCopilotCliInternal(message: string): Promise<void> {
     copilotPrompt = message;
   }
 
+  const cwd = options.workspace?.trim() || copilotCwd();
+  const sessionName = copilotSessionName();
   try {
-    const result = await runCopilotCli(copilotPrompt, promptPath);
+    const sessionId = resolveCopilotSessionId({
+      id: options.sessionId?.trim() || process.env.COPILOT_SESSION_ID?.trim(),
+      name: sessionName,
+      // The default execution directory does not prove the legacy binding has a configured directory.
+      cwd: options.workspace?.trim() || process.env.COPILOT_CWD?.trim()
+    });
+    const result = await runCopilotCli(copilotPrompt, promptPath, sessionId, cwd);
     appendJsonl(outputPath, {
       id,
       time: now.toISOString(),
-      cwd: copilotCwd(),
+      cwd,
+      ...(sessionId ? { sessionId } : {}),
       promptPath,
       stdout: result.stdout,
       stderr: result.stderr,
@@ -338,9 +350,10 @@ async function notifyCopilotCliInternal(message: string): Promise<void> {
     });
     writeState({
       ...state,
+      monitorThreadId: sessionId || undefined,
       monitorThreadName: copilotSessionName() || state.monitorThreadName,
       monitorThreadSource: copilotCommand(),
-      monitorProjectPath: copilotCwd(),
+      monitorProjectPath: cwd,
       notificationCount: (state.notificationCount ?? 0) + 1,
       lastNotificationAt: new Date().toISOString(),
       lastNotificationError: undefined,
@@ -357,7 +370,7 @@ async function notifyCopilotCliInternal(message: string): Promise<void> {
       ...state,
       monitorThreadName: copilotSessionName() || state.monitorThreadName,
       monitorThreadSource: copilotCommand(),
-      monitorProjectPath: copilotCwd(),
+      monitorProjectPath: cwd,
       lastNotificationError: error instanceof Error ? error.message : String(error),
       lastNotificationErrorAt: new Date().toISOString(),
       lastPromptPath: promptPath

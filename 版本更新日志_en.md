@@ -6,6 +6,21 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## 0.15.203 - 2026-12-12
+
+- Agent Sessions now lists native sessions and reads history for 24 providers. Twenty-one providers can send into the original session. Crush, Qoder, Warp, and Zed expose native read-only subagents. Session read errors are shown by provider, and delivery retains the native receipt identifier when available. Updated `io.rabiroute.manager.persona 0.1.136` and `io.rabiroute.manager.agent-thread-control 0.1.17`.
+
+- Selecting an Agent in a role's Message Connectors adds it immediately. Only an attempted switch to a primary Agent with missing required settings opens configuration. MiniMax Code's session and working directory are set there. Updated `io.rabiroute.manager.message-adapter-control 0.1.41` and `io.rabiroute.agent.minimax-code 0.1.8`.
+- The message grouping queue and board preserve partially accepted and unconfirmed deliveries. The queue keeps the original group and error while its receipt is checked. Explicit failures remain retryable. Updated `io.rabiroute.manager.message-processing-control 0.1.7`.
+- The Codex Desktop integration guide now matches Route saving behavior. Ordinary saves persist the binding fields. Explicit initialization and real delivery resolve or create the task.
+- Agent delivery resumes by native session ID and distinguishes host acceptance, unconfirmed receipts, explicit failures, and manual handoffs. A missing configured target preserves the original target and failure stage for diagnosis.
+- Qwen Code uses its native approval defaults. GitHub Copilot CLI saves the native session ID and supports exact matches for existing name bindings. OpenHands traces conversation creation by delivery ID, and OpenClaw resolves and sends to the original session through the configured Gateway.
+- Updated Agent plugins `io.rabiroute.agent.amp 0.1.2`, `io.rabiroute.agent.antigravity 0.1.15`, `io.rabiroute.agent.antigravity-cli 0.1.10`, `io.rabiroute.agent.astrbot 0.1.11`, `io.rabiroute.agent.cline 0.1.2`, `io.rabiroute.agent.copilot-cli 0.1.8`, `io.rabiroute.agent.crush 0.1.1`, `io.rabiroute.agent.cursor-cli 0.1.3`, `io.rabiroute.agent.doubao-cli 0.1.5`, `io.rabiroute.agent.gemini-cli 0.1.2`, `io.rabiroute.agent.goose 0.1.2`, `io.rabiroute.agent.iflow 0.1.2`, `io.rabiroute.agent.kilo-code 0.1.2`, `io.rabiroute.agent.kimi-cli 0.1.2`, `io.rabiroute.agent.kiro 0.1.2`, `io.rabiroute.agent.marvis 0.1.6`, `io.rabiroute.agent.minimax-code 0.1.8`, `io.rabiroute.agent.openclaw 0.1.2`, `io.rabiroute.agent.opencode 0.1.4`, `io.rabiroute.agent.openhands 0.1.2`, `io.rabiroute.agent.qoder 0.1.2`, `io.rabiroute.agent.qwen-code 0.1.2`, `io.rabiroute.agent.roo-code 0.1.2`, `io.rabiroute.agent.trae 0.1.3`, `io.rabiroute.agent.warp 0.1.1`, `io.rabiroute.agent.windsurf 0.1.2`, `io.rabiroute.agent.zed 0.1.1`.
+- Rabi Agent Node 0.4.44 loads the requested native adapter and its dependencies for the first targeted operation. The full discovery path remains available.
+- Selecting a session loads native subagents when the details pane is visible. Narrow layouts load them when the pane opens.
+
+- Returning from a child Agent to its original session keeps the history request active.
+
 ## 0.15.202 - 2026-12-12
 
 - Added 15 third-party message endpoints: Telegram, Discord, Slack, DingTalk, Microsoft Teams, Google Chat, Matrix, Mattermost, Zulip, WhatsApp, LINE, Signal, IRC, Email, and SMS. The host gained one generic route kind, `endpoint_message`, which carries the platform identity in the message record's `adapterType`, so a new endpoint no longer extends the host route enumeration; inbound traffic uses the shared record, context and identity lookup, and proactive sending is declared per endpoint through `sendVariants`. All plugins start at `0.1.1`: `io.rabiroute.endpoint.telegram`, `io.rabiroute.endpoint.discord`, `io.rabiroute.endpoint.slack`, `io.rabiroute.endpoint.dingtalk`, `io.rabiroute.endpoint.teams`, `io.rabiroute.endpoint.googlechat`, `io.rabiroute.endpoint.matrix`, `io.rabiroute.endpoint.mattermost`, `io.rabiroute.endpoint.zulip`, `io.rabiroute.endpoint.whatsapp`, `io.rabiroute.endpoint.line`, `io.rabiroute.endpoint.signal`, `io.rabiroute.endpoint.irc`, `io.rabiroute.endpoint.email`, and `io.rabiroute.endpoint.sms`.

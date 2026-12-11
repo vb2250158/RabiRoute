@@ -334,17 +334,20 @@ async function notifyKimiCliInternal(message: string): Promise<void> {
       ? {
         class: "session" as const,
         message: `Kimi Code CLI 返回的会话 ID ${reportedSessionId} 与请求的 ${plan.expectedSessionId} 不一致，无法保证续投同一会话。`,
-        repair: "重新扫描会话后重新绑定；若持续出现，记录该次输出并向 Kimi Code CLI 反馈。"
+        repair: "请先到原会话核对本轮消息。"
       }
-      : undefined;
+      : !reportedSessionId ? {
+        class: "session" as const,
+        message: "Kimi Code CLI 已退出，未返回本轮会话 ID，投递结果待确认。",
+        repair: "请先在 Kimi Code 中检查本轮消息。"
+      } : undefined;
     const failure = classified ?? sessionFailure;
-    const effectiveSessionId = reportedSessionId || plan.sessionId;
     const summary = parsed.response ?? parsed.unparsedText ?? result.stdout;
     appendJsonl(outputPath, {
       id,
       time: now.toISOString(),
       cwd: plan.cwd,
-      sessionId: effectiveSessionId,
+      sessionId: reportedSessionId ?? null,
       requestedSessionId: plan.sessionId || undefined,
       sessionMode: plan.mode,
       source: sourceDescription(launch),
@@ -360,9 +363,10 @@ async function notifyKimiCliInternal(message: string): Promise<void> {
       failure: failure ?? null
     });
     if (failure) {
+      const message = `${failure.message} ${failure.repair}`;
       writeState({
         ...state,
-        ...(effectiveSessionId ? { monitorSessionId: effectiveSessionId } : {}),
+        ...(plan.sessionId ? { monitorSessionId: plan.sessionId } : {}),
         monitorSessionName: kimiSessionName() || state.monitorSessionName,
         monitorSessionSource: sourceDescription(launch),
         ...(plan.cwd ? { monitorProjectPath: plan.cwd } : {}),
@@ -374,14 +378,15 @@ async function notifyKimiCliInternal(message: string): Promise<void> {
         lastStderrPreview: truncate(result.stderr, 1200),
         lastResponsePreview: parsed.response ? truncate(parsed.response, 1200) : undefined,
         lastSessionMode: plan.mode,
-        lastNotificationError: failure.message,
+        lastNotificationError: message,
         lastNotificationErrorAt: new Date().toISOString()
       });
-      throw new Error(`${failure.message} ${failure.repair}`);
+      throw Object.assign(new Error(message), failure === sessionFailure
+        ? { code: "AGENT_DELIVERY_UNCONFIRMED", sessionId: plan.sessionId || undefined } : {});
     }
     writeState({
       ...state,
-      ...(effectiveSessionId ? { monitorSessionId: effectiveSessionId } : {}),
+      ...(reportedSessionId ? { monitorSessionId: reportedSessionId } : {}),
       monitorSessionName: kimiSessionName() || state.monitorSessionName,
       monitorSessionSource: sourceDescription(launch),
       ...(plan.cwd ? { monitorProjectPath: plan.cwd } : {}),

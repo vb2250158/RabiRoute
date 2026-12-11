@@ -1,6 +1,7 @@
 {
   "type": "qoder",
   "capability": "agent.adapter.qoder@1",
+  "agentServices": { "listSessions": true, "readMessageHistory": true, "sendMessages": true, "viewSubagents": true },
   "manifest": {
     "type": "qoder",
     "label": "Qoder",
@@ -9,7 +10,10 @@
       "protocol": "process",
       "mode": "qoder-cli"
     },
-    "capabilities": {}
+    "capabilities": {
+      "managedTasks": { "agentThreads": true },
+      "sessionOperations": {}
+    }
   },
   "sessionBinding": {
     "sessionId": "qoderSessionId",

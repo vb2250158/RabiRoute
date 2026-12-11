@@ -80,5 +80,5 @@ export function useHistoryConversationLayout(root: Ref<HTMLElement | undefined>,
   });
   onDeactivated(stopAll);
   onBeforeUnmount(() => { stopAll(); observer?.disconnect(); window.removeEventListener('resize', measureViewport); });
-  return { width, maximum, detailsWidth, detailsMaximum, ...list, details };
+  return { width, maximum, detailsVisible, detailsWidth, detailsMaximum, ...list, details };
 }

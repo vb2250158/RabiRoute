@@ -84,6 +84,7 @@ export type GooseDiscoveryOptions = Readonly<{
   bin?: string;
   includeVersion?: boolean;
   sessionLimit?: number;
+  allCliSessions?: boolean;
 }>;
 
 const MAX_SESSIONS = 2000;
@@ -313,7 +314,7 @@ export async function discoverGoose(options: GooseDiscoveryOptions = {}): Promis
   let cliError: string | undefined;
   if (installed && runner) {
     try {
-      const read = await readGooseSessionsFromCli(launch.command, { runner, timeoutMs, limit: sessionLimit });
+      const read = await readGooseSessionsFromCli(launch.command, { runner, timeoutMs, limit: options.allCliSessions ? undefined : sessionLimit });
       cliRows = read.rows;
       cliDropped = read.dropped;
     } catch (error) {

@@ -4,7 +4,9 @@
 
 把 RabiRoute 的消息交给本机 **Zed 编辑器**里的人工接力：写出 prompt 文件、放进剪贴板、打开编辑器，由你在 Agent Panel 粘贴后自行确认。本包拥有该 Agent 的配置卡片、扫描、控制动作和交接实现；能力与成熟度由包内 `agent-adapter.json` 声明。
 
-当前等级：**stub（占位 / 人工接力）**。这不是「还没验证的 experimental」——Zed 本身**不接受**外部投递：它是 ACP 的客户端，负责启动 Agent 子进程并托管会话。缺的是产品能力，不是我们的验证进度。
+「Agent 会话」以只读方式打开本机 Zed 的 `<数据目录>/threads/threads.db`，按原始线程 ID 列表和分页读取用户、助手的文本。支持原生 JSON 及 Zstd 压缩记录。当前读取能力为 **experimental**，发送继续在 Zed 原线程进行。 [Zed 原生存储源码](https://github.com/zed-industries/zed/blob/main/crates/agent/src/db.rs)
+
+在父线程下可展开 Zed 已保存的直接子 Agent，选中后按其原始线程 ID 查看独立历史。旧数据库没有保存父线程关系时，仍可阅读原有会话。
 
 ## 关键判别：Zed 的 agent 通道是 ACP 客户端还是服务端
 
@@ -32,7 +34,7 @@
 | Windows 是否可用、可执行名、安装方式 | **原生支持**：Windows 11 22H2+、Windows 10 1903+，64 位。安装方式：官网下载包、`winget install -e --id ZedIndustries.Zed`。CLI 随安装包提供，可执行名为 `zed.exe`，位于 `<安装目录>\bin\zed.exe`（打包脚本把 `cli.exe` 移到这里），需把安装目录加入 PATH 或写全路径。 | <https://zed.dev/docs/installation>、<https://zed.dev/docs/reference/cli> |
 | 是否有非交互 agent 入口（`zed --agent` / `zed acp` / MCP server 模式） | **没有。** CLI 的完整选项就是打开路径相关的 `-w/--wait`、`-n/--new`、`-a/--add`、`-r/--reuse`、`-e/--existing`、`--diff`、`--foreground`、`--user-data-dir`、`-v/--version`、`--completions`、`--uninstall`、`--zed`，以及用 `-` 从 stdin 打开临时缓冲区。没有 agent、acp、headless 或 prompt 子命令。`zed: acp registry` 是编辑器内的命令面板动作，不是 shell 入口。MCP 在 Zed 里是**给 agent 用**的工具来源，不是收消息的接口。 | <https://zed.dev/docs/reference/cli>、<https://zed.dev/docs/ai/mcp> |
 | Agent Panel 是否通过 ACP 与其他 agent 通信，是客户端还是服务端 | **是 ACP，且 Zed 是客户端。** 它按 `agent_servers` 启动 agent 子进程、经 stdin/stdout 通信，并托管线程 UI；agent 是子进程（服务端）。 | <https://agentclientprotocol.com/get-started/architecture>、<https://zed.dev/docs/ai/external-agents> |
-| 对话/线程数据落在哪 | 数据目录：Windows `%LOCALAPPDATA%\Zed`、macOS `~/Library/Application Support/Zed`、Linux `$XDG_DATA_HOME/zed`；本地 SQLite 数据库在 `<数据目录>\db`，命名 `0-<channel>`；从 ACP Registry 下载的 agent 在 `<数据目录>\external_agents`；日志在 `<数据目录>\logs\Zed.log`。配置目录另在 Windows `%APPDATA%\Zed`（`settings.json` 在这里），macOS/Linux 为 `~/.config/zed`。目录名与文件名来自官方故障排查页与上游 `crates/paths/src/paths.rs`；**库表结构未文档化**，因此本包只统计文件数量，不打开、不解析、不列出会话。 | <https://zed.dev/docs/troubleshooting>、<https://zed.dev/docs/reference/cli>（`--user-data-dir` 默认位置） |
+| 对话/线程数据 | Zed 自己维护的 Agent 线程保存在 <数据目录>/threads/threads.db。设置、扩展和诊断日志独立存放。 | [原生存储源码](https://github.com/zed-industries/zed/blob/main/crates/agent/src/db.rs) |
 | 鉴权 | **不登录也能用编辑器**。登录（GitHub OAuth）只用于实时协作与「由 Zed 提供模型」；也可以自带 provider API key 或用本地模型，无需登录。扫描不声明登录状态，因为没有任何公开的本地登录状态查询接口。 | <https://zed.dev/docs/authentication>、<https://zed.dev/docs/ai/use-api-access>、<https://zed.dev/docs/ai/use-a-local-model> |
 
 本机实测（同一台机器，本次会话）：`Get-Command zed` 无；`%USERPROFILE%\.zed`、`%APPDATA%\Zed`、`%LOCALAPPDATA%\Zed`、`%LOCALAPPDATA%\Programs\Zed`、`%ProgramFiles%\Zed` 均不存在（Zed 未安装）；`winget` 可用。真实探测结果为 `installed=false`、`blocker=not-installed`，能力全部关闭。
@@ -42,7 +44,7 @@
 | 要求 | 真源 | 验收证据 | 禁止替代 |
 | --- | --- | --- | --- |
 | 路由命中后消息不会自己进入 Agent Panel | 本包 `deliver()` 只做「写文件 + 剪贴板 + 打开编辑器」 | `data/zed/handoff-state.json` 的 `handoffOnly: true`、`injectionConfirmed: false` | 不宣称线程注入、不宣称自动投递 |
-| 线程不可寻址 | `agent-adapter.json` 的 `sessionBinding: {}`，扫描 `sessions: []` | 卡片显示「该 Agent 没有可绑定的会话」 | 不渲染会话下拉、不保存线程 ID |
+| 路由使用人工交接 | `agent-adapter.json` 的 `sessionBinding: {}` | 路由卡片无可绑定的发送目标。Agent 会话页按原 ID 读取历史 | 发送在 Zed Agent Panel 完成 |
 | 登录状态不猜测 | 扫描 `auth` 只给 `required` 与说明，**不写 `loggedIn`** | `auth.message` 说明缺少本地查询接口 | 不显示「已登录」 |
 | ACP 角色不夸大 | `capabilities.acpRole: "client"`、`acceptsExternalInjection: false` | 扫描明细与 `/api/agent/zed-status` 的 `acp` 字段 | 不把 `agent_servers` 说成注入通道 |
 | 安装/登录不由本端执行 | 卡片只给下载页与文档链接 | `/api/agent/zed-status` 只读 | 不代为安装、不写用户级环境变量或 `settings.json` |
@@ -57,7 +59,7 @@ owner / lifecycle：
 | Zed 安装与升级 | 用户 | 只读探测安装路径与 `zed --version` | 不安装、不升级、不改启动参数 |
 | 账号与登录 | 用户 | 只读报告「无法本地判定」 | 不代登录、不读凭据 |
 | `settings.json` | 用户 | 只读解析 `agent_servers` 的条目名称 | 不创建、不修改、不回写 |
-| 线程 | Zed（不对外） | 只统计 `<数据目录>\db` 的 `0-*` 文件数 | 不列会话、不读内容、不绑定 ID |
+| 线程 | Zed | 读取本机 Agent 已保存的消息 | 发送在 Zed Agent Panel 完成 |
 
 ## 配置字段
 
@@ -111,10 +113,10 @@ Manager 侧另有 `GET /api/agent/zed-status`（只读状态）与 `POST /api/ag
 | `clipboard-unavailable` | 剪贴板写入失败或平台未实现 | 手动打开 prompt 文件复制 |
 | `open-failed`（含超时） | 启动编辑器失败或超时 | 手动启动 Zed 后粘贴 |
 
-## 已知缺口（保持 stub 的原因）
+## 已知边界
 
 1. **没有投递入口**：Zed 是 ACP 客户端，不提供接收 prompt 的本地端口、socket、CLI 子命令或扩展缝。这是产品能力缺口，不是验证进度。
-2. **无法列线程**：Agent Panel 线程由 Zed 自己创建和托管，`<数据目录>\db` 的表结构未文档化，本包只计数不解析。
+2. **读取范围**：本端读取 Zed Agent 线程的已保存文本。外部 ACP 端和终端中的会话由对应 Agent 维护，实时输出仍从原界面确认。
 3. **无法判定登录**：没有本地登录状态查询接口。
 4. **未在真实安装上烟测**：本机未安装 Zed，探测路径只按官方文档与上游 `crates/paths` 实现。
 5. **剪贴板只实现 Windows 与 macOS**：Linux 只写文件并给出警告。

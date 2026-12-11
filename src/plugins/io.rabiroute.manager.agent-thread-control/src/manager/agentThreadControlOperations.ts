@@ -15,7 +15,7 @@ const threadRequest = { type: 'object', properties: {
   action: { enum: ['list', 'read', 'reconcile_delivery', 'open', 'resolve', 'create', 'rename', 'send', 'ds_bot_catalog', 'ds_bot_deliver', 'ds_bot_reconcile'] },
   agentAdapter: text, agentTargetId: text, ledgerOwnerDeviceId: text, instanceBinding: { anyOf: [{ type: 'object', required: ['instanceId', 'agentId'], properties: { instanceId: text, agentId: text, ownerDeviceId: text } }, { type: 'null' }] },
   dsBot: { type: 'object', required: ['botScopeId', 'botId'], additionalProperties: false, properties: { botScopeId: text, botId: text, scheduledAt: { type: "string", pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]{3})?Z$" } } },
-  query: text, limit: true, offset: true, threadId: text, deliveryId: text, title: text, prompt: text, cwd: text,
+  query: text, limit: true, offset: true, threadId: text, parentThreadId: { type: 'string' }, deliveryId: text, title: text, prompt: text, cwd: text,
   history: { type: 'object', additionalProperties: false, properties: { cursor: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 200 } } },
   createIfMissing: true, lookupMode: true, sandbox: true, model: text, reasoningEffort: true, imagePaths: strings,
   dshBaseUrl: text, dshAgentPreset: text, deliveryMode: { enum: ['steer', 'queue'] }, dshDeliveryMode: true, codexDeliveryMode: { enum: ['steer', 'queue'] }, workbuddyDeliveryMode: { enum: ['steer', 'direct'] }, grokBotDelivery: { anyOf: [{ type: 'object', properties: { deliveryType: text, sendMode: text, senderAgentId: text } }, { type: 'null' }] },
@@ -24,7 +24,7 @@ const threadRequest = { type: 'object', properties: {
 } };
 const response = { mediaType: 'application/json', schema: { type: 'object', required: ['code'], properties: { code: { type: 'integer' }, action: { anyOf: [text, { type: 'null' }] },
   agentAdapter: text, threadId: text, query: text, errorCode: { type: 'string' }, field: { type: 'string' }, repair: { type: 'string' }, offset: { type: 'number' }, nextOffset: { anyOf: [{ type: 'number' }, { type: 'null' }] },
-  threads: { type: 'array', items: { type: 'object', required: ['id', 'title', 'updatedAt'], properties: { id: text, title: text, updatedAt: text, cwd: text, archived: { type: 'boolean' } } } },
+  threads: { type: 'array', items: { type: 'object', required: ['id', 'title'], properties: { id: text, title: text, updatedAt: text, cwd: text, archived: { type: 'boolean' }, parentThreadId: text, readOnly: { type: 'boolean' } } } },
   dsBot: true, thread: true, history: true, resolution: text, ok: { type: 'boolean' }, status: text, message: text, warning: text, communication: { type: 'object' }, delivery: { type: 'object' },
   source: { type: 'object' }, messageSource: source, error: true, handoffReturn: { type: 'object' }, uncertain: { type: 'boolean' } } } };
 const headers = { 'cache-control': 'no-store' };
@@ -39,7 +39,7 @@ const callerReceiptData = { type: 'object', required: ['deliveryId', 'state', 'c
     detailPath: receiptText,
     receipt: { type: 'object', required: ['deliveryId', 'generation', 'endpoint', 'promptHash', 'executionOptionsHash', 'accepted', 'action', 'transport'], additionalProperties: false,
       properties: { deliveryId: receiptText, generation: receiptText, endpoint: receiptEndpoint, promptHash: receiptText, executionOptionsHash: receiptText,
-        accepted: { const: true }, action: receiptText, transport: receiptText } } } };
+        accepted: { const: true }, action: receiptText, transport: receiptText, nativeReceiptId: receiptText } } } };
 const callerCreation = { anyOf: [
   { type: 'object', required: ['available', 'state'], additionalProperties: false,
     properties: { available: { const: true }, state: { const: 'absent' } } },
@@ -68,7 +68,7 @@ export function createAgentThreadControlOperations(owner: AgentThreadControlOwne
     };
     return { contract: { operationId: method === 'GET' ? 'manager.agent.threads.list' : 'manager.agent.threads.action',
       aliases: ['agent:' + method + ':/api/agent/threads'], contractVersion: '1.0.0', method, pathTemplate: '/api/agent/threads', exposure: 'public', transport: 'http',
-      description: method === 'GET' ? 'List native owner sessions with full names and opaque IDs, using existing adapter discovery.' : 'Execute the original list/read/reconcile_delivery/open/resolve/create/rename/send action against the actual owner. read accepts optional history={cursor,limit} to read native history from the same provider and endpoint. Unsupported adapter actions remain unsupported; no delete/cancel API is invented.',
+      description: method === 'GET' ? 'List native owner sessions with full names and opaque IDs, using existing adapter discovery.' : 'Execute list/read/reconcile_delivery/open/resolve/create/rename/send against the actual owner. For a provider with a native subagent index, list can take the exact parentThreadId. read accepts optional history={cursor,limit} for the same provider and endpoint.',
       request: { path: empty, query: ignored, headers: ignored, body: method === 'GET' ? { kind: 'none', allowIgnoredBody: true } : { kind: 'json', schema: threadRequest, maxBytes: 0, allowAnyContentType: true, emptyValue: {} } },
       responses: Object.fromEntries([200, 201, 202, 400, 401, 403, 404, 409, 500, 503].map(status => [String(status), response])),
       effects: { mode: method === 'GET' ? 'read' : 'native-owner-action', description: 'Original adapter/driver and Manager ledger own session discovery, exact identity, metadata creation/rename/open, real delivery, prepared reservation and formal reply. Handoff callbacks update the original board and publish events. Only the actual device/Desktop/service owner executes prompts; no fallback Runtime is created by these contracts.' },

@@ -4,12 +4,16 @@
   "manifest": {
     "type": "zed",
     "label": "Zed",
-    "maturity": "stub",
+    "maturity": "experimental",
     "transport": {
       "protocol": "manual",
       "mode": "open-or-copy"
     },
-    "capabilities": {}
+    "capabilities": {
+      "managedTasks": { "agentThreads": true },
+      "sessionOperations": { "workspace": "none" },
+      "agentServices": { "listSessions": true, "readMessageHistory": true, "viewSubagents": true }
+    }
   },
   "sessionBinding": {}
 }

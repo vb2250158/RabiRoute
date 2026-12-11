@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "io.rabiroute.agent.openhands",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "displayName": "OpenHands",
   "description": "将消息交给 OpenHands Agent Server 的指定会话，按原请求确认回执。",
   "icon": "mdi-robot-industrial",

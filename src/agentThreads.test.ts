@@ -1370,6 +1370,27 @@ test("unconfirmed delivery retains its request across restart and recovers on an
   assert.equal(sends, 2);
 });
 
+test("a native owner code returns the original unconfirmed delivery instead of a retryable error", async () => {
+  const threadId = "019f0000-0000-7000-8000-000000000188";
+  const deliveryId = "native-fixture-delivery";
+  let attempts = 0;
+  const result = await handleAgentThreadRequest({ action: "send", threadId, deliveryId, cwd: process.cwd(), prompt: "fixture" }, {
+    allowedWorkspaces: [process.cwd()]
+  }, {
+    read: async id => ({ id, title: "Fixture", cwd: process.cwd() }),
+    create: async () => { throw new Error("must not create"); },
+    send: async () => {
+      attempts++;
+      throw Object.assign(new Error("Native acknowledgement unavailable"), { code: "AGENT_DELIVERY_UNCONFIRMED" });
+    }
+  });
+  assert.equal(attempts, 1);
+  assert.equal(result.statusCode, 202);
+  assert.equal(result.data.status, "delivery_unconfirmed");
+  assert.deepEqual(result.data.delivery, { status: "unconfirmed", targetThreadId: threadId, deliveryId });
+  assert.equal((result.data.error as { retryable: boolean }).retryable, false);
+});
+
 test("definitive owner rejection still removes an undelivered request reservation", async () => {
   const sourceThreadId = "019f0000-0000-7000-8000-000000000183";
   const agentRequests = new AgentRequestStore(new MemoryAgentRequestPersistence());

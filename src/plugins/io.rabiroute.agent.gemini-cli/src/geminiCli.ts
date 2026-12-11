@@ -195,13 +195,16 @@ type DeliveryPlan = {
   args: string[];
   mode: "resume" | "create";
   sessionId: string;
+  cwd: string;
   script: boolean;
   childPrompt: string;
 };
 
-export function planGeminiDelivery(message: string, promptPath: string, launch: GeminiLaunch): DeliveryPlan {
+type GeminiThreadTarget = { sessionId: string; workspace: string };
+
+export function planGeminiDelivery(message: string, promptPath: string, launch: GeminiLaunch, target?: GeminiThreadTarget): DeliveryPlan {
   const script = launch.kind === "command" && isWindowsCommandScript(launch.command);
-  const existing = geminiSessionId();
+  const existing = target ? target.sessionId : geminiSessionId();
   const created = existing ? "" : newSessionId();
   const longMessage = message.length > MAX_INLINE_PROMPT_LENGTH;
   const childPrompt = script
@@ -220,6 +223,7 @@ export function planGeminiDelivery(message: string, promptPath: string, launch: 
     args: plan.args,
     mode: plan.mode,
     sessionId: existing || created,
+    cwd: target ? target.workspace : geminiCwd(),
     script,
     childPrompt
   };
@@ -228,7 +232,7 @@ export function planGeminiDelivery(message: string, promptPath: string, launch: 
 function runGeminiCli(plan: DeliveryPlan, promptPath: string): Promise<{
   stdout: string; stderr: string; code: number | null; signal: NodeJS.Signals | null; timedOut: boolean;
 }> {
-  const cwd = geminiCwd();
+  const cwd = plan.cwd;
   if (plan.script && plan.launch.kind === "command") {
     const commandLine = [plan.launch.command.replace(CMD_META, "^$1"), ...plan.args.map(commandScriptArgument)].join(" ");
     const child = spawn(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", `"${commandLine}"`], {
@@ -254,12 +258,15 @@ function runGeminiCli(plan: DeliveryPlan, promptPath: string): Promise<{
   return output;
 }
 
-export async function notifyGeminiCli(message: string): Promise<void> {
-  notificationQueue = notificationQueue.catch(() => undefined).then(() => notifyGeminiCliInternal(message));
+export async function notifyGeminiCli(message: string, target?: GeminiThreadTarget, assertCurrent?: () => void): Promise<void> {
+  notificationQueue = notificationQueue.catch(() => undefined).then(() => {
+    assertCurrent?.();
+    return notifyGeminiCliInternal(message, target);
+  });
   return notificationQueue;
 }
 
-async function notifyGeminiCliInternal(message: string): Promise<void> {
+async function notifyGeminiCliInternal(message: string, target?: GeminiThreadTarget): Promise<void> {
   const state = readState();
   const now = new Date();
   const id = `${now.getTime()}-${Math.random().toString(36).slice(2)}`;
@@ -269,7 +276,7 @@ async function notifyGeminiCliInternal(message: string): Promise<void> {
   fs.writeFileSync(promptPath, message, "utf8");
 
   const launch = resolveGeminiLaunch();
-  const plan = planGeminiDelivery(message, promptPath, launch);
+  const plan = planGeminiDelivery(message, promptPath, launch, target);
 
   try {
     const result = await runGeminiCli(plan, promptPath);
@@ -295,17 +302,20 @@ async function notifyGeminiCliInternal(message: string): Promise<void> {
       ? {
         class: "session" as const,
         message: `Gemini CLI 返回的会话 ID ${reportedSessionId} 与请求的 ${plan.sessionId} 不一致，无法保证续投同一会话。`,
-        repair: "重新扫描会话后重新绑定；若持续出现，记录该次输出并向 Gemini CLI 反馈。"
+        repair: "请先到原会话核对本轮消息。"
       }
-      : undefined;
+      : !reportedSessionId ? {
+        class: "session" as const,
+        message: "Gemini CLI 已退出，未返回本轮会话 ID，投递结果待确认。",
+        repair: "请先到原会话核对本轮消息。"
+      } : undefined;
     const failure = reportedFailure ?? sessionFailure;
-    const effectiveSessionId = reportedSessionId || plan.sessionId;
     const summary = parsed.response ?? parsed.unparsedText ?? result.stdout;
     appendJsonl(outputPath, {
       id,
       time: now.toISOString(),
-      cwd: geminiCwd(),
-      sessionId: effectiveSessionId,
+      cwd: plan.cwd,
+      sessionId: reportedSessionId ?? null,
       requestedSessionId: plan.sessionId,
       sessionMode: plan.mode,
       source: sourceDescription(launch),
@@ -319,12 +329,13 @@ async function notifyGeminiCliInternal(message: string): Promise<void> {
       failure: failure ?? null
     });
     if (failure) {
+      const message = `${failure.message} ${failure.repair}`;
       writeState({
         ...state,
-        monitorSessionId: effectiveSessionId,
+        monitorSessionId: plan.sessionId,
         monitorSessionName: geminiSessionName() || state.monitorSessionName,
         monitorSessionSource: sourceDescription(launch),
-        monitorProjectPath: geminiCwd(),
+        monitorProjectPath: plan.cwd,
         lastPromptPath: promptPath,
         lastOutputPath: outputPath,
         lastExitCode: result.code,
@@ -333,17 +344,18 @@ async function notifyGeminiCliInternal(message: string): Promise<void> {
         lastStderrPreview: truncate(result.stderr, 1200),
         lastResponsePreview: parsed.response ? truncate(parsed.response, 1200) : undefined,
         lastSessionMode: plan.mode,
-        lastNotificationError: failure.message,
+        lastNotificationError: message,
         lastNotificationErrorAt: new Date().toISOString()
       });
-      throw new Error(`${failure.message} ${failure.repair}`);
+      throw Object.assign(new Error(message), failure === sessionFailure || result.timedOut
+        ? { code: "AGENT_DELIVERY_UNCONFIRMED", sessionId: plan.sessionId } : {});
     }
     writeState({
       ...state,
-      monitorSessionId: effectiveSessionId,
+      monitorSessionId: reportedSessionId,
       monitorSessionName: geminiSessionName() || state.monitorSessionName,
       monitorSessionSource: sourceDescription(launch),
-      monitorProjectPath: geminiCwd(),
+      monitorProjectPath: plan.cwd,
       notificationCount: (state.notificationCount ?? 0) + 1,
       lastNotificationAt: new Date().toISOString(),
       lastNotificationError: undefined,
@@ -365,7 +377,7 @@ async function notifyGeminiCliInternal(message: string): Promise<void> {
         monitorSessionId: plan.sessionId,
         monitorSessionName: geminiSessionName() || state.monitorSessionName,
         monitorSessionSource: sourceDescription(launch),
-        monitorProjectPath: geminiCwd(),
+        monitorProjectPath: plan.cwd,
         lastPromptPath: promptPath,
         lastNotificationError: message_,
         lastNotificationErrorAt: new Date().toISOString(),

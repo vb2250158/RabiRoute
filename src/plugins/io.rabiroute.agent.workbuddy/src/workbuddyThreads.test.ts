@@ -16,6 +16,7 @@ import { handleAgentThreadRequest } from "../../../agentThreads.js";
 import type { AgentManagerOperationInvoker } from "../../../agentAdapters/managerInvocation.js";
 import {
   agentAdapterManifest,
+  agentAdapterSupportsManagedTaskFeature,
   agentThreadCapableAgentTypes,
   isAgentThreadCapableAdapter
 } from "../../../shared/agentAdapterCapabilities.js";
@@ -301,11 +302,9 @@ test("workbuddy joins the thread bridge without claiming plan or consolidation f
       `expected ${adapter} to be thread-capable`
     );
   }
-  // An adapter that only hands the turn to a foreign runtime must not become a
-  // Plan holder or a consolidation host by gaining thread support.
+  assert.equal(agentAdapterSupportsManagedTaskFeature("workbuddy", "planAssistantSessions"), false);
+  assert.equal(agentAdapterSupportsManagedTaskFeature("workbuddy", "memoryConsolidationAgent"), false);
   assert.equal(isAgentThreadCapableAdapter("marvis"), false);
-  assert.equal(isAgentThreadCapableAdapter("astrbot"), false);
-  assert.equal(isAgentThreadCapableAdapter("copilotCli"), false);
 });
 
 test("listing WorkBuddy threads reads tasks and honors the workspace filter", async () => {

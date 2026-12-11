@@ -423,6 +423,82 @@ test("the same platform message ids reuse one canonical requirement across repea
   assert.equal(store.list().length, 1);
 });
 
+test("unconfirmed dispatch persists across restart, suppresses repeat registration and resumes only on confirmation", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "rabiroute-board-dispatch-unconfirmed-"));
+  const boardFile = path.join(root, "board.json");
+  let now = new Date("2026-08-26T12:00:00.000Z");
+  const store = new MessageProcessingBoardStore(boardFile, () => now);
+  const original = store.registerMessageGroup({
+    requirementId: "req-dispatch-original",
+    messageGroupId: "group-dispatch-original",
+    source: source(["direct_reply"]),
+    knowledgeMatches: [{ id: "plan-1", type: "plan", title: "Plan", endpoint: "/plans/plan-1", score: 1, revisionAt: now.toISOString() }]
+  });
+  assert.equal(original.outcome, "created");
+  assert.equal(store.pendingKnowledgeMatches(original.requirement.id).length, 1);
+  const uncertain = await store.recordDispatchUnconfirmed(original.requirement.id, new Error("Reply lost after dispatch"));
+  assert.equal(uncertain.status, "dispatch_unconfirmed");
+  assert.equal(uncertain.lastError, "Reply lost after dispatch");
+
+  now = new Date("2026-08-26T12:16:00.000Z");
+  const restored = new MessageProcessingBoardStore(boardFile, () => now);
+  const repeated = restored.registerMessageGroup({
+    requirementId: "req-dispatch-duplicate",
+    messageGroupId: "group-dispatch-duplicate",
+    source: source(["direct_reply"])
+  });
+  assert.equal(repeated.outcome, "existing");
+  const replay = repeated.requirement;
+  assert.equal(replay.id, uncertain.id);
+  assert.equal(replay.messageGroupId, uncertain.messageGroupId);
+  assert.equal(replay.status, uncertain.status);
+  assert.equal(replay.lastError, uncertain.lastError);
+  assert.equal(replay.updatedAt, uncertain.updatedAt);
+  assert.equal(restored.list().length, 1);
+  assert.deepEqual(restored.pendingKnowledgeMatches(uncertain.id), []);
+  assert.deepEqual(await restored.recordDispatchUnconfirmed(uncertain.id, "Duplicate report"), replay);
+  assert.deepEqual(restored.recordDispatchFailure(uncertain.id, "A later report is missing confirmation"), replay);
+
+  const confirmed = restored.recordDispatch(uncertain.id, { threadId: "worker-1", threadName: "Original", workspace: "C:/work" });
+  assert.equal(confirmed.status, "processing");
+  assert.equal(confirmed.lastError, undefined);
+  assert.equal(restored.pendingKnowledgeMatches(confirmed.id).length, 1);
+  assert.deepEqual(await restored.recordDispatchUnconfirmed(confirmed.id, "Stale report"), confirmed);
+});
+
+test("a persisted unconfirmed dispatch stays out of the retry queue for legacy readers", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "rabiroute-board-dispatch-compat-"));
+  const boardFile = path.join(root, "board.json");
+  const store = new MessageProcessingBoardStore(boardFile);
+  const registration = store.registerMessageGroup({
+    requirementId: "req-legacy-reader",
+    messageGroupId: "group-legacy-reader",
+    source: source(["direct_reply"]),
+    knowledgeMatches: [{ id: "plan-1", type: "plan", title: "Plan", endpoint: "/plans/plan-1", score: 1, revisionAt: new Date().toISOString() }]
+  });
+  assert.equal(registration.outcome, "created");
+  const uncertain = await store.recordDispatchUnconfirmed(registration.requirement.id, "Original receipt is missing");
+  const saved = JSON.parse(fs.readFileSync(boardFile, "utf8"));
+  const record = saved.requirements[0];
+  assert.equal(record.status, "processing");
+  assert.equal(record.lastError, uncertain.lastError);
+  assert.equal(record.knowledgeCallbackDueAt, undefined);
+  assert.equal(record.dispatchUnconfirmed.knowledgeCallbackDueAt, uncertain.knowledgeCallbackDueAt);
+  assert.equal(store.getRequirement(record.id)?.status, "dispatch_unconfirmed");
+
+  // Older readers accept processing and only pending_dispatch/send_failed can retry.
+  // Simulate a legacy writer that discards the unfamiliar field when saving again.
+  const { dispatchUnconfirmed: _ignored, ...legacyRecord } = record;
+  fs.writeFileSync(boardFile, JSON.stringify({ ...saved, requirements: [legacyRecord] }));
+  assert.equal(new MessageProcessingBoardStore(boardFile).getRequirement(record.id)?.status, "processing");
+
+  // A legacy writer that preserves the field can still confirm the original receipt.
+  fs.writeFileSync(boardFile, JSON.stringify({ ...saved, requirements: [{ ...record, lastError: undefined }] }));
+  const confirmed = new MessageProcessingBoardStore(boardFile).getRequirement(record.id);
+  assert.equal(confirmed?.status, "processing");
+  assert.equal(confirmed?.knowledgeCallbackDueAt, uncertain.knowledgeCallbackDueAt);
+});
+
 test("expired reply payload is replaced by a hash-only replay record", () => {
   let now = new Date("2026-08-26T12:00:00.000Z");
   const store = new MessageProcessingBoardStore({ read: () => undefined, write: () => {} }, () => now);

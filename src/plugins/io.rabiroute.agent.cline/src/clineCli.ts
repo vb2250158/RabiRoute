@@ -7,7 +7,7 @@ import { reportAgentState } from "@rabiroute/host-api/agentAdapters/stateReporte
 import { recordDataMutationAudit } from "@rabiroute/host-api/observability/dataMutationAudit";
 import { stopChildProcessTree } from "@rabiroute/host-api/runtime/windowsProcessTree";
 import { CLINE_CLI_COMMAND, CLINE_HISTORY_LIMIT } from "./clineDiscovery.js";
-import { latestClineSessionId, parseClineHistoryJson, type ClineHistoryRecord } from "./clineSessions.js";
+import { parseClineHistoryJson, type ClineHistoryRecord } from "./clineSessions.js";
 
 /**
  * Delivery state. Unlike a one-shot-only adapter, Cline can continue a saved
@@ -27,6 +27,7 @@ export type ClineDeliveryState = {
   lastNotificationAt?: string;
   lastNotificationError?: string;
   lastNotificationErrorAt?: string;
+  lastBindingWarning?: string;
   lastPromptPath?: string;
   lastReceiptPath?: string;
   lastExitCode?: number | null;
@@ -56,13 +57,14 @@ export type ClineJsonlSummary = {
   events: number;
   errorMessages: string[];
   lastText: string;
+  sessionIds: string[];
 };
 
 const CLINE_RECEIPT_LIMIT = 200_000;
 const CLINE_PREVIEW_LIMIT = 1200;
 /** Leaves headroom under the Windows 32767-character command line for bin and flags. */
 const CLINE_ARGV_PROMPT_LIMIT = 24_000;
-let notificationQueue: Promise<void> = Promise.resolve();
+let notificationQueue: Promise<string | undefined> = Promise.resolve(undefined);
 let memoryState: ClineDeliveryState | undefined;
 
 function baseState(source = "", cwd = ""): ClineDeliveryState {
@@ -137,6 +139,7 @@ export function buildClineExecPlan(
   const model = env.CLINE_MODEL?.trim();
   if (model) args.push("--model", model);
   if (id) args.push("--id", id);
+  else args.push("--verbose");
   args.push(...parseClineExtraArgs(env.CLINE_ARGS));
   const promptMode: ClineExecPlan["promptMode"] = prompt.length > CLINE_ARGV_PROMPT_LIMIT ? "stdin" : "argv";
   if (promptMode === "argv") args.push(prompt);
@@ -160,6 +163,7 @@ function truncate(value: string, maxLength = CLINE_PREVIEW_LIMIT): string {
 export function summarizeClineJsonl(stdout: string): ClineJsonlSummary {
   const lines = stdout.split(/\r?\n/).filter(line => line.trim() !== "");
   const errorMessages: string[] = [];
+  const sessionIds = new Set<string>();
   let events = 0;
   let lastText = "";
   for (const line of lines) {
@@ -173,6 +177,10 @@ export function summarizeClineJsonl(stdout: string): ClineJsonlSummary {
     if (!parsed || typeof parsed !== "object") continue;
     const record = parsed as Record<string, unknown>;
     const type = typeof record.type === "string" ? record.type.toLowerCase() : "";
+    // run_start identifies the owner of this CLI run. Hook tasks and history rows can refer to other sessions.
+    if (type === "run_start" && typeof record.sessionId === "string" && record.sessionId.trim()) {
+      sessionIds.add(record.sessionId.trim());
+    }
     if (type.includes("error") || record.error) {
       const detail = typeof record.error === "string" ? record.error : JSON.stringify(record.error ?? record);
       if (detail) errorMessages.push(detail.slice(0, 400));
@@ -182,7 +190,7 @@ export function summarizeClineJsonl(stdout: string): ClineJsonlSummary {
       if (typeof value === "string" && value.trim()) lastText = value;
     }
   }
-  return { lines: lines.length, events, errorMessages, lastText };
+  return { lines: lines.length, events, errorMessages, lastText, sessionIds: [...sessionIds] };
 }
 
 function auditWrite(event: string, kind: string, id: string, outcome: "committed" | "failed", error?: unknown): void {
@@ -341,14 +349,18 @@ export async function readClineHistory(
   return { ok: true, records };
 }
 
-export async function notifyCline(message: string, options: Readonly<{ sessionId?: string }> = {}): Promise<void> {
+type ClineNotifyOptions = Readonly<{ sessionId?: string; cwd?: string; assertAuthorized?: () => void | Promise<void> }>;
+
+export async function notifyCline(message: string, options: ClineNotifyOptions = {}): Promise<string | undefined> {
   notificationQueue = notificationQueue.catch(() => undefined).then(() => notifyClineInternal(message, options));
   return notificationQueue;
 }
 
-async function notifyClineInternal(message: string, options: Readonly<{ sessionId?: string }>): Promise<void> {
+async function notifyClineInternal(message: string, options: ClineNotifyOptions): Promise<string | undefined> {
+  await options.assertAuthorized?.();
   const state = readState();
-  const plan = buildClineExecPlan(message, process.env, process.platform, options.sessionId ?? "");
+  const env = options.cwd?.trim() ? { ...process.env, CLINE_CWD: options.cwd } : process.env;
+  const plan = buildClineExecPlan(message, env, process.platform, options.sessionId ?? "");
   const now = new Date();
   const id = `${now.getTime()}-${Math.random().toString(36).slice(2)}`;
   const promptPath = path.join(config.dataDir, "cline-prompts", `${id}.txt`);
@@ -377,6 +389,7 @@ async function notifyClineInternal(message: string, options: Readonly<{ sessionI
       args: plan.promptMode === "argv" ? plan.args.slice(0, -1) : plan.args,
       promptMode: plan.promptMode,
       sessionId: plan.sessionId,
+      observedSessionIds: summary.sessionIds,
       cwd: plan.cwd,
       promptPath,
       exitCode: result.code,
@@ -397,22 +410,20 @@ async function notifyClineInternal(message: string, options: Readonly<{ sessionI
       throw new Error(`Cline CLI 退出码 ${result.code ?? "null"}：${truncate(detail, 800) || "无输出"}`);
     }
 
-    // A create-mode delivery produces a new session; read it back from real history so
-    // the next delivery can continue it instead of starting another one.
-    let createdSessionId = "";
-    if (!plan.sessionId) {
-      const history = await readClineHistory().catch(() => undefined);
-      if (history?.ok) createdSessionId = latestClineSessionId(history.records, now.getTime() - 1000);
+    if (plan.sessionId && summary.sessionIds.some(id => id !== plan.sessionId)) {
+      throw Object.assign(new Error("Cline CLI 报告的会话与绑定不一致，请先核对原会话里的执行结果。"), {
+        code: "AGENT_DELIVERY_UNCONFIRMED", sessionId: plan.sessionId
+      });
     }
+    const createdSessionId = !plan.sessionId && summary.sessionIds.length === 1 ? summary.sessionIds[0] : undefined;
 
     writeState({
       ...cwdState,
       bound: Boolean(plan.sessionId || createdSessionId),
-      ...(plan.sessionId
-        ? { sessionId: plan.sessionId, sessionReason: "id" as const }
-        : createdSessionId
-          ? { sessionId: createdSessionId, sessionReason: "created" as const }
-          : {}),
+      sessionId: plan.sessionId || createdSessionId,
+      sessionReason: plan.sessionId ? "id" : createdSessionId ? "created" : undefined,
+      lastBindingWarning: plan.sessionId || createdSessionId ? undefined
+        : "本轮已执行，但 Cline CLI 未返回可关联的会话 ID。请刷新会话并选择原任务后再续投。",
       notificationCount: (state.notificationCount ?? 0) + 1,
       lastNotificationAt: new Date().toISOString(),
       lastNotificationError: undefined,
@@ -424,6 +435,7 @@ async function notifyClineInternal(message: string, options: Readonly<{ sessionI
       lastStdoutPreview: truncate(summary.lastText || result.stdout),
       lastStderrPreview: truncate(result.stderr)
     });
+    return plan.sessionId || createdSessionId;
   } catch (error) {
     writeState({
       ...cwdState,

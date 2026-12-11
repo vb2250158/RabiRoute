@@ -8,9 +8,13 @@ export function activate(api: AgentWebModuleApi & WebTranslationModuleApi): () =
     api.forInstance(instanceId), "copilotCli", () => import("./agentAdapters/CopilotCliAgentCard.vue"), (route, options) => {
       const params = new URLSearchParams();
       return params;
-    }, { warnings: (route, scan) => {
+    }, { session: route => ({
+      sessionId: route.copilotSessionId ?? "",
+      sessionName: route.copilotThreadName ?? "",
+      workspace: route.copilotCwd ?? ""
+    }), warnings: (route, scan) => {
       const warnings = [...(scan?.warnings ?? [])];
-      const selected = scan?.sessions?.find(session => session.name === route.copilotThreadName);
+      const selected = scan?.sessions?.find(session => session.id && session.id === route.copilotSessionId);
       const normalize = (value: string) => value.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
       if (route.copilotCwd && route.copilotThreadName && selected?.projectPath && normalize(selected.projectPath) !== normalize(route.copilotCwd)) {
         warnings.push(`当前会话属于 ${selected.projectPath}，和工作目录不一致。`);

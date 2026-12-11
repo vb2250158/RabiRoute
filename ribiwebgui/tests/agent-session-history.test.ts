@@ -27,6 +27,24 @@ test('only complete Codex instruction envelopes are shown as injected prompts', 
   assert.equal(messages[2]?.instructionHeading, undefined);
 });
 
+test('an Agent with normalized native history shows text and reads the original older cursor', async () => {
+  const message = (sequence: number, role: string, content: string) => ({ sequence, record: { type: 'message', role, content } });
+  const positions: Array<string | undefined> = [];
+  const signal = new AbortController().signal;
+  const page = await latestAgentConversationPage('doubaoCli', async cursor => {
+    positions.push(cursor);
+    return cursor ? { entries: [message(1, 'user', 'first')] } : {
+      entries: [message(3, 'assistant', 'reply'), message(2, 'user', 'question'), message(4, 'tool', 'tool payload')], nextCursor: 'before-2'
+    };
+  }, signal);
+  assert.deepEqual(agentHistoryMessages('doubaoCli', page.events).map(({ role, text }) => [role, text]), [
+    ['user', 'question'], ['assistant', 'reply']
+  ]);
+  assert.ok(page.older);
+  assert.equal((await page.older(signal)).events[0]?.text, 'first');
+  assert.deepEqual(positions, [undefined, 'before-2']);
+});
+
 test('sessions are a lazily loaded device → project tree instead of a per-endpoint tab bar', () => {
   const source = fs.readFileSync(new URL('../../src/plugins/io.rabiroute.manager.persona/web/components/PersonaAgentSessions.vue', import.meta.url), 'utf8');
   // Devices carry the two collapse levels, so the old Agent tab bar and dropdown are gone.

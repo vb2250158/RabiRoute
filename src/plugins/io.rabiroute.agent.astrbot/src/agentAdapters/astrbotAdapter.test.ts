@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { notifyAstrbot } from "./astrbotAdapter.js";
+import { createAstrBotThreads } from "./astrbotThreads.js";
 
 const managedEnvironment = [
   "ASTRBOT_URL",
@@ -10,6 +11,42 @@ const managedEnvironment = [
   "GATEWAY_MANAGER_URL",
   "GATEWAY_ID"
 ] as const;
+
+test("Agent Sessions keeps AstrBot ChatUI history and sends on the same Dashboard session", async t => {
+  const env = { ASTRBOT_URL: "http://fixture.invalid", ASTRBOT_USERNAME: "fixture", ASTRBOT_PASSWORD: "fixture-only" };
+  const previous = new Map(Object.keys(env).map(key => [key, process.env[key]]));
+  t.after(() => { for (const [key, value] of previous) if (value === undefined) delete process.env[key]; else process.env[key] = value; });
+  Object.assign(process.env, env);
+  const send: unknown[] = [];
+  t.mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(String(input));
+    const ok = (data: unknown) => Response.json({ status: "ok", data });
+    const nativeSession = { session_id: "native-a", display_name: "Original", platform_id: "webchat" };
+    assert.equal(url.origin, env.ASTRBOT_URL);
+    if (url.pathname === "/api/auth/login") return ok({ token: "fixture-token" });
+    assert.equal(new Headers(init?.headers).get("authorization"), "Bearer fixture-token");
+    if (url.pathname === "/api/chatui_project/list") return ok([]);
+    if (url.pathname === "/api/chat/sessions") return ok([nativeSession]);
+    if (url.pathname === "/api/chat/get_session") return ok({ session: nativeSession, history: [
+      { id: 1, content: { type: "user", message: "question" } },
+      { id: 2, content: { type: "bot", message: [{ type: "plain", text: "answer" }, { type: "plain", text: "hidden", chain_type: "reasoning" }] } }
+    ] });
+    if (url.pathname === "/api/chat/send") {
+      send.push(JSON.parse(String(init?.body)));
+      return new Response('data: {"type":"message_saved"}\n\n');
+    }
+    throw new Error(`Unexpected fixture route ${url.pathname}`);
+  });
+  const threads = createAstrBotThreads();
+  const [thread] = await threads.list({ query: "original", limit: 5, offset: 0 });
+  assert.equal((await threads.read(thread.id)).title, "Original");
+  const recent = await threads.history({ sessionId: thread.id, limit: 1 });
+  assert.equal(recent.entries[0].record.content, "answer");
+  assert.equal((await threads.history({ sessionId: thread.id, cursor: recent.nextCursor })).entries[0].record.content, "question");
+  await assert.rejects(threads.send({ threadId: "wrong", prompt: "do not send" }), { code: "DELIVERY_NOT_SENT" });
+  assert.equal((await threads.send({ threadId: thread.id, prompt: "continue" })).acceptedBy, "astrbot_dashboard_chatui");
+  assert.deepEqual(send, [{ session_id: "native-a", message: "continue", enable_streaming: false }]);
+});
 
 test("AstrBot delivery requires a ChatUI session and uses only /api/chat/send", async () => {
   const originalFetch = globalThis.fetch;

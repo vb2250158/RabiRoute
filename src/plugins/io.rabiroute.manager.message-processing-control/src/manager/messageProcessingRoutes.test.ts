@@ -18,9 +18,11 @@ import { createMessageProcessingOperations } from "./messageProcessingOperations
 import { ManagerPluginRouteRegistry } from "../../../../manager/managerPluginRouteRegistry.js";
 import { markAuthenticatedConnectionRequest } from "../../../../manager/connectionRequestAccess.js";
 import { MessageProcessingBoardStore } from "../../../../messageProcessing/board.js";
+import { CoalescingMessageProcessingBoardPersistence } from "../../../../messageProcessing/persistence.js";
 import { LanAgentAuthority } from "../../../../manager/lanAgentAuthority.js";
 import { evaluateLanAgentRequest, assertTrustedLanAgentPrincipal } from "../../../../manager/lanAgentRequestAccess.js";
 import { registerLanAgentBodyGuard } from "../../../../manager/lanAgentBodyAuthority.js";
+import { sendMessageProcessingManagerCommand } from "../../../../messageProcessing/managerClient.js";
 
 type RecordedCall = { name: string; args: unknown[] };
 
@@ -94,6 +96,12 @@ function createFixture() {
       recordDispatchFailure: (id, error) => {
         remember("recordDispatchFailure", id, error);
         const item = { ...updated(id, "send_failed"), lastError: error };
+        requirements.set(id, item);
+        return item;
+      },
+      recordDispatchUnconfirmed: async (id, error) => {
+        remember("recordDispatchUnconfirmed", id, error);
+        const item = { ...updated(id, "dispatch_unconfirmed"), lastError: error };
         requirements.set(id, item);
         return item;
       },
@@ -192,7 +200,7 @@ test("registration parameter errors expose exact fields and discovery without ch
       assert.equal(response.status, 400); const failure = await json(response);
       assert.equal(failure.errorCode, 'MESSAGE_PROCESSING_PARAMETER_INVALID'); assert.equal(failure.field, field);
       assert.match(failure.repair, /GET \/api\/message-processing\/board/);
-      assert.match(failure.repair, /register_group, dispatch or dispatch_failed/);
+      assert.match(failure.repair, /register_group, dispatch, dispatch_failed or dispatch_unconfirmed/);
       assert.deepEqual(failure.help, { method: 'GET', path: '/api/agent/help?operationId=manager.message-processing.requirement.record' });
       assert.equal(failure.retryable, false); assert.doesNotMatch(JSON.stringify(failure), /private-invalid-action/);
     }
@@ -318,6 +326,40 @@ test("suppresses expired replay registrations without publishing a board change"
     assert.equal(fixture.calls.some((call) => call.name === "event"), false);
   } finally {
     await app.close();
+  }
+});
+
+test("Gateway command records unconfirmed dispatch against the original Board item over HTTP", async () => {
+  const fixture = createFixture();
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "rabi-message-processing-unconfirmed-http-"));
+  const boardPath = path.join(root, "board.json");
+  const persistence = new CoalescingMessageProcessingBoardPersistence(boardPath, { flushDelayMs: 60_000 });
+  const store = new MessageProcessingBoardStore(persistence);
+  fixture.context.board = store;
+  const app = await startServer(fixture.context);
+  try {
+    const source = requirement("source").source;
+    await sendMessageProcessingManagerCommand(app.baseUrl, { action: "register_group", requirementId: "original", messageGroupId: "group", source });
+    const receipt = await sendMessageProcessingManagerCommand(app.baseUrl, { action: "dispatch_unconfirmed", requirementId: "original", error: "Owner response was interrupted" });
+    const item = receipt.data as MessageProcessingRequirement;
+    assert.equal(item.status, "dispatch_unconfirmed");
+    assert.equal(item.lastError, "Owner response was interrupted");
+    const reloaded = new MessageProcessingBoardStore(boardPath).getRequirement("original");
+    assert.equal(reloaded?.status, item.status);
+    assert.equal(reloaded?.lastError, item.lastError);
+    assert.ok(fixture.calls.some(call => call.name === "event" &&
+      (call.args[1] as { status?: string }).status === "dispatch_unconfirmed"));
+
+    const duplicate = await sendMessageProcessingManagerCommand(app.baseUrl, { action: "register_group", requirementId: "replay", messageGroupId: "different-group", source });
+    assert.deepEqual(duplicate.data, { outcome: "existing", requirement: item });
+    const found = await fetch(`${app.baseUrl}/api/message-processing/requirements/original`);
+    assert.equal(found.status, 200);
+    assert.deepEqual((await json(found)).data, item);
+    assert.equal(store.list().length, 1);
+  } finally {
+    await app.close();
+    await persistence.stop();
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });
 

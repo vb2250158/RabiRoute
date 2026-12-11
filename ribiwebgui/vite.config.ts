@@ -2,13 +2,13 @@ import { fileURLToPath, URL } from "node:url";
 import vue from "@vitejs/plugin-vue";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { defineConfig } from "vite";
 import { webRuntimeVitePlugin } from "../scripts/lib/plugin-web-runtime.mjs";
 import { webAssetDigestVitePlugin } from "../plugins/contracts/plugin-sdk/web-builder.mjs";
 import { discoverManagerBaseUrl } from "../scripts/lib/discover-manager-url.mjs";
 
-const root = fileURLToPath(new URL(".", import.meta.url));
+const root = realpathSync.native(fileURLToPath(new URL(".", import.meta.url)));
 const managerProxyPaths = [
   "/gateways",
   "/network-options",
@@ -45,9 +45,9 @@ export default defineConfig(({ command }) => {
     }],
     resolve: {
       alias: {
-        "@": fileURLToPath(new URL("./src", import.meta.url)),
-        "@shared": fileURLToPath(new URL("../src/shared", import.meta.url)),
-        "@rabiroute/host-api": fileURLToPath(new URL("../src", import.meta.url))
+        "@": path.join(root, "src"),
+        "@shared": path.resolve(root, "../src/shared"),
+        "@rabiroute/host-api": path.resolve(root, "../src")
       }
     },
     // Relative URLs are required because a Bundle is served below its immutable revision URL.
@@ -61,7 +61,7 @@ export default defineConfig(({ command }) => {
         preserveEntrySignatures: "exports-only",
         // The entry name is part of the published contract: runtime pages load
         // `web/assets/app-<hash>.js`, so the key must stay "app".
-        input: { app: fileURLToPath(new URL("./index.html", import.meta.url)) }
+        input: { app: path.join(root, "index.html") }
       }
     },
     server: {

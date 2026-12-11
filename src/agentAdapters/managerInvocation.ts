@@ -63,6 +63,10 @@ export function scopedAgentManagerCapabilities(type: string): AgentAdapterCapabi
   return (providers.get(type)?.manifest.capabilities as AgentAdapterCapabilities | undefined) ?? {};
 }
 
+export function agentSessionUsesOwnerDirectory(type: string | undefined): boolean {
+  return type === undefined || scopedAgentManagerCapabilities(type).sessionOperations?.workspace !== "none";
+}
+
 export function invokeAgentProviderOperation<T = unknown>(
   provider: AgentAdapterProvider,
   operation: string,

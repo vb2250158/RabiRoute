@@ -788,7 +788,7 @@ export async function deliverPacketToPrimaryAgentAdapter(
       routeId,
       ruleId,
       adapter,
-      status: manifest.maturity === "stub" && manifest.transport.protocol === "manual" ? "handed_off" : "delivered"
+      status: manifest.transport.protocol === "manual" ? "handed_off" : "delivered"
     }];
   } catch (error) {
     return [{

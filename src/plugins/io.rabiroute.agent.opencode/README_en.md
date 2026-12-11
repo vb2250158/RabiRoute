@@ -52,6 +52,7 @@ Optional environment: `OPENCODE_DATA_DIR` (default `%USERPROFILE%\.local\share\o
 - **Prompt over stdin**: message text never enters argv, so Windows argument limits and `cmd` quoting cannot corrupt it.
 - **The session's own directory**: before a turn the adapter reads the session's recorded directory and uses it for `--dir` and the child process cwd. If the Route directory differs, delivery still uses the session directory and records `sessionLookup: "degraded"`.
 - **Serialised**: deliveries queue inside the adapter so one session never runs two turns at once.
+- **Receipt**: success requires a zero exit and a step completion event from the requested session. Check that session if the CLI returns another ID or omits completion.
 - **Timeout**: on timeout the process tree is stopped and `OPENCODE_TIMEOUT` is returned.
 - **Failure codes** classified from the CLI's own words:
 
@@ -60,6 +61,8 @@ Optional environment: `OPENCODE_DATA_DIR` (default `%USERPROFILE%\.local\share\o
 | `OPENCODE_CLI_MISSING` | executable not found | install opencode or set the CLI path |
 | `OPENCODE_SESSION_REQUIRED` | no bound session / invalid ID | select a session in the card |
 | `OPENCODE_SESSION_NOT_FOUND` | CLI reports `Session not found` | refresh the scan and reselect |
+| `OPENCODE_SESSION_MISMATCH` | Native events include a different session ID | Check the original session and the attempt receipt |
+| `OPENCODE_OUTPUT_UNREADABLE` | No completion event for the requested session | Check the original session and the attempt receipt |
 | `OPENCODE_WORKDIR_MISSING` | CLI reports `Failed to change directory` | confirm the session directory exists |
 | `OPENCODE_AUTH_REQUIRED` | `api_key_expired` / `authentication_error` / 401 | run `opencode auth login` again |
 | `OPENCODE_LOOKUP_FAILED` | session directory unreadable and no fallback | check the CLI, or set a working directory |

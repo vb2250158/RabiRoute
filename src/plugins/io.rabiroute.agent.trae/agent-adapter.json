@@ -1,6 +1,7 @@
 {
   "type": "trae",
   "capability": "agent.adapter.trae@1",
+  "agentServices": { "listSessions": true, "readMessageHistory": true, "sendMessages": true },
   "initializationModes": {
     "manager": "independent",
     "gateway": "independent"
@@ -13,7 +14,7 @@
       "protocol": "process",
       "mode": "traecode-cli-exec"
     },
-    "capabilities": {}
+    "capabilities": { "sessionOperations": {}, "managedTasks": { "agentThreads": true } }
   },
   "sessionBinding": {}
 }

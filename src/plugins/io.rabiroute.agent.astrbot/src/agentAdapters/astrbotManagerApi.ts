@@ -95,8 +95,8 @@ export async function loginAstrbotDashboard(baseUrl: string, username: string, p
     clearTimeout(timer);
   }
 }
-export async function fetchAstrbotJson<T>(url: string, token: string): Promise<T | null> {
-  const response = await fetch(url, { redirect: "error", headers: { authorization: `Bearer ${token}` } });
+export async function fetchAstrbotJson<T>(url: string, token: string, signal?: AbortSignal): Promise<T | null> {
+  const response = await fetch(url, { redirect: "error", headers: { authorization: `Bearer ${token}` }, signal });
   if (!response.ok) {
     if (response.status === 404) return null; // Older owners may omit an optional catalog API.
     throw Object.assign(new Error(`AstrBot Dashboard catalog request failed (HTTP ${response.status}).`), { statusCode: response.status });
@@ -111,9 +111,9 @@ export async function fetchAstrbotJson<T>(url: string, token: string): Promise<T
   return envelope.data as T;
 }
 
-export async function scanAstrbotViaDashboardApi(baseUrl: string, _username: string, token: string): Promise<AstrbotSessionScan> {
-  const projectsRaw = await fetchAstrbotJson<unknown>(`${baseUrl}/api/chatui_project/list`, token);
-  const sessionsRaw = await fetchAstrbotJson<unknown>(`${baseUrl}/api/chat/sessions?platform_id=webchat`, token);
+export async function scanAstrbotViaDashboardApi(baseUrl: string, _username: string, token: string, signal?: AbortSignal): Promise<AstrbotSessionScan> {
+  const projectsRaw = await fetchAstrbotJson<unknown>(`${baseUrl}/api/chatui_project/list`, token, signal);
+  const sessionsRaw = await fetchAstrbotJson<unknown>(`${baseUrl}/api/chat/sessions?platform_id=webchat`, token, signal);
   if (projectsRaw === null && sessionsRaw === null) {
     return { authVerified: true, projects: [], sessions: [], source: "none", authMessage: "已登录，但未读取到项目/会话 API。" };
   }
@@ -155,9 +155,10 @@ export async function scanAstrbotViaDashboardApi(baseUrl: string, _username: str
     const projectId = String(project.project_id);
     let projectSessions: Record<string, unknown>[];
     try {
-      const raw = await fetchAstrbotJson<unknown>(`${baseUrl}/api/chatui_project/get_sessions?project_id=${encodeURIComponent(projectId)}`, token);
+      const raw = await fetchAstrbotJson<unknown>(`${baseUrl}/api/chatui_project/get_sessions?project_id=${encodeURIComponent(projectId)}`, token, signal);
       projectSessions = records(raw, "projectSessions");
     } catch (error) {
+      signal?.throwIfAborted();
       const status = (error as { statusCode?: number }).statusCode;
       if (status === 401 || status === 403) throw error;
       warnings.push("AstrBot project session associations are unavailable; the original sessions were retained.");

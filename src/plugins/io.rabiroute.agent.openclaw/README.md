@@ -24,7 +24,7 @@
 | QClaw 桌面应用 | 用户 / QClaw | 本包只读探测安装目录，从不启动、停止或升级。 |
 | OpenClaw 网关进程 | 用户 / QClaw | 本包只做健康检查，不代启。`openclaw gateway` 由用户执行。 |
 | Runtime（真实 turn 执行者） | OpenClaw 网关 | 唯一 owner。本包不创建第二 Runtime。 |
-| Transport | 官方 `openclaw agent` CLI → 网关 WebSocket | 一条真实消息路径。 |
+| Transport | 官方 `openclaw gateway call agent` → 网关 WebSocket | 配置的网关负责执行。 |
 | Session | `~/.openclaw/agents/<agent>/sessions/sessions.json` 中的 `sessionId` | 完整 UUID 是会话身份。 |
 | Turn / Tool / Approval | OpenClaw 网关 | 工具与审批由 OpenClaw 自己解释，Rabi 不代管。 |
 | `~/.openclaw` 用户数据 | OpenClaw | 本包只读；不写配置、不改身份、不批准配对。 |
@@ -32,15 +32,11 @@
 ## 唯一真实消息路径
 
 ```text
-RabiRoute 投递 → openclaw agent --agent <id> --session-id <uuid> --message <text> --json
+RabiRoute 投递 → openclaw gateway call agent --params <json> --expect-final --json
               → OpenClaw 网关 → 该会话的 turn
 ```
 
-投递实现有三条硬性约束：
-
-1. **显式寻址**：每次投递都带 `--session-id`（或至少 `--agent`），从不依赖「最近一个会话」。
-2. **拒绝内嵌回退**：官方 CLI 在网关不可用时会把 turn 回退到本地内嵌运行时，并在 stderr 打印 `Gateway agent failed; falling back to embedded`。本包检测到该标记时**按失败上报**，即使 CLI 退出码为 0，避免本地执行冒充网关投递成功。
-3. **串行投递**：同一 route 的投递在进程内排队，避免并发 start 在同一 session key 上竞争。
+绑定会话时，先向同一网关用完整 `sessionId` 查询其原生会话键，再向这个会话键提交。未绑定时使用配置的 `agentId`。原投递编号用于去重。只有明确的网关终态成功才计数。连接中断或缺少终态时按原会话回查。对同一路由串行执行。
 
 ## 扫描与状态
 
@@ -79,18 +75,17 @@ RabiRoute 投递 → openclaw agent --agent <id> --session-id <uuid> --message <
 | `OPENCLAW_PAIRING_REQUIRED` | 设备配对未批准 / scope 不足 |
 | `OPENCLAW_AUTH_REJECTED` | 网关鉴权拒绝（token/password 不匹配） |
 | `OPENCLAW_MODEL_AUTH_MISSING` | 网关收到消息但该 agent 没有模型凭据 |
-| `OPENCLAW_EMBEDDED_FALLBACK_REFUSED` | CLI 回退到内嵌运行时，未进入网关会话 |
 | `OPENCLAW_SESSION_REQUIRED` | 既没有 session id 也没有 agent id |
-| `OPENCLAW_PROTOCOL_ERROR` | 退出码 0 但没有可解析的 JSON 结果 |
-| `OPENCLAW_DELIVERY_TIMEOUT` | 投递超时，网关可能仍在执行 |
+| `OPENCLAW_SESSION_UNAVAILABLE` | 网关无法解析原会话，未提交投递 |
+| `AGENT_DELIVERY_UNCONFIRMED` | 超时或网关未返回可核对的终态，按原投递和会话核对 |
 
-`mayHaveCreatedSession` 为 true 的分类（内嵌回退、超时、模型凭据缺失）表示目标端可能已经产生了本地会话记录，重投前应先看会话列表。
+网关在超时后可能仍在执行。重试前核对原会话和原投递编号。
 
 ## 限制
 
 - **不自动启动网关**：启动 `openclaw gateway` 会改写 `~/.openclaw/openclaw.json` 并重新生成 `identity/device-auth.json`（本机实测）。这属于用户数据变更，因此本包只给命令和文档入口，不代劳。
 - **不代批准配对**：`openclaw devices approve` 会扩大本机设备权限，必须由用户执行。
-- **不支持跨机**：只面向本机 `127.0.0.1` 网关。
+- 留空时使用 OpenClaw 的默认网关。填写另一个网关时，连接与凭据沿用 OpenClaw 官方 CLI 合同。
 - **没有项目概念**：`hasProject=false`，界面不显示项目目录。
 - **会话 store 是内部格式**：`sessions.json` 属于 OpenClaw 内部存储，字段按候选名兼容（`sessionId`/`id`、`updatedAt`/`updatedAtMs`）；解析不到时自动回退 CLI 列表。升级 OpenClaw 后请复核该文件结构。
 - **不声明 agentThreads**：本包不做线程桥接，`capabilities` 为空，避免让 Plan/记忆整理误用未验证的会话能力。
@@ -117,7 +112,7 @@ RabiRoute 投递 → openclaw agent --agent <id> --session-id <uuid> --message <
 - ✅ `openclaw gateway` 在 `127.0.0.1:18789` 启动，`openclaw health` 返回 agent 与会话存储。
 - ✅ 未配对时 `gateway call status` 与 `agent` 被拒绝，原文：`pairing required: device is asking for more scopes than currently approved (requestId: …)`。
 - ✅ 网关不可用时 `health` 原文：`gateway closed (1006 abnormal closure (no close frame)): no close reason`。
-- ✅ `openclaw agent` 在网关失败后回退内嵌运行时的标记：`Gateway agent failed; falling back to embedded`。
+- 网关专用 RPC 的目标、终态与失败已用隔离夹具验收。
 - ✅ 该 agent 缺模型凭据时的原文：`No API key found for provider "openai". Auth store: …auth-agents/dev/agent/auth-profiles.json`。
 - ❌ 未完成：配对批准 + 模型凭据下的真实两条同会话投递。
 

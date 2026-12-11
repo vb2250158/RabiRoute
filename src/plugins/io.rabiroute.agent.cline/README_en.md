@@ -74,11 +74,9 @@ CLI installation.
 
 - The saved value is the **full `sessionId`** from `cline history --json`; the dropdown
   shows `metadata.title`, falling back to the first prompt.
-- A live ID wins outright: the saved name, the row title and the workspace can never
-  invalidate it.
-- A dead ID falls back to "saved name + workspace", choosing the newest readable
-  `updatedAt`. A tie is an error asking for the full ID — never array order.
-- Only zero matches create a new session. The new ID is recorded in delivery state.
+- A saved ID goes directly to Cline CLI with `--id`. If the CLI rejects it, refresh the session list and choose the target again.
+- A legacy name-only binding looks up the saved name in the workspace and selects the latest `updatedAt`. A tie requires selecting the full ID.
+- An unbound route or a legacy name with no matches can create a session. The adapter records the ID from this run’s `run_start.sessionId`. When the CLI omits it, the card prompts you to refresh and bind the original task.
 - Typing a new name in the card clears the stale ID first.
 - Scanning, refreshing and typing never create a session; creation happens only at the
   real delivery commit point.

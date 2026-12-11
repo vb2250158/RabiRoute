@@ -23,10 +23,12 @@ export async function mountRemoteAgentManager(options: {
   legacyStateRoot?: string;
   legacySources?: readonly PluginStorageLegacySource[];
   getConfiguration(): RemoteConfiguration;
+  initialProvider?: string;
   signal?: AbortSignal;
   publishManagerEvent?(type: string, data: unknown): void;
 }): Promise<{
   context(): Pick<InstanceManagementContext, "getProviders" | "invokeAgentOperation">;
+  ensureProvider(provider?: string): Promise<void>;
   diagnostics(): readonly Readonly<{ instanceId?: string; message: string; rowIndex?: number }>[];
   dispose(): Promise<void>;
 }> {
@@ -66,6 +68,7 @@ export async function mountRemoteAgentManager(options: {
       stateRoot: options.stateRoot,
       runtimeRoot: path.join(options.stateRoot, "agent-plugin-runtime"),
       hostPorts,
+      initialProvider: options.initialProvider,
       signal: options.signal
     });
   } catch (error) {
@@ -84,6 +87,7 @@ export async function mountRemoteAgentManager(options: {
       invokeAgentOperation: <T = unknown>(type: string, operation: string, payload: unknown, invocation?: AgentAdapterInvocation) =>
         invokeAgentManagerOperation<T>(runtime.current(), type, operation, payload, invocation)
     }),
+    ensureProvider: runtime.ensureProvider,
     diagnostics: () => runtime.diagnostics(),
     dispose
   };

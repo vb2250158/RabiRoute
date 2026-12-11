@@ -1,8 +1,8 @@
 /**
  * OpenClaw failures are classified by the original runtime text. A class never
  * claims delivery succeeded: `delivered` is always false here, and the caller
- * must keep the distinction between "nothing was accepted" and "the CLI may have
- * already executed a local turn".
+ * must keep the distinction between a rejected request and a turn that may
+ * already have been accepted by the Gateway.
  */
 export type OpenClawFailureCode =
   | "OPENCLAW_NOT_INSTALLED"
@@ -12,9 +12,8 @@ export type OpenClawFailureCode =
   | "OPENCLAW_PAIRING_REQUIRED"
   | "OPENCLAW_AUTH_REJECTED"
   | "OPENCLAW_MODEL_AUTH_MISSING"
-  | "OPENCLAW_EMBEDDED_FALLBACK_REFUSED"
   | "OPENCLAW_SESSION_REQUIRED"
-  | "OPENCLAW_PROTOCOL_ERROR"
+  | "OPENCLAW_SESSION_UNAVAILABLE"
   | "OPENCLAW_DELIVERY_TIMEOUT"
   | "OPENCLAW_CLI_FAILED";
 
@@ -41,11 +40,10 @@ export function summarizeRaw(value: string | undefined | null, maxLength = MAX_R
 
 type Pattern = Readonly<{ code: OpenClawFailureCode; test: RegExp; mayHaveCreatedSession?: boolean }>;
 
-// Order matters: pairing and embedded-fallback evidence outranks the generic
-// transport pattern, because both also print a "gateway closed" line.
+// Pairing evidence outranks a generic transport error because both can print
+// "gateway closed".
 const PATTERNS: readonly Pattern[] = [
   { code: "OPENCLAW_PAIRING_REQUIRED", test: /pairing required|device is asking for more scopes|scope upgrade pending approval/i },
-  { code: "OPENCLAW_EMBEDDED_FALLBACK_REFUSED", test: /falling back to embedded|Gateway agent failed; falling back/i, mayHaveCreatedSession: true },
   { code: "OPENCLAW_MODEL_AUTH_MISSING", test: /No API key found for provider|auth-profiles\.json|Configure auth for this agent/i, mayHaveCreatedSession: true },
   { code: "OPENCLAW_AUTH_REJECTED", test: /invalid token|unauthorized|\b401\b|\b403\b|password required|auth mode=/i },
   { code: "OPENCLAW_GATEWAY_UNREACHABLE", test: /gateway closed \(1006|no close reason|ECONNREFUSED|ECONNRESET|socket hang up|WebSocket connection.*failed/i, mayHaveCreatedSession: true },
@@ -92,20 +90,15 @@ const MESSAGES: Readonly<Record<OpenClawFailureCode, { stage: OpenClawFailureSta
     message: "OpenClaw 收到了消息，但没有可用的模型凭据。",
     hint: "在 QClaw 或 `openclaw agents add <id>` 中为该 agent 配置模型凭据。"
   },
-  OPENCLAW_EMBEDDED_FALLBACK_REFUSED: {
-    stage: "transport",
-    message: "OpenClaw CLI 回退到本地内嵌运行时，本次投递没有进入网关里的会话。",
-    hint: "先让网关可用并通过配对；本适配器不会把本地内嵌执行当成网关投递成功。"
-  },
   OPENCLAW_SESSION_REQUIRED: {
     stage: "session",
     message: "没有指定 OpenClaw 会话或 agent。",
     hint: "在本卡片选择会话，或填写 agent id（默认 main）。"
   },
-  OPENCLAW_PROTOCOL_ERROR: {
-    stage: "turn",
-    message: "OpenClaw 返回了无法识别的结果。",
-    hint: "打开诊断中的原文摘要，确认 OpenClaw 版本与协议是否匹配。"
+  OPENCLAW_SESSION_UNAVAILABLE: {
+    stage: "session",
+    message: "OpenClaw 网关未能解析已绑定的会话，尚未提交投递。",
+    hint: "检查所选网关，在原生会话目录确认完整会话 ID 后刷新绑定。"
   },
   OPENCLAW_DELIVERY_TIMEOUT: {
     stage: "turn",

@@ -1,6 +1,7 @@
 {
   "type": "antigravityCli",
   "capability": "agent.adapter.antigravity-cli@1",
+  "agentServices": { "listSessions": true, "readMessageHistory": true, "sendMessages": true },
   "initializationModes": {
     "manager": "independent",
     "gateway": "independent"

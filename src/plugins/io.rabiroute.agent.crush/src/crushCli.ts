@@ -432,16 +432,24 @@ let deliveryQueue: Promise<unknown> = Promise.resolve();
 /** Concurrent messages are serialised: one owner session must never run two turns at once. */
 export function deliverCrush(
   request: CrushDeliveryRequest,
-  options: { runner?: CrushRunner; report?: (state: CrushCliState) => void; projectsFile?: string } = {}
+  options: CrushDeliveryOptions = {}
 ): Promise<CrushDeliveryReceipt> {
   const run = deliveryQueue.catch(() => undefined).then(() => deliverInternal(request, options));
   deliveryQueue = run.catch(() => undefined);
   return run;
 }
 
+type CrushDeliveryOptions = {
+  runner?: CrushRunner;
+  report?: (state: CrushCliState) => void;
+  projectsFile?: string;
+  exactWorkspace?: boolean;
+  beforeDispatch?: () => void | Promise<void>;
+};
+
 async function deliverInternal(
   request: CrushDeliveryRequest,
-  options: { runner?: CrushRunner; report?: (state: CrushCliState) => void; projectsFile?: string }
+  options: CrushDeliveryOptions
 ): Promise<CrushDeliveryReceipt> {
   const sessionId = assertSafeSessionId(request.sessionId ?? "");
   const message = withAttachmentPaths(request.message, request.imagePaths);
@@ -484,6 +492,9 @@ async function deliverInternal(
     throw new CrushCliError("CRUSH_SESSION_NOT_FOUND", `无法只读读取 Crush 会话库，已停止投递：${lookup.error}`);
   }
   const session = lookup.row;
+  if (options.exactWorkspace && request.projectPath && !sameCrushPath(request.projectPath, session.projectPath)) {
+    throw new CrushCliError("CRUSH_WORKDIR_MISSING", "指定目录与 Crush 原会话的项目目录不一致。");
+  }
   if (!fs.existsSync(session.projectPath) || !fs.statSync(session.projectPath).isDirectory()) {
     const failed: CrushCliState = {
       ...base, bound: false, monitorProjectPath: session.projectPath,
@@ -507,6 +518,7 @@ async function deliverInternal(
   };
   report(delivering);
 
+  await options.beforeDispatch?.();
   const outcome = await (options.runner ?? spawnCrush)({
     command: bin,
     args: buildRunArguments({ sessionId: session.id, cwd: session.projectPath, model: request.model }),
@@ -514,7 +526,7 @@ async function deliverInternal(
     stdin: message,
     timeoutMs: crushTimeoutMs()
   });
-  if (outcome.timedOut || outcome.signal || (outcome.code !== null && outcome.code !== 0)) {
+  if (outcome.timedOut || outcome.signal || outcome.code !== 0) {
     const failure = classifyCrushFailure({ stderr: outcome.stderr, stdout: outcome.stdout, exitCode: outcome.code, timedOut: outcome.timedOut });
     const failed: CrushCliState = {
       ...delivering, bound: false, lastNotificationError: failure.message, lastNotificationErrorCode: failure.code,

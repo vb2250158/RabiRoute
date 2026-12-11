@@ -1,6 +1,7 @@
 {
   "type": "iflow",
   "capability": "agent.adapter.iflow@1",
+  "agentServices": { "listSessions": true, "readMessageHistory": true, "sendMessages": true },
   "manifest": {
     "type": "iflow",
     "label": "iFlow CLI",

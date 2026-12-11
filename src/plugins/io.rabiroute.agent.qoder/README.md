@@ -55,18 +55,24 @@ Qoder 在国际版与国内版之间使用彼此独立的数据目录、命令�
 
 ## 会话与项目
 
+「Agent 会话」从同一发行版的原生转录读取完整会话 ID、工作目录和聊天记录。选中会话续发时启动对应 Qoder CLI，用官方 `--resume <ID> --print` 并从标准输入传入正文；只有返回该会话的成功结果时才确认投递。已有转录可直接阅读，续发需要装有对应发行版的 CLI。 [Qoder CLI 参数](https://docs.qoder.com/cli/cli-reference) · [Qoder 输出合同](https://docs.qoder.com/cli/sdk/references-typescript)
+
+子 Agent 沿原主会话的原生存储展示，只提供记录读取。需要继续处理时向主会话发送消息。 [Qoder SDK 会话管理](https://docs.qoder.com/cli/sdk/references-typescript#session-management-functions)
+
+路由配置页的扫描沿用以下发现逻辑。
+
 - 会话来自 `logs/sessions/<项目键>/<会话 ID>/segments/*.jsonl`，每个会话目录里的 `*.jsonl` 记录该次运行的 `session.config.loaded`，其中 `project_root` 是 Qoder 解析出的真实工作目录。
 - Qoder 没有提供用户可见的会话标题，因此下拉显示为「项目目录名 · 会话短 ID」，内部保存完整 opaque 会话 ID 与所在发行版。
 - `projects/<项目键>/` 只有项目记忆，可能有一个 `<会话 ID>.jsonl` 正文。它用于补充项目候选，不作为会话的唯一来源。
 - 项目键是路径把 `:` 和 `\` 都折叠成 `-` 的结果，反解不唯一。只有在读不到会话日志时才按目录名推断，并在扫描 warning 里说明。
 
-## 会话续接参数
+## 路由会话续接参数
 
 投递按会话寻址，但 **Qoder CLI 的具体续接参数名尚未在本机验证**（本机没有 `qodercli`，无法执行 `qodercli --help`）。本包不猜参数名：
 
 - 未绑定会话时，消息作为位置参数交给 CLI。
 - 已绑定会话但没配置续接参数时，投递**直接失败**并给出下一步，绝不「顺手新开一个会话」。
-- 配置方式：路线字段 `qoderResumeArgs`（环境变量 `QODER_RESUME_ARGS`），支持 JSON 数组或 shell 风格文本，占位符 `{sessionId}` / `{prompt}` / `{cwd}` 会被替换。例如实测确认是 `--resume` 之后填写 `["--resume","{sessionId}"]`。
+- 配置方式：路线字段 `qoderResumeArgs`（环境变量 `QODER_RESUME_ARGS`）支持 JSON 数组或 shell 风格文本。绑定会话时必须包含 `{sessionId}`，投递时替换为该会话完整 ID。确认当前 CLI 支持 `--resume` 后可填写 `["--resume","{sessionId}"]`。
 - 另有 `QODER_PROMPT_ARGS` 可改 prompt 的传参形状，默认 `["{prompt}"]`。
 
 核对方法（在有 CLI 的机器上）：
@@ -87,7 +93,7 @@ qoderclicn --help
 | `QODER_CLI_MISSING` | 有数据目录但没有 CLI | 安装该发行版命令行 |
 | `QODER_CLI_NOT_SIGNED_IN` | 没有可读的登录状态 | 启动 Qoder 登录或运行 CLI 登录 |
 | `QODER_WORKSPACE_MISSING` | 没有工作目录 | 在路线配置里选项目目录 |
-| `QODER_RESUME_UNVERIFIED` | 绑定了会话但没配续接参数 | 用 `--help` 确认后填 `qoderResumeArgs` |
+| `QODER_RESUME_UNVERIFIED` | 绑定了会话但续接参数缺少 `{sessionId}` | 用 `--help` 确认后填 `qoderResumeArgs` |
 | `QODER_PROMPT_UNWRITABLE` | 提示词文件写不进数据目录 | 检查磁盘空间与数据目录写权限 |
 | `QODER_SPAWN_FAILED` | 进程启动失败 | 核对 `qoderCliBin` |
 | `QODER_TIMEOUT` | 超时并已终止进程树 | 确认该会话状态后再决定是否重试 |

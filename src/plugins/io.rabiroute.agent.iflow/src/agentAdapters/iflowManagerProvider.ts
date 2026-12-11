@@ -1,6 +1,7 @@
 import { IflowControlService } from "../manager/iflowControlService.js";
 import { createIflowControlOperations } from "../manager/iflowControlOperations.js";
 import { getIflowStatus } from "./iflowManagerApi.js";
+import { createIflowSessionOperations } from "../sessions.js";
 import { commonManagerOperations, createAgentScanOperations, type AgentOwnedManager } from "@rabiroute/host-api/agentAdapters/managerNativeOperations";
 import type { AgentManagerImplementationOptions } from "@rabiroute/host-api/manager/agentManagerHostPorts";
 import type { AgentManagerDescriptor } from "@rabiroute/host-api/manager/agentManagerProviders";
@@ -21,6 +22,7 @@ export function createManager(options: AgentManagerImplementationOptions, descri
       ...commonManagerOperations(options, descriptor, signal, {
         model: "iflowModel"
       }),
+      ...createIflowSessionOperations(signal, () => options.host.readOnly()),
       status: () => getIflowStatus(),
       install: () => service.install()
     },

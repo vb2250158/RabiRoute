@@ -1240,16 +1240,20 @@ class RabiAgentRuntime {
     return observation;
   }
 
-  async agentPluginContext() {
+  async agentPluginContext(requestedProvider) {
     if (this.stopped) throw new Error("Rabi Agent is stopping.");
+    const provider = requestedProvider === "codex-desktop" ? "codex"
+      : requestedProvider === undefined || typeof requestedProvider === "string" ? requestedProvider : "";
     this.agentPluginOwnerPromise ??= import("./runtime/management.mjs").then(({ mountRemoteAgentManager }) => mountRemoteAgentManager({
       applicationRoot: path.dirname(fileURLToPath(import.meta.url)),
       stateRoot: path.dirname(this.configPath),
       getConfiguration: () => this.config,
+      initialProvider: provider,
       publishManagerEvent: (type, data) => this.handleAgentPluginEvent(type, data),
       signal: this.agentPluginAbort.signal
     }));
     const owner = await this.agentPluginOwnerPromise;
+    await owner.ensureProvider(provider);
     if (this.stopped) throw new Error("Rabi Agent is stopping.");
     return owner.context();
   }
@@ -1520,7 +1524,10 @@ class RabiAgentRuntime {
           let result;
           if (message.operation === "list") result = agentCatalog(this.config);
           else if (message.operation === "configure") {
-            const nativeContext = await this.agentPluginContext();
+            const params = message.params;
+            const provider = params?.provider || instanceAgents(this.config).find(agent => agent.agentId === params?.agentId)?.provider || "";
+            const nativeContext = await this.agentPluginContext(provider);
+            assertOriginalConnection();
             const next = configureInstanceAgent(this.config, message.params, nativeContext.getProviders());
             writePrivateJson(this.configPath, next);
             this.config = next;
@@ -1533,7 +1540,7 @@ class RabiAgentRuntime {
             const requestedProvider = message.params?.agentAdapter || message.params?.provider || message.params?.delivery?.target?.provider;
             const provider = requestedProvider === "codex-desktop" ? "codex" : requestedProvider;
             // Durable receipt snapshots do not depend on starting an execution plugin.
-            const nativeContext = snapshotOnly ? undefined : await this.agentPluginContext();
+            const nativeContext = snapshotOnly ? undefined : await this.agentPluginContext(provider || (message.operation === "scan" ? undefined : ""));
             if (message.operation === "threads" && !nativeContext.getProviders().some(owner => owner.type === provider)) throw new Error("Explicit active Agent plugin is required.");
             const agent = instanceAgents(this.config).find(agent => (agent.provider === "codex-desktop" ? "codex" : agent.provider) === provider);
             const dsh = message.params?.dshBaseUrl ? { baseUrl: message.params.dshBaseUrl } : agent?.dsh || this.config.dsh;
@@ -1657,7 +1664,7 @@ class RabiAgentRuntime {
     this.send({ type: "ackTask", taskId });
     try {
       if (!this.connected || !managerGuid || this.socketManagerGuid !== managerGuid) throw new Error("Original Manager connection is unavailable; queued task execution was refused.");
-      const nativeContext = await this.agentPluginContext();
+      const nativeContext = await this.agentPluginContext(task.targetAgent ?? "");
       const agent = resolveInstanceAgent(this.config, task, nativeContext.getProviders());
       const provider = agent.provider === "codex-desktop" ? "codex" : agent.provider;
       if (!nativeContext.getProviders().some(owner => owner.type === provider)) throw new Error("The original Agent plugin is unavailable.");

@@ -1,6 +1,11 @@
 {
   "type": "goose",
   "capability": "agent.adapter.goose@1",
+  "agentServices": {
+    "listSessions": true,
+    "readMessageHistory": true,
+    "sendMessages": true
+  },
   "manifest": {
     "type": "goose",
     "label": "goose",
@@ -13,7 +18,10 @@
       "name": "goose CLI",
       "required": true
     },
-    "capabilities": {}
+    "capabilities": {
+      "sessionOperations": {},
+      "managedTasks": { "agentThreads": true }
+    }
   },
   "sessionBinding": {
     "sessionId": "gooseSessionId",

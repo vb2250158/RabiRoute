@@ -374,7 +374,7 @@ onMounted(() => { void fetchStatus(); });
           :model-value="route.rooSessionName ?? ''"
           label="会话名称（无 ID 时按名称查找）"
           placeholder="留空则按新建处理"
-          hint="填写新名称会先清空上面的会话 ID，下次投递按名称 + 工作目录查找，找不到才新建"
+          hint="修改名称会清空原 ID，投递时按名称和工作目录查找已有会话。新建请清空名称和 ID。"
           persistent-hint
           @update:model-value="onSessionNameInput"
         />
@@ -434,7 +434,7 @@ onMounted(() => { void fetchStatus(); });
     </div>
 
     <v-alert v-if="savedSessionMissing" type="warning" variant="tonal" density="compact" class="mt-2">
-      保存的会话 ID <code>{{ route.rooSessionId }}</code> 不在当前工作区的会话列表里：投递时会按名称 + 工作目录重新查找，找不到才新建任务。
+      当前工作区的列表未显示 <code>{{ route.rooSessionId }}</code>。投递仍交给 CLI 按原 ID 续接，找不到时会返回原生错误。
     </v-alert>
 
     <v-alert v-if="!canListSessions" type="info" variant="tonal" density="compact" class="mt-2">
@@ -451,7 +451,7 @@ onMounted(() => { void fetchStatus(); });
 
     <v-alert v-else type="info" variant="tonal" density="compact" class="mt-2">
       会话来自 <code>roo list sessions --format json -w &lt;workspace&gt;</code>。续接投递使用
-      <code>--session-id</code> 与 NDJSON <code>message</code> 命令；只有 ID 失效、ID 不属于该工作区或未选择时才新建任务。
+      <code>--session-id</code> 与 NDJSON <code>message</code> 命令。清空会话名称和 ID 后，下一条消息可新建任务。
     </v-alert>
 
     <div class="agent-action-bar mt-2">

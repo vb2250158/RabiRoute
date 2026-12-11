@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch, type VNodeRef } from 'vue';
-import { createAgentSessionClient, agentSessionProject, agentSessionMembersAvailable, agentNodeLabel, agentSessionRunning, type AgentNode, type PersonaSessionAgent, type PersonaAgentTask } from '../persona/agentSessionClient';
+import { createAgentSessionClient, agentSessionProject, agentSessionMembersAvailable, agentNodeLabel, agentSessionRunning, publishedSessionManifests, type AgentNode, type PersonaSessionAgent, type PersonaAgentTask } from '../persona/agentSessionClient';
 import { readAgentSessionOverview, readAgentSessionSelection, writeAgentSessionOverview, writeAgentSessionSelection, type SessionSelection } from '../persona/agentSessionCache';
 import { usePersonaService } from '../persona/personaServiceClient';
 import { previewAccessDenied } from '../../../../../ribiwebgui/src/readPreviewCache';
@@ -47,6 +47,7 @@ const nodeLoading = ref(false), nodeError = ref('');
 const entries = reactive(new Map<string, SessionEntry>());
 const deviceLoading = reactive(new Set<string>());
 const deviceErrors = reactive(new Map<string, string>());
+const deviceReadIssues = reactive(new Map<string, { title: string; items: { key: string; provider: string; message: string }[] }>());
 const deviceResults = reactive(new Map<string, 'ready' | 'no-agents' | 'partial'>());
 /** Every node keeps its own client so a read can never borrow another computer's owner. */
 const clients = new Map<string, ReturnType<typeof createAgentSessionClient>>();
@@ -54,12 +55,13 @@ const deviceRequests = new Map<string, AbortController>();
 const activitySources = new Map<string, EventSource>();
 const activityRequests = new Map<string, AbortController>();
 const directoryClient = createAgentSessionClient(rawFetch);
+const localSessionManifests = computed(() => publishedSessionManifests(pluginCatalogStore.currentCatalog()));
 function clientFor(node: AgentNode) {
   let client = clients.get(node.id);
   if (!client) {
     client = createAgentSessionClient(rawFetch, '', {
       node: () => nodes.value.find(current => current.id === node.id) ?? node,
-      candidates: () => [...new Set(pluginCatalogStore.agentAdapters.value.map(item => item.type))]
+      localManifests: () => localSessionManifests.value
     });
     clients.set(node.id, client);
   }
@@ -222,6 +224,7 @@ const selected = computed(() => selectedEntry.value?.tasks.find(task => task.id 
 const membersAvailable = computed(() => agentSessionMembersAvailable(agent.value));
 
 const memberOffset = ref<number|null>(null), loadingMembers = ref(false), memberError = ref(''), membersOpen = ref(false);
+const membersVisible = ref(false);
 const members = ref<PersonaAgentTask[]>([]), selectedMember = ref<PersonaAgentTask>();
 const currentSession = computed(() => selectedMember.value || selected.value);
 const currentSessionId = computed(() => currentSession.value?.id || '');
@@ -237,7 +240,8 @@ const offset = ref<number | null>(null), olderHistory = ref<LoadOlderAgentHistor
 const loadingHistory = ref(false), loadingTasks = computed(() => !entries.size && (nodeLoading.value || deviceLoading.has('local')));
 const taskError = ref(''), historyError = ref(''), partialHistory = ref(false);
 
-const composerTarget = computed(() => props.active && selectedEntry.value?.live && agent.value && currentSession.value && !currentSession.value.archived
+const composerTarget = computed(() => props.active && selectedEntry.value?.live && agent.value && currentSession.value && !currentSession.value.archived && !currentSession.value.readOnly
+  && (!agent.value.services || agent.value.services.sendMessages === true)
   ? { key: JSON.stringify([selectedEntry.value?.node.id, agent.value.key, currentSessionId.value]), agent: agent.value, threadId: currentSessionId.value }
   : undefined);
 /** Remote sessions are sent through the owning computer, never through this Manager. */
@@ -326,12 +330,12 @@ async function readDevice(node: AgentNode, force: boolean): Promise<void> {
   deviceRequests.set(node.id, request);
   activityRequests.get(node.id)?.abort();
   deviceResults.delete(node.id);
-  deviceLoading.add(node.id); deviceErrors.delete(node.id);
+  deviceLoading.add(node.id); deviceErrors.delete(node.id); deviceReadIssues.delete(node.id);
   try {
     const client = clientFor(node);
     const pages: Promise<void>[] = [];
     const currentKeys = new Set<string>();
-    let failed = false;
+    const issues: { key: string; provider: string; message: string }[] = [];
     // Every endpoint is read in parallel; the first page that returns paints, and an endpoint
     // with no sessions simply contributes nothing.
     for await (const item of client.agentsStream(props.roleId, request.signal)) {
@@ -356,15 +360,17 @@ async function readDevice(node: AgentNode, force: boolean): Promise<void> {
         if (isNativeCodex(item)) void refreshDeviceActivity(node, request.signal);
       }, error => {
         if (request.signal.aborted) return;
-        failed = true;
+        const message = userFacingError(error);
+        issues.push({ key: item.key, provider: item.label || item.provider, message });
         if (!cached || previewAccessDenied((error as { status?: number })?.status)) { entries.delete(key); return; }
-        entries.set(key, { ...cached, node, agent: item, live: false, loading: false, error: userFacingError(error) });
+        entries.set(key, { ...cached, node, agent: item, live: false, loading: false, error: message });
       }));
     }
     await Promise.all(pages);
     if (!request.signal.aborted) {
       for (const [key, entry] of entries) if (entry.node.id === node.id && !currentKeys.has(key)) entries.delete(key);
-      deviceResults.set(node.id, failed ? 'partial' : currentKeys.size ? 'ready' : 'no-agents');
+      if (issues.length) deviceReadIssues.set(node.id, { title: node.name, items: issues.sort((a, b) => a.provider.localeCompare(b.provider)) });
+      deviceResults.set(node.id, issues.length ? 'partial' : currentKeys.size ? 'ready' : 'no-agents');
       storeOverview();
     }
   } catch (error) {
@@ -380,6 +386,12 @@ function expandDevice(id: string) {
   const node = nodes.value.find(item => item.id === id);
   if (node) void loadDevice(node);
 }
+watch(() => localSessionManifests.value.map(item => {
+  const services = item.capabilities.agentServices;
+  return services?.listSessions ? `${item.type}:${Object.keys(services).sort().join(',')}` : '';
+}).filter(Boolean).sort().join('|'), () => {
+  if (props.active) void loadDevice(nodes.value.find(node => node.kind === 'local') ?? localNode, true);
+});
 
 async function loadMore(entry: SessionEntry) {
   if (entry.loading || entry.nextOffset === null) return;
@@ -410,7 +422,7 @@ async function refreshAll() {
   deviceLoading.clear();
   for (const request of moreRequests.values()) request.abort();
   moreRequests.clear();
-  deviceResults.clear(); deviceErrors.clear();
+  deviceResults.clear(); deviceErrors.clear(); deviceReadIssues.clear();
   const selectedNode = selection.value?.entry.split(SEPARATOR, 1)[0];
   await Promise.all(nodes.value.filter(node => node.kind === 'local' || node.id === selectedNode || previouslyRead.has(node.id))
     .map(node => loadDevice(node, true)));
@@ -451,6 +463,10 @@ function toggle(id: string) {
 async function loadHistory(more = false) {
   const owner = agent.value, sessionId = currentSessionId.value, loadOlder = olderHistory.value, node = selectedEntry.value?.node;
   if (!owner || !sessionId || !node || !selectedEntry.value?.live || (more && (loadingHistory.value || !loadOlder))) return;
+  if (owner.services && owner.services.readMessageHistory !== true) {
+    historyError.value = '该 Agent 端尚未提供会话历史读取能力。';
+    return;
+  }
   historyRequest?.abort(); const request = new AbortController(); historyRequest = request;
   loadingHistory.value = true; historyError.value = '';
   try {
@@ -503,7 +519,7 @@ watch(() => [props.roleId, props.active], () => {
     for (const request of activityRequests.values()) request.abort();
     deviceRequests.clear(); deviceFlights.clear();
     deviceLoading.clear();
-    entries.clear(); deviceResults.clear(); deviceErrors.clear();
+    entries.clear(); deviceResults.clear(); deviceErrors.clear(); deviceReadIssues.clear();
     selection.value = undefined; events.value = []; members.value = [];
     loadedRole = props.roleId;
     directoryReady = false;
@@ -520,15 +536,14 @@ watch(() => [props.roleId, props.active], () => {
     void loadHistory();
   }
 }, { immediate: true });
-watch(() => [selection.value?.entry, selection.value?.taskId, selectedEntry.value?.live], () => {
-  memberRequest?.abort(); historyRequest?.abort();
+watch([() => selection.value?.entry, () => selection.value?.taskId, () => selectedEntry.value?.live], () => {
+  memberRequest?.abort();
   selectedMember.value = undefined; members.value = []; memberOffset.value = null; memberError.value = '';
-  events.value = []; olderHistory.value = null; historyError.value = ''; partialHistory.value = false; expanded.value = new Set();
 });
-watch(() => [membersOpen.value, selection.value?.taskId, selectedEntry.value?.live], () => {
-  if (membersOpen.value) void loadMembers();
-});
-watch(() => [selection.value?.entry, currentSessionId.value, selectedEntry.value?.live], () => {
+watch([() => props.active, membersVisible, () => selection.value?.entry, () => selection.value?.taskId, () => selectedEntry.value?.live, membersAvailable], () => {
+  if (props.active && membersVisible.value) void loadMembers();
+}, { flush: 'post' });
+watch([() => selection.value?.entry, currentSessionId, () => selectedEntry.value?.live], () => {
   historyRequest?.abort();
   events.value = []; olderHistory.value = null; historyError.value = ''; partialHistory.value = false; expanded.value = new Set();
   if (currentSessionId.value && selectedEntry.value?.live) void loadHistory();
@@ -549,13 +564,17 @@ onBeforeUnmount(() => {
     <HistoryConversationLayout :items="visibleItems" :devices="devices" :device-loading="deviceLoading" :device-status="deviceStatus"
       :compact="true" :project-preview-limit="5" reveal-selected :selected="selection ? selection.entry + '\u0000' + selection.taskId : ''"
       v-model:search="query" :loading="loadingTasks" :detail-open="Boolean(selected)" :has-details="membersAvailable&&Boolean(selected)"
-      details-title="子 Agent" v-model:info-open="membersOpen" @select="chooseRoot" @back="back" @expand-device="expandDevice">
+      details-title="子 Agent" v-model:info-open="membersOpen" @details-visible="membersVisible=$event" @select="chooseRoot" @back="back" @expand-device="expandDevice">
       <template #list-actions>
         <v-btn icon="mdi-refresh" variant="text" size="small" :loading="nodeLoading" :aria-label="t('刷新节点')" :title="t('刷新节点')" @click="nodeLoading || (loadNodes(), refreshAll())" />
       </template>
       <template #list-notice>
         <v-alert v-if="nodeError" type="warning" variant="tonal" density="compact" class="mx-2 mb-1">{{ nodeError }}</v-alert>
         <v-alert v-for="[deviceId, message] in [...deviceErrors]" :key="deviceId" type="error" variant="tonal" density="compact" class="mx-2 mb-1">{{ message }}</v-alert>
+        <details v-for="[deviceId, issue] in [...deviceReadIssues]" :key="deviceId" class="mx-2 mb-1 text-caption">
+          <summary>{{ t('部分 Agent 会话读取失败') }} · {{ issue.title }} ({{ issue.items.length }})</summary>
+          <ul class="pl-4"><li v-for="item in issue.items" :key="item.key"><strong>{{ item.provider }}</strong> · {{ item.message }}</li></ul>
+        </details>
         <v-alert v-if="taskError" type="error" variant="tonal" density="compact" class="mx-2 mb-1">{{ taskError }}</v-alert>
       </template>
       <template #list-footer>

@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { createHash, randomUUID } from "node:crypto";
 
 /**
  * Pure contract layer for the OpenHands adapter.
@@ -377,10 +378,6 @@ export function buildOpenHandsStartBody(input: Readonly<{
   };
 }
 
-export function newConversationId(): string {
-  return globalThis.crypto.randomUUID();
-}
-
 /** `{status:"ok"}` from `/alive` or `/health`. */
 export function parseOpenHandsAlive(status: number, payload: unknown): { healthy: boolean; detail: string } {
   if (status === 401 || status === 403) return { healthy: false, detail: "Agent Server 在线，但请求未通过鉴权（需要会话 API Key）。" };
@@ -490,21 +487,30 @@ export type OpenHandsDeliveryPlan = {
 /**
  * Decides which single native call a delivery makes.
  *
- * A bound id always addresses that conversation. Without one, an id already
- * reported to the Manager for a pending create is reused so a retry cannot open a
- * second conversation; only a genuinely new delivery generates a fresh UUID.
+ * An unbound request derives its UUID from its delivery ID. A replay can
+ * recover the same conversation after a restart, independent of other requests.
  */
 export function planOpenHandsDelivery(input: Readonly<{
   boundConversationId?: string;
-  pendingCreateId?: string;
+  deliveryId?: string;
   workspace?: string;
   baseUrl: string;
   generateId?: () => string;
 }>): OpenHandsDeliveryPlan {
   const bound = input.boundConversationId?.trim();
   if (bound) return { mode: "resume", conversationId: bound, baseUrl: input.baseUrl };
-  const pending = input.pendingCreateId?.trim();
-  const created = pending || (input.generateId ?? newConversationId)();
+  const deliveryId = input.deliveryId?.trim();
+  let created: string;
+  if (deliveryId) {
+    const namespace = Buffer.from("22e482bae21b4921b59ddd33ff787652", "hex");
+    const digest = createHash("sha1").update(namespace).update(deliveryId).digest().subarray(0, 16);
+    digest[6] = (digest[6]! & 0x0f) | 0x50;
+    digest[8] = (digest[8]! & 0x3f) | 0x80;
+    const hex = digest.toString("hex");
+    created = [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
+  } else {
+    created = (input.generateId ?? randomUUID)();
+  }
   return {
     mode: "create",
     conversationId: created,

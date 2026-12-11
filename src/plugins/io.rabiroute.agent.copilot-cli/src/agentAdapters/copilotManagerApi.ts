@@ -1,39 +1,8 @@
 import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import {spawn} from 'node:child_process';import {getTimeoutMs} from '@rabiroute/host-api/shared/timeoutSettings';
 import type {AgentManagerApiContext,AgentScanOptions,AgentScanResult,AgentScanSession,AgentSessionPage,AgentScanProject,AgentScanPerformanceOperation,CopilotSessionEntry,AstrbotSessionScan,AstrbotLoginTestRequest,MarvisOpenRequest} from '@rabiroute/host-api/agentAdapters/managerTypes';
 import {agentScanManifestFields,getRuntimeList,projectOptionsFromPaths,normalizeComparablePath,checkHttpEndpoint,collectAgentCwdOptions} from '@rabiroute/host-api/agentAdapters/managerScanShared';
-export function readCopilotSessions(): CopilotSessionEntry[] {
-  const copilotSessionStateDir = path.join(os.homedir(), ".copilot", "session-state");
-  const sessions: CopilotSessionEntry[] = [];
-  try {
-    for (const entry of fs.readdirSync(copilotSessionStateDir, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue;
-      const yamlPath = path.join(copilotSessionStateDir, entry.name, "workspace.yaml");
-      if (!fs.existsSync(yamlPath)) continue;
-      try {
-        const yamlContent = fs.readFileSync(yamlPath, "utf8");
-        const idMatch = yamlContent.match(/^id:\s*(.+)$/m);
-        const nameMatch = yamlContent.match(/^name:\s*(.+)$/m);
-        const cwdMatch = yamlContent.match(/^cwd:\s*(.+)$/m);
-        const userNamedMatch = yamlContent.match(/^user_named:\s*(.+)$/m);
-        const updatedMatch = yamlContent.match(/^updated_at:\s*(.+)$/m);
-        if (idMatch && nameMatch) {
-          sessions.push({
-            id: idMatch[1].trim(),
-            name: nameMatch[1].trim(),
-            cwd: cwdMatch?.[1].trim(),
-            userNamed: userNamedMatch?.[1].trim() === "true",
-            updatedAt: updatedMatch?.[1].trim()
-          });
-        }
-      } catch {
-        // skip malformed
-      }
-    }
-  } catch {
-    // dir not found
-  }
-  return sessions;
-}
+import { copilotSessionHome, readCopilotSessions } from "../copilotSessions.js";
+export { readCopilotSessions };
 export async function detectCopilotBins(resolveWingetCopilot?: () => string | null): Promise<string[]> {
   const { execFile } = await import("node:child_process");
   const { promisify } = await import("node:util");
@@ -150,7 +119,7 @@ export async function scanCopilotAgentAdapter(ctx:AgentManagerApiContext,options
  const runtimes=getRuntimeList(ctx),copilotSessions=ctx.copilotSessions??readCopilotSessions(),copilotBins=ctx.copilotBins??await detectCopilotBins(ctx.resolveWingetCopilot);
  const cwdOptions=ctx.cwdOptions??collectAgentCwdOptions(ctx.rootDir,runtimes,['copilotCwd'],copilotSessions),projects=ctx.projects??projectOptionsFromPaths(cwdOptions);
  const copilotScanSessions:AgentScanSession[]=copilotSessions.map(session=>({id:session.id,name:session.name,projectPath:session.cwd,updatedAt:session.updatedAt,userNamed:session.userNamed}));
- const copilotHome=process.env.COPILOT_HOME??path.join(os.homedir(),'.copilot'),copilotLoggedIn=readCopilotLoggedIn(copilotHome);
+ const copilotHome=copilotSessionHome(),copilotLoggedIn=readCopilotLoggedIn(copilotHome);
  return {agents:{copilotCli:{
       ...agentScanManifestFields("copilotCli",ctx.manifest),
       installed: copilotBins.length > 0,
@@ -164,7 +133,7 @@ export async function scanCopilotAgentAdapter(ctx:AgentManagerApiContext,options
       projects,
       sessions: copilotScanSessions,
       warnings: [
-        "尚未完成真实端到端烟测：需确认 --name 会复用同一会话，且连续两次注入不会新开线程。",
+        "已选会话按完整 ID 续接。只有名称的旧配置需要在当前工作目录中唯一匹配。",
         ...(copilotScanSessions.length === 0 ? ["未发现 Copilot session-state；会话下拉需要先运行过 Copilot CLI。"] : [])
       ]
     }},cwdOptions,threadNames:copilotSessions.map(s=>s.name),copilotBins,copilotSessions:copilotSessions.map(s=>({name:s.name,cwd:s.cwd,userNamed:s.userNamed}))};

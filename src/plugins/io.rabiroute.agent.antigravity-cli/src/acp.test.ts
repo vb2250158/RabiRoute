@@ -6,6 +6,7 @@ import { test, type TestContext } from "node:test";
 import { listSessions, runTurn, withAcp } from "./acp.js";
 import { applyWindowsProxy } from "./windowsProxy.js";
 import { parseAntigravityModels } from "./models.js";
+import { createAntigravityCliSessionOperations } from "./sessions.js";
 
 async function fixture(t: TestContext, behavior = "normal") {
   const cwd = await mkdtemp(path.join(os.tmpdir(), "rabi-acp-test-"));
@@ -26,7 +27,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   fs.appendFileSync('calls.jsonl', line + '\\n');
   switch (method) {
     case 'initialize': return send({ id, result: { protocolVersion: 1, authMethods: [{ id: 'gemini-api-key' }],
-      agentCapabilities: { sessionCapabilities: { list: {}, resume: {} } } } });
+      agentCapabilities: { loadSession: true, sessionCapabilities: { list: {}, resume: {} } } } });
     case 'authenticate': return send({ id, result: params.methodId === 'gemini-api-key' ? {} : null });
     case 'session/list': return send({ id, result: params.cursor
       ? { sessions: [{ sessionId: 'two', cwd: process.cwd() }] }
@@ -37,11 +38,20 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       return send({ id, result: { configOptions } });
     case 'session/resume': return params.sessionId === 'missing'
       ? send({ id, error: { code: -32002 } }) : send({ id, result: {} });
+    case 'session/load':
+      for (const [sessionId, sessionUpdate, text] of [
+        ['unrelated', 'user_message_chunk', 'ignore'],
+        [params.sessionId, 'user_message_chunk', 'original question'],
+        [params.sessionId, 'agent_message_chunk', 'original '],
+        [params.sessionId, 'agent_message_chunk', 'reply']
+      ]) send({ method: 'session/update', params: { sessionId, update: { sessionUpdate, content: { type: 'text', text } } } });
+      return send({ id, result: {} });
     case 'session/prompt':
       if (behavior === 'disconnect') return process.exit();
-      send({ id: 'approve', method: 'session/request_permission', params: { sessionId: params.sessionId } });
+      if (behavior !== 'no-permission') send({ id: 'approve', method: 'session/request_permission', params: { sessionId: params.sessionId } });
       send({ method: 'session/update', params: { sessionId: 'unrelated', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'wrong' } } } });
       send({ method: 'session/update', params: { sessionId: params.sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'reply' } } } });
+      if (behavior === 'no-permission') return send({ id, result: { stopReason: 'end_turn' } });
       global.turnId = id;
       return;
     default:
@@ -58,6 +68,35 @@ test("ACP discovery follows opaque cursors without creating or prompting a sessi
   const { options, calls } = await fixture(t);
   assert.deepEqual((await withAcp(options, listSessions)).map(session => session.sessionId), ["one", "two"]);
   assert.deepEqual((await calls()).map(call => call.method), ["initialize", "session/list", "session/list"]);
+});
+
+test("Agent Services load only the selected history and resume the same ACP session through the owner", async t => {
+  const { options, calls } = await fixture(t, "no-permission");
+  const operations = createAntigravityCliSessionOperations(new AbortController().signal, () => false, options);
+  const list = await operations["threads.list"]({ query: "two", limit: 10, offset: 0, allowedWorkspaces: [options.cwd] });
+  assert.deepEqual((list as { id: string }[]).map(row => row.id), ["two"]);
+  const history = await operations["threads.history"]({ sessionId: "two", limit: 1 }) as { entries: { record: { content: string } }[]; nextCursor: string };
+  assert.equal(history.entries[0].record.content, "original reply");
+  const older = await operations["threads.history"]({ sessionId: "two", limit: 1, cursor: history.nextCursor }) as typeof history;
+  assert.equal(older.entries[0].record.content, "original question");
+  await assert.rejects(async () => operations["threads.history"]({ sessionId: "one", cursor: history.nextCursor }), /cursor/);
+  assert.ok(!(await calls()).some(call => ["session/new", "session/prompt"].includes(call.method)));
+  const payload = { target: { sessionId: "two" }, prompt: "follow-up", executionOptions: { cwd: options.cwd } };
+  let checks = 0;
+  const sent = await operations["endpoint.execute"]({}, { nativeArgs: [payload, {}, () => { checks++; }] });
+  assert.equal((sent as { threadId: string }).threadId, "two");
+  assert.equal(checks, 2);
+  const requests = await calls();
+  assert.equal(requests.find(call => call.method === "session/resume").params.sessionId, "two");
+  assert.equal(requests.find(call => call.method === "session/prompt").params.sessionId, "two");
+  assert.ok(!requests.some(call => call.method === "session/new"));
+});
+
+test("Agent Services report when the native turn requested an unavailable approval", async t => {
+  const { options } = await fixture(t);
+  const operations = createAntigravityCliSessionOperations(new AbortController().signal, () => false, options);
+  await assert.rejects(async () => operations["threads.send"]({ threadId: "one", prompt: "follow-up" }),
+    { code: "AGENT_PERMISSION_REQUIRED", sessionId: "one" });
 });
 
 test("interactive turns retain the exact session ID and cancel client permission requests", async t => {

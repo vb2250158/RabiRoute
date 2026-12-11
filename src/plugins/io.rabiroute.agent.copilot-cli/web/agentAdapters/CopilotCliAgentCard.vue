@@ -122,21 +122,28 @@ function agentSessions(_type: AgentAdapterType): AgentScanSession[] {
   return agentScan.value.agents.copilotCli?.sessions ?? agentScan.value.copilotSessions.map(session => ({ name: session.name, projectPath: session.cwd, userNamed: session.userNamed }));
 }
 
-function sessionNamesFor(type: AgentAdapterType): string[] {
-  const selectedProject = currentAgentProject(type);
-  return [...new Set(agentSessions(type)
-    .filter(session => !selectedProject || !session.projectPath || samePath(session.projectPath, selectedProject))
-    .map(session => session.name))];
-}
+const copilotSessionItems = computed(() => {
+  const project = currentAgentProject("copilotCli");
+  const selectedId = gateway.value?.copilotSessionId;
+  return agentSessions("copilotCli").filter(session => session.id &&
+    (session.id === selectedId || !project || !session.projectPath || samePath(session.projectPath, project)))
+    .map(session => ({
+      value: session.id!,
+      title: session.name,
+      props: { subtitle: [session.projectPath, session.id].filter(Boolean).join(" · ") }
+    }));
+});
 
 function selectCopilotSession(value: unknown): void {
   if (!gateway.value) return;
-  gateway.value.copilotThreadName = String(value || "");
-  touch();
-  const selected = agentSessions("copilotCli").find(session => session.name === gateway.value?.copilotThreadName);
+  const id = typeof value === "string" ? value.trim() : "";
+  const selected = agentSessions("copilotCli").find(session => session.id === id);
+  gateway.value.copilotSessionId = id;
+  gateway.value.copilotThreadName = selected?.name ?? "";
   if (selected?.projectPath && !gateway.value.copilotCwd) {
     gateway.value.copilotCwd = selected.projectPath;
   }
+  touch();
 }
 
 onMounted(() => { void fetchCopilotStatus(); });
@@ -156,12 +163,18 @@ onMounted(() => { void fetchCopilotStatus(); });
                         <v-icon v-else-if="agentProjectItems('copilotCli').length === 0" icon="mdi-magnify" size="18" class="scan-btn" @click.stop="runAgentScan" title="扫描" />
                       </template>
                     </v-combobox>
-                    <v-combobox v-model="gateway.copilotThreadName" :items="sessionNamesFor('copilotCli')" label="会话线程名" placeholder="Rabi" hint="Copilot CLI session 名称（--name 参数）" persistent-hint @update:model-value="selectCopilotSession">
+                    <v-combobox :model-value="gateway.copilotSessionId" :items="copilotSessionItems" :return-object="false"
+                      label="Copilot CLI 会话" hint="选择已有会话，或输入完整会话 ID。留空后可新建。" persistent-hint clearable
+                      @update:model-value="selectCopilotSession">
                       <template #append-inner>
                         <v-progress-circular v-if="agentScan.loading" size="16" width="2" indeterminate />
-                        <v-icon v-else-if="sessionNamesFor('copilotCli').length === 0" icon="mdi-magnify" size="18" class="scan-btn" @click.stop="runAgentScan" title="扫描" />
+                        <v-icon v-else icon="mdi-magnify" size="18" class="scan-btn" @click.stop="runAgentScan" title="扫描" />
                       </template>
                     </v-combobox>
+                    <div v-if="!gateway.copilotSessionId && gateway.copilotThreadName" class="section-note">
+                      旧绑定按名称查找 · {{ gateway.copilotThreadName }}
+                      <v-btn size="small" variant="text" @click="selectCopilotSession('')">清空绑定</v-btn>
+                    </div>
                   </div><!-- 安装/登录操作区 --><div class="agent-action-bar mt-2">
                     <div class="agent-action-status">
                       <span v-if="copilotStatus === null" class="section-note">检测中…</span>

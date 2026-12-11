@@ -9,7 +9,7 @@
 本包的全部命令与路径结论来自 2026-12-09 在本机的只读实测，以及与官方文档的交叉核对：
 
 - OpenClaw 官方文档：<https://docs.openclaw.ai>
-  - `openclaw agent`（`--agent`、`--session-id`、`--message`、`--json`、`--timeout`）
+  - [网关 RPC](https://docs.openclaw.ai/cli/gateway/query)（`openclaw gateway call agent`、`--params`、`--expect-final`、`--json`、`--timeout`）
   - `openclaw sessions`（`--json`、`--all-agents`）
   - `openclaw gateway`（`--port`、`--auth`、`--bind`）
   - `openclaw devices`（`list`、`approve`、`reject`）

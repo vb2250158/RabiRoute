@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { acpProcessEnvironment } from "./windowsProxy.js";
+import type { NativeThreadMessageEntry } from "@rabiroute/host-api/agentAdapters/managerNativeOperations";
 
 export const cliAdapterType = "antigravityCli";
 export const cliDownload = "https://antigravity.google/docs/cli/tutorial/";
@@ -28,7 +29,7 @@ type Init = {
 type Message = {
   id?: number | string;
   method?: string;
-  params?: { sessionId?: string; update?: { sessionUpdate?: string; content?: { type?: string; text?: string } } };
+  params?: { sessionId?: string; update?: { sessionUpdate?: string; messageId?: string; content?: { type?: string; text?: string } } };
   result?: unknown;
   error?: { code?: number };
 };
@@ -74,7 +75,10 @@ async function selectModel(connection: Connection, sessionId: string, state: Ses
   await setOption(effort, value);
 }
 
-type AcpOptions = { cwd?: string; signal?: AbortSignal; useApiKey?: boolean; executable?: string; env?: NodeJS.ProcessEnv };
+export type AcpOptions = {
+  cwd?: string; signal?: AbortSignal; useApiKey?: boolean; executable?: string; env?: NodeJS.ProcessEnv;
+  onPermissionRequest?(): void;
+};
 
 export async function withAcp<T>(options: AcpOptions, run: (connection: Connection) => Promise<T>): Promise<T> {
   const sourceEnv = options.env ?? process.env;
@@ -129,6 +133,7 @@ export async function withAcp<T>(options: AcpOptions, run: (connection: Connecti
     if (message.method) {
       if (message.id != null) {
         // The CLI owns its tools. This client cancels requests requiring UI approval.
+        if (message.method === "session/request_permission") options.onPermissionRequest?.();
         const reply = message.method === "session/request_permission"
           ? { result: { outcome: { outcome: "cancelled" } } }
           : { error: { code: -32601, message: "Unsupported client method" } };
@@ -189,10 +194,45 @@ export async function listSessions(connection: Connection, cwd?: string): Promis
   return [...sessions.values()];
 }
 
-export async function runTurn(options: AcpOptions & { cwd: string; sessionId?: string; prompt: string; modelId?: string; assertCurrent?(): void }) {
+export async function readSessionMessages(options: AcpOptions & { cwd: string; sessionId: string }): Promise<NativeThreadMessageEntry[]> {
+  const { cwd, sessionId } = options;
+  return withAcp(options, async connection => {
+    if (!connection.init.agentCapabilities?.loadSession) throw new Error("此版本的 Antigravity ACP 未提供会话历史。");
+    const entries: NativeThreadMessageEntry[] = [];
+    let previousMessageId: string | undefined;
+    connection.onMessage(message => {
+      if (message.method !== "session/update" || message.params?.sessionId !== sessionId) return;
+      const update = message.params.update;
+      if (update?.content?.type !== "text" || !update.content.text) return;
+      const role = update.sessionUpdate === "user_message_chunk" ? "user"
+        : update.sessionUpdate === "agent_message_chunk" ? "assistant" : undefined;
+      if (!role) return;
+      const previous = entries.at(-1);
+      if (previous?.record.role === role && previousMessageId === update.messageId) {
+        previous.record.content += update.content.text;
+      } else {
+        entries.push({ sequence: entries.length + 1, record: { type: "message", role, content: update.content.text } });
+        previousMessageId = update.messageId;
+      }
+    });
+    const loaded = await connection.request<SessionConfig>("session/load", { cwd, sessionId, mcpServers: [] });
+    if (loaded?.sessionId && loaded.sessionId !== sessionId) throw new Error("Antigravity ACP 返回了不同的会话。");
+    return entries;
+  });
+}
+
+export async function runTurn(options: AcpOptions & {
+  cwd: string; sessionId?: string; prompt: string; modelId?: string;
+  assertCurrent?(): void; beforePrompt?(): void | Promise<void>; failOnPermissionRequest?: boolean;
+}) {
   const { cwd, prompt } = options;
   if (!path.isAbsolute(cwd) || !prompt.trim()) throw new Error("请选择工作目录并填写要发送的消息。");
-  return withAcp(options, async connection => {
+  let prompting = false;
+  let permissionRequested = false;
+  return withAcp({ ...options, onPermissionRequest: () => {
+    if (prompting) permissionRequested = true;
+    options.onPermissionRequest?.();
+  } }, async connection => {
     options.assertCurrent?.();
     const sessionOptions = { cwd, mcpServers: [] };
     let sessionId = options.sessionId;
@@ -202,6 +242,7 @@ export async function runTurn(options: AcpOptions & { cwd: string; sessionId?: s
       const method = capabilities?.sessionCapabilities?.resume ? "session/resume" : capabilities?.loadSession ? "session/load" : undefined;
       if (!method) throw new Error("此版本的 Antigravity ACP 无法继续现有会话。");
       state = await connection.request<SessionConfig>(method, { ...sessionOptions, sessionId });
+      if (state?.sessionId && state.sessionId !== sessionId) throw new Error("Antigravity ACP 返回了不同的会话。");
     } else {
       state = await connection.request<SessionConfig>("session/new", sessionOptions);
       sessionId = state?.sessionId;
@@ -216,15 +257,21 @@ export async function runTurn(options: AcpOptions & { cwd: string; sessionId?: s
         && typeof update.content.text === "string") output.push(update.content.text);
     });
     options.assertCurrent?.();
+    await options.beforePrompt?.();
+    prompting = true;
+    let result: { stopReason: string };
     try {
-      const result = await connection.request<{ stopReason: string }>("session/prompt", { sessionId, prompt: [{ type: "text", text: prompt }] });
+      result = await connection.request<{ stopReason: string }>("session/prompt", { sessionId, prompt: [{ type: "text", text: prompt }] });
       if (typeof result?.stopReason !== "string") throw new Error("Antigravity ACP returned no turn status.");
-      return { sessionId, text: output.join(""), stopReason: result.stopReason, ...(options.modelId ? { modelId: options.modelId } : {}) };
     } catch (error) {
       if (error instanceof AcpError) throw Object.assign(error, { sessionId });
       throw Object.assign(new Error(`Antigravity CLI 会话 ${sessionId} 的投递结果待确认。请在原会话检查后再重试。`), {
         code: "AGENT_DELIVERY_UNCONFIRMED", sessionId
       });
     }
+    if (permissionRequested && options.failOnPermissionRequest) {
+      throw Object.assign(new Error("Antigravity CLI 本轮需要权限确认，请在原会话查看。"), { sessionId, code: "AGENT_PERMISSION_REQUIRED" });
+    }
+    return { sessionId, text: output.join(""), stopReason: result.stopReason, ...(options.modelId ? { modelId: options.modelId } : {}) };
   });
 }

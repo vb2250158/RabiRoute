@@ -119,7 +119,7 @@ export function requestMessageAgentManager(
     let responseEnded = false;
     let socketClosed = false;
     let responseStatus = 0;
-    let responseBody: Record<string, any> = {};
+    let responseBody: Record<string, any> | undefined;
 
     const fail = (error: Error): void => {
       if (settled) return;
@@ -131,10 +131,17 @@ export function requestMessageAgentManager(
       if (settled || !responseEnded || !socketClosed) return;
       settled = true;
       clearTimeout(deadline);
-      if (responseStatus < 200 || responseStatus >= 300 || responseBody.code === -1) {
-        reject(Object.assign(new Error(String(responseBody.message || `Manager returned HTTP ${responseStatus}.`)), {
+      const unconfirmed = responseBody?.status === "delivery_unconfirmed"
+        || responseBody?.errorCode === PEER_NATIVE_DELIVERY_UNCONFIRMED
+        || responseBody?.errorCode === "AGENT_DELIVERY_UNCONFIRMED"
+        || (!responseBody && payload.action === "send" && responseStatus >= 200 && responseStatus < 300);
+      if (responseStatus < 200 || responseStatus >= 300 || !responseBody || responseBody.code === -1 || unconfirmed) {
+        reject(Object.assign(new Error(String(responseBody?.message || (responseBody
+          ? `Manager returned HTTP ${responseStatus}.`
+          : `Manager returned no structured receipt (HTTP ${responseStatus}).`))), {
           statusCode: responseStatus,
-          response: responseBody
+          response: responseBody,
+          ...(unconfirmed ? { code: "AGENT_DELIVERY_UNCONFIRMED" } : {})
         }));
         return;
       }
@@ -168,9 +175,10 @@ export function requestMessageAgentManager(
         if (settled) return;
         const text = Buffer.concat(chunks).toString("utf8");
         try {
-          responseBody = text ? JSON.parse(text) as Record<string, any> : {};
+          const parsed = text ? JSON.parse(text) : undefined;
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) responseBody = parsed;
         } catch {
-          responseBody = {};
+          // finish() reports an invalid response once the original socket closes.
         }
         responseEnded = true;
         finish();
@@ -731,6 +739,7 @@ export class MessageAgentPool {
         ]
       };
     });
+    let acceptedBatches = 0;
     try {
       const staged = routing.requirementId && routing.imageAttachments
         ? stageManagedMessageImages({
@@ -776,6 +785,7 @@ export class MessageAgentPool {
             reasoningEffort: this.options.reasoningEffort,
             imagePaths: batch.imagePaths
           });
+          acceptedBatches++;
           this.adoptResolvedWorker(allocation.worker, response);
           continue;
         }
@@ -814,7 +824,8 @@ export class MessageAgentPool {
             }
           }),
           recover: async (error) => {
-            if ((error as { code?: unknown })?.code !== PEER_NATIVE_DELIVERY_UNCONFIRMED
+            const errorCode = (error as { code?: unknown })?.code;
+            if (errorCode !== PEER_NATIVE_DELIVERY_UNCONFIRMED && errorCode !== "AGENT_DELIVERY_UNCONFIRMED"
               && !/timeout|timed out|aborted|connection closed|EPIPE/i.test(error instanceof Error ? error.message : String(error))) throw error;
             const readback = await this.request({ action: "read", agentAdapter: workerAgentAdapter(allocation.worker), threadId: allocation.worker.threadId, deliveryId: batch.deliveryId });
             const state = String(readback.delivery?.state || "uncertain");
@@ -824,12 +835,25 @@ export class MessageAgentPool {
             return { state: "uncertain", reason: "The target task could not authoritatively confirm this delivery; do not resend automatically." };
           }
         });
-        if (outcome.state !== "completed") throw new Error(outcome.reason);
+        if (outcome.state !== "completed") {
+          throw Object.assign(new Error(`${outcome.reason} Delivery ID ${outcome.deliveryId}.`), {
+            code: "AGENT_DELIVERY_UNCONFIRMED", deliveryId: outcome.deliveryId
+          });
+        }
+        acceptedBatches++;
         this.adoptResolvedWorker(allocation.worker, outcome.result as Record<string, any> | undefined);
       }
       if (allocation.shouldInitialize) allocation.worker.initializedAt = this.now().toISOString();
       this.persist();
       return structuredClone(allocation.worker);
+    } catch (error) {
+      if (acceptedBatches > 0 && (error as { code?: unknown })?.code !== "AGENT_DELIVERY_UNCONFIRMED") {
+        const message = error instanceof Error ? error.message : String(error);
+        throw Object.assign(new Error(`Message Agent accepted ${acceptedBatches} batch(es) on ${allocation.worker.threadId}. ${message}`, { cause: error }), {
+          code: "AGENT_DELIVERY_UNCONFIRMED"
+        });
+      }
+      throw error;
     } finally {
       this.reservedWorkerIds.delete(allocation.worker.threadId);
       if (allocation.shouldInitialize) this.initializingWorkerIds.delete(allocation.worker.threadId);

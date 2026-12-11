@@ -243,7 +243,7 @@ export type IflowSessionCandidate = {
   transcriptPath: string;
 };
 
-function contentToText(content: unknown): string {
+export function contentToText(content: unknown): string {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) {
     if (content && typeof content === "object") {

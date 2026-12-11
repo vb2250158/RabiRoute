@@ -2,6 +2,7 @@ import {agentNativeFunction,invokeScopedAgentManagerOperation,scopedAgentManager
 import {isDshSessionId} from './shared/dshSessionIdentity.js';
 import { renderAgentReplyParameters } from "./agentRequests/replyParameters.js";
 import { executeEndpointAgentDelivery, type EndpointDeliveryOptions, type PreparedEndpointDelivery, type EndpointDeliveryReceipt } from "./agentRequests/endpointDelivery.js";
+import { readNativeReceiptId } from "./agentRequests/nativeOwnerDelivery.js";
 import { agentDeliveryPromptHash } from "./agentRequests/store.js";
 export { executeEndpointOnOwner } from "./agentRequests/ownerExecution.js";
 import { AgentReplyStateError } from "./agentRequests/replyError.js";
@@ -92,6 +93,8 @@ export type AgentThreadRequest = {
   limit?: number;
   offset?: number;
   threadId?: string;
+  /** Optional exact parent for adapters with a native subagent index. */
+  parentThreadId?: string;
   /** Read the original provider's paged native history without changing the task. */
   history?: { cursor?: string; limit?: number };
   webChatAttachments?: import('./shared/agentWebChat.js').WebChatAttachment[];
@@ -139,6 +142,8 @@ export type AgentThreadSummary = {
   updatedAt?: string;
   cwd?: string;
   archived?: boolean;
+  parentThreadId?: string;
+  readOnly?: boolean;
 };
 
 /** Local images referenced by the first message when an owner's composer accepts text only. */
@@ -195,8 +200,9 @@ export type AgentThreadDriver = {
      * subcommand channel, which is neither the desktop IPC pipe nor a plain
      * HTTP session endpoint.
      */
-    transport: "desktop-ipc" | "http" | "agentapi";
+    transport: "desktop-ipc" | "http" | "agentapi" | "acp" | "process";
     acceptedBy?: string;
+    nativeReceiptId?: string;
     warning?: string;
   }>;
 };
@@ -709,7 +715,9 @@ function threadSummary(value: unknown): AgentThreadSummary | null {
     title: item.title,
     ...(typeof item.updatedAt === "string" ? { updatedAt: item.updatedAt } : {}),
     cwd: typeof item.cwd === "string" ? item.cwd : undefined,
-    archived: item.archived === true
+    archived: item.archived === true,
+    ...(typeof item.parentThreadId === "string" ? { parentThreadId: item.parentThreadId } : {}),
+    ...(item.readOnly === true ? { readOnly: true } : {})
   };
 }
 
@@ -1023,7 +1031,15 @@ async function executeAgentThreadRequest(
       : defaultListLimit;
     const requestedOffset = Number(request.offset ?? 0);
     const offset = Number.isFinite(requestedOffset) ? Math.max(0, Math.floor(requestedOffset)) : 0;
-    const page = await listThreadsForAdapter(
+    const parentThreadId = request.parentThreadId === undefined ? undefined : normalizeThreadId(request.parentThreadId, agentAdapter);
+    if (parentThreadId && scopedAgentManagerCapabilities(agentAdapter).agentServices?.viewSubagents !== true) {
+      throw new Error("This Agent provider does not publish a native subagent list.");
+    }
+    const page = parentThreadId
+      ? await invokeScopedAgentManagerOperation<AgentThreadSummary[]>(agentAdapter, "threads.members", {
+        parentThreadId, query, limit: limit + 1, offset, allowedWorkspaces: options.allowedWorkspaces
+      }, { assertCurrent: options.requestAuthority, signal: options.requestSignal })
+      : await listThreadsForAdapter(
       agentAdapter,
       query,
       limit + 1,
@@ -1384,7 +1400,7 @@ async function executeAgentThreadRequest(
     }
     let resolution: CodexSessionResolution<AgentThreadSummary>;
     try {
-      resolution = options.creationIntent ? { kind: "created", thread: await createThreadDurably(deliveryRequest, options, driver, title, cwd) } : await resolveCodexSession({
+      resolution = options.creationIntent ? { kind: "created", thread: await createThreadDurably(deliveryRequest, options, driver, title, cwd) } : await resolveCodexSession<AgentThreadSummary>({
         title,
         cwd,
         createIfMissing: true
@@ -1779,8 +1795,10 @@ async function executeAgentThreadRequest(
       if (model) delivery.model = model;
       if (reasoningEffort) delivery.reasoningEffort = reasoningEffort;
       if (imagePaths.length) delivery.imagePaths = imagePaths;
-      if (driver === defaultDriver && scopedAgentManagerCapabilities(targetAgentAdapter).sessionOperations) {
-        return invokeScopedAgentManagerOperation(targetAgentAdapter, "threads.send", delivery, {
+      const sessionOperations = scopedAgentManagerCapabilities(targetAgentAdapter).sessionOperations;
+      if (driver === defaultDriver && sessionOperations) {
+        const nativeDelivery = { ...delivery, cwd: sessionOperations.workspace === "none" ? request.cwd : delivery.cwd };
+        return invokeScopedAgentManagerOperation(targetAgentAdapter, "threads.send", nativeDelivery, {
           assertCurrent: options.requestAuthority, signal: options.requestSignal
         });
       }
@@ -1799,14 +1817,18 @@ async function executeAgentThreadRequest(
     let agentCommunication = await prepareAgentCommunication();
     let prompt = renderPrompt(agentCommunication);
     const unconfirmedResult = (error: unknown): AgentThreadRequestResult | undefined => {
-      if (!(error instanceof Error) || error.name !== "CodexDesktopDeliveryUnconfirmedError") return undefined;
+      if (!(error instanceof Error)) return undefined;
+      const code = "code" in error ? error.code : undefined;
+      if (error.name !== "CodexDesktopDeliveryUnconfirmedError" && code !== "AGENT_DELIVERY_UNCONFIRMED") return undefined;
+      const nativeReceiptId = readNativeReceiptId(error);
       return {
         statusCode: 202,
         data: {
           action, ok: false, status: "delivery_unconfirmed", threadId,
           delivery: {
             status: "unconfirmed", targetThreadId: threadId,
-            deliveryId: agentCommunication?.deliveryId ?? standaloneDeliveryId
+            deliveryId: agentCommunication?.deliveryId ?? standaloneDeliveryId,
+            ...(nativeReceiptId ? { nativeReceiptId } : {})
           },
           ...(agentCommunication ? { communication: {
             deliveryId: agentCommunication.deliveryId,
@@ -1872,6 +1894,7 @@ async function executeAgentThreadRequest(
     const acceptedReceipt = acceptedDelivery && typeof acceptedDelivery === "object"
       ? acceptedDelivery
       : undefined;
+    const nativeReceiptId = readNativeReceiptId(acceptedReceipt);
     const receiptAttribution = deliveryReceiptAttribution(targetAgentAdapter);
     let messageProcessingWarning: string | undefined;
     let agentRequestWarning: string | undefined;
@@ -1913,6 +1936,7 @@ async function executeAgentThreadRequest(
           acceptedBy: acceptedReceipt?.acceptedBy ?? receiptAttribution.acceptedBy,
           action: acceptedReceipt?.action ?? "accepted",
           transport: acceptedReceipt?.transport ?? receiptAttribution.transport,
+          ...(nativeReceiptId ? { nativeReceiptId } : {}),
           ...(acceptedReceipt ? { openedThread: acceptedReceipt.openedThread } : {}),
           ...(acceptedReceipt?.warning ? { warning: acceptedReceipt.warning } : {})
         },

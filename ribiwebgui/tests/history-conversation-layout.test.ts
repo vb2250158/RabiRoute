@@ -10,7 +10,7 @@ import type { PersonaChatReply } from '../../src/shared/personaChatHistory';
 import type { MessageContextRecord } from '../../src/messageContextStore';
 import { qqConfiguredRoute, qqConversationIdentity } from '../src/qqMessagePresentation';
 import { conversationListWidth, conversationPaneWidths, HISTORY_DEFAULT_WIDTH, HISTORY_DETAILS_WIDTH_KEY } from '../src/historyConversationLayout';
-import { agentNodeLabel, agentSessionProject, agentSessionMembersAvailable, agentSessionRunning } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionClient';
+import { agentNodeLabel, agentSessionProject, agentSessionMembersAvailable, agentSessionRunning, publishedSessionManifests } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionClient';
 import { peerManagerPath } from '../src/peerManagerTarget';
 
 test('adjacent Agent deliveries join by source task within five minutes on the same day', () => {
@@ -101,6 +101,7 @@ test('Agent session rows restore the timestamp when their own Desktop turn finis
   const cleanup: (() => void)[] = [];
   const events = new EventTarget();
   let closed = false;
+  let taskReads = 0;
   let finishPage!: (value: unknown) => void;
   const page = new Promise(resolve => { finishPage = resolve; });
   const scope = effectScope();
@@ -109,8 +110,9 @@ test('Agent session rows restore the timestamp when their own Desktop turn finis
     onBeforeUnmount: (fn: () => void) => cleanup.push(fn), useI18n: () => ({ t: (text: string) => text, locale: ref('zh') }),
     usePersonaService: () => ({ deviceId: '' }),
     managerEventSource: () => Object.assign(events, { close: () => { closed = true; } }),
-    createAgentSessionClient: () => ({ tasks: () => page }),
-    agentNodeLabel, agentSessionProject, agentSessionMembersAvailable, agentSessionRunning, peerManagerPath,
+    createAgentSessionClient: () => ({ tasks: () => { taskReads++; return page; } }),
+    pluginCatalogStore: { currentCatalog: () => null },
+    agentNodeLabel, agentSessionProject, agentSessionMembersAvailable, agentSessionRunning, peerManagerPath, publishedSessionManifests,
     deviceSystemIcon: () => ''
   }, 'entries,items,readTaskPage'))!;
   const node = { id: 'local', kind: 'local', name: 'Local', online: true };
@@ -129,12 +131,55 @@ test('Agent session rows restore the timestamp when their own Desktop turn finis
     notify('task', false);
     assert.equal(state.items.value[0].running, false);
     assert.equal(state.items.value[0].time, '2026-11-30T05:45:00Z');
+    assert.equal(taskReads, 1, 'Activity events update the existing row without querying sessions again');
   } finally {
     cleanup.forEach(close => close());
     scope.stop();
   }
   assert.ok(closed);
 });
+
+test('returning from a child through its original session row keeps the new history read active', async () => {
+  const scope = effectScope();
+  const reads: { id: string; signal: AbortSignal }[] = [];
+  const cleanup: (() => void)[] = [];
+  const state = scope.run(() => sfcSetup('PersonaAgentSessions', {
+    reactive, computed, ref, watch, defineProps: () => ({ roleId: 'fixture', active: false }),
+    onBeforeUnmount: (fn: () => void) => cleanup.push(fn), useI18n: () => ({ t: (text: string) => text }),
+    usePersonaService: () => ({ deviceId: '' }),
+    createAgentSessionClient: () => ({
+      history: (_agent: unknown, id: string, _cursor: unknown, signal: AbortSignal) => {
+        reads.push({ id, signal });
+        return new Promise(resolve => signal.addEventListener('abort', () => resolve({ events: [] }), { once: true }));
+      }
+    }),
+    latestAgentConversationPage: (_provider: string, read: (cursor: unknown, signal: AbortSignal) => Promise<unknown>, signal: AbortSignal) => read(undefined, signal),
+    pluginCatalogStore: { currentCatalog: () => null },
+    publishedSessionManifests, agentSessionMembersAvailable, peerManagerPath,
+    writeAgentSessionSelection() {}
+  }, 'entries,chooseRoot,chooseMember'))!;
+  const rootKey = ['local', 'crush', 'parent'].join('\u0000');
+  state.entries.set(['local', 'crush'].join('\u0000'), {
+    node: { id: 'local', kind: 'local', online: true },
+    agent: { key: 'crush', provider: 'crush' },
+    tasks: [{ id: 'parent' }],
+    live: true
+  });
+  try {
+    state.chooseRoot(rootKey);
+    await nextTick();
+    state.chooseMember({ id: 'child', readOnly: true });
+    await nextTick();
+    state.chooseRoot(rootKey);
+    await nextTick();
+    assert.deepEqual(reads.map(read => read.id), ['parent', 'child', 'parent']);
+    assert.deepEqual(reads.map(read => read.signal.aborted), [true, true, false]);
+  } finally {
+    cleanup.forEach(close => close());
+    scope.stop();
+  }
+});
+
 
 test('actual width key/drag handlers retain a wider preference at the visible maximum and release pointer ownership',()=>{
   const f=actualLayoutHandlers(),state=f.state;
@@ -155,12 +200,19 @@ test('actual width key/drag handlers retain a wider preference at the visible ma
 
 test('actual shared layout keeps controlled mobile list/info state during background key aliases',async()=>{
   const props=reactive({items:[],selected:'stored-key',search:'',detailOpen:false,infoOpen:true,hasDetails:true});
+  const detailsVisible=ref(false);
   const events:unknown[][]=[];const scope=effectScope();
   const state=scope.run(()=>sfcSetup('HistoryConversationLayout',{computed,ref,watch,defineProps:()=>props,
     defineEmits:()=>((...args:unknown[])=>{events.push(args);if(args[0]==='update:detailOpen')props.detailOpen=Boolean(args[1]);if(args[0]==='update:infoOpen')props.infoOpen=Boolean(args[1]);}),
-    useI18n:()=>({t:(x:string)=>x,locale:ref('en')}),useHistoryConversationLayout:()=>({width:ref(260),maximum:ref(420),dragging:ref(false),start(){},move(){},stop(){},key(){},reset(){}}),
+    useI18n:()=>({t:(x:string)=>x,locale:ref('en')}),useHistoryConversationLayout:()=>({width:ref(260),maximum:ref(420),detailsVisible,dragging:ref(false),start(){},move(){},stop(){},key(){},reset(){}}),
     historyConversationRows:()=>[], historyDeviceRows:()=>[], qqConversationTime:()=>''},'detailOpen,infoOpen,choose,back'))!;
   try {
+    assert.deepEqual(events.at(-1),['details-visible',true]);
+    props.infoOpen=false;await nextTick();
+    assert.deepEqual(events.at(-1),['details-visible',false]);
+    detailsVisible.value=true;await nextTick();
+    assert.deepEqual(events.at(-1),['details-visible',true]);
+    props.infoOpen=true;detailsVisible.value=false;await nextTick();
     props.selected='qq-live:key';await nextTick();assert.equal(state.detailOpen.value,false);assert.equal(state.infoOpen.value,true);
     assert.equal(events.some(row=>row[0]==='update:detailOpen'),false);
     state.choose('qq-live:key');assert.equal(state.detailOpen.value,true);
@@ -258,7 +310,7 @@ test('actual shared SFC binds the measured right width into its grid style',()=>
   const noop=()=>{};
   const state=scope.run(()=>sfcSetup('HistoryConversationLayout',{computed,ref,watch,defineProps:()=>({selected:'',hasDetails:true}),defineEmits:()=>noop,
     useI18n:()=>({t:(text:string)=>text,locale:ref('en')}),qqConversationTime:()=>'', historyConversationRows:()=>[], historyDeviceRows:()=>[],
-    useHistoryConversationLayout:()=>({width:ref(260),maximum:ref(420),detailsWidth,detailsMaximum:ref(420),dragging:ref(false),start:noop,move:noop,stop:noop,key:noop,reset:noop,
+    useHistoryConversationLayout:()=>({width:ref(260),maximum:ref(420),detailsVisible:ref(true),detailsWidth,detailsMaximum:ref(420),dragging:ref(false),start:noop,move:noop,stop:noop,key:noop,reset:noop,
       details:{dragging:ref(false),start:noop,move:noop,stop:noop,key:noop,reset:noop}})},'style'))!;
   try {assert.equal(state.style.value['--history-details-width'],'222px');detailsWidth.value=342;assert.equal(state.style.value['--history-details-width'],'342px');}
   finally{scope.stop();}

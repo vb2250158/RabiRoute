@@ -5,6 +5,8 @@ import { normalizeRouteAgentTargets, type RouteAgentTarget } from '@shared/route
 import { normalizeAgentInstanceBinding } from '@shared/agentInstance';
 import { postRouteAgentThreadAction } from '../../../../../ribiwebgui/src/routeAgentThreadClient';
 import { peerManagerPath } from '../../../../../ribiwebgui/src/peerManagerTarget';
+import { parseWebPluginCatalogResponse, type WebPluginCatalog } from '../../../../../ribiwebgui/src/pluginCatalogClient';
+import type { AgentAdapterCapabilities, AgentAdapterManifest } from '@shared/agentAdapterCapabilities';
 
 export type AgentNodeKind = 'local' | 'peer' | 'instance';
 /** One selectable session source, taken from the shared computer directory. */
@@ -16,8 +18,8 @@ export type AgentNode = {
   deviceId?: string; instanceId?: string; detail?: string; latencyMs?: number | null;
   agents?: ReadonlyArray<{ agentId: string; name: string; provider: string; enabled?: boolean; routeId?: string; workspace?: string }>;
 };
-export type PersonaSessionAgent = RouteAgentTarget & { key: string; dshBaseUrl?: string; routes: string[]; label?: string; nodeId?: string; nodeName?: string; nodeKind?: AgentNodeKind };
-export type PersonaAgentTask = { id: string; title: string; cwd?: string; updatedAt?: string; archived?: boolean; parentThreadId?:string; agentNickname?:string; agentRole?:string; preview?:string; previewUnavailable?:boolean; lastMessageTime?:string; active?:boolean; status?:{type?:string} };
+export type PersonaSessionAgent = RouteAgentTarget & { key: string; dshBaseUrl?: string; routes: string[]; label?: string; nodeId?: string; nodeName?: string; nodeKind?: AgentNodeKind; services?: AgentAdapterCapabilities['agentServices']; usesOwnerDirectory?: boolean };
+export type PersonaAgentTask = { id: string; title: string; cwd?: string; updatedAt?: string; archived?: boolean; readOnly?: boolean; parentThreadId?:string; agentNickname?:string; agentRole?:string; preview?:string; previewUnavailable?:boolean; lastMessageTime?:string; active?:boolean; status?:{type?:string} };
 
 /** Only the session owner can confirm a running turn. */
 export function agentSessionRunning(task: PersonaAgentTask): boolean {
@@ -25,16 +27,13 @@ export function agentSessionRunning(task: PersonaAgentTask): boolean {
 }
 
 export function agentSessionMembersAvailable(agent:PersonaSessionAgent|undefined):boolean {
-  return Boolean(agent?.provider === 'codex' && !agent.binding && (!agent.nodeKind || agent.nodeKind !== 'instance'));
+  return Boolean(agent?.services?.viewSubagents && agent.provider !== 'codex'
+    || agent?.provider === 'codex' && !agent.binding && agent.nodeKind !== 'instance');
 }
 
 /** Remote nodes keep the same session layout, so only genuinely executable providers become tabs. */
 export const remoteAgentProviders = ['codex', 'dsh', 'grokBot', 'workbuddy', 'antigravity', 'copilotCli'] as const;
-/**
- * Antigravity now answers threads.list from its own conversation index and threads.history
- * from its JSONL transcript, so it browses like the others. Copilot CLI still has no thread
- * operations at all and stays out.
- */
+/** Session owners recognized by older Managers that do not publish service capabilities. */
 export const historyCapableProviders = ['codex', 'dsh', 'grokBot', 'workbuddy', 'antigravity'] as const;
 /** One page covers a node's first screen; older sessions stay available through continuation. */
 export const SESSION_PAGE_SIZE = 30;
@@ -85,7 +84,30 @@ export function personaSessionAgents(routes: readonly GatewayDefinition[], roleI
   return [...agents.values()];
 }
 
-export type AgentSessionClientOptions = { node?: () => AgentNode | undefined; candidates?: () => readonly string[] };
+export type AgentSessionClientOptions = {
+  node?: () => AgentNode | undefined;
+  candidates?: () => readonly string[];
+  localManifests?: () => readonly AgentAdapterManifest[];
+};
+
+export function publishedSessionManifests(catalog: WebPluginCatalog | null): AgentAdapterManifest[] {
+  if (!catalog) return [];
+  const owners = new Map(catalog.plugins.filter(plugin => plugin.status === 'active').map(plugin => [plugin.instanceId, plugin]));
+  const manifests = catalog.contributions.flatMap(value => {
+    if (!value || typeof value !== 'object') return [];
+    const provider = value as { kind?: string; instanceId?: string; pluginId?: string; type?: string; capability?: string; manifest?: AgentAdapterManifest };
+    const owner = provider.instanceId && owners.get(provider.instanceId);
+    return provider.kind === 'agent-adapter' && owner && owner.pluginId === provider.pluginId && owner.manifest.id === provider.pluginId && provider.capability
+      && owner.manifest.capabilities.includes(provider.capability) && provider.manifest && provider.manifest.type === provider.type
+      ? [provider.manifest] : [];
+  });
+  return manifests.filter(manifest => manifests.filter(other => other.type === manifest.type).length === 1);
+}
+
+function sessionProviderDetails(manifest?: AgentAdapterManifest) {
+  return manifest ? { label: manifest.label, services: manifest.capabilities?.agentServices,
+    usesOwnerDirectory: manifest.capabilities?.sessionOperations?.workspace !== 'none' } : {};
+}
 
 export function createAgentSessionClient(request: typeof fetch, sourceDeviceId = '', options: AgentSessionClientOptions = {}) {
   const node = () => options.node?.();
@@ -210,25 +232,56 @@ export function createAgentSessionClient(request: typeof fetch, sourceDeviceId =
    * empty page, so the probe round is unnecessary: the first page read doubles as the probe
    * and the first paint, and one slow adapter never delays the others.
    */
-  function agentForProvider(current: AgentNode, provider: string): PersonaSessionAgent {
+  function agentForProvider(current: AgentNode, provider: string, manifest?: AgentAdapterManifest): PersonaSessionAgent {
     return { id: `${current.kind}:${current.id}:${provider}`, provider, key: `${current.id}:${provider}`, routes: [],
-      nodeId: current.id, nodeName: current.name, nodeKind: current.kind };
+      nodeId: current.id, nodeName: current.name, nodeKind: current.kind, ...sessionProviderDetails(manifest) };
   }
-  function providerCandidates(current: AgentNode): string[] {
+  async function providerCandidates(current: AgentNode, signal?: AbortSignal) {
     const known = historyCapableProviders as readonly string[];
-    // The local owner determines which catalogs have sessions while the Web shell registers its adapters.
-    if (current.kind === 'local') return [...known];
-    return [...new Set((options.candidates?.() ?? known).filter(provider => known.includes(provider)))];
+    let manifests = current.kind === 'local' ? options.localManifests?.() ?? [] : [];
+    if (current.kind === 'peer' && current.deviceId && options.localManifests) {
+      try {
+        const deadline = AbortSignal.timeout(PROBE_TIMEOUT_REMOTE_MS);
+        const response = await request(providerPath(current.deviceId, '/api/plugins/catalog?host=web'), {
+          signal: signal ? AbortSignal.any([signal, deadline]) : deadline
+        });
+        if (response.ok) manifests = publishedSessionManifests(parseWebPluginCatalogResponse(await response.json()));
+      } catch { signal?.throwIfAborted(); }
+    }
+    const available = new Map<string, AgentAdapterManifest | undefined>();
+    const fallback = current.kind === 'local' || options.localManifests ? known : (options.candidates?.() ?? known).filter(provider => known.includes(provider));
+    for (const provider of fallback) available.set(provider, undefined);
+    for (const manifest of manifests) {
+      const services = manifest.capabilities?.agentServices;
+      if (services?.listSessions === true) available.set(manifest.type, manifest);
+      else if (services) available.delete(manifest.type);
+    }
+    return available;
+  }
+  async function listedDeviceAgents(current: AgentNode, signal?: AbortSignal): Promise<PersonaSessionAgent[]> {
+    const listed = (current.agents ?? []).filter(agent => agent.enabled !== false && (current.deviceId || bindableInstanceAgent(agent.agentId)));
+    if (!listed.length) return [];
+    const available = (current.kind === 'local' || current.deviceId) && options.localManifests
+      ? await providerCandidates(current, signal) : new Map<string, AgentAdapterManifest>();
+    const agents = listed.map<PersonaSessionAgent>(agent => {
+      const provider = agent.provider === 'codex-desktop' ? 'codex' : agent.provider;
+      return { id: `${current.kind}:${current.id}:${agent.agentId}`, key: `${current.kind}:${current.id}:${agent.agentId}`,
+        provider, binding: current.kind === 'local' || current.deviceId ? undefined : { instanceId: current.instanceId || current.id, agentId: agent.agentId },
+        routes: [], nodeId: current.id, nodeName: current.name, nodeKind: current.kind,
+        label: agent.name, ...sessionProviderDetails(available.get(provider)) };
+    });
+    for (const [provider, manifest] of available) {
+      if (manifest && !agents.some(agent => agent.provider === provider)) agents.push(agentForProvider(current, provider, manifest));
+    }
+    return agents;
   }
   /** A blocking list of providers, for callers that need the whole set before rendering. */
   async function probeAgents(current: AgentNode, signal?: AbortSignal): Promise<PersonaSessionAgent[]> {
     const deviceId = current.kind === 'peer' ? current.deviceId || '' : '';
-    const providers = providerCandidates(current);
-    const available: string[] = [];
-    await Promise.all(providers.map(async provider => {
-      if (await providerHasSessions(deviceId, provider, signal)) available.push(provider);
-    }));
-    return providers.filter(provider => available.includes(provider)).map(provider => agentForProvider(current, provider));
+    const providers = await providerCandidates(current, signal);
+    const available = await Promise.all([...providers].map(async ([provider, services]) =>
+      await providerHasSessions(deviceId, provider, signal) ? [agentForProvider(current, provider, services)] : []));
+    return available.flat();
   }
   function instanceAgents(current: AgentNode): PersonaSessionAgent[] {
     const instanceId = current.instanceId || current.id;
@@ -252,19 +305,14 @@ export function createAgentSessionClient(request: typeof fetch, sourceDeviceId =
       if (!current) { for (const agent of await this.agents(_roleId, signal)) yield agent; return; }
       if (current.status === 'offline') return;
       if (current.kind === 'instance') { for (const agent of instanceAgents(current)) yield agent; return; }
-      const listed = (current.agents ?? []).filter(agent => agent.enabled !== false && (current.deviceId || bindableInstanceAgent(agent.agentId)));
+      const listed = await listedDeviceAgents(current, signal);
       if (listed.length) {
-        for (const agent of listed) yield {
-          id: `${current.kind}:${current.id}:${agent.agentId}`, key: `${current.kind}:${current.id}:${agent.agentId}`,
-          provider: agent.provider === 'codex-desktop' ? 'codex' : agent.provider,
-          binding: current.deviceId ? undefined : { instanceId: current.instanceId || current.id, agentId: agent.agentId },
-          routes: [], label: agent.name, nodeId: current.id, nodeName: current.name, nodeKind: current.kind
-        };
+        yield* listed;
         return;
       }
       // No probe round: every provider is offered at once, and the caller's first page read is
       // both the probe and the first paint. An adapter with nothing returns an empty page.
-      for (const provider of providerCandidates(current)) yield agentForProvider(current, provider);
+      for (const [provider, services] of await providerCandidates(current, signal)) yield agentForProvider(current, provider, services);
     },
     async agents(_roleId: string, signal?: AbortSignal) {
       const current = node();
@@ -280,15 +328,8 @@ export function createAgentSessionClient(request: typeof fetch, sourceDeviceId =
       // An offline computer keeps its row but reports no readable endpoints.
       if (current.status === 'offline') return [];
       if (current.kind === 'instance') return instanceAgents(current);
-      const listed = (current.agents ?? []).filter(agent => agent.enabled !== false && (current.deviceId || bindableInstanceAgent(agent.agentId)));
-      if (listed.length) {
-        return listed.map(agent => ({
-          id: `${current.kind}:${current.id}:${agent.agentId}`, key: `${current.kind}:${current.id}:${agent.agentId}`,
-          provider: agent.provider === 'codex-desktop' ? 'codex' : agent.provider,
-          binding: current.deviceId ? undefined : { instanceId: current.instanceId || current.id, agentId: agent.agentId },
-          routes: [], label: agent.name, nodeId: current.id, nodeName: current.name, nodeKind: current.kind
-        }));
-      }
+      const listed = await listedDeviceAgents(current, signal);
+      if (listed.length) return listed;
       return probeAgents(current, signal);
     },
     async tasks(agent: PersonaSessionAgent, query: string, offset = 0, signal?: AbortSignal, includeActivity = true) {
@@ -365,6 +406,11 @@ export function createAgentSessionClient(request: typeof fetch, sourceDeviceId =
     },
     async members(agent:PersonaSessionAgent,parentSessionId:string,offset=0,signal?:AbortSignal) {
       if (!agentSessionMembersAvailable(agent)) return {items:[] as PersonaAgentTask[],nextOffset:null};
+      if (agent.provider !== 'codex') {
+        const body = await execute(agent, { action: 'list', parentThreadId: parentSessionId, offset, limit: 50 }, signal);
+        if (!Array.isArray(body.threads)) throw new Error('子 Agent 列表读取失败。');
+        return { items: body.threads as PersonaAgentTask[], nextOffset: typeof body.nextOffset === 'number' ? body.nextOffset : null };
+      }
       const query = new URLSearchParams({parentSessionId,previews:'1',offset:String(offset),limit:'50'});
       const response = await request(targetPath(agent.binding?.ownerDeviceId, '/api/agent/providers/codex/sessions?'+query), {signal});
       const body = await response.json();

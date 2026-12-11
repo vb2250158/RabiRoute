@@ -75,6 +75,8 @@ test("a bound session without resume argv is refused, never replaced by a new se
     assert.ok(failure.repair.includes("qodercli --help"));
     return true;
   });
+  assert.throws(() => buildQoderInvocation({ ...base, resumeArgs: ["--continue"] }), { code: "QODER_RESUME_UNVERIFIED" });
+  assert.throws(() => buildQoderInvocation({ ...base, resumeArgs: ["--continue"], promptArgs: ["{sessionId}"] }), { code: "QODER_RESUME_UNVERIFIED" });
 });
 
 test("a bound session with resume argv addresses that exact session twice", () => {

@@ -1,6 +1,7 @@
 {
   "type": "kimiCli",
   "capability": "agent.adapter.kimi-cli@1",
+  "agentServices": { "listSessions": true, "readMessageHistory": true, "sendMessages": true },
   "manifest": {
     "type": "kimiCli",
     "label": "Kimi Code CLI",
@@ -13,7 +14,10 @@
       "name": "Kimi Code CLI",
       "required": true
     },
-    "capabilities": {}
+    "capabilities": {
+      "managedTasks": { "agentThreads": true },
+      "sessionOperations": {}
+    }
   },
   "sessionBinding": {
     "sessionId": "kimiSessionId",

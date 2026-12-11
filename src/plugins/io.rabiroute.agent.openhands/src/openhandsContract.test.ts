@@ -117,12 +117,17 @@ test("a create body refuses to guess the working directory", () => {
   assert.throws(() => buildOpenHandsStartBody({ conversationId: "", workspace: "C:\\x", message: "x" }), /会话 ID/);
 });
 
-test("delivery plans address the bound id and reuse a pending create id", () => {
+test("delivery plans keep bound targets and derive a stable create id per delivery", () => {
   const bound = planOpenHandsDelivery({ boundConversationId: " bound-id ", baseUrl: "http://x:1" });
   assert.deepEqual(bound, { mode: "resume", conversationId: "bound-id", baseUrl: "http://x:1" });
 
-  const pending = planOpenHandsDelivery({ pendingCreateId: "pending-id", workspace: " C:\\w ", baseUrl: "http://x:1", generateId: () => "fresh" });
-  assert.deepEqual(pending, { mode: "create", conversationId: "pending-id", workspace: "C:\\w", baseUrl: "http://x:1" });
+  const request = { deliveryId: "delivery-one", workspace: " C:\\w ", baseUrl: "http://x:1" };
+  const first = planOpenHandsDelivery(request);
+  assert.equal(first.mode, "create");
+  assert.equal(first.workspace, "C:\\w");
+  assert.match(first.conversationId, /^[\da-f]{8}-[\da-f]{4}-5[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/);
+  assert.deepEqual(planOpenHandsDelivery(request), first);
+  assert.notEqual(planOpenHandsDelivery({ ...request, deliveryId: "delivery-two" }).conversationId, first.conversationId);
 
   const fresh = planOpenHandsDelivery({ baseUrl: "http://x:1", generateId: () => "fresh" });
   assert.equal(fresh.conversationId, "fresh");

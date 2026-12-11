@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { deliverAmpMessage, type AmpDeliveryDeps, type AmpDeliveryOptions } from "./ampDelivery.js";
-import { ampThreadEntries, emptyAmpThreadLedger, recordAmpThreadDelivery } from "./ampThreads.js";
+import { ampThreadEntries, emptyAmpThreadLedger, recordAmpThreadDelivery, reserveAmpThread } from "./ampThreads.js";
 import type { AmpThreadEntry, AmpThreadLedger } from "./ampThreads.js";
 
 const THREAD_ID = "T-abc123-def456";
@@ -34,6 +34,10 @@ function harness(options: { created?: string; failExecuteTimes?: number; entries
       if (executions.length <= (options.failExecuteTimes ?? 0)) throw new Error("turn failed");
     },
     readEntries: async () => ampThreadEntries(state.ledger),
+    reserveThread: async record => {
+      events.push("reserve");
+      state.ledger = reserveAmpThread(state.ledger, record);
+    },
     recordDelivery: async record => {
       events.push("record");
       records.push({ threadId: record.threadId, deliveredAt: record.deliveredAt });
@@ -78,19 +82,21 @@ test("an unbound Route mints one thread, then the ledger keeps the next delivery
   assert.equal(second.threadId, "T-minted123");
   assert.equal(state.creates, 1, "a second delivery must not create another thread");
   assert.deepEqual(state.executions.map(item => item.threadId), ["T-minted123", "T-minted123"]);
-  assert.deepEqual(state.events.slice(0, 3), ["create", "record", "execute"], "the thread ID is persisted before the turn runs");
+  assert.deepEqual(state.events.slice(0, 4), ["create", "reserve", "execute", "record"]);
 });
 
 test("a failed first turn keeps the created thread so a retry does not create a second one", async () => {
   const state = harness({ created: "T-minted456", failExecuteTimes: 1 });
   await assert.rejects(() => deliverAmpMessage("first", options(state, {})), /turn failed/);
   assert.equal(state.creates, 1);
-  assert.equal(state.ledger.threads["T-minted456"]!.deliveries, 1);
+  assert.equal(state.ledger.threads["T-minted456"]!.deliveries, 0);
+  assert.equal(state.ledger.threads["T-minted456"]!.updatedAt, "");
 
   const retried = await deliverAmpMessage("retry", options(state, {}));
   assert.equal(retried.mode, "resume");
   assert.equal(retried.threadId, "T-minted456");
   assert.equal(state.creates, 1);
+  assert.equal(state.ledger.threads["T-minted456"]!.deliveries, 1);
 });
 
 test("a saved name resolves to the newest matching thread, and a tie stops with candidates", async () => {

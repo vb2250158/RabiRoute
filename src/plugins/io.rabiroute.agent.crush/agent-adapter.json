@@ -1,6 +1,7 @@
 {
   "type": "crush",
   "capability": "agent.adapter.crush@1",
+  "agentServices": { "listSessions": true, "readMessageHistory": true, "sendMessages": true, "viewSubagents": true },
   "initializationModes": {
     "manager": "independent",
     "gateway": "independent"
@@ -13,7 +14,10 @@
       "protocol": "process",
       "mode": "crush-cli-non-interactive"
     },
-    "capabilities": {}
+    "capabilities": {
+      "managedTasks": { "agentThreads": true },
+      "sessionOperations": {}
+    }
   },
   "sessionBinding": {
     "sessionId": "crushSessionId",

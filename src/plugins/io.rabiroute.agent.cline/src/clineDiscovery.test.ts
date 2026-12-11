@@ -108,12 +108,14 @@ test("扩展 + CLI：声明 experimental，能力为可投递/可列会话/可�
 test("stub 降级：包内 manifest 为 experimental，运行时降级为 stub 并可逐项核对", () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(packageRoot, "agent-adapter.json"), "utf8")) as {
     manifest: { maturity: string; capabilities: Record<string, unknown>; transport: { protocol: string; mode: string } };
+    agentServices: Record<string, boolean>;
     sessionBinding: Record<string, string>;
   };
   assert.equal(manifest.manifest.maturity, "experimental");
   assert.equal(manifest.manifest.transport.protocol, "process");
   assert.equal(manifest.manifest.transport.mode, "cline-cli-headless");
-  assert.deepEqual(manifest.manifest.capabilities, {});
+  assert.deepEqual(manifest.manifest.capabilities, { sessionOperations: {}, managedTasks: { agentThreads: true } });
+  assert.deepEqual(manifest.agentServices, { listSessions: true, readMessageHistory: true, sendMessages: true });
   // Cline really can continue a saved session, so the binding fields must exist.
   assert.deepEqual(manifest.sessionBinding, {
     sessionId: "clineSessionId",

@@ -10,19 +10,9 @@ Kiro is AWS's agentic IDE (spec-driven development); the CLI is the terminal ent
 
 `experimental`.
 
-Measured on this machine (Windows 11 `10.0.26200`, PowerShell `7.7.0`):
+Agent Sessions uses `kiro-cli acp` to discover native sessions, read replayed conversation history, and send text to an existing session. The running server must advertise those capabilities, as CLI V3 does. The native `session/prompt` response confirms delivery. After a disconnect, check the original session. The protocol path is covered by isolated process tests. Live delivery requires a signed-in Kiro CLI test session. [Kiro ACP migration documentation](https://kiro.dev/docs/cli/v3/acp-migration/)
 
-| Probe | Result |
-| --- | --- |
-| `Get-Command kiro` / `Get-Command kiro-cli` | neither exists |
-| `where.exe kiro-cli` | `Could not find files for the given pattern(s).` |
-| `%USERPROFILE%\.kiro` | does not exist |
-| `%LOCALAPPDATA%\Kiro`, `C:\Program Files\Kiro` (IDE) | neither exists |
-| `KIRO_API_KEY` | not set |
-
-There is no real CLI on this machine, so **install detection, sign-in detection, session reuse and real delivery are all unverified end to end**. The level can only be `experimental`.
-
-Verified with injected probes (no real CLI spawned): headless argument construction, `stream-json` and `runError` parsing, session target resolution (saved ID wins / dead ID recovery / tie ambiguity / zero-match create), ledger read-write, exit-code 3/4 and text-based failure classification, and the IDE/CLI split in scan plus its warnings. 30 `node --test` cases.
+ACP starts with Kiro's existing CLI settings. Starting V3 ACP can upgrade eligible legacy agent configurations in Kiro CLI 3.6 and later. Kiro applies its own `chat.enableAutoAgentUpgrade` setting. [Kiro ACP startup documentation](https://kiro.dev/docs/cli/acp/)
 
 ## Verified official contract
 
@@ -89,10 +79,10 @@ The delivery commit point resolves in this order; everything is lookup-only unti
 
 1. The saved `KIRO_SESSION_ID` / route field `kiroSessionId`: a well-formed value (UUID or `sess_…`) is resumed with `--resume-id`. **Session name, title and timestamps can never invalidate a valid ID.**
 2. The ledger entry for the same normalized working directory.
-3. A configured session name with a missing/dead ID runs one bounded (15 s default) `kiro-cli chat --list-sessions` in that directory and reuses a same-name match, writing it back to the ledger.
+3. A configured session name with no saved ID runs one bounded (15 s default) `kiro-cli chat --list-sessions` in that directory and reuses a same-name match, writing it back to the ledger.
 4. Zero matches: start a new session without `--resume-id`, then read the real ID from `stream-json` / the exit hint and persist it.
 
-If a `--resume-id` session no longer exists, the failure is classified as a dead session: **create one new session, deliver once, persist the new ID and return a warning**. It never retries a dead ID repeatedly and never binds a different same-name session.
+If a `--resume-id` session no longer exists, keep the original ID and report the missing session. Choose a session before submitting again.
 
 Scan, refresh, typing, blur, save and health polling never create a session.
 
@@ -102,7 +92,7 @@ Scan, refresh, typing, blur, save and health polling never create a session.
 | --- | --- | --- |
 | `not-installed` | `kiro-cli` not found | install Kiro CLI (Windows 11 + PowerShell) |
 | `not-logged-in` | text matches signed-out/expired credentials | `kiro-cli login`, or set `KIRO_API_KEY` |
-| `session-not-found` | session missing or unresolvable | already rebuilt once; otherwise pick another session |
+| `session-not-found` | session missing or unresolvable | pick a session |
 | `session-busy` | `Session is active in another process` | exit that session in the owning terminal first |
 | `agent-not-found` | exit code 4 (`--agent` missing) | check `.kiro/agents/<name>` |
 | `mode-unavailable` | exit code 4 (mode not offered) | set the session mode back to default |

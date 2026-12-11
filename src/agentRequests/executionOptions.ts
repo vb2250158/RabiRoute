@@ -4,6 +4,7 @@ import type { AgentThreadRequest, AgentThreadRequestOptions } from "../agentThre
 import type { CodexDesktopReasoningEffort } from "../agentAdapters/codexContracts.js";
 import type { CodexTurnSandbox } from "../agentAdapters/codexContracts.js";
 import { normalizeLocalDeliveryImages, snapshotLocalDeliveryImages, type LocalDeliveryImage } from "./localDeliveryImages.js";
+import { agentSessionUsesOwnerDirectory } from "../agentAdapters/managerInvocation.js";
 
 /** Immutable per-delivery snapshot; owner identity and live permissions are separate. */
 export type EndpointExecutionOptions = {
@@ -107,7 +108,8 @@ export function resolveEndpointExecutionOptions(request: AgentThreadRequest, own
   const explicitModel = request.model !== undefined;
   const model = explicitModel ? request.model : request.agentAdapter === "codex" ? defaults?.model : undefined;
   const reasoningEffort = request.reasoningEffort ?? (!explicitModel && request.agentAdapter === "codex" ? defaults?.reasoningEffort : undefined);
-  const options = normalizeEndpointExecutionOptions({ cwd: request.cwd ?? ownerWorkspace,
+  const usesOwnerDirectory = agentSessionUsesOwnerDirectory(request.agentAdapter);
+  const options = normalizeEndpointExecutionOptions({ cwd: request.cwd ?? (usesOwnerDirectory ? ownerWorkspace : undefined),
     ...(request.imagePaths?.length ? { localImages: snapshotLocalDeliveryImages(request.imagePaths) } : {}),
     ...(model !== undefined ? { model } : {}), ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
     ...(request.sandbox !== undefined ? { sandbox: request.sandbox } : {}),
@@ -115,7 +117,7 @@ export function resolveEndpointExecutionOptions(request: AgentThreadRequest, own
     ...(codexDeliveryMode !== undefined ? { codexDeliveryMode } : {}),
     ...(workbuddyDeliveryMode !== undefined ? { workbuddyDeliveryMode } : {}),
     ...(request.agentAdapter === "dsh" && request.dshBaseUrl?.trim() ? { dshBaseUrl: request.dshBaseUrl } : {}) });
-  if (!options.cwd) throw new Error("This PC endpoint requires its actual owner execution directory.");
+  if (usesOwnerDirectory && !options.cwd) throw new Error("This PC endpoint requires its actual owner execution directory.");
   if (request.agentAdapter !== "codex" && (options.model !== undefined || options.reasoningEffort !== undefined || options.sandbox !== undefined)) {
     throw new Error("This endpoint provider cannot apply model, reasoningEffort or sandbox through the prepared delivery contract.");
   }

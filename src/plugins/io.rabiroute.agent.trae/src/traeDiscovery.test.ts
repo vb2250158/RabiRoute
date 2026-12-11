@@ -43,7 +43,7 @@ test("未安装：扫描结构完整，能力降级为 stub 且不伪造任何�
   assert.equal(environment.capabilities.ideIsViewEntryOnly, true);
   assert.ok(environment.warnings.some(warning => warning.includes("未检测到 TraeCode CLI")));
   assert.ok(environment.warnings.some(warning => warning.includes("没有可编程投递入口")));
-  assert.ok(environment.warnings.some(warning => warning.includes("没有公开的 `--resume`")));
+  assert.ok(environment.warnings.some(warning => warning.includes("traecli acp serve")));
   assert.equal(environment.traeHome, "C:\\Users\\tester\\.trae");
   assert.equal(environment.configPath, "C:\\Users\\tester\\.trae\\traecli.toml");
   assert.equal(environment.stateDir, stateDir);
@@ -91,7 +91,7 @@ test("IDE + CLI：以安装目录原生可执行文件投递，声明 experiment
   assert.equal(environment.capabilities.ideIsViewEntryOnly, true);
   assert.deepEqual([...environment.projectPaths], ["C:\\work\\repo-a", "C:\\work\\route"]);
   assert.ok(environment.warnings.every(warning => !warning.includes("未检测到 TraeCode CLI")));
-  assert.ok(environment.warnings.some(warning => warning.includes("没有公开的 `--resume`")));
+  assert.ok(environment.warnings.some(warning => warning.includes("traecli acp serve")));
 });
 
 /** Path 4: the honest degradation rule — package maturity stays experimental, runtime drops to stub. */
@@ -101,7 +101,7 @@ test("stub 降级：包内 manifest 为 experimental，但运行时能力降级�
     sessionBinding: Record<string, string>;
   };
   assert.equal(manifest.manifest.maturity, "experimental");
-  assert.deepEqual(manifest.manifest.capabilities, {});
+  assert.deepEqual(manifest.manifest.capabilities, { sessionOperations: {}, managedTasks: { agentThreads: true } });
   assert.deepEqual(manifest.sessionBinding, {});
 
   const degraded = build({ ideExecutables: ["C:\\Program Files\\Trae\\TRAE.exe"] });

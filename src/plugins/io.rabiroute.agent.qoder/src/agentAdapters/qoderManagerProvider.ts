@@ -2,11 +2,13 @@ import { commonManagerOperations, createAgentScanOperations, type AgentOwnedMana
 import type { AgentManagerImplementationOptions } from "@rabiroute/host-api/manager/agentManagerHostPorts";
 import type { AgentManagerDescriptor } from "@rabiroute/host-api/manager/agentManagerProviders";
 import { getQoderStatus } from "./qoderManagerApi.js";
+import { createQoderNativeThreads } from "../qoderNativeThreads.js";
 
 export function createManager(options: AgentManagerImplementationOptions, descriptor: AgentManagerDescriptor, signal: AbortSignal): AgentOwnedManager {
   return {
     operations: {
       ...commonManagerOperations(options, descriptor, signal),
+      ...createQoderNativeThreads(signal),
       status: () => getQoderStatus()
     },
     apiOperations: invoke => createAgentScanOperations(

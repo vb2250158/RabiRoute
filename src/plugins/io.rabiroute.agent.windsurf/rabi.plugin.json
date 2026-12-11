@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "io.rabiroute.agent.windsurf",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "displayName": "Windsurf",
   "description": "为 Windsurf 的 Cascade 准备消息：写出 prompt 文件、放进剪贴板并打开 IDE，由你手动接力。",
   "icon": "mdi-waves",

@@ -55,18 +55,24 @@ With an IDE but no CLI, the scan states plainly that the IDE is installed but th
 
 ## Sessions and projects
 
+Agent Sessions reads the original distribution's transcript for each session ID, working directory, and message history. Sending through this page starts the matching Qoder CLI with `--resume <ID> --print` and passes the message over standard input. It confirms delivery when the CLI returns a successful result for that session. Saved transcripts are readable on their own. Sending requires the matching CLI installation. [Qoder CLI options](https://docs.qoder.com/cli/cli-reference) · [Qoder output reference](https://docs.qoder.com/cli/sdk/references-typescript)
+
+Subagent conversations are read from the owning session's native storage and are read-only. Send follow-up messages to the parent session. [Qoder SDK session management](https://docs.qoder.com/cli/sdk/references-typescript#session-management-functions)
+
+The route settings page keeps the following discovery behavior.
+
 - Sessions come from `logs/sessions/<project key>/<session id>/segments/*.jsonl`. The `session.config.loaded` record inside each segment carries `project_root`, the working directory Qoder actually resolved.
 - Qoder exposes no user-visible session title, so the dropdown shows "project directory name · short session id"; the full opaque session id and its distribution are stored in the route.
 - `projects/<project key>/` only holds project memory and possibly one `<session id>.jsonl` transcript. It contributes project candidates, never the sole source of sessions.
 - A project key is a path with both `:` and `\` collapsed into `-`, which is not injective. It is decoded only when no session log exists, and the scan warns about it.
 
-## Session resume arguments
+## Route session resume arguments
 
 Delivery is addressed by session, but **the Qoder CLI's concrete resume flag is unverified on this machine** (no `qodercli` is installed, so `qodercli --help` cannot be run). This package does not guess a flag name:
 
 - With no bound session, the message is passed as a positional argument.
 - With a bound session and no configured resume arguments, delivery **fails** with the next step instead of silently opening a new session.
-- Configure it with the route field `qoderResumeArgs` (environment `QODER_RESUME_ARGS`). JSON array or shell-like text; `{sessionId}` / `{prompt}` / `{cwd}` are expanded. For example, after confirming `--resume`, set `["--resume","{sessionId}"]`.
+- Configure it with `qoderResumeArgs` (`QODER_RESUME_ARGS`) as a JSON array or shell-like text. A bound route requires `{sessionId}` in the resume arguments so the CLI receives the full session ID. After confirming `--resume` in the installed CLI, set `["--resume","{sessionId}"]`.
 - `QODER_PROMPT_ARGS` changes the prompt shape; it defaults to `["{prompt}"]`.
 
 Confirm on a machine that has the CLI:
@@ -87,7 +93,7 @@ There is exactly one real path: start that build's CLI in the selected working d
 | `QODER_CLI_MISSING` | Data directory but no CLI | Install that build's command line |
 | `QODER_CLI_NOT_SIGNED_IN` | No readable login state | Start Qoder and sign in, or run CLI login |
 | `QODER_WORKSPACE_MISSING` | No working directory | Pick a project directory in the route |
-| `QODER_RESUME_UNVERIFIED` | Session bound, no resume arguments | Confirm with `--help`, then set `qoderResumeArgs` |
+| `QODER_RESUME_UNVERIFIED` | Bound session with no `{sessionId}` in the resume arguments | Confirm with `--help`, then set `qoderResumeArgs` |
 | `QODER_PROMPT_UNWRITABLE` | Prompt file cannot be written | Check disk space and data directory permissions |
 | `QODER_SPAWN_FAILED` | Process could not start | Check `qoderCliBin` |
 | `QODER_TIMEOUT` | Timed out, process tree terminated | Inspect the session before retrying |

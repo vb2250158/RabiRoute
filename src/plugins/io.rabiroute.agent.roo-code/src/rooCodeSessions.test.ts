@@ -116,9 +116,8 @@ test("resolver：非 UUID 的保存值报告 invalid-id，不静默新建任务"
   assert.deepEqual(target, { mode: "invalid-id", sessionId: "rabi-1" });
 });
 
-test("resolver：ID 失效时按名称 + workspace 取唯一最新", () => {
+test("resolver：未设置 ID 时按名称 + workspace 取唯一最新", () => {
   const target = resolveRooCodeSessionTarget({
-    savedId: "018f7fc8-7c96-7f7c-98aa-2ec4ff7f6d80",
     savedName: "任务一",
     workspace: "C:\\work\\repo-a",
     records: [
@@ -140,9 +139,10 @@ test("resolver：最新时间并列时报告 ambiguous，不按数组顺序猜",
   if (target.mode === "ambiguous") assert.deepEqual([...target.candidates], [UUID_A, UUID_B]);
 });
 
-test("resolver：零匹配返回 create，并区分归档 ID 与无 ID", () => {
-  assert.deepEqual(resolveRooCodeSessionTarget({ savedId: UUID_A, savedName: "任务一", records: [] }), { mode: "create", reason: "archived-id" });
-  assert.deepEqual(resolveRooCodeSessionTarget({ records: [] }), { mode: "create", reason: "no-id" });
+test("resolver：保留完整 ID，只有空目标才创建", () => {
+  assert.deepEqual(resolveRooCodeSessionTarget({ savedId: UUID_A, savedName: "任务一", records: [] }), { mode: "resume", sessionId: UUID_A, reason: "id" });
+  assert.deepEqual(resolveRooCodeSessionTarget({ savedName: "任务一", records: [] }), { mode: "not-found", name: "任务一" });
+  assert.deepEqual(resolveRooCodeSessionTarget({ records: [] }), { mode: "create" });
 });
 
 test("resolver：workspace 不一致时不会把别的项目会话当目标", () => {
@@ -151,5 +151,5 @@ test("resolver：workspace 不一致时不会把别的项目会话当目标", ()
     workspace: "C:\\work\\repo-b",
     records: [record(UUID_A, { name: "任务一", workspace: "C:\\work\\repo-a" })]
   });
-  assert.equal(target.mode, "create");
+  assert.equal(target.mode, "not-found");
 });

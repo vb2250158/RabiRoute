@@ -3,6 +3,7 @@ import type { AgentManagerImplementationOptions } from "@rabiroute/host-api/mana
 import type { AgentManagerDescriptor } from "@rabiroute/host-api/manager/agentManagerProviders";
 import { createZedControlOperations } from "../manager/zedControlOperations.js";
 import { getZedStatus, openZedEditor } from "../manager/zedControlService.js";
+import { createZedNativeThreads } from "../zedNativeThreads.js";
 
 export function createManager(
   options: AgentManagerImplementationOptions,
@@ -12,6 +13,7 @@ export function createManager(
   return {
     operations: {
       ...commonManagerOperations(options, descriptor, signal),
+      ...createZedNativeThreads(),
       status: () => getZedStatus(options.host.rootDir),
       open: payload => openZedEditor((payload ?? {}) as { executable?: string; workspace?: string })
     },

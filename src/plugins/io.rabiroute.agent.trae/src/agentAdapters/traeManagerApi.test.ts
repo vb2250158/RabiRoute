@@ -77,7 +77,7 @@ test("扫描结构：无会话、能力字段与真实可做的一致", async t 
   assert.equal(agent.trae.capabilities.canResumeSession, false);
   assert.equal(agent.trae.capabilities.runtimeMaturity, "experimental");
   assert.ok(agent.installCandidates?.some(candidate => candidate.url === TRAE_INSTALL_DOC_URL));
-  assert.ok(agent.warnings?.some(warning => warning.includes("没有公开的 `--resume`")));
+  assert.ok(agent.warnings?.some(warning => warning.includes("traecli acp serve")));
   assert.ok(agent.warnings?.some(warning => warning.includes("本适配器尚未在本机完成真实端到端烟测")));
   // The Route workspace is the only project surface, even though no session exists.
   assert.ok(scan.cwdOptions.includes(project));

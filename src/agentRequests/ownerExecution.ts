@@ -6,7 +6,7 @@ import type { AgentThreadRequestOptions } from "../agentThreads.js";
 import { verifyLocalDeliveryImages } from "./localDeliveryImages.js";
 import { EndpointDeliveryNotSentError } from "./deliveryFailure.js";
 import { agentAdapterSupportsManagedTaskFeature } from "../shared/agentAdapterCapabilities.js";
-import { invokeScopedAgentManagerOperation, withAgentManagerInvocation } from "../agentAdapters/managerInvocation.js";
+import { agentSessionUsesOwnerDirectory, invokeScopedAgentManagerOperation, withAgentManagerInvocation } from "../agentAdapters/managerInvocation.js";
 
 /** A concrete host directory is execution context, never a configured-workspace grant. */
 export function assertEndpointOwnerDirectory(cwd: string | undefined): asserts cwd is string {
@@ -31,10 +31,10 @@ export async function executeEndpointOnOwner(
   options: Pick<AgentThreadRequestOptions, "dshBaseUrl" | "invokeAgentOperation" | "getProviders" | "requestSignal"> & { allowedWorkspaces?: string[] },
   assertAuthorized: () => void | Promise<void>,
   transport?: EndpointOwnerTransport
-): Promise<{ threadId: string; action: string; transport: string }> {
+): Promise<{ threadId: string; action: string; transport: string; nativeReceiptId?: string }> {
   await assertAuthorized();
   // The exact local Codex Desktop owner resolves its execution directory in its own context.
-  if (delivery.target.kind !== "local" || delivery.target.provider !== "codex") {
+  if (agentSessionUsesOwnerDirectory(delivery.target.provider) && (delivery.target.kind !== "local" || delivery.target.provider !== "codex")) {
     try { assertEndpointOwnerDirectory(delivery.executionOptions.cwd); }
     catch (error) { throw new EndpointDeliveryNotSentError(error); }
   }
@@ -45,7 +45,7 @@ export async function executeEndpointOnOwner(
       verifyLocalDeliveryImages(delivery.executionOptions.localImages);
     } catch (error) { throw new EndpointDeliveryNotSentError(error); }
   }
-  const execute = () => invokeScopedAgentManagerOperation<{ threadId: string; action: string; transport: string }>(
+  const execute = () => invokeScopedAgentManagerOperation<{ threadId: string; action: string; transport: string; nativeReceiptId?: string }>(
     delivery.target.provider, "endpoint.execute", { delivery }, { signal: options.requestSignal, nativeArgs: [delivery, options, assertAuthorized, transport] }
   );
   return options.invokeAgentOperation ? withAgentManagerInvocation(options, execute) : execute();

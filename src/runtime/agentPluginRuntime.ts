@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import { watch, type FSWatcher } from "node:fs";
 import path from "node:path";
 import type { AgentAdapterHostPorts } from "@rabiroute/plugin-sdk";
-import { GenerationRuntime, PluginPackageCatalog, loadPluginProfile, parsePluginManifest, type LoadedPluginProfile, type PluginGeneration, type PluginHost } from "../plugin-kernel/index.js";
+import { GenerationRuntime, PluginPackageCatalog, loadPluginProfile, parsePluginManifest, type LoadedPluginProfile, type PluginGeneration, type PluginHost, type PluginManifest } from "../plugin-kernel/index.js";
 import { PluginProfileSettings, type PluginProfileSettingsSnapshot } from "../plugin-runtime-host/profileSettings.js";
 import { PluginProfilePublication } from "../manager/pluginProfilePublication.js";
 import { loadInstalledAgentManagerDescriptors } from "../manager/agentManagerProviders.js";
@@ -20,6 +20,8 @@ export type AgentPluginRuntimeOptions = Readonly<{
     migrationsPath?: string;
     hostPorts: AgentAdapterHostPorts;
     watch?: boolean;
+    /** Omit when the caller needs every owner on startup. */
+    initialProvider?: string;
     /** Whole application lifetime only; individual requests do not own the shared catalog. */
     signal?: AbortSignal;
 }>;
@@ -27,6 +29,7 @@ export type AgentPluginRuntimeOptions = Readonly<{
 export async function mountAgentPluginRuntime(options: AgentPluginRuntimeOptions): Promise<{
     current(): PluginGeneration;
     reconcile(): Promise<void>;
+    ensureProvider(provider?: string): Promise<void>;
     diagnostics(): PluginProfileSettingsSnapshot["diagnostics"];
     dispose(): Promise<void>;
 }> {
@@ -43,12 +46,15 @@ export async function mountAgentPluginRuntime(options: AgentPluginRuntimeOptions
         return [...declarations.values()];
     });
     let previous: LoadedPluginProfile | undefined, closing = false;
+    let providerScope = options.initialProvider === undefined ? undefined : new Set([options.initialProvider]);
+    let activation: Promise<void> | undefined;
     let diagnostics: Array<PluginProfileSettingsSnapshot["diagnostics"][number]> = [];
     let tail = Promise.resolve(), disposal: Promise<void> | undefined, timer: NodeJS.Timeout | undefined;
     const watchers: FSWatcher[] = [];
     const assertCurrent = () => { options.signal?.throwIfAborted(); if (closing)
         throw new Error("Agent package preparation stopped during application shutdown."); };
-    const reconcile = (): Promise<void> => {
+    const reconcile = (reuseUnchangedPackages = false): Promise<void> => {
+        const selectedProviders = providerScope && new Set(providerScope);
         const pending = tail.then(async () => {
             assertCurrent();
             const snapshot = await settings.snapshot();
@@ -58,10 +64,13 @@ export async function mountAgentPluginRuntime(options: AgentPluginRuntimeOptions
             declaredManifests = metadata.descriptors.map(descriptor => descriptor.manifest as AgentAdapterManifest);
             diagnostics = [...snapshot.diagnostics, ...metadata.diagnostics];
             const instances = [];
+            const manifests = new Map<string, PluginManifest>();
+            const requiredCapabilities = new Set<string>();
             for (const instance of snapshot.profile.instances) {
                 assertCurrent();
                 if (!instance.enabled)
                     continue;
+                const packageKey = JSON.stringify([instance.package, instance.version]);
                 try {
                     const source = await catalog.resolve(instance.package, instance.version);
                     assertCurrent();
@@ -87,19 +96,32 @@ export async function mountAgentPluginRuntime(options: AgentPluginRuntimeOptions
                     assertCurrent();
                     if (typeof descriptor.type !== "string" || descriptor.manifest?.type !== descriptor.type || !manifest.provides.includes(descriptor.capability))
                         throw new Error("Invalid Agent package descriptor.");
+                    manifests.set(packageKey, manifest);
+                    if (selectedProviders?.has(descriptor.type))
+                        requiredCapabilities.add(descriptor.capability);
                     instances.push(instance);
                 }
                 catch (error) {
                     assertCurrent();
                     // A rejected replacement retains its verified prior package, exactly as the full host does.
-                    if (previous?.candidates.some(candidate => candidate.instanceId === instance.id))
+                    const retained = previous?.candidates.find(candidate => candidate.instanceId === instance.id);
+                    if (retained) {
                         instances.push(instance);
+                        manifests.set(packageKey, retained.manifest);
+                        for (const capability of retained.manifest.provides)
+                            requiredCapabilities.add(capability);
+                    }
                     diagnostics.push({ instanceId: instance.id, message: error instanceof SyntaxError ? "Invalid Agent package metadata JSON." : error instanceof Error ? error.message : String(error) });
                 }
             }
-            const next = await loadPluginProfile({ profilePath: options.profilePath, profile: { ...snapshot.profile, instances, readyRequires: [] }, packageCatalog: catalog, runtimeRoot: options.runtimeRoot,
+            const readyRequires = selectedProviders ? [...requiredCapabilities] : [];
+            const next = await loadPluginProfile({ profilePath: options.profilePath, profile: { ...snapshot.profile, instances, readyRequires }, packageCatalog: catalog, runtimeRoot: options.runtimeRoot,
                 preparationFailure: (packageId, instanceId) => pluginStorageMigrationFailure(packageId, stateRoot, instanceId),
-                host: options.host, previous, assertCurrent });
+                host: options.host, previous, assertCurrent, reuseUnchangedPackages,
+                ...(selectedProviders ? { readyOnly: {
+                    hostCapabilities: ["host.agent-adapters@1"],
+                    readManifest: async (packageId, version) => manifests.get(JSON.stringify([packageId, version]))!
+                } } : {}) });
             assertCurrent();
             await kernel.switch(next.candidates, { readyRequires: [], beforePublish: assertCurrent });
             previous = publication.capture(next, kernel.current()).profile;
@@ -108,6 +130,25 @@ export async function mountAgentPluginRuntime(options: AgentPluginRuntimeOptions
         });
         tail = pending.catch(() => { });
         return pending;
+    };
+    const ensureProvider = async (provider?: string): Promise<void> => {
+        assertCurrent();
+        if (provider !== undefined && publishedAgentAdapterProviders(kernel.current()).has(provider))
+            return;
+        if (provider !== undefined && !declaredManifests.some(manifest => manifest.type === provider))
+            return;
+        if (providerScope && (provider === undefined || !providerScope.has(provider))) {
+            if (provider === undefined)
+                providerScope = undefined;
+            else
+                providerScope.add(provider);
+            const pending = reconcile(true);
+            activation = pending;
+            try { await pending; }
+            finally { if (activation === pending) activation = undefined; }
+        } else {
+            await activation;
+        }
     };
     const dispose = (): Promise<void> => disposal ??= (async () => {
         closing = true;
@@ -144,7 +185,7 @@ export async function mountAgentPluginRuntime(options: AgentPluginRuntimeOptions
             watchers.push(watch(options.settingsRoot, changed));
         }
         await reconcile();
-        return { current: () => kernel.current(), reconcile, diagnostics: () => diagnostics, dispose };
+        return { current: () => kernel.current(), reconcile: () => reconcile(), ensureProvider, diagnostics: () => diagnostics, dispose };
     }
     catch (error) {
         try {

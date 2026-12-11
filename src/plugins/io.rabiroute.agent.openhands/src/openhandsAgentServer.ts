@@ -112,6 +112,7 @@ export class OpenHandsAgentServerClient {
     if (options.body !== undefined) headers["content-type"] = "application/json";
     const timeout = AbortSignal.timeout(options.timeoutMs ?? this.timeoutMs);
     const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+    options.signal?.throwIfAborted();
     try {
       return await this.transport({
         url,
@@ -121,21 +122,24 @@ export class OpenHandsAgentServerClient {
         signal
       });
     } catch (error) {
-      if (options.signal?.aborted) throw error;
+      if (options.signal?.aborted && options.method === "GET") throw error;
       if (timedOutError(error)) {
-        throw new OpenHandsServerError(classifyOpenHandsFailure({ timedOut: true })!, { uncertain: true });
+        throw new OpenHandsServerError(classifyOpenHandsFailure({ timedOut: true })!, { uncertain: options.method === "POST" });
       }
+      const causeCode = String((error as { cause?: { code?: unknown }; code?: unknown } | undefined)?.cause?.code
+        ?? (error as { code?: unknown } | undefined)?.code ?? "");
+      const couldNotConnect = /^(?:ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ENETUNREACH|UND_ERR_CONNECT_TIMEOUT)$/.test(causeCode);
       const failure = classifyOpenHandsFailure(looksLikeConnectionRefused(error) ? { unreachable: true } : undefined)
         ?? {
           class: "service" as const,
-          message: `请求 OpenHands Agent Server 失败：${(error as Error)?.message ?? String(error)}`,
+          message: "OpenHands Agent Server 连接中断，未收到本次响应。",
           repair: `确认服务地址可访问（默认 ${OPENHANDS_DEFAULT_BASE_URL}），并确认本机网络策略未拦截该端口。`
         };
-      throw new OpenHandsServerError(failure, { uncertain: false });
+      throw new OpenHandsServerError(failure, { uncertain: options.method === "POST" && !couldNotConnect });
     }
   }
 
-  private fail(result: OpenHandsHttpResult): OpenHandsServerError {
+  private fail(result: OpenHandsHttpResult, dispatchedWrite = false): OpenHandsServerError {
     const detail = describeOpenHandsErrorBody(result.body) || result.text.slice(0, 400);
     const failure = classifyOpenHandsFailure({ status: result.status, detail })
       ?? {
@@ -143,7 +147,7 @@ export class OpenHandsAgentServerClient {
         message: `OpenHands 返回未预期的 HTTP ${result.status}。`,
         repair: "读取该次响应正文，确认服务版本与请求字段后重试。"
       };
-    return new OpenHandsServerError(failure, { status: result.status });
+    return new OpenHandsServerError(failure, { status: result.status, uncertain: dispatchedWrite && (result.status === 429 || result.status >= 500) });
   }
 
   /** `GET /alive`; never throws so a scan can report the reason instead of failing. */
@@ -180,12 +184,24 @@ export class OpenHandsAgentServerClient {
     return parseOpenHandsConversation(result.body);
   }
 
+  async searchMessageEvents(id: string, options: { limit: number; pageId?: string; signal?: AbortSignal }): Promise<{ events: unknown[]; nextPageId?: string }> {
+    const result = await this.request(`${OPENHANDS_ROUTES.conversations}/${encodeURIComponent(id)}/events/search`, {
+      method: "GET",
+      query: { kind: "MessageEvent", sort_order: "TIMESTAMP_DESC", limit: options.limit, page_id: options.pageId },
+      signal: options.signal
+    });
+    if (result.status < 200 || result.status >= 300) throw this.fail(result);
+    const body = result.body as { items?: unknown; next_page_id?: unknown } | undefined;
+    if (!Array.isArray(body?.items)) throw new Error("OpenHands returned an invalid conversation event page.");
+    return { events: body.items, nextPageId: typeof body.next_page_id === "string" ? body.next_page_id : undefined };
+  }
+
   /** `POST /api/conversations/{id}/events` with `run` — the single delivery route. */
   async sendMessage(id: string, body: unknown, options: Readonly<{ signal?: AbortSignal }> = {}): Promise<{ status: number }> {
     const result = await this.request(`${OPENHANDS_ROUTES.conversations}/${encodeURIComponent(id)}/events`, {
       method: "POST", body, ...(options.signal ? { signal: options.signal } : {})
     });
-    if (result.status < 200 || result.status >= 300) throw this.fail(result);
+    if (result.status < 200 || result.status >= 300) throw this.fail(result, true);
     return { status: result.status };
   }
 
@@ -195,7 +211,7 @@ export class OpenHandsAgentServerClient {
    */
   async startConversation(body: unknown, options: Readonly<{ signal?: AbortSignal }> = {}): Promise<{ conversation: OpenHandsConversation; created: boolean; status: number }> {
     const result = await this.request(OPENHANDS_ROUTES.conversations, { method: "POST", body, ...(options.signal ? { signal: options.signal } : {}) });
-    if (result.status < 200 || result.status >= 300) throw this.fail(result);
+    if (result.status < 200 || result.status >= 300) throw this.fail(result, true);
     const conversation = parseOpenHandsConversation(result.body);
     if (!conversation) {
       throw new OpenHandsServerError({

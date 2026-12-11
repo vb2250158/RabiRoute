@@ -11,4 +11,4 @@ export function createAgentOperations() { return { operations: { async deliver({
         }) { if (binding) {
             await notifyInstanceAgent("copilotCli", binding, envelope, options);
             return;
-        } await notifyCopilotCli(renderRabiDelivery(envelope)); } } }; }
+        } await notifyCopilotCli(renderRabiDelivery(envelope), { sessionId: options?.threadId, workspace: options?.workspace }); } } }; }

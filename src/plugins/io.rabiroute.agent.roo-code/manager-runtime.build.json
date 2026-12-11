@@ -10,7 +10,8 @@
   ],
   "scopedEnvironment": true,
   "hostSources": [
-    "src/agentAdapters/stateReporter.ts"
+    "src/agentAdapters/stateReporter.ts",
+    "src/observability/dataMutationAudit.ts"
   ],
   "ownedSources": [
     "src/plugins/io.rabiroute.agent.roo-code/src/manager/rooCodeControlOperations.ts"

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { endpointExecutionOptionsHash } from "./executionOptions.js";
 import { normalizeAgentRequestEndpoint, normalizeAgentConnectionSource, normalizeAgentDeliverySource, sameAgentDeliverySource, agentDeliverySourceForParty, sameAgentEndpoint, sameAgentParty, sameAgentPartyAddress, agentDeliveryCallerSourceIdentity, sourceScopedAgentDeliveryId, type AgentRequestEndpoint, type AgentConnectionSource, type AgentDeliverySource } from "./endpoint.js";
 import type { PreparedEndpointDelivery, EndpointDeliveryReceipt } from "./endpointDelivery.js";
+import { readNativeReceiptId } from "./nativeOwnerDelivery.js";
 import { AgentReplyStateError } from "./replyError.js";
 import { validateEndpointDeliveryNoFrameProof, type EndpointDeliveryNoFrameProof } from "./deliveryFailure.js";
 import { sameCodexWorkspace } from "../codexTaskIdentity.js";
@@ -571,9 +572,10 @@ export class AgentRequestState {
     if (!delivery || delivery.state === "committed" || delivery.state === "cancelled" || delivery.state === "frozen") return;
     const before = structuredClone(delivery);
     const message = cleanText(error instanceof Error ? error.message : String(error), 1_024);
-    const code = error && typeof error === "object" && "code" in error ? cleanText(String(error.code), 100) : undefined;
+    const code = error && typeof error === "object" && "code" in error && error.code != null ? cleanText(String(error.code), 100) : undefined;
+    const nativeReceiptId = readNativeReceiptId(error) ?? readNativeReceiptId(delivery.lastError);
     delivery.updatedAt = this.now().toISOString();
-    delivery.lastError = { message, ...(code ? { code } : {}) };
+    delivery.lastError = { message, ...(code ? { code } : {}), ...(nativeReceiptId ? { nativeReceiptId } : {}) };
     if (delivery.state === "prepared") {
       delivery.retryCount = (delivery.retryCount ?? 0) + 1;
       const retryDelayMs = Math.min(60_000, 1_000 * 2 ** Math.min(delivery.retryCount - 1, 6));

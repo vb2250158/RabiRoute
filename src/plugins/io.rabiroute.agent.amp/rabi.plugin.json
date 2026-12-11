@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "io.rabiroute.agent.amp",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "displayName": "Amp",
   "description": "把消息交给本机 Amp CLI，在选定的 Amp 线程（T-…）里执行一轮；线程记录在 Amp 云端。",
   "icon": "mdi-flash",

@@ -4,6 +4,7 @@ import { getCopilotStatus } from './copilotManagerApi.js';
 import { commonManagerOperations, createAgentScanOperations, type AgentOwnedManager } from '@rabiroute/host-api/agentAdapters/managerNativeOperations';
 import type { AgentManagerImplementationOptions } from '@rabiroute/host-api/manager/agentManagerHostPorts';
 import type { AgentManagerDescriptor } from '@rabiroute/host-api/manager/agentManagerProviders';
+import { createCopilotNativeThreadOperations } from '../copilotNativeThreads.js';
 export function createManager(options: AgentManagerImplementationOptions, descriptor: AgentManagerDescriptor, signal: AbortSignal): AgentOwnedManager {
   const service = new CopilotControlService();
   let stopping: Promise<void> | undefined;
@@ -17,6 +18,7 @@ export function createManager(options: AgentManagerImplementationOptions, descri
   });
   return {
     operations: {
+      ...createCopilotNativeThreadOperations(() => options.host.readOnly()),
       ...commonManagerOperations(options, descriptor, signal, {
         model: 'copilotModel', reasoningEffort: 'copilotReasoningEffort'
       }), 'status': () => getCopilotStatus({

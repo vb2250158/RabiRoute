@@ -12,6 +12,8 @@ RabiRoute 把聊天消息交给本机 **Kimi Code CLI**（月之暗面 / Moonsho
 
 成熟度：**实验（experimental）**。真实投递参数、会话续接、扫描和失败分类已按官方合同实现并有单元测试，但本机**未安装** Kimi Code CLI，也没有完成「安装 → 登录 → 两次真实投递复用同一会话」的端到端验证；在完成之前不要把它当作默认稳定方案。
 
+「Agent 会话」通过官方 `kimi acp` 列出原生会话、读取指定会话重放的聊天记录，并向同一会话发送文本。续发优先使用原端声明的 `session/resume`，用原生 `session/prompt` 回执确认该次发送。CLI 未提供会话接口或需要登录时，页面显示原端状态。 [Kimi Code ACP 文档](https://www.kimi.com/code/docs/kimi-code-cli/reference/kimi-acp.html)
+
 ## 先区分两个产品
 
 | 产品 | 仓库 | 数据目录 | 本包 |

@@ -135,13 +135,10 @@
 
 一条消息 = 一个 `roo` 子进程。消息正文永远不进 argv：
 
-- 新建任务：正文写入 `data/route/<route>/roo-code-prompts/<id>.txt`，用 `--prompt-file` 传入，并用
-  `--create-with-session-id <新 UUID>` 让下一次投递能精确续接同一任务。
+- 新建任务：会话名称和 ID 都为空时，用 `--prompt-file` 把正文交给 CLI，以 `--create-with-session-id <新 UUID>` 创建。刷新会话后选中这个 UUID 并保存，即可续接。
 - 续接任务：正文作为 NDJSON `{"command":"message",…}` 写进 stdin，`--session-id <uuid>` 指定目标；
   不发送 `shutdown`（CLI 收到 shutdown 会取消正在运行的任务）。
-- 目标解析顺序：有效 UUID 且在该工作区列表里 → 直接续接；列表读不到但存了 ID → 按原 ID 续接
-  （不静默新建）；ID 失效 → 按名称 + 工作目录取唯一最新，最新时间并列则报错要求填 ID；
-  零匹配才新建。保存的 ID 不是 UUID 时直接报可行动错误，不猜。
+- 投递直接把保存的 UUID 交给 CLI，由 CLI 处理会话失效或工作区不匹配。仅填写名称时，按当前工作目录取唯一最新匹配，未命中或并列时提示重新选择。
 
 失败分类（扫描结果的 `rooCode.failures` 与运行时错误一致）：`not-installed`、
 `platform-unsupported`、`no-api-key`、`extension-bundle-missing`、`workspace-missing`、
@@ -160,7 +157,7 @@ node --import tsx --test "src/**/*.test.ts"
 1. `roo --help` 出现 "Roo Code CLI"，扫描显示"CLI 身份已确认"。
 2. `roo list sessions --format json -w <你的项目>` 与卡片会话下拉一致。
 3. 投第一条消息 → 任务出现在 Roo Code 里，状态文件写出 `sessionReason: "created"` 与新 UUID。
-4. 再投第二条 → 仍在同一任务里（`sessionReason: "id"`），没有新建任务。
+4. 刷新、选中第一条新建的会话并保存，再投第二条 → 仍在同一任务里（`sessionReason: "id"`）。
 5. 把工作目录换成别的项目再投 → 应得到 `session-not-found` 的可行动错误，而不是静默新建。
 
 只有第 1–4 步真实跑通后，才可以把本包升级为 `verified`。

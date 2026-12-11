@@ -11,4 +11,4 @@ export function createAgentOperations() { return { operations: { async deliver({
         }) { if (binding) {
             await notifyInstanceAgent("qwenCode", binding, envelope, options);
             return;
-        } await notifyQwenCode(renderRabiDelivery(envelope)); } } }; }
+        } await notifyQwenCode(renderRabiDelivery(envelope), options); } } }; }

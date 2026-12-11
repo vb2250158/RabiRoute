@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "io.rabiroute.agent.kilo-code",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "displayName": "Kilo Code",
   "description": "把消息交给 Kilo Code CLI 的一次真实执行；已保存的会话 ID 用 `kilo run --session` 续接，不会新建会话。",
   "icon": "mdi-flash-outline",

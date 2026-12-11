@@ -1,6 +1,7 @@
 {
   "type": "cline",
   "capability": "agent.adapter.cline@1",
+  "agentServices": { "listSessions": true, "readMessageHistory": true, "sendMessages": true },
   "initializationModes": {
     "manager": "independent",
     "gateway": "independent"
@@ -13,7 +14,7 @@
       "protocol": "process",
       "mode": "cline-cli-headless"
     },
-    "capabilities": {}
+    "capabilities": { "sessionOperations": {}, "managedTasks": { "agentThreads": true } }
   },
   "sessionBinding": {
     "sessionId": "clineSessionId",

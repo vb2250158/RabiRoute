@@ -200,6 +200,50 @@ test('disconnecting a history read cancels the original native provider operatio
   await cancelled.promise;
 });
 
+test('HTTP lists read-only native subagents under their exact parent and reads the selected child history', async t => {
+  const adapter = 'fixtureChildren', parent = 'native-parent', child = 'native-child';
+  t.after(installAgentAdapterManifestReader(() => [{ type: adapter, label: 'Subagent fixture', maturity: 'experimental',
+    transport: { protocol: 'fixture', mode: 'native' }, capabilities: {
+      managedTasks: { agentThreads: true }, sessionOperations: {}, agentServices: { listSessions: true, readMessageHistory: true, viewSubagents: true }
+    } }]));
+  const nativeChild = { id: child, title: 'Native child', parentThreadId: parent, readOnly: true };
+  const observed: string[] = [];
+  const f = await fixture(t, context({
+    handleAgentThreadRequest: (request, options) => handleAgentThreadRequest(request, options),
+    agentThreadRequestOptions: (_body, extra) => ({ allowedWorkspaces: [], ...extra,
+      invokeAgentOperation: async <T,>(selected: string, operation: string, payload: unknown) => {
+        assert.equal(selected, adapter);
+        observed.push(operation);
+        switch (operation) {
+          case 'threads.members': {
+            assert.equal((payload as { parentThreadId: string }).parentThreadId, parent);
+            return [nativeChild] as T;
+          }
+          case 'threads.read': {
+            assert.equal((payload as { threadId: string }).threadId, child);
+            return nativeChild as T;
+          }
+          case 'threads.history': {
+            assert.equal((payload as { sessionId: string }).sessionId, child);
+            return { sessionId: child, direction: 'older', entries: [{ sequence: 1, record: { type: 'message', role: 'assistant', content: 'Native answer' } }] } as T;
+          }
+          default: return assert.fail(`Unexpected Agent operation ${operation}`);
+        }
+      }
+    })
+  }));
+  const children = await f.call('POST', { action: 'list', agentAdapter: adapter, parentThreadId: parent });
+  assert.equal(children.status, 200);
+  assert.deepEqual(children.body.threads, [nativeChild]);
+  const detail = await f.call('POST', { action: 'read', agentAdapter: adapter, threadId: child });
+  assert.equal(detail.status, 200);
+  assert.equal(detail.body.thread.readOnly, true);
+  const history = await f.call('POST', { action: 'read', agentAdapter: adapter, threadId: child, history: { limit: 3 } });
+  assert.equal(history.status, 200);
+  assert.equal(history.body.history.entries[0].record.content, 'Native answer');
+  assert.deepEqual(observed, ['threads.members', 'threads.read', 'threads.history']);
+});
+
 test('workspace repair examples are valid read-only requests on the registered thread contract', async t => {
   const target = { provider: 'codex', sessionId: 'complete-original-task', instanceId: 'original-instance', agentId: 'original-agent', ownerDeviceId: 'original-peer' };
   const repair = agentWorkspaceMismatch(target).repair;

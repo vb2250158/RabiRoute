@@ -10,6 +10,7 @@ import { getTimeoutMs } from "@rabiroute/host-api/shared/timeoutSettings";
  *
  * Sources of record (checked 2026-12-09):
  * - https://docs.trae.cn/cli_command-line-parameters (subcommands, exec options)
+ * - https://docs.trae.cn/cli_agent-client-protocol (native session owner)
  * - https://docs.trae.cn/cli_get-started-with-trae-cli-2 (install, login)
  * - https://docs.trae.cn/cli_environment-variables (TRAE_HOME, PAT)
  * - https://docs.trae.cn/cli_config-file (~/.trae/traecli.toml)
@@ -25,6 +26,22 @@ export const TRAE_CLI_LAUNCHER = "traecli.cmd";
 export const TRAE_INSTALL_DOC_URL = "https://docs.trae.cn/cli_get-started-with-trae-cli-2";
 export const TRAE_DOWNLOAD_PAGE_URL = "https://www.trae.ai/download";
 export const TRAE_CLI_INSTALL_COMMAND = 'irm https://trae.cn/trae-cli/install_v2.ps1 | iex';
+
+/** Route field wins, then the installer-owned native executable, then PATH. */
+export function traeBinary(env: Readonly<Record<string, string | undefined>> = process.env, platform: NodeJS.Platform = process.platform): string {
+  const configured = env.TRAE_CLI_BIN?.trim();
+  if (configured) return configured;
+  const installDir = env.TRAECLI_INSTALL_DIR?.trim() || (platform === "win32" && env.LOCALAPPDATA?.trim()
+    ? path.join(env.LOCALAPPDATA.trim(), "Programs", "TraeCLI", "bin")
+    : "");
+  if (installDir) {
+    const nativeExe = path.join(installDir, TRAE_CLI_NATIVE_EXE);
+    if (fs.existsSync(nativeExe)) return nativeExe;
+    const launcher = path.join(installDir, TRAE_CLI_LAUNCHER);
+    if (fs.existsSync(launcher)) return launcher;
+  }
+  return TRAE_CLI_COMMAND;
+}
 export const TRAE_IDE_EXECUTABLES = ["TRAE.exe", "Trae.exe", "TRAE CN.exe", "TRAE SOLO.exe", "TRAE Work.exe", "TraeWork.exe"] as const;
 /** Installer/registry product folders observed for the TRAE desktop family. */
 export const TRAE_IDE_PRODUCT_DIRS = ["Trae", "TRAE", "Trae CN", "TRAE CN", "TRAE SOLO", "TraeWork", "TRAE Work"] as const;
@@ -61,11 +78,11 @@ export type TraeIdeFacts = Readonly<{
 }>;
 
 export type TraeDeliveryCapabilities = Readonly<{
-  /** The only real message path is a `traecli exec` child process. */
+  /** The Route delivery path is a `traecli exec` child process. */
   canDeliver: boolean;
   /** Delivery needs a usable login; false keeps the Route in an actionable auth state. */
   ready: boolean;
-  /** TraeCode CLI `exec` has no documented `--resume`; sessions cannot be addressed. */
+  /** Route `exec` has no documented `--resume`; Agent Sessions uses native ACP. */
   canListSessions: false;
   canCreateSession: false;
   canResumeSession: false;
@@ -109,8 +126,8 @@ export type TraeDiscoveryFacts = Readonly<{
 }>;
 
 const TRAE_CLI_ALWAYS_ON_WARNINGS: readonly string[] = [
-  "Trae 端只有一条真实消息路径：Manager/Gateway 启动 `traecli exec` 一次性执行。Trae IDE 与 `traecli resume`/`fork`（TUI）都不作为投递路径，也不会被自动回退使用。",
-  "`traecli exec` 没有公开的 `--resume`：每次投递都是一次新的 Trae 会话，不能借此续接上一轮的对话上下文。",
+  "Route 通过 `traecli exec` 执行独立任务。Agent 会话通过 `traecli acp serve` 访问原会话，能力由本机 ACP 握手确认。",
+  "Trae IDE 和交互式 `traecli resume` / `fork` 用于手动操作。",
   "非交互执行无法回答审批请求；需要时先在 `~/.trae/traecli.toml` 设置 `approval_policy` / `default_permissions`，或用 Route 的额外参数显式传入。",
   "本适配器尚未在本机完成真实端到端烟测（本机未安装 TraeCode CLI，也没有可用账号），能力等级保持 experimental。",
   "按官方文档，TRAE CLI 2.0 仅 TRAE 企业版旗舰版套餐可用；未开通时 `traecli exec` 会在登录或权益校验处失败。",

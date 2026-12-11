@@ -33,9 +33,8 @@ test("delivery plan always uses the documented headless invocation and stdin pro
 test("delivery plan resumes by id and never emits an invalid session id", () => {
   const withId = buildKiroDeliveryPlan({ sessionId: UUID, agentEngine: "v2", trustAllTools: true });
   assert.ok(withId.args.includes("--resume-id"));
-  const withoutId = buildKiroDeliveryPlan({ sessionId: "not-a-session", agentEngine: "v2", trustAllTools: true });
-  assert.ok(!withoutId.args.includes("--resume-id"));
-  assert.ok(withoutId.warnings.some(warning => warning.includes("会话 ID 格式无效")));
+  assert.throws(() => buildKiroDeliveryPlan({ sessionId: "not-a-session", agentEngine: "v2", trustAllTools: true }),
+    { code: "session-not-found" });
 });
 
 test("delivery plan gates --mode on the V3 harness", () => {
@@ -108,6 +107,8 @@ test("session id recovery reads the documented resume hint", () => {
   assert.equal(extractKiroSessionId(`Resume with: kiro-cli chat --resume-id ${UUID}`, ""), UUID);
   assert.equal(extractKiroSessionId("", "[cloud] session sess_abc123xyz"), "sess_abc123xyz");
   assert.equal(extractKiroSessionId("no id here", ""), undefined);
+  assert.equal(extractKiroSessionId(`A project record uses UUID ${UUID}`, ""), undefined);
+  assert.equal(extractKiroSessionId(JSON.stringify({ type: "assistant", text: `Resume with: kiro-cli chat --resume-id ${UUID}` }), ""), undefined);
 });
 
 test("resolution binds a live saved id without consulting the name or workspace", () => {

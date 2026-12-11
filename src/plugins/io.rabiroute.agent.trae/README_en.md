@@ -20,10 +20,11 @@ real message owner here; there is no mode switch and no automatic fallback.
 | Surface | Fact (verified 2026-12) | Role in this package |
 | --- | --- | --- |
 | Trae IDE (desktop IDE) | No documented headless, CLI or session-injection entry point | **View entry only**: "open Trae IDE" action; never receives messages |
-| TraeCode CLI 2.0 (`traecli`) | Official terminal coding Agent with `exec`, `--json` JSONL events, `-C` workspace and `login status`; `resume`/`fork` only restore TUI sessions | **Sole real owner**: one `traecli exec` child process per delivery |
+| TraeCode CLI 2.0 (`traecli`) | Official terminal coding Agent with `exec`, `login status`, and `acp serve` | Route runs standalone work through `exec`. Agent Sessions reads and continues native sessions through ACP. |
 | Open-source `trae-agent` (Python, `trae-cli`) | Separate research Agent with `run`/`interactive`, needs its own model API key, no session resume | **Not part of this package**; it is never used as a fallback |
 
 Sources: <https://docs.trae.cn/cli_command-line-parameters>,
+<https://docs.trae.cn/cli_agent-client-protocol>,
 <https://docs.trae.cn/cli_get-started-with-trae-cli-2>,
 <https://docs.trae.cn/cli_environment-variables>,
 <https://docs.trae.cn/cli_config-file>,
@@ -34,9 +35,9 @@ Sources: <https://docs.trae.cn/cli_command-line-parameters>,
 
 | Requirement | Source of truth | Evidence | Forbidden substitute |
 | --- | --- | --- | --- |
-| One real message path | Manager/Gateway spawns `traecli exec --json`; the prompt travels on stdin only | Receipt ledger `data/trae-receipts.jsonl` with argv, cwd, exit code and output summaries | No ACP switch, no second runtime, no IDE hand-off |
+| Standalone Route execution | Manager/Gateway launches `traecli exec --json` and passes the prompt on stdin | Receipt ledger `data/trae-receipts.jsonl` with argv, cwd, exit code and output summaries | No IDE hand-off |
 | Workspace comes from the Route | `traeCwd` becomes `-C` | Receipt records the real cwd; a missing directory fails closed | Never silently substitutes the process directory |
-| No session binding | `sessionBinding: {}` and `sessions: []` in the scan | The card states "this Agent has no bindable session" | No fake session dropdown, no invented session ID |
+| Agent Sessions | Native roster, history and submission through `traecli acp serve` | The handshake confirms listing and loading. Sends use the original native session ID. | No standalone `exec` fallback |
 | Install/login are read-only | `traecli -V`, `current_version`, `traecli login status` | `/api/agent/trae-status` and the scan payload | No silent install, no login on the user's behalf, no user-level env writes |
 | The IDE is a view entry | `POST /api/agent/trae-open-ide` only starts the app | Card states messages never enter the IDE | No claim of IDE thread injection |
 
@@ -68,8 +69,7 @@ stdin ← rendered Rabi message (UTF-8)
 - Timeout defaults to 15 minutes (`TRAE_CLI_TIMEOUT_MS` overrides) and terminates
   that delivery's process tree; the prompt file is reusable but nothing is retried
   automatically.
-- A non-zero exit is reported as a failed owner run with the exit code and a stderr
-  summary.
+- Delivery failures preserve the exit code or native JSONL error. If the CLI exits zero without a recognizable event, check the attempt receipt to confirm what happened.
 - The adapter never injects `-y/--yolo` or `--dangerously-bypass-*`. Approval and
   sandbox policy belong to `approval_policy` / `default_permissions` in
   `traecli.toml`, or to arguments the user adds explicitly.
@@ -95,7 +95,7 @@ reported as-is.
 | Missing executable | Delivery reports "TraeCode CLI failed to start" | Check `traeBin` / PATH |
 | Missing workspace | Delivery fails before spawn | Pick an existing workspace |
 | Timeout | Reported after the process tree is terminated | Narrow the task or raise `TRAE_CLI_TIMEOUT_MS` |
-| Unknown session | Not applicable: this Agent has no sessions | Do not try to bind a session ID |
+| Unknown session | The native ACP roster does not contain the requested ID | Refresh the roster and select the target again |
 | Bad configuration | `TRAE_CLI_ARGS` is not a JSON string array | Fix it as the card describes |
 
 ## Scan payload
@@ -107,7 +107,7 @@ creates a task or executes a prompt.
 - `installCandidates`: executable candidates, install docs and the download page
 - `auth`: login state plus its evidence (`login-status` / `pat-env` / `none`)
 - `projects`: `[projects."…"]` entries from `traecli.toml` and the Route workspace
-- `sessions`: always empty — this Agent has no bindable session
+- The Route scan returns an empty `sessions` list. Agent Sessions loads the separate native ACP roster.
 - `warnings`: one-shot execution, no `--resume`, IDE-is-view-only, no end-to-end proof
 - `trae`: structured CLI/IDE/auth/capability/path/install detail for this card
 
@@ -115,8 +115,8 @@ creates a task or executes a prompt.
 
 1. No TraeCode CLI and no usable account on this machine, so the real end-to-end smoke
    test (scan → save → two deliveries → failure diagnosis) is **not** done.
-2. `exec` has no `--resume`, so "same session, two deliveries" cannot be verified and
-   the package therefore declares no session capability.
+2. Agent Sessions requires an installed CLI that advertises ACP listing and loading.
+   Acceptance on a configured account is still required.
 3. The vendor recommends WSL2 on Windows and requires a sandbox-initialisation step in
    the UI on first native launch; this package does neither for the user.
 4. The `exec --json` event schema is not documented field by field, so parsing stays

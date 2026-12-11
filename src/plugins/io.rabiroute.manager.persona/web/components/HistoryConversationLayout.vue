@@ -11,7 +11,7 @@ const props = defineProps<{items:HistoryConversationItem[];grouped?:boolean;comp
   conversationCount?:number;
   /** Two-level device tree; omitted keeps the original single-group list. */
   devices?:HistoryConversationDevice[];deviceLoading?:ReadonlySet<string>;deviceStatus?:ReadonlyMap<string,string>;revealSelected?:boolean}>();
-const emit = defineEmits<{select:[string];search:[];'update:search':[string];'update:detailOpen':[boolean];'update:infoOpen':[boolean];back:[];expandDevice:[string]}>();
+const emit = defineEmits<{select:[string];search:[];'update:search':[string];'update:detailOpen':[boolean];'update:infoOpen':[boolean];back:[];expandDevice:[string];'details-visible':[boolean]}>();
 const {t,locale} = useI18n();
 const collapsedGroups = ref(new Set<string>()), expandedGroups = ref(new Set<string>()), collapsedDevices = ref(new Set<string>());
 /** A device without `defaultOpen` starts folded, so one computer's sessions never bury the others. */
@@ -92,7 +92,8 @@ function restoreScroll(top:number) { scrollBinding?.restorePosition(top); }
 defineExpose({ scrollElement, restoreScroll });
 const detailOpen = computed({ get: () => props.detailOpen ?? localDetail.value, set: value => { localDetail.value = value; emit('update:detailOpen', value); } });
 const infoOpen = computed({ get: () => props.infoOpen ?? localInfo.value, set: value => { localInfo.value = value; emit('update:infoOpen', value); } });
-const {width,maximum,detailsWidth,detailsMaximum,dragging,start,move,stop,key,reset,details} = useHistoryConversationLayout(root, () => Boolean(props.hasDetails));
+const {width,maximum,detailsVisible,detailsWidth,detailsMaximum,dragging,start,move,stop,key,reset,details} = useHistoryConversationLayout(root, () => Boolean(props.hasDetails));
+watch(() => Boolean(props.hasDetails && (detailsVisible.value || infoOpen.value)), visible => emit('details-visible', visible), { immediate: true });
 const style = computed(() => ({'--history-list-width': `${width.value}px`,'--history-details-width': `${detailsWidth.value}px`}));
 function choose(value:string) { emit('select',value); detailOpen.value=true; }
 function back() { emit('back'); detailOpen.value=false; }

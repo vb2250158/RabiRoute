@@ -72,6 +72,7 @@ export type GeminiSessionCandidate = {
   name: string;
   projectPath?: string;
   projectSlug?: string;
+  transcriptPath?: string;
   updatedAt?: string;
   /** Gemini CLI derives names automatically; a user edit is not detectable. */
   userNamed: boolean;
@@ -134,20 +135,30 @@ function safeReadJson<T>(filePath: string): T | undefined {
 }
 
 function safeReadFirstJsonLine(filePath: string): Record<string, unknown> | undefined {
-  const text = safeReadText(filePath);
-  if (text === undefined) return undefined;
-  for (const line of text.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    try {
-      const parsed = JSON.parse(trimmed) as unknown;
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed as Record<string, unknown>;
-    } catch {
-      // A partially written line is expected while the CLI is appending.
+  let file: number | undefined;
+  try {
+    file = fs.openSync(filePath, "r");
+    const chunk = Buffer.allocUnsafe(8192);
+    const decoder = new TextDecoder();
+    let pending = "";
+    while (true) {
+      const bytes = fs.readSync(file, chunk);
+      pending += decoder.decode(chunk.subarray(0, bytes), { stream: bytes > 0 });
+      const lines = pending.split("\n");
+      pending = lines.pop() ?? "";
+      if (bytes === 0) lines.push(pending);
+      const first = lines.find(line => line.trim());
+      if (first) {
+        const parsed = JSON.parse(first) as unknown;
+        return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : undefined;
+      }
+      if (bytes === 0) return;
     }
-    return undefined;
+  } catch {
+    return;
+  } finally {
+    if (file !== undefined) fs.closeSync(file);
   }
-  return undefined;
 }
 
 function listDirectory(directory: string): fs.Dirent[] {
@@ -236,7 +247,7 @@ function firstUserText(metadata: Record<string, unknown>): string {
   return "";
 }
 
-function contentToText(content: unknown): string {
+export function contentToText(content: unknown): string {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) {
     if (content && typeof content === "object") {
@@ -268,7 +279,7 @@ export function trimSessionName(value: string, fallback: string): string {
  * `~/.gemini/config/` belongs to Antigravity and is never inspected: it holds
  * Antigravity project JSON files whose names look similar but are unrelated.
  */
-export function readGeminiSessions(geminiHome: string): { sessions: GeminiSessionCandidate[]; warnings: string[] } {
+export function readGeminiSessions(geminiHome: string, options: { includeConflicts?: boolean } = {}): { sessions: GeminiSessionCandidate[]; warnings: string[] } {
   const warnings: string[] = [];
   const registry = readProjectsRegistry(geminiHome);
   const slugToProjectPath = new Map<string, string>();
@@ -285,19 +296,20 @@ export function readGeminiSessions(geminiHome: string): { sessions: GeminiSessio
       if (!entry.isFile()) continue;
       if (!entry.name.endsWith(".jsonl") && !entry.name.endsWith(".json")) continue;
       const filePath = path.join(chatsDir, entry.name);
-      const metadata = safeReadFirstJsonLine(filePath);
+      const metadata = entry.name.endsWith(".json") ? safeReadJson<Record<string, unknown>>(filePath) : safeReadFirstJsonLine(filePath);
       if (!metadata) continue;
       const sessionId = typeof metadata.sessionId === "string" ? metadata.sessionId.trim() : "";
       if (!sessionId) continue;
       // Subagent transcripts live beside the parent session but are not resumable sessions.
       if (metadata.kind === "subagent") continue;
-      if (seen.has(sessionId)) continue;
+      if (!options.includeConflicts && seen.has(sessionId)) continue;
       seen.add(sessionId);
       sessions.push({
         id: sessionId,
         name: trimSessionName(firstUserText(metadata), sessionId.slice(0, 8)),
         projectPath: projectPath || undefined,
         projectSlug: slug,
+        ...(options.includeConflicts ? { transcriptPath: filePath } : {}),
         updatedAt: sessionTimestamp(metadata, filePath),
         userNamed: false
       });

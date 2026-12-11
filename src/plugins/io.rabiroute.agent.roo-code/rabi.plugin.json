@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "io.rabiroute.agent.roo-code",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "displayName": "Roo Code",
   "description": "把消息投给 Roo Code CLI 的一次真实执行；已保存的会话 ID 会在同一工作区里续接，扩展只作为查看入口。",
   "icon": "mdi-paw",

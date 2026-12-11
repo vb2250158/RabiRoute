@@ -150,7 +150,8 @@ export function mergeRooCodeSessionLists(lists: readonly RooCodeSessionList[]): 
 
 export type RooCodeSessionTarget =
   | Readonly<{ mode: "resume"; sessionId: string; reason: "id" | "name" }>
-  | Readonly<{ mode: "create"; reason: "no-id" | "unknown-id" | "archived-id" }>
+  | Readonly<{ mode: "create" }>
+  | Readonly<{ mode: "not-found"; name: string }>
   | Readonly<{ mode: "ambiguous"; reason: "duplicate-latest"; candidates: readonly string[] }>
   | Readonly<{ mode: "invalid-id"; sessionId: string }>;
 
@@ -158,15 +159,9 @@ export type RooCodeSessionTarget =
  * Owner-first resolution of one delivery target, kept pure so every branch is testable
  * without a CLI.
  *
- * Order (matching the shared Agent P0 contract, and the CLI's own workspace rule):
- * 1. A saved id that is not a UUID can never be resumed: the CLI rejects it before
- *    starting, so this is reported as `invalid-id` instead of silently creating a task.
- * 2. A saved UUID that still exists inside this workspace wins outright; the saved
- *    name, the recorded task text and the row workspace can never invalidate a live id.
- * 3. An id that is gone falls back to the explicitly saved name + workspace. The newest
- *    readable `ts` wins; a tie is reported as ambiguous instead of picking by array order.
- * 4. Zero matches (or no saved id at all) means create — the caller owns that commit
- *    point, never a scan.
+ * A saved UUID is passed to the native CLI even if a workspace-scoped list omits it.
+ * If only a name was configured, a unique latest match in the workspace is used.
+ * Leaving both fields empty selects a new task.
  */
 export function resolveRooCodeSessionTarget(input: Readonly<{
   savedId?: string;
@@ -174,30 +169,22 @@ export function resolveRooCodeSessionTarget(input: Readonly<{
   workspace?: string;
   records: readonly RooCodeSessionRecord[];
 }>): RooCodeSessionTarget {
-  const records = [...input.records];
   const savedId = input.savedId?.trim() ?? "";
   if (savedId) {
     if (!isRooCodeSessionId(savedId)) return { mode: "invalid-id", sessionId: savedId };
-    const exact = records.find(record => record.sessionId === savedId);
-    if (exact) return { mode: "resume", sessionId: exact.sessionId, reason: "id" };
+    return { mode: "resume", sessionId: savedId, reason: "id" };
   }
 
   const wantedName = input.savedName?.trim() ?? "";
   const wantedWorkspace = normalizeRooCodePath(input.workspace);
-  if (!wantedName) {
-    return savedId
-      ? { mode: "create", reason: "archived-id" }
-      : { mode: "create", reason: "no-id" };
-  }
+  if (!wantedName) return { mode: "create" };
 
-  const byName = records.filter(record => {
+  const byName = input.records.filter(record => {
     if (record.name !== wantedName) return false;
     if (wantedWorkspace && normalizeRooCodePath(record.workspace) !== wantedWorkspace) return false;
     return true;
   });
-  if (byName.length === 0) {
-    return savedId ? { mode: "create", reason: "archived-id" } : { mode: "create", reason: "no-id" };
-  }
+  if (byName.length === 0) return { mode: "not-found", name: wantedName };
 
   const newestFirst = [...byName].sort((left, right) => right.updatedAtMs - left.updatedAtMs);
   const newest = newestFirst[0];

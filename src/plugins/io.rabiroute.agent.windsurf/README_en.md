@@ -4,7 +4,7 @@
 
 Hands RabiRoute messages to a **manual handoff** inside the local **Windsurf editor**: write the prompt to a file, put it on the clipboard, open the IDE, and let the human paste it into the Cascade panel and confirm. This package owns the Agent's settings card, discovery, control actions and handoff implementation; metadata declares the real capability and maturity.
 
-Current level: **stub (manual handoff)**. This is not "experimental, not yet verified": Windsurf simply has **no** programmable message entry. The missing piece is a product capability, not our verification progress.
+Agent Sessions reads exported user and assistant text from Windsurf's `~/.windsurf/transcripts/{trajectory_id}.jsonl` files and pages it by the original trajectory ID. This read-only integration is **experimental**. The user-installed `post_cascade_response_with_transcript` hook creates the files. Send in the original Cascade conversation. [Windsurf Cascade Hooks](https://docs.windsurf.com/de/windsurf/cascade/hooks)
 
 ## Why a manual handoff is the only honest option
 
@@ -17,7 +17,7 @@ Windsurf is a VS Code-derived editor from Codeium (now part of Cognition) with t
 | Does Cascade expose a non-interactive entry or a local HTTP/WS endpoint? | **No.** The Cascade panel, the Agent Command Center Kanban and Spaces are all in-IDE surfaces; there is no local port that accepts a prompt. | <https://docs.windsurf.com/windsurf/cascade/cascade>, <https://docs.windsurf.com/windsurf/agent-command-center>, <https://docs.windsurf.com/windsurf/spaces> |
 | What direction does Cascade MCP support run? | Cascade **consumes** MCP servers (`mcp_config.json`): Cascade → external tools. It is not an injection channel. | <https://docs.windsurf.com/windsurf/cascade/mcp> |
 | Can Cascade Hooks be used as an entry point? | **No.** Hooks are shell commands fired on Cascade events; a pre-hook exit code 2 only **blocks** an action. They observe after the fact (`post_cascade_response`, `post_cascade_response_with_transcript`). | <https://docs.windsurf.com/windsurf/cascade/hooks> |
-| Where do conversations live, and can they be listed or read? | `~/.codeium/windsurf/cascade` (Windows `C:\Users\<user>\.codeium\windsurf\cascade`) holds Cascade chat data; hook transcripts go to `~/.windsurf/transcripts/{trajectory_id}.jsonl` and only exist if you install the transcript hook yourself. **The internal structure is undocumented**, so this package counts entries and never parses or lists sessions. | <https://docs.windsurf.com/troubleshooting/windsurf-common-issues>, <https://docs.windsurf.com/windsurf/cascade/hooks> |
+| Where are readable transcripts? | Native Cascade hook exports are written to ~/.windsurf/transcripts/{trajectory_id}.jsonl. The editor maintains the private conversation store. | [Cascade Hooks](https://docs.windsurf.com/de/windsurf/cascade/hooks) |
 | How does authentication work? | Account OAuth or enterprise SSO, performed **inside the IDE**. There is no public local login-state query; the Analytics API uses a server-side team service key for admin reporting, not session control. | <https://docs.windsurf.com/windsurf/accounts/sso-scim>, <https://docs.windsurf.com/windsurf/accounts/api-reference/api-introduction> |
 
 For context: `docs.windsurf.com` is now served by the Devin documentation site. Windsurf 2.0's **Devin Local** agent shares its harness with **Devin CLI**, but Devin CLI is a **separate product** (<https://cli.devin.ai>) and is not an interface exposed by the Windsurf editor. This package does not use it as a fallback; if it is needed, that belongs in a separate `devin` adapter.
@@ -32,7 +32,7 @@ Conclusion: the **only owner** is the Windsurf editor process plus the user's ow
 | Sessions are not addressable | `sessionBinding: {}` in `agent-adapter.json`; scan returns `sessions: []` | The card states there is no bindable session | Do not render a session picker or store a session ID |
 | Login state is never guessed | Scan `auth` reports `required` plus an explanation and **omits `loggedIn`** | `auth.message` names the missing local query | Do not show "signed in" |
 | Install and login stay with the user | The card only links the download page and docs | `/api/agent/windsurf-status` is read-only | Do not install, write user-level env vars, or touch `hooks.json` / `mcp_config.json` |
-| Local traces are read-only | `~/.codeium/windsurf/cascade` and `~/.windsurf/transcripts` are counted, never parsed | Status payload and scan detail | Do not parse, upload or copy conversation data |
+| Reading is read-only | Cascade exports supply user and assistant text | Agent Sessions reads by trajectory ID | Send in the original Cascade conversation |
 
 Owner / lifecycle:
 
@@ -42,7 +42,7 @@ Owner / lifecycle:
 | Windsurf install/upgrade | User | Probe documented paths read-only | Install, upgrade, change launch parameters |
 | Account and login | User | Report "cannot be determined locally" | Log in, read credentials |
 | `hooks.json` / `mcp_config.json` | User | Report whether the file exists | Create or modify it |
-| Sessions | Windsurf (not exposed) | Count entries in `~/.codeium/windsurf/cascade` | List, read content or bind an ID |
+| Sessions | Windsurf | Read native exports | Send in the original Cascade conversation |
 
 ## Configuration fields
 
@@ -92,10 +92,10 @@ The scan runs in an isolated worker and is read-only: it does not install, log i
 | `workspace-missing` | `windsurfCwd` is not an existing directory | Choose another directory or leave it empty |
 | `open-failed` (including timeout) | The editor failed to launch or timed out | Start Windsurf manually and paste |
 
-## Known gaps (why this stays `stub`)
+## Known limits
 
 1. **No delivery entry**: Windsurf offers no agent CLI, local prompt API or injectable session interface. This is a product gap, not a verification gap.
-2. **Sessions cannot be listed**: the internal layout of `~/.codeium/windsurf/cascade` is undocumented, so this package counts and never parses.
+2. **Reading scope**: Session listing covers the Cascade hook exports the editor has retained. Private storage, expired transcript files and sessions predating hook installation are outside that coverage.
 3. **Login cannot be determined**: there is no local login-state query.
 4. **No smoke test on a real install**: Windsurf is not installed on the development machine (`Get-Command windsurf` empty; `~/.codeium`, `~/.windsurf`, `%APPDATA%\Windsurf` all absent), so probes follow the documented locations only.
 5. **Clipboard supports Windows and macOS only**: Linux writes the file and reports a warning.

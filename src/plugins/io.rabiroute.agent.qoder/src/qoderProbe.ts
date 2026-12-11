@@ -23,6 +23,7 @@ function readDirectoryEntries(directory: string): readonly QoderDirectoryEntry[]
     result.push({
       name: entry.name,
       isDirectory: entry.isDirectory(),
+      isFile: entry.isFile(),
       size: stat.size,
       mtimeMs: stat.mtimeMs
     });
@@ -57,6 +58,13 @@ function isFile(filename: string): boolean {
   } catch {
     return false;
   }
+}
+
+function fileUpdatedAt(filename: string): number | undefined {
+  try {
+    const info = fs.statSync(filename, { throwIfNoEntry: false });
+    return info?.isFile() ? info.mtimeMs : undefined;
+  } catch { return undefined; }
 }
 
 function isDirectory(directory: string): boolean {
@@ -112,6 +120,7 @@ export type NodeQoderProbeOverrides = Readonly<{
   homeDirectory?: string;
   listDirectory?: QoderProbe["listDirectory"];
   readTextFile?: QoderProbe["readTextFile"];
+  fileUpdatedAt?: QoderProbe["fileUpdatedAt"];
   fileExists?: QoderProbe["fileExists"];
   directoryExists?: QoderProbe["directoryExists"];
   processAlive?: QoderProbe["processAlive"];
@@ -126,6 +135,7 @@ export function createNodeQoderProbe(overrides: NodeQoderProbeOverrides = {}): Q
     homeDirectory: overrides.homeDirectory ?? os.homedir(),
     listDirectory: overrides.listDirectory ?? readDirectoryEntries,
     readTextFile: overrides.readTextFile ?? readTextHead,
+    fileUpdatedAt: overrides.fileUpdatedAt ?? fileUpdatedAt,
     fileExists: overrides.fileExists ?? isFile,
     directoryExists: overrides.directoryExists ?? isDirectory,
     processAlive: overrides.processAlive ?? processIsAlive,

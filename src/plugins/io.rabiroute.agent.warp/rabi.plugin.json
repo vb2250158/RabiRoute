@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "io.rabiroute.agent.warp",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "displayName": "Warp",
   "description": "为 Warp 准备消息：写出 prompt 文件、放进剪贴板并打开 Warp，由你手动接力。",
   "icon": "mdi-console",

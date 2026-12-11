@@ -1,6 +1,7 @@
 {
   "type": "astrbot",
   "capability": "agent.adapter.astrbot@1",
+  "agentServices": { "listSessions": true, "readMessageHistory": true, "sendMessages": true },
   "initializationModes": { "manager": "independent", "gateway": "independent" },
   "manifest": {
     "type": "astrbot",
@@ -8,9 +9,9 @@
     "maturity": "experimental",
     "transport": {
       "protocol": "http",
-      "mode": "astrbot-plugin"
+      "mode": "astrbot-chatui"
     },
-    "capabilities": {}
+    "capabilities": { "sessionOperations": { "workspace": "none" }, "managedTasks": { "agentThreads": true } }
   },
   "sessionBinding": {
     "sessionId": "astrbotSessionId"

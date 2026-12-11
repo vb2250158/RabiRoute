@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { findMcode, listMcodeSessions, runMcodeTurn } from "./mcode.js";
+import { createMcodeSessionOperations } from "./sessions.js";
 
 test("MiniMax Code discovery and turns keep the full session ID and send the prompt on stdin", async () => {
   const workspace = await mkdtemp(path.join(os.tmpdir(), "rabi-mcode-test-"));
@@ -15,10 +16,23 @@ test("MiniMax Code discovery and turns keep the full session ID and send the pro
       const [, , command, ...args] = process.argv;
       if (command === "acp") {
         for await (const line of createInterface({ input: process.stdin })) {
-          const { id, method } = JSON.parse(line);
+          const { id, method, params } = JSON.parse(line);
+          if (method === "session/load") {
+            for (const [sessionId, sessionUpdate, text] of [
+              ["other-session", "user_message_chunk", "ignore"],
+              [params.sessionId, "user_message_chunk", "previous question"],
+              [params.sessionId, "agent_message_chunk", "previous "],
+              [params.sessionId, "agent_message_chunk", "answer"]
+            ]) {
+              process.stdout.write(JSON.stringify({ jsonrpc: "2.0", method: "session/update",
+                params: { sessionId, update: { sessionUpdate, content: { type: "text", text } } } }) + "\\n");
+            }
+          }
           const result = method === "initialize"
-            ? { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { list: {} } } }
-            : { sessions: [{ sessionId: "native-session", title: "Existing task", cwd: ${JSON.stringify(workspace)} }] };
+            ? { protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { list: {} } } }
+            : method === "session/load" ? { sessionId: params.sessionId }
+              : params.cursor ? { sessions: [{ sessionId: "second-session", cwd: ${JSON.stringify(workspace)} }] }
+                : { sessions: [{ sessionId: "native-session", title: "Existing task", cwd: ${JSON.stringify(workspace)} }], nextCursor: "next" };
           process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n");
         }
       } else {
@@ -38,6 +52,18 @@ test("MiniMax Code discovery and turns keep the full session ID and send the pro
     assert.ok(launch);
     const listing = await listMcodeSessions(launch);
     assert.deepEqual(listing.sessions, [{ sessionId: "native-session", title: "Existing task", cwd: workspace }]);
+    assert.equal(listing.hasMore, true);
+    const operations = createMcodeSessionOperations(new AbortController().signal, () => false, () => launch);
+    const list = await operations["threads.list"]({ query: "second", limit: 10, offset: 0, allowedWorkspaces: [workspace] });
+    assert.deepEqual((list as { id: string }[]).map(row => row.id), ["second-session"]);
+    const history = await operations["threads.history"]({ sessionId: "native-session", limit: 2 }) as { entries: { record: { content: string } }[] };
+    assert.deepEqual(history.entries.map(entry => entry.record.content), ["previous question", "previous answer"]);
+    await assert.rejects(async () => operations["threads.send"]({ threadId: "native-session", prompt, cwd: path.dirname(workspace) }), /工作目录/);
+    const send = { target: { sessionId: "native-session" }, prompt, executionOptions: { cwd: workspace } };
+    let checks = 0;
+    const sent = await operations["endpoint.execute"]({}, { nativeArgs: [send, {}, () => { checks++; }] });
+    assert.equal((sent as { nativeTurnId: string }).nativeTurnId, "native-turn");
+    assert.equal(checks, 2);
     const result = await runMcodeTurn(launch, { sessionId: "native-session", workspace, prompt });
     assert.deepEqual(result, { sessionId: "native-session", turnId: "native-turn" });
     await assert.rejects(runMcodeTurn(launch, { sessionId: "another-session", workspace, prompt }),

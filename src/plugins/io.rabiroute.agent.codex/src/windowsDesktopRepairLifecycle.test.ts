@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdtemp, rmdir, unlink, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -36,9 +36,6 @@ test("the Explorer launch returns the PID of the started process", {
     const processId = await openCodexRepairThroughExplorer(executable, { launcher: process.execPath, launchId: randomUUID() });
     assert.ok(Number.isSafeInteger(processId) && processId > 0);
   } finally {
-    for (const file of [executable, source]) {
-      await unlink(file).catch(error => { if (error.code !== "ENOENT") throw error; });
-    }
-    await rmdir(directory);
+    await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

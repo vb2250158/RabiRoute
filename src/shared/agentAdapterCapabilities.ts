@@ -20,6 +20,8 @@ export type ManagedTaskAgentFeature =
    * adapters whose delivery is a handoff into someone else's runtime.
    */
   | "agentThreads"
+  /** The configured owner can check its saved session, start when needed and initialize a replacement idempotently. */
+  | "configuredSessionRecovery"
   /** Native local owner accepts content-bound screenshot attachments. */
   | "imageAttachments"
   /**
@@ -31,12 +33,16 @@ export type ManagedTaskAgentFeature =
   | "deliveryReceiptRecovery";
 
 export type AgentAdapterCapabilities = {
+  /** Agent 会话/服务公开的是原 owner 已接好的功能。 */
+  agentServices?: Partial<Record<"listSessions" | "readMessageHistory" | "sendMessages" | "viewSubagents" | "usageStatistics", true>>;
   /** The original provider implements threads.request; never fall back to another adapter. */
   nativeThreadOperations?: true;
   /** The provider implements threads.list, threads.read and threads.send under the shared thread API. */
   sessionOperations?: {
     create?: "with-initial-message";
     observeDelivery?: true;
+    /** The native service owns the session context and does not execute in a Manager directory. */
+    workspace?: "none";
   };
   managedTasks?: Partial<Record<ManagedTaskAgentFeature, true>>;
 };

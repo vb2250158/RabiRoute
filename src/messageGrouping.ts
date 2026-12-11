@@ -44,7 +44,22 @@ export type MessageGroupingState = {
   updatedAt: string;
   pending: PendingMessageGroup[];
   deliveredIdentities: string[];
+  stopped?: StoppedMessageGroupDelivery[];
 };
+
+type StoppedMessageGroupDelivery = {
+  groupId: string;
+  lastError: string;
+  identities: string[];
+};
+
+/** An attempted batch needs its original receipt, or has already partly reached its recipients. */
+export class MessageGroupDeliveryNotReplayableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "MessageGroupDeliveryNotReplayableError";
+  }
+}
 
 type TimerHandle = ReturnType<typeof setTimeout>;
 
@@ -155,6 +170,14 @@ function normalizeGroup(value: unknown): PendingMessageGroup | undefined {
   };
 }
 
+function normalizeStoppedDelivery(value: unknown): StoppedMessageGroupDelivery | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const { groupId, lastError, identities } = value as Partial<StoppedMessageGroupDelivery>;
+  if (typeof groupId !== "string" || !groupId || typeof lastError !== "string" || !Array.isArray(identities)) return undefined;
+  const keys = [...new Set(identities.filter((identity): identity is string => typeof identity === "string" && !!identity))];
+  if (keys.length) return { groupId, lastError, identities: keys };
+}
+
 function readState(statePath: string): MessageGroupingState | undefined {
   if (!fs.existsSync(statePath)) return undefined;
   try {
@@ -166,7 +189,8 @@ function readState(statePath: string): MessageGroupingState | undefined {
       pending: Array.isArray(parsed.pending) ? parsed.pending.flatMap((group) => normalizeGroup(group) ?? []) : [],
       deliveredIdentities: Array.isArray(parsed.deliveredIdentities)
         ? parsed.deliveredIdentities.map(String).filter(Boolean).slice(-MAX_MESSAGE_GROUP_DELIVERED_IDENTITIES)
-        : []
+        : [],
+      stopped: Array.isArray(parsed.stopped) ? parsed.stopped.flatMap((item) => normalizeStoppedDelivery(item) ?? []) : []
     };
   } catch {
     return undefined;
@@ -176,6 +200,7 @@ function readState(statePath: string): MessageGroupingState | undefined {
 export class MessageGroupingQueue {
   private readonly groups = new Map<string, PendingMessageGroup>();
   private readonly deliveredIdentities = new Set<string>();
+  private readonly stoppedByIdentity = new Map<string, StoppedMessageGroupDelivery>();
   private readonly timers = new Map<string, TimerHandle>();
   private readonly now: () => number;
   private readonly scheduleTimer: (callback: () => void, delayMs: number) => TimerHandle;
@@ -191,6 +216,7 @@ export class MessageGroupingQueue {
     this.cancelTimer = dependencies.cancel ?? ((handle) => clearTimeout(handle));
     const state = readState(statePath);
     for (const identity of state?.deliveredIdentities ?? []) this.deliveredIdentities.add(identity);
+    for (const item of state?.stopped ?? []) this.rememberStopped(item);
     for (const recovered of state?.pending ?? []) {
       const group = { ...recovered, status: "pending" as const };
       this.groups.set(group.key, group);
@@ -199,6 +225,8 @@ export class MessageGroupingQueue {
   }
 
   enqueue(input: EnqueueMessageGroupInput): { groupId: string; accepted: boolean; itemCount: number } {
+    const stopped = this.stoppedByIdentity.get(input.identity);
+    if (stopped) return { groupId: stopped.groupId, accepted: false, itemCount: stopped.identities.length };
     if (this.deliveredIdentities.has(input.identity)) {
       return { groupId: "", accepted: false, itemCount: 0 };
     }
@@ -257,51 +285,75 @@ export class MessageGroupingQueue {
     group.attempts += 1;
     group.lastError = undefined;
     this.persist();
-    const deliveredIdentities = new Set(group.items.map((item) => item.identity));
+    const attempted = structuredClone(group);
+    const attemptedIdentities = new Set(attempted.items.map((item) => item.identity));
+    let stopped: MessageGroupDeliveryNotReplayableError | undefined;
     try {
-      await this.deliver(structuredClone(group));
-      group.items = group.items.filter((item) => !deliveredIdentities.has(item.identity));
-      for (const identity of deliveredIdentities) this.deliveredIdentities.add(identity);
+      await this.deliver(attempted);
+    } catch (error) {
+      if (error instanceof MessageGroupDeliveryNotReplayableError) {
+        stopped = error;
+      } else {
+        group.status = "pending";
+        group.lastError = error instanceof Error ? error.message : String(error);
+        const retrySeconds = Math.min(60, DEFAULT_MESSAGE_GROUP_RETRY_SECONDS * (2 ** Math.min(4, group.attempts - 1)));
+        group.deadlineAt = this.now() + retrySeconds * 1_000;
+        group.maxDeadlineAt = Math.max(group.maxDeadlineAt, group.deadlineAt);
+        this.persist();
+        this.arm(group);
+        return false;
+      }
+    }
+    group.items = group.items.filter((item) => !attemptedIdentities.has(item.identity));
+    if (stopped) {
+      this.rememberStopped({ groupId: attempted.groupId, lastError: stopped.message, identities: [...attemptedIdentities] });
+    } else {
+      for (const identity of attemptedIdentities) this.deliveredIdentities.add(identity);
       while (this.deliveredIdentities.size > MAX_MESSAGE_GROUP_DELIVERED_IDENTITIES) {
         const oldest = this.deliveredIdentities.values().next().value as string | undefined;
         if (!oldest) break;
         this.deliveredIdentities.delete(oldest);
       }
-      if (group.items.length === 0) {
-        this.groups.delete(key);
-      } else {
-        group.status = "pending";
-        group.attempts = 0;
-        group.lastError = undefined;
-        group.createdAt = group.items[0]!.receivedAt;
-        this.arm(group);
-      }
-      this.persist();
-      return true;
-    } catch (error) {
-      group.status = "pending";
-      group.lastError = error instanceof Error ? error.message : String(error);
-      const retrySeconds = Math.min(60, DEFAULT_MESSAGE_GROUP_RETRY_SECONDS * (2 ** Math.min(4, group.attempts - 1)));
-      group.deadlineAt = this.now() + retrySeconds * 1_000;
-      group.maxDeadlineAt = Math.max(group.maxDeadlineAt, group.deadlineAt);
-      this.persist();
-      this.arm(group);
-      return false;
     }
+    const firstRemaining = group.items[0];
+    if (firstRemaining) {
+      group.status = "pending";
+      group.attempts = 0;
+      group.lastError = undefined;
+      group.createdAt = firstRemaining.receivedAt;
+      this.arm(group);
+    } else {
+      this.groups.delete(key);
+    }
+    this.persist();
+    return !stopped;
   }
 
   snapshot(): MessageGroupingState {
+    const stopped = [...new Set(this.stoppedByIdentity.values())];
     return {
       schemaVersion: MESSAGE_GROUP_STATE_SCHEMA_VERSION,
       updatedAt: new Date(this.now()).toISOString(),
       pending: [...this.groups.values()].map((group) => structuredClone(group)),
-      deliveredIdentities: [...this.deliveredIdentities]
+      deliveredIdentities: [...this.deliveredIdentities],
+      ...(stopped.length ? { stopped: structuredClone(stopped) } : {})
     };
   }
 
   close(): void {
     for (const key of this.timers.keys()) this.disarm(key);
     this.persist();
+  }
+
+  private rememberStopped(item: StoppedMessageGroupDelivery): void {
+    for (const identity of item.identities) this.stoppedByIdentity.set(identity, item);
+    while (this.stoppedByIdentity.size > MAX_MESSAGE_GROUP_DELIVERED_IDENTITIES) {
+      const oldest = this.stoppedByIdentity.values().next().value;
+      if (!oldest || oldest === item) break;
+      for (const identity of oldest.identities) {
+        if (this.stoppedByIdentity.get(identity) === oldest) this.stoppedByIdentity.delete(identity);
+      }
+    }
   }
 
   private arm(group: PendingMessageGroup): void {

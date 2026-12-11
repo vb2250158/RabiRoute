@@ -1,6 +1,11 @@
 {
   "type": "geminiCli",
   "capability": "agent.adapter.gemini-cli@1",
+  "agentServices": {
+    "listSessions": true,
+    "readMessageHistory": true,
+    "sendMessages": true
+  },
   "manifest": {
     "type": "geminiCli",
     "label": "Gemini CLI",
@@ -13,7 +18,10 @@
       "name": "Gemini CLI",
       "required": true
     },
-    "capabilities": {}
+    "capabilities": {
+      "sessionOperations": {},
+      "managedTasks": { "agentThreads": true }
+    }
   },
   "sessionBinding": {
     "sessionId": "geminiSessionId",

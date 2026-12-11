@@ -25,7 +25,7 @@ type RpcMessage = {
   error?: { code?: number; message?: string };
   params?: {
     sessionId?: string;
-    update?: { sessionUpdate?: string; content?: { type?: string; text?: string } };
+    update?: { sessionUpdate?: string; messageId?: string; content?: { type?: string; text?: string } };
   };
 };
 type Connection = {
@@ -47,6 +47,7 @@ export type AcpOptions = {
   onReady?(): void;
   onUpdate?(message: RpcMessage): void;
   onPermissionRequest?(): void;
+  beforePrompt?(): void | Promise<void>;
 };
 
 async function withAcp<T>(options: AcpOptions, run: (connection: Connection) => Promise<T>): Promise<T> {
@@ -153,7 +154,7 @@ async function withAcp<T>(options: AcpOptions, run: (connection: Connection) => 
   }
 }
 
-export async function listDoubaoSessions(options: AcpOptions = {}, limit = 100) {
+export async function listDoubaoSessions(options: AcpOptions = {}, limit = 100, accepts: (session: Session) => boolean = () => true) {
   return withAcp(options, async ({ capabilities, request }) => {
     if (!capabilities.sessionCapabilities?.list) throw new Error("当前豆包 CLI 未提供会话列表。");
     const sessions = new Map<string, Session>();
@@ -163,7 +164,7 @@ export async function listDoubaoSessions(options: AcpOptions = {}, limit = 100) 
       const page = await request<{ sessions?: Session[]; nextCursor?: string }>("session/list", { cursor });
       if (!Array.isArray(page?.sessions)) throw new Error("豆包 CLI 未返回有效的会话列表。");
       for (const session of page.sessions) {
-        if (typeof session?.sessionId === "string" && session.sessionId.trim()) sessions.set(session.sessionId, session);
+        if (typeof session?.sessionId === "string" && session.sessionId.trim() && accepts(session)) sessions.set(session.sessionId, session);
       }
       cursor = page.nextCursor;
       if (cursor && cursors.has(cursor)) throw new Error("豆包 CLI 重复返回了同一个会话分页游标。");
@@ -173,6 +174,40 @@ export async function listDoubaoSessions(options: AcpOptions = {}, limit = 100) 
   });
 }
 
+async function loadDoubaoSession(connection: Connection, cwd: string, sessionId: string): Promise<void> {
+  if (!connection.capabilities.loadSession) throw new Error("当前豆包 CLI 不支持加载已绑定会话。");
+  await connection.request("session/load", { cwd, sessionId, mcpServers: [] });
+}
+
+export async function readDoubaoHistory(options: AcpOptions & { cwd: string; sessionId: string; limit: number; cursor?: string }) {
+  const { cwd, sessionId, limit, cursor } = options;
+  const before = cursor === undefined ? Infinity : Number(cursor);
+  if (before !== Infinity && (!Number.isSafeInteger(before) || before < 1)) throw new Error("豆包会话历史游标无效。");
+  if (cursor !== undefined && !/^\d+$/.test(cursor)) throw new Error("豆包会话历史游标无效。");
+  type Entry = { sequence: number; record: { type: "message"; role: "user" | "assistant"; content: string } };
+  const entries: Entry[] = [];
+  let sequence = 0;
+  let previous: { role: Entry["record"]["role"]; messageId?: string } | undefined;
+  await withAcp({ ...options, onUpdate(message) {
+    const update = message.method === "session/update" && message.params?.sessionId === sessionId ? message.params.update : undefined;
+    if (!update || update.content?.type !== "text" || typeof update.content.text !== "string" || !update.content.text) return;
+    const role = update.sessionUpdate === "user_message_chunk" ? "user" : update.sessionUpdate === "agent_message_chunk" ? "assistant" : undefined;
+    if (!role) return;
+    const messageId = typeof update.messageId === "string" && update.messageId ? update.messageId : undefined;
+    if (previous?.role === role && previous.messageId === messageId) {
+      if (sequence < before) entries[entries.length - 1].record.content += update.content.text;
+      return;
+    }
+    previous = { role, messageId };
+    if (++sequence >= before) return;
+    entries.push({ sequence, record: { type: "message", role, content: update.content.text } });
+    if (entries.length > limit) entries.shift();
+  } }, connection => loadDoubaoSession(connection, cwd, sessionId));
+  const first = entries[0]?.sequence ?? 1;
+  return { sessionId, source: "doubao-acp-history", direction: "older" as const,
+    entries, nextCursor: first > 1 ? String(first) : null };
+}
+
 export async function sendDoubaoTurn(options: AcpOptions & { cwd: string; sessionId: string; prompt: string }) {
   const { cwd, sessionId, prompt } = options;
   if (!path.isAbsolute(cwd) || !sessionId.trim() || !prompt.trim()) {
@@ -180,17 +215,20 @@ export async function sendDoubaoTurn(options: AcpOptions & { cwd: string; sessio
   }
   const chunks: string[] = [];
   let permissionRequested = false;
-  return withAcp({ ...options, onPermissionRequest() { permissionRequested = true; }, onUpdate(message) {
+  let prompting = false;
+  return withAcp({ ...options, onPermissionRequest() { if (prompting) permissionRequested = true; }, onUpdate(message) {
     const update = message.params?.update;
-    if (message.method === "session/update" && message.params?.sessionId === sessionId
+    if (prompting && message.method === "session/update" && message.params?.sessionId === sessionId
       && update?.sessionUpdate === "agent_message_chunk" && update.content?.type === "text"
       && typeof update.content.text === "string") chunks.push(update.content.text);
-  } }, async ({ capabilities, request }) => {
-    if (!capabilities.loadSession) throw new Error("当前豆包 CLI 不支持加载已绑定会话。");
-    await request("session/load", { cwd, sessionId, mcpServers: [] });
+  } }, async connection => {
+    await loadDoubaoSession(connection, cwd, sessionId);
+    await options.beforePrompt?.();
+    options.signal?.throwIfAborted();
+    prompting = true;
     let stopReason: string | undefined;
     try {
-      const result = await request<{ stopReason?: string }>("session/prompt", { sessionId, prompt: [{ type: "text", text: prompt }] });
+      const result = await connection.request<{ stopReason?: string }>("session/prompt", { sessionId, prompt: [{ type: "text", text: prompt }] });
       stopReason = result?.stopReason;
       if (!stopReason) throw new Error("豆包 CLI 未返回本轮状态。");
     } catch (error) {

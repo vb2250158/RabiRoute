@@ -52,6 +52,7 @@ opencode 自己拥有会话、模型、工具和本地权限。本适配器只�
 - **正文走 stdin**：消息不进入命令行参数，因此不受 Windows 参数长度和 `cmd` 转义影响。
 - **目录用会话自己的**：投递前先只读查询该会话记录的目录，并把它作为 `--dir` 和子进程工作目录。会话目录与 Route 里保存的目录不一致时仍按会话目录执行，并在状态里记 `sessionLookup: "degraded"`。
 - **串行**：同一适配器内的投递排队执行，避免同一会话同时跑两轮。
+- **回执**：CLI 正常退出并返回原会话的 step 完成事件后才计为成功。遇到会话 ID 不一致或缺失完成事件时，先核对原会话。
 - **超时**：超时后结束整个进程树并返回 `OPENCODE_TIMEOUT`。
 - **失败诊断**（按 CLI 原文分类）：
 
@@ -60,6 +61,8 @@ opencode 自己拥有会话、模型、工具和本地权限。本适配器只�
 | `OPENCODE_CLI_MISSING` | 找不到可执行文件 | 安装 opencode 或填写 CLI 路径 |
 | `OPENCODE_SESSION_REQUIRED` | 没有绑定会话 / ID 非法 | 在卡片里选择会话 |
 | `OPENCODE_SESSION_NOT_FOUND` | CLI 报 `Session not found` | 刷新扫描后重新选择会话 |
+| `OPENCODE_SESSION_MISMATCH` | 原生事件含其他会话 ID | 核对原会话和本次 CLI 回执 |
+| `OPENCODE_OUTPUT_UNREADABLE` | 未收到目标会话的完成事件 | 核对原会话和本次 CLI 回执 |
 | `OPENCODE_WORKDIR_MISSING` | CLI 报 `Failed to change directory` | 确认会话目录仍存在 |
 | `OPENCODE_AUTH_REQUIRED` | `api_key_expired` / `authentication_error` / 401 | 重新运行 `opencode auth login` |
 | `OPENCODE_LOOKUP_FAILED` | 会话目录读取失败且无可用目录 | 检查 CLI，或先填写工作目录 |

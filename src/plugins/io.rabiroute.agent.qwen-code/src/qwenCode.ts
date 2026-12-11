@@ -6,6 +6,7 @@ import { config } from "@rabiroute/host-api/config";
 import { reportAgentState } from "@rabiroute/host-api/agentAdapters/stateReporter";
 import { recordDataMutationAudit } from "@rabiroute/host-api/observability/dataMutationAudit";
 import { stopChildProcessTree } from "@rabiroute/host-api/runtime/windowsProcessTree";
+import type { AgentDeliveryOptions } from "@rabiroute/host-api/agentAdapters/contracts";
 import {
   MAX_INLINE_PROMPT_LENGTH,
   buildQwenArgs,
@@ -27,6 +28,7 @@ export type QwenCodeState = {
   lastNotificationAt?: string;
   lastNotificationError?: string;
   lastNotificationErrorAt?: string;
+  lastDeliveryUncertain?: boolean;
   lastPromptPath?: string;
   lastOutputPath?: string;
   lastExitCode?: number | null;
@@ -73,7 +75,7 @@ function qwenCwd(): string {
 }
 
 function qwenApprovalMode(): string {
-  return process.env.QWEN_CODE_APPROVAL_MODE?.trim() || "yolo";
+  return process.env.QWEN_CODE_APPROVAL_MODE?.trim() || "";
 }
 
 function qwenModel(): string {
@@ -127,7 +129,7 @@ function appendJsonl(filePath: string, item: unknown): void {
       outcome: "failed",
       error
     });
-    throw error;
+    return;
   }
   recordDataMutationAudit({
     group: "agent-session",
@@ -196,13 +198,14 @@ type DeliveryPlan = {
   args: string[];
   mode: "resume" | "create";
   sessionId: string;
+  cwd: string;
   script: boolean;
   childPrompt: string;
 };
 
-export function planQwenDelivery(message: string, promptPath: string, launch: QwenLaunch): DeliveryPlan {
+export function planQwenDelivery(message: string, promptPath: string, launch: QwenLaunch, options: AgentDeliveryOptions = {}): DeliveryPlan {
   const script = launch.kind === "command" && isWindowsCommandScript(launch.command);
-  const existing = qwenSessionId();
+  const existing = options.threadId?.trim() || qwenSessionId();
   // `--session-id` is validated as a UUID by the CLI, so a malformed bound value
   // must fail here instead of starting a run that cannot address any session.
   if (existing && !isValidSessionId(existing)) {
@@ -228,6 +231,7 @@ export function planQwenDelivery(message: string, promptPath: string, launch: Qw
     args: plan.args,
     mode: plan.mode,
     sessionId: existing || created,
+    cwd: options.workspace?.trim() || qwenCwd(),
     script,
     childPrompt
   };
@@ -236,7 +240,7 @@ export function planQwenDelivery(message: string, promptPath: string, launch: Qw
 function runQwenCli(plan: DeliveryPlan, promptPath: string): Promise<{
   stdout: string; stderr: string; code: number | null; signal: NodeJS.Signals | null; timedOut: boolean;
 }> {
-  const cwd = qwenCwd();
+  const cwd = plan.cwd;
   if (plan.script && plan.launch.kind === "command") {
     const commandLine = [plan.launch.command.replace(CMD_META, "^$1"), ...plan.args.map(commandScriptArgument)].join(" ");
     const child = spawn(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", `"${commandLine}"`], {
@@ -262,24 +266,27 @@ function runQwenCli(plan: DeliveryPlan, promptPath: string): Promise<{
   return output;
 }
 
-export async function notifyQwenCode(message: string): Promise<void> {
-  notificationQueue = notificationQueue.catch(() => undefined).then(() => notifyQwenCodeInternal(message));
+export async function notifyQwenCode(message: string, options: AgentDeliveryOptions = {}, assertCurrent?: () => void): Promise<void> {
+  notificationQueue = notificationQueue.catch(() => undefined).then(() => {
+    assertCurrent?.();
+    return notifyQwenCodeInternal(message, options);
+  });
   return notificationQueue;
 }
 
-async function notifyQwenCodeInternal(message: string): Promise<void> {
+async function notifyQwenCodeInternal(message: string, options: AgentDeliveryOptions): Promise<void> {
   const state = readState();
   const now = new Date();
   const id = `${now.getTime()}-${Math.random().toString(36).slice(2)}`;
   const promptPath = path.join(config.dataDir, "qwen-prompts", `${id}.txt`);
   const outputPath = path.join(config.dataDir, "qwen-output.jsonl");
-  fs.mkdirSync(path.dirname(promptPath), { recursive: true });
-  fs.writeFileSync(promptPath, message, "utf8");
-
-  const launch = resolveQwenLaunch();
-  const plan = planQwenDelivery(message, promptPath, launch);
-
+  let launch: QwenLaunch | undefined;
+  let plan: DeliveryPlan | undefined;
   try {
+    launch = resolveQwenLaunch();
+    plan = planQwenDelivery(message, promptPath, launch, options);
+    fs.mkdirSync(path.dirname(promptPath), { recursive: true });
+    fs.writeFileSync(promptPath, message, "utf8");
     const result = await runQwenCli(plan, promptPath);
     const parsed = parseQwenHeadlessOutput(result.stdout);
     const reportedSessionId = parsed.sessionId;
@@ -307,14 +314,19 @@ async function notifyQwenCodeInternal(message: string): Promise<void> {
         repair: "重新扫描会话后重新绑定；若持续出现，记录该次输出并向 Qwen Code 反馈。"
       }
       : undefined;
-    const failure = reportedFailure ?? sessionFailure;
-    const effectiveSessionId = reportedSessionId || plan.sessionId;
+    const missingReceipt = !reportedFailure && !sessionFailure && (parsed.isError !== false || !reportedSessionId);
+    const failure = reportedFailure ?? sessionFailure ?? (missingReceipt ? {
+      class: "result" as const,
+      message: "Qwen Code 未返回包含会话 ID 的终态成功回执。",
+      repair: "请在原会话核对这次消息及结果后决定是否重试。"
+    } : undefined);
+    const uncertain = missingReceipt || sessionMismatch || result.timedOut;
     const summary = parsed.response ?? parsed.unparsedText ?? result.stdout;
     appendJsonl(outputPath, {
       id,
       time: now.toISOString(),
-      cwd: qwenCwd(),
-      sessionId: effectiveSessionId,
+      cwd: plan.cwd,
+      sessionId: reportedSessionId,
       requestedSessionId: plan.sessionId,
       sessionMode: plan.mode,
       source: sourceDescription(launch),
@@ -325,15 +337,16 @@ async function notifyQwenCodeInternal(message: string): Promise<void> {
       stderr: truncate(result.stderr),
       code: result.code,
       signal: result.signal,
-      failure: failure ?? null
+      failure: failure ?? null,
+      ...(uncertain ? { uncertain: true } : {})
     });
     if (failure) {
       writeState({
         ...state,
-        monitorSessionId: effectiveSessionId,
+        monitorSessionId: plan.sessionId,
         monitorSessionName: qwenSessionName() || state.monitorSessionName,
         monitorSessionSource: sourceDescription(launch),
-        monitorProjectPath: qwenCwd(),
+        monitorProjectPath: plan.cwd,
         lastPromptPath: promptPath,
         lastOutputPath: outputPath,
         lastExitCode: result.code,
@@ -342,21 +355,26 @@ async function notifyQwenCodeInternal(message: string): Promise<void> {
         lastStderrPreview: truncate(result.stderr, 1200),
         lastResponsePreview: parsed.response ? truncate(parsed.response, 1200) : undefined,
         lastSessionMode: plan.mode,
-        lastNotificationError: failure.message,
-        lastNotificationErrorAt: new Date().toISOString()
+        lastNotificationError: `${failure.message} ${failure.repair}`,
+        lastNotificationErrorAt: new Date().toISOString(),
+        lastDeliveryUncertain: uncertain || undefined
       });
-      throw new Error(`${failure.message} ${failure.repair}`);
+      throw Object.assign(new Error(`${failure.message} ${failure.repair}`), {
+        code: uncertain ? "AGENT_DELIVERY_UNCONFIRMED" : `QWEN_${failure.class.toUpperCase().replaceAll("-", "_")}`,
+        sessionId: plan.sessionId
+      });
     }
     writeState({
       ...state,
-      monitorSessionId: effectiveSessionId,
+      monitorSessionId: plan.sessionId,
       monitorSessionName: qwenSessionName() || state.monitorSessionName,
       monitorSessionSource: sourceDescription(launch),
-      monitorProjectPath: qwenCwd(),
+      monitorProjectPath: plan.cwd,
       notificationCount: (state.notificationCount ?? 0) + 1,
       lastNotificationAt: new Date().toISOString(),
       lastNotificationError: undefined,
       lastNotificationErrorAt: undefined,
+      lastDeliveryUncertain: undefined,
       lastPromptPath: promptPath,
       lastOutputPath: outputPath,
       lastExitCode: result.code,
@@ -371,14 +389,15 @@ async function notifyQwenCodeInternal(message: string): Promise<void> {
     if (!readState().lastNotificationErrorAt || readState().lastNotificationError !== message_) {
       writeState({
         ...state,
-        monitorSessionId: plan.sessionId,
+        monitorSessionId: plan?.sessionId || options.threadId || qwenSessionId() || undefined,
         monitorSessionName: qwenSessionName() || state.monitorSessionName,
-        monitorSessionSource: sourceDescription(launch),
-        monitorProjectPath: qwenCwd(),
+        monitorSessionSource: launch ? sourceDescription(launch) : state.monitorSessionSource,
+        monitorProjectPath: plan?.cwd || options.workspace || qwenCwd(),
         lastPromptPath: promptPath,
         lastNotificationError: message_,
         lastNotificationErrorAt: new Date().toISOString(),
-        lastSessionMode: plan.mode
+        lastSessionMode: plan?.mode,
+        lastDeliveryUncertain: undefined
       });
     }
     throw error;

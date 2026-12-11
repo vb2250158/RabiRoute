@@ -4,7 +4,9 @@
 
 Hand RabiRoute messages to a human relay in the local **Zed editor**: write the prompt to a file, put it on the clipboard and open the editor, then paste it into the Agent Panel yourself. This package owns the Agent's settings card, scan, control actions and handoff implementation; capabilities and maturity are declared in `agent-adapter.json`.
 
-Current maturity: **stub (placeholder / manual handoff)**. This is not "experimental, not yet verified" — Zed itself **does not accept** outside delivery: it is the ACP client that spawns agent sub-processes and hosts the session. The gap is a product capability, not our verification progress.
+Agent Sessions opens the local Zed `<data directory>/threads/threads.db` read-only to list original thread IDs and page saved user and assistant text. Both native JSON and Zstd-compressed records are supported. Reading is **experimental**. Send in the original Zed thread. [Zed native storage source](https://github.com/zed-industries/zed/blob/main/crates/agent/src/db.rs)
+
+Expand a parent thread to see the direct subagents Zed has saved. Selecting a child opens its independent history using its original thread ID. Conversations remain readable in older databases that lack saved parent links.
 
 ## Key finding: Zed is the ACP client, not the server
 
@@ -32,7 +34,7 @@ Conclusion: **the only owner is the Zed editor process plus the user's own paste
 | Windows support, executable name, installation | **Native support**: Windows 11 22H2+, Windows 10 1903+, 64-bit. Install from the download page or `winget install -e --id ZedIndustries.Zed`. The CLI ships with the installer as `zed.exe` at `<install>\bin\zed.exe` (the packaging script moves `cli.exe` there); add the install directory to PATH or use the full path. | <https://zed.dev/docs/installation>, <https://zed.dev/docs/reference/cli> |
 | Non-interactive agent entry (`zed --agent`, `zed acp`, MCP server mode)? | **None.** The complete option list is `-w/--wait`, `-n/--new`, `-a/--add`, `-r/--reuse`, `-e/--existing`, `--diff`, `--foreground`, `--user-data-dir`, `-v/--version`, `--completions`, `--uninstall`, `--zed`, plus `-` to open stdin in a temporary buffer. There is no agent, acp, headless or prompt sub-command. `zed: acp registry` is a command-palette action inside the editor, not a shell entry. In Zed, MCP is a tool source **for** agents, not a message inlet. | <https://zed.dev/docs/reference/cli>, <https://zed.dev/docs/ai/mcp> |
 | Does the Agent Panel talk ACP, and on which side? | **Yes, and Zed is the client.** It starts agent sub-processes from `agent_servers` over stdin/stdout and hosts the thread UI; the agent is the child process (server). | <https://agentclientprotocol.com/get-started/architecture>, <https://zed.dev/docs/ai/external-agents> |
-| Where do conversations/threads live? | Data directory: `%LOCALAPPDATA%\Zed` on Windows, `~/Library/Application Support/Zed` on macOS, `$XDG_DATA_HOME/zed` on Linux; local SQLite databases in `<data>\db` named `0-<channel>`; ACP Registry agents in `<data>\external_agents`; logs in `<data>\logs\Zed.log`. The config directory is separate: `%APPDATA%\Zed` on Windows (this is where `settings.json` lives), `~/.config/zed` on macOS/Linux. Paths come from the official troubleshooting page and upstream `crates/paths/src/paths.rs`; **the table schema is undocumented**, so this package only counts files — it never opens, parses or lists sessions. | <https://zed.dev/docs/troubleshooting>, <https://zed.dev/docs/reference/cli> (`--user-data-dir` defaults) |
+| Where do native threads live? | Zed Agent threads use <data>/threads/threads.db. Settings, extensions and diagnostic logs use separate files. | [Native storage source](https://github.com/zed-industries/zed/blob/main/crates/agent/src/db.rs) |
 | Authentication | **Signing in is not required** to use the editor. Sign-in (GitHub OAuth) only gates real-time collaboration and Zed-provided models; you can also bring provider API keys or run local models. The scan never claims a login state because no public local sign-in probe exists. | <https://zed.dev/docs/authentication>, <https://zed.dev/docs/ai/use-api-access>, <https://zed.dev/docs/ai/use-a-local-model> |
 
 Machine check on this host (same session): `Get-Command zed` finds nothing; `%USERPROFILE%\.zed`, `%APPDATA%\Zed`, `%LOCALAPPDATA%\Zed`, `%LOCALAPPDATA%\Programs\Zed` and `%ProgramFiles%\Zed` all do not exist (Zed is not installed); `winget` is available. The real probe reports `installed=false`, `blocker=not-installed`, and every capability closed.
@@ -42,11 +44,11 @@ Machine check on this host (same session): `Get-Command zed` finds nothing; `%US
 | Requirement | Source of truth | Evidence | Forbidden substitute |
 | --- | --- | --- | --- |
 | A routed message never reaches the Agent Panel by itself | `deliver()` only does "write file + clipboard + open editor" | `data/zed/handoff-state.json` holds `handoffOnly: true` and `injectionConfirmed: false` | No thread-injection or automatic-delivery claims |
-| Threads are not addressable | `sessionBinding: {}` in `agent-adapter.json`; scan returns `sessions: []` | Card shows "This Agent has no bindable session" | No session picker, no stored thread ID |
+| Route delivery is manual | `sessionBinding: {}` in `agent-adapter.json` | The route card has no bindable delivery target. Agent Sessions reads history by original ID | Send in the Zed Agent Panel |
 | Login state is never guessed | `auth` carries only `required` and a message, **never `loggedIn`** | `auth.message` explains the missing local probe | Never shows "signed in" |
 | The ACP role is not overstated | `capabilities.acpRole: "client"`, `acceptsExternalInjection: false` | Scan detail and the `acp` field of `/api/agent/zed-status` | `agent_servers` is never described as an injection channel |
 | This package never installs or signs in | The card only links the download page and docs | `/api/agent/zed-status` is read-only | No install, no user-level env vars, no `settings.json` writes |
-| Local evidence is read-only | `<data>\db` and `<data>\external_agents` are counted only | Status endpoint and scan detail | No SQLite access, no thread content, no `agent_servers` `command`/`args`/`env` |
+| Reading is read-only | Zed Agent thread database supplies its saved text | Agent Sessions reads by original thread ID | Send in the Agent Panel |
 
 Owner / lifecycle:
 
@@ -111,10 +113,10 @@ The Manager additionally publishes `GET /api/agent/zed-status` (read-only) and `
 | `clipboard-unavailable` | Clipboard write failed or is unimplemented | Open the prompt file and copy manually |
 | `open-failed` (incl. timeout) | Launch failed or timed out | Start Zed manually, then paste |
 
-## Known gaps (why this stays `stub`)
+## Known limits
 
 1. **No delivery entry**: Zed is the ACP client and exposes no local port, socket, CLI sub-command or extension seam that accepts a prompt. This is a product gap, not verification progress.
-2. **Threads cannot be listed**: the Agent Panel owns them and the `<data>\db` schema is undocumented, so this package counts files only.
+2. **Reading scope**: Native Zed Agent threads supply saved text. External ACP and terminal sessions remain under their original agents. Use the original interface for live output.
 3. **Sign-in cannot be detected**: no public local probe exists.
 4. **No end-to-end smoke test on a real install**: Zed is not installed on this machine, so the probe paths follow the official docs and upstream `crates/paths` only.
 5. **Clipboard is implemented for Windows and macOS only**: Linux writes the file and warns.

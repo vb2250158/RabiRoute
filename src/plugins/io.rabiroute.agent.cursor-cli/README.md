@@ -43,7 +43,7 @@
 1. 路由字段 `cursorChatId` 有值 → 直接 `--resume=<cursorChatId>`。
 2. 没有绑定 → 按规范化工作目录查 `dataDir/cursor-cli/chats.json`；命中即复用。
 3. 都没有 → `create-chat` 铸一次 id，写入账本后再投递；同一工作目录的第二次投递复用同一 id。
-4. `--resume` 返回"会话不存在/失效"类错误 → 只重试一次：铸新 id、更新账本、再投递一次，并把 `recovered-session` 记入状态。
+4. `--resume` 返回会话不存在或失效时，保留原 ID 并提示重新选择会话。重新绑定后再投递。
 
 会话身份是 chat UUID；`cursorThreadName` 只用于显示与同名消歧。
 

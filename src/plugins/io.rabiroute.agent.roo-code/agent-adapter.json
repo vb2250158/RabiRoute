@@ -1,6 +1,7 @@
 {
   "type": "rooCode",
   "capability": "agent.adapter.roo-code@1",
+  "agentServices": { "listSessions": true, "readMessageHistory": true, "sendMessages": true },
   "initializationModes": {
     "manager": "independent",
     "gateway": "independent"
@@ -13,7 +14,7 @@
       "protocol": "process",
       "mode": "roo-code-cli-print"
     },
-    "capabilities": {}
+    "capabilities": { "sessionOperations": {}, "managedTasks": { "agentThreads": true } }
   },
   "sessionBinding": {
     "sessionId": "rooSessionId",

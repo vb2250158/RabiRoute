@@ -91,7 +91,7 @@ unbound             → qwen --prompt <message> --output-format json --approval-
 | `qwenCwd` | `QWEN_CODE_CWD` | This turn's working directory, and the project space `--resume` searches |
 | `qwenCliBin` | `QWEN_CODE_BIN` | Explicit entry path; auto-detected when empty |
 | `qwenModel` | `QWEN_CODE_MODEL` | `--model`, for example `qwen3-coder-plus` |
-| `qwenApprovalMode` | `QWEN_CODE_APPROVAL_MODE` | Defaults to `yolo`; unattended delivery needs it |
+| `qwenApprovalMode` | `QWEN_CODE_APPROVAL_MODE` | Leave empty to use Qwen Code's approval settings. An explicit value overrides them for this invocation. |
 | `qwenTimeoutMs` | `QWEN_CODE_TIMEOUT_MS` | Defaults to 10 minutes |
 
 Credentials are never stored by Rabi; the card only reports status. For environment-based auth, set `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `GEMINI_API_KEY` in the environment that runs Rabi, or sign in once with `qwen` and `/auth`.

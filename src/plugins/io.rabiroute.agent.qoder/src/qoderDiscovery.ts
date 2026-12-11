@@ -23,6 +23,7 @@ export type QoderHomeSource = "configured" | "environment" | "default";
 export type QoderDirectoryEntry = Readonly<{
   name: string;
   isDirectory: boolean;
+  isFile?: boolean;
   size: number;
   mtimeMs: number;
 }>;
@@ -34,6 +35,7 @@ export type QoderProbe = Readonly<{
   homeDirectory: string;
   listDirectory(path: string): readonly QoderDirectoryEntry[] | undefined;
   readTextFile(path: string, maxBytes: number): string | undefined;
+  fileUpdatedAt?(path: string): number | undefined;
   fileExists(path: string): boolean;
   directoryExists(path: string): boolean;
   processAlive(pid: number): boolean;
@@ -48,6 +50,7 @@ export type QoderVariantProfile = Readonly<{
   homeDirectoryName: string;
   /** Environment override for the user data directory. */
   homeEnvironmentVariable: string;
+  configDirectoryEnvironmentVariable: string;
   /** Environment override for the CLI executable, as honoured by the shipped dispatcher. */
   cliEnvironmentVariable: string;
   /** Name the shipped dispatcher resolves from PATH. */
@@ -68,6 +71,7 @@ export const qoderVariantProfiles: Readonly<Record<QoderVariant, QoderVariantPro
     product: "qoder",
     homeDirectoryName: ".qoder",
     homeEnvironmentVariable: "QODER_HOME",
+    configDirectoryEnvironmentVariable: "QODER_CONFIG_DIR",
     cliEnvironmentVariable: "QODER_CLI_BIN",
     cliCommand: "qodercli",
     cliRelativePath: ["bin", "qodercli", "qodercli.exe"],
@@ -80,6 +84,7 @@ export const qoderVariantProfiles: Readonly<Record<QoderVariant, QoderVariantPro
     product: "qodercn",
     homeDirectoryName: ".qoder-cn",
     homeEnvironmentVariable: "QODERCN_HOME",
+    configDirectoryEnvironmentVariable: "QODERCN_CONFIG_DIR",
     cliEnvironmentVariable: "QODERCN_CLI_BIN",
     cliCommand: "qoderclicn",
     cliRelativePath: ["bin", "qoderclicn", "qoderclicn.exe"],
@@ -153,7 +158,7 @@ export function resolveQoderHomeCandidates(options: Readonly<{
   for (const variant of variants) {
     const profile = qoderVariantProfiles[variant];
     if (configuredHome) push(variant, configuredHome, "configured");
-    const fromEnvironment = probe.env[profile.homeEnvironmentVariable]?.trim();
+    const fromEnvironment = probe.env[profile.configDirectoryEnvironmentVariable]?.trim() || probe.env[profile.homeEnvironmentVariable]?.trim();
     if (fromEnvironment) push(variant, fromEnvironment, "environment");
     push(variant, qoderHomeFor(probe, variant), "default");
   }

@@ -24,7 +24,7 @@ export function createAgentOperations() {
           await notifyInstanceAgent("rooCode", binding, envelope, options);
           return;
         }
-        await deliverRooCodeMessage(renderRabiDelivery(envelope));
+        await deliverRooCodeMessage(renderRabiDelivery(envelope), { sessionId: options?.threadId, workspace: options?.workspace });
       }
     }
   };

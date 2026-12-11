@@ -12,6 +12,8 @@ RabiRoute hands a chat message to a selected session of the local **Kimi Code CL
 
 Maturity: **experimental**. The real delivery arguments, session resume, scanning and failure classification follow the official contract and have unit tests, but this machine has **not installed** Kimi Code CLI and has not completed the end-to-end "install → login → two real deliveries into one session" check. Do not treat it as a default stable option yet.
 
+Agent Sessions uses the official `kimi acp` server to list native sessions, read replayed messages, and send text to the same session. It uses `session/resume` when the CLI advertises it and confirms delivery with the native `session/prompt` response. The page reports missing session support or sign-in requirements. [Kimi Code ACP documentation](https://www.kimi.com/code/docs/en/kimi-code-cli/reference/kimi-acp)
+
 ## Two different products
 
 | Product | Repository | Data root | This package |

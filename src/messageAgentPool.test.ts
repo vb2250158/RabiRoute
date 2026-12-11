@@ -195,8 +195,9 @@ test("Manager HTTP 202 preserves the uncertain delivery identity instead of losi
   const address = server.address();
   assert.ok(address && typeof address === "object");
   await assert.rejects(requestMessageAgentManager(`http://127.0.0.1:${address.port}`, { action: "send" }), error => {
-    const failure = error as Error & { statusCode: number; response: { delivery: { deliveryId: string } } };
+    const failure = error as Error & { code: string; statusCode: number; response: { delivery: { deliveryId: string } } };
     assert.equal(failure.statusCode, 202);
+    assert.equal(failure.code, "AGENT_DELIVERY_UNCONFIRMED");
     assert.equal(failure.response.delivery.deliveryId, "original-delivery");
     return true;
   });

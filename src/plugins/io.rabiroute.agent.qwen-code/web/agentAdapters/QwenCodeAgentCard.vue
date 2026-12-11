@@ -198,6 +198,7 @@ const invalidSessionId = computed(() => {
 
 // Qwen Code spells the edit mode `auto-edit`; `auto_edit` (Gemini CLI's spelling) is rejected.
 const approvalModeOptions = [
+  { title: "沿用 Qwen Code 设置", value: "" },
   { title: "yolo（自动执行，无人值守）", value: "yolo" },
   { title: "auto（分类器自动批准安全动作）", value: "auto" },
   { title: "auto-edit（自动批准文件编辑）", value: "auto-edit" },
@@ -233,7 +234,7 @@ onMounted(() => { void fetchStatus(); });
         </template>
       </v-combobox>
       <v-combobox :model-value="fieldValue('qwenModel')" :items="[]" label="模型（可选）" placeholder="留空使用 Qwen Code 当前配置的模型" hint="对应 --model，例如 qwen3-coder-plus" persistent-hint @update:model-value="value => setField('qwenModel', value)" />
-      <v-select :model-value="fieldValue('qwenApprovalMode') || 'yolo'" :items="approvalModeOptions" item-title="title" item-value="value" label="审批模式" hint="无人值守投递需要 yolo，否则会停在确认提示；注意取值是 auto-edit" persistent-hint @update:model-value="value => setField('qwenApprovalMode', value)" />
+      <v-select :model-value="fieldValue('qwenApprovalMode') || ''" :items="approvalModeOptions" item-title="title" item-value="value" label="审批模式" hint="默认沿用 Qwen Code 设置；仅为当前路由选择要覆盖的审批模式" persistent-hint @update:model-value="value => setField('qwenApprovalMode', value)" />
     </div>
 
     <div class="agent-action-bar mt-2">

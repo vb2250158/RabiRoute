@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "io.rabiroute.agent.kiro",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "displayName": "Kiro",
   "description": "把消息交给本机 Kiro CLI（kiro-cli），按所选会话和工作目录处理任务。",
   "icon": "mdi-aws",

@@ -14,6 +14,7 @@ import { crushSessionDatabasePath, normalizeCrushPath, sameCrushPath } from "./c
 export type CrushSessionRow = Readonly<{
   id: string;
   title: string;
+  parentThreadId?: string;
   projectPath: string;
   dataDir: string;
   databasePath: string;
@@ -30,6 +31,8 @@ export type CrushSessionRead =
 export const CRUSH_SESSION_QUERY =
   "select id, title, coalesce(parent_session_id, '') as parent_session_id, created_at, updated_at"
   + " from sessions where coalesce(parent_session_id, '') = '' order by updated_at desc";
+const CRUSH_EXACT_SESSION_QUERY = "select id, title, parent_session_id, created_at, updated_at from sessions where id = ?";
+const CRUSH_CHILD_SESSION_QUERY = "select id, title, parent_session_id, created_at, updated_at from sessions where parent_session_id = ? order by updated_at desc";
 
 type SqliteModule = typeof import("node:sqlite");
 let sqliteLoader: Promise<SqliteModule> | undefined;
@@ -78,9 +81,11 @@ export function sessionRowFromRecord(
   const updatedAt = isoFromEpochSeconds(row.updated_at);
   const createdAt = isoFromEpochSeconds(row.created_at);
   const title = typeof row.title === "string" && row.title.trim() ? row.title.trim() : id;
+  const parentThreadId = typeof row.parent_session_id === "string" && row.parent_session_id.trim() || undefined;
   return {
     id,
     title,
+    ...(parentThreadId ? { parentThreadId } : {}),
     projectPath: context.projectPath,
     dataDir: context.dataDir,
     databasePath: context.databasePath,
@@ -97,7 +102,7 @@ export function sessionRowFromRecord(
 export async function readCrushSessionDatabase(
   dataDir: string,
   projectPath: string,
-  options: { databasePath?: string } = {}
+  options: { databasePath?: string; sessionId?: string; parentThreadId?: string; includeChildren?: boolean } = {}
 ): Promise<CrushSessionRead> {
   const databasePath = options.databasePath ?? crushSessionDatabasePath(dataDir);
   if (!fs.existsSync(databasePath)) return { ok: true, rows: [], dropped: 0 };
@@ -110,13 +115,17 @@ export async function readCrushSessionDatabase(
   let database: DatabaseSync | undefined;
   try {
     database = new sqlite.DatabaseSync(databasePath, { readOnly: true });
-    const records = database.prepare(CRUSH_SESSION_QUERY).all() as unknown[];
+    const records: unknown[] = options.sessionId !== undefined
+      ? database.prepare(CRUSH_EXACT_SESSION_QUERY).all(options.sessionId)
+      : options.parentThreadId !== undefined
+        ? database.prepare(CRUSH_CHILD_SESSION_QUERY).all(options.parentThreadId)
+        : database.prepare(CRUSH_SESSION_QUERY).all();
     const rows: CrushSessionRow[] = [];
     let dropped = 0;
     for (const record of records) {
       const row = sessionRowFromRecord(record, { projectPath, dataDir, databasePath });
       if (!row) { dropped += 1; continue; }
-      rows.push(row);
+      if (!row.parentThreadId || options.includeChildren || options.parentThreadId !== undefined) rows.push(row);
     }
     return { ok: true, rows, dropped };
   } catch (error) {
@@ -124,6 +133,54 @@ export async function readCrushSessionDatabase(
   } finally {
     try { database?.close(); } catch { /* closing a read-only handle never changes the owner's data. */ }
   }
+}
+
+type CrushHistoryEntry = { sequence: number; record: { type: "message"; role: "user" | "assistant"; content: string; timestamp?: string } };
+
+function storedMessageText(parts: unknown): string {
+  if (typeof parts !== "string") return "";
+  let value: unknown;
+  try { value = JSON.parse(parts); } catch { return ""; }
+  if (!Array.isArray(value)) return "";
+  return value.flatMap(part => part?.type === "text" && part.data?.hidden !== true && typeof part.data?.text === "string"
+    ? [part.data.text] : []).join("\n").trim();
+}
+
+/** Crush stores text in tagged message parts. Row IDs provide a stable older-page cursor as a turn appends rows. */
+export async function readCrushHistory(session: CrushSessionRow, cursor: string | undefined, limit: number) {
+  let before = Number.MAX_SAFE_INTEGER;
+  if (cursor !== undefined) {
+    let decoded: unknown;
+    try { decoded = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")); } catch { /* invalid cursor below */ }
+    if (!Array.isArray(decoded) || decoded[0] !== session.id || !Number.isSafeInteger(decoded[1]) || decoded[1] < 1) {
+      throw new Error("Crush 历史游标与该会话不匹配。");
+    }
+    before = decoded[1];
+  }
+  const sqlite = await loadSqlite();
+  const database = new sqlite.DatabaseSync(session.databasePath, { readOnly: true });
+  try {
+    const columns = database.prepare("pragma table_info(messages)").all();
+    const excludeSummary = columns.some(column => column.name === "is_summary_message") ? " and is_summary_message = 0" : "";
+    const query = database.prepare("select rowid as sequence, role, parts, created_at from messages"
+      + " where session_id = ? and rowid < ? and role in ('user', 'assistant')" + excludeSummary + " order by rowid desc limit ?");
+    const entries: CrushHistoryEntry[] = [];
+    const batch = Math.max(32, limit + 1);
+    while (entries.length <= limit) {
+      const rows = query.all(session.id, before, batch);
+      for (const row of rows) {
+        if (typeof row.sequence !== "number" || (row.role !== "user" && row.role !== "assistant")) continue;
+        before = row.sequence;
+        const content = storedMessageText(row.parts);
+        if (content) entries.push({ sequence: before, record: { type: "message", role: row.role, content, timestamp: isoFromEpochSeconds(row.created_at) } });
+        if (entries.length > limit) break;
+      }
+      if (rows.length < batch) break;
+    }
+    const page = entries.slice(0, limit).reverse();
+    const nextCursor = entries.length > limit ? Buffer.from(JSON.stringify([session.id, page[0].sequence]), "utf8").toString("base64url") : undefined;
+    return { sessionId: session.id, source: "crush", direction: "older" as const, entries: page, nextCursor };
+  } finally { database.close(); }
 }
 
 export type CrushSessionLocate =
@@ -140,21 +197,26 @@ export type CrushProjectCandidate = Readonly<{ projectPath: string; dataDir: str
 export async function locateCrushSession(
   sessionId: string,
   candidates: readonly CrushProjectCandidate[],
-  read: typeof readCrushSessionDatabase = readCrushSessionDatabase
+  read: typeof readCrushSessionDatabase = readCrushSessionDatabase,
+  includeChildren = false
 ): Promise<CrushSessionLocate> {
   const wanted = sessionId.trim();
   if (!wanted) return { state: "missing" };
   let unavailable: string | undefined;
+  let found: CrushSessionRow | undefined;
   const seen = new Set<string>();
   for (const candidate of candidates) {
     const key = normalizeCrushPath(candidate.dataDir);
     if (!key || seen.has(key)) continue;
     seen.add(key);
-    const result = await read(candidate.dataDir, candidate.projectPath);
+    const result = await read(candidate.dataDir, candidate.projectPath, { sessionId: wanted, includeChildren });
     if (!result.ok) { unavailable ??= result.error; continue; }
-    const row = result.rows.find(item => item.id === wanted);
-    if (row) return { state: "found", row };
+    const row = result.rows.find(item => item.id === wanted && (includeChildren || !item.parentThreadId));
+    if (!row) continue;
+    if (found) return { state: "unavailable", error: "多个 Crush 项目包含相同会话 ID，请在原端核对项目数据库。" };
+    found = row;
   }
+  if (found) return { state: "found", row: found };
   return unavailable ? { state: "unavailable", error: unavailable } : { state: "missing" };
 }
 

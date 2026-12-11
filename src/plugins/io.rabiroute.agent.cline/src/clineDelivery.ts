@@ -4,10 +4,8 @@ import { resolveClineSessionTarget } from "./clineSessions.js";
 /**
  * The single real delivery path for this adapter.
  *
- * One `cline` child process per message. When the Route saved a session id or a
- * session name, the target is resolved first through the owner's own
- * `cline history --json`; a live id is used verbatim, a dead id falls back to the
- * saved name + workspace, and only zero matches create a new session.
+ * A saved session ID goes directly to the native CLI. History lookup is only
+ * needed for legacy name bindings; a missing ID cannot change an existing target.
  *
  * Scanning never reaches this function: `resolveClineSessionTarget` is a pure
  * lookup and the create decision happens only at this delivery commit point.
@@ -20,7 +18,7 @@ export type ClineDeliveryEnv = Readonly<{
 
 export type ClineDeliveryDeps = Readonly<{
   readHistory?: () => Promise<ClineHistoryReadResult>;
-  deliver?: (message: string, options: Readonly<{ sessionId?: string }>) => Promise<void>;
+  deliver?: (message: string, options: Readonly<{ sessionId?: string }>) => Promise<string | void>;
 }>;
 
 export type ClineDeliveryOutcome = Readonly<{
@@ -45,11 +43,14 @@ export async function deliverClineMessage(
   const deps = options.deps ?? {};
   const deliver = deps.deliver ?? notifyCline;
   const saved = readDeliveryEnv(env);
-  const wantsTargeting = Boolean(saved.sessionId || saved.sessionName);
+  if (saved.sessionId) {
+    await deliver(message, { sessionId: saved.sessionId });
+    return { mode: "resume", reason: "id", sessionId: saved.sessionId };
+  }
 
-  if (!wantsTargeting) {
-    await deliver(message, {});
-    return { mode: "create", reason: "no-id", sessionId: "" };
+  if (!saved.sessionName) {
+    const id = await deliver(message, {});
+    return { mode: "create", reason: "no-id", sessionId: id ?? "" };
   }
 
   const history = deps.readHistory
@@ -57,18 +58,10 @@ export async function deliverClineMessage(
     : await readClineHistory();
 
   if (!history.ok) {
-    // A saved id is still the task identity: an unreadable list is not proof that the
-    // id is gone, so the CLI is asked to continue it rather than silently creating a
-    // different session.
-    if (saved.sessionId) {
-      await deliver(message, { sessionId: saved.sessionId });
-      return { mode: "resume", reason: "id-unverified", sessionId: saved.sessionId };
-    }
     throw new Error(`无法读取 Cline 会话列表来解析名称「${saved.sessionName}」：${history.error}。请先启用 Cline CLI，或直接填写完整会话 ID。`);
   }
 
   const target = resolveClineSessionTarget({
-    savedId: saved.sessionId,
     savedName: saved.sessionName,
     workspace: saved.workspace,
     records: history.records
@@ -83,6 +76,6 @@ export async function deliverClineMessage(
     await deliver(message, { sessionId: target.sessionId });
     return { mode: "resume", reason: target.reason, sessionId: target.sessionId };
   }
-  await deliver(message, {});
-  return { mode: "create", reason: target.reason, sessionId: "" };
+  const id = await deliver(message, {});
+  return { mode: "create", reason: target.reason, sessionId: id ?? "" };
 }

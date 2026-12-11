@@ -53,7 +53,7 @@
       "paths": [
         "qwenApprovalMode"
       ],
-      "default": "yolo",
+      "default": "",
       "trim": true
     },
     "qwenTimeoutMs": {

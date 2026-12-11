@@ -14,13 +14,13 @@ The local bridge and remote connector use the same Desktop protocol. On macOS/Li
 
 ## Non-negotiable product contract
 
-1. Deliver to the saved task with the current workspace when the full task ID exists and the owner record is not archived. A different saved default cwd or mutable Desktop/SQLite title does not invalidate that identity. When the saved ID is archived, do not locate or reuse another same-name task. At a real delivery or save commit point, idempotently create a new task, persist the replacement binding, and deliver there.
+1. Deliver to the saved task with the current workspace when the full task ID exists and the owner record is not archived. A different saved default cwd or mutable Desktop/SQLite title does not invalidate that identity. When the saved ID is archived, real delivery or explicit initialization idempotently creates a new task, persists the replacement binding, and delivers there.
 2. Approval, execution guidance, and QA-failure continuation for a plan must reuse that same plan. When its bound task is archived, or Desktop wake-and-retry has completed and the exact ID can no longer be read from local state, create a replacement using the saved title and, after delivery succeeds, update only that plan's existing `taskBinding` and return a warning; do not reuse an active same-name task or create a duplicate plan.
 3. If the ID is empty, invalid, or actually missing, search by the saved visible name plus normalized workspace. When one or more candidates match, bind the unique most recently updated task; create once only when there is no match. Ask the user only when the maximum update time is tied or unusable.
-4. A Desktop-side rename or automatic title-metadata rewrite keeps the same ID target. Explicitly typing a new Rabi name clears the old ID before lookup/create and persists the selected replacement target.
+4. A Desktop-side rename or automatic title-metadata rewrite keeps the same ID target. Typing a new Rabi name clears the old ID. Explicit initialization or real delivery then resolves the target as described above.
 5. Real prompts go only to the current Desktop task owner. RabiRoute must not resume the same ID in another Runtime or silently switch execution paths.
-6. Saving settings persists the visible name, complete task ID, and workspace as one binding. Selecting another task or typing a new name resolves and persists a new pair before later delivery.
-7. Automatic scanning runs once when the settings page opens. Later scans happen only after the user clicks scan/refresh—not on expand, input, blur, save, health polling, timers, or Manager restart.
+6. Saving settings persists the visible name, any selected full task ID, and the workspace. Explicit initialization and real delivery are the entry points for creating a task.
+7. Route settings request a bounded scan on entry and when the selected Route or enabled local providers change. Manual refresh and pagination use the same scan owner. Card mounting, typing, blur, saving and health polling must not request another full scan.
 8. Automatic role initialization first saves and confirms the binding, then sends a normal role-panel `AgentPacket` to the same Desktop owner. If delivery fails after task creation, keep the ID and retry delivery; do not create again.
 
 ## Port 4510 safety gate
@@ -140,7 +140,7 @@ Do not deliver after a failed save. Do not roll back a successfully created task
 | Desktop index is briefly delayed | Wait for the same ID; do not create a duplicate |
 | Two concurrent first deliveries | Single-flight creation; one task only |
 | Desktop renames the bound task or rewrites title metadata | Continue the same ID; task count unchanged |
-| User types a new name and saves | Resolve/create the new target and stop using the old task |
+| User types a new name and saves | Persist the new name and workspace and clear the old ID. Resolve the new name on initialization or delivery |
 | Several same-name tasks with one latest update | Bind the unique latest task; task count unchanged |
 | Same-name tasks tied for latest or without usable times | Return candidates and require selection; do not create |
 | Initial delivery fails after creation | Keep ID; retry the message only |
@@ -158,7 +158,7 @@ Mocks and unit tests prove resolver and failure behavior only. Release acceptanc
 
 1. Define the user-visible destination, unique owner, session identity, and forbidden fallbacks.
 2. Test independent lifecycle and port-4510 safety before polishing the session UI.
-3. Reuse one resolver for settings save, normal delivery, and automatic initialization.
+3. Use the same resolver for normal delivery and automatic initialization. Ordinary saves persist the current binding fields.
 4. Lock stable exact-ID reuse across saved-cwd changes, current-workspace delivery, title-mutation continuity, replacement and persistence after archival or confirmed deletion after delivery, explicit Rabi-side switching, single-flight creation, delayed indexing, full listing, and scan counts with tests.
 5. Mark Codex `verified` only after a real Desktop task receives and executes the prompt visibly.
 

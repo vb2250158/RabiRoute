@@ -83,7 +83,7 @@ export type MessageProcessingManagerCommand =
       };
     }
   | {
-      action: "dispatch_failed";
+      action: "dispatch_failed" | "dispatch_unconfirmed";
       requirementId: string;
       error: string;
     };

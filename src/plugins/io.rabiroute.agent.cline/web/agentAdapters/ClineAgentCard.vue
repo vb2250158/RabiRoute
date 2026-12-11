@@ -446,6 +446,9 @@ onMounted(() => { void fetchStatus(); });
       <v-alert v-if="agentState().lastNotificationError" type="warning" variant="tonal" density="compact" class="mb-1">
         {{ agentState().lastNotificationError }}
       </v-alert>
+      <v-alert v-else-if="agentState().lastBindingWarning" type="warning" variant="tonal" density="compact" class="mb-1">
+        {{ agentState().lastBindingWarning }}
+      </v-alert>
       <div class="status-row"><span>最近成功</span><b>{{ agentState().lastNotificationAt || '-' }}</b></div>
       <div class="status-row"><span>来源</span><b>{{ agentState().monitorThreadSource || '-' }}</b></div>
       <div class="status-row"><span>执行目录</span><b>{{ agentState().monitorProjectPath || '-' }}</b></div>

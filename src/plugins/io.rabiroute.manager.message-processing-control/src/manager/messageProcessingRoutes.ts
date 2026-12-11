@@ -12,7 +12,7 @@ import type { MessageProcessingSendContextApproval, MessageProcessingSendContext
 import type { ManagerOperationalLog } from "@rabiroute/host-api/manager/operationalLog";
 
 export type MessageProcessingRegistrationInput = {
-  action?: "register_group" | "dispatch" | "dispatch_failed";
+  action?: "register_group" | "dispatch" | "dispatch_failed" | "dispatch_unconfirmed";
   requirementId?: string;
   messageGroupId?: string;
   source?: RegisterMessageGroupRequirementInput["source"];
@@ -36,6 +36,7 @@ export type MessageProcessingApiContext = {
       worker: NonNullable<MessageProcessingRequirement["worker"]>
     ) => MessageProcessingRequirement;
     recordDispatchFailure: (requirementId: string, error: string) => MessageProcessingRequirement;
+    recordDispatchUnconfirmed: (requirementId: string, error: string) => Promise<MessageProcessingRequirement>;
     submitOutcome: (
       requirementId: string,
       input: MessageProcessingOutcomeInput
@@ -119,7 +120,7 @@ export function createMessageProcessingOwner(context: MessageProcessingApiContex
   const registrationParameterFailure = (field: "requirementId" | "action", message: string): ApiOperationResult => ({ status: 400, body: {
     code: -1, errorCode: "MESSAGE_PROCESSING_PARAMETER_INVALID", field: `body.${field}`, message, retryable: false,
     help: { method: "GET", path: "/api/agent/help?operationId=manager.message-processing.requirement.record" },
-    repair: "Read GET /api/message-processing/board to find the original requirementId; GET /api/message-processing/requirements/:requirementId reads that exact requirement. action must be register_group, dispatch or dispatch_failed; read the current operation contract for its body. Preserve the original source, requirement and dispatch state. A failed lookup does not prove absence; resolve 401/403 as access failures. Do not create a replacement requirement or replay a dispatch automatically."
+    repair: "Read GET /api/message-processing/board to find the original requirementId; GET /api/message-processing/requirements/:requirementId reads that exact requirement. action must be register_group, dispatch, dispatch_failed or dispatch_unconfirmed; read the current operation contract for its body. Preserve the original source, requirement and dispatch state. A failed lookup does not prove absence; resolve 401/403 as access failures. Do not create a replacement requirement or replay a dispatch automatically."
   } });
   const changed = (id: string, original: MessageProcessingRequirement | undefined) => {
     if (original && context.board.getRequirement(id)?.updatedAt !== original.updatedAt) throw new Error("Message processing requirement changed; retry verification.");
@@ -142,7 +143,7 @@ export function createMessageProcessingOwner(context: MessageProcessingApiContex
         return success(data);
       } catch (error) { return failed(error); }
     },
-    register(body: MessageProcessingRegistrationInput): ApiOperationResult {
+    async register(body: MessageProcessingRegistrationInput): Promise<ApiOperationResult> {
       try {
         const requirementId = String(body.requirementId || "").trim();
         if (!requirementId) return registrationParameterFailure("requirementId", "Missing requirementId.");
@@ -151,9 +152,20 @@ export function createMessageProcessingOwner(context: MessageProcessingApiContex
           if (registration.outcome !== "replay_suppressed") { context.scheduleKnowledgeCallbackReminder(registration.requirement); publishBoardChange(context, registration.requirement); }
           return success(registration);
         }
-        if (body.action !== "dispatch" && body.action !== "dispatch_failed") return registrationParameterFailure("action", "Unsupported message-processing action.");
-        const item = body.action === "dispatch" ? context.board.recordDispatch(requirementId, body.worker as NonNullable<MessageProcessingRequirement["worker"]>)
-          : context.board.recordDispatchFailure(requirementId, body.error || "Message Agent dispatch failed.");
+        let item: MessageProcessingRequirement;
+        switch (body.action) {
+          case "dispatch":
+            item = context.board.recordDispatch(requirementId, body.worker as NonNullable<MessageProcessingRequirement["worker"]>);
+            break;
+          case "dispatch_failed":
+            item = context.board.recordDispatchFailure(requirementId, body.error || "Message Agent dispatch failed.");
+            break;
+          case "dispatch_unconfirmed":
+            item = await context.board.recordDispatchUnconfirmed(requirementId, body.error || "");
+            break;
+          default:
+            return registrationParameterFailure("action", "Unsupported message-processing action.");
+        }
         context.scheduleKnowledgeCallbackReminder(item); publishBoardChange(context, item); return success(item);
       } catch (error) { return failed(error); }
     },

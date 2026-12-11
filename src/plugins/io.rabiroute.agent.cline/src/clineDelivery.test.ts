@@ -55,7 +55,7 @@ test("保存的会话 ID 仍然存在：直接续接同一个会话", async () =
   assert.deepEqual(sent, [{ message: "第二条消息", sessionId: "sess-1" }]);
 });
 
-test("ID 已失效时按名称 + workspace 续接唯一最新会话", async () => {
+test("名称与目录只解析历史名称绑定", async () => {
   const { sent, deps } = harness({
     records: [
       record("old", { name: "任务一", updatedAtMs: Date.parse("2026-11-01T00:00:00.000Z") }),
@@ -63,7 +63,7 @@ test("ID 已失效时按名称 + workspace 续接唯一最新会话", async () =
     ]
   });
   const outcome = await deliverClineMessage("继续", {
-    env: { CLINE_SESSION_ID: "gone", CLINE_SESSION_NAME: "任务一", CLINE_CWD: "C:\\work\\repo-a" },
+    env: { CLINE_SESSION_NAME: "任务一", CLINE_CWD: "C:\\work\\repo-a" },
     deps
   });
   assert.equal(outcome.mode, "resume");
@@ -102,8 +102,23 @@ test("历史读取失败但有完整 ID：仍按该 ID 续接，不新建会话"
     deps
   });
   assert.equal(outcome.mode, "resume");
-  assert.equal(outcome.reason, "id-unverified");
+  assert.equal(outcome.reason, "id");
   assert.deepEqual(sent, [{ message: "续接", sessionId: "sess-9" }]);
+});
+
+test("原生拒绝绑定 ID 后不会根据旧名称重试或新建", async () => {
+  const calls: Array<string | undefined> = [];
+  await assert.rejects(deliverClineMessage("继续", {
+    env: { CLINE_SESSION_ID: "removed", CLINE_SESSION_NAME: "项目任务" },
+    deps: {
+      readHistory: async () => { throw new Error("精确 ID 不需要读取列表"); },
+      deliver: async (_message, options) => {
+        calls.push(options.sessionId);
+        throw new Error("原会话不存在");
+      }
+    }
+  }), /原会话不存在/);
+  assert.deepEqual(calls, ["removed"]);
 });
 
 test("历史读取失败且只有名称：报错而不是偷偷新建会话", async () => {

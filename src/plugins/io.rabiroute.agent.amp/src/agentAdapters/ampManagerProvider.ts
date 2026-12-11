@@ -1,6 +1,7 @@
 import { AmpControlService } from '../manager/ampControlService.js';
 import { createAmpControlOperations } from '../manager/ampControlOperations.js';
 import { getAmpStatus } from './ampManagerApi.js';
+import { createAmpNativeThreadOperations } from '../ampNativeThreads.js';
 import { commonManagerOperations, createAgentScanOperations, type AgentOwnedManager } from '@rabiroute/host-api/agentAdapters/managerNativeOperations';
 import type { AgentManagerImplementationOptions } from '@rabiroute/host-api/manager/agentManagerHostPorts';
 import type { AgentManagerDescriptor } from '@rabiroute/host-api/manager/agentManagerProviders';
@@ -27,6 +28,7 @@ export function createManager(
   });
   return {
     operations: {
+      ...createAmpNativeThreadOperations(() => options.host.readOnly()),
       ...commonManagerOperations(options, descriptor, signal, {
         model: 'ampModel',
         mode: 'ampMode'

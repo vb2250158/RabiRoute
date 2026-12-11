@@ -2,6 +2,8 @@ import { commonManagerOperations, createAgentScanOperations, type AgentOwnedMana
 import type { AgentManagerImplementationOptions } from "@rabiroute/host-api/manager/agentManagerHostPorts";
 import type { AgentManagerDescriptor } from "@rabiroute/host-api/manager/agentManagerProviders";
 import { getOpenClawStatus } from "./openclawManagerApi.js";
+import type { NativeOwnerDelivery } from "@rabiroute/host-api/agentRequests/nativeOwnerDelivery";
+import { createOpenClawThreads } from "../openclawThreads.js";
 
 /**
  * Manager-side provider. It owns only read-only OpenClaw discovery plus the
@@ -13,9 +15,28 @@ export function createManager(
   descriptor: AgentManagerDescriptor,
   signal: AbortSignal
 ): AgentOwnedManager {
+  const threads = createOpenClawThreads();
   return {
     operations: {
       ...commonManagerOperations(options, descriptor, signal),
+      "threads.list": payload => threads.list(payload),
+      "threads.read": ({ threadId }) => threads.read(threadId),
+      "threads.history": payload => threads.history(payload),
+      "threads.send": (payload, invocation) => {
+        if (options.host.readOnly()) throw new Error("Manager is read-only.");
+        return threads.send(payload, invocation?.assertCurrent);
+      },
+      "endpoint.execute": (_payload, invocation) => {
+        const args = invocation?.nativeArgs as [NativeOwnerDelivery, unknown, () => void | Promise<void>] | undefined;
+        if (!args) throw new Error("Original OpenClaw endpoint invocation is required.");
+        const [delivery, , assertAuthorized] = args;
+        const { model, reasoningEffort, sandbox, dshDeliveryMode, workbuddyDeliveryMode, localImages } = delivery.executionOptions;
+        if (model !== undefined || reasoningEffort !== undefined || sandbox !== undefined || dshDeliveryMode !== undefined
+          || workbuddyDeliveryMode !== undefined || localImages?.length) {
+          throw new Error("OpenClaw Gateway accepts text using the settings of the original session.");
+        }
+        return threads.send({ threadId: delivery.target.sessionId, prompt: delivery.prompt, deliveryId: delivery.deliveryId }, assertAuthorized);
+      },
       status: () => getOpenClawStatus()
     },
     apiOperations: invoke => [

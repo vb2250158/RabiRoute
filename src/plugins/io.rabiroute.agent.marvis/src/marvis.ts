@@ -3,6 +3,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { config } from "@rabiroute/host-api/config";
 import { reportAgentState } from "@rabiroute/host-api/agentAdapters/stateReporter";
+import { launchMarvisApp, launchMarvisUrl } from "./marvisLaunch.js";
 
 type MarvisState = {
   agentAdapterType: "marvis";
@@ -74,37 +75,7 @@ function writePrompt(message: string): string {
   return promptPath;
 }
 
-function spawnDetached(command: string, args: string[]): void {
-  const child = spawn(command, args, {
-    detached: true,
-    stdio: "ignore",
-    windowsHide: true
-  });
-  child.unref();
-}
-
-function openUrl(url: string): void {
-  if (process.platform === "win32") {
-    spawnDetached("cmd", ["/c", "start", "", url]);
-    return;
-  }
-  if (process.platform === "darwin") {
-    spawnDetached("open", [url]);
-    return;
-  }
-  spawnDetached("xdg-open", [url]);
-}
-
-function openDesktopApp(appId: string): boolean {
-  if (process.platform !== "win32") {
-    return false;
-  }
-
-  spawnDetached("explorer.exe", [`shell:AppsFolder\\${appId}`]);
-  return true;
-}
-
-function copyPromptToClipboard(promptPath: string): Promise<boolean> {
+function copyPromptToClipboard(message: string): Promise<boolean> {
   if (process.platform !== "win32") {
     return Promise.resolve(false);
   }
@@ -112,21 +83,23 @@ function copyPromptToClipboard(promptPath: string): Promise<boolean> {
   return new Promise((resolve, reject) => {
     const child = spawn("powershell.exe", [
       "-NoProfile",
+      "-NonInteractive",
       "-Command",
-      "Set-Clipboard -Value (Get-Content -LiteralPath $args[0] -Raw)",
-      promptPath
+      "[Console]::InputEncoding=[System.Text.UTF8Encoding]::new($false); Set-Clipboard -Value ([Console]::In.ReadToEnd())"
     ], {
       windowsHide: true
     });
+    child.stdin.on("error", reject);
+    child.stdin.end(message, "utf8");
 
     let stderr = "";
     child.stderr.on("data", (data) => {
       stderr += data.toString();
     });
     child.on("error", reject);
-    child.on("exit", (code) => {
-      if (code && code !== 0) {
-        reject(new Error(`Failed to copy Marvis prompt to clipboard: ${stderr.trim() || `exit code ${code}`}`));
+    child.on("close", (code, signal) => {
+      if (code !== 0) {
+        reject(new Error(`Failed to copy Marvis prompt to clipboard: ${stderr.trim() || signal || `exit code ${code}`}`));
         return;
       }
       resolve(true);
@@ -142,12 +115,14 @@ export async function notifyMarvis(message: string): Promise<void> {
   const appId = marvisAppId();
 
   try {
-    const copied = shouldCopyToClipboard() ? await copyPromptToClipboard(promptPath) : false;
+    const copied = shouldCopyToClipboard() ? await copyPromptToClipboard(message) : false;
     let openedApp = false;
     if (shouldOpenMarvis()) {
-      openedApp = shouldOpenDesktopApp() ? openDesktopApp(appId) : false;
-      if (!openedApp) {
-        openUrl(url);
+      if (shouldOpenDesktopApp() && process.platform === "win32") {
+        await launchMarvisApp(appId);
+        openedApp = true;
+      } else {
+        await launchMarvisUrl(url);
       }
     }
     writeState({

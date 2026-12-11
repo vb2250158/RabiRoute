@@ -7,10 +7,9 @@ file, put it on the clipboard, open a Warp window, and paste it yourself. This p
 the Agent's settings card, scan, control actions and handoff implementation; its capability
 and maturity are declared by `agent-adapter.json`.
 
-Current level: **stub (placeholder / manual handoff)**. This is not an
-"experimental adapter awaiting verification" — a Warp agent turn only ever runs inside the
-app pane or the interactive `warp` TUI. The missing piece is a product capability, not our
-verification progress.
+Agent Sessions reads the Warp Desktop and Warp Agent CLI `warp.sqlite` stores to list locally saved conversations. It pages user and assistant text from the original conversation's root task and derives titles from native messages when older versions have no saved summary. This read-only integration is **experimental**. Send in the original Warp conversation. [Warp storage source](https://github.com/warpdotdev/warp/blob/main/app/src/persistence/agent.rs)
+
+Expand a parent conversation to see local child agents with saved transcripts in the same Warp profile. Each child opens its own history by original conversation ID. View remote children in Warp's native interface. [Warp child agent orchestration](https://docs.warp.dev/platform/orchestration/)
 
 ## Market position: why a manual handoff is the only option
 
@@ -27,7 +26,7 @@ and the public issue tracker:
 | Can the `warp://` deep link deliver a message? | **No.** The vendor states it does **not** "Run a shell command, script, or agent prompt in the new tab or window" and cannot "Target or control an already-open tab or pane". It opens windows, tabs, Tab Configs, Settings and Drive objects only. | <https://docs.warp.dev/terminal/more-features/uri-scheme/> |
 | Can MCP be an injection channel? | **No, the direction is reversed.** The Warp Agent *consumes* MCP servers (`~/.warp/.mcp.json`), i.e. Agent → external tools. | <https://docs.warp.dev/agents/capabilities/mcp/> |
 | Are there lifecycle hooks? | **No.** A Warp contributor confirms there is no equivalent user-defined lifecycle hook API for the native Oz agent, and the string "hook" does not occur anywhere in the agents documentation set. | <https://github.com/warpdotdev/warp/issues/15673> |
-| Where do conversation and workflow data live? | The vendor publishes directories, not internal structure: Windows portable data in `%APPDATA%\warp\Warp\data\` (themes / tab_configs / workflows / launch_configurations), machine config in `%LOCALAPPDATA%\warp\Warp\config\settings.toml`, and machine state plus the "Database" in `%LOCALAPPDATA%\warp\Warp\data\`. Cross-platform files are always `~/.warp/.mcp.json`, `~/.warp/skills/` and `~/.agents/`. Preview swaps `\warp\Warp\` for `\warp\WarpPreview\`. **The database schema is undocumented**, so this package only checks whether folders exist — it never parses them or lists sessions. | <https://docs.warp.dev/terminal/settings/file-locations/> |
+| Where do native conversations live? | The desktop app and Warp Agent CLI each maintain a local warp.sqlite, with indexed native conversations and persisted task records. | [Warp storage source](https://github.com/warpdotdev/warp/blob/main/app/src/persistence/agent.rs) |
 | How does authentication work? | A Warp account (browser + verification link / device code sign-in), or `WARP_API_KEY` (equivalent to `--api-key`) for automation. Warp owns the login state; there is **no public local login probe**, so this package neither guesses it nor shows "signed in". | <https://docs.warp.dev/agents/cli/quickstart/>, <https://docs.warp.dev/agents/cli/reference/> |
 
 Conclusion: **the only real owner is the Warp app (or the interactive `warp` TUI) plus the
@@ -50,11 +49,11 @@ cannot enter that path.
 | Requirement | Source of truth | Evidence | Forbidden substitute |
 | --- | --- | --- | --- |
 | A routed message never enters the Warp Agent by itself | `deliver()` only writes a file, copies the clipboard and opens Warp | `handoffOnly: true` and `injectionConfirmed: false` in `data/warp/handoff-state.json` | No thread-injection or automatic-delivery claims |
-| Conversations are not addressable | `sessionBinding: {}` in `agent-adapter.json`; `sessions: []` in the scan | The card shows "This Agent has no bindable session" | No session picker, no persisted session ID |
+| Route delivery is manual | `sessionBinding: {}` in `agent-adapter.json` | The route card has no bindable delivery target. Agent Sessions reads history by original ID | Send in the original Warp conversation |
 | Login state is never guessed | The scan's `auth` carries `required` and a message only, **no `loggedIn`** | `auth.message` explains the missing local probe | Never show "signed in" |
 | A CLI on PATH is not a delivery channel | `warp` / `oz` are reported as discoveries; capabilities stay `canDeliverPrompt: false` | `warp.cli.interactiveOnly: true`, `warp.surfaces.*` | Never treat `warp` on PATH as a delivery path |
 | Install and login stay outside this package | The card only links the download page and docs | `/api/agent/warp-status` is read-only | No installs, no user-level env vars, no writes to `settings.toml` / `.mcp.json` |
-| Local traces are read-only | Documented folders and `~/.warp` are only existence-checked | Status endpoint and scan detail | No database parsing, no uploads, no copying into Rabi data |
+| Local traces are read-only | Original app and CLI databases | Agent Sessions reads saved user and assistant text | Browsing leaves Warp state untouched |
 
 Owner / lifecycle:
 
@@ -64,7 +63,7 @@ Owner / lifecycle:
 | Warp install and upgrade | The user / each installer (winget, install script, brew, apt) | Read-only probing of documented paths and launchers | Install, upgrade, change startup configuration |
 | Account and login | The user | Report "cannot be determined locally" | Sign in on the user's behalf, read `WARP_API_KEY` or credentials |
 | `settings.toml` / `.mcp.json` / `skills` | The user | Check existence only | Create or modify |
-| Conversations | Warp (not exposed) | Check whether state folders exist | List, read, or bind any ID |
+| Conversations | Warp | List and read locally retained conversations | Send in the original Warp conversation |
 
 ## Configuration fields
 
@@ -148,13 +147,12 @@ no task creation.
 | `clipboard-unavailable` | Clipboard write failed | Open the prompt file and copy manually |
 | `open-failed` (incl. timeout) | Warp launch failed | Start Warp manually and paste |
 
-## Known gaps (why this stays a stub)
+## Known limits
 
 1. **No delivery entry**: the Warp agent TUI is interactive only, `warp://` explicitly runs no
    prompt, and there is no local HTTP surface or hook. This is a product gap, not verification
    progress.
-2. **No session listing**: conversations live in the app/account side, and the local database
-   schema is undocumented.
+2. **Reading scope**: The list covers locally retained conversations. Cloud-only conversations enter that scope when Warp restores and persists them locally.
 3. **No login detection**: there is no local login-state probe.
 4. **No smoke test on a real install**: Warp is not installed on this machine
    (`Get-Command warp` empty, neither `~/.warp` nor `%APPDATA%\Warp` exists), so the probes

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "io.rabiroute.agent.openclaw",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "displayName": "OpenClaw",
   "description": "将消息交给本机 QClaw 内置的 OpenClaw 运行时与所选会话，按原请求确认回执。",
   "icon": "mdi-paw",

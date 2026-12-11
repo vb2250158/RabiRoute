@@ -47,8 +47,14 @@ test("all nine Agent Web entries register and retire only their own real lazy ca
   }
   assert.deepEqual(route, before);
   const copilot = registeredWebSettingsRenderers().find(item => item.instanceId === "agent:copilot-cli")!;
-  const warnings = copilot.agentRoute!.warnings!({ ...route, copilotCwd: "D:/Expected", copilotThreadName: "Saved" }, {
-    type: "copilotCli", label: "Copilot", maturity: "experimental", installed: true, sessions: [{ id: "task", name: "Saved", projectPath: "D:/Other" }]
+  const warnings = copilot.agentRoute!.warnings!({
+    ...route, copilotSessionId: "task", copilotCwd: "D:/Expected", copilotThreadName: "Saved"
+  }, {
+    type: "copilotCli", label: "Copilot", maturity: "experimental", installed: true,
+    sessions: [
+      { id: "same-name", name: "Saved", projectPath: "D:/Expected" },
+      { id: "task", name: "Saved", projectPath: "D:/Other" }
+    ]
   });
   assert.ok(warnings.some(warning => warning.includes("D:/Other")));
   disposers[0]();
@@ -61,7 +67,7 @@ test("Route renders contributed cards and retains the original target and primar
   assert.match(page, /configuredAgentRows\(agentDefs\.value, agentTypes\.value\)/);
   assert.match(page, /<AgentAdapterCardHost :renderer="agent\.renderer" :context="agentCardContext\(agent\.type\)"/);
   assert.doesNotMatch(page, /v-model="gateway\.(?:astrbotPassword|copilotCliBin|marvisAppId|dshSessionId|workbuddyEndpoint|antigravityConversationId)"/);
-  assert.match(page, /selectRouteAgent\(gateway\.value, value\)/);
+  assert.match(page, /function selectPrimaryAgent\(value: unknown\): void \{\s+const current = gateway\.value;[\s\S]*?selectRouteAgent\(current, value\);\s+store\.touch\(\);\s+queueRouteChange\(current\.id\);/);
   assert.match(page, /remoteAgentTargetKey\(\{ instanceId: instance\.instanceId, agentId: remote\.agentId, ownerDeviceId: instance\.ownerDeviceId \}\)/);
   assert.match(page, /manifest\.capabilities\.managedTasks\?\.\[feature\] === true/);
   assert.doesNotMatch(page, /gateway\.value\.(?:dshSessionId|workbuddySessionId|antigravityConversationId|astrbotPassword|copilotThreadName)/);

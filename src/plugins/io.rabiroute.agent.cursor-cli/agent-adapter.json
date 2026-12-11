@@ -1,6 +1,11 @@
 {
   "type": "cursorCli",
   "capability": "agent.adapter.cursor-cli@1",
+  "agentServices": {
+    "listSessions": true,
+    "readMessageHistory": true,
+    "sendMessages": true
+  },
   "manifest": {
     "type": "cursorCli",
     "label": "Cursor Agent CLI",
@@ -9,7 +14,10 @@
       "protocol": "process",
       "mode": "cursor-agent-cli"
     },
-    "capabilities": {}
+    "capabilities": {
+      "sessionOperations": {},
+      "managedTasks": { "agentThreads": true }
+    }
   },
   "sessionBinding": {
     "sessionName": "cursorThreadName",

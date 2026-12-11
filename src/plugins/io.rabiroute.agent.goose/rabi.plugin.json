@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "io.rabiroute.agent.goose",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "displayName": "goose",
   "description": "将消息交给本机 goose（aaif-goose/goose）CLI，按所选会话与工作目录续接原任务。",
   "icon": "mdi-bird",

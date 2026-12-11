@@ -69,7 +69,7 @@ const cliFound = computed(() => variants.value.some(variant => variant.cliPath))
 
 const delivery = computed(() => qoder.value?.delivery);
 
-const resumeArgsConfigured = computed(() => Boolean(fields.value.qoderResumeArgs?.trim()));
+const resumeArgsConfigured = computed(() => Boolean(fields.value.qoderResumeArgs?.includes("{sessionId}")));
 
 const scanning = computed(() => agentScan.value.loading);
 
@@ -253,7 +253,7 @@ function selectSession(value: unknown): void {
 
       <v-combobox :model-value="fields.qoderResumeArgs || ''" :items="resumeArgPresets" label="会话续接参数（需实测）"
         placeholder='["--resume","{sessionId}"]'
-        :hint="resumeArgsConfigured ? '已配置；占位符 {sessionId} / {prompt} / {cwd} 会被替换' : '未配置时绑定会话会拒绝投递，不会改用新会话'"
+        :hint="resumeArgsConfigured ? '已配置；占位符 {sessionId} / {prompt} / {cwd} 会被替换' : '绑定会话时，续接参数必须包含 {sessionId}'"
         persistent-hint @update:model-value="value => writeField('qoderResumeArgs', String(value ?? ''))" />
     </div>
 

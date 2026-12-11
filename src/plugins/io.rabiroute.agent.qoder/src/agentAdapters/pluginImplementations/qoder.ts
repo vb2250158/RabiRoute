@@ -22,7 +22,7 @@ export function createAgentOperations() {
           await notifyInstanceAgent("qoder", binding, envelope, options);
           return;
         }
-        await notifyQoderCli(renderRabiDelivery(envelope));
+        await notifyQoderCli(renderRabiDelivery(envelope), { sessionId: options?.threadId, workspace: options?.workspace });
       }
     }
   };

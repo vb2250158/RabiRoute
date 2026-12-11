@@ -4,7 +4,7 @@
 
 把 RabiRoute 的消息交给本机 **Windsurf 编辑器**里的人工接力：写出 prompt 文件、放进剪贴板、打开 IDE，由你在 Cascade 面板粘贴后自行确认。本包拥有该 Agent 的配置卡片、扫描、控制动作和交接实现；能力与成熟度由包内 `agent-adapter.json` 声明。
 
-当前等级：**stub（占位 / 人工接力）**。这不是「还没验证的 experimental」——Windsurf 本身**没有**任何可编程的消息入口，缺的是产品能力，不是我们的验证进度。
+「Agent 会话」从 Windsurf 的 `~/.windsurf/transcripts/{trajectory_id}.jsonl` 读取 Cascade 已导出的用户与助手文本，并以原始 trajectory ID 分页。该只读入口为 **experimental**。文件由用户安装的 `post_cascade_response_with_transcript` Hook 生成，发送继续在原 Cascade 会话进行。 [Windsurf Cascade Hooks](https://docs.windsurf.com/de/windsurf/cascade/hooks)
 
 ## 市场定位：为什么只能是人工接力
 
@@ -17,7 +17,7 @@ Windsurf 是 Codeium（现已并入 Cognition）的 VS Code 派生编辑器，�
 | Cascade 有没有非交互入口、本地 HTTP/WS 接口？ | **没有。** Cascade 面板、Agent Command Center（Kanban）、Spaces 都是 IDE 内界面；没有对外收 prompt 的本地端口。 | <https://docs.windsurf.com/windsurf/cascade/cascade>、<https://docs.windsurf.com/windsurf/agent-command-center>、<https://docs.windsurf.com/windsurf/spaces> |
 | Cascade 的 MCP 支持是什么方向？ | Cascade **消费** MCP server（`mcp_config.json`），方向是 Cascade → 外部工具。它不提供反向注入通道。 | <https://docs.windsurf.com/windsurf/cascade/mcp> |
 | Cascade Hooks 能不能当注入入口？ | **不能。** Hook 是 Cascade 事件触发的 shell 命令，pre-hook 退出码 2 只能**阻断**，不能把 prompt 塞进 Cascade。它能做事后观察（`post_cascade_response`、`post_cascade_response_with_transcript`）。 | <https://docs.windsurf.com/windsurf/cascade/hooks> |
-| 会话/对话数据落在哪？能否列出与读取？ | `~/.codeium/windsurf/cascade`（Windows `C:\Users\<user>\.codeium\windsurf\cascade`）是 Cascade 聊天记录目录；hook transcript 写在 `~/.windsurf/transcripts/{trajectory_id}.jsonl`（仅在你自行安装 transcript 钩子后产生）。**目录内部结构官方未文档化**，因此本包只统计条目数量，不解析、不列会话。 | <https://docs.windsurf.com/troubleshooting/windsurf-common-issues>、<https://docs.windsurf.com/windsurf/cascade/hooks> |
+| 会话/对话数据 | Cascade 私有历史留在原端。「Agent 会话」读取官方 Hook 已生成的 ~/.windsurf/transcripts/{trajectory_id}.jsonl。 | [Cascade Hooks](https://docs.windsurf.com/de/windsurf/cascade/hooks) |
 | 鉴权方式 | 账号 OAuth / 企业 SSO，登录发生在 **IDE 内**。没有公开的本地登录状态查询接口；Analytics API 用的是服务端团队 service key，属于管理统计，不是会话控制。 | <https://docs.windsurf.com/windsurf/accounts/sso-scim>、<https://docs.windsurf.com/windsurf/accounts/api-reference/api-introduction> |
 
 补充：`docs.windsurf.com` 现在由 Devin 文档站承载。Windsurf 2.0 的 **Devin Local** 代理与 **Devin CLI** 共用同一套 agent harness，但 Devin CLI 是**独立产品**（<https://cli.devin.ai>），不是 Windsurf 编辑器暴露的接口。本包不把它当作回退路径；若需要，应另建 `devin` 适配器。
@@ -42,7 +42,7 @@ owner / lifecycle：
 | Windsurf 安装与升级 | 用户 | 只读探测安装路径 | 不安装、不升级、不改启动参数 |
 | 账号与登录 | 用户 | 只读报告「无法本地判定」 | 不代登录、不读凭据 |
 | `hooks.json` / `mcp_config.json` | 用户 | 只读判断文件是否存在 | 不创建、不修改 |
-| 会话 | Windsurf（不对外） | 只统计 `~/.codeium/windsurf/cascade` 条目数 | 不列会话、不读内容、不绑定 ID |
+| 会话 | Windsurf | 读取已生成的 Cascade 导出 | 发送在原 Cascade 会话完成 |
 
 ## 配置字段
 
@@ -92,10 +92,10 @@ owner / lifecycle：
 | `workspace-missing` | `windsurfCwd` 不是已存在目录 | 改选目录或留空 |
 | `open-failed`（含超时） | 启动编辑器失败或超时 | 手动启动 Windsurf 后粘贴 |
 
-## 已知缺口（保持 stub 的原因）
+## 已知边界
 
 1. **没有投递入口**：Windsurf 不提供 Agent CLI、本地 prompt API 或可注入的会话接口。这是产品能力缺口，不是验证进度。
-2. **无法列会话**：`~/.codeium/windsurf/cascade` 内部结构未文档化，本包只计数不解析。
+2. **读取范围**：会话列表只包含 Cascade 已保留的 Hook 导出。原始私有存储、已过期的文件和 Hook 安装前的会话不在其中。
 3. **无法判定登录**：没有本地登录状态查询接口。
 4. **未在真实安装上烟测**：本机未安装 Windsurf（`Get-Command windsurf` 无、`~/.codeium` / `~/.windsurf` / `%APPDATA%\Windsurf` 均不存在），探测路径只按官方文档位置实现。
 5. **剪贴板只实现 Windows 与 macOS**：Linux 只写文件并给出警告。

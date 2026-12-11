@@ -1,6 +1,7 @@
 {
   "type": "kiloCode",
   "capability": "agent.adapter.kilo-code@1",
+  "agentServices": { "listSessions": true, "readMessageHistory": true, "sendMessages": true },
   "initializationModes": {
     "manager": "independent",
     "gateway": "independent"
@@ -17,7 +18,7 @@
       "name": "Kilo Code CLI",
       "required": true
     },
-    "capabilities": {}
+    "capabilities": { "sessionOperations": {}, "managedTasks": { "agentThreads": true } }
   },
   "sessionBinding": {
     "sessionId": "kiloSessionId",

@@ -42,7 +42,15 @@
 
 ## 能力、发现与界面
 
+WorkBuddy 和 Google Antigravity 在各自的 `agent-adapter.json` 中用 `rabiEnhancements` 声明 Hook。Manager 随本端的活动 `agent-adapter` 注册发布 `manifest.capabilities.rabiEnhancements`。支持情况按声明查询，安装状态和实际触发分别按本端操作及运行事件核对。
+
 Agent 服务能力表读取 `GET /api/plugins/catalog?host=web` 中已启用适配器的 `agent-adapter` 注册记录。各适配器在自己的 `agent-adapter.json` 声明 `agentServices`，由其 Manager 入口随原 provider 发布到 `manifest.capabilities.agentServices`。键为 `listSessions`、`readMessageHistory`、`sendMessages`、`viewSubagents`、`usageStatistics`。仅把已接入 Agent 服务页面的功能设为 `true`。用量统计还依赖用量模块及实际采集记录。操作仍沿 [统一 Agent API](unified-agent-api.md) 路由到各自的原生拥有者。
+
+「Agent 会话」从当前设备的活动注册发现端。会话列表和历史使用 `threads.list`、`threads.read` 和 `threads.history`，用原生会话 ID 实施读取。普通文本历史返回按会话顺序排列的 `entries`，其中包含 `sequence` 和 `record`，`record` 保存消息角色、正文及原生端提供的时间或 ID。原端从最新一页向前翻阅时返回 `direction: "older"`，使用 `nextCursor` 读取更早一页。发送同时验收 `threads.send` 和页面经 `/api/agent/webchat` 调用的 `endpoint.execute`。有原生回执编号时通过 `nativeReceiptId` 回传，保留 Rabi 投递 ID 供核对和恢复。
+
+端侧服务自行解析上下文且无本机执行目录时，在 `sessionOperations` 声明 `workspace: "none"`。这时原端返回的项目路径只作为会话元数据，显式传入的执行路径由原端按实际支持处理。执行本地 CLI 或读取固定项目的端继续校验原会话目录。
+
+接入原生子 Agent 目录时，`list` 请求通过完整的 `parentThreadId` 调用 `threads.members`，按原端父子关系返回结果。子会话也可按原生 ID 读取历史。只能查看的会话返回 `readOnly: true`，发送请求在原端拒绝。
 
 - 能力从真实注册与 owner 行为取得。持久化模型见 [Agent 能力类型](../src/shared/agentAdapterCapabilities.ts)。`managedTasks.agentThreads`、计划或记忆任务、Hook、附件、回执恢复分别验证。`nativeThreadOperations` 表示原 provider 提供原生线程操作；`sessionOperations` 对应共享线程 API 的 list/read/send 合同，按声明扩展创建或回执观察。一次 HTTP 受理不能证明存在可恢复历史。
 - 读取 [统一 Agent API](unified-agent-api.md) 发现、描述和调用实际业务接口。外部客户端从 Host/READY 动态发现当前 Manager 并用 `/meta` 核对身份。新增公共原生操作随本端 handler 注册 Schema、`discovery` 和参数来源。宿主 Hook 或增强只补本端内部事件、工具注入、权限执行和界面，计划、记忆与路由复用公共真源。

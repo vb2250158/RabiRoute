@@ -2,6 +2,7 @@ import { commonManagerOperations, createAgentScanOperations, type AgentOwnedMana
 import type { AgentManagerImplementationOptions } from "@rabiroute/host-api/manager/agentManagerHostPorts";
 import type { AgentManagerDescriptor } from "@rabiroute/host-api/manager/agentManagerProviders";
 import { getCursorStatus } from "./cursorManagerApi.js";
+import { createCursorNativeThreadOperations } from "../cursorNativeThreads.js";
 import { createCursorStatusOperations } from "../manager/cursorStatusOperations.js";
 
 export function createManager(
@@ -11,6 +12,13 @@ export function createManager(
 ): AgentOwnedManager {
   return {
     operations: {
+      ...createCursorNativeThreadOperations(() => options.host.readOnly(), () => [
+        process.env.CURSOR_CWD ?? "",
+        ...Array.from(options.host.getRuntimes(), runtime => {
+          const definition = runtime.definition as { cursorCwd?: string };
+          return definition.cursorCwd ?? "";
+        })
+      ]),
       ...commonManagerOperations(options, descriptor, _signal),
       status: () => getCursorStatus()
     },

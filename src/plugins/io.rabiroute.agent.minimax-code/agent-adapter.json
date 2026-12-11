@@ -1,6 +1,7 @@
 {
   "type": "minimaxCode",
   "capability": "agent.adapter.minimax-code@1",
+  "agentServices": { "listSessions": true, "readMessageHistory": true, "sendMessages": true },
   "manifest": {
     "type": "minimaxCode",
     "label": "MiniMax Code",

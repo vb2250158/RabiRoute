@@ -27,7 +27,8 @@ fs.writeFileSync(fakeOwner, [
   "for await (const chunk of process.stdin) chunks.push(chunk);",
   "fs.writeFileSync(`${process.env.FAKE_TRAE_CAPTURE}.stdin`, Buffer.concat(chunks).toString(\"utf8\"), \"utf8\");",
   "fs.writeFileSync(`${process.env.FAKE_TRAE_CAPTURE}.argv`, JSON.stringify(process.argv.slice(2)), \"utf8\");",
-  "process.stdout.write(`${JSON.stringify({ type: \"message\", text: \"RabiRoute injection OK\" })}\\n`);",
+  "if (process.env.FAKE_TRAE_STDOUT !== undefined) process.stdout.write(process.env.FAKE_TRAE_STDOUT);",
+  "else process.stdout.write(`${JSON.stringify({ type: \"message\", text: \"RabiRoute injection OK\" })}\\n`);",
   "if (process.env.FAKE_TRAE_EXIT) { process.stderr.write(\"auth required: run traecli login\\n\"); process.exit(Number(process.env.FAKE_TRAE_EXIT)); }"
 ].join("\n"), "utf8");
 const shim = path.join(shimDir, "traecli.cmd");
@@ -95,4 +96,19 @@ test("没有可用 CLI 时归类为启动失败，而不是伪造成功", async 
   process.env.TRAE_CLI_BIN = path.join(root, "bin", "not-installed-traecli");
   await assert.rejects(() => notifyTrae("fifth delivery"), /failed to start/);
   process.env.TRAE_CLI_BIN = shim;
+});
+
+test("零退出码仍保留原生错误，缺失事件则报告结果待确认", { skip: !windowsOnly }, async () => {
+  try {
+    process.env.FAKE_TRAE_STDOUT = JSON.stringify({ type: "error", message: "native fixture failure" });
+    await assert.rejects(() => notifyTrae("error event"), /native fixture failure/);
+    process.env.FAKE_TRAE_STDOUT = "startup notice only";
+    await assert.rejects(() => notifyTrae("missing events"), { code: "AGENT_DELIVERY_UNCONFIRMED" });
+    const receipts = fs.readFileSync(path.join(dataDir, "trae-receipts.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+    assert.match(receipts.at(-2).error, /native fixture failure/);
+    assert.match(receipts.at(-1).error, /未返回可识别的 JSONL 事件/);
+    assert.equal(receipts.at(-1).exitCode, 0);
+  } finally {
+    delete process.env.FAKE_TRAE_STDOUT;
+  }
 });

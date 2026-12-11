@@ -8,7 +8,7 @@ const longPrompt = "x".repeat(24_001);
 test("默认投递形状：--json + --cwd，提示词作为唯一位置参数", () => {
   const plan = buildClineExecPlan("RabiRoute adapter smoke test.", env, "win32");
   assert.equal(plan.bin, "cline");
-  assert.deepEqual(plan.args, ["--json", "--cwd", "C:\\work\\repo-a", "RabiRoute adapter smoke test."]);
+  assert.deepEqual(plan.args, ["--json", "--cwd", "C:\\work\\repo-a", "--verbose", "RabiRoute adapter smoke test."]);
   assert.equal(plan.promptMode, "argv");
   assert.equal(plan.usesCommandShim, false);
   assert.equal(plan.sessionId, "");
@@ -28,6 +28,7 @@ test("模型与额外参数按顺序加入，提示词始终最后", () => {
     "C:\\work\\repo-a",
     "--model",
     "anthropic/claude-sonnet-4-6",
+    "--verbose",
     "--auto-approve",
     "false",
     "hi"
@@ -37,7 +38,7 @@ test("模型与额外参数按顺序加入，提示词始终最后", () => {
 test("超长消息改走 stdin：提示词不进入 argv，避免 Windows 命令行上限", () => {
   const plan = buildClineExecPlan(longPrompt, env, "win32");
   assert.equal(plan.promptMode, "stdin");
-  assert.deepEqual(plan.args, ["--json", "--cwd", "C:\\work\\repo-a"]);
+  assert.deepEqual(plan.args, ["--json", "--cwd", "C:\\work\\repo-a", "--verbose"]);
   assert.ok(!plan.args.join(" ").includes("x".repeat(100)));
 });
 
@@ -75,4 +76,15 @@ test("空输出不会被当成错误", () => {
   assert.equal(summary.events, 0);
   assert.deepEqual(summary.errorMessages, []);
   assert.equal(summary.lastText, "");
+});
+
+test("只从当前 CLI 的 run_start 取会话 ID，不认领 Hook 或其他任务 ID", () => {
+  const summary = summarizeClineJsonl([
+    { type: "hook_event", taskId: "same-workspace-other-task" },
+    { type: "run_start", sessionId: "explicit-native-session" },
+    { type: "run_start", sessionId: "explicit-native-session" },
+    { type: "run_result", text: "done" }
+  ].map(record => JSON.stringify(record)).join("\n"));
+  assert.deepEqual(summary.sessionIds, ["explicit-native-session"]);
+  assert.deepEqual(summarizeClineJsonl('{"type":"run_result","text":"done"}').sessionIds, []);
 });

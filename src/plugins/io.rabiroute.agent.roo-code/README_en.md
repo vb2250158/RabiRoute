@@ -138,15 +138,10 @@ environment so they never appear in a command line.
 
 One message = one `roo` child process. Message text never enters argv:
 
-- Create: the prompt is written to `data/route/<route>/roo-code-prompts/<id>.txt` and passed with
-  `--prompt-file`, plus `--create-with-session-id <fresh UUID>` so the next delivery can continue
-  exactly that task.
+- Create: leave both the session name and ID blank. `--prompt-file` supplies the prompt and `--create-with-session-id <fresh UUID>` creates the task. Refresh sessions, select that UUID, and save to continue it.
 - Resume: the prompt is written to stdin as `{"command":"message",…}` while `--session-id <uuid>`
   names the target; `shutdown` is not sent because the CLI cancels a running task on shutdown.
-- Target order: a live UUID in this workspace resumes; an unreadable listing still resumes a saved
-  id (never a silent create); a dead id falls back to name + workspace with newest-wins and an
-  explicit tie error; only zero matches create. A saved value that is not a UUID fails with an
-  actionable error instead of guessing.
+- Delivery passes the saved UUID directly to the CLI, which reports missing sessions and workspace mismatches. When only a name is configured, RabiRoute picks the unique latest matching session in the workspace and asks for a selection on a tie or no match.
 
 Failure classes (same in the scan's `rooCode.failures` and at runtime): `not-installed`,
 `platform-unsupported`, `no-api-key`, `extension-bundle-missing`, `workspace-missing`,
@@ -166,7 +161,7 @@ With the CLI installed on macOS/Linux, confirm in order:
 2. `roo list sessions --format json -w <your project>` matches the card's session list.
 3. Deliver one message → the task appears in Roo Code and the state file records
    `sessionReason: "created"` with the new UUID.
-4. Deliver a second message → it lands in the same task (`sessionReason: "id"`) without creating one.
+4. Refresh sessions, select the newly created task and save. The second message lands in that task (`sessionReason: "id"`).
 5. Point the workspace at another project and deliver → an actionable `session-not-found` error, not
    a silent create.
 

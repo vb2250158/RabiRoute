@@ -189,6 +189,10 @@ export function resolveWindsurfHome(env: Readonly<Record<string, string | undefi
   return path.join(homedir, ".codeium", "windsurf");
 }
 
+export function windsurfTranscriptDirectory(home = os.homedir()): string {
+  return path.join(home, ".windsurf", "transcripts");
+}
+
 /** Documented Windows install folders plus the platform default for the other systems. */
 export function windsurfInstallDirectories(
   env: Readonly<Record<string, string | undefined>>,
@@ -299,7 +303,7 @@ export function buildWindsurfEnvironment(facts: WindsurfDiscoveryFacts): Windsur
     cascadeHistoryDir: path.join(windsurfHome, "cascade"),
     cascadeHistoryEntries: Math.max(0, facts.cascadeHistoryEntries ?? 0),
     cascadeHistoryUpdatedAt: facts.cascadeHistoryUpdatedAt ?? "",
-    transcriptsDir: path.join(homedir, ".windsurf", "transcripts"),
+    transcriptsDir: windsurfTranscriptDirectory(homedir),
     transcriptCount: Math.max(0, facts.transcriptCount ?? 0),
     transcriptUpdatedAt: facts.transcriptUpdatedAt ?? "",
     hooksConfigPath: path.join(windsurfHome, "hooks.json"),
@@ -406,7 +410,7 @@ export async function discoverWindsurfEnvironment(
   const installDirs = windsurfInstallDirectories(env, platform, homedir);
   const userDataDirsAll = windsurfUserDataDirectories(env, platform, homedir);
   const windsurfHome = resolveWindsurfHome(env, homedir);
-  const transcriptsDir = path.join(homedir, ".windsurf", "transcripts");
+  const transcriptsDir = windsurfTranscriptDirectory(homedir);
 
   const executables = windsurfExecutableCandidates(installDirs, platform).filter(candidate => exists(candidate));
   const userDataDirs = userDataDirsAll.filter(candidate => exists(candidate));

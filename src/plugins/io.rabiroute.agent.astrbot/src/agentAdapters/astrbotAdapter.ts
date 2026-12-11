@@ -116,9 +116,21 @@ async function login(baseUrl: string, username: string, password: string, signal
 
 // --------------- deliver ---------------
 
+export async function connectAstrBotChatUi(signal: AbortSignal) {
+  const baseUrl = getAstrBotUrl();
+  const username = getAstrBotUsername();
+  return { baseUrl, username, token: await login(baseUrl, username, getAstrBotPassword(), signal) };
+}
+
+type AstrBotDeliveryContext = {
+  owner?: Awaited<ReturnType<typeof connectAstrBotChatUi>>;
+  signal?: AbortSignal;
+  assertAuthorized?: () => void | Promise<void>;
+};
+
 let notificationQueue: Promise<void> = Promise.resolve();
 
-export async function notifyAstrbot(message: string, threadId?: string): Promise<void> {
+export async function notifyAstrbot(message: string, threadId?: string, context: AstrBotDeliveryContext = {}): Promise<void> {
   const sessionId = threadId ?? getAstrBotSessionId().trim();
   const previous = notificationQueue;
   let resolveNext: () => void;
@@ -128,24 +140,25 @@ export async function notifyAstrbot(message: string, threadId?: string): Promise
 
   try {
     await previous;
-    await deliverOnce(message, sessionId);
+    await deliverOnce(message, sessionId, context);
   } finally {
     resolveNext!();
   }
 }
 
-async function deliverOnce(message: string, sessionId: string): Promise<void> {
+async function deliverOnce(message: string, sessionId: string, context: AstrBotDeliveryContext): Promise<void> {
   const state = readState();
 
   try {
-    const baseUrl = getAstrBotUrl();
     if (!sessionId || sessionId !== sessionId.trim()) {
       throw new Error(
         "ASTRBOT_SESSION_ID is required. Bind an AstrBot ChatUI session before sending messages."
       );
     }
-    const signal = AbortSignal.timeout(getTimeoutMs("agent.astrbot.delivery", 30_000));
-    const token = await login(baseUrl, getAstrBotUsername(), getAstrBotPassword(), signal);
+    const timeout = AbortSignal.timeout(getTimeoutMs("agent.astrbot.delivery", 30_000));
+    const signal = context.signal ? AbortSignal.any([timeout, context.signal]) : timeout;
+    const { baseUrl, token } = context.owner ?? await connectAstrBotChatUi(signal);
+    await context.assertAuthorized?.();
     signal.throwIfAborted();
     const reply = await deliverToChatUiSession(baseUrl, token, sessionId, message, signal);
 
@@ -181,6 +194,9 @@ async function deliverOnce(message: string, sessionId: string): Promise<void> {
 }
 
 async function deliverToChatUiSession(baseUrl: string, token: string, sessionId: string, message: string, signal: AbortSignal): Promise<string> {
+  const uncertain = (message: string, cause?: unknown) => Object.assign(new Error(message, { cause }), {
+    code: "AGENT_DELIVERY_UNCONFIRMED", sessionId
+  });
   let response: Response;
   let text: string;
   try {
@@ -200,10 +216,10 @@ async function deliverToChatUiSession(baseUrl: string, token: string, sessionId:
     });
     text = await response.text();
   } catch (cause) {
-    throw new Error("AstrBot ChatUI delivery is unconfirmed. Check the original session before resending.", { cause });
+    throw uncertain("AstrBot ChatUI delivery is unconfirmed. Check the original session before resending.", cause);
   }
   if (!response.ok) {
-    throw new Error(`AstrBot ChatUI send did not return acceptance (HTTP ${response.status}). Check the original session before resending.`);
+    throw uncertain(`AstrBot ChatUI send did not return acceptance (HTTP ${response.status}). Check the original session before resending.`);
   }
   if (response.headers.get("content-type")?.includes("application/json")) {
     let result: { status?: string } | undefined;
@@ -222,7 +238,7 @@ async function deliverToChatUiSession(baseUrl: string, token: string, sessionId:
     let event: { type?: string; data?: unknown; chain_type?: string } | null;
     try { event = JSON.parse(payload); }
     catch { continue; }
-    if (event?.type === "error") throw new Error("AstrBot ChatUI stream reported an error. Check the original session before resending.");
+    if (event?.type === "error") throw uncertain("AstrBot ChatUI stream reported an error. Check the original session before resending.");
     if (event?.type === "message_saved" || event?.type === "end") acknowledged = true;
     if (event?.type === "plain" && typeof event.data === "string"
       && !["tool_call", "tool_call_result", "reasoning", "agent_stats"].includes(event.chain_type ?? "")) {
@@ -231,7 +247,7 @@ async function deliverToChatUiSession(baseUrl: string, token: string, sessionId:
   }
   const reply = plainParts.join("").trim();
   if (!acknowledged && !reply) {
-    throw new Error("AstrBot ChatUI delivery is unconfirmed. Check the original session before resending.");
+    throw uncertain("AstrBot ChatUI delivery is unconfirmed. Check the original session before resending.");
   }
   return reply;
 }

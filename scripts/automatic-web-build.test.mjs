@@ -176,14 +176,15 @@ async function startNativeWebFixture(options, context) {
     child.unref();setInterval(()=>{},1000);`);
   const controller = new AbortController();
   const built = buildIsolatedWebUpdate({ ...options, run: undefined, signal: controller.signal });
-  // Observe rejection immediately while the actual child starts.
-  void built.catch(() => {});
+  let startupFailure;
+  void built.catch(error => { startupFailure = error; });
   options.cleanup.push(async () => {
     context.mock.restoreAll(); controller.abort();
     try { await built; } catch (error) { if (error.retryCleanup) await error.retryCleanup(); }
   });
   const deadline = Date.now() + 5000;
   while (!await fs.access(ready).then(() => true, () => false)) {
+    if (startupFailure) throw new Error("Fixture Web compiler failed before creating its ready record", { cause: startupFailure });
     if (Date.now() > deadline) throw new Error("Fixture Web compiler did not start");
     await new Promise(resolve => setTimeout(resolve, 10));
   }
@@ -290,6 +291,29 @@ test("isolated Web builds snapshot the full Manager discovery dependency", async
   };
   const result = await buildIsolatedWebUpdate(options);
   assert.equal(result.state, "prepared");
+  await removeIsolatedWebWorkspace(options.workRoot, result.workspace);
+});
+
+test("isolated Web builds keep the imported workflow catalog and validators in the same snapshot", async context => {
+  const options = await fixture(context);
+  const directory = 'packages/autodl-workflows';
+  const inputs = ['catalog.json', 'validate.mjs', 'validate.d.mts'];
+  await fs.mkdir(path.join(options.sourceRoot, directory), { recursive: true });
+  for (const name of inputs) await fs.writeFile(path.join(options.sourceRoot, directory, name), name);
+  const baseline = await captureAutomaticWebInputs(options.sourceRoot);
+  await fs.writeFile(path.join(options.sourceRoot, directory, 'catalog.json'), 'updated catalog');
+  const updated = await captureAutomaticWebInputs(options.sourceRoot);
+  assert.notEqual(updated.webDigest, baseline.webDigest);
+  const run = options.run;
+  options.run = async (...args) => {
+    for (const name of inputs) {
+      const relative = directory + '/' + name;
+      assert.deepEqual(await fs.readFile(path.join(args[0], relative)), updated.files.get(relative));
+    }
+    await run(...args);
+  };
+  const result = await buildIsolatedWebUpdate(options);
+  assert.equal(result.state, 'prepared');
   await removeIsolatedWebWorkspace(options.workRoot, result.workspace);
 });
 

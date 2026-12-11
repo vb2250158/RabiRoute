@@ -124,9 +124,12 @@ function sourceContextLines(source: RabiMessageSourceContext): Array<string | un
   ];
 }
 
+export function formatRabiDeliveryTime(date = new Date()): string {
+  return date.toLocaleString("zh-CN", { hour12: false });
+}
+
 function deliverySentAt(value: unknown): string {
-  return optionalSourceText(value, "delivery.sentAt", 100)
-    ?? new Date().toLocaleString("zh-CN", { hour12: false });
+  return optionalSourceText(value, "delivery.sentAt", 100) ?? formatRabiDeliveryTime();
 }
 
 type SystemSourceLocale = "zh-CN" | "en" | "ja";

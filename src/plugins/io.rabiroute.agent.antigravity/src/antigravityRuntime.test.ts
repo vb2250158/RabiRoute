@@ -106,7 +106,7 @@ test("a failed delivery is recorded before the error is rethrown", async () => {
   });
 });
 
-test("an unreadable receipt does not fail a delivery that already happened", async () => {
+test("an unreadable receipt leaves the request submitted without claiming delivery", async () => {
   await withIsolatedHistory(async () => {
     resetAntigravityDeliveriesForTest();
     const result = await notifyAntigravity("hello", {
@@ -115,9 +115,9 @@ test("an unreadable receipt does not fail a delivery that already happened", asy
       readTranscript: () => [],
       readReceipt: async () => { throw new Error("transcript unreadable"); }
     });
-    // The prompt reached the host, so the delivery status must stay delivered
-    // even when the receipt could not be read back.
-    assert.equal(result.record.status, "delivered");
+    assert.equal(result.record.status, "submitted");
+    assert.ok(result.record.submittedAt);
+    assert.equal(result.record.deliveredAt, undefined);
     assert.equal(result.record.receipt, undefined);
   });
 });
@@ -167,8 +167,8 @@ test("a failed delivery does not stall the queue for later calls", async () => {
 
     await assert.rejects(notifyAntigravity("first", dependencies), /transient failure/);
     const second = await notifyAntigravity("second", dependencies);
-    assert.equal(second.record.status, "delivered");
-    assert.deepEqual(listAntigravityDeliveries().map((record) => record.status), ["failed", "delivered"]);
+    assert.equal(second.record.status, "submitted");
+    assert.deepEqual(listAntigravityDeliveries().map((record) => record.status), ["failed", "submitted"]);
   });
 });
 

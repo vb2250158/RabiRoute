@@ -24,7 +24,6 @@ import {
   extractKiroSessionId,
   ledgerSessions,
   parseKiroStreamJson,
-  resolveKiroDeliveryTarget,
   type KiroDeliveryPlan
 } from "./kiroDelivery.js";
 
@@ -309,9 +308,12 @@ async function resolveSessionTarget(input: {
 }): Promise<ResolvedTarget> {
   const warnings: string[] = [];
   const configured = process.env.KIRO_SESSION_ID?.trim();
-  if (isKiroSessionId(configured)) return { sessionId: configured, created: false, source: "route-config", warnings };
-  if (isKiroSessionId(input.explicitSessionId)) {
-    return { sessionId: input.explicitSessionId!.trim(), created: false, source: "route-config", warnings };
+  const requested = input.explicitSessionId?.trim() || configured;
+  if (requested) {
+    if (!isKiroSessionId(requested)) throw kiroFailureError({
+      kind: "session-not-found", message: "Kiro 会话 ID 无效。请重新选择会话。"
+    });
+    return { sessionId: requested, created: false, source: "route-config", warnings };
   }
   const ledger = await readLedger(input.dataDir);
   const key = normalizeKiroWorkspace(input.workspace);
@@ -322,8 +324,7 @@ async function resolveSessionTarget(input: {
 
   const savedName = kiroThreadName();
   if (savedName) {
-    // The saved id is gone (or never existed) but a name is configured: look it up before
-    // creating anything, because Kiro's own session store may still hold the conversation.
+    // A name is configured without an ID. Ask the owner before creating.
     const listed = await listKiroSessions(input.command, input.workspace);
     if (listed.error) warnings.push(`按会话名称查找时无法读取 kiro-cli --list-sessions：${listed.error.message}`);
     for (const session of listed.sessions) {
@@ -403,12 +404,11 @@ async function notifyKiroCliInternal(message: string, options: { sessionId?: str
     const resolved = await resolveSessionTarget({
       command, workspace, dataDir, explicitSessionId: options.sessionId
     });
-    let sessionId = resolved.sessionId;
-    let created = resolved.created;
+    const { sessionId } = resolved;
     const warnings = [...resolved.warnings];
 
-    const plan = (session?: string) => buildKiroDeliveryPlan({
-      sessionId: session,
+    const currentPlan = buildKiroDeliveryPlan({
+      sessionId,
       agentEngine: process.env.KIRO_AGENT_ENGINE,
       sessionMode: process.env.KIRO_SESSION_MODE,
       agent: process.env.KIRO_AGENT,
@@ -417,49 +417,44 @@ async function notifyKiroCliInternal(message: string, options: { sessionId?: str
       trustTools: process.env.KIRO_TRUST_TOOLS
     });
 
-    let currentPlan = plan(sessionId);
-    let outcome = await runKiroCli({ command, message, plan: currentPlan, workspace, promptPath });
-    if (outcome.timedOut || (typeof outcome.code === "number" && outcome.code !== 0)) {
-      const failure = classifyKiroFailure({
+    const outcome = await runKiroCli({ command, message, plan: currentPlan, workspace, promptPath });
+    if (outcome.timedOut || outcome.code !== 0 || outcome.signal) {
+      throw kiroFailureError(classifyKiroFailure({
         stdout: outcome.stdout, stderr: outcome.stderr, exitCode: outcome.code, timedOut: outcome.timedOut
-      });
-      if (failure.kind !== "session-not-found") throw kiroFailureError(failure);
-      // A deleted or replaced session is recoverable once; the dead binding is replaced, not reused.
-      sessionId = undefined;
-      created = true;
-      warnings.push("原 Kiro 会话已失效，已创建新会话并重新投递一次。");
-      currentPlan = plan(undefined);
-      outcome = await runKiroCli({ command, message, plan: currentPlan, workspace, promptPath });
-      if (outcome.timedOut || (typeof outcome.code === "number" && outcome.code !== 0)) {
-        throw kiroFailureError(classifyKiroFailure({
-          stdout: outcome.stdout, stderr: outcome.stderr, exitCode: outcome.code, timedOut: outcome.timedOut
-        }));
-      }
+      }));
     }
 
     const stream = parseKiroStreamJson(outcome.stdout);
-    const reported = stream.sessionId
-      ?? extractKiroSessionId(outcome.stdout, outcome.stderr)
-      ?? sessionId;
+    const reported = stream.sessionId ?? extractKiroSessionId(outcome.stdout, outcome.stderr);
     if (stream.error) {
       throw kiroFailureError(classifyKiroFailure({
         stderr: stream.error.message,
         exitCode: typeof outcome.code === "number" ? outcome.code : null
       }));
     }
+    if (stream.interrupted || (reported && sessionId && reported !== sessionId) || (!sessionId && !reported)) {
+      const message = stream.interrupted
+        ? "Kiro 报告本轮已中断。请先核对原会话。"
+        : reported ? `Kiro 返回了不同的会话 ID。请先检查原会话 ${sessionId} 的本轮结果。`
+          : "Kiro CLI 已退出，未返回新会话 ID。请先在 Kiro 中核对本轮消息。";
+      throw Object.assign(new Error(message), {
+        code: "AGENT_DELIVERY_UNCONFIRMED", sessionId
+      });
+    }
     if (isKiroSessionId(reported)) {
       await bindSessionId(await readLedger(dataDir), {
         dataDir, sessionId: reported, workspace, name: kiroThreadName() || undefined, countDelivery: true
       }).catch(() => undefined);
     } else {
-      warnings.push("本轮没有读到 Kiro 会话 ID：同一工作目录的下一次投递可能新建会话。");
+      warnings.push("Kiro CLI 已退出，本轮未返回可核对的会话 ID。请在 Kiro 中核对。");
     }
     appendJsonl(outputPath, {
       id,
       time: now.toISOString(),
       cwd: workspace,
       sessionId: reported ?? null,
-      sessionCreated: created || !sessionId,
+      requestedSessionId: sessionId ?? null,
+      sessionCreated: resolved.created && Boolean(reported),
       sessionSource: resolved.source,
       agentEngine: process.env.KIRO_AGENT_ENGINE ?? "",
       sessionMode: process.env.KIRO_SESSION_MODE ?? "",
@@ -473,7 +468,7 @@ async function notifyKiroCliInternal(message: string, options: { sessionId?: str
     const deliveryWarning = [...warnings, ...currentPlan.warnings].join("；");
     writeState({
       ...base,
-      ...(reported ? { monitorThreadId: reported } : {}),
+      ...((reported || sessionId) ? { monitorThreadId: reported || sessionId } : {}),
       monitorSessionSource: resolved.source,
       notificationCount: (state.notificationCount ?? 0) + 1,
       lastNotificationAt: new Date().toISOString(),

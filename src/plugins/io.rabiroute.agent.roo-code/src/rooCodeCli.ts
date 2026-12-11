@@ -281,6 +281,7 @@ export function summarizeRooCodeOutput(stdout: string): RooCodeJsonlSummary {
     if (type === "control") {
       if (subtype === "error") pushError(textOf(record) || `控制事件错误（${code || "unknown"}）。`);
       if (subtype === "done" && FAILED_CONTROL_CODES.has(code)) pushError(textOf(record) || `控制事件结束码 ${code}。`);
+      if (subtype === "done" && code === "task_completed" && record.success === true) summary.resultSuccess = true;
       return;
     }
     const content = textOf(record);
@@ -477,10 +478,11 @@ export async function readRooCodeSessions(
 }
 
 export type RooCodeNotifyOutcome = Readonly<{ sessionId: string; sessionReason: "id" | "name" | "created" }>;
+export type RooCodeNotifyOptions = Readonly<{ sessionId?: string; sessionReason?: "id" | "name"; workspace?: string }>;
 
 export async function notifyRooCode(
   message: string,
-  options: Readonly<{ sessionId?: string; sessionReason?: "id" | "name" }> = {}
+  options: RooCodeNotifyOptions = {}
 ): Promise<RooCodeNotifyOutcome> {
   const previous = notificationQueue.catch(() => undefined);
   const run = previous.then(() => notifyRooCodeInternal(message, options));
@@ -490,7 +492,7 @@ export async function notifyRooCode(
 
 async function notifyRooCodeInternal(
   message: string,
-  options: Readonly<{ sessionId?: string; sessionReason?: "id" | "name" }>
+  options: RooCodeNotifyOptions
 ): Promise<RooCodeNotifyOutcome> {
   const state = readState();
   const resumeId = options.sessionId?.trim() ?? "";
@@ -504,9 +506,10 @@ async function notifyRooCodeInternal(
   writeFileAudited(promptPath, message, "prompt");
 
   // Create mode reads the prompt file; resume mode carries it as an NDJSON command.
+  const env = options.workspace?.trim() ? { ...process.env, ROO_CWD: options.workspace.trim() } : process.env;
   const plan = resumeId
-    ? buildRooCodeResumePlan(message, resumeId, `rabi-${now.getTime()}`, process.env, process.platform)
-    : buildRooCodeCreatePlan(promptPath, createdSessionId, process.env, process.platform);
+    ? buildRooCodeResumePlan(message, resumeId, `rabi-${now.getTime()}`, env, process.platform)
+    : buildRooCodeCreatePlan(promptPath, createdSessionId, env, process.platform);
 
   const cwdState: RooCodeDeliveryState = {
     ...state,
@@ -545,7 +548,9 @@ async function notifyRooCodeInternal(
     appendReceiptAudited(receiptPath, receipt);
 
     if (result.timedOut) {
-      throw new Error(`Roo Code CLI 超过 ${rooCodeTimeoutMs()}ms 未完成，已终止该次执行；可以用原提示词文件重试。`);
+      throw Object.assign(new Error(`Roo Code CLI 超过 ${rooCodeTimeoutMs()}ms 未完成。请在原任务核对本次消息。`), {
+        code: "AGENT_DELIVERY_UNCONFIRMED", sessionId: resumeId || createdSessionId
+      });
     }
     // A control error can arrive with exit code 0 (the CLI keeps streaming and ends on
     // stdin EOF), so the control codes are checked before the exit code is trusted.
@@ -558,6 +563,11 @@ async function notifyRooCodeInternal(
     }
     if (summary.resultSuccess === false) {
       throw new Error("Roo Code CLI 报告任务失败（result.success=false），详情见回执账本。");
+    }
+    if (summary.resultSuccess !== true) {
+      throw Object.assign(new Error("Roo Code CLI 已退出，但未返回任务完成事件。请在原任务核对本次消息。"), {
+        code: "AGENT_DELIVERY_UNCONFIRMED", sessionId: resumeId || createdSessionId
+      });
     }
 
     const finalSessionId = resumeId || createdSessionId;

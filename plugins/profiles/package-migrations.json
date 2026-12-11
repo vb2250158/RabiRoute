@@ -16,9 +16,10 @@
         "1.0.0",
         "0.1.10",
         "0.1.11",
-        "0.1.13"
+        "0.1.13",
+        "0.1.14"
       ],
-      "toVersion": "0.1.14"
+      "toVersion": "0.1.15"
     },
     {
       "packageId": "io.rabiroute.agent.antigravity-cli",
@@ -30,9 +31,10 @@
         "0.1.5",
         "0.1.6",
         "0.1.7",
-        "0.1.8"
+        "0.1.8",
+        "0.1.9"
       ],
-      "toVersion": "0.1.9"
+      "toVersion": "0.1.10"
     },
     {
       "packageId": "io.rabiroute.agent.astrbot",
@@ -45,9 +47,11 @@
         "0.1.6",
         "0.1.7",
         "0.1.8",
-        "1.0.0"
+        "1.0.0",
+        "0.1.9",
+        "0.1.10"
       ],
-      "toVersion": "0.1.9"
+      "toVersion": "0.1.11"
     },
     {
       "packageId": "io.rabiroute.agent.codex",
@@ -112,9 +116,11 @@
         "0.1.3",
         "0.1.4",
         "1.0.0",
-        "0.1.5"
+        "0.1.5",
+        "0.1.6",
+        "0.1.7"
       ],
-      "toVersion": "0.1.6"
+      "toVersion": "0.1.8"
     },
     {
       "packageId": "io.rabiroute.agent.device-agent",
@@ -188,9 +194,10 @@
         "0.1.2",
         "0.1.3",
         "0.1.4",
-        "1.0.0"
+        "1.0.0",
+        "0.1.5"
       ],
-      "toVersion": "0.1.5"
+      "toVersion": "0.1.6"
     },
     {
       "packageId": "io.rabiroute.agent.workbuddy",
@@ -294,9 +301,10 @@
         "0.1.32",
         "1.0.0",
         "0.1.33",
-        "0.1.34"
+        "0.1.34",
+        "0.1.35"
       ],
-      "toVersion": "0.1.35"
+      "toVersion": "0.1.36"
     },
     {
       "packageId": "io.rabiroute.endpoint.rabilink",
@@ -442,9 +450,10 @@
         "0.1.13",
         "0.1.14",
         "1.0.0",
-        "0.1.15"
+        "0.1.15",
+        "0.1.16"
       ],
-      "toVersion": "0.1.16"
+      "toVersion": "0.1.17"
     },
     {
       "packageId": "io.rabiroute.manager.bilibili-history",
@@ -722,9 +731,10 @@
         "0.1.36",
         "0.1.37",
         "0.1.38",
-        "0.1.39"
+        "0.1.39",
+        "0.1.40"
       ],
-      "toVersion": "0.1.40"
+      "toVersion": "0.1.41"
     },
     {
       "packageId": "io.rabiroute.manager.message-processing-automation",
@@ -746,9 +756,10 @@
         "0.1.3",
         "0.1.4",
         "0.1.5",
-        "1.0.0"
+        "1.0.0",
+        "0.1.6"
       ],
-      "toVersion": "0.1.6"
+      "toVersion": "0.1.7"
     },
     {
       "packageId": "io.rabiroute.manager.performance",
@@ -884,9 +895,12 @@
         "0.1.126",
         "0.1.127",
         "0.1.128",
-        "0.1.129"
+        "0.1.129",
+        "0.1.132",
+        "0.1.133",
+        "0.1.135"
       ],
-      "toVersion": "0.1.132"
+      "toVersion": "0.1.136"
     },
     {
       "packageId": "io.rabiroute.manager.plan-feedback-delivery",
@@ -1269,9 +1283,10 @@
         "0.2.205",
         "0.2.206",
         "0.2.207",
-        "0.2.208"
+        "0.2.208",
+        "0.2.209"
       ],
-      "toVersion": "0.2.209"
+      "toVersion": "0.2.210"
     },
     {
       "packageId": "io.rabiroute.manager.wearable-companion",
@@ -1343,6 +1358,156 @@
         "0.1.8"
       ],
       "toVersion": "0.1.9"
+    },
+    {
+      "packageId": "io.rabiroute.agent.doubao-cli",
+      "fromVersions": [
+        "0.1.4",
+        "0.1.2"
+      ],
+      "toVersion": "0.1.5"
+    },
+    {
+      "packageId": "io.rabiroute.agent.amp",
+      "fromVersions": [
+        "0.1.1"
+      ],
+      "toVersion": "0.1.2"
+    },
+    {
+      "packageId": "io.rabiroute.agent.cline",
+      "fromVersions": [
+        "0.1.1"
+      ],
+      "toVersion": "0.1.2"
+    },
+    {
+      "packageId": "io.rabiroute.agent.crush",
+      "fromVersions": [
+        "0.1.0"
+      ],
+      "toVersion": "0.1.1"
+    },
+    {
+      "packageId": "io.rabiroute.agent.cursor-cli",
+      "fromVersions": [
+        "0.1.2",
+        "0.1.1"
+      ],
+      "toVersion": "0.1.3"
+    },
+    {
+      "packageId": "io.rabiroute.agent.gemini-cli",
+      "fromVersions": [
+        "0.1.1"
+      ],
+      "toVersion": "0.1.2"
+    },
+    {
+      "packageId": "io.rabiroute.agent.goose",
+      "fromVersions": [
+        "0.1.1"
+      ],
+      "toVersion": "0.1.2"
+    },
+    {
+      "packageId": "io.rabiroute.agent.iflow",
+      "fromVersions": [
+        "0.1.1"
+      ],
+      "toVersion": "0.1.2"
+    },
+    {
+      "packageId": "io.rabiroute.agent.kilo-code",
+      "fromVersions": [
+        "0.1.1"
+      ],
+      "toVersion": "0.1.2"
+    },
+    {
+      "packageId": "io.rabiroute.agent.kimi-cli",
+      "fromVersions": [
+        "0.1.1"
+      ],
+      "toVersion": "0.1.2"
+    },
+    {
+      "packageId": "io.rabiroute.agent.kiro",
+      "fromVersions": [
+        "0.1.1"
+      ],
+      "toVersion": "0.1.2"
+    },
+    {
+      "packageId": "io.rabiroute.agent.minimax-code",
+      "fromVersions": [
+        "0.1.7"
+      ],
+      "toVersion": "0.1.8"
+    },
+    {
+      "packageId": "io.rabiroute.agent.openclaw",
+      "fromVersions": [
+        "0.1.1"
+      ],
+      "toVersion": "0.1.2"
+    },
+    {
+      "packageId": "io.rabiroute.agent.openhands",
+      "fromVersions": [
+        "0.1.1"
+      ],
+      "toVersion": "0.1.2"
+    },
+    {
+      "packageId": "io.rabiroute.agent.qoder",
+      "fromVersions": [
+        "0.1.1"
+      ],
+      "toVersion": "0.1.2"
+    },
+    {
+      "packageId": "io.rabiroute.agent.qwen-code",
+      "fromVersions": [
+        "0.1.1"
+      ],
+      "toVersion": "0.1.2"
+    },
+    {
+      "packageId": "io.rabiroute.agent.roo-code",
+      "fromVersions": [
+        "0.1.1"
+      ],
+      "toVersion": "0.1.2"
+    },
+    {
+      "packageId": "io.rabiroute.agent.trae",
+      "fromVersions": [
+        "0.1.2",
+        "0.1.1"
+      ],
+      "toVersion": "0.1.3"
+    },
+    {
+      "packageId": "io.rabiroute.agent.warp",
+      "fromVersions": [
+        "0.1.0"
+      ],
+      "toVersion": "0.1.1"
+    },
+    {
+      "packageId": "io.rabiroute.agent.windsurf",
+      "fromVersions": [
+        "0.1.1"
+      ],
+      "toVersion": "0.1.2"
+    },
+    {
+      "packageId": "io.rabiroute.agent.zed",
+      "fromVersions": [
+        "0.1.0"
+      ],
+      "toVersion": "0.1.1"
     }
   ]
 }

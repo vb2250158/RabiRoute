@@ -325,8 +325,13 @@ async function resolveChatId(input: {
   explicitChatId?: string;
 }): Promise<{ chatId: string; created: boolean; source: "route-config" | "ledger" | "created" }> {
   const configured = process.env.CURSOR_CHAT_ID?.trim();
-  if (isCursorChatId(configured)) return { chatId: configured, created: false, source: "route-config" };
-  if (isCursorChatId(input.explicitChatId)) return { chatId: input.explicitChatId!.trim(), created: false, source: "route-config" };
+  const requested = input.explicitChatId?.trim() || configured;
+  if (requested) {
+    if (!isCursorChatId(requested)) throw cursorFailureError({
+      kind: "session-not-found", message: "Cursor 会话 ID 无效。请重新选择会话。"
+    });
+    return { chatId: requested, created: false, source: "route-config" };
+  }
   const ledger = await readLedger(input.dataDir);
   const existing = ledger.workspaces[normalizeCursorWorkspace(input.workspace)];
   if (existing && isCursorChatId(existing.chatId)) return { chatId: existing.chatId, created: false, source: "ledger" };
@@ -337,12 +342,17 @@ async function resolveChatId(input: {
   return { chatId, created: true, source: "created" };
 }
 
-export async function notifyCursorCli(message: string, options: { chatId?: string; workspace?: string } = {}): Promise<void> {
-  notificationQueue = notificationQueue.catch(() => undefined).then(() => notifyCursorCliInternal(message, options));
+type CursorDeliveryAddress = { chatId?: string; workspace?: string; confirmOutput?: (stdout: string) => void };
+
+export async function notifyCursorCli(message: string, options: CursorDeliveryAddress = {}, assertCurrent?: () => void): Promise<void> {
+  notificationQueue = notificationQueue.catch(() => undefined).then(() => {
+    assertCurrent?.();
+    return notifyCursorCliInternal(message, options);
+  });
   return notificationQueue;
 }
 
-async function notifyCursorCliInternal(message: string, options: { chatId?: string; workspace?: string }): Promise<void> {
+async function notifyCursorCliInternal(message: string, options: CursorDeliveryAddress): Promise<void> {
   const state = readState();
   const command = cursorCommand();
   const workspace = options.workspace?.trim() || cursorWorkspace() || process.cwd();
@@ -371,24 +381,18 @@ async function notifyCursorCliInternal(message: string, options: { chatId?: stri
       });
     }
     const resolved = await resolveChatId({ command, workspace, dataDir, explicitChatId: options.chatId });
-    let chatId = resolved.chatId;
-    let outcome = await runCursorCli({ command, message, chatId, workspace, promptPath });
-    let warning: string | undefined;
-    if (outcome.timedOut || (typeof outcome.code === "number" && outcome.code !== 0)) {
-      const failure = classifyCursorCliFailure({
+    const { chatId } = resolved;
+    const outcome = await runCursorCli({ command, message, chatId, workspace, promptPath });
+    if (outcome.timedOut || outcome.code !== 0 || outcome.signal) {
+      const failure = cursorFailureError(classifyCursorCliFailure({
         stdout: outcome.stdout, stderr: outcome.stderr, timedOut: outcome.timedOut
-      });
-      if (failure.kind !== "session-not-found") throw cursorFailureError(failure);
-      // An expired or deleted chat is recoverable once; the dead binding is replaced, not reused.
-      chatId = await createCursorChat(command, workspace);
-      warning = "原 Cursor 会话已失效，已创建新会话并重新投递一次。";
-      outcome = await runCursorCli({ command, message, chatId, workspace, promptPath });
-      if (outcome.timedOut || (typeof outcome.code === "number" && outcome.code !== 0)) {
-        throw cursorFailureError(classifyCursorCliFailure({
-          stdout: outcome.stdout, stderr: outcome.stderr, timedOut: outcome.timedOut
-        }));
+      }));
+      if (options.confirmOutput && (outcome.timedOut || outcome.signal || outcome.code === null)) {
+        throw Object.assign(failure, { code: "AGENT_DELIVERY_UNCONFIRMED", sessionId: chatId });
       }
+      throw failure;
     }
+    options.confirmOutput?.(outcome.stdout);
     await bindChatId(await readLedger(dataDir), {
       dataDir, chatId, workspace, name: cursorThreadName() || undefined, countDelivery: true
     }).catch(() => undefined);
@@ -410,9 +414,9 @@ async function notifyCursorCliInternal(message: string, options: { chatId?: stri
       monitorSessionSource: resolved.source,
       notificationCount: (state.notificationCount ?? 0) + 1,
       lastNotificationAt: new Date().toISOString(),
-      lastNotificationError: warning,
-      lastNotificationErrorKind: warning ? "recovered-session" : undefined,
-      lastNotificationErrorAt: warning ? new Date().toISOString() : undefined,
+      lastNotificationError: undefined,
+      lastNotificationErrorKind: undefined,
+      lastNotificationErrorAt: undefined,
       lastExitCode: outcome.code,
       lastSignal: outcome.signal,
       lastStdoutPreview: truncate(outcome.stdout, 1200),

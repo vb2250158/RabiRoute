@@ -46,6 +46,7 @@ export type GooseCliState = {
   lastTotalTokens?: number;
   lastCostUsd?: number;
   lastSessionId?: string;
+  nativeSessionName?: string;
   lastExitCode?: number | null;
   lastPromptPath?: string;
   lastStdoutPreview?: string;
@@ -63,6 +64,7 @@ export type GooseFailureCode =
   | "GOOSE_TIMEOUT"
   | "GOOSE_CLI_ERROR"
   | "GOOSE_OUTPUT_UNREADABLE"
+  | "AGENT_DELIVERY_UNCONFIRMED"
   | "GOOSE_STATE_UNAVAILABLE";
 
 /** Delivery failures stay machine-readable so the WebGUI can explain the next action. */
@@ -309,7 +311,7 @@ export type GooseDeliveryRequest = {
   /** Session workspace lookup override for tests. */
   lookupWorkspace?: (sessionId: string) => SessionWorkspaceLookup;
   /** Create-mode session-ID read-back override for tests. */
-  lookupCreatedSessionId?: (name: string) => Promise<string>;
+  lookupCreatedSessionId?: (name: string, directory: string) => Promise<string>;
 };
 
 export type GooseDeliveryReceipt = {
@@ -326,9 +328,14 @@ export type GooseDeliveryReceipt = {
 
 let deliveryQueue: Promise<unknown> = Promise.resolve();
 
+type GooseExecutionOptions = { runner?: Runner; report?: (state: GooseCliState) => void; assertCurrent?: () => void };
+
 /** Concurrent messages are serialised: one goose session must never run two turns at once. */
-export function deliverGoose(request: GooseDeliveryRequest, options: { runner?: Runner; report?: (state: GooseCliState) => void } = {}): Promise<GooseDeliveryReceipt> {
-  const run = deliveryQueue.catch(() => undefined).then(() => deliverInternal(request, options));
+export function deliverGoose(request: GooseDeliveryRequest, options: GooseExecutionOptions = {}): Promise<GooseDeliveryReceipt> {
+  const run = deliveryQueue.catch(() => undefined).then(() => {
+    options.assertCurrent?.();
+    return deliverInternal(request, options);
+  });
   deliveryQueue = run.catch(() => undefined);
   return run;
 }
@@ -338,7 +345,7 @@ function failureCodeFor(classification: GooseFailureClass): GooseFailureCode {
 }
 
 /** Runs one real delivery through the goose CLI and records the outcome for the card. */
-async function deliverInternal(request: GooseDeliveryRequest, options: { runner?: Runner; report?: (state: GooseCliState) => void }): Promise<GooseDeliveryReceipt> {
+async function deliverInternal(request: GooseDeliveryRequest, options: GooseExecutionOptions): Promise<GooseDeliveryReceipt> {
   const message = request.message;
   if (!message.trim()) throw new GooseCliError("GOOSE_CLI_ERROR", "投递内容为空，未执行 goose。");
   const launch = resolveGooseLaunch({ ...(request.bin?.trim() ? { configuredBin: request.bin.trim() } : {}) });
@@ -422,8 +429,10 @@ async function deliverInternal(request: GooseDeliveryRequest, options: { runner?
     throw new GooseCliError("GOOSE_WORKDIR_MISSING", `goose 的工作目录不存在：${directory}`);
   }
 
+  // goose's JSON reply omits the new ID. Use a native name unique to this invocation.
+  const nativeSessionName = sessionId ? undefined : `${sessionName.slice(0, 98)} [${randomUUID().slice(0, 18)}]`;
   const plan = buildGooseRunArgs({
-    ...(sessionId ? { sessionId } : { name: sessionName }),
+    ...(nativeSessionName ? { name: nativeSessionName } : { sessionId }),
     ...(provider ? { provider } : {}),
     ...(model ? { model } : {})
   });
@@ -438,6 +447,7 @@ async function deliverInternal(request: GooseDeliveryRequest, options: { runner?
     monitorProjectPath: directory,
     sessionMode: plan.mode,
     sessionLookup,
+    ...(nativeSessionName ? { nativeSessionName } : {}),
     lastPromptPath: promptPath,
     notificationCount: await readPersistedCount(statePath)
   };
@@ -449,6 +459,7 @@ async function deliverInternal(request: GooseDeliveryRequest, options: { runner?
 
   let outcome: GooseProcessOutcome;
   try {
+    options.assertCurrent?.();
     outcome = await (options.runner ?? spawnGoose)({
       command: bin,
       args: plan.args,
@@ -506,13 +517,23 @@ async function deliverInternal(request: GooseDeliveryRequest, options: { runner?
   }
 
   const replyPreview = parsed.responseText?.slice(0, 1200);
-  // `goose run --output-format json` returns messages and metadata, not the new session ID.
-  // A create-mode delivery therefore reads back the ID goose just persisted, by the
-  // exact name it was told to use, so the Route can bind a durable ID instead of a name.
-  const createdSessionId = plan.mode === "create"
-    ? await (request.lookupCreatedSessionId ?? resolveCreatedSessionId)(sessionName)
+  const createdSessionId = nativeSessionName
+    ? await (request.lookupCreatedSessionId ?? resolveCreatedSessionId)(nativeSessionName, directory)
     : "";
   const effectiveSessionId = sessionId || createdSessionId;
+  if (!effectiveSessionId) {
+    const message = `goose CLI 已退出，尚未读到新会话 ID。请在 goose 中核对会话「${nativeSessionName}」。`;
+    const uncertain: GooseCliState = {
+      ...delivering,
+      lastNotificationError: message,
+      lastNotificationErrorCode: "AGENT_DELIVERY_UNCONFIRMED",
+      lastNotificationErrorAt: new Date().toISOString(),
+      lastExitCode: outcome.code
+    };
+    await persistState(uncertain, statePath).catch(() => {});
+    report(uncertain);
+    throw new GooseCliError("AGENT_DELIVERY_UNCONFIRMED", message);
+  }
   const delivered: GooseCliState = {
     ...delivering,
     bound: Boolean(effectiveSessionId),
@@ -546,20 +567,21 @@ async function deliverInternal(request: GooseDeliveryRequest, options: { runner?
 }
 
 /**
- * Reads back the ID goose assigned to a session that was just created by name.
+ * Reads back the native ID using the creation's exact name and directory.
  *
  * goose writes the session before the turn completes, so the fresh row is
- * normally already present; a short bounded retry covers the index lag. A miss
- * is reported as an empty ID (the caller keeps the name) instead of inventing one.
+ * normally already present. A short bounded retry covers the index lag.
  */
-async function resolveCreatedSessionId(name: string): Promise<string> {
+async function resolveCreatedSessionId(name: string, directory: string): Promise<string> {
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
       const paths = resolveGoosePaths();
       if (fs.existsSync(paths.sessionsDb)) {
         const { rows } = readGooseSessionsFromSqlite(paths.sessionsDb, { limit: 200 });
-        const match = rows.find(row => row.name === name);
-        if (match) return match.id;
+        const matches = rows.filter(row => row.name === name && row.workingDir
+          && path.relative(directory, row.workingDir) === "");
+        if (matches.length === 1) return matches[0]!.id;
+        if (matches.length > 1) return "";
       }
     } catch {
       return "";

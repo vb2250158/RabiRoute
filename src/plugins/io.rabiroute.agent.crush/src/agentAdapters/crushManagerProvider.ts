@@ -1,6 +1,7 @@
 import { commonManagerOperations, createAgentScanOperations, type AgentOwnedManager } from "@rabiroute/host-api/agentAdapters/managerNativeOperations";
 import type { AgentManagerImplementationOptions } from "@rabiroute/host-api/manager/agentManagerHostPorts";
 import type { AgentManagerDescriptor } from "@rabiroute/host-api/manager/agentManagerProviders";
+import { createCrushNativeThreads } from "../crushNativeThreads.js";
 
 /**
  * Crush owns its own CLI, session database and model turns. RabiRoute only
@@ -12,10 +13,10 @@ export function createManager(
   descriptor: AgentManagerDescriptor,
   signal: AbortSignal
 ): AgentOwnedManager {
-  void signal;
   return {
     operations: {
-      ...commonManagerOperations(options, descriptor, signal, { model: "crushModel" })
+      ...commonManagerOperations(options, descriptor, signal, { model: "crushModel" }),
+      ...createCrushNativeThreads()
     },
     apiOperations: invoke => [
       ...createAgentScanOperations(descriptor.type, {

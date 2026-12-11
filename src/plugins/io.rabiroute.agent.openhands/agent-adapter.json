@@ -1,6 +1,11 @@
 {
   "type": "openhands",
   "capability": "agent.adapter.openhands@1",
+  "agentServices": {
+    "listSessions": true,
+    "readMessageHistory": true,
+    "sendMessages": true
+  },
   "manifest": {
     "type": "openhands",
     "label": "OpenHands",
@@ -13,7 +18,10 @@
       "name": "OpenHands Agent Server",
       "required": true
     },
-    "capabilities": {}
+    "capabilities": {
+      "sessionOperations": { "workspace": "none" },
+      "managedTasks": { "agentThreads": true }
+    }
   },
   "sessionBinding": {
     "sessionId": "openhandsConversationId",

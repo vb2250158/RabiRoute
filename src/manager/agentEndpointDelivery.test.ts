@@ -10,6 +10,7 @@ import { agentReplyParameters } from "../agentRequests/replyParameters.js";
 import { sourceScopedAgentDeliveryId, type AgentRequestEndpoint } from "../agentRequests/endpoint.js";
 import { executeEndpointAgentDelivery, reconcileEndpointDelivery, type EndpointDeliveryReceipt, type PreparedEndpointDelivery } from "../agentRequests/endpointDelivery.js";
 import type { EndpointOwnerTransport } from "../agentRequests/ownerExecution.js";
+import { installAgentAdapterManifestReader } from "../shared/agentAdapterCapabilities.js";
 
 test("factory accepts a source without cwd, freezes trusted device identity and confines cwd requirements to host targets", async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "endpoint-factory-"));
@@ -451,6 +452,54 @@ test("local computer task switch applies only to new native dispatch, retaining 
  const same=await executeEndpointAgentDelivery(request,options);assert.equal(same.statusCode,200);assert.equal(sends,1);assert.equal(checks,1,"the original accepted receipt bypasses only new-work admission");
  const blocked=await executeEndpointAgentDelivery({...request,deliveryId:"local-new-disabled"},options);assert.equal(blocked.statusCode,503);assert.equal(sends,1);assert.equal(checks,2);
  const rows=store.listEndpointDeliveryMetadata();assert.equal(rows.length,2);assert.equal(rows.find(row=>row.callerDeliveryId==="local-new-disabled")?.state,"prepared");
+});
+
+test("a network-owned conversation sends and retains the original provider receipt without any local workspace", async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "service-native-delivery-"));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const adapter = "fixtureService";
+  const restore = installAgentAdapterManifestReader(() => [{ type: adapter, label: "Fixture service", maturity: "experimental",
+    transport: { protocol: "http", mode: "native" }, capabilities: { managedTasks: { agentThreads: true }, sessionOperations: { workspace: "none" } } }]);
+  t.after(restore);
+  const store = new AgentRequestStore({ read: () => undefined, write: () => {} });
+  const targetId = "native-service-thread";
+  let sends = 0;
+  const context = {
+    store, authority: {}, config: {}, receiptDirectory: path.join(directory, "receipts"),
+    registry: { localInstanceId: "manager", assertComputerFeature: () => {} },
+    readLocal: async (type: string, id: string) => {
+      assert.equal(type, adapter);
+      assert.equal(id, targetId);
+      return { id, title: "Native service conversation", cwd: "/other-machine/remote-project", archived: false };
+    },
+    localOptions: () => ({ invokeAgentOperation: async <T>(type: string, operation: string, payload: unknown) => {
+      assert.equal(type, adapter);
+      if (operation === "endpoint.recover") return undefined as T;
+      assert.equal(operation, "endpoint.execute");
+      const { delivery } = payload as { delivery: PreparedEndpointDelivery };
+      assert.equal(delivery.target.sessionId, targetId);
+      assert.deepEqual(delivery.executionOptions, {});
+      ++sends;
+      const nativeReceiptId = `M-fixture-${sends}`;
+      if (sends === 2) throw Object.assign(new Error("Fixture response lost"), { code: "AGENT_DELIVERY_UNCONFIRMED", nativeReceiptId });
+      return { threadId: targetId, action: "started", transport: "http", nativeReceiptId } as T;
+    } })
+  } as unknown as AgentEndpointDeliveryContext;
+  const options = createAgentEndpointDelivery(context).options();
+  const request: AgentThreadRequest = { action: "send", agentAdapter: adapter, threadId: targetId,
+    prompt: "isolated fixture", deliveryId: "service-accepted", responsePolicy: "none" };
+  const accepted = await executeEndpointAgentDelivery(request, options);
+  assert.equal(accepted.statusCode, 200);
+  assert.equal((accepted.data.delivery as { nativeReceiptId: string }).nativeReceiptId, "M-fixture-1");
+  const repeated = await executeEndpointAgentDelivery(request, options);
+  assert.equal((repeated.data.delivery as { nativeReceiptId: string }).nativeReceiptId, "M-fixture-1");
+  assert.equal(sends, 1);
+  const pending = { ...request, deliveryId: "service-uncertain" };
+  assert.equal((await executeEndpointAgentDelivery(pending, options)).statusCode, 202);
+  const same = await executeEndpointAgentDelivery(pending, options);
+  assert.equal(same.statusCode, 202);
+  assert.equal((same.data.delivery as { nativeReceiptId: string }).nativeReceiptId, "M-fixture-2");
+  assert.equal(sends, 2);
 });
 
 test("the local Codex owner reconciles using its original selected transport", async t => {

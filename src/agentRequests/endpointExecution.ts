@@ -1,4 +1,4 @@
-import type { NativeOwnerDelivery, NativeOwnerDeliveryEvidence } from "./nativeOwnerDelivery.js";
+import { readNativeReceiptId, type NativeOwnerDelivery, type NativeOwnerDeliveryEvidence } from "./nativeOwnerDelivery.js";
 import type { PreparedEndpointDelivery, EndpointDeliveryReceipt } from "./endpointDelivery.js";
 import { endpointExecutionOptionsHash } from "./executionOptions.js";
 import { agentDeliveryPromptHash } from "./store.js";
@@ -17,7 +17,7 @@ export type NativeOwnerReceiptContext<T extends NativeOwnerDeliveryEvidence> = {
 
 export type NativeOwnerExecutionContext<T extends NativeOwnerDelivery> = NativeOwnerReceiptContext<T> & {
   endpoint: AgentRequestEndpoint;
-  send: (delivery: T, assertAuthorized: () => Promise<void>) => Promise<{ threadId: string; action: string; transport: string }>;
+  send: (delivery: T, assertAuthorized: () => Promise<void>) => Promise<{ threadId: string; action: string; transport: string; nativeReceiptId?: string }>;
   writeNotSent?: (delivery: T, proof: EndpointDeliveryNotSentError) => Promise<void>;
 };
 
@@ -82,9 +82,10 @@ export async function executeNativeOwnerDelivery<T extends NativeOwnerDelivery>(
   }
   await assertAuthorized();
   if (accepted.threadId !== delivery.target.sessionId) throw new Error("Owner accepted a different session; receipt is unconfirmed.");
+  const nativeReceiptId = readNativeReceiptId(accepted);
   const receipt: EndpointDeliveryReceipt = { deliveryId: delivery.deliveryId, generation: delivery.generation,
     endpoint: delivery.target, promptHash: delivery.promptHash, executionOptionsHash: delivery.executionOptionsHash,
-    accepted: true, action: accepted.action, transport: accepted.transport };
+    accepted: true, action: accepted.action, transport: accepted.transport, ...(nativeReceiptId ? { nativeReceiptId } : {}) };
   await context.writeReceipt(delivery, receipt);
   await assertAuthorized();
   return receipt;

@@ -1,6 +1,11 @@
 {
   "type": "doubaoCli",
   "capability": "agent.adapter.doubao-cli@1",
+  "agentServices": {
+    "listSessions": true,
+    "readMessageHistory": true,
+    "sendMessages": true
+  },
   "initializationModes": {
     "manager": "independent",
     "gateway": "independent"
@@ -17,7 +22,7 @@
       "name": "豆包 CLI",
       "required": true
     },
-    "capabilities": {}
+    "capabilities": { "sessionOperations": {}, "managedTasks": { "agentThreads": true } }
   },
   "sessionBinding": {
     "sessionId": "doubaoCliSessionId",

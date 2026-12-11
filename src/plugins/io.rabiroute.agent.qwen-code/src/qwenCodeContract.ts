@@ -91,6 +91,8 @@ export type QwenSessionCandidate = {
   name: string;
   projectPath?: string;
   projectSlug?: string;
+  transcriptPath?: string;
+  archived?: boolean;
   updatedAt?: string;
   /** True only when Qwen Code recorded a manual custom title. */
   userNamed: boolean;
@@ -196,16 +198,24 @@ function safeReadJson<T>(filePath: string): T | undefined {
 }
 
 function safeReadFirstJsonLine(filePath: string): Record<string, unknown> | undefined {
-  const text = safeReadText(filePath);
-  if (text === undefined) return undefined;
-  const firstBreak = text.indexOf("\n");
-  const firstLine = (firstBreak >= 0 ? text.slice(0, firstBreak) : text).trim();
-  if (!firstLine) return undefined;
+  let file: number | undefined;
   try {
+    file = fs.openSync(filePath, "r");
+    const chunk = Buffer.allocUnsafe(8192);
+    const decoder = new TextDecoder();
+    let firstLine = "";
+    while (true) {
+      const bytes = fs.readSync(file, chunk);
+      const firstBreak = chunk.subarray(0, bytes).indexOf(10);
+      firstLine += decoder.decode(chunk.subarray(0, firstBreak >= 0 ? firstBreak : bytes), { stream: bytes > 0 && firstBreak < 0 });
+      if (firstBreak >= 0 || bytes === 0) break;
+    }
     const parsed = JSON.parse(firstLine) as unknown;
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed as Record<string, unknown>;
   } catch {
     // A partially written line is expected while the CLI is appending.
+  } finally {
+    if (file !== undefined) fs.closeSync(file);
   }
   return undefined;
 }
@@ -327,7 +337,7 @@ function readSessionFile(chatsDir: string, projectSlug: string, fileName: string
  * being dropped, because a bound ID pointing at an archived session must be
  * diagnosable rather than silently replaced.
  */
-export function readQwenSessions(runtimeBaseDir: string): { sessions: QwenSessionCandidate[]; warnings: string[] } {
+export function readQwenSessions(runtimeBaseDir: string, options: { includeConflicts?: boolean; includeArchived?: boolean } = {}): { sessions: QwenSessionCandidate[]; warnings: string[] } {
   const warnings: string[] = [];
   const sessions: QwenSessionCandidate[] = [];
   const seen = new Set<string>();
@@ -343,14 +353,16 @@ export function readQwenSessions(runtimeBaseDir: string): { sessions: QwenSessio
       if (!entry.name.toLowerCase().endsWith(".jsonl")) continue;
       const facts = readSessionFile(chatsDir, projectSlug, entry.name);
       if (!facts) continue;
-      if (seen.has(facts.sessionId)) continue;
+      if (!options.includeConflicts && seen.has(facts.sessionId)) continue;
       seen.add(facts.sessionId);
-      if (facts.archived) continue;
+      if (facts.archived && !options.includeArchived) continue;
       sessions.push({
         id: facts.sessionId,
         name: facts.name,
         ...(facts.projectPath ? { projectPath: facts.projectPath } : {}),
         projectSlug: facts.projectSlug,
+        ...(options.includeConflicts ? { transcriptPath: facts.filePath } : {}),
+        ...(facts.archived ? { archived: true } : {}),
         ...(facts.updatedAt ? { updatedAt: facts.updatedAt } : {}),
         userNamed: facts.userNamed
       });
@@ -706,7 +718,9 @@ export function parseQwenHeadlessOutput(stdout: string): QwenHeadlessResult {
       // Init frames alone still prove which session the run attached to.
       return sessionId ? { sessionId } : undefined;
     }
-    const isError = resultFrame.is_error === true;
+    const subtype = typeof resultFrame.subtype === "string" ? resultFrame.subtype : undefined;
+    const isError = resultFrame.is_error === true || subtype?.startsWith("error") ? true
+      : resultFrame.is_error === false || subtype === "success" ? false : undefined;
     const errorValue = resultFrame.error;
     let error: string | undefined;
     if (typeof errorValue === "string") error = errorValue;
@@ -715,13 +729,12 @@ export function parseQwenHeadlessOutput(stdout: string): QwenHeadlessResult {
       error = typeof message === "string" ? message : JSON.stringify(errorValue);
     }
     const resultText = typeof resultFrame.result === "string" ? resultFrame.result : undefined;
-    const subtype = typeof resultFrame.subtype === "string" ? resultFrame.subtype : undefined;
     return {
       ...(resultText === undefined ? {} : { response: resultText }),
       ...(error === undefined ? {} : { error }),
       ...(subtype === undefined ? {} : { errorSubtype: subtype }),
       ...(sessionId === undefined ? {} : { sessionId }),
-      isError,
+      ...(isError === undefined ? {} : { isError }),
       stats: resultFrame.usage
     };
   };
@@ -786,7 +799,7 @@ export function classifyQwenFailure(input: Readonly<{
     return {
       class: "timeout",
       message: "Qwen Code 在超时时间内没有结束。",
-      repair: "确认该会话没有卡在等待确认的交互提示；必要时提高超时时间或改用 --approval-mode=yolo。"
+      repair: "先查看原会话是否等待审批或仍在执行，再按当前审批配置处理；确需等待更久时调整超时。"
     };
   }
   const detail = `${input.errorMessage ?? ""} ${input.stderr ?? ""}`.trim() || `${input.stdout ?? ""}`.trim();

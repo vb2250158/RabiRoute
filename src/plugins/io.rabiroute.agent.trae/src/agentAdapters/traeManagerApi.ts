@@ -82,9 +82,8 @@ function authMessage(environment: TraeEnvironment): string {
 }
 
 /**
- * Read-only scan owned by this package. It discovers install/auth/workspace facts and
- * declares capabilities truthfully: `traecli exec` has no session surface, so the scan
- * never reports sessions and the card must not render a session picker.
+ * Read-only Route scan for install, auth and workspace facts. Agent Sessions
+ * obtains its catalog separately from the installed CLI's native ACP owner.
  *
  * `deps.discover` exists so scan structure and capability fields can be asserted
  * without spawning probes on the host that runs the tests.
@@ -117,7 +116,7 @@ export async function scanTraeAgentAdapter(
       message: authMessage(environment)
     },
     projects,
-    // TraeCode CLI `exec` is one-shot: no listable sessions exist for this owner.
+    // `exec` does not bind a session in Route settings.
     sessions: [],
     warnings,
     trae: {

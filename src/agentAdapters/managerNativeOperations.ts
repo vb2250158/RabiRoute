@@ -1,8 +1,10 @@
 import type { AgentAdapterInvocation } from "@rabiroute/plugin-sdk";
+import type { AgentThreadSummary } from "../agentThreads.js";
 import type { AgentManagerImplementationOptions } from "../manager/agentManagerHostPorts.js";
 import type { AgentManagerDescriptor } from "../manager/agentManagerProviders.js";
 import type { ApiOperationDefinition } from "../manager/apiOperationContract.js";
 import { readAgentSessionBinding } from "./agentPluginSessionBinding.js";
+import { normalizeComparablePath } from "./managerScanShared.js";
 
 export type AgentNativeOperation = (payload: any, invocation?: AgentAdapterInvocation) => unknown | Promise<unknown>;
 export type AgentOperationInvoker = <T = unknown>(operation: string, payload: unknown, invocation?: AgentAdapterInvocation) => Promise<T>;
@@ -15,6 +17,50 @@ export type AgentOwnedManager = {
   serviceEndpoint?: unknown;
   deviceEndpoint?: unknown;
 };
+
+type NativeThreadListQuery = { query: string; allowedWorkspaces: string[]; limit: number; offset: number };
+
+/** The provider supplies only its own sessions. Apply the common list query after reading that index. */
+export function filterNativeAgentThreads<T extends AgentThreadSummary>(items: readonly T[], input: NativeThreadListQuery): T[] {
+  const query = input.query.trim().toLowerCase();
+  const workspaces = new Set(input.allowedWorkspaces.map(normalizeComparablePath).filter(Boolean));
+  return items.filter(item => {
+    if (workspaces.size && !workspaces.has(normalizeComparablePath(item.cwd))) return false;
+    return !query || [item.id, item.title, item.cwd].some(value => value?.toLowerCase().includes(query));
+  }).sort((left, right) => (right.updatedAt ?? "").localeCompare(left.updatedAt ?? "") || left.id.localeCompare(right.id))
+    .slice(input.offset, input.offset + input.limit);
+}
+
+export type NativeThreadMessageEntry = {
+  sequence: number;
+  record: { type: "message"; role: "user" | "assistant"; content: string; timestamp?: string; id?: string };
+};
+
+/** Return the newest page in conversation order. The cursor refers to the native sequence, not its array position. */
+export function pageNativeAgentThreadMessages(
+  sessionId: string,
+  source: string,
+  entries: readonly NativeThreadMessageEntry[],
+  options: { cursor?: string; limit?: number } = {}
+) {
+  let beforeSequence = Number.POSITIVE_INFINITY;
+  if (options.cursor) {
+    let cursor: unknown;
+    try { cursor = JSON.parse(Buffer.from(options.cursor, "base64url").toString("utf8")); }
+    catch { throw new Error("Invalid native Agent history cursor."); }
+    if (!Array.isArray(cursor) || cursor[0] !== source || cursor[1] !== sessionId || !Number.isSafeInteger(cursor[2]) || cursor[2] < 1) {
+      throw new Error("Invalid native Agent history cursor for this session.");
+    }
+    beforeSequence = cursor[2];
+  }
+  const limit = Number.isFinite(options.limit) ? Math.max(1, Math.min(200, Math.trunc(options.limit!))) : 50;
+  const eligible = entries.filter(entry => entry.sequence < beforeSequence).sort((left, right) => left.sequence - right.sequence);
+  const page = eligible.slice(-limit);
+  const nextCursor = eligible.length > page.length
+    ? Buffer.from(JSON.stringify([source, sessionId, page[0].sequence]), "utf8").toString("base64url")
+    : undefined;
+  return { sessionId, source, direction: "older" as const, entries: page, nextCursor };
+}
 
 /** Original authority, stores and callbacks travel beside the cloned JSON payload. */
 export function nativeOperations(functions: Record<string, (...args: any[]) => unknown>): Record<string, AgentNativeOperation> {

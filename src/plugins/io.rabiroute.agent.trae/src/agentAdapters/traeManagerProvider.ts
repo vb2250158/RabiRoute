@@ -1,16 +1,17 @@
 import { getTraeStatus, openTraeIde, traeManualCommands } from "../manager/traeControlService.js";
 import { createTraeControlOperations } from "../manager/traeControlOperations.js";
 import { commonManagerOperations, createAgentScanOperations, type AgentOwnedManager } from "@rabiroute/host-api/agentAdapters/managerNativeOperations";
+import { createAcpSessionOperations } from "@rabiroute/host-api/agentAdapters/managerAcpSessions";
+import { traeBinary } from "../traeDiscovery.js";
 import type { AgentManagerImplementationOptions } from "@rabiroute/host-api/manager/agentManagerHostPorts";
 import type { AgentManagerDescriptor } from "@rabiroute/host-api/manager/agentManagerProviders";
 
 export function createManager(options: AgentManagerImplementationOptions, descriptor: AgentManagerDescriptor, signal: AbortSignal): AgentOwnedManager {
-  // This package owns no long-lived child process: each delivery is an independent
-  // one-shot `traecli exec`, so there is nothing to stop when the plugin retires.
-  void signal;
   return {
     operations: {
       ...commonManagerOperations(options, descriptor, signal, { model: "traeModel" }),
+      ...createAcpSessionOperations({ label: "TRAE CLI", source: "trae",
+        launch: () => ({ executable: traeBinary(), args: ["acp", "serve"] }) }, signal),
       status: async () => ({
         ...(await getTraeStatus(options.host.rootDir)),
         commands: traeManualCommands()

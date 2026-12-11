@@ -69,6 +69,8 @@ assert.match(sessionInitialization, /Desktop owner/);
 assert.match(routeConfig, /onMounted\(\(\) => \{[\s\S]*?syncConnectionView\(\);\s*\}\);/);
 assert.match(routeConfig, /function syncConnectionView\(\): void \{[\s\S]*?scanAgentsOnEntry\(\);/);
 assert.match(routeConfig, /if \(connectionViewVisible\(\)\) agentScanner\.enter\(enabledLocalAgentTypes\.value\);/);
+assert.match(routeConfig, /watch\(\(\) => \[gateway\.value\?\.id, enabledLocalAgentTypes\.value[^\n]*\], \(\) => \{\s*if \(!props\.messageEndpoint\) scanAgentsOnEntry\(\);\s*\}\);/,
+  "Provider changes must use the shared scan entry and skip message-only settings.");
 assert.equal((routeConfig.match(/scanAgentsOnEntry\(\)/g) ?? []).length, 3,
   "Route settings enter the same scan owner from the initial connection view and from gateway or capability changes; card mounting must not start another scan.");
 assert.equal((codexCard.match(/runAgentScan\(\)/g) ?? []).length, 1,

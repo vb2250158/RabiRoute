@@ -1,4 +1,5 @@
 import { getGooseStatus } from "./gooseManagerApi.js";
+import { createGooseNativeThreadOperations } from "../gooseNativeThreads.js";
 import { createGooseControlOperations } from "../manager/gooseControlOperations.js";
 import { commonManagerOperations, createAgentScanOperations, type AgentOwnedManager } from "@rabiroute/host-api/agentAdapters/managerNativeOperations";
 import type { AgentManagerImplementationOptions } from "@rabiroute/host-api/manager/agentManagerHostPorts";
@@ -16,6 +17,7 @@ export function createManager(
 ): AgentOwnedManager {
   return {
     operations: {
+      ...createGooseNativeThreadOperations(() => options.host.readOnly()),
       ...commonManagerOperations(options, descriptor, _signal, { model: "gooseModel" }),
       "status": () => getGooseStatus()
     },

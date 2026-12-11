@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "io.rabiroute.agent.iflow",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "displayName": "iFlow CLI",
   "description": "将消息交给本机 iFlow CLI（心流命令行 Agent），按所选项目会话与非交互参数处理任务。",
   "icon": "mdi-alpha-i-circle-outline",

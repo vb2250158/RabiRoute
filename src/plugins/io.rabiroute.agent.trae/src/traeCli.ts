@@ -6,7 +6,8 @@ import { config } from "@rabiroute/host-api/config";
 import { reportAgentState } from "@rabiroute/host-api/agentAdapters/stateReporter";
 import { recordDataMutationAudit } from "@rabiroute/host-api/observability/dataMutationAudit";
 import { stopChildProcessTree } from "@rabiroute/host-api/runtime/windowsProcessTree";
-import { TRAE_CLI_COMMAND, TRAE_CLI_LAUNCHER, TRAE_CLI_NATIVE_EXE } from "./traeDiscovery.js";
+import { traeBinary } from "./traeDiscovery.js";
+export { traeBinary } from "./traeDiscovery.js";
 
 /**
  * Delivery state is delivery-only: TraeCode CLI `exec` cannot be resumed, so this
@@ -72,22 +73,6 @@ function readState(): TraeDeliveryState {
 function writeState(state: TraeDeliveryState): void {
   memoryState = state;
   reportAgentState("trae", state);
-}
-
-/** Route field wins, then the installer-owned native executable, then PATH. */
-export function traeBinary(env: Readonly<Record<string, string | undefined>> = process.env, platform: NodeJS.Platform = process.platform): string {
-  const configured = env.TRAE_CLI_BIN?.trim();
-  if (configured) return configured;
-  const installDir = env.TRAECLI_INSTALL_DIR?.trim() || (platform === "win32" && env.LOCALAPPDATA?.trim()
-    ? path.join(env.LOCALAPPDATA.trim(), "Programs", "TraeCLI", "bin")
-    : "");
-  if (installDir) {
-    const nativeExe = path.join(installDir, TRAE_CLI_NATIVE_EXE);
-    if (fs.existsSync(nativeExe)) return nativeExe;
-    const launcher = path.join(installDir, TRAE_CLI_LAUNCHER);
-    if (fs.existsSync(launcher)) return launcher;
-  }
-  return TRAE_CLI_COMMAND;
 }
 
 export function traeCwd(env: Readonly<Record<string, string | undefined>> = process.env): string {
@@ -156,13 +141,15 @@ export function summarizeTraeJsonl(stdout: string): TraeJsonlSummary {
     } catch {
       continue;
     }
-    events += 1;
-    if (!parsed || typeof parsed !== "object") continue;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
     const record = parsed as Record<string, unknown>;
-    const type = typeof record.type === "string" ? record.type.toLowerCase() : "";
+    const kind = record.type ?? record.event;
+    const type = typeof kind === "string" ? kind.trim().toLowerCase() : "";
+    if (type) events += 1;
     if (type.includes("error") || record.error) {
-      const detail = typeof record.error === "string" ? record.error : JSON.stringify(record.error ?? record);
-      if (detail) errorMessages.push(detail.slice(0, 400));
+      const detail = typeof record.error === "string" ? record.error
+        : typeof record.message === "string" ? record.message : JSON.stringify(record.error ?? record);
+      errorMessages.push((detail || "TraeCode CLI 报告了错误").slice(0, 400));
     }
     for (const key of ["text", "message", "content", "output_text", "delta"]) {
       const value = record[key];
@@ -287,6 +274,18 @@ async function notifyTraeInternal(message: string): Promise<void> {
     }
     const result = await runTraeExec(plan, message, traeTimeoutMs());
     const summary = summarizeTraeJsonl(result.stdout);
+    const nativeError = summary.errorMessages[0];
+    let failure: Error | undefined;
+    if (result.timedOut) {
+      failure = new Error(`TraeCode CLI 超过 ${traeTimeoutMs()}ms 未完成，已终止该次执行。请先核对本次回执。`);
+    } else if (result.code !== 0) {
+      const detail = nativeError || result.stderr.trim() || result.stdout.trim();
+      failure = new Error(`TraeCode CLI 退出码 ${result.code ?? "null"}：${truncate(detail, 800) || "无输出"}`);
+    } else if (nativeError) {
+      failure = new Error(`TraeCode CLI 报告错误：${nativeError}`);
+    } else if (summary.events === 0) {
+      failure = Object.assign(new Error("TraeCode CLI 已退出，但未返回可识别的 JSONL 事件。请先核对本次回执。"), { code: "AGENT_DELIVERY_UNCONFIRMED" });
+    }
     const receipt = {
       id,
       time: now.toISOString(),
@@ -299,18 +298,12 @@ async function notifyTraeInternal(message: string): Promise<void> {
       timedOut: result.timedOut,
       eventLines: summary.lines,
       events: summary.events,
+      error: failure?.message ?? null,
       stdout: truncate(result.stdout, TRAE_RECEIPT_LIMIT),
       stderr: truncate(result.stderr, TRAE_RECEIPT_LIMIT)
     };
     appendReceiptAudited(receiptPath, receipt);
-
-    if (result.timedOut) {
-      throw new Error(`TraeCode CLI 超过 ${traeTimeoutMs()}ms 未完成，已终止该次执行；可以用原提示词文件重试。`);
-    }
-    if (result.code !== 0) {
-      const detail = summary.errorMessages[0] || result.stderr.trim() || result.stdout.trim();
-      throw new Error(`TraeCode CLI 退出码 ${result.code ?? "null"}：${truncate(detail, 800) || "无输出"}`);
-    }
+    if (failure) throw failure;
 
     writeState({
       ...cwdState,

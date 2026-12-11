@@ -127,14 +127,40 @@ test("新建会话：走 -n，并用 goose 自己写回的 ID 绑定", async () 
       message: "hello",
       sessionName: "Rabi Session",
       stateFile: harnessed.stateFile,
-      lookupCreatedSessionId: async () => harnessed.input.createdId ?? ""
+      directory: harnessed.workspacePath,
+      lookupCreatedSessionId: async (name, directory) => {
+        assert.equal(name, harnessed.calls[0]?.args[2]);
+        assert.equal(directory, harnessed.workspacePath);
+        return harnessed.input.createdId ?? "";
+      }
     }, { runner: harnessed.runner, report: () => {} });
     assert.equal(receipt.mode, "create");
     assert.equal(receipt.sessionId, "20251209_7");
-    assert.deepEqual(harnessed.calls[0]!.args.slice(0, 4), ["run", "-n", "Rabi Session", "-i"]);
+    assert.deepEqual(harnessed.calls[0]!.args.slice(0, 2), ["run", "-n"]);
+    assert.match(harnessed.calls[0]!.args[2]!, /^Rabi Session \[[a-f0-9-]{18}\]$/);
+    assert.equal(harnessed.calls[0]!.args[3], "-i");
     const persisted = JSON.parse(fs.readFileSync(harnessed.stateFile, "utf8"));
     assert.equal(persisted.monitorThreadId, "20251209_7");
     assert.equal(persisted.bound, true);
+  } finally {
+    harnessed.cleanup();
+  }
+});
+
+test("新建后缺少原生会话 ID 时保留正常退出，报告待确认", async () => {
+  const harnessed = harness();
+  process.env.RABIROUTE_GOOSE_PROMPT_DIR = harnessed.promptDir;
+  try {
+    await assert.rejects(() => deliverGoose({
+      message: "hello", directory: harnessed.workspacePath, stateFile: harnessed.stateFile,
+      lookupCreatedSessionId: async () => ""
+    }, { runner: harnessed.runner, report: () => {} }), { code: "AGENT_DELIVERY_UNCONFIRMED" });
+    assert.equal(harnessed.calls.length, 1);
+    const persisted = JSON.parse(fs.readFileSync(harnessed.stateFile, "utf8"));
+    assert.equal(persisted.bound, false);
+    assert.equal(persisted.notificationCount, 0);
+    assert.equal(persisted.lastExitCode, 0);
+    assert.equal(persisted.nativeSessionName, harnessed.calls[0]!.args[2]);
   } finally {
     harnessed.cleanup();
   }

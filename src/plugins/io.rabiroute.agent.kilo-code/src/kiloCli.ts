@@ -7,7 +7,7 @@ import { reportAgentState } from "@rabiroute/host-api/agentAdapters/stateReporte
 import { recordDataMutationAudit } from "@rabiroute/host-api/observability/dataMutationAudit";
 import { stopChildProcessTree } from "@rabiroute/host-api/runtime/windowsProcessTree";
 import { KILO_CLI_COMMAND, KILO_SESSION_LIMIT, type KiloFailure, type KiloFailureKind } from "./kiloDiscovery.js";
-import { latestKiloSessionId, parseKiloSessionListJson, type KiloSessionRecord } from "./kiloSessions.js";
+import { parseKiloSessionListJson, type KiloSessionRecord } from "./kiloSessions.js";
 
 /**
  * Delivery state for this adapter. Kilo Code keeps a durable session that
@@ -450,6 +450,14 @@ export async function readKiloSessionList(
   return { ok: true, records };
 }
 
+export async function exportKiloSession(sessionId: string): Promise<unknown> {
+  if (!/^ses_[A-Za-z0-9_-]+$/.test(sessionId)) throw new Error("An exact Kilo Code session ID is required.");
+  const result = await runKiloCommand(kiloBinary(), ["export", sessionId], kiloProbeTimeoutMs());
+  if (result.code !== 0) throw new Error(`Kilo Code session export failed (${result.code ?? "timeout"}): ${truncate(result.stderr.trim(), 600)}`);
+  try { return JSON.parse(result.stdout); }
+  catch { throw new Error("Kilo Code CLI did not return a JSON session export."); }
+}
+
 function statePathFor(dataDir = config.dataDir): string {
   return path.join(dataDir, "kilo-code-state.json");
 }
@@ -519,16 +527,13 @@ export type KiloNotifyOptions = Readonly<{
   sessionId?: string;
   title?: string;
   cwd?: string;
-  /** Test seam: production always reads the real CLI. */
-  listSessions?: typeof readKiloSessionList;
 }>;
 
 /**
  * One real delivery: a single `kilo run --format json` child process.
  *
  * A saved session id continues that session; without one the CLI creates a new
- * session and the created id is read back from the event stream (falling back to
- * the newest session in the real list).
+ * session and the created ID is read back from the event stream.
  */
 export function notifyKilo(message: string, options: KiloNotifyOptions = {}): Promise<KiloDeliveryState> {
   const run = notificationQueue.catch(() => undefined).then(() => notifyKiloInternal(message, options));
@@ -594,6 +599,7 @@ async function notifyKiloInternal(message: string, options: KiloNotifyOptions): 
     args: plan.args,
     promptMode: plan.promptMode,
     sessionId: plan.sessionId,
+    reportedSessionId: parsed.sessionId || null,
     cwd: plan.cwd,
     autoApprove: plan.autoApprove,
     promptPath,
@@ -634,27 +640,29 @@ async function notifyKiloInternal(message: string, options: KiloNotifyOptions): 
     throw failure;
   }
 
-  // A create-mode delivery produces a new session. The event stream always carries
-  // `sessionID`; only when it does not is the real list consulted, so the next
-  // delivery can continue that session instead of starting another one.
-  let createdSessionId = "";
-  if (!plan.sessionId) {
-    createdSessionId = parsed.sessionId;
-    if (!createdSessionId) {
-      const list = await (options.listSessions ?? readKiloSessionList)({ bin: plan.bin, cwd: plan.cwd })
-        .catch(() => ({ ok: false as const, error: "" }));
-      if (list.ok) createdSessionId = latestKiloSessionId(list.records, now.getTime() - 2_000);
-    }
+  if (!parsed.sessionId || (plan.sessionId && plan.sessionId !== parsed.sessionId)) {
+    const message = parsed.sessionId
+      ? "Kilo Code 返回的会话 ID 与原绑定不一致。请先核对原会话。"
+      : "Kilo Code CLI 已退出，未返回本轮会话 ID。请先在 Kilo Code 中核对本轮消息。";
+    writeState({
+      ...running,
+      lastNotificationError: message,
+      lastNotificationErrorCode: undefined,
+      lastNotificationErrorAt: new Date().toISOString(),
+      lastExitCode: outcome.code,
+      lastSignal: outcome.signal,
+      lastTimedOut: false
+    });
+    throw Object.assign(new Error(message), { code: "AGENT_DELIVERY_UNCONFIRMED", sessionId: plan.sessionId || undefined });
   }
 
   const delivered: KiloDeliveryState = {
     ...running,
-    bound: Boolean(plan.sessionId || createdSessionId),
+    bound: true,
+    sessionId: parsed.sessionId,
     ...(plan.sessionId
-      ? { sessionId: plan.sessionId, sessionReason: "id" as const }
-      : createdSessionId
-        ? { sessionId: createdSessionId, sessionReason: "created" as const, lastNewSessionId: createdSessionId }
-        : {}),
+      ? { sessionReason: "id" as const }
+      : { sessionReason: "created" as const, lastNewSessionId: parsed.sessionId }),
     notificationCount: (state.notificationCount ?? 0) + 1,
     lastNotificationAt: new Date().toISOString(),
     lastNotificationError: undefined,

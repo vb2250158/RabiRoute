@@ -1,5 +1,7 @@
 import { getTimeoutMs } from "@rabiroute/host-api/shared/timeoutSettings";
 import fs from "node:fs";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { spawn, type ChildProcess } from "node:child_process";
 import { config } from "@rabiroute/host-api/config";
@@ -55,6 +57,7 @@ export type IflowCliState = {
   lastSessionMode?: "resume" | "create";
   lastSessionRecordPath?: string;
   lastSessionRecordAppended?: boolean;
+  lastDeliveryEvidence?: "cli-exit";
 };
 
 let notificationQueue: Promise<void> = Promise.resolve();
@@ -200,7 +203,9 @@ function commandScriptArgument(value: string): string {
 }
 
 /** The admitted request owns the child until its process and stdio both close. */
-export function waitForIflowProcess(child: ChildProcess, timeoutMs: number, stopProcessTree = stopChildProcessTree): Promise<{
+export function waitForIflowProcess(
+  child: ChildProcess, timeoutMs: number, stopProcessTree = stopChildProcessTree, requestSignal?: AbortSignal
+): Promise<{
   stdout: string; stderr: string; code: number | null; signal: NodeJS.Signals | null; timedOut: boolean;
 }> {
   return new Promise((resolve, reject) => {
@@ -209,11 +214,13 @@ export function waitForIflowProcess(child: ChildProcess, timeoutMs: number, stop
     let processError: Error | undefined;
     let termination: Promise<void> | undefined;
     let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      termination = Promise.resolve().then(() => stopProcessTree(child));
+    const stop = () => {
+      termination ??= Promise.resolve().then(() => stopProcessTree(child));
       void termination.catch(() => {});
-    }, timeoutMs);
+    };
+    const timer = setTimeout(() => { timedOut = true; stop(); }, timeoutMs);
+    requestSignal?.addEventListener("abort", stop, { once: true });
+    if (requestSignal?.aborted) stop();
 
     child.stdout?.on("data", (data) => { stdout += data.toString(); });
     child.stderr?.on("data", (data) => { stderr += data.toString(); });
@@ -221,6 +228,7 @@ export function waitForIflowProcess(child: ChildProcess, timeoutMs: number, stop
     child.once("error", error => { processError = error; });
     child.once("close", async (code: number | null, signal: NodeJS.Signals | null) => {
       clearTimeout(timer);
+      requestSignal?.removeEventListener("abort", stop);
       if (termination) {
         let terminationFailed = false;
         try { await termination; }
@@ -231,6 +239,10 @@ export function waitForIflowProcess(child: ChildProcess, timeoutMs: number, stop
             `iFlow CLI 在 ${timeoutMs}ms 后超时，且进程树未能确认终止。`,
             "检查残留的 iflow 进程后重试；不要直接重复投递，先确认该次任务是否仍在执行。"
           ));
+          return;
+        }
+        if (requestSignal?.aborted && !timedOut) {
+          reject(iflowFailure("IFLOW_CANCELLED", "iFlow CLI 投递已取消。", "在原会话检查是否已收到消息。"));
           return;
         }
         reject(iflowFailure(
@@ -257,7 +269,7 @@ export function waitForIflowProcess(child: ChildProcess, timeoutMs: number, stop
   });
 }
 
-function runIflowCli(plan: IflowDeliveryPlan, promptPath: string): Promise<{
+function runIflowCli(plan: IflowDeliveryPlan, promptPath: string, signal?: AbortSignal): Promise<{
   stdout: string; stderr: string; code: number | null; signal: NodeJS.Signals | null; timedOut: boolean;
 }> {
   if (plan.useCommandScript && plan.launch.kind === "command") {
@@ -269,20 +281,49 @@ function runIflowCli(plan: IflowDeliveryPlan, promptPath: string): Promise<{
       windowsVerbatimArguments: true,
       windowsHide: true
     });
-    const output = waitForIflowProcess(child, iflowTimeoutMs());
+    const output = waitForIflowProcess(child, iflowTimeoutMs(), stopChildProcessTree, signal);
     child.stdin?.end();
     return output;
   }
   const child = plan.launch.kind === "node-entry"
     ? spawn(plan.launch.executable, [plan.launch.entryPath, ...plan.args], {
-      cwd: plan.workspace, env: process.env, shell: false, windowsHide: true
+      cwd: plan.workspace, env: { ...process.env, ...(promptPath ? { [IFLOW_PROMPT_PICKUP_VARIABLE]: promptPath } : {}) }, shell: false, windowsHide: true
     })
     : spawn(plan.launch.command, plan.args, {
-      cwd: plan.workspace, env: process.env, shell: false, windowsHide: true
+      cwd: plan.workspace, env: { ...process.env, ...(promptPath ? { [IFLOW_PROMPT_PICKUP_VARIABLE]: promptPath } : {}) }, shell: false, windowsHide: true
     });
-  const output = waitForIflowProcess(child, iflowTimeoutMs());
+  const output = waitForIflowProcess(child, iflowTimeoutMs(), stopChildProcessTree, signal);
   child.stdin?.end();
   return output;
+}
+
+export async function sendIflowSessionTurn(input: {
+  home: string; cwd: string; sessionId: string; prompt: string; signal: AbortSignal;
+  beforeStart?(): void | Promise<void>;
+}, launch = resolveIflowLaunchTarget()) {
+  input.signal.throwIfAborted();
+  const auth = readIflowAuthState(input.home);
+  if (auth.loggedIn === false) throw new Error(auth.message);
+  const plan = planIflowDelivery({ launch, home: input.home, workspace: input.cwd, sessionId: input.sessionId,
+    message: input.prompt, resumeTemplate: JSON.stringify(["--resume", "{sessionId}"]),
+    promptTemplate: "", approvalMode: "", model: "" });
+  let isolated: string | undefined;
+  try {
+    let promptPath = "";
+    if (plan.prompt !== input.prompt) {
+      isolated = await mkdtemp(path.join(os.tmpdir(), "rabi-iflow-prompt-"));
+      promptPath = path.join(isolated, "prompt.txt");
+      await writeFile(promptPath, input.prompt, "utf8");
+    }
+    await input.beforeStart?.();
+    input.signal.throwIfAborted();
+    const result = await runIflowCli(plan, promptPath, input.signal);
+    const failure = classifyIflowFailure({ exitCode: result.code, stderr: result.stderr, stdout: result.stdout, timedOut: result.timedOut });
+    if (failure) throw new Error(`${failure.message} ${failure.repair}`);
+    return { transcriptPath: plan.sessionRecordPath, start: plan.sessionRecordSize, submittedPrompt: plan.prompt };
+  } finally {
+    if (isolated) await rm(isolated, { recursive: true, force: true }).catch(() => {});
+  }
 }
 
 export async function notifyIflowCli(message: string): Promise<void> {
@@ -361,6 +402,7 @@ async function notifyIflowCliInternal(message: string): Promise<void> {
       cwd: plan.workspace,
       sessionId: plan.sessionId,
       sessionMode: plan.mode,
+      deliveryEvidence: failure ? null : "cli-exit",
       source: sourceDescription(launch),
       promptPath,
       sessionRecordPath: plan.sessionRecordPath || undefined,
@@ -392,6 +434,7 @@ async function notifyIflowCliInternal(message: string): Promise<void> {
         lastSessionMode: plan.mode,
         lastSessionRecordPath: plan.sessionRecordPath || undefined,
         lastSessionRecordAppended: appended,
+        lastDeliveryEvidence: undefined,
         lastNotificationError: failure.message,
         lastNotificationErrorAt: new Date().toISOString(),
         lastNotificationRepair: failure.repair
@@ -422,7 +465,9 @@ async function notifyIflowCliInternal(message: string): Promise<void> {
       lastResponsePreview: summary ? truncate(summary, 1200) : undefined,
       lastSessionMode: plan.mode,
       lastSessionRecordPath: plan.sessionRecordPath || undefined,
-      lastSessionRecordAppended: appended
+      lastSessionRecordAppended: appended,
+      // Growth in this file can come from another client using the same session.
+      lastDeliveryEvidence: "cli-exit"
     });
   } catch (error) {
     const repair = isIflowDeliveryFailure(error) ? error.repair : undefined;
@@ -434,6 +479,7 @@ async function notifyIflowCliInternal(message: string): Promise<void> {
         monitorProjectPath: workspace || state.monitorProjectPath,
         iflowHome: home.home,
         bound: Boolean(sessionId),
+        lastDeliveryEvidence: undefined,
         lastPromptPath: promptPath,
         lastNotificationError: error instanceof Error ? error.message : String(error),
         lastNotificationErrorAt: new Date().toISOString(),

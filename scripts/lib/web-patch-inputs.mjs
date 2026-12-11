@@ -2,7 +2,9 @@ import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 
-export const webPatchInputs = ["ribiwebgui", "assets", "docs", "src/shared", "src/plugins", "package.json", "package-lock.json", "scripts/sync-plugin-web-bundles.mjs"];
+export const webPatchInputs = ["ribiwebgui", "assets", "docs", "src/shared", "src/plugins", "package.json", "package-lock.json",
+  "packages/autodl-workflows/catalog.json", "packages/autodl-workflows/validate.mjs", "packages/autodl-workflows/validate.d.mts",
+  "scripts/sync-plugin-web-bundles.mjs"];
 
 export function isWebPatchInput(relative) {
   const normalized = relative.replaceAll("\\", "/");

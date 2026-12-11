@@ -4,7 +4,9 @@
 
 把 RabiRoute 的消息交给本机 **Warp** 里的人工接力：写出 prompt 文件、放进剪贴板、打开 Warp 窗口，由你在新窗格里粘贴后自行确认。本包拥有该 Agent 的配置卡片、扫描、控制动作和交接实现；能力与成熟度由包内 `agent-adapter.json` 声明。
 
-当前等级：**stub（占位 / 人工接力）**。这不是「还没验证的 experimental」——Warp 的 Agent 回合只存在于应用窗格或交互式 `warp` TUI 内，缺的是产品能力，不是我们的验证进度。
+「Agent 会话」以只读方式从 Warp Desktop 和 Warp Agent CLI 各自的 `warp.sqlite` 列出本机已有的对话。按原始会话 ID 读取主任务的用户与助手文本，旧版本没有摘要时从原任务恢复标题。当前只读接入为 **experimental**。发送继续在 Warp 原会话完成。 [Warp 持久化源码](https://github.com/warpdotdev/warp/blob/main/app/src/persistence/agent.rs)
+
+在父会话下可查看同一 Warp 配置中已持久化内容的本地子 Agent。每个子 Agent 以自己的会话 ID 打开独立历史，远端子 Agent 仍从 Warp 的原生界面查看。 [Warp 子 Agent 编排](https://docs.warp.dev/platform/orchestration/)
 
 ## 市场定位：为什么只能是人工接力
 
@@ -19,7 +21,7 @@ Warp 是用 Rust 写的 agentic terminal（AI 终端），官方文档自称 "th
 | `warp://` 深链能投递吗？ | **不能。** 官方原文：它 "does **not**: Run a shell command, script, or agent prompt in the new tab or window"，也不能 "Target or control an already-open tab or pane"。它只能打开窗口/标签/Tab Config/Settings/Drive 对象。 | <https://docs.warp.dev/terminal/more-features/uri-scheme/> |
 | MCP 能不能当注入通道？ | **不能，方向相反。** Warp Agent **消费** MCP server（`~/.warp/.mcp.json`），是 Agent → 外部工具。 | <https://docs.warp.dev/agents/capabilities/mcp/> |
 | 有没有生命周期 Hook？ | **没有。** Warp 贡献者在 feature request 里明确：native Oz agent「没有」等价的用户自定义生命周期 Hook API。Agent 文档集全文也检索不到 hook。 | <https://github.com/warpdotdev/warp/issues/15673> |
-| 会话/工作流数据落在哪？ | 官方只公布目录，不公布内部结构：Windows 便携数据 `%APPDATA%\warp\Warp\data\`（themes / tab_configs / workflows / launch_configurations），机器本地配置 `%LOCALAPPDATA%\warp\Warp\config\settings.toml`，机器本地状态与「Database」在 `%LOCALAPPDATA%\warp\Warp\data\`；跨平台固定 `~/.warp/.mcp.json`、`~/.warp/skills/`、`~/.agents/`。Preview 把 `\warp\Warp\` 换成 `\warp\WarpPreview\`。**数据库结构未文档化**，因此本包只判断目录是否存在，不解析、不列会话。 | <https://docs.warp.dev/terminal/settings/file-locations/> |
+| 会话数据 | Warp Desktop 和 Warp Agent CLI 各自使用本机 warp.sqlite。只读会话目录与根任务记录来自原生数据库。 | [Warp 持久化源码](https://github.com/warpdotdev/warp/blob/main/app/src/persistence/agent.rs) |
 | 鉴权方式？ | Warp 账号（浏览器 + 设备码/验证链接登录），自动化场景用 `WARP_API_KEY`（等价 `--api-key`）。登录态由 Warp 自己持有；**没有公开的本地登录状态查询接口**，本包不猜、不显示「已登录」。 | <https://docs.warp.dev/agents/cli/quickstart/>、<https://docs.warp.dev/agents/cli/reference/> |
 
 结论：**唯一 owner 是 Warp 应用（或交互式 `warp` TUI）+ 用户自己的粘贴动作**。RabiRoute 只能准备材料并把 Warp 带到前台，不能进入这条链路。
@@ -40,7 +42,7 @@ Warp 是用 Rust 写的 agentic terminal（AI 终端），官方文档自称 "th
 | 要求 | 真源 | 验收证据 | 禁止替代 |
 | --- | --- | --- | --- |
 | 路由命中后消息不会自己进入 Warp Agent | 本包 `deliver()` 只做「写文件 + 剪贴板 + 打开 Warp」 | `data/warp/handoff-state.json` 的 `handoffOnly: true`、`injectionConfirmed: false` | 不宣称线程注入、不宣称自动投递 |
-| 会话不可寻址 | `agent-adapter.json` 的 `sessionBinding: {}`，扫描 `sessions: []` | 卡片显示「该 Agent 没有可绑定的会话」 | 不渲染会话下拉、不保存会话 ID |
+| 路由使用人工交接 | `agent-adapter.json` 的 `sessionBinding: {}` | 路由卡片无可绑定的发送目标。Agent 会话页按原 ID 读取历史 | 发送在 Warp 原会话进行 |
 | 登录状态不猜测 | 扫描 `auth` 只给 `required` 与说明，**不写 `loggedIn`** | `auth.message` 说明缺少本地查询接口 | 不显示「已登录」 |
 | CLI 存在不等于可投递 | 扫描把 `warp` / `oz` 只当作「发现」，能力表恒为 `canDeliverPrompt: false` | `warp.cli.interactiveOnly: true`、`warp.surfaces.*` | 不把 PATH 上的 `warp` 当成投递通道 |
 | 安装/登录不由本端执行 | 卡片只给下载页与文档链接 | `/api/agent/warp-status` 只读 | 不代为安装、不写用户级环境变量或 `settings.toml` / `.mcp.json` |
@@ -128,10 +130,10 @@ owner / lifecycle：
 | `clipboard-unavailable` | 剪贴板写入失败 | 打开 prompt 文件手动复制 |
 | `open-failed`（含超时） | 启动 Warp 失败 | 手动启动 Warp 后粘贴 |
 
-## 已知缺口（保持 stub 的原因）
+## 已知边界
 
 1. **没有投递入口**：Warp 的 agent TUI 只能交互式使用，`warp://` 明确不执行 prompt，也没有本地 HTTP 接口或 Hook。这是产品能力缺口，不是验证进度。
-2. **无法列会话**：会话在应用/账号侧，本地数据库结构未文档化。
+2. **读取范围**：只列本机留存的 Warp 会话。仅存在于云端的会话由 Warp 加载后才能进入本机持久化范围。
 3. **无法判定登录**：没有本地登录状态查询接口。
 4. **未在真实安装上烟测**：本机未安装 Warp（`Get-Command warp` 无、`~/.warp` 与 `%APPDATA%\Warp` 均不存在），探测路径只按官方文档位置实现。
 5. **Windows 主程序路径未知**：官方只公布「开始菜单」与 winget，因此启动走 `warp://` 深链而不是猜测安装目录。

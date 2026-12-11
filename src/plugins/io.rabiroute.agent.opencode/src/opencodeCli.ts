@@ -37,6 +37,7 @@ export type OpencodeFailureCode =
   | "OPENCODE_CLI_MISSING"
   | "OPENCODE_SESSION_REQUIRED"
   | "OPENCODE_SESSION_NOT_FOUND"
+  | "OPENCODE_SESSION_MISMATCH"
   | "OPENCODE_WORKDIR_MISSING"
   | "OPENCODE_AUTH_REQUIRED"
   | "OPENCODE_LOOKUP_FAILED"
@@ -67,6 +68,8 @@ export type OpencodeRunEvent = {
 
 export type OpencodeRunResult = {
   sessionId?: string;
+  conflictingSessionId?: string;
+  finishedSessionId?: string;
   texts: string[];
   errorMessage?: string;
   errorName?: string;
@@ -175,13 +178,20 @@ export function parseRunOutput(stdout: string): OpencodeRunResult {
       continue;
     }
     result.eventCount += 1;
-    if (!result.sessionId && typeof event.sessionID === "string" && event.sessionID.trim()) result.sessionId = event.sessionID.trim();
+    const sessionId = typeof event.sessionID === "string" ? event.sessionID.trim() : "";
+    if (sessionId) {
+      result.sessionId ??= sessionId;
+      if (result.sessionId !== sessionId) result.conflictingSessionId ??= sessionId;
+    }
     if (event.type === "text" && typeof event.part?.text === "string") result.texts.push(event.part.text);
     if (event.type === "error" && event.error) {
       result.errorName = event.error.name;
       result.errorMessage = event.error.data?.message || event.error.name || "opencode 运行失败";
     }
-    if (event.type === "step_finish" && typeof event.part?.cost === "number") result.cost = event.part.cost;
+    if (event.type === "step_finish") {
+      if (sessionId) result.finishedSessionId = sessionId;
+      if (typeof event.part?.cost === "number") result.cost = event.part.cost;
+    }
   }
   return result;
 }
@@ -402,10 +412,17 @@ async function deliverInternal(request: OpencodeDeliveryRequest, options: { runn
     timeoutMs: opencodeTimeoutMs()
   });
   const parsed = parseRunOutput(outcome.stdout);
-  if (outcome.timedOut || outcome.signal || (outcome.code !== null && outcome.code !== 0) || parsed.errorMessage) {
-    const failure = outcome.timedOut || (outcome.code !== null && outcome.code !== 0) || outcome.signal
-      ? classifyOpencodeFailure({ stderr: outcome.stderr, stdout: outcome.stdout, parsed, exitCode: outcome.code, timedOut: outcome.timedOut })
-      : new OpencodeCliError("OPENCODE_CLI_ERROR", `opencode 返回错误事件：${parsed.errorMessage}`, { detail: parsed.errorMessage, errorName: parsed.errorName });
+  let failure: OpencodeCliError | undefined;
+  if (outcome.timedOut || outcome.signal || outcome.code !== 0 || parsed.errorMessage) {
+    failure = classifyOpencodeFailure({ stderr: outcome.stderr, stdout: outcome.stdout, parsed, exitCode: outcome.code, timedOut: outcome.timedOut });
+  } else {
+    const otherSessionId = parsed.sessionId === sessionId ? parsed.conflictingSessionId : parsed.sessionId;
+    if (otherSessionId) failure = new OpencodeCliError("OPENCODE_SESSION_MISMATCH",
+      `OpenCode 返回了会话 ${otherSessionId}，与请求的 ${sessionId} 不一致。请核对原会话的消息记录。`, { sessionId, otherSessionId });
+    else if (parsed.finishedSessionId !== sessionId) failure = new OpencodeCliError("OPENCODE_OUTPUT_UNREADABLE",
+      `OpenCode 已退出，但未返回会话 ${sessionId} 的完成事件。请核对原会话的消息记录。`, { sessionId });
+  }
+  if (failure) {
     const failed: OpencodeCliState = {
       ...delivering, bound: false, lastNotificationError: failure.message, lastNotificationErrorCode: failure.code,
       lastNotificationErrorAt: new Date().toISOString(), lastExitCode: outcome.code
@@ -421,7 +438,7 @@ async function deliverInternal(request: OpencodeDeliveryRequest, options: { runn
     lastNotificationAt: new Date().toISOString(),
     lastNotificationError: undefined, lastNotificationErrorCode: undefined, lastNotificationErrorAt: undefined,
     lastReplyPreview: replyPreview, lastCost: parsed.cost, lastExitCode: outcome.code,
-    lastSessionId: parsed.sessionId ?? sessionId
+    lastSessionId: sessionId
   };
   await persistState(delivered, statePath);
   report(delivered);

@@ -40,7 +40,7 @@ unbound                       → POST {base}/api/conversations  {conversation_i
 
 - This is the only path. No CLI fallback, no second runtime, no local file injection.
 - While unbound, Rabi generates a UUID as `conversation_id`; once accepted the id is written into runtime state and the card offers "Save conversation ID", which stores it in the route so later deliveries address it directly.
-- Retry safety: the unbound path remembers the pending id in state and reuses the same `conversation_id`, so the server returns 200 (reuse) instead of creating a second conversation; that turn is marked `lastDeliveryUncertain` because its first message may have been delivered by the earlier attempt.
+- Distinct unbound deliveries use distinct conversation IDs. Retrying the same delivery ID addresses the original conversation across RabiRoute restarts. HTTP 200 means the conversation already existed. Check the original conversation for the first message. The retry does not increment the accepted count.
 - A timeout is reported as "result unknown" and explicitly **not** resent automatically; 409 and 429 map to different repairs ("not saved" vs "saved but not running").
 - This package never installs, starts or restarts OpenHands, and never writes user-level environment variables or the registry.
 

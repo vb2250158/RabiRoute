@@ -124,6 +124,7 @@ export type CriticalProjectFactDisposition = {
 
 export type MessageProcessingRequirementStatus =
   | "pending_dispatch"
+  | "dispatch_unconfirmed"
   | "processing"
   | "handed_off"
   | "awaiting_send"
@@ -763,9 +764,21 @@ function normalizedWorker(value: unknown): MessageProcessingWorker | undefined {
   };
 }
 
+type PersistedMessageProcessingRequirement = MessageProcessingRequirement & {
+  dispatchUnconfirmed?: { knowledgeCallbackDueAt?: string };
+};
+
+function persistableRequirement(requirement: MessageProcessingRequirement): PersistedMessageProcessingRequirement {
+  if (requirement.status !== "dispatch_unconfirmed") return requirement;
+  const { knowledgeCallbackDueAt, ...record } = requirement;
+  // Older hosts treat unknown statuses as eligible for dispatch. Use their stable
+  // processing status and suspend their reminders until the original receipt is known.
+  return { ...record, status: "processing", dispatchUnconfirmed: { knowledgeCallbackDueAt } };
+}
+
 function normalizeRequirement(value: unknown): MessageProcessingRequirement | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
-  const item = value as Partial<MessageProcessingRequirement>;
+  const { dispatchUnconfirmed, ...item } = value as Partial<PersistedMessageProcessingRequirement>;
   const source = normalizeSource(item.source);
   if (!item.id || !item.dedupeKey || !source || !item.createdAt || !item.updatedAt || !item.dueAt) return undefined;
   const kind: MessageProcessingRequirementKind = item.kind === "plan_progress_notification"
@@ -773,11 +786,16 @@ function normalizeRequirement(value: unknown): MessageProcessingRequirement | un
     : "message_reply";
   const replyPolicy: MessageProcessingReplyPolicy = item.replyPolicy === "required" ? "required" : "agent_decides";
   const statuses = new Set<MessageProcessingRequirementStatus>([
-    "pending_dispatch", "processing", "handed_off", "awaiting_send", "awaiting_approval", "fact_assessment_pending", "fact_record_pending", "sent", "not_required", "send_failed"
+    "pending_dispatch", "dispatch_unconfirmed", "processing", "handed_off", "awaiting_send", "awaiting_approval", "fact_assessment_pending", "fact_record_pending", "sent", "not_required", "send_failed"
   ]);
-  const status = statuses.has(item.status as MessageProcessingRequirementStatus)
-    ? item.status as MessageProcessingRequirementStatus
-    : "pending_dispatch";
+  const lastError = cleanText(item.lastError, 4_000);
+  // A legacy host can later confirm the original dispatch and clear lastError while
+  // preserving fields it does not understand. That confirmation supersedes the marker.
+  const status = item.status === "processing" && dispatchUnconfirmed && lastError
+    ? "dispatch_unconfirmed"
+    : statuses.has(item.status as MessageProcessingRequirementStatus)
+      ? item.status as MessageProcessingRequirementStatus
+      : "pending_dispatch";
   return {
     ...item,
     id: String(item.id),
@@ -791,7 +809,7 @@ function normalizeRequirement(value: unknown): MessageProcessingRequirement | un
     knowledgeMatches: normalizeKnowledgeMatches(item.knowledgeMatches),
     knowledgeMatchDispositions: normalizeKnowledgeMatchDispositions(item.knowledgeMatchDispositions),
     knowledgeCallbacks: normalizeKnowledgeCallbacks(item.knowledgeCallbacks),
-    knowledgeCallbackDueAt: cleanText(item.knowledgeCallbackDueAt, 100),
+    knowledgeCallbackDueAt: cleanText(item.knowledgeCallbackDueAt ?? dispatchUnconfirmed?.knowledgeCallbackDueAt, 100),
     lastKnowledgeReminderAt: cleanText(item.lastKnowledgeReminderAt, 100),
     criticalFacts: normalizeCriticalFacts(item.criticalFacts),
     criticalFactDisposition: normalizeCriticalFactDisposition(item.criticalFactDisposition),
@@ -800,7 +818,7 @@ function normalizeRequirement(value: unknown): MessageProcessingRequirement | un
     updatedAt: String(item.updatedAt),
     dueAt: String(item.dueAt),
     messageGroupId: cleanText(item.messageGroupId, 200),
-    lastError: cleanText(item.lastError, 4_000)
+    lastError
   } as MessageProcessingRequirement;
 }
 
@@ -850,7 +868,8 @@ function normalizeState(value: unknown): MessageProcessingBoardState {
 function requiresBoardStateMigration(value: unknown): boolean {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const state = value as Partial<MessageProcessingBoardState>;
-  return state.schemaVersion !== MESSAGE_PROCESSING_BOARD_SCHEMA_VERSION || !Array.isArray(state.dedupeRecords);
+  return state.schemaVersion !== MESSAGE_PROCESSING_BOARD_SCHEMA_VERSION || !Array.isArray(state.dedupeRecords)
+    || (Array.isArray(state.requirements) && state.requirements.some(item => item?.status === "dispatch_unconfirmed"));
 }
 
 function planStepsSignature(plan: PlanItem): string {
@@ -1038,10 +1057,25 @@ export class MessageProcessingBoardStore {
 
   recordDispatchFailure(requirementId: string, error: unknown): MessageProcessingRequirement {
     const requirement = this.required(requirementId);
+    if (requirement.status === "dispatch_unconfirmed") return structuredClone(requirement);
     requirement.status = "send_failed";
     requirement.lastError = cleanText(error instanceof Error ? error.message : error, 4_000) || "消息没有成功交给处理 Agent。";
     requirement.updatedAt = nowIso(this.now);
     this.persist("dispatch_failed", requirement.id, undefined, requirement.status);
+    return structuredClone(requirement);
+  }
+
+  async recordDispatchUnconfirmed(requirementId: string, error: unknown): Promise<MessageProcessingRequirement> {
+    const requirement = this.required(requirementId);
+    const previousStatus = requirement.status;
+    if (previousStatus === "pending_dispatch" || previousStatus === "send_failed") {
+      requirement.status = "dispatch_unconfirmed";
+      requirement.lastError = cleanText(error instanceof Error ? error.message : error, 4_000) || "请核对原 Agent 会话是否已接收这条消息。";
+      requirement.updatedAt = nowIso(this.now);
+      this.persist("dispatch_unconfirmed", requirement.id, previousStatus, requirement.status);
+    }
+    // A restart must not make a receipt we acknowledged as unconfirmed eligible for replay.
+    if (requirement.status === "dispatch_unconfirmed") await this.persistence.flush?.();
     return structuredClone(requirement);
   }
 
@@ -1255,13 +1289,15 @@ export class MessageProcessingBoardStore {
     else callbacks.push(callback);
     requirement.knowledgeCallbacks = callbacks;
     requirement.updatedAt = nowIso(this.now);
-    requirement.lastError = undefined;
+    if (requirement.status !== "dispatch_unconfirmed") requirement.lastError = undefined;
     this.persist();
     return structuredClone(requirement);
   }
 
   pendingKnowledgeMatches(requirementId: string): KnowledgeRecallMatch[] {
     const requirement = this.required(requirementId);
+    // Reminders can approach the Agent again. Wait for confirmation of the original dispatch.
+    if (requirement.status === "dispatch_unconfirmed") return [];
     const callbacks = new Map((requirement.knowledgeCallbacks || []).map((item) => [`${item.knowledgeType}:${item.knowledgeId}`, item]));
     return (requirement.knowledgeMatches || [])
       .filter((item) => !callbackIsFinal(callbacks.get(`${item.type}:${item.id}`)))
@@ -1585,7 +1621,7 @@ export class MessageProcessingBoardStore {
       this.persistence.write({
       schemaVersion: MESSAGE_PROCESSING_BOARD_SCHEMA_VERSION,
       updatedAt,
-      requirements: [...this.requirements.values()],
+      requirements: [...this.requirements.values()].map(persistableRequirement),
       planOrigins: [...this.planOrigins.values()],
       dedupeRecords: [...this.dedupeRecords.values()]
       } satisfies MessageProcessingBoardState);

@@ -9,6 +9,7 @@ import { AgentRequestState, resolveAgentRequestReplyDestination, type AgentReque
 import { JsonFileAgentRequestPersistence, type AgentRequestPersistence } from "./persistence.js";
 import { AgentRequestPersistenceTransport } from "./persistenceTransport.js";
 import type { PreparedEndpointDelivery, EndpointDeliveryReceipt } from "./endpointDelivery.js";
+import { readNativeReceiptId } from "./nativeOwnerDelivery.js";
 import type { EndpointDeliveryNoFrameProof } from "./deliveryFailure.js";
 import { sameAgentParty, sameAgentPartyAddress, type AgentRequestEndpoint, type AgentDeliverySource } from "./endpoint.js";
 import { sameCodexWorkspace } from "../codexTaskIdentity.js";
@@ -406,7 +407,8 @@ export class AgentRequestStore {
   }
   markEndpointDispatching(id: string): Promise<string> { return this.mutate("markEndpointDispatching", [id]); }
   noteEndpointDeliveryFailure(id: string, error: unknown, options: { blocked?: boolean } = {}): Promise<void> {
-    return this.mutate("noteEndpointDeliveryFailure", [id, error instanceof Error ? { __error: true, message: error.message, properties: { code: (error as any).code } } : error, options]);
+    return this.mutate("noteEndpointDeliveryFailure", [id, error instanceof Error ? { __error: true, message: error.message,
+      properties: { code: (error as any).code, nativeReceiptId: readNativeReceiptId(error) } } : error, options]);
   }
   markEndpointNotSent(id: string, proof?: EndpointDeliveryNoFrameProof): Promise<void> { return this.mutate("markEndpointNotSent", [id, proof]); }
   commitEndpointReceipt(id: string, receipt: EndpointDeliveryReceipt): Promise<void> { return this.mutate("commitEndpointReceipt", [id, receipt]); }

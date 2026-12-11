@@ -31,6 +31,7 @@ export type OpenHandsState = {
   bound?: boolean;
   notificationCount?: number;
   lastAcceptedStatus?: number;
+  lastDeliveryId?: string;
   lastAcceptedAt?: string;
   lastNotificationAt?: string;
   lastNotificationError?: string;
@@ -39,7 +40,7 @@ export type OpenHandsState = {
   lastDeliveryUncertain?: boolean;
   lastPromptPath?: string;
   lastOutputPath?: string;
-  lastSessionMode?: "resume" | "create" | "reuse";
+  lastSessionMode?: "resume" | "create";
 };
 
 type OpenHandsRuntimeConfig = {
@@ -90,15 +91,7 @@ function timeoutMs(): number {
   return getTimeoutMs("agent.openhands.request", Number.isFinite(configured) && configured > 0 ? configured : 120_000);
 }
 
-/**
- * The pending create id is read from the reported state before a new one is made,
- * so a retried first delivery reuses the same `conversation_id` and cannot open a
- * second conversation.
- */
-function pendingCreateId(): string {
-  const created = memoryState.lastSessionMode === "create" ? memoryState.monitorSessionId?.trim() ?? "" : "";
-  return created && !conversationId() ? created : "";
-}export function createOpenHandsClient(overrides: { baseUrl?: string; apiKey?: string; timeoutMs?: number } = {}): OpenHandsAgentServerClient {
+export function createOpenHandsClient(overrides: { baseUrl?: string; apiKey?: string; timeoutMs?: number } = {}): OpenHandsAgentServerClient {
   return new OpenHandsAgentServerClient({
     baseUrl: overrides.baseUrl ?? baseUrl(),
     apiKey: overrides.apiKey ?? apiKey(),
@@ -141,7 +134,7 @@ function appendJsonl(filePath: string, item: unknown): void {
       outcome: "failed",
       error
     });
-    throw error;
+    return;
   }
   recordDataMutationAudit({
     group: "agent-session",
@@ -154,19 +147,15 @@ function appendJsonl(filePath: string, item: unknown): void {
   });
 }
 
-export type OpenHandsDeliveryPlan = {
-  mode: "resume" | "create";
-  conversationId: string;
-  workspace?: string;
-  baseUrl: string;
-};
+type OpenHandsDeliveryOptions = { deliveryId?: string; threadId?: string; workspace?: string; signal?: AbortSignal };
 
-export async function notifyOpenHands(message: string): Promise<void> {
-  notificationQueue = notificationQueue.catch(() => undefined).then(() => notifyOpenHandsInternal(message));
+export async function notifyOpenHands(message: string, options: OpenHandsDeliveryOptions = {}): Promise<void> {
+  notificationQueue = notificationQueue.catch(() => undefined).then(() => notifyOpenHandsInternal(message, options));
   return notificationQueue;
 }
 
-async function notifyOpenHandsInternal(message: string): Promise<void> {
+async function notifyOpenHandsInternal(message: string, options: OpenHandsDeliveryOptions): Promise<void> {
+  options.signal?.throwIfAborted();
   const state = readState();
   const now = new Date();
   const id = `${now.getTime()}-${Math.random().toString(36).slice(2)}`;
@@ -176,21 +165,17 @@ async function notifyOpenHandsInternal(message: string): Promise<void> {
   fs.writeFileSync(promptPath, message, "utf8");
 
   const plan = planOpenHandsDelivery({
-    boundConversationId: conversationId(),
-    pendingCreateId: pendingCreateId(),
-    workspace: workspace(),
+    boundConversationId: options.threadId?.trim() || conversationId(),
+    deliveryId: options.deliveryId,
+    workspace: options.workspace?.trim() || workspace(),
     baseUrl: baseUrl()
   });
   const client = createOpenHandsClient();
 
   try {
     let acceptedStatus: number;
-    let sessionId = plan.conversationId;
-    let mode: OpenHandsState["lastSessionMode"] = plan.mode;
-    let uncertain = false;
-
     if (plan.mode === "resume") {
-      const result = await client.sendMessage(plan.conversationId, buildOpenHandsMessageBody(message));
+      const result = await client.sendMessage(plan.conversationId, buildOpenHandsMessageBody(message), { signal: options.signal });
       acceptedStatus = result.status;
     } else {
       const started = await client.startConversation(buildOpenHandsStartBody({
@@ -198,22 +183,24 @@ async function notifyOpenHandsInternal(message: string): Promise<void> {
         workspace: plan.workspace ?? "",
         message,
         ...(conversationName() ? { title: conversationName() } : {})
-      }));
+      }), { signal: options.signal });
       acceptedStatus = started.status;
-      sessionId = started.conversation.id;
-      // 200 means the server reused this client-chosen id, so this attempt did not
-      // send the first message again. That is the idempotent path, not a new turn.
-      mode = started.created ? "create" : "reuse";
-      uncertain = !started.created;
+      if (started.conversation.id.toLowerCase() !== plan.conversationId.toLowerCase() || !started.created) {
+        throw new OpenHandsServerError({
+          class: "protocol",
+          message: started.created ? "OpenHands 返回的创建会话 ID 与请求不一致。" : "OpenHands 返回了已存在的会话，未确认这次首条消息。",
+          repair: "请按原会话 ID 核对消息记录，确认后再决定是否重试。"
+        }, { status: started.status, uncertain: true });
+      }
     }
 
     appendJsonl(outputPath, {
       id,
+      deliveryId: options.deliveryId,
       time: now.toISOString(),
       baseUrl: plan.baseUrl,
-      conversationId: sessionId,
-      requestedConversationId: plan.conversationId,
-      sessionMode: mode,
+      conversationId: plan.conversationId,
+      sessionMode: plan.mode,
       acceptedStatus,
       promptPath,
       failure: null
@@ -221,34 +208,38 @@ async function notifyOpenHandsInternal(message: string): Promise<void> {
 
     writeState({
       ...state,
-      monitorSessionId: sessionId,
+      monitorSessionId: plan.conversationId,
       monitorSessionName: conversationName() || state.monitorSessionName,
       monitorSessionSource: plan.baseUrl,
       monitorProjectPath: plan.workspace ?? state.monitorProjectPath,
       bound: plan.mode === "resume",
       notificationCount: (state.notificationCount ?? 0) + 1,
       lastAcceptedStatus: acceptedStatus,
+      lastDeliveryId: options.deliveryId,
       lastAcceptedAt: new Date().toISOString(),
       lastNotificationAt: new Date().toISOString(),
       lastNotificationError: undefined,
       lastNotificationErrorAt: undefined,
       lastFailureClass: undefined,
-      lastDeliveryUncertain: uncertain || undefined,
+      lastDeliveryUncertain: undefined,
       lastPromptPath: promptPath,
       lastOutputPath: outputPath,
-      lastSessionMode: mode
+      lastSessionMode: plan.mode
     });
   } catch (error) {
     const failure = error instanceof OpenHandsServerError ? error.failure : undefined;
+    const uncertain = error instanceof OpenHandsServerError && error.uncertain;
     const message_ = error instanceof Error ? error.message : String(error);
     appendJsonl(outputPath, {
       id,
+      deliveryId: options.deliveryId,
       time: now.toISOString(),
       baseUrl: plan.baseUrl,
       conversationId: plan.conversationId,
       requestedConversationId: plan.conversationId,
       sessionMode: plan.mode,
       promptPath,
+      ...(error instanceof OpenHandsServerError ? { status: error.status, uncertain } : {}),
       failure: failure ?? { class: "protocol", message: message_ }
     });
     writeState({
@@ -263,8 +254,12 @@ async function notifyOpenHandsInternal(message: string): Promise<void> {
       lastNotificationError: message_,
       lastNotificationErrorAt: new Date().toISOString(),
       lastFailureClass: failure?.class ?? "protocol",
-      lastDeliveryUncertain: error instanceof OpenHandsServerError && error.uncertain ? true : undefined,
+      lastDeliveryId: options.deliveryId,
+      lastDeliveryUncertain: uncertain || undefined,
       lastSessionMode: plan.mode
+    });
+    if (uncertain) throw Object.assign(new Error(message_, { cause: error }), {
+      code: "AGENT_DELIVERY_UNCONFIRMED", sessionId: plan.conversationId
     });
     throw error;
   }

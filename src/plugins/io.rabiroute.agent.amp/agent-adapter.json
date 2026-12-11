@@ -1,6 +1,11 @@
 {
   "type": "amp",
   "capability": "agent.adapter.amp@1",
+  "agentServices": {
+    "listSessions": true,
+    "readMessageHistory": true,
+    "sendMessages": true
+  },
   "manifest": {
     "type": "amp",
     "label": "Amp",
@@ -14,7 +19,10 @@
       "name": "Amp CLI",
       "required": true
     },
-    "capabilities": {}
+    "capabilities": {
+      "sessionOperations": { "workspace": "none" },
+      "managedTasks": { "agentThreads": true }
+    }
   },
   "sessionBinding": {
     "sessionId": "ampThreadId",

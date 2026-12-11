@@ -65,6 +65,29 @@ test('the local owner supplies the session catalog before the Web adapter catalo
   assert.equal(calls.length, 2);
 });
 
+test('Agent session candidates follow the active local and peer service declarations', async () => {
+  const capabilities = { agentServices: { listSessions: true, readMessageHistory: true } } as const;
+  const manifest = { type: 'doubaoCli', label: '豆包 CLI', maturity: 'experimental', transport: { protocol: 'acp', mode: 'stdio' }, capabilities } as const;
+  const { request, calls } = recorder(url => {
+    assert.match(url, /\/api\/plugins\/catalog\?host=web$/);
+    const pluginId = 'io.rabiroute.agent.doubao-cli', capability = 'agent.adapter.doubao-cli@1';
+    return { payload: { code: 0, data: { schemaVersion: 2, host: 'web', revision: { plugins: 1, contributions: 1 },
+      plugins: [{ instanceId: 'agent:doubao-cli', pluginId, status: 'active', manifest: { id: pluginId, hosts: ['web'], capabilities: [capability] } }],
+      contributions: [{ kind: 'agent-adapter', instanceId: 'agent:doubao-cli', pluginId, type: manifest.type, capability, manifest }] } } };
+  });
+  for (const kind of ['local', 'peer'] as const) {
+    const client = createAgentSessionClient(request, '', { node: () => ({ id: kind, kind, name: kind, online: true, deviceId: kind === 'peer' ? 'owner' : undefined }),
+      localManifests: () => kind === 'local' ? [manifest] : [] });
+    const found = [];
+    for await (const candidate of client.agentsStream('role')) found.push(candidate);
+    const doubao = found.find(candidate => candidate.provider === 'doubaoCli');
+    assert.deepEqual(doubao?.services, capabilities.agentServices);
+    assert.equal(doubao?.nodeKind, kind);
+  }
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].url, /owner/);
+});
+
 test('a closed device is not read at all until it is opened', async () => {
   const { request, calls } = recorder(url => url === '/api/computers'
     ? { payload: directory([

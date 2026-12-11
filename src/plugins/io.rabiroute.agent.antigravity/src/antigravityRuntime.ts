@@ -24,13 +24,14 @@ import {
  * host's own `agy agentapi` subcommands.
  */
 
-export type AntigravityDeliveryStatus = "accepted" | "delivered" | "failed";
+export type AntigravityDeliveryStatus = "accepted" | "submitted" | "delivered" | "failed";
 
 export type AntigravityDeliveryRecord = {
   deliveryId: string;
   conversationId: string;
   status: AntigravityDeliveryStatus;
   acceptedAt: string;
+  submittedAt?: string;
   deliveredAt?: string;
   failedAt?: string;
   error?: string;
@@ -157,22 +158,30 @@ async function deliverAntigravityNotification(
     );
 
     record.conversationId = result.conversationId;
-    record.deliveredAt = resolved.now().toISOString();
+    record.submittedAt = resolved.now().toISOString();
 
-    const receipt = await resolved.readReceipt(result.conversationId, {
-      needle: message,
-      ...(initialNumSteps === undefined ? {} : { initialNumSteps })
-    }).catch(() => null);
+    const receipt = !conversationId || initialNumSteps !== undefined
+      ? await resolved.readReceipt(result.conversationId, {
+        needle: message,
+        ...(initialNumSteps === undefined ? {} : { initialNumSteps })
+      }).catch(() => null)
+      : null;
     if (receipt) record.receipt = receipt;
 
-    record.status = "delivered";
+    if (receipt?.found) {
+      record.status = "delivered";
+      record.deliveredAt = resolved.now().toISOString();
+    } else {
+      record.status = "submitted";
+      record.error = receipt?.reason ?? "Antigravity did not return a readable transcript receipt.";
+    }
     recordDelivery(record);
 
     return {
       thread: {
         id: result.conversationId,
         threadName: conversationId ? "Antigravity conversation" : "Antigravity new conversation",
-        updatedAt: record.deliveredAt,
+        updatedAt: record.deliveredAt ?? record.submittedAt,
         source: "Antigravity agentapi"
       },
       record

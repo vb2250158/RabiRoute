@@ -10,19 +10,9 @@ Kiro 是 AWS 的 agentic IDE（Spec 驱动开发），CLI 是同一套 agent har
 
 `experimental`。
 
-本机实测（Windows 11 `10.0.26200`，PowerShell `7.7.0`）：
+「Agent 会话」使用 `kiro-cli acp`，按握手声明读取原生会话列表和聊天记录，并向指定会话续发文本。当前官方支持该会话目录的是 CLI V3。原生 `session/prompt` 的响应确认投递，传输断开后需要核对原会话。已用隔离进程验证该协议路径，真实投递仍需已登录的 Kiro CLI 测试会话。 [Kiro ACP 迁移文档](https://kiro.dev/docs/cli/v3/acp-migration/)
 
-| 探测 | 结果 |
-| --- | --- |
-| `Get-Command kiro` / `Get-Command kiro-cli` | 都不存在 |
-| `where.exe kiro-cli` | `Could not find files for the given pattern(s).` |
-| `%USERPROFILE%\.kiro` | 不存在 |
-| `%LOCALAPPDATA%\Kiro`、`C:\Program Files\Kiro`（IDE） | 都不存在 |
-| `KIRO_API_KEY` | 未设置 |
-
-所以本机没有真实 CLI 可跑：**安装检测、登录判定、会话复用、真实投递四段都未端到端验证**，等级只能是 `experimental`，不能标 `verified`。
-
-用注入式（不启动真实 CLI）验证通过的部分：headless 参数构造、`stream-json` 事件与 `runError` 解析、会话目标解析（保存 ID 优先 / 失效回退 / 并列歧义 / 零匹配创建）、账本读写、退出码 3/4 与文本错误分类、扫描的 IDE/CLI 分离与 warning。共 30 个 `node --test` 用例。
+启动 ACP 沿用 Kiro 自身的 CLI 配置。Kiro CLI 3.6 起，V3 ACP 启动时可能按原设置升级旧版 Agent 配置，控制项为 `chat.enableAutoAgentUpgrade`。 [Kiro ACP 启动说明](https://kiro.dev/docs/cli/acp/)
 
 ## 已核实的官方合同
 
@@ -89,10 +79,10 @@ RabiRoute 消息
 
 1. 路由此前的 `KIRO_SESSION_ID` / 路由字段 `kiroSessionId`：格式合法（UUID 或 `sess_…`）就用 `--resume-id` 精确续接。**会话名、标题、时间都不会让有效 ID 失效**。
 2. 账本里同一规范化工作目录的上次会话 ID。
-3. 配了会话名称但 ID 失效/缺失时，用一次有界（默认 15 秒）`kiro-cli chat --list-sessions` 在工作目录里按名称查，命中就复用并回写账本。
+3. 配了会话名称但尚无 ID 时，用一次有界（默认 15 秒）`kiro-cli chat --list-sessions` 在工作目录里按名称查，命中就复用并回写账本。
 4. 零匹配：`--no-interactive` 不带 `--resume-id` 起一条新会话，跑完从 `stream-json` / 退出提示里取真 ID 写进账本。
 
-`--resume-id` 指向的会话已经不存在时，本端按「会话失效」分类：**创建一个新会话、重投一次、写入新 ID 并回 warning**，不会反复重试同一个死 ID，也不会去匹配别的同名会话。
+`--resume-id` 指向的会话已经不存在时，保留原 ID 并报告会话失效。重新绑定后再投递。
 
 扫描、刷新、输入、失焦、保存、健康轮询都不会创建会话。
 
@@ -102,7 +92,7 @@ RabiRoute 消息
 | --- | --- | --- |
 | `not-installed` | 找不到 `kiro-cli` | 装 Kiro CLI（Windows 需 Windows 11 + PowerShell） |
 | `not-logged-in` | 文本命中未登录/凭据过期 | `kiro-cli login`，或设 `KIRO_API_KEY` |
-| `session-not-found` | 会话不存在/无法解析 | 已自动重建一次；仍失败就重选会话 |
+| `session-not-found` | 会话不存在/无法解析 | 重新选择会话 |
 | `session-busy` | `Session is active in another process` | 先在占用它的终端里退出该会话 |
 | `agent-not-found` | 退出码 4（`--agent` 不存在） | 检查 `.kiro/agents/<name>` |
 | `mode-unavailable` | 退出码 4（会话不提供该 mode） | 把会话模式改回 default |

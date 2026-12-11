@@ -43,7 +43,7 @@ Scanning probes the **CLI and the desktop editor separately**: the desktop app u
 1. Route field `cursorChatId` set → `--resume=<cursorChatId>`.
 2. Otherwise look up `dataDir/cursor-cli/chats.json` by the normalized workspace and reuse the hit.
 3. Otherwise mint one id with `create-chat`, persist it, then deliver; a second delivery from the same workspace reuses that id.
-4. If `--resume` reports a missing/expired chat, retry exactly once with a fresh id, update the ledger and record `recovered-session`.
+4. If `--resume` reports a missing or expired chat, keep the original ID and ask the user to choose a session before submitting again.
 
 The chat UUID is the identity; `cursorThreadName` is display text and ambiguity resolution only.
 

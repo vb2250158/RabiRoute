@@ -344,7 +344,10 @@ function clearSession(): void {
     <div class="status-row"><span>CLI 入口</span><b class="text-break">{{ iflow?.delivery?.cliPath || status?.executablePath || '-' }}</b></div>
     <div class="status-row"><span>绑定会话 ID</span><b class="text-break">{{ fields.iflowSessionId || '-' }}</b></div>
     <div class="status-row"><span>项目键</span><b class="text-break">{{ selectedProjectKey || '-' }}</b></div>
-    <div class="status-row"><span>最后成功</span><b>{{ iflowState.lastNotificationAt || '-' }}</b></div>
+    <div class="status-row"><span>最近一次 CLI 正常退出</span><b>{{ iflowState.lastNotificationAt || '-' }}</b></div>
+    <div v-if="iflowState.lastDeliveryEvidence === 'cli-exit'" class="text-caption text-medium-emphasis">
+      iFlow CLI 已正常退出。可在原会话核对本轮消息。
+    </div>
     <div class="status-row"><span>来源</span><b>{{ iflowState.monitorSessionSource || '-' }}</b></div>
     <div class="status-row"><span>状态文件</span><b>{{ iflowState.statePath || iflow?.statePath || '-' }}</b></div>
     <div class="status-row"><span>会话记录</span><b class="text-break">{{ iflowState.lastSessionRecordPath || '-' }}</b></div>

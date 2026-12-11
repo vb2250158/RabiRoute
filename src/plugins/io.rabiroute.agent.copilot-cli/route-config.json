@@ -3,16 +3,22 @@
   "agentType": "copilotCli",
   "capability": "agent.adapter.copilot-cli@1",
   "routeKeys": [
+    "copilotSessionId",
     "copilotThreadName",
     "copilotCwd",
     "copilotCliBin"
   ],
   "runtimeFields": {
+    "copilotSessionId": {
+      "paths": ["copilotSessionId"],
+      "default": "",
+      "trim": true
+    },
     "copilotThreadName": {
       "paths": [
         "copilotThreadName"
       ],
-      "default": "Copilot CLI",
+      "default": "",
       "trim": true
     },
     "copilotCwd": {
@@ -33,6 +39,7 @@
     }
   },
   "environmentFields": {
+    "COPILOT_SESSION_ID": "copilotSessionId",
     "COPILOT_THREAD_NAME": "copilotThreadName",
     "COPILOT_CWD": "copilotCwd",
     "COPILOT_CLI_BIN": "copilotCliBin"

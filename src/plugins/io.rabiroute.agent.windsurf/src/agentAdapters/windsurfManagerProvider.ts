@@ -3,6 +3,7 @@ import type { AgentManagerImplementationOptions } from "@rabiroute/host-api/mana
 import type { AgentManagerDescriptor } from "@rabiroute/host-api/manager/agentManagerProviders";
 import { createWindsurfControlOperations } from "../manager/windsurfControlOperations.js";
 import { getWindsurfStatus, openWindsurfIde } from "../manager/windsurfControlService.js";
+import { createWindsurfNativeThreads } from "../windsurfNativeThreads.js";
 
 export function createManager(
   options: AgentManagerImplementationOptions,
@@ -12,6 +13,7 @@ export function createManager(
   return {
     operations: {
       ...commonManagerOperations(options, descriptor, signal),
+      ...createWindsurfNativeThreads(),
       status: () => getWindsurfStatus(options.host.rootDir),
       open: payload => openWindsurfIde((payload ?? {}) as { executable?: string; workspace?: string })
     },

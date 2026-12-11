@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "io.rabiroute.agent.cline",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "displayName": "Cline",
   "description": "把消息投给 Cline CLI 的一次真实执行；已保存的会话 ID 会被续接而不是新建任务。",
   "icon": "mdi-robot-happy-outline",

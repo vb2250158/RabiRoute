@@ -1,6 +1,6 @@
-import type { NativeOwnerDeliveryEvidence } from "./nativeOwnerDelivery.js";
+import { readNativeReceiptId, type NativeOwnerDeliveryEvidence } from "./nativeOwnerDelivery.js";
 import { createHash, randomUUID } from "node:crypto";
-import { withoutAgentManagerInvocation } from "../agentAdapters/managerInvocation.js";
+import { agentSessionUsesOwnerDirectory, withoutAgentManagerInvocation } from "../agentAdapters/managerInvocation.js";
 import { endpointExecutionOptionsHash, normalizeEndpointExecutionOptions, type EndpointExecutionOptions } from "./executionOptions.js";
 import type { AgentThreadRequest, AgentThreadRequestResult } from "../agentThreads.js";
 import { RABI_MESSAGE_UNKNOWN, renderRabiDelivery, normalizeRabiMessageSource, type RabiMessageSource, type RabiMessageAdapterSource } from "../shared/rabiMessage.js";
@@ -33,7 +33,7 @@ export type PreparedEndpointDelivery = {
   retryCount?: number;
   dispatchAttemptId?: string;
   lastNoFrameProof?: EndpointDeliveryNoFrameProof;
-  lastError?: { code?: string; message: string };
+  lastError?: { code?: string; message: string; nativeReceiptId?: string };
   blockedReason?: string;
   recoverMobileChat?: true;
   /** Original caller key (when supplied) and semantic input proof; absent on legacy deliveries. */
@@ -50,6 +50,7 @@ export type EndpointDeliveryReceipt = {
   accepted: true;
   action: string;
   transport: string;
+  nativeReceiptId?: string;
 };
 
 /** Resolvers and authorizer are Manager-owned callbacks; request bodies never supply authority. */
@@ -131,11 +132,13 @@ function notSentResult(delivery: PreparedEndpointDelivery, error: unknown): Agen
 function result(delivery: Omit<PreparedEndpointDelivery, "prompt">, confirmed: boolean, error?: unknown): AgentThreadRequestResult {
   error ??= !confirmed && delivery.lastError?.code === "AGENT_WORKSPACE_MISMATCH" ? agentWorkspaceMismatch(delivery.target) : undefined;
   const failure = agentThreadContractFailure(error);
+  const nativeReceiptId = confirmed ? readNativeReceiptId(delivery.receipt) : readNativeReceiptId(error) ?? readNativeReceiptId(delivery.lastError);
   return { statusCode: confirmed ? 200 : 202, data: {
     action: "send", ok: confirmed, status: confirmed ? "delivered" : "delivery_unconfirmed",
     threadId: delivery.target.sessionId,
     delivery: { deliveryId: delivery.deliveryId, generation: delivery.generation,
-      status: confirmed ? "accepted" : "unconfirmed", targetThreadId: delivery.target.sessionId, retryable: false },
+      status: confirmed ? "accepted" : "unconfirmed", targetThreadId: delivery.target.sessionId, retryable: false,
+      ...(nativeReceiptId ? { nativeReceiptId } : {}) },
     communication: { deliveryId: delivery.deliveryId, requestId: delivery.preparation.requestId,
       inReplyToRequestId: delivery.preparation.inReplyToRequestId, responsePolicy: delivery.preparation.responsePolicy },
     ...(failure ? { errorCode: failure.code, field: failure.field, repair: failure.repair } : {}),
@@ -392,7 +395,7 @@ export async function executeEndpointAgentDelivery(request: AgentThreadRequest, 
   }
   if (webChat && sourceAddress.kind !== 'connection') throw new Error('WebChat requires a browser connection.');
   if (webChatAttachments?.length && (target.endpoint.kind !== 'local' || request.instanceBinding || !options.storeWebChatAttachments
-    || !webChatHostCanReadUploads(request.dshBaseUrl))) {
+    || !agentSessionUsesOwnerDirectory(target.endpoint.provider) || !webChatHostCanReadUploads(request.dshBaseUrl))) {
     throw new Error('附件仅支持当前 Manager 上的本机 Agent。');
   }
   const sourceEndpoint = normalizeAgentDeliverySource(sourceAddress), targetEndpoint = target.endpoint;
@@ -502,7 +505,7 @@ async function verifyThenDispatch(delivery: PreparedEndpointDelivery, options: E
     assertAuthorized();
     validateEndpointReceipt(delivery, receipt);
     await options.store.commitEndpointReceipt(delivery.deliveryId, receipt);
-    const outcome = result(delivery, true);
+    const outcome = result({ ...delivery, receipt }, true);
     try { await options.onCommitted?.(delivery); }
     catch { outcome.data.chatHistoryWarning = "Committed endpoint receipt could not be projected to role chat history."; }
     return outcome;

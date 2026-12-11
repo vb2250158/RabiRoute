@@ -30,7 +30,7 @@
     {
       "id": "manager:core",
       "package": "io.rabiroute.manager.core",
-      "version": "0.1.162",
+      "version": "0.1.161",
       "enabled": true,
       "config": {},
       "grants": []
@@ -38,7 +38,7 @@
     {
       "id": "manager:persona",
       "package": "io.rabiroute.manager.persona",
-      "version": "0.1.133",
+      "version": "0.1.136",
       "enabled": true,
       "config": {},
       "grants": []
@@ -94,7 +94,7 @@
     {
       "id": "manager:rabilink-relay",
       "package": "io.rabiroute.manager.rabilink-relay",
-      "version": "0.1.15",
+      "version": "0.1.13",
       "enabled": true,
       "config": {},
       "grants": []
@@ -178,7 +178,7 @@
     {
       "id": "manager:agent-thread-control",
       "package": "io.rabiroute.manager.agent-thread-control",
-      "version": "0.1.16",
+      "version": "0.1.17",
       "enabled": true,
       "config": {},
       "grants": []
@@ -329,7 +329,7 @@
     {
       "id": "agent:codex",
       "package": "io.rabiroute.agent.codex",
-      "version": "0.1.58",
+      "version": "0.1.54",
       "enabled": true,
       "config": {},
       "grants": []
@@ -337,7 +337,7 @@
     {
       "id": "agent:copilot-cli",
       "package": "io.rabiroute.agent.copilot-cli",
-      "version": "0.1.7",
+      "version": "0.1.8",
       "enabled": true,
       "config": {},
       "grants": []
@@ -345,7 +345,7 @@
     {
       "id": "agent:marvis",
       "package": "io.rabiroute.agent.marvis",
-      "version": "0.1.5",
+      "version": "0.1.6",
       "enabled": true,
       "config": {},
       "grants": []
@@ -353,7 +353,7 @@
     {
       "id": "agent:astrbot",
       "package": "io.rabiroute.agent.astrbot",
-      "version": "0.1.10",
+      "version": "0.1.11",
       "enabled": true,
       "config": {},
       "grants": []
@@ -361,7 +361,7 @@
     {
       "id": "agent:dsh",
       "package": "io.rabiroute.agent.dsh",
-      "version": "0.1.32",
+      "version": "0.1.30",
       "enabled": true,
       "config": {},
       "grants": []
@@ -377,7 +377,7 @@
     {
       "id": "agent:antigravity",
       "package": "io.rabiroute.agent.antigravity",
-      "version": "0.1.14",
+      "version": "0.1.15",
       "enabled": true,
       "config": {},
       "grants": []
@@ -385,7 +385,7 @@
     {
       "id": "agent:antigravity-cli",
       "package": "io.rabiroute.agent.antigravity-cli",
-      "version": "0.1.9",
+      "version": "0.1.10",
       "enabled": true,
       "config": {},
       "grants": []
@@ -393,7 +393,7 @@
     {
       "id": "agent:doubao-cli",
       "package": "io.rabiroute.agent.doubao-cli",
-      "version": "0.1.3",
+      "version": "0.1.5",
       "enabled": true,
       "config": {},
       "grants": []
@@ -417,7 +417,7 @@
     {
       "id": "manager:voice-assistant",
       "package": "io.rabiroute.manager.voice-assistant",
-      "version": "1.1.93",
+      "version": "1.1.92",
       "enabled": true,
       "config": {},
       "grants": []
@@ -433,7 +433,7 @@
     {
       "id": "agent:openclaw",
       "package": "io.rabiroute.agent.openclaw",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "enabled": true,
       "config": {},
       "grants": []
@@ -441,7 +441,7 @@
     {
       "id": "agent:qoder",
       "package": "io.rabiroute.agent.qoder",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "enabled": true,
       "config": {},
       "grants": []
@@ -449,7 +449,7 @@
     {
       "id": "agent:opencode",
       "package": "io.rabiroute.agent.opencode",
-      "version": "0.1.3",
+      "version": "0.1.4",
       "enabled": true,
       "config": {},
       "grants": []
@@ -465,7 +465,7 @@
     {
       "id": "agent:cursor-cli",
       "package": "io.rabiroute.agent.cursor-cli",
-      "version": "0.1.2",
+      "version": "0.1.3",
       "enabled": true,
       "config": {},
       "grants": []
@@ -473,7 +473,7 @@
     {
       "id": "agent:gemini-cli",
       "package": "io.rabiroute.agent.gemini-cli",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "enabled": true,
       "config": {},
       "grants": []
@@ -481,7 +481,7 @@
     {
       "id": "agent:trae",
       "package": "io.rabiroute.agent.trae",
-      "version": "0.1.2",
+      "version": "0.1.3",
       "enabled": true,
       "config": {},
       "grants": []
@@ -497,7 +497,7 @@
     {
       "id": "agent:openhands",
       "package": "io.rabiroute.agent.openhands",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "enabled": true,
       "config": {},
       "grants": []
@@ -505,7 +505,7 @@
     {
       "id": "agent:cline",
       "package": "io.rabiroute.agent.cline",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "enabled": true,
       "config": {},
       "grants": []
@@ -513,7 +513,7 @@
     {
       "id": "agent:qwen-code",
       "package": "io.rabiroute.agent.qwen-code",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "enabled": true,
       "config": {},
       "grants": []
@@ -521,7 +521,7 @@
     {
       "id": "agent:iflow",
       "package": "io.rabiroute.agent.iflow",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "enabled": true,
       "config": {},
       "grants": []
@@ -529,7 +529,7 @@
     {
       "id": "agent:windsurf",
       "package": "io.rabiroute.agent.windsurf",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "enabled": true,
       "config": {},
       "grants": []
@@ -537,7 +537,7 @@
     {
       "id": "agent:kimi-cli",
       "package": "io.rabiroute.agent.kimi-cli",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "enabled": true,
       "config": {},
       "grants": []
@@ -545,7 +545,7 @@
     {
       "id": "agent:minimax-code",
       "package": "io.rabiroute.agent.minimax-code",
-      "version": "0.1.7",
+      "version": "0.1.8",
       "enabled": true,
       "config": {},
       "grants": []
@@ -553,7 +553,7 @@
     {
       "id": "agent:goose",
       "package": "io.rabiroute.agent.goose",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "enabled": true,
       "config": {},
       "grants": []
@@ -561,7 +561,7 @@
     {
       "id": "agent:crush",
       "package": "io.rabiroute.agent.crush",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "enabled": true,
       "config": {},
       "grants": []
@@ -569,7 +569,7 @@
     {
       "id": "agent:amp",
       "package": "io.rabiroute.agent.amp",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "enabled": true,
       "config": {},
       "grants": []
@@ -577,7 +577,7 @@
     {
       "id": "agent:roo-code",
       "package": "io.rabiroute.agent.roo-code",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "enabled": true,
       "config": {},
       "grants": []
@@ -585,7 +585,7 @@
     {
       "id": "agent:kilo-code",
       "package": "io.rabiroute.agent.kilo-code",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "enabled": true,
       "config": {},
       "grants": []
@@ -593,7 +593,7 @@
     {
       "id": "agent:kiro",
       "package": "io.rabiroute.agent.kiro",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "enabled": true,
       "config": {},
       "grants": []
@@ -601,7 +601,7 @@
     {
       "id": "agent:zed",
       "package": "io.rabiroute.agent.zed",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "enabled": true,
       "config": {},
       "grants": []
@@ -609,7 +609,7 @@
     {
       "id": "agent:warp",
       "package": "io.rabiroute.agent.warp",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "enabled": true,
       "config": {},
       "grants": []

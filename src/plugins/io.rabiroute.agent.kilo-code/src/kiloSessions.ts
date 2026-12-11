@@ -100,16 +100,6 @@ export function parseKiloSessionListJson(stdout: string): KiloSessionRecord[] | 
   return records;
 }
 
-/** The session id `kilo session list` reports as most recently updated, if any. */
-export function latestKiloSessionId(records: readonly KiloSessionRecord[], sinceMs = 0): string {
-  let best: KiloSessionRecord | undefined;
-  for (const record of records) {
-    if (record.updatedAtMs < sinceMs) continue;
-    if (!best || record.updatedAtMs > best.updatedAtMs) best = record;
-  }
-  return best?.sessionId ?? "";
-}
-
 /** Same normalization rule the shared scan layer uses for comparable paths. */
 export function normalizeKiloPath(value: string | undefined): string {
   const trimmed = value?.trim() ?? "";
@@ -143,24 +133,14 @@ export function toKiloScanSessions(
 }
 
 export type KiloSessionTarget =
-  | Readonly<{ mode: "resume"; sessionId: string; workspace: string; reason: "id" | "name" }>
-  | Readonly<{ mode: "create"; reason: "no-id" | "stale-id" }>
+  | Readonly<{ mode: "resume"; sessionId: string; workspace: string; reason: "id" | "id-unverified" | "name" }>
+  | Readonly<{ mode: "create"; reason: "no-id" }>
   | Readonly<{ mode: "ambiguous"; reason: "duplicate-latest"; candidates: readonly string[] }>;
 
 /**
- * Owner-first resolution of one delivery target, kept pure so every branch is
- * testable without a CLI.
- *
- * Order (matching the shared Agent P0 contract):
- * 1. A saved full session id that still exists in `kilo session list` wins outright.
- *    `kilo run --session <unknown>` exits with "Session not found", so the id must
- *    be confirmed here first; the saved name, the row title and the row directory
- *    can never invalidate a live id.
- * 2. An id that no longer exists falls back to the explicitly saved name plus the
- *    normalized workspace. The newest readable `updated` wins; a tie is reported
- *    as ambiguous instead of picking by array order.
- * 3. Zero matches (or no saved id at all) means create — the caller owns that
- *    idempotent commit point, never a scan.
+ * The bounded list supplies the saved session's working directory. The CLI
+ * attempts the original ID even if the list omits it. A name may be resolved
+ * or created only when no ID was supplied.
  */
 export function resolveKiloSessionTarget(input: Readonly<{
   savedId?: string;
@@ -173,12 +153,13 @@ export function resolveKiloSessionTarget(input: Readonly<{
   if (savedId) {
     const exact = records.find(record => record.sessionId === savedId);
     if (exact) return { mode: "resume", sessionId: exact.sessionId, workspace: exact.workspace, reason: "id" };
+    return { mode: "resume", sessionId: savedId, workspace: input.workspace?.trim() ?? "", reason: "id-unverified" };
   }
 
   const wantedName = input.savedName?.trim() ?? "";
   const wantedWorkspace = normalizeKiloPath(input.workspace);
   if (!wantedName) {
-    return savedId ? { mode: "create", reason: "stale-id" } : { mode: "create", reason: "no-id" };
+    return { mode: "create", reason: "no-id" };
   }
 
   const byName = records.filter(record => {
@@ -186,7 +167,7 @@ export function resolveKiloSessionTarget(input: Readonly<{
     if (wantedWorkspace && normalizeKiloPath(record.workspace) !== wantedWorkspace) return false;
     return true;
   });
-  if (byName.length === 0) return savedId ? { mode: "create", reason: "stale-id" } : { mode: "create", reason: "no-id" };
+  if (byName.length === 0) return { mode: "create", reason: "no-id" };
 
   const newestFirst = [...byName].sort((left, right) => right.updatedAtMs - left.updatedAtMs);
   const newest = newestFirst[0];

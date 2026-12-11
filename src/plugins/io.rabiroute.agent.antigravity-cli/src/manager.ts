@@ -6,6 +6,7 @@ import { scanAntigravityCli } from "./discovery.js";
 import { antigravityModelIdPattern } from "./models.js";
 import { createModelCatalogCache } from "./modelCatalogCache.js";
 import { createWorkbenchTextOperations } from "./workbenchText.js";
+import { createAntigravityCliSessionOperations } from "./sessions.js";
 import { commonManagerOperations, createAgentScanOperations, type AgentOperationInvoker, type AgentOwnedManager } from "@rabiroute/host-api/agentAdapters/managerNativeOperations";
 import type { ApiOperationDefinition } from "@rabiroute/host-api/manager/apiOperationContract";
 import type { AgentManagerHostPorts, AgentManagerImplementationOptions } from "@rabiroute/host-api/manager/agentManagerHostPorts";
@@ -62,6 +63,7 @@ export function createManager(options: AgentManagerImplementationOptions, descri
     dispose: () => catalog.drain(),
     operations: {
       ...commonManagerOperations(options, descriptor, signal),
+      ...createAntigravityCliSessionOperations(signal, () => options.host.readOnly()),
       ...createWorkbenchTextOperations(catalog),
       async scan(_payload, invocation) {
         invocation?.assertCurrent?.();

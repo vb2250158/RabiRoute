@@ -5,6 +5,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { stopChildProcessTree } from "@rabiroute/host-api/runtime/windowsProcessTree";
+import type { NativeThreadMessageEntry } from "@rabiroute/host-api/agentAdapters/managerNativeOperations";
 
 export const agentType = "minimaxCode";
 export const label = "MiniMax Code";
@@ -81,57 +82,70 @@ async function stop(child: ReturnType<typeof launchMcode>): Promise<void> {
 
 export type NativeSession = { sessionId: string; cwd: string; title?: string; updatedAt?: string };
 
-export async function listMcodeSessions(launch: Launch, callerSignal?: AbortSignal): Promise<{
-  version?: string; sessions: NativeSession[]; hasMore: boolean;
-}> {
+type Init = {
+  protocolVersion?: number;
+  agentInfo?: { version?: string };
+  agentCapabilities?: { loadSession?: boolean; sessionCapabilities?: { list?: object } };
+};
+type Notification = {
+  method?: string;
+  params?: { sessionId?: string; update?: {
+    sessionUpdate?: string; messageId?: string; content?: { type?: string; text?: string };
+  } };
+};
+type Request = <T>(method: string, params: object) => Promise<T>;
+
+async function withMcodeAcp<T>(
+  launch: Launch, callerSignal: AbortSignal | undefined, cwd: string,
+  read: (init: Init, request: Request) => Promise<T>, onNotification?: (message: Notification) => void
+): Promise<T> {
   const timeout = AbortSignal.timeout(75_000);
   const signal = callerSignal ? AbortSignal.any([callerSignal, timeout]) : timeout;
   signal.throwIfAborted();
-  const child = launchMcode(launch, os.homedir(), ["acp"], { ...process.env, MCODE_OFFLINE: "1" });
+  const child = launchMcode(launch, cwd, ["acp"], { ...process.env, MCODE_OFFLINE: "1" });
   child.stderr.resume();
   const lines = createInterface({ input: child.stdout });
   const closed = new Promise<void>(resolve => child.once("close", () => resolve()));
-  let version: string | undefined;
-  try {
-    return await new Promise((resolve, reject) => {
-      const abort = () => reject(new Error(version
-        ? "MiniMax Code 已启动，但未及时返回会话列表。请刷新会话。"
-        : "MiniMax Code 未及时启动会话发现接口。请刷新会话。"));
-      signal.addEventListener("abort", abort, { once: true });
-      void closed.then(() => {
-        signal.removeEventListener("abort", abort);
-        reject(new Error("MiniMax Code 提前关闭了会话发现接口。"));
-      });
-      child.once("error", () => reject(new Error("MiniMax Code 无法启动。请检查 Node.js 和 mcode 的安装。")));
-      child.stdin.on("error", () => reject(new Error("MiniMax Code 会话发现接口无法接收请求。")));
-      const request = (id: number, method: string, params: object) =>
-        child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
-      lines.on("line", (line) => {
-        let message;
-        try { message = JSON.parse(line); } catch { return; }
-        if (message?.id !== 1 && message?.id !== 2) return;
-        if (message.error) {
-          return reject(message.error.code === -32000 && /authentication required/i.test(message.error.message ?? "")
-            ? loginRequired()
-            : new Error("MiniMax Code 拒绝读取会话。请检查当前 CLI 版本和登录状态。"));
-        }
-        if (message.id === 1) {
-          if (message.result?.protocolVersion !== 1 || !message.result?.agentCapabilities?.sessionCapabilities?.list) {
-            return reject(new Error("此 MiniMax Code 版本未提供会话列表。请更新官方 mcode。"));
-          }
-          version = typeof message.result.agentInfo?.version === "string" ? message.result.agentInfo.version : undefined;
-          request(2, "session/list", {});
-          return;
-        }
-        if (!Array.isArray(message.result?.sessions)) return reject(new Error("MiniMax Code 返回了无法识别的会话列表。"));
-        const sessions = message.result.sessions.filter((row: Partial<NativeSession> | undefined): row is NativeSession =>
-          typeof row?.sessionId === "string" && !!row.sessionId && typeof row.cwd === "string" && path.isAbsolute(row.cwd));
-        resolve({ version, sessions, hasMore: !!message.result.nextCursor });
-      });
-      if (signal.aborted) abort();
-      else request(1, "initialize", { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: "RabiRoute", version: "1.0.0" } });
+  let sequence = 0;
+  let disconnected: Error | undefined;
+  let pending: { id: number; resolve(result: unknown): void; reject(error: Error): void } | undefined;
+  const fail = (error: Error) => { disconnected ??= error; pending?.reject(disconnected); pending = undefined; };
+  const abort = () => fail(new Error("MiniMax Code 未及时返回会话数据。请刷新会话。"));
+  signal.addEventListener("abort", abort, { once: true });
+  child.once("error", () => fail(new Error("MiniMax Code 无法启动。请检查 Node.js 和 mcode 的安装。")));
+  child.stdin.on("error", () => fail(new Error("MiniMax Code 会话接口无法接收请求。")));
+  child.once("close", () => fail(new Error("MiniMax Code 提前关闭了会话接口。")));
+  const write = (value: object) => child.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...value }) + "\n");
+  lines.on("line", line => {
+    let message;
+    try { message = JSON.parse(line); } catch { return; }
+    if (message?.method) {
+      if (message.id !== undefined) write({ id: message.id, error: { code: -32601, message: "Unsupported read-only client method" } });
+      else onNotification?.(message);
+      return;
+    }
+    if (!pending || message?.id !== pending.id) return;
+    const current = pending;
+    pending = undefined;
+    if (message.error) current.reject(message.error.code === -32000 && /authentication required/i.test(message.error.message ?? "")
+      ? loginRequired() : new Error("MiniMax Code 拒绝读取会话。请检查原会话和登录状态。"));
+    else current.resolve(message.result);
+  });
+  function request<Result>(method: string, params: object): Promise<Result> {
+    signal.throwIfAborted();
+    if (disconnected) return Promise.reject(disconnected);
+    return new Promise((resolve, reject) => {
+      const id = ++sequence;
+      pending = { id, resolve: result => resolve(result as Result), reject };
+      write({ id, method, params });
     });
+  }
+  try {
+    const init = await request<Init>("initialize", { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: "RabiRoute", version: "1.0.0" } });
+    if (init?.protocolVersion !== 1) throw new Error("MiniMax Code 未使用 ACP 1。请更新官方 mcode。");
+    return await read(init, request);
   } finally {
+    signal.removeEventListener("abort", abort);
     lines.close();
     child.stdin.end();
     await Promise.race([closed, delay(750, undefined, { ref: false })]);
@@ -145,7 +159,59 @@ export async function listMcodeSessions(launch: Launch, callerSignal?: AbortSign
   }
 }
 
-export type Turn = { workspace: string; sessionId: string; prompt: string; signal?: AbortSignal };
+export async function listMcodeSessions(launch: Launch, signal?: AbortSignal, allPages = false): Promise<{
+  version?: string; sessions: NativeSession[]; hasMore: boolean;
+}> {
+  return withMcodeAcp(launch, signal, os.homedir(), async (init, request) => {
+    if (!init.agentCapabilities?.sessionCapabilities?.list) throw new Error("此 MiniMax Code 版本未提供会话列表。请更新官方 mcode。");
+    const sessions = new Map<string, NativeSession>();
+    const cursors = new Set<string>();
+    let cursor: string | undefined;
+    do {
+      const page = await request<{ sessions?: NativeSession[]; nextCursor?: string }>("session/list", cursor ? { cursor } : {});
+      if (!Array.isArray(page?.sessions)) throw new Error("MiniMax Code 返回了无法识别的会话列表。");
+      for (const row of page.sessions) {
+        if (typeof row?.sessionId === "string" && row.sessionId && typeof row.cwd === "string" && path.isAbsolute(row.cwd)) {
+          sessions.set(row.sessionId, row);
+        }
+      }
+      cursor = typeof page.nextCursor === "string" ? page.nextCursor : undefined;
+      if (cursor && cursors.has(cursor)) throw new Error("MiniMax Code 重复返回相同的会话列表游标。");
+      if (cursor) cursors.add(cursor);
+    } while (allPages && cursor);
+    return { version: init.agentInfo?.version, sessions: [...sessions.values()], hasMore: Boolean(cursor) };
+  });
+}
+
+export async function readMcodeHistory(
+  launch: Launch, session: Pick<NativeSession, "sessionId" | "cwd">, signal?: AbortSignal
+): Promise<NativeThreadMessageEntry[]> {
+  const { sessionId, cwd } = session;
+  const entries: NativeThreadMessageEntry[] = [];
+  let previousMessageId: string | undefined;
+  return withMcodeAcp(launch, signal, cwd, async (init, request) => {
+    if (!init.agentCapabilities?.loadSession) throw new Error("此 MiniMax Code 版本未提供会话历史。请更新官方 mcode。");
+    const loaded = await request<{ sessionId?: string }>("session/load", { sessionId, cwd, mcpServers: [] });
+    if (loaded?.sessionId && loaded.sessionId !== sessionId) throw new Error("MiniMax Code 返回了不同的会话。");
+    return entries;
+  }, message => {
+    if (message.method !== "session/update" || message.params?.sessionId !== sessionId) return;
+    const update = message.params.update;
+    if (update?.content?.type !== "text" || typeof update.content.text !== "string" || !update.content.text) return;
+    const role = update.sessionUpdate === "user_message_chunk" ? "user"
+      : update.sessionUpdate === "agent_message_chunk" ? "assistant" : undefined;
+    if (!role) return;
+    const previous = entries.at(-1);
+    if (previous?.record.role === role && previousMessageId === update.messageId) {
+      previous.record.content += update.content.text;
+    } else {
+      entries.push({ sequence: entries.length + 1, record: { type: "message", role, content: update.content.text } });
+      previousMessageId = update.messageId;
+    }
+  });
+}
+
+export type Turn = { workspace: string; sessionId: string; prompt: string; signal?: AbortSignal; beforeStart?(): void | Promise<void> };
 
 export function buildExecArguments(sessionId: string, workspace: string): string[] {
   return [
@@ -157,6 +223,8 @@ export function buildExecArguments(sessionId: string, workspace: string): string
 export async function runMcodeTurn(launch: Launch, turn: Turn): Promise<{ sessionId: string; turnId: string }> {
   if (!turn.sessionId.trim() || !path.isAbsolute(turn.workspace)) throw new Error("请选择 MiniMax Code 的完整会话和工作目录。");
   const signal = turn.signal ? AbortSignal.any([turn.signal, AbortSignal.timeout(600_000)]) : AbortSignal.timeout(600_000);
+  signal.throwIfAborted();
+  await turn.beforeStart?.();
   signal.throwIfAborted();
   const child = launchMcode(launch, turn.workspace, buildExecArguments(turn.sessionId, turn.workspace));
   let stdout = "";

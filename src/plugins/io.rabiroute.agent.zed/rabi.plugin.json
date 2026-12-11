@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "io.rabiroute.agent.zed",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "displayName": "Zed",
   "description": "为 Zed 的 Agent Panel 准备消息：写出 prompt 文件、放进剪贴板并打开编辑器，由你手动接力。Zed 是 ACP 客户端，不接受外部注入。",
   "icon": "mdi-code-braces",

@@ -11,4 +11,12 @@ export function createAgentOperations() { return { operations: { async deliver({
         }) { if (binding) {
             await notifyInstanceAgent("antigravity", binding, envelope, options);
             return;
-        } await notifyAntigravity(renderRabiDelivery(envelope)); } } }; }
+        }
+        const result = await notifyAntigravity(renderRabiDelivery(envelope));
+        if (result.record.status === "submitted") {
+            throw Object.assign(new Error("Antigravity 已提交请求，暂未在原会话确认收到。请先打开原会话核对，再决定是否重发。"), {
+                code: "AGENT_DELIVERY_UNCONFIRMED",
+                sessionId: result.thread.id
+            });
+        }
+    } } }; }

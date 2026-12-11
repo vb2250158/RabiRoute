@@ -82,7 +82,7 @@ test("保存的 ID 有效：续接该会话，并采用会话自己的目录", a
   assert.deepEqual(calls[0].options, { sessionId: "ses_target", cwd: "G:\\work\\real-project" });
 });
 
-test("ID 失效时按名称 + 工作目录取最新的一条", async () => {
+test("列表缺少已绑定 ID 时，仍由原生 CLI 对原 ID 作答", async () => {
   const rows = records([
     { id: "older", title: "日报", updated: 1_000 },
     { id: "newer", title: "日报", updated: 9_000 }
@@ -93,10 +93,10 @@ test("ID 失效时按名称 + 工作目录取最新的一条", async () => {
     deps
   });
   assert.equal(outcome.mode, "resume");
-  assert.equal(outcome.sessionId, "newer");
-  assert.equal(outcome.reason, "name");
-  assert.equal(outcome.sessionLookup, "ok");
-  assert.deepEqual(calls[0].options, { sessionId: "newer", cwd: "G:\\work\\app" });
+  assert.equal(outcome.sessionId, "ses_gone");
+  assert.equal(outcome.reason, "id-unverified");
+  assert.equal(outcome.sessionLookup, "degraded");
+  assert.deepEqual(calls.map(call => call.options), [{ sessionId: "ses_gone", cwd: "G:\\work\\app" }]);
 });
 
 test("最新时间并列：停下来要求填完整 ID，不按顺序猜", async () => {

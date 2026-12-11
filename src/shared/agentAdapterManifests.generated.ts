@@ -24,7 +24,14 @@ export const installedAgentAdapterManifests = [
       "name": "Amp CLI",
       "required": true
     },
-    "capabilities": {}
+    "capabilities": {
+      "sessionOperations": {
+        "workspace": "none"
+      },
+      "managedTasks": {
+        "agentThreads": true
+      }
+    }
   },
   {
     "type": "antigravity",
@@ -71,9 +78,16 @@ export const installedAgentAdapterManifests = [
     "maturity": "experimental",
     "transport": {
       "protocol": "http",
-      "mode": "astrbot-plugin"
+      "mode": "astrbot-chatui"
     },
-    "capabilities": {}
+    "capabilities": {
+      "sessionOperations": {
+        "workspace": "none"
+      },
+      "managedTasks": {
+        "agentThreads": true
+      }
+    }
   },
   {
     "type": "claudeCode",
@@ -97,7 +111,12 @@ export const installedAgentAdapterManifests = [
       "protocol": "process",
       "mode": "cline-cli-headless"
     },
-    "capabilities": {}
+    "capabilities": {
+      "sessionOperations": {},
+      "managedTasks": {
+        "agentThreads": true
+      }
+    }
   },
   {
     "type": "codebuddy",
@@ -145,7 +164,12 @@ export const installedAgentAdapterManifests = [
       "protocol": "process",
       "mode": "copilot-cli"
     },
-    "capabilities": {}
+    "capabilities": {
+      "sessionOperations": {},
+      "managedTasks": {
+        "agentThreads": true
+      }
+    }
   },
   {
     "type": "crush",
@@ -155,7 +179,12 @@ export const installedAgentAdapterManifests = [
       "protocol": "process",
       "mode": "crush-cli-non-interactive"
     },
-    "capabilities": {}
+    "capabilities": {
+      "managedTasks": {
+        "agentThreads": true
+      },
+      "sessionOperations": {}
+    }
   },
   {
     "type": "cursorCli",
@@ -165,7 +194,12 @@ export const installedAgentAdapterManifests = [
       "protocol": "process",
       "mode": "cursor-agent-cli"
     },
-    "capabilities": {}
+    "capabilities": {
+      "sessionOperations": {},
+      "managedTasks": {
+        "agentThreads": true
+      }
+    }
   },
   {
     "type": "deviceAgent",
@@ -197,7 +231,12 @@ export const installedAgentAdapterManifests = [
       "name": "豆包 CLI",
       "required": true
     },
-    "capabilities": {}
+    "capabilities": {
+      "sessionOperations": {},
+      "managedTasks": {
+        "agentThreads": true
+      }
+    }
   },
   {
     "type": "dsh",
@@ -234,7 +273,12 @@ export const installedAgentAdapterManifests = [
       "name": "Gemini CLI",
       "required": true
     },
-    "capabilities": {}
+    "capabilities": {
+      "sessionOperations": {},
+      "managedTasks": {
+        "agentThreads": true
+      }
+    }
   },
   {
     "type": "goose",
@@ -248,7 +292,12 @@ export const installedAgentAdapterManifests = [
       "name": "goose CLI",
       "required": true
     },
-    "capabilities": {}
+    "capabilities": {
+      "sessionOperations": {},
+      "managedTasks": {
+        "agentThreads": true
+      }
+    }
   },
   {
     "type": "grokBot",
@@ -294,7 +343,12 @@ export const installedAgentAdapterManifests = [
       "name": "Kilo Code CLI",
       "required": true
     },
-    "capabilities": {}
+    "capabilities": {
+      "sessionOperations": {},
+      "managedTasks": {
+        "agentThreads": true
+      }
+    }
   },
   {
     "type": "kimiCli",
@@ -308,7 +362,12 @@ export const installedAgentAdapterManifests = [
       "name": "Kimi Code CLI",
       "required": true
     },
-    "capabilities": {}
+    "capabilities": {
+      "managedTasks": {
+        "agentThreads": true
+      },
+      "sessionOperations": {}
+    }
   },
   {
     "type": "kiro",
@@ -322,7 +381,12 @@ export const installedAgentAdapterManifests = [
       "name": "Kiro CLI",
       "required": true
     },
-    "capabilities": {}
+    "capabilities": {
+      "managedTasks": {
+        "agentThreads": true
+      },
+      "sessionOperations": {}
+    }
   },
   {
     "type": "marvis",
@@ -360,7 +424,14 @@ export const installedAgentAdapterManifests = [
       "name": "OpenClaw Gateway",
       "required": true
     },
-    "capabilities": {}
+    "capabilities": {
+      "sessionOperations": {
+        "workspace": "none"
+      },
+      "managedTasks": {
+        "agentThreads": true
+      }
+    }
   },
   {
     "type": "opencode",
@@ -384,7 +455,14 @@ export const installedAgentAdapterManifests = [
       "name": "OpenHands Agent Server",
       "required": true
     },
-    "capabilities": {}
+    "capabilities": {
+      "sessionOperations": {
+        "workspace": "none"
+      },
+      "managedTasks": {
+        "agentThreads": true
+      }
+    }
   },
   {
     "type": "qoder",
@@ -394,7 +472,12 @@ export const installedAgentAdapterManifests = [
       "protocol": "process",
       "mode": "qoder-cli"
     },
-    "capabilities": {}
+    "capabilities": {
+      "managedTasks": {
+        "agentThreads": true
+      },
+      "sessionOperations": {}
+    }
   },
   {
     "type": "qwenCode",
@@ -408,7 +491,12 @@ export const installedAgentAdapterManifests = [
       "name": "Qwen Code",
       "required": true
     },
-    "capabilities": {}
+    "capabilities": {
+      "sessionOperations": {},
+      "managedTasks": {
+        "agentThreads": true
+      }
+    }
   },
   {
     "type": "rooCode",
@@ -418,7 +506,12 @@ export const installedAgentAdapterManifests = [
       "protocol": "process",
       "mode": "roo-code-cli-print"
     },
-    "capabilities": {}
+    "capabilities": {
+      "sessionOperations": {},
+      "managedTasks": {
+        "agentThreads": true
+      }
+    }
   },
   {
     "type": "trae",
@@ -428,7 +521,12 @@ export const installedAgentAdapterManifests = [
       "protocol": "process",
       "mode": "traecode-cli-exec"
     },
-    "capabilities": {}
+    "capabilities": {
+      "sessionOperations": {},
+      "managedTasks": {
+        "agentThreads": true
+      }
+    }
   },
   {
     "type": "voice-assistant",
@@ -454,22 +552,45 @@ export const installedAgentAdapterManifests = [
   {
     "type": "warp",
     "label": "Warp",
-    "maturity": "stub",
+    "maturity": "experimental",
     "transport": {
       "protocol": "manual",
       "mode": "open-or-copy"
     },
-    "capabilities": {}
+    "capabilities": {
+      "managedTasks": {
+        "agentThreads": true
+      },
+      "sessionOperations": {
+        "workspace": "none"
+      },
+      "agentServices": {
+        "listSessions": true,
+        "readMessageHistory": true,
+        "viewSubagents": true
+      }
+    }
   },
   {
     "type": "windsurf",
     "label": "Windsurf",
-    "maturity": "stub",
+    "maturity": "experimental",
     "transport": {
       "protocol": "manual",
       "mode": "open-or-copy"
     },
-    "capabilities": {}
+    "capabilities": {
+      "managedTasks": {
+        "agentThreads": true
+      },
+      "sessionOperations": {
+        "workspace": "none"
+      },
+      "agentServices": {
+        "listSessions": true,
+        "readMessageHistory": true
+      }
+    }
   },
   {
     "type": "workbuddy",
@@ -500,11 +621,23 @@ export const installedAgentAdapterManifests = [
   {
     "type": "zed",
     "label": "Zed",
-    "maturity": "stub",
+    "maturity": "experimental",
     "transport": {
       "protocol": "manual",
       "mode": "open-or-copy"
     },
-    "capabilities": {}
+    "capabilities": {
+      "managedTasks": {
+        "agentThreads": true
+      },
+      "sessionOperations": {
+        "workspace": "none"
+      },
+      "agentServices": {
+        "listSessions": true,
+        "readMessageHistory": true,
+        "viewSubagents": true
+      }
+    }
   }
 ] as const;

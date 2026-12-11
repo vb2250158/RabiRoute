@@ -9,6 +9,7 @@ import { projectDirectoryLayout } from "../shared/projectDirectoryLayout.js";
 export interface MessageProcessingBoardPersistence {
   read(): unknown;
   write(state: unknown): void;
+  flush?(): Promise<void>;
 }
 
 export type MessageProcessingBoardSnapshotWriter = (statePath: string, state: unknown) => Promise<void>;

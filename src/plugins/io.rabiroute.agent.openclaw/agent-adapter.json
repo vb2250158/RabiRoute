@@ -1,6 +1,7 @@
 {
   "type": "openclaw",
   "capability": "agent.adapter.openclaw@1",
+  "agentServices": { "listSessions": true, "readMessageHistory": true, "sendMessages": true },
   "initializationModes": { "gateway": "independent" },
   "manifest": {
     "type": "openclaw",
@@ -14,7 +15,7 @@
       "name": "OpenClaw Gateway",
       "required": true
     },
-    "capabilities": {}
+    "capabilities": { "sessionOperations": { "workspace": "none" }, "managedTasks": { "agentThreads": true } }
   },
   "sessionBinding": {
     "sessionId": "openclawSessionId",

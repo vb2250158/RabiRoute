@@ -13,12 +13,13 @@
 | 链路 | 事实（2026-12 核实） | 在本包里的角色 |
 | --- | --- | --- |
 | Trae IDE（桌面 IDE） | 没有文档化的 headless / CLI / 会话注入入口；SOLO 等能力都在图形界面内 | **只看入口**：提供「打开 Trae IDE」，不接收消息、不宣称注入 |
-| TraeCode CLI 2.0（`traecli`） | 官方终端编码 Agent，有 `exec` 非交互模式、`--json` JSONL 事件流、`-C` 工作目录、`login status`；`resume`/`fork` 只恢复 TUI 会话 | **唯一真实 owner**：每次投递启动一个 `traecli exec` 子进程 |
+| TraeCode CLI 2.0（`traecli`） | 官方终端编码 Agent，提供 `exec`、`login status` 和 `acp serve` | Route 独立任务用 `exec`，Agent 会话通过 ACP 读取和续接原会话 |
 | 开源 `trae-agent`（Python，命令 `trae-cli`） | 独立的开源研究型 Agent，自带 `run`/`interactive`/`show-config`/`tools`，需要自备模型 API key，没有会话续投 | **不在本包内**：需要时另建适配器，本包不把它当回退路径 |
 
 依据：
 
 - 命令行参数（子命令、`exec` 选项、`resume`/`fork`）：<https://docs.trae.cn/cli_command-line-parameters>
+- Agent 会话使用的 ACP 入口：<https://docs.trae.cn/cli_agent-client-protocol>
 - 安装、登录、`login status`、Windows 建议：<https://docs.trae.cn/cli_get-started-with-trae-cli-2>
 - 环境变量 `TRAE_HOME`、`TRAECLI_PERSONAL_ACCESS_TOKEN`、`TRAECLI_HOST`：<https://docs.trae.cn/cli_environment-variables>
 - 配置文件 `~/.trae/traecli.toml`、项目信任：<https://docs.trae.cn/cli_config-file>
@@ -29,9 +30,9 @@
 
 | 要求 | 真源 | 验收证据 | 禁止替代 |
 | --- | --- | --- | --- |
-| 消息由同一条路径执行 | Manager/Gateway 启动 `traecli exec --json`，提示词只走 stdin | 回执账本（`data/trae-receipts.jsonl`）记录 argv、cwd、退出码、stdout/stderr 摘要 | 不切换 ACP、不启动第二 Runtime、不改投 IDE |
+| Route 执行独立任务 | Manager/Gateway 启动 `traecli exec --json`，提示词走 stdin | 回执账本（`data/trae-receipts.jsonl`）记录 argv、cwd、退出码、stdout/stderr 摘要 | 不改投 IDE |
 | 工作目录由 Route 决定 | `traeCwd` → `TRAECLI` 的 `-C` | 回执里记录实际 cwd；目录不存在时 fail closed | 不静默改用进程目录 |
-| 没有会话绑定 | `agent-adapter.json` 的 `sessionBinding: {}`，扫描 `sessions: []` | 卡片显示「该 Agent 没有可绑定的会话」 | 不渲染会话下拉、不伪造会话 ID |
+| Agent 会话 | `traecli acp serve` 的会话列表、历史和发送接口 | 握手确认本机支持列表和加载，发送使用原生会话 ID | 不以 `exec` 替代原会话 |
 | 安装/登录只读展示 | `traecli -V`、`current_version`、`traecli login status` | `/api/agent/trae-status` 与扫描回执 | 不代为安装、不代为登录、不写用户级环境变量 |
 | IDE 只是查看入口 | `POST /api/agent/trae-open-ide` 只启动应用 | 卡片提示「消息不会进入 IDE」 | 不宣称 IDE 线程注入 |
 
@@ -42,7 +43,7 @@ owner / lifecycle：
 | TraeCode CLI 进程 | 本包每次投递启动、本次投递回收 | 用 Route 指定的 cwd / profile / model 启动一次 `exec` | 不常驻、不复用进程、不在超时后重投 |
 | Trae 账号与配置 | 用户 | 只读 `login status` 与 `traecli.toml` | 不写凭据、不改 `traecli.toml` |
 | Trae IDE | 用户 | 打开它 | 不注入消息、不改启动参数 |
-| 会话 | 不存在（`exec` 无 `--resume`） | —— | 不声明会话能力、不保存会话 ID |
+| Agent 会话 | TRAE CLI 的 ACP 会话服务 | 按原生 ID 读取历史、发送消息 | 不把发送改成新会话 |
 
 ## 配置字段
 
@@ -68,7 +69,7 @@ stdin ← 渲染后的 Rabi 消息（UTF-8）
 - 提示词**从不**进入命令行：`exec` 在省略 `PROMPT` 时读 stdin，因此不受 Windows 命令行长度与 cmd.exe 引号规则影响。
 - 每次投递写 `data/trae-prompts/<id>.txt`（原始提示词）与 `data/trae-receipts.jsonl`（一次投递一条回执），并上报 Agent state。
 - 超时（默认 15 分钟，`TRAE_CLI_TIMEOUT_MS` 可覆盖）终止该次进程树并报错；同一提示词文件可复用，但不会自动重投。
-- 非零退出码按「owner 已拒绝/失败」处理，错误里带 stderr 摘要与退出码。
+- 执行失败保留退出码或原生 JSONL 错误。CLI 退出 0 且没有可识别事件时标记为结果待确认，可从本次回执核对。
 - 适配器不默认注入 `-y/--yolo`、`--dangerously-bypass-*` 等放宽权限的参数；审批与沙箱由 `traecli.toml` 的 `approval_policy` / `default_permissions` 或用户显式追加的参数决定。
 
 ## 安装与登录
@@ -88,7 +89,7 @@ stdin ← 渲染后的 Rabi 消息（UTF-8）
 | 无可执行文件 | 投递报「TraeCode CLI failed to start」 | 检查 `traeBin` / PATH |
 | 工作目录不存在 | 投递前报目录不存在 | 重新选择工作目录 |
 | 超时 | 报超时并已终止进程树 | 收窄任务或调 `TRAE_CLI_TIMEOUT_MS` |
-| 会话不存在 | 不适用：本端没有会话概念 | 不要尝试绑定会话 ID |
+| 会话不存在 | 当前 ACP 会话目录没有原生 ID | 刷新并重新选择目标 |
 | 配置错误 | `TRAE_CLI_ARGS` 不是 JSON 字符串数组 | 按卡片提示修正 |
 
 状态与证据：`/api/agent/trae-status`（只读）、`/api/agent-adapters/scan/trae`（只读扫描）、`data/trae-receipts.jsonl`（投递回执）。
@@ -101,14 +102,14 @@ stdin ← 渲染后的 Rabi 消息（UTF-8）
 - `installCandidates`：可执行文件候选、安装文档与下载页
 - `auth`：登录状态及依据（`login-status` / `pat-env` / `none`）
 - `projects`：`traecli.toml` 里的 `[projects."…"]`、Route 工作目录
-- `sessions`：**恒为空**——本端没有可绑定会话
+- Route 扫描的 `sessions` 为空。Agent 会话从 TRAE CLI 原生 ACP 独立加载。
 - `warnings`：一次性执行、无 `--resume`、IDE 只是查看入口、未端到端验证等
 - `trae`：CLI/IDE/auth/能力/路径/安装命令的结构化明细，供本包卡片使用
 
 ## 已知缺口（保持 experimental 的原因）
 
 1. 本机没有安装 TraeCode CLI，也没有可用账号，**未完成真实端到端烟测**（扫描、保存、两条消息投递、失败诊断）。
-2. `exec` 没有 `--resume`，无法验证「同一会话连续投递」；本包因此不声明会话能力。
+2. Agent 会话需要所装版本声明 ACP 会话列表和加载能力。真实账号续接需在对应 CLI 安装上验收。
 3. Windows 原生版本官方建议优先用 WSL2，首次启动需要在界面完成沙箱初始化；这两步本包不代做。
 4. `exec --json` 的事件结构官方未给字段级 schema，本包只做保守解析（计行、抽取错误文本），最终答复不依赖事件字段。
 

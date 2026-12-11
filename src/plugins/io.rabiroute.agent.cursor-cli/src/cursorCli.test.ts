@@ -10,7 +10,7 @@ const sourceRoot = fileURLToPath(new URL("../../../", import.meta.url));
 
 const CHAT_ID = "e964d630-93fb-4c35-86ce-31b7c0772022";
 
-async function deliveryFixture(t: test.TestContext, options: { mode?: "ok" | "not-logged-in" } = {}) {
+async function deliveryFixture(t: test.TestContext, options: { mode?: "ok" | "not-logged-in" | "session-not-found"; chatId?: string } = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "rabi-cursor-delivery-"));
   t.after(async () => {
     assert.equal(path.dirname(root), path.resolve(os.tmpdir()));
@@ -32,6 +32,9 @@ if(argv.includes('create-chat')){
   setTimeout(()=>process.exit(0),50);
 }else if(${JSON.stringify(options.mode ?? "ok")}==='not-logged-in'){
   process.stderr.write("Error: Authentication required. Please run 'agent login' first, or set CURSOR_API_KEY environment variable.\\n");
+  process.exit(1);
+}else if(${JSON.stringify(options.mode ?? "ok")}==='session-not-found'){
+  process.stderr.write("Error: Chat session not found.\\n");
   process.exit(1);
 }else{
   process.stdout.write(JSON.stringify({type:'result',subtype:'success',result:'RabiRoute injection OK'})+'\\n');
@@ -76,7 +79,7 @@ await fs.writeFile(${JSON.stringify(resultFile)}, JSON.stringify(outcomes));
       CURSOR_CLI_BIN: wrapper,
       CURSOR_CWD: project,
       CURSOR_THREAD_NAME: "Rabi",
-      CURSOR_CHAT_ID: "",
+      CURSOR_CHAT_ID: options.chatId ?? "",
       CURSOR_CLI_ARGS: "",
       CURSOR_CLI_TIMEOUT_MS: "15000",
       CURSOR_CLI_CHAT_TIMEOUT_MS: "15000",
@@ -137,4 +140,11 @@ test("未登录时投递失败被归类为 not-logged-in，并保留 CLI 原文"
   }
   const outputPath = path.join(fixture.dataDir, "cursor-output.jsonl");
   assert.equal(await fs.stat(outputPath).then(() => true, () => false), false, "a rejected turn must not produce a success record");
+});
+
+test("原会话失效时保留精确目标，不新建或重投", async t => {
+  const fixture = await deliveryFixture(t, { mode: "session-not-found", chatId: CHAT_ID });
+  assert.deepEqual(fixture.outcomes.map(item => item.code), ["session-not-found", "session-not-found"]);
+  assert.equal(fixture.calls.length, 2, "one native call per submitted delivery");
+  assert.ok(fixture.calls.every(call => call.argv.includes(`--resume=${CHAT_ID}`) && !call.argv.includes("create-chat")));
 });
