@@ -216,14 +216,17 @@ test("roles and voice assistant share one connected services entry alongside Wor
     const voice = pair({ id: "voice-assistant", owner: voiceOwner, routeId: "global.voice-assistant", label: "语音助手", icon: "mdi-microphone-message", slot: "utility", order: 51 });
     const groups = buildWebNavigation([
       ...voice,
+      ...pair({ id: "history", owner: builtinOwner("persona"), routeId: "role.message-history", label: "消息记录", icon: "mdi-message-text-outline", slot: "route-primary", order: 35 }),
       ...pair({ id: "overview", owner: builtinOwner("core"), routeId: "route.overview", label: "角色列表", icon: "mdi-view-dashboard-outline", slot: "utility", order: 40 }),
       ...pair({ id: "workbench", owner: workbenchOwner, routeId: "global.video", label: "工作台", icon: "mdi-view-dashboard-outline", slot: "utility", order: 51 })
     ], "");
     assert.deepEqual(groups.utility, []);
-    assert.deepEqual(groups.interconnection.map(item => [item.title, item.to]), [
-      ["角色服务", "/overview"],
-      ["工作台", "/workbench"]
+    assert.deepEqual(groups.interconnection.map(item => item.routeId), [
+      "route.overview",
+      "role.message-history",
+      "global.video"
     ]);
+    assert.equal(groups.interconnection[0].title, "角色服务");
     assert.deepEqual(buildWebNavigation(voice, "").interconnection.map(item => item.to), ["/voice-assistant"]);
   } finally {
     disposeWorkbench();

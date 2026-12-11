@@ -128,7 +128,7 @@ function parseNavigationContribution(value: unknown, sequence: number): Navigati
     icon,
     routeId,
     slot,
-    order,
+    order: routeId === roleList.routeId ? 32 : order,
     sequence
   };
 }
