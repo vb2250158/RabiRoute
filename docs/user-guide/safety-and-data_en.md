@@ -28,7 +28,7 @@ Desktop file-read approval does not permit sending that file to a group. QQ text
 
 There is no generic persistent Action Queue for approving external actions item by item in WebGUI. The Plans page shows Approved after saving approval feedback and changes to Analyzing only after confirmed delivery. These markers track submission and delivery, not authorization of every question or option, Outbox delivery, or automatic implementation. Guidance does not change status. `draft` is an output and audit result, not a complete pending-approval center.
 
-![Message Adapters separating message inputs and the handler for the current Route](../../assets/screenshots/webgui-adapters-en.png)
+![Message connectors separating message inputs and the handler for the current Route](../../assets/screenshots/webgui-adapters-en.png)
 
 Input and reply permissions belong to the current Route's adapter settings. Expand the relevant adapter to check output types and allowed file roots, then use **Save configuration** to apply changes.
 

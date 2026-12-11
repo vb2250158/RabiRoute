@@ -6,11 +6,11 @@ English | <a href="./README_zh.md">简体中文</a> | <a href="./README_ja.md">�
 
 # RabiRoute
 
-![RabiRoute connects agent conversations, computers and model services](assets/rabiroute-hero-connections.webp)
+![RabiRoute connects Agent conversations, computers and model services](assets/rabiroute-hero-connections.webp)
 
 <h2 align="center">Let Agents connect everything around us.</h2>
 
-<p align="center">A self-hosted hub that connects the agents, computers and model services you already use.</p>
+<p align="center">A self-hosted hub that connects the Agents, computers and model services you already use.</p>
 
 <p align="center">
   <a href="https://github.com/vb2250158/RabiRoute/commits/main"><img alt="Last commit" src="https://img.shields.io/github/last-commit/vb2250158/RabiRoute?color=19bfc1"></a>
@@ -29,10 +29,10 @@ Send “continue checking the build” from your phone, and RabiRoute delivers i
 Use one Windows PC and an existing Codex Desktop task. The delivery test works without a chat account.
 
 1. Download the Windows x64 setup `*.exe` from the [latest release](https://github.com/vb2250158/RabiRoute/releases/latest). Launch RabiRoute from Start and open the WebGUI from its tray menu.
-2. Select or create a local role. Under **Role settings → Message connectors**, add a message route if prompted. Add Codex, select the existing task and its workspace, set Codex as the primary agent, and save.
+2. Select or create a local role. Under **Role settings → Message connectors**, add a message route if prompted. Choose **Add Agent**, select Codex and its existing task, verify the working directory, set Codex as the **Primary Agent**, and save.
 3. Keep Codex Desktop open. Under **Channel check**, choose **Delivery test** on the Codex node. **Delivery is working when the same test ID appears in the original Codex conversation.**
 
-[First delivery and troubleshooting](docs/user-guide/first-route_en.md) · [Run from source](docs/getting-started_en.md) · [Ask an agent to install or update RabiRoute](INSTALL_en.md)
+[First delivery and troubleshooting](docs/user-guide/first-route_en.md) · [Run from source](docs/getting-started_en.md) · [Ask an Agent to install or update RabiRoute](INSTALL_en.md)
 
 ## What you can do
 
@@ -49,7 +49,7 @@ The repository version is `0.15.195`. Check the release page for the version of 
 
 - **Chat platforms and Agent hosts.** The project has verified the QQ (NapCat / OneBot) to Codex Desktop path. Check each integration’s maturity and setup requirements for other platforms and hosts. [Capability matrix](docs/current-capabilities_en.md) · [Agent compatibility list](https://rabiroute.cottongame.com/#agents)
 - **Other devices.** Available actions depend on the host platform and connected services. [Linux, mobile and wearable clients](apps/README_en.md)
-- **Develop an extension.** RabiRoute routes messages and records delivery. The selected agent host runs the task and manages tool permissions. Plugins expose operations to agents through HTTP, CLI and MCP. [API reference](docs/api-reference_en.md) · [Architecture](docs/architecture_en.md) · [Contributing](CONTRIBUTING.md)
+- **Develop an extension.** RabiRoute routes messages and records delivery. The selected Agent host runs the task and manages tool permissions. Plugins expose operations to Agents through HTTP, CLI and MCP. [API reference](docs/api-reference_en.md) · [Architecture](docs/architecture_en.md) · [Contributing](CONTRIBUTING.md)
 
 [User guide](docs/user-guide/README_en.md) · [Documentation index](docs/README_en.md) · [Changelog](版本更新日志_en.md)
 
@@ -64,7 +64,7 @@ These examples use fictional data and a Chinese-language interface. Select an im
 
 #### Role settings
 
-Choose which messages or scheduled events a role receives and bind it to an agent, workspace and task. Send a delivery test to check where the message lands.
+Choose which messages or scheduled events a role receives and bind it to an Agent, workspace and task. Send a delivery test to check where the message lands.
 
 [Configure a role and its rules](docs/user-guide/personas-and-rules_en.md) · [How it works](assets/feature-guide/role-settings-en.svg)
 
@@ -102,7 +102,7 @@ Speak into the microphone, send the transcript to the selected chat model and he
 
 #### Workbench
 
-Connect assets, prompts and generation steps on a canvas, then preview the output in the project. Commands, agent tasks and human review can be part of the same workflow.
+Connect assets, prompts and generation steps on a canvas, then preview the output in the project. Commands, Agent tasks and human review can be part of the same workflow.
 
 [Build and run a Workbench canvas](docs/workbench-canvas_en.md) · [How it works](assets/feature-guide/workbench-en.svg)
 
@@ -118,7 +118,7 @@ Search a keyword across messages, plans and searchable sessions, then follow a m
 
 #### Device control
 
-See which machines are online and start manual control. An agent can find a device by name or tag and use the terminal, file or desktop operations that host supports.
+See which machines are online and start manual control. An Agent can find a device by name or tag and use the terminal, file or desktop operations that host supports.
 
 [Select a device, start control and review its history](docs/user-guide/computer-control_en.md) · [How it works](assets/feature-guide/devices-en.svg)
 

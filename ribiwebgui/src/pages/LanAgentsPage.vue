@@ -15,7 +15,7 @@ import { useGatewayStore } from "../stores/gatewayStore";
 import { useI18n } from "../i18n/index";
 import { lanAgentTaskMessage, lanAgentTaskStatus, recentTaskCopy } from "../i18n/lanAgentTasks";
 
-const { locale } = useI18n();
+const { locale, t } = useI18n();
 const taskCopy = computed(() => recentTaskCopy[locale.value]);
 const gatewayStore = useGatewayStore();
 const route = useRoute();
@@ -329,11 +329,11 @@ onBeforeUnmount(() => { refreshController?.abort(); });
               <v-expansion-panel-title>{{ agent.name }}</v-expansion-panel-title>
               <v-expansion-panel-text>
                 <InstanceAgentSettings v-if="!instance.local || ['codex-desktop', 'dsh'].includes(agent.provider)" :instance="instance" :agent="agent" @saved="refresh" />
-                <v-btn v-for="route in agentRoutes(instance, agent.agentId, agent.routeId)" :key="route.id" class="mt-3 mr-2" :to="routeScopedAdaptersPath(route.id)">{{ route.routeName || route.id }}：路由与智能体设置</v-btn>
+                <v-btn v-for="route in agentRoutes(instance, agent.agentId, agent.routeId)" :key="route.id" class="mt-3 mr-2 text-none" :to="routeScopedAdaptersPath(route.id)" data-no-i18n>{{ route.routeName || route.id }}{{ locale === 'en' ? ': ' : '：' }}{{ t('路由与 Agent 设置') }}</v-btn>
               </v-expansion-panel-text>
             </v-expansion-panel>
           </v-expansion-panels>
-          <p v-if="!instance.agents.length" class="text-body-2 my-3">{{ instance.local ? '此实例还没有智能体。' : '按每次请求的 Agent 类型和完整会话 ID 使用执行程序；可按需配置连接参数。' }}</p>
+          <p v-if="!instance.agents.length" class="text-body-2 my-3">{{ instance.local ? t('此实例尚未添加 Agent。') : '按每次请求的 Agent 类型和完整会话 ID 使用执行程序；可按需配置连接参数。' }}</p>
           <v-btn class="mt-3 mr-2" variant="tonal" prepend-icon="mdi-monitor" :to="{path:'/rabilink',query:{tab:'computer',deviceId:instance.ownerDeviceId || undefined,instanceId:instance.instanceId}}">前往电脑控制</v-btn>
           <template v-if="!instance.local">
             <v-btn class="mt-3 mr-2" :disabled="!instance.connected" @click="addingInstanceId = addingInstanceId === instance.instanceId ? '' : instance.instanceId">配置执行程序</v-btn>

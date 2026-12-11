@@ -8,9 +8,9 @@ English | <a href="./personas-and-rules.md">简体中文</a> | <a href="./person
 
 A Route decides how messages enter and which handler receives them. A role supplies identity, background, and decision guidance. They are stored separately and can be reused independently.
 
-The Message adapters tab under Role configuration configures message Routes. Message history has its own sidebar entry immediately below Plans & memory, and follows the computer and role selected in the top bar. It is no longer a tab inside Role configuration.
+The Message connectors tab under Role settings configures message Routes. Message history has its own sidebar entry immediately below Plans & memory, and follows the computer and role selected in the top bar. It is no longer a tab inside Role settings.
 
-In Message adapters, choose Add message endpoint or Add Agent, then select a type to open its connection or setup dialog. Each added connector has an on/off switch that preserves its settings when turned off. To reconnect or change settings, open Channel check and choose View settings.
+In Message connectors, choose Add message endpoint or Add Agent, then select a type to open its connection or setup dialog. Each added connector has an on/off switch that preserves its settings when turned off. To reconnect or change settings, open Channel check and choose View settings.
 
 Custom Route variables are maintained through internal configuration and code. WebGUI no longer exposes a variable editor; existing values and template references remain effective.
 
@@ -44,7 +44,7 @@ Open the role menu in the top bar, choose Local PC or another computer, then sel
 
 The role configuration page opens directly with section tabs. The current-role, message-rule count, scheduled-task count, and role-directory overview cards have been removed. View role details under Profile and rules and scheduled tasks under Automation.
 
-In Profile, choose the Primary Agent and select Primary Agent settings to edit its session, model, and other settings. Select Open session to open a bound Codex or DSH session. Add, enable, or disable Agent handlers in Message Connectors.
+In Profile, choose the Primary Agent and select Primary Agent settings to edit its session, model, and other settings. Select Open session to open a bound Codex or DSH session. Add, enable, or disable Agent handlers in Message connectors.
 
 Open the role folder from Profile. Add and edit rules under Automation, where confirming saves them to the current role configuration. You can also disable or delete the role panel message rule. When the destination is a DS Bot, incoming messages are routed according to the rule's trigger conditions.
 
@@ -114,7 +114,7 @@ Open **Role Configuration**, select a computer and role in the top bar, then use
 The character card describes identity, appearance, personality, motivations, likes and dislikes, relationships, voice, and boundaries, with example dialogue. A first greeting is optional. Workflows live in [role skills](persona-skills_en.md). Manage delivery rules in the role configuration.
 
 - **Profile** includes the role binding, avatar, and a summary of the `persona.md` character card.
-- **Message adapters**: choose a message Route and configure its endpoint and handling Agent.
+- **Message connectors**: choose a message Route and configure its endpoint and Agent.
 - **Expression & voice**: language-style validation, role TTS settings, and speech wake-up keywords.
 - **Virtual avatar**: desktop-pet animation assets for the current role and whether this PC displays the pet.
 - **Identity relations**: recognized identities, unrecognized accounts, and voiceprint classification.

@@ -6,38 +6,31 @@ English | <a href="./README.md">简体中文</a> | <a href="./README_ja.md">日�
 
 # RabiRoute User Guide
 
-This guide is for people who configure and operate RabiRoute through RibiWebGUI. It starts with the first screen and does not expect you to understand the code, schemas, or Agent internals.
+Start in the RabiRoute WebGUI to connect message sources, bind an Agent, and verify delivery.
 
 > Applies to RabiRoute 0.4.x. The project is under active development. “Experimental” means an integration exists, but its external platform or real-device path still needs validation in your environment.
 
-## Understand one thing first
+## How a message reaches an Agent
 
-RabiRoute is a message triage and dispatch layer. It receives messages, records events, chooses a route, adds context, and hands work to Codex or another handler. The handler does the actual answering, coding, and tool use.
+RabiRoute receives messages, applies rules, and sends the message and its context to an Agent such as Codex. The Agent replies, writes code, and uses tools.
 
-In the interface, a **Route** is an independently controlled message-flow configuration:
+A **Route** defines which sources to listen to, which rules apply, and which Agent receives a message.
 
-```text
-Message adapter -> matching rules -> persona and context -> Agent handler -> reply or draft
-```
-
-- A **message adapter** decides where messages enter, such as NapCat / QQ, Heartbeat, Webhook, or RabiLink.
-- A **persona and its rules** decide which messages match and what instructions accompany them.
-- An **Agent adapter** decides which handler, project directory, and task receive the message.
+- A **message source** decides where messages enter, such as NapCat / QQ, Heartbeat, Webhook, or RabiLink.
+- A **role and its rules** decide which messages match and what instructions accompany them.
+- **Agent handler** is where you select the receiving Agent, working directory, and session. Codex Desktop calls its sessions tasks.
 - **Log diagnostics** show where a message stopped.
 
 ## The best first-run path
 
-To prove that the software works, start with Heartbeat and Codex. This path does not require a QQ login and is the shortest way to validate delivery.
+Test your first delivery with an existing Codex Desktop task. You can do this without a QQ account.
 
-1. Select Create persona in the lower sidebar and save the persona.
-2. Open Role configuration → Message Adapters and add a message Route.
-3. Select Heartbeat and Codex, then bind the project directory and Desktop task.
-4. Save the configuration and enable the Route.
-5. Trigger once and use Log diagnostics to confirm the delivery receipt and target task reception.
+1. Select a local role or choose **Create role** at the bottom of the sidebar.
+2. Open **Role settings → Message connectors**. Add a message Route if prompted.
+3. Choose **Add Agent**, select Codex and the existing task, verify the working directory, set Codex as the **Primary Agent**, and save.
+4. Open **Channel check** and choose **Delivery test** on the Codex node. Verify the same test ID in the original Codex task.
 
 See [Run your first Route](first-route_en.md) for the full procedure. When you are ready for QQ, continue with [Routes and message adapters](routes-and-adapters_en.md).
-
-In normal use, confirm **Manager connected**, then save and start your own Route.
 
 ## Find a guide by goal
 

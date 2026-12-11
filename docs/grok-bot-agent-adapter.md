@@ -44,7 +44,7 @@ GET <managerBaseUrl>/api/scan/agents?agentAdapter=grokBot&grokBotAgentId=<URL编
 
 普通私聊会话的完整 ID为 `grokBot:` 加 `base64url(JSON([ownerAgentId,nativeSessionId]))`；原生默认主会话使用 `base64url(JSON([ownerAgentId,{"defaultMain":true}]))`，同样带 `grokBot:` 前缀。默认主会话须经真实 roster 核验；Temporal 私聊还需聊天记录核验，ROOM 群地址由 roster 直接证明，不借用私聊会话。公共 `sourceThreadId` 和 `messageSource.sessionId` 始终必须是非空的完整 ID。接入方只复制扫描返回值，不自行编码、拼接或猜测标识。Route 的 `grokBotAgentId` 必须与该 ID内的 owner 一致。
 
-已保存的群身份地址也可以是同前缀的 `base64url(JSON([senderAgentId,groupId]))`，不带 `defaultMain`。这是 **roster-backed 群地址**，不是 `listSessions(sender)` 返回的私聊 session。`deliveryType=group` 时，原生 roster 必须证明 `groupId` 是 ROOM、`senderAgentId` 是真实 AGENT 且属于该群，并与显式 `fromAgentId` 一致。发送调用 `SendGrokBotAgentMessage`，原生 `toAgentId=groupId`、`fromAgentId=senderAgentId`；journal 回执保留原 sender/group tuple，核销将该 tuple 映射到群原生主地址查询同一 messageId。失败不向 sender 私聊发送，也不改回默认会话。
+已保存的群身份地址也可以是同前缀的 `base64url(JSON([senderAgentId,groupId]))`，不带 `defaultMain`。这是 **roster-backed 群地址**，不是 `listSessions(sender)` 返回的私聊 session。`deliveryType=group` 时，原生 roster 必须证明 `groupId` 的类型为 `ROOM`，`senderAgentId` 的类型为 `AGENT` 且属于该群，并与显式 `fromAgentId` 一致。发送调用 `SendGrokBotAgentMessage`，原生 `toAgentId=groupId`、`fromAgentId=senderAgentId`；journal 回执保留原 sender/group tuple，核销将该 tuple 映射到群原生主地址查询同一 messageId。失败不向 sender 私聊发送，也不改回默认会话。
 
 列表请求可携带已保存的 `threadId`。通过 roster 成员校验后，群行保留这个完整 ID，`nativeAgentId/nativeAgentName` 仍描述群的真实 ID/名称，`kind/memberAgentIds` 原样提供；列表展示不能把该地址改写成私聊或默认主会话。扫描提供的群 owner/defaultMain 形式仍兼容。以上协议单测与真实群投递验收分别记录。
 

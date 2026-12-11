@@ -28,7 +28,7 @@ The client executes computer operations without a running Codex/DSH backend. The
 
 Connector 0.2.4 adds POSIX interactive terminals for Mac/Linux, advertising installed Zsh/Bash/sh shells. Keep optional dependencies when installing node-pty. Mac uses a current-user LaunchAgent and may need Xcode Command Line Tools for native compilation. Windows window queries and screenshots have not been ported to Mac. Native Mac terminals and Desktop IPC still need an online device for acceptance.
 
-Windows connector 0.2.2 provides both shells by default. In **Connectivity Settings → Remote Agents → online computer → Remote terminal**, create, query, attach to and exit sessions. Closing the window retains sessions; exiting a terminal ends its descendants. Transport disconnection and main-program exit end all terminals. Existing connection authentication is reused, and commands run as the remote connector user. See [remote terminals](../apps/rabi-agent/README_en.md#remote-terminals-022-experimental) for operation and capacity boundaries.
+Windows connector 0.2.2 provides both shells by default. In **Connectivity Settings → Node management → online computer → Remote terminal**, create, query, attach to and exit sessions. Closing the window retains sessions; exiting a terminal ends its descendants. Transport disconnection and main-program exit end all terminals. Existing connection authentication is reused, and commands run as the remote connector user. See [remote terminals](../apps/rabi-agent/README_en.md#remote-terminals-022-experimental) for operation and capacity boundaries.
 
 
 ## Three user steps
@@ -41,7 +41,7 @@ Multi-instance enrollment uses a host-signed node release of 0.4.8 or later. Cop
 
 1. In **Connectivity Settings → Node management → Connect a node**, select **Copy setup command** or **Generate enrollment script**. The host enables LAN access by default and selects the setup address automatically. Use Connection settings to enter an address reachable from the target computer when needed.
 2. Paste the command into a private Agent chat on the target computer, or transfer the downloaded `rabi-node-enroll.mjs` privately. From the script's folder on the target computer, run `node rabi-node-enroll.mjs` with Node.js 22.13 or later. Both options use the same setup program for Windows, macOS and Linux. It reuses the existing node identity, installs or updates the connector, launches it, and verifies that it is online. Setup verifies both the installer and the connector release. The 30-minute ticket can be exchanged once.
-3. Once online, use computer APIs directly. For Agent messages, explicitly choose the actual type and full session ID, then select **RemoteAgent(<IP address>)** under **Message adapters → Add AGENT**. Computer identity remains the stable instanceId.
+3. Once online, use computer APIs directly. To deliver messages to a remote Agent, open **Role settings → Message connectors**, choose **Add Agent**, select the remote computer and Agent, then bind the target session. The computer is identified by `instanceId` and the Agent by `agentId`.
 
 The copied setup instructions include the installer URL, SHA-256, and enrollment parameters. The Agent verifies the download and passes the parameters to the installer with `--invitation-stdin`.
 

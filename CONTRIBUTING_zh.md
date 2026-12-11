@@ -15,7 +15,7 @@ RabiRoute 是一个连接层。每个消息入口、每个 Agent 处理端都是
 | 类型 | 需要什么 | 从哪开始 |
 | --- | --- | --- |
 | 加一个消息入口 | 熟悉某一个平台的 SDK | `src/plugins/io.rabiroute.endpoint.*` |
-| 加一个 Agent 处理端 | 那个 Agent 的 IPC、CLI 或 HTTP 接口 | `docs/agent-adapter-standard-requirements.md` |
+| 接入一个 Agent | 那个 Agent 的 IPC、CLI 或 HTTP 接口 | `docs/agent-adapter-standard-requirements.md` |
 | 修 bug | 能复现、会看日志 | 先开 issue |
 | 改 WebGUI | Vue 3 和 TypeScript | `ribiwebgui/` |
 | 写文档或翻译 | 表达清楚 | `docs/` |
@@ -53,6 +53,12 @@ npm run check:config  # 配置文本检查
 - 只声明你真正验收过的能力。声明了却没验收，用户点开就是一个必然失败的面板。
 - 中英文文档同步。改了行为却没有对应译文，算没做完。
 
+## 用户可见用语
+
+- 产品文案统一写「Agent」。跨平台的消息投递目标写「会话」，引用 Codex Desktop 界面时沿用「任务」。用于描述工作事项时也写「任务」。
+- 导航写法以当前 WebGUI 及对应语言的译文为准。「消息连接器」是配置页签，「消息端」是消息入口，「适配器」是对接某个平台的实现。
+- 正文统一写「ID」。引用接口路径、配置字段、枚举值、代码标识或外部界面时，按原文拼写。
+
 ## 提 PR
 
 - 一个 PR 只做一件事。
@@ -67,7 +73,7 @@ npm run check:config  # 配置文本检查
 平台分两类，不能混为一谈：
 
 - **消息入口**：从聊天平台接收，把规范化事件交给路由器。
-- **Agent 处理端**：把路由后的消息投进 Agent 任务，再把结果带回来。
+- **Agent 适配器**负责把消息投递到目标 Agent 会话，并取回结果。
 
 一个平台包最少包含 `rabi.plugin.json`、`agent-adapter.json`，以及该平台自己的 Manager、Gateway 和 Web 入口。可复用的操作步骤见 `skills/create-rabiroute-agent-adapter/`。
 

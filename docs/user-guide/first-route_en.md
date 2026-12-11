@@ -6,7 +6,7 @@ English | <a href="./first-route.md">简体中文</a> | <a href="./first-route_j
 
 # Run your first Route
 
-This tutorial uses Scheduled trigger plus Codex for the shortest complete loop. It does not require QQ and is the safest first check of RabiRoute, RibiWebGUI, and the handler.
+Verify your first message delivery with an existing Codex Desktop task. You can test delivery without QQ and verify scheduled triggers afterward.
 
 > Done means the current Route is saved, Delivery test returns an identifier, and the selected Codex/ChatGPT Desktop task receives that message. Scheduled rules are verified separately.
 
@@ -29,7 +29,7 @@ Then open the `<managerBaseUrl>` printed by Manager. The operating system assign
 
 Select **Create role** at the bottom of the sidebar, enter **Role name**, confirm the stable **Role ID**, and create it. You can also select an existing role at the top. This tutorial uses a local role; confirm that the source PC is this computer before creating it.
 
-In **Role configuration**, open the message connectors tab to configure inputs and agents for the selected role. If the page shows **Add message Route** (as in the v0.15.99 installer), create a Route there first.
+In **Role settings**, open the message connectors tab to configure message sources and Agents for the selected role. If the page prompts you to add a message Route, create it there first.
 
 ## Step 2: add a message input
 
@@ -37,7 +37,7 @@ Configure scheduled tasks directly under **Automation → Scheduled tasks**. No 
 
 ![Earlier interface showing message inputs and Codex parameters](../../assets/screenshots/webgui-adapters-en.png)
 
-The screenshot illustrates the input and Agent parameters. The current entry is **Role configuration → Message adapters**.
+The screenshot illustrates the input and Agent parameters. The current entry is **Role settings → Message connectors**.
 
 ## Step 3: bind a Codex task and save
 
@@ -59,7 +59,7 @@ Confirm the success result and open the same Desktop task to verify receipt of t
 
 ## Step 5: verify the actual trigger rule
 
-The delivery test verifies the current Route-to-Agent path. For scheduled operation, configure and save a rule under **Role configuration → Automation → Message rules**. In **Log Diagnostics**, manually trigger an existing `heartbeat` or `manual_trigger` rule, then verify receipt in the original Desktop task.
+The delivery test verifies the current Route-to-Agent path. For scheduled operation, configure and save a rule under **Role settings → Automation → Message rules**. In **Log Diagnostics**, manually trigger an existing `heartbeat` or `manual_trigger` rule, then verify receipt in the original Desktop task.
 
 ![Earlier log-diagnostics interface](../../assets/screenshots/webgui-diagnostics-en.png)
 

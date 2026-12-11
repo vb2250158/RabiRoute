@@ -8,7 +8,7 @@ English | <a href="./routes-and-adapters.md">简体中文</a> | <a href="./route
 
 A Route is an independently controlled message-flow configuration. It combines message sources, a handler, workspace, persona binding, and output intent.
 
-Manage Routes under Role configuration → Message adapters, the second tab after Profile. Select a persona first, then select or add one of its message Routes. New Routes reference the current persona and source PC automatically. There is no separate Route configuration sidebar item. Persona rules live only in persona configuration; endpoint connections and handling Agents remain in Route configuration, linked by persona ID and source PC without copying persona directories. Preview older configurations with the [upgrade script](../persona-message-config-upgrade_en.md) before applying changes.
+Manage Routes under Role settings → Message connectors. Select a persona first, then select or add one of its message Routes. New Routes reference the current persona and source PC automatically. Persona rules live only in persona configuration; endpoint connections and Agents remain in Route configuration, linked by persona ID and source PC without copying persona directories. Preview older configurations with the [upgrade script](../persona-message-config-upgrade_en.md) before applying changes.
 
 ```text
 Message adapter -> Route rules -> persona and context -> Agent handler -> Outbox / reply
@@ -49,7 +49,7 @@ Accept accounts, networks, and hardware in their own environments; see [current 
 
 ## Add a message adapter
 
-Open **Message Adapters** and add an entry under **Message sources**. Choose an input for communication, smart devices, or desktop automation, then open its configuration panel.
+Open **Message connectors** and add an entry under **Message sources**. Choose an input for communication, smart devices, or desktop automation, then open its configuration panel.
 
 Each adapter shows maturity, connection state, dependency checks, and its own settings. Stabilize one source before adding another.
 
@@ -59,7 +59,7 @@ To inspect the complete delivery path for the current Route, select **Channel ch
 
 Each Agent node provides **Delivery test**. Save the Route, then select the button to send a real message with a UUID test ID to that Agent’s configured session. The UI reports success only after the adapter confirms receipt. Codex additionally verifies that the ID appears in the target Desktop task. The test does not wait for an Agent answer and does not send to QQ, WeChat, or another external platform. Marvis currently supports manual copy/open handoff only, so it cannot run this test.
 
-![Message Adapters showing the current Route state, message inputs, and primary Agent](../../assets/screenshots/webgui-adapters-en.png)
+![Message connectors showing the current Route state, message inputs, and primary Agent](../../assets/screenshots/webgui-adapters-en.png)
 
 The documentation sample Route was paused for the screenshot, while NapCat and Scheduled trigger remain visible in its input list. Confirm the inputs and primary Agent before enabling a Route.
 

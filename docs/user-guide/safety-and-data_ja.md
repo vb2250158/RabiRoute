@@ -28,7 +28,7 @@ RabiRoute は、エージェントが実行できる内容と、その結果が�
 
 WebGUI には外部アクションを項目ごとに承認するための汎用の永続的なアクション キューはありません。 [計画] ページには、承認フィードバックを保存した後に [承認済み] と表示され、配信の確認後にのみ [分析中] に変わります。これらのマーカーは、すべての質問やオプションの承認、送信トレイの配信、または自動実装ではなく、送信と配信を追跡します。ガイダンスによってステータスは変化しません。 `draft` は出力および監査結果であり、完全な承認保留センターではありません。
 
-![Message Adapters separating message inputs and the handler for the current Route](../../assets/screenshots/webgui-adapters-en.png)
+![Message connectors separating message inputs and the handler for the current Route](../../assets/screenshots/webgui-adapters-en.png)
 
 入力および応答の許可は、現在のルートのアダプター設定に属します。関連するアダプターを展開して出力タイプと許可されているファイル ルートを確認し、次を使用します。 **設定の保存** 変更を適用します。
 

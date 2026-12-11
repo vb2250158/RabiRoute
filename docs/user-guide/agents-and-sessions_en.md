@@ -63,7 +63,7 @@ RabiRoute does not execute real messages through a hidden CLI, shared port, or f
 
 ## Scan projects and tasks
 
-Open **Message Adapters**, expand **Agent handler**, select Codex, and run Scan or Rescan.
+Open **Message connectors**, expand **Agent handler**, select Codex, and run Scan or Rescan.
 
 The scan lists available workspaces and unarchived tasks. The selector shows task name and last activity time instead of exposing internal IDs for recognition.
 

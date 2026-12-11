@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Core management (`io.rabiroute.manager.core` 0.1.159) standardizes Agent terminology in the Chinese, English, and Japanese WebGUI and user guides. Node management and upload settings use consistent labels, and setup instructions match the current Message connectors and Add Agent controls.
+
 - Message Connectors (`io.rabiroute.manager.message-adapter-control` 0.1.38 and `io.rabiroute.manager.persona` 0.1.127) opens centered dialogs to add Agents and message endpoints. Both support search, with Agents organized by device and message endpoints grouped by purpose.
 
 - Workbench (`io.rabiroute.manager.video` 0.2.208) uses a 54-pixel canvas dot grid with softer dots.
@@ -5243,7 +5245,7 @@ Unify provenance, body, context and reply parameters without generic collaborati
 ### Remote Agent setup and Route binding
 
 - The Remote Agent page copies a prompt for the current Manager. The target Agent checks dependencies, downloads and verifies the worker, binds its current task and starts the connection.
-- Add AGENT lists RemoteAgent(<IP address>) nodes and saves a stable node reference, usable as the primary Route handler. Host types are hidden; this is an Agent adapter, not a message input.
+- **Add Agent** lists remote nodes by IP address. The Route saves a stable node reference and can use the remote Agent as its Primary Agent. The menu uses the same label for all remote hosts.
 - Worker 0.1.1 supports Codex Desktop and DSH. Management authentication, acceptance receipts and developer package resources are fixed. Real two-computer installation and host acceptance remain pending.
 
 ### Instance Agent architecture (connector 0.2.0)

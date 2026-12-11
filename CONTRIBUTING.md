@@ -47,6 +47,12 @@ npm run check:config  # configuration text checks
 - Declare only capabilities you have actually verified. A declared-but-unaccepted capability becomes a panel that always fails for the user.
 - Keep Chinese and English docs in step. A behaviour change without its translated page counts as unfinished.
 
+## User-facing terminology
+
+- Use **Agent** in product copy. Use **session** for a conversation that can receive messages, and **task** when referring to Codex Desktop’s own UI or to a unit of work.
+- Match navigation labels to the current WebGUI and its translations. **Message connectors** is the settings tab, a **message source** supplies incoming messages, and an **adapter** is the integration that connects a platform.
+- Write **ID** consistently in prose. Quote API routes, configuration fields, enum values, code identifiers, and external UI labels exactly.
+
 ## Pull requests
 
 - One concern per pull request.

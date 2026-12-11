@@ -28,7 +28,7 @@ Desktop 允许 Agent 读取文件，不等于允许把文件发到群里。RabiR
 
 当前没有通用、持久化、可在 WebGUI 中逐条审批外部动作的 Action Queue。计划页保存审批意见后显示“已审批”，仅确认投递后转为“分析中”；这只记录意见提交与投递进展，不代表所有题目或选项获批，不批准 Outbox 外发，也不自动实施。计划引导不改变状态。`draft` 是结果和审计状态，不是一个等待处理的完整审批中心。
 
-![消息适配器页按当前 Route 分开显示消息入口和处理端](../../assets/screenshots/webgui-adapters-zh.png)
+![消息连接器页按当前 Route 分开显示消息入口和处理端](../../assets/screenshots/webgui-adapters-zh.png)
 
 接收和回传都属于当前 Route 的消息端配置。展开具体入口后再检查允许的输出类型和文件目录；修改完成后必须点击顶栏“保存配置”。
 

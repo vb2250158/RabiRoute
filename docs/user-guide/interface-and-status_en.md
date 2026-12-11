@@ -20,11 +20,11 @@ An HTTP LAN page may not receive secure browser clipboard permission. Copy-link,
 http://<Rabi-PC-LAN-IP>:<current-manager-port>/#/routes/<Route-config-name>/overview?webgui_token=<access-key>
 ```
 
-The main sidebar entries are Role configuration and Plans and memory. Their independent persona selector includes every non-archived persona, including those without Routes. Open Role configuration → Message Adapters, the second tab after Profile, to manage that persona's message Routes, endpoints and handling Agent. Switch between multiple Routes or explicitly assign an unbound Route. Create persona in the lower sidebar opens the persona creation dialog.
+The main sidebar entries are Role settings and Plans and memory. Their independent persona selector includes every non-archived persona, including those without Routes. Open Role settings → Message connectors to manage that persona's message Routes, endpoints and Agent. Switch between multiple Routes or explicitly assign an unbound Route. Choose **Create role** in the lower sidebar to add a role.
 
-Canonical links are `#/roles/<RoleId>/config`, `#/roles/<RoleId>/config?tab=messages`, `#/roles/<RoleId>/document` and `#/roles/<RoleId>/knowledge`. Existing `#/routes/<Route-config-name>/adapters` links open the associated persona's Message Adapters tab with the same Route selected. Unbound Routes retain the old editor for assigning a persona, then use the persona entry. Performance, Connectivity Settings and Settings remain host-wide. See [configuration upgrades](../persona-message-config-upgrade_en.md) for older data.
+Canonical links are `#/roles/<RoleId>/config`, `#/roles/<RoleId>/config?tab=messages`, `#/roles/<RoleId>/document` and `#/roles/<RoleId>/knowledge`. Existing `#/routes/<Route-config-name>/adapters` links open the associated persona's Message connectors tab with the same Route selected. Unbound Routes retain the old editor for assigning a persona, then use the persona entry. Performance, Connectivity Settings and Settings remain host-wide. See [configuration upgrades](../persona-message-config-upgrade_en.md) for older data.
 
-Clicking any sidebar page label updates the selected state, top title, and URL first, then immediately shows **Page switched. Loading content…**. Roles, Message Adapters, Role Configuration, Plans & Memory, Speech Service, Performance, Runtime Diagnostics, and Settings load their page code and data asynchronously instead of delaying the tab switch until the complete page is ready. If a page chunk fails to load, WebGUI refreshes once and restores the intended page.
+Clicking any sidebar page label updates the selected state, top title, and URL first, then immediately shows **Page switched. Loading content…**. Roles, Message connectors, Role Configuration, Plans & Memory, Speech Service, Performance, Runtime Diagnostics, and Settings load their page code and data asynchronously instead of delaying the tab switch until the complete page is ready. If a page chunk fails to load, WebGUI refreshes once and restores the intended page.
 
 ```text
 http://<Rabi-PC-LAN-IP>:<current-manager-port>/#/roles/<RoleId>/knowledge?webgui_token=<access-key>
@@ -72,7 +72,7 @@ Go to **Model Services → Model Library → Language models**. The Codex API ro
 
 Go to **Connectivity Settings → Configuration → Model services** to browse local models by their Model services categories. Open a category to pause sharing for that category. Text-to-speech, speech recognition, speaker recognition, and local image and video generation also have individual model switches. Turning a category back on restores your saved model choices. The switch at the top controls all categories. API and CLI entries with a local-only workflow are labeled **Local use only**.
 
-The former Remote Agent sidebar entry is now **Connectivity Settings**, with Home, Remote Agent (远端智能体 in Chinese), and Configuration at `#/rabilink?tab=home`, `#/rabilink?tab=agents`, and `#/rabilink?tab=config`. Legacy `#/lan-agents` redirects to the Remote Agent tab.
+Open **Connectivity Settings** to find **Home**, **Node management**, and **Configuration** at `#/rabilink?tab=home`, `#/rabilink?tab=agents`, and `#/rabilink?tab=config`. The old `#/lan-agents` link redirects to **Node management**.
 
 Configuration shows the instance GUID and saves the instance name, Relay URL and application token, connection switch, advanced timeouts, speech proxy, and Agent upload limits. These fields no longer appear in Settings; directories, LAN access, and desktop features remain there.
 
@@ -88,9 +88,9 @@ If unconfigured, open Configuration. For connection, authentication, or read fai
 
 | Area | Primary purpose | Common actions |
 | --- | --- | --- |
-| Roles | Browse unarchived roles by computer. This PC appears first, and remote catalogs load in the background. Desktop shows three cards per row | Open role settings, see the configured inputs and handling Agent for each route, check which inputs or delivery targets are paused, and manage linked routes |
-| Message Adapters | Message sources and Agent handlers | Scan, add, connect, and bind tasks |
-| Role Configuration | Roles and message rules | Add rules, regexes, and schedules |
+| Roles | Browse unarchived roles by computer. This PC appears first, and remote catalogs load in the background. Desktop shows three cards per row | Open role settings, see the configured inputs and Agent for each route, check which inputs or delivery targets are paused, and manage linked routes |
+| Message connectors | Message sources and Agents | Scan, add, connect, and bind tasks |
+| Role settings | Roles and message rules | Add rules, regexes, and schedules |
 | Plans & Memory | Plans, recent memory, consolidated memory, plan guidance, and approval records for the current role | Search, guide running plans, expand steps, review execution contracts, submit approval feedback, and refresh Manager data |
 | Speech Service | Host TTS, ASR, microphone, and playback | Inspect status, adjust parameters, and test speech |
 | Performance | Manager, Route, and speech-service runtime metrics | Inspect live state and history |
@@ -99,7 +99,7 @@ If unconfigured, open Configuration. For connection, authentication, or read fai
 | Settings | Desktop & chat, Storage & folders, LAN access, and Timeouts | Configure themes, shortcuts, folders, access keys, and operation timeouts |
 | User Guide | Task-based product instructions | Search, change page, and open deeper material |
 
-The Codex Primary Role model field on **Message Adapters** lists models visible to the current account when Desktop is available. If discovery fails or Desktop is not running, the model ID remains manually editable. DSH lists `provider/model` choices while its service is available and also accepts manual `provider/model` input. After saving, the DSH selection is applied to the bound session before the next Primary Role delivery; empty values leave the handler's current model unchanged.
+The Codex Primary Role model field on **Message connectors** lists models visible to the current account when Desktop is available. If discovery fails or Desktop is not running, the model ID remains manually editable. DSH lists `provider/model` choices while its service is available and also accepts manual `provider/model` input. After saving, the DSH selection is applied to the bound session before the next Primary Role delivery; empty values leave the handler's current model unchanged.
 
 The Plans & Memory content area starts directly with summary counters, followed by categories, search, the plan directory, and the list. The page title and role switcher remain in the top bar. The directory title, count, and sort button share one row. On desktop, the two panes meet at a draggable divider with no gutter. Drag it to resize the directory; below 160px it collapses to a line, which can be dragged right to restore it. The divider also supports arrow keys and Enter to collapse or expand. Narrow screens retain the stacked layout.
 
@@ -141,7 +141,7 @@ The approval section offers **Submit** and **Submit and deliver**. Both save you
 
 ## Top bar: select the current persona
 
-Role configuration, documents, and Plans and memory use an independent persona selector, including personas without Routes. Select a message Route inside Role configuration → Message Adapters. The interface asks before switching away from unsaved changes.
+Role settings, documents, and Plans and memory use an independent persona selector, including personas without Routes. Select a message Route inside Role settings → Message connectors. The interface asks before switching away from unsaved changes.
 
 The selected value and menu items show the role name. The top-bar title shows only the current page name.
 
@@ -178,7 +178,7 @@ Selection alone does not read or send. Password controls and still-unreadable se
 
 The footer contains four supporting actions:
 
-- **Create persona**: create a persona, then add its message Route under Message Adapters.
+- **Create role**: create a role, then add its message Route under Message connectors.
 - **GitHub**: open the repository.
 - **User Guide**: open this task-based documentation center.
 - **Open config directory**: open the local Manager configuration location.
@@ -191,7 +191,7 @@ The footer contains four supporting actions:
 | --- | --- |
 | 中 / EN / 日 | Switches between Simplified Chinese, English and Japanese in this browser without changing Route data |
 | Refresh status | Reloads Manager, configuration, and runtime state; does not save edits |
-| Add message Route | Adds a Route in the persona’s Message Adapters tab |
+| Add message Route | Adds a Route in the persona’s Message connectors tab |
 | Save configuration | Saves the current Route on Route pages; on **Connectivity Settings → Configuration**, saves instance identity, Relay, speech proxy, and upload limits; on **Settings**, saves desktop features, selected-text menu, directories, and LAN WebGUI access together; on **Performance monitor**, saves the performance-recording settings |
 
 When the unsaved-changes notice appears, save before switching Routes or leaving. Refresh is not Save, and Restart does not save form edits.

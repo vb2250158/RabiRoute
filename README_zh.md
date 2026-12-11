@@ -29,7 +29,7 @@
 准备一台 Windows 电脑和一个已有的 Codex Desktop 任务。首次投递测试无需登录聊天平台。
 
 1. 在[最新发行页](https://github.com/vb2250158/RabiRoute/releases/latest)下载 Windows x64 安装程序（`*.exe`）。安装后从开始菜单启动 RabiRoute，在托盘菜单打开 WebGUI。
-2. 选择或创建本机角色。在「角色配置 → 消息连接器」中按需新增消息路由，添加 Codex，选中已有任务和对应工作区，设为主控 Agent 并保存。
+2. 选择或创建本机角色。在「角色配置 → 消息连接器」中按需新增消息路由，点击「添加 Agent」并选择 Codex，选中已有任务和对应工作区，设为主控 Agent 并保存。
 3. 保持 Codex Desktop 打开。在「通道检查」的 Codex 节点点击「投递测试」。**原 Codex 会话收到同一测试编号，即完成首次投递。**
 
 [首次投递与排障](docs/user-guide/first-route.md) · [从源码启动](docs/getting-started.md) · [让 Agent 安装或更新](INSTALL.md)

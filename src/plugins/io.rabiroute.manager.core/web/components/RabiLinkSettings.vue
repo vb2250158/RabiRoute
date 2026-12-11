@@ -31,7 +31,7 @@ const sections = [
   { id: "connection", label: "服务器连接", icon: "mdi-lan-connect" },
   { id: "models", label: "模型服务", icon: "mdi-cube-outline" },
   { id: "agent-delivery", label: "Agent 间投递", icon: "mdi-message-arrow-right-outline" },
-  { id: "uploads", label: "远端智能体上传", icon: "mdi-upload-outline" }
+  { id: "uploads", label: "远端 Agent 上传", icon: "mdi-upload-outline" }
 ];
 const section = ref("instance");
 const route = useRoute();
@@ -102,7 +102,7 @@ onBeforeUnmount(() => { disposed = true; identityRequest?.abort(); reset.dispose
   <div class="rabilink-settings">
     <v-card class="app-card glass-card pa-2">
       <nav class="rabilink-config-nav" aria-label="RabiLink 配置分组">
-        <v-btn v-for="item in sections" :key="item.id" :prepend-icon="item.icon"
+        <v-btn v-for="item in sections" :key="item.id" :prepend-icon="item.icon" class="text-none"
           :variant="section === item.id ? 'tonal' : 'text'" :color="section === item.id ? 'primary' : undefined"
           :aria-current="section === item.id ? 'true' : undefined" @click="section = item.id">{{ translateText(item.label) }}</v-btn>
       </nav>
@@ -172,7 +172,7 @@ onBeforeUnmount(() => { disposed = true; identityRequest?.abort(); reset.dispose
           @update:model-value="value => { if (value === 'steer' || value === 'queue') draft.agentDeliveryMode = value }" />
       </section>
       <section v-show="section === 'uploads'">
-        <h2 class="section-title mb-2">远端智能体上传</h2>
+        <h2 class="section-title mb-2">远端 Agent 上传</h2>
         <v-text-field v-model.number="draft.maxFileMiB" label="单文件上传上限（MiB）" type="number" min="1" :max="Math.floor(Number.MAX_SAFE_INTEGER / 1024 ** 2)" step="1" density="compact" hint="正整数 MiB，可高于 2048；保存后重启 RabiRoute 生效。实际发送仍取决于目标平台支持的文件大小。" persistent-hint />
       </section>
     </fieldset>

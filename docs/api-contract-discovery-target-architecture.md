@@ -289,7 +289,7 @@ sequenceDiagram
 
 - [连接与接口使用](connection-access.md)：连接后默认全功能与现有边界。
 - [Rabi Agent 接口](rabi-agent-interfaces.md)：当前可调用路径、发送、上传与回执。
-- [远端智能体接入与更新](lan-rabi-agent-bootstrap.md)：接入、通用调用和连接器更新。
+- [远端 Agent 接入与更新](lan-rabi-agent-bootstrap.md)：接入、通用调用和连接器更新。
 - [插件平台架构](manager-plugin-implementation-hot-swap.md)：generation、共享 SDK 和 effect scope。
 - [源码热补丁](source-hot-patches.md)：实际兼容矩阵、状态与受控切换。
 - [代码架构](code-architecture.md)、[项目功能手册](project-function-map.md)：当前模块与功能定位。
