@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "io.rabiroute.agent.minimax-code",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "displayName": "MiniMax Code",
   "description": "通过官方 mcode 连接 MiniMax Code 的原生会话。",
   "icon": "mdi-console",

@@ -64,7 +64,15 @@ export function findMcode(env = process.env): Launch | undefined {
 }
 
 function launchMcode(launch: Launch, cwd: string, args: string[], env?: NodeJS.ProcessEnv) {
-  return spawn(launch.command, [...launch.args, ...args], { cwd, env, shell: false, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+  const child = spawn(launch.command, [...launch.args, ...args], { cwd, env, shell: false, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+  if (process.platform === "win32" && child.pid) {
+    try {
+      const normal = os.constants.priority.PRIORITY_NORMAL;
+      // The catalog worker runs below normal. Its CLI child needs normal priority to initialize reliably.
+      if (os.getPriority(child.pid) > normal) os.setPriority(child.pid, normal);
+    } catch { /* The child can exit before its priority is queried. */ }
+  }
+  return child;
 }
 
 async function stop(child: ReturnType<typeof launchMcode>): Promise<void> {
