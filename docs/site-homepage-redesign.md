@@ -29,6 +29,10 @@ node site/generate-agent-data.mjs --source HEAD
 
 Windows 下载区从 GitHub 正式发行版取得安装包、便携包和校验文件。Android 下载指向独立的正式发行标签。开发 APK 覆盖安装前应对照已安装包的应用 ID、签名和版本代码，确认可以原位更新并保留应用数据。
 
+## 社区入口
+
+官网顶部的「社区」跳到入群区块。页面通过构建直接使用 README 同一张 [QQ 群二维码](../assets/rabiroute-community-qq-qr.png)。可扫描或按群号搜索，点击二维码可打开原图。
+
 ## 预览与发布
 
 ```powershell

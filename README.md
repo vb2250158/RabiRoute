@@ -20,7 +20,7 @@ English | <a href="./README_zh.md">简体中文</a> | <a href="./README_ja.md">�
   <a href="#community"><img alt="QQ community: 1130935416" src="https://img.shields.io/badge/QQ-1130935416-12b9bf?logo=qq&amp;logoColor=white"></a>
 </p>
 
-[Download for Windows](https://github.com/vb2250158/RabiRoute/releases/latest) · [Send your first message](#get-started) · [Watch the demos](https://rabiroute.cottongame.com/#scenarios) · [Documentation](docs/README_en.md)
+**[Official website](https://rabiroute.cottongame.com/)** · [Download for Windows](https://github.com/vb2250158/RabiRoute/releases/latest) · [Send your first message](#get-started) · [Watch the demos](https://rabiroute.cottongame.com/#scenarios) · [Documentation](docs/README_en.md)
 
 Send “continue checking the build” from your phone, and RabiRoute delivers it to the Codex conversation already handling the build on your PC. With a reply channel configured, the result comes back to your phone.
 

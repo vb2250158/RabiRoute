@@ -29,6 +29,10 @@ The generator uses the published GitHub Windows release tag to distinguish clien
 
 The Windows download links use the published GitHub release for the installer, portable archive, and checksums. Android uses a separate release tag. Before updating an installed development build, check the application ID, signing certificate, and version code against the installed package to confirm an in-place upgrade can preserve app data.
 
+## Community
+
+The Community link jumps to the join section. The website bundles the same [QQ group QR image](../assets/rabiroute-community-qq-qr.png) as the README. Visitors can scan it or search by group ID, and clicking it opens the full-size image.
+
 ## Preview and deployment
 
 ```powershell

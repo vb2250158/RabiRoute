@@ -19,7 +19,7 @@
   <a href="#コミュニティ"><img alt="QQ グループ：1130935416" src="https://img.shields.io/badge/QQ-1130935416-12b9bf?logo=qq&amp;logoColor=white"></a>
 </p>
 
-[Windows 版をダウンロード](https://github.com/vb2250158/RabiRoute/releases/latest) · [初回配信を試す](#使い始める) · [デモを見る](https://rabiroute.cottongame.com/#scenarios) · [ドキュメント](docs/README_ja.md)
+**[公式サイト](https://rabiroute.cottongame.com/)** · [Windows 版をダウンロード](https://github.com/vb2250158/RabiRoute/releases/latest) · [初回配信を試す](#使い始める) · [デモを見る](https://rabiroute.cottongame.com/#scenarios) · [ドキュメント](docs/README_ja.md)
 
 スマートフォンから「さっきのビルド確認を続けて」と送ると、RabiRoute が作業中の Codex セッションに届けます。返信経路も設定しておくと、結果をスマートフォンで受け取れます。
 

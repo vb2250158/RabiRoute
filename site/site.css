@@ -259,6 +259,45 @@ h2 { font-size: clamp(1.75rem, 3.2vw, 2.8rem); line-height: 1.18; letter-spacing
 .support-links a, .text-link { color: var(--rr-accent-strong); text-decoration: underline; text-underline-offset: .24rem; }
 .footer { display: flex; justify-content: space-between; align-items: center; gap: 1.2rem; flex-wrap: wrap; padding-block: 2rem; }
 
+/* 社区 */
+.community-section { padding-block: clamp(2.7rem, 6vw, 5rem) 0; }
+.community-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(12rem, 26vw, 21rem);
+  align-items: stretch;
+  border: 1px solid var(--rr-border);
+  border-radius: var(--rr-radius);
+  background: var(--rr-surface);
+}
+.community-copy {
+  padding: clamp(1.45rem, 5vw, 4rem);
+  align-self: center;
+}
+.community-kicker { display: flex; align-items: center; gap: .6rem; margin-bottom: 1.05rem; color: var(--rr-accent-strong); font-size: .87rem; font-weight: 650; }
+.community-copy h2 { font-size: clamp(1.8rem, 4vw, 3.25rem); line-height: 1.2; }
+.community-copy p { max-width: 45ch; margin-top: .85rem; color: var(--rr-muted); line-height: 1.7; }
+.community-group { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: .75rem; row-gap: .3rem; margin-block: 1.4rem .85rem; }
+.community-group span, .community-scan figcaption { color: var(--rr-muted); font-size: .82rem; }
+.community-group strong { color: var(--rr-heading); font-size: 1.18rem; font-variant-numeric: tabular-nums; letter-spacing: .065em; user-select: all; }
+.community-copy .text-link { font-size: .85rem; }
+.community-scan {
+  display: grid; align-content: center; justify-items: center; gap: .85rem;
+  padding: clamp(1.25rem, 3.1vw, 2.8rem);
+  border-inline-start: 1px dashed var(--rr-border);
+  border-start-end-radius: var(--rr-radius);
+  border-end-end-radius: var(--rr-radius);
+  background: repeating-linear-gradient(0deg, transparent 0 22px, var(--rr-border-soft) 22px 23px),
+    radial-gradient(ellipse at 50% 40%, var(--rr-hero-light), var(--rr-canvas) 80%);
+}
+.community-code {
+  display: block; width: min(100%, 13.5rem); overflow: hidden;
+  border: 1px solid var(--rr-border); border-radius: .8rem;
+  box-shadow: 0 0 0 .35rem var(--rr-canvas);
+}
+.community-code:hover { border-color: var(--rr-accent); }
+.community-code img { width: 100%; height: auto; }
+.community-scan figcaption { padding: .22rem .6rem; background: var(--rr-canvas); text-align: center; }
+
 /* 响应式 */
 @media (max-width: 1080px) {
   .scenario-panel { grid-template-columns: 1fr; }
@@ -277,7 +316,7 @@ h2 { font-size: clamp(1.75rem, 3.2vw, 2.8rem); line-height: 1.18; letter-spacing
 @media (max-width: 650px) {
   .shell { width: min(100% - 2rem, 77.5rem); }
   .nav { min-height: auto; padding-block: .65rem; column-gap: .5rem; row-gap: .45rem; flex-wrap: wrap; }
-  .nav nav { order: 3; width: 100%; gap: .2rem 1.08rem; flex-wrap: wrap; }
+  .nav nav { order: 3; width: 100%; justify-content: space-between; gap: .18rem .6rem; flex-wrap: wrap; font-size: .82rem; }
   .nav nav a { padding-block: .32rem; }
   html { scroll-padding-top: 8.2rem; }
   .hero-layout { padding-top: 2.75rem; }
@@ -296,6 +335,12 @@ h2 { font-size: clamp(1.75rem, 3.2vw, 2.8rem); line-height: 1.18; letter-spacing
   .scenario-node { min-height: 0; gap: .4rem; padding: .7rem .8rem; }
   .scenario-node:not(:last-child)::after { top: calc(100% + .29rem); left: calc(50% - .24rem); translate: none; rotate: 135deg; }
   .scenario-sample { min-height: 0; }
+  .community-layout { grid-template-columns: minmax(0, 1fr); }
+  .community-scan {
+    border-inline-start: 0; border-top: 1px dashed var(--rr-border);
+    border-start-end-radius: 0; border-end-start-radius: var(--rr-radius);
+  }
+  .community-code { width: min(100%, 11.5rem); }
   .actions .button { flex: 1 1 auto; }
 }
 

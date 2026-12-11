@@ -20,7 +20,7 @@
   <a href="#交流与反馈"><img alt="QQ 交流群：1130935416" src="https://img.shields.io/badge/QQ-1130935416-12b9bf?logo=qq&amp;logoColor=white"></a>
 </p>
 
-[下载 Windows 版](https://github.com/vb2250158/RabiRoute/releases/latest) · [发出第一条消息](#开始使用) · [观看官网演示](https://rabiroute.cottongame.com/#scenarios) · [文档](docs/README.md)
+**[官方网站](https://rabiroute.cottongame.com/)** · [下载 Windows 版](https://github.com/vb2250158/RabiRoute/releases/latest) · [发出第一条消息](#开始使用) · [观看官网演示](https://rabiroute.cottongame.com/#scenarios) · [文档](docs/README.md)
 
 在手机上发一句「接着检查刚才的构建」，RabiRoute 会把消息送到电脑上正在处理构建的 Codex 会话。配置回传渠道后，处理结果也能发回手机。
 

@@ -519,6 +519,9 @@ for (const button of document.querySelectorAll("[data-language]")) {
   });
 }
 
+const communityCode = document.querySelector("[data-community-code]");
+if (communityCode) communityCode.href = communityCode.querySelector("img").src;
+
 setupAgentList();
 setupScenarios();
 setupHeroMotion(reducedMotion);

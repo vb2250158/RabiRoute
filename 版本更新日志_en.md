@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- The website adds a community section with the existing QQ group QR code and a searchable group ID. All three READMEs now link directly to the official homepage.
+
 - Workbench (`io.rabiroute.manager.video` 0.2.205) restores the attachment thumbnail layout in text nodes and uses a 46-pixel square add button. The `@` hint appears in the prompt placeholder, and inline references remain clickable.
 
 - Workbench (`io.rabiroute.manager.video` 0.2.203) opens resource and CLI previews on double-click. Filename tabs switch between text, image, video, and audio outputs. The history pane includes archived text, and read-only versions open directly in the preview.
