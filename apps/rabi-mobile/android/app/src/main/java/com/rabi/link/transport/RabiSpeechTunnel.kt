@@ -31,6 +31,7 @@ class RabiSpeechTunnel @JvmOverloads constructor(private val context: Context, p
     private var cipher: TunnelCrypto.SessionCipher? = null
     var transport: String = ""; private set
     internal val delegatedManagerGeneration: String? get()=delegation?.grant()?.managerGeneration
+    internal class PeerDescriptionRejected : IllegalStateException("RabiLink peer description rejected (HTTP 400)")
 
     private fun signal(capability: String,operation: String,input: JSONObject): JSONObject {
         val id = UUID.randomUUID().toString()
@@ -43,7 +44,9 @@ class RabiSpeechTunnel @JvmOverloads constructor(private val context: Context, p
             connection.requestMethod="POST"; connection.connectTimeout=timeouts.get("android.tunnel.connect",5000).toInt(); connection.readTimeout=timeouts.get("android.tunnel.signal",15000).toInt(); connection.setRequestProperty("X-Rabi-Timeout-Ms",connection.readTimeout.toString()); connection.instanceFollowRedirects=false
             connection.setRequestProperty("X-RabiLink-Token",relay.token); connection.setRequestProperty("Content-Type","application/json")
             val bytes=payload.toString().toByteArray(); connection.doOutput=true; connection.setFixedLengthStreamingMode(bytes.size); connection.outputStream.use { it.write(bytes) }
-            check(connection.responseCode==200) { "RabiLink handshake unavailable" }
+            val status = connection.responseCode
+            if (status == 400 && capability == "system" && operation == "describe") throw PeerDescriptionRejected()
+            check(status == 200) { "RabiLink handshake unavailable (HTTP $status)" }
             JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
         } finally { connection.disconnect() }
         val response=TunnelCrypto.openPeer(packet,relay.token); val identity=response.getJSONObject("identity")

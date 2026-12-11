@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Android 0.3.102-dev uses the current sign-in to access conversations, Agent status and persona settings on the original PC through the Relay when the legacy handshake is rejected, preserving runtime checks and operation IDs for writes.
+
 - The first website chat demo loops while visible and holds the complete replies before the next round.
 
 - The message endpoint development guide now covers plugin registration, account authorization, inbound source identity, send receipts, and acceptance checks. Repository guidance and the function map link to the updated guide.

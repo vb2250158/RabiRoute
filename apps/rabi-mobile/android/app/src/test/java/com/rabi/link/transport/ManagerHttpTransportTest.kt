@@ -8,20 +8,51 @@ import java.net.ServerSocket
 import java.net.InetAddress
 
 class ManagerHttpTransportTest {
-    private fun directory(run: (String) -> Unit) {
+    private fun directory(bufferedRequests: MutableList<JSONObject>? = null, run: (String) -> Unit) {
         val server=ServerSocket(0,8,InetAddress.getLoopbackAddress())
         val worker=Thread {
             while(!server.isClosed) try {
                 server.accept().use { socket ->
                     socket.soTimeout=5000
                     val reader=socket.getInputStream().bufferedReader()
-                    while(!reader.readLine().isNullOrEmpty()) { }
-                    val bytes="""{"code":0,"connectionOwnerDeviceId":"pc-owner","selectedTargetDeviceId":"pc-other","workers":[{"id":"pc-owner","guid":"guid-owner","online":true},{"id":"pc-other","guid":"guid-other","online":true}]}""".toByteArray()
+                    val request = reader.readLine().orEmpty()
+                    val headers = generateSequence { reader.readLine() }.takeWhile { it.isNotEmpty() }.toList()
+                    val bytes = if (request.startsWith("POST /api/rabilink/device/api ")) {
+                        val length = headers.first { it.startsWith("Content-Length:", ignoreCase = true) }.substringAfter(':').trim().toInt()
+                        val raw = CharArray(length) { reader.read().toChar() }
+                        checkNotNull(bufferedRequests).add(JSONObject(String(raw)))
+                        """{"data":{"structuredContent":{"ok":true,"statusCode":200,"headers":{"content-type":"application/json"},"data":{"code":0,"data":{"status":"idle"}}}}}""".toByteArray()
+                    } else """{"code":0,"connectionOwnerDeviceId":"pc-owner","selectedTargetDeviceId":"pc-other","workers":[{"id":"pc-owner","guid":"guid-owner","online":true},{"id":"pc-other","guid":"guid-other","online":true}]}""".toByteArray()
                     socket.getOutputStream().apply { write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray());write(bytes);flush() }
                 }
             } catch(error: Exception) { if(!server.isClosed) throw error }
         }.apply { isDaemon=true;start() }
         try { run("http://127.0.0.1:"+server.localPort) } finally { server.close();worker.join(1000) }
+    }
+    @Test fun bufferedManagerAccessKeepsTheTargetAndOriginalOperation() {
+        val bufferedRequests = java.util.concurrent.CopyOnWriteArrayList<JSONObject>()
+        directory(bufferedRequests) { base ->
+            val target = RabiRouteSdk().getMobileState(base, "synthetic").workers.single { it.id == "pc-other" }
+            val transport = RabiBufferedManagerTransport()
+            val path = "/api/rabi/instances/guid-other/routes/night/agent-activity"
+            val response = transport.request(base, "synthetic", target, "GET", path, emptyMap(), ByteArray(0), null, 5000)
+            assertEquals(200, response.statusCode)
+            assertEquals("idle", JSONObject(String(response.body)).getJSONObject("data").getString("status"))
+            val request = bufferedRequests.single()
+            assertEquals("pc-other", request.getString("targetDeviceId"))
+            assertEquals(path, request.getJSONObject("request").getString("path"))
+            assertEquals("GET", request.getJSONObject("request").getString("method"))
+
+            transport.request(base, "synthetic", target, "PUT", "/api/future/write",
+                mapOf("x-rabiroute-expected-manager-instance-id" to "instance", "idempotency-key" to "original"),
+                "{}".toByteArray(), "original", 5000)
+            val write = bufferedRequests[1].getJSONObject("request")
+            assertEquals("original", write.getString("operationId"))
+            assertEquals("original", write.getJSONObject("headers").getString("idempotency-key"))
+            assertEquals("instance", write.getJSONObject("headers").getString("x-rabiroute-expected-manager-instance-id"))
+            assertEquals("{}", String(java.util.Base64.getDecoder().decode(write.getString("bodyBase64"))))
+            assertEquals(2, bufferedRequests.size)
+        }
     }
     @Test fun unknownFutureApiUsesInjectedServiceTransportAndExplicitPc() = directory { base ->
         var dispatched=0
