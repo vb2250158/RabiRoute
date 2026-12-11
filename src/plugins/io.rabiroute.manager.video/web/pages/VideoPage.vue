@@ -4371,7 +4371,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
 .video-page { --rr-primary:var(--rr-accent); --rr-panel:var(--rr-surface); position:relative; width:100%; height:var(--rr-content-height, calc(100dvh - var(--v-layout-top, 0px))); min-height:540px; margin:0; padding:0; color:var(--rr-text); background:var(--rr-canvas) !important; overflow:hidden; color-scheme:inherit; }
 .video-page--canvas { height:100dvh; min-height:0; }
 :global(.shell-main:has(.video-page--canvas)) { padding:0 !important; transition:none; }
-:global(.shell-main:has(.video-page--canvas) > :is(.page-bar, .v-alert, .v-btn)) { display:none !important; }
+:global(.shell-main:has(.video-page--canvas) > :is(.page-bar, :has(> .page-bar), .v-alert, .v-btn)) { display:none !important; }
 :global(.v-application__wrap:has(> .shell-main .video-page--canvas) > :is(.app-sidebar, .v-navigation-drawer__scrim)) { display:none !important; }
 .workbench-canvas-shell { display:flex; flex-direction:column; height:100%; }
 .canvas-message { display:flex; flex:0 0 auto; align-items:center; gap:8px; padding:4px 16px; border-bottom:1px solid var(--rr-border-soft); color:var(--rr-warning-text); font-size:12px; }
