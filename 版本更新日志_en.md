@@ -12,6 +12,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Agent Capabilities shows the existing Rabi Hook integration for WorkBuddy. (`io.rabiroute.agent.workbuddy` 0.1.24)
 
+- RabiLink Mobile (Android 0.3.106-dev and iOS 0.1.2) has a slightly smaller Send button and a plus button to the left of the text field for pictures, files, and other available chat tools.
+
 - RabiLink Mobile (Android 0.3.105-dev) orders conversations by the latest message and keeps pinned conversations at the top with a subtle background tint.
 
 - RabiLink Mobile (Android 0.3.104-dev) uses the same timestamp format in the conversation list and inside chats. Touch and hold a conversation to access the actions previously shown under the three-dot button.

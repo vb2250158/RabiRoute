@@ -41,12 +41,16 @@
     #empty, #error { color: var(--muted); text-align: center; margin-block: 2rem; }
     #unread { align-self: center; margin: 4px; }
     #compose, .question-actions { display: flex; align-items: flex-end; gap: 6px; }
-    #compose { flex-wrap: wrap; padding: 4px 12px; border-block-start: 1px solid var(--border); background: var(--surface); }
+    #compose { flex-wrap: wrap; align-items: center; width: min(100%, 54rem); margin-inline: auto; padding: 4px 12px; border-block-start: 1px solid var(--border); background: var(--surface); }
     #compose textarea { flex: 1 1 0; min-width: 0; }
     #file-draft { flex: 1 0 100%; min-width: 0; overflow: hidden; text-align: start; text-overflow: ellipsis; white-space: nowrap; }
-    #compose-actions { display: flex; flex: 0 0 auto; gap: 6px; }
-    @media (max-width: 350px) { #compose[data-voice="true"] #compose-actions { flex-basis: 100%; } }
-    #send { flex: 0 0 auto; min-width: 64px; white-space: nowrap; }
+    #tools-toggle { flex: 0 0 48px; display: grid; place-items: center; padding: 0; }
+    #tools-toggle span { font-size: 25px; line-height: 1; }
+    #tools-toggle[aria-expanded="true"] { background: var(--input); }
+    #tools-toggle[aria-expanded="true"] span { transform: rotate(45deg); }
+    #compose-actions { flex: 1 0 100%; display: flex; gap: 8px; padding-block: 8px 6px; border-block-start: 1px solid var(--border); }
+    #compose-actions button { flex: 1; background: var(--input); }
+    #send { flex: 0 0 auto; min-width: 58px; min-height: 44px; padding-inline: 10px; white-space: nowrap; }
     #compose textarea, .question input { width: 100%; resize: none; min-height: 48px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 9px; color: var(--text); background: var(--input); }
     #compose textarea { max-height: 8rem; }
     .question { display: grid; gap: 6px; margin-block-start: 6px; }
@@ -60,12 +64,14 @@
   <button id="unread" type="button" hidden>有新消息 · 查看</button>
   <form id="compose" hidden>
     <button id="file-draft" type="button" aria-label="移除附件" hidden></button>
-    <div id="compose-actions" hidden>
-      <button id="choose-file" type="button" aria-label="添加附件" hidden>附件</button>
-      <button id="voice-memos" type="button" aria-label="打开会话录音" hidden>录音</button>
-    </div>
+    <button id="tools-toggle" type="button" aria-label="聊天工具" aria-expanded="false" aria-controls="compose-actions" hidden><span aria-hidden="true">+</span></button>
     <textarea id="draft" rows="1" aria-label="消息" placeholder="消息" maxlength="16000" enterkeyhint="send"></textarea>
     <button id="send" type="submit" aria-label="发送消息" disabled>发送</button>
+    <div id="compose-actions" role="group" aria-label="聊天工具" hidden>
+      <button id="choose-image" type="button" aria-label="选择图片" hidden>图片</button>
+      <button id="choose-file" type="button" aria-label="添加附件" hidden>文件</button>
+      <button id="voice-memos" type="button" aria-label="打开会话录音" hidden>录音</button>
+    </div>
   </form>
   <script src="mobile-chat-time.js"></script>
   <script>
@@ -74,6 +80,9 @@
     const thread = get("thread");
     const draft = get("draft");
     const send = get("send");
+    const toolsToggle = get("tools-toggle");
+    const toolsPanel = get("compose-actions");
+    const chooseImage = get("choose-image");
     const chooseFile = get("choose-file");
     const fileDraft = get("file-draft");
     const voiceMemos = get("voice-memos");
@@ -256,7 +265,39 @@
     function updateControls(composer = state) {
       const waiting = sending || composer.preparingAttachment === true;
       send.disabled = waiting || (!draft.value.trim() && !composer.selectedAttachment);
-      chooseFile.disabled = fileDraft.disabled = voiceMemos.disabled = waiting;
+      chooseImage.disabled = chooseFile.disabled = fileDraft.disabled = voiceMemos.disabled = waiting;
+    }
+
+    function showTools(open) {
+      if (open === !toolsPanel.hidden) return;
+      const following = isAtBottom();
+      toolsPanel.hidden = !open;
+      toolsToggle.setAttribute("aria-expanded", String(open));
+      if (following) viewport.scrollTop = viewport.scrollHeight;
+    }
+
+    window.closeMobileThreadTools = () => showTools(false);
+    toolsToggle.addEventListener("click", () => {
+      if (toolsToggle.hidden) return;
+      if (toolsPanel.hidden) draft.blur();
+      showTools(toolsPanel.hidden);
+    });
+    draft.addEventListener("focus", window.closeMobileThreadTools);
+    draft.addEventListener("click", window.closeMobileThreadTools);
+    viewport.addEventListener("click", window.closeMobileThreadTools);
+    get("compose").addEventListener("keydown", event => {
+      if (event.key !== "Escape" || toolsPanel.hidden) return;
+      event.preventDefault();
+      showTools(false);
+      toolsToggle.focus();
+    });
+
+    function bindTool(control, action) {
+      control.addEventListener("click", () => {
+        if (toolsPanel.hidden || control.hidden || control.disabled) return;
+        showTools(false);
+        emit(action);
+      });
     }
 
     function updateSend() {
@@ -264,9 +305,10 @@
       draft.style.height = "auto";
       draft.style.height = Math.max(48, draft.scrollHeight + 2) + "px";
     }
-    chooseFile.addEventListener("click", () => { if (state.canAttach && !chooseFile.disabled) emit("chooseAttachment"); });
+    bindTool(chooseImage, "chooseImage");
+    bindTool(chooseFile, "chooseAttachment");
+    bindTool(voiceMemos, "voiceMemos");
     fileDraft.addEventListener("click", () => { if (state.selectedAttachment && !fileDraft.disabled) emit("removeAttachment"); });
-    voiceMemos.addEventListener("click", () => { if (state.canRecordVoice && !voiceMemos.disabled) emit("voiceMemos"); });
     draft.addEventListener("input", () => { updateSend(); emit("draft", { value: draft.value }); });
     draft.addEventListener("keydown", event => {
       if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
@@ -278,6 +320,7 @@
       event.preventDefault();
       const value = draft.value.trim();
       if (sending || state.preparingAttachment || !state.canSend || (!value && !state.selectedAttachment) || value.length > draft.maxLength) return;
+      showTools(false);
       sending = true;
       updateSend();
       emit("send", { value });
@@ -296,8 +339,9 @@
         updateSend();
       }
       get("compose").hidden = !next.canSend;
-      get("compose").dataset.voice = String(next.canRecordVoice === true);
-      get("compose-actions").hidden = !next.canAttach && !next.canRecordVoice;
+      toolsToggle.hidden = !next.canSend || (!next.canPickImage && !next.canAttach && !next.canRecordVoice);
+      if (toolsToggle.hidden) showTools(false);
+      chooseImage.hidden = !next.canPickImage;
       chooseFile.hidden = !next.canAttach;
       voiceMemos.hidden = !next.canRecordVoice;
       fileDraft.hidden = !next.selectedAttachment;

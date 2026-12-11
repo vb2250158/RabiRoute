@@ -14,6 +14,8 @@ The full Android APK retains its glasses companions, recording, voice calls, att
 
 Android shows the answer's delivery status on the original question card. If sending fails, use the card to check and retry the answer in its original queue. Answers awaiting delivery confirmation keep waiting for their original receipt.
 
+In a conversation, tap the plus button to the left of the text field to open the available tools, such as pictures, files, or recordings. Tap the text field to close the toolbox and continue editing your draft.
+
 The mobile app retains the loaded conversations and search query when switching between Messages and Settings. Background updates refresh individual conversations, and returning to Messages restores the previous scroll position.
 
 The conversation list and chat use the same time format, for example `17:35`, `昨天 17:35` (yesterday), or `12/09 17:35`. Earlier years use `2025/12/09 17:35`. Touch and hold a conversation to open its actions.

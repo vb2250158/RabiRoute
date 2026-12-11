@@ -331,6 +331,7 @@ private struct PhoneConversationScreen: View {
     @State private var previewURL: URL?
     @State private var openingAttachment: Task<Void, Never>?
     @State private var choosingAttachment = false
+    @State private var attachmentContentTypes: [UTType] = [.data]
     @State private var selectedAttachment: PhoneAttachmentSource?
     @State private var preparingAttachment = false
     @State private var attachmentError: String?
@@ -343,7 +344,7 @@ private struct PhoneConversationScreen: View {
             .navigationTitle(conversation.title)
             .navigationBarTitleDisplayMode(.inline)
             .quickLookPreview($previewURL)
-            .fileImporter(isPresented: $choosingAttachment, allowedContentTypes: [.data]) { result in
+            .fileImporter(isPresented: $choosingAttachment, allowedContentTypes: attachmentContentTypes) { result in
                 do {
                     selectedAttachment = .imported(try result.get())
                     attachmentError = nil
@@ -410,7 +411,8 @@ private struct PhoneConversationScreen: View {
             "peer": ["title": conversation.title],
             "canSend": conversation.catalog?.routes.contains(where: { $0.id == id.route }) == true,
             "sentRevision": sentRevision, "draft": model.inbox.drafts[id.workspaceId, default: ""],
-            "canAttach": true, "canRecordVoice": model.voiceMemoDirectory(workerId: id.worker, route: id.route) != nil,
+            "canPickImage": true, "canAttach": true,
+            "canRecordVoice": model.voiceMemoDirectory(workerId: id.worker, route: id.route) != nil,
             "selectedAttachment": selectedAttachment?.fileName ?? "",
             "preparingAttachment": preparingAttachment, "allowSubmitAgain": attachmentError != nil,
             "error": attachmentError ?? model.inboxError ?? "",
@@ -426,8 +428,9 @@ private struct PhoneConversationScreen: View {
             if let timestamp = conversation.messages.last?.createdAt { model.markRead(id.workspaceId, through: timestamp) }
         case "draft":
             model.saveDraft(value, key: id.workspaceId)
-        case "chooseAttachment":
+        case "chooseImage", "chooseAttachment":
             guard !preparingAttachment, conversation.catalog?.routes.contains(where: { $0.id == id.route }) == true else { return false }
+            attachmentContentTypes = action == "chooseImage" ? [.image] : [.data]
             choosingAttachment = true
         case "voiceMemos":
             guard !preparingAttachment, let directory = model.voiceMemoDirectory(workerId: id.worker, route: id.route) else { return false }

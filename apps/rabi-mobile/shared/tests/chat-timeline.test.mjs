@@ -14,7 +14,11 @@ function createThread() {
     if (!elements.has(id)) {
       const listeners = new Map();
       elements.set(id, {
-        value: "", style: {}, dataset: {}, maxLength: 16_000, scrollTop: 0, scrollHeight: 0, clientHeight: 0,
+        value: "", hidden: true, style: {}, maxLength: 16_000, scrollTop: 0, scrollHeight: 0, clientHeight: 0,
+        attributes: new Map(),
+        setAttribute(name, value) { this.attributes.set(name, value); },
+        blur() {},
+        focus() { this.fire("focus"); },
         addEventListener: (event, callback) => listeners.set(event, callback),
         fire: event => listeners.get(event)?.({ preventDefault() {} }),
       });
@@ -92,6 +96,7 @@ test("file-enabled composer sends a selected attachment only on submit and can r
   render(state);
   assert.equal(get("choose-file").hidden, false);
   assert.equal(get("send").disabled, true);
+  get("tools-toggle").fire("click");
   get("choose-file").fire("click");
   assert.deepEqual(events, [{ action: "chooseAttachment" }]);
   const selected = { ...state, selectedAttachment: "附件.pdf" };
@@ -117,6 +122,7 @@ test("a host without a file picker keeps the text composer contract", () => {
   render({ messages: [], canSend: true, draft: "消息", sentRevision: 0 });
   assert.equal(get("choose-file").hidden, true);
   assert.equal(get("voice-memos").hidden, true);
+  assert.equal(get("tools-toggle").hidden, true);
   assert.equal(get("compose-actions").hidden, true);
   get("choose-file").fire("click");
   get("compose").fire("submit");
@@ -127,7 +133,8 @@ test("recording-capable hosts open the native recorder and queue a recording onl
   const { get, events, render } = createThread();
   const state = { messages: [], canSend: true, canAttach: true, canRecordVoice: true, sentRevision: 0 };
   render(state);
-  assert.equal(get("compose").dataset.voice, "true");
+  assert.equal(get("compose-actions").hidden, true);
+  get("tools-toggle").fire("click");
   assert.equal(get("compose-actions").hidden, false);
   get("voice-memos").fire("click");
   const audio = { ...state, selectedAttachment: "会话录音.m4a" };
@@ -135,8 +142,37 @@ test("recording-capable hosts open the native recorder and queue a recording onl
   assert.deepEqual(events, [{ action: "voiceMemos" }]);
   get("compose").fire("submit");
   render({ ...audio, preparingAttachment: true });
+  get("tools-toggle").fire("click");
   get("voice-memos").fire("click");
   assert.deepEqual(events, [{ action: "voiceMemos" }, { action: "send", value: "" }]);
+});
+
+test("the toolbox starts closed, preserves the draft, and only opens available native actions", () => {
+  const { get, events, render } = createThread();
+  const state = { messages: [], canSend: true, canPickImage: true, canAttach: true, draft: "继续输入", sentRevision: 0 };
+  render(state);
+  const toggle = get("tools-toggle");
+  const tools = get("compose-actions");
+  const image = get("choose-image");
+  assert.equal(toggle.hidden, false);
+  assert.equal(tools.hidden, true);
+  image.fire("click");
+  assert.deepEqual(events, []);
+  toggle.fire("click");
+  assert.equal(toggle.attributes.get("aria-expanded"), "true");
+  render(state);
+  assert.equal(tools.hidden, false);
+  get("draft").fire("focus");
+  assert.equal(toggle.attributes.get("aria-expanded"), "false");
+  assert.equal(get("draft").value, state.draft);
+  toggle.fire("click");
+  image.fire("click");
+  assert.equal(tools.hidden, true);
+  assert.deepEqual(events, [{ action: "chooseImage" }]);
+  toggle.fire("click");
+  render({ ...state, canSend: false });
+  assert.equal(tools.hidden, true);
+  assert.equal(toggle.hidden, true);
 });
 
 test("failed question answers retry the original question and pending answers show status only", () => {

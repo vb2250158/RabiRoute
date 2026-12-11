@@ -107,7 +107,6 @@ class MainActivity : Activity() {
     private var conversationQuery = ""
     private var mobileThread: MobileWorkspaceView? = null
     private var chatRows = emptyMap<String, RabiChatStore.Message>()
-    private var chatMediaPanel: View? = null
     private var chatSendHint: View? = null
     private var chatSentRevision = 0
     private var chatLatestId = ""
@@ -655,6 +654,7 @@ class MainActivity : Activity() {
             getSystemService(android.view.inputmethod.InputMethodManager::class.java)
                 .hideSoftInputFromWindow(focused.windowToken, 0)
         }
+        mobileThread?.evaluateJavascript("window.closeMobileThreadTools?.()", null)
         pendingCallRouteId = ""
         screen = Screen.CONVERSATIONS
         showingSettings = false
@@ -765,22 +765,6 @@ class MainActivity : Activity() {
         (thread.parent as? android.view.ViewGroup)?.removeView(thread)
         mobileThread = thread
         root.addView(thread, LinearLayout.LayoutParams(-1, 0, 1f))
-        chatMediaPanel = row().apply {
-            setBackgroundColor(RabiMobileUi.surface)
-            setPadding(dp(4), 0, dp(4), dp(2))
-            fun shortcut(label: String, description: String, icon: Int, mimeType: String) =
-                RabiMobileUi.compactAction(this@MainActivity, label) { pickPhoneMedia(mimeType) }.apply {
-                    contentDescription = description
-                    getDrawable(icon)?.mutate()?.let { image ->
-                        image.setTint(RabiMobileUi.primary)
-                        image.setBounds(0, 0, dp(18), dp(18))
-                        setCompoundDrawablesRelative(image, null, null, null)
-                        compoundDrawablePadding = dp(7)
-                    }
-                }
-            addView(shortcut("图片", "选择图片", android.R.drawable.ic_menu_gallery, "image/*"))
-            addView(shortcut("文件", "添加附件", R.drawable.ic_ui_attach, "*/*"))
-        }.also(root::addView)
         chatSendHint = RabiMobileUi.guidance(this, RabiSetupGuidance(
             "这个角色当前不能发送消息",
             "这个会话的历史消息仍可查看。",
@@ -1201,7 +1185,6 @@ class MainActivity : Activity() {
         if (screen != Screen.CHAT) return
         val route = availableRoutes.firstOrNull { it.id == activeRouteId }
         val canSend = route?.let(::isRouteChatCapable) ?: !routesLoaded
-        chatMediaPanel?.visibility = if (canSend) View.VISIBLE else View.GONE
         chatSendHint?.visibility = if (canSend) View.GONE else View.VISIBLE
         val store = RabiChatStore(this)
         val messages = store.listForConversation(activeRouteId)
@@ -1263,6 +1246,8 @@ class MainActivity : Activity() {
             .put("messages", rows)
             .put("draft", store.draft(activeRouteId))
             .put("canSend", canSend)
+            .put("canPickImage", canSend)
+            .put("canAttach", canSend)
             .put("canOpenProfile", RabiLinkRelaySettings.accountId(this).isNotBlank())
             .put("sentRevision", chatSentRevision)
             .put("self", self).put("peer", peer))
@@ -1274,6 +1259,8 @@ class MainActivity : Activity() {
         val message = chatRows[id]
         when (event.optString("action")) {
             "draft" -> if (value.length <= 16_000) RabiChatStore(this).saveDraft(activeRouteId, value)
+            "chooseImage" -> pickPhoneMedia("image/*")
+            "chooseAttachment" -> pickPhoneMedia("*/*")
             "send" -> {
                 val text = value.trim()
                 if (text.isEmpty() || text.length > 16_000 || !confirmChatDestination(activeRouteId)) return false

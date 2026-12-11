@@ -1597,14 +1597,15 @@ public final class RabiGlassPcBackend {
                     listener.onStatus("等待配置 RabiLink 事件流");
                     return;
                 }
-                final String eventBase, eventToken, eventDeviceId, fileSession;
+                final String eventBase, eventToken, eventDeviceId, eventScope, fileSession;
                 final HttpURLConnection connection;
                 synchronized (this) {
                     if (!configured()) return;
                     eventBase = baseUrl;
                     eventToken = token;
                     eventDeviceId = deviceId;
-                    String cursor = replyCursor(eventDeviceId, replyScope());
+                    eventScope = replyScope();
+                    String cursor = replyCursor(eventDeviceId, eventScope);
                     String deviceKind = eventDeviceId.contains("glass") ? "glasses" : "phone";
                     String model = clean(android.os.Build.MODEL);
                     boolean phone = "phone".equals(deviceKind);
