@@ -81,7 +81,7 @@ function agentCardContext(type: AgentAdapterType, targetId = localAgentTargetKey
 
 const MessageProcessingBoard = defineAsyncComponent(() => import("../components/MessageProcessingBoard.vue"));
 
-const props = defineProps<{ embedded?: boolean; connectionId?: string; roleSection?: "primary" | "messages" }>();
+const props = defineProps<{ embedded?: boolean; connectionId?: string; roleSection?: "primary" | "messages"; messageEndpoint?: string }>();
 const primaryOnly = computed(() => props.roleSection === "primary");
 const connectionsOnly = computed(() => props.roleSection === "messages");
 
@@ -244,7 +244,8 @@ let remoteRefreshPending = false;
 const connectionViewActive = ref(false);
 
 function connectionViewVisible(): boolean {
-  return Boolean(connectionEvents && gateway.value && !document.hidden && (!props.embedded || route.query.tab === "messages"));
+  return Boolean(connectionEvents && gateway.value && !document.hidden
+    && (!props.embedded || props.messageEndpoint || route.query.tab === "messages"));
 }
 
 function flushConnectionRefresh(): void {
@@ -266,9 +267,11 @@ function syncConnectionView(): void {
   const previous = connectionViewActive.value;
   connectionViewActive.value = connectionViewVisible();
   if (!connectionViewActive.value) return;
-  if (gateway.value?.remoteAgentTargets?.length && (!previous || !agentDirectoryChecked.value)) void refreshLanAgentNodes();
-  scanAgentsOnEntry();
-  if (!previous) void runAgentScan();
+  if (!props.messageEndpoint) {
+    if (gateway.value?.remoteAgentTargets?.length && (!previous || !agentDirectoryChecked.value)) void refreshLanAgentNodes();
+    scanAgentsOnEntry();
+    if (!previous) void runAgentScan();
+  }
   requestConnectionRefresh(!previous);
   if (!previous) connectorRecovery.wake();
 }
@@ -282,12 +285,13 @@ function refreshAfterConnectionSignal(): void {
 function refreshConnectorPage(): void {
   if (!connectionViewVisible()) return;
   requestConnectionRefresh(true);
+  if (props.messageEndpoint) return;
   void runAgentScan();
   if (gateway.value?.remoteAgentTargets?.length) void refreshLanAgentNodes();
 }
 
 function refreshRemoteOnDeviceChange(): void {
-  if (!connectionViewVisible() || !remoteAgentItems.value.some(agent => agent.enabled)) return;
+  if (props.messageEndpoint || !connectionViewVisible() || !remoteAgentItems.value.some(agent => agent.enabled)) return;
   if (lanAgentLoading.value) {
     remoteRefreshPending = true;
     return;
@@ -369,6 +373,10 @@ const endpointCards = computed(() => messageEndpointGroups(
   addedAdapters.value.filter(type => !isNonMessageEndpoint(type))
 ).flatMap(group => group.choices));
 const availableEndpoints = computed(() => endpointCatalog.value.filter(item => !addedAdapters.value.includes(item.type)));
+const displayedEndpointCards = computed(() => props.messageEndpoint
+  ? endpointCards.value.filter(card => card.type === props.messageEndpoint)
+  : endpointCards.value);
+const endpointToAdd = computed(() => availableEndpoints.value.find(endpoint => endpoint.type === props.messageEndpoint));
 const endpointPickerOpen = ref(false);
 const endpointPickerQuery = ref("");
 const endpointPickerSearch = ref<{ focus: () => void }>();
@@ -1608,7 +1616,9 @@ function setAgentEnabled(targetId: string, enabled: boolean | null): void {
   queueRouteChange(current.id);
 }
 
-watch(() => [gateway.value?.id, enabledLocalAgentTypes.value.join("\n"), agentDefs.value.map(provider => provider.renderer.key).join("\n")], scanAgentsOnEntry);
+watch(() => [gateway.value?.id, enabledLocalAgentTypes.value.join("\n"), agentDefs.value.map(provider => provider.renderer.key).join("\n")], () => {
+  if (!props.messageEndpoint) scanAgentsOnEntry();
+});
 
 const automaticRecoveryLanes = computed(() => {
   const lanes = new Set<RecoveryLane>();
@@ -1618,9 +1628,10 @@ const automaticRecoveryLanes = computed(() => {
     lanes.add("manager");
     return lanes;
   }
-  if (endpointCards.value.some(card => card.available && !isAdapterDisabled(target, card.type)
+  if (displayedEndpointCards.value.some(card => card.available && !isAdapterDisabled(target, card.type)
     && gatewayTileStatus(adapterNeedsGatewayRuntime(card.type)) === "switch"
     && canRefreshMessageConnection(messageObservation(target, card.type)))) lanes.add("messages");
+  if (props.messageEndpoint) return lanes;
   for (const type of enabledLocalAgentTypes.value) {
     const scan = agentScanFor(type);
     if (scan?.auth?.required && scan.auth.loggedIn === false) continue;
@@ -1675,17 +1686,17 @@ const observedConnectorStatuses = computed<ConnectorStatusPreviews>(() => {
     const statuses: Record<string, ConnectorTileStatus> = {};
     if (gateway.value?.enabled === false || gatewayTileStatus(false) !== "switch") return {};
     const scan = messageAdapterScan.value;
-    for (const card of endpointCards.value) {
+    for (const card of displayedEndpointCards.value) {
       if (card.available && !scan.loading && scan.checkedAt && !scan.error && scan.adapters[card.type]?.scan?.state === "ok") {
         statuses[`message:${card.type}`] = messageTileStatus(card.type);
       }
     }
-    for (const agent of visibleAgentItems.value) {
+    for (const agent of props.messageEndpoint ? [] : visibleAgentItems.value) {
       if (agent.enabled && agentScanFor(agent.type) && !agentScanLoading.value[agent.type] && !agentScanErrors.value[agent.type]) {
         statuses[`local:${agent.type}`] = localAgentTileStatus(agent.type, agent.enabled);
       }
     }
-    for (const target of remoteAgentItems.value) {
+    for (const target of props.messageEndpoint ? [] : remoteAgentItems.value) {
       if (target.enabled && agentDirectoryChecked.value && !lanAgentLoading.value && !target.diagnostics.length) {
         statuses[`remote:${target.id}`] = remoteAgentTileStatus(target);
       }
@@ -1733,7 +1744,7 @@ if (!primaryOnly.value) {
     <p v-if="primarySessionFeedback" class="text-caption mt-2 mb-0" :class="{ 'text-error': primarySessionFeedback.error }" role="status">{{ primarySessionFeedback.message }}</p>
   </div>
   <div v-show="!primaryOnly" class="page-shell">
-    <div class="page-header route-config-header">
+    <div v-if="!messageEndpoint" class="page-header route-config-header">
       <div class="route-config-heading">
         <h2 v-if="embedded" class="section-title">消息连接器</h2>
         <h1 v-else class="page-title">消息</h1>
@@ -1779,7 +1790,7 @@ if (!primaryOnly.value) {
       <RoleBindingEditor v-if="!embedded" />
 
       <v-card v-if="!primaryOnly" class="app-card glass-card section-card connector-section">
-        <div class="section-title-row">
+        <div v-if="!messageEndpoint" class="section-title-row">
           <div>
             <div class="section-title">消息端</div>
           </div>
@@ -1815,8 +1826,8 @@ if (!primaryOnly.value) {
           </v-dialog>
         </div>
 
-        <div class="message-endpoint-grid">
-          <div v-for="card in endpointCards.filter(item => item.type !== addingEndpoint)" :key="card.type" class="message-endpoint-tile">
+        <div class="message-endpoint-grid" :class="{ 'message-service-endpoint-grid': messageEndpoint }">
+          <div v-for="card in displayedEndpointCards.filter(item => item.type !== addingEndpoint)" :key="card.type" class="message-endpoint-tile">
             <MessageConnectorIcon :endpoint="card.type" :fallback="card.icon" />
             <strong class="message-endpoint-name">{{ card.title }}</strong>
             <v-btn class="connector-settings-button" icon="mdi-cog-outline" variant="text" size="small"
@@ -1832,7 +1843,9 @@ if (!primaryOnly.value) {
             </div>
           </div>
         </div>
-        <p v-if="!endpointCards.length" class="text-body-2 mb-0">尚未添加消息端</p>
+        <v-btn v-if="endpointToAdd" variant="tonal" prepend-icon="mdi-plus" :disabled="store.saving"
+          @click="openEndpointSetup(endpointToAdd.type)">{{ translateText('添加消息端') }}</v-btn>
+        <p v-else-if="!displayedEndpointCards.length" class="text-body-2 mb-0">尚未添加消息端</p>
         <p v-if="messageTileError" role="alert" class="text-error text-body-2 mt-2 mb-0">{{ messageTileError }}</p>
         <p v-if="gatewayConnectionError" role="alert" class="text-error text-body-2 mt-2 mb-0">{{ gatewayConnectionError }}</p>
 
@@ -1877,7 +1890,7 @@ if (!primaryOnly.value) {
         </v-dialog>
       </v-card>
 
-      <v-card class="app-card glass-card section-card connector-section">
+      <v-card v-if="!messageEndpoint" class="app-card glass-card section-card connector-section">
         <div class="section-title-row">
           <div class="section-title">Agent 端</div>
           <AutomationDeviceAgentPicker
@@ -2496,6 +2509,7 @@ if (!primaryOnly.value) {
 </template>
 
 <style scoped>
+.message-endpoint-grid.message-service-endpoint-grid { grid-template-columns: minmax(0, 1fr); }
 .endpoint-picker-dialog { max-height: min(680px, calc(100dvh - 48px)); }
 .endpoint-picker-dialog .v-text-field { flex: 0 0 auto; }
 .endpoint-picker-dialog .endpoint-picker-results { overflow-y: auto; padding: 0 12px 12px; }

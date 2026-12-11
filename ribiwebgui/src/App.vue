@@ -207,6 +207,7 @@ const navigationGroups = computed(() => buildWebNavigation(pluginCatalogStore.co
 const navItems = computed(() => navigationGroups.value.routePrimary.map(item => ({ ...item, title: t(item.title), to: item.to.startsWith("/roles/") ? { path: item.to, query: roleSourceQuery.value } : item.to })));
 const activePluginRouteId = computed(() => String(route.meta.pluginRouteId ?? ""));
 const showDiagnosticsHistoryTabs = computed(() => activePluginRouteId.value === "role.message-history"
+  && route.path.endsWith("/message-history")
   && isWebPageRouteActive(pluginCatalogStore.pages.value, "route.runtime"));
 const roleServicesActive = computed(() => roleServicesTabs.some(tab => tab.routeId === activePluginRouteId.value));
 const roleServicesTabLinks = computed(() => roleServicesTabs

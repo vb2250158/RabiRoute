@@ -37,6 +37,7 @@ export const activate = definePlugin({ async activate(context) {
     "endpointType": "napcat",
     "catalog": {
       "title": "NapCat / OneBot",
+      "historyLayout": "group-chat",
       "note": "连接 QQ 群聊和私聊",
       "icon": "mdi-qqchat",
       "group": {

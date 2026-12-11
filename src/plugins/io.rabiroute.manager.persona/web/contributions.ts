@@ -1,5 +1,5 @@
 import { type WebContributionApi, registerContributionPages } from "../../../../ribiwebgui/src/pluginWebContributionApi";
-import { roleAgentSessionsPath, roleConfigPath, roleKnowledgePath, roleMessageHistoryPath } from "../../../../ribiwebgui/src/roleScopedNavigation";
+import { roleAgentSessionsPath, roleConfigPath, roleKnowledgePath, roleMessageServicesPath } from "../../../../ribiwebgui/src/roleScopedNavigation";
 
 export function activatePersona(api: WebContributionApi): readonly (() => void)[] {
   return registerContributionPages(api, [
@@ -18,8 +18,13 @@ export function activatePersona(api: WebContributionApi): readonly (() => void)[
     {
       routeId: "role.message-history", rendererId: "builtin.web-page.message-history.v1",
       loader: () => import("./pages/RoleMessageHistoryPage.vue"),
-      paths: [{ path: "/roles/message-history", title: "消息记录" }, { path: "/roles/:roleId/message-history", title: "消息记录" }],
-      navigation: { scope: "role", resolvePath: roleMessageHistoryPath, allowedSlots: ["route-primary"], allowedIcons: ["mdi-message-text-outline"] }
+      paths: [
+        { path: "/roles/message-services", title: "消息服务" },
+        { path: "/roles/:roleId/message-services", title: "消息服务" },
+        { path: "/roles/message-history", title: "消息记录" },
+        { path: "/roles/:roleId/message-history", title: "消息记录" }
+      ],
+      navigation: { scope: "role", resolvePath: roleMessageServicesPath, allowedSlots: ["route-primary"], allowedIcons: ["mdi-message-text-outline"] }
     },
     { routeId: "route.persona-document", rendererId: "builtin.web-page.persona-document.v1", loader: () => import("./pages/PersonaDocumentPage.vue"), paths: [{ path: "/roles/:roleId/document", title: "角色正文" }, { path: "/routes/:id/persona/document", title: "角色正文" }] },
     {

@@ -38,7 +38,7 @@
     {
       "id": "manager:persona",
       "package": "io.rabiroute.manager.persona",
-      "version": "0.1.132",
+      "version": "0.1.133",
       "enabled": true,
       "config": {},
       "grants": []
@@ -154,7 +154,7 @@
     {
       "id": "manager:message-adapter-control",
       "package": "io.rabiroute.manager.message-adapter-control",
-      "version": "0.1.40",
+      "version": "0.1.41",
       "enabled": true,
       "config": {},
       "grants": []
@@ -257,7 +257,7 @@
     {
       "id": "endpoint:napcat",
       "package": "io.rabiroute.endpoint.napcat",
-      "version": "0.1.35",
+      "version": "0.1.36",
       "enabled": true,
       "config": {},
       "grants": []

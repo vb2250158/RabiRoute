@@ -117,7 +117,7 @@ watch(() => props.selected, () => { if(props.infoOpen===undefined) infoOpen.valu
       <v-list class="history-session-scroll" bg-color="transparent">
         <slot name="list">
         <template v-if="loading && !items.length">
-          <div v-for="index in 6" :key="'history-skeleton:'+index" class="history-skeleton"><v-skeleton-loader type="list-item-one-line" /></div>
+          <div v-for="index in 6" :key="'history-skeleton:'+index" class="history-skeleton"><v-skeleton-loader type="list-item" /></div>
         </template>
         <template v-else>
         <v-virtual-scroll ref="conversationList" :items="rows" item-key="key" :item-height="rowHeight" :renderless="true"><template #default="{item:row,itemRef}:{item:HistoryDeviceRow;itemRef?:VNodeRef}">

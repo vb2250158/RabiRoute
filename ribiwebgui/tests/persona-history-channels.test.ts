@@ -3,12 +3,13 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { parse } from '@vue/compiler-sfc';
 import { baseParse, NodeTypes, type ElementNode } from '@vue/compiler-dom';
-import { automationHistoryGroup, historyChannels, historyChannelTabs } from '../src/personaHistoryChannels';
+import { automationHistoryGroup, historyChannels, historyChannelTabs, messageServiceChannels } from '../src/personaHistoryChannels';
 import { translateText } from '../src/i18n';
-import { registerSourcePluginTranslations } from './plugin-translation-test-host';
+import { registerPluginTranslations } from '../src/i18n/translationRegistry';
+import { pluginTranslations } from '../../src/plugins/io.rabiroute.manager.persona/web/translations';
 import type { MessageEndpointCatalogEntry } from '../src/messageEndpoints/messageEndpointCatalog';
 
-test.after(await registerSourcePluginTranslations());
+test.after(registerPluginTranslations('io.rabiroute.manager.persona', pluginTranslations));
 
 const endpoints=[{type:'napcat',title:'NapCat / OneBot',icon:'mdi-message-badge-outline'},{type:'speech',title:'语音消息端',icon:'mdi-microphone-message'}] as MessageEndpointCatalogEntry[];
 test('built-in delivery history stays available alongside configured endpoint names and icons',()=>{
@@ -45,6 +46,20 @@ test('new plugin metadata and missing-plugin rows keep the original configured e
   const plugin={type:'example-plugin',title:'Example endpoint',icon:'mdi-star-outline'} as MessageEndpointCatalogEntry;
   assert.deepEqual(historyChannels({adapters:['example-plugin'],chatCategories:[]},[plugin]).filter(row=>row.adapter==='example-plugin'),[{id:'endpoint:example-plugin',adapter:'example-plugin',label:plugin.title,icon:plugin.icon}]);
   assert.equal(historyChannels({adapters:['missing-plugin'],chatCategories:[]}).find(row=>row.adapter==='missing-plugin')?.icon,'mdi-puzzle-outline');
+});
+
+test('Message services lists each installed endpoint in plugin order, including unconfigured endpoints', () => {
+  const declared = [
+    { type: 'qqbot', title: 'QQ Bot', icon: 'mdi-qqchat', historyLayout: 'conversations' },
+    { type: 'napcat', title: 'NapCat / OneBot', icon: 'mdi-qqchat', historyLayout: 'group-chat' },
+    { type: 'custom', title: 'Custom endpoint', icon: 'mdi-puzzle' },
+  ] as MessageEndpointCatalogEntry[];
+  const catalog = { adapters: ['napcat', 'napcat', 'heartbeat', 'system', 'missing'], chatCategories: [] };
+  const local = messageServiceChannels(catalog, declared, true);
+  assert.deepEqual(local.map(row => row.adapter), ['qqbot', 'napcat', 'custom', 'missing']);
+  assert.equal(local[1]?.historyLayout, 'group-chat');
+  assert.equal(local[2]?.historyLayout, 'conversations');
+  assert.deepEqual(messageServiceChannels(catalog, declared, false).map(row => row.adapter), ['napcat', 'missing']);
 });
 
 

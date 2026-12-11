@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import type { MessageHistoryChannelCatalog } from '@shared/personaHistoryChannels';
-import { automationHistoryGroup, historyChannels, historyChannelTabs } from '../../../../../ribiwebgui/src/personaHistoryChannels';
+import { automationHistoryGroup, historyChannels, historyChannelTabs, messageServiceChannels } from '../../../../../ribiwebgui/src/personaHistoryChannels';
 import { messageEndpointCatalog } from '../../../../../ribiwebgui/src/messageEndpoints/messageEndpointCatalog';
 import { pluginCatalogStore } from '../../../../../ribiwebgui/src/pluginCatalogStore';
 import { usePersonaService } from '../persona/personaServiceClient';
@@ -14,14 +14,16 @@ import PersonaTaskHistory from './PersonaTaskHistory.vue';
 import NapcatConversationHistory from './NapcatConversationHistory.vue';
 import PersonaSearchTestDialog from './PersonaSearchTestDialog.vue';
 import PersonaRoleTimeline from './PersonaRoleTimeline.vue';
+import PersonaMessages from './PersonaMessages.vue';
 
-const props = defineProps<{ roleId: string; version: number; messageVersion: number; catalogVersion: number; captureVersion: number;
+const props = defineProps<{ messageServices?: boolean; roleId: string; version: number; messageVersion: number; catalogVersion: number; captureVersion: number;
   gatewayConnectionChange?: { gatewayId: string }; indexResult?: { day: string; failed: boolean } }>();
 const { fetch, deviceId } = usePersonaService(), { t } = useI18n();
 const route = useRoute(), router = useRouter();
 const recordingOpen = computed(() => route.query.tab === 'all-day-recording');
 const recordingLocation = computed(() => ({ query: { ...route.query, tab: 'all-day-recording' } }));
 function selectChannel(channelId: string) {
+  connectionOpen.value = false;
   selected.value = channelId;
   if (!recordingOpen.value) return;
   const query = { ...route.query };
@@ -29,12 +31,19 @@ function selectChannel(channelId: string) {
   void router.push({ query });
 }
 const catalog = ref<MessageHistoryChannelCatalog>({ adapters: [], chatCategories: [] });
-const channels = computed(() => historyChannels(catalog.value,messageEndpointCatalog(pluginCatalogStore.settingsRenderers.value)));
+const endpoints = computed(() => messageEndpointCatalog(pluginCatalogStore.settingsRenderers.value));
+const timelineChannels = computed(() => historyChannels(catalog.value, endpoints.value));
+const channels = computed(() => props.messageServices
+  ? messageServiceChannels(catalog.value, endpoints.value, !deviceId)
+  : historyChannels({ adapters: [], chatCategories: catalog.value.chatCategories }));
+const configuredAdapters = computed(() => new Set(catalog.value.adapters));
+const connectionOpen = ref(false);
 const selected = ref(''), visited = ref(new Set<string>());
 const automationOpen = ref(false);
 const automationChannel = ref('');
 const channelNavigation = ref<HTMLElement>();
-const tabs = computed(() => historyChannelTabs(channels.value, automationOpen.value));
+const tabs = computed(() => props.messageServices ? channels.value : historyChannelTabs(channels.value, automationOpen.value));
+const selectedAdapter = computed(() => channels.value.find(channel => channel.id === selected.value)?.adapter);
 const activeTab = computed(() => {
   if (recordingOpen.value) return null;
   if (!automationOpen.value && channels.value.some(channel => channel.automation && channel.id === selected.value)) {
@@ -61,7 +70,7 @@ function selectTab(value: unknown) {
 const timelineSource = ref('all');
 const timelineFilters = computed(() => [
   { value: 'all', title: t('全部'), source: undefined },
-  ...channels.value.filter(channel => channel.adapter || channel.category)
+  ...timelineChannels.value.filter(channel => channel.adapter || channel.category)
     .map(channel => ({ value: channel.id, title: t(channel.label), source: channel })),
   { value: 'capture', title: t('画面采集'), source: 'capture' as const },
   { value: 'saved', title: t('已保存的记录'), source: 'saved' as const },
@@ -123,7 +132,7 @@ onBeforeUnmount(() => { request?.abort(); });
         </v-btn>
         <v-tabs :key="String(automationOpen)" :model-value="activeTab" :mandatory="!recordingOpen" @update:model-value="selectTab"
           color="secondary" show-arrows class="history-channel-tabs" :class="{ 'history-automation-tabs': automationOpen }"
-          :aria-label="t(automationOpen ? automationHistoryGroup.label : '消息渠道')">
+          :aria-label="t(messageServices ? '消息端' : automationOpen ? automationHistoryGroup.label : '消息渠道')">
           <v-tab v-for="tab in tabs" :key="tab.id" :value="tab.id" :prepend-icon="tab.icon"
             :append-icon="tab.id === automationHistoryGroup.id ? 'mdi-chevron-right' : undefined"
             :aria-expanded="tab.id === automationHistoryGroup.id ? false : undefined"
@@ -133,7 +142,7 @@ onBeforeUnmount(() => { request?.abort(); });
           </v-tab>
         </v-tabs>
       </div>
-      <div class="history-channel-toolbar">
+      <div v-if="!messageServices || recordingOpen" class="history-channel-toolbar">
         <v-btn variant="text" prepend-icon="mdi-magnify" :aria-label="t('搜索接口测试')" :title="t('搜索接口测试')" @click="searchTestOpen = true">
           <span class="history-channel-action-label">{{ t('搜索接口测试') }}</span>
         </v-btn>
@@ -144,21 +153,37 @@ onBeforeUnmount(() => { request?.abort(); });
           density="compact" hide-details class="history-timeline-filter" />
       </div>
     </div>
+    <div v-if="messageServices && !recordingOpen && selectedAdapter && !deviceId" class="history-service-actions">
+      <v-btn variant="tonal" size="small" prepend-icon="mdi-cog-outline" @click="connectionOpen = true">
+        {{ t('连接配置') }}
+      </v-btn>
+      <v-dialog v-model="connectionOpen" max-width="640" :aria-label="t('连接配置')">
+        <v-card v-if="connectionOpen">
+          <v-card-title class="d-flex align-center justify-space-between">
+            {{ t('连接配置') }}
+            <v-btn icon="mdi-close" variant="text" :aria-label="t('关闭')" @click="connectionOpen = false" />
+          </v-card-title>
+          <PersonaMessages :key="selectedAdapter" :endpoint="selectedAdapter" />
+        </v-card>
+      </v-dialog>
+    </div>
     <p v-if="catalogPreview" class="text-caption text-medium-emphasis">{{ t('上次读取') }}</p>
     <PersonaSearchTestDialog v-model="searchTestOpen" :role-id="roleId" />
     <div v-if="recordingOpen" class="history-recording-panel">
-      <PersonaRoleTimeline :key="timelineFilter.value" :role-id="roleId" :version="version" :message-version="messageVersion" :capture-version="captureVersion" :index-result="indexResult" :source-filter="timelineFilter.source" :channels="channels" />
+      <PersonaRoleTimeline :key="timelineFilter.value" :role-id="roleId" :version="version" :message-version="messageVersion" :capture-version="captureVersion" :index-result="indexResult" :source-filter="timelineFilter.source" :channels="timelineChannels" />
     </div>
     <v-alert v-if="!recordingOpen && error" type="error" variant="tonal" class="mb-3">{{ error }}</v-alert>
-    <v-alert v-if="!recordingOpen&&!catalogLoading&&!channels.length&&!error" type="info" variant="tonal" class="mb-3">{{ t('请先在角色配置中添加消息端。') }}</v-alert>
+    <v-alert v-if="!recordingOpen&&!catalogLoading&&!channels.length&&!error" type="info" variant="tonal" class="mb-3">{{ t(messageServices ? '暂无可用的消息端。' : '请先在角色配置中添加消息端。') }}</v-alert>
     <v-alert v-for="warning in recordingOpen ? [] : warnings" :key="warning" type="warning" variant="tonal" class="mb-3">{{ t(warning) }}</v-alert>
     <template v-for="channel in channels" :key="channel.id">
       <div v-if="visited.has(channel.id)" v-show="!recordingOpen && selected === channel.id" class="history-channel-panel" :data-history-channel="channel.id" role="tabpanel" :aria-label="t(channel.label)">
         <PersonaTaskHistory v-if="channel.category" :role-id="roleId" :version="version" :active="!recordingOpen && selected === channel.id" :category="channel.category" />
-        <NapcatConversationHistory v-else-if="channel.adapter==='napcat'" :role-id="roleId" :version="catalogVersion"
+        <v-alert v-else-if="messageServices && channel.adapter && !configuredAdapters.has(channel.adapter) && !catalogLoading && !error"
+          type="info" variant="tonal">{{ t('此角色尚未连接该消息端。') }}</v-alert>
+        <NapcatConversationHistory v-else-if="channel.historyLayout === 'group-chat' && (!messageServices || configuredAdapters.has(channel.adapter ?? ''))" :role-id="roleId" :version="catalogVersion"
           :active="!recordingOpen && selected === channel.id" :routes="catalog.qqRoutes??[]" :message-version="messageVersion"
           :gateway-connection-change="gatewayConnectionChange" />
-        <EndpointConversationHistory v-else-if="channel.adapter" :role-id="roleId" :adapter="channel.adapter" :title="channel.label" :version="catalogVersion" :message-version="messageVersion" :active="!recordingOpen && selected === channel.id" />
+        <EndpointConversationHistory v-else-if="channel.adapter && (!messageServices || configuredAdapters.has(channel.adapter))" :role-id="roleId" :adapter="channel.adapter" :title="channel.label" :version="catalogVersion" :message-version="messageVersion" :active="!recordingOpen && selected === channel.id" />
       </div>
     </template>
   </div>
@@ -167,6 +192,7 @@ onBeforeUnmount(() => { request?.abort(); });
 <style scoped>
 .persona-message-history{display:flex;flex-direction:column;min-height:0;min-width:0;height:100%;}
 .history-channel-header{display:flex;align-items:center;gap:8px;flex:none;min-width:0;margin-bottom:16px;position:sticky;top:var(--v-layout-top, 0px);z-index:5;background:rgb(var(--v-theme-background));}
+.history-service-actions{display:flex;justify-content:flex-end;margin-bottom:12px;}
 .history-channel-navigation{display:flex;align-items:center;flex:1;min-width:0;}
 .history-channel-tabs{flex:1;min-width:0;}
 .history-automation-back{flex:none;border-inline-end:1px solid var(--rr-border);text-transform:none;letter-spacing:normal;}

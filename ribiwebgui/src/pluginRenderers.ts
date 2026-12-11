@@ -62,7 +62,10 @@ export type AgentAdapterCatalogMetadata = Readonly<{
   hasCwd: boolean; hasThread: boolean;
 }>;
 
+export type MessageEndpointHistoryLayout = "conversations" | "group-chat";
+
 export type MessageEndpointCatalogMetadata = Readonly<{
+  historyLayout?: MessageEndpointHistoryLayout;
   title: string;
   note: string;
   icon: string;
@@ -292,12 +295,14 @@ function parseSettingsRenderer(value: unknown): WebRendererContribution | undefi
   const groupNote = controlledText(metadata.group.note, 1000);
   const order = controlledOrder(metadata.order);
   const groupOrder = controlledOrder(metadata.group.order);
+  const historyLayout = (metadata.historyLayout === "group-chat" && endpointType === "napcat") || metadata.historyLayout === "conversations"
+    ? metadata.historyLayout : undefined;
   if (!endpointType || !title || !note || !icon || !groupId || !groupTitle || !groupNote || order === undefined || groupOrder === undefined) return undefined;
   return {
     ...identity,
     component: registration.component,
     endpointType,
-    catalog: { title, note, icon, order, group: { id: groupId, title: groupTitle, note: groupNote, order: groupOrder } }
+    catalog: { title, note, icon, order, ...(historyLayout ? { historyLayout } : {}), group: { id: groupId, title: groupTitle, note: groupNote, order: groupOrder } }
   };
 }
 

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "io.rabiroute.endpoint.napcat",
-  "version": "0.1.35",
+  "version": "0.1.36",
   "entries": {
     "manager": {
       "execution": "in_process",

@@ -6,7 +6,7 @@ import { registeredWebPages, onTrustedWebPageRegistrationChange } from "../../..
 import { routesForPersona } from "../persona/personaMessageRoutes";
 import { useRoute } from "vue-router";
 
-const props = defineProps<{ primaryOnly?: boolean }>();
+const props = defineProps<{ primaryOnly?: boolean; endpoint?: string }>();
 const route = useRoute();
 
 const routeConfigPageId = "route.adapters";
@@ -36,7 +36,7 @@ onScopeDispose(() => store.discardEmptyRoleConnections());
 <template>
   <section :class="{ 'persona-messages': !primaryOnly }">
     <component :is="routeConfigPage" v-if="selected && routeConfigPage" :key="selected.id"
-      :connection-id="selected.id" :role-section="primaryOnly ? 'primary' : 'messages'" embedded />
+      :connection-id="selected.id" :role-section="primaryOnly ? 'primary' : 'messages'" :message-endpoint="endpoint" embedded />
     <v-alert v-else-if="routes.length > 1" type="warning" variant="tonal" density="compact">该角色有多条旧路由。请先合并旧配置，再编辑消息连接器。</v-alert>
     <v-alert v-else-if="!routeConfigPage" type="warning" variant="tonal" density="compact">消息连接器暂不可用。</v-alert>
     <v-btn v-else-if="primaryOnly && !store.loading" variant="tonal" size="small" :to="{ query: { ...route.query, tab: 'messages' } }">前往消息连接器添加 Agent</v-btn>

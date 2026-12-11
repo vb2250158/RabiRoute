@@ -244,17 +244,20 @@ test("connected services gives Agent sessions and message history separate role 
   const nav = buildWebNavigation(contributions, "", "demo role");
   assert.deepEqual(nav.routePrimary.map(item => item.to), ["/roles/demo%20role/knowledge"]);
   assert.deepEqual(nav.utility, []);
-  assert.equal(nav.interconnection[0].title, "Agent服务");
-  assert.deepEqual(nav.interconnection.map(item => item.to), ["/roles/demo%20role/agent-sessions", "/roles/demo%20role/message-history", "/device-link", "/model-services"]);
+  assert.equal(nav.interconnection[0].title, "消息服务");
+  assert.equal(nav.interconnection[1].title, "Agent服务");
+  assert.deepEqual(nav.interconnection.map(item => item.to), ["/roles/demo%20role/message-services", "/roles/demo%20role/agent-sessions", "/device-link", "/model-services"]);
   assert.equal(nav.interconnection[2].title, "设备互联");
   assert.deepEqual(buildWebNavigation(contributions, "", "").interconnection.slice(0, 2).map(item => item.to),
-    ["/roles/agent-sessions", "/roles/message-history"]);
+    ["/roles/message-services", "/roles/agent-sessions"]);
+  assert.equal(rolePathForSelection("/roles/demo%20role/message-services", "other"), "/roles/other/message-services");
+  assert.equal(rolePathForSelection("/roles/demo%20role/message-history", "other"), "/roles/other/message-history");
   assert.equal(rolePathForSelection("/roles/agent-sessions", "demo role"), "/roles/demo%20role/agent-sessions");
   assert.equal(rolePathForSelection("/roles/demo%20role/agent-sessions", "other"), "/roles/other/agent-sessions");
 });
 
 
-test("diagnostics groups message history under its sidebar link and keeps direct record pages", () => {
+test("diagnostics keeps its direct record pages alongside the Message services sidebar link", () => {
   const owner = builtinOwner("diagnostics");
   const dispose = activateWebPluginForTest(owner, activateDiagnostics);
   try {
@@ -271,7 +274,7 @@ test("diagnostics groups message history under its sidebar link and keeps direct
       ...pair({ id: "history", owner: builtinOwner("persona"), routeId: "role.message-history", label: "消息记录", icon: "mdi-message-text-outline", slot: "route-primary", order: 35 })
     ], "main", "Example");
     assert.deepEqual(groups.utility.map(item => item.to), ["/routes/main/runtime"]);
-    assert.deepEqual(groups.interconnection, [], "older Manager contributions cannot restore duplicate sidebar entries");
+    assert.deepEqual(groups.interconnection.map(item => item.to), ["/roles/Example/message-services"]);
     assert.ok(registeredWebPages().find(page => page.routeId === "global.deliveries")?.paths.some(path => path.path === "/deliveries"));
   } finally { dispose(); }
 });

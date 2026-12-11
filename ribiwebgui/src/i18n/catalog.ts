@@ -437,6 +437,9 @@ export const englishCatalog: Record<string, string> = {
 
   "当前浏览器不允许自动复制，请手动选择文本复制。": "This browser does not allow automatic copying. Select and copy the text manually.",
   "当前浏览器拒绝复制，请手动选择文本复制。": "The browser rejected the copy action. Select and copy the text manually.",
+  "消息服务": "Message services",
+  "此角色尚未连接该消息端。": "This role has not connected this endpoint.",
+  "暂无可用的消息端。": "No message endpoints are available.",
   "消息连接器": "Message connectors",
 
   "可投递": "Ready for delivery",
