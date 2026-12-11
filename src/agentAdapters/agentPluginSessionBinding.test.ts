@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import fs from "node:fs/promises";
 import { mergeAgentSessionDescriptors, readAgentSessionBinding } from "./agentPluginSessionBinding.js";
+import { parseAgentManagerDescriptor } from "./managerDescriptor.js";
 import path from "node:path";
 import { canonicalPluginSourceFixture, canonicalPluginSourcesFixture } from "../manager/canonicalPluginSource.fixture.js";
+import { installedAgentAdapterManifests } from "../shared/agentAdapterManifests.generated.js";
 
 test("a provider reads only its declared task fields", () => {
   const definition = {
@@ -37,15 +39,17 @@ test("disabled-package metadata preserves opaque IDs and workspace without norma
 });
 
 test("all shipped Agent packages preserve their own saved binding fields", async () => {
-  const packages = (await canonicalPluginSourcesFixture()).filter(source => source.manifest.id.startsWith("io.rabiroute.agent."));
-  assert.equal(packages.length, 10);
+  const packages = (await canonicalPluginSourcesFixture()).filter(source =>
+    source.manifest.provides?.some(capability => capability.startsWith("agent.adapter.")));
+  assert.ok(packages.length > 0);
   const types = new Set<string>();
   for (const source of packages) {
-    const descriptor = JSON.parse(await fs.readFile(path.join(source.directory, "agent-adapter.json"), "utf8"));
+    const descriptor = parseAgentManagerDescriptor(JSON.parse(await fs.readFile(path.join(source.directory, "agent-adapter.json"), "utf8")));
+    assert.ok(source.manifest.provides?.includes(descriptor.capability), source.manifest.id);
     types.add(descriptor.type);
     const definition: Record<string, string> = { codexThreadId: "unrelated-codex-task" };
     const expected: Record<string, string> = {};
-    for (const key of ["sessionId", "sessionName", "workspace"]) {
+    for (const key of ["sessionId", "sessionName", "workspace"] as const) {
       const field = descriptor.sessionBinding[key];
       if (field) {
         definition[field] = `${descriptor.type}:original:${key}`;
@@ -56,6 +60,7 @@ test("all shipped Agent packages preserve their own saved binding fields", async
     assert.deepEqual(readAgentSessionBinding(descriptor, definition), expected, descriptor.type);
   }
   assert.equal(types.size, packages.length);
+  assert.deepEqual([...types].sort(), installedAgentAdapterManifests.map(item => item.type).sort());
 });
 
 test("primary and secretary workspace checks can keep three distinct provider projects", async () => {

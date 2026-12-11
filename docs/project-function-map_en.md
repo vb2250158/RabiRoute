@@ -236,6 +236,7 @@ The conversation ledger is the automatic recent-context source. It is scoped by 
 | Goal | Files to inspect first | Key constraint |
 | --- | --- | --- |
 | New message platform | `src/plugins/<stable-package-id>/`, [message endpoint development standard (Chinese)](../skills/create-rabiroute-message-adapter/SKILL.md) | Register the transport, card, and platform operations in the plugin. Reuse the shared configuration, event, and send contracts. |
+| New Agent adapter | `src/plugins/<stable-package-id>/`, [Agent adapter requirements](agent-adapter-standard-requirements_en.md) | Register native operations, scans, and cards in the plugin. Reuse the host's Route, identity, authorization, and delivery receipts. |
 | Change matching | `src/routing/routeDecision.ts` | Keep it deterministic and side-effect-free. |
 | Change handler prompt | `src/routing/agentPacket.ts`, `src/roleKnowledge.ts` | Preserve thin user templates and reply context. |
 | Change shared delivery wording | `src/shared/agentCommunicationPolicy.ts`, `src/agentThreads.ts`, `src/messageAgentPool.ts`, `src/shared/codexPlanAssistantSessions.ts` | State stable rules once. Keep API fields; move long explanations to docs or Skills. |
