@@ -56,7 +56,7 @@ const sessionCount = computed(() => (scan.value as { sessionCount?: number } | u
 
 const authFilePath = computed(() => (scan.value as { authFile?: string } | undefined)?.authFile ?? "");
 
-const maturityWarning = computed(() => verified.value ? "" : (scan.value?.warnings?.find(warning => warning.includes("端到端")) || "该适配器尚未完成完整端到端验证，投递结果请在 opencode 里复核。"));
+const maturityWarning = computed(() => verified.value ? "" : (scan.value?.warnings?.find(warning => warning.includes("端到端")) || "该适配器尚未完成完整端到端验证，投递结果请在 OpenCode 里复核。"));
 
 function touch(): void { props.context.touch(); }
 
@@ -118,7 +118,7 @@ function openDocs(): void {
         :items="opencodeProjectItems(scan)"
         label="工作目录"
         placeholder="留空则使用所选会话自己的目录"
-        hint="opencode 会话绑定自己的目录；这里只用于筛选和新建会话"
+        hint="OpenCode 会话绑定自己的目录；这里只用于筛选和新建会话"
         persistent-hint
         clearable
         @update:model-value="touch"
@@ -135,7 +135,7 @@ function openDocs(): void {
         item-title="title"
         item-value="value"
         label="会话"
-        placeholder="选择已扫描到的 opencode 会话，或输入新名称"
+        placeholder="选择已扫描到的 OpenCode 会话，或输入新名称"
         :hint="boundSessionLabel ? `已绑定：${boundSessionLabel}` : '保存会话 ID 后，消息投递给该会话'"
         persistent-hint
         clearable
@@ -154,7 +154,7 @@ function openDocs(): void {
         item-title="title"
         item-value="value"
         label="模型"
-        placeholder="留空则使用 opencode 自己的默认模型"
+        placeholder="留空则使用 OpenCode 的默认模型"
         hint="provider/model，例如 opencode/deepseek-v4.1-flash-free"
         persistent-hint
         clearable

@@ -52,7 +52,7 @@ export const activate = definePlugin({
           "writeCommandId": "agent.claudeCode.route.write",
           "order": 30,
           "catalog": {
-            "title": "Claude Code（CLI）",
+            "title": "Claude Code",
             "note": "通过本机 Claude Code CLI 投递消息",
             "icon": "mdi-console-line",
             "order": 30,

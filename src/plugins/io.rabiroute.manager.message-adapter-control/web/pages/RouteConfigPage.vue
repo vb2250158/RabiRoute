@@ -56,6 +56,7 @@ import AgentAdapterCardHost from "../../../../../ribiwebgui/src/agentAdapters/Ag
 import { configuredAgentRows, agentLocationLabel } from "../../../../../ribiwebgui/src/agentAdapters/agentAdapterCatalog";
 import type { AgentAdapterCardContext } from "../../../../../ribiwebgui/src/agentAdapters/agentAdapterCardContext";
 import AutomationEndpointSettings from "../../../io.rabiroute.manager.persona/web/components/AutomationEndpointSettings.vue";
+import AutomationDeviceAgentPicker from "../../../io.rabiroute.manager.persona/web/components/AutomationDeviceAgentPicker.vue";
 import MessageEndpointCardHost from "../../../../../ribiwebgui/src/messageEndpoints/MessageEndpointCardHost.vue";
 import { messageEndpointCatalog, messageEndpointGroups } from "../../../../../ribiwebgui/src/messageEndpoints/messageEndpointCatalog";
 import { agentTileStatus, canRefreshMessageConnection, messageEndpointConnection, messageEndpointTileStatus, type ConnectorTileStatus, type MessageEndpointObservation, type NapcatHealth } from "../messageEndpointConnection";
@@ -937,9 +938,6 @@ function renameCurrentConfig(value: unknown): void {
 
 const agentDefs = computed(() => pluginCatalogStore.agentAdapters.value);
 
-const addAgentMenu = ref(false);
-watch(addAgentMenu, open => { if (open) void refreshLanAgentNodes(); });
-
 const agentTypes = computed(() => gateway.value?.agentAdapters ?? []);
 const enabledLocalAgentTypes = computed(() => {
   const enabled = agentTypes.value.filter(type => agentTargetEnabled(localAgentTargetKey(type)));
@@ -1041,16 +1039,34 @@ async function saveConnectorDiskPreview(statuses: ConnectorStatusPreviews): Prom
 const agentDiscoveryDiagnostics = computed(() => unassignedAgentDirectoryDiagnostics(agentDirectoryDiagnostics.value, gateway.value?.remoteAgentTargets || []));
 
 const availableAgentsToAdd = computed(() => [
-  ...agentDefs.value.filter(agent => agent.location !== "device" && !agentTypes.value.includes(agent.type)).map(agent => ({ ...agent, key: localAgentTargetKey(agent.type), title: `${agentLocationLabel(agent.location)} · ${agent.title}`, nodeId: undefined as string | undefined, agentId: undefined as string | undefined, ownerDeviceId: undefined as string | undefined })),
+  ...agentDefs.value.filter(agent => agent.location !== "device" && !agentTypes.value.includes(agent.type)).map(agent => ({
+    ...agent, key: localAgentTargetKey(agent.type), subtitle: undefined,
+    device: { value: agent.location, title: translateText(agentLocationLabel(agent.location)), subtitle: undefined },
+    nodeId: undefined, agentId: undefined, ownerDeviceId: undefined
+  })),
   ...agentInstances.value.flatMap(instance => instance.agents.flatMap(remote => {
     if (instance.local && !instance.ownerDeviceId && remote.provider !== "deviceAgent") return [];
     const def = agentDefs.value.find(agent => agent.type === (remote.provider === "codex-desktop" ? "codex" : remote.provider));
     if (!def) return [];
     const key = remoteAgentTargetKey({ instanceId: instance.instanceId, agentId: remote.agentId, ownerDeviceId: instance.ownerDeviceId });
     if (remoteAgentItems.value.some(item => item.id === key)) return [];
-    return [{ ...def, key, title: `远端 · ${agentInstanceDisplayName(instance)} / ${remote.name}（${instance.address || instance.instanceId}）`, nodeId: instance.instanceId, agentId: remote.agentId, ownerDeviceId: instance.ownerDeviceId }];
+    return [{
+      ...def, key,
+      subtitle: remote.name.toLowerCase() === def.title.toLowerCase() ? undefined : remote.name,
+      device: {
+        value: JSON.stringify([instance.ownerDeviceId, instance.instanceId]),
+        title: agentInstanceDisplayName(instance), subtitle: instance.address || undefined
+      },
+      nodeId: instance.instanceId, agentId: remote.agentId, ownerDeviceId: instance.ownerDeviceId
+    }];
   }))
 ]);
+
+const addableAgentByKey = computed(() => new Map(availableAgentsToAdd.value.map(agent => [agent.key, agent])));
+const addAgentDevices = computed(() => [...new Map(availableAgentsToAdd.value.map(({ device }) => [device.value, device])).values()]);
+const addAgentItems = computed(() => availableAgentsToAdd.value.map(agent => ({
+  id: agent.key, title: agent.title, subtitle: agent.subtitle, device: agent.device.value
+})));
 
 const addingAgent = ref<(typeof availableAgentsToAdd.value)[number]>();
 const addingAgentSession = ref<AgentTargetSession>();
@@ -1283,9 +1299,9 @@ function agentWarnings(type: AgentAdapterType): readonly string[] {
   return project && gateway.value ? project(gateway.value, scan) : (scan?.warnings ?? []);
 }
 
-function openAgentSetup(candidate: NonNullable<typeof addingAgent.value>): void {
-  if (!gateway.value || store.saving) return;
-  addAgentMenu.value = false;
+function openAgentSetup(key: string): void {
+  const candidate = addableAgentByKey.value.get(key);
+  if (!candidate || !gateway.value || store.saving) return;
   addingAgent.value = candidate;
   if (candidate.nodeId) {
     const agent = remoteAgentSettingsItems.value.find(target => target.id === candidate.key)?.agent;
@@ -1801,7 +1817,9 @@ if (!primaryOnly.value) {
       <v-card class="app-card glass-card section-card connector-section">
         <div class="section-title-row">
           <div class="section-title">Agent 端</div>
-          <v-menu v-model="addAgentMenu" location="bottom end" :close-on-content-click="false">
+          <AutomationDeviceAgentPicker
+            :devices="addAgentDevices" :agents="addAgentItems" :loading="lanAgentLoading"
+            :device-label="translateText('设备')" @open="refreshLanAgentNodes" @update:model-value="openAgentSetup">
             <template #activator="{ props }">
               <v-btn
                 v-bind="props"
@@ -1813,15 +1831,10 @@ if (!primaryOnly.value) {
                 添加 Agent
               </v-btn>
             </template>
-            <v-list density="compact">
-              <v-list-item
-                v-for="agent in availableAgentsToAdd"
-                :key="agent.key"
-                :title="agent.title"
-                @click="openAgentSetup(agent)">
-                <template #prepend><AgentAvatar :provider="agent.type" :size="28" class="me-3" aria-hidden="true" /></template>
-              </v-list-item>
-              <v-list-item v-if="availableAgentsToAdd.length === 0" :title="translateText('暂无可添加的 Agent')" disabled />
+            <template #agent-prepend="{ agent }">
+              <AgentAvatar :provider="addableAgentByKey.get(agent.id)?.type" :size="28" class="me-3" aria-hidden="true" />
+            </template>
+            <template #footer>
               <v-divider />
               <div class="pa-3">
                 <details v-if="agentDiscoveryDiagnostics.length" class="mb-2">
@@ -1832,8 +1845,8 @@ if (!primaryOnly.value) {
                 </details>
                 <v-btn size="small" variant="text" prepend-icon="mdi-refresh" :loading="lanAgentLoading" @click="refreshLanAgentNodes">刷新实例列表</v-btn>
               </div>
-            </v-list>
-          </v-menu>
+            </template>
+          </AutomationDeviceAgentPicker>
         </div>
 
         <div v-if="!roleSection && primaryAgentItems.length" class="catalog-param-grid mb-4">

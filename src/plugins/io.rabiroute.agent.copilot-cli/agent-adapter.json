@@ -3,7 +3,7 @@
   "capability": "agent.adapter.copilot-cli@1",
   "manifest": {
     "type": "copilotCli",
-    "label": "Copilot CLI",
+    "label": "GitHub Copilot CLI",
     "maturity": "experimental",
     "transport": {
       "protocol": "process",

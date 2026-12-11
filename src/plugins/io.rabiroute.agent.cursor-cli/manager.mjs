@@ -49,7 +49,7 @@ export const activate = definePlugin({
         "writeCommandId": "agent.cursorCli.route.write",
         "order": 11,
         "catalog": {
-          "title": "Cursor CLI",
+          "title": "Cursor Agent CLI",
           "note": "通过 Cursor CLI（cursor-agent）投递消息",
           "icon": "mdi-cursor-default-click",
           "order": 11,

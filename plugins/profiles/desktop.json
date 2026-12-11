@@ -38,7 +38,7 @@
     {
       "id": "manager:persona",
       "package": "io.rabiroute.manager.persona",
-      "version": "0.1.124",
+      "version": "0.1.125",
       "enabled": true,
       "config": {},
       "grants": []
@@ -154,7 +154,7 @@
     {
       "id": "manager:message-adapter-control",
       "package": "io.rabiroute.manager.message-adapter-control",
-      "version": "0.1.35",
+      "version": "0.1.36",
       "enabled": true,
       "config": {},
       "grants": []
@@ -337,7 +337,7 @@
     {
       "id": "agent:copilot-cli",
       "package": "io.rabiroute.agent.copilot-cli",
-      "version": "0.1.5",
+      "version": "0.1.6",
       "enabled": true,
       "config": {},
       "grants": []
@@ -417,7 +417,7 @@
     {
       "id": "agent:claude-code",
       "package": "io.rabiroute.agent.claude-code",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "enabled": true,
       "config": {},
       "grants": []
@@ -441,7 +441,7 @@
     {
       "id": "agent:opencode",
       "package": "io.rabiroute.agent.opencode",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "enabled": true,
       "config": {},
       "grants": []
@@ -449,7 +449,7 @@
     {
       "id": "agent:codebuddy",
       "package": "io.rabiroute.agent.codebuddy",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "enabled": true,
       "config": {},
       "grants": []
@@ -457,7 +457,7 @@
     {
       "id": "agent:cursor-cli",
       "package": "io.rabiroute.agent.cursor-cli",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "enabled": true,
       "config": {},
       "grants": []
@@ -473,7 +473,7 @@
     {
       "id": "agent:trae",
       "package": "io.rabiroute.agent.trae",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "enabled": true,
       "config": {},
       "grants": []
@@ -521,7 +521,7 @@
     {
       "id": "agent:windsurf",
       "package": "io.rabiroute.agent.windsurf",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "enabled": true,
       "config": {},
       "grants": []

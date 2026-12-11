@@ -3,7 +3,7 @@
   "capability": "agent.adapter.codebuddy@1",
   "manifest": {
     "type": "codebuddy",
-    "label": "CodeBuddy（腾讯 AI 编程 Agent）",
+    "label": "CodeBuddy Code",
     "maturity": "experimental",
     "transport": {
       "protocol": "process",

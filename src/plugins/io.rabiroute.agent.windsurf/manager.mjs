@@ -49,7 +49,7 @@ export const activate = definePlugin({
         "writeCommandId": "agent.windsurf.route.write",
         "order": 66,
         "catalog": {
-          "title": "Windsurf（Codeium）",
+          "title": "Windsurf",
           "note": "打开 Windsurf 并复制 prompt，由你在 Cascade 里确认继续",
           "icon": "mdi-waves",
           "order": 66,

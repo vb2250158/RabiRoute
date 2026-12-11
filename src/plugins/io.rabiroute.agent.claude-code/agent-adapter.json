@@ -3,7 +3,7 @@
   "capability": "agent.adapter.claude-code@1",
   "manifest": {
     "type": "claudeCode",
-    "label": "Claude Code（CLI）",
+    "label": "Claude Code",
     "maturity": "experimental",
     "transport": {
       "protocol": "process",

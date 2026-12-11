@@ -116,7 +116,9 @@ test("Route diagnostic presentation stays in target cards or the accessible Add 
   assert.ok(alerts.some(({ node, ancestors }) => expression(node, "for")?.includes("target.diagnostics")
     && ancestors.some(parent => expression(parent, "for") === "target in remoteAgentSettingsItems")));
   assert.ok(alerts.some(({ node, ancestors }) => expression(node, "for")?.includes("agentDiscoveryDiagnostics")
-    && ancestors.some(parent => parent.tag === "details") && ancestors.some(parent => parent.tag === "v-menu")));
+    && ancestors.some(parent => parent.tag === "details")
+    && ancestors.some(parent => parent.tag === "AutomationDeviceAgentPicker")
+    && ancestors.some(parent => directive(parent, "slot")?.arg?.loc.source === "footer")));
   assert.equal(elements.filter(({ node }) => node.tag === "v-alert" && expression(node, "if") === "lanAgentError").length, 0);
   const addButton = elements.find(({ node }) => node.tag === "v-btn" && node.props.some(prop => prop.type === NodeTypes.DIRECTIVE
     && prop.name === "bind" && prop.arg?.loc.source === "aria-label" && prop.exp?.loc.source === "translateText('添加 Agent')"));

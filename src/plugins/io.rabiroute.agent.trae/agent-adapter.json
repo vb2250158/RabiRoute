@@ -7,7 +7,7 @@
   },
   "manifest": {
     "type": "trae",
-    "label": "Trae（字节跳动）",
+    "label": "TRAE",
     "maturity": "experimental",
     "transport": {
       "protocol": "process",

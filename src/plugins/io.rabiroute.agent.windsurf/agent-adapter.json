@@ -3,7 +3,7 @@
   "capability": "agent.adapter.windsurf@1",
   "manifest": {
     "type": "windsurf",
-    "label": "Windsurf（Codeium）",
+    "label": "Windsurf",
     "maturity": "stub",
     "transport": {
       "protocol": "manual",

@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "id": "io.rabiroute.agent.trae",
-  "version": "0.1.0",
-  "displayName": "Trae（字节跳动）",
+  "version": "0.1.1",
+  "displayName": "TRAE",
   "description": "把消息交给本机 TraeCode CLI（traecli exec）一次性执行，工作目录、配置档与模型由 Route 指定。",
   "icon": "mdi-robot-outline",
   "entries": {

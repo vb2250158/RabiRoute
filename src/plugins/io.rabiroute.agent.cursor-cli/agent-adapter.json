@@ -3,7 +3,7 @@
   "capability": "agent.adapter.cursor-cli@1",
   "manifest": {
     "type": "cursorCli",
-    "label": "Cursor CLI",
+    "label": "Cursor Agent CLI",
     "maturity": "experimental",
     "transport": {
       "protocol": "process",

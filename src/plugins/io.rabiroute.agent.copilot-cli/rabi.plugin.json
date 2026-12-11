@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "id": "io.rabiroute.agent.copilot-cli",
-  "version": "0.1.5",
-  "displayName": "Copilot CLI",
+  "version": "0.1.6",
+  "displayName": "GitHub Copilot CLI",
   "description": "将消息交给本机 Copilot CLI，按所选会话和工作目录处理任务。",
   "icon": "mdi-robot-outline",
   "entries": {

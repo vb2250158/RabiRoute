@@ -77,7 +77,7 @@ export const installedAgentAdapterManifests = [
   },
   {
     "type": "claudeCode",
-    "label": "Claude Code（CLI）",
+    "label": "Claude Code",
     "maturity": "experimental",
     "transport": {
       "protocol": "process",
@@ -101,7 +101,7 @@ export const installedAgentAdapterManifests = [
   },
   {
     "type": "codebuddy",
-    "label": "CodeBuddy（腾讯 AI 编程 Agent）",
+    "label": "CodeBuddy Code",
     "maturity": "experimental",
     "transport": {
       "protocol": "process",
@@ -139,7 +139,7 @@ export const installedAgentAdapterManifests = [
   },
   {
     "type": "copilotCli",
-    "label": "Copilot CLI",
+    "label": "GitHub Copilot CLI",
     "maturity": "experimental",
     "transport": {
       "protocol": "process",
@@ -159,7 +159,7 @@ export const installedAgentAdapterManifests = [
   },
   {
     "type": "cursorCli",
-    "label": "Cursor CLI",
+    "label": "Cursor Agent CLI",
     "maturity": "experimental",
     "transport": {
       "protocol": "process",
@@ -336,7 +336,7 @@ export const installedAgentAdapterManifests = [
   },
   {
     "type": "opencode",
-    "label": "opencode",
+    "label": "OpenCode",
     "maturity": "verified",
     "transport": {
       "protocol": "process",
@@ -394,7 +394,7 @@ export const installedAgentAdapterManifests = [
   },
   {
     "type": "trae",
-    "label": "Trae（字节跳动）",
+    "label": "TRAE",
     "maturity": "experimental",
     "transport": {
       "protocol": "process",
@@ -435,7 +435,7 @@ export const installedAgentAdapterManifests = [
   },
   {
     "type": "windsurf",
-    "label": "Windsurf（Codeium）",
+    "label": "Windsurf",
     "maturity": "stub",
     "transport": {
       "protocol": "manual",

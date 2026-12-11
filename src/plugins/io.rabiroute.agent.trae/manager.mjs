@@ -49,7 +49,7 @@ export const activate = definePlugin({
   "writeCommandId": "agent.trae.route.write",
   "order": 65,
   "catalog": {
-    "title": "Trae（字节跳动）",
+    "title": "TRAE",
     "note": "通过 TraeCode CLI 一次性执行；IDE 只是查看入口",
     "icon": "mdi-robot-outline",
     "order": 65,

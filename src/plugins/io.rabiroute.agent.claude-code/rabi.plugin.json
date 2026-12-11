@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "id": "io.rabiroute.agent.claude-code",
-  "version": "0.1.0",
-  "displayName": "Claude Code（CLI）",
+  "version": "0.1.1",
+  "displayName": "Claude Code",
   "description": "将消息交给本机 Claude Code CLI，在所选项目目录和会话里执行任务。",
   "icon": "mdi-console-line",
   "entries": {

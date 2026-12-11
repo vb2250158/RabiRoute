@@ -49,7 +49,7 @@ export const activate = definePlugin({
   "writeCommandId": "agent.copilotCli.route.write",
   "order": 10,
   "catalog": {
-    "title": "Copilot CLI",
+    "title": "GitHub Copilot CLI",
     "note": "通过 GitHub Copilot CLI 投递消息",
     "icon": "mdi-robot-outline",
     "order": 10,

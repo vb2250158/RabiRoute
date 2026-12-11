@@ -49,7 +49,7 @@ export const activate = definePlugin({
   "writeCommandId": "agent.codebuddy.route.write",
   "order": 12,
   "catalog": {
-    "title": "CodeBuddy（腾讯 AI 编程 Agent）",
+    "title": "CodeBuddy Code",
     "note": "通过本地 CodeBuddy CLI 续接已有会话投递消息",
     "icon": "mdi-code-braces",
     "order": 12,

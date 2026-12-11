@@ -50,7 +50,7 @@ export const activate = definePlugin({
           "writeCommandId": "agent.opencode.route.write",
           "order": 10,
           "catalog": {
-            "title": "opencode",
+            "title": "OpenCode",
             "note": "通过本机 opencode CLI 投递到指定会话",
             "icon": "mdi-console",
             "order": 10,

@@ -3,7 +3,7 @@
   "capability": "agent.adapter.opencode@1",
   "manifest": {
     "type": "opencode",
-    "label": "opencode",
+    "label": "OpenCode",
     "maturity": "verified",
     "transport": {
       "protocol": "process",
