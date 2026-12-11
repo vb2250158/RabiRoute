@@ -15,6 +15,19 @@ export function activate(api: AgentWebModuleApi & WebTranslationModuleApi): () =
       }
     }
   ));
+  for (const id of api.instanceIds) {
+    disposeRenderers.push(api.forInstance(id).registerSettingsRenderer({
+      rendererId: "agent.minimaxCode.connection.v1",
+      placementId: "route.adapters.agent-connection-settings",
+      allowedSlots: ["minimaxCode"],
+      contributionKind: "message-endpoint-settings",
+      contributionSurface: "route.adapters",
+      schemaId: "agent.minimaxCode.route.v1",
+      readCommandId: "agent.minimaxCode.route.read",
+      writeCommandId: "agent.minimaxCode.route.write",
+      loader: () => import("./MiniMaxCodeConnectionPanel.vue")
+    }));
+  }
   return () => {
     for (const dispose of disposeRenderers.reverse()) dispose();
     disposeTranslations();

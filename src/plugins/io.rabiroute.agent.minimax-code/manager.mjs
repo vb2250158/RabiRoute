@@ -58,6 +58,15 @@ export const activate = definePlugin({
     "hasThread": true
   }
 } });
+    context.contributions.register({ kind: "message-endpoint-settings", id: "agent.minimaxCode.connection.v1", value: {
+      surface: "route.adapters",
+      hosts: ["web"],
+      slot: "minimaxCode",
+      rendererId: "agent.minimaxCode.connection.v1",
+      schemaId: "agent.minimaxCode.route.v1",
+      readCommandId: "agent.minimaxCode.route.read",
+      writeCommandId: "agent.minimaxCode.route.write"
+    } });
     context.effects.add(async () => {
       const definitions = (owned.apiOperations?.(provider.invoke.bind(provider)) ?? []).map(definition => ({
         ...definition,

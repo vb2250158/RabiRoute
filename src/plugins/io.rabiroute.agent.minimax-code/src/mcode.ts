@@ -62,8 +62,8 @@ export function findMcode(env = process.env): Launch | undefined {
   return undefined;
 }
 
-function launchMcode(launch: Launch, cwd: string, args: string[]) {
-  return spawn(launch.command, [...launch.args, ...args], { cwd, shell: false, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+function launchMcode(launch: Launch, cwd: string, args: string[], env?: NodeJS.ProcessEnv) {
+  return spawn(launch.command, [...launch.args, ...args], { cwd, env, shell: false, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
 }
 
 async function stop(child: ReturnType<typeof launchMcode>): Promise<void> {
@@ -78,7 +78,7 @@ export async function listMcodeSessions(launch: Launch, callerSignal?: AbortSign
   const timeout = AbortSignal.timeout(40_000);
   const signal = callerSignal ? AbortSignal.any([callerSignal, timeout]) : timeout;
   signal.throwIfAborted();
-  const child = launchMcode(launch, os.homedir(), ["acp"]);
+  const child = launchMcode(launch, os.homedir(), ["acp"], { ...process.env, MCODE_OFFLINE: "1" });
   child.stderr.resume();
   const lines = createInterface({ input: child.stdout });
   const closed = new Promise<void>(resolve => child.once("close", () => resolve()));

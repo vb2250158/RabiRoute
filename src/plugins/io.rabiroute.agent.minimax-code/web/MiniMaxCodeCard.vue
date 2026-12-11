@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, onMounted } from "vue";
 import type { AgentAdapterCardContext } from "../../../../ribiwebgui/src/agentAdapters/agentAdapterCardContext";
 import { useI18n } from "../../../../ribiwebgui/src/i18n";
 import { useGatewayStore } from "../../../../ribiwebgui/src/stores/gatewayStore";
@@ -9,15 +9,15 @@ const { t } = useI18n();
 const store = useGatewayStore();
 const docs = "https://github.com/MiniMax-AI/minimax-code/blob/main/docs/installation.md";
 type MiniMaxBinding = { minimaxCodeSessionId?: string; minimaxCodeSessionName?: string; minimaxCodeCwd?: string };
-const binding = computed(() => {
-  const route = store.selectedGateway;
-  return route?.id === props.context.routeId ? route as unknown as MiniMaxBinding : undefined;
-});
+const binding = computed(() => store.gateways.find(route => route.id === props.context.routeId) as MiniMaxBinding | undefined);
 const scan = computed(() => props.context.scanState.agents.minimaxCode);
 const workspaces = computed(() => [...new Set((scan.value?.projects ?? []).map(project => project.path))]);
 const sessions = computed(() => (scan.value?.sessions ?? [])
   .filter(session => !binding.value?.minimaxCodeCwd || session.projectPath === binding.value.minimaxCodeCwd)
   .map(session => ({ title: session.name, value: session.id })));
+onMounted(() => {
+  if (binding.value && !scan.value && !props.context.scanState.loading) void props.context.refreshScan();
+});
 
 function chooseWorkspace(value: unknown): void {
   if (!binding.value) return;
