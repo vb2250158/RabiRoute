@@ -39,6 +39,7 @@
     body.native-navigation main { padding-bottom:0; }
     .list { list-style:none; margin:0; padding:0; }
     .row { display:flex; align-items:center; border-bottom:1px solid var(--border); }
+    .row.pinned { background:color-mix(in srgb, var(--surface) 94%, var(--accent)); }
     .row.pinned + .row:not(.pinned) { border-top:1px solid var(--canvas); }
     .open { flex:1; min-width:0; display:flex; gap:10px; align-items:center; padding:8px 16px; text-align:start; min-height:64px; }
     .avatar { flex:0 0 40px; width:40px; height:40px; display:grid; place-items:center; border-radius:50%; background:var(--input); color:var(--accent); font-weight:600; object-fit:cover; }
@@ -50,8 +51,6 @@
     .source { flex:0 0 auto; min-width:0; max-width:min(96px, 50%); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; padding:2px 6px; border-radius:6px; background:var(--input); color:var(--muted); font-size:10px; }
     .preview, .setting-detail { color:var(--muted); font-size:13px; }
     .meta { display:grid; justify-items:end; gap:4px; margin-inline-start:2px; color:var(--muted); font-size:12px; white-space:nowrap; }
-    .meta time { display:flex; gap:4px; align-items:center; }
-    .meta .icon { width:12px; height:12px; }
     .unread { min-width:20px; height:20px; padding:0 5px; border-radius:10px; background:var(--accent); color:var(--surface); text-align:center; line-height:20px; font-weight:650; }
     .open { -webkit-touch-callout:none; user-select:none; }
     .state { margin:0; padding:28px 20px; color:var(--muted); }
@@ -93,7 +92,6 @@
       devices: "M3,3 L17,3 L17,15 L3,15 Z M7,19 L13,19 M10,15 L10,19 M19,9 L23,9 L23,21 L17,21 L17,18",
       history: "M6,3h12a2,2 0,0 1,2 2v14a2,2 0,0 1,-2 2H6a2,2 0,0 1,-2 -2V5a2,2 0,0 1,2 -2M8,8h8M8,12h8M8,16h5",
       assistant: "M12,3a3,3 0,0 0,-3 3v6a3,3 0,0 0,6 0V6a3,3 0,0 0,-3 -3M5,10v2a7,7 0,0 0,14 0v-2M12,19v3M8,22h8",
-      pin: "M16,3 L16,8 L20,12 L20,14 L4,14 L4,12 L8,8 L8,3 M6,3 L18,3 M12,14 L12,22",
     };
     let snapshot = {};
     let renderedRows = new Map();
@@ -245,11 +243,10 @@
       copy.append(heading);
       if (conversation.preview) copy.append(element("span", "preview", conversation.preview));
       const meta = element("span", "meta");
-      if (timeLabel || conversation.pinned) {
+      if (timeLabel) {
         const time = element("time", "", timeLabel);
         if (conversation.pinned) {
-          time.setAttribute("aria-label", ["已置顶", timeLabel].filter(Boolean).join("，"));
-          time.prepend(icon("pin"));
+          time.setAttribute("aria-label", `已置顶，${timeLabel}`);
         }
         meta.append(time);
       }
@@ -309,12 +306,13 @@
       const query = search.value.trim().toLocaleLowerCase();
       const rows = (snapshot.conversations ?? []).filter(row => !query ||
         [row.title, row.source, row.preview, row.destination].some(value => (value ?? "").toLocaleLowerCase().includes(query)));
+      rows.sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || (b.time ?? 0) - (a.time ?? 0));
       const nextRows = new Map();
       const focused = list.contains(document.activeElement) ? document.activeElement : null;
       let nextFocus = focused;
       let position = list.firstElementChild;
       const formatTime = mobileChatTimeFormatter(new Date());
-      for (const row of [...rows.filter(row => row.pinned), ...rows.filter(row => !row.pinned)]) {
+      for (const row of rows) {
         let entry = renderedRows.get(row.id);
         const timeLabel = row.time > 0 ? formatTime(new Date(row.time)) : "";
         if (!sameItem(entry?.row, row) || entry.timeLabel !== timeLabel) {
