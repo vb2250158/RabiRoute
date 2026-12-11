@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- RabiLink Mobile (Android 0.3.109-dev) wraps long messages at the opposite bubble edge and keeps both avatar columns clear.
+
 - Agent Capabilities shows session history and the Rabi Hook integration for Google Antigravity. (`io.rabiroute.agent.antigravity` 0.1.14)
 
 - RabiLink Mobile (Android 0.3.107-dev) gives conversation bubbles more room and uses 17px message text. Bottom navigation uses a sliding rounded highlight and press feedback.

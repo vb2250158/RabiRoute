@@ -13,14 +13,18 @@
     [hidden] { display: none !important; }
     #viewport { flex: 1; min-height: 0; overflow-y: auto; }
     main { width: min(100%, 54rem); margin-inline: auto; padding: 6px 8px 18px; }
-    .row { display: flex; align-items: flex-start; gap: 6px; margin-block-start: 12px; }
+    .row {
+      --avatar-size: 34px;
+      --avatar-gap: 6px;
+      display: flex; align-items: flex-start; gap: var(--avatar-gap); margin-block-start: 12px;
+    }
     .row.mine { flex-direction: row-reverse; }
     .row.joined { margin-block-start: 2px; }
-    .avatar { flex: 0 0 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; overflow: hidden; color: var(--accent); background: var(--input); font-size: .875rem; }
-    button.avatar { min-height: 34px; border: 0; padding: 0; }
+    .avatar { flex: 0 0 var(--avatar-size); height: var(--avatar-size); border-radius: 50%; display: grid; place-items: center; overflow: hidden; color: var(--accent); background: var(--input); font-size: .875rem; }
+    button.avatar { min-height: var(--avatar-size); border: 0; padding: 0; }
     .avatar img { width: 100%; height: 100%; object-fit: cover; }
     .row.joined .avatar { visibility: hidden; height: 0; }
-    .group { min-width: 0; max-width: min(calc(100% - 50px), 44rem); }
+    .group { min-width: 0; max-width: min(calc(100% - 2 * (var(--avatar-size) + var(--avatar-gap))), 44rem); }
     .bubble { border-radius: 14px; color: var(--text); background: var(--incoming, var(--surface)); padding: 9px 11px; overflow-wrap: anywhere; }
     .mine .bubble { background: var(--outgoing, var(--input)); }
     .joined .bubble { border-start-start-radius: 3px; }
