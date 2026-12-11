@@ -13,14 +13,18 @@
     [hidden] { display: none !important; }
     #viewport { flex: 1; min-height: 0; overflow-y: auto; }
     main { width: min(100%, 54rem); margin-inline: auto; padding: 6px 8px 18px; }
-    .row { display: flex; align-items: flex-start; gap: 6px; margin-block-start: 12px; }
+    .row {
+      --avatar-size: 34px;
+      --avatar-gap: 6px;
+      display: flex; align-items: flex-start; gap: var(--avatar-gap); margin-block-start: 12px;
+    }
     .row.mine { flex-direction: row-reverse; }
     .row.joined { margin-block-start: 2px; }
-    .avatar { flex: 0 0 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; overflow: hidden; color: var(--accent); background: var(--input); font-size: .875rem; }
-    button.avatar { min-height: 34px; border: 0; padding: 0; }
+    .avatar { flex: 0 0 var(--avatar-size); height: var(--avatar-size); border-radius: 50%; display: grid; place-items: center; overflow: hidden; color: var(--accent); background: var(--input); font-size: .875rem; }
+    button.avatar { min-height: var(--avatar-size); border: 0; padding: 0; }
     .avatar img { width: 100%; height: 100%; object-fit: cover; }
     .row.joined .avatar { visibility: hidden; height: 0; }
-    .group { min-width: 0; max-width: min(calc(100% - 50px), 44rem); }
+    .group { min-width: 0; max-width: min(calc(100% - 2 * (var(--avatar-size) + var(--avatar-gap))), 44rem); }
     .bubble { border-radius: 14px; color: var(--text); background: var(--incoming, var(--surface)); padding: 9px 11px; overflow-wrap: anywhere; }
     .mine .bubble { background: var(--outgoing, var(--input)); }
     .joined .bubble { border-start-start-radius: 3px; }
@@ -49,7 +53,8 @@
     #tools-toggle[aria-expanded="true"] { background: var(--input); }
     #tools-toggle[aria-expanded="true"] span { transform: rotate(45deg); }
     #compose-actions { flex: 1 0 100%; display: flex; gap: 8px; padding-block: 8px 6px; border-block-start: 1px solid var(--border); }
-    #compose-actions button { flex: 1; background: var(--input); }
+    #compose-actions button { flex: 1; display: grid; justify-items: center; align-content: center; gap: 5px; min-height: 68px; padding-inline: 4px; background: var(--input); font-size: .875rem; }
+    #compose-actions svg { width: 24px; height: 24px; }
     #send { flex: 0 0 auto; min-width: 58px; min-height: 44px; padding-inline: 10px; white-space: nowrap; }
     #compose textarea, .question input { width: 100%; resize: none; min-height: 48px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 9px; color: var(--text); background: var(--input); }
     #compose textarea { max-height: 8rem; }
@@ -68,9 +73,26 @@
     <textarea id="draft" rows="1" aria-label="消息" placeholder="消息" maxlength="16000" enterkeyhint="send"></textarea>
     <button id="send" type="submit" aria-label="发送消息" disabled>发送</button>
     <div id="compose-actions" role="group" aria-label="聊天工具" hidden>
-      <button id="choose-image" type="button" aria-label="选择图片" hidden>图片</button>
-      <button id="choose-file" type="button" aria-label="添加附件" hidden>文件</button>
-      <button id="voice-memos" type="button" aria-label="打开会话录音" hidden>录音</button>
+      <button id="choose-image" type="button" aria-label="选择图片" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+          <rect x="3" y="4" width="18" height="16" rx="3"/>
+          <circle cx="8.5" cy="9.5" r="1.5"/>
+          <path d="m21 16-5-5-7 9"/>
+        </svg>
+        <span>图片</span>
+      </button>
+      <button id="choose-file" type="button" aria-label="添加附件" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+          <path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z M14 3v6h6 M8 13h8 M8 17h5"/>
+        </svg>
+        <span>文件</span>
+      </button>
+      <button id="voice-memos" type="button" aria-label="打开会话录音" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+          <path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3 M5 10v2a7 7 0 0 0 14 0v-2 M12 19v3 M8 22h8"/>
+        </svg>
+        <span>录音</span>
+      </button>
     </div>
   </form>
   <script src="mobile-chat-time.js"></script>

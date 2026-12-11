@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- RabiLink Mobile (Android 0.3.108-dev and iOS 0.1.2 build 8) shows icons for pictures, files, and recordings in the chat toolbox.
+
 - Agent Capabilities shows session history and the Rabi Hook integration for Google Antigravity. (`io.rabiroute.agent.antigravity` 0.1.14)
 
 - RabiLink Mobile (Android 0.3.107-dev) gives conversation bubbles more room and uses 17px message text. Bottom navigation uses a sliding rounded highlight and press feedback.
