@@ -1341,6 +1341,7 @@ const canvasTextResultRefs = shallowRef<Record<string, TextResultRef>>({});
 const cliResultsByRun = shallowRef<Record<string, Record<string, CliResult> | null>>({});
 type CanvasActivityResponse = {
   activity: Omit<WorkbenchRunActivity, "projectId" | "canvasId"> | null;
+  queuedRuns?: number;
   artifacts: Record<string, ({ runId: string } & WorkbenchArtifactReference)[]>;
   cliResults?: Record<string, CliResultRef>;
   textResults?: Record<string, TextResultRef>;
@@ -1348,6 +1349,8 @@ type CanvasActivityResponse = {
 let activityRead: AbortController | undefined;
 let activityQueued = false;
 let activityRevision = 0;
+const queuedCanvasRuns = ref(0);
+watch([projectId, mediaCanvasId], () => { queuedCanvasRuns.value = 0; });
 function refreshCanvasActivity() {
   const project = projectId.value, canvasId = mediaCanvasId.value;
   if (disposed || !project || !canvasId) return;
@@ -1363,6 +1366,7 @@ function refreshCanvasActivity() {
         [id, rows.map(row => workflowArtifactLink(row.runId, row))]));
       canvasCliResultRefs.value = result.cliResults ?? {};
       canvasTextResultRefs.value = result.textResults ?? {};
+      queuedCanvasRuns.value = result.queuedRuns ?? 0;
       if (activityRevision === revision && result.activity && (!focusedRunId.value || focusedRunId.value === result.activity.runId)) {
         canvasActivity.value = { projectId:project, canvasId, ...result.activity };
       }
@@ -3882,6 +3886,12 @@ onMounted(() => {
         const job = snapshot.value?.jobs.find(item => item.id === value.data.jobId);
         if (job && ['queued', 'running'].includes(job.status)) {
           const { progress, progressStage, progressValue, progressMax, progressUnit, startedAt } = value.data;
+          if (value.data.independentDate) return;
+          if (value.data.queuedAt) {
+            refreshCanvasActivity();
+            if (value.data.state === "queued" || value.data.state === "cancelled") return;
+            focusedRunId.value = "";
+          }
           Object.assign(job, { status: 'running', progress, progressStage, progressValue, progressMax, progressUnit, startedAt: startedAt || job.startedAt });
         }
       } else if (value.name === "video.changed" || (value.name === "video.models" && !serviceDeviceId.value)) void refresh(true);
@@ -4016,7 +4026,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
         <v-btn variant="text" size="small" :disabled="busy" @click="openWorkflowPanel('settings')">画布设置</v-btn>
         <v-btn v-if="workspaceGraph" variant="text" size="small" :disabled="busy" @click="openOutputs">对外产物</v-btn>
         <v-btn v-if="selectedIds.length" variant="tonal" size="small" :disabled="busy" @click="runCanvasSelection()">{{ selectedIds.length === 1 ? '运行此节点' : '运行所选节点' }}</v-btn>
-        <v-btn v-if="flowNodes.length || workspaceGraph?.graph.nodes.some(node => node.kind === 'generate')" variant="text" size="small" :disabled="busy" @click="openWorkflowPanel('run')">运行</v-btn>
+        <v-btn v-if="flowNodes.length || workspaceGraph?.graph.nodes.some(node => node.kind === 'generate')" variant="text" size="small" :disabled="busy" @click="openWorkflowPanel('run')">运行<span v-if="queuedCanvasRuns"> · {{ queuedCanvasRuns }} 项排队</span></v-btn>
         <v-btn variant="text" size="small" prepend-icon="mdi-cube-outline" @click="openCliCatalog">模型服务</v-btn>
       </div>
     </header>

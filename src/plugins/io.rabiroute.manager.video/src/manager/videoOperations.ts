@@ -269,7 +269,7 @@ export function createVideoOperations(context: VideoOperationsContext) {
       : name === "workbench.canvas-edit"
         ? "Read the canvas first. For node kinds and execution modes, call manager.workbench.definition. Submit the original base and your edited copy. Independent changes merge; overlapping changes return 409 without writing."
         : name === "workbench.run-create"
-          ? "Start a saved canvas revision. Supply a caller-generated UUID as body.id. Ready independent nodes execute in parallel. Keep the same ID for readback and retry."
+          ? "Start a saved canvas revision. Select direct (independent=false) to queue behind active runs, or independent=true to run a private copy in parallel. Keep the same run UUID and body for readback and retry."
           : name === "workbench.run-progress"
             ? "Read a compact snapshot for one run ID, including unfinished node counts and the canvas groups containing running nodes."
             : name === "workbench.artifacts-list"
@@ -371,6 +371,8 @@ export function createVideoOperations(context: VideoOperationsContext) {
     ...workbenchBody, status: 202, body: json(64 * 1024 ** 2, { ...ignored, properties: {
       id: { description: "Required caller-generated run UUID. The response returns it as id. Reuse the same ID and body when retrying." },
       revision: { description: "Required integer revision of the saved canvas." },
+      independent: { type: "boolean", description: "false runs on the current canvas and queues if busy. true runs a private, date-stamped copy in the background without adding it to project canvases. Omit for legacy callers that expect a busy response." },
+      variables: { type: "object", additionalProperties: { anyOf: [{ type: "string" }, { type: "number" }, { type: "boolean" }] }, description: "Optional per-run values keyed by declared canvas parameter name. Omitted keys use saved defaults." },
       nodeIds: { description: "Optional nonempty array of node IDs to run. Omit all scope fields to run the full canvas." },
       nodeId: { description: "Optional single target node ID. Use instead of nodeIds." },
       resumeRunId: { description: "Existing run to resume. With instanceKey, retry in this parent run and use id as the retry request UUID." },

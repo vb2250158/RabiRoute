@@ -43,8 +43,9 @@ function runAttemptActivity(run) {
   const attempts = Object.entries(run.attempts);
   return {
     runId: run.id,
+    state: run.state,
+    canvasRevision: run.canvasRevision,
     ...(run.itemAttempts || run.roundHistory ? {
-      state: run.state, canvasRevision: run.canvasRevision,
       instances: instanceRecords(run).filter(row => row.instanceKey !== undefined).map(instanceSummary),
       itemLists: Object.fromEntries(run.snapshot.graph.nodes.filter(node => node.config.itemList && Object.hasOwn(run.attempts, node.id)).map(node =>
         [node.id, { expanded: Object.hasOwn(run.itemAttempts ?? {}, node.id), reason: run.attempts[node.id].reason }])),
@@ -56,6 +57,7 @@ function runAttemptActivity(run) {
   };
 }
 const timestamp = () => new Date().toISOString();
+const workbenchDate = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Hong_Kong", year: "numeric", month: "2-digit", day: "2-digit" });
 const insideAdmission = Symbol("workbench run admission");
 const missing = error => { if (error.code === "ENOENT") return undefined; throw error; };
 const executionNode = ({ layout, textPreview, ...node }) => node;
@@ -160,6 +162,7 @@ export class WorkbenchRuns {
     this.schedulerWake = new Map();
     this.textVersions = this.root ? new WorkbenchTextVersions(this.root) : undefined;
     this.recordIssues=[]; this.agentEventStream=undefined; this.agentEventFlight=undefined;
+    this.directStarts = new Map();
     this.admission = this.root && new WorkbenchRunAdmission(this.root, runtime, (id, code) => this.noteRecordIssue(id, code, "runs"));
     this.agentRetryRequests = new Set();
     this.reconciliations = new Map();
@@ -359,9 +362,13 @@ export class WorkbenchRuns {
         id: record.id, projectId: record.projectId, canvasId: record.canvasId, state: record.state,
         createdAt: record.createdAt, canvasRevision: record.canvasRevision,
         ...(record.textVersionsTracked ? { textVersionsTracked: record.textVersionsTracked } : {}),
+        ...(record.independentDate ? { independentDate: record.independentDate } : {}),
+        ...(record.queueCancelled ? { queueCancelled: true } : {}),
       }).catch(() => this.noteRecordIssue(record.id, "history_projection_write_failed", "history"));
       this.runtime.auditWorkbench?.("workbench_run_saved", record.id, "committed");
-      this.publish("workbench.changed", { state: record.state, projectId: record.projectId, canvasId: record.canvasId, ...runAttemptActivity(record) });
+      this.publish("workbench.changed", { state: record.state, projectId: record.projectId, canvasId: record.canvasId,
+        ...(record.independentDate ? { independentDate: record.independentDate } : {}),
+        ...(record.queuedAt ? { queuedAt: record.queuedAt } : {}), ...runAttemptActivity(record) });
     });
     this.writes.set(run.id, operation);
     return operation.finally(() => { if (this.writes.get(run.id) === operation) this.writes.delete(run.id); });
@@ -411,6 +418,7 @@ export class WorkbenchRuns {
         signal?.throwIfAborted();
         const run = this.runs.get(id);
         if (this.runtime.readOnly) continue;
+        if (run.state === "queued") continue;
         if (terminalRuns.has(run.state) && !this.admission.hasUnsettled(run.id)) { await this.release(run); continue; }
         const originalAttempts = liveAttempts(run);
         const unstarted = row => !row.startedAt && !row.jobId && !row.dispatchStarted && ["pending", "ready"].includes(row.state);
@@ -469,6 +477,20 @@ export class WorkbenchRuns {
       }catch{signal?.throwIfAborted();this.recordIssues.push({id,scope:"runs",code:"unreadable_record"});}
     }
     signal?.throwIfAborted();
+    if (!this.runtime.readOnly) {
+      for (const id of this.admission.queued) {
+        signal?.throwIfAborted();
+        try {
+          const run = await this.readRecord(id);
+          // A crash can occur after acquisition and before the queued state is replaced.
+          await this.release(run, false);
+          this.runs.set(id, run);
+        } catch {
+          this.noteRecordIssue(id, "queued_run_recovery_failed", "runs");
+        }
+      }
+      this.wakeQueuedRuns();
+    }
     for (const run of this.runs.values()) {
       if (!run.cancelRequested && Object.values(run.attempts).some(attempt => attempt.dispatchStarted && !attempt.completionConfirmed)) this.pump(run);
     }
@@ -551,7 +573,7 @@ export class WorkbenchRuns {
   }
   async listTextVersionRuns(projectId, canvasId, cursor, includeReadOnly = false) {
     return this.list(projectId, canvasId, { cursor, limit: 12 },
-      row => !row.textVersionsTracked || (includeReadOnly && row.textVersionsTracked === true));
+      row => !row.independentDate && (!row.textVersionsTracked || (includeReadOnly && row.textVersionsTracked === true)));
   }
   async canvasActivity(projectId, canvasId, access) {
     const canvas = await this.projects.readCanvas(projectId, canvasId, access);
@@ -562,10 +584,14 @@ export class WorkbenchRuns {
         [...(node.requirements ?? []), ...(includesAgentReplyArtifact(node) ? [{ key: AGENT_REPLY_ARTIFACT_KEY }] : [])],
     }]).filter(([, entry]) => entry.requirements.length || collectsCommandArtifacts(entry.node)));
     const history = [];
+    let queuedRuns = 0;
     let cursor;
     do {
-      const page = await this.list(projectId, canvasId, { limit:100, cursor });
-      history.push(...page.runs);
+      const page = await this.list(projectId, canvasId, { limit:100, cursor }, row => !row.independentDate);
+      for (const row of page.runs) {
+        if (row.state === "queued") queuedRuns++;
+        else if (!row.queueCancelled) history.push(row);
+      }
       cursor = page.nextCursor;
     } while (cursor);
     history.sort((left, right) => right.createdAt.localeCompare(left.createdAt) || right.id.localeCompare(left.id));
@@ -634,7 +660,7 @@ export class WorkbenchRuns {
       }
     }
     access?.assert();
-    return { activity, artifacts, cliResults, textResults };
+    return { activity, artifacts, cliResults, textResults, queuedRuns };
   }
   async bindings(canvas) {
     const bindings = await this.runtime.workbenchBindings();
@@ -664,10 +690,23 @@ export class WorkbenchRuns {
     this.serial = next.catch(() => {});
     return next;
   }
-  async start(projectId, canvasId, body, access, inheritedModelAccess = false, internal) {
+  start(projectId, canvasId, body, access, inheritedModelAccess = false, internal) {
+    const execute = () => this.prepareStart(projectId, canvasId, body, access, inheritedModelAccess, internal);
+    if (body?.independent !== false || body.instanceKey !== undefined || internal) return execute();
+    const key = `${projectId}/${canvasId}`;
+    const previous = this.directStarts.get(key) ?? Promise.resolve();
+    const next = previous.catch(() => {}).then(execute);
+    this.directStarts.set(key, next);
+    return next.finally(() => { if (this.directStarts.get(key) === next) this.directStarts.delete(key); });
+  }
+  async prepareStart(projectId, canvasId, body, access, inheritedModelAccess, internal) {
     access?.beforeMutation();
     if (this.closing || this.runtime.readOnly || !this.root) throw new VideoError("运行拥有者不可用或只读。", 423);
     this.projects.id(body?.id);
+    if (body.independent !== undefined && typeof body.independent !== "boolean")
+      throw new VideoError("independent 必须是布尔值。", 400);
+    const independent = body.independent === true;
+    const queueDirect = body.independent === false;
     if (body.instanceKey !== undefined) return this.serializeStart(() => this.retryItem(projectId, canvasId, body, access));
     const intent = hash({ projectId, canvasId, ...body });
     const existingRun = async () => {
@@ -682,7 +721,7 @@ export class WorkbenchRuns {
     // The atomic acquisition below still arbitrates races. A known conflicting owner
     // can answer immediately without entering the queue for model and input preflight.
     const preview = internal?.key === insideAdmission ? internal.canvas : undefined;
-    const ownerText = !preview && await fs.readFile(ownerFile, "utf8").catch(missing);
+    const ownerText = !preview && !independent && !queueDirect && await fs.readFile(ownerFile, "utf8").catch(missing);
     if (ownerText) {
       let owner;
       try { owner = JSON.parse(ownerText); } catch { /* Leave unknown owners to atomic acquisition. */ }
@@ -693,15 +732,18 @@ export class WorkbenchRuns {
         throw new VideoError("画布仍被原运行占用，请在运行记录中核对原执行。", 409);
       }
     }
+    let runtimeCanvas;
     const prepare = async () => {
       access?.beforeMutation();
       const existing = preview ? undefined : await existingRun();
       if (existing) return { existing };
       const project = await this.projects.readProject(projectId, access), canvas = preview ?? await this.projects.readCanvas(projectId, canvasId, access);
       if (body.revision !== canvas.revision) throw new VideoError("画布已更新，请重读后运行。", 409);
+      const canvasAncestors = internal?.canvasAncestors ?? [];
       // A caller may override declared variables for this one run. Rewriting the canvas
       // would make two concurrent callers fight over the same file and would leave the
       // last parameter value behind as the canvas default.
+      const independentDate = independent ? workbenchDate.format() : undefined;
       const runVariables = applyVariableOverrides(canvas.variables, body.variables);
       const graph = validateCanvas({ ...canvas, variables: runVariables }, this.projects.definition);
       const resolved=resolveTemplates(canvas,this.projects.definition);
@@ -721,7 +763,7 @@ export class WorkbenchRuns {
         const { requirements, ...structure } = node;
         return { ...structure, config };
       });
-      const snapshot = expandVariables({ ...runCanvas, variables: runVariables }, runVariables);
+      const snapshot = expandVariables({ ...runCanvas, ...(independent ? { id: body.id } : {}), variables: runVariables }, runVariables);
       for (const node of snapshot.graph.nodes) if (listNodes.has(node.id)) {
         const original = listNodes.get(node.id);
         const { model, ...command } = original.config.command;
@@ -814,8 +856,8 @@ export class WorkbenchRuns {
         for(const id of selected){for(const edge of graph.incoming.get(id))selected.add(edge.from);for(const input of graph.nodes.get(id).inputs||[])if(input.producerNodeId)selected.add(input.producerNodeId);}
       }
       scopedDependencies(snapshot, selected, graph.incoming, canvas.mediaLinks ?? [], parents => repairBarriers(parents, graph.repairs));
-      let resources = runResources(projectId, canvasId, snapshot, selected);
-      await this.assertAvailable(resources);
+      let resources = runResources(projectId, canvasId, snapshot, selected, independent ? body.id : undefined);
+      if (!queueDirect) await this.assertAvailable(resources);
       let selectedNodes = snapshot.graph.nodes.filter(node => selected.has(node.id));
       let independentReviewers = selectedNodes.filter(node => node.enabled !== false && node.config.independentFromNodeIds !== undefined);
       if (preview && !independentReviewers.length) return;
@@ -830,6 +872,20 @@ export class WorkbenchRuns {
       const binding = canvasOnly ? {roots:{}} : await this.bindings({ ...canvas, variables: runVariables });
       binding.roots = { ...binding.roots, canvas: this.projects.canvasDirectory(projectId, canvasId),
         workbenchProject: await this.projects.projectResourceDirectory(projectId, access) };
+      if (independent) {
+        access?.beforeMutation();
+        const datedDirectory = path.join(this.root, "runtime-canvases", independentDate);
+        await fs.mkdir(datedDirectory, { recursive: true });
+        runtimeCanvas = await fs.mkdtemp(path.join(datedDirectory, body.id + "-"));
+        await this.projects.copyMaterials(path.join(binding.roots.canvas, "materials"),
+          path.join(runtimeCanvas, "materials"), access, () => access?.assert());
+        binding.roots.canvas = runtimeCanvas;
+        for (const root of ["runtime", "output"]) {
+          if (!binding.roots[root]) continue;
+          binding.roots[root] = path.join(runtimeCanvas, root);
+          await fs.mkdir(binding.roots[root], { recursive: true });
+        }
+      }
       const inputErrors = Object.create(null);
       let scopedInputs;
       let outputBaselines;
@@ -840,8 +896,8 @@ export class WorkbenchRuns {
         outputBaselines = plan.outputBaselines;
         Object.assign(inputErrors, plan.errors);
         scopedDependencies(snapshot, selected, graph.incoming, canvas.mediaLinks ?? [], parents => repairBarriers(parents, graph.repairs));
-        resources = runResources(projectId, canvasId, snapshot, selected);
-        await this.assertAvailable(resources);
+        resources = runResources(projectId, canvasId, snapshot, selected, independent ? body.id : undefined);
+        if (!queueDirect) await this.assertAvailable(resources);
         selectedNodes = snapshot.graph.nodes.filter(node => selected.has(node.id));
         independentReviewers = selectedNodes.filter(node => node.enabled !== false && node.config.independentFromNodeIds !== undefined);
         if (canvasOnly && selectedNodes.some(node => node.config.cli) && !(access?.modelServicesAllowed || inheritedModelAccess))
@@ -997,13 +1053,16 @@ export class WorkbenchRuns {
         const target = node.config.canvasId;
         if (typeof target !== "string" || !target.trim()) throw new VideoError(`${node.title || "子画布"}：请选择要运行的画布。`, 409);
         if (target === canvasId) throw new VideoError(`${node.title || "子画布"}：不能调用自己。`, 409);
+        if (canvasAncestors.includes(target)) throw new VideoError(`${node.title || "子画布"}：不能循环调用上级画布。`, 409);
         await this.projects.readCanvas(projectId, target, access).catch(() => { throw new VideoError(`${node.title || "子画布"}：被调用的画布不存在。`, 409); });
       }
       const run = { id: body.id, intent, projectId, canvasId, projectRevision: project.revision, canvasRevision: canvas.revision,
         generation: this.runtime.generation, machineId: this.runtime.machineId, createdAt: timestamp(), state: "running", snapshot,
         binding: structuredClone(binding), selected: [...selected], scoped, dependencyLinks: canvas.mediaLinks ?? [], attempts: {}, sequence: 0,
+        ...(independentDate ? { independentDate } : {}),
+        ...(canvasAncestors.length ? { canvasAncestors } : {}),
         // Older receipts used true and did not archive read-only text.
-        textVersionsTracked: this.textVersions ? 2 : false,
+        textVersionsTracked: !independent && this.textVersions ? 2 : false,
         ...(requiresCliImage ? { cliImageAllowed: true } : {}), ...(modelServicesAllowed ? { modelServicesAllowed: true } : {}),
         ...(modelNodes.length ? { apiModelRevisions } : {}),
         ...(searchNodes.length ? { searchSelections } : {}),
@@ -1043,36 +1102,100 @@ export class WorkbenchRuns {
     };
     let timer;
     const preparationTimeout = this.runtime.getTimeoutMs?.("backend.manager.workbench.runPrepare", 20000) ?? 20000;
-    const prepared = await Promise.race([
-      prepare(),
-      new Promise((_, reject) => {
-        timer = setTimeout(() => {
-          this.runtime.auditWorkbench?.("workbench_run_prepare_timeout", body.id, "failed");
-          reject(new VideoError("准备运行超时，尚未启动节点。请重试。", 408));
-        }, preparationTimeout);
-      }),
-    ]).finally(() => clearTimeout(timer));
-    if (!prepared || prepared.existing) return prepared?.existing;
-    const { run, previous } = prepared;
-    const commit = async () => {
-      access?.beforeMutation();
-      if (this.closing || this.runtime.readOnly) throw new VideoError("运行拥有者不可用或只读。", 423);
-      const existing = await existingRun();
-      if (existing) return existing;
-      const current = await this.projects.readCanvas(projectId, canvasId, access);
-      if (run.canvasRevision !== current.revision) throw new VideoError("画布已更新，请重读后运行。", 409);
-      await this.assertAvailable(run.resources);
-      const acquired = await this.acquireResources(run);
-      try {
+    let keepRuntimeCanvas = false;
+    const preparation = prepare();
+    try {
+      const prepared = await Promise.race([
+        preparation,
+        new Promise((_, reject) => {
+          timer = setTimeout(() => {
+            this.runtime.auditWorkbench?.("workbench_run_prepare_timeout", body.id, "failed");
+            reject(new VideoError("准备运行超时，尚未启动节点。请重试。", 408));
+          }, preparationTimeout);
+        }),
+      ]).finally(() => clearTimeout(timer));
+      if (!prepared || prepared.existing) return prepared?.existing;
+      const { run, previous } = prepared;
+      const commit = async () => {
         access?.beforeMutation();
-        if (this.closing || this.runtime.readOnly || !this.root) throw new VideoError("运行拥有者不可用或只读。", 423);
-        await this.persist(run); this.runs.set(run.id, run);
-      } catch (error) { await this.removeAcquiredResources(acquired); throw error; }
-      // §6.2: state the scope before any node runs, so the first line answers "what will this do".
-      await this.log(run, { stream: "status", kind: "scope", text: this.scopeLine(run) }).catch(() => {});
-      this.pump(run, previous); return structuredClone(run);
-    };
-    return internal?.key === insideAdmission ? commit() : this.serializeStart(commit);
+        if (this.closing || this.runtime.readOnly) throw new VideoError("运行拥有者不可用或只读。", 423);
+        const existing = await existingRun();
+        if (existing) return existing;
+        const current = await this.projects.readCanvas(projectId, canvasId, access);
+        if (run.canvasRevision !== current.revision) throw new VideoError("画布已更新，请重读后运行。", 409);
+        const earlier = this.queuedRuns().find(row => row.projectId === projectId && row.canvasId === canvasId);
+        if (earlier && !independent && !queueDirect)
+          throw new VideoError("画布已有排队运行，请使用直接运行加入队列。", 409);
+        let acquired;
+        if (!earlier || independent) acquired = await this.reserveRun(run, queueDirect);
+        if (!acquired) {
+          run.state = "queued";
+          run.queuedAt = Math.max(Date.now(), (this.queuedRuns().at(-1)?.queuedAt ?? 0) + 1);
+        }
+        try {
+          access?.beforeMutation();
+          if (this.closing || this.runtime.readOnly) throw new VideoError("运行拥有者不可用或只读。", 423);
+          await this.persist(run);
+          keepRuntimeCanvas = Boolean(runtimeCanvas);
+          this.runs.set(run.id, run);
+        } catch (error) { if (acquired) await this.removeAcquiredResources(acquired); throw error; }
+        if (acquired) await this.launchRun(run, previous);
+        else this.wakeQueuedRuns();
+        return structuredClone(run);
+      };
+      return await (internal?.key === insideAdmission ? commit() : this.serializeStart(commit));
+    } finally {
+      if (independent && !keepRuntimeCanvas) void preparation.catch(() => {}).then(async () => {
+        if (!runtimeCanvas) return;
+        const parent = path.dirname(runtimeCanvas);
+        if (parent === path.join(this.root, "runtime-canvases", path.basename(parent)))
+          await fs.rm(runtimeCanvas, { recursive: true, force: true });
+      }).catch(() => this.noteRecordIssue(body.id, "runtime_canvas_cleanup_failed", "runs"));
+    }
+  }
+  queuedRuns() {
+    return [...this.admission.queued].map(id => this.runs.get(id)).filter(Boolean)
+      .sort((a, b) => a.queuedAt - b.queuedAt);
+  }
+  async reserveRun(run, allowQueue) {
+    try {
+      await this.assertAvailable(run.resources);
+      return await this.acquireResources(run);
+    } catch (error) {
+      if (!allowQueue || error.status !== 409) throw error;
+    }
+  }
+  async launchRun(run, previous) {
+    await this.log(run, { stream: "status", kind: "scope", text: this.scopeLine(run) }).catch(() => {});
+    this.pump(run, previous);
+  }
+  wakeQueuedRuns() {
+    if (this.closing || this.runtime.readOnly || !this.admission.queued.size) return;
+    void this.serializeStart(async () => {
+      const canvases = new Set();
+      for (const run of this.queuedRuns()) {
+        if (this.closing) return;
+        const key = `${run.projectId}/${run.canvasId}`;
+        if (canvases.has(key)) continue;
+        canvases.add(key);
+        try {
+          const previous = run.resumedFromRunId ? await this.readRecord(run.resumedFromRunId) : undefined;
+          const acquired = await this.reserveRun(run, true);
+          if (!acquired) continue;
+          if (this.closing) {
+            await this.removeAcquiredResources(acquired);
+            return;
+          }
+          const next = { ...run, state: "running", generation: this.runtime.generation, machineId: this.runtime.machineId };
+          try { await this.persist(next); }
+          catch (error) { await this.removeAcquiredResources(acquired); throw error; }
+          this.runs.set(run.id, next);
+          await this.launchRun(next, previous);
+        } catch {
+          this.noteRecordIssue(run.id, "queued_run_start_failed", "runs");
+        }
+      }
+    }).catch(() => this.noteRecordIssue("queue", "queued_run_start_failed", "runs"));
   }
   async acquireResources(run) {
     const acquired = [];
@@ -1168,7 +1291,7 @@ export class WorkbenchRuns {
       const source = await this.readRecord(row.id).catch(error => {
         if (![404, 409].includes(error.status)) throw error;
       });
-      if (!source || source.machineId !== run.machineId ||
+      if (!source || source.independentDate || source.machineId !== run.machineId ||
           source.snapshot.workspaceBindingKey !== run.snapshot.workspaceBindingKey ||
           !sameCanvasValue(source.binding, run.binding) || !sameCanvasValue(source.snapshot.variables, run.snapshot.variables)) continue;
       yield source;
@@ -1281,6 +1404,7 @@ export class WorkbenchRuns {
     } catch { return; }
   }
   pump(run, previous, retryPreparedAgent = false) {
+    if (run.state === "queued") return;
     if (retryPreparedAgent) this.agentRetryRequests.add(run.id);
     if (this.flights.has(run.id)) {
       const wake = this.schedulerWake.get(run.id);
@@ -1999,7 +2123,11 @@ export class WorkbenchRuns {
       id: randomUUID(),
       revision: target.revision,
       variables: Object.fromEntries(overrides),
-    }, undefined, run.modelServicesAllowed === true, { searchServiceIds: run.childSearchServiceIds });
+      independent: true,
+    }, undefined, run.modelServicesAllowed === true, {
+      searchServiceIds: run.childSearchServiceIds,
+      canvasAncestors: [...(run.canvasAncestors ?? []), run.canvasId],
+    });
     attempt.subRunId = child.id;
     if (node.config.waitForCompletion !== false) {
       await this.persist(run);
@@ -2061,7 +2189,7 @@ export class WorkbenchRuns {
     return { texts: Object.fromEntries([...(previews?.values() ?? [])].map(row => [row.nodeId, row.text])) };
   }
   notifyTextPreview(run, key) {
-    if (this.closing || this.modelPreviewNotices.has(key)) return;
+    if (this.closing || run.independentDate || this.modelPreviewNotices.has(key)) return;
     const notice = setTimeout(() => {
       this.modelPreviewNotices.delete(key);
       this.publish("workbench.text-preview-changed", { projectId: run.projectId, canvasId: run.canvasId });
@@ -2101,7 +2229,7 @@ export class WorkbenchRuns {
     this.modelRequests.set(attempt.id, controller);
     const key = `${run.projectId}/${run.canvasId}`;
     const onPreview = text => {
-      if (this.modelRequests.get(attempt.id) !== controller || controller.signal.aborted || run.cancelRequested || this.closing || !text) return;
+      if (run.independentDate || this.modelRequests.get(attempt.id) !== controller || controller.signal.aborted || run.cancelRequested || this.closing || !text) return;
       let previews = this.modelPreviews.get(key);
       if (!previews) this.modelPreviews.set(key, previews = new Map());
       previews.set(attempt.id, { nodeId: node.id, text });
@@ -2476,7 +2604,7 @@ export class WorkbenchRuns {
   }
 
   reconcileRun(run, access, changed = false, previousOwnerRetired = false) {
-    if (this.runtime.readOnly || this.flights.has(run.id)) return;
+    if (this.runtime.readOnly || run.state === "queued" || this.flights.has(run.id)) return;
     const current = this.reconciliations.get(run.id);
     if (current) return current;
     const operation = this.reconcileRunEvidence(run, access, changed, previousOwnerRetired)
@@ -2694,6 +2822,7 @@ export class WorkbenchRuns {
     return { root: path.join(this.root, "runs", runId), relative: `results/${attemptId}.txt` };
   }
   async archiveTextVersions(run, node, attempt) {
+    if (run.independentDate) return;
     await archiveGeneratedTextVersions(this, run, node, attempt)
       .catch(() => {
         run.textVersionsTracked = false;
@@ -3084,6 +3213,23 @@ export class WorkbenchRuns {
   async cancel(id, access) {
     access?.beforeMutation();
     await this.read(id);
+    if (this.runs.get(id).state === "queued") {
+      const cancelled = await this.serializeStart(async () => {
+        const run = this.runs.get(id);
+        if (run.state !== "queued") return false;
+        access?.beforeMutation();
+        const next = structuredClone(run);
+        next.cancelRequested = true;
+        next.state = "cancelled";
+        next.queueCancelled = true;
+        for (const attempt of liveAttempts(next)) attempt.state = "cancelled";
+        await this.persist(next);
+        this.runs.set(id, next);
+        this.wakeQueuedRuns();
+        return true;
+      });
+      if (cancelled) return this.read(id);
+    }
     const reconciliation = this.reconciliations.get(id);
     if (reconciliation) await reconciliation.catch(() => {});
     access?.beforeMutation();
@@ -3116,7 +3262,7 @@ export class WorkbenchRuns {
     else await this.reconcileRun(run, access);
     return this.read(id);
   }
-  release(run) {
+  release(run, wakeQueue = true) {
     if(this.releases.has(run.id)) return this.releases.get(run.id);
     const flight=(async()=>{for (const resource of run.resources) {
       const directory = path.join(this.root, "locks", hash(resource)), text=await fs.readFile(path.join(directory,"owner.json"),"utf8").catch(missing);
@@ -3125,7 +3271,10 @@ export class WorkbenchRuns {
       await fs.unlink(path.join(directory, "owner.json")).catch(missing);
       await fs.rmdir(directory).catch(missing);
     }})();this.releases.set(run.id,flight);
-    return flight.finally(() => this.releases.delete(run.id));
+    return flight.finally(() => {
+      this.releases.delete(run.id);
+      if (wakeQueue) this.wakeQueuedRuns();
+    });
   }
   async close(closeStage = (_stage, operation) => operation()) {
     this.closing = true;
@@ -3134,7 +3283,7 @@ export class WorkbenchRuns {
     await Promise.all([
       closeStage("workbench-cli-catalog", () => this.cli.close?.()),
       closeStage("workbench-run-cancellations", () => Promise.all(
-        [...this.runs.values()].filter(run => !terminalRuns.has(run.state)).map(run => this.cancel(run.id))
+        [...this.runs.values()].filter(run => run.state !== "queued" && !terminalRuns.has(run.state)).map(run => this.cancel(run.id))
       )),
       closeStage("workbench-agent-events", async () => {
         await this.agentEventStream?.cancel();

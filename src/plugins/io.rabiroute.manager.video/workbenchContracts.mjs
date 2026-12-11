@@ -23,7 +23,8 @@ const summary = object({ id: string, name: string, revision: integer, updatedAt:
 const attempt = object({ id: string, nodeId: string, instanceKey: string, index: integer, title: string, state: { enum: Object.keys(definition.nodeStates) },
   startedAt: string, finishedAt: string, artifacts: array(opaque), receipt: opaque, error: string, approval: opaque, confirmation: opaque,
   textResultFile: object({sha256: string, bytes: integer}) });
-const run = object({ id: string, projectId: string, canvasId: string, projectRevision: integer, canvasRevision: integer, machineId: string, generation: string, state: { enum: Object.keys(definition.runStates) }, createdAt: string, updatedAt: string, snapshot: canvas, attempts: { type: "object", additionalProperties: attempt }, instances: array(attempt), sequence: integer, concurrency: integer, resumedFromRunId: string });
+const independentDate = { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$", description: "Hong Kong date of the private runtime copy. canvasId still identifies its source canvas." };
+const run = object({ id: string, projectId: string, canvasId: string, projectRevision: integer, canvasRevision: integer, machineId: string, generation: string, state: { enum: Object.keys(definition.runStates) }, createdAt: string, updatedAt: string, snapshot: canvas, attempts: { type: "object", additionalProperties: attempt }, instances: array(attempt), sequence: integer, concurrency: integer, resumedFromRunId: string, independentDate });
 const issues = array(object({ id: string, scope: string, code: string }));
 const revision = object({ revision: integer });
 const artifactText = object({ text: string, revision: { type: "string", pattern: "^[a-f0-9]{64}$" } });
@@ -70,7 +71,7 @@ export const workbenchResponses = Object.freeze({
   "workbench.trigger-read": object({trigger:object({id:string,canvasId:string,runId:string,phase:string}),run}),
   "workbench.trigger": object({trigger:object({id:string,canvasId:string,runId:string,phase:string}),run}),
   "workbench.run-create": run,
-  "workbench.runs-list": object({ runs: array(object({ id: string, projectId: string, canvasId: string, state: { enum: Object.keys(definition.runStates) }, createdAt: string, updatedAt: string })), nextCursor: cursor, recordIssues: issues }),
+  "workbench.runs-list": object({ runs: array(object({ id: string, projectId: string, canvasId: string, state: { enum: Object.keys(definition.runStates) }, createdAt: string, updatedAt: string, independentDate })), nextCursor: cursor, recordIssues: issues }),
   "workbench.run-read": run,
   "workbench.run-progress": object({
     runId: string, projectId: string, canvasId: string, canvasRevision: integer, state: { enum: Object.keys(definition.runStates) },
@@ -83,6 +84,7 @@ export const workbenchResponses = Object.freeze({
   }),
   "workbench.artifacts-list": runOutputs,
   "workbench.canvas-activity": object({
+    queuedRuns: integer,
     activity: { anyOf: [{ type: "null" }, object({ runId: string, attemptStates: { type: "object", additionalProperties: string },
       attemptTimes: { type: "object", additionalProperties: object({ startedAt: string, finishedAt: string }) },
     })] },

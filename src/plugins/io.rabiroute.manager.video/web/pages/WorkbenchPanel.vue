@@ -16,7 +16,7 @@ import { collectsCommandArtifacts } from "../../workbenchGraph.mjs";
 import WorkbenchMediaBindings from './WorkbenchMediaBindings.vue';
 import WorkbenchNodeFields from "./WorkbenchNodeFields.vue";
 import WorkbenchCanvasList from "./WorkbenchCanvasList.vue";
-import { connectGraph, stageLayout, initialFlowNodeConfig, mergePage, rebaseWorkflowInputs, type CanvasCover, type CanvasPreview, type CanvasSummary, type FlowNode, type TextPreview, type Point, type WorkbenchCanvas, type WorkbenchDefinition, type WorkbenchRunActivity } from "./workbenchEditor";
+import { connectGraph, stageLayout, initialFlowNodeConfig, mergePage, rebaseWorkflowInputs, type CanvasCover, type CanvasPreview, type CanvasSummary, type CanvasVariable, type FlowNode, type TextPreview, type Point, type WorkbenchCanvas, type WorkbenchDefinition, type WorkbenchRunActivity } from "./workbenchEditor";
 import { sameCanvasValue } from "../../workbenchCanvasMerge.mjs";
 const props = defineProps<{
   projectId: string;
@@ -56,14 +56,13 @@ const value=ref<WorkbenchCanvas>(),error=ref(""),busy=ref(false),dirty=ref(false
 let savedBase: WorkbenchCanvas | undefined;
 const editor=ref(""),variables=ref("[]"),edgeFrom=ref(""),edgeTo=ref(""),edgeCondition=ref("success"),pastedFolder=ref("");
 const conflict=ref(false),recovery=ref<string>(),showAdvanced=ref(false),discarding=ref(false),showDraftDiff=ref(false);
-type VariableType = "string" | "number" | "boolean" | "date";
-type CanvasVariable = { name: string; type: VariableType; value: string | number | boolean };
-const variableTypes: { title: string; value: VariableType; initial: () => CanvasVariable["value"] }[] = [
-  { title: "文本", value: "string", initial: () => "" },
-  { title: "数字", value: "number", initial: () => 0 },
-  { title: "开关", value: "boolean", initial: () => false },
-  { title: "日期", value: "date", initial: () => new Date().toLocaleDateString("sv-SE") },
-];
+type VariableType = CanvasVariable["type"];
+const variableTypes = [
+  { title: "文本", value: "string", props: { prependIcon: "mdi-format-text" }, initial: () => "" },
+  { title: "数字", value: "number", props: { prependIcon: "mdi-pound" }, initial: () => 0 },
+  { title: "开关", value: "boolean", props: { prependIcon: "mdi-toggle-switch-outline" }, initial: () => false },
+  { title: "日期", value: "date", props: { prependIcon: "mdi-calendar-outline" }, initial: () => new Date().toLocaleDateString("sv-SE") },
+] as const;
 const variableError=ref("");
 const variableList=computed<CanvasVariable[]>(()=>{
   try{const parsed=JSON.parse(variables.value);return Array.isArray(parsed)?parsed:[];}catch{return[];}
@@ -1032,7 +1031,7 @@ onBeforeUnmount(()=>{
         </aside>
       </div><div v-if="mode === 'settings' && activeEdge" class="edge-inspector"><strong>{{nodeIndex.get(activeEdge.from)?.title}} → {{nodeIndex.get(activeEdge.to)?.title}}</strong><v-autocomplete v-model="activeEdge.condition" label="触发条件" :items="edgeConditionChoices" hide-details @update:model-value="setEdgeCondition"/><label v-if="activeEdge.condition==='failure'">最多轮数<input v-model.number="activeEdge.maxRounds" type="number" min="1" @input="dirty=true"/></label><label v-if="activeEdge.condition==='success' && nodeIndex.get(activeEdge.from)?.config.itemList">等待前几项（留空等全部）<input :value="activeEdge.waitForItems" type="number" min="1" @input="setWaitItems"/></label><label v-if="activeEdge.condition==='completed'&&nodeIndex.get(activeEdge.from)?.optional"><input v-model="activeEdge.allowSkip" type="checkbox" @change="dirty=true"/>允许前置跳过</label><button class="text-danger" @click="removeEdge(activeEdge.id)">移除连接</button></div>
       <section v-if="mode === 'run'" aria-label="画布运行">
-        <WorkbenchRunPanel v-if="!initialNodeIds || !busy" :key="projectId+':'+value.id" :project-id="projectId" :canvas-id="value.id" :revision="value.revision" :dirty="dirty||busy" :save-before-run="saveBeforeRun" :initial-node-ids="initialNodeIds" :upstream-mode="upstreamMode" :states="definition?.nodeStates" :run-states="definition?.runStates" @edition="(canvasId,runId)=>action(()=>chooseCanvas(canvasId,runId))" @run-selected="runId => emit('runSelected', runId)" @run-activity="emit('runActivity', $event)" @prerequisites-rerun="emit('prerequisitesRerun', $event)" @focus-node="nodeId => emit('focusNode', nodeId)"/>
+        <WorkbenchRunPanel v-if="!initialNodeIds || !busy" :key="projectId+':'+value.id" :project-id="projectId" :canvas-id="value.id" :revision="value.revision" :variables="variableList" :dirty="dirty||busy" :save-before-run="saveBeforeRun" :initial-node-ids="initialNodeIds" :upstream-mode="upstreamMode" :states="definition?.nodeStates" :run-states="definition?.runStates" @edition="(canvasId,runId)=>action(()=>chooseCanvas(canvasId,runId))" @run-activity="emit('runActivity', $event)" @prerequisites-rerun="emit('prerequisitesRerun', $event)" @focus-node="nodeId => emit('focusNode', nodeId)"/>
       </section>
     </template>
     </div>

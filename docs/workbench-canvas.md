@@ -248,6 +248,10 @@ requirements 声明 key、root、相对 path、type=file、required、minCount �
 
 执行电脑绑定根可使用日期变量，例如 output 为本机期次根下的 `${date}`；仅 date 类型变量可展开路径。argv 和任务书用 `{root:name}` 引用已配置根。Agent 可用 agentBindingKey 引用本机 agents 里的精确 target/source，完整绑定随 run 冻结；不因目标缺失而换执行者。contextProjection 按声明的输入文件、列表与字段提供上游结构化结果。已接收 Agent 的原请求会自动观察，正式完成后继续图执行。
 
+手动运行在「运行」弹窗填写本次参数，再选「直接运行」或「独立运行」。直接运行在当前画布执行，占用时按提交顺序排队。编辑器可继续编辑，节点显示直接运行状态。独立运行按香港当天日期创建运行时副本，可并发执行，结果在运行历史中查看。副本不进入项目画布列表。子画布节点默认使用独立运行。
+
+Agent 通过 `manager.workbench.run-create` 使用相同入口。传 `independent: false` 选择直接运行，或传 `independent: true` 选择独立运行。用 `variables` 覆盖本次参数，省略的字段使用画布默认值。
+
 定时与事件调用复用 `POST /api/workbench/v2/projects/{projectId}/canvases/{canvasId}/trigger`。正文传稳定 id、按香港时区计算的 date 和可选 label。按模板和日期生成独立画布，同一触发请求重试返回原 run。结果未知时，先用 `GET .../canvases/{canvasId}/triggers/{triggerId}` 查询原回执。定时由现有自动化负责。
 
 ### 通过 API 执行并查询进度

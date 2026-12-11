@@ -2252,6 +2252,98 @@ test("the original evidence submission still passes and records the confirmation
   assert.ok(done.attempts.review.confirmation.basis.some(row => row.source === "confirmed" && row.path === "shot.txt"));
 });
 
+test("direct starts queue in order while independent copies run without taking over the source canvas", async t => {
+  const f = await fixture(t);
+  const gates = new Map([["first", deferred()], ["second", deferred()], ["third", deferred()],
+    ["copy 1", deferred()], ["copy 2", deferred()]]);
+  const entered = new Map([...gates.keys()].map(name => [name, deferred()]));
+  const calls = [];
+  f.owner.modelServices = {
+    revision: async () => "r1",
+    async generate({ input }) {
+      calls.push(input);
+      assert.ok(entered.has(input), `Unexpected model input: ${input}`);
+      entered.get(input).resolve();
+      await gates.get(input).promise;
+      return input;
+    },
+  };
+  t.after(() => { for (const gate of gates.values()) gate.resolve(); });
+  const canvas = await f.projects.saveCanvas(f.project.id, f.canvas.id, {
+    ...f.canvas, variables: [{ name: "idea", type: "string", value: "default" }],
+    graph: { nodes: [{ id: "text", kind: "agent", config: {
+      textOutput: true, apiModelId: "model", textPrompt: "@idea",
+      attachments: [{ key: "idea", name: "idea", kind: "text", parameterName: "idea" }],
+    } }], edges: [], groups: [] },
+  });
+  const access = { assert() {}, beforeMutation() {}, modelServicesAllowed: true };
+  const submit = (idea, independent) => {
+    const body = { id: randomUUID(), revision: canvas.revision, variables: { idea }, independent };
+    return f.owner.start(f.project.id, canvas.id, body, access).then(run => ({ run, body }));
+  };
+  const { run: first } = await submit("first", false);
+  await entered.get("first").promise;
+  const { run: second, body } = await submit("second", false);
+  const { run: third } = await submit("third", false);
+  assert.equal(second.state, "queued");
+  assert.equal(third.state, "queued");
+  assert.equal((await f.owner.start(f.project.id, canvas.id, body, access)).id, second.id);
+  const copies = await Promise.all([submit("copy 1", true), submit("copy 2", true)]);
+  await Promise.all(copies.map((_, index) => entered.get("copy " + (index + 1)).promise));
+  assert.notEqual(copies[0].run.binding.roots.canvas, copies[1].run.binding.roots.canvas);
+  assert.notEqual(copies[0].run.binding.roots.output, copies[1].run.binding.roots.output);
+  for (const { run } of copies) {
+    assert.match(run.independentDate, /^\d{4}-\d{2}-\d{2}$/);
+    assert.equal(run.snapshot.id, run.id);
+    assert.equal(run.canvasId, canvas.id);
+    await assert.rejects(f.projects.readCanvas(f.project.id, run.snapshot.id), { status: 404 });
+  }
+  const activity = await f.owner.canvasActivity(f.project.id, canvas.id);
+  assert.equal(activity.queuedRuns, 2);
+  assert.equal(activity.activity.runId, first.id);
+  const edited = await f.projects.saveCanvas(f.project.id, canvas.id, { ...canvas, name: "Edit during run" });
+  assert.equal(edited.variables[0].value, "default");
+  gates.get("first").resolve();
+  await entered.get("second").promise;
+  assert.equal((await f.owner.read(third.id)).state, "queued");
+  gates.get("second").resolve();
+  await entered.get("third").promise;
+  gates.get("third").resolve();
+  gates.get("copy 1").resolve();
+  gates.get("copy 2").resolve();
+  await Promise.all([third, ...copies.map(item => item.run)].map(run => f.owner.flights.get(run.id)));
+  assert.deepEqual(calls.filter(input => !input.startsWith("copy")), ["first", "second", "third"]);
+  assert.equal((await f.owner.read(third.id)).canvasRevision, canvas.revision);
+  assert.equal((await f.owner.canvasActivity(f.project.id, canvas.id)).queuedRuns, 0);
+});
+
+test("queued direct runs survive owner retirement and can be cancelled before dispatch", async t => {
+  const f = await fixture(t);
+  const first = await f.start([{ id: "approve", kind: "human", config: {} }], [], { independent: false });
+  await f.owner.flights.get(first.id);
+  assert.equal((await f.owner.read(first.id)).state, "waiting_human");
+  const queued = await f.owner.start(f.project.id, f.canvas.id, {
+    id: randomUUID(), revision: first.canvasRevision, independent: false,
+  });
+  const dropped = await f.owner.start(f.project.id, f.canvas.id, {
+    id: randomUUID(), revision: first.canvasRevision, independent: false,
+  });
+  assert.equal(queued.state, "queued");
+  assert.equal((await f.owner.cancel(dropped.id)).state, "cancelled");
+  await f.owner.close();
+  assert.equal((await f.owner.read(queued.id)).state, "queued");
+
+  const newOwner = new WorkbenchRuns({ ...f.owner.runtime, generation: "new-generation" },
+    f.projects, { jobs: new Map() }, () => {});
+  t.after(() => newOwner.close());
+  await newOwner.initialize();
+  await newOwner.serial;
+  await newOwner.flights.get(queued.id);
+  assert.equal((await newOwner.read(queued.id)).state, "waiting_human");
+  assert.equal((await newOwner.read(dropped.id)).state, "cancelled");
+  assert.equal((await newOwner.canvasActivity(f.project.id, f.canvas.id)).activity.runId, queued.id);
+});
+
 test("a sub-canvas node passes parameters to the target canvas and waits for its run", async t => {
   const f = await fixture(t);
   // The child canvas writes a marker so the parent only succeeds once the child really ran.
@@ -2271,6 +2363,8 @@ test("a sub-canvas node passes parameters to the target canvas and waits for its
   assert.ok(childRunId, "父节点应记录子运行 ID");
   const child = await f.owner.read(childRunId);
   assert.equal(child.state, "succeeded");
+  assert.equal(child.snapshot.id, child.id);
+  assert.ok(child.independentDate);
   assert.deepEqual(child.snapshot.variables.find(row => row.name === "date"),
     { name: "date", type: "date", value: "2026-11-29" });
   assert.equal(await fs.readFile(marker, "utf8"), "ran");

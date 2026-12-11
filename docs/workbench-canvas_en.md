@@ -209,6 +209,10 @@ Nodes retain parameterSchema and parameterValues. Typed ordinary parameters beco
 
 Trusted root bindings may expand date variables, while argv and briefs use `{root:name}` references. Agent nodes can select exact frozen target/source bindings with agentBindingKey. contextProjection supplies declared fields from upstream structured input. Accepted Agent requests are observed automatically and resume the graph only after formal completion.
 
+Enter per-run values in the Run dialog and choose Direct run or Independent run. Direct runs execute on the current canvas and queue in submission order when it is busy. You can continue editing and see node status on the canvas. Independent runs use private runtime copies dated in Hong Kong time. They can run in parallel and appear in run history. The project canvas list excludes these copies. Sub-canvas nodes run independently by default.
+
+Agents use the same entry point through `manager.workbench.run-create`. Pass `independent: false` for a direct run or `independent: true` for an independent run. Pass per-run overrides in `variables`. Omitted variables use their canvas defaults.
+
 Schedulers and event callers share `POST /api/workbench/v2/projects/{projectId}/canvases/{canvasId}/trigger`. Send a stable id, a Hong Kong edition date and an optional label. Each template and date creates its own canvas. Retrying the same request returns the original run. Query uncertain results through `GET .../canvases/{canvasId}/triggers/{triggerId}`. The existing automation system owns scheduling.
 
 ### Run a canvas and check progress via API

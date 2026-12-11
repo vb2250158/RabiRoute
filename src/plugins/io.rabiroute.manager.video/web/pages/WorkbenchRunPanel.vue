@@ -2,24 +2,34 @@
 import {computed,nextTick,onBeforeUnmount,onMounted,ref,watch} from "vue";
 import {browserUuid} from "../../../../../ribiwebgui/src/browserUuid";
 import {managerEventSource,managerResourceUrl} from "../../../../../ribiwebgui/src/managerApi";
-import {mergePage, type TextPreview, type WorkbenchInstance, type WorkbenchRunActivity} from "./workbenchEditor";
+import {mergePage, type CanvasVariable, type TextPreview, type WorkbenchInstance, type WorkbenchRunActivity} from "./workbenchEditor";
 import {graphDiff, runThreadBindings, verifyArtifactHashes} from "./workbenchRunRecord";
 import WorkbenchInstanceRows from "./WorkbenchInstanceRows.vue";
 import WorkbenchRunOutputs from "./WorkbenchRunOutputs.vue";
-const props=defineProps<{projectId:string;canvasId:string;revision:number;dirty:boolean;initialNodeIds?:string[];nodeId?:string;upstreamMode?:"reuse"|"auto"|"rerun";runLabel?:string;canRun?:boolean;hideRunButton?:boolean;saveBeforeRun?:()=>Promise<number>;saveResult?:(result:TextPreview,startedFrom:{text?:string}|undefined)=>Promise<void>;states?:Record<string,{label:string;terminal?:boolean}>;runStates?:Record<string,{label:string}>}>();
+const props=defineProps<{projectId:string;canvasId:string;revision:number;dirty:boolean;variables?:CanvasVariable[];initialNodeIds?:string[];nodeId?:string;upstreamMode?:"reuse"|"auto"|"rerun";runLabel?:string;canRun?:boolean;hideRunButton?:boolean;saveBeforeRun?:()=>Promise<number>;saveResult?:(result:TextPreview,startedFrom:{text?:string}|undefined)=>Promise<void>;states?:Record<string,{label:string;terminal?:boolean}>;runStates?:Record<string,{label:string}>}>();
 const emit=defineEmits<{edition:[canvasId:string,runId:string];runSelected:[runId:string];focusNode:[nodeId:string];runActivity:[activity:WorkbenchRunActivity];runError:[message:string];prerequisitesRerun:[nodeId:string]}>();
 type Attempt={id:string;nodeId:string;title?:string;state:string;startedAt?:string;finishedAt?:string;reason?:string;outputText?:string;receipt?:{agentReply?:string};reusedFromAttemptId?:string;approval?:{required:boolean;requestedAt?:string};confirmation?:{mode?:string;identity:string;confirmedAt:string;basis?:unknown[]};artifacts?:{artifactId:string;key:string;bytes:number}[]};
-type Run={id:string;canvasRevision?:number;instances?:WorkbenchInstance[];projectId:string;canvasId:string;state:string;scoped?:boolean;selected?:string[];reason?:string;attempts:Record<string,Attempt>;snapshot?:{outputs?:unknown[];graph:{nodes:{id:string;title?:string;config:{text?:string;instructions?:string;target?:{agentAdapter?:string;threadId?:string;instanceBinding?:unknown}};enabled?:boolean;inputs?:unknown[];requirements?:unknown[];layout?:unknown;kind?:string;approval?:boolean}[];edges?:unknown[];groups?:unknown[]}};resumedFromRunId?:string};
-type Request={id:string;revision:number;concurrency?:number;resumeRunId?:string;nodeIds?:string[];nodeId?:string;upstreamMode?:"reuse"|"auto"|"rerun"};
+type Run={id:string;canvasRevision?:number;instances?:WorkbenchInstance[];projectId:string;canvasId:string;state:string;independentDate?:string;scoped?:boolean;selected?:string[];reason?:string;attempts:Record<string,Attempt>;snapshot?:{outputs?:unknown[];graph:{nodes:{id:string;title?:string;config:{text?:string;instructions?:string;target?:{agentAdapter?:string;threadId?:string;instanceBinding?:unknown}};enabled?:boolean;inputs?:unknown[];requirements?:unknown[];layout?:unknown;kind?:string;approval?:boolean}[];edges?:unknown[];groups?:unknown[]}};resumedFromRunId?:string};
+type Request={id:string;revision:number;independent?:boolean;variables?:Record<string,CanvasVariable["value"]>;concurrency?:number;resumeRunId?:string;nodeIds?:string[];nodeId?:string;upstreamMode?:"reuse"|"auto"|"rerun"};
 type EditionRequest={id:string;date:string;label?:string;concurrency?:number};
 type EditionResult={trigger:{id:string;projectId:string;templateId:string;canvasId:string;date:string;runId:string;phase:string};run:Run};
 const run=ref<Run>(),request=ref<Request>(),error=ref(""),busy=ref(false),identity=ref(""),evidence=ref("{}");
 const submission=ref<"preparing"|"submitting"|"checking">();
 const submissionLabel=computed(() => submission.value === "preparing" ? "正在保存并准备运行" :
   submission.value === "submitting" ? "正在提交运行" : submission.value === "checking" ? "正在核对原请求" : "");
-watch(() => run.value?.id, id => { if (id && !props.nodeId) emit("runSelected", id); });
+const variableDraft = ref<Record<string, CanvasVariable["value"]>>({});
+const variableValue = (row: CanvasVariable) => Object.hasOwn(variableDraft.value, row.name) ? variableDraft.value[row.name] : row.value;
+function setVariable(row: CanvasVariable, event: Event) {
+  const input = event.target as HTMLInputElement | HTMLTextAreaElement;
+  let value: CanvasVariable["value"] = input.value;
+  if (input instanceof HTMLInputElement) {
+    if (row.type === "boolean") value = input.checked;
+    if (row.type === "number" && input.value) value = input.valueAsNumber;
+  }
+  variableDraft.value = { ...variableDraft.value, [row.name]: value };
+}
 watch(run, result => {
-  if (!result) return;
+  if (!result || result.independentDate || result.state === "queued") return;
   const attempts = Object.entries(result.attempts);
   const attemptStates = Object.fromEntries(attempts.map(([id, attempt]) => [id, attempt.state]));
   const attemptTimes = Object.fromEntries(attempts.flatMap(([id, attempt]) => typeof attempt.startedAt === "string"
@@ -51,7 +61,7 @@ async function revealFirstError() {
   if (failed) box.scrollTop = Math.max(0, failed.offsetTop - box.offsetTop - 12);
 }
 watch([() => entries.value.length, logFilter], revealFirstError, { flush: "post" });
-const history=ref<{id:string;state:string;createdAt:string;canvasRevision:number}[]>([]),historyCursor=ref<string|null>(null);
+const history=ref<{id:string;state:string;createdAt:string;canvasRevision:number;independentDate?:string}[]>([]),historyCursor=ref<string|null>(null);
 const logsLoading=ref(false),logsAtEnd=ref(false),runStateLabel=computed(()=>run.value?(props.runStates?.[run.value.state]?.label||run.value.state):"");
 const nodeAttempt = computed(() => props.nodeId ? run.value?.attempts[props.nodeId] : undefined);
 const failedNodeStates = new Set(["failed","blocked","interrupted"]);
@@ -127,8 +137,7 @@ async function publishResult(){
   catch (cause) { published=""; outputPending.value=true; throw cause; }
 }
 const editionKey='workbench-trigger:'+props.projectId+':'+props.canvasId;
-const today=new Date(),editionDate=ref(`${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`),editionLabel=ref("");
-const editionRequest=ref<EditionRequest>(),acceptedEdition=ref<EditionResult>();
+const editionRequest=ref<EditionRequest>();
 let after=0,events:EventSource|undefined,disposed=false,epoch=0,historyEpoch=0,actionEpoch=0;
 let refreshFlight:Promise<void>|undefined,refreshKey="",controller:AbortController|undefined;
 let refreshAgain = false;
@@ -151,7 +160,13 @@ async function action(fn:()=>Promise<unknown>, notify=true) {
 }
 function invalidate(){epoch++;controller?.abort();refreshAgain=false;refreshFlight=undefined;refreshKey="";logsLoading.value=false;}
 function clearLogs(){entries.value=[];after=0;logsAtEnd.value=false;}
-function locate(id:string){if(props.nodeId){try{sessionStorage.setItem(lastRunKey,id);}catch{}return;}const url=new URL(location.href);url.searchParams.set('run',id);window.history.replaceState(null,'',url);}
+function rememberRun(result: Run) {
+  try { sessionStorage.setItem(lastRunKey, result.id); } catch {}
+  if (props.nodeId || result.independentDate || result.state === "queued") return;
+  const url = new URL(location.href);
+  url.searchParams.set("run", result.id);
+  window.history.replaceState(null, "", url);
+}
 function keepRequest(value:Request|undefined){request.value=value;try{if(value)sessionStorage.setItem(pendingKey,JSON.stringify(value));else sessionStorage.removeItem(pendingKey);}catch{}}
 function acceptRequest(original: Request) {
   const target = original.nodeId ?? original.nodeIds?.[0];
@@ -164,7 +179,7 @@ function recordAccepted(result: Run, id: string) {
   const original=request.value;
   if (original?.id !== id) return;
   error.value="";
-  locate(id);
+  rememberRun(result);
   acceptRequest(original);
   if (props.nodeId) {
     submittedNodeRunId = id;
@@ -173,17 +188,11 @@ function recordAccepted(result: Run, id: string) {
 }
 function keepEdition(value:EditionRequest|undefined){editionRequest.value=value;try{if(value)sessionStorage.setItem(editionKey,JSON.stringify(value));else sessionStorage.removeItem(editionKey);}catch{}}
 async function triggerEdition(){
-  if(request.value)throw new Error("请先核对未决运行请求。");
-  if(!editionRequest.value){
-    const date=editionDate.value;
-    if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date)throw new Error("请选择有效的期次日期。");
-    if(props.saveBeforeRun)await props.saveBeforeRun();
-    if(disposed)return;
-    keepEdition({id:browserUuid(),date,...(editionLabel.value.trim()?{label:editionLabel.value.trim()}:{})});
-  }
-  const original=editionRequest.value!,result=await api<EditionResult>(`/api/workbench/v2/projects/${props.projectId}/canvases/${props.canvasId}/trigger`,"POST",original);
+  const original=editionRequest.value;
+  if (!original) return;
+  const result=await api<EditionResult>(`/api/workbench/v2/projects/${props.projectId}/canvases/${props.canvasId}/trigger`,"POST",original);
   if(disposed)return;if(result.trigger.phase!=="accepted"||result.trigger.id!==original.id||result.trigger.date!==original.date||result.trigger.projectId!==props.projectId||result.trigger.templateId!==props.canvasId||result.trigger.canvasId!==result.run.canvasId||result.trigger.runId!==result.run.id||result.run.projectId!==props.projectId)throw new Error("期次回执与原请求不一致，请保留原请求继续核对。");
-  acceptedEdition.value=result;keepEdition(undefined);emit("edition",result.trigger.canvasId,result.run.id);
+  keepEdition(undefined);emit("edition",result.trigger.canvasId,result.run.id);
 }
 async function readLatest(token:number,id:string,signal:AbortSignal){
   const result=await api<Run>(`/api/workbench/v2/runs/${id}`,"GET",undefined,signal);
@@ -241,8 +250,8 @@ async function loadHistory(next=false){
   const token=++historyEpoch,query=new URLSearchParams({limit:'20'});if(cursor)query.set('cursor',cursor);
   const flight=(async()=>{const result=await api<{runs:typeof history.value;nextCursor:string|null}>(`/api/workbench/v2/projects/${props.projectId}/canvases/${props.canvasId}/runs?${query}`);if(disposed||token!==historyEpoch)return;history.value=next?mergePage(history.value,result.runs).rows:result.runs;historyCursor.value=result.nextCursor;})();historyFlight={key,promise:flight};try{await flight;}finally{if(token===historyEpoch)historyFlight=undefined;}
 }
-async function openRun(id:string){if(request.value)throw new Error('请先核对未决运行请求。');invalidate();const token=epoch,result=await api<Run>(`/api/workbench/v2/runs/${id}`);if(disposed||token!==epoch)return;belongs(result);run.value=result;clearLogs();locate(id);await refresh();}
-async function start(resume=false){
+async function openRun(id:string){if(request.value)throw new Error('请先核对未决运行请求。');invalidate();const token=epoch,result=await api<Run>(`/api/workbench/v2/runs/${id}`);if(disposed||token!==epoch)return;run.value=belongs(result);clearLogs();rememberRun(result);await refresh();}
+async function start(resume=false, independent=false){
   if(editionRequest.value)throw new Error("请先恢复原期次请求。");
   try {
     if(!request.value){
@@ -255,12 +264,17 @@ async function start(resume=false){
       if(disposed)return;
       const nodeIds = resume ? (run.value?.scoped ? run.value.selected : undefined) : props.initialNodeIds;
       const upstreamMode = resume ? undefined : props.upstreamMode;
-      keepRequest({id:browserUuid(),revision,...(nodeIds ? {nodeIds} : {}),...(props.nodeId?{nodeId:props.nodeId}:{}),...(upstreamMode ? {upstreamMode} : {}),...(resume&&run.value?{resumeRunId:run.value.id}:{})});
+      const variables = Object.fromEntries((props.variables ?? []).filter(row => {
+        const value = variableValue(row);
+        if (row.type === "number" && typeof value !== "number" || typeof value === "number" && !Number.isFinite(value) || row.type === "date" && value === "")
+          throw new Error(`请填写有效的参数值：${row.name}`);
+        return value !== row.value;
+      }).map(row => [row.name, variableValue(row)]));
+      keepRequest({id:browserUuid(),revision,independent,...(Object.keys(variables).length ? { variables } : {}),...(nodeIds ? {nodeIds} : {}),...(props.nodeId?{nodeId:props.nodeId}:{}),...(upstreamMode ? {upstreamMode} : {}),...(resume&&run.value?{resumeRunId:run.value.id}:{})});
     }
     const original=request.value!;
     if (props.nodeId) submittedNodeRunId=original.id;
     invalidate();const token=epoch;run.value=undefined;clearLogs();outputPending.value=false;
-    if(!props.nodeId)locate(original.id);
     submission.value="submitting";
     try {
       const result=await api<Run>(`/api/workbench/v2/projects/${props.projectId}/canvases/${props.canvasId}/runs`,"POST",original,AbortSignal.timeout(30000));
@@ -322,8 +336,7 @@ onMounted(()=>{
   if (!props.nodeId) void loadHistory().catch(cause => { if (!disposed) error.value = String(cause); });
   void action(async()=>{
     if(disposed)return;
-    if(props.initialNodeIds && !request.value && !editionRequest.value) { await start(); return; }
-    const id=request.value?.id||(props.nodeId?sessionStorage.getItem(lastRunKey):new URL(location.href).searchParams.get('run'));
+    const id=request.value?.id||(!props.nodeId && new URL(location.href).searchParams.get('run'))||sessionStorage.getItem(lastRunKey);
     if(!id)return;
     try{
       await refreshPrevious(id);
@@ -363,8 +376,34 @@ onBeforeUnmount(()=>{disposed=true;epoch++;historyEpoch++;actionEpoch++;controll
       <span role="status">{{ submissionLabel }}</span>
       <progress class="run-submit-progress" :aria-label="submissionLabel"/>
     </div>
-    <div v-if="!initialNodeIds" class="edition-toolbar"><span>按期次运行</span><label>日期<input v-model="editionDate" aria-label="期次日期" type="date" :disabled="!!editionRequest||busy"/></label><input v-model="editionLabel" class="edition-label" aria-label="期次名称" placeholder="期次名称（可选）" :disabled="!!editionRequest||busy"/><v-btn :disabled="busy||dirty||!!request" size="small" variant="tonal" @click="action(triggerEdition)">{{editionRequest?'恢复原期次请求':'创建并运行期次'}}</v-btn><small v-if="editionRequest">原请求日期：{{editionRequest.date}}</small><v-btn v-if="acceptedEdition" size="small" variant="text" @click="emit('edition',acceptedEdition.trigger.canvasId,acceptedEdition.run.id)">打开本期画布</v-btn></div>
-    <div class="run-toolbar"><div class="run-heading"><small>执行</small><strong v-if="run" :class="run.state">{{runStateLabel}}</strong><strong v-else>准备运行</strong></div><v-btn :disabled="busy||dirty||!!editionRequest" color="primary" @click="action(()=>start())">{{request?'恢复原运行请求':initialNodeIds?'再次运行所选节点':'运行画布'}}</v-btn><v-btn v-if="run" :disabled="busy||dirty||!!request" variant="tonal" @click="action(()=>start(true))">续跑</v-btn><v-btn v-if="run||request" :disabled="busy" variant="text" @click="action(request ? checkPending : refresh)">查询原运行</v-btn><v-btn v-if="run" :disabled="busy" variant="text" @click="action(reconcile)">核对原执行</v-btn><v-btn v-if="run&&!['succeeded','failed','cancelled','completed_with_errors'].includes(run.state)" :disabled="busy" color="error" variant="text" @click="action(cancel)">停止</v-btn></div>
+    <fieldset v-if="variables?.length" class="run-variables" :disabled="busy || !!request || !!editionRequest">
+      <legend>本次运行参数</legend>
+      <label v-for="row in variables" :key="row.name">
+        <span>{{ row.name }}</span>
+        <input v-if="row.type === 'boolean'" type="checkbox" :checked="variableValue(row) === true" @change="setVariable(row, $event)"/>
+        <textarea v-else-if="row.type === 'string'" rows="1" :value="variableValue(row)" @input="setVariable(row, $event)"/>
+        <input v-else :type="row.type" :value="variableValue(row)"
+          :step="row.type === 'number' ? 'any' : undefined" @input="setVariable(row, $event)"/>
+      </label>
+    </fieldset>
+    <div class="run-toolbar">
+      <v-btn v-if="editionRequest" :disabled="busy || !!request" variant="tonal" @click="action(triggerEdition)">恢复 {{ editionRequest.date }} 的原期次请求</v-btn>
+      <v-btn v-if="request" :disabled="busy" color="primary" @click="action(()=>start())">恢复原运行请求</v-btn>
+      <template v-else>
+        <v-btn :disabled="busy || dirty || !!editionRequest" color="primary" @click="action(()=>start())">直接运行</v-btn>
+        <v-btn :disabled="busy || dirty || !!editionRequest" variant="tonal" @click="action(()=>start(false, true))">独立运行</v-btn>
+      </template>
+    </div>
+    <div v-if="run || request" class="run-toolbar log-controls">
+      <div v-if="run" class="run-heading">
+        <small>{{ run.independentDate ? '独立运行 · ' + run.independentDate : '直接运行' }}</small>
+        <strong :class="run.state">{{ runStateLabel }}</strong>
+      </div>
+      <v-btn v-if="run && !run.independentDate && terminal.has(run.state)" :disabled="busy || dirty || !!request" variant="tonal" @click="action(()=>start(true))">续跑</v-btn>
+      <v-btn :disabled="busy" variant="text" @click="action(request ? checkPending : refresh)">查询原运行</v-btn>
+      <v-btn v-if="run?.state === 'interrupted' || run?.state === 'cancelling'" :disabled="busy" variant="text" @click="action(reconcile)">核对原执行</v-btn>
+      <v-btn v-if="run && !terminal.has(run.state)" :disabled="busy" color="error" variant="text" @click="action(cancel)">{{ run.state === 'queued' ? '取消排队' : '停止' }}</v-btn>
+    </div>
     <v-alert v-if="error" type="error" variant="tonal">{{error}}</v-alert><p v-if="request && !submissionLabel && !error" class="pending-request">提交结果待确认。</p><p v-if="run?.reason" class="run-reason">{{run.reason}}</p>
     <WorkbenchRunOutputs v-if="run?.snapshot?.outputs?.length" :key="run.id" :run-id="run.id" />
     <div v-if="run" class="run-results"><article v-for="attempt in run.attempts" :key="attempt.id"><div class="attempt-main"><i class="status-dot" :class="attempt.state"/><span>{{attempt.title||attempt.nodeId}}</span><strong :class="attempt.state">{{attemptLabel(attempt)}}</strong><small v-if="attempt.reusedFromAttemptId">复用已核验产物</small><small v-if="confirmationNote(attempt)" class="attempt-confirmation">{{confirmationNote(attempt)}}</small><a v-for="artifact in attempt.artifacts" :key="artifact.artifactId" :href="managerResourceUrl('/api/video/v2/runs/'+encodeURIComponent(run.id)+'/artifacts?artifact='+encodeURIComponent(artifact.artifactId))" target="_blank" rel="noopener">{{artifact.key}} · {{artifact.bytes}} B ↗</a><v-btn v-if="waitingApproval(attempt)" :disabled="!identity.trim()||busy" size="small" color="primary" @click="action(()=>complete(attempt))">确认并继续</v-btn><template v-else-if="waitingHuman(attempt)"><v-btn :disabled="!identity.trim()||busy" size="small" color="primary" @click="action(()=>complete(attempt))">标记完成并继续</v-btn><v-btn :disabled="!identity.trim()||!evidenceReady||busy" size="small" variant="tonal" @click="action(()=>complete(attempt,true))">提交检查</v-btn></template></div><details v-if="attempt.outputText"><summary>查看输出文本</summary><p class="run-reason">{{attempt.outputText}}</p></details><p v-if="instructions(attempt.nodeId)" class="run-reason">{{instructions(attempt.nodeId)}}</p><small v-if="attempt.reason" class="attempt-reason">{{attempt.approval?.required&&waitingStates.has(attempt.state)?'此节点需人工确认后才继续':attempt.reason}}</small></article></div>
@@ -408,11 +447,19 @@ onBeforeUnmount(()=>{disposed=true;epoch++;historyEpoch++;actionEpoch++;controll
         <ul><li v-for="row in artifactAudit.checks.filter(c=>c.state!=='ok')" :key="row.path"><b>{{ row.state }}</b><span>{{ row.path }}</span></li></ul>
       </div>
     </details>
-    <details class="run-history"><summary @click="action(()=>loadHistory())">运行历史</summary><div v-for="row in history" :key="row.id"><button :disabled="busy||!!request" @click="action(()=>openRun(row.id))"><span>{{new Date(row.createdAt).toLocaleString()}}</span><strong>{{runStates?.[row.state]?.label||row.state}}</strong><small>画布修订 {{row.canvasRevision}}</small></button></div><v-btn v-if="historyCursor" :disabled="busy" size="small" @click="action(()=>loadHistory(true))">下一页</v-btn></details>
+    <details class="run-history"><summary @click="action(()=>loadHistory())">运行历史</summary><div v-for="row in history" :key="row.id"><button :disabled="busy||!!request" @click="action(()=>openRun(row.id))"><span>{{new Date(row.createdAt).toLocaleString()}}</span><strong>{{row.independentDate ? '独立运行 · ' : ''}}{{runStates?.[row.state]?.label||row.state}}</strong><small>画布修订 {{row.canvasRevision}}</small></button></div><v-btn v-if="historyCursor" :disabled="busy" size="small" @click="action(()=>loadHistory(true))">下一页</v-btn></details>
   </section>
 </template>
-<style scoped>.edition-toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;border-bottom:1px solid #30434f;padding-bottom:14px;margin-bottom:14px;font-size:12px;color:#a5b9c6}.edition-toolbar>span{color:#c1d8d5;margin-right:6px}.edition-toolbar label{display:flex;align-items:center;gap:8px}.edition-toolbar input{padding:7px 10px;color:#eaf1f6;background:#192630;border:1px solid #405363;border-radius:6px;font:inherit}.edition-toolbar input:disabled{opacity:.6}.edition-label{max-width:180px}</style>
-<style scoped>.run-panel{border-top:1px solid var(--wb-border,#30434f);padding:16px 24px;background:#101a22}.run-toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.run-heading{display:flex;flex-direction:column;min-width:100px;gap:4px}.run-heading>small{color:#93a8b7;font-size:10px;letter-spacing:2px}.run-heading>strong{font-size:13px;font-weight:550}.run-toolbar>label{font-size:12px;color:#9baebc;margin:0 8px}.run-toolbar input{width:52px;margin-left:8px;border:1px solid #344e5b;border-radius:5px;padding:6px;color:inherit;background:#192630}.run-results{max-height:280px;overflow:auto;margin-top:14px}.run-results>article{padding:10px 0;border-bottom:1px solid #2c404c}.attempt-main{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.attempt-main>span{max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}.attempt-main>strong{font-size:11px;font-weight:500;border:1px solid #3d5965;padding:2px 8px;border-radius:20px;color:#acbdc8}.attempt-main a{font-size:12px;color:#a5dacf;text-decoration:none;border-bottom:1px solid #3d6963}.attempt-main small,.attempt-reason{color:#a7b6c3;font-size:11px}.attempt-reason{display:block;margin:7px 24px}.status-dot{width:7px;height:7px;background:#6c8593;border-radius:50%;flex-shrink:0}.status-dot.succeeded{background:#89dbc7}.status-dot.failed{background:#e9958a}.status-dot.waiting_human,.status-dot.waiting_approval,.status-dot.waiting_agent{background:#dfc58f}.run-heading .succeeded{color:#89dbc7}.run-heading .failed{color:#e9958a}.run-log{max-height:200px;overflow:auto;background:#0b1319;padding:14px;white-space:pre-wrap;font:11px/1.8 ui-monospace,monospace;margin-top:14px;border:1px solid #2c404c;border-radius:6px}.human-evidence{display:flex;gap:12px;max-width:760px;margin-top:16px}.human-evidence>:first-child{max-width:220px}.run-history{margin-top:18px;font-size:12px;color:#a5b7c4}.run-history summary{cursor:pointer}.run-history>div{border-bottom:1px solid #2c404c}.run-history button{display:flex;gap:24px;align-items:center;width:100%;padding:12px 0;text-align:left}.run-history strong{font-weight:500}.run-history small{margin-left:auto;color:#829aa9}.run-reason,.pending-request{font-size:12px;color:#cab680;margin:10px 0;white-space:pre-wrap}.log-controls{margin-top:6px}.log-controls small{color:#8ea5b4;font-size:11px}
+<style scoped>
+.run-variables { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr)); gap:12px; border:0; padding:0; margin:0 0 16px; min-inline-size:0; }
+.run-variables legend { color:var(--rr-text); font-size:14px; font-weight:600; margin-bottom:8px; }
+.run-variables label { display:flex; flex-direction:column; gap:5px; font-size:12px; min-width:0; color:var(--rr-text); overflow-wrap:anywhere; }
+.run-variables input:not([type="checkbox"]), .run-variables textarea { width:100%; min-width:0; padding:7px 10px; color:var(--rr-text); background:var(--rr-surface); border:1px solid var(--rr-border); border-radius:6px; font:inherit; }
+.run-variables textarea { min-height:34px; resize:vertical; }
+.run-variables input[type="checkbox"] { align-self:flex-start; accent-color:var(--rr-accent); }
+.run-variables:disabled { opacity:.6; }
+</style>
+<style scoped>.run-panel{border-top:1px solid var(--rr-border);padding:16px 24px;background:var(--rr-canvas);color:var(--rr-text)}.run-toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.run-heading{display:flex;flex-direction:column;min-width:100px;gap:4px}.run-heading>small{color:var(--rr-muted-soft);font-size:10px;letter-spacing:2px}.run-heading>strong{font-size:13px;font-weight:550}.run-toolbar>label{font-size:12px;color:#9baebc;margin:0 8px}.run-toolbar input{width:52px;margin-left:8px;border:1px solid #344e5b;border-radius:5px;padding:6px;color:inherit;background:#192630}.run-results{max-height:280px;overflow:auto;margin-top:14px}.run-results>article{padding:10px 0;border-bottom:1px solid #2c404c}.attempt-main{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.attempt-main>span{max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}.attempt-main>strong{font-size:11px;font-weight:500;border:1px solid #3d5965;padding:2px 8px;border-radius:20px;color:#acbdc8}.attempt-main a{font-size:12px;color:#a5dacf;text-decoration:none;border-bottom:1px solid #3d6963}.attempt-main small,.attempt-reason{color:#a7b6c3;font-size:11px}.attempt-reason{display:block;margin:7px 24px}.status-dot{width:7px;height:7px;background:#6c8593;border-radius:50%;flex-shrink:0}.status-dot.succeeded{background:#89dbc7}.status-dot.failed{background:#e9958a}.status-dot.waiting_human,.status-dot.waiting_approval,.status-dot.waiting_agent{background:#dfc58f}.run-heading .succeeded{color:#89dbc7}.run-heading .failed{color:#e9958a}.run-log{max-height:200px;overflow:auto;background:#0b1319;padding:14px;white-space:pre-wrap;font:11px/1.8 ui-monospace,monospace;margin-top:14px;border:1px solid #2c404c;border-radius:6px}.human-evidence{display:flex;gap:12px;max-width:760px;margin-top:16px}.human-evidence>:first-child{max-width:220px}.run-history{margin-top:18px;font-size:12px;color:var(--rr-muted);}.run-history summary{cursor:pointer}.run-history>div{border-bottom:1px solid #2c404c}.run-history button{display:flex;gap:24px;align-items:center;width:100%;padding:12px 0;text-align:left}.run-history strong{font-weight:500}.run-history small{margin-left:auto;color:#829aa9}.run-reason,.pending-request{font-size:12px;color:#cab680;margin:10px 0;white-space:pre-wrap}.log-controls{margin-top:6px}.log-controls small{color:#8ea5b4;font-size:11px}
 .log-filters{display:flex;gap:6px;align-items:center;margin-top:12px;font-size:12px;color:#9baebc}
 .log-filters button{padding:3px 10px;border:1px solid #344e5b;border-radius:999px;color:#9baebc}
 .log-filters button.active{background:#1b3a40;border-color:#3e6c73;color:#eaf1f6}

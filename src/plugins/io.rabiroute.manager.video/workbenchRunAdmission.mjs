@@ -6,8 +6,8 @@ const recordId = value => typeof value === "string" && /^[a-f0-9-]{36}$/.test(va
 const isObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const knownResource = key => typeof key === "string" && key.length > 0;
 
-export function runResources(projectId, canvasId, snapshot, selected) {
-  return [...new Set([`canvas:${projectId}:${canvasId}`,
+export function runResources(projectId, canvasId, snapshot, selected, independentRunId) {
+  return [...new Set([independentRunId ? `runtime-canvas:${independentRunId}` : `canvas:${projectId}:${canvasId}`,
     ...snapshot.graph.nodes.filter(node => selected.has(node.id)).map(node => node.resourceKey).filter(knownResource)])].sort();
 }
 
@@ -29,6 +29,7 @@ export class WorkbenchRunAdmission {
     this.issue = issue;
     this.byRun = new Map();
     this.recovered = new Set();
+    this.queued = new Set();
   }
 
   load(signal) { return this.loading ??= this.scan(signal); }
@@ -75,6 +76,8 @@ export class WorkbenchRunAdmission {
       this.issue(id, "unattributed_admission_attempt");
       return;
     }
+    if (run.state === "queued") this.queued.add(id);
+    else this.queued.delete(id);
     const previouslyRecovered = this.recovered.has(id);
     const execution = [...all.filter(([key]) => !Object.hasOwn(run.itemAttempts ?? {}, key)),
       ...itemAttempts.flatMap(([key, rows]) => rows.map(attempt => [key, attempt]))];
@@ -88,15 +91,15 @@ export class WorkbenchRunAdmission {
     if (selected.size !== all.length || all.some(([key]) => !selected.has(key))) {
       this.issue(id, "unattributed_admission_selection");
       // The exact canvas ownership is still attributable without guessing a resource.
-      this.byRun.set(id, [`canvas:${run.projectId}:${run.canvasId}`]);
+      this.byRun.set(id, runResources(run.projectId, run.canvasId, run.snapshot, new Set(), run.independentDate && id));
       return;
     }
-    const resources = runResources(run.projectId, run.canvasId, run.snapshot, selected);
+    const resources = runResources(run.projectId, run.canvasId, run.snapshot, selected, run.independentDate && id);
     if (run.resources !== undefined && (!Array.isArray(run.resources) ||
         JSON.stringify(resources) !== JSON.stringify([...new Set(run.resources)].sort()))) {
       this.issue(id, "admission_resource_mismatch");
       const stored = new Set(Array.isArray(run.resources) ? run.resources : []);
-      const canvas = `canvas:${run.projectId}:${run.canvasId}`;
+      const canvas = runResources(run.projectId, run.canvasId, run.snapshot, new Set(), run.independentDate && id)[0];
       // Attribute only the canvas and resource keys both recorded and supported by the frozen selection.
       this.byRun.set(id, resources.filter(key => key === canvas || stored.has(key)));
       return;

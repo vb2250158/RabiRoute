@@ -19,6 +19,7 @@ export type FlowGroup = { id:string; name?:string; nodeIds:string[]; kind?:strin
 export type FlowGraph = { nodes:FlowNode[]; edges:FlowEdge[]; groups:FlowGroup[] };
 export type MediaLink = { from: string; to: string; parameter?: string };
 export type WorkflowInputLink = MediaLink & { sourceTitle: string; artifactKeys: string[] };
+export type CanvasVariable = { name: string; type: "string" | "number" | "boolean" | "date"; value: string | number | boolean };
 export type WorkbenchCanvas = { mediaLinks?: MediaLink[]; outputs?: CanvasOutput[]; version:number; id:string; name:string; revision:number; workspaceBindingKey:string; variables:unknown[]; graph:FlowGraph; [key:string]:unknown };
 export type WorkbenchDefinition = { capabilities:Record<string,WorkbenchCapability>; edgeConditions:string[]; nodeStates:Record<string,{label:string; terminal?:boolean}>; runStates?:Record<string,{label:string}>; [key:string]:unknown };
 export function nodeConfigFields(definition: WorkbenchDefinition | undefined, kind: string): ConfigField[] {

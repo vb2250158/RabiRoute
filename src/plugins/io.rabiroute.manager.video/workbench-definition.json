@@ -99,6 +99,7 @@
   "freshness": ["produced", "validated", "reused"],
   "templates": [],
   "runStates": {
+    "queued": {"label":"排队中","terminal":false},
     "running": {"label":"运行中","terminal":false},
     "waiting_human": {"label":"等待人工","terminal":false},
     "waiting_approval": {"label":"等待确认","terminal":false},

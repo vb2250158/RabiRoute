@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Workbench (`io.rabiroute.manager.video` 0.2.206) accepts per-run parameters in the Run dialog. Direct runs queue on the current canvas and display progress there. Independent runs create dated private copies that can execute in parallel. Agents use the same entry point, and sub-canvas nodes run independently by default.
+
 - The website adds a community section with the existing QQ group QR code and a searchable group ID. All three READMEs now link directly to the official homepage.
 
 - Workbench (`io.rabiroute.manager.video` 0.2.205) restores the attachment thumbnail layout in text nodes and uses a 46-pixel square add button. The `@` hint appears in the prompt placeholder, and inline references remain clickable.

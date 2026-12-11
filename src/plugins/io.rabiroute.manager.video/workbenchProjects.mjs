@@ -550,17 +550,17 @@ export class WorkbenchProjects {
     await this.commitCanvas(projectId, canvas, () => fs.rename(stage, this.canvasDirectory(projectId, canvas.id)), access);
     return canvas;
   }
-  async copyMaterials(source, target, access) {
+  async copyMaterials(source, target, access, prepareTarget = file => this.safeParent(file, access)) {
     const fs = checkedFs(access);
     const stat = await fs.lstat(source).catch(absent); if (!stat) return;
     if (stat.isSymbolicLink() || !stat.isDirectory()) throw new VideoError("材料目录不能是符号链接或目录联接。", 400);
-    await this.safeParent(path.join(target,"record"),access);await fs.mkdir(target, { recursive: true });
+    await prepareTarget(path.join(target,"record"));await fs.mkdir(target, { recursive: true });
     for (const entry of await fs.readdir(source, { withFileTypes: true })) {
       const from = path.join(source, entry.name), to = path.join(target, entry.name), info = await fs.lstat(from);
       if (info.isSymbolicLink()) throw new VideoError("材料不能引用目录外的链接。", 400);
-      if (info.isDirectory()) await this.copyMaterials(from, to, access);
+      if (info.isDirectory()) await this.copyMaterials(from, to, access, prepareTarget);
       else if (info.isFile()) {
-        await this.safeParent(to,access);const temporary=`${to}.${randomUUID()}.tmp`;
+        await prepareTarget(to);const temporary=`${to}.${randomUUID()}.tmp`;
         await fs.copyFile(from,temporary,rawFs.constants.COPYFILE_EXCL);await fs.rename(temporary,to);
       }
       else throw new VideoError("材料包含不支持的文件类型。", 400);
