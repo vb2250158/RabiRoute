@@ -38,7 +38,7 @@
     {
       "id": "manager:persona",
       "package": "io.rabiroute.manager.persona",
-      "version": "0.1.127",
+      "version": "0.1.129",
       "enabled": true,
       "config": {},
       "grants": []

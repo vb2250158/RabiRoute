@@ -8,6 +8,8 @@ Personal Bot destinations select DSH, then DS Bot and a real Bot without requiri
 
 Built-in Manager plugin. Instance `manager:persona` provides `manager.persona@1`. Its implementation accesses host resources only through `@rabiroute/plugin-sdk` and versioned capabilities declared by the manifest.
 
+In **Agent Services → Agent Sessions**, select **Agent Capabilities** in the top right to compare the capabilities declared by the adapters enabled on this service.
+
 ## Persona Skills
 
 `GET /api/roles/:roleId/skills`, `/skills/:skillId` and `/download` retain the native catalog, content and complete archive reads. Editing uses `GET /api/roles/:roleId/skills/:skillId/source`, which returns the full `document`, supporting-file index and a strong ETag.

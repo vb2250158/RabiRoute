@@ -4,6 +4,8 @@
 
 内置 Manager 插件。实例 `manager:persona` 提供 `manager.persona@1`。实现只通过 `@rabiroute/plugin-sdk` 和清单声明的版本化能力访问宿主资源。
 
+在 **Agent 服务 → Agent 会话** 右上角点击 **Agent 能力支持列表**，可对照当前服务已启用的适配器及其声明的能力。
+
 ## 角色 Skill
 
 `GET /api/roles/:roleId/skills`、`/skills/:skillId` 与 `/download` 保留原列表、正文和完整资源包读取。编辑使用 `GET /api/roles/:roleId/skills/:skillId/source`，返回完整 `document`、文件索引和强 ETag。
