@@ -16,6 +16,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Message Adapter Discovery (`io.rabiroute.manager.message-adapter-control` 0.1.37) ranks Add Agent options by public adoption signals. Widely used Agents appear first for each device and in filtered results.
 
+- Workbench `io.rabiroute.manager.video` 0.2.199 moves loading and error notices from below the canvas toolbar to the bottom-right corner, with their existing retry, dismiss, and recovery actions.
+
 - Workbench `io.rabiroute.manager.video` 0.2.197 restores the full-viewport canvas. Opening a canvas hides the Workbench page header so the editor and its controls fill the viewport. Exiting returns to the project's canvas list.
 
 - The first-install prompt explains message connectors, Agents, sessions, Routes and RabiLink. After checking prerequisites, the Agent guides and verifies local sessions, chat platforms, phone messaging, schedules, cross-computer sessions or computer control.

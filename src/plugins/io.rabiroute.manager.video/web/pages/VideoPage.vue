@@ -3881,16 +3881,6 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
         <v-btn variant="text" size="small" prepend-icon="mdi-cube-outline" @click="openCliCatalog">模型服务</v-btn>
       </div>
     </header>
-    <div v-if="draftFailure || layoutSaveFailure || error || snapshot?.computeError" class="canvas-message">
-      <span role="status">{{ draftFailure || layoutSaveFailure || error || snapshot?.computeError }}</span>
-      <v-btn v-if="draftFailure && draftWriteFailed" size="small" variant="text" :disabled="busy" @click="action(retryMediaDraft)">重试保存</v-btn>
-      <v-btn v-else-if="layoutSaveFailure" size="small" variant="text" @click="discardLocalLayout">采用已保存布局</v-btn>
-      <v-btn v-else-if="error && !draftFailure" size="small" variant="text" icon="mdi-close" aria-label="关闭提示" @click="error = ''" />
-    </div>
-    <div v-if="!draftLoaded" class="canvas-message">
-      <span role="status">{{ mediaLoadError || '正在加载媒体…' }}</span>
-      <v-btn v-if="mediaLoadError" size="small" variant="text" @click="loadCanvasMedia">重试加载媒体</v-btn>
-    </div>
     <div ref="viewport" class="video-workspace" tabindex="0" aria-label="画布编辑区" :class="{'canvas-dragging':dragging,'canvas-hand':canPan,'linking-port':!!workflowWire}" :style="canvasGrid" @contextmenu="openCanvasMenu" @pointerdown.capture="workspacePointerDownCapture" @pointerdown="backgroundPointerDown" @auxclick.capture.middle.prevent @dblclick="backgroundDoubleClick" @pointermove="moveWorkspacePointer" @pointerup="endWorkspaceGesture" @pointercancel="cancelWorkspaceGesture" @lostpointercapture.self="cancelWorkspaceGesture" @pointerleave="leaveWorkspaceGesture" @click.capture="canvas.preventDragClick" @wheel="canvas.wheel" @focusout="keepCanvasFocus" @keydown="canvasKeyDown" @keydown.esc="closeCanvasOverlays">
       <aside v-if="canvasOpen && workspaceGraph" class="canvas-parameters" aria-label="画布参数"
         @pointerdown.stop @contextmenu.stop @dblclick.stop @wheel.stop @keydown.stop>
@@ -4361,6 +4351,18 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
         <button :disabled="!canRedo" aria-label="重做布局调整" title="重做布局调整 (Ctrl+Shift+Z)" @click="restoreCanvasLayout(false)"><v-icon icon="mdi-redo" size="20" /></button>
       </nav>
     </div>
+    <div class="canvas-messages">
+      <div v-if="draftFailure || layoutSaveFailure || error || snapshot?.computeError" class="canvas-message canvas-message--warning">
+        <span role="status">{{ draftFailure || layoutSaveFailure || error || snapshot?.computeError }}</span>
+        <v-btn v-if="draftFailure && draftWriteFailed" size="small" variant="text" :disabled="busy" @click="action(retryMediaDraft)">重试保存</v-btn>
+        <v-btn v-else-if="layoutSaveFailure" size="small" variant="text" @click="discardLocalLayout">采用已保存布局</v-btn>
+        <v-btn v-else-if="error && !draftFailure" size="small" variant="text" icon="mdi-close" aria-label="关闭提示" @click="error = ''" />
+      </div>
+      <div v-if="!draftLoaded" class="canvas-message" :class="{ 'canvas-message--warning': mediaLoadError }">
+        <span role="status">{{ mediaLoadError || '正在加载媒体…' }}</span>
+        <v-btn v-if="mediaLoadError" size="small" variant="text" @click="loadCanvasMedia">重试加载媒体</v-btn>
+      </div>
+    </div>
     <v-snackbar v-model="noticeVisible" timeout="4000">{{ notice }}</v-snackbar>
   </div>
     </PeerServerSelect>
@@ -4373,9 +4375,39 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
 :global(.shell-main:has(.video-page--canvas)) { padding:0 !important; transition:none; }
 :global(.shell-main:has(.video-page--canvas) > :is(.page-bar, :has(> .page-bar), .v-alert, .v-btn)) { display:none !important; }
 :global(.v-application__wrap:has(> .shell-main .video-page--canvas) > :is(.app-sidebar, .v-navigation-drawer__scrim)) { display:none !important; }
-.workbench-canvas-shell { display:flex; flex-direction:column; height:100%; }
-.canvas-message { display:flex; flex:0 0 auto; align-items:center; gap:8px; padding:4px 16px; border-bottom:1px solid var(--rr-border-soft); color:var(--rr-warning-text); font-size:12px; }
-.canvas-message span { max-height:3em; overflow:auto; overflow-wrap:anywhere; }
+.workbench-canvas-shell { position:relative; display:flex; flex-direction:column; height:100%; }
+.canvas-messages {
+  position:absolute;
+  right:max(16px, env(safe-area-inset-right));
+  bottom:max(18px, env(safe-area-inset-bottom));
+  z-index:11;
+  display:flex;
+  flex-direction:column;
+  align-items:flex-end;
+  gap:8px;
+  max-width:min(360px, calc(100% - 32px));
+  pointer-events:none;
+}
+.canvas-message {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  max-width:100%;
+  padding:8px 12px;
+  border:1px solid var(--rr-border-strong);
+  border-radius:10px;
+  color:var(--rr-text);
+  background:var(--rr-surface);
+  box-shadow:var(--rr-shadow-menu);
+  font-size:12px;
+  pointer-events:auto;
+}
+.canvas-message--warning { color:var(--rr-warning-text); }
+.canvas-message > span { min-width:0; max-height:4.5em; overflow:auto; overflow-wrap:anywhere; }
+.canvas-message > .v-btn { flex-shrink:0; }
+@media(max-width:1120px) {
+  .canvas-messages { bottom:calc(76px + env(safe-area-inset-bottom)); }
+}
 .canvas-media-preview { padding:12px; pointer-events:none; }
 .video-hint,small,time { color:var(--rr-muted); }
 .workflow-dialog-content { padding:0 !important; }
