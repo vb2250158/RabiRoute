@@ -329,12 +329,14 @@
 .mobile-action { display: none !important; }
 
 .role-services-tabs,
+.diagnostics-history-tabs,
 .shell-main.has-role-services-tabs .rabi-voice-assistant {
   box-sizing: border-box;
   max-width: 1480px;
   margin-inline: auto;
   padding-inline: 32px;
 }
+.diagnostics-history-tabs { padding-top: 30px; }
 .has-role-services-tabs .rabi-voice-assistant .assistant-page-heading {
   justify-content: flex-end;
 }
@@ -343,10 +345,12 @@
 }
 @media (max-width: 960px) {
   .role-services-tabs,
+  .diagnostics-history-tabs,
   .shell-main.has-role-services-tabs .rabi-voice-assistant { padding-inline: 24px; }
 }
 @media (max-width: 720px) {
   .role-services-tabs,
+  .diagnostics-history-tabs,
   .shell-main.has-role-services-tabs .rabi-voice-assistant { padding-inline: 16px; }
 }
 

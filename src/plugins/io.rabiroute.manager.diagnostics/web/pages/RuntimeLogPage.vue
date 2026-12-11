@@ -1,17 +1,24 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import { useRoute } from "vue-router";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 import { useGatewayStore } from "../../../../../ribiwebgui/src/stores/gatewayStore";
 import { pluginCatalogStore } from "../../../../../ribiwebgui/src/pluginCatalogStore";
 import { webRenderersAt } from "../../../../../ribiwebgui/src/pluginRenderers";
 import TrustedWebRendererHost from "../../../../../ribiwebgui/src/components/TrustedWebRendererHost.vue";
+import DiagnosticsTabs from "../../../../../ribiwebgui/src/components/DiagnosticsTabs.vue";
 import AgentCallHistoryTab from "../components/AgentCallHistoryTab.vue";
 import { filterRuntimeLogs, napcatPlugin, parseRuntimeLog, unmarkedPlugin } from "../runtimeLog";
 
 const store = useGatewayStore();
+const route = useRoute();
 const { t } = useI18n();
-const activeTab = ref("runtime");
 const performanceRenderers = computed(() => webRenderersAt(pluginCatalogStore.statusRenderers.value, "diagnostics.performance"));
+const activeTab = computed(() => {
+  const tab = route.query.tab;
+  if (tab === "calls" || (tab === "performance" && performanceRenderers.value.length)) return tab;
+  return "runtime";
+});
 const performanceContext = { embedded: true };
 const gateway = computed(() => store.selectedGateway);
 const logSource = computed(() => gateway.value ? store.configNameFor(gateway.value) : "");
@@ -61,11 +68,7 @@ watch([selectedModules, selectedPlugins], () => { logList.value?.scrollTo(0, 0);
     <div class="page-header">
       <h1 class="page-title">日志诊断</h1>
     </div>
-    <v-tabs v-model="activeTab" class="mb-4" color="primary">
-      <v-tab value="runtime">运行日志</v-tab>
-      <v-tab value="calls">调用记录</v-tab>
-      <v-tab v-if="performanceRenderers.length" value="performance">性能监控</v-tab>
-    </v-tabs>
+    <DiagnosticsTabs :active-tab="activeTab" class="mb-4" />
     <v-card v-if="activeTab === 'runtime'" class="app-card runtime-card">
       <div class="runtime-toolbar">
         <div>

@@ -255,7 +255,7 @@ test("connected services gives Agent sessions and message history separate role 
 });
 
 
-test("delivery records retain their direct page while the sidebar keeps only message history", () => {
+test("diagnostics groups message history under its sidebar link and keeps direct record pages", () => {
   const owner = builtinOwner("diagnostics");
   const dispose = activateWebPluginForTest(owner, activateDiagnostics);
   try {
@@ -266,12 +266,13 @@ test("delivery records retain their direct page while the sidebar keeps only mes
     assert.ok(declared.some((item: any) => item.kind === "page" && item.value.routeId === "global.deliveries"));
     assert.ok(!declared.some((item: any) => item.kind === "navigation" && item.value.routeId === "global.deliveries"));
     const groups = buildWebNavigation([
+      ...pair({ id: "diagnostics", owner, routeId: "route.runtime", label: "日志诊断", icon: "mdi-console-line", slot: "utility", order: 70 }),
       page("global.deliveries", owner, "builtin.web-page.deliveries.v1"),
       navigation({ id: "deliveries", owner, routeId: "global.deliveries", label: "投递记录", icon: "mdi-send-check-outline", slot: "utility", order: 71 }),
       ...pair({ id: "history", owner: builtinOwner("persona"), routeId: "role.message-history", label: "消息记录", icon: "mdi-message-text-outline", slot: "route-primary", order: 35 })
     ], "main", "Example");
-    assert.deepEqual(groups.utility, [], "a previous Manager navigation contribution cannot restore the duplicate entry");
-    assert.deepEqual(groups.interconnection.map(item => item.title), ["消息记录"]);
+    assert.deepEqual(groups.utility.map(item => item.to), ["/routes/main/runtime"]);
+    assert.deepEqual(groups.interconnection, [], "older Manager contributions cannot restore duplicate sidebar entries");
     assert.ok(registeredWebPages().find(page => page.routeId === "global.deliveries")?.paths.some(path => path.path === "/deliveries"));
   } finally { dispose(); }
 });

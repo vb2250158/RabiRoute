@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.192 - 2026-12-10
 
+- Log Diagnostics 0.1.22 moves Message history to its own tab under Log Diagnostics. Existing message history links still work.
+
 - The website now shows messages reaching agents on multiple computers, continuing an existing session from another computer, and agents handing work to each other.
 
 - The website maintenance guide now covers the current demos, compatibility-data generation, and the download and deployment workflow.

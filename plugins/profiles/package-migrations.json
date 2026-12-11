@@ -637,9 +637,10 @@
         "0.1.17",
         "0.1.18",
         "0.1.19",
-        "0.1.20"
+        "0.1.20",
+        "0.1.21"
       ],
-      "toVersion": "0.1.21"
+      "toVersion": "0.1.22"
     },
     {
       "packageId": "io.rabiroute.manager.gateway-runtime",

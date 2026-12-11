@@ -11,6 +11,7 @@ import { findFirstAvailableRole, useRoleStore } from "./stores/roleStore";
 import { isRolePage, rolePathForSelection } from "./roleScopedNavigation";
 import { personaMessagesLocation } from "../../src/plugins/io.rabiroute.manager.persona/web/persona/personaMessageRoutes";
 import LocaleSwitcher from "./components/LocaleSwitcher.vue";
+import DiagnosticsTabs from "./components/DiagnosticsTabs.vue";
 import PluginPageHost from "./components/PluginPageHost.vue";
 import QuickSetupDialog from "./components/QuickSetupDialog.vue";
 import RoleSourcePicker from "./components/RoleSourcePicker.vue";
@@ -205,6 +206,8 @@ const pluginCatalogDiagnosticLabels = computed(() => pluginCatalogStore.diagnost
 const navigationGroups = computed(() => buildWebNavigation(pluginCatalogStore.contributions.value, selectedRouteKey.value, roles.selectedRoleId));
 const navItems = computed(() => navigationGroups.value.routePrimary.map(item => ({ ...item, title: t(item.title), to: item.to.startsWith("/roles/") ? { path: item.to, query: roleSourceQuery.value } : item.to })));
 const activePluginRouteId = computed(() => String(route.meta.pluginRouteId ?? ""));
+const showDiagnosticsHistoryTabs = computed(() => activePluginRouteId.value === "role.message-history"
+  && isWebPageRouteActive(pluginCatalogStore.pages.value, "route.runtime"));
 const roleServicesActive = computed(() => roleServicesTabs.some(tab => tab.routeId === activePluginRouteId.value));
 const roleServicesTabLinks = computed(() => roleServicesTabs
   .filter(tab => isWebPageRouteActive(pluginCatalogStore.pages.value, tab.routeId))
@@ -238,7 +241,7 @@ const pageCommands = computed(() => webCommandsInSlot(pluginCatalogStore.command
 const pageTitle = computed(() => t(route.name === PLUGIN_RECOVERY_ROUTE_NAME && webPluginPageLoading(pluginCatalogStore.status.value)
   ? "页面已切换，正在加载内容"
   : showRoleServicesTabs.value || activePluginRouteId.value === roleServicesTabs[0].routeId
-    ? roleServicesTitle : String(route.meta.title || "RibiWebGUI")));
+    ? roleServicesTitle : showDiagnosticsHistoryTabs.value ? "日志诊断" : String(route.meta.title || "RibiWebGUI")));
 const pageContext = computed(() => {
   if (showRoleSwitcher.value) return roles.catalog.find(role => role.roleId === roles.selectedRoleId)?.title || roles.selectedRoleId;
   const gateway = showRouteSwitcher.value ? store.selectedGateway : undefined;
@@ -592,7 +595,8 @@ function selectGateway(id: string): void {
         <div v-for="group in sidebarGroups" :key="group.title" class="sidebar-group">
           <div class="sidebar-group-label">{{ t(group.title) }}</div>
           <router-link v-for="item in group.items" :key="item.key" :to="item.to" class="sidebar-link" active-class="is-active"
-            :class="{ 'is-active': item.routeId === roleServicesTabs[0].routeId && roleServicesActive }">
+            :class="{ 'is-active': (item.routeId === roleServicesTabs[0].routeId && roleServicesActive)
+              || (item.routeId === 'route.runtime' && showDiagnosticsHistoryTabs) }">
             <v-icon :icon="item.icon" />
             <span class="sidebar-link-label">{{ item.title }}</span>
           </router-link>
@@ -703,6 +707,9 @@ function selectGateway(id: string): void {
           {{ t(tab.title) }}
         </v-tab>
       </v-tabs>
+    </div>
+    <div v-if="showDiagnosticsHistoryTabs" class="diagnostics-history-tabs">
+      <DiagnosticsTabs active-tab="messages" />
     </div>
     </div>
       <v-alert v-if="pluginCatalogStore.lastRefreshError.value || pluginCatalogStore.partial.value" type="warning" variant="tonal" class="ma-4" role="status">

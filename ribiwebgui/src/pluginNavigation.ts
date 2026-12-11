@@ -145,8 +145,10 @@ export function buildWebNavigation(
     .filter((value): value is NavigationTemplate => value !== undefined)
     .filter(item => isWebNavigationPageActive(pageCatalog, item.instanceId, item.pluginId, item.routeId));
   const hasRoleList = navigation.some(item => item.routeId === roleList.routeId);
+  const hasDiagnostics = navigation.some(item => item.routeId === "route.runtime");
   const items = navigation
     .filter(item => !hasRoleList || item.routeId !== voiceAssistant.routeId)
+    .filter(item => !hasDiagnostics || item.routeId !== "role.message-history")
     .sort((left, right) => left.order - right.order || left.sequence - right.sequence)
     .flatMap((item): WebNavigationItem[] => {
       let to = "";
