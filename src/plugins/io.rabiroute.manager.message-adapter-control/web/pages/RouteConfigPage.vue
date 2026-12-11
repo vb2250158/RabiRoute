@@ -33,11 +33,11 @@ import MessageConnectorIcon from "../components/MessageConnectorIcon.vue";
 import PeerRouteAgentSettings from "../components/PeerRouteAgentSettings.vue";
 import PrimaryAgentAdvancedSettings from "../components/PrimaryAgentAdvancedSettings.vue";
 import { configuredRouteAgentTarget, isRouteAgentTargetEnabled, localAgentTargetKey, remoteAgentTargetKey, resolvePrimaryAgentTarget, setRouteAgentTargetEnabled } from "@shared/routeAgentTargets";
-import { addRouteAgent, applyRouteAgentDraft, removeRouteAgent, selectRouteAgent, selectPeerRouteSession } from "../../../../../ribiwebgui/src/routeAgentTargetEditor";
+import { addRouteAgent, applyRouteAgentDraft, removeRouteAgent, routeAgentNeedsPrimarySetup, selectRouteAgent, selectPeerRouteSession } from "../../../../../ribiwebgui/src/routeAgentTargetEditor";
 import { postRouteAgentThreadAction } from "../../../../../ribiwebgui/src/routeAgentThreadClient";
 import { routeAgentOperationGuard } from "../../../../../ribiwebgui/src/routeAgentOperationGuard";
 import { agentInstanceDisplayName, type AgentInstance } from "@shared/agentInstance";
-import type { AgentTargetSession, RemoteAgentTarget } from "@shared/routeAgentTargets";
+import type { AgentTargetSession, RemoteAgentTarget, RouteAgentTarget } from "@shared/routeAgentTargets";
 import { managerAccessToken, managerEventSource } from "../../../../../ribiwebgui/src/managerApi";
 import { pageRefreshEvent } from "../../../../../ribiwebgui/src/pageRefreshEvent";
 import { previewAccessDenied, readPreview, writePreview } from "../../../../../ribiwebgui/src/readPreviewCache";
@@ -1106,22 +1106,9 @@ const addAgentItems = computed(() => [...availableAgentsToAdd.value]
     id: agent.key, title: agent.title, subtitle: agent.subtitle, device: agent.device.value
   })));
 
-const addingAgent = ref<(typeof availableAgentsToAdd.value)[number]>();
-const addingAgentSession = ref<AgentTargetSession>();
+const agentAdditionError = ref("");
 const agentSetupError = ref("");
-const localAgentSettingsItems = computed(() => {
-  const candidate = addingAgent.value;
-  if (!candidate || candidate.nodeId || visibleAgentItems.value.some(agent => agent.id === candidate.key)) return visibleAgentItems.value;
-  return [...visibleAgentItems.value, { ...candidate, id: candidate.key, enabled: true }];
-});
-const remoteAgentSettingsItems = computed(() => {
-  const candidate = addingAgent.value;
-  if (!candidate?.nodeId || !candidate.agentId || remoteAgentItems.value.some(target => target.id === candidate.key)) return remoteAgentItems.value;
-  return [...remoteAgentItems.value, remoteAgentRow({
-    id: candidate.key, provider: candidate.type, instanceId: candidate.nodeId, agentId: candidate.agentId,
-    ownerDeviceId: candidate.ownerDeviceId, ...addingAgentSession.value
-  })];
-});
+const pendingPrimaryTarget = ref<string>();
 
 const primaryAgent = computed(() => gateway.value ? resolvePrimaryAgentTarget(gateway.value) : undefined);
 
@@ -1181,7 +1168,10 @@ watch([() => configuredPrimary.value?.id, () => primarySession.value?.sessionId]
 
 function openPrimaryAgentSettings(): void {
   const target = configuredPrimary.value;
-  if (!target) return;
+  if (target) showPrimaryAgentSettings(target);
+}
+
+function showPrimaryAgentSettings(target: RouteAgentTarget): void {
   if (target.binding) openRemoteAgentSettings(target.id);
   else {
     openAgentSettings(target.provider);
@@ -1337,24 +1327,28 @@ function agentWarnings(type: AgentAdapterType): readonly string[] {
   return project && gateway.value ? project(gateway.value, scan) : (scan?.warnings ?? []);
 }
 
-function openAgentSetup(key: string): void {
+async function addSelectedAgent(key: string): Promise<void> {
   const candidate = addableAgentByKey.value.get(key);
-  if (!candidate || !gateway.value || store.saving) return;
-  addingAgent.value = candidate;
-  if (candidate.nodeId) {
-    const agent = remoteAgentSettingsItems.value.find(target => target.id === candidate.key)?.agent;
-    addingAgentSession.value = candidate.ownerDeviceId && agent?.sessionId
-      ? { sessionId: agent.sessionId, sessionName: agent.name, workspace: agent.workspace } : undefined;
-    openRemoteAgentSettings(candidate.key);
-  } else {
-    openAgentSettings(candidate.type);
+  const current = gateway.value;
+  if (!candidate || !current || store.saving) return;
+  agentAdditionError.value = "";
+  try {
+    addRouteAgent(current, candidate.type, candidate.nodeId, candidate.agentId, candidate.ownerDeviceId);
+    if (!candidate.nodeId && supportsManagedTaskFeature(candidate.type, "hooks") && !current.codexHooks) {
+      current.codexHooks = { ...DEFAULT_CODEX_HOOK_SETTINGS };
+    }
+    store.touch();
+    await store.save(current.id);
+  } catch (error) {
+    if (gateway.value?.id === current.id) {
+      agentAdditionError.value = userFacingError(error);
+      if (configuredRouteAgentTarget(current, candidate.key)) queueRouteChange(current.id);
+    }
   }
 }
 
 function updateRemoteSession(targetId: string, session: AgentTargetSession): void {
-  if (addingAgent.value?.key === targetId) {
-    addingAgentSession.value = session;
-  } else if (gateway.value) {
+  if (gateway.value) {
     selectPeerRouteSession(gateway.value, targetId, session);
     touch();
   }
@@ -1540,10 +1534,19 @@ async function removeRemoteAgent(targetId: string): Promise<void> {
 }
 
 function selectPrimaryAgent(value: unknown): void {
-  if (!gateway.value || typeof value !== "string") return;
-  selectRouteAgent(gateway.value, value);
+  const current = gateway.value;
+  if (!current || store.saving || typeof value !== "string" || !isRouteAgentTargetEnabled(current, value)) return;
+  const target = configuredRouteAgentTarget(current, value);
+  if (!target) return;
+  if (primaryOnly.value && routeAgentNeedsPrimarySetup(current, value)) {
+    pendingPrimaryTarget.value = value;
+    agentSetupError.value = "";
+    showPrimaryAgentSettings(target);
+    return;
+  }
+  selectRouteAgent(current, value);
   store.touch();
-  queueRouteChange(gateway.value.id);
+  queueRouteChange(current.id);
 }
 
 function openAgentSettings(type: AgentAdapterType): void {
@@ -1560,35 +1563,39 @@ async function saveAgentSettings(): Promise<void> {
   const target = gateway.value;
   if (!target || store.saving) return;
   const routeId = target.id;
-  const candidate = addingAgent.value;
+  const selection = pendingPrimaryTarget.value;
   agentSetupError.value = "";
-  try {
-    if (candidate) {
-      addRouteAgent(target, candidate.type, candidate.nodeId, candidate.agentId, candidate.ownerDeviceId);
-      if (addingAgentSession.value) selectPeerRouteSession(target, candidate.key, addingAgentSession.value);
-      if (!candidate.nodeId && supportsManagedTaskFeature(candidate.type, "hooks") && !target.codexHooks) {
-        target.codexHooks = { ...DEFAULT_CODEX_HOOK_SETTINGS };
-      }
-      store.touch();
-      queueRouteChange(routeId);
+  const previousPrimary = { primaryAgentTarget: target.primaryAgentTarget, primaryAgentAdapter: target.primaryAgentAdapter };
+  if (selection) {
+    if (!configuredRouteAgentTarget(target, selection) || !isRouteAgentTargetEnabled(target, selection)) {
+      agentSetupError.value = translateText("此 Agent 暂不可用，请返回后重新选择。");
+      return;
     }
+    if (routeAgentNeedsPrimarySetup(target, selection)) {
+      agentSetupError.value = translateText("请先补齐此 Agent 所需的配置。");
+      return;
+    }
+    selectRouteAgent(target, selection);
+    store.touch();
+  }
+  try {
     await store.save(routeId);
     if (gateway.value?.id === routeId) closeAgentSettings();
   } catch (cause) {
+    if (selection && gateway.value === target && target.primaryAgentTarget === selection) Object.assign(target, previousPrimary);
     if (gateway.value?.id === routeId) agentSetupError.value = store.error = userFacingError(cause);
   }
 }
 
 function closeAgentSettings(): void {
   agentSettingsTarget.value = undefined;
-  addingAgent.value = undefined;
-  addingAgentSession.value = undefined;
+  pendingPrimaryTarget.value = undefined;
   agentSetupError.value = "";
 }
 
 function closeLocalAgentSettings(type: AgentAdapterType): void {
   const refresh = agentSettingsTarget.value === localAgentTargetKey(type)
-    && !addingAgent.value && connectorNeedsAction(localAgentTileStatus(type, true));
+    && connectorNeedsAction(localAgentTileStatus(type, true));
   closeAgentSettings();
   if (refresh) void runAgentTypeScan(type);
 }
@@ -1876,10 +1883,11 @@ if (!primaryOnly.value) {
           <AutomationDeviceAgentPicker
             :devices="addAgentDevices" :agents="addAgentItems" :loading="lanAgentLoading"
             :device-label="translateText('设备')" :dialog-title="translateText('添加 Agent')"
-            @open="refreshLanAgentNodes" @update:model-value="openAgentSetup">
+            @open="refreshLanAgentNodes" @update:model-value="addSelectedAgent">
             <template #activator="{ props }">
               <v-btn
                 v-bind="props"
+                :disabled="store.saving"
                 prepend-icon="mdi-plus"
                 variant="tonal"
                 size="small"
@@ -1905,6 +1913,7 @@ if (!primaryOnly.value) {
             </template>
           </AutomationDeviceAgentPicker>
         </div>
+        <v-alert v-if="agentAdditionError" type="error" variant="tonal" density="compact" class="mb-3">{{ agentAdditionError }}</v-alert>
 
         <div v-if="!roleSection && primaryAgentItems.length" class="catalog-param-grid mb-4">
           <PrimaryAgentSelect
@@ -1917,8 +1926,8 @@ if (!primaryOnly.value) {
         </div>
 
         <div class="message-endpoint-grid">
-          <template v-for="agent in localAgentSettingsItems" :key="agent.type">
-            <div v-if="agent.id !== addingAgent?.key" class="message-endpoint-tile">
+          <template v-for="agent in visibleAgentItems" :key="agent.type">
+            <div class="message-endpoint-tile">
               <AgentAvatar :provider="agent.type" :size="34" aria-hidden="true" />
               <strong class="message-endpoint-name">{{ agent.title }}</strong>
               <v-btn class="connector-settings-button" icon="mdi-cog-outline" variant="text" size="small"
@@ -2216,21 +2225,21 @@ if (!primaryOnly.value) {
                 </template>
                 </v-card-text>
                 <v-card-actions>
-                  <v-btn v-if="!primaryOnly && !addingAgent" variant="text" size="small" @click="removeAgent(agent.type)">移除此 Agent</v-btn>
-                  <v-btn v-if="!primaryOnly && !addingAgent && connectorNeedsAction(localAgentTileStatus(agent.type, agent.enabled))"
+                  <v-btn v-if="!primaryOnly" variant="text" size="small" @click="removeAgent(agent.type)">移除此 Agent</v-btn>
+                  <v-btn v-if="!primaryOnly && connectorNeedsAction(localAgentTileStatus(agent.type, agent.enabled))"
                     variant="text" size="small" @click="setAgentEnabled(agent.id, false); closeAgentSettings()">停用</v-btn>
-                  <v-btn v-if="connectionsOnly && !addingAgent" size="small" variant="text" prepend-icon="mdi-refresh"
+                  <v-btn v-if="connectionsOnly" size="small" variant="text" prepend-icon="mdi-refresh"
                     :loading="Boolean(agentScanLoading[agent.type])" @click="runAgentTypeScan(agent.type)">刷新连接状态</v-btn>
                   <span v-if="agentSetupError" role="alert" class="text-error text-body-2">{{ agentSetupError }}</span>
                   <v-spacer />
-                  <v-btn v-if="addingAgent || store.dirty" size="small" variant="tonal" color="primary" :loading="store.saving" @click="saveAgentSettings">{{ addingAgent ? "添加" : "确定" }}</v-btn>
+                  <v-btn v-if="pendingPrimaryTarget || store.dirty" size="small" variant="tonal" color="primary" :loading="store.saving" @click="saveAgentSettings">确定</v-btn>
                 </v-card-actions>
               </v-card>
             </v-dialog>
           </template>
 
-          <template v-for="target in remoteAgentSettingsItems" :key="target.id">
-            <div v-if="target.id !== addingAgent?.key" class="message-endpoint-tile">
+          <template v-for="target in remoteAgentItems" :key="target.id">
+            <div class="message-endpoint-tile">
               <AgentAvatar :provider="target.provider" :size="34" aria-hidden="true" />
               <strong class="message-endpoint-name">{{ target.title }}</strong>
               <v-btn class="connector-settings-button" icon="mdi-cog-outline" variant="text" size="small"
@@ -2278,12 +2287,12 @@ if (!primaryOnly.value) {
                 </PrimaryAgentAdvancedSettings>
                 </v-card-text>
                 <v-card-actions>
-                  <v-btn v-if="!primaryOnly && !addingAgent" variant="text" size="small" @click="removeRemoteAgent(target.id)">移除此 Agent</v-btn>
-                  <v-btn v-if="!primaryOnly && !addingAgent && connectorNeedsAction(remoteAgentTileStatus(target))"
+                  <v-btn v-if="!primaryOnly" variant="text" size="small" @click="removeRemoteAgent(target.id)">移除此 Agent</v-btn>
+                  <v-btn v-if="!primaryOnly && connectorNeedsAction(remoteAgentTileStatus(target))"
                     variant="text" size="small" @click="setAgentEnabled(target.id, false); closeAgentSettings()">停用</v-btn>
                   <span v-if="agentSetupError" role="alert" class="text-error text-body-2">{{ agentSetupError }}</span>
                   <v-spacer />
-                  <v-btn v-if="addingAgent || store.dirty" variant="tonal" size="small" color="primary" :loading="store.saving" @click="saveAgentSettings">{{ addingAgent ? "添加" : "确定" }}</v-btn>
+                  <v-btn v-if="pendingPrimaryTarget || store.dirty" variant="tonal" size="small" color="primary" :loading="store.saving" @click="saveAgentSettings">确定</v-btn>
                 </v-card-actions>
               </v-card>
             </v-dialog>

@@ -2,7 +2,7 @@
 
 # MiniMax Code
 
-在 MiniMax Code CLI 登录并打开工作区后，到 RabiRoute「角色配置 → 消息连接器 → 添加 Agent」选择「本机 → MiniMax Code」。刷新会话，选中已有会话和工作目录，再保存。可用完整会话 ID 绑定列表以外的会话。安装与登录流程见[官方文档](https://github.com/MiniMax-AI/minimax-code/blob/main/docs/installation.md)。
+在「角色配置 → 消息连接器 → 添加 Agent」选择「本机 → MiniMax Code」，选中即添加。要让它处理角色消息，在「基础资料」选为主控 Agent。首次绑定时选择在 `mcode` 中已有的会话及其工作目录并保存。也可输入完整会话 ID。安装与登录流程见[官方文档](https://github.com/MiniMax-AI/minimax-code/blob/main/docs/installation.md)。
 
 | 操作 | 所有者与验证方式 |
 | --- | --- |

@@ -114,7 +114,7 @@ test("Route diagnostic presentation stays in target cards or the accessible Add 
   const alerts = elements.filter(({ node }) => node.tag === "v-alert" && expression(node, "for")?.includes("diagnostic"));
   assert.equal(alerts.length, 2);
   assert.ok(alerts.some(({ node, ancestors }) => expression(node, "for")?.includes("target.diagnostics")
-    && ancestors.some(parent => expression(parent, "for") === "target in remoteAgentSettingsItems")));
+    && ancestors.some(parent => expression(parent, "for") === "target in remoteAgentItems")));
   assert.ok(alerts.some(({ node, ancestors }) => expression(node, "for")?.includes("agentDiscoveryDiagnostics")
     && ancestors.some(parent => parent.tag === "details")
     && ancestors.some(parent => parent.tag === "AutomationDeviceAgentPicker")
@@ -123,8 +123,11 @@ test("Route diagnostic presentation stays in target cards or the accessible Add 
   const addButton = elements.find(({ node }) => node.tag === "v-btn" && node.props.some(prop => prop.type === NodeTypes.DIRECTIVE
     && prop.name === "bind" && prop.arg?.loc.source === "aria-label" && prop.exp?.loc.source === "translateText('添加 Agent')"));
   assert.ok(addButton, "Add Agent has a stable accessible name even when no instances can be added");
-  assert.equal(addButton.node.props.some(prop => prop.type === NodeTypes.ATTRIBUTE ? prop.name === "disabled"
-    : prop.type === NodeTypes.DIRECTIVE && prop.arg?.loc.source === "disabled"), false);
+  assert.ok(!addButton.node.props.some(prop => prop.type === NodeTypes.ATTRIBUTE && prop.name === "disabled"));
+  const addPicker = elements.find(({ node }) => node.tag === "AutomationDeviceAgentPicker");
+  assert.ok(addPicker?.node.props.some(prop => prop.type === NodeTypes.DIRECTIVE && prop.name === "on"
+    && prop.arg?.loc.source === "update:model-value" && prop.exp?.loc.source === "addSelectedAgent"),
+  "Selection adds the connector directly through the shared Route entry");
   const interactive = new Set(["button", "v-btn", "summary"]);
   for (const { node, ancestors } of elements) if (interactive.has(node.tag)) {
     assert.ok(!ancestors.some(parent => interactive.has(parent.tag)), `${node.tag} must not nest in another interactive control`);

@@ -1,12 +1,62 @@
 import type { AgentAdapterType, GatewayDefinition } from "./types";
-import { addRemoteAgentTarget, isRouteAgentTargetEnabled, localAgentTargetKey, normalizeRouteAgentTargets, removeRouteAgentTarget, type AgentTargetSession } from "@shared/routeAgentTargets";
+import { addRemoteAgentTarget, configuredRouteAgentTarget, isRouteAgentTargetEnabled, localAgentTargetKey, normalizeRouteAgentTargets, removeRouteAgentTarget, type AgentTargetSession } from "@shared/routeAgentTargets";
 
 /** Route drafts use the same target identity and migration rules as Manager. */
 export function addRouteAgent(gateway: GatewayDefinition, provider: AgentAdapterType, instanceId?: string, agentId?: string, ownerDeviceId?: string): void {
+  // Resolve any legacy primary against the original members, then keep it while adding the connection.
+  const current = normalizeRouteAgentTargets({
+    ...gateway,
+    agentAdapters: gateway.agentAdapters ?? (gateway.primaryAgentAdapter || gateway.primaryAgentTarget ? undefined : [])
+  });
   const next = instanceId && agentId
-    ? addRemoteAgentTarget(gateway, { provider, instanceId, agentId, ...(ownerDeviceId ? { ownerDeviceId } : {}) })
-    : normalizeRouteAgentTargets({ ...gateway, agentAdapters: [...new Set([...(gateway.agentAdapters || []), provider])] });
+    ? addRemoteAgentTarget(current, { provider, instanceId, agentId, ...(ownerDeviceId ? { ownerDeviceId } : {}) })
+    : normalizeRouteAgentTargets({ ...current, agentAdapters: [...current.agentAdapters, provider] });
   applyRouteAgentDraft(gateway, next);
+}
+
+const withoutSelectableSession = new Set(["aider", "deviceAgent", "marvis", "trae", "voice-assistant", "warp", "windsurf", "zed"]);
+const sessionAndWorkspaceRequired = new Set(["antigravityCli", "dsh", "minimaxCode", "workbuddy"]);
+
+function filled(value: string | undefined): boolean {
+  return Boolean(value?.trim());
+}
+
+/** Check saved requirements for this target. Availability and sign-in belong to connection status. */
+export function routeAgentNeedsPrimarySetup(gateway: GatewayDefinition, targetId: string): boolean {
+  const target = configuredRouteAgentTarget(normalizeRouteAgentTargets(gateway), targetId);
+  if (!target || withoutSelectableSession.has(target.provider)) return false;
+  if (target.binding) {
+    if (!target.binding.ownerDeviceId) return false; // Registered remote instances own their configuration.
+    return !filled(target.sessionId) || (sessionAndWorkspaceRequired.has(target.provider) && !filled(target.workspace));
+  }
+  const pluginFields = gateway as GatewayDefinition & {
+    antigravityCliSessionId?: string;
+    antigravityCliCwd?: string;
+    minimaxCodeSessionId?: string;
+    minimaxCodeCwd?: string;
+  };
+  switch (target.provider) {
+    case "antigravityCli":
+      return !filled(pluginFields.antigravityCliSessionId) || !filled(pluginFields.antigravityCliCwd);
+    case "minimaxCode":
+      return !filled(pluginFields.minimaxCodeSessionId) || !filled(pluginFields.minimaxCodeCwd);
+    case "dsh":
+      if (gateway.dshPrimaryBot?.agentTargetId === targetId
+        && filled(gateway.dshPrimaryBot.botScopeId) && filled(gateway.dshPrimaryBot.botId)) return false;
+      return !filled(gateway.dshSessionId) || !filled(gateway.dshCwd);
+    case "workbuddy":
+      return !filled(gateway.workbuddySessionId) || !filled(gateway.workbuddyCwd);
+    case "astrbot":
+      return !filled(gateway.astrbotUrl) || !filled(gateway.astrbotSessionId);
+    case "grokBot": {
+      const id = gateway.grokBotSessionId?.trim();
+      return !id || (!id.startsWith("grokBot:") && !filled(gateway.grokBotAgentId));
+    }
+    case "qoder":
+      return filled(gateway.qoderSessionId) && !gateway.qoderResumeArgs?.includes("{sessionId}");
+    default:
+      return false;
+  }
 }
 
 export function removeRouteAgent(gateway: GatewayDefinition, targetId: string): void {

@@ -86,6 +86,7 @@ function workerRuntimeLabel(item: BoardItem): string {
 }
 
 function statusLabel(item: BoardItem): string {
+  if (item.status === "dispatch_unconfirmed") return "投递待确认";
   if (item.missingOutcome) return "Agent 已空闲，未提交结果";
   if (pendingKnowledgeMatches(item).length) return "计划/记忆等待回调";
   return ({
@@ -102,6 +103,7 @@ function statusLabel(item: BoardItem): string {
 }
 
 function statusColor(item: BoardItem): string {
+  if (item.status === "dispatch_unconfirmed") return "warning";
   if (item.missingOutcome || pendingKnowledgeMatches(item).length || item.overdueMs > 0 || item.status === "send_failed" || item.status === "fact_record_pending") return "error";
   if (item.status === "sent") return "success";
   if (item.status === "not_required") return "secondary";
@@ -267,9 +269,10 @@ onBeforeUnmount(() => {
               </span>
               <span v-if="knowledgeCallback(item, match.type, match.id)?.evidence" class="knowledge-evidence">{{ knowledgeCallback(item, match.type, match.id)?.evidence }}</span>
             </div>
-            <span v-if="pendingKnowledgeMatches(item).length" class="text-error">回调截止：{{ timeLabel(item.knowledgeCallbackDueAt) }}；超时后 RabiManager 会再次投递给原 Agent。</span>
+            <span v-if="item.status !== 'dispatch_unconfirmed' && pendingKnowledgeMatches(item).length" class="text-error">回调截止：{{ timeLabel(item.knowledgeCallbackDueAt) }}；超时后 RabiManager 会提醒原 Agent 回调。</span>
           </div>
-          <span v-if="item.lastError" class="text-error">错误：{{ item.lastError }}</span>
+          <span v-if="item.status === 'dispatch_unconfirmed'" class="text-warning">请核对原 Agent 会话和原投递回执。{{ item.lastError }}</span>
+          <span v-else-if="item.lastError" class="text-error">错误：{{ item.lastError }}</span>
           <span v-if="item.missingOutcome" class="text-error">Agent 轮次已经空闲，但没有通过接口提交回复、不回复或转交结果。</span>
           <span v-if="item.overdueMs > 0" class="text-error">已超时 {{ elapsed(item.overdueMs) }}</span>
           <span v-else-if="![ 'sent', 'not_required' ].includes(item.status)">截止：{{ timeLabel(item.dueAt) }}</span>

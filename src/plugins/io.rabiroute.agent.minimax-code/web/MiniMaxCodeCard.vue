@@ -11,6 +11,7 @@ const docs = "https://github.com/MiniMax-AI/minimax-code/blob/main/docs/installa
 type MiniMaxBinding = { minimaxCodeSessionId?: string; minimaxCodeSessionName?: string; minimaxCodeCwd?: string };
 const binding = computed(() => store.gateways.find(route => route.id === props.context.routeId) as MiniMaxBinding | undefined);
 const scan = computed(() => props.context.scanState.agents.minimaxCode);
+const executable = computed(() => scan.value?.installCandidates?.find(candidate => candidate.path)?.path);
 const workspaces = computed(() => [...new Set((scan.value?.projects ?? []).map(project => project.path))]);
 const sessions = computed(() => (scan.value?.sessions ?? [])
   .filter(session => !binding.value?.minimaxCodeCwd || session.projectPath === binding.value.minimaxCodeCwd)
@@ -50,6 +51,10 @@ function chooseSession(value: unknown): void {
       <v-btn variant="text" size="small" :loading="context.scanState.loading" prepend-icon="mdi-refresh" @click="context.refreshScan()">
         {{ t('刷新会话') }}
       </v-btn>
+    </div>
+    <div v-if="executable" class="status-row compact-status-row mb-3">
+      <span>{{ t('CLI 可执行路径') }}</span>
+      <code class="text-break" data-no-i18n>{{ executable }}</code>
     </div>
     <v-combobox :model-value="binding?.minimaxCodeCwd" :items="workspaces" :label="t('会话工作目录')" :disabled="!binding"
       density="compact" clearable @update:model-value="chooseWorkspace" />

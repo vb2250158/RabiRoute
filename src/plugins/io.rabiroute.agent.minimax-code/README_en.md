@@ -2,7 +2,7 @@ English · [简体中文](README.md)
 
 # MiniMax Code
 
-Sign in to the MiniMax Code CLI and open a workspace. In RabiRoute, go to **Role settings → Message connectors → Add Agent**, then choose **This PC → MiniMax Code**. Refresh the sessions, select an existing session and its workspace, then save. You can enter a full session ID for sessions outside the displayed list. See the [official installation and sign-in guide](https://github.com/MiniMax-AI/minimax-code/blob/main/docs/installation.md).
+In **Role settings → Message connectors → Add Agent**, choose **This PC → MiniMax Code** to add the connector. To handle role messages with MiniMax Code, select it as the primary Agent in **Basic Info**. For the first binding, select an existing `mcode` session and its working directory, then save. You can also enter the full session ID. See the [official installation and sign-in guide](https://github.com/MiniMax-AI/minimax-code/blob/main/docs/installation.md).
 
 | Operation | Owner and evidence |
 | --- | --- |

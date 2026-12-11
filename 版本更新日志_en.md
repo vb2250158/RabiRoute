@@ -56,6 +56,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Clarified Agent connector setup and primary session binding requirements and acceptance checks.
 
+- Selecting an Agent in Message Connectors adds it immediately. Primary configuration opens when required binding settings are missing. Set the MiniMax Code session and working directory there. Updates `io.rabiroute.manager.message-adapter-control 0.1.39` and `io.rabiroute.agent.minimax-code 0.1.7`.
+
 ## 0.15.195 - 2026-12-11
 
 - Workbench 0.2.200 reconciles interrupted executions at startup and before a new submission. When Windows confirms the original Host job is gone, Workbench can release resources held by local commands and CLI runs even if the process lease never made it to disk. Startup clears incomplete lock writes, and external execution still uses its original receipt.
