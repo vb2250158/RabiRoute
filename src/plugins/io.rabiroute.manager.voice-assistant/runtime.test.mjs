@@ -24,7 +24,7 @@ async function fixture(overrides={}){
   const args={identity,stateRoot,speech,publish(){},signal:abort.signal,clientFactory:async()=>({operations:sdk,close:async()=>{}}),modelCatalog:async()=>[{id:'fixture',label:'fixture',isDefault:true}],createModel:options=>(modelPrompts.push(options.initialPrompts),createChatModel({...options,provider:'compatible',endpoint:'https://example.test/chat/completions',resolveCredential:async()=>undefined,fetcher:async()=>(modelRequests.push(true),new Response('data: '+JSON.stringify({choices:[{delta:{content:'真实公共循环的回答'}}]})+'\n\ndata: [DONE]\n\n'))})),hostOptions:{electronExecutable:process.execPath,workbuddyCli:{node:process.execPath,entry:'workbuddy-fixture'}},...overrides};
   args.hostOptions = { dshHome: join(stateRoot, 'fixture-dsh'), ...args.hostOptions };
   let owner=await createVoiceAssistantOwner(args);
-  return {requests,modelPrompts,modelRequests,args,get owner(){return owner},async restart(){await owner.dispose();owner=await createVoiceAssistantOwner(args)},async close(){await owner.dispose();await rm(stateRoot,{recursive:true,force:true})}};
+  return {requests,modelPrompts,modelRequests,args,get owner(){return owner},async restart(){await owner.dispose();owner=await createVoiceAssistantOwner(args)},async close(){await owner.dispose();await rm(stateRoot,{recursive:true,force:true,maxRetries:3})}};
 }
 test('the configured catalog exposes the saved model and provider definitions',async()=>{
   const f=await fixture();
@@ -365,8 +365,11 @@ test('all four independent speech source combinations and a persona without loca
 test('persona switches share connection settings while each real system prompt and history remains isolated',async()=>{
  const f=await fixture();try{
   await f.owner.command({action:'settings',patch:{llmModel:'shared-model',ttsVoice:'shared-custom',onboardingComplete:true}});
+  await f.owner.command({action:'host-settings',patch:{asrSource:'custom',ttsSource:'custom'}});
+  await assert.rejects(f.owner.command({action:'persona-select',sessionId:'stale-session',personaId:'B'}),/ASSISTANT_CONTEXT_CHANGED/);
   for(const personaId of ['A','B']){
-   await f.owner.command({action:'host-settings',patch:{personaId,asrSource:'custom',ttsSource:'custom'}});
+   const sessionId=(await f.owner.session()).id;
+   await f.owner.command({action:'persona-select',sessionId,personaId});
    const state=await f.owner.state();assert.equal(state.settings.llmModel,'shared-model');assert.equal(state.settings.ttsVoice,'shared-custom');assert.equal(state.settings.onboardingComplete,true);
    await f.owner.submit('以当前身份回应','request-'+personaId);for(let n=0;n<80&&(await f.owner.state()).context.busy;n++)await new Promise(resolve=>setTimeout(resolve,5));
    const prompt=f.modelPrompts.at(-1).find(item=>item.role==='system').content;assert.ok(prompt.includes('你是人格 '+personaId));assert.ok(!prompt.includes('你是人格 '+(personaId==='A'?'B':'A')));

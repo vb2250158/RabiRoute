@@ -395,6 +395,8 @@ function normalizeHistoryItem(value: Record<string, unknown>): SpeechHistoryItem
     submitError: optionalString(value.submit_error ?? value.submitError),
     segments: rows(value.segments).map(normalizeTranscriptSegment),
     source: optionalString(value.source),
+    ...(value.source === "pc_microphone" && value.processing_policy === "record_only"
+      ? { assistantBackground: true } : {}),
     transport: optionalString(value.transport),
     channelType: optionalString(value.channel_type ?? value.channelType),
     messageAdapterType: value.message_adapter_type === "rabilink" || value.messageAdapterType === "rabilink"
@@ -546,6 +548,7 @@ function normalizeMicrophoneStatus(value: Record<string, unknown>): SpeechMicrop
   const stats = normalizeStats(value.stats);
   return {
     running: booleanValue(value.running),
+    ...(typeof value.stream_active === "boolean" ? { streamActive: value.stream_active } : {}),
     state: stringValue(value.state, "unknown"),
     error: optionalString(value.error),
     lastSubmitError: optionalString(value.last_submit_error ?? value.lastSubmitError),

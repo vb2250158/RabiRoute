@@ -1044,9 +1044,10 @@
         "1.1.87",
         "1.1.88",
         "1.1.89",
-        "1.1.90"
+        "1.1.90",
+        "1.1.91"
       ],
-      "toVersion": "1.1.91"
+      "toVersion": "1.1.92"
     },
     {
       "packageId": "io.rabiroute.manager.speech",
@@ -1068,9 +1069,10 @@
         "0.1.15",
         "0.1.17",
         "0.1.18",
-        "1.0.0"
+        "1.0.0",
+        "0.1.19"
       ],
-      "toVersion": "0.1.19"
+      "toVersion": "0.1.20"
     },
     {
       "packageId": "io.rabiroute.manager.video",

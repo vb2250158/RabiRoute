@@ -916,6 +916,13 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       assertWritable();
       companionGuard?.();
       if(request.action==='host-settings')return await saveHostProfile(current,request.patch||{});
+      if(request.action==='persona-select'){
+        if(request.sessionId!==current.conversation.getSessionId())throw Error('ASSISTANT_CONTEXT_CHANGED');
+        if(typeof request.personaId!=='string'||!request.personaId||request.personaId.length>128)throw Error('ASSISTANT_PERSONA_UNAVAILABLE');
+        if(request.personaId===profile.personaId)return {saved:true};
+        if(mobileAsr||['starting','running'].includes(current.host.captureState().phase))throw Error('ASSISTANT_OTHER_PERSONA_ACTIVE');
+        return await saveHostProfile(current,{personaId:request.personaId});
+      }
       if(request.action==='start-for-persona'){
         if(typeof request.personaId!=='string'||!request.personaId||request.personaId.length>128)throw Error('ASSISTANT_PERSONA_UNAVAILABLE');
         if(!current.host.voiceEnabled()&&!companionGuard)throw Error('ASSISTANT_VOICE_DISABLED');
@@ -1017,7 +1024,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
           ...(supportsResidentCapture()&&view!=='mobile'?{residentTranscription:residentState}:{}),modelComputers,
           mobileAudio:{recognition:current.streamingAsr()?'streaming':'utterance',sampleRate:mobileAsrSampleRate,...mobileWake}},
           capabilities:{...state.capabilities,host:'rabi',tools:true,modelConfiguration:true,mobileIndependentVoice:true,
-            mobileTextSubmit:true,mobileCustomTts:mobileCustomTtsReady(current.hostSources.ttsSource,{...state.settings,voiceEnabled:true},state.credentials?.tts)}};
+            mobileTextSubmit:true,mobilePersonaSelection:true,mobileCustomTts:mobileCustomTtsReady(current.hostSources.ttsSource,{...state.settings,voiceEnabled:true},state.credentials?.tts)}};
       };
       for(let retry=0;;retry++){
         await profileSwap;
@@ -1383,7 +1390,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
         return models.map(hostSpeechModelSummary);
       }
       if(profileCommandBusy)throw Error('ASSISTANT_CONTEXT_BUSY');
-      if(request.action==='start'||request.action==='start-for-persona'||request.action==='host-settings')return startOrConfigure(request);
+      if(['start','start-for-persona','host-settings','persona-select'].includes(request.action))return startOrConfigure(request);
       const current=await open();assertWritable();
       if(request.action==='canvas-close'&&request.sessionId!==undefined){
         if(request.sessionId!==current.conversation.getSessionId())throw Error('ASSISTANT_CONTEXT_CHANGED');

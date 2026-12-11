@@ -2,6 +2,7 @@ import React from 'react';
 import {createRoot} from 'react-dom/client';
 import {createAssistantPanel} from '../../../../packages/assistant-runtime/ui/assistant-panel.js';
 import {speechServerOptions} from '../../io.rabiroute.manager.speech/web/speech/peerServerPresentation';
+import {BackgroundTranscript} from './BackgroundTranscript.jsx';
 
 const h=React.createElement;
 function SettingHelp({label,children}){
@@ -58,7 +59,28 @@ export function HostSettings({state,settingsTab,speechKind,command,modelOptions,
     nativeCapabilities),dirty&&h('p',null,'请先保存当前设置，再切换模型。'));
 }
 export function SettingsPage({children,title,onClose,open}){if(!open)return null;return h('section',{className:'rabi-assistant-settings'},h('div',{className:'rabi-settings-heading'},h('h2',null,title),h('button',{onClick:onClose},'返回对话')),children)}
-export const Panel=createAssistantPanel(React,{Modal:SettingsPage,HostSettings,settingsPresentation:'page'});
+export function VoiceLobby({state,disabled,canStart,choose,start}){
+  const [query,setQuery]=React.useState('');
+  const details=React.useRef(null);
+  const current=state?.hostSettings;
+  const roles=current?.personas??[];
+  const matches=roles.filter(role=>role.label.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+  return h('section',{className:'va-voice-lobby','aria-label':'发起语音'},
+    h('details',{className:'va-persona-picker',ref:details,hidden:!current},
+      h('summary',null,current?.personaLabel||(roles.length?'选择角色':'自定义人设')),
+      h('div',{className:'va-persona-options'},
+        h('input',{type:'search',value:query,'aria-label':'搜索角色',placeholder:'搜索角色',onChange:event=>setQuery(event.target.value)}),
+        matches.map(role=>h('button',{key:role.id,type:'button',disabled:disabled||state.context?.busy,
+          'aria-pressed':role.id===current?.personaId,onClick:async()=>{
+            if(role.id!==current?.personaId&&!await choose(role.id))return;
+            if(details.current)details.current.open=false;
+            setQuery('');
+          }},role.label)),
+        !matches.length&&h('p',null,roles.length?'没有匹配的角色':'暂无可选角色'))),
+    h('button',{type:'button',className:'va-primary',disabled:disabled||!canStart||Boolean(roles.length&&!current?.personaId),onClick:start},
+      state?.voice?.phase==='starting'?'正在连接语音':'开始语音'));
+}
+export const Panel=createAssistantPanel(React,{Modal:SettingsPage,HostSettings,BackgroundTranscript,VoiceLobby,settingsPresentation:'page'});
 export function mountAssistantPanel(element,{fetcher=fetch,resolveAvatarUrl,setModelPicker}={}){
   const request=async(path,body)=>{const response=await fetcher(path,{method:body?'POST':'GET',headers:body?{'content-type':'application/json'}:{},...(body?{body:JSON.stringify(body)}:{})});let value;try{value=await response.json()}catch{throw Error('ASSISTANT_PLUGIN_UNAVAILABLE')}if(!response.ok||value.code!==0)throw Error(value.message||'ASSISTANT_PLUGIN_UNAVAILABLE');return value.data};
   const assistant=(action,body)=>request('/api/voice-assistant/'+action,body);

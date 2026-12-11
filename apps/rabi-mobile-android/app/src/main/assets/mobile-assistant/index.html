@@ -9,38 +9,63 @@
 </head>
 <body>
 <header>
-  <button id="back" class="back" aria-label="返回">‹</button>
-  <div><h1>语音助手</h1><p id="source">RabiLink</p></div>
-  <button id="refresh">刷新连接</button>
+  <button id="back" class="icon-button" aria-label="返回"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5-7 7 7 7"/></svg></button>
+  <div class="heading"><h1>语音助手</h1><p id="source" hidden></p></div>
+  <label class="switch"><input type="checkbox" id="enabled" role="switch" aria-label="语音助手"><span aria-hidden="true"></span></label>
+  <button id="refresh" class="icon-button" title="刷新连接" aria-label="刷新连接"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6m2-12v6h-6"/></svg></button>
 </header>
 <section class="control">
-  <label class="switch">启用语音助手<input type="checkbox" id="enabled" role="switch"><span aria-hidden="true"></span></label>
-  <p id="aliases" hidden></p>
-  <p id="background" role="status"></p>
-  <div class="actions"><button id="asrSettings">后台转写设置</button><button id="recordings">转写记录</button><button id="clearContext" hidden>清除上下文</button></div>
   <details id="liveModels">
-    <summary>实时语音模型</summary>
-    <label class="voice-mode">功能<select id="modelKind"><option value="asr">实时识别</option><option value="tts">实时播报</option></select></label>
-    <label class="voice-mode">机器<select id="modelMachine"></select></label>
-    <label class="voice-mode">模型<select id="modelChoice"></select></label>
-    <button id="applyModel" disabled>使用所选模型</button>
-    <p id="modelStatus" role="status"></p>
+    <summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-6 2v4"/></svg>设置</summary>
+    <div class="actions"><button id="asrSettings">后台转写设置</button><button id="recordings">转写记录</button><button id="clearContext" hidden>清除上下文</button></div>
+    <p id="aliases" hidden></p>
+    <details id="modelSettings">
+      <summary>实时语音模型</summary>
+      <label class="voice-mode">功能<select id="modelKind"><option value="asr">实时识别</option><option value="tts">实时播报</option></select></label>
+      <label class="voice-mode">机器<select id="modelMachine"></select></label>
+      <label class="voice-mode">模型<select id="modelChoice"></select></label>
+      <button id="applyModel" disabled>使用所选模型</button>
+      <p id="modelStatus" role="status"></p>
+    </details>
   </details>
-  <p id="status" role="status">正在连接电脑</p>
   <p id="issue" role="alert" hidden></p>
 </section>
-<main id="messages" aria-label="对话">
+<main id="messages" aria-label="对话" hidden>
   <div id="activeCanvas" hidden></div>
   <button id="older" hidden>加载更早消息</button>
   <p id="empty" hidden></p>
   <ol id="history"></ol>
 </main>
 <footer>
+  <details id="backgroundDock" hidden>
+    <summary>
+      <svg viewBox="0 0 24 24" class="writing-icon" aria-hidden="true"><path d="M4 5h9a2 2 0 0 1 2 2v13H6a2 2 0 0 1-2-2zm3 1v13m2-9h3m-3 4h3"/><path class="writing-pen" d="m16 13 4-5 2 2-4 5-3 1z"/></svg>
+      <span id="background" role="status">正在准备转写</span>
+      <svg viewBox="0 0 16 16" class="transcript-arrow" aria-hidden="true"><path d="m4 10 4-4 4 4"/></svg>
+    </summary>
+    <section class="background-sheet" aria-label="最近后台转写">
+      <h2>最近转写</h2>
+      <p id="backgroundEmpty">暂无完成的转写</p>
+      <ol id="backgroundRows"></ol>
+      <p id="backgroundIssue" hidden></p>
+    </section>
+  </details>
+  <p id="status" role="status">正在连接电脑</p>
   <p id="transcript" aria-live="polite" hidden></p>
   <p id="tool" role="status" hidden></p>
   <p id="playing" role="status" hidden>正在播报 · 字幕跟随</p>
   <div id="waveform" aria-label="收音波形" hidden></div>
-  <div class="actions"><button id="start" disabled>开始实时语音</button><button id="interrupt" hidden>停止本次播报</button><button id="mute" disabled>播报静音</button></div>
+  <section id="voiceLobby" aria-label="发起语音">
+    <details id="personaPicker" hidden>
+      <summary id="personaSelected">选择角色</summary>
+      <div class="persona-options">
+        <input id="personaFilter" type="search" aria-label="搜索角色" placeholder="搜索角色">
+        <div id="personaOptions"></div>
+      </div>
+    </details>
+    <button id="start" disabled>开始语音</button>
+  </section>
+  <div class="actions" id="voiceActions" hidden><button id="endVoice" class="icon-button" title="结束语音" aria-label="结束语音"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6h12v12H6z"/></svg></button><button id="interrupt" hidden>停止播报</button><button id="mute" class="icon-button" aria-label="播报静音" aria-pressed="false" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z"/><path id="muteWave" d="M16 9a4 4 0 0 1 0 6m2-9a8 8 0 0 1 0 12"/><path id="muteCross" d="M16 9l5 6m0-6-5 6"/></svg></button></div>
   <div class="actions composer" id="composer" hidden><input id="messageText" aria-label="消息" placeholder="输入消息"><button id="sendText" disabled>发送</button></div>
 </footer>
 <dialog id="clearDialog" aria-labelledby="clearTitle">

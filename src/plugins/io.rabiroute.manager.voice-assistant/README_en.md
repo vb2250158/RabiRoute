@@ -22,6 +22,10 @@ Open a model in Model Services to view its usage. API calls observed from this r
 
 The Rabi PC **Voice Assistant** switch controls background microphone capture. Detected utterances are saved as transcripts. Turning the switch off ends that PC's capture and voice conversation. The first upgrade adopts the previous host streaming setting. The mobile assistant controls the phone's recorder and recording history independently.
 
+When Voice Assistant is on, the bottom-center control shows background transcription status. The pen moves while capture and transcription are available. Open the control to see the latest 12 completed background transcripts and tap it again to collapse. The history icon at the top opens the full records view.
+
+Choose a persona and select **Start voice**. The chat then shows the message field and Send button alongside voice controls. Ending voice returns to persona selection.
+
 The voice assistant selects configured models from Model Services. The menu has one search field. Selecting a computer on the left updates the models on the right. **This PC** includes local models and API models configured on that PC. Selecting a model displays its name in the field. Background transcription uses a local recognition model on the selected computer. Model Services starts local models on demand. Synthesis requests `play:false`, and the assistant plays the audio on its device. Personas without a host voice can still chat and use API TTS.
 
 A paired Rabi mobile app can use the PC's selected custom TTS provider. The PC synthesizes segments of the assistant reply from the current conversation, and the phone plays the returned audio. The model can keep working during synthesis and playback.

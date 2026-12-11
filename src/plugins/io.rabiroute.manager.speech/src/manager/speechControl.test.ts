@@ -210,6 +210,7 @@ test("Manager speech control owns camelCase microphone and model contracts", asy
         status: 200,
         data: {
           running: true,
+          stream_active: true,
           state: "listening",
           level: 0.02,
           level_history: [0.01, 0.02],
@@ -226,7 +227,11 @@ test("Manager speech control owns camelCase microphone and model contracts", asy
             route_id: "Ilias",
             session_id: "speech-Ilias"
           },
-          history: [{ time: 1, text: "勇者", provider: "faster-whisper", model: "small", duration: 0.4, submitted: true, message_id: "speech-one", delivery_status: "delivered" }],
+          history: [
+            { time: 1, text: "勇者", provider: "faster-whisper", model: "small", duration: 0.4, submitted: true, message_id: "speech-one", delivery_status: "delivered" },
+            { time: 2, text: "后台转写", source: "pc_microphone", processing_policy: "record_only", delivery_status: "recorded" },
+            { time: 3, text: "消息端记录", source: "pc_microphone", processing_policy: "agent", delivery_status: "recorded" }
+          ],
           events: [{ sequence: 1, time: 1, stage: "route", kind: "route_delivery_succeeded", level: "info", message: "Desktop 目标任务已接收", details: { route_id: "Ilias" } }]
         }
       };
@@ -247,12 +252,15 @@ test("Manager speech control owns camelCase microphone and model contracts", asy
   assert.equal(models[0]?.capability, "asr");
 
   const microphone = await control.microphoneStatus();
+  assert.equal(microphone.streamActive, true);
   assert.equal(microphone.config.asrModel, "faster-whisper/small");
   assert.equal(microphone.config.routeId, "Ilias");
   assert.deepEqual(microphone.levelHistory, [0.01, 0.02]);
   assert.equal(microphone.stats.delivered, 1);
   assert.equal(microphone.history[0]?.deliveryStatus, "delivered");
   assert.equal(microphone.history[0]?.messageId, "speech-one");
+  assert.equal(microphone.history[1]?.assistantBackground, true);
+  assert.equal(microphone.history[2]?.assistantBackground, undefined);
   assert.equal(microphone.events[0]?.details.routeId, "Ilias");
   assert.equal(JSON.stringify(microphone).includes("route_id"), false);
   assert.equal(JSON.stringify(microphone).includes("asr_model"), false);

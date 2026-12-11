@@ -315,6 +315,7 @@ export type SpeechHistoryItem = SpeechRecognitionMetadata & {
   submitError?: string;
   segments: SpeechTranscriptSegment[];
   source?: string;
+  assistantBackground?: boolean;
   transport?: string;
   channelType?: string;
   messageAdapterType?: "speech" | "rabilink";
@@ -400,6 +401,7 @@ export type SpeechEvent = {
 
 export type SpeechMicrophoneStatus = {
   running: boolean;
+  streamActive?: boolean;
   state: string;
   error?: string;
   lastSubmitError?: string;

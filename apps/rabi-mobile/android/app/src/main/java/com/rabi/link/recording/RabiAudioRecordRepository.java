@@ -94,6 +94,27 @@ public final class RabiAudioRecordRepository {
     public static JSONArray listCaptureRecords(Context context, int limit) {
         return listCaptureRecords(context, Math.max(0, Math.min(limit, 500)), 0, Long.MAX_VALUE);
     }
+
+    /** Recent completed background turns for the assistant's compact view. */
+    public static JSONArray recentBackgroundTranscripts(Context context, int limit) {
+        List<JSONObject> segments = metadata(context);
+        Set<String> seen = new HashSet<>();
+        JSONArray result = new JSONArray();
+        for (int index = segments.size() - 1; index >= 0 && result.length() < limit; index--) {
+            JSONObject segment = segments.get(index);
+            String captureId = segment.optString("captureId");
+            String id = segment.optString("eventId");
+            if (!"transcribe".equals(segment.optString("processingPolicy")) || captureId.startsWith("call_")
+                    || id.isEmpty() || !seen.add(id)) continue;
+            JSONObject receipt = transcript(context, id, captureId);
+            if (receipt == null || receipt.optString("text").trim().isEmpty()) continue;
+            try {
+                result.put(new JSONObject().put("text", receipt.getString("text"))
+                        .put("time", receipt.optLong("processedAt", segment.optLong("endedAt"))));
+            } catch (org.json.JSONException ignored) { /* Ignore an invalid receipt and keep the other turns. */ }
+        }
+        return result;
+    }
     /** Window queries retain complete events/offsets and are not truncated by the latest-record cap. */
     public static JSONArray listCaptureRecords(Context context, long from, long to) {
         return listCaptureRecords(context, Integer.MAX_VALUE, from, to);

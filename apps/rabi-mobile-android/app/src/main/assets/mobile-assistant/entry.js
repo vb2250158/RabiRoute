@@ -13,6 +13,8 @@ let enabled = native.voiceEnabled();
 let muted = false;
 let canReceive = true;
 let transcriptionStatus = native.transcriptionStatus?.() ?? '';
+let backgroundTimer;
+let displayedBackground = '';
 let pendingSwitch;
 let capturing = false;
 let wakeArmed = false;
@@ -24,6 +26,8 @@ let profile = null;
 let connection = null;
 let connected = false;
 let capabilities = {};
+let personaState;
+let selectingPersona = false;
 let historyLoaded = false;
 let loadingHistory = false;
 let hasMoreHistory = false;
@@ -42,6 +46,7 @@ const rows = new Map();
 let playingCue = null;
 const bars = Array.from({ length: 26 }, () => ui.waveform.appendChild(document.createElement('i')));
 const label = { MOBILE_COMPUTER_REQUIRED: '请返回消息页，选择一台已连接的电脑。',
+  ASSISTANT_OTHER_PERSONA_ACTIVE: '另一场语音正在使用这个助手。结束后可切换角色。',
   MOBILE_COMPUTER_CHANGED: '已切换电脑。请重新打开语音助手。',
   MOBILE_COMPUTER_UNAVAILABLE: '选中的电脑未在线。', MOBILE_COMPUTER_REQUEST_FAILED: '连接电脑失败，请检查 RabiLink 后重试。',
   MOBILE_MICROPHONE_IN_USE: '手机正在录音或通话。结束后再开始实时语音。',
@@ -112,7 +117,10 @@ function report(error) {
   ui.issue.textContent = friendly || '操作未完成，请刷新连接后查看。';
   ui.issue.hidden = false;
 }
-function phase(value) { ui.status.textContent = value; }
+function phase(value) {
+  ui.status.textContent = value;
+  ui.status.hidden = ['可以开始实时语音', '实时语音已结束', '语音已关闭'].includes(value);
+}
 function encode(bytes) {
   const chunks = [];
   for (let offset = 0; offset < bytes.length; offset += 4096) chunks.push(String.fromCharCode(...bytes.subarray(offset, offset + 4096)));
@@ -328,17 +336,22 @@ function renderPlaybackControl() {
 }
 
 function renderVoiceHint() {
-  ui.empty.textContent = wakeArmed ? '说出唤醒词，或点击「开始实时语音」。' : '点击「开始实时语音」，说完会自动发送。';
-  ui.empty.hidden = !enabled || !profile || running || !canReceive || rows.size > 0;
+  ui.empty.textContent = '说话或输入消息';
+  ui.empty.hidden = !running || rows.size > 0;
 }
 
 function renderControls() {
   ui.enabled.checked = pendingSwitch ?? enabled;
   ui.enabled.disabled = pendingSwitch !== undefined;
-  ui.start.disabled = !enabled || !visible || !profile || !canReceive;
-  ui.start.textContent = running ? '结束实时语音' : '开始实时语音';
+  ui.voiceLobby.hidden = running;
+  ui.messages.hidden = !running;
+  ui.voiceActions.hidden = !running;
+  ui.source.hidden = !running || !ui.source.textContent;
+  ui.start.disabled = !enabled || !visible || !profile || !canReceive || selectingPersona
+    || Boolean(personaState?.roles.length && !personaState.id);
   ui.mute.disabled = !visible || !profile;
-  ui.mute.textContent = muted ? '恢复播报' : '播报静音';
+  ui.mute.setAttribute('aria-pressed', String(muted));
+  ui.mute.title = muted ? '恢复播报' : '播报静音';
   renderPlaybackControl();
   renderVoiceHint();
   ui.aliases.hidden = !enabled || !profile || running;
@@ -348,22 +361,119 @@ function renderControls() {
     ? '正在检查电脑的本机语音识别…' : aliases.length === 0 ? '请在电脑上的人格设置中添加唤醒词。' : wakeAvailable(profile)
     ? `唤醒词：${aliases.join('、')}`
     : '关键词识别暂不可用，可以手动开始实时语音。';
-  ui.background.textContent = enabled ? (transcriptionStatus || '正在准备后台转写') : '';
+  ui.backgroundDock.hidden = !enabled;
+  if (!enabled) ui.backgroundDock.open = false;
   ui.waveform.hidden = !running || streaming(profile) && !fallback;
   if (!running) ui.playing.hidden = true;
   renderConversationControls();
 }
 
+const backgroundLabels = {
+  starting: '正在准备转写',
+  active: '转写中',
+  paused: '等待收音',
+  error: '转写暂不可用',
+};
+function refreshBackground() {
+  if (!visible || !enabled) return;
+  const phase = native.backgroundTranscriptionPhase?.() ?? 'starting';
+  const status = backgroundLabels[phase] ?? backgroundLabels.starting;
+  if (ui.background.textContent !== status) ui.background.textContent = status;
+  ui.backgroundDock.dataset.phase = phase;
+  ui.backgroundIssue.hidden = phase === 'active' || phase === 'starting';
+  const issue = phase === 'error' ? '请在后台转写设置中检查 ASR 电脑。' : transcriptionStatus;
+  if (ui.backgroundIssue.textContent !== issue) ui.backgroundIssue.textContent = issue;
+  if (ui.backgroundDock.open) native.readBackgroundTranscripts?.();
+}
+
+function syncBackground() {
+  clearInterval(backgroundTimer);
+  backgroundTimer = undefined;
+  if (!visible || !enabled) return;
+  refreshBackground();
+  backgroundTimer = setInterval(refreshBackground, 2000);
+}
+
+const transcriptTime = new Intl.DateTimeFormat(undefined, {hour:'2-digit',minute:'2-digit'});
+window.mobileBackgroundTranscripts = rows => {
+  if (!visible || !enabled || !ui.backgroundDock.open || !Array.isArray(rows)) return;
+  const signature = JSON.stringify(rows);
+  if (signature === displayedBackground) return;
+  displayedBackground = signature;
+  ui.backgroundRows.replaceChildren(...rows.map(row => {
+    const line = document.createElement('li');
+    const time = document.createElement('time');
+    const text = document.createElement('span');
+    time.textContent = transcriptTime.format(row.time);
+    text.textContent = row.text;
+    line.append(time, text);
+    return line;
+  }));
+  ui.backgroundEmpty.hidden = rows.length > 0;
+};
+ui.backgroundDock.addEventListener('toggle', refreshBackground);
+
 function renderConversationControls() {
-  ui.composer.hidden = capabilities.mobileTextSubmit !== true;
+  ui.composer.hidden = !running || capabilities.mobileTextSubmit !== true;
   ui.messageText.disabled = sendingText || clearingContext || Boolean(pendingText);
   ui.sendText.disabled = !connected || sendingText || clearingContext || (!pendingText && !ui.messageText.value.trim());
   ui.sendText.textContent = pendingText && !sendingText ? '核对并重试' : sendingText ? '发送中' : '发送';
-  ui.clearContext.hidden = capabilities.contextManagement !== true;
+  ui.clearContext.hidden = !running || capabilities.contextManagement !== true;
   ui.clearContext.disabled = !connected || clearingContext || conversationBusy || submitted.size > 0 || sendingText;
   ui.confirmClear.disabled = ui.clearContext.disabled;
   ui.older.hidden = capabilities.messageHistory !== true || !hasMoreHistory || !messages.length;
   ui.older.disabled = !connected || loadingHistory;
+}
+
+function renderPersonaOptions() {
+  ui.personaPicker.hidden = !personaState;
+  if (!personaState) return;
+  const {id, label, roles} = personaState;
+  ui.personaSelected.textContent = label || '选择角色';
+  const query = ui.personaFilter.value.trim().toLocaleLowerCase();
+  const matches = roles.filter(role => role.label.toLocaleLowerCase().includes(query));
+  ui.personaOptions.replaceChildren(...matches.map(role => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = role.label;
+    button.setAttribute('aria-pressed', String(role.id === id));
+    button.disabled = selectingPersona || capabilities.mobilePersonaSelection !== true || conversationBusy;
+    button.addEventListener('click', () => void selectPersona(role.id));
+    return button;
+  }));
+  if (!matches.length) {
+    const empty = document.createElement('p');
+    empty.textContent = roles.length ? '没有匹配的角色' : '暂无可选角色';
+    ui.personaOptions.append(empty);
+  }
+}
+
+async function selectPersona(personaId) {
+  if (!connected || running || selectingPersona || conversationBusy || capabilities.mobilePersonaSelection !== true) return;
+  if (personaState?.id === personaId) {
+    ui.personaPicker.open = false;
+    return;
+  }
+  selectingPersona = true;
+  const sessionId = connection;
+  if (capturing) stopVoice();
+  renderPersonaOptions();
+  renderControls();
+  let failure;
+  try {
+    await request('select-persona', {sessionId,personaId});
+    ui.personaPicker.open = false;
+    ui.personaFilter.value = '';
+  } catch (error) {
+    failure = error;
+  } finally {
+    if (visible) await refresh();
+    selectingPersona = false;
+    renderPersonaOptions();
+    renderControls();
+    ensureWake();
+    if (failure && visible) report(failure);
+  }
 }
 
 const idle = createVoiceIdleTimer({
@@ -560,18 +670,23 @@ async function refresh() {
     connected = Boolean(connection);
     capabilities = state.capabilities ?? {};
     conversationBusy = state.context?.busy === true;
+    personaState = state.hostSettings ? {id:state.hostSettings.personaId,label:state.hostSettings.personaLabel,
+      roles:Array.isArray(state.hostSettings.personas)?state.hostSettings.personas:[]} : undefined;
+    renderPersonaOptions();
     profile = mobileVoiceProfile(state);
     if (changedSession) {
       if (capturing) stopVoice();
       if (ui.canvasZoom.open) ui.canvasZoom.close();
       if (ui.clearDialog.open) ui.clearDialog.close();
       pendingText = undefined;
+      ui.messageText.value = '';
       historyLoaded = false;
       hasMoreHistory = false;
       renderMessages({ messages: [], canvas: null });
     }
     syncLocalAsrRefresh();
-    ui.source.textContent = profile ? [profile.personaLabel, streaming(profile) ? '流式识别' : '整句识别', '手机播放'].filter(Boolean).join(' · ') : 'RabiLink';
+    ui.source.textContent = profile?.personaLabel || '';
+    ui.source.hidden = !ui.source.textContent;
     if (!profile) {
       ui.issue.textContent = state.settings?.voiceEnabled === false && !state.capabilities?.mobileIndependentVoice ? label.ASSISTANT_VOICE_DISABLED
         : state.capabilities?.mobileVoiceSubmit !== true ? '请更新所选电脑的语音助手插件。'
@@ -828,6 +943,7 @@ ui.enabled.addEventListener('change', () => {
   renderControls();
 });
 window.mobileTranscriptionChanged = (next, status, error, microphoneAvailable = true) => {
+  const changed = enabled !== next;
   const canResume = next && microphoneAvailable && (!enabled || !canReceive);
   enabled = next;
   canReceive = microphoneAvailable;
@@ -846,6 +962,7 @@ window.mobileTranscriptionChanged = (next, status, error, microphoneAvailable = 
     ui.issue.hidden = false;
   }
   renderControls();
+  if (changed || !backgroundTimer) syncBackground();
 };
 function canCapture() {
   if (!profile || !enabled || !visible) return false;
@@ -862,7 +979,7 @@ function startCapture() {
 }
 
 function ensureWake() {
-  if (capturing || !enabled || !visible || !canReceive || !wakeAvailable(profile) || !native.microphoneAvailable()) return;
+  if (capturing || selectingPersona || !enabled || !visible || !canReceive || !wakeAvailable(profile) || !native.microphoneAvailable()) return;
   wakeArmed = true;
   ui.issue.hidden = true;
   startCapture();
@@ -870,7 +987,7 @@ function ensureWake() {
 
 ui.asrSettings.addEventListener('click', () => native.openAsrSettings?.());
 ui.recordings.addEventListener('click', () => native.openRecordingHistory?.());
-ui.liveModels.hidden = typeof native.selectModel !== 'function';
+ui.modelSettings.hidden = typeof native.selectModel !== 'function';
 
 const setModelOptions = (select, items) => {
   select.replaceChildren(...items.map(({id, name, disabled}) => {
@@ -934,7 +1051,7 @@ async function listModelMachines() {
     }
   }
 }
-ui.liveModels.addEventListener('toggle', () => { if (ui.liveModels.open) void listModelMachines(); });
+ui.modelSettings.addEventListener('toggle', () => { if (ui.modelSettings.open) void listModelMachines(); });
 ui.modelKind.addEventListener('change', listModelMachines);
 ui.modelMachine.addEventListener('change', listMachineModels);
 ui.modelChoice.addEventListener('change', () => { ui.applyModel.disabled = !ui.modelChoice.value; });
@@ -948,8 +1065,11 @@ ui.applyModel.addEventListener('click', () => {
   void refresh();
 });
 
+ui.personaFilter.addEventListener('input', renderPersonaOptions);
+ui.personaPicker.addEventListener('toggle', () => { if (ui.personaPicker.open) renderPersonaOptions(); });
+ui.endVoice.addEventListener('click', returnToWake);
 ui.start.addEventListener('click', () => {
-  if (running) { returnToWake(); return; }
+  if (running || selectingPersona) return;
   if (!canCapture()) return;
   ui.issue.hidden = true;
   enterRealtime();
@@ -981,6 +1101,7 @@ ui.back.addEventListener('click', () => { localAsrRefresh.stop(); stopVoice(); n
 ui.canvasZoomClose.addEventListener('click', () => ui.canvasZoom.close());
 window.mobileHidden = () => {
   visible = false;
+  syncBackground();
   if (sharedConversationPoll) clearTimeout(sharedConversationPoll);
   sharedConversationPoll = undefined;
   if (ui.canvasZoom.open) ui.canvasZoom.close();
@@ -992,8 +1113,10 @@ window.mobileVisible = () => {
   if (visible) return;
   visible = true;
   renderControls();
+  syncBackground();
   void refresh().then(readOutstandingTurns);
 };
-window.addEventListener('pagehide', () => { localAsrRefresh.stop(); voice.dispose(); runtime.dispose(); });
+window.addEventListener('pagehide', () => { clearInterval(backgroundTimer); localAsrRefresh.stop(); voice.dispose(); runtime.dispose(); });
 renderControls();
+syncBackground();
 void refresh();

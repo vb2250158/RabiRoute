@@ -8,6 +8,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+## 0.15.198 - 2026-12-11
+
+- Voice Assistant on PC (`io.rabiroute.manager.voice-assistant` 1.1.92 and `io.rabiroute.manager.speech` 0.1.20) and Android 0.3.112-dev adds a compact background transcription control with a writing animation and recent completed transcripts. Common actions use icons, and Android model and transcription options sit under Settings. The start screen offers persona selection, and the text composer appears in the chat.
+
 - The WebGUI browser tab now shows “Rabi连接我们的一切！” (“Rabi connects everything we use!”).
 
 - WebGUI buttons and tabs preserve label capitalization, including the primary Agent configuration button.

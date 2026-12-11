@@ -90,9 +90,9 @@ onBeforeUnmount(()=>{activeUpload?.abort();dispose?.()});
     <div class="assistant-page-heading">
       <h1>语音助手</h1>
       <div class="d-flex flex-wrap ga-1">
-        <v-btn variant="text" prepend-icon="mdi-history"
-          :to="{ path: '/model-services', query: { settings: '1', section: 'speech-diagnostics' } }">转写记录</v-btn>
-        <v-btn variant="text" prepend-icon="mdi-file-music-outline" @click="uploadOpen = true">上传音频转写</v-btn>
+        <v-btn variant="text" icon="mdi-history" title="转写记录" aria-label="转写记录"
+          :to="{ path: '/model-services', query: { settings: '1', section: 'speech-diagnostics' } }" />
+        <v-btn variant="text" icon="mdi-file-music-outline" title="上传音频转写" aria-label="上传音频转写" @click="uploadOpen = true" />
       </div>
     </div>
     <div ref="container" class="rabi-voice-assistant-body" />

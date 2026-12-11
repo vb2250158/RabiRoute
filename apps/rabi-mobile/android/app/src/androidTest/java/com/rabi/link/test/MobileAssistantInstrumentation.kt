@@ -65,13 +65,12 @@ class MobileAssistantInstrumentation : Instrumentation() {
             host = startActivitySync(Intent(targetContext, MainActivity::class.java)
                 .putExtra("open_messages", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             val monitor = addMonitor(MobileAssistantActivity::class.java.name, null, false)
-            var opened = false
-            runOnMainSync {
-                val root = host!!.window.decorView
-                descendants(root).firstOrNull { it.contentDescription?.toString() == "消息" }?.performClick()
-                opened = descendants(root).firstOrNull { it.contentDescription?.toString() == "语音助手" }?.performClick() == true
+            lateinit var workspace: WebView
+            runOnMainSync { workspace = descendants(host!!.window.decorView).filterIsInstance<WebView>().first() }
+            await("assistant navigation button") {
+                eval(workspace, "Boolean(document.querySelector('#shortcuts button[aria-label=语音助手]'))") == "true"
             }
-            check(opened) { "Missing assistant navigation button" }
+            eval(workspace, "document.querySelector('#shortcuts button[aria-label=语音助手]').click()")
             mobile = waitForMonitorWithTimeout(monitor, 10_000) ?: error("Assistant entry did not open")
             removeMonitor(monitor)
             lateinit var view: WebView
@@ -81,12 +80,15 @@ class MobileAssistantInstrumentation : Instrumentation() {
             report.putString("unpaired", "passed")
 
             if (canvasOnly) {
+                uiAutomation.grantRuntimePermission(targetContext.packageName, android.Manifest.permission.RECORD_AUDIO)
                 val fixture = Fixture(view, canvasOnly = true)
                 runOnMainSync {
                     view.removeJavascriptInterface("RabiMobile")
                     view.addJavascriptInterface(fixture, "RabiMobile")
                     view.reload()
                 }
+                await("voice lobby ready") { eval(view, "document.querySelector('#start').disabled") == "false" }
+                eval(view, "document.querySelector('#start').click()")
                 verifyCanvas(view, fixture)
                 report.putString("canvas", "PASS: shared drawing, inline history, zoom and close with original session and revision")
                 return
@@ -122,6 +124,23 @@ class MobileAssistantInstrumentation : Instrumentation() {
             }
             await("RabiLink fixture ready") { eval(view, "document.querySelector('#start').disabled") == "false" }
             check(eval(view, "document.querySelector('#waveform').hidden") == "true")
+            check(eval(view, "document.querySelector('#composer').hidden && !document.querySelector('#personaPicker').hidden") == "true")
+            eval(view, "document.querySelector('#personaSelected').click(); document.querySelectorAll('#personaOptions button')[1].click()")
+            await("selected persona becomes the start target") {
+                eval(view, "document.querySelector('#personaSelected').textContent==='搭档' && !document.querySelector('#start').disabled") == "true"
+            }
+            check(eval(view, """
+                (() => {
+                    const dock = document.getElementById('backgroundDock');
+                    if (dock.hidden || dock.open) return false;
+                    dock.querySelector('summary').click();
+                    window.mobileBackgroundTranscripts([{text:'后台成稿',time:Date.now()}]);
+                    const text = document.getElementById('backgroundRows').textContent;
+                    dock.querySelector('summary').click();
+                    return text.includes('后台成稿') && !dock.open;
+                })()
+            """.trimIndent()) == "true")
+            report.putString("backgroundTranscript", "passed")
             val inject = """
               (() => {
                 const md = navigator.mediaDevices;
@@ -159,6 +178,7 @@ class MobileAssistantInstrumentation : Instrumentation() {
             }
             report.putString("recordPermission", "android-dialog-granted")
             check(eval(view, "document.querySelector('#waveform').hidden") == "false")
+            check(eval(view, "!document.querySelector('#composer').hidden && document.querySelector('#voiceLobby').hidden") == "true")
             eval(view, "window.fixtureTone()")
             try {
                 await("first waveform/transcript/auto submit and playback") {
@@ -178,18 +198,16 @@ class MobileAssistantInstrumentation : Instrumentation() {
             await("stop current playback control") { eval(view, "!document.querySelector('#interrupt').hidden") == "true" }
             eval(view, "document.querySelector('#interrupt').click()")
             await("stop current playback retains realtime recognition") {
-                eval(view, "document.querySelector('#interrupt').hidden && document.querySelector('#start').textContent === '结束实时语音'") == "true"
+                eval(view, "document.querySelector('#interrupt').hidden && !document.querySelector('#voiceActions').hidden") == "true"
             }
             check(scripted.sentObservation)
             report.putString("fixtureFullDuplex", "2 admitted, 2 playback requests")
-            eval(view, "window.fixtureRelease(); document.querySelector('#enabled').click()")
-            await("disabled control and hidden waveform") {
-                eval(view, "document.querySelector('#start').disabled && document.querySelector('#waveform').hidden") == "true"
-            }
             eval(view, "document.querySelector('#older').click()")
             await("older history") { eval(view, "document.querySelector('#history').textContent").contains("更早的消息") }
+            eval(view, "document.querySelector('#mute').click()")
+            check(eval(view, "document.querySelector('#mute').getAttribute('aria-pressed')") == "\"true\"")
             eval(view, """document.querySelector('#messageText').value = '手机文字'; document.querySelector('#messageText').dispatchEvent(new Event('input')); document.querySelector('#sendText').click()""")
-            await("typed reply while voice disabled") {
+            await("typed reply in the active chat") {
                 scripted.textAdmissions.get() == 1 && eval(view, "document.querySelector('#history').textContent").contains("文字回复")
             }
             check(scripted.synthesis.get() == 2)
@@ -200,6 +218,10 @@ class MobileAssistantInstrumentation : Instrumentation() {
                 scripted.contextCleared && eval(view, "document.querySelector('#history').children.length") == "0"
             }
             report.putString("conversationParity", "older history, typed reply without playback, cancel and confirm context clear")
+            eval(view, "window.fixtureRelease(); if (document.querySelector('#enabled').checked) document.querySelector('#enabled').click()")
+            await("lobby restored after turning voice off") {
+                eval(view, "document.querySelector('#composer').hidden && !document.querySelector('#voiceLobby').hidden") == "true"
+            }
             eval(view, "document.querySelector('#back').click()")
             await("assistant exited") { mobile!!.isFinishing || mobile!!.isDestroyed }
             report.putString("exit", "passed")
@@ -266,6 +288,7 @@ class MobileAssistantInstrumentation : Instrumentation() {
             private set
         val textAdmissions = AtomicInteger()
         @Volatile private var typedId: String? = null
+        @Volatile private var personaId = "voice"
         private val sessionId get() = if (contextCleared) "new-fixture-session" else "fixture-session"
         @JavascriptInterface fun voiceEnabled() = voiceEnabled
         @JavascriptInterface fun setVoiceEnabled(enabled: Boolean) { voiceEnabled = enabled }
@@ -275,7 +298,15 @@ class MobileAssistantInstrumentation : Instrumentation() {
         @JavascriptInterface fun send(id: String, operation: String, body: String) {
             val input = JSONObject(body)
             val output = when(operation) {
-                "state" -> """{"sessionId":"$sessionId","settings":{"voiceEnabled":true},"capabilities":{"mobileVoiceSubmit":true,"mobileTextSubmit":true,"messageHistory":true,"contextManagement":true},"hostSettings":{"personaId":"voice","personaLabel":"测试人格","asrSource":"host","asrModel":"fixture","ttsSource":"host","ttsModel":"fixture","voiceReady":true}}"""
+                "state" -> {
+                    val personaLabel = if (personaId == "partner") "搭档" else "测试人格"
+                    """{"sessionId":"$sessionId","settings":{"voiceEnabled":true},"capabilities":{"mobileVoiceSubmit":true,"mobileTextSubmit":true,"mobilePersonaSelection":true,"messageHistory":true,"contextManagement":true},"hostSettings":{"personaId":"$personaId","personaLabel":"$personaLabel","personas":[{"id":"voice","label":"测试人格"},{"id":"partner","label":"搭档"}],"asrSource":"host","asrModel":"fixture","ttsSource":"host","ttsModel":"fixture","voiceReady":true}}"""
+                }
+                "select-persona" -> {
+                    check(input.getString("sessionId") == sessionId && input.getString("personaId") == "partner")
+                    personaId = "partner"
+                    """{"saved":true}"""
+                }
                 "asr" -> {
                     check(input.getString("sessionId") == "fixture-session" && input.getString("source") == "active")
                     val data = Base64.decode(input.getString("audio"), Base64.NO_WRAP)

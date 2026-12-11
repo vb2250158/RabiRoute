@@ -201,7 +201,7 @@ export function createSpeechControlClient(fetchImpl: typeof fetch = (...args) =>
       body: JSON.stringify(command)
     }
   ),
-  microphoneStatus: (): Promise<SpeechMicrophoneStatus> => managerData("/api/speech/microphone/status"),
+  microphoneStatus: (signal?: AbortSignal): Promise<SpeechMicrophoneStatus> => managerData("/api/speech/microphone/status", { signal }),
   microphoneDevices: (): Promise<SpeechAudioInputsPayload> => managerData("/api/speech/microphone/devices"),
   audioStreams: (): Promise<SpeechAudioStreamsPayload> => managerData("/api/speech/audio-streams"),
   audioStreamEvents: (query: SpeechAudioStreamEventsQuery = {}): Promise<SpeechAudioStreamEventsPayload> => {

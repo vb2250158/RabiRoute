@@ -41,6 +41,7 @@ class MobileAssistantActivity : Activity() {
     }
     private val transports by lazy { List(3) { RabiManagerHttpTransport(this) } }
     private val recognitionExecutor = Executors.newSingleThreadExecutor()
+    private val backgroundTranscription by lazy { MobileBackgroundTranscription(applicationContext) }
     private val recognitionLock = Any()
     @Volatile private var recognition: MobileRecognitionStream? = null
     @Volatile private var localWake: MobileWakeSession? = null
@@ -162,6 +163,7 @@ class MobileAssistantActivity : Activity() {
 
     override fun onDestroy() {
         closed = true
+        backgroundTranscription.close()
         stopPcm()
         transports.forEach { it.close() }
         stopLocalWake()
@@ -307,6 +309,13 @@ class MobileAssistantActivity : Activity() {
             "models" -> Request("/api/speech/models?computeDeviceId=")
             "state" -> Request("/api/voice-assistant/state?view=mobile")
             "messages" -> Request("/api/voice-assistant/messages?view=mobile")
+            "select-persona" -> {
+                val sessionId = body.getString("sessionId")
+                val personaId = body.getString("personaId")
+                require(body.length() == 2 && sessionId.length in 1..128 && personaId.length in 1..128) { "MOBILE_REQUEST_INVALID" }
+                val command = JSONObject().put("action", "persona-select").put("sessionId", sessionId).put("personaId", personaId)
+                Request("/api/voice-assistant/command", command.toString().toByteArray(Charsets.UTF_8), "application/json")
+            }
             "close-canvas" -> {
                 val sessionId = body.getString("sessionId")
                 val revision = body.getLong("revision")
@@ -475,6 +484,22 @@ class MobileAssistantActivity : Activity() {
 
         @JavascriptInterface fun releasePcm(id: String) = stopPcm(id)
         @JavascriptInterface fun transcriptionStatus(): String = runtime.getString("allDayStatus", "").orEmpty()
+        @JavascriptInterface fun backgroundTranscriptionPhase(): String {
+            if (!inForeground || !transcriptionEnabled()) return "paused"
+            if (runtime.getBoolean("callActive", false)) return "paused"
+            val age = System.currentTimeMillis() - runtime.getLong("captureLastReceivedAt", 0)
+            if (age !in 0..3500) return "paused"
+            return backgroundTranscription.status()
+        }
+        @JavascriptInterface fun readBackgroundTranscripts() {
+            if (!inForeground || !transcriptionEnabled()) return
+            backgroundTranscription.readRecent { payload ->
+                runOnUiThread {
+                    if (!closed && inForeground && transcriptionEnabled())
+                        browser.evaluateJavascript("window.mobileBackgroundTranscripts?.(JSON.parse(" + JSONObject.quote(payload) + "))", null)
+                }
+            }
+        }
         @JavascriptInterface fun openRecordingHistory() = runOnUiThread {
             startActivity(Intent(this@MobileAssistantActivity, RabiRecordingHubActivity::class.java))
         }

@@ -1,6 +1,6 @@
 /** Inject the host's React instance and public component primitives. No browser audio owner is created. */
 export function createAssistantPanel(React: typeof import('react'), components: {
-  Button?: import('react').ElementType; Input?: import('react').ElementType; Modal?: import('react').ElementType; HostSettings?: import('react').ElementType; settingsPresentation?:'modal'|'page';
+  Button?: import('react').ElementType; Input?: import('react').ElementType; Modal?: import('react').ElementType; HostSettings?: import('react').ElementType; settingsPresentation?:'modal'|'page'; BackgroundTranscript?: import('react').ElementType; VoiceLobby?: import('react').ElementType;
 }): import('react').ComponentType<{ hostSettingsProps?: Record<string, unknown>; adapter: {
   read(): Promise<any>;
   command(request: Record<string, unknown>): Promise<any>;
