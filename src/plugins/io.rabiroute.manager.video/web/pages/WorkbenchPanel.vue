@@ -817,7 +817,12 @@ onBeforeUnmount(()=>{
           <input class="variable-name" :value="row.name" aria-label="参数名" spellcheck="false"
             @change="renameVariable(row, $event)" @keydown.enter="($event.target as HTMLInputElement).blur()" />
           <v-autocomplete class="variable-type" :items="variableTypes" :model-value="row.type" aria-label="参数类型"
-            density="compact" variant="outlined" hide-details @update:model-value="changeVariableType(row, $event)" />
+            :menu-props="{ minWidth: 136 }" density="compact" variant="outlined" hide-details
+            @update:model-value="changeVariableType(row, $event)">
+            <template #prepend-inner>
+              <v-icon :icon="variableTypes.find(option => option.value === row.type)?.props.prependIcon" size="14" aria-hidden="true" />
+            </template>
+          </v-autocomplete>
           <input v-if="row.type === 'boolean'" class="variable-value" type="checkbox" :checked="row.value === true" :aria-label="`${row.name} 参数值`"
             @change="changeVariableValue(row, $event)" />
           <input v-else class="variable-value" :type="row.type === 'number' ? 'number' : row.type === 'date' ? 'date' : 'text'" :value="row.value"
@@ -1077,7 +1082,8 @@ onBeforeUnmount(()=>{
 .variable-error { margin-top: 6px; color: var(--rr-error-text); font-size: 12px; }
 .variable-empty { margin-top: 8px; }
 .variable-rows { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
-.variable-rows li { display: grid; grid-template-columns: minmax(0, 1fr) 80px minmax(0, 1.15fr) auto; align-items: center; gap: 6px; }
+.variable-rows { --variable-type-width: 96px; }
+.variable-rows li { display: grid; grid-template-columns: minmax(0, 1fr) var(--variable-type-width) minmax(0, 1.15fr) auto; align-items: center; gap: 6px; }
 .variable-rows input { min-width: 0; padding: 5px 7px; font-size: 12px; }
 .variable-rows input[type=checkbox] { justify-self: start; margin-inline-start: 6px; }
 .variable-type :deep(.v-field) { --v-input-control-height: 30px; --v-field-padding-start: 6px; --v-field-padding-end: 4px; font-size: 12px; }
@@ -1085,7 +1091,7 @@ onBeforeUnmount(()=>{
 .drop-variable { color: var(--wb-muted); }
 .drop-variable:hover { color: var(--rr-error-text); }
 @container (max-width: 350px) {
-  .variable-rows li { grid-template-columns: minmax(0, 1fr) 80px auto; }
+  .variable-rows li { grid-template-columns: minmax(0, 1fr) var(--variable-type-width) auto; }
   .variable-value { grid-row: 2; grid-column: 1 / 3; }
   .drop-variable { grid-row: 1; grid-column: 3; }
 }

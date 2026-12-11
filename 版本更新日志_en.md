@@ -12,6 +12,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Persona (`io.rabiroute.manager.persona` 0.1.129) adds an Agent Capabilities button to the top right of Agent Sessions. Its dialog compares the declared capabilities of adapters enabled on the current service.
 
+- Workbench (`io.rabiroute.manager.video` 0.2.209) shows the text, number, toggle, or calendar icon before the selected canvas parameter type, matching the dropdown.
+
 - Core management (`io.rabiroute.manager.core` 0.1.159) standardizes Agent terminology in the Chinese, English, and Japanese WebGUI and user guides. Node management and upload settings use consistent labels, and setup instructions match the current Message connectors and Add Agent controls.
 
 - Message Connectors (`io.rabiroute.manager.message-adapter-control` 0.1.38 and `io.rabiroute.manager.persona` 0.1.127) opens centered dialogs to add Agents and message endpoints. Both support search, with Agents organized by device and message endpoints grouped by purpose.
