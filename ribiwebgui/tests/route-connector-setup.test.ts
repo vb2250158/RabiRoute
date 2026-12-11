@@ -14,7 +14,7 @@ const script = transformSync(compileScript(descriptor, { id: "route-connector-se
   loader: "ts", format: "cjs", target: "es2022"
 }).code;
 
-function fixture(t: test.TestContext, roleSection?: "messages", fetcher: typeof fetch = fetch) {
+function fixture(t: test.TestContext, roleSection?: "messages" | "primary", fetcher: typeof fetch = fetch) {
   const route = vue.reactive<GatewayDefinition>({
     id: "fixture", configName: "fixture", messageAdapters: [], agentAdapters: ["codex"], primaryAgentTarget: "local:codex"
   } as GatewayDefinition);
@@ -37,7 +37,7 @@ function fixture(t: test.TestContext, roleSection?: "messages", fetcher: typeof 
     settingsRenderers: vue.ref(["weixin", "webhook", "xiaomiHome"].map(endpointType => ({
       endpointType, catalog: { title: endpointType, order: 1, group: { id: "chat", title: "Chat", order: 1 } }
     }))),
-    agentAdapters: vue.ref(["codex", "dsh"].map(type => ({
+    agentAdapters: vue.ref(["codex", "dsh", "minimaxCode"].map(type => ({
       type, title: type, location: "local", renderer: { key: type }, manifest: { capabilities: {} }
     })))
   };
@@ -136,25 +136,50 @@ test("WeChat setup requests its login UI only after the Route save succeeds", as
   assert.equal(model.endpointLoginRequested.value, true);
 });
 
-test("Agent setup previews the candidate and only adds it on confirmation", async t => {
-  const { model, route, saves } = fixture(t);
-  const candidate = model.availableAgentsToAdd.value.find((entry: { type: string }) => entry.type === "dsh");
+test("choosing an Agent in Message Connectors adds it immediately without binding a session", async t => {
+  const { model, route, saves } = fixture(t, "messages");
+  const candidate = model.availableAgentsToAdd.value.find((entry: { type: string }) => entry.type === "minimaxCode");
   assert.ok(candidate);
-  model.openAgentSetup(candidate.key);
-  assert.equal(model.agentSettingsTarget.value, "local:dsh");
-  assert.equal(model.localAgentSettingsItems.value.some((entry: { type: string }) => entry.type === "dsh"), true);
-  assert.deepEqual([...route.agentAdapters!], ["codex"]);
-  model.closeAgentSettings();
-  assert.equal(saves.length, 0);
-
-  model.openAgentSetup(candidate.key);
-  await model.saveAgentSettings();
+  await model.addSelectedAgent(candidate.key);
   assert.equal(model.agentSettingsTarget.value, undefined);
-  assert.deepEqual(saves[0]?.agentAdapters, ["codex", "dsh"]);
-  model.setAgentEnabled("local:dsh", false);
-  assert.equal(route.agentAdapters?.includes("dsh"), true);
-  assert.equal(route.disabledAgentTargets?.includes("local:dsh"), true);
+  assert.equal(saves.length, 1);
+  assert.deepEqual(saves[0].agentAdapters, ["codex", "minimaxCode"]);
+  assert.equal(saves[0].primaryAgentTarget, "local:codex");
+  assert.equal(Object.hasOwn(saves[0], "minimaxCodeSessionId"), false);
+  assert.equal(Object.hasOwn(saves[0], "minimaxCodeCwd"), false);
+  model.setAgentEnabled("local:minimaxCode", false);
+  assert.equal(route.agentAdapters?.includes("minimaxCode"), true);
+  assert.equal(route.disabledAgentTargets?.includes("local:minimaxCode"), true);
+});
+
+test("role primary selection opens configuration only for missing required settings", async t => {
+  const { model, route, saves, failSave } = fixture(t, "primary", async () => Response.json({}));
+  route.agentAdapters = ["codex", "minimaxCode"];
+  model.selectPrimaryAgent("local:minimaxCode");
+  assert.equal(model.agentSettingsTarget.value, "local:minimaxCode");
+  await model.saveAgentSettings();
+  assert.equal(saves.length, 0);
   assert.equal(route.primaryAgentTarget, "local:codex");
+  model.closeAgentSettings();
+  assert.equal(model.agentSettingsTarget.value, undefined);
+  assert.equal(route.primaryAgentTarget, "local:codex");
+
+  model.selectPrimaryAgent("local:minimaxCode");
+  Object.assign(route, { minimaxCodeSessionId: "native-session", minimaxCodeCwd: "C:/Fixture" });
+  failSave("save rejected");
+  await model.saveAgentSettings();
+  assert.equal(route.primaryAgentTarget, "local:codex");
+  assert.equal(model.agentSettingsTarget.value, "local:minimaxCode");
+  assert.equal(saves.length, 0);
+  failSave("");
+  await model.saveAgentSettings();
+  assert.equal(saves[0]?.primaryAgentTarget, "local:minimaxCode");
+  assert.equal(model.agentSettingsTarget.value, undefined);
+
+  model.selectPrimaryAgent("local:codex");
+  model.selectPrimaryAgent("local:minimaxCode");
+  assert.equal(route.primaryAgentTarget, "local:minimaxCode");
+  assert.equal(model.agentSettingsTarget.value, undefined);
 });
 
 test("a configured Agent with a missing plugin stops initializing when the catalog settles", t => {

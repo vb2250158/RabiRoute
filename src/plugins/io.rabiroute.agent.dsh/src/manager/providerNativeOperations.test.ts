@@ -278,11 +278,18 @@ const sessionRows = [
   sessionRow("session-00000000-0000-0000-0000-000000000003", "早报交付复盘 · 2026-11-28 21:30", "2026-11-28T13:30:00.000Z", { cwd: "E:\\zbroot", active: true, status: { type: "active" } }),
   sessionRow("session-00000000-0000-0000-0000-000000000004", "画布浮层架构重做", "2026-11-28T10:00:00.000Z", { cwd: "G:\\DigitalLife\\RabiRoute" })
 ];
-async function searchFixture(t: test.TestContext, options: { ttlMs?: number; readDelayMs?: number; baseUrl?: string } = {}) {
+async function searchFixture(t: test.TestContext, options: {
+  ttlMs?: number;
+  readDelayMs?: number;
+  beforeOwnerRead?: (readNumber: number) => Promise<void> | undefined;
+  baseUrl?: string;
+} = {}) {
   let reads = 0, failNext = false;
   const readAllSessions = async ({ baseUrl }: { baseUrl: string }) => {
     reads++;
     if (options.readDelayMs) await new Promise<void>(resolve => setTimeout(resolve, options.readDelayMs));
+    const pendingRead = options.beforeOwnerRead?.(reads);
+    if (pendingRead) await pendingRead;
     if (failNext) { failNext = false; throw new Error("DSH session list failed: owner offline"); }
     return sessionRows.map(row => ({ ...row }));
   };
@@ -379,21 +386,19 @@ test("session catalog is read once per TTL and the shared read is not poisoned b
   assert.equal(f.reads(), 1, "paging and repeated searches must reuse the bounded catalog read");
 });
 
-test("an expired but recent session catalog answers immediately and refreshes in the background", async t => {
-  const f = await searchFixture(t, { ttlMs: 0, readDelayMs: 60 });
-  // First read populates the snapshot.
+test("an expired but recent session catalog answers while the owner refresh is pending", async t => {
+  let releaseOwnerRefresh!: () => void;
+  const ownerRefresh = new Promise<void>(resolve => { releaseOwnerRefresh = resolve; });
+  const f = await searchFixture(t, { ttlMs: 0, beforeOwnerRead: readNumber => readNumber > 1 ? ownerRefresh : undefined });
   assert.ok((await f.search("q=" + encodeURIComponent("新闻池") + "&budgetMs=10000")).data.items.some((item: any) => item.source === "sessions"));
   assert.equal(f.reads(), 1);
-  // TTL 0 means every read is stale; a stale-but-recent snapshot must still answer without
-  // waiting for the owner round trip that the search budget may not cover.
-  const started = Date.now();
-  const second = await f.search("q=" + encodeURIComponent("新闻池") + "&budgetMs=10000");
-  const elapsed = Date.now() - started;
-  assert.ok(second.data.items.some((item: any) => item.source === "sessions"));
-  assert.ok(elapsed < 45, "a stale snapshot answers from cache instead of blocking on the owner, saw " + elapsed + "ms");
-  // The background refresh still reconciles the owner.
-  await new Promise<void>(resolve => setTimeout(resolve, 150));
-  assert.ok(f.reads() >= 2, "the stale snapshot triggers a background refresh");
+  try {
+    const second = await f.search("q=" + encodeURIComponent("新闻池") + "&budgetMs=10000");
+    assert.ok(second.data.items.some((item: any) => item.source === "sessions"));
+    assert.equal(f.reads(), 2, "the stale snapshot triggers a background refresh");
+  } finally {
+    releaseOwnerRefresh();
+  }
 });
 
 test("a failed session catalog read is reported as a degraded source, never as an empty cache", async t => {

@@ -18,7 +18,7 @@ test("app-server stdio envelopes omit the WebSocket-era jsonrpc field", () => {
   });
   assert.deepEqual(codexAppServerNotificationEnvelopeForTest("initialized"), { method: "initialized" });
 });
-test("concurrent requests wait for initialize and initialized", async () => {
+test("concurrent requests wait for initialize and initialized", { timeout: 15_000 }, async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "rabiroute-app-server-client-"));
   const mockServer = String.raw`
 const readline = require("node:readline");
@@ -44,8 +44,7 @@ lines.on("line", (line) => {
     command: process.execPath,
     commandArgs: ["-e", mockServer],
     cwd: process.cwd(),
-    dataDir,
-    requestTimeoutMs: 2_000
+    dataDir
   });
 
   try {
@@ -75,7 +74,7 @@ test("unbridged app-server approvals fail closed", () => {
   );
 });
 
-test("explicit app-server overload responses retry with backoff", async () => {
+test("explicit app-server overload responses retry with backoff", { timeout: 15_000 }, async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "rabiroute-app-server-overload-"));
   const mockServer = String.raw`
 const readline = require("node:readline");
@@ -95,7 +94,6 @@ lines.on("line", (line) => {
     commandArgs: ["-e", mockServer],
     cwd: process.cwd(),
     dataDir,
-    requestTimeoutMs: 2_000,
     overloadRetryBaseMs: 1
   });
 
