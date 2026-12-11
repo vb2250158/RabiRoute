@@ -33,7 +33,6 @@ const props = defineProps<{
   nodeId?: string;
   materialInputs?: FlowNode["inputs"];
   promptAttachments?: PromptAttachment[];
-  attachmentPickerDisabled?: boolean;
   edgeId?: string;
   mode?: "node" | "settings" | "list" | "run" | "parameters";
   contentCount?: number;
@@ -47,7 +46,7 @@ const props = defineProps<{
   saveResult?: (nodeId: string, result: TextPreview, startedFrom: { text?: string } | undefined) => Promise<WorkbenchCanvas>;
 
 }>();
-const emit = defineEmits<{back:[];media:[canvasId:string,runId?:string,revision?:number];canvasPreview:[canvasId:string];runSelected:[runId:string];cliSettings:[];focusNode:[nodeId:string];runActivity:[activity:WorkbenchRunActivity];runError:[message:string];prerequisitesRerun:[nodeId:string];addAttachment:[];previewAttachment:[item:PromptAttachment]}>();
+const emit = defineEmits<{back:[];media:[canvasId:string,runId?:string,revision?:number];canvasPreview:[canvasId:string];runSelected:[runId:string];cliSettings:[];focusNode:[nodeId:string];runActivity:[activity:WorkbenchRunActivity];runError:[message:string];prerequisitesRerun:[nodeId:string];previewAttachment:[item:PromptAttachment]}>();
 const project=ref<{title:string;revision:number;defaultCanvasId:string}>();
 const loadedDefinition=ref<WorkbenchDefinition>();
 const definition=computed(() => props.liveDefinition ?? loadedDefinition.value);
@@ -813,7 +812,6 @@ onBeforeUnmount(()=>{
       </ul>
     </div>
     <template v-if="mode === 'parameters' && value">
-      <p class="variable-hint">在文字节点输入 <code>@</code>，选择参数即可引用。</p>
       <p v-if="variableError" class="variable-error" role="alert">{{ variableError }}</p>
       <ul v-if="variableList.length" class="variable-rows">
         <li v-for="row in variableList" :key="row.name">
@@ -883,9 +881,8 @@ onBeforeUnmount(()=>{
             <slot name="references"/>
             <template v-if="activeNode.kind==='agent' && parsedNode">
               <small v-if="typeof parsedNode.config.textPrompt !== 'string' && parsedNode.config.briefRef?.path">已有任务书：{{ parsedNode.config.briefRef.path }}</small>
-              <WorkbenchPromptInput :model-value="parsedNode.config.textPrompt" :attachments="inlinePromptAttachments" :disabled="attachmentPickerDisabled"
-                :placeholder="parsedNode.config.textOutput ? '描述要生成的文本…' : '写下交给 Agent 的任务…'"
-                @add="emit('addAttachment')"
+              <WorkbenchPromptInput :model-value="parsedNode.config.textPrompt" :attachments="inlinePromptAttachments"
+                :placeholder="parsedNode.config.textOutput ? '描述要生成的文本… 输入 @ 引用附件' : '写下交给 Agent 的任务…'"
                 @preview="item => emit('previewAttachment', item)"
                 @reference="insertPromptAttachment"
                 @update:model-value="textPrompt => updateConfig({...parsedNode!.config,textPrompt})"/>
@@ -1077,8 +1074,7 @@ onBeforeUnmount(()=>{
 .variable-count { color: var(--wb-muted); font-size: 11px; font-weight: 400; }
 .variable-content { min-height: 0; padding: 10px; border-top: 1px solid var(--wb-border); overflow: auto; overscroll-behavior: contain; touch-action: pan-y; }
 .variable-content .draft-notice { margin: 0 0 8px; }
-.variable-hint, .variable-empty { color: var(--wb-muted); font-size: 12px; }
-.variable-hint code { padding: 1px 4px; border-radius: var(--rr-radius-s); background: var(--wb-input); }
+.variable-empty { color: var(--wb-muted); font-size: 12px; }
 .variable-error { margin-top: 6px; color: var(--rr-error-text); font-size: 12px; }
 .variable-empty { margin-top: 8px; }
 .variable-rows { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }

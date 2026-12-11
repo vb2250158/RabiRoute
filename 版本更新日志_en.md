@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Workbench (`io.rabiroute.manager.video` 0.2.205) restores the attachment thumbnail layout in text nodes and uses a 46-pixel square add button. The `@` hint appears in the prompt placeholder, and inline references remain clickable.
+
 - Workbench (`io.rabiroute.manager.video` 0.2.203) opens resource and CLI previews on double-click. Filename tabs switch between text, image, video, and audio outputs. The history pane includes archived text, and read-only versions open directly in the preview.
 
 - Workbench (`io.rabiroute.manager.video` 0.2.202) adds `@` suggestions for canvas parameters and attachments in text nodes. Selecting a parameter attaches it and uses its value for the current run. Resolved mentions are colored inline, media mentions show a type icon, and clicking a mention opens its preview. Use **+ Attachment** below the prompt to pick project files or attach multiple parameters.

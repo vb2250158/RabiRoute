@@ -6,12 +6,11 @@ export type PromptAttachment = {
   key: string; name: string; mention: string; parameterName?: string; attached?: boolean;
   kind?: "image" | "video" | "audio" | "text" | "file";
 };
-const props = defineProps<{ modelValue?: string; placeholder: string; attachments?: PromptAttachment[]; disabled?: boolean }>();
+const props = defineProps<{ modelValue?: string; placeholder: string; attachments?: PromptAttachment[] }>();
 const emit = defineEmits<{
   "update:modelValue": [value: string];
   reference: [value: string, item: PromptAttachment];
   preview: [item: PromptAttachment];
-  add: [];
 }>();
 const input = ref<HTMLTextAreaElement>();
 const composing = ref(false);
@@ -114,14 +113,6 @@ async function insert(item: PromptAttachment) {
   field.focus();
   field.setSelectionRange(value.length, value.length);
 }
-function showAttachments() {
-  const field = input.value;
-  if (!field) return;
-  const { selectionStart: start, selectionEnd: end } = field;
-  field.focus();
-  match.value = { start, end, query: "" };
-  positionAtCaret(field, start);
-}
 async function keydown(event: KeyboardEvent) {
   if (!match.value || event.isComposing) return;
   if (event.key === "Escape") {
@@ -158,10 +149,6 @@ async function keydown(event: KeyboardEvent) {
           </span><template v-else>{{ span.text }}</template></template>
         </div>
       </div>
-    </div>
-    <div v-if="attachments" class="prompt-actions">
-      <button type="button" aria-label="添加附件" :disabled="disabled" @click="emit('add')"><v-icon icon="mdi-plus" size="16"/>附件</button>
-      <button type="button" aria-label="引用附件或画布参数" @mousedown.prevent @click="showAttachments">@ 引用</button>
     </div>
     <v-overlay v-if="attachments" :model-value="!!match" :target="anchor" :scrim="false" persistent
       location-strategy="connected" location="top start" origin="bottom start" :offset="8" scroll-strategy="close"
@@ -207,9 +194,4 @@ async function keydown(event: KeyboardEvent) {
 .mention-list small { margin-inline-start:auto; max-width:46%; color:var(--rr-muted); }
 .mention-list .mention-group { margin:4px 8px; max-width:none; }
 .mention-list p { margin:4px 8px; color:var(--rr-muted); }
-.prompt-actions { display:flex; align-items:center; gap:6px; }
-.prompt-actions button { display:inline-flex; align-items:center; gap:4px; padding:3px 7px; min-height:27px;
-  border-radius:var(--rr-radius-s); color:var(--rr-muted); font-size:12px; }
-.prompt-actions button:hover:not(:disabled) { background:var(--rr-subtle); color:var(--rr-text); }
-.prompt-actions button:disabled { opacity:.55; }
 </style>

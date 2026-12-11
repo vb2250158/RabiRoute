@@ -163,7 +163,7 @@ In Task settings, open Inputs and outputs to choose whether to include the final
 
 The Canvas Parameters panel floats in the upper-left corner. Expand it to add, remove, or edit text, number, toggle, and date parameters. Sub-canvas nodes can override these values. Structured fields such as command arguments still accept `${parameterName}`.
 
-In a text node, type `@` in the task prompt to search canvas parameters and attached files. Use the arrow keys to highlight a suggestion, then press Enter or Tab to select it. Selecting a canvas parameter also attaches it. A mention uses the value for the current run or the canvas default when there is no override. Use **+ Attachment** below the prompt to add project files or multiple parameters. Adding parameters there converts matching `${parameterName}` placeholders to `@parameterName`.
+In a text node, type `@` in the task prompt to search canvas parameters and attached files. Use the arrow keys to highlight a suggestion, then press Enter or Tab to select it. Selecting a canvas parameter also attaches it. A mention uses the value for the current run or the canvas default when there is no override. Use the **+** button above the prompt to add project files or multiple parameters. Adding parameters there converts matching `${parameterName}` placeholders to `@parameterName`.
 
 Resolved mentions are colored in the prompt, and media mentions show a type icon. Click a mention to see the parameter default, read the text, preview the image, or play the audio or video.
 

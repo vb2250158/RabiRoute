@@ -4358,7 +4358,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
           <WorkbenchPanel ref="nodeInspector" :key="projectId + ':' + mediaCanvasId + ':' + parameterNodeId" mode="node" @cli-settings="openCliCatalog" @run-selected="focusedRunId = $event" @run-activity="applyPanelRunActivity" @prerequisites-rerun="nodeId => rememberUpstreamReset(nodeId, false)" :project-id="projectId" :canvas-id="mediaCanvasId" :upstream-mode="upstreamMode(parameterNodeId)"
             :generation-models="workflowGenerationModels" :live-canvas="workspaceGraph" :live-definition="workspaceDefinition"
             :node-id="parameterNodeId" :material-inputs="selectedWorkflowNode.inputs" :prompt-attachments="promptAttachments"
-            :attachment-picker-disabled="busy" @add-attachment="openAttachmentPicker" @preview-attachment="previewPromptAttachment"
+            @preview-attachment="previewPromptAttachment"
             :commit="saveInspectorDraft" :prepare-run="prepareNodeRun" :wait-for-node-save="waitForNodeSave" :save-result="saveNodeResult" :content-count="contentRefs.get(parameterNodeId)?.length"
             :notify-node-save-failure="message => { notice = message }" @run-error="showCanvasRunError">
             <template #references>
@@ -4366,7 +4366,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
                 <button v-for="key in pendingInput.keys" :key="key" @click="action(() => confirmPendingInput(key))">{{ key.startsWith('auto-file/') ? key.slice('auto-file/'.length) : key }}</button>
                 <button @click="pendingInput=undefined">取消</button>
               </div>
-              <CanvasAttachments ref="panelAttachmentPreview" :items="workflowAttachments" :named="selectedWorkflowNode.config.textOutput === true" :disabled="busy" @remove="removePanelAttachment"/>
+              <CanvasAttachments ref="panelAttachmentPreview" :items="workflowAttachments" :addable="selectedWorkflowNode.config.textOutput === true" :disabled="busy" @add="openAttachmentPicker" @remove="removePanelAttachment"/>
             </template>
             <template #artifacts>
               <details v-for="group in nodeArtifactGroups" :key="group.label" class="canvas-node-artifacts" :open="group.open">
@@ -4429,7 +4429,6 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
                 ? '没有匹配的画布参数' : '请先在画布左上角添加参数。' }}</p>
             </div>
             <div class="parameter-attachment-actions">
-              <small>也可在任务要求里输入 @，直接选择参数。</small>
               <v-btn size="small" variant="tonal" color="primary" :loading="addingProjectAttachments"
                 :disabled="!selectedParameters.length" @click="addPanelAttachments([], selectedParameters)">添加附件（{{ selectedParameters.length }}）</v-btn>
             </div>
@@ -4853,9 +4852,9 @@ summary { cursor:pointer; }
 .parameter-attachment-row input { appearance:auto; accent-color:rgb(var(--v-theme-primary)); flex:none; }
 .parameter-attachment-row span { flex:1; min-width:0; display:grid; }
 .parameter-attachment-row strong,.parameter-attachment-row span small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.parameter-attachment-row small,.parameter-attachment-actions small,.parameter-attachment-empty { color:var(--rr-muted); }
+.parameter-attachment-row small,.parameter-attachment-empty { color:var(--rr-muted); }
 .parameter-attachment-empty { padding:8px; margin:0; }
-.parameter-attachment-actions { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; }
+.parameter-attachment-actions { display:flex; justify-content:flex-end; }
 .workspace-tools { position:absolute; z-index:6; left:16px; top:50%; transform:translateY(-50%); display:grid; gap:4px; padding:6px; border:1px solid var(--rr-border); border-radius:24px; background:var(--rr-surface); }
 .workspace-tools button { width:36px; height:40px; border-radius:18px; color:var(--rr-text); }
 .composer :deep(.v-field__input) { font-size:13px; line-height:1.7; }
