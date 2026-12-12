@@ -882,7 +882,7 @@ onBeforeUnmount(()=>{
           <WorkbenchAgentChat v-if="showAgentConversation" class="node-conversation"
             :selection="agentSelection" :title="activeNode.title" :conversation="agentTurns"
             :multi-turn="agentSelection?.kind === 'cli'" :locked="!canContinueAgent" submit-as-run
-            :refresh-key="agentRun?.status" @append="continueAgent"/>
+            :refresh-key="agentRun && agentRun.id + ':' + agentRun.status" @append="continueAgent"/>
           <section v-if="showAgentConversation && !agentRun?.busy" class="node-conversation-products" aria-label="本轮产物">
             <slot name="artifacts"/>
           </section>

@@ -161,6 +161,8 @@ If the submission receipt is delayed, Workbench checks the original run ID in th
 
 Submitting an Agent node switches the same panel to its conversation. Bound sessions show real chat history. CLI nodes carry their own conversation into the next turn. Follow-up messages run the same node again. Verified files appear as node outputs.
 
+When you reopen the same Agent session, Workbench shows the chat history cached in this browser and refreshes it in the background. Run events trigger a read for new replies. Workbench clears the cached history if access is revoked and keeps the visible history during temporary failures.
+
 In Task settings, open Inputs and outputs to choose whether to include the final reply. Auto is the default and saves the reply as a Markdown artifact when the turn produced no artifacts. Exclude keeps only the turn's artifacts. Include saves the reply alongside them. The reply remains in the conversation in all three modes.
 
 The Canvas Parameters panel floats in the upper-left corner. Expand it to add, remove, or edit text, number, toggle, and date parameters. Sub-canvas nodes can override these values. Structured fields such as command arguments still accept `${parameterName}`.
