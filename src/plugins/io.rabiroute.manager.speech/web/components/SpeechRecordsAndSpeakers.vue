@@ -9,11 +9,15 @@ import type {
   SpeechTranscriptSegment
 } from "@shared/speechControlContract";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
+import { confirmDialog } from "../../../../../ribiwebgui/src/components/ui/confirmDialog";
+import RrEmptyState from "../../../../../ribiwebgui/src/components/ui/RrEmptyState.vue";
+import RrStatusBadge from "../../../../../ribiwebgui/src/components/ui/RrStatusBadge.vue";
 import {
   formatSpeechEpochSeconds,
   speechAudioCacheReferenceKind
 } from "../speech/speechRecordPresentation";
 import { unknownVoiceprintGroupLabel, voiceprintPresentation } from "../speech/speechSpeakerPresentation";
+import { statusTone } from "../speech/statusTone";
 import { useSpeechStore } from "../../../../../ribiwebgui/src/stores/speechStore";
 import SpeechRecognitionDetails from "./SpeechRecognitionDetails.vue";
 
@@ -285,7 +289,12 @@ async function saveSpeaker(profile: SpeechSpeakerProfile): Promise<void> {
 
 async function deleteSpeaker(profile: SpeechSpeakerProfile): Promise<void> {
   if (actionBusy.value) return;
-  if (!window.confirm(`删除说话人资料“${profile.displayName}”？关联的手工绑定也会解除。`)) return;
+  const confirmed = await confirmDialog({
+    title: "删除说话人资料",
+    message: `删除说话人资料“${profile.displayName}”？关联的手工绑定也会解除。`,
+    tone: "danger"
+  });
+  if (!confirmed) return;
   actionBusy.value = true;
   localError.value = "";
   try {
@@ -386,7 +395,7 @@ onMounted(() => {
     <v-alert class="speaker-boundary" type="info" variant="tonal" density="compact">
       <div class="speaker-boundary-title">
         <strong>Speaker 1 / Speaker 2 只是当前会话里的分段标签，不是生物声纹身份。</strong>
-        <v-chip size="small" :color="voiceprintStatus.color" :variant="voiceprintStatus.color === 'grey' ? 'outlined' : 'tonal'">{{ voiceprintStatus.label }}</v-chip>
+        <RrStatusBadge size="small" :label="voiceprintStatus.label" :tone="statusTone(voiceprintStatus.color)" />
       </div>
       <span v-if="experimentalAutoAssign">
         实验性自动认人已显式开启，但尚未通过本机基准；界面会保留人工确认入口，并明确标记实验结果。
@@ -433,7 +442,7 @@ onMounted(() => {
               </ol>
             </article>
           </div>
-          <div v-else class="speaker-record-empty compact-speaker-empty">当前记录里没有待标注的说话人。</div>
+          <RrEmptyState v-else class="speaker-empty-compact" compact icon="mdi-account-question-outline" title="当前记录里没有待标注的说话人。" />
         </v-expansion-panel-text>
       </v-expansion-panel>
 
@@ -466,7 +475,7 @@ onMounted(() => {
               </ol>
             </article>
           </div>
-          <div v-else class="speaker-record-empty compact-speaker-empty">当前记录里还没有已绑定的人物。</div>
+          <RrEmptyState v-else class="speaker-empty-compact" compact icon="mdi-account-check-outline" title="当前记录里还没有已绑定的人物。" />
         </v-expansion-panel-text>
       </v-expansion-panel>
     </v-expansion-panels>
@@ -474,9 +483,7 @@ onMounted(() => {
     <div v-if="records.length" class="speech-record-list">
       <article v-for="record in records" :key="record.id" class="speech-record-row">
         <div class="speech-record-meta">
-          <v-chip size="x-small" :color="record.kind === 'asr' ? 'info' : 'secondary'" variant="tonal">
-            {{ record.kind.toUpperCase() }}
-          </v-chip>
+          <RrStatusBadge size="small" :label="record.kind.toUpperCase()" :tone="record.kind === 'asr' ? 'info' : 'neutral'" />
           <time>{{ formatTime(record.time) }}</time>
           <span>{{ record.provider }}/{{ record.model }}</span>
           <span v-if="record.sessionId" data-no-i18n>session: {{ record.sessionId }}</span>
@@ -498,9 +505,7 @@ onMounted(() => {
         <div v-if="record.kind === 'asr' && record.segments.length" class="speech-segment-list">
           <div v-for="segment in record.segments" :key="`${record.id}-${segment.id}-${segment.start}`" class="speech-segment-row">
             <div class="speech-segment-speaker">
-              <v-chip size="small" :color="segment.speakerName ? 'success' : 'warning'" variant="tonal">
-                {{ segmentLabel(segment) }}
-              </v-chip>
+              <RrStatusBadge size="small" :label="segmentLabel(segment)" :tone="segment.speakerName ? 'success' : 'warning'" />
               <small v-if="segment.speakerName && diarizationLabel(segment)" data-no-i18n>
                 {{ diarizationLabel(segment) }}
               </small>
@@ -531,10 +536,7 @@ onMounted(() => {
         </div>
       </article>
     </div>
-    <div v-else class="speaker-record-empty">
-      <v-icon size="28">mdi-text-box-search-outline</v-icon>
-      <span>当前会话还没有持久化 ASR/TTS 文本记录。</span>
-    </div>
+    <RrEmptyState v-else icon="mdi-text-box-search-outline" title="当前会话还没有持久化 ASR/TTS 文本记录。" />
   </section>
 
   <v-dialog v-model="profileDialog" max-width="920">
@@ -613,9 +615,7 @@ onMounted(() => {
             </div>
           </div>
         </div>
-        <div v-else class="speaker-record-empty compact-speaker-empty">
-          <span>还没有说话人资料。先创建人员，再给 Speaker 1/2 等标签做手工绑定。</span>
-        </div>
+        <RrEmptyState v-else class="speaker-empty-compact" compact icon="mdi-account-plus-outline" title="还没有说话人资料。先创建人员，再给 Speaker 1/2 等标签做手工绑定。" />
       </v-card-text>
       <v-card-actions>
         <v-spacer />
@@ -647,7 +647,7 @@ onMounted(() => {
           </ol>
           <span v-else>当前已加载记录中没有可预览的句子。</span>
         </div>
-        <v-select
+        <v-autocomplete
           v-model="selectedSpeakerId"
           class="mt-4"
           label="绑定到说话人资料"
@@ -724,8 +724,7 @@ onMounted(() => {
 .speech-record-source-audio { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-top: 10px; color: var(--rr-muted-faint); font-size: 11px; }
 .speech-record-source-audio audio { width: min(100%, 520px); height: 34px; }
 .speech-record-source-audio time { color: var(--rr-muted); }
-.speaker-record-empty { display: flex; align-items: center; justify-content: center; gap: 9px; min-height: 88px; color: var(--rr-muted-faint); border: 1px dashed var(--rr-border-strong); border-radius: 12px; }
-.compact-speaker-empty { min-height: 64px; margin-top: 12px; padding: 12px; text-align: center; }
+.speaker-empty-compact { margin-top: 12px; }
 .speaker-dialog-card { overflow: hidden; }
 .speaker-dialog-title { padding: 20px 24px 12px; }
 .speaker-create-row, .speaker-profile-row { display: grid; grid-template-columns: minmax(160px, .7fr) minmax(240px, 1.3fr) auto; gap: 12px; align-items: center; }

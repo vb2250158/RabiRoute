@@ -375,7 +375,8 @@ test("plan views expose a floating directory outside the plan browser", () => {
   assert.doesNotMatch(styles, /knowledge-plan-directory-index|knowledge-plan-directory-copy small/);
   assert.match(styles, /@media \(max-width:\s*960px\)[\s\S]*?\.knowledge-browser-layout\.has-plan-directory\s*\{[\s\S]*?grid-template-columns:\s*1fr/);
   assert.match(page, /@media \(max-width:\s*960px\)[\s\S]*?\.knowledge-page-toolbar\s*\{[\s\S]*?position:\s*static/);
-  assert.match(styles, /@media \(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.knowledge-plan-directory-link/);
+  // Reduced motion is owned by the shared fallback in motion.css, which also covers this page.
+  assert.match(fs.readFileSync(path.join(root, "src", "motion.css"), "utf8"), /@media \(prefers-reduced-motion: reduce\)[\s\S]*?transition-duration: \.01ms !important/);
 });
 
 test("plan cards use isolated work-item framing and a three-level execution hierarchy", () => {

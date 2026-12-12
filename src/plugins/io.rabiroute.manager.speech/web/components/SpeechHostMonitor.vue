@@ -8,6 +8,9 @@ import {
   type SpeechMicrophoneStats
 } from "@shared/speechControlContract";
 import { speechHistoryDeliveryPresentation } from "../speech/speechDeliveryPresentation";
+import { statusTone } from "../speech/statusTone";
+import RrEmptyState from "../../../../../ribiwebgui/src/components/ui/RrEmptyState.vue";
+import RrStatusBadge from "../../../../../ribiwebgui/src/components/ui/RrStatusBadge.vue";
 import { useSpeechStore } from "../../../../../ribiwebgui/src/stores/speechStore";
 import SpeechLevelWaveform from "./SpeechLevelWaveform.vue";
 import SpeechRecognitionDetails from "./SpeechRecognitionDetails.vue";
@@ -122,9 +125,11 @@ async function refresh(): Promise<void> {
         <p>麦克风、VAD、ASR、广播投递和播放属于整台电脑；同一段转写只识别一次。</p>
       </div>
       <div class="monitor-actions">
-        <v-chip :color="status?.running ? 'success' : subscriberCount ? 'warning' : 'grey'" :variant="status?.running || subscriberCount ? 'tonal' : 'outlined'">
-          {{ status?.running ? `常驻监听中 · ${subscriberCount} 个 Route 已订阅` : subscriberCount ? "等待常驻监听启动" : "没有 Route 订阅语音消息" }}
-        </v-chip>
+        <RrStatusBadge
+          size="small"
+          :label="status?.running ? `常驻监听中 · ${subscriberCount} 个 Route 已订阅` : subscriberCount ? '等待常驻监听启动' : '没有 Route 订阅语音消息'"
+          :tone="status?.running ? 'success' : subscriberCount ? 'warning' : 'neutral'"
+        />
         <v-btn size="small" variant="text" prepend-icon="mdi-refresh" :loading="refreshing" @click="refresh">刷新</v-btn>
       </div>
     </header>
@@ -189,19 +194,19 @@ async function refresh(): Promise<void> {
             <div><strong>{{ event.message }}</strong><span v-if="eventDetail(event)">{{ eventDetail(event) }}</span></div>
           </div>
         </div>
-        <div v-else class="empty-log">暂无事件。任意 Route 开启语音消息端后，这里会显示收音、识别和广播投递。</div>
+        <RrEmptyState v-else class="monitor-log-empty" compact icon="mdi-pulse" title="暂无事件。任意 Route 开启语音消息端后，这里会显示收音、识别和广播投递。" />
       </div>
       <div class="monitor-log-panel">
         <div class="panel-title">最近转写</div>
         <div v-if="history.length" class="transcript-list">
           <div v-for="item in history.slice(0, 8)" :key="`${item.time}-${item.text}`">
-            <div><time>{{ formatTime(item.time) }}</time><v-chip size="x-small" :color="historyDeliveryColor(item)" :variant="historyDeliveryColor(item) === 'grey' ? 'outlined' : 'tonal'">{{ historyDeliveryLabel(item) }}</v-chip></div>
+            <div><time>{{ formatTime(item.time) }}</time><RrStatusBadge size="small" :label="historyDeliveryLabel(item)" :tone="statusTone(historyDeliveryColor(item))" /></div>
             <p>{{ item.text }}</p>
             <SpeechRecognitionDetails :result="item" />
             <span>{{ item.provider }}/{{ item.model }} · {{ Number(item.duration || 0).toFixed(2) }} 秒<span v-if="historySpeakerSummary(item)"> · 说话人：{{ historySpeakerSummary(item) }}</span></span>
           </div>
         </div>
-        <div v-else class="empty-log">还没有转写结果。</div>
+        <RrEmptyState v-else class="monitor-log-empty" compact icon="mdi-text-box-search-outline" title="还没有转写结果。" />
       </div>
     </div>
   </section>
@@ -257,7 +262,7 @@ async function refresh(): Promise<void> {
 .transcript-list > div > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .transcript-list p { margin: 6px 0 3px; color: var(--rr-text); font-size: 12px; line-height: 1.5; }
 .transcript-list > div > span { color: var(--rr-muted-faint); font-size: 10px; }
-.empty-log { padding: 18px 8px; color: var(--rr-muted-faint); font-size: 11px; text-align: center; }
+.monitor-log-empty { min-height: 88px; align-content: center; }
 @media (max-width: 1100px) { .monitor-toolbar { align-items: stretch; flex-direction: column; } .monitor-actions { justify-content: flex-start; } .pipeline-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); } .pipeline-stage::after { display: none; } }
 @media (max-width: 720px) { .pipeline-strip, .monitor-counters, .monitor-log-grid { grid-template-columns: 1fr; } }
 </style>

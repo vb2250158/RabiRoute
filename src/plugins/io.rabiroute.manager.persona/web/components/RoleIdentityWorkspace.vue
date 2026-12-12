@@ -2,6 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useSpeechStore } from "../../../../../ribiwebgui/src/stores/speechStore";
 import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
+import RrSkeleton from "../../../../../ribiwebgui/src/components/ui/RrSkeleton.vue";
+import RrStatusBadge from "../../../../../ribiwebgui/src/components/ui/RrStatusBadge.vue";
 import PersonaIdentityRelationsCard from "./PersonaIdentityRelationsCard.vue";
 import { providePersonaService } from "../persona/personaServiceClient";
 import type { IdentityEndpointAccount, IdentityParticipant } from "../persona/personaIdentityRelationClient";
@@ -333,9 +335,11 @@ onBeforeUnmount(() => {
           </div>
           <v-alert v-if="voiceIdentityError" type="error" variant="tonal" density="compact" class="mb-3">{{ voiceIdentityError }}</v-alert>
           <v-alert v-if="voiceIdentityNotice" type="success" variant="tonal" density="compact" class="mb-3">{{ voiceIdentityNotice }}</v-alert>
-          <v-progress-linear v-if="voiceIdentityLoading" indeterminate color="secondary" class="mb-3" />
+          <div v-if="voiceIdentityLoading" class="mb-3" role="status" aria-label="正在读取详情…">
+            <RrSkeleton variant="cards" :lines="3" />
+          </div>
 
-          <div class="identity-unrecognized-grid">
+          <TransitionGroup name="rr-list" tag="div" class="identity-unrecognized-grid">
             <article
               v-for="item in orderedUnresolvedVoiceprints"
               :key="voiceIdentityKey(item.sourceHostId, item.voiceprintId)"
@@ -345,8 +349,8 @@ onBeforeUnmount(() => {
                 <div class="min-w-0">
                   <div class="d-flex ga-2 align-center flex-wrap">
                     <strong data-no-i18n>{{ shortVoiceprint(item.voiceprintId) }}</strong>
-                    <v-chip size="x-small" :color="item.classification === 'conflict' ? 'warning' : 'secondary'" variant="tonal">{{ item.classification === "conflict" ? "有冲突" : "未判断" }}</v-chip>
-                    <v-chip v-if="isPersonaVoiceConfirmationCandidate(voiceConfirmation, item)" size="x-small" color="success" variant="tonal">本次出现</v-chip>
+                    <RrStatusBadge size="small" :label="item.classification === 'conflict' ? '有冲突' : '未判断'" :tone="item.classification === 'conflict' ? 'error' : 'neutral'" />
+                    <RrStatusBadge v-if="isPersonaVoiceConfirmationCandidate(voiceConfirmation, item)" label="本次出现" tone="success" size="small" />
                   </div>
                   <div class="identity-endpoint-id">{{ item.segments }} 段 · <span data-no-i18n>{{ compactDuration(item.speakerDurationSeconds) }}</span> · <span data-no-i18n>{{ item.sourceHostName || shortHost(item.sourceHostId) }}</span></div>
                   <div v-if="!item.sourceHostId" class="text-warning text-caption mt-1">旧记录缺少处理主机标识，不能建立稳定关联。</div>
@@ -365,7 +369,7 @@ onBeforeUnmount(() => {
                 <div class="min-w-0">
                   <div class="d-flex ga-2 align-center flex-wrap">
                     <strong data-no-i18n>{{ shortVoiceprint(identity.voiceprintId) }}</strong>
-                    <v-chip size="x-small" :color="voiceIdentityColor(identity)" variant="tonal">{{ voiceIdentityLabel(identity) }}</v-chip>
+                    <RrStatusBadge size="small" :label="voiceIdentityLabel(identity)" tone="neutral" />
                   </div>
                   <div class="identity-endpoint-id"><span data-no-i18n>{{ identity.sourceHostName || shortHost(identity.sourceHostId) }}</span><template v-if="identity.displayName"> · <span data-no-i18n>{{ identity.displayName }}</span></template></div>
                   <div v-if="voiceIdentityAssignmentIssue(participants, identity)" class="text-warning text-caption mt-1">{{ voiceIdentityAssignmentIssue(participants, identity) }}</div>
@@ -378,7 +382,7 @@ onBeforeUnmount(() => {
                 <v-btn size="small" variant="text" :loading="voiceIdentityBusyKey === voiceIdentityKey(identity.sourceHostId, identity.voiceprintId)" @click="setVoiceIdentity(identity.sourceHostId, identity.sourceHostName, identity.voiceprintId, false)">其他人</v-btn>
               </div>
             </article>
-          </div>
+          </TransitionGroup>
         </div>
       </template>
     </PersonaIdentityRelationsCard>
@@ -393,7 +397,9 @@ onBeforeUnmount(() => {
           <div class="d-flex justify-end mb-3"><v-btn size="small" variant="text" prepend-icon="mdi-refresh" :loading="voiceIdentityLoading" @click="refreshVoiceIdentityReview(true)">刷新最近 24 小时</v-btn></div>
           <v-alert v-if="voiceIdentityError" type="error" variant="tonal" density="compact" class="mb-3">{{ voiceIdentityError }}</v-alert>
           <v-alert v-if="voiceIdentityNotice" type="success" variant="tonal" density="compact" class="mb-3">{{ voiceIdentityNotice }}</v-alert>
-          <v-progress-linear v-if="voiceIdentityLoading" indeterminate color="secondary" class="mb-3" />
+          <div v-if="voiceIdentityLoading" class="mb-3" role="status" aria-label="正在读取详情…">
+            <RrSkeleton variant="cards" :lines="3" />
+          </div>
           <div class="persona-speech-summary">
             <div><span>归类覆盖率</span><b>{{ Math.round((voiceIdentitySummary?.coverageRate || 0) * 100) }}%</b></div>
             <div><span>我的发言</span><b>{{ voiceIdentitySummary?.byClassification.user.segments || 0 }} 个分段</b><small data-no-i18n>{{ compactDuration(voiceIdentitySummary?.byClassification.user.speakerDurationSeconds || 0) }}</small></div>

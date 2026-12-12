@@ -252,7 +252,7 @@ onBeforeUnmount(()=>{restorePosition?.abort();request?.abort();memberRequest?.ab
       <QqReadNotice v-if="directoryWarning" :summary="directoryWarning" :detail="directoryDetail" @retry="loadContacts();loadMembers()" />
     </template>
     <template #list>
-        <component :is="section.historical?'details':'div'" v-for="section in conversationSections" v-show="section.rows.length" :key="section.id" class="qq-conversation-list" :class="{'qq-historical-conversations':section.historical}" :open="section.historical?historyOpen:undefined" @toggle="section.historical&&(historyOpen=($event.target as HTMLDetailsElement).open)">
+        <component :is="section.historical?'details':'div'" v-for="section in conversationSections" v-show="section.rows.length" :key="section.id" class="qq-conversation-list rr-panel-enter" :class="{'qq-historical-conversations':section.historical}" :open="section.historical?historyOpen:undefined" @toggle="section.historical&&(historyOpen=($event.target as HTMLDetailsElement).open)">
           <summary v-if="section.historical&&section.rows.length" class="qq-history-summary">{{ t('历史记录') }} · {{ section.rows.length }}</summary>
         <v-list-item v-for="conversation in section.rows" :key="conversation.conversationKey" class="qq-conversation-row" :active="selectedKey===conversation.conversationKey" @click="choose(conversation)">
           <template #prepend><QqAvatar :id="conversation.kind==='unknown'?undefined:conversation.target" :kind="conversation.kind==='group'?'group':'private'" :name="nameFor(conversation)" /></template>

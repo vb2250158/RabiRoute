@@ -8,6 +8,7 @@ import { homeAssistantDeploymentClient } from "../../../../../../ribiwebgui/src/
 import { homeAssistantEndpointPresentation } from "../../../../../../ribiwebgui/src/xiaomiHomeCredentialHelp";
 import { createRecordingRequestScope, readLatestRecording, releaseRecordingVideo } from "../../recordingsClient";
 import { xiaomiHomeSettingsClient, type XiaomiHomeResource } from "../../../../../../ribiwebgui/src/xiaomiHomeSettingsClient";
+import RrSkeleton from "../../../../../../ribiwebgui/src/components/ui/RrSkeleton.vue";
 
 import type { MessageAdapterScanResult } from "../../../../../../ribiwebgui/src/types";
 
@@ -228,7 +229,7 @@ onBeforeUnmount(() => {
         {{ snapshot.source === "runtime" ? "本机设置" : "Profile 默认值" }}
       </v-chip>
     </div>
-    <v-progress-linear v-if="loading" indeterminate color="secondary" class="mb-3" />
+    <div v-if="loading" role="status" aria-label="正在读取设置…" class="mb-3"><RrSkeleton variant="text" :lines="4" /></div>
     <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3">{{ error }}</v-alert>
 
     <template v-if="draft">
@@ -263,12 +264,14 @@ onBeforeUnmount(() => {
         <div class="text-subtitle-2 font-weight-bold">音箱播报</div>
         <div class="section-note">将音箱绑定到它的“播放文本”服务，保存后 Agent 可以播报文字。请核对设备归属，选择播报服务。</div>
         <v-alert v-if="resourceError" type="info" density="compact" variant="tonal">{{ resourceError }}；设备选择仅支持在运行 Rabi 的电脑上访问。</v-alert>
-        <div v-for="(binding, index) in speechBindings" :key="index" class="xiaomi-form-grid mt-3">
-          <v-select v-model="binding.mediaPlayerEntityId" :items="speakers" label="音箱" />
-          <v-select v-model="binding.notifyEntityId" :items="speechTargets" label="文字播报服务" />
-          <v-select v-model="binding.encoding" :items="[{title: '小米文字播报', value: 'json-array'}, {title: '普通文本通知', value: 'text'}]" label="服务格式" />
-          <v-btn variant="text" @click="speechBindings.splice(index, 1)">移除绑定</v-btn>
-        </div>
+        <TransitionGroup name="rr-list" tag="div" class="xiaomi-form-grid mt-3">
+          <div v-for="(binding, index) in speechBindings" :key="index" class="xiaomi-binding-row">
+            <v-autocomplete v-model="binding.mediaPlayerEntityId" :items="speakers" label="音箱" />
+            <v-autocomplete v-model="binding.notifyEntityId" :items="speechTargets" label="文字播报服务" />
+            <v-autocomplete v-model="binding.encoding" :items="[{title: '小米文字播报', value: 'json-array'}, {title: '普通文本通知', value: 'text'}]" label="服务格式" />
+            <v-btn variant="text" @click="speechBindings.splice(index, 1)">移除绑定</v-btn>
+          </div>
+        </TransitionGroup>
         <v-btn size="small" variant="tonal" class="mt-2" @click="speechBindings.push({mediaPlayerEntityId: '', notifyEntityId: '', encoding: 'json-array'})">添加音箱</v-btn>
         <v-btn size="small" variant="text" class="mt-2" @click="refreshResources">刷新设备</v-btn>
       </section>
@@ -306,7 +309,7 @@ onBeforeUnmount(() => {
           <v-expansion-panel-title>高级设置</v-expansion-panel-title>
           <v-expansion-panel-text>
             <div class="xiaomi-form-grid">
-              <v-select v-model="draft.eventDeliveryMode" label="事件投递范围" :items="[{ title: '重要事件', value: 'significant' }, { title: '全部状态变化', value: 'all' }]" />
+              <v-autocomplete v-model="draft.eventDeliveryMode" label="事件投递范围" :items="[{ title: '重要事件', value: 'significant' }, { title: '全部状态变化', value: 'all' }]" />
               <v-text-field v-model="draft.agentRoleId" label="事件接收角色" />
               <v-text-field v-model.number="draft.requestTimeoutMs" type="number" min="250" max="30000" label="Home Assistant 请求超时（毫秒）" />
               <v-text-field v-model="draft.ffmpegPath" label="ffmpeg 路径" />
@@ -345,6 +348,12 @@ onBeforeUnmount(() => {
 }
 .xiaomi-switch-grid {
   grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.xiaomi-binding-row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
 }
 .media-hosts-card {
   border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));

@@ -7,6 +7,8 @@ import { normalizeAllDaySettings, type AllDaySettings } from "@shared/allDayReco
 import { normalizeDailyScheduleTimes } from "@shared/dailyScheduleTimes";
 import type { CustomAutomationDeliveryTemplate } from "@shared/roleConfiguration";
 import SpeechParameterSlider from "../../../../../ribiwebgui/src/components/SpeechParameterSlider.vue";
+import RrEmptyState from "../../../../../ribiwebgui/src/components/ui/RrEmptyState.vue";
+import RrStatusBadge from "../../../../../ribiwebgui/src/components/ui/RrStatusBadge.vue";
 import AutomationAgentTarget from "../components/AutomationAgentTarget.vue";
 import AutomationWorkflowPicker from "../components/AutomationWorkflowPicker.vue";
 import { hasWorkflowAutomationTarget } from "@shared/gatewayConfigModel";
@@ -1239,8 +1241,8 @@ function automationActionLabel(rule: PersonaAutomationRuleDefinition): string {
   return t(automationActionTypes[rule.action.type].title);
 }
 
-function automationActionColor(rule: PersonaAutomationRuleDefinition): string {
-  return rule.action.type === "run_script" ? "warning" : "secondary";
+function automationActionTone(rule: PersonaAutomationRuleDefinition): "success" | "warning" | "info" | "neutral" {
+  return rule.action.type === "run_script" ? "warning" : "info";
 }
 
 function resolveRuleEndpointInfo(rule: PersonaAutomationRuleDefinition): { icon: string; color: string } {
@@ -1651,12 +1653,9 @@ onBeforeUnmount(() => {
                   <div class="section-note">消息命中后会直接进入 Agent，不读取角色文件。</div>
                 </div>
               </div>
-              <div class="empty-state compact-empty">
-                <div>
-                  <strong>回复必须走 RabiRoute 回传 API</strong>
-                  <span>Agent 会看到来源、发送者、消息目标和 `/api/agent/send`，需要发回消息端的文本都应通过该 API 投递。</span>
-                </div>
-              </div>
+              <RrEmptyState compact icon="mdi-api"
+                title="回复必须走 RabiRoute 回传 API"
+                description="Agent 会看到来源、发送者、消息目标和 `/api/agent/send`，需要发回消息端的文本都应通过该 API 投递。" />
             </v-card>
           </div>
         </v-window-item>
@@ -1849,7 +1848,7 @@ onBeforeUnmount(() => {
                   </div>
                 </div>
 
-                <v-select v-if="linkedAutomationRoutes.length > 1" :model-value="automationRoute?.id"
+                <v-autocomplete v-if="linkedAutomationRoutes.length > 1" :model-value="automationRoute?.id"
                   :items="linkedAutomationRoutes" :item-title="configNameFor" item-value="id"
                   label="Route" density="compact" hide-details class="mb-3"
                   @update:model-value="value => automationRouteId = value || ''" />
@@ -1859,17 +1858,16 @@ onBeforeUnmount(() => {
                   :key="`${automationRoute.id}:${configurableAutomationEndpoint.value}`"
                   :gateway="automationRoute" :endpoint="configurableAutomationEndpoint.value"
                   :expanded="automationSettingsExpanded" auto-apply @route-saved="store.refreshLinkedRoutes" />
-                <div v-if="visibleAutomations.length === 0" class="empty-state">
-                  <span>{{ automations.length ? '此类型还没有规则' : '还没有消息规则' }}</span>
-                </div>
-                <div v-else class="automation-card-grid">
+                <RrEmptyState v-if="visibleAutomations.length === 0" compact icon="mdi-robot-outline"
+                  :title="automations.length ? '此类型还没有规则' : '还没有消息规则'" />
+                <TransitionGroup v-else name="rr-list" tag="div" class="automation-card-grid">
                   <button v-for="rule in visibleAutomations" :key="rule.id" type="button"
                     class="automation-card"
                     :class="{ disabled: !automationEnabled(rule), warning: automationDiagnostics(rule).length > 0 }"
                     :title="automationCardTooltip(rule)" @click="openAutomation(rule.id)">
                     <span class="automation-card-topline">
                       <strong data-no-i18n>{{ rule.name || rule.id }}</strong>
-                      <v-chip size="x-small" :prepend-icon="automationActionTypes[rule.action.type].icon" :color="automationActionColor(rule)" variant="tonal">{{ automationActionLabel(rule) }}</v-chip>
+                      <RrStatusBadge size="small" :label="automationActionLabel(rule)" :tone="automationActionTone(rule)" />
                     </span>
                     <span class="automation-card-bottomline">
                       <span class="automation-card-source">
@@ -1889,7 +1887,7 @@ onBeforeUnmount(() => {
                         class="automation-card-warning-icon" :title="automationDiagnostics(rule)[0]">mdi-alert-circle-outline</v-icon>
                     </span>
                   </button>
-                </div>
+                </TransitionGroup>
               </section>
             </div>
           </v-window-item>
@@ -2234,7 +2232,7 @@ onBeforeUnmount(() => {
 
                   <!-- 定时任务 (schedule) -->
                   <template v-else-if="selectedEndpoint === 'schedule'">
-                    <v-select
+                    <v-autocomplete
                       v-if="activeAutomation.action.type !== 'run_workflow'"
                       class="mt-2"
                       :model-value="activeAutomation.sourceRouteIds || []"
@@ -2249,9 +2247,9 @@ onBeforeUnmount(() => {
                       @update:model-value="value => patchAutomation({ sourceRouteIds: Array.isArray(value) ? value.map(String) : [] })"
                     >
                       <template #append-inner><AutomationParameterHelp text="留空时适用于角色的全部路线。可选择具体路线，限定任务在哪里运行。" /></template>
-                    </v-select>
+                    </v-autocomplete>
                     <div class="form-grid mt-2">
-                      <v-select
+                      <v-autocomplete
                         :model-value="activeScheduleTrigger?.schedule?.type || 'interval'"
                         :items="scheduleTypeOptions"
                         label="时间类型"
@@ -2260,7 +2258,7 @@ onBeforeUnmount(() => {
                         @update:model-value="value => setAutomationScheduleType(String(value || 'interval'))"
                       >
                         <template #append-inner><AutomationParameterHelp text="选择按间隔、每天定点或指定日期运行。" /></template>
-                      </v-select>
+                      </v-autocomplete>
                       <template v-if="activeScheduleTrigger?.schedule?.type === 'interval'">
                         <v-text-field
                           :model-value="activeScheduleTrigger?.schedule?.intervalSeconds || 900"
@@ -2412,7 +2410,7 @@ onBeforeUnmount(() => {
                         <template #label-end><AutomationParameterHelp text="限制该规则附带的近期消息条数。完整聊天记录仍会保留。" /></template>
                       </SpeechParameterSlider>
                     </div>
-                    <v-select
+                    <v-autocomplete
                       v-if="activeAutomation.trigger.type === 'schedule'"
                       class="mt-4"
                       :model-value="activeScheduleTrigger?.schedule?.skipWhenAgentBusy === undefined ? 'inherit' : activeScheduleTrigger.schedule.skipWhenAgentBusy ? 'skip' : 'deliver'"
@@ -2425,7 +2423,7 @@ onBeforeUnmount(() => {
                       @update:model-value="value => patchAutomationSchedule({ skipWhenAgentBusy: value === 'inherit' ? undefined : value === 'skip' })"
                     >
                       <template #append-inner><AutomationParameterHelp text="选择定时触发遇到 Agent 正在工作时按规则执行或跳过。" /></template>
-                    </v-select>
+                    </v-autocomplete>
                     <v-textarea
                       v-if="activeAutomation.trigger.type === 'schedule'"
                       class="mt-4"
@@ -2691,12 +2689,6 @@ onBeforeUnmount(() => {
 
 .automation-rule-layout-empty {
   grid-template-columns: minmax(0, 1fr);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .persona-page-window :deep(.v-window-item) {
-    transition: none !important;
-  }
 }
 
 .expression-layout {

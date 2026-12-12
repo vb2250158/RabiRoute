@@ -6,6 +6,8 @@ import { normalizePlanFollowup, type PlanFollowupSettings as FollowupSettings } 
 import type { AgentAdapterType } from "@shared/agentAdapterCapabilities";
 import { editPersonaAgentRule, personaAgentHookDraft, personaHookAgentOptions, type PersonaAgentRule as Rule } from "@shared/personaAgentHooks";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
+import RrEmptyState from "../../../../../ribiwebgui/src/components/ui/RrEmptyState.vue";
+import RrStatusBadge from "../../../../../ribiwebgui/src/components/ui/RrStatusBadge.vue";
 import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
 import { personaMessagesLocation } from "../persona/personaMessageRoutes";
 import { createAgentCompletionRule, createTtsCompletionRule } from "../persona/agentCompletionRules";
@@ -260,14 +262,14 @@ function saveRule(remove = false) {
           <v-btn color="secondary" variant="tonal" class="text-none" prepend-icon="mdi-plus" @click="openEditor()">新增 Agent 规则</v-btn>
         </div>
       </div>
-      <div v-if="!cards.length" class="empty-state"><span>还没有 Agent 规则</span></div>
-      <div v-else class="automation-card-grid agent-rule-grid">
+      <RrEmptyState v-if="!cards.length" compact icon="mdi-robot-outline" title="还没有 Agent 规则" />
+      <TransitionGroup v-else name="rr-list" tag="div" class="automation-card-grid agent-rule-grid">
         <button v-for="{ rule, errors, enabled } in cards" :key="`${rule.kind}:${rule.value.id}`" type="button"
           class="automation-card" :class="{ disabled: !enabled, warning: errors.length > 0 }"
           :title="errors[0] || ruleTitle(rule)" @click="openEditor(rule)">
           <span class="automation-card-topline">
             <strong :data-no-i18n="rule.value.name ? '' : undefined">{{ ruleTitle(rule) }}</strong>
-            <v-chip size="x-small" :color="rule.kind === 'followup' ? 'primary' : 'secondary'" variant="tonal">{{ ruleLabel(rule) }}</v-chip>
+            <RrStatusBadge size="small" :label="ruleLabel(rule)" :tone="rule.kind === 'followup' ? 'info' : 'neutral'" :dot="false" />
           </span>
           <span class="automation-card-bottomline">
             <span class="automation-card-source">
@@ -278,7 +280,7 @@ function saveRule(remove = false) {
               :title="errors[0]" icon="mdi-alert-circle-outline" />
           </span>
         </button>
-      </div>
+      </TransitionGroup>
     </section>
   </div>
 
@@ -319,7 +321,7 @@ function saveRule(remove = false) {
                 :agent-type="editorAgent.value" @update:rule="value => draft = { kind: 'delivery', value }" />
             </template>
             <template v-else>
-              <v-select :model-value="followupDevice" :items="followupDevices" label="触发设备" density="compact"
+              <v-autocomplete :model-value="followupDevice" :items="followupDevices" label="触发设备" density="compact"
                 variant="outlined" hide-details class="mb-4" @update:model-value="changeFollowupDevice" />
               <PlanFollowupSettings :key="draft.value.id" :rule="draft.value" :role-id="gateway.agentRoleId || ''"
                 @update:rule="value => draft = { kind: 'followup', value }" />

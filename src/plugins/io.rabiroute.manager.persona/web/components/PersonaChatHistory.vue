@@ -35,6 +35,9 @@ const loading = ref(false);
 const error = ref("");
 const listElement = ref<HTMLElement>();
 const virtualList = ref<{ scrollToIndex: (index: number) => void }>();
+const showLatestButton = ref(false);
+const freshEntryIds = ref(new Set<string>());
+let latestScrollTarget: HTMLElement | undefined;
 const expandedBodies = ref(new Set<string>());
 const gapCursor = ref<number | null>(null);
 let gapBoundaryId: string | undefined;
@@ -47,6 +50,38 @@ const grouping = computed(() => {
   return groupAdjacentMessages(props.conversation ? displayedEntries.value : [], entry => entry.id,
     (previous, next) => previous.id !== gapStartId && taskHistoryJoins(previous, next));
 });
+
+function updateLatestAffordance(): void {
+  const scroller = chatHistoryScroller(listElement.value);
+  if (!scroller) return;
+  showLatestButton.value = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight > 120;
+}
+
+function bindLatestAffordance(): void {
+  const scroller = chatHistoryScroller(listElement.value);
+  if (!scroller || scroller === latestScrollTarget) return;
+  latestScrollTarget?.removeEventListener("scroll", updateLatestAffordance);
+  latestScrollTarget = scroller;
+  scroller.addEventListener("scroll", updateLatestAffordance, { passive: true });
+}
+
+async function scrollToLatest(): Promise<void> {
+  const scroller = chatHistoryScroller(listElement.value);
+  virtualList.value?.scrollToIndex(displayedEntries.value.length - 1);
+  await nextTick();
+  const controller = new AbortController();
+  for (let frame = 0; frame < 12 && !controller.signal.aborted; frame++) {
+    if (!await waitForChatHistoryFrame(controller.signal)) break;
+    if (scroller) scroller.scrollTop = scroller.scrollHeight;
+  }
+  showLatestButton.value = false;
+}
+
+function clearFreshEntry(event: Event): void {
+  if ((event as AnimationEvent).animationName !== "rr-rise-in") return;
+  const id = (event.target as HTMLElement | null)?.dataset?.entryId;
+  if (id) freshEntryIds.value.delete(id);
+}
 
 async function load(older = false, resumeGap = false, newer = false, refreshMetadata = false): Promise<void> {
   if (request) { if (!older) pendingUpdate = true; return; }
@@ -87,6 +122,7 @@ async function load(older = false, resumeGap = false, newer = false, refreshMeta
       }
     }
     const added = page.entries.filter(entry => !known.has(entry.id));
+    if (!older) freshEntryIds.value = new Set(added.map(entry => entry.id));
     // Retain existing keyed nodes and the visible reading anchor during a prepend.
     const readingScroller = chatHistoryScroller(listElement.value);
     const viewport = chatHistoryViewport(readingScroller);
@@ -161,6 +197,8 @@ async function load(older = false, resumeGap = false, newer = false, refreshMeta
   } catch (cause) {
     if (!controller.signal.aborted) error.value = userFacingError(cause);
   } finally {
+    bindLatestAffordance();
+    updateLatestAffordance();
     if (request === controller) {
       request = undefined;
       loading.value = false;
@@ -206,7 +244,7 @@ watch(() => props.roleId, () => {
 }, { immediate: true });
 watch(() => props.version, () => { if (props.active !== false) void load(); });
 watch(() => props.active, active => { if (active) void load(); else { request?.abort(); pendingUpdate = false; detailsEntry.value = undefined; bodyRequest?.abort(); bodyRequest = undefined; bodyLoading.value = undefined; } });
-onBeforeUnmount(() => { bodyRequest?.abort(); pendingUpdate = false; request?.abort(); request = undefined; });
+onBeforeUnmount(() => { bodyRequest?.abort(); pendingUpdate = false; request?.abort(); request = undefined; latestScrollTarget?.removeEventListener("scroll", updateLatestAffordance); latestScrollTarget = undefined; });
 onDeactivated(()=>{detailsEntry.value=undefined;bodyRequest?.abort();request?.abort();pendingUpdate=false;});
 onActivated(()=>{if(entries.value.length&&props.active)void load();});
 </script>
@@ -241,7 +279,7 @@ onActivated(()=>{if(entries.value.length&&props.active)void load();});
       <div class="conversation-message-stack" :class="{'conversation-stack-active':conversation}">
       <div v-if="conversation&&!grouping.joinsPrevious.has(entry.id)" class="conversation-sender" :title="senderName(entry)" data-no-i18n>{{senderName(entry)}}<v-icon v-if="entry.deliveryStatus==='unconfirmed'" size="12" class="ml-1" :title="t('记录时尚未确认送达')">mdi-clock-outline</v-icon></div>
       <div :class="{'conversation-bubble-line':conversation}">
-      <article :key="entry.id" :data-entry-id="entry.id" class="chat-reply" :class="{'conversation-outgoing':conversation&&taskHistoryOutgoing(entry,taskKey)}">
+      <article :key="entry.id" :data-entry-id="entry.id" class="chat-reply" :class="{'conversation-outgoing':conversation&&taskHistoryOutgoing(entry,taskKey),'chat-reply--fresh':freshEntryIds.has(entry.id)}" @animationend="clearFreshEntry">
         <template v-if="!conversation"><div class="text-caption text-medium-emphasis mb-2">
           <time :datetime="entry.receivedAt">{{ new Date(entry.receivedAt).toLocaleString() }}</time>
           <div class="chat-task-row mt-1" :class="{'conversation-task-row':conversation}">
@@ -285,6 +323,7 @@ onActivated(()=>{if(entries.value.length&&props.active)void load();});
       </v-virtual-scroll>
     </div>
     <v-btn v-if="newerCursor !== null" variant="tonal" :disabled="loading" @click="load(false, false, true)">{{ t('加载较新的回复') }}</v-btn>
+    <v-btn v-if="showLatestButton" class="chat-history-latest" color="secondary" prepend-icon="mdi-arrow-down" @click="scrollToLatest">{{ t('回到最新消息') }}</v-btn>
     <v-dialog :model-value="Boolean(detailsEntry)" max-width="640" scrollable @update:model-value="value=>{if(!value)detailsEntry=undefined}"><v-card><v-card-title>{{t('消息详情')}}</v-card-title><v-card-text v-if="detailsEntry"><div class="text-caption text-medium-emphasis mb-2">
           <time :datetime="detailsEntry.receivedAt">{{ new Date(detailsEntry.receivedAt).toLocaleString() }}</time>
           <div class="chat-task-row mt-1" :class="{'conversation-task-row':conversation}">
@@ -323,6 +362,11 @@ onActivated(()=>{if(entries.value.length&&props.active)void load();});
 
 <style scoped>
 .chat-history-list { overflow-anchor: none; }
+.chat-history-latest { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); z-index: 6; }
+.chat-reply--fresh { animation: rr-rise-in var(--rr-duration-base) var(--rr-ease-out) backwards; }
+@keyframes rr-rise-in {
+  from { opacity: 0; transform: translateY(var(--rr-motion-distance)); }
+}
 .conversation-surface{border:0!important;border-radius:0!important;background:transparent!important;box-shadow:none!important;backdrop-filter:none!important;padding:0 18px 20px!important;overflow:visible!important;}
 .conversation-header{position:sticky;top:0;z-index:4;min-height:58px;background:rgb(var(--v-theme-background));padding:8px 0;border-bottom:1px solid rgba(var(--v-theme-on-surface),.08);}
 .conversation-surface .chat-reply{width:fit-content;max-width:88%;border:0;border-radius:10px;background:rgba(var(--v-theme-on-surface),.075);padding:10px 13px;}

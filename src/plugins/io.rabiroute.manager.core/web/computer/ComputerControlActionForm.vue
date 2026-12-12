@@ -36,10 +36,10 @@ function selectWindow(id: unknown) {
 watch([choices, action], () => { if (!choices.value.some(item => item.value === action.value)) action.value = choices.value[0]?.value || ""; invalid.clear(); value.value = (schemaDefault(schema.value) || {}) as Record<string, unknown>; }, { immediate: true });
 </script>
 <template><div class="computer-action-form">
-  <v-select v-if="choices.length > 1" v-model="action" :items="choices" :label="t('本次操作')" density="compact" :disabled="busy || disabled" hide-details />
+  <v-autocomplete v-if="choices.length > 1" v-model="action" :items="choices" :label="t('本次操作')" density="compact" :disabled="busy || disabled" hide-details />
   <template v-if="schema.properties?.windowId">
     <v-btn v-if="canListWindows" :disabled="busy" variant="text" @click="emit('submit', { action: 'windows.list' })">{{ t('按需查询窗口') }}</v-btn>
-    <v-select v-if="windowOptions.length" :model-value="value.windowId" :items="windowOptions" :label="t('目标窗口')" :disabled="busy || disabled" density="compact" @update:model-value="selectWindow" />
+    <v-autocomplete v-if="windowOptions.length" :model-value="value.windowId" :items="windowOptions" :label="t('目标窗口')" :disabled="busy || disabled" density="compact" @update:model-value="selectWindow" />
   </template>
   <ComputerControlSchemaFields :key="action" v-model="value" :schema="schema" :disabled="busy || disabled" @validity="(path, valid) => valid ? invalid.delete(path) : invalid.add(path)" />
   <v-btn :disabled="!action || disabled || !!invalid.size || !supported" :loading="busy" color="primary" variant="tonal" @click="emit('submit', { ...value, action })">{{ choices.find(item => item.value === action)?.title || t('执行操作') }}</v-btn>

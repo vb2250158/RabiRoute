@@ -111,7 +111,7 @@ async function save() {
           {{ previousBinding.sessionTitle || previousBinding.sessionId }}
         </p>
         <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-4">{{ error }}</v-alert>
-        <v-select v-model="provider" :items="adapters" :label="t('Agent 端')" :disabled="!revision || saving" />
+        <v-autocomplete v-model="provider" :items="adapters" :label="t('Agent 端')" :disabled="!revision || saving" />
         <v-text-field
           v-if="provider === 'dsh' && previousBinding?.baseUrl"
           :model-value="dshBaseUrl" :label="t('DSH 会话服务地址')" readonly

@@ -115,7 +115,7 @@ onBeforeUnmount(() => { disposed = true; identityRequest?.abort(); reset.dispose
     </v-alert>
     <v-progress-linear v-if="!ready" indeterminate class="mb-3" />
     <fieldset :disabled="!ready || busy" class="rabilink-fields">
-      <section v-show="section === 'instance'">
+      <section v-show="section === 'instance'" class="rr-panel-enter">
       <h2 class="section-title">本机实例</h2>
       <p class="section-note mb-3">配置这台电脑的身份。修改后使用顶部保存按钮应用。</p>
       <div class="form-grid">
@@ -132,7 +132,7 @@ onBeforeUnmount(() => { disposed = true; identityRequest?.abort(); reset.dispose
         </div>
       </div>
       </section>
-      <section v-show="section === 'connection'">
+      <section v-show="section === 'connection'" class="rr-panel-enter">
       <h2 class="section-title">RabiLink 服务器连接</h2>
       <p class="section-note">保存服务器地址后，登录同一账号的电脑会自动连接。</p>
       <v-switch v-model="draft.enabled" label="连接服务器" color="success" inset density="compact" hide-details />
@@ -145,7 +145,7 @@ onBeforeUnmount(() => { disposed = true; identityRequest?.abort(); reset.dispose
             <div class="form-grid">
               <v-text-field v-model="draft.token" label="旧版应用令牌" :placeholder="store.meta.rabiLinkRelay?.tokenConfigured ? '已保存，留空保持不变' : '用于已有应用连接'" type="password" autocomplete="new-password" density="compact" hide-details="auto" />
               <v-text-field v-model="draft.deviceId" label="本机连接标识" density="compact" hide-details="auto" />
-              <v-select v-model="draft.speechServiceMode" label="语音服务连接" :items="[{ title: 'Rabi 自动管理', value: 'managed' }, { title: '指定服务地址', value: 'configured' }]" density="compact" hide-details="auto" />
+              <v-autocomplete v-model="draft.speechServiceMode" label="语音服务连接" :items="[{ title: 'Rabi 自动管理', value: 'managed' }, { title: '指定服务地址', value: 'configured' }]" density="compact" hide-details="auto" />
               <v-text-field v-if="draft.speechServiceMode === 'configured'" v-model="draft.speechServiceUrl" label="语音服务地址（本机或远端）" density="compact" hide-details="auto" />
               <v-text-field v-model.number="claimWaitSeconds" label="领取任务等待（秒）" type="number" min="0" max="60" step="1" density="compact" hide-details="auto" />
               <v-text-field v-model.number="replyIdleSeconds" label="回复空闲超时（秒）" type="number" min="1" max="120" step="1" density="compact" hide-details="auto" />
@@ -154,7 +154,7 @@ onBeforeUnmount(() => { disposed = true; identityRequest?.abort(); reset.dispose
         </v-expansion-panel>
       </v-expansion-panels>
       </section>
-      <section v-show="section === 'models'">
+      <section v-show="section === 'models'" class="rr-panel-enter">
         <h2 class="section-title">模型服务</h2>
         <p class="section-note mb-3">让已授权设备使用这台电脑提供的模型。</p>
         <v-switch v-model="draft.provideModelServices" label="提供模型服务" color="success" inset density="compact" hide-details />
@@ -163,7 +163,7 @@ onBeforeUnmount(() => { disposed = true; identityRequest?.abort(); reset.dispose
           v-model:category-scope="draft.modelCategoryScope"
           :scope="draft.modelScope" :providing="draft.provideModelServices" />
       </section>
-      <section v-show="section === 'agent-delivery'">
+      <section v-show="section === 'agent-delivery'" class="rr-panel-enter">
         <h2 class="section-title mb-2">{{ translateText("Agent 间投递") }}</h2>
         <v-autocomplete :model-value="draft.agentDeliveryMode"
           :items="[{ title: translateText('插队引导'), value: 'steer' }, { title: translateText('排队发送'), value: 'queue' }]"
@@ -171,7 +171,7 @@ onBeforeUnmount(() => { disposed = true; identityRequest?.abort(); reset.dispose
           :hint="translateText('引导会尝试插入当前轮。排队会等当前轮结束。发送方可为单条消息指定方式。')" persistent-hint
           @update:model-value="value => { if (value === 'steer' || value === 'queue') draft.agentDeliveryMode = value }" />
       </section>
-      <section v-show="section === 'uploads'">
+      <section v-show="section === 'uploads'" class="rr-panel-enter">
         <h2 class="section-title mb-2">远端 Agent 上传</h2>
         <v-text-field v-model.number="draft.maxFileMiB" label="单文件上传上限（MiB）" type="number" min="1" :max="Math.floor(Number.MAX_SAFE_INTEGER / 1024 ** 2)" step="1" density="compact" hint="正整数 MiB，可高于 2048；保存后重启 RabiRoute 生效。实际发送仍取决于目标平台支持的文件大小。" persistent-hint />
       </section>

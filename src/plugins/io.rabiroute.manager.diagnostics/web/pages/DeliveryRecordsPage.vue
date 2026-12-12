@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from "vue";
+import { computed, defineAsyncComponent, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import type { AgentDeliveryRecord, AgentDeliveryRecordPage } from "@shared/agentDeliveryRecord";
 import type { AgentInstance } from "@shared/agentInstance";
@@ -11,6 +11,11 @@ import { DeliveryRecordReadError, deliveryRecordOwnerId, readDeliveryComputers, 
 import { deliveryRecordCopy, deliveryStateLabels } from "../deliveries/deliveryRecordCopy";
 import { deliveryComputerOptions, deliveryEndpointLabel, deliveryStatePresentation, deliveryTimeLabel } from "../deliveries/deliveryRecordPresentation";
 import { deliveryComputerPreview, deliveryFirstPageSize, deliveryRecordPreview } from "../deliveries/deliveryRecordPreview";
+
+// The plugin test fixture loads this source directly, so the primitives stay lazily imported.
+const RrEmptyState = defineAsyncComponent(() => import("../../../../../ribiwebgui/src/components/ui/RrEmptyState.vue"));
+const RrSkeleton = defineAsyncComponent(() => import("../../../../../ribiwebgui/src/components/ui/RrSkeleton.vue"));
+const RrStatusBadge = defineAsyncComponent(() => import("../../../../../ribiwebgui/src/components/ui/RrStatusBadge.vue"));
 
 const { locale } = useI18n();
 const props = defineProps<{ nodeId?: string }>();
@@ -56,6 +61,15 @@ const coverageText = computed(() => page.value?.coverage.message || (selectedNod
 const status = (value: string) => deliveryStatePresentation(value, locale.value);
 const recordStatus = (record: AgentDeliveryRecord) => record.managerCancelPending
   ? { label: copy.value.cancelPendingStatus, color: "warning" } : status(record.state);
+const statusTone = (color: string): "success" | "warning" | "error" | "info" | "neutral" => {
+  switch (color) {
+    case "success": return "success";
+    case "warning": return "warning";
+    case "error": return "error";
+    case "info": return "info";
+    default: return "neutral";
+  }
+};
 const endpoint = (value: AgentDeliveryRecord["source"]) => deliveryEndpointLabel(value, locale.value);
 const time = (value?: string) => deliveryTimeLabel(value, locale.value);
 const computerOptions = computed(() => deliveryComputerOptions(computers.value, locale.value, selectedNodeId.value));
@@ -339,12 +353,14 @@ onBeforeUnmount(deactivate);
         <span>{{ copy.refreshNote }}</span>
       </div>
       <v-alert v-if="error" type="error" variant="tonal" class="my-3" role="alert"><p v-if="selectedNodeId">{{ copy.unavailable }}</p>{{ error }}</v-alert>
-      <p v-if="loading && !page" role="status">{{ copy.loading }}</p>
-      <p v-else-if="page && !records.length && !error" class="delivery-empty">{{ copy.empty }}</p>
+      <div v-if="loading && !page" class="delivery-loading" role="status" :aria-label="copy.loading">
+        <RrSkeleton variant="list" :lines="4" />
+      </div>
+      <RrEmptyState v-else-if="page && !records.length && !error" icon="mdi-inbox-outline" :title="copy.empty" />
       <ul v-if="records.length" class="delivery-list" :aria-label="copy.title">
         <li v-for="record in records" :key="record.id" class="delivery-item">
           <div class="delivery-item-top">
-            <v-chip :color="recordStatus(record).color" size="small" variant="tonal">{{ recordStatus(record).label }}</v-chip>
+            <RrStatusBadge :label="recordStatus(record).label" :tone="statusTone(recordStatus(record).color)" size="small" />
             <time>{{ time(record.updatedAt || record.createdAt) }}</time>
             <v-btn size="small" variant="text" @click="showDetails(record)">{{ copy.details }}</v-btn>
           </div>
@@ -365,7 +381,7 @@ onBeforeUnmount(deactivate);
           <p v-if="detailLoading" role="status">{{ copy.detailLoading }}</p>
           <v-alert v-if="detailError" type="error" variant="tonal" role="alert">{{ detailError }}</v-alert>
           <template v-if="detail">
-            <v-chip :color="recordStatus(detail).color" variant="tonal" class="mb-3">{{ recordStatus(detail).label }}</v-chip>
+            <RrStatusBadge :label="recordStatus(detail).label" :tone="statusTone(recordStatus(detail).color)" class="mb-3" />
             <v-btn class="mb-3 ml-2" size="small" variant="text" prepend-icon="mdi-refresh" :loading="detailLoading" :disabled="Boolean(actionBusy) || detailLoading" @click="showDetails(detail, true)">{{ copy.refresh }}</v-btn>
             <v-alert v-if="detail.state === 'received'" type="success" variant="tonal" class="mb-3">{{ copy.receivedNote }}</v-alert>
             <v-alert v-if="detail.managerCancelPending" type="warning" variant="tonal" class="mb-3">{{ copy.managerCancelPendingNote }}</v-alert>
@@ -417,6 +433,6 @@ onBeforeUnmount(deactivate);
 .delivery-id { display: block; overflow-wrap: anywhere; opacity: .6; }
 .delivery-reason { margin: 8px 0; overflow-wrap: anywhere; }
 .delivery-receipt { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 12px; font-size: .8rem; }
-.delivery-empty { padding: 28px 0; text-align: center; opacity: .7; }
+.delivery-loading { margin: 12px 0; }
 @media (max-width: 680px) { .delivery-filters { grid-template-columns: 1fr; } .delivery-route, .delivery-detail-fields { grid-template-columns: 1fr; gap: 3px; } .delivery-route dd, .delivery-detail-fields dd { margin-bottom: 9px; } }
 </style>

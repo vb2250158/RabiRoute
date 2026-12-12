@@ -291,8 +291,8 @@ onBeforeUnmount(() => { stopDirectorySave(); stopLanSave(); });
         </div>
         <v-alert v-if="chatShortcutError" type="error" variant="tonal" density="compact" class="mb-3">{{ translateText('无法保存聊天快捷键。') }}</v-alert>
         <div class="form-grid">
-          <v-select :model-value="chatShortcuts.send" :items="chatComposerKeys.filter(key => key !== chatShortcuts.newline)" :label="translateText('发送快捷键')" density="compact" hide-details @update:model-value="updateChatShortcut('send', $event)" />
-          <v-select :model-value="chatShortcuts.newline" :items="chatComposerKeys.filter(key => key !== chatShortcuts.send)" :label="translateText('换行快捷键')" density="compact" hide-details @update:model-value="updateChatShortcut('newline', $event)" />
+          <v-autocomplete :model-value="chatShortcuts.send" :items="chatComposerKeys.filter(key => key !== chatShortcuts.newline)" :label="translateText('发送快捷键')" density="compact" hide-details @update:model-value="updateChatShortcut('send', $event)" />
+          <v-autocomplete :model-value="chatShortcuts.newline" :items="chatComposerKeys.filter(key => key !== chatShortcuts.send)" :label="translateText('换行快捷键')" density="compact" hide-details @update:model-value="updateChatShortcut('newline', $event)" />
         </div>
       </v-card>
     </section>

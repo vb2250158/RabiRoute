@@ -48,7 +48,7 @@ onBeforeUnmount(() => { version++; });
   <v-card v-if="gateway" class="app-card glass-card section-card my-4">
     <div class="section-title">关联角色</div>
     <div class="form-grid mt-3">
-      <v-select :model-value="gateway.agentRoleDeviceId || ''" :items="[{ title: '本机', value: '' }, ...devices.map(device => ({ title: device.name, value: device.deviceId }))]" label="角色来源 PC" @update:model-value="value => sourceChanged(String(value || ''))" />
+      <v-autocomplete :model-value="gateway.agentRoleDeviceId || ''" :items="[{ title: '本机', value: '' }, ...devices.map(device => ({ title: device.name, value: device.deviceId }))]" label="角色来源 PC" @update:model-value="value => sourceChanged(String(value || ''))" />
       <v-autocomplete :model-value="gateway.agentRoleId || ''" :items="options" label="绑定角色" :loading="loading" :disabled="(loading || !!error) && !catalog.length" @update:model-value="value => store.updateGatewayField('agentRoleId', String(value || ''))" />
       <v-text-field v-if="gateway.agentRoleId" :model-value="gateway.agentRoleFile || 'persona.md'" label="角色文件名" @update:model-value="value => store.updateGatewayField('agentRoleFile', String(value || 'persona.md'))" />
     </div>

@@ -616,7 +616,7 @@ onBeforeUnmount(() => {
       </div>
     </v-card>
     <v-card v-if="bubbleTabVisited" v-show="avatarTab === 'bubbles'" :id="`${tabId('bubbles')}-panel`" role="tabpanel" :aria-labelledby="tabId('bubbles')"
-      class="app-card glass-card section-card">
+      class="app-card glass-card section-card rr-panel-enter">
       <div class="section-title-row">
         <div>
           <h3 class="section-title">桌宠气泡</h3>
@@ -785,7 +785,7 @@ onBeforeUnmount(() => {
 }
 
 .virtual-avatar-display-controls {
-  transition: opacity 160ms ease, filter 160ms ease;
+  transition: opacity var(--rr-duration-fast) var(--rr-ease-out), filter var(--rr-duration-fast) var(--rr-ease-out);
 }
 
 .virtual-avatar-controls-disabled {

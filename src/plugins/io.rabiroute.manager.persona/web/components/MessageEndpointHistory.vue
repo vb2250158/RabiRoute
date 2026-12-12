@@ -12,6 +12,8 @@ import QqMessageDetails from './QqMessageDetails.vue';
 import QqImagePreview from './QqImagePreview.vue';
 import QqMessageContent from './QqMessageContent.vue';
 import QqReadNotice from './QqReadNotice.vue';
+import RrEmptyState from '../../../../../ribiwebgui/src/components/ui/RrEmptyState.vue';
+import RrSkeleton from '../../../../../ribiwebgui/src/components/ui/RrSkeleton.vue';
 import { qqTimeBreak, qqMessageTime } from '../../../../../ribiwebgui/src/qqChatLayout';
 import {qqNavigationRead} from '../../../../../ribiwebgui/src/qqPreviewQueue';
 import { endpointHistoryJoins, groupAdjacentMessages, historyPageForDisplay, mergeSavedHistoryWindow } from '../../../../../ribiwebgui/src/historyConversationPresentation';
@@ -207,9 +209,11 @@ onActivated(()=>{if(entries.value.length&&props.active)void load(false,true);});
     <v-alert v-if="partial" type="warning" variant="tonal" class="mb-3">{{ t('部分历史记录未覆盖，当前结果可能不完整。') }}</v-alert>
     <v-alert v-if="connectionLost" type="warning" variant="tonal" class="mb-3">{{ t('QQ 连接已断开，保留已加载的消息。') }}</v-alert>
     <div v-if="skippedCount" class="d-flex align-center ga-2 my-2 text-caption text-medium-emphasis" role="status"><v-icon icon="mdi-information-outline" size="16" /><span>{{ t(unreadablePage?'本页消息无法读取，历史记录可能不完整。':'部分消息无法读取，其他消息仍可查看。') }}</span></div>
-    <v-progress-linear v-if="loading" indeterminate :aria-label="t('正在读取消息记录')" />
+    <div v-if="loading && !entries.length" role="status" :aria-label="t('正在读取消息记录')">
+      <RrSkeleton variant="list" :lines="5" />
+    </div>
     <LoadOlderHistory v-if="cursor!==null&&(!nativeWindow||qqLive)" :active="active" :loading="loading" @load="load(true)" />
-    <v-alert v-if="showEmptyHistory" type="info" variant="tonal">{{ t('此渠道暂无消息记录。') }}</v-alert>
+    <RrEmptyState v-if="showEmptyHistory" compact icon="mdi-message-text-outline" :title="t('此渠道暂无消息记录。')" />
     <div ref="listElement" class="endpoint-history-list" :class="{'qq-history':bubble}" :aria-busy="loading" aria-live="polite">
       <template v-if="bubble">
         <div v-for="item in entries" :key="key(item)" class="endpoint-history-item"

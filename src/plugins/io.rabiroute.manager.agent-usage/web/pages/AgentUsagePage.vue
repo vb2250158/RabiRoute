@@ -4,10 +4,16 @@ import { translateText as t, useI18n } from "../../../../../ribiwebgui/src/i18n/
 import { previewAccessDenied, readPersistentPreview, writePersistentPreview } from "../../../../../ribiwebgui/src/readPreviewCache";
 import UsageTrendChart from "./UsageTrendChart.vue";
 import { createModelUsageReader, uniqueModelCalls, type ModelUsageResult } from "../model-service-usage";
+import RrDataTable from "../../../../../ribiwebgui/src/components/ui/RrDataTable.vue";
+import RrEmptyState from "../../../../../ribiwebgui/src/components/ui/RrEmptyState.vue";
+import RrSkeleton from "../../../../../ribiwebgui/src/components/ui/RrSkeleton.vue";
+import RrStatusBadge from "../../../../../ribiwebgui/src/components/ui/RrStatusBadge.vue";
 import {
   addCounts, downloadUsageCsv, emptyCounts, rangeLength, readDevices, readSnapshot, shiftDay, uncachedInput, UsageRequestError,
   type Counts, type DateRange, type UsageDevice, type UsageRow, type UsageSnapshot
 } from "../usage-client";
+
+type TableHeader = { key: string; title: string; align?: "start" | "center" | "end" };
 
 type DeviceResult = {
   device: UsageDevice;
@@ -44,9 +50,10 @@ let request: AbortController | undefined;
 let active = false;
 
 const deviceTitle = (device: UsageDevice) => device.name || device.hostname || (device.local ? t("本机") : device.instanceId || device.id);
-const labelModel = (model: string) => model || t("模型未记录");
+const labelModel = (model: unknown) => (typeof model === "string" && model) || t("模型未记录");
+const agentLabel = (agent: unknown) => t(typeof agent === "string" ? agent : "");
 const total = (counts: Counts) => counts.input + counts.output;
-const exact = (value: number) => new Intl.NumberFormat(locale.value).format(value);
+const exact = (value: unknown) => new Intl.NumberFormat(locale.value).format(Number(value));
 const compact = (value: number) => new Intl.NumberFormat(locale.value, { notation: "compact", maximumFractionDigits: 2 }).format(value);
 const clock = (value: string) => new Intl.DateTimeFormat(locale.value, { dateStyle: "short", timeStyle: "short", timeZone }).format(new Date(value));
 const dayCount = computed(() => rangeLength(range.value));
@@ -102,11 +109,44 @@ const hasGaps = computed(() => directoryError.value || results.value.some(result
   (result.modelUsage && (result.modelUsage.state !== "ready" || result.modelUsage.unreported > 0)) ||
   result.snapshot?.sources.some(source => source.state === "partial" || source.state === "unsupported")));
 
+const statusTone = (status: string): "success" | "warning" | "error" | "info" | "neutral" => {
+  switch (status) {
+    case "ready": return "success";
+    case "partial":
+    case "missing":
+    case "offline": return "warning";
+    case "unavailable": return "error";
+    case "collecting": return "info";
+    default: return "neutral";
+  }
+};
 const statusText = (status: string) => ({
   ready: t("已读取"), partial: t("已读取部分日志"), empty: t("没有用量记录"),
   missing: t("没有找到日志来源"), offline: t("当前离线"), unsupported: t("轻量节点未接入"),
   uninstalled: t("未安装采集模块"), unavailable: t("读取失败"), collecting: t("正在采集")
 })[status] ?? status;
+
+const usageRows = computed(() => visibleRows.value.map(([key, row]) => ({
+  key: `${key}-${row.deviceId}-${row.agent}-${row.model}`,
+  computer: row.computer,
+  agent: row.agent,
+  model: row.model,
+  total: total(row),
+  cached: row.cached,
+  uncached: uncachedInput(row),
+  output: row.output,
+  requests: row.requests
+})));
+const usageHeaders = computed<TableHeader[]>(() => [
+  { key: "computer", title: t("电脑") },
+  { key: "agent", title: t("Agent 或服务") },
+  { key: "model", title: t("模型") },
+  { key: "total", title: t("总 Token"), align: "end" },
+  { key: "cached", title: t("缓存输入"), align: "end" },
+  { key: "uncached", title: t("未命中缓存输入"), align: "end" },
+  { key: "output", title: t("输出 Token"), align: "end" },
+  { key: "requests", title: t("请求"), align: "end" }
+]);
 
 watch([deviceFilter, agentFilter, modelFilter, chosenDay, range], () => { page.value = 1; });
 watch(pageCount, count => { page.value = Math.min(page.value, count); });
@@ -259,7 +299,9 @@ onBeforeUnmount(deactivate);
       </div>
     </section>
 
-    <v-progress-linear v-if="collecting" indeterminate color="primary" :aria-label="t('正在读取电脑和日志')" />
+    <div v-if="collecting" class="usage-skeleton" role="status" :aria-label="t('正在读取电脑和日志')">
+      <RrSkeleton variant="cards" :lines="4" />
+    </div>
     <div v-if="hasGaps" class="usage-note" role="status">
       {{ t("有设备或日志来源未覆盖，当前只显示已读取的用量。") }}
       <v-btn size="small" variant="text" @click="coverageOpen = true">{{ t("采集覆盖") }}</v-btn>
@@ -284,7 +326,12 @@ onBeforeUnmount(deactivate);
         <h2>{{ t("每日用量") }}</h2>
         <v-btn v-if="chosenDay" variant="text" size="small" @click="chosenDay = ''">{{ chosenDay }} · {{ t("查看全天") }}</v-btn>
       </header>
-      <p v-if="!filtered.length" class="usage-note">{{ t(collecting ? "正在读取电脑和日志" : "暂无匹配用量") }}</p>
+      <RrEmptyState
+        v-if="!filtered.length"
+        compact
+        :icon="collecting ? 'mdi-access-point-network-outline' : 'mdi-chart-arc'"
+        :title="t(collecting ? '正在读取电脑和日志' : '暂无匹配用量')"
+      />
       <UsageTrendChart v-else :days="chart" :selected="chosenDay"
         @select="day => chosenDay = chosenDay === day ? '' : day" />
     </section>
@@ -296,17 +343,22 @@ onBeforeUnmount(deactivate);
           {{ t("导出 CSV") }}
         </v-btn>
       </header>
-      <p v-if="!detailRows.length" class="usage-note">{{ t(collecting ? "正在读取电脑和日志" : "暂无匹配用量") }}</p>
+      <RrEmptyState
+        v-if="!detailRows.length"
+        compact
+        :icon="collecting ? 'mdi-access-point-network-outline' : 'mdi-table-off'"
+        :title="t(collecting ? '正在读取电脑和日志' : '暂无匹配用量')"
+      />
       <div v-else class="table-scroll">
-        <table class="usage-table">
-          <thead><tr><th>{{ t("电脑") }}</th><th>{{ t("Agent 或服务") }}</th><th>{{ t("模型") }}</th><th>{{ t("总 Token") }}</th>
-            <th>{{ t("缓存输入") }}</th><th>{{ t("未命中缓存输入") }}</th><th>{{ t("输出 Token") }}</th><th>{{ t("请求") }}</th></tr></thead>
-          <tbody><tr v-for="[key, row] in visibleRows" :key="key">
-            <td>{{ row.computer }}</td><td>{{ t(row.agent) }}</td><td>{{ labelModel(row.model) }}</td>
-            <td><strong>{{ exact(total(row)) }}</strong></td><td>{{ exact(row.cached) }}</td>
-            <td>{{ exact(uncachedInput(row)) }}</td><td>{{ exact(row.output) }}</td><td>{{ exact(row.requests) }}</td>
-          </tr></tbody>
-        </table>
+        <RrDataTable :headers="usageHeaders" :items="usageRows" row-key="key">
+          <template #cell-agent="{ value }">{{ agentLabel(value) }}</template>
+          <template #cell-model="{ value }">{{ labelModel(value) }}</template>
+          <template #cell-total="{ value }"><strong>{{ exact(value) }}</strong></template>
+          <template #cell-cached="{ value }">{{ exact(value) }}</template>
+          <template #cell-uncached="{ value }">{{ exact(value) }}</template>
+          <template #cell-output="{ value }">{{ exact(value) }}</template>
+          <template #cell-requests="{ value }">{{ exact(value) }}</template>
+        </RrDataTable>
       </div>
       <div v-if="pageCount > 1" class="usage-pagination">
         <v-btn icon="mdi-chevron-left" size="small" variant="text" :aria-label="t('上一页')" :disabled="page === 1" @click="page--" />
@@ -323,7 +375,7 @@ onBeforeUnmount(deactivate);
           <strong>{{ deviceTitle(result.device) }}</strong>
           <small v-if="result.snapshot?.indexedAt">{{ clock(result.snapshot.indexedAt) }}</small>
         </div>
-        <span>{{ statusText(result.state) }}</span>
+        <RrStatusBadge size="small" :label="statusText(result.state)" :tone="statusTone(result.state)" />
         <ul v-if="result.snapshot?.sources.length || result.modelUsage" class="coverage-sources">
           <li v-if="result.modelUsage">
             <span>{{ t("Rabi 模型服务") }}</span> <span>{{ statusText(result.modelUsage.state) }}</span>
@@ -361,11 +413,9 @@ onBeforeUnmount(deactivate);
 .metric-primary { border-color: rgb(var(--v-theme-primary)); }
 .section-title h2 { margin: 0; font-size: 1.05rem; font-weight: 650; }
 .table-scroll { overflow-x: auto; }
+.table-scroll :deep(.rr-table__table) { min-width: 760px; }
 .usage-note { margin: 6px 0; }
-.usage-table { width: 100%; min-width: 760px; border-collapse: collapse; margin-top: 12px; font-variant-numeric: tabular-nums; }
-.usage-table th, .usage-table td { text-align: left; border-bottom: 1px solid var(--rr-border); padding: 10px 8px; }
-.usage-table th { color: var(--rr-muted); font-size: .82rem; white-space: nowrap; }
-.usage-table td:nth-child(n+4), .usage-table th:nth-child(n+4) { text-align: right; white-space: nowrap; }
+.usage-skeleton { margin: 4px 0; }
 .usage-pagination { display: flex; justify-content: end; align-items: center; gap: 8px; margin-top: 8px; }
 .usage-coverage summary { cursor: pointer; }
 .coverage-row { display: flex; gap: 8px 16px; align-items: baseline; flex-wrap: wrap; padding: 12px 0 0; }

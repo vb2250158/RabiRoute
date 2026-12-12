@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { translateText } from "../../../../../ribiwebgui/src/i18n/index";
+import RrEmptyState from "../../../../../ribiwebgui/src/components/ui/RrEmptyState.vue";
+import RrStatusBadge from "../../../../../ribiwebgui/src/components/ui/RrStatusBadge.vue";
 import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
 import { playbackOutputLabel } from "../speech/playbackPresentation";
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
@@ -67,6 +69,12 @@ const retainedAsrRecords = ref<Record<string, SpeechRecord>>({});
 const audioEventsHaveMore = ref(false);
 const audioTranscriptsHaveMore = ref(false);
 const serviceEnabled = computed(() => status.value?.state === "online");
+const runtimeStatusTone = computed<"success" | "warning" | "error" | "info" | "neutral">(() => {
+  if (!status.value) return requestError.value || speech.error ? "warning" : "neutral";
+  if (status.value.state === "online") return "success";
+  if (status.value.state === "invalid") return "error";
+  return "warning";
+});
 const runtimeStatusLabel = computed(() => {
   if (!status.value) {
     return !loading.value && (requestError.value || speech.error) ? "状态未知" : "检查中";
@@ -211,16 +219,16 @@ function audioEventTime(value: number): string {
   return new Date(value * 1000).toLocaleTimeString("zh-CN", { hour12: false });
 }
 
-function audioEventDirection(event: SpeechAudioStreamEvent): { label: string; color: string; icon: string } {
-  if (event.direction === "inbound") return { label: "接收", color: "success", icon: "mdi-arrow-down-bold" };
-  if (event.direction === "outbound") return { label: "发送", color: "info", icon: "mdi-arrow-up-bold" };
-  if (event.direction === "receipt") return { label: "回执", color: "secondary", icon: "mdi-check-circle-outline" };
+function audioEventDirection(event: SpeechAudioStreamEvent): { label: string; tone: "success" | "warning" | "error" | "info" | "neutral"; icon: string } {
+  if (event.direction === "inbound") return { label: "接收", tone: "success", icon: "mdi-arrow-down-bold" };
+  if (event.direction === "outbound") return { label: "发送", tone: "info", icon: "mdi-arrow-up-bold" };
+  if (event.direction === "receipt") return { label: "回执", tone: "neutral", icon: "mdi-check-circle-outline" };
   if (event.direction === "pipeline") return {
     label: event.stage === "vad" ? "切句" : event.stage === "asr" ? "识别" : event.stage === "route" ? "投递" : "处理",
-    color: event.level === "error" ? "error" : event.level === "warning" ? "warning" : "info",
+    tone: event.level === "error" ? "error" : event.level === "warning" ? "warning" : "info",
     icon: event.stage === "asr" ? "mdi-waveform" : event.stage === "route" ? "mdi-transit-connection-variant" : "mdi-tune-vertical"
   };
-  return { label: "状态", color: "info", icon: "mdi-swap-horizontal" };
+  return { label: "状态", tone: "info", icon: "mdi-swap-horizontal" };
 }
 
 function mergeAudioEvents(events: SpeechAudioStreamEvent[], append = false): void {
@@ -549,7 +557,7 @@ onBeforeUnmount(() => {
         <p class="section-note">查看引擎状态、音频流、播放队列和历史记录。</p>
       </div>
       <div class="page-actions">
-        <v-chip size="small" role="status">{{ runtimeStatusLabel }}</v-chip>
+        <RrStatusBadge size="small" role="status" :label="runtimeStatusLabel" :tone="runtimeStatusTone" />
         <v-btn color="secondary" variant="tonal" prepend-icon="mdi-chart-box-outline" href="reports/rabispeech-model-benchmark.html" target="_blank">目标测试机报告</v-btn>
         <v-btn icon="mdi-refresh" variant="text" :loading="loading" aria-label="刷新语音服务状态" @click="refreshStatus" />
       </div>
@@ -573,7 +581,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <div class="speech-audio-stream-controls">
-        <v-select
+        <v-autocomplete
           :model-value="selectedAudioStream"
           :items="audioStreamOptions"
           item-title="title"
@@ -607,9 +615,7 @@ onBeforeUnmount(() => {
             <span v-else>本机音频不经过远端客户端传输。</span>
           </div>
           <div class="speech-audio-log-actions">
-            <v-chip size="small" :color="audioStream?.selectedOnline ? 'success' : 'warning'" variant="tonal">
-              {{ audioStream?.source === "unavailable" ? "请重新选择音频设备" : audioStream?.selectedOnline ? "通道在线" : "所选设备离线" }}
-            </v-chip>
+            <RrStatusBadge size="small" :label="audioStream?.source === 'unavailable' ? '请重新选择音频设备' : audioStream?.selectedOnline ? '通道在线' : '所选设备离线'" :tone="audioStream?.selectedOnline ? 'success' : 'warning'" />
             <v-btn
               size="small"
               variant="text"
@@ -644,14 +650,7 @@ onBeforeUnmount(() => {
             <div v-if="selectedAudioStreamEvents.length" class="speech-audio-log-rows">
               <div v-for="event in selectedAudioStreamEvents" :key="event.sequence" class="speech-audio-log-row">
                 <time>{{ audioEventTime(event.time) }}</time>
-                <v-chip
-                  size="x-small"
-                  :color="audioEventDirection(event).color"
-                  variant="tonal"
-                  :prepend-icon="audioEventDirection(event).icon"
-                >
-                  {{ audioEventDirection(event).label }}
-                </v-chip>
+                <RrStatusBadge size="small" :label="audioEventDirection(event).label" :tone="audioEventDirection(event).tone" />
                 <span>{{ event.message || event.kind }}</span>
                 <code>
                   <template v-if="event.bytes">{{ audioBytesLabel(event.bytes) }}</template>
@@ -671,10 +670,13 @@ onBeforeUnmount(() => {
                 加载更早的收发与处理日志
               </v-btn>
             </div>
-            <div v-else class="speech-audio-log-empty">
-              <v-icon>mdi-text-box-search-outline</v-icon>
-              <span>{{ selectedAudioStreamClient ? "等待这台设备产生新的连接、PCM 接收、音频发送或播放回执。" : "选择远端设备后显示该设备的收发事件。" }}</span>
-            </div>
+            <RrEmptyState
+              v-else
+              class="speech-audio-log-empty"
+              compact
+              icon="mdi-text-box-search-outline"
+              :title="selectedAudioStreamClient ? '等待这台设备产生新的连接、PCM 接收、音频发送或播放回执。' : '选择远端设备后显示该设备的收发事件。'"
+            />
             <div v-if="selectedAudioStreamClient?.messageAdapterType === 'rabilink'" class="section-note">
               RabiLink 手机的麦克风 PCM 在这里记录为“接收”；Agent 角色 TTS 使用独立 Relay 下行与终端播放回执，不会把本机播放误记成远端“发送成功”。
             </div>
@@ -698,7 +700,7 @@ onBeforeUnmount(() => {
                 <article v-for="record in selectedDeviceTranscripts" :key="record.id">
                   <div class="speech-device-transcript-meta">
                     <time>{{ transcriptTime(record) }}</time>
-                    <v-chip size="x-small" color="info" variant="tonal">{{ transcriptSpeaker(record) }}</v-chip>
+                    <RrStatusBadge size="small" :label="transcriptSpeaker(record)" tone="info" />
                     <span>{{ record.provider || "ASR" }}/{{ record.model || "默认模型" }}</span>
                     <span>{{ deliverySummary(record.id) }}</span>
                   </div>
@@ -725,10 +727,13 @@ onBeforeUnmount(() => {
                   加载更早的公共转写
                 </v-btn>
               </div>
-              <div v-else class="speech-audio-log-empty">
-                <v-icon>mdi-waveform</v-icon>
-                <span>当前稳定设备还没有有效公共转写；收到 PCM 不代表已经越过 VAD/ASR 阈值。</span>
-              </div>
+              <RrEmptyState
+                v-else
+                class="speech-audio-log-empty"
+                compact
+                icon="mdi-waveform"
+                title="当前稳定设备还没有有效公共转写；收到 PCM 不代表已经越过 VAD/ASR 阈值。"
+              />
               <details v-if="unlinkedRabiTranscripts.length" class="speech-unlinked-transcripts">
                 <summary>另有 {{ unlinkedRabiTranscripts.length }} 条旧设备或其他 RabiLink 设备转写</summary>
                 <div v-for="record in unlinkedRabiTranscripts" :key="record.id">
@@ -782,7 +787,7 @@ onBeforeUnmount(() => {
         <v-tab value="asr" prepend-icon="mdi-waveform">ASR 语音识别</v-tab>
       </v-tabs>
     </v-card>
-    <v-card class="app-card glass-card speech-workbench">
+    <v-card :key="activeKind" class="app-card glass-card speech-workbench rr-panel-enter">
       <div class="speech-panel-head">
         <div>
           <div class="speech-eyebrow">{{ activeKind === "tts" ? "TEXT TO SPEECH" : "AUTOMATIC SPEECH RECOGNITION" }}</div>
@@ -805,7 +810,7 @@ onBeforeUnmount(() => {
               <h3>{{ providerName(provider) }}</h3>
               <div class="section-note">provider: {{ provider.id }}</div>
             </div>
-            <v-chip size="small" :color="provider.enabled ? 'success' : 'grey'" :variant="provider.enabled ? 'tonal' : 'outlined'">{{ provider.enabled ? "已启用" : "已关闭" }}</v-chip>
+            <RrStatusBadge size="small" :label="provider.enabled ? '已启用' : '已关闭'" :tone="provider.enabled ? 'success' : 'neutral'" />
           </div>
           <dl class="speech-facts">
             <div><dt>当前模型</dt><dd>{{ providerModel(provider) }}</dd></div>
@@ -869,7 +874,7 @@ onBeforeUnmount(() => {
 .speech-audio-log-row time { color: var(--rr-muted-faint); font-variant-numeric: tabular-nums; font-size: 11px; }
 .speech-audio-log-row > span { min-width: 0; color: var(--rr-text); font-size: 12px; overflow-wrap: anywhere; }
 .speech-audio-log-row code { color: var(--rr-muted); font-size: 11px; text-align: right; white-space: normal; }
-.speech-audio-log-empty { display: flex; align-items: center; gap: 9px; min-height: 46px; padding: 10px 12px; border: 1px dashed var(--rr-border-strong); border-radius: 12px; color: var(--rr-muted-faint); font-size: 12px; }
+.speech-audio-log-empty { min-height: 92px; align-content: center; }
 .speech-pipeline-summary { display: flex; flex-wrap: wrap; gap: 8px; }
 .speech-pipeline-summary span { padding: 6px 9px; border-radius: 999px; color: var(--rr-muted); background: var(--rr-accent-surface); font-size: 11px; }
 .speech-pipeline-summary b { color: var(--rr-accent-text); font-size: 13px; }

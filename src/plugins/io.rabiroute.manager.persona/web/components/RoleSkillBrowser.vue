@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import { useI18n } from '../../../../../ribiwebgui/src/i18n/index';
+import RrEmptyState from '../../../../../ribiwebgui/src/components/ui/RrEmptyState.vue';
+import RrSkeleton from '../../../../../ribiwebgui/src/components/ui/RrSkeleton.vue';
 import { renderMarkdownPreview } from '../../../../../ribiwebgui/src/markdownPreview';
 import { createRoleSkillBrowser, type RoleSkill, type RoleSkillState } from '../../../../../ribiwebgui/src/roleSkillClient';
 import { usePersonaService } from '../persona/personaServiceClient';
@@ -60,11 +62,13 @@ onBeforeUnmount(browser.dispose);
       </div>
     </div>
     <v-alert v-if="!roleId" type="warning" variant="tonal">{{ label('请先选择角色。', 'Select a role first.') }}</v-alert>
-    <v-progress-linear v-else-if="state.loading" indeterminate :aria-label="label('正在读取技能目录', 'Loading skills')" />
+    <div v-else-if="state.loading" role="status" :aria-label="label('正在读取技能目录', 'Loading skills')">
+      <RrSkeleton variant="cards" :lines="3" />
+    </div>
     <v-alert v-else-if="state.error" type="error" variant="tonal" role="alert">{{ label('技能读取失败，请刷新重试。', 'Could not load skills. Refresh to retry.') }}</v-alert>
-    <p v-else-if="!state.items.length" class="skill-empty">{{ label('这个角色还没有保存技能。', 'This role has no saved skills.') }}</p>
-    <p v-else-if="!matches.length" class="skill-empty">{{ label('没有找到匹配的技能。', 'No matching skills.') }}</p>
-    <ul v-else class="skill-grid">
+    <RrEmptyState v-else-if="!state.items.length" compact icon="mdi-school-outline" :title="label('这个角色还没有保存技能。', 'This role has no saved skills.')" />
+    <RrEmptyState v-else-if="!matches.length" compact icon="mdi-magnify" :title="label('没有找到匹配的技能。', 'No matching skills.')" />
+    <TransitionGroup v-else name="rr-list" tag="ul" class="skill-grid">
       <li v-for="item in matches" :key="item.id">
         <button type="button" class="skill-card" @click="openDetail(item)">
           <span class="skill-card-heading">
@@ -79,7 +83,7 @@ onBeforeUnmount(browser.dispose);
           </span>
         </button>
       </li>
-    </ul>
+    </TransitionGroup>
 
     <v-dialog v-model="detailOpen" scrollable max-width="900" :aria-label="detailTitle">
       <v-card v-if="selected">
@@ -89,7 +93,9 @@ onBeforeUnmount(browser.dispose);
         </v-card-title>
         <v-divider />
         <v-card-text class="skill-dialog-content">
-          <v-progress-linear v-if="state.detailLoading" indeterminate :aria-label="label('正在读取技能正文', 'Loading skill details')" />
+          <div v-if="state.detailLoading" role="status" :aria-label="label('正在读取技能正文', 'Loading skill details')">
+            <RrSkeleton variant="text" :lines="4" />
+          </div>
           <v-alert v-else-if="state.detailError" type="error" variant="tonal">
             {{ label('技能正文读取失败。', 'Could not load the skill details.') }}
             <v-btn size="small" variant="text" @click="browser.select(selected.id)">{{ label('重试', 'Retry') }}</v-btn>

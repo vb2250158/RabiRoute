@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { statusTone } from "../../speech/statusTone";
+import RrStatusBadge from "../../../../../ribiwebgui/src/components/ui/RrStatusBadge.vue";
+
 type SpeechStatusContext = Readonly<{
   computerName: string;
   status?: {
@@ -24,7 +27,7 @@ defineProps<{ context: SpeechStatusContext }>();
       <div class="stat-label">RabiSpeech</div>
       <div class="speech-stat-line">
         <div class="stat-value speech-stat-value">{{ context.stateLabel }}</div>
-        <v-chip size="small" :color="context.stateColor" variant="tonal">{{ context.status ? context.stateLabel : "检查中" }}</v-chip>
+        <RrStatusBadge size="small" :label="context.status ? context.stateLabel : '检查中'" :tone="statusTone(context.stateColor)" />
       </div>
       <div class="stat-note">{{ context.status?.latencyMs != null ? `${context.status.latencyMs} ms 状态检查` : "等待本机服务" }}</div>
     </v-card>

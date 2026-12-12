@@ -82,12 +82,12 @@ function testRules(): void {
     <v-card>
       <v-card-title>试算消息规则</v-card-title>
       <v-card-text>
-        <v-select v-model="routeId" :items="routes" :item-title="configNameFor" item-value="id" label="来源路线" density="compact" >
+        <v-autocomplete v-model="routeId" :items="routes" :item-title="configNameFor" item-value="id" label="来源路线" density="compact" >
           <template #append-inner><AutomationParameterHelp text="模拟此路线收到一条消息。限定了来源路线的规则会核对此选项。" /></template>
-        </v-select>
-        <v-select v-model="kind" :items="scenes" label="触发场景" density="compact" >
+        </v-autocomplete>
+        <v-autocomplete v-model="kind" :items="scenes" label="触发场景" density="compact" >
           <template #append-inner><AutomationParameterHelp text="选择消息在平台上发生的场景，如私聊、群聊或被提及。" /></template>
-        </v-select>
+        </v-autocomplete>
         <v-textarea v-model="text" label="示例消息" rows="2" auto-grow >
           <template #append-inner><AutomationParameterHelp text="使用输入内容计算规则结果。试算不发送消息。" /></template>
         </v-textarea>

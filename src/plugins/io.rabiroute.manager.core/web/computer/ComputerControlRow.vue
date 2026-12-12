@@ -486,7 +486,7 @@ onBeforeUnmount(() => { disposed = true; ++readRevision; ++actionRevision; readC
 .computer-feature { min-width: 0; }
 .computer-feature > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 10px; padding: 12px 0; border-radius: 8px; }
 .computer-feature > summary::-webkit-details-marker { display: none; }
-.computer-feature > summary::after { content: ""; width: 7px; height: 7px; margin-inline-start: 2px; border-right: 1.5px solid var(--rr-muted); border-bottom: 1.5px solid var(--rr-muted); transform: rotate(45deg); transition: transform .15s ease; flex: none; }
+.computer-feature > summary::after { content: ""; width: 7px; height: 7px; margin-inline-start: 2px; border-right: 1.5px solid var(--rr-muted); border-bottom: 1.5px solid var(--rr-muted); transform: rotate(45deg); transition: transform var(--rr-duration-fast) var(--rr-ease-out); flex: none; }
 .computer-feature[open] > summary::after { transform: rotate(-135deg); }
 .computer-feature > summary:focus-visible { outline: 2px solid var(--rr-accent-strong); outline-offset: 3px; }
 .computer-feature h4 { font-size: .95rem; font-weight: 500; flex: 1; margin: 0; min-width: 0; }

@@ -71,7 +71,7 @@ watch([selectedModules, selectedPlugins], () => { logList.value?.scrollTo(0, 0);
       <h1 class="page-title">日志诊断</h1>
     </div>
     <DiagnosticsTabs :active-tab="activeTab" class="mb-4" />
-    <v-card v-if="activeTab === 'runtime'" class="app-card runtime-card">
+    <v-card v-if="activeTab === 'runtime'" class="app-card runtime-card rr-panel-enter">
       <div class="runtime-toolbar">
         <div>
           <div class="section-title">最近日志</div>
@@ -151,7 +151,7 @@ watch([selectedModules, selectedPlugins], () => { logList.value?.scrollTo(0, 0);
       </RrEmptyState>
       <RrEmptyState v-else icon="mdi-text-box-outline" :title="t('暂无日志')" />
     </v-card>
-    <AgentCallHistoryTab v-else-if="activeTab === 'calls'" />
+    <AgentCallHistoryTab v-else-if="activeTab === 'calls'" class="rr-panel-enter" />
     <KeepAlive>
       <TrustedWebRendererHost v-if="activeTab === 'performance'" :renderers="performanceRenderers" :context="performanceContext" />
     </KeepAlive>

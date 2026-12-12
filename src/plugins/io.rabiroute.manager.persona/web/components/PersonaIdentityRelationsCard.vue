@@ -1,5 +1,10 @@
 <script setup lang="ts">
 import { translateText } from "../../../../../ribiwebgui/src/i18n/index";
+import { confirmDialog } from "../../../../../ribiwebgui/src/components/ui/confirmDialog";
+import RrDangerZone from "../../../../../ribiwebgui/src/components/ui/RrDangerZone.vue";
+import RrEmptyState from "../../../../../ribiwebgui/src/components/ui/RrEmptyState.vue";
+import RrSkeleton from "../../../../../ribiwebgui/src/components/ui/RrSkeleton.vue";
+import RrStatusBadge from "../../../../../ribiwebgui/src/components/ui/RrStatusBadge.vue";
 import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
 import { computed, ref, watch } from "vue";
 import {
@@ -350,8 +355,11 @@ function isAwaitingParticipant(item: IdentityParticipant): boolean {
   return !item.conflicted && item.status === "candidate" && item.kind === "unknown" && awaitingParticipantIds.value.has(item.id);
 }
 
-function statusColor(value: IdentityRelationStatus): string | undefined {
-  return ({ candidate: "warning", confirmed: "success", corrected: "secondary", retired: undefined })[value];
+function statusTone(value: IdentityRelationStatus): "success" | "warning" | "info" | "neutral" {
+  const tones: Record<IdentityRelationStatus, "success" | "warning" | "info" | "neutral"> = {
+    candidate: "warning", confirmed: "success", corrected: "info", retired: "neutral"
+  };
+  return tones[value];
 }
 
 function participantName(id: string): string {
@@ -541,8 +549,13 @@ function relationScopeSummary(item: IdentityRelationCard): string {
   return parts.length ? `适用于 ${parts.join("、")}` : "未限制适用范围";
 }
 
-function unlinkVoiceFromWorkspace(identity: PersonaVoiceIdentity): void {
-  if (!window.confirm(translateText(`解除声纹 ${compactIdentifier(identity.voiceprintId)} 与当前身份的关联吗？`))) return;
+async function unlinkVoiceFromWorkspace(identity: PersonaVoiceIdentity): Promise<void> {
+  const accepted = await confirmDialog({
+    title: translateText("解除声纹关联"),
+    message: translateText(`解除声纹 ${compactIdentifier(identity.voiceprintId)} 与当前身份的关联吗？`),
+    tone: "danger"
+  });
+  if (!accepted) return;
   emit("unlinkVoice", identity);
 }
 
@@ -666,10 +679,15 @@ function openParticipantReference(participantId: string): void {
   openParticipant(item);
 }
 
-function requestCloseIdentityWorkspace(): void {
+async function requestCloseIdentityWorkspace(): Promise<void> {
   const hasUncommittedEditor = workspaceAccountEditorOpen.value || workspaceRelationEditorOpen.value;
-  if ((identityParticipantDirty.value || hasUncommittedEditor)
-    && !window.confirm(translateText("当前身份还有未保存的修改，仍然关闭吗？"))) return;
+  if (identityParticipantDirty.value || hasUncommittedEditor) {
+    const accepted = await confirmDialog({
+      title: translateText("放弃未保存的修改"),
+      message: translateText("当前身份还有未保存的修改，仍然关闭吗？")
+    });
+    if (!accepted) return;
+  }
   identityWorkspaceDialog.value = false;
   activeIdentityParticipantId.value = "";
   identityParticipantBaseline.value = "";
@@ -896,9 +914,9 @@ watch(unidentifiedChannels, channels => {
         <div class="section-note">先看已经知道谁是谁，再处理仍不认识的消息端账号。身份记录不会自动带来项目归属、委托或执行权限。</div>
       </div>
       <div class="identity-relations-toolbar">
-        <v-chip color="success" variant="tonal">{{ recognizedParticipants.length }} 位已识别</v-chip>
-        <v-chip :color="totalUnidentifiedCount ? 'warning' : undefined" variant="tonal">{{ totalUnidentifiedCount }} 个待识别账号</v-chip>
-        <v-chip v-if="conflictCount" color="warning" variant="tonal">{{ conflictCount }} 个冲突</v-chip>
+        <RrStatusBadge :label="`${recognizedParticipants.length} 位已识别`" tone="success" size="small" />
+        <RrStatusBadge :label="`${totalUnidentifiedCount} 个待识别账号`" :tone="totalUnidentifiedCount ? 'warning' : 'neutral'" size="small" />
+        <RrStatusBadge v-if="conflictCount" :label="`${conflictCount} 个冲突`" tone="warning" size="small" />
         <v-btn size="small" variant="text" prepend-icon="mdi-history" @click="openSituationRecords">情景记录</v-btn>
         <v-btn size="small" variant="text" prepend-icon="mdi-refresh" :loading="loading" @click="refresh">刷新</v-btn>
       </div>
@@ -906,7 +924,9 @@ watch(unidentifiedChannels, channels => {
 
     <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3">{{ error }}</v-alert>
     <v-alert v-if="notice" type="success" variant="tonal" density="compact" class="mb-3">{{ notice }}</v-alert>
-    <v-progress-linear v-if="loading" indeterminate color="secondary" class="mb-3" />
+    <div v-if="loading && !loaded" class="mb-3" role="status" :aria-label="translateText('正在读取详情…')">
+      <RrSkeleton variant="cards" :lines="3" />
+    </div>
 
     <div class="identity-primary-panels">
       <v-card variant="flat" class="identity-panel identity-recognized-panel">
@@ -929,13 +949,11 @@ watch(unidentifiedChannels, channels => {
           <v-btn size="small" color="secondary" variant="tonal" prepend-icon="mdi-account-plus" @click="openParticipant()">新增身份</v-btn>
         </div>
       </div>
-      <div v-if="loaded && recognizedParticipants.length === 0" class="empty-state compact-empty">
-        <div><strong>还没有已识别身份</strong><span>确认一个人后，他在不同消息端的账号会汇总到同一张卡片。</span></div>
-      </div>
-      <div v-else-if="visibleRecognizedParticipants.length === 0" class="empty-state compact-empty">
-        <div><strong>没有匹配的身份</strong><span>换一个名字、别名或身份 ID 再试。</span></div>
-      </div>
-      <div v-else class="identity-person-grid">
+      <RrEmptyState v-if="loaded && recognizedParticipants.length === 0" compact icon="mdi-account-multiple-outline"
+        title="还没有已识别身份" description="确认一个人后，他在不同消息端的账号会汇总到同一张卡片。" />
+      <RrEmptyState v-else-if="visibleRecognizedParticipants.length === 0" compact icon="mdi-magnify"
+        title="没有匹配的身份" description="换一个名字、别名或身份 ID 再试。" />
+      <TransitionGroup v-else name="rr-list" tag="div" class="identity-person-grid">
         <button
           v-for="item in visibleRecognizedParticipants"
           :key="item.id"
@@ -951,7 +969,7 @@ watch(unidentifiedChannels, channels => {
             <div class="identity-person-title min-w-0">
               <div class="d-flex ga-2 align-center flex-wrap">
                 <strong data-no-i18n>{{ item.displayName || item.id }}</strong>
-                <v-chip v-if="item.status === 'corrected'" size="x-small" color="secondary" variant="tonal">已纠正</v-chip>
+                <RrStatusBadge v-if="item.status === 'corrected'" label="已纠正" tone="info" size="small" :dot="false" />
               </div>
               <div v-if="visibleAliases(item).length" class="identity-person-aliases" data-no-i18n>{{ visibleAliases(item).join('、') }}</div>
             </div>
@@ -974,7 +992,7 @@ watch(unidentifiedChannels, channels => {
             <strong>查看与编辑</strong>
           </div>
         </button>
-      </div>
+      </TransitionGroup>
       <div v-if="hiddenRecognizedCount" class="identity-show-more">
         <v-btn size="small" variant="text" append-icon="mdi-chevron-down" @click="showAllRecognized = true">查看全部 {{ filteredRecognizedParticipants.length }} 位身份</v-btn>
       </div>
@@ -999,12 +1017,12 @@ watch(unidentifiedChannels, channels => {
             @click="maintenanceDialog = true"
           >{{ maintenanceParticipants.length }} 条身份记录待处理</v-btn>
           <slot name="unidentified-actions" />
-          <v-chip :color="totalUnidentifiedCount ? 'warning' : undefined" variant="tonal">{{ totalUnidentifiedCount }} 个账号</v-chip>
+          <RrStatusBadge :label="`${totalUnidentifiedCount} 个账号`" :tone="totalUnidentifiedCount ? 'warning' : 'neutral'" size="small" />
         </div>
       </div>
-      <div v-if="loaded && unidentifiedChannels.length === 0" class="empty-state compact-empty identity-empty-state">
-        <div><strong>当前没有未识别账号</strong><span>新的陌生账号出现后，会自动进入对应的消息端分类。</span></div>
-      </div>
+      <RrEmptyState v-if="loaded && unidentifiedChannels.length === 0" compact class="identity-empty-state"
+        icon="mdi-account-question-outline" title="当前没有未识别账号"
+        description="新的陌生账号出现后，会自动进入对应的消息端分类。" />
       <template v-else>
         <v-tabs v-model="activeUnidentifiedChannel" class="identity-channel-tabs" density="compact" color="secondary" show-arrows>
           <v-tab v-for="channel in unidentifiedChannels" :key="channel.channel" :value="channel.channel">
@@ -1018,7 +1036,8 @@ watch(unidentifiedChannels, channels => {
               <div class="min-w-0">
                 <div class="d-flex ga-2 align-center flex-wrap">
                   <strong data-no-i18n>{{ account.displayName || account.senderStableId }}</strong>
-                  <v-chip size="x-small" :color="account.conflicted ? 'warning' : 'secondary'" variant="tonal">{{ account.conflicted ? '有冲突' : '待识别' }}</v-chip>
+                  <RrStatusBadge size="small" :label="account.conflicted ? '有冲突' : '待识别'"
+                    :tone="account.conflicted ? 'error' : 'neutral'" />
                 </div>
                 <div class="identity-endpoint-id" data-no-i18n>{{ account.senderStableId }}</div>
               </div>
@@ -1035,7 +1054,7 @@ watch(unidentifiedChannels, channels => {
               >{{ participantName(link.participantId) }} · {{ statusLabel(link.status) }}</v-chip>
             </div>
           </article>
-        </div>
+        </TransitionGroup>
         <slot
           v-if="activeUnidentifiedChannel === 'voice'"
           name="voice-endpoint"
@@ -1055,12 +1074,16 @@ watch(unidentifiedChannels, channels => {
       </v-card-title>
       <v-card-text>
         <div class="d-flex justify-end mb-3"><v-btn size="small" variant="text" prepend-icon="mdi-refresh" :loading="situationsLoading" @click="refreshSituations">刷新记录</v-btn></div>
-        <v-progress-linear v-if="situationsLoading" indeterminate color="secondary" class="mb-3" />
-        <div v-if="situationsLoaded && situations.length === 0" class="empty-state compact-empty"><div><strong>还没有可回看的情景</strong><span>角色收到可定位的消息后，这里会显示不含聊天正文的判断记录。</span></div></div>
+        <div v-if="situationsLoading" class="mb-3" role="status" :aria-label="translateText('正在读取详情…')">
+          <RrSkeleton variant="list" :lines="3" />
+        </div>
+        <RrEmptyState v-if="situationsLoaded && situations.length === 0" compact icon="mdi-history"
+          title="还没有可回看的情景" description="角色收到可定位的消息后，这里会显示不含聊天正文的判断记录。" />
         <v-expansion-panels v-else variant="accordion">
+          <TransitionGroup name="rr-list">
           <v-expansion-panel v-for="item in situations" :key="item.id">
             <v-expansion-panel-title>
-              <div class="d-flex ga-2 align-center flex-wrap"><strong>{{ item.topic.kind === 'project_discussion' ? '项目讨论' : '未判定项目' }}</strong><v-chip size="small" color="success" variant="tonal">可参与讨论</v-chip><v-chip size="small" color="warning" variant="tonal">不可管理项目记录</v-chip><span class="section-note">{{ compactTime(item.createdAt) }}</span></div>
+              <div class="d-flex ga-2 align-center flex-wrap"><strong>{{ item.topic.kind === 'project_discussion' ? '项目讨论' : '未判定项目' }}</strong><RrStatusBadge label="可参与讨论" tone="success" size="small" :dot="false" /><RrStatusBadge label="不可管理项目记录" tone="warning" size="small" :dot="false" /><span class="section-note">{{ compactTime(item.createdAt) }}</span></div>
             </v-expansion-panel-title>
             <v-expansion-panel-text>
               <div><strong>项目线索：</strong>{{ situationTopic(item) }}</div>
@@ -1070,6 +1093,7 @@ watch(unidentifiedChannels, channels => {
               <details class="mt-3 text-caption"><summary>查看技术定位信息</summary><div class="mt-2" data-no-i18n>会话：{{ item.conversationId || '无稳定会话键' }} · Route：{{ item.routeId }} · 消息：{{ item.messageIds.join('、') || '无稳定消息 ID' }}</div></details>
             </v-expansion-panel-text>
           </v-expansion-panel>
+          </TransitionGroup>
         </v-expansion-panels>
       </v-card-text>
     </v-card>
@@ -1089,7 +1113,8 @@ watch(unidentifiedChannels, channels => {
           <div class="min-w-0">
             <div class="d-flex ga-2 align-center flex-wrap">
               <strong data-no-i18n>{{ activeIdentityParticipant.displayName || activeIdentityParticipant.id }}</strong>
-              <v-chip size="small" :color="statusColor(activeIdentityParticipant.status)" variant="tonal">{{ statusLabel(activeIdentityParticipant.status) }}</v-chip>
+              <RrStatusBadge :label="translateText(statusLabel(activeIdentityParticipant.status))"
+                :tone="statusTone(activeIdentityParticipant.status)" size="small" />
             </div>
             <span>在一个界面中查看和编辑基本信息、消息端账号、说话习惯与关系。</span>
           </div>
@@ -1110,9 +1135,9 @@ watch(unidentifiedChannels, channels => {
           </div>
           <div class="form-grid">
             <v-text-field v-model="participantForm.displayName" label="身份名字" />
-            <v-select v-model="participantForm.participantKind" :items="participantKindOptions" label="类型" />
+            <v-autocomplete v-model="participantForm.participantKind" :items="participantKindOptions" label="类型" />
             <v-text-field v-model="participantForm.aliasesText" class="full-span" label="别名" hint="用逗号分隔。" persistent-hint />
-            <v-select v-model="participantForm.status" :items="statusOptions" label="状态" />
+            <v-autocomplete v-model="participantForm.status" :items="statusOptions" label="状态" />
             <v-textarea v-model="participantForm.evidenceNote" label="本次核对说明（可选）" rows="2" hint="只写简短可核对依据，不要粘贴私人聊天正文。" persistent-hint />
           </div>
           <details class="identity-technical-details">
@@ -1134,14 +1159,14 @@ watch(unidentifiedChannels, channels => {
             <v-btn size="small" variant="tonal" prepend-icon="mdi-plus" @click="addSpeakingHabit">添加说话习惯</v-btn>
           </div>
           <div v-if="participantForm.speakingHabits.length === 0" class="identity-inline-empty">还没有经过核对的说话习惯。</div>
-          <div v-else class="identity-habit-list">
+          <TransitionGroup v-else name="rr-list" tag="div" class="identity-habit-list">
             <div v-for="(habit, index) in participantForm.speakingHabits" :key="index" class="identity-habit-card">
               <div class="identity-inline-editor-head">
                 <strong>说话习惯 {{ index + 1 }}</strong>
                 <v-btn size="small" variant="text" color="error" prepend-icon="mdi-delete-outline" @click="removeSpeakingHabit(index)">移除</v-btn>
               </div>
               <div class="form-grid">
-                <v-select v-model="habit.dimension" :items="speakingHabitDimensionOptions" label="观察维度" />
+                <v-autocomplete v-model="habit.dimension" :items="speakingHabitDimensionOptions" label="观察维度" />
                 <v-text-field v-model.number="habit.confidence" type="number" min="0" max="1" step="0.05" label="置信度（可选）" />
                 <v-textarea v-model="habit.description" class="full-span" label="习惯说明" rows="2" />
                 <v-text-field v-model="habit.messageIdsText" class="full-span" label="证据消息 ID" hint="至少填写一条作者已经确认的消息 ID；用逗号分隔。" persistent-hint />
@@ -1149,7 +1174,7 @@ watch(unidentifiedChannels, channels => {
               </div>
               <div v-if="evidenceCount(habit.evidenceRefs)" class="section-note">已保留 {{ evidenceCount(habit.evidenceRefs) }} 条原有依据。</div>
             </div>
-          </div>
+          </TransitionGroup>
         </section>
 
         <section class="identity-workspace-section">
@@ -1162,20 +1187,21 @@ watch(unidentifiedChannels, channels => {
           </div>
 
           <div v-if="activeIdentityAccounts.length === 0 && activeIdentityVoices.length === 0" class="identity-inline-empty">这个身份还没有关联消息端账号。</div>
-          <div v-else class="identity-workspace-record-list">
+          <template v-else>
+            <TransitionGroup v-if="activeIdentityAccounts.length" name="rr-list" tag="div" class="identity-workspace-record-list">
             <article v-for="account in activeIdentityAccounts" :key="account.id" class="identity-workspace-record">
               <div class="identity-workspace-record-icon"><v-icon size="19">{{ channelIcon(endpointChannel(account.platform)) }}</v-icon></div>
               <div class="min-w-0">
                 <div class="d-flex ga-2 align-center flex-wrap">
                   <strong data-no-i18n>{{ account.displayName || account.senderStableId }}</strong>
-                  <v-chip v-if="account.conflicted" size="x-small" color="warning" variant="tonal">有冲突</v-chip>
-                  <v-chip v-if="hasMultipleActiveAccountLinks(account)" size="x-small" color="secondary" variant="tonal">共用</v-chip>
-                  <v-chip
+                  <RrStatusBadge v-if="account.conflicted" label="有冲突" tone="error" size="small" />
+                  <RrStatusBadge v-if="hasMultipleActiveAccountLinks(account)" label="共用" tone="info" size="small" :dot="false" />
+                  <RrStatusBadge
                     v-if="accountLinkForParticipant(account, activeIdentityParticipant.id)"
-                    size="x-small"
-                    :color="statusColor(accountLinkForParticipant(account, activeIdentityParticipant.id)!.status)"
-                    variant="tonal"
-                  >{{ statusLabel(accountLinkForParticipant(account, activeIdentityParticipant.id)!.status) }}</v-chip>
+                    :label="translateText(statusLabel(accountLinkForParticipant(account, activeIdentityParticipant.id)!.status))"
+                    :tone="statusTone(accountLinkForParticipant(account, activeIdentityParticipant.id)!.status)"
+                    size="small"
+                  />
                 </div>
                 <span data-no-i18n>{{ channelLabel(endpointChannel(account.platform)) }} · {{ accountValue(account) }}</span>
               </div>
@@ -1191,15 +1217,17 @@ watch(unidentifiedChannels, channels => {
                 </div>
               </details>
             </article>
+            </TransitionGroup>
 
+            <RrDangerZone v-if="activeIdentityVoices.length" class="identity-danger-records" :title="translateText('解除声纹关联')">
             <article v-for="voice in activeIdentityVoices" :key="voice.identityKey" class="identity-workspace-record">
               <div class="identity-workspace-record-icon"><v-icon size="19">mdi-account-voice</v-icon></div>
               <div class="min-w-0">
                 <div class="d-flex ga-2 align-center flex-wrap">
                   <strong data-no-i18n>{{ voice.displayName || '声纹账号' }}</strong>
-                  <v-chip v-if="voice.conflicted" size="x-small" color="warning" variant="tonal">有冲突</v-chip>
-                  <v-chip v-else-if="voice.isUser === true" size="x-small" color="success" variant="tonal">当前角色</v-chip>
-                  <v-chip v-else-if="voice.isUser === false" size="x-small" variant="tonal">其他人</v-chip>
+                  <RrStatusBadge v-if="voice.conflicted" label="有冲突" tone="error" size="small" />
+                  <RrStatusBadge v-else-if="voice.isUser === true" label="当前角色" tone="success" size="small" />
+                  <RrStatusBadge v-else-if="voice.isUser === false" label="其他人" tone="neutral" size="small" :dot="false" />
                 </div>
                 <span data-no-i18n>{{ compactIdentifier(voice.voiceprintId) }}<template v-if="voice.sourceHostName"> · {{ voice.sourceHostName }}</template></span>
               </div>
@@ -1216,7 +1244,8 @@ watch(unidentifiedChannels, channels => {
                 </div>
               </details>
             </article>
-          </div>
+            </RrDangerZone>
+          </template>
 
           <div v-if="workspaceAccountEditorOpen" class="identity-inline-editor">
             <div class="identity-inline-editor-head">
@@ -1244,16 +1273,18 @@ watch(unidentifiedChannels, channels => {
               <v-btn size="small" variant="tonal" prepend-icon="mdi-plus" @click="addAccountLink">添加关联</v-btn>
             </div>
             <div v-if="accountForm.participantLinks.length === 0" class="identity-inline-empty">至少添加一个身份关联。</div>
+            <TransitionGroup name="rr-list" tag="div" class="identity-link-editor-list">
             <div v-for="(link, index) in accountForm.participantLinks" :key="index" class="identity-link-editor">
               <div class="form-grid">
-                <v-select v-model="link.participantId" :items="participantOptions" label="身份" />
-                <v-select v-model="link.status" :items="statusOptions" label="关联状态" />
+                <v-autocomplete v-model="link.participantId" :items="participantOptions" label="身份" />
+                <v-autocomplete v-model="link.status" :items="statusOptions" label="关联状态" />
                 <v-text-field v-model.number="link.confidence" type="number" min="0" max="1" step="0.05" label="置信度（可选）" />
                 <v-btn class="align-self-center" size="small" variant="text" color="error" prepend-icon="mdi-delete-outline" @click="removeAccountLink(index)">移除关联</v-btn>
                 <v-textarea v-model="link.evidenceNote" class="full-span" label="这条关联的核对说明（可选）" rows="2" />
               </div>
               <div v-if="evidenceCount(link.evidenceRefs)" class="section-note">已保留 {{ evidenceCount(link.evidenceRefs) }} 条原有依据。</div>
             </div>
+            </TransitionGroup>
             <div class="identity-inline-editor-actions">
               <v-btn variant="text" @click="workspaceAccountEditorOpen = false">取消</v-btn>
               <v-btn color="secondary" :loading="saving" @click="saveIdentityAccount">保存账号</v-btn>
@@ -1277,7 +1308,8 @@ watch(unidentifiedChannels, channels => {
               <div class="min-w-0">
                 <div class="d-flex ga-2 align-center flex-wrap">
                   <strong>{{ relationLabel(relation) }}</strong>
-                  <v-chip size="x-small" :color="relation.conflicted ? 'warning' : statusColor(relation.status)" variant="tonal">{{ relation.conflicted ? '有冲突' : statusLabel(relation.status) }}</v-chip>
+                  <RrStatusBadge size="small" :label="relation.conflicted ? '有冲突' : translateText(statusLabel(relation.status))"
+                    :tone="relation.conflicted ? 'error' : statusTone(relation.status)" />
                 </div>
                 <span>{{ relationScopeSummary(relation) }}</span>
               </div>
@@ -1306,11 +1338,11 @@ watch(unidentifiedChannels, channels => {
             </div>
             <div class="form-grid">
               <v-text-field :model-value="participantName(relationForm.subjectParticipantId)" label="当前身份" readonly />
-              <v-select v-model="relationForm.targetKind" :items="relationTargetOptions" label="关系对象类型" />
-              <v-select v-if="relationForm.targetKind === 'participant'" v-model="relationForm.targetId" :items="participantOptions" label="关系对象" />
+              <v-autocomplete v-model="relationForm.targetKind" :items="relationTargetOptions" label="关系对象类型" />
+              <v-autocomplete v-if="relationForm.targetKind === 'participant'" v-model="relationForm.targetId" :items="participantOptions" label="关系对象" />
               <v-text-field v-else v-model="relationForm.targetId" label="关系对象 ID" />
               <v-text-field v-model="relationForm.relationship" label="关系说明" placeholder="例如：同事、参与项目讨论" />
-              <v-select v-model="relationForm.status" :items="statusOptions" label="状态" />
+              <v-autocomplete v-model="relationForm.status" :items="statusOptions" label="状态" />
               <v-textarea v-model="relationForm.evidenceNote" class="full-span" label="本次核对说明（可选）" rows="2" />
             </div>
             <details class="identity-technical-details">
@@ -1345,21 +1377,36 @@ watch(unidentifiedChannels, channels => {
         <v-btn icon="mdi-close" variant="text" @click="maintenanceDialog = false" />
       </v-card-title>
       <v-card-text>
-        <div class="identity-maintenance-list">
+        <TransitionGroup tag="div" name="rr-list" class="identity-maintenance-list">
           <div v-for="item in maintenanceParticipants" :key="item.id" class="identity-maintenance-row">
             <div class="min-w-0">
-              <div class="d-flex ga-2 align-center flex-wrap"><strong data-no-i18n>{{ item.displayName || item.id }}</strong><v-chip size="small" :color="item.conflicted ? 'warning' : statusColor(item.status)" variant="tonal">{{ item.conflicted ? '有冲突' : statusLabel(item.status) }}</v-chip></div>
+              <div class="d-flex ga-2 align-center flex-wrap"><strong data-no-i18n>{{ item.displayName || item.id }}</strong><RrStatusBadge size="small" :label="item.conflicted ? '有冲突' : translateText(statusLabel(item.status))"
+                :tone="item.conflicted ? 'error' : statusTone(item.status)" /></div>
               <div v-if="item.aliases.length" class="section-note mt-1" data-no-i18n>{{ item.aliases.join('、') }}</div>
               <details v-if="item.conflicted" class="mt-2 text-caption"><summary>查看冲突候选</summary><div v-for="candidate in item.conflictCandidates" :key="candidate.eventId" class="mt-1" data-no-i18n>{{ candidate.eventId.slice(-8) }} · {{ recordSummary(candidate.record) }}</div></details>
             </div>
             <v-btn size="small" color="secondary" variant="tonal" @click="openParticipant(item)">处理</v-btn>
           </div>
-        </div>
+        </TransitionGroup>
       </v-card-text>
     </v-card>
   </v-dialog>
 
-  <v-dialog v-model="participantDialog" max-width="640"><v-card class="app-card"><v-card-title>{{ participantEditing ? '编辑身份' : '新增身份' }}</v-card-title><v-card-text><div class="form-grid"><v-text-field v-model="participantForm.participantId" label="身份 ID" :readonly="participantEditing" hint="留空时自动生成；已有 ID 不能改名。" persistent-hint /><v-select v-model="participantForm.participantKind" :items="participantKindOptions" label="类型" /><v-text-field v-model="participantForm.displayName" label="身份名字" /><v-select v-model="participantForm.status" :items="statusOptions" label="状态" /><v-text-field v-model="participantForm.aliasesText" class="full-span" label="别名" hint="用逗号分隔。" persistent-hint /><v-textarea v-model="participantForm.evidenceNote" class="full-span" label="本次核对说明（可选）" rows="2" hint="只写简短可核对依据，不要粘贴私人聊天正文。" persistent-hint /></div></v-card-text><v-card-actions><v-spacer /><v-btn variant="text" @click="participantDialog = false">取消</v-btn><v-btn color="secondary" :loading="saving" @click="saveParticipant">保存</v-btn></v-card-actions></v-card></v-dialog>
+  <v-dialog v-model="participantDialog" max-width="640"><v-card class="app-card"><v-card-title>{{ participantEditing ? '编辑身份' : '新增身份' }}</v-card-title><v-card-text><div class="form-grid"><v-text-field v-model="participantForm.participantId" label="身份 ID" :readonly="participantEditing" hint="留空时自动生成；已有 ID 不能改名。" persistent-hint /><v-autocomplete v-model="participantForm.participantKind" :items="participantKindOptions" label="类型" /><v-text-field v-model="participantForm.displayName" label="身份名字" /><v-autocomplete v-model="participantForm.status" :items="statusOptions" label="状态" /><v-text-field v-model="participantForm.aliasesText" class="full-span" label="别名" hint="用逗号分隔。" persistent-hint /><v-textarea v-model="participantForm.evidenceNote" class="full-span" label="本次核对说明（可选）" rows="2" hint="只写简短可核对依据，不要粘贴私人聊天正文。" persistent-hint /></div></v-card-text><v-card-actions><v-spacer /><v-btn variant="text" @click="participantDialog = false">取消</v-btn><v-btn color="secondary" :loading="saving" @click="saveParticipant">保存</v-btn></v-card-actions></v-card></v-dialog>
 
-  <v-dialog v-model="accountDialog" max-width="760"><v-card class="app-card"><v-card-title>{{ accountEditing ? '编辑账号关联' : '关联消息端账号' }}</v-card-title><v-card-text><v-alert type="warning" variant="tonal" density="compact" class="mb-3">平台、消息端命名空间和稳定发送者 ID 是身份键。它们不能用昵称、Route 或群号替代。</v-alert><v-alert type="info" variant="tonal" density="compact" class="mb-3">共用账号可以同时添加多个“可能关联”。每条关联分别保存核对说明；说话习惯一致性只能辅助判断当前使用者，不能把账号保存成多个“已确认”映射。</v-alert><div class="form-grid"><v-text-field v-model="accountForm.platform" label="平台" :readonly="accountEditing" placeholder="napcat / feishu / wecom" /><v-text-field v-model="accountForm.endpointIdentityNamespace" label="消息端命名空间" :readonly="accountEditing" placeholder="bot:12345" /><v-text-field v-model="accountForm.senderStableId" label="稳定发送者 ID" :readonly="accountEditing" /><v-text-field v-model="accountForm.displayName" label="消息显示名（可选）" /><v-switch v-model="accountForm.isSelf" label="这是当前角色自身账号" color="success" inset hide-details /></div><div class="section-title-row compact-row mt-5"><div><div class="section-title small-title">身份关联</div><div class="section-note">确认账号属于谁，不等于确认项目归属或授权。</div></div><v-btn size="small" variant="tonal" prepend-icon="mdi-plus" @click="addAccountLink">添加关联</v-btn></div><div v-for="(link, index) in accountForm.participantLinks" :key="index" class="rule-card mb-2"><div class="form-grid"><v-select v-model="link.participantId" :items="participantOptions" label="身份" /><v-select v-model="link.status" :items="statusOptions" label="关联状态" /><v-text-field v-model.number="link.confidence" type="number" min="0" max="1" step="0.05" label="置信度（可选）" /><v-btn class="align-self-center" size="small" variant="text" color="error" @click="removeAccountLink(index)">移除</v-btn><v-textarea v-model="link.evidenceNote" class="full-span" label="这条关联的核对说明（可选）" rows="2" /></div></div></v-card-text><v-card-actions><v-spacer /><v-btn variant="text" @click="accountDialog = false">取消</v-btn><v-btn color="secondary" :loading="saving" @click="saveAccount">保存</v-btn></v-card-actions></v-card></v-dialog>
+  <v-dialog v-model="accountDialog" max-width="760"><v-card class="app-card"><v-card-title>{{ accountEditing ? '编辑账号关联' : '关联消息端账号' }}</v-card-title><v-card-text><v-alert type="warning" variant="tonal" density="compact" class="mb-3">平台、消息端命名空间和稳定发送者 ID 是身份键。它们不能用昵称、Route 或群号替代。</v-alert><v-alert type="info" variant="tonal" density="compact" class="mb-3">共用账号可以同时添加多个“可能关联”。每条关联分别保存核对说明；说话习惯一致性只能辅助判断当前使用者，不能把账号保存成多个“已确认”映射。</v-alert><div class="form-grid"><v-text-field v-model="accountForm.platform" label="平台" :readonly="accountEditing" placeholder="napcat / feishu / wecom" /><v-text-field v-model="accountForm.endpointIdentityNamespace" label="消息端命名空间" :readonly="accountEditing" placeholder="bot:12345" /><v-text-field v-model="accountForm.senderStableId" label="稳定发送者 ID" :readonly="accountEditing" /><v-text-field v-model="accountForm.displayName" label="消息显示名（可选）" /><v-switch v-model="accountForm.isSelf" label="这是当前角色自身账号" color="success" inset hide-details /></div><div class="section-title-row compact-row mt-5"><div><div class="section-title small-title">身份关联</div><div class="section-note">确认账号属于谁，不等于确认项目归属或授权。</div></div><v-btn size="small" variant="tonal" prepend-icon="mdi-plus" @click="addAccountLink">添加关联</v-btn></div><TransitionGroup name="rr-list" tag="div" class="rule-card-list"><div v-for="(link, index) in accountForm.participantLinks" :key="index" class="rule-card mb-2"><div class="form-grid"><v-autocomplete v-model="link.participantId" :items="participantOptions" label="身份" /><v-autocomplete v-model="link.status" :items="statusOptions" label="关联状态" /><v-text-field v-model.number="link.confidence" type="number" min="0" max="1" step="0.05" label="置信度（可选）" /><v-btn class="align-self-center" size="small" variant="text" color="error" @click="removeAccountLink(index)">移除</v-btn><v-textarea v-model="link.evidenceNote" class="full-span" label="这条关联的核对说明（可选）" rows="2" /></div></div></TransitionGroup></v-card-text><v-card-actions><v-spacer /><v-btn variant="text" @click="accountDialog = false">取消</v-btn><v-btn color="secondary" :loading="saving" @click="saveAccount">保存</v-btn></v-card-actions></v-card></v-dialog>
 </template>
+
+<style scoped>
+.identity-danger-records {
+  display: grid;
+  gap: 12px;
+}
+
+.identity-danger-records :deep(.rr-danger__actions) {
+  display: grid;
+  gap: 12px;
+  width: 100%;
+  margin-inline-start: 0;
+}
+</style>

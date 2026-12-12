@@ -28,6 +28,7 @@ const tabs = [
       v-show="activeTab === tab.value"
       :key="tab.value"
       :aria-label="tab.title"
+      class="rr-panel-enter"
     >
       <XiaomiAccountLogin v-if="tab.value === 'account' && activeTab === 'account'" :auto-start="context?.loginRequested" />
       <TrustedWebRendererHost

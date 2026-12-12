@@ -11,6 +11,11 @@ import { registerPageSaveAction } from "../../../../../ribiwebgui/src/pageSaveAc
 import { pluginCatalogStore } from "../../../../../ribiwebgui/src/pluginCatalogStore";
 import TrustedWebRendererHost from "../../../../../ribiwebgui/src/components/TrustedWebRendererHost.vue";
 import { webRenderersAt } from "../../../../../ribiwebgui/src/pluginRenderers";
+import RrDataTable from "../../../../../ribiwebgui/src/components/ui/RrDataTable.vue";
+import RrEmptyState from "../../../../../ribiwebgui/src/components/ui/RrEmptyState.vue";
+import RrStatusBadge from "../../../../../ribiwebgui/src/components/ui/RrStatusBadge.vue";
+
+type TableHeader = { key: string; title: string; align?: "start" | "center" | "end" };
 
 type PerformanceChartSeries = {
   id: string;
@@ -98,12 +103,49 @@ const cpuSeries = computed(() => seriesFor("cpuPercent"));
 const memorySeries = computed(() => seriesFor("rssBytes", value => value / 1024 / 1024));
 const requestSeries = computed(() => seriesFor("requestP95Ms"));
 const eventLoopSeries = computed(() => seriesFor("eventLoopP95Ms"));
+const hotspotHeaders: TableHeader[] = [
+  { key: "operation", title: "阶段" },
+  { key: "source", title: "来源" },
+  { key: "count", title: "次数", align: "end" },
+  { key: "totalMs", title: "总耗时", align: "end" },
+  { key: "p95Ms", title: "P95", align: "end" },
+  { key: "maxMs", title: "最大", align: "end" }
+];
+const httpHotspotHeaders: TableHeader[] = [
+  { key: "operation", title: "接口" },
+  { key: "source", title: "来源" },
+  { key: "count", title: "次数", align: "end" },
+  { key: "totalMs", title: "总耗时", align: "end" },
+  { key: "p95Ms", title: "P95", align: "end" },
+  { key: "totalBytes", title: "数据量", align: "end" }
+];
 const gcSeries = computed(() => seriesFor("gcDurationMs"));
+const hotspotRows = computed(() => (summary.value?.hotOperations || []).map(item => ({
+  key: `${item.source.runtimeId}:${item.operation}`,
+  operation: item.operation,
+  source: sourceLabel(item),
+  count: item.count,
+  totalMs: item.totalMs,
+  p95Ms: item.p95Ms,
+  maxMs: item.maxMs
+})));
+const httpHotspotRows = computed(() => (summary.value?.httpOperations || []).map(item => ({
+  key: `${item.source.runtimeId}:${item.operation}`,
+  operation: item.operation,
+  source: sourceLabel(item),
+  count: item.count,
+  totalMs: item.totalMs,
+  p95Ms: item.p95Ms,
+  totalBytes: item.totalBytes
+})));
 
-function formatBytes(value: number | undefined): string {
-  if (!value) return "0 MB";
-  return `${(value / 1024 / 1024).toFixed(value >= 100 * 1024 * 1024 ? 0 : 1)} MB`;
+function formatBytes(value: unknown): string {
+  const bytes = Number(value || 0);
+  if (!bytes) return "0 MB";
+  return `${(bytes / 1024 / 1024).toFixed(bytes >= 100 * 1024 * 1024 ? 0 : 1)} MB`;
 }
+
+const msLabel = (value: unknown) => `${Number(value).toFixed(1)} ms`;
 
 function scheduleRefresh(): void {
   if (!active || document.hidden) return;
@@ -290,10 +332,12 @@ onBeforeUnmount(deactivate);
       <div>
         <p>持续记录 Manager、Gateway 和当前 WebGUI 的近期性能，数据写入独立 JSONL。</p>
       </div>
-      <div class="performance-live" :class="{ active: summary?.status.collecting === true }">
-        <i />
-        <span>{{ summary?.status.initialization?.state === "loading" ? "正在加载历史记录" : summary?.status.collecting ? "记录中" : "未采集" }}</span>
-      </div>
+      <RrStatusBadge
+        size="small"
+        :label="summary?.status.initialization?.state === 'loading' ? '正在加载历史记录' : summary?.status.collecting ? '记录中' : '未采集'"
+        :tone="summary?.status.collecting ? 'success' : summary?.status.initialization?.state === 'loading' ? 'info' : 'neutral'"
+        :pulse="summary?.status.collecting === true"
+      />
     </header>
 
     <v-alert v-if="error" type="error" variant="tonal" class="mb-4">{{ error }}</v-alert>
@@ -335,32 +379,36 @@ onBeforeUnmount(deactivate);
       <article class="performance-panel">
         <header><div><span>INTERNAL HOTSPOTS</span><h2>内部阶段热点</h2></div></header>
         <div class="performance-table-wrap">
-          <table class="performance-table">
-            <thead><tr><th>阶段</th><th>来源</th><th>次数</th><th>总耗时</th><th>P95</th><th>最大</th></tr></thead>
-            <tbody>
-              <tr v-for="item in summary?.hotOperations || []" :key="`${item.source.runtimeId}:${item.operation}`">
-                <td>{{ item.operation }}</td><td>{{ sourceLabel(item) }}</td><td>{{ item.count }}</td>
-                <td>{{ item.totalMs.toFixed(1) }} ms</td><td>{{ item.p95Ms.toFixed(1) }} ms</td><td>{{ item.maxMs.toFixed(1) }} ms</td>
-              </tr>
-            </tbody>
-          </table>
-          <p v-if="!summary?.hotOperations.length">等待内部阶段样本</p>
+          <RrDataTable
+            :headers="hotspotHeaders"
+            :items="hotspotRows"
+            row-key="key"
+            empty-title="等待内部阶段样本"
+            empty-icon="mdi-chart-timeline-variant"
+            max-height="360px"
+          >
+            <template #cell-totalMs="{ value }">{{ msLabel(value) }}</template>
+            <template #cell-p95Ms="{ value }">{{ msLabel(value) }}</template>
+            <template #cell-maxMs="{ value }">{{ msLabel(value) }}</template>
+          </RrDataTable>
         </div>
       </article>
 
       <article class="performance-panel">
         <header><div><span>HTTP HOTSPOTS</span><h2>接口热点</h2></div></header>
         <div class="performance-table-wrap">
-          <table class="performance-table">
-            <thead><tr><th>接口</th><th>来源</th><th>次数</th><th>总耗时</th><th>P95</th><th>数据量</th></tr></thead>
-            <tbody>
-              <tr v-for="item in summary?.httpOperations || []" :key="`${item.source.runtimeId}:${item.operation}`">
-                <td>{{ item.operation }}</td><td>{{ sourceLabel(item) }}</td><td>{{ item.count }}</td>
-                <td>{{ item.totalMs.toFixed(1) }} ms</td><td>{{ item.p95Ms.toFixed(1) }} ms</td><td>{{ formatBytes(item.totalBytes) }}</td>
-              </tr>
-            </tbody>
-          </table>
-          <p v-if="!summary?.httpOperations.length">等待接口样本</p>
+          <RrDataTable
+            :headers="httpHotspotHeaders"
+            :items="httpHotspotRows"
+            row-key="key"
+            empty-title="等待接口样本"
+            empty-icon="mdi-server-network"
+            max-height="360px"
+          >
+            <template #cell-totalMs="{ value }">{{ msLabel(value) }}</template>
+            <template #cell-p95Ms="{ value }">{{ msLabel(value) }}</template>
+            <template #cell-totalBytes="{ value }">{{ formatBytes(value) }}</template>
+          </RrDataTable>
         </div>
       </article>
     </section>
@@ -381,11 +429,11 @@ onBeforeUnmount(deactivate);
         <header><div><span>SOURCES</span><h2>采集器状态</h2></div></header>
         <div class="performance-source-list">
           <div v-for="source in summary?.sources || []" :key="`${source.source.kind}:${source.source.id}:${source.source.runtimeId}`">
-            <i :class="{ online: source.online }" />
+            <RrStatusBadge size="small" :label="source.online ? '在线' : '离线'" :tone="source.online ? 'success' : 'neutral'" />
             <div><strong>{{ sourceLabel(source) }}</strong><span>{{ source.lastSeenAt }}</span></div>
             <b>{{ formatBytes(source.latest?.rssBytes) }}</b>
           </div>
-          <p v-if="!summary?.sources.length">等待采集器上报</p>
+          <RrEmptyState v-if="!summary?.sources.length" compact icon="mdi-access-point-network-outline" title="等待采集器上报" />
         </div>
       </article>
 
@@ -396,7 +444,7 @@ onBeforeUnmount(deactivate);
             <strong>{{ item.durationMs.toFixed(1) }} ms</strong>
             <div><b>{{ item.operation }}</b><span>{{ sourceLabel(item) }} · {{ item.time }}</span></div>
           </div>
-          <p v-if="!summary?.slowOperations.length">当前范围没有慢操作</p>
+          <RrEmptyState v-if="!summary?.slowOperations.length" compact icon="mdi-speedometer-slow" title="当前范围没有慢操作" />
         </div>
       </article>
     </section>
@@ -420,9 +468,6 @@ onBeforeUnmount(deactivate);
 .performance-panel header span, .performance-config-copy > span { color: var(--rr-accent-text); }
 .performance-hero h1 { margin: 8px 0 4px; font-family: var(--rr-font-sans); font-size: 22px; line-height: 1; }
 .performance-hero p { max-width: 640px; margin: 0; color: var(--rr-muted); font-size: 14px; }
-.performance-live { display: inline-flex; align-items: center; gap: 9px; border: 1px solid var(--rr-border); border-radius: 999px; padding: 10px 14px; background: var(--rr-subtle); font-size: 12px; font-weight: 600; }
-.performance-live i { width: 9px; height: 9px; border-radius: 50%; background: var(--rr-muted-faint); }
-.performance-live.active i { background: var(--rr-success-text); box-shadow: 0 0 0 6px var(--rr-success-surface), 0 0 18px var(--rr-success-text); animation: perf-pulse 1.8s ease-in-out infinite; }
 .performance-grid { display: grid; gap: 14px; }
 .performance-overview { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .performance-stat { min-width: 0; border: 1px solid var(--rr-border); border-radius: var(--rr-radius-l, 12px); padding: 18px; background: var(--rr-surface); box-shadow: var(--rr-shadow-card); }
@@ -446,8 +491,6 @@ onBeforeUnmount(deactivate);
 .performance-panel header > b { color: var(--rr-muted); font-size: 12px; }
 .performance-source-list, .performance-slow-list { display: grid; gap: 8px; }
 .performance-source-list > div { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; border-radius: 14px; padding: 11px 12px; background: var(--rr-subtle); }
-.performance-source-list i { width: 9px; height: 9px; border-radius: 50%; background: var(--rr-disabled); }
-.performance-source-list i.online { background: var(--rr-success-text); box-shadow: 0 0 0 4px var(--rr-success-surface); }
 .performance-source-list div div, .performance-slow-list div div { display: grid; min-width: 0; }
 .performance-source-list strong, .performance-slow-list b { overflow: hidden; color: var(--rr-heading); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .performance-source-list span { color: var(--rr-muted-faint); font-size: 12px; }
@@ -457,18 +500,12 @@ onBeforeUnmount(deactivate);
 .performance-slow-list > div { display: grid; grid-template-columns: 82px minmax(0, 1fr); gap: 12px; border-left: 3px solid var(--rr-error-text); border-radius: 0 12px 12px 0; padding: 10px 12px; background: var(--rr-error-surface); }
 .performance-slow-list > div > strong { color: var(--rr-error-text); font-size: 12px; font-variant-numeric: tabular-nums; }
 .performance-log-panel pre { max-height: 430px; overflow: auto; border-radius: 16px; padding: 16px; background: var(--rr-subtle); color: var(--rr-text); font: 11px/1.65 Consolas, "Courier New", monospace; white-space: pre-wrap; word-break: break-all; }
-.performance-table-wrap { max-height: 360px; overflow: auto; }
-.performance-table { width: 100%; border-collapse: collapse; font-size: 12px; }
-.performance-table th, .performance-table td { border-bottom: 1px solid var(--rr-border); padding: 9px 8px; text-align: right; white-space: nowrap; }
-.performance-table th:first-child, .performance-table td:first-child, .performance-table th:nth-child(2), .performance-table td:nth-child(2) { text-align: left; }
-.performance-table td:first-child { max-width: 260px; overflow: hidden; color: var(--rr-heading); font-weight: 600; text-overflow: ellipsis; }
+.performance-table-wrap { min-width: 0; }
 .performance-overhead-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
 .performance-overhead-grid > div { display: grid; gap: 4px; border-radius: 14px; padding: 12px; background: var(--rr-subtle); }
 .performance-overhead-grid span { color: var(--rr-muted); font-size: 12px; }
 .performance-overhead-grid strong { color: var(--rr-heading); font-size: 15px; font-variant-numeric: tabular-nums; }
-@keyframes perf-pulse { 50% { opacity: .55; transform: scale(.82); } }
 @media (max-width: 1250px) { .performance-overview { grid-template-columns: repeat(2, minmax(0, 1fr)); } .performance-config { grid-template-columns: 1fr; } .performance-config-fields { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 900px) { .performance-hero { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 4px 0 12px; color: var(--rr-text); } .performance-charts, .performance-bottom, .performance-hotspots { grid-template-columns: 1fr; } .performance-config-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); } .performance-overhead-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 620px) { .performance-hero { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 4px 0 12px; color: var(--rr-text); } .performance-overview, .performance-config-fields { grid-template-columns: 1fr; } .performance-toolbar { align-items: stretch; flex-direction: column; } .performance-toolbar .v-select { max-width: none; } }
-@media (prefers-reduced-motion: reduce) { .performance-live.active i { animation: none; } }
 </style>

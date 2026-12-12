@@ -155,10 +155,10 @@ function setSpeechAutoPlay(value: boolean | null): void {
         </div>
 
         <div v-if="messageAdapterUsesAutomaticGrouping(endpoint)" class="mt-3">
-          <v-select :model-value="groupingMode" :items="groupingModes" label="连发消息处理" density="compact" hide-details
+          <v-autocomplete :model-value="groupingMode" :items="groupingModes" label="连发消息处理" density="compact" hide-details
             @update:model-value="setGroupingMode" >
             <template #append-inner><AutomationParameterHelp text="逐条处理会立即按规则判断。合并可以只用于消息处理 Agent，也可以先合并，再投给命中规则的各个目标。" /></template>
-          </v-select>
+          </v-autocomplete>
           <details v-if="groupingMode !== 'off'" class="mb-3">
             <summary class="text-body-2 mb-2">消息合并时间</summary>
             <div class="catalog-param-grid">
@@ -205,10 +205,10 @@ function setSpeechAutoPlay(value: boolean | null): void {
         <summary class="text-body-2">接入参数</summary>
         <div class="catalog-param-grid mt-2">
           <template v-if="endpoint === 'qqbot'">
-            <v-select :model-value="gateway.qqbotTransport || 'webhook'" :items="['webhook', 'websocket']"
+            <v-autocomplete :model-value="gateway.qqbotTransport || 'webhook'" :items="['webhook', 'websocket']"
               label="事件接收方式" density="compact" hide-details @update:model-value="value => updateRoute('qqbotTransport', value)" >
               <template #append-inner><AutomationParameterHelp text="选择用 WebSocket 或 HTTP 回调接收 QQ 官方机器人事件。" /></template>
-            </v-select>
+            </v-autocomplete>
             <v-text-field v-if="gateway.qqbotTransport === 'websocket'" :model-value="gateway.qqbotIntents ?? 33554432"
               label="WebSocket 事件权限掩码" type="number" :min="0" :max="4294967295" density="compact" hide-details
               @update:model-value="value => updateNumber('qqbotIntents', value, 4294967295)" >

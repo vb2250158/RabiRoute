@@ -12,6 +12,12 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Fixes referenced but undefined style tokens: device link, computer control, role chat, shortcuts, control types and the voice caption overlay now use defined theme tokens (io.rabiroute.manager.core 0.1.175, io.rabiroute.manager.persona 0.1.145, io.rabiroute.manager.voice-assistant 1.1.97).
 
+- Route configuration, Xiaomi Home, Desktop settings and core pages (io.rabiroute.manager.message-adapter-control 0.1.44, io.rabiroute.manager.xiaomi-home 0.1.20, io.rabiroute.manager.desktop 0.1.10, io.rabiroute.manager.core 0.1.176) use the in-app confirmation dialog, shared status badges, empty states and skeletons; dropdowns are searchable; lists gain add and remove transitions; the role card Route line becomes grouped labels with status dots.
+
+- Log Diagnostics, Performance, Agent usage and Speech (io.rabiroute.manager.diagnostics 0.1.25, io.rabiroute.manager.performance 0.1.13, io.rabiroute.manager.agent-usage 0.1.8, io.rabiroute.manager.speech 0.1.22) use shared status badges, empty states, skeletons and the data table; charts draw in when data changes; Speech delete and discard actions use the in-app confirmation dialog.
+
+- Persona (io.rabiroute.manager.persona 0.1.146) identity relations, skills, shortcuts, automation and plan pages use the in-app confirmation dialog, shared status badges, empty states and skeletons; lists gain add and remove transitions; chat history gains a Back to latest entry.
+
 ## 0.15.213 - 2026-12-13
 
 - The Plugins page shows installed instances while the available packages load in the background.

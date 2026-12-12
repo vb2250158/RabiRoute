@@ -41,7 +41,7 @@ function change(patch: Partial<PlanFollowupRule>) { emit("update:rule", { ...pro
       {{ error }}
       <v-btn variant="text" size="small" :loading="loading" @click="loadStatuses">重新读取</v-btn>
     </v-alert>
-    <v-select :model-value="rule.statusKeys" :items="statuses" label="触发的标记状态" multiple chips
+    <v-autocomplete :model-value="rule.statusKeys" :items="statuses" label="触发的标记状态" multiple chips
       :disabled="loading || Boolean(error)" :loading="loading"
       :error-messages="!loading && !error && rule.statusKeys.some(key => !statuses.some(item => item.value === key)) ? '部分状态已移除，请重新选择' : []"
       @update:model-value="value => change({ statusKeys: value })" />

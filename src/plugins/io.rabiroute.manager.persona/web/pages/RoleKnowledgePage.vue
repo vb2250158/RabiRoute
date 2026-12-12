@@ -3007,6 +3007,7 @@ async function sendPlanFeedback(plan: RolePlan, kind: "guidance" | "approval_sug
         v-show="!directoryCollapsed"
         id="knowledge-plan-directory"
         class="knowledge-plan-directory"
+        :class="'rr-panel-enter'"
         :aria-label="t('计划目录')"
       >
         <div class="knowledge-plan-directory-head">
@@ -3248,6 +3249,7 @@ async function sendPlanFeedback(plan: RolePlan, kind: "guidance" | "approval_sug
         v-if="hasPlanDirectory"
         v-show="!directoryCompact"
         class="knowledge-directory-resizer"
+        :class="'rr-panel-enter'"
         role="separator"
         tabindex="0"
         aria-orientation="vertical"
@@ -3313,7 +3315,7 @@ async function sendPlanFeedback(plan: RolePlan, kind: "guidance" | "approval_sug
 
       <v-btn v-if="feedbackFocusOpen && feedbackFocusPlan && !planFullDetailsLoaded[feedbackFocusPlan.id] && !planFullDetailsLoading[feedbackFocusPlan.id]" variant="text" @click="retryPlanDetails(feedbackFocusPlan)">{{ t('重试加载') }}</v-btn>
       <div class="knowledge-focus-body">
-      <aside v-show="feedbackFocusOpen && showsPlanList && feedbackFocusPlan" class="feedback-focus-footer" :aria-label="isEnglish ? 'Approval and feedback' : '审批与补充信息'">
+      <aside v-show="feedbackFocusOpen && showsPlanList && feedbackFocusPlan" class="feedback-focus-footer rr-panel-enter" :aria-label="isEnglish ? 'Approval and feedback' : '审批与补充信息'">
         <div class="feedback-focus-footer-head"><v-btn size="small" variant="text" @click="feedbackFocusExpanded = !feedbackFocusExpanded">{{ t(feedbackFocusExpanded ? '收起编辑区' : '展开编辑区') }}</v-btn></div>
         <div id="feedback-focus-actions" class="feedback-focus-actions" />
         <div id="feedback-focus-submit" class="feedback-focus-submit" />
@@ -3563,7 +3565,7 @@ async function sendPlanFeedback(plan: RolePlan, kind: "guidance" | "approval_sug
                   v-for="agentRole in planAgentRoles(plan)"
                   v-show="planAgentNotices[planAgentOpenKey(plan.id, agentRole)]"
                   :key="`${plan.id}-${agentRole}-notice`"
-                  class="knowledge-plan-agent-notice"
+                  class="knowledge-plan-agent-notice rr-panel-enter"
                   :data-tone="planAgentNotices[planAgentOpenKey(plan.id, agentRole)]?.tone"
                   role="status"
                 >

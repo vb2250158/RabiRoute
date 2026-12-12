@@ -238,5 +238,4 @@ onBeforeUnmount(() => { selectionRevision++; livePlayback?.stop(); livePlayback 
 .video-error{font-size:13px;margin:0;color:rgb(var(--v-theme-error));overflow-wrap:anywhere}.network-help{font-size:12px;overflow-wrap:anywhere}.network-help summary{cursor:pointer;padding:8px 0}.network-help p{margin:4px 0}
 .vacuum-video-preview :deep(.v-btn--icon){width:44px;height:44px}.saved-password :deep(.v-btn),.forget-password{min-height:44px}.vacuum-video-preview :deep(.v-btn:focus-visible),.network-help summary:focus-visible{outline:2px solid rgb(var(--v-theme-primary));outline-offset:2px}
 @container(max-width:260px){.saved-password{flex-wrap:wrap}.video-body{padding:12px}.playback-caption{display:none}.playback-actions{justify-content:flex-end}.playback-top{gap:0}.playback-status{font-size:11px}}
-@media(prefers-reduced-motion:reduce){.vacuum-video-preview :deep(.v-progress-circular__overlay){animation:none}}
 </style>

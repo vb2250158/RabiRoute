@@ -88,18 +88,18 @@ onBeforeUnmount(resetPlayback);
 <template>
   <component :is="staticImage ? 'div' : 'button'" :type="staticImage ? undefined : 'button'" class="pet-preview" @click="!staticImage && emit('toggle')">
     <span class="pet-preview-stage">
-      <span v-show="!hasPlaybackFrame" class="pet-preview-cover">
+      <span v-show="!hasPlaybackFrame" class="pet-preview-cover rr-panel-enter">
         <span v-if="coverError || !coverSource" class="pet-preview-feedback">素材加载失败</span>
         <template v-else-if="isSequence">
           <img :key="coverSource" :src="coverSource" :alt="staticImage ? name : ''" loading="lazy" @error="coverError = true" />
         </template>
         <template v-else>
-          <canvas v-show="coverReady" ref="coverCanvas" aria-hidden="true" />
+          <canvas v-show="coverReady" ref="coverCanvas" class="rr-panel-enter" aria-hidden="true" />
           <img v-if="!coverReady" :key="coverSource" :src="coverSource" alt="" class="pet-preview-decoder"
             loading="lazy" @load="captureCover" @error="coverError = true" />
         </template>
       </span>
-      <img v-if="playing && playbackSource" v-show="hasPlaybackFrame" class="pet-preview-playback"
+      <img v-if="playing && playbackSource" v-show="hasPlaybackFrame" class="pet-preview-playback rr-panel-enter"
         :src="playbackSource" alt="" @load="playbackLoaded" @error="playbackFailed" />
       <span v-if="!staticImage" class="pet-preview-control">
         <v-icon size="18" aria-hidden="true">{{ playing ? "mdi-stop" : "mdi-play" }}</v-icon>

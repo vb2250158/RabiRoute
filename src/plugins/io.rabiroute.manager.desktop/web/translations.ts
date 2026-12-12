@@ -19,7 +19,9 @@ export const pluginTranslations = {
     "滑词朗读": "Selected-text reading",
     "高级选项": "Advanced options",
     "滑词朗读模型": "Selected-text voice model",
-    "朗读": "Read aloud"
+    "朗读": "Read aloud",
+    "放弃未保存的主题修改？": "Discard unsaved theme changes?",
+    "当前主题有未保存修改，确定放弃吗？": "The current theme has unsaved changes. Discard them?"
   },
   "ja": {
     "RabiRoute 桌面功能": "RabiRoute のデスクトップ機能",
@@ -42,6 +44,7 @@ export const pluginTranslations = {
     "高级选项": "高度なオプション",
     "滑词朗读模型": "選択テキスト音声モデル",
     "朗读": "声に出して読んでください",
-    "当前主题有未保存修改，确定放弃吗？": "現在のテーマの未保存の変更を破棄しますか？"
+    "当前主题有未保存修改，确定放弃吗？": "現在のテーマの未保存の変更を破棄しますか？",
+    "放弃未保存的主题修改？": "未保存のテーマ変更を破棄しますか？"
   }
 } as const;

@@ -176,9 +176,9 @@ async function scanProjects() {
   <section class="hook-delivery-rules">
     <v-alert v-if="error" type="error" variant="tonal" class="mb-3">{{ error }}</v-alert>
     <div class="hook-rule-section">
-      <v-select :model-value="device" :items="deviceChoices" label="触发设备" density="compact" variant="outlined" hide-details
+      <v-autocomplete :model-value="device" :items="deviceChoices" label="触发设备" density="compact" variant="outlined" hide-details
         @update:model-value="changeSource" />
-      <v-select v-if="sourceAgents.length > 1" :model-value="remoteDevice?.agentId || null"
+      <v-autocomplete v-if="sourceAgents.length > 1" :model-value="remoteDevice?.agentId || null"
         :items="sourceAgents.map(agent => ({ title: agent.agentName || agent.binding!.agentId, value: agent.binding!.agentId }))"
         label="来源 Agent" density="compact" variant="outlined" hide-details @update:model-value="selectSourceAgent" />
       <p v-if="deviceError" class="section-note">{{ deviceError }}</p>
@@ -199,6 +199,7 @@ async function scanProjects() {
         <v-btn variant="text" size="small" prepend-icon="mdi-plus" @click="openCondition()">添加条件</v-btn>
       </div>
       <p v-if="!rule.conditions.length" class="section-note">匹配所选 Agent 端的全部托管任务；添加多个条件时需全部满足。</p>
+      <TransitionGroup name="rr-list" tag="div" class="hook-condition-list">
       <div v-for="(item, conditionIndex) in rule.conditions" :key="item.type" class="hook-condition">
         <div class="d-flex align-center justify-space-between">
           <span>{{ AGENT_HOOK_CONDITIONS.find(option => option.value === item.type)?.title || item.type }}</span>
@@ -210,6 +211,7 @@ async function scanProjects() {
         </div>
         <p class="section-note mt-2 condition-summary">{{ conditionSummary(item) }}</p>
       </div>
+      </TransitionGroup>
     </div>
     <div class="hook-rule-section">
       <div class="hook-rule-label">
@@ -225,7 +227,7 @@ async function scanProjects() {
     </div>
     <div class="hook-rule-section">
       <div class="hook-rule-label">消息格式</div>
-      <v-select :model-value="rule.destination.params.content || 'full'" :items="contentTypes" label="回复内容" hide-details
+      <v-autocomplete :model-value="rule.destination.params.content || 'full'" :items="contentTypes" label="回复内容" hide-details
         @update:model-value="value => params({ content: value || 'full' })" />
       <div class="d-flex flex-wrap ga-4 mt-2">
         <v-checkbox :model-value="rule.destination.params.includeAgentType !== 'false'" label="包含 Agent 类型" density="compact" hide-details

@@ -18,6 +18,7 @@ const emptyMessageScan = () => ({
 <script setup lang="ts">
 import SettingsHelp from "../../../../../ribiwebgui/src/components/SettingsHelp.vue";
 import { translateText } from "../../../../../ribiwebgui/src/i18n/index";
+import { confirmDialog } from "../../../../../ribiwebgui/src/components/ui/confirmDialog";
 import { agentDirectoryDiagnosticsForTarget, agentDirectoryFailure, readAgentInstanceDirectory, unassignedAgentDirectoryDiagnostics, type AgentDirectoryDiagnostic, type AgentInstanceDirectory } from "../../../../../ribiwebgui/src/connectedAgentInstances";
 import RoleBindingEditor from "../components/RoleBindingEditor.vue";
 import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
@@ -80,6 +81,8 @@ function agentCardContext(type: AgentAdapterType, targetId = localAgentTargetKey
 }
 
 const MessageProcessingBoard = defineAsyncComponent(() => import("../components/MessageProcessingBoard.vue"));
+const RrEmptyState = defineAsyncComponent(() => import("../../../../../ribiwebgui/src/components/ui/RrEmptyState.vue"));
+const RrDangerZone = defineAsyncComponent(() => import("../../../../../ribiwebgui/src/components/ui/RrDangerZone.vue"));
 
 const props = defineProps<{ embedded?: boolean; connectionId?: string; roleSection?: "primary" | "messages"; messageEndpoint?: string;
   addMessageEndpoint?: boolean; napcatInstanceId?: string; externalMessageEndpointCreation?: boolean }>();
@@ -974,7 +977,13 @@ async function copyText(text: string, message = "已复制"): Promise<void> {
 async function deleteCurrentGateway(): Promise<void> {
   if (!gateway.value || deletingGateway.value) return;
   const name = store.configNameFor(gateway.value);
-  const confirmed = window.confirm(translateText(`删除路由配置「${name}」？\n\n只会删除 adapterConfig.json 并停止该路由，历史消息和日志会保留在路由目录里。`));
+  const confirmed = await confirmDialog({
+    tone: "danger",
+    title: translateText(`删除路由配置「${name}」？`),
+    message: translateText("只会删除 adapterConfig.json 并停止该路由，历史消息和日志会保留在路由目录里。"),
+    confirmText: translateText("删除"),
+    cancelText: translateText("取消")
+  });
   if (!confirmed) return;
   deletingGateway.value = true;
   deleteError.value = "";
@@ -1806,7 +1815,7 @@ if (!primaryOnly.value) {
     </div>
     <p v-if="primarySessionFeedback" class="text-caption mt-2 mb-0" :class="{ 'text-error': primarySessionFeedback.error }" role="status">{{ primarySessionFeedback.message }}</p>
   </div>
-  <div v-show="!primaryOnly" class="page-shell">
+  <div v-show="!primaryOnly" class="page-shell rr-panel-enter">
     <div v-if="!messageEndpoint" class="page-header route-config-header">
       <div class="route-config-heading">
         <h2 v-if="embedded" class="section-title">消息连接器</h2>
@@ -1832,11 +1841,15 @@ if (!primaryOnly.value) {
         <v-btn v-if="!embedded" prepend-icon="mdi-folder-open-outline" variant="tonal" @click="store.openConfigFile('route-folder', gateway.id, gateway.agentRoleId || '')">
           打开航线配置
         </v-btn>
-        <v-btn v-if="!embedded" prepend-icon="mdi-delete" color="error" variant="text" :loading="deletingGateway" @click="deleteCurrentGateway">
-          删除
-        </v-btn>
       </div>
     </div>
+
+    <RrDangerZone v-if="!embedded && gateway" class="mt-4" :title="translateText('删除路由配置')"
+      :description="translateText('只会删除 adapterConfig.json 并停止该路由，历史消息和日志会保留在路由目录里。')">
+      <v-btn prepend-icon="mdi-delete" color="error" variant="text" :loading="deletingGateway" @click="deleteCurrentGateway">
+        {{ translateText('删除') }}
+      </v-btn>
+    </RrDangerZone>
 
     <v-alert v-if="deleteError" type="error" variant="tonal" class="mb-4">{{ deleteError }}</v-alert>
     <v-alert v-if="!gateway" type="info" variant="tonal">暂无路由配置，请先新增或完成快速配置。</v-alert>
@@ -1878,12 +1891,12 @@ if (!primaryOnly.value) {
                 <v-list v-if="endpointPickerGroups.length" class="pa-0">
                   <template v-for="group in endpointPickerGroups" :key="group.title">
                     <v-list-subheader>{{ translateText(group.title) }}</v-list-subheader>
-                    <div class="endpoint-picker-options">
+                    <TransitionGroup name="rr-list" tag="div" class="endpoint-picker-options">
                       <v-list-item v-for="item in group.choices" :key="item.type" :title="translateText(item.title)"
                         :disabled="store.saving" @click="chooseEndpoint(item.type)">
                         <template #prepend><MessageConnectorIcon :endpoint="item.type" :fallback="item.icon" :size="28" class="me-3" /></template>
                       </v-list-item>
-                    </div>
+                    </TransitionGroup>
                   </template>
                 </v-list>
                 <p v-else role="status" class="text-body-2 text-medium-emphasis">{{ translateText('没有匹配的消息端') }}</p>
@@ -1892,7 +1905,7 @@ if (!primaryOnly.value) {
           </v-dialog>
         </div>
 
-        <div class="message-endpoint-grid" :class="{ 'message-service-endpoint-grid': messageEndpoint }">
+        <TransitionGroup name="rr-list" tag="div" class="message-endpoint-grid" :class="{ 'message-service-endpoint-grid': messageEndpoint }">
           <div v-for="card in displayedEndpointCards.filter(item => item.type !== addingEndpoint)" :key="card.type" class="message-endpoint-tile">
             <MessageConnectorIcon :endpoint="card.type" :fallback="card.icon" />
             <strong class="message-endpoint-name">{{ card.title }}</strong>
@@ -1908,10 +1921,10 @@ if (!primaryOnly.value) {
             </ConnectorTileStatusControl>
             </div>
           </div>
-        </div>
+        </TransitionGroup>
         <v-btn v-if="endpointToAdd && !externalMessageEndpointCreation" variant="tonal" prepend-icon="mdi-plus" :disabled="store.saving"
           @click="openEndpointSetup(endpointToAdd.type)">{{ translateText('添加消息端') }}</v-btn>
-        <p v-else-if="!displayedEndpointCards.length && !$slots['message-endpoint-links']" class="text-body-2 mb-0">尚未添加消息端</p>
+        <RrEmptyState v-else-if="!displayedEndpointCards.length && !$slots['message-endpoint-links']" compact icon="mdi-connection" :title="translateText('尚未添加消息端')" />
         <slot name="message-endpoint-links" />
         <p v-if="messageTileError" role="alert" class="text-error text-body-2 mt-2 mb-0">{{ messageTileError }}</p>
         <p v-if="gatewayConnectionError" role="alert" class="text-error text-body-2 mt-2 mb-0">{{ gatewayConnectionError }}</p>
@@ -2378,7 +2391,7 @@ if (!primaryOnly.value) {
             </v-dialog>
           </template>
         </div>
-        <p v-if="!primaryAgentItems.length" class="text-body-2 mb-0">尚未添加 Agent 端</p>
+        <RrEmptyState v-if="!primaryAgentItems.length" compact icon="mdi-robot-outline" :title="translateText('尚未添加 Agent 端')" />
 
 
       </v-card>

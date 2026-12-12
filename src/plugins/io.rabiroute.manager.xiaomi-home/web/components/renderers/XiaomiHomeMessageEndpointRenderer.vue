@@ -14,6 +14,8 @@ import {
   homeAssistantEndpointPresentation
 } from "../../../../../../ribiwebgui/src/xiaomiHomeCredentialHelp";
 import { xiaomiHomeSettingsClient } from "../../../../../../ribiwebgui/src/xiaomiHomeSettingsClient";
+import RrStatusBadge from "../../../../../../ribiwebgui/src/components/ui/RrStatusBadge.vue";
+import RrSkeleton from "../../../../../../ribiwebgui/src/components/ui/RrSkeleton.vue";
 
 const props = defineProps<{ context?: { refreshScan?: () => Promise<void>; guidedSetup?: boolean; connectionReady?: () => void | Promise<void> } }>();
 
@@ -38,12 +40,6 @@ const stateLabel = computed(() => ({
   unreachable: "服务不可达",
   timeout: "连接超时"
 }[authorization.value?.state || "authorization_required"]));
-
-const stateColor = computed(() => authorization.value?.state === "ready"
-  ? "success"
-  : authorization.value?.state === "authorization_required"
-    ? "info"
-    : "warning");
 
 const stateAlertType = computed<"success" | "info" | "warning">(() => authorization.value?.state === "ready"
   ? "success"
@@ -210,9 +206,9 @@ onMounted(() => void load());
         <div class="section-title small-title">连接 Home Assistant</div>
         <div class="section-note">令牌验证后仅保存在本机受保护凭证库。</div>
       </div>
-      <v-chip v-if="authorization" size="small" variant="tonal" :color="stateColor">{{ stateLabel }}</v-chip>
+      <RrStatusBadge v-if="authorization" :label="stateLabel" :tone="stateAlertType" />
     </div>
-    <v-progress-linear v-if="loading" indeterminate color="secondary" class="my-3" />
+    <div v-if="loading" role="status" aria-label="正在读取授权状态…" class="my-3"><RrSkeleton variant="text" :lines="3" /></div>
     <v-alert v-if="error" type="error" variant="tonal" density="compact" class="my-3">{{ error }}</v-alert>
 
     <template v-if="!loading && settings && authorization">

@@ -5,6 +5,7 @@ import VacuumVideoPreview from "./VacuumVideoPreview.vue";
 import VacuumRemoteControl from "./VacuumRemoteControl.vue";
 import { rankDevices, readDeviceUsage, recordDeviceOpen, type DeviceUsage } from "../../../../../../ribiwebgui/src/homeDeviceUsage";
 import { userFacingError } from "../../../../../../ribiwebgui/src/userFacingError";
+import RrSkeleton from "../../../../../../ribiwebgui/src/components/ui/RrSkeleton.vue";
 const directory = ref<DeviceDirectory>();
 const loading = ref(false), busy = ref(false), error = ref(""), search = ref(""), detailOpen = ref(false), detailTab = ref("abilities");
 const selectedId = ref(""), resourceId = ref(""), actionId = ref(""), parameters = ref("{}");
@@ -61,10 +62,10 @@ onMounted(()=>{
   <div class="device-toolbar"><div><h3>已接入设备</h3><p>Rabi 通过当前连接提供设备查询和控制。</p></div><v-btn variant="tonal" prepend-icon="mdi-refresh" :loading="loading" @click="load">刷新设备</v-btn></div>
   <v-alert v-if="error" type="error" variant="tonal" class="my-3">{{error}}</v-alert>
   <v-alert v-if="directory?.coverage?.state === 'partial'" type="warning" variant="tonal" class="my-3">部分设备数据异常，列表可能不完整；请检查 Home Assistant 中的设备状态与登记。</v-alert>
-  <v-progress-linear v-if="loading" indeterminate color="secondary" />
+  <div v-if="loading" role="status" aria-label="正在读取设备…" class="mb-3"><RrSkeleton variant="cards" :lines="3" /></div>
   <template v-if="directory"><p>{{directory.devices.length}} 台已登记设备 · {{directory.devices.reduce((sum,d)=>sum+d.resources.length,0)}} 个设备实体 · {{directory.unassignedResources.length}} 个场景与辅助实体</p>
    <v-text-field v-model="search" label="搜索设备、房间或型号" prepend-inner-icon="mdi-magnify" clearable @click:clear="search=''" />
-   <div class="device-cards"><button v-for="device in cards" :key="device.deviceId" class="device-card" @click="open(device.deviceId)"><v-icon :icon="deviceIcon(device.resources)" size="30" /><span class="device-card-title">{{device.displayName}}</span><span>{{device.areaName || '未分配房间'}}</span><small>{{device.model}}</small><span>{{device.resources.filter(r=>r.state!=='unavailable').length}} / {{device.resources.length}} 项可查询</span><span class="device-card-link">查看能力与测试 <v-icon size="16" icon="mdi-chevron-right" /></span></button></div>
+   <TransitionGroup name="rr-list" tag="div" class="device-cards"><button v-for="device in cards" :key="device.deviceId" class="device-card" @click="open(device.deviceId)"><v-icon :icon="deviceIcon(device.resources)" size="30" /><span class="device-card-title">{{device.displayName}}</span><span>{{device.areaName || '未分配房间'}}</span><small>{{device.model}}</small><span>{{device.resources.filter(r=>r.state!=='unavailable').length}} / {{device.resources.length}} 项可查询</span><span class="device-card-link">查看能力与测试 <v-icon size="16" icon="mdi-chevron-right" /></span></button></TransitionGroup>
    <v-btn v-if="directory.unassignedResources.length" variant="text" class="mt-3" @click="open('unassigned')">查看场景与辅助实体</v-btn>
   </template>
   <v-dialog v-model="detailOpen" max-width="1160" scrollable><v-card v-if="selected"><v-card-title class="device-toolbar device-detail-heading"><span><v-icon :icon="deviceIcon(selected.resources)" class="mr-2" />{{selected.displayName}}</span><v-btn icon="mdi-close" variant="text" aria-label="关闭设备详情" @click="detailOpen=false" /></v-card-title>
@@ -72,11 +73,11 @@ onMounted(()=>{
    <v-card-text>
     <v-alert v-if="error" type="error" variant="tonal" class="mb-3">{{error}}</v-alert>
     <div v-if="detailTab==='abilities'">
-     <v-select v-model="resourceId" :items="selected.resources.map(r=>({title:r.displayName+' · '+r.state,value:r.resourceId}))" label="查询项或控制项" :disabled="busy" />
+     <v-autocomplete v-model="resourceId" :items="selected.resources.map(r=>({title:r.displayName+' · '+r.state,value:r.resourceId}))" label="查询项或控制项" :disabled="busy" />
      <v-progress-linear v-if="loading" indeterminate />
      <template v-if="inspected"><div class="resource-state"><v-chip size="small" :color="inspected.state==='unavailable'?'warning':'success'">{{inspected.state}}</v-chip><span>{{inspected.kind}} · {{new Date(inspected.observedAt).toLocaleString()}}</span><v-btn variant="text" size="small" @click="inspect">查询最新状态</v-btn></div>
       <div class="capability-tags"><v-chip v-for="capability in inspected.capabilities" :key="capability" size="small" variant="tonal">{{capability}}</v-chip></div>
-      <v-select v-model="actionId" :items="choices.map(c=>({title:c.title,value:c.id}))" label="选择要测试的动作" :disabled="busy||!choices.length" class="mt-4" />
+      <v-autocomplete v-model="actionId" :items="choices.map(c=>({title:c.title,value:c.id}))" label="选择要测试的动作" :disabled="busy||!choices.length" class="mt-4" />
       <p v-if="!choices.length">此项提供查询，上游尚未公布可执行动作。</p>
       <template v-if="choice"><p>{{choice.action?.description}}</p><v-textarea v-model="parameters" label="动作参数（JSON）" rows="4" auto-grow :disabled="busy" /><details><summary>查看 Agent 参数规范</summary><pre>{{JSON.stringify(choice.argumentsSchema,null,2)}}</pre></details>
        <div class="test-buttons"><v-btn variant="tonal" :disabled="busy||uncertain" @click="testAction(true)">预演参数</v-btn><v-btn color="primary" :disabled="busy||uncertain||inspected.state==='unavailable'" @click="testAction(false)">执行测试</v-btn></div>
@@ -92,7 +93,7 @@ onMounted(()=>{
  </div>
 </template>
 <style scoped>
-.device-toolbar{display:flex;align-items:center;justify-content:space-between;gap:16px}.device-toolbar h3{font-size:19px;margin:0}.device-toolbar p{margin:6px 0;color:rgb(var(--v-theme-on-surface-variant))}.device-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(215px,1fr));gap:14px}.device-card{display:flex;flex-direction:column;gap:7px;align-items:flex-start;padding:20px;text-align:left;border:1px solid rgba(var(--v-theme-on-surface),.14);border-radius:14px;background:rgb(var(--v-theme-surface));color:rgb(var(--v-theme-on-surface));transition:border-color .15s,box-shadow .15s}.device-card:hover,.device-card:focus-visible{border-color:rgb(var(--v-theme-primary));box-shadow:0 3px 12px rgba(0,0,0,.08)}.device-card-title{font-size:16px;font-weight:700}.device-card small{opacity:.7;overflow-wrap:anywhere}.device-card-link{color:rgb(var(--v-theme-primary));margin-top:8px}.capability-tags,.test-buttons,.resource-state{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.capability-tags{margin-top:12px}.test-buttons{margin:18px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;background:rgba(var(--v-theme-on-surface),.04);border-radius:8px;font-size:12px}.vacuum-map-frame{border:0;width:100%;height:clamp(300px,calc(100dvh - 350px),650px);border-radius:12px}dl{display:grid;grid-template-columns:100px 1fr;gap:12px}dd{overflow-wrap:anywhere;margin:0}
+.device-toolbar{display:flex;align-items:center;justify-content:space-between;gap:16px}.device-toolbar h3{font-size:19px;margin:0}.device-toolbar p{margin:6px 0;color:rgb(var(--v-theme-on-surface-variant))}.device-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(215px,1fr));gap:14px}.device-card{display:flex;flex-direction:column;gap:7px;align-items:flex-start;padding:20px;text-align:left;border:1px solid var(--rr-border);border-radius:var(--rr-radius-m);background:var(--rr-surface);color:var(--rr-text);transition:border-color var(--rr-duration-fast) var(--rr-ease-out),box-shadow var(--rr-duration-fast) var(--rr-ease-out)}.device-card:hover,.device-card:focus-visible{border-color:var(--rr-accent);box-shadow:var(--rr-shadow-card)}.device-card-title{font-size:16px;font-weight:700}.device-card small{opacity:.7;overflow-wrap:anywhere}.device-card-link{color:rgb(var(--v-theme-primary));margin-top:8px}.capability-tags,.test-buttons,.resource-state{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.capability-tags{margin-top:12px}.test-buttons{margin:18px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;background:rgba(var(--v-theme-on-surface),.04);border-radius:8px;font-size:12px}.vacuum-map-frame{border:0;width:100%;height:clamp(300px,calc(100dvh - 350px),650px);border-radius:12px}dl{display:grid;grid-template-columns:100px 1fr;gap:12px}dd{overflow-wrap:anywhere;margin:0}
 </style>
 <style scoped>
 .vacuum-map-layout{position:relative;line-height:0;container-type:inline-size}.vacuum-video-overlay{position:absolute;right:16px;bottom:72px;line-height:normal;z-index:1;max-width:calc(100% - 32px);max-height:calc(100% - 88px);overflow-y:auto}

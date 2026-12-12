@@ -72,8 +72,8 @@ const compact = (value: number) => new Intl.NumberFormat(locale.value, { notatio
           <svg class="trend-svg" :viewBox="'0 0 ' + chartWidth + ' ' + chartHeight" preserveAspectRatio="none" aria-hidden="true">
             <line v-for="(_, index) in ticks" :key="index" class="trend-rule" x1="0" :x2="chartWidth"
               :y1="4 + (chartHeight - 8) * index / tickCount" :y2="4 + (chartHeight - 8) * index / tickCount" />
-            <polygon v-if="area" :points="area" class="trend-fill" />
-            <polyline v-if="points.length > 1" :points="path" class="trend-line" />
+            <polygon v-if="area" :key="`fill-${area}`" :points="area" class="trend-fill" />
+            <polyline v-if="points.length > 1" :key="`line-${path}`" :points="path" class="trend-line" pathLength="1" />
             <line v-if="highlighted" class="trend-guide" :x1="highlighted.x" :x2="highlighted.x" y1="0" :y2="chartHeight" />
           </svg>
           <div class="trend-days" :style="{ gridTemplateColumns: grid }" @pointerleave="pointerDay = ''">
@@ -96,7 +96,7 @@ const compact = (value: number) => new Intl.NumberFormat(locale.value, { notatio
 </template>
 
 <style scoped>
-.usage-trend-chart { --usage-trend-height: 180px; display: grid; gap: 10px; margin-top: 10px; }
+.usage-trend-chart { --usage-trend-height: 180px; --rr-trend-duration: calc(var(--rr-duration-slow) * 2); display: grid; gap: 10px; margin-top: 10px; }
 .trend-controls { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 10px; min-height: 30px; }
 .trend-metrics { display: flex; flex-wrap: wrap; gap: 3px; }
 .trend-reading, .trend-axis, .trend-day-label { color: var(--rr-muted); font-size: var(--rr-text-xs); font-variant-numeric: tabular-nums; }
@@ -107,8 +107,10 @@ const compact = (value: number) => new Intl.NumberFormat(locale.value, { notatio
 .trend-svg { position: absolute; inset: 0 0 auto; width: 100%; height: var(--usage-trend-height); pointer-events: none; }
 .trend-rule, .trend-guide { stroke: var(--rr-border); vector-effect: non-scaling-stroke; }
 .trend-guide { stroke: var(--rr-muted); stroke-dasharray: 4 4; }
-.trend-line { fill: none; stroke: var(--rr-accent-strong); stroke-width: 2.3; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
-.trend-fill { fill: var(--rr-accent-strong); opacity: .12; }
+.trend-line { fill: none; stroke: var(--rr-accent-strong); stroke-width: 2.3; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; animation: rr-trend-draw var(--rr-trend-duration) var(--rr-ease-out) both; }
+.trend-fill { fill: var(--rr-accent-strong); opacity: .12; animation: rr-trend-fill var(--rr-duration-base) var(--rr-ease-out) both; }
+@keyframes rr-trend-draw { from { stroke-dasharray: 1; stroke-dashoffset: 1; } to { stroke-dasharray: 1; stroke-dashoffset: 0; } }
+@keyframes rr-trend-fill { from { opacity: 0; } to { opacity: .12; } }
 .trend-days { position: relative; display: grid; }
 .chart-day { min-width: 0; display: grid; grid-template-rows: var(--usage-trend-height) auto; padding: 0; }
 .chart-day:focus-visible { outline: 2px solid var(--rr-accent-strong); outline-offset: -2px; border-radius: var(--rr-radius-s); }

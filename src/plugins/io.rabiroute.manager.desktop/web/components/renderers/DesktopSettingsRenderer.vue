@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { translateText } from "../../../../../../ribiwebgui/src/i18n/index";
+import { confirmDialog } from "../../../../../../ribiwebgui/src/components/ui/confirmDialog";
 import { browserUuid } from "../../../../../../ribiwebgui/src/browserUuid";
 import { userFacingError } from "../../../../../../ribiwebgui/src/userFacingError";
 import ComputerModelPicker from "../../../../../../ribiwebgui/src/components/ComputerModelPicker.vue";
@@ -281,10 +282,16 @@ function validateCustomThemeColors(): boolean {
   return Object.keys(customThemeColorErrors.value).length === 0;
 }
 
-function closeCustomThemeEditor(): void {
+async function closeCustomThemeEditor(): Promise<void> {
   if (customThemeSaving.value) return;
   const changed = JSON.stringify(customThemeDraft.value) !== customThemeBaseline.value;
-  if (changed && !window.confirm(translateText("当前主题有未保存修改，确定放弃吗？"))) return;
+  if (changed) {
+    const confirmed = await confirmDialog({
+      title: translateText("放弃未保存的主题修改？"),
+      message: translateText("当前主题有未保存修改，确定放弃吗？")
+    });
+    if (!confirmed) return;
+  }
   customThemeDialog.value = false;
 }
 
@@ -483,7 +490,7 @@ onBeforeUnmount(() => {
           <v-alert v-if="customThemeError" role="alert" type="error" variant="tonal" density="compact" class="mb-4">{{ customThemeError }}</v-alert>
           <div class="custom-theme-heading-grid">
             <v-text-field v-model="customThemeDraft.name" label="主题名称" maxlength="40" counter="40" autofocus />
-            <v-select
+            <v-autocomplete
               v-model="customThemeDraft.baseTheme"
               label="界面基底"
               :items="[{ title: '浅色', value: 'light' }, { title: '深色', value: 'dark' }]"

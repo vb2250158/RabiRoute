@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import type { SpeechRecognitionMetadata, SpeechTranscriptSegment } from "@shared/speechControlContract";
+import RrDataTable from "../../../../../ribiwebgui/src/components/ui/RrDataTable.vue";
+
+type TableHeader = { key: string; title: string; align?: "start" | "center" | "end" };
 
 const props = defineProps<{ result: SpeechRecognitionMetadata & { segments?: SpeechTranscriptSegment[] } }>();
 const emotions = computed(() => [...new Set([
@@ -8,7 +11,20 @@ const emotions = computed(() => [...new Set([
   ...(props.result.emotionLabels || [])
 ])]);
 const words = computed(() => props.result.segments?.flatMap(segment => segment.words || []) || []);
-function seconds(value: number | undefined): string {
+const wordRows = computed(() => words.value.map((word, index) => ({
+  key: `${index}-${word.word}`,
+  word: word.word,
+  start: word.start,
+  end: word.end,
+  confidence: word.probability ?? word.confidence
+})));
+const wordHeaders: TableHeader[] = [
+  { key: "word", title: "词" },
+  { key: "start", title: "开始（秒）", align: "end" },
+  { key: "end", title: "结束（秒）", align: "end" },
+  { key: "confidence", title: "词概率 / 置信度", align: "end" }
+];
+function seconds(value: unknown): string {
   return typeof value === "number" && Number.isFinite(value) ? value.toFixed(3) : "-";
 }
 </script>
@@ -27,13 +43,11 @@ function seconds(value: number | undefined): string {
     <details v-if="words.length">
       <summary>逐词时间（{{ words.length }}）</summary>
       <div class="recognition-word-table">
-        <table>
-          <thead><tr><th>词</th><th>开始（秒）</th><th>结束（秒）</th><th>词概率 / 置信度</th></tr></thead>
-          <tbody><tr v-for="(word, index) in words" :key="index">
-            <td>{{ word.word }}</td><td>{{ seconds(word.start) }}</td><td>{{ seconds(word.end) }}</td>
-            <td>{{ seconds(word.probability ?? word.confidence) }}</td>
-          </tr></tbody>
-        </table>
+        <RrDataTable :headers="wordHeaders" :items="wordRows" row-key="key" max-height="260px">
+          <template #cell-start="{ value }">{{ seconds(value) }}</template>
+          <template #cell-end="{ value }">{{ seconds(value) }}</template>
+          <template #cell-confidence="{ value }">{{ seconds(value) }}</template>
+        </RrDataTable>
       </div>
     </details>
   </div>
@@ -45,7 +59,5 @@ function seconds(value: number | undefined): string {
 .recognition-observations b { color: var(--rr-text); }
 summary { cursor: pointer; color: var(--rr-muted); }
 code { display: block; margin-top: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.recognition-word-table { max-height: 260px; overflow: auto; margin-top: 6px; }
-table { border-collapse: collapse; width: 100%; }
-th, td { padding: 5px 8px; text-align: left; border-bottom: 1px solid var(--rr-border); }
+.recognition-word-table { margin-top: 6px; }
 </style>

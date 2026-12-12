@@ -187,7 +187,7 @@ onBeforeUnmount(() => {
     </div>
     <template v-if="!active && state !== 'submitting'">
       <div class="recording-actions">
-        <v-select v-model="selected" :items="windows.map(row => ({ title: row.title || row.windowId, value: windowKey(row) }))"
+        <v-autocomplete v-model="selected" :items="windows.map(row => ({ title: row.title || row.windowId, value: windowKey(row) }))"
           :label="t('录制窗口（留空录制桌面）')" multiple chips density="compact" hide-details :disabled="!enabled || busy" />
         <v-btn size="small" variant="text" :disabled="!enabled || busy" @click="listWindows">{{ t('读取窗口') }}</v-btn>
       </div>

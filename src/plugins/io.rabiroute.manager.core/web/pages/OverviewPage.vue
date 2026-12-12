@@ -442,9 +442,12 @@ async function deleteGateway(gateway: GatewayDefinition): Promise<void> {
                       class="route-flow-source"
                       :class="{ 'route-flow-source--paused': item.paused }"
                       :title="flowInputTooltip(flow, item)"
+                      :aria-label="flowInputTooltip(flow, item)"
+                      tabindex="0"
+                      role="img"
                     >
-                      <MessageConnectorIcon :endpoint="item.type" :fallback="endpointIcon(item.type)" :size="18" />
-                      <span v-if="item.type === 'automation' && flow.endpoints.length === 1">{{ endpointTitle(item.type) }}</span>
+                      <MessageConnectorIcon :endpoint="item.type" :fallback="endpointIcon(item.type)" :size="16" />
+                      <RrStatusBadge :label="endpointTitle(item.type)" :tone="item.paused ? 'warning' : 'success'" size="small" />
                     </span>
                     <span v-if="!flow.endpoints.length" class="route-flow-empty">{{ t("暂无消息入口") }}</span>
                   </span>
@@ -719,7 +722,7 @@ async function deleteGateway(gateway: GatewayDefinition): Promise<void> {
 .route-flow-sources {
   display: flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   min-width: 0;
   flex-wrap: wrap;
 }
@@ -729,9 +732,15 @@ async function deleteGateway(gateway: GatewayDefinition): Promise<void> {
   align-items: center;
   gap: 4px;
   flex: 0 0 auto;
-  border-radius: 7px;
+  min-width: 0;
+  border-radius: var(--rr-radius-s);
   color: var(--rr-muted-soft);
   font-size: 11px;
+}
+
+.route-flow-source:focus-visible {
+  outline: 2px solid var(--rr-accent);
+  outline-offset: 2px;
 }
 
 .route-flow-source--paused {

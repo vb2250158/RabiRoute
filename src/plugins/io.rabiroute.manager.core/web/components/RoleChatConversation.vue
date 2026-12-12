@@ -7,6 +7,7 @@ import PersonaChatHistory from "../../../io.rabiroute.manager.persona/web/compon
 import { providePersonaService } from "../../../io.rabiroute.manager.persona/web/persona/personaServiceClient";
 import type { RoleChatRow } from "../../../../roleChatLedger";
 import { formatRoleChatTime } from "./roleChatPreview";
+import RrSkeleton from "../../../../../ribiwebgui/src/components/ui/RrSkeleton.vue";
 
 const props = defineProps<{ roleId: string; source: string; title: string }>();
 const { t } = useI18n();
@@ -250,11 +251,11 @@ onBeforeUnmount(() => {
         <v-tab id="role-chat-archive-tab" value="archive" aria-controls="role-chat-archive">{{ t("原有消息记录") }}</v-tab>
       </v-tabs>
     </header>
-    <div v-show="tab === 'chat'" id="role-chat-current" class="role-chat-current" role="tabpanel" aria-labelledby="role-chat-current-tab"
+    <div v-show="tab === 'chat'" id="role-chat-current" class="role-chat-current rr-panel-enter" role="tabpanel" aria-labelledby="role-chat-current-tab"
       @dragover.prevent @drop.prevent="event => event.dataTransfer && selectFiles(event.dataTransfer.files)">
       <div ref="viewport" class="role-chat-messages" role="log">
         <v-btn v-if="older" variant="text" class="align-self-center" :loading="loadingOlder" @click="loadOlder">{{ t("加载更早的消息") }}</v-btn>
-        <v-progress-linear v-if="loading" indeterminate />
+        <div v-if="loading" role="status" :aria-label="t('正在读取聊天记录…')" class="pa-2"><RrSkeleton variant="text" :lines="3" /></div>
         <div v-else-if="!messages.length && !loadError" class="text-medium-emphasis pa-4">{{ t("暂无聊天记录") }}</div>
         <v-alert v-if="loadError" type="error" variant="tonal">
           {{ loadError }}
@@ -287,7 +288,7 @@ onBeforeUnmount(() => {
         </div>
       </form>
     </div>
-    <div v-show="tab === 'archive'" id="role-chat-archive" class="role-chat-archive" role="tabpanel" aria-labelledby="role-chat-archive-tab">
+    <div v-show="tab === 'archive'" id="role-chat-archive" class="role-chat-archive rr-panel-enter" role="tabpanel" aria-labelledby="role-chat-archive-tab">
       <div class="role-chat-original-link">
         <v-btn :to="archiveLocation" variant="text" size="small" append-icon="mdi-arrow-top-right">{{ t("打开消息记录页") }}</v-btn>
       </div>

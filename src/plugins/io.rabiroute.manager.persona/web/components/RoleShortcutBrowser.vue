@@ -3,6 +3,7 @@ import { computed, onMounted, onScopeDispose, ref, watch } from "vue";
 import { usePersonaService } from "../persona/personaServiceClient";
 import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
 import ShortcutStepEditor from './ShortcutStepEditor.vue';
+import RrEmptyState from '../../../../../ribiwebgui/src/components/ui/RrEmptyState.vue';
 
 const { fetch, events } = usePersonaService();
 
@@ -305,9 +306,12 @@ onScopeDispose(() => { listRequest?.abort(); saveRequest?.abort(); runLifetime.a
         <v-autocomplete v-if="folders.length" v-model="catalogue" :items="folders" clearable density="compact" variant="outlined" :label="message('分类文件夹', 'Folder')" />
         <v-text-field v-if="catalog?.total" v-model="query" :label="message('搜索快捷操作', 'Search shortcuts')"
           prepend-inner-icon="mdi-magnify" density="compact" variant="outlined" hide-details clearable class="mb-4" />
-        <p v-if="catalog && !catalog.total">{{ message("这个角色还没有保存快捷操作。", "This role has no saved shortcuts yet.") }}</p>
-        <p v-else-if="catalog && !filtered.length">{{ message("没有匹配的快捷操作。", "No matching shortcuts.") }}</p>
+        <RrEmptyState v-if="catalog && !catalog.total" compact icon="mdi-lightning-bolt-outline"
+          :title="message('这个角色还没有保存快捷操作。', 'This role has no saved shortcuts yet.')" />
+        <RrEmptyState v-else-if="catalog && !filtered.length" compact icon="mdi-magnify"
+          :title="message('没有匹配的快捷操作。', 'No matching shortcuts.')" />
         <v-expansion-panels v-if="filtered.length" variant="accordion">
+          <TransitionGroup name="rr-list">
           <v-expansion-panel v-for="item in filtered" :key="item.id">
             <v-expansion-panel-title>{{ item.title }}</v-expansion-panel-title>
             <v-expansion-panel-text>
@@ -326,6 +330,7 @@ onScopeDispose(() => { listRequest?.abort(); saveRequest?.abort(); runLifetime.a
               <v-btn variant="text" size="small" prepend-icon="mdi-pencil-outline" @click="edit(item)">{{ message("编辑", "Edit") }}</v-btn>
             </v-expansion-panel-text>
           </v-expansion-panel>
+          </TransitionGroup>
         </v-expansion-panels>
       </v-card-text>
       <v-card-actions>

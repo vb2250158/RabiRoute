@@ -26,6 +26,8 @@ import DeviceInstructionCatalog from "../computer/DeviceInstructionCatalog.vue";
 import { phoneDeepLink } from "../computer/phoneDevice";
 import LanAgentsPage from "../../../../../ribiwebgui/src/pages/LanAgentsPage.vue";
 import RabiLinkSettings from "../components/RabiLinkSettings.vue";
+import RrSkeleton from "../../../../../ribiwebgui/src/components/ui/RrSkeleton.vue";
+import RrStatusBadge from "../../../../../ribiwebgui/src/components/ui/RrStatusBadge.vue";
 
 const DeviceControlHistory = defineAsyncComponent(() => import("../../../io.rabiroute.manager.persona/web/components/PersonaDeviceControlHistory.vue"));
 const route = useRoute();
@@ -261,8 +263,8 @@ onBeforeUnmount(() => { disposed = true; metaRequest?.abort(); managerEvents?.cl
           <summary>查看范围与服务器管理</summary>
           <p>这里只显示当前应用已授权的设备（包括电脑、手机与眼镜等端侧设备）。服务标签表示设备声明支持的能力，不代表服务正在运行。服务器管理在新窗口打开，需要使用服务器账号独立登录；应用令牌不能代替网页登录。</p>
         </details>
-        <v-progress-linear v-if="home.phase === 'loading'" indeterminate :aria-label="t('正在读取已连接设备')" class="mt-3" />
-        <p v-if="home.phase === 'loading'" role="status" class="section-note py-4">{{ t('正在读取已连接设备') }}…</p>
+        <div v-if="home.phase === 'loading'" role="status" :aria-label="t('正在读取已连接设备')" class="mt-3"><RrSkeleton variant="list" :lines="3" /></div>
+        <p v-if="home.phase === 'loading'" class="section-note py-4">{{ t('正在读取已连接设备') }}…</p>
         <v-alert v-else-if="home.phase === 'error'" type="error" variant="tonal" class="mt-3">
           {{ home.error }}
           <v-btn variant="text" size="small" @click="refreshHome">重试</v-btn>
@@ -272,7 +274,7 @@ onBeforeUnmount(() => { disposed = true; metaRequest?.abort(); managerEvents?.cl
           <v-icon icon="mdi-devices" size="32" />
           <h3 class="section-title">{{ t('当前应用尚无已连接设备') }}</h3>
         </div>
-        <ul v-else-if="home.phase === 'ready'" class="rabilink-devices">
+        <TransitionGroup v-else-if="home.phase === 'ready'" name="rr-list" tag="ul" class="rabilink-devices">
           <li v-for="device in devices" :key="device.id" class="rabilink-device" :class="{ 'rabilink-device--linked': device.kind !== 'glasses' }">
             <div class="rabilink-device-header">
               <v-icon :icon="device.icon" size="22" class="rabilink-device-icon" />
@@ -284,7 +286,7 @@ onBeforeUnmount(() => { disposed = true; metaRequest?.abort(); managerEvents?.cl
                 >{{ device.displayName }}</RouterLink>
                 <strong v-else>{{ device.displayName }}</strong>
               </div>
-              <v-chip size="x-small" :color="device.online ? 'success' : 'default'" variant="tonal">{{ t(device.online ? '在线' : '离线') }}</v-chip>
+              <RrStatusBadge :label="t(device.online ? '在线' : '离线')" :tone="device.online ? 'success' : 'neutral'" size="small" />
               <div class="rabilink-device-actions">
                 <v-btn v-if="device.labelRevision" icon="mdi-tag-edit-outline" size="x-small" variant="text" class="rabilink-device-edit"
                   :title="t('编辑别名和标签')" :aria-label="t('编辑别名和标签') + ' · ' + device.displayName" @click="editLabels(device)" />
@@ -314,7 +316,7 @@ onBeforeUnmount(() => { disposed = true; metaRequest?.abort(); managerEvents?.cl
               </details>
             </div>
           </li>
-        </ul>
+        </TransitionGroup>
       </template>
     </section>
     <v-dialog :model-value="Boolean(labelDevice)" :persistent="savingLabels" max-width="440"
@@ -337,13 +339,13 @@ onBeforeUnmount(() => { disposed = true; metaRequest?.abort(); managerEvents?.cl
       </v-card>
     </v-dialog>
     <LanAgentsPage v-if="tab === 'agents'" />
-    <ComputerControlPage v-if="computerVisited" v-show="computerActive" :active="computerActive"
+    <ComputerControlPage v-if="computerVisited" v-show="computerActive" class="rr-panel-enter" :active="computerActive"
       :preview-manager-id="ready ? store.meta.managerInstanceId : undefined"
       :hosts="hosts" :phones="phones" :phones-loading="home.phase === 'loading' || !ready"
       :phones-error="home.phase === 'error' ? home.error : ''" :phone-id="selectedPhoneId" @refresh="refreshHome" />
     <DeviceControlHistory v-if="tab === 'history'" :version="0" />
     <DeviceInstructionCatalog v-if="tab === 'instructions'" />
-    <RabiLinkSettings v-if="settingsVisited" v-show="tab === 'config'" :ready="ready" :active="tab === 'config'" @saving="onSaving" />
+    <RabiLinkSettings v-if="settingsVisited" v-show="tab === 'config'" class="rr-panel-enter" :ready="ready" :active="tab === 'config'" @saving="onSaving" />
   </div>
 </template>
 

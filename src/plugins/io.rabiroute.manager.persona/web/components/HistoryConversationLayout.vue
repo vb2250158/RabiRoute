@@ -6,6 +6,8 @@ import { bindChatHistoryScroll } from '../../../../../ribiwebgui/src/personaChat
 import { qqConversationTime } from '../../../../../ribiwebgui/src/qqChatLayout';
 import { useI18n } from '../../../../../ribiwebgui/src/i18n/index';
 import AgentAvatar from '../../../../../ribiwebgui/src/components/AgentAvatar.vue';
+import RrEmptyState from '../../../../../ribiwebgui/src/components/ui/RrEmptyState.vue';
+import RrSkeleton from '../../../../../ribiwebgui/src/components/ui/RrSkeleton.vue';
 const props = defineProps<{items:HistoryConversationItem[];grouped?:boolean;compact?:boolean;projectPreviewLimit?:number;selected:string;search:string;loading?:boolean;detailsTitle?:string;hasDetails?:boolean;detailOpen?:boolean;infoOpen?:boolean;
   /** Count for a caller that renders its own list through the list slot. */
   conversationCount?:number;listLabel?:string;searchLabel?:string;countLabel?:string;
@@ -113,12 +115,12 @@ watch(() => props.selected, () => { if(props.infoOpen===undefined) infoOpen.valu
         <span v-else-if="search.trim()" class="history-list-state">{{ t('按搜索词筛选') }}</span>
         <span v-else-if="devices" class="history-list-state">{{ devices.length }} {{ t('个节点') }} · {{ projectCount }} {{ t('个项目') }}</span>
       </div>
-      <v-progress-linear v-if="loading" indeterminate :aria-label="t('正在加载历史记录')" />
+      <v-progress-linear v-if="loading && items.length" indeterminate :aria-label="t('正在加载历史记录')" />
       <slot name="list-notice" />
       <v-list class="history-session-scroll" bg-color="transparent">
         <slot name="list">
         <template v-if="loading && !items.length">
-          <div v-for="index in 6" :key="'history-skeleton:'+index" class="history-skeleton"><v-skeleton-loader type="list-item" /></div>
+          <div role="status" :aria-label="t('正在加载历史记录')"><RrSkeleton variant="list" :lines="6" /></div>
         </template>
         <template v-else>
         <v-virtual-scroll ref="conversationList" :items="rows" item-key="key" :item-height="rowHeight" :renderless="true"><template #default="{item:row,itemRef}:{item:HistoryDeviceRow;itemRef?:VNodeRef}">
@@ -160,11 +162,13 @@ watch(() => props.selected, () => { if(props.infoOpen===undefined) infoOpen.valu
         </v-list-item>
         </template></v-virtual-scroll>
         </template>
-        <div v-if="!items.length&&!loading&&!devices" class="history-empty">
-          <v-icon :icon="search.trim() ? 'mdi-magnify-close' : 'mdi-forum-outline'" size="30" />
-          <p>{{ search.trim() ? t('没有匹配的会话。') : t('暂无会话。') }}</p>
-          <v-btn v-if="search.trim()" variant="text" size="small" @click="clearSearch">{{ t('清除搜索') }}</v-btn>
-        </div>
+        <RrEmptyState v-if="!items.length&&!loading&&!devices" compact
+          :icon="search.trim() ? 'mdi-magnify-close' : 'mdi-forum-outline'"
+          :title="search.trim() ? t('没有匹配的会话。') : t('暂无会话。')">
+          <template v-if="search.trim()" #actions>
+            <v-btn variant="text" size="small" @click="clearSearch">{{ t('清除搜索') }}</v-btn>
+          </template>
+        </RrEmptyState>
         </slot>
         <slot name="list-footer" />
       </v-list>
@@ -198,7 +202,7 @@ watch(() => props.selected, () => { if(props.infoOpen===undefined) infoOpen.valu
 .history-session-scroll{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding:0;overscroll-behavior:contain;}
 
 /* 三层共用：紧凑行，缩进逐级递进 */
-.history-session-scroll :deep(.v-list-item){min-height:40px;padding:2px 8px;border-radius:5px;margin:0 4px;transition:background-color .15s ease,box-shadow .15s ease;}
+.history-session-scroll :deep(.v-list-item){min-height:40px;padding:2px 8px;border-radius:5px;margin:0 4px;transition:background-color var(--rr-duration-fast) var(--rr-ease-out),box-shadow var(--rr-duration-fast) var(--rr-ease-out);}
 .history-session-scroll :deep(.v-list-item:hover){background:rgba(var(--v-theme-on-surface),.045);}
 .history-session-scroll :deep(.v-list-item__content){min-width:0;}
 .history-session-scroll :deep(.v-list-item-title){min-width:0;}
@@ -257,14 +261,11 @@ watch(() => props.selected, () => { if(props.infoOpen===undefined) infoOpen.valu
   border-radius:inherit;
   box-shadow:0 0 5px 2px currentColor;
   opacity:.45;
-  animation:history-running-breathe 2.8s ease-in-out infinite alternate;
+  animation:history-running-breathe var(--rr-duration-pulse) var(--rr-ease-in-out) infinite alternate;
 }
 @keyframes history-running-breathe{
   from{transform:scale(.9);opacity:.35;}
   to{transform:scale(1.15);opacity:.75;}
-}
-@media(prefers-reduced-motion:reduce){
-  .history-row-running-dot::after{animation:none;}
 }
 .history-project-more-row{font-size:11px;}
 .history-project-more-row :deep(.v-list-item__content){margin-inline-start:26px;}

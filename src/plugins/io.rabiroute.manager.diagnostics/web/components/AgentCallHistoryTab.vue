@@ -1,7 +1,11 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref } from "vue";
 import { managerEventSource } from "../../../../../ribiwebgui/src/managerApi";
 import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
+
+// The plugin test fixture loads this source directly, so the primitives stay lazily imported.
+const RrSkeleton = defineAsyncComponent(() => import("../../../../../ribiwebgui/src/components/ui/RrSkeleton.vue"));
+const RrStatusBadge = defineAsyncComponent(() => import("../../../../../ribiwebgui/src/components/ui/RrStatusBadge.vue"));
 
 type Call = { callId: string; startedAt: string; source: string; agentType?: string; sessionId?: string; toolName?: string;
   operationId?: string; method?: string; pathname?: string; status: string; statusCode?: number; durationMs?: number;
@@ -46,7 +50,16 @@ const captureMiB = computed({ get: () => config.value.maxBodyBytes / 1048576, se
 const statusNames: Record<string, string> = { running: "进行中", succeeded: "成功", accepted: "已受理", failed: "失败", cancelled: "已取消", uncertain: "结果待确认" };
 const statusOptions = Object.entries(statusNames).map(([value, title]) => ({ value, title }));
 const captureNames: Record<string, string> = { complete: "正文已保存", partial: "正文捕获不完整", metadata: "仅元数据", disabled: "正文记录已关闭", pending: "等待结果" };
-const color = (value: string) => ({ succeeded: "success", failed: "error", cancelled: "grey", uncertain: "warning", running: "info", accepted: "info" }[value] || "grey");
+const statusTone = (value: string): "success" | "warning" | "error" | "info" | "neutral" => {
+  switch (value) {
+    case "succeeded": return "success";
+    case "failed": return "error";
+    case "uncertain": return "warning";
+    case "running":
+    case "accepted": return "info";
+    default: return "neutral";
+  }
+};
 const formatTime = (value: string) => new Date(value).toLocaleString();
 const formatBytes = (value?: number) => value === undefined || value === null ? "—" : value < 1024 ? `${value} B` : `${(value / 1024).toFixed(1)} KiB`;
 const stageKey = (stage: Stage) => stage.boundary + ":" + stage.spanId;
@@ -177,7 +190,7 @@ onBeforeUnmount(() => {
   <section class="call-history" aria-label="调用记录">
     <div class="call-toolbar">
       <div class="d-flex ga-2 align-center">
-        <v-chip :color="config.enabled ? 'success' : 'grey'" size="small" variant="tonal">{{ config.enabled ? '记录中' : '记录已关闭' }}</v-chip>
+        <RrStatusBadge :label="config.enabled ? '记录中' : '记录已关闭'" :tone="config.enabled ? 'success' : 'neutral'" size="small" />
         <span v-if="pending" class="text-caption">{{ pending }} 条待写入</span>
       </div>
       <div class="d-flex ga-2">
@@ -191,8 +204,8 @@ onBeforeUnmount(() => {
     <form class="call-filters" @submit.prevent="applyFilters">
       <v-text-field v-model="query" label="接口、工具或调用 ID" hide-details density="compact" clearable />
       <v-text-field v-model="sessionId" label="会话 ID" hide-details density="compact" clearable />
-      <v-select v-model="source" :items="['mcp', 'cli', 'http', 'sdk']" label="来源" clearable hide-details density="compact" />
-      <v-select v-model="status" :items="statusOptions" label="状态" clearable hide-details density="compact" />
+      <v-autocomplete v-model="source" :items="['mcp', 'cli', 'http', 'sdk']" label="来源" clearable hide-details density="compact" />
+      <v-autocomplete v-model="status" :items="statusOptions" label="状态" clearable hide-details density="compact" />
       <v-text-field v-model="from" type="datetime-local" label="开始时间" hide-details density="compact" />
       <v-text-field v-model="to" type="datetime-local" label="结束时间" hide-details density="compact" />
       <v-btn type="submit" color="primary" :loading="loading">查询</v-btn>
@@ -205,7 +218,7 @@ onBeforeUnmount(() => {
             <td class="text-no-wrap">{{ formatTime(call.startedAt) }}</td>
             <td><strong>{{ call.source.toUpperCase() }}</strong><div class="text-caption">{{ call.agentType || '身份未知' }}</div><div v-if="call.sessionId" class="call-id" :title="call.sessionId">{{ call.sessionId }}</div></td>
             <td><strong>{{ call.operationId || call.toolName || call.pathname }}</strong><div class="call-id">{{ call.method }} {{ call.pathname }}</div></td>
-            <td><v-chip :color="color(call.status)" size="small" variant="tonal">{{ statusNames[call.status] || call.status }}</v-chip><div class="text-caption mt-1">{{ captureNames[call.captureState] || call.captureState }}{{ call.businessCode ? ` · code ${call.businessCode}` : '' }}</div></td>
+            <td><RrStatusBadge :label="statusNames[call.status] || call.status" :tone="statusTone(call.status)" :pulse="call.status === 'running'" size="small" /><div class="text-caption mt-1">{{ captureNames[call.captureState] || call.captureState }}{{ call.businessCode ? ` · code ${call.businessCode}` : '' }}</div></td>
             <td class="text-no-wrap">{{ call.durationMs == null ? '—' : `${Math.round(call.durationMs)} ms` }}<div class="text-caption">{{ formatBytes(call.responseBytes) }}</div></td>
             <td class="call-summary">{{ call.summary || '—' }}</td>
           </tr>
@@ -219,7 +232,9 @@ onBeforeUnmount(() => {
         <v-card-title class="d-flex justify-space-between align-center">调用详情<v-btn icon="mdi-close" variant="text" @click="selected = null; detailRequest?.abort()" /></v-card-title>
         <v-card-text>
           <div class="text-caption mb-3">{{ selected?.callId }} · 凭据字段已脱敏</div>
-          <v-progress-linear v-if="detailLoading" indeterminate />
+          <div v-if="detailLoading" class="call-detail-loading" role="status" aria-label="正在读取调用详情">
+            <RrSkeleton variant="text" :lines="3" />
+          </div>
           <v-alert v-if="detailError" type="error" variant="tonal">{{ detailError }}</v-alert>
           <v-expansion-panels v-if="detail" multiple>
             <v-expansion-panel v-for="(stage, index) in detail.stages" :key="index">
@@ -255,6 +270,7 @@ onBeforeUnmount(() => {
 .call-id { max-width: 300px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; opacity: .72; }
 .call-summary { max-width: 280px; overflow-wrap: anywhere; }
 .call-pagination { padding: 12px 18px; justify-content: flex-end; }
+.call-detail-loading { padding: 4px 0 12px; }
 .call-pagination > span { margin-right: auto; font-size: 13px; opacity: .75; }
 .call-payload { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 1.65; max-height: 65vh; overflow: auto; }
 @media (max-width: 900px) { .call-filters { grid-template-columns: 1fr 1fr; } }
