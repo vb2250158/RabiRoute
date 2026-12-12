@@ -34,6 +34,8 @@ Register providers through the SDK and declare workers and Web renderers where a
 4. Resolving by name, replacing archived sessions, and creating sessions are optional. When the chosen binding mode permits one of these actions, use the provider's workspace and disambiguation rules. Automatic creation must make resolution, reservation, persistence of the native ID, and first delivery recoverable. Reuse a created ID if first delivery fails. Reading or browsing cannot create sessions.
 5. Providers without sessions bind an appropriate service instance, device, or command configuration. State whether execution starts new work or addresses an existing target. Represent open and copy actions as a manual handoff.
 
+For the configured local primary Agent, the active adapter declares `managedTasks.configuredSessionRecovery`. Its `binding.lookup` verifies the original session and can start the configured owner through the native launcher. After the native owner confirms deletion or archival, the host calls `binding.recover` with a stable reservation ID. Once the adapter confirms an initialized session under the same owner, the host updates the route under its original revision and uses the existing delivery path. Connection, authorization, workspace and uncertain-result failures preserve the original binding. Existing message records are reconciled using their original receipts.
+
 Mobile direct chat waits briefly for the persona knowledge index, then can deliver the original message using the configured persona. Optional recall is deferred while the index warms. Persona, device and authorization checks still follow the original route.
 
 ### Receipts and permissions

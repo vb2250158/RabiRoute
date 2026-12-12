@@ -6,6 +6,11 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## 0.15.218 - 2026-12-13
+
+- A configured primary Agent session can recover after archiving in its original workspace. Concurrent recovery requests share the same reserved session and preserve a newer saved role binding.
+
+
 ## 0.15.217 - 2026-12-13
 
 - Message search no longer polls idle indexes. Queries catch up on writes from other processes, and late results from a stopped search owner are discarded after reconnecting.
