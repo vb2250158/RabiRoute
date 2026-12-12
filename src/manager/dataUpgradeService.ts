@@ -77,8 +77,10 @@ export class DataUpgradeService {
       if (this.stopped) return;
       // A completed receipt stays reviewable; new real metadata supersedes it only when another upgrade exists.
       if (!items.length && this.receipt?.status.state === "succeeded") return;
+      // Without any remaining item there is nothing to report progress for. Replaying an older operation here would
+      // show its failures next to an empty list and read as a current problem.
       this.publish({ revision: this.status.revision + 1, state: items.some(item => item.state === "failed") ? "failed" : items.length ? "available" : "current", items,
-        ...(this.receipt?.status.operation ? { operation: this.receipt.status.operation } : {}),
+        ...(items.length && this.receipt?.status.operation ? { operation: this.receipt.status.operation } : {}),
         restartRequired: this.requiresRestart(items) });
     } catch {
       if (!this.stopped) this.publish({ ...this.status, revision: this.status.revision + 1, state: "failed",

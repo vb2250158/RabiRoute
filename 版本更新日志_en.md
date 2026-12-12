@@ -6,6 +6,12 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## 0.15.207 - 2026-12-12
+
+- Data upgrades now inspect only the plugins this installation actually ships. Optional components omitted by the installer are no longer reported as failed plugin-storage upgrade checks, so the upgrade entrance no longer fails as a whole because of uninstalled Agent adapters.
+
+- When nothing needs upgrading, the data-upgrade entrance reports that no data requires an upgrade instead of replaying the previous operation's failed progress.
+
 ## 0.15.206 - 2026-12-12
 
 - The originating Manager queues new cross-host Agent deliveries durably and follows the original receipt through restart. Agent Thread Control 0.1.18 reports queued, received, and failed deliveries.

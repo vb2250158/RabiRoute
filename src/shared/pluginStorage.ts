@@ -277,10 +277,16 @@ export async function prepareApplicationPluginStorage(options: Readonly<{
   const environment = options.environment ?? process.env;
   const { PluginProfileSettings } = await import("../plugin-runtime-host/profileSettings.js");
   const { PluginPackageCatalog, PluginStoragePackageUnavailable } = await import("../plugin-kernel/profile.js");
-  const profilePath = options.profilePath ?? (environment.RABIROUTE_PLUGIN_PROFILE?.trim()
-    ? path.resolve(environment.RABIROUTE_PLUGIN_PROFILE.trim()) : path.join(layout.packageRoot, "dist", "plugins", "profiles", "desktop.json"));
+  const configuredProfile = environment.RABIROUTE_PLUGIN_PROFILE?.trim();
+  const profilePath = options.profilePath ?? (configuredProfile
+    ? path.resolve(configuredProfile) : path.join(layout.packageRoot, "dist", "plugins", "profiles", "desktop.json"));
+  // The shipped profile declares every optional instance, while an installation keeps only the components it
+  // selected. The running Manager already omits those unshipped packages; inspect the same omission here so a
+  // component that was never installed is not reported as a failed storage-upgrade check.
+  const bundledProfile = !options.profilePath && !configuredProfile;
   const snapshot = await new PluginProfileSettings({ profilePath, settingsRoot: options.settingsRoot ?? path.join(layout.stateRoot, "data", "plugins", "settings"),
-    migrationsPath: options.migrationsPath ?? path.join(layout.packageRoot, "dist", "plugins", "profiles", "package-migrations.json") }).snapshot();
+    migrationsPath: options.migrationsPath ?? path.join(layout.packageRoot, "dist", "plugins", "profiles", "package-migrations.json"),
+    ...(bundledProfile ? { bundledComponentRoot: layout.packageRoot } : {}) }).snapshot();
   const catalog = new PluginPackageCatalog(options.packageRoots ?? resolvePluginPackageRoots(layout, environment));
   const results: PluginStorageMigrationResult[] = [], packages = new Map<string, typeof snapshot.profile.instances[number][]>();
   for (const instance of snapshot.profile.instances) packages.set(instance.package, [...(packages.get(instance.package) ?? []), instance]);

@@ -14,6 +14,7 @@ const english: Record<string, string> = {
   "请求结果尚待确认，请保留原操作并查看服务状态，避免重复升级。": "The request outcome is unconfirmed. Check the original operation in the service before submitting again.",
   "升级已准备好，将在下次正常启动时完成。": "The upgrade is prepared and will complete at the next normal startup.",
   "待升级": "Pending", "已是最新": "Up to date", "升级中": "Upgrading", "升级完成": "Upgrade complete", "升级失败": "Upgrade failed", "升级已中断": "Upgrade interrupted",
+  "当前没有需要升级的数据。": "No data requires an upgrade.",
   "等待下次启动完成": "Awaiting next startup", "数据数量": "Records", "数据大小": "Size", "未知": "Unknown", "关闭": "Close", "稍后": "Later", "升级数据": "Upgrade data", "确认升级并重启": "Upgrade and restart", "继续升级并重启": "Continue upgrade and restart"
 };
 const t = (text: string) => isEnglish.value ? english[text] || translate(text) : translate(text);
@@ -38,6 +39,7 @@ const stateLabels: Record<string, string> = { pending: "待升级", current: "�
         <v-alert v-if="view.error" type="error" variant="tonal" class="mb-3">{{ t(view.error) }}</v-alert>
         <v-alert v-if="view.uncertain" type="warning" variant="tonal" class="mb-3">{{ t("请求结果尚待确认，请保留原操作并查看服务状态，避免重复升级。") }}</v-alert>
         <v-alert v-if="view.status?.state === 'awaiting-restart'" type="info" variant="tonal" class="mb-3">{{ t("升级已准备好，将在下次正常启动时完成。") }}</v-alert>
+        <v-alert v-if="view.status?.state === 'current' && !view.status.items.length" type="success" variant="tonal" class="mb-3">{{ t("当前没有需要升级的数据。") }}</v-alert>
         <div v-if="view.status?.operation" role="status" class="mb-3">
           {{ t(stateLabels[view.status.operation.state] || view.status.operation.state) }}
           {{ view.status.operation.completedItems }} / {{ view.status.operation.totalItems }}

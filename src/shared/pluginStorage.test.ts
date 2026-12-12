@@ -152,6 +152,32 @@ test("startup storage conflicts block their real package without discarding eith
   assert.equal(fs.readFileSync(target, "utf8"), "existing-owner-raw");
 });
 
+test("an unselected optional component is not reported as a failed storage-upgrade check", async t => {
+  const { layout } = fixture(t);
+  const installed = "io.fixture.installed", optional = "io.fixture.optional", packageRoot = layout.packageRoot;
+  write(path.join(packageRoot, "scripts/windows-release-components.json"), JSON.stringify({ schemaVersion: 1, components: [
+    { id: "core", required: true, manifestPrefixes: ["dist/plugins/packages/"] },
+    { id: "agent-optional", required: false, manifestPrefixes: [`dist/plugins/packages/${optional}/`] }
+  ], groups: [] }));
+  const addPackage = (pluginId: string, withMigration = false) => {
+    const root = path.join(packageRoot, "dist", "plugins", "packages", pluginId, "1.0.0");
+    write(path.join(root, "rabi.plugin.json"), JSON.stringify({ schemaVersion: 2, id: pluginId, version: "1.0.0",
+      entries: { manager: { execution: "in_process", module: "./manager.mjs" } }, provides: [], requires: [], optional: [], permissions: [] }));
+    write(path.join(root, "manager.mjs"), "export function activate() {}\n");
+    if (withMigration) write(path.join(root, "storage-migrations.json"), JSON.stringify({ schemaVersion: 1, scope: "instance",
+      migrations: [{ id: "layout", kind: "file", source: { root: "state", path: "data/fixture/legacy.json" }, target: "current.json" }] }));
+  };
+  addPackage(installed, true);
+  // The shipped profile declares the optional instance even though this installation never selected its component.
+  write(path.join(packageRoot, "dist/plugins/profiles/desktop.json"), JSON.stringify({ schemaVersion: 2, readyRequires: [], instances: [
+    { id: "manager:installed", package: installed, version: "1.0.0", enabled: true, config: {}, grants: [] },
+    { id: "agent:optional", package: optional, version: "1.0.0", enabled: true, config: {}, grants: [] }
+  ] }));
+  const results = await prepareApplicationPluginStorage({ phase: "owners-retired", layout, environment: {} });
+  assert.deepEqual(results.map(row => [row.instanceId, row.status]), [["manager:installed", "unchanged"]]);
+  assert.equal(pluginStorageMigrationFailure(installed, layout.stateRoot), undefined);
+});
+
 test("a missing startup package can be replaced live when its verified replacement has no storage migration", async t => {
   const { layout, temporary } = fixture(t);
   const pluginId = "io.fixture.selection", packages = path.join(temporary, "packages"), profilePath = path.join(temporary, "profile.json");
