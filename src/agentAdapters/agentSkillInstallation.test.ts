@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { createHash } from "node:crypto";
 import test from "node:test";
 import { installRabiSkills, inspectRabiSkills, resolveRabiSkillSource, autoSyncRabiSkills } from "./agentSkillInstallation.js";
 
@@ -251,9 +252,45 @@ test("inspect compares against the projected form, so a fresh install is not rep
 
 test("auto sync installs on activation and reports the receipt", async t => {
   const { packageRoot, target } = scaffold(t);
-  const receipt = await autoSyncRabiSkills({ type: "fixture", packageRoot, targetRoot: target });
+  const running = autoSyncRabiSkills({ type: "fixture", packageRoot, targetRoot: target });
+  assert.equal(fs.existsSync(path.join(target, "shared-skill")), false, "startup returns before projection begins");
+  const receipt = await running;
   assert.ok(receipt);
   assert.deepEqual([...receipt.installed].sort(), ["other-skill", "shared-skill"]);
+});
+
+test("an abort before dispatch cancels the child without installing any files", async t => {
+  const { packageRoot, target } = scaffold(t);
+  const cancellation = new AbortController();
+  const running = autoSyncRabiSkills({ type: "fixture", packageRoot, targetRoot: target, signal: cancellation.signal });
+  cancellation.abort();
+  assert.equal(await running, null);
+  assert.equal(fs.existsSync(path.join(target, "shared-skill")), false);
+  assert.equal(fs.existsSync(path.join(target, "other-skill")), false);
+});
+
+test("auto sync adopts only hash-verified files from the earlier CLI lock", async t => {
+  const { packageRoot, source, target } = scaffold(t);
+  installRabiSkills({ type: "fixture", packageRoot, targetRoot: target });
+  const directory = path.join(target, "shared-skill");
+  const lockPath = path.join(directory, ".rabi-skill-lock.json");
+  const { hashes } = JSON.parse(fs.readFileSync(lockPath, "utf8"));
+  const foreign = path.join(directory, "notes.md");
+  const note = "keep this local note";
+  fs.writeFileSync(foreign, note);
+  fs.writeFileSync(lockPath, JSON.stringify({
+    schemaVersion: 1, name: "shared-skill", source: "skills/shared-skill", sourceRoot: source,
+    sourceHashes: Object.fromEntries(Object.entries(hashes).map(([file]) => [
+      file, createHash("sha256").update(fs.readFileSync(path.join(source, "shared-skill", file))).digest("hex")
+    ])),
+    installedHashes: { ...hashes, "notes.md": createHash("sha256").update(note).digest("hex") }
+  }));
+  fs.writeFileSync(path.join(source, "shared-skill", "references", "guide.md"), "updated by new source\n");
+  const receipt = await autoSyncRabiSkills({ type: "fixture", packageRoot, targetRoot: target });
+  assert.deepEqual(receipt?.installed, ["shared-skill"]);
+  assert.equal(fs.readFileSync(path.join(directory, "references", "guide.md"), "utf8"), "updated by new source\n");
+  assert.equal(fs.readFileSync(foreign, "utf8"), note);
+  assert.deepEqual(JSON.parse(fs.readFileSync(lockPath, "utf8")).installed.sort(), ["SKILL.md", "references/guide.md"]);
 });
 
 test("auto sync never blocks the Agent endpoint when installation fails", async t => {

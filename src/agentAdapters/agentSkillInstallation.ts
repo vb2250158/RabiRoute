@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
+import { fork } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { recordDataMutationAudit } from "../observability/dataMutationAudit.js";
 
 /**
@@ -23,6 +25,16 @@ export type AgentSkillReceipt = Readonly<{
 
 type SourceCatalog = { skills: readonly { name: string; source: string }[] };
 type FileChange = { file: string; before?: Buffer; after?: Buffer };
+type SkillProjectionOptions = Readonly<{
+  type: string;
+  packageRoot: string;
+  targetRoot: string;
+  names?: readonly string[];
+}>;
+type SkillProjectionMessage =
+  | { type: "ready" }
+  | { type: "complete"; receipt: AgentSkillReceipt }
+  | { type: "failed"; message: string };
 
 const digest = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 const fileKey = (name: string) => process.platform === "win32" ? name.toLowerCase() : name;
@@ -126,20 +138,32 @@ function projectLinks(files: Map<string, Buffer>, sourceDir: string): Map<string
 function ownedFiles(lock: Buffer | undefined, type: string, name: string): Map<string, string> {
   if (!lock) return new Map();
   const record = JSON.parse(lock.toString("utf8"));
-  if (record?.schemaVersion !== 1 || record.type !== type || record.name !== name
-      || !Array.isArray(record.installed) || !record.hashes || typeof record.hashes !== "object") {
+  const current = record?.type === type && Array.isArray(record?.installed) && objectRecord(record.hashes);
+  const legacy = record?.type === undefined && typeof record?.sourceRoot === "string"
+    && record.source === "skills/" + name && objectRecord(record.sourceHashes) && objectRecord(record.installedHashes);
+  if (record?.schemaVersion !== 1 || record.name !== name || (!current && !legacy)) {
     throw new Error("Unrecognized Skill ownership record: " + name);
   }
+  const hashes = legacy ? record.installedHashes : record.hashes;
+  const installed: unknown[] = legacy ? Object.keys(record.sourceHashes) : record.installed;
   const owned = new Map<string, string>();
-  for (const file of record.installed) {
+  for (const file of installed) {
     if (typeof file === "string" && fileKey(file) !== RABI_SKILL_LOCK
         && file.split("/").every(part => part && part !== "." && part !== ".." && !/[:\\]/.test(part))
-        && Object.hasOwn(record.hashes, file)
-        && typeof record.hashes[file] === "string" && /^[0-9a-f]{64}$/.test(record.hashes[file])) {
-      owned.set(file, record.hashes[file]);
+        && Object.hasOwn(hashes, file) && validDigest(hashes[file])
+        && (!legacy || validDigest(record.sourceHashes[file]))) {
+      owned.set(file, hashes[file]);
     }
   }
   return owned;
+}
+
+function objectRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function validDigest(value: unknown): value is string {
+  return typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
 }
 
 function applyFileChange({ file, before, after }: FileChange): void {
@@ -166,12 +190,7 @@ function applyFileChange({ file, before, after }: FileChange): void {
  * - 目标已存在且内容一致时不重写，避免无谓改动时间戳。
  * - 目标目录出现链接时直接失败，不尝试穿过它写。
  */
-export function installRabiSkills(options: Readonly<{
-  type: string;
-  packageRoot: string;
-  targetRoot: string;
-  names?: readonly string[];
-}>): AgentSkillReceipt {
+export function installRabiSkills(options: SkillProjectionOptions): AgentSkillReceipt {
   const { root, catalog } = resolveRabiSkillSource(options.packageRoot);
   const targetRoot = path.resolve(options.targetRoot);
   assertDirectory(targetRoot);
@@ -313,13 +332,51 @@ export async function autoSyncRabiSkills(options: Readonly<{
   targetRoot: string;
   signal?: AbortSignal;
 }>): Promise<AgentSkillReceipt | null> {
-  if ((process.env.RABI_AGENT_SKILLS ?? "").trim().toLowerCase() === "off") return null;
+  if ((process.env.RABI_AGENT_SKILLS ?? "").trim().toLowerCase() === "off" || options.signal?.aborted) return null;
+  const { signal, ...input } = options;
   try {
-    options.signal?.throwIfAborted();
-    return installRabiSkills(options);
+    const receipt = await runSkillProjectionProcess(input, signal);
+    if (receipt) {
+      recordDataMutationAudit({ group: "config", event: "agent_skills_autosynced", owner: "agent-skill-installer", action: "auto-sync-skills",
+        dataSource: { kind: "file", id: options.packageRoot }, target: { type: "agent", id: options.type }, outcome: "committed" });
+    }
+    return receipt;
   } catch (error) {
     recordDataMutationAudit({ group: "config", event: "agent_skills_autosync_failed", owner: "agent-skill-installer", action: "auto-sync-skills",
       dataSource: { kind: "file", id: options.packageRoot }, target: { type: "agent", id: options.type }, outcome: "failed", error });
     return null;
   }
+}
+
+function runSkillProjectionProcess(input: SkillProjectionOptions, signal?: AbortSignal): Promise<AgentSkillReceipt | null> {
+  return new Promise((resolve, reject) => {
+    const source = import.meta.url.endsWith(".ts");
+    const entry = fileURLToPath(new URL(source ? "./agentSkillInstallationWorker.ts" : "./agentSkillInstallationWorker.js", import.meta.url));
+    const child = fork(entry, [], { execArgv: source ? ["--import", "tsx"] : [], stdio: ["ignore", "ignore", "ignore", "ipc"] });
+    let dispatched = false;
+    let receipt: AgentSkillReceipt | null = null;
+    let error: Error | undefined;
+    child.on("message", (message: SkillProjectionMessage) => {
+      if (message.type === "ready") {
+        if (!child.connected || dispatched) return;
+        // Wait for the child's IPC listener before acknowledging a pending cancellation.
+        // Once dispatched, allow the original install and any rollback to settle.
+        dispatched = !signal?.aborted;
+        child.send(dispatched ? { input } : {}, failure => {
+          if (failure) {
+            error = failure;
+            if (child.connected) child.disconnect();
+          }
+        });
+      } else if (message.type === "complete") receipt = message.receipt;
+      else if (message.type === "failed") error = new Error(message.message);
+    });
+    child.once("error", failure => { error = failure; });
+    child.once("close", (code, terminationSignal) => {
+      if (error) reject(error);
+      else if (receipt) resolve(receipt);
+      else if (signal?.aborted && !dispatched) resolve(null);
+      else reject(new Error("Skill projection process exited without a receipt: " + (terminationSignal ?? code)));
+    });
+  });
 }

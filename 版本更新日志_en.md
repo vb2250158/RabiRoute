@@ -6,6 +6,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## 0.15.213 - 2026-12-13
+
+- Agent endpoints sync skills in the background so file I/O stays off the Manager thread. A legacy lock grants ownership only where the recorded file digests verify it, and other local files are preserved.
+
 ## 0.15.212 - 2026-12-13
 
 - DSH (io.rabiroute.agent.dsh 0.1.35) and WorkBuddy (io.rabiroute.agent.workbuddy 0.1.26) schedule skill sync after publication. Candidate preparation and rollback before publication leave the skill directories unchanged.
