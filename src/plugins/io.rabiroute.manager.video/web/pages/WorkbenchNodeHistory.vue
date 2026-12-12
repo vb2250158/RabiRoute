@@ -8,6 +8,7 @@ const props = defineProps<{
     createdAt: string;
     file?: string;
     available?: boolean;
+    preview?: boolean;
     source?: "generated" | "edited";
   }[];
   selectedId?: string;
@@ -50,16 +51,17 @@ onBeforeUnmount(() => { if (clock !== undefined) window.clearInterval(clock); })
             class="history-version"
             :aria-pressed="version.id === selectedId"
             :aria-busy="version.id === pendingId"
-            :aria-disabled="version.available === false || version.id === pendingId"
-            :disabled="version.available === false"
+            :aria-disabled="(version.available === false && !version.preview) || version.id === pendingId"
+            :disabled="version.available === false && !version.preview"
             :title="[version.file, fullWorkbenchHistoryTime(version.createdAt)].filter(Boolean).join('\n')"
-            @click="version.available !== false && version.id !== pendingId && emit('select', version.id)"
+            @click="(version.available !== false || version.preview) && version.id !== pendingId && emit('select', version.id)"
           >
             <span class="history-version-main" :class="{ 'has-file': version.file }">
               <span v-if="version.file" class="history-file">{{ version.file }}</span>
               <time :datetime="version.createdAt">{{ formatWorkbenchHistoryTime(version.createdAt, now) }}</time>
             </span>
             <small v-if="version.id === pendingId" role="status">读取中…</small>
+            <small v-else-if="version.preview">仅可预览</small>
             <small v-else-if="version.available === false">不可读取</small>
             <small v-else-if="version.id === currentId">当前版本</small>
             <small v-else-if="version.source === 'edited'">已编辑</small>

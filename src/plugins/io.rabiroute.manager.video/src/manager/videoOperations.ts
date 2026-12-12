@@ -394,6 +394,7 @@ export function createVideoOperations(context: VideoOperationsContext) {
       noStore: true, query: { type: "object", additionalProperties: false, required: ["node"], properties: {
         node: { type: "string", minLength: 1, maxLength: 200 },
         version: { type: "string", pattern: "^[a-f0-9]{64}$" },
+        preview: { type: "string", enum: ["1"] },
         cursor: { type: "string", maxLength: 90, pattern: "^(?:\\d{17}-[a-f0-9]{64}\\.json|legacy-(?:start|[a-f0-9-]{36})(?:\\.\\d+)?)$" },
       } },
     });

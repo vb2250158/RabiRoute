@@ -125,7 +125,9 @@ Use control edges, variables and groups to organize the workflow. When a canvas 
 
 Drag a card's bottom-right handle to resize its preview, or focus the handle and use the arrow keys. The canvas saves the size and updates its connections and minimap. Click an output icon at the lower right of a card to choose which file to preview and download. Double-click a text, resource, or CLI card to open the content window. Click a filename in the title bar to switch files. The window displays text and images and plays video and audio. CLI cards also have an execution result tab.
 
-Saved text, resource text, and archived CLI text appear in the version history on the right. Selecting a read-only version previews it. Restoring an editable version updates the downstream nodes that use it directly. Prerequisite conditions and approvals still apply.
+Saved text, resource text, and archived CLI text appear in the version history on the right. Selecting a read-only version previews it. If an archived body is missing, text from the original run that matches the version hash is available as a read-only preview. Opening that preview leaves the current text and downstream nodes unchanged. Restoring an editable version updates the downstream nodes that use it directly. Prerequisite conditions and approvals still apply.
+
+Clients can add `preview=1` when reading an individual text version. A response with `version.preview: true` marks the text as preview-only. Existing requests keep their original archive-read contract.
 
 When dragging a connection from an output, drop it anywhere along the target card's left edge. The line snaps to the input port.
 

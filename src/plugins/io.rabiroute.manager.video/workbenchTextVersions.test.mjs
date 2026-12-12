@@ -206,3 +206,37 @@ test("legacy history cursors cross empty batches and reach old runs without scan
   assert.equal((await query({ version: last.versions.at(-1).id })).text, "稿件 24");
   assert.equal(reads.length, 28);
 });
+
+
+test("opt-in preview uses the exact original run evidence when an archived body is missing", async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "workbench-archive-preview-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const scope = { projectId: randomUUID(), canvasId: randomUUID(), nodeId: "writer" };
+  const node = { id: scope.nodeId, kind: "command", config: {}, requirements: [{ key: "body" }] };
+  const body = Buffer.from("\ufeff旧稿\r\n");
+  const artifact = { artifactId: randomUUID(), key: "body", root: "output", path: "result.txt",
+    sha256: versionDigest(body), bytes: body.length };
+  const attempt = { id: randomUUID(), state: "succeeded", nodeId: node.id, outputText: "旧稿", artifacts: [artifact] };
+  const snapshot = { graph: { nodes: [node, { ...node, id: "other" }] } };
+  const run = { ...scope, id: randomUUID(), createdAt: "2026-12-12T07:00:00.000Z", snapshot,
+    binding: { roots: { output: root } }, attempts: { writer: attempt } };
+  const store = new WorkbenchTextVersions(root);
+  const owner = { root, textVersions: store, projects: { readCanvas: async () => snapshot },
+    listTextVersionRuns: async () => ({ runs: [run] }), readRecord: async id => id === run.id ? run : undefined };
+  const query = params => queryNodeTextVersions(owner, scope.projectId, scope.canvasId, { node: node.id, ...params });
+  await archiveGeneratedTextVersions(owner, run, node, attempt);
+  const [row] = (await query()).versions;
+  assert.equal(row.available, true);
+  assert.deepEqual(await query({ version: row.id, preview: "1" }), { text: "旧稿\r\n", version: row });
+
+  await fs.unlink(path.join(root, store.bodyPath(scope, row.revision)));
+  await fs.writeFile(path.join(root, artifact.path), "现在的稿件");
+  await assert.rejects(query({ version: row.id }), { status: 410 });
+  await assert.rejects(readNodeTextVersion(owner, scope, row.id), { status: 410 });
+  assert.deepEqual(await query({ version: row.id, preview: "1" }), {
+    text: "旧稿\r\n", version: { ...row, available: false, preview: true },
+  });
+  await assert.rejects(query({ node: "other", version: row.id, preview: "1" }), { status: 404 });
+  attempt.outputText = "不同的运行输出";
+  await assert.rejects(query({ version: row.id, preview: "1" }), { status: 410 });
+});

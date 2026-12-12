@@ -1099,7 +1099,7 @@ let nodeEditorRead: AbortController | undefined;
 type EditableArtifactText = { text: string; revision: string };
 type NodeTextVersion = {
   id: string; file?: string; key?: string; revision: string; at: string;
-  source: "generated" | "edited"; available: boolean;
+  source: "generated" | "edited"; available: boolean; preview?: boolean;
 };
 const nodeHistory = shallowRef<NodeTextVersion[]>([]);
 const nodeHistoryCursor = ref<string>();
@@ -1278,14 +1278,18 @@ async function selectNodeTextVersion(versionId: string) {
   }
   const nodeId = nodeEditorId.value;
   const version = nodeHistory.value.find(row => row.id === versionId);
-  if (!nodeId || !version?.available) return;
+  if (!nodeId || !(version?.available || version?.preview)) return;
   nodeHistoryPending.value = versionId;
   nodeEditorError.value = "";
   try {
-    const result = await request<{ text: string; version: NodeTextVersion }>(nodeHistoryRoute(new URLSearchParams({ version: versionId })),
+    const query = new URLSearchParams({ version: versionId, preview: "1" });
+    const result = await request<{ text: string; version: NodeTextVersion }>(nodeHistoryRoute(query),
       { signal: AbortSignal.timeout(15000) });
     if (disposed || nodeEditorId.value !== nodeId || nodeHistoryPending.value !== versionId) return;
-    if (!nodeEditorWritable.value) {
+    const selected = result.version;
+    if (selected.id !== versionId || selected.revision !== version.revision) throw new Error("返回的正文与所选版本不一致。");
+    nodeHistory.value = nodeHistory.value.map(row => row.id === versionId ? selected : row);
+    if (selected.preview || !nodeEditorWritable.value) {
       nodeHistoryPreview.value = { id: versionId, name: version.file ?? "历史正文", text: result.text };
       return;
     }
@@ -1315,6 +1319,10 @@ async function selectNodeTextVersion(versionId: string) {
       }
     }
   } catch (error) {
+    if (disposed || nodeEditorId.value !== nodeId || nodeHistoryPending.value !== versionId) return;
+    if ((error as { status?: number } | null)?.status === 410) {
+      nodeHistory.value = nodeHistory.value.map(row => row.id === versionId ? { ...row, available: false, preview: false } : row);
+    }
     nodeEditorError.value = error instanceof Error ? error.message : "版本切换失败。";
   } finally {
     if (nodeHistoryPending.value === versionId) nodeHistoryPending.value = undefined;

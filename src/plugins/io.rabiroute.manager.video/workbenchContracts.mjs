@@ -42,7 +42,7 @@ const runOutputs = { ...object({ runId: string, outputs: array({
   required: [...output.required, "status", "files"],
 }) }), required: ["runId", "outputs"] };
 const textVersion = object({ id: string, key: string, file: string, revision: string, at: string,
-  source: { enum: ["generated", "edited"] }, available: { type: "boolean" } });
+  source: { enum: ["generated", "edited"] }, available: { type: "boolean" }, preview: { type: "boolean" } });
 
 export const workbenchResponses = Object.freeze({
   "workbench.search-services": object({ services: array(object({ id: string, name: string, provider: string, model: string })) }),

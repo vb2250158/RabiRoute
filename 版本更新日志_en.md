@@ -43,6 +43,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Workbench (`io.rabiroute.manager.video` 0.2.216) can preview text from the original run when the archive is missing and the original bytes can still be verified. Previewing leaves the current text and downstream nodes unchanged.
+
 - Workbench (`io.rabiroute.manager.video` 0.2.215) shows cached project folders while refreshing in the background. When access is revoked, it clears the cached listings and selections for the affected folder and its descendants.
 
 - Message Connectors `io.rabiroute.manager.message-adapter-control` 0.1.42 opens with cached remote primary Agent names and refreshes the visible view when the device directory changes. Permission loss clears the affected names, and temporary connection failures keep the last names.

@@ -85,8 +85,9 @@ const directoryPart = scope => {
 };
 const manifestName = version => `${compactVersionTime(version.at)}-${version.id}.json`;
 export function publicTextVersion(row) {
-  const { id, file, revision, at, source, available, key } = row;
-  return { id, file, revision, at, source, available, ...(typeof key === "string" ? { key } : {}) };
+  const { id, file, revision, at, source, available, key, preview } = row;
+  return { id, file, revision, at, source, available, ...(typeof key === "string" ? { key } : {}),
+    ...(preview === true ? { preview: true } : {}) };
 }
 
 export const isPlainTextNode = node => node?.kind === "agent" && node.config.textOutput === true && !node.requirements?.length;
@@ -239,18 +240,28 @@ async function listLegacyVersions(owner, scope, before, access, signal, includeR
   return { versions, ...(nextCursor ? { nextCursor } : {}) };
 }
 
-export async function readNodeTextVersion(owner, scope, id, access, signal) {
+export async function readNodeTextVersion(owner, scope, id, access, signal, { allowPreview = false } = {}) {
   if (!digest.test(id)) throw new VideoError("文字版本无效。", 400);
   const stored = await owner.textVersions.read(scope, id, access);
-  const runId = stored ? undefined : runIdFromVersion(id);
+  const runId = !stored || (allowPreview && stored.version.source === "generated" && stored.text === undefined)
+    ? runIdFromVersion(id) : undefined;
   const legacy = runId ? (await readLegacyRunVersions(owner, scope, runId, access, signal, id)).find(row => row.version.id === id) : undefined;
   if (!stored && !legacy) throw new VideoError("节点文字版本不存在。", 404);
-  const bytes = stored ? stored.bytes : await legacy.bytes();
+  let bytes = stored ? stored.bytes : await legacy.bytes();
+  let preview = false;
+  if (stored && legacy && stored.text === undefined && legacy.version.revision === stored.version.revision &&
+      legacy.version.key === stored.version.key && legacy.version.file === stored.version.file) {
+    const candidate = await legacy.bytes();
+    if (candidate?.length === stored.version.bytes && versionDigest(candidate) === stored.version.revision) {
+      bytes = candidate;
+      preview = true;
+    }
+  }
   const text = decodeVersionText(bytes);
   if (text === undefined) throw new VideoError("此版本的原内容已不可取回。", 410);
   signal?.throwIfAborted();
   access?.assert();
-  return { bytes, text, version: publicTextVersion({ ...(stored?.version ?? legacy.version), available: true }) };
+  return { bytes, text, version: publicTextVersion({ ...(stored?.version ?? legacy.version), available: !preview, preview }) };
 }
 
 export async function queryNodeTextVersions(owner, projectId, canvasId, query, access, signal) {
@@ -263,7 +274,9 @@ export async function queryNodeTextVersions(owner, projectId, canvasId, query, a
   const includeReadOnly = node.kind === "resource" || isCliNode(node) || supportsAgentReplyArtifact(node);
   signal?.throwIfAborted();
   if (query.version !== undefined) {
-    const { text, version } = await readNodeTextVersion(owner, scope, query.version, access, signal);
+    // Older Web clients and the write-side restore path keep the original archive-only behavior.
+    const { text, version } = await readNodeTextVersion(owner, scope, query.version, access, signal,
+      { allowPreview: query.preview === "1" });
     return { text, version };
   }
   const cursor = query.cursor;
