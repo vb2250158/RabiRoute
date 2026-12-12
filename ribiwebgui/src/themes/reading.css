@@ -3,13 +3,13 @@
   --rr-reading-size: .9375rem;
   --rr-reading-block-gap: .75rem;
   font-size: var(--rr-reading-size);
-  line-height: 1.5;
+  line-height: 1.65;
   overflow-wrap: anywhere;
 }
 :root :is(.knowledge-plan-markdown-document, .markdown-body) {
   --rr-reading-block-gap: 1rem;
   font-size: 1rem;
-  line-height: 1.5;
+  line-height: 1.65;
   overflow-wrap: anywhere;
 }
 :root :is(.knowledge-memory-markdown:not(.knowledge-memory-detail-body *)) {

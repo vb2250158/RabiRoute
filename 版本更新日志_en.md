@@ -18,6 +18,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Persona (io.rabiroute.manager.persona 0.1.146) identity relations, skills, shortcuts, automation and plan pages use the in-app confirmation dialog, shared status badges, empty states and skeletons; lists gain add and remove transitions; chat history gains a Back to latest entry.
 
+- The WebGUI stylesheet replaces 45 hard-coded light borders with theme tokens, removes local reduced-motion blocks already covered by the shared fallback and merges two adjacent breakpoints; the data upgrade dialog shows failed items as a summary with collapsed details, and long-form text uses the body color and regular weight; adds an animated number primitive, a style ratchet script and a PR workflow.
+
 ## 0.15.213 - 2026-12-13
 
 - The Plugins page shows installed instances while the available packages load in the background.

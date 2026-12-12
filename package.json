@@ -39,6 +39,7 @@
     "webgui:watch": "node scripts/watch-web-patches.mjs",
     "test:web-patches": "node --import tsx --test src/manager/webPatchService.test.ts scripts/web-patch-inputs.test.mjs",
     "check:config": "node scripts/check-config-text.mjs",
+    "check:webgui-styles": "node ribiwebgui/scripts/check-webgui-styles.mjs --check",
     "relay:rabilink": "node scripts/rabilink-relay-server.mjs",
     "relay:rabilink:legacy:check": "node scripts/check-rabilink-legacy.mjs",
     "relay:rabilink:openapi:check": "node scripts/check-rabilink-openapi.mjs",

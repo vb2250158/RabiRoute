@@ -469,16 +469,3 @@
   .desktop-action { display: none !important; }
   .mobile-action { display: inline-grid !important; }
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .app-sidebar.v-navigation-drawer, .shell-main,
-  .role-source-menu, .v-overlay__content {
-    transition-duration: 0ms !important;
-    animation: none !important;
-  }
-  .v-main .page-shell > *,
-  .connection-dot.is-online::after {
-    animation: none !important;
-  }
-  .v-btn:not(.v-btn--disabled):active { transform: none; }
-}

@@ -9,6 +9,7 @@ import { readMarketIndex, marketRows, type MarketPackage } from "../pluginMarket
 import { pluginCatalogStore } from "../pluginCatalogStore";
 import { refreshWebPluginCatalog } from "../pluginModuleBootstrap";
 import { previewAccessDenied, readPersistentPreview, writePersistentPreview } from "../readPreviewCache";
+import RrAnimatedNumber from "../components/ui/RrAnimatedNumber.vue";
 import RrEmptyState from "../components/ui/RrEmptyState.vue";
 import RrStatusBadge from "../components/ui/RrStatusBadge.vue";
 
@@ -328,7 +329,7 @@ onBeforeUnmount(() => { live = false; controller?.abort(); });
     </template>
 
     <template v-else-if="hasPluginList && tab === 'installed'">
-      <div class="plugin-list-heading"><strong>{{ t("已安装") }} <b>{{ plugins.length }}</b></strong><RrStatusBadge :label="`${t('运行中')} ${activeCount}`" tone="running" pulse size="small" /></div>
+      <div class="plugin-list-heading"><strong>{{ t("已安装") }} <b><RrAnimatedNumber :value="plugins.length" /></b></strong><RrStatusBadge :label="`${t('运行中')} ${activeCount}`" tone="running" pulse size="small" /></div>
       <ul class="plugin-list">
         <li v-for="plugin in visiblePlugins" :key="plugin.instanceId" class="plugin-list-row">
           <div class="card-heading">

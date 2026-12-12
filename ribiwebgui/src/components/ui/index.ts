@@ -1,3 +1,4 @@
+export { default as RrAnimatedNumber } from "./RrAnimatedNumber.vue";
 export { default as RrConfirmDialog } from "./RrConfirmDialog.vue";
 export { default as RrDangerZone } from "./RrDangerZone.vue";
 export { default as RrDataTable } from "./RrDataTable.vue";

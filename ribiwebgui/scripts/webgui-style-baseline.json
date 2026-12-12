@@ -1,0 +1,754 @@
+{
+  "ribiwebgui/src/components/AgentAvatar.vue": {
+    "colors": 1,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": []
+  },
+  "ribiwebgui/src/components/ComputerModelPicker.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      540
+    ]
+  },
+  "ribiwebgui/src/components/LocaleSwitcher.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 2,
+    "breakpoints": []
+  },
+  "ribiwebgui/src/components/ModelApiManagement.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      520
+    ]
+  },
+  "ribiwebgui/src/components/ModelApiPermissions.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      520
+    ]
+  },
+  "ribiwebgui/src/components/PersonaAvatar.vue": {
+    "colors": 1,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": []
+  },
+  "ribiwebgui/src/components/QuickSetupDialog.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 2,
+    "breakpoints": []
+  },
+  "ribiwebgui/src/components/RabiAccountDockContent.vue": {
+    "colors": 3,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": []
+  },
+  "ribiwebgui/src/components/RemoteTerminalDialog.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      800
+    ]
+  },
+  "ribiwebgui/src/components/RoleSourcePicker.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      560,
+      960
+    ]
+  },
+  "ribiwebgui/src/components/SpeechParameterSlider.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      880
+    ]
+  },
+  "ribiwebgui/src/components/TtsModelParameters.vue": {
+    "colors": 29,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": []
+  },
+  "ribiwebgui/src/components/docs/ApiReferencePanel.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      850
+    ]
+  },
+  "ribiwebgui/src/components/docs/DocsFlowDiagram.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      720
+    ]
+  },
+  "ribiwebgui/src/components/docs/RabiLinkQuickStartGuide.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      720
+    ]
+  },
+  "ribiwebgui/src/components/docs/RabiSpeechDocsPanel.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      900
+    ]
+  },
+  "ribiwebgui/src/pages/LanAgentsPage.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 2,
+    "breakpoints": []
+  },
+  "ribiwebgui/src/pages/ModelManagementPage.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      640
+    ]
+  },
+  "ribiwebgui/src/pages/PluginsPage.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      600
+    ]
+  },
+  "ribiwebgui/src/planFeedbackFocus.css": {
+    "colors": 0,
+    "durations": 0,
+    "important": 1,
+    "breakpoints": [
+      960
+    ]
+  },
+  "ribiwebgui/src/primitives.css": {
+    "colors": 0,
+    "durations": 1,
+    "important": 2,
+    "breakpoints": [
+      720
+    ]
+  },
+  "ribiwebgui/src/scrollbars.css": {
+    "colors": 0,
+    "durations": 0,
+    "important": 1,
+    "breakpoints": []
+  },
+  "ribiwebgui/src/shell.css": {
+    "colors": 0,
+    "durations": 4,
+    "important": 25,
+    "breakpoints": [
+      720,
+      960
+    ]
+  },
+  "ribiwebgui/src/styles.css": {
+    "colors": 136,
+    "durations": 21,
+    "important": 124,
+    "breakpoints": [
+      420,
+      600,
+      720,
+      900,
+      960,
+      1280
+    ]
+  },
+  "ribiwebgui/src/themes/dark/tokens.css": {
+    "colors": 48,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": []
+  },
+  "ribiwebgui/src/themes/light/tokens.css": {
+    "colors": 48,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": []
+  },
+  "src/plugins/io.rabiroute.manager.agent-usage/web/pages/AgentUsagePage.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      520,
+      800
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.core/web/components/RabiLinkSettings.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      720
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.core/web/computer/AndroidAdbPanel.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      480
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.core/web/computer/ComputerControlCanvas.vue": {
+    "colors": 3,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": []
+  },
+  "src/plugins/io.rabiroute.manager.core/web/computer/ComputerControlObservation.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      450
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.core/web/computer/ComputerControlPage.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      650
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.core/web/computer/ComputerControlRow.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      650
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.core/web/computer/DeviceInstructionCatalog.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      700
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.core/web/computer/DeviceSettingsDialog.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      480
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.core/web/computer/RabiPhoneScreenControl.vue": {
+    "colors": 5,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": []
+  },
+  "src/plugins/io.rabiroute.manager.core/web/pages/OverviewPage.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 2,
+    "breakpoints": []
+  },
+  "src/plugins/io.rabiroute.manager.core/web/pages/ProjectDocsPage.vue": {
+    "colors": 2,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      640,
+      820,
+      1180
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.core/web/pages/RabiLinkPage.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      600,
+      760
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.core/web/pages/SettingsPage.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      600
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.desktop/web/components/renderers/DesktopSettingsRenderer.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 2,
+    "breakpoints": [
+      760
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.diagnostics/web/components/AgentCallHistoryTab.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      540,
+      900
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.diagnostics/web/pages/DeliveryRecordsPage.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      680
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.diagnostics/web/pages/RuntimeLogPage.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      720
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.message-adapter-control/web/components/MessageProcessingBoard.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      720
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.message-adapter-control/web/pages/RouteConfigPage.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      540,
+      720,
+      760
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.performance/web/components/renderers/PerformanceStatusRenderer.vue": {
+    "colors": 1,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      700,
+      1100
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.performance/web/pages/PerformancePage.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      620,
+      900,
+      1250
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.persona/web/components/AutomationDeviceAgentPicker.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      540,
+      760
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.persona/web/components/AutomationEndpointNav.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      959
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.persona/web/components/AutomationWorkflowPicker.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      520
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.persona/web/components/HistoryConversationLayout.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      760,
+      1200
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.persona/web/components/HistoryEndpointMessage.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      760
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.persona/web/components/MessageEndpointHistory.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 11,
+    "breakpoints": [
+      760
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.persona/web/components/PersonaAgentSessions.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      760
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.persona/web/components/PersonaChatHistory.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 8,
+    "breakpoints": [
+      600,
+      760
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.persona/web/components/PersonaCompanionActivity.vue": {
+    "colors": 1,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      700
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.persona/web/components/PersonaDesktopPetPanel.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      500,
+      760
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.persona/web/components/PersonaDeviceControlHistory.vue": {
+    "colors": 1,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      560
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.persona/web/components/PersonaMessageHistory.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      640,
+      760
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.persona/web/components/PersonaRoleTimeline.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      650
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.persona/web/components/PersonaSearchTestDialog.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      700
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.persona/web/components/PlanImplementationDetails.vue": {
+    "colors": 2,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": []
+  },
+  "src/plugins/io.rabiroute.manager.persona/web/components/QqForwardMessages.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 2,
+    "breakpoints": [
+      600
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.persona/web/components/QqGroupMembers.vue": {
+    "colors": 2,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": []
+  },
+  "src/plugins/io.rabiroute.manager.persona/web/components/QqHistoryMessage.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      760
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.persona/web/components/QqMessageContent.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 2,
+    "breakpoints": []
+  },
+  "src/plugins/io.rabiroute.manager.persona/web/components/RoleSkillBrowser.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      600
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.persona/web/components/personaRecordingReview.css": {
+    "colors": 8,
+    "durations": 0,
+    "important": 1,
+    "breakpoints": [
+      650,
+      999
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.persona/web/components/personaTimelineRuler.css": {
+    "colors": 5,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": []
+  },
+  "src/plugins/io.rabiroute.manager.persona/web/pages/PersonaTemplatePage.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      1280
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.persona/web/pages/RoleKnowledgePage.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      960
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.speech/web/components/SpeechHostMonitor.vue": {
+    "colors": 1,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      720,
+      1100
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.speech/web/components/SpeechLevelWaveform.vue": {
+    "colors": 4,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": []
+  },
+  "src/plugins/io.rabiroute.manager.speech/web/components/SpeechRecordsAndSpeakers.vue": {
+    "colors": 2,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      760
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.speech/web/components/renderers/SpeechStatusRenderer.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      700,
+      1100
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.speech/web/pages/SpeechServicePage.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 2,
+    "breakpoints": [
+      700,
+      1100
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.video/web/components/AudioPromptEditor.vue": {
+    "colors": 6,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": []
+  },
+  "src/plugins/io.rabiroute.manager.video/web/components/MediaVideoPlayer.vue": {
+    "colors": 10,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": []
+  },
+  "src/plugins/io.rabiroute.manager.video/web/pages/CanvasAttachments.vue": {
+    "colors": 1,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": []
+  },
+  "src/plugins/io.rabiroute.manager.video/web/pages/VideoPage.vue": {
+    "colors": 3,
+    "durations": 6,
+    "important": 9,
+    "breakpoints": [
+      600,
+      640,
+      720,
+      1120
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.video/web/pages/WorkbenchAgentChat.vue": {
+    "colors": 12,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": []
+  },
+  "src/plugins/io.rabiroute.manager.video/web/pages/WorkbenchAudioPreview.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": []
+  },
+  "src/plugins/io.rabiroute.manager.video/web/pages/WorkbenchCanvasOutputs.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      650
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.video/web/pages/WorkbenchNodeFields.vue": {
+    "colors": 5,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": []
+  },
+  "src/plugins/io.rabiroute.manager.video/web/pages/WorkbenchPanel.vue": {
+    "colors": 13,
+    "durations": 1,
+    "important": 0,
+    "breakpoints": [
+      600,
+      950
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.video/web/pages/WorkbenchRunPanel.vue": {
+    "colors": 48,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      800
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.video/web/pages/WorkbenchRunningWater.vue": {
+    "colors": 0,
+    "durations": 1,
+    "important": 0,
+    "breakpoints": []
+  },
+  "src/plugins/io.rabiroute.manager.video/web/pages/WorkbenchTargetMenu.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      480
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.voice-assistant/web/AssistantModelPicker.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      560
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.voice-assistant/web/VoiceAssistantPage.vue": {
+    "colors": 5,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      600
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.voice-assistant/web/background-transcript.css": {
+    "colors": 0,
+    "durations": 1,
+    "important": 1,
+    "breakpoints": []
+  },
+  "src/plugins/io.rabiroute.manager.xiaomi-home/web/components/renderers/VacuumRemoteControl.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      600
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.xiaomi-home/web/components/renderers/VacuumVideoPreview.vue": {
+    "colors": 11,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": []
+  },
+  "src/plugins/io.rabiroute.manager.xiaomi-home/web/components/renderers/XiaomiHomeDevicesRenderer.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      600
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.xiaomi-home/web/components/renderers/XiaomiHomeMessageEndpointRenderer.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      600
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.xiaomi-home/web/components/renderers/XiaomiHomeSettingsRenderer.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      760
+    ]
+  }
+}

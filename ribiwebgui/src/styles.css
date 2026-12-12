@@ -227,7 +227,7 @@ html[data-rabiroute-theme="light"] .vad-meter .bg-warning {
 .workflow-step {
   position: relative;
   min-width: 0;
-  border: 1px solid rgba(17, 32, 51, .1);
+  border: 1px solid var(--rr-border-soft);
   border-radius: 8px;
   padding: 14px 16px;
   background: var(--rr-surface);
@@ -263,7 +263,7 @@ html[data-rabiroute-theme="light"] .vad-meter .bg-warning {
 
 .summary-tile {
   min-width: 0;
-  border: 1px solid rgba(17, 32, 51, .1);
+  border: 1px solid var(--rr-border-soft);
   border-radius: 8px;
   padding: 13px;
   background: var(--rr-surface-glass);
@@ -289,7 +289,7 @@ html[data-rabiroute-theme="light"] .vad-meter .bg-warning {
   display: grid;
   place-items: center;
   min-height: 160px;
-  border: 1px dashed rgba(17, 32, 51, .18);
+  border: 1px dashed color-mix(in srgb, var(--rr-text) 18%, transparent);
   border-radius: 8px;
   padding: 22px;
   background: var(--rr-surface);
@@ -311,7 +311,7 @@ html[data-rabiroute-theme="light"] .vad-meter .bg-warning {
 }
 
 .danger-zone {
-  border-color: rgba(220, 38, 38, .22) !important;
+  border-color: var(--rr-error-border) !important;
   background: linear-gradient(135deg, var(--rr-surface), var(--rr-error-surface)) !important;
 }
 
@@ -426,7 +426,7 @@ html[data-rabiroute-theme="light"] .vad-meter .bg-warning {
   gap: 14px;
   min-width: 0;
   padding: 10px 4px;
-  border-bottom: 1px solid rgba(17, 32, 51, .1);
+  border-bottom: 1px solid var(--rr-border-soft);
 }
 
 .status-row:last-child {
@@ -439,7 +439,7 @@ html[data-rabiroute-theme="light"] .vad-meter .bg-warning {
 
 .dependency-panel {
   min-width: 0;
-  border: 1px solid rgba(17, 32, 51, .1);
+  border: 1px solid var(--rr-border-soft);
   border-radius: 8px;
   padding: 14px;
   background: var(--rr-surface);
@@ -908,7 +908,7 @@ button.channel-topology-node:focus-visible {
 
 .adapter-card {
   min-height: 112px;
-  border: 1px solid rgba(17, 32, 51, .12);
+  border: 1px solid color-mix(in srgb, var(--rr-text) 12%, transparent);
   border-radius: 8px;
   padding: 14px;
   cursor: pointer;
@@ -945,7 +945,7 @@ button.channel-topology-node:focus-visible {
   grid-template-columns: minmax(0, 1fr) max-content;
   gap: 14px;
   align-items: center;
-  border: 1px solid rgba(17, 32, 51, .12);
+  border: 1px solid color-mix(in srgb, var(--rr-text) 12%, transparent);
   border-radius: 8px;
   padding: 12px 14px;
   background: var(--rr-surface);
@@ -985,7 +985,7 @@ button.channel-topology-node:focus-visible {
 
 .napcat-setup-stats > div {
   min-width: 72px;
-  border: 1px solid rgba(17, 32, 51, .1);
+  border: 1px solid var(--rr-border-soft);
   border-radius: 8px;
   padding: 7px 9px;
   background: var(--rr-subtle);
@@ -1044,7 +1044,7 @@ button.channel-topology-node:focus-visible {
 .napcat-card-summary {
   display: grid;
   gap: 6px;
-  border: 1px solid rgba(17, 32, 51, .1);
+  border: 1px solid var(--rr-border-soft);
   border-radius: 8px;
   padding: 9px 10px;
   background: var(--rr-subtle);
@@ -1074,7 +1074,7 @@ button.channel-topology-node:focus-visible {
 .napcat-auto-summary {
   display: grid;
   gap: 7px;
-  border: 1px solid rgba(17, 32, 51, .1);
+  border: 1px solid var(--rr-border-soft);
   border-radius: 8px;
   padding: 10px;
   background: var(--rr-surface);
@@ -1198,7 +1198,7 @@ button.channel-topology-node:focus-visible {
 
 .catalog-section {
   min-width: 0;
-  border: 1px solid rgba(17, 32, 51, .12);
+  border: 1px solid color-mix(in srgb, var(--rr-text) 12%, transparent);
   border-radius: 8px;
   padding: 14px !important;
   background: var(--rr-surface);
@@ -1347,7 +1347,7 @@ button.channel-topology-node:focus-visible {
 
 .route-kind-group + .route-kind-group {
   margin-top: 8px;
-  border-top: 1px solid rgba(17, 32, 51, .08);
+  border-top: 1px solid color-mix(in srgb, var(--rr-text) 8%, transparent);
 }
 
 .route-kind-group-head {
@@ -1386,7 +1386,7 @@ button.channel-topology-node:focus-visible {
   align-items: center;
   gap: 12px;
   padding: 18px 22px 14px !important;
-  border-bottom: 1px solid rgba(17, 32, 51, .1);
+  border-bottom: 1px solid var(--rr-border-soft);
 }
 
 .quick-setup-layout {
@@ -1439,7 +1439,7 @@ button.channel-topology-node:focus-visible {
 
 .quick-setup-summary {
   margin-top: 18px;
-  border-top: 1px solid rgba(17, 32, 51, .1);
+  border-top: 1px solid var(--rr-border-soft);
   padding-top: 10px;
 }
 
@@ -1462,7 +1462,7 @@ button.channel-topology-node:focus-visible {
 }
 
 .quick-review {
-  border: 1px solid rgba(17, 32, 51, .1);
+  border: 1px solid var(--rr-border-soft);
   border-radius: 8px;
   padding: 4px 14px;
   background: var(--rr-subtle);
@@ -1474,7 +1474,7 @@ button.channel-topology-node:focus-visible {
 }
 
 .rule-card {
-  border: 1px solid rgba(17, 32, 51, .12);
+  border: 1px solid color-mix(in srgb, var(--rr-text) 12%, transparent);
   border-radius: 8px;
   padding: 16px;
   min-width: 0;
@@ -1498,7 +1498,7 @@ button.channel-topology-node:focus-visible {
 }
 
 .fold-section {
-  border: 1px solid rgba(17, 32, 51, .1);
+  border: 1px solid var(--rr-border-soft);
   border-radius: 8px;
   background: var(--rr-surface);
   overflow: hidden;
@@ -1589,7 +1589,7 @@ button.channel-topology-node:focus-visible {
 .automation-rule-content { min-width: 0; }
 .automation-editor-layout .identity-section { padding-top: 0; }
 
-@media (max-width: 959px) {
+@media (max-width: 960px) {
   .automation-rule-layout { grid-template-columns: minmax(0, 1fr); gap: 20px; }
 }
 
@@ -1948,7 +1948,7 @@ button.channel-topology-node:focus-visible {
 .automation-editor-head {
   flex: 0 0 auto;
   padding: 18px 22px !important;
-  border-bottom: 1px solid rgba(17, 32, 51, .1);
+  border-bottom: 1px solid var(--rr-border-soft);
   background: var(--rr-subtle);
 }
 
@@ -1959,7 +1959,7 @@ button.channel-topology-node:focus-visible {
 }
 
 .automation-editor-section + .automation-editor-section {
-  border-top: 1px solid rgba(17, 32, 51, .1);
+  border-top: 1px solid var(--rr-border-soft);
 }
 
 .automation-editor-section-body {
@@ -1976,7 +1976,7 @@ button.channel-topology-node:focus-visible {
 
 .automation-subsection {
   margin-top: 18px;
-  border: 1px solid rgba(17, 32, 51, .1);
+  border: 1px solid var(--rr-border-soft);
   border-radius: 10px;
   padding: 15px;
   background: var(--rr-subtle);
@@ -2015,7 +2015,7 @@ button.channel-topology-node:focus-visible {
 }
 
 .template-var {
-  border: 1px solid rgba(17, 32, 51, .12);
+  border: 1px solid color-mix(in srgb, var(--rr-text) 12%, transparent);
   border-radius: 8px;
   padding: 11px 13px;
   background: var(--rr-surface);
@@ -2077,7 +2077,7 @@ button.channel-topology-node:focus-visible {
 .identity-panel {
   min-width: 0;
   padding: 16px;
-  border: 1px solid rgba(17, 32, 51, .11) !important;
+  border: 1px solid color-mix(in srgb, var(--rr-text) 11%, transparent) !important;
   border-radius: 14px !important;
   background: var(--rr-surface) !important;
   box-shadow: 0 8px 28px rgba(38, 62, 84, .045) !important;
@@ -2101,7 +2101,7 @@ button.channel-topology-node:focus-visible {
 .identity-person-card,
 .identity-endpoint-card {
   min-width: 0;
-  border: 1px solid rgba(17, 32, 51, .1);
+  border: 1px solid var(--rr-border-soft);
   border-radius: 12px;
   background: var(--rr-surface);
 }
@@ -2257,7 +2257,7 @@ button.channel-topology-node:focus-visible {
   justify-content: space-between;
   gap: 10px;
   padding-top: 8px;
-  border-top: 1px solid rgba(17, 32, 51, .07);
+  border-top: 1px solid var(--rr-border-faint);
   color: var(--rr-muted);
   font-size: 10px;
   font-weight: 500;
@@ -2276,7 +2276,7 @@ button.channel-topology-node:focus-visible {
   gap: 5px;
   min-width: 0;
   padding-top: 8px;
-  border-top: 1px solid rgba(17, 32, 51, .07);
+  border-top: 1px solid var(--rr-border-faint);
   flex-wrap: wrap;
 }
 
@@ -2365,7 +2365,7 @@ button.channel-topology-node:focus-visible {
   align-items: center;
   gap: 6px;
   padding-top: 8px;
-  border-top: 1px solid rgba(17, 32, 51, .07);
+  border-top: 1px solid var(--rr-border-faint);
   flex-wrap: wrap;
 }
 
@@ -2406,7 +2406,7 @@ button.channel-topology-node:focus-visible {
   gap: 6px;
   align-items: center;
   padding-top: 8px;
-  border-top: 1px solid rgba(17, 32, 51, .07);
+  border-top: 1px solid var(--rr-border-faint);
 }
 
 .identity-dialog-title {
@@ -2456,7 +2456,7 @@ button.channel-topology-node:focus-visible {
   justify-content: space-between;
   gap: 16px;
   padding: 18px 20px 14px !important;
-  border-bottom: 1px solid rgba(17, 32, 51, .09);
+  border-bottom: 1px solid color-mix(in srgb, var(--rr-text) 9%, transparent);
   overflow: visible !important;
   white-space: normal !important;
 }
@@ -2507,7 +2507,7 @@ button.channel-topology-node:focus-visible {
   gap: 14px;
   min-width: 0;
   padding: 16px;
-  border: 1px solid rgba(17, 32, 51, .1);
+  border: 1px solid var(--rr-border-soft);
   border-radius: 14px;
   background: var(--rr-surface);
 }
@@ -2555,7 +2555,7 @@ button.channel-topology-node:focus-visible {
 
 .identity-technical-details {
   min-width: 0;
-  border-top: 1px solid rgba(17, 32, 51, .07);
+  border-top: 1px solid var(--rr-border-faint);
   padding-top: 10px;
 }
 
@@ -2604,7 +2604,7 @@ button.channel-topology-node:focus-visible {
 
 .identity-inline-empty {
   padding: 12px 14px;
-  border: 1px dashed rgba(17, 32, 51, .14);
+  border: 1px dashed color-mix(in srgb, var(--rr-text) 14%, transparent);
   border-radius: 10px;
   color: var(--rr-muted);
   font-size: 12px;
@@ -2625,7 +2625,7 @@ button.channel-topology-node:focus-visible {
   gap: 12px;
   min-width: 0;
   padding: 13px;
-  border: 1px solid rgba(17, 32, 51, .09);
+  border: 1px solid color-mix(in srgb, var(--rr-text) 9%, transparent);
   border-radius: 11px;
   background: var(--rr-input);
 }
@@ -2637,7 +2637,7 @@ button.channel-topology-node:focus-visible {
   align-items: center;
   min-width: 0;
   padding: 11px 12px;
-  border: 1px solid rgba(17, 32, 51, .09);
+  border: 1px solid color-mix(in srgb, var(--rr-text) 9%, transparent);
   border-radius: 11px;
   background: var(--rr-subtle);
 }
@@ -2681,7 +2681,7 @@ button.channel-topology-node:focus-visible {
 .identity-inline-subsection-head {
   margin-top: 2px;
   padding-top: 12px;
-  border-top: 1px solid rgba(17, 32, 51, .07);
+  border-top: 1px solid var(--rr-border-faint);
 }
 
 .identity-link-editor {
@@ -2703,7 +2703,7 @@ button.channel-topology-node:focus-visible {
 .identity-workspace-actions {
   gap: 8px;
   padding: 12px 20px calc(12px + env(safe-area-inset-bottom)) !important;
-  border-top: 1px solid rgba(17, 32, 51, .09);
+  border-top: 1px solid color-mix(in srgb, var(--rr-text) 9%, transparent);
   background: var(--rr-surface);
 }
 
@@ -2730,7 +2730,7 @@ button.channel-topology-node:focus-visible {
   gap: 12px;
   align-items: start;
   padding: 12px;
-  border: 1px solid rgba(17, 32, 51, .1);
+  border: 1px solid var(--rr-border-soft);
   border-radius: 10px;
 }
 
@@ -2876,19 +2876,13 @@ button.channel-topology-node:focus-visible {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .identity-person-card {
-    transition: none;
-  }
-}
-
 .knowledge-page {
   max-width: min(1560px, 100%);
 }
 
 .v-card.knowledge-browser {
   overflow: visible;
-  border: 1px solid rgba(17, 32, 51, .1) !important;
+  border: 1px solid var(--rr-border-soft) !important;
 }
 
 .persona-summary-card {
@@ -2901,7 +2895,7 @@ button.channel-topology-node:focus-visible {
   border: 1px solid rgba(18, 57, 73, .11);
   border-left: 4px solid var(--rr-accent-strong);
   border-radius: 8px;
-  color: var(--rr-heading);
+  color: var(--rr-text);
   background: var(--rr-surface);
   font-size: 14px;
   line-height: 1.75;
@@ -2945,7 +2939,7 @@ button.channel-topology-node:focus-visible {
 
 .knowledge-progressive-status {
   padding: 8px 14px;
-  border-bottom: 1px solid rgba(17, 32, 51, .07);
+  border-bottom: 1px solid var(--rr-border-faint);
   background: var(--rr-subtle);
 }
 
@@ -3550,13 +3544,6 @@ button.channel-topology-node:focus-visible {
   .knowledge-plan-list-dialog-loading { min-height: 240px; }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .knowledge-plan-list-sort-options button,
-  .knowledge-plan-list-filter-options label,
-  .knowledge-plan-list-all-option,
-  .knowledge-plan-list-more-tags { transition: none; }
-}
-
 .knowledge-plan-directory-empty {
   border: 1px dashed rgba(82, 103, 122, .18);
   border-radius: 8px;
@@ -3760,7 +3747,7 @@ button.channel-topology-node:focus-visible {
 
 .knowledge-plan-head {
   margin: -16px -18px 0;
-  border-bottom: 1px solid color-mix(in srgb, var(--plan-tone) 17%, rgba(17, 32, 51, .08));
+  border-bottom: 1px solid color-mix(in srgb, var(--plan-tone) 17%, color-mix(in srgb, var(--rr-text) 8%, transparent));
   border-radius: 0 13px 0 0;
   padding: 14px 18px 13px;
   background: linear-gradient(105deg, color-mix(in srgb, var(--plan-tone) 9%, var(--rr-surface)), var(--rr-surface-glass) 62%);
@@ -4665,20 +4652,6 @@ button.knowledge-plan-attachment.file {
 
 .knowledge-plan-details {
   margin-top: 9px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .knowledge-plan-directory-link {
-    transition: none;
-  }
-
-  .knowledge-plan-directory-title[data-marquee="active"] > span {
-    animation: none;
-  }
-
-  .knowledge-plan-agent-working-icon {
-    animation: none;
-  }
 }
 
 .knowledge-plan-agents {
@@ -5620,7 +5593,7 @@ button.knowledge-plan-attachment.file {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
-@media (max-width: 760px) {
+@media (max-width: 720px) {
   .knowledge-work-history-groups,
   .knowledge-plan-history-summary,
   .knowledge-plan-history-contract-lists {
@@ -5957,7 +5930,7 @@ button.knowledge-plan-attachment.file {
   min-width: 0;
   max-height: 512px;
   overflow: hidden;
-  border: 1px solid rgba(17, 32, 51, .1);
+  border: 1px solid var(--rr-border-soft);
   border-radius: 10px;
   padding: 14px;
   background: var(--rr-surface);
@@ -5996,7 +5969,7 @@ button.knowledge-plan-attachment.file {
   flex: 0 0 auto;
   justify-content: flex-end;
   margin-top: 10px;
-  border-top: 1px solid rgba(17, 32, 51, .07);
+  border-top: 1px solid var(--rr-border-faint);
   padding-top: 6px;
   background: var(--rr-surface-glass);
 }
@@ -6203,9 +6176,9 @@ button.knowledge-plan-attachment.file {
 
 .knowledge-memory-markdown {
   margin: 10px 0 0;
-  color: var(--rr-heading);
+  color: var(--rr-text);
   font-size: 12px;
-  font-weight: 500;
+  font-weight: var(--rr-weight-regular);
   line-height: 1.65;
   overflow-wrap: anywhere;
 }
@@ -6243,7 +6216,7 @@ button.knowledge-plan-attachment.file {
 
 .knowledge-memory-detail {
   overflow: hidden;
-  border: 1px solid rgba(17, 32, 51, .1);
+  border: 1px solid var(--rr-border-soft);
   border-radius: 14px !important;
   background: var(--rr-subtle) !important;
   box-shadow: 0 28px 80px rgba(4, 17, 27, .26) !important;
@@ -6284,7 +6257,7 @@ button.knowledge-plan-attachment.file {
   display: flex;
   flex-wrap: wrap;
   gap: 10px 24px;
-  border-bottom: 1px solid rgba(17, 32, 51, .07);
+  border-bottom: 1px solid var(--rr-border-faint);
   padding: 10px 18px;
   background: var(--rr-surface-glass);
 }
@@ -6316,9 +6289,9 @@ button.knowledge-plan-attachment.file {
 
 .knowledge-memory-detail-body .knowledge-memory-markdown {
   margin: 0;
-  color: var(--rr-heading);
+  color: var(--rr-text);
   font-size: 13px;
-  font-weight: 500;
+  font-weight: var(--rr-weight-regular);
   line-height: 1.75;
   overflow-wrap: anywhere;
 }
@@ -6471,7 +6444,7 @@ button.knowledge-plan-attachment.file {
 
   .quick-setup-rail {
     border-right: 0;
-    border-bottom: 1px solid rgba(17, 32, 51, .1);
+    border-bottom: 1px solid var(--rr-border-soft);
     padding-right: 0;
     padding-bottom: 12px;
   }
