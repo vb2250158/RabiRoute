@@ -17,6 +17,7 @@ import {createModelUsageStore} from '../../../../apps/desktop-assistant/src/mode
 import {createModelCallHistory} from '../../io.rabiroute.manager.video/modelCallStore.mjs';
 import {createTrackedChatModel} from './tracked-chat-model.mjs';
 import {createOpenCodeGoCatalog,isOpenCodeGoConnection,openCodeGoDisplayRow,readOpenCodeGoQuota,withOpenCodeGoSession} from './opencode-go.mjs';
+import {createCompatibleCatalog,isDiscoverableCompatibleConnection} from './compatible-model-catalog.mjs';
 import {readableWave,runAutodlSpeech} from './autodl-speech.mjs';
 import {createVideoModelService} from './video-model-service.mjs';
 import {cliModelService,localCliModelOptions} from '../../../../apps/desktop-assistant/src/cli-model-services.mjs';
@@ -165,6 +166,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
   const catalogSnapshots=createModelCatalogSnapshots({file:join(connectionDirectory,'provider-model-catalog-v1.json'),
     canWrite:()=>!closed&&!readOnly()&&!signal?.aborted});
   const openCodeGoCatalog=createOpenCodeGoCatalog({signal,snapshots:catalogSnapshots});
+  const compatibleCatalog=createCompatibleCatalog({signal});
   const catalogTimeout = source => () => publish('voice_assistant_model_catalog_timeout', { source });
   async function listOpenCodeGoModels(modelServices, forDisplay = false) {
     const connections=modelServices.list().filter(row=>row.configured&&isOpenCodeGoConnection(row));
@@ -172,6 +174,36 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
     const catalogs=await Promise.all(connections.map(row=>openCodeGoCatalog.models(
       row,()=>modelServices.resolve(row.id),displayWindow,modelServices.credentialRevision(row.id))));
     return catalogs.flat();
+  }
+  /**
+   * 展开其余 OpenAI 兼容连接的模型目录。
+   *
+   * 兼容连接只保存一个默认 model，不发现就永远显示一个模型。这里对每个可推导出
+   * /v1/models 的连接取回全部聊天模型，并以稳定 id 展开成多行。发现失败时保留
+   * 原来的单模型行，不影响该连接可用性。
+   */
+  async function listCompatibleModels(modelServices) {
+    // 独立于 configured：有的兼容服务本身公开模型目录，未保存默认模型也值得列出。
+    // OpenCode 专用目录需要密钥，没有密钥时同样用它公开的 /v1/models 兜底。
+    const connections=modelServices.list().filter(row=>isDiscoverableCompatibleConnection(row));
+    // 各连接并行取目录：串行会把总耗时叠加到一个界面请求上。
+    const catalogs=await Promise.all(connections.map(async row=>{
+      try { return {row, models:await compatibleCatalog.models(row,()=>modelServices.resolve(row.id))}; }
+      catch { return {row, models:[]};
+      }
+    }));
+    const expanded=[];
+    for (const {row, models} of catalogs) {
+      // 发现不可用不是连接失效：保留原单模型行，界面照旧可选中和调用。
+      if (!models?.length) continue;
+      for (const model of models) {
+        // 只挑出展示与调用需要的字段：原行可能带 apiKey 等凭据，绝不能整行展开。
+        expanded.push({id:row.id, kind:row.kind, provider:row.provider, name:row.name, endpoint:row.endpoint,
+          model:model.model, configured:row.configured===true, catalogProvider:'compatible',
+          connectionId:row.id, connectionName:row.name, modelLabel:model.modelLabel||model.model});
+      }
+    }
+    return { connections:new Set(expanded.map(row=>row.id)), rows:expanded };
   }
   async function selectedModelService(settings,id,kind){
     const saved=(kind==='llm'?cliModelService(id):undefined)||settings.modelServices.get(id,kind);
@@ -225,7 +257,16 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
     if(kind&&kind!=='llm')return saved;
     const discovered=await listOpenCodeGoModels(modelServices,true);
     const expanded=new Set(discovered.map(row=>row.connectionId));
-    return [...saved.filter(row=>!expanded.has(row.id)).map(row=>isOpenCodeGoConnection(row)?openCodeGoDisplayRow(row):row),...discovered];
+    // OpenAI 兼容连接同样展开真实模型目录，否则这类服务永远只显示一个模型。
+    const compatible=await listCompatibleModels(modelServices);
+    // 专用目录已覆盖的连接不重复追加，避免同一模型出现两遍。
+    const extra=compatible.rows.filter(row=>!expanded.has(row.connectionId));
+    for (const id of compatible.connections) expanded.add(id);
+    return [
+      ...saved.filter(row=>!expanded.has(row.id)).map(row=>isOpenCodeGoConnection(row)?openCodeGoDisplayRow(row):row),
+      ...discovered,
+      ...extra,
+    ];
   }
   const cachedSubscriptionModels = createSubscriptionModelCatalogCache({
     file: join(connectionDirectory, 'subscription-model-catalog-v1.json'),
