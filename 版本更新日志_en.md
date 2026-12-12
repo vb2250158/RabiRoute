@@ -8,6 +8,16 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.212 - 2026-12-13
 
+- The submission rules fix the closing order: verify, commit this change set item by item, and only then align with the upstream. Aligning the baseline never replaces delivery; removing uncommitted local work through `reset --hard`, `restore`, `checkout -- <path>` or `clean` counts as deletion, so it happens only when the user explicitly asks to discard that work, after exporting a recoverable copy outside the repository and reporting its path. Unpushed local commits get a backup ref before any upstream alignment, and Agents sharing one development line merge intersecting files, interfaces and semantics item by item instead of reverting the whole worktree.
+
+- The WebGUI gains a shared motion foundation and UI primitives: transitions read the theme duration and easing tokens, and the system reduced-motion setting zeroes them globally; new status badge, empty state, danger zone, skeleton, data table and in-app confirmation dialog.
+
+- Role services and Settings (io.rabiroute.manager.core 0.1.172) use the in-app confirmation dialog for deleting a Route, rotating the access key and leaving unsaved role changes; role cards gain enter, leave and reflow transitions, first load shows a skeleton, and Settings panels cross-fade.
+
+- Log Diagnostics (io.rabiroute.manager.diagnostics 0.1.24) uses the shared skeleton and empty state for loading, no filter match and no logs.
+
+- The plugin page uses the shared badge and empty state for status markers and empty lists; the sidebar Route selector is searchable and the role source picker gains a search box.
+
 - Agent endpoint plugins gain a skill-distribution extension point: `skills.sync` copies Rabi skills into that endpoint's own skill directory as real files, and `skills.inspect` reports installed, missing and stale skills without writing. Codex (`io.rabiroute.agent.codex` 0.1.60), DSH (`io.rabiroute.agent.dsh` 0.1.34) and WorkBuddy (`io.rabiroute.agent.workbuddy` 0.1.25) each implement it, exposed through the adapter catalog (`io.rabiroute.manager.agent-adapter-catalog` 0.1.9); a new Agent endpoint only implements these two operations and leaves Manager and the sync script unchanged.
 
 - Skill installation always uses real copies instead of junctions or symbolic links, and a linked target fails outright. The installer writes only catalogued skills, removes only the files its own lock file records, and preserves files added locally.

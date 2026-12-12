@@ -11,6 +11,16 @@ Use this skill with `github-submit-workflow` and `ai-code-security-review`. Read
 
 For RabiRoute implementation tasks, passing tests starts delivery. Complete [deployment and verification for the agreed targets](../rabiroute-build/SKILL.md#交付与实装) for runtime changes, or sync and verify the installed copies of changed skills. Then commit only the task diff, push to the configured upstream, and verify the remote commit. Documentation with no installed copy goes straight to submission checks. Follow any limit or hold the user specifies. Standalone prepare-only or commit-only requests end at the requested step.
 
+## 收尾顺序：先提交本次差量，再同步远端
+
+收尾按固定顺序：验证通过 → 按逻辑项逐项提交本次差量 → 再 fetch/rebase/merge 对齐远端。对齐远端只换基线，不处理待交付改动；不得用对齐远端代替收尾。
+
+- 工作区出现不属于本次范围的改动时，保留原地并报告归属，不清理、不暂存、不整体回退。
+- `git reset --hard`、`git reset --merge`、`git restore`、`git checkout -- <path>`、`git clean` 都会移除未提交工作，等同删除。只在用户明确要求放弃这些改动时使用；使用前先把 `git diff` 与未跟踪文件清单导出到仓库外的可恢复路径，并在报告中给出该路径。
+- 本地提交落后于远端时，先提交或逐项合并本地改动，再 rebase/merge。未推送的本地提交在同步前先建备份引用（`git branch backup/<date>-<topic> <sha>` 或同名 tag），避免换基线后变悬空对象。
+- 多个 Agent 共写同一开发线时，按文件、接口和语义交集逐项合并；有交集就核对归属并整合验证，不以「另一会话已有改动」为理由回退整个工作区。
+- 按逻辑项分批提交，每个提交可独立验证、可独立回退。无关改动不混进同一提交，待交付改动不留到下次会话。
+
 ## Scope boundary: submission checks are not API permissions
 
 A pull/merge/push request authorizes repository synchronization, conflict resolution and proportionate validation, not a separate security redesign. Review findings are evidence to investigate, not authority to disable working features, clear connection leases, add permission switches, require new credentials or rewrite connection contracts. Do not turn a suspected risk into a feature change without verifying the actual contract and obtaining authorization for a changed behavior.

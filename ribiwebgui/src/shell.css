@@ -455,35 +455,7 @@
   overflow-wrap: anywhere;
 }
 
-/* Skeleton for lazily loaded pages. */
-.route-skeleton {
-  display: grid;
-  gap: 16px;
-}
-
-.route-skeleton-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
-  gap: 16px;
-}
-
-.route-skeleton-block {
-  position: relative;
-  overflow: hidden;
-  border: 1px solid var(--rr-border-faint);
-  border-radius: var(--rr-radius-l);
-  background: var(--rr-surface);
-}
-
-.route-skeleton-block::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--rr-text) 6%, transparent), transparent);
-  transform: translateX(-100%);
-  animation: rr-shimmer 1.4s var(--rr-ease-in-out) infinite;
-}
-
+/* Shimmer shared by the skeleton primitive (primitives.css). */
 @keyframes rr-shimmer {
   to { transform: translateX(100%); }
 }
@@ -496,7 +468,6 @@
   .topbar-page-controls { width: min(42vw, 200px); }
   .desktop-action { display: none !important; }
   .mobile-action { display: inline-grid !important; }
-  .route-skeleton-row { grid-template-columns: 1fr; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -506,8 +477,7 @@
     animation: none !important;
   }
   .v-main .page-shell > *,
-  .connection-dot.is-online::after,
-  .route-skeleton-block::after {
+  .connection-dot.is-online::after {
     animation: none !important;
   }
   .v-btn:not(.v-btn--disabled):active { transform: none; }

@@ -1,0 +1,315 @@
+/* Shared UI primitives: status badge, empty state, danger zone, skeleton, data table, confirm dialog.
+   Colors and geometry come only from --rr-* tokens so light, dark and custom themes stay aligned. */
+
+/* ---------- Status badge ---------- */
+.rr-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 2px 9px;
+  border: 1px solid var(--rr-border-soft);
+  border-radius: 999px;
+  background: var(--rr-subtle);
+  color: var(--rr-muted);
+  font-size: var(--rr-text-xs);
+  font-weight: var(--rr-weight-medium);
+  line-height: 18px;
+  white-space: nowrap;
+  transition: color var(--rr-duration-base) var(--rr-ease-out), background-color var(--rr-duration-base) var(--rr-ease-out), border-color var(--rr-duration-base) var(--rr-ease-out);
+}
+
+.rr-badge__dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.rr-badge__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rr-badge--small {
+  gap: 5px;
+  padding: 1px 7px;
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.rr-badge--success {
+  border-color: var(--rr-success-border);
+  background: var(--rr-success-surface);
+  color: var(--rr-success-text);
+}
+
+.rr-badge--warning {
+  border-color: var(--rr-warning-border);
+  background: var(--rr-warning-surface);
+  color: var(--rr-warning-text);
+}
+
+.rr-badge--error {
+  border-color: var(--rr-error-border);
+  background: var(--rr-error-surface);
+  color: var(--rr-error-text);
+}
+
+.rr-badge--info,
+.rr-badge--running {
+  border-color: var(--rr-info-border);
+  background: var(--rr-info-surface);
+  color: var(--rr-info-text);
+}
+
+.rr-badge--pulse .rr-badge__dot {
+  animation: rr-badge-pulse 2.4s var(--rr-ease-out) infinite;
+}
+
+@keyframes rr-badge-pulse {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 45%, transparent); }
+  70%, 100% { box-shadow: 0 0 0 5px transparent; }
+}
+
+/* ---------- Empty state ---------- */
+.rr-empty {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 40px 24px;
+  border: 1px dashed var(--rr-border);
+  border-radius: var(--rr-radius-l);
+  background: var(--rr-subtle);
+  color: var(--rr-muted);
+  text-align: center;
+}
+
+.rr-empty--compact {
+  gap: 6px;
+  padding: 20px 16px;
+}
+
+.rr-empty__icon {
+  color: var(--rr-muted-faint);
+  font-size: 28px;
+}
+
+.rr-empty--compact .rr-empty__icon {
+  font-size: 22px;
+}
+
+.rr-empty__title {
+  margin: 0;
+  color: var(--rr-heading);
+  font-size: var(--rr-text-md);
+  font-weight: var(--rr-weight-strong);
+  line-height: 1.4;
+}
+
+.rr-empty__description {
+  max-width: 46ch;
+  margin: 0;
+  font-size: var(--rr-text-sm);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.rr-empty__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+/* ---------- Danger zone ---------- */
+.rr-danger {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 24px;
+  padding: 16px 18px;
+  border: 1px solid var(--rr-error-border);
+  border-radius: var(--rr-radius-l);
+  background: color-mix(in srgb, var(--rr-error-surface) 60%, var(--rr-surface));
+}
+
+.rr-danger__copy {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.rr-danger__title {
+  margin: 0;
+  color: var(--rr-error-text);
+  font-size: var(--rr-text-md);
+  font-weight: var(--rr-weight-strong);
+  line-height: 1.4;
+}
+
+.rr-danger__description {
+  max-width: 64ch;
+  margin: 0;
+  color: var(--rr-muted);
+  font-size: var(--rr-text-sm);
+  line-height: 1.6;
+}
+
+.rr-danger__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-inline-start: auto;
+}
+
+/* ---------- Skeleton ---------- */
+.rr-skeleton {
+  display: grid;
+  gap: 12px;
+}
+
+.rr-skeleton--page {
+  gap: 16px;
+}
+
+.rr-skeleton--cards {
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 14px;
+}
+
+.rr-skeleton__row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.rr-skeleton__block {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--rr-border-faint);
+  border-radius: var(--rr-radius-l);
+  background: var(--rr-surface);
+}
+
+.rr-skeleton__block::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--rr-text) 6%, transparent), transparent);
+  transform: translateX(-100%);
+  animation: rr-shimmer 1.4s var(--rr-ease-in-out) infinite;
+}
+
+.rr-skeleton__block--title { height: 44px; max-width: 420px; }
+.rr-skeleton__block--tall { height: 220px; }
+.rr-skeleton__block--short { height: 140px; }
+.rr-skeleton__block--card { height: 132px; }
+.rr-skeleton__block--row { height: 56px; }
+.rr-skeleton__block--line { height: 12px; border-radius: 999px; }
+.rr-skeleton__block--last { width: 60%; }
+
+@media (max-width: 720px) {
+  .rr-skeleton__row {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ---------- Data table ---------- */
+.rr-table {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* Without a height the table scrolls with the page, so the header stays visible that way. */
+.rr-table__scroll {
+  overflow: visible;
+  border: 1px solid var(--rr-border-soft);
+  border-radius: var(--rr-radius-l);
+  background: var(--rr-surface);
+}
+
+.rr-table__scroll--bounded {
+  overflow: auto;
+}
+
+.rr-table__table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--rr-text-sm);
+}
+
+.rr-table__table th,
+.rr-table__table td {
+  padding: 10px 14px;
+  text-align: start;
+  vertical-align: middle;
+}
+
+.rr-table__table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  border-bottom: 1px solid var(--rr-border);
+  background: var(--rr-surface);
+  color: var(--rr-muted);
+  font-size: var(--rr-text-xs);
+  font-weight: var(--rr-weight-strong);
+  white-space: nowrap;
+}
+
+.rr-table--static .rr-table__table th {
+  position: static;
+}
+
+.rr-table__table td {
+  border-bottom: 1px solid var(--rr-border-faint);
+  color: var(--rr-text);
+  overflow-wrap: anywhere;
+}
+
+.rr-table__table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.rr-table__table tbody tr:hover td {
+  background: color-mix(in srgb, var(--rr-text) 4%, transparent);
+}
+
+.rr-table__cell--center {
+  text-align: center !important;
+}
+
+.rr-table__cell--end {
+  text-align: end !important;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Confirm dialog ---------- */
+.v-card > .rr-confirm__title {
+  padding-bottom: 4px;
+  color: var(--rr-heading);
+  font-size: var(--rr-text-lg);
+  font-weight: var(--rr-weight-strong);
+  line-height: 1.4;
+}
+
+.v-card > .rr-confirm__message {
+  padding-top: 0;
+  color: var(--rr-muted);
+  font-size: var(--rr-text-md);
+  line-height: 1.65;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.rr-confirm__actions {
+  gap: 8px;
+  padding: 8px 16px 16px;
+}

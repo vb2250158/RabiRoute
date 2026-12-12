@@ -13,6 +13,7 @@ const store = useRoleStore();
 const { t } = useI18n();
 const remotePersona = reactive(new RemotePersonaReferenceBrowser());
 const open = ref(false);
+const query = ref("");
 const source = ref("");
 const items = ref<RoleSummary[]>([]);
 const loading = ref(false);
@@ -29,6 +30,19 @@ const selectedTitle = computed(() => selectedRole.value?.title || store.selected
 const selectedPc = computed(() => sources.value.find(pc => pc.value === selectedSource.value)?.title || selectedSource.value || t("本机"));
 const browsingPc = computed(() => sources.value.find(pc => pc.value === source.value)?.title || source.value);
 const label = computed(() => `${selectedPc.value} → ${selectedTitle.value}`);
+const normalizedQuery = computed(() => query.value.trim().toLowerCase());
+const visibleSources = computed(() => {
+  const keyword = normalizedQuery.value;
+  if (!keyword) return sources.value;
+  // A matching role keeps its own computer visible, so the first level still explains the result.
+  return sources.value.filter(pc => `${pc.title} ${pc.subtitle ?? ""}`.toLowerCase().includes(keyword)
+    || (pc.value === source.value && items.value.some(role => `${role.title ?? ""} ${role.roleId} ${role.error ?? ""}`.toLowerCase().includes(keyword))));
+});
+const visibleItems = computed(() => {
+  const keyword = normalizedQuery.value;
+  if (!keyword) return items.value;
+  return items.value.filter(role => `${role.title ?? ""} ${role.roleId} ${role.error ?? ""}`.toLowerCase().includes(keyword));
+});
 
 async function browse(value: string): Promise<void> {
   value = personaSourceKey(store.meta, value);
@@ -70,6 +84,7 @@ async function browse(value: string): Promise<void> {
 function toggle(value: boolean): void {
   open.value = value;
   if (value) {
+    query.value = "";
     void remotePersona.refreshDevices();
     void browse(store.sourceDeviceId);
   } else ++epoch;
@@ -97,13 +112,27 @@ onBeforeUnmount(() => { ++epoch; remotePersona.invalidate(); });
       </v-btn>
     </template>
     <v-card class="role-source-menu" rounded="lg" elevation="12">
+      <div class="role-source-search">
+        <v-text-field
+          v-model="query"
+          density="compact"
+          variant="outlined"
+          hide-details
+          clearable
+          autofocus
+          prepend-inner-icon="mdi-magnify"
+          :label="t('搜索角色或电脑')"
+          :placeholder="t('搜索角色或电脑')"
+        />
+      </div>
       <div class="role-source-columns">
         <section class="role-source-pane role-source-pane--computers">
           <div class="role-source-heading">{{ t('角色来源 PC') }}</div>
           <v-list class="role-source-level" :aria-label="t('角色来源 PC')" bg-color="transparent">
-            <v-list-item v-for="pc in sources" :key="pc.value" class="role-source-computer" :title="pc.title" :subtitle="pc.subtitle" :active="source === pc.value" :disabled="pc.props.disabled" color="secondary" rounded="lg" append-icon="mdi-chevron-right" @click="browse(pc.value)">
+            <v-list-item v-for="pc in visibleSources" :key="pc.value" class="role-source-computer" :title="pc.title" :subtitle="pc.subtitle" :active="source === pc.value" :disabled="pc.props.disabled" color="secondary" rounded="lg" append-icon="mdi-chevron-right" @click="browse(pc.value)">
               <template #prepend><v-icon :icon="pc.value ? 'mdi-laptop' : 'mdi-monitor'" size="20" /></template>
             </v-list-item>
+            <v-list-item v-if="!visibleSources.length" class="role-source-empty" :title="t('没有匹配的电脑')" />
           </v-list>
           <v-btn class="role-source-refresh" variant="text" prepend-icon="mdi-refresh" :loading="remotePersona.devicesLoading" @click="remotePersona.refreshDevices()">{{ t('刷新远端 PC') }}</v-btn>
           <v-alert v-if="remotePersona.devicesError" type="error" variant="tonal" density="compact">{{ remotePersona.devicesError }}</v-alert>
@@ -116,11 +145,12 @@ onBeforeUnmount(() => { ++epoch; remotePersona.invalidate(); });
           <v-progress-linear v-if="loading" indeterminate color="secondary" :aria-label="t('加载中')" />
           <v-list class="role-source-level" :aria-label="t('选择角色')" bg-color="transparent">
             <v-alert v-if="error" :type="partial?'warning':'error'" variant="tonal" density="compact"><span v-if="partial">{{ t('角色目录暂未完整更新，已有角色仍可选择。') }} </span>{{ error }}<v-btn variant="text" @click="browse(source)">{{ t('重试') }}</v-btn></v-alert>
-            <v-list-item v-for="role in items" :key="role.roleId" class="role-source-role" :title="role.title || role.roleId" :subtitle="role.error || (role.title !== role.roleId ? role.roleId : undefined)" :disabled="!!role.error" :active="source === selectedSource && role.roleId === store.selectedRoleId" color="secondary" rounded="lg" @click="choose(role.roleId)">
+            <v-list-item v-for="role in visibleItems" :key="role.roleId" class="role-source-role" :title="role.title || role.roleId" :subtitle="role.error || (role.title !== role.roleId ? role.roleId : undefined)" :disabled="!!role.error" :active="source === selectedSource && role.roleId === store.selectedRoleId" color="secondary" rounded="lg" @click="choose(role.roleId)">
               <template #prepend><PersonaAvatar :role-id="role.roleId" :avatar-url="role.avatarUrl" :size="38" /></template>
               <template #append><v-icon v-if="source === selectedSource && role.roleId === store.selectedRoleId" icon="mdi-check" size="20" color="secondary" /></template>
             </v-list-item>
             <v-list-item v-if="!loading && !error && !items.length" class="role-source-empty" :title="t('暂无角色')" />
+            <v-list-item v-else-if="!loading && !error && !visibleItems.length" class="role-source-empty" :title="t('没有匹配的角色')" />
           </v-list>
         </section>
       </div>
@@ -137,6 +167,7 @@ onBeforeUnmount(() => { ++epoch; remotePersona.invalidate(); });
 .role-source-chevron { flex: 0 0 auto; margin-inline-start: auto; color: var(--rr-muted-faint); transition: transform var(--rr-duration-base) var(--rr-ease-out); }
 .role-source-chevron--open { transform: rotate(180deg); }
 .role-source-menu { width: 700px; max-width: calc(100vw - 24px); border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
+.role-source-search { padding: 12px 12px 0; }
 .role-source-columns { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); }
 .role-source-pane { display: flex; flex-direction: column; min-width: 0; }
 .role-source-pane--computers { background: rgba(var(--v-theme-on-surface), .025); }

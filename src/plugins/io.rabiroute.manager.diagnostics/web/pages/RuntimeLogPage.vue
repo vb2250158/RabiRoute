@@ -6,6 +6,8 @@ import { useGatewayStore } from "../../../../../ribiwebgui/src/stores/gatewaySto
 import { pluginCatalogStore } from "../../../../../ribiwebgui/src/pluginCatalogStore";
 import { webRenderersAt } from "../../../../../ribiwebgui/src/pluginRenderers";
 import TrustedWebRendererHost from "../../../../../ribiwebgui/src/components/TrustedWebRendererHost.vue";
+import RrEmptyState from "../../../../../ribiwebgui/src/components/ui/RrEmptyState.vue";
+import RrSkeleton from "../../../../../ribiwebgui/src/components/ui/RrSkeleton.vue";
 import DiagnosticsTabs from "../../../../../ribiwebgui/src/components/DiagnosticsTabs.vue";
 import AgentCallHistoryTab from "../components/AgentCallHistoryTab.vue";
 import { filterRuntimeLogs, napcatPlugin, parseRuntimeLog, unmarkedPlugin } from "../runtimeLog";
@@ -123,6 +125,7 @@ watch([selectedModules, selectedPlugins], () => { logList.value?.scrollTo(0, 0);
           <span data-no-i18n>{{ store.managerError }}</span>
         </div>
       </div>
+      <!-- 日志按高频刷新，不加进场动画，避免打断阅读。 -->
       <ol v-if="visibleLogs.length" ref="logList" class="runtime-list" :aria-label="t('运行日志')">
         <li v-for="log in visibleLogs" :key="log.key" class="runtime-row" :class="{ 'runtime-row-error': log.isError }">
           <div class="runtime-meta">
@@ -140,12 +143,13 @@ watch([selectedModules, selectedPlugins], () => { logList.value?.scrollTo(0, 0);
           <div v-else class="runtime-body runtime-body-short" data-no-i18n>{{ log.message }}</div>
         </li>
       </ol>
-      <div v-else class="empty-state">
-        <span v-if="store.diagnosticsLoading">正在读取运行日志</span>
-        <span v-else-if="hasFilters">当前筛选条件下暂无日志</span>
-        <span v-else>暂无日志</span>
-        <v-btn v-if="hasFilters" variant="text" color="primary" @click="clearFilters">清除筛选</v-btn>
-      </div>
+      <RrSkeleton v-else-if="store.diagnosticsLoading" variant="list" :lines="6" />
+      <RrEmptyState v-else-if="hasFilters" icon="mdi-filter-off-outline" :title="t('当前筛选条件下暂无日志')">
+        <template #actions>
+          <v-btn variant="text" color="primary" @click="clearFilters">{{ t('清除筛选') }}</v-btn>
+        </template>
+      </RrEmptyState>
+      <RrEmptyState v-else icon="mdi-text-box-outline" :title="t('暂无日志')" />
     </v-card>
     <AgentCallHistoryTab v-else-if="activeTab === 'calls'" />
     <KeepAlive>

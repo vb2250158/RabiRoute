@@ -18,6 +18,7 @@ import { registerPageSaveAction } from "../../../../../ribiwebgui/src/pageSaveAc
 import { previewAccessDenied, readPersistentPreview, readPreview, writePersistentPreview, writePreview } from "../../../../../ribiwebgui/src/readPreviewCache";
 import { pluginCatalogStore } from "../../../../../ribiwebgui/src/pluginCatalogStore";
 import TrustedWebRendererHost from "../../../../../ribiwebgui/src/components/TrustedWebRendererHost.vue";
+import { confirmDialog } from "../../../../../ribiwebgui/src/components/ui/confirmDialog";
 import { webRenderersAt } from "../../../../../ribiwebgui/src/pluginRenderers";
 import {
   chatComposerKeys, readChatComposerShortcuts, saveChatComposerShortcuts, validChatComposerShortcuts,
@@ -165,7 +166,13 @@ function toggleWebguiLanAccess(enabled: boolean | null): void {
 }
 
 async function regenerateWebguiLanToken(): Promise<void> {
-  if (webguiLanAccess.value.tokenConfigured && !window.confirm(translateText("轮换访问密钥会立即使旧链接失效。确定继续吗？"))) return;
+  if (webguiLanAccess.value.tokenConfigured && !(await confirmDialog({
+    tone: "danger",
+    title: translateText("轮换访问密钥？"),
+    message: translateText("轮换访问密钥会立即使旧链接失效。确定继续吗？"),
+    confirmText: translateText("轮换密钥"),
+    cancelText: translateText("取消")
+  }))) return;
   try {
     await updateWebguiLanAccess({ regenerateToken: true });
   } catch {
@@ -273,7 +280,7 @@ onBeforeUnmount(() => { stopDirectorySave(); stopLanSave(); });
     </div>
 
     <section v-show="activeSettingsTab === 'desktop'" id="settings-panel-desktop" role="tabpanel"
-      aria-labelledby="settings-tab-desktop" :class="{ 'two-column': settingsRenderers.length }">
+      aria-labelledby="settings-tab-desktop" class="rr-panel-enter" :class="{ 'two-column': settingsRenderers.length }">
       <TrustedWebRendererHost :renderers="settingsRenderers" />
       <v-card class="app-card glass-card section-card">
         <div class="section-title-row">
@@ -291,7 +298,7 @@ onBeforeUnmount(() => { stopDirectorySave(); stopLanSave(); });
     </section>
 
     <section v-show="activeSettingsTab === 'storage'" id="settings-panel-storage" role="tabpanel"
-      aria-labelledby="settings-tab-storage" class="two-column">
+      aria-labelledby="settings-tab-storage" class="two-column rr-panel-enter">
       <ResourceCacheSettings />
       <v-card class="app-card glass-card section-card">
         <div class="section-title-row">
@@ -309,7 +316,7 @@ onBeforeUnmount(() => { stopDirectorySave(); stopLanSave(); });
     </section>
 
     <section v-show="activeSettingsTab === 'lan'" id="settings-panel-lan" role="tabpanel"
-      aria-labelledby="settings-tab-lan">
+      aria-labelledby="settings-tab-lan" class="rr-panel-enter">
       <v-card class="app-card glass-card section-card">
         <div class="section-title-row compact-row mb-2">
           <div>
@@ -411,7 +418,7 @@ onBeforeUnmount(() => { stopDirectorySave(); stopLanSave(); });
     </section>
 
     <section v-show="activeSettingsTab === 'timeouts'" id="settings-panel-timeouts" role="tabpanel"
-      aria-labelledby="settings-tab-timeouts">
+      aria-labelledby="settings-tab-timeouts" class="rr-panel-enter">
       <TimeoutSettings />
     </section>
   </div>

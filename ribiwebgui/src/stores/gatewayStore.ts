@@ -1,5 +1,6 @@
 import { createRoleEditorActions } from "../../../src/plugins/io.rabiroute.manager.persona/web/persona/roleEditorActions";
 import { defineStore } from "pinia";
+import { confirmDialog } from "../components/ui/confirmDialog";
 import { computed, ref } from "vue";
 import type { AgentAdapterType, AgentDeliveryTestResult, GatewayDefinition, GatewayPayload, MessageAdapterType, MetaPayload, NetworkOptions, NotificationRule, PersonaAutomationRuleDefinition, RouteCatalogVersion, RuntimeStatus } from "../types";
 import {
@@ -539,7 +540,13 @@ export const useGatewayStore = defineStore("gateway", () => {
   async function reloadSelectedGateway(): Promise<void> {
     const id = selectedGateway.value?.id;
     if (!id || saving.value) return;
-    if (!window.confirm("放弃当前路线的未保存修改，重新加载最新配置？其他路线的修改会保留。")) return;
+    const confirmed = await confirmDialog({
+      title: "重新加载当前路线？",
+      message: "放弃当前路线的未保存修改，重新加载最新配置？其他路线的修改会保留。",
+      confirmText: "重新加载",
+      cancelText: "保留修改"
+    });
+    if (!confirmed) return;
     const lifecycleKey = await loadMeta(true);
     const response = await boundedRouteCatalogMutationFetch(`${apiBase}/gateways?summary=1&includeConfig=1`, {});
     const body = await response.json() as GatewayPayload;

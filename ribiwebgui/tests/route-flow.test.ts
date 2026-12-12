@@ -7,6 +7,7 @@ import { routeFlow, routeFlowAgent } from "../../src/plugins/io.rabiroute.manage
 import { routeFlowTranslations } from "../../src/plugins/io.rabiroute.manager.core/web/routeFlowTranslations";
 
 const overviewSource = fs.readFileSync(new URL("../../src/plugins/io.rabiroute.manager.core/web/pages/OverviewPage.vue", import.meta.url), "utf8");
+const motionSource = fs.readFileSync(new URL("../src/motion.css", import.meta.url), "utf8");
 
 function route(patch: Partial<GatewayDefinition> = {}): GatewayDefinition {
   return {
@@ -131,6 +132,7 @@ test("the role list draws Route lines from configuration only", () => {
   assert.match(overviewSource, /route-flow-agent--paused/);
   // Configuration, not process liveness: the page still never reads runtime state.
   assert.doesNotMatch(overviewSource, /runtimeFor|runtime\.running/);
-  assert.match(overviewSource, /prefers-reduced-motion: reduce/);
+  // Reduced motion is owned by the shared fallback in motion.css, which also covers this page.
+  assert.match(motionSource, /@media \(prefers-reduced-motion: reduce\)[\s\S]*?animation-duration: \.01ms !important[\s\S]*?transition-duration: \.01ms !important/);
   assert.doesNotMatch(overviewSource, /route-flow-travel/);
 });

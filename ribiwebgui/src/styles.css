@@ -3,6 +3,8 @@
 @import "./themes/dark/tokens.css";
 @import "./scrollbars.css";
 @import "./shell.css";
+@import "./motion.css";
+@import "./primitives.css";
 
 * {
   box-sizing: border-box;

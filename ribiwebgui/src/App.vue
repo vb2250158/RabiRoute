@@ -3,6 +3,8 @@ import { translateText } from "./i18n/index";
 import { userFacingError } from "./userFacingError";
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import DataUpgradeDialog from "./components/DataUpgradeDialog.vue";
+import RrConfirmDialog from "./components/ui/RrConfirmDialog.vue";
+import { confirmDialog } from "./components/ui/confirmDialog";
 import { createDataUpgradeController, type DataUpgradeView } from "./dataUpgradeClient";
 import { DATA_UPGRADE_STATUS_EVENT, type DataUpgradeStatus } from "../../src/shared/dataUpgradeContract";
 import { useTheme } from "vuetify";
@@ -266,7 +268,7 @@ const routeOptions = computed(() => store.gateways.map(gateway => {
 
 function commandContext(): WebCommandContext {
   return {
-    createRole: () => { if (canLeaveDirtyState()) roleCreation.value?.openCreate(); },
+    createRole: async () => { if (await canLeaveDirtyState()) roleCreation.value?.openCreate(); },
     openQuickSetup: () => store.openQuickSetup(),
     openManagerConfig: () => store.openConfigFile("manager"),
     savePage: async () => { await activePageSaveAction.value?.save(); },
@@ -417,7 +419,13 @@ const releaseRoleGuard = router.beforeEach(async to => {
   if (!roles.dirty || !isRolePage(to.path)) return true;
   if (String(to.params.roleId || "") === roles.selectedRoleId && String(to.query.source || "") === roles.sourceDeviceId) return true;
   await roles.flushConfig();
-  return !roles.dirty || window.confirm(translateText("当前角色有未保存修改，确定离开？"));
+  if (!roles.dirty) return true;
+  return confirmDialog({
+    title: translateText("离开当前角色？"),
+    message: translateText("当前角色有未保存修改，确定离开？"),
+    confirmText: translateText("离开"),
+    cancelText: translateText("留在本页")
+  });
 });
 
 onMounted(() => {
@@ -562,12 +570,18 @@ function beforeUnload(event: BeforeUnloadEvent): void {
   event.returnValue = "";
 }
 
-function canLeaveDirtyState(): boolean {
-  return !hasUnsavedChanges.value || window.confirm(t("当前配置有未保存修改。确定要切换吗？"));
+async function canLeaveDirtyState(): Promise<boolean> {
+  if (!hasUnsavedChanges.value) return true;
+  return confirmDialog({
+    title: t("切换配置？"),
+    message: t("当前配置有未保存修改。确定要切换吗？"),
+    confirmText: t("切换"),
+    cancelText: t("保留修改")
+  });
 }
 
-function selectGateway(id: string): void {
-  if (!canLeaveDirtyState()) return;
+async function selectGateway(id: string): Promise<void> {
+  if (!(await canLeaveDirtyState())) return;
   const gateway = store.gateways.find(candidate => candidate.id === id);
   const name = gateway ? configNameFor(gateway) : id;
   const scopedPath = routeScopedPathForCurrentPage(name, route.path);
@@ -590,7 +604,7 @@ function selectGateway(id: string): void {
 
       <div class="sidebar-context">
         <RoleSourcePicker @select="selectRole" />
-        <v-select
+        <v-autocomplete
           v-if="showRouteSwitcher && !showRoleSwitcher"
           class="context-route-picker mt-2"
           :model-value="store.selectedGatewayId"
@@ -607,7 +621,7 @@ function selectGateway(id: string): void {
           <template #selection="{ item }">
             <span class="text-truncate">{{ item.raw.title }}</span>
           </template>
-        </v-select>
+        </v-autocomplete>
       </div>
 
       <nav class="sidebar-scroll" :aria-label="t('导航')">
@@ -764,6 +778,7 @@ function selectGateway(id: string): void {
 
     <QuickSetupDialog v-model="store.quickSetupDialogOpen" />
     <DataUpgradeDialog :view="dataUpgradeView" @close="dataUpgradeController.close" @confirm="dataUpgradeController.confirm" />
+    <RrConfirmDialog />
     <RoleManagementActions ref="roleCreation" create-only />
     <v-snackbar :key="snackbarKey" class="app-toast" :model-value="!!snackbar" :timeout="snackbarStyle.timeout" location="bottom right" @update:model-value="value => { if (!value) snackbar = undefined }">
       <v-icon :icon="snackbarStyle.icon" size="18" />

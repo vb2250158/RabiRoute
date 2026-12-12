@@ -20,9 +20,14 @@
 
   --rr-ease-out: cubic-bezier(.22, 1, .36, 1);
   --rr-ease-in-out: cubic-bezier(.65, 0, .35, 1);
+  --rr-ease-in: cubic-bezier(.4, 0, 1, 1);
+  --rr-ease-emphasized: cubic-bezier(.2, .8, .2, 1);
   --rr-duration-fast: 120ms;
+  --rr-duration-exit: 150ms;
   --rr-duration-base: 200ms;
   --rr-duration-slow: 320ms;
+  --rr-motion-distance: 6px;
+  --rr-motion-scale: .96;
 
   --rr-sidebar-width: 264px;
 
@@ -31,6 +36,7 @@
 @media (prefers-reduced-motion: reduce) {
   :root {
     --rr-duration-fast: 0ms;
+    --rr-duration-exit: 0ms;
     --rr-duration-base: 0ms;
     --rr-duration-slow: 0ms;
   }
