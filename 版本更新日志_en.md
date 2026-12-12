@@ -6,6 +6,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## 0.15.204 - 2026-12-12
+
+- Voice Assistant (`io.rabiroute.manager.voice-assistant` 1.1.93) shows background transcripts in chronological order with time markers across dates and longer gaps. The list follows new entries at the bottom and preserves your position while you read earlier entries.
+
 ## 0.15.203 - 2026-12-12
 
 - AstrBot migrates existing 0.1.9 and 0.1.10 installations to 0.1.11.

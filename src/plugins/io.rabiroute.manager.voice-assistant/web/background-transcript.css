@@ -56,8 +56,8 @@
 .va-transcript-sheet h2 { margin: 0 0 6px; font-size: 14px; }
 .va-transcript-sheet p { margin: 6px 0 0; color: var(--rr-muted, var(--va-muted)); }
 .va-transcript-sheet ol { list-style: none; padding: 0; margin: 0; }
-.va-transcript-sheet li { display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 10px; padding-block: 6px; }
-.va-transcript-sheet time { font-size: 12px; color: var(--rr-muted, var(--va-muted)); }
+.va-transcript-sheet li { padding-block: 6px; }
+.va-transcript-sheet time { display: block; text-align: center; margin-block: 0 6px; font-size: 12px; color: var(--rr-muted, var(--va-muted)); }
 .va-transcript-sheet li span { overflow-wrap: anywhere; white-space: pre-wrap; }
 
 .va-voice-lobby {

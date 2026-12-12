@@ -1,4 +1,5 @@
-import React, {useEffect, useState} from 'react';
+import React, {useEffect, useLayoutEffect, useRef, useState} from 'react';
+import {transcriptTimeline} from '../../../../packages/assistant-runtime/src/chat-time.js';
 import {speechControlClient} from '../../io.rabiroute.manager.speech/web/speech/speechControlClient';
 import './background-transcript.css';
 
@@ -9,10 +10,15 @@ const labels={
   paused:'转写已暂停',
   error:'转写暂不可用',
 };
-const clock=new Intl.DateTimeFormat(undefined,{hour:'2-digit',minute:'2-digit'});
-
 export function BackgroundTranscript({resident,disconnected,liveListening}) {
   const [snapshot,setSnapshot]=useState(null);
+  const sheet=useRef(null);
+  const followsLatest=useRef(true);
+  const rows=snapshot?.rows;
+  useLayoutEffect(()=>{
+    const panel=sheet.current;
+    if(followsLatest.current&&panel)panel.scrollTop=panel.scrollHeight;
+  },[rows]);
   const shouldRead=resident.phase==='recording'&&!disconnected;
   useEffect(()=>{
     if(!shouldRead)return;
@@ -52,19 +58,27 @@ export function BackgroundTranscript({resident,disconnected,liveListening}) {
   const phase=disconnected||resident.phase==='error'?'error':
     resident.phase==='recording'?(snapshot?.phase==='error'?'error':liveListening?'paused':snapshot?.phase??'starting'):
     resident.phase==='starting'||resident.phase==='disabled'?'starting':'paused';
-  const rows=snapshot?.rows??[];
-  return h('details',{className:'va-background-transcript','data-phase':phase},
+  const timeline=transcriptTimeline(rows??[],item=>item.time,undefined,document.documentElement.lang||'zh-CN');
+  return h('details',{className:'va-background-transcript','data-phase':phase,onToggle:event=>{
+    if(!event.currentTarget.open)return;
+    followsLatest.current=true;
+    const panel=sheet.current;
+    if(panel)panel.scrollTop=panel.scrollHeight;
+  }},
     h('summary',null,
       h('svg',{viewBox:'0 0 24 24',className:'va-writing-icon','aria-hidden':true},
         h('path',{d:'M4 5h9a2 2 0 0 1 2 2v13H6a2 2 0 0 1-2-2zm3 1v13m2-9h3m-3 4h3'}),
         h('path',{className:'va-writing-pen',d:'m16 13 4-5 2 2-4 5-3 1z'})),
       h('span',{role:'status'},labels[phase]),
       h('svg',{viewBox:'0 0 16 16',className:'va-transcript-arrow','aria-hidden':true},h('path',{d:'m4 10 4-4 4 4'}))),
-    h('section',{'aria-label':'最近后台转写',className:'va-transcript-sheet'},
+    h('section',{'aria-label':'最近后台转写',className:'va-transcript-sheet',ref:sheet,onScroll:event=>{
+      const panel=event.currentTarget;
+      followsLatest.current=panel.scrollHeight-panel.scrollTop-panel.clientHeight<40;
+    }},
       h('h2',null,'最近转写'),
-      rows.length?h('ol',null,rows.map((item,index)=>h('li',{key:item.time+'-'+index},
-        h('time',{dateTime:new Date(item.time*1000).toISOString()},clock.format(item.time*1000)),
-        h('span',null,item.text)))):h('p',null,'暂无完成的转写'),
+      timeline.length?h('ol',null,timeline.map(({entry,divider},index)=>h('li',{key:entry.time+'-'+index},
+        divider&&h('time',{dateTime:divider.dateTime},divider.label),
+        h('span',null,entry.text)))):h('p',null,'暂无完成的转写'),
       phase==='error'&&h('p',null,'请检查后台转写模型和连接。'),
       phase==='paused'&&liveListening&&h('p',null,'实时语音正在使用麦克风。')));
 }
