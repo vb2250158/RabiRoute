@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { recordDataMutationAudit } from "../observability/dataMutationAudit.js";
 
 /**
@@ -21,10 +21,11 @@ export type AgentSkillReceipt = Readonly<{
   skippedSymlinks: readonly string[];
 }>;
 
-type SkillPlan = { name: string; sourceDir: string; destination: string; desired: Map<string, Buffer>; current: Map<string, Buffer> };
 type SourceCatalog = { skills: readonly { name: string; source: string }[] };
+type FileChange = { file: string; before?: Buffer; after?: Buffer };
 
 const digest = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
+const fileKey = (name: string) => process.platform === "win32" ? name.toLowerCase() : name;
 
 /** 只做越界判断：路径（可能尚未存在）解析后必须仍在根内。 */
 function withinRoot(scope: string, value: string, label: string): string {
@@ -36,51 +37,51 @@ function withinRoot(scope: string, value: string, label: string): string {
   return resolved;
 }
 
-/** 已存在的条目不能被链接顶替，避免写穿到别的目录。 */
-function assertNotLink(resolved: string, label: string): string {
-  if (fs.existsSync(resolved) && fs.lstatSync(resolved).isSymbolicLink()) {
-    throw new Error(`${label} must be a real directory, not a link: ${resolved}`);
+function assertDirectory(directory: string): void {
+  const parent = path.dirname(directory);
+  if (parent !== directory) assertDirectory(parent);
+  const stat = fs.lstatSync(directory, { throwIfNoEntry: false });
+  if (stat && !stat.isDirectory()) {
+    throw new Error("Skill directory must be a real directory, not a link or file: " + directory);
   }
-  return resolved;
 }
 
-/** 显式登记一个已经过校验的目标根：它本身必须是真实目录，不能被链接顶替。 */
-function assertRealRoot(value: string, label: string): string {
-  const resolved = path.resolve(value);
-  if (fs.existsSync(resolved) && fs.lstatSync(resolved).isSymbolicLink()) {
-    throw new Error(`${label} must be a real directory, not a link: ${resolved}`);
-  }
-  return resolved;
+function readFile(file: string): Buffer | undefined {
+  assertDirectory(path.dirname(file));
+  const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (!stat) return undefined;
+  if (!stat.isFile() || stat.nlink > 1) throw new Error("Skill path must be a regular, unlinked file: " + file);
+  return fs.readFileSync(file);
 }
 
-function readTree(root: string, files = new Map<string, Buffer>(), directories = new Set<string>(), prefix = ""): Map<string, Buffer> {
+function readTree(root: string, files = new Map<string, Buffer>(), prefix = ""): Map<string, Buffer> {
+  assertDirectory(root);
   if (!fs.existsSync(root)) return files;
   for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
-    if (entry.name === RABI_SKILL_LOCK) continue;
     const full = path.join(root, entry.name);
     const relative = prefix + entry.name;
     if (entry.isSymbolicLink()) throw new Error(`Installed Skill content must not be a link: ${full}`);
-    if (entry.isDirectory()) { directories.add(relative); readTree(full, files, directories, `${relative}/`); }
-    else if (entry.isFile()) files.set(relative, fs.readFileSync(full));
+    if (fileKey(entry.name) === RABI_SKILL_LOCK) continue;
+    if (entry.isDirectory()) readTree(full, files, relative + "/");
+    else {
+      const bytes = readFile(full);
+      if (bytes !== undefined) files.set(relative, bytes);
+    }
   }
   return files;
 }
 
-function sameHashes(left: Map<string, Buffer>, right: Map<string, Buffer>): boolean {
-  if (left.size !== right.size) return false;
-  for (const [name, bytes] of left) {
-    const other = right.get(name);
-    if (!other || digest(other) !== digest(bytes)) return false;
-  }
-  return true;
+function skillFile(directory: string, relative: string): string {
+  return withinRoot(directory, path.join(directory, ...relative.split("/")), "Skill file");
 }
 
 /** 读取 Rabi 权威技能目录：安装包的 skills/ 优先，其次源码 checkout 的 skills/。 */
 export function resolveRabiSkillSource(packageRoot: string): { root: string; catalog: SourceCatalog } {
-  const candidates = [path.join(packageRoot, "skills"), path.join(packageRoot, "..", "..", "skills"), path.join(packageRoot, "..", "skills")];
+  const candidates = [path.resolve(packageRoot, "skills"), path.resolve(packageRoot, "..", "..", "skills"), path.resolve(packageRoot, "..", "skills")];
   const root = candidates.find(candidate => fs.existsSync(path.join(candidate, "tts-router", "SKILL.md")))
     ?? candidates.find(candidate => fs.existsSync(candidate));
   if (!root) throw new Error("Rabi Skill source directory is unavailable in this installation.");
+  assertDirectory(root);
   const skills = fs.readdirSync(root, { withFileTypes: true })
     .filter(entry => entry.isDirectory() && fs.existsSync(path.join(root, entry.name, "SKILL.md")))
     .map(entry => ({ name: entry.name, source: entry.name }));
@@ -103,6 +104,12 @@ function projectLinks(files: Map<string, Buffer>, sourceDir: string): Map<string
       if (/^(?:[a-z]+:|#|\/|<)/i.test(link)) return whole;
       const [relative, anchor] = link.split("#");
       const target = path.resolve(sourceDir, path.dirname(name), relative);
+      const distributionRoot = path.dirname(path.dirname(sourceDir));
+      if (target !== distributionRoot) withinRoot(distributionRoot, target, "Skill source reference");
+      assertDirectory(path.dirname(target));
+      if (fs.lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink()) {
+        throw new Error("Skill source reference must not be a link: " + target);
+      }
       if (!fs.existsSync(target)) throw new Error(`Broken source reference: ${name} -> ${link}`);
       if (target.startsWith(sourceDir + path.sep)) return whole;
       return `](<${target.replaceAll("\\", "/")}${anchor ? "#" + anchor : ""}>)`;
@@ -114,6 +121,42 @@ function projectLinks(files: Map<string, Buffer>, sourceDir: string): Map<string
     projected.set(name, Buffer.from(text));
   }
   return projected;
+}
+
+function ownedFiles(lock: Buffer | undefined, type: string, name: string): Map<string, string> {
+  if (!lock) return new Map();
+  const record = JSON.parse(lock.toString("utf8"));
+  if (record?.schemaVersion !== 1 || record.type !== type || record.name !== name
+      || !Array.isArray(record.installed) || !record.hashes || typeof record.hashes !== "object") {
+    throw new Error("Unrecognized Skill ownership record: " + name);
+  }
+  const owned = new Map<string, string>();
+  for (const file of record.installed) {
+    if (typeof file === "string" && fileKey(file) !== RABI_SKILL_LOCK
+        && file.split("/").every(part => part && part !== "." && part !== ".." && !/[:\\]/.test(part))
+        && Object.hasOwn(record.hashes, file)
+        && typeof record.hashes[file] === "string" && /^[0-9a-f]{64}$/.test(record.hashes[file])) {
+      owned.set(file, record.hashes[file]);
+    }
+  }
+  return owned;
+}
+
+function applyFileChange({ file, before, after }: FileChange): void {
+  const actual = readFile(file);
+  if (actual ? !before?.equals(actual) : before !== undefined) throw new Error("Skill file changed during installation: " + file);
+  if (!after) { fs.unlinkSync(file); return; }
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  if (!before) { fs.writeFileSync(file, after, { flag: "wx" }); return; }
+  const temporary = path.join(path.dirname(file), ".rabi-skill-" + randomUUID() + ".tmp");
+  fs.writeFileSync(temporary, after, { flag: "wx" });
+  try {
+    const latest = readFile(file);
+    if (!latest?.equals(before)) throw new Error("Skill file changed during installation: " + file);
+    fs.renameSync(temporary, file);
+  } finally {
+    if (fs.existsSync(temporary)) fs.unlinkSync(temporary);
+  }
 }
 
 /**
@@ -130,60 +173,96 @@ export function installRabiSkills(options: Readonly<{
   names?: readonly string[];
 }>): AgentSkillReceipt {
   const { root, catalog } = resolveRabiSkillSource(options.packageRoot);
-  let targetRoot = path.resolve(options.targetRoot);
-  if (fs.existsSync(targetRoot) && fs.lstatSync(targetRoot).isSymbolicLink()) {
-    throw new Error(`${options.type} Skill directory is a link and is not supported: ${targetRoot}`);
-  }
-  fs.mkdirSync(targetRoot, { recursive: true });
-  targetRoot = assertRealRoot(targetRoot, "Skill target root");
-  if (fs.realpathSync.native(targetRoot) !== targetRoot) targetRoot = fs.realpathSync.native(targetRoot);
+  const targetRoot = path.resolve(options.targetRoot);
+  assertDirectory(targetRoot);
+  const contains = (parent: string, child: string) => {
+    const relative = path.relative(parent, child);
+    return relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative);
+  };
+  if (contains(root, targetRoot) || contains(targetRoot, root)) throw new Error("Skill source and target roots overlap");
   const selected = catalog.skills.filter(skill => options.names === undefined || options.names.includes(skill.name));
   if (options.names !== undefined && selected.length !== options.names.length) {
     const known = new Set(catalog.skills.map(skill => skill.name));
     throw new Error(`Unknown Skill: ${options.names.filter(name => !known.has(name)).join(", ")}`);
   }
-  const plans: SkillPlan[] = selected.map(skill => {
-    const sourceDir = path.join(root, skill.source);
-    const destination = assertNotLink(withinRoot(targetRoot, path.join(targetRoot, skill.name), "Skill destination"), "Skill destination");
-    return { name: skill.name, sourceDir, destination, desired: projectLinks(readTree(sourceDir), sourceDir), current: readTree(destination) };
-  });
-  for (const plan of plans) {
-    if (!plan.desired.size) throw new Error(`Source Skill is empty: ${plan.name}`);
-  }
   const installed: string[] = [];
   const unchanged: string[] = [];
   const removed: string[] = [];
   try {
+    const plans = selected.map(({ name, source }) => {
+      const sourceDir = skillFile(root, source);
+      const destination = skillFile(targetRoot, name);
+      const desired = projectLinks(readTree(sourceDir), sourceDir);
+      if (!desired.size) throw new Error("Source Skill is empty: " + name);
+      const lockPath = skillFile(destination, RABI_SKILL_LOCK);
+      const previousLock = readFile(lockPath);
+      const owned = ownedFiles(previousLock, options.type, name);
+      const changes: FileChange[] = [];
+      const retired: string[] = [];
+      const hashes = new Map<string, string>();
+      // On Windows, match the existing physical file independently of its spelling in the lock.
+      const desiredPaths = new Map([...desired.keys()].map(relative => [fileKey(relative), relative]));
+      const ownedPaths = new Map([...owned.keys()].map(relative => [fileKey(relative), relative]));
+      if (desiredPaths.size !== desired.size || ownedPaths.size !== owned.size) {
+        throw new Error("Multiple Skill paths resolve to the same file: " + name);
+      }
+      for (const [relative, after] of desired) {
+        const file = skillFile(destination, relative);
+        const before = readFile(file);
+        const previousName = ownedPaths.get(fileKey(relative));
+        const previousHash = previousName === undefined ? undefined : owned.get(previousName);
+        if (before && previousHash && digest(before) !== previousHash) {
+          throw new Error("Locally edited Skill file: " + name + "/" + relative);
+        }
+        if (before && !previousHash && !before.equals(after)) {
+          throw new Error("Unowned Skill file conflicts with projection: " + name + "/" + relative);
+        }
+        if (!before || previousHash) hashes.set(relative, digest(after));
+        if (!before?.equals(after)) changes.push({ file, before, after });
+      }
+      for (const [relative, previousHash] of owned) {
+        if (desiredPaths.has(fileKey(relative))) continue;
+        const file = skillFile(destination, relative);
+        const before = readFile(file);
+        if (!before) continue;
+        if (digest(before) !== previousHash) throw new Error("Locally edited Skill file: " + name + "/" + relative);
+        changes.push({ file, before });
+        retired.push(relative);
+      }
+      const nextLock = previousLock || hashes.size ? Buffer.from(JSON.stringify({
+        schemaVersion: 1, name, type: options.type, sourceRoot: root,
+        installed: [...hashes.keys()], hashes: Object.fromEntries(hashes)
+      }, null, 2) + "\n") : undefined;
+      const lock = nextLock && !previousLock?.equals(nextLock)
+        ? { file: lockPath, before: previousLock, after: nextLock } : undefined;
+      return { name, destination, desired, changes, retired, lock };
+    });
     for (const plan of plans) {
-      const before = readTree(plan.destination);
-      if (sameHashes(before, plan.desired)) { unchanged.push(plan.name); continue; }
-      fs.mkdirSync(plan.destination, { recursive: true });
-      for (const [relative, bytes] of plan.desired) {
-        const file = withinRoot(plan.destination, path.join(plan.destination, ...relative.split("/")), "Skill file");
-        // 先拒绝已存在的链接，再创建目录；顺序反了会先穿过链接建好再检查。
-        assertNotLink(path.dirname(file), "Skill file directory");
-        fs.mkdirSync(path.dirname(file), { recursive: true });
-        fs.writeFileSync(file, bytes);
+      if (!plan.changes.length && !plan.lock) { unchanged.push(plan.name); continue; }
+      const applied: FileChange[] = [];
+      try {
+        for (const change of plan.changes) {
+          applyFileChange(change);
+          applied.push(change);
+        }
+        for (const [relative, bytes] of plan.desired) {
+          if (!readFile(skillFile(plan.destination, relative))?.equals(bytes)) {
+            throw new Error("Skill readback mismatch: " + plan.name + "/" + relative);
+          }
+        }
+        if (plan.lock) applyFileChange(plan.lock);
+      } catch (error) {
+        const rollbackErrors: unknown[] = [];
+        for (const { file, before, after } of applied.reverse()) {
+          try { applyFileChange({ file, before: after, after: before }); }
+          catch (rollbackError) { rollbackErrors.push(rollbackError); }
+        }
+        if (rollbackErrors.length) {
+          throw new AggregateError([error, ...rollbackErrors], "Skill installation and rollback failed: " + plan.name);
+        }
+        throw error;
       }
-      // 只删除本机制此前安装、这次投影已不再包含的文件，且必须在锁文件中出现过。
-      const lockPath = path.join(plan.destination, RABI_SKILL_LOCK);
-      let owned: string[] = [];
-      try { owned = (JSON.parse(fs.readFileSync(lockPath, "utf8")) as { installed?: string[] }).installed ?? []; }
-      catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") owned = []; }
-      const retired = Object.keys(Object.fromEntries(before)).filter(relative => !plan.desired.has(relative) && owned.includes(relative));
-      for (const relative of retired) fs.unlinkSync(path.join(plan.destination, ...relative.split("/")));
-      if (retired.length) removed.push(`${plan.name}:${retired.join(",")}`);
-      // 回读只校验本次投影的每个文件：目标目录中其他来源的文件既不属于本次写入，也不该让安装判失败。
-      const readback = readTree(plan.destination);
-      for (const [relative, bytes] of plan.desired) {
-        const written = readback.get(relative);
-        if (!written || digest(written) !== digest(bytes)) throw new Error(`Skill readback mismatch: ${plan.name}/${relative}`);
-      }
-      const installedFiles = Object.keys(Object.fromEntries(readback));
-      fs.writeFileSync(lockPath, `${JSON.stringify({
-        schemaVersion: 1, name: plan.name, type: options.type, sourceRoot: root,
-        installed: installedFiles, hashes: Object.fromEntries([...plan.desired].map(([name, bytes]) => [name, digest(bytes)]))
-      }, null, 2)}\n`);
+      if (plan.retired.length) removed.push(plan.name + ":" + plan.retired.join(","));
       installed.push(plan.name);
     }
   } catch (error) {
@@ -208,11 +287,13 @@ export function inspectRabiSkills(options: Readonly<{ packageRoot: string; targe
   const present: string[] = [], missing: string[] = [], stale: string[] = [];
   for (const skill of catalog.skills) {
     const destination = path.join(targetRoot, skill.name);
-    if (!fs.existsSync(path.join(destination, "SKILL.md"))) { missing.push(skill.name); continue; }
-    present.push(skill.name);
     try {
+      if (!readFile(skillFile(destination, "SKILL.md"))) { missing.push(skill.name); continue; }
+      present.push(skill.name);
+      readFile(skillFile(destination, RABI_SKILL_LOCK));
       const sourceDir = path.join(root, skill.source);
-      if (!sameHashes(readTree(destination), projectLinks(readTree(sourceDir), sourceDir))) stale.push(skill.name);
+      const desired = projectLinks(readTree(sourceDir), sourceDir);
+      if (![...desired].every(([relative, bytes]) => readFile(skillFile(destination, relative))?.equals(bytes))) stale.push(skill.name);
     }
     catch { stale.push(skill.name); }
   }

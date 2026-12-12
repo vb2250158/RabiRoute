@@ -56,6 +56,63 @@ test("updates changed content and retires only files this installer previously o
   assert.ok(receipt.removed.some(entry => entry.startsWith("shared-skill:") && entry.includes("references/guide.md")));
   assert.equal(fs.existsSync(path.join(target, "shared-skill", "references", "guide.md")), false);
   assert.equal(fs.readFileSync(path.join(target, "shared-skill", "local-note.md"), "utf8"), "keep me\n");
+  const lock = JSON.parse(fs.readFileSync(path.join(target, "shared-skill", ".rabi-skill-lock.json"), "utf8"));
+  assert.deepEqual(lock.installed, ["SKILL.md"]);
+  assert.deepEqual(inspectRabiSkills({ packageRoot, targetRoot: target }).stale, []);
+  assert.deepEqual(installRabiSkills({ type: "fixture", packageRoot, targetRoot: target }).installed, []);
+  fs.writeFileSync(path.join(source, "shared-skill", "SKILL.md"), "---\nname: shared-skill\n---\nbody v3\n");
+  assert.deepEqual(installRabiSkills({ type: "fixture", packageRoot, targetRoot: target }).removed, []);
+  assert.equal(fs.readFileSync(path.join(target, "shared-skill", "local-note.md"), "utf8"), "keep me\n");
+});
+
+test("an existing different skill with the same name prevents the batch from changing files", t => {
+  const { packageRoot, target } = scaffold(t);
+  const existing = path.join(target, "shared-skill", "SKILL.md");
+  fs.mkdirSync(path.dirname(existing));
+  fs.writeFileSync(existing, "independent skill\n");
+  assert.throws(() => installRabiSkills({ type: "fixture", packageRoot, targetRoot: target }), /Unowned Skill file.*shared-skill\/SKILL\.md/);
+  assert.equal(fs.readFileSync(existing, "utf8"), "independent skill\n");
+  assert.equal(fs.existsSync(path.join(target, "other-skill")), false);
+});
+
+test("matching content is usable without claiming the existing file", t => {
+  const { packageRoot, source, target } = scaffold(t);
+  const existing = path.join(target, "shared-skill", "references", "guide.md");
+  fs.mkdirSync(path.dirname(existing), { recursive: true });
+  fs.writeFileSync(existing, "guide\n");
+  installRabiSkills({ type: "fixture", packageRoot, targetRoot: target });
+  const lock = JSON.parse(fs.readFileSync(path.join(target, "shared-skill", ".rabi-skill-lock.json"), "utf8"));
+  assert.deepEqual(lock.installed, ["SKILL.md"]);
+  fs.unlinkSync(path.join(source, "shared-skill", "references", "guide.md"));
+  installRabiSkills({ type: "fixture", packageRoot, targetRoot: target });
+  assert.equal(fs.readFileSync(existing, "utf8"), "guide\n");
+});
+
+test("old ownership lists without matching file hashes preserve external files", t => {
+  const { packageRoot, target } = scaffold(t);
+  installRabiSkills({ type: "fixture", packageRoot, targetRoot: target });
+  const directory = path.join(target, "shared-skill");
+  const lockPath = path.join(directory, ".rabi-skill-lock.json");
+  const lock = JSON.parse(fs.readFileSync(lockPath, "utf8"));
+  lock.installed.push("local-note.md");
+  fs.writeFileSync(lockPath, JSON.stringify(lock));
+  fs.writeFileSync(path.join(directory, "local-note.md"), "preserve existing file\n");
+  installRabiSkills({ type: "fixture", packageRoot, targetRoot: target });
+  assert.equal(fs.readFileSync(path.join(directory, "local-note.md"), "utf8"), "preserve existing file\n");
+  assert.equal(JSON.parse(fs.readFileSync(lockPath, "utf8")).installed.includes("local-note.md"), false);
+});
+
+test("locally edited files remain intact when the corresponding source changes or is retired", t => {
+  const { packageRoot, source, target } = scaffold(t);
+  installRabiSkills({ type: "fixture", packageRoot, targetRoot: target });
+  const relative = path.join("shared-skill", "references", "guide.md");
+  const edited = path.join(target, relative);
+  fs.writeFileSync(edited, "local edit\n");
+  fs.writeFileSync(path.join(source, relative), "updated guide\n");
+  assert.throws(() => installRabiSkills({ type: "fixture", packageRoot, targetRoot: target }), /Locally edited Skill file/);
+  fs.unlinkSync(path.join(source, relative));
+  assert.throws(() => installRabiSkills({ type: "fixture", packageRoot, targetRoot: target }), /Locally edited Skill file/);
+  assert.equal(fs.readFileSync(edited, "utf8"), "local edit\n");
 });
 
 test("a linked Skill directory is refused instead of being written through", t => {
@@ -65,6 +122,68 @@ test("a linked Skill directory is refused instead of being written through", t =
   try { fs.symlinkSync(path.join(outside, "shared-skill"), path.join(target, "shared-skill"), "junction"); }
   catch { t.skip("This platform does not allow creating a link for the fixture."); return; }
   assert.throws(() => installRabiSkills({ type: "fixture", packageRoot, targetRoot: target }), /link/i);
+});
+
+test("a symbolic ownership lock is rejected before the installation writes any Skill", t => {
+  const { packageRoot, root, target } = scaffold(t);
+  const directory = path.join(target, "shared-skill");
+  const lock = path.join(directory, ".rabi-skill-lock.json");
+  const keep = path.join(root, "keep.json");
+  fs.mkdirSync(directory);
+  fs.writeFileSync(keep, "fixture\n");
+  try { fs.symlinkSync(keep, lock, "file"); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EPERM") throw error;
+    // Directory junctions are supported on Windows without file symlink privilege.
+    fs.symlinkSync(path.dirname(keep), lock, "junction");
+  }
+  assert.ok(fs.lstatSync(lock).isSymbolicLink());
+  assert.throws(() => installRabiSkills({ type: "fixture", packageRoot, targetRoot: target }), /unlinked file/);
+  assert.equal(fs.readFileSync(keep, "utf8"), "fixture\n");
+  assert.equal(fs.existsSync(path.join(target, "other-skill")), false);
+});
+
+test("an unknown selection or unsafe target ancestor does not create the requested root", t => {
+  const { packageRoot, root, target } = scaffold(t);
+  const missing = path.join(root, "missing-target", "skills");
+  assert.deepEqual([...inspectRabiSkills({ packageRoot, targetRoot: missing }).missing].sort(), ["other-skill", "shared-skill"]);
+  assert.throws(() => installRabiSkills({ type: "fixture", packageRoot, targetRoot: missing, names: ["unknown"] }), /Unknown Skill/);
+  assert.equal(fs.existsSync(path.dirname(missing)), false);
+  const alias = path.join(root, "alias");
+  fs.symlinkSync(target, alias, "junction");
+  assert.throws(() => installRabiSkills({ type: "fixture", packageRoot, targetRoot: path.join(alias, "skills") }), /real directory/);
+  assert.deepEqual([...inspectRabiSkills({ packageRoot, targetRoot: alias }).stale].sort(), ["other-skill", "shared-skill"]);
+  assert.equal(fs.existsSync(path.join(target, "skills")), false);
+});
+
+test("the source resolver rejects an alternate directory linked in place of its skills root", t => {
+  const { root, source, target } = scaffold(t);
+  const alternate = path.join(root, "alternate");
+  fs.mkdirSync(alternate);
+  fs.symlinkSync(source, path.join(alternate, "skills"), "junction");
+  assert.throws(() => installRabiSkills({ type: "fixture", packageRoot: alternate, targetRoot: target }), /real directory/);
+  assert.equal(fs.existsSync(path.join(target, "shared-skill")), false);
+});
+
+test("a failed ownership update restores already changed files and can be retried", t => {
+  const { packageRoot, source, target } = scaffold(t);
+  const install = () => installRabiSkills({ type: "fixture", packageRoot, targetRoot: target, names: ["shared-skill"] });
+  install();
+  const file = path.join(target, "shared-skill", "SKILL.md");
+  const lock = path.join(target, "shared-skill", ".rabi-skill-lock.json");
+  const previousFile = fs.readFileSync(file);
+  const previousLock = fs.readFileSync(lock);
+  fs.writeFileSync(path.join(source, "shared-skill", "SKILL.md"), "---\nname: shared-skill\n---\nnew body\n");
+  const nativeRename = fs.renameSync;
+  const failure = t.mock.method(fs, "renameSync", (from: fs.PathLike, to: fs.PathLike) => {
+    if (to === lock) throw new Error("fixture locked ownership record");
+    nativeRename(from, to);
+  });
+  assert.throws(install, /fixture locked ownership record/);
+  assert.deepEqual(fs.readFileSync(file), previousFile);
+  assert.deepEqual(fs.readFileSync(lock), previousLock);
+  failure.mock.restore();
+  assert.deepEqual(install().installed, ["shared-skill"]);
 });
 
 test("inspect reports missing and stale Skills without writing", t => {

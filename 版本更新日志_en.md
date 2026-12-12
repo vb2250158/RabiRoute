@@ -8,11 +8,13 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.212 - 2026-12-13
 
-- Agent endpoint plugins gain a skill-distribution extension point: `skills.sync` copies Rabi skills into that endpoint's own skill directory as real files, and `skills.inspect` reports installed, missing and stale skills without writing. Codex (`io.rabiroute.agent.codex` 0.1.60), DSH (`io.rabiroute.agent.dsh` 0.1.34) and WorkBuddy (`io.rabiroute.agent.workbuddy` 0.1.25) each implement it, exposed through the adapter catalog (`io.rabiroute.manager.agent-adapter-catalog` 0.1.8); a new Agent endpoint only implements these two operations and leaves Manager and the sync script unchanged.
+- Agent endpoint plugins gain a skill-distribution extension point: `skills.sync` copies Rabi skills into that endpoint's own skill directory as real files, and `skills.inspect` reports installed, missing and stale skills without writing. Codex (`io.rabiroute.agent.codex` 0.1.60), DSH (`io.rabiroute.agent.dsh` 0.1.34) and WorkBuddy (`io.rabiroute.agent.workbuddy` 0.1.25) each implement it, exposed through the adapter catalog (`io.rabiroute.manager.agent-adapter-catalog` 0.1.9); a new Agent endpoint only implements these two operations and leaves Manager and the sync script unchanged.
 
 - Skill installation always uses real copies instead of junctions or symbolic links, and a linked target fails outright. The installer writes only catalogued skills, removes only the files its own lock file records, and preserves files added locally.
 
 - Cross-Skill and documentation links in installed copies are rewritten to absolute source-checkout paths, and `SKILL.md` records the authoritative source; relative links inside a Skill stay unchanged.
+
+- Skill sync preserves unmanaged files and local edits and reports conflicts. Skill inspection ignores supplementary user files, and the adapter catalog (`io.rabiroute.manager.agent-adapter-catalog` 0.1.9) returns the actual receipt.
 
 ## 0.15.211 - 2026-12-13
 

@@ -79,7 +79,7 @@ pwsh -NoProfile -File scripts/Test-ProjectSkillSync.ps1 -ProjectPath <项目根>
 | [RabiLink 跨电脑访问](rabilink-peer-rpc.md) | 按授权读取目标电脑数据，不同步副本 | 同一可信 RabiLink 应用内 |
 | LAN Agent 资源目录 | RabiRoute 包内 `skills/*/SKILL.md` 与显式公开文档 | 已授权 Agent 按需只读拉取，见 [远端 Agent 接入](lan-rabi-agent-bootstrap.md) |
 
-RabiRoute 不向项目或 Agent 端推送技能：本机 Codex / DSH / WorkBuddy 会话各自从自己的工作区技能目录加载，跨电脑通过 RabiLink 访问目标电脑的角色，不再同步角色数据副本。
+RabiRoute 默认不向项目或 Agent 端推送技能；本机复制由显式技能同步请求触发。本机 Codex / DSH / WorkBuddy 会话各自从自己的工作区技能目录加载，跨电脑通过 RabiLink 访问目标电脑的角色，不再同步角色数据副本。
 
 ## 用户级技能与宿主分工
 
