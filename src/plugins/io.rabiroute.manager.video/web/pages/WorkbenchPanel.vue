@@ -122,6 +122,11 @@ const activeEdge=computed(()=>value.value?.graph.edges.find(edge=>edge.id===sele
  * The panel's main area already owns these fields, so the 参数 fold shows the rest.
  * Binding fields that the agent picker writes stay out of the fold entirely; they
  * surface as a one-line read-only summary under 高级 instead of eight empty inputs.
+ *
+ * 2026-12-12：独立核验的两个字段（单数 / 复数）不再被这条规则藏掉。它们原来在面板里
+ * 完全不可见——只能去「自由参数（JSON）」里手写，而运行时只把复数形式当作独立核验人
+ * （启动前校验 + 多作者），单数只有执行期一道「不能同会话」的弱检查。
+ * 现在两个字段都进 高级 折叠，由 WorkbenchNodeFields 按互斥规则只显示其中一个。
  */
 const BINDING_FIELD = /^(agentBindingKey|target\.|source\.|independentFromNodeId|briefRef\.)/;
 const selectableCapabilities = computed(() => Object.fromEntries(Object.entries(definition.value?.capabilities ?? {}).filter(([kind]) => kind !== "asset" && kind !== "generate")));
@@ -165,7 +170,7 @@ const advancedFields = computed(() => {
   if (!kind) return [];
   return (definition.value?.capabilities[kind]?.fields ?? []).filter(field =>
     BINDING_FIELD.test(field.path) && !mainFieldPaths.value.includes(field.path)
-    && !/^(target\.|source\.|independentFromNodeId)/.test(field.path));
+    && !/^(target\.|source\.)/.test(field.path));
 });
 const bindingSummary = computed(() => {
   const config = activeNode.value?.config;

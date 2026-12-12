@@ -419,7 +419,8 @@ test("canvas activity restores a running node and its last verified artifact", a
     const result = await f.owner.canvasActivity(f.project.id, f.canvas.id);
     const running = (await f.owner.read(current.id)).attempts.report;
     assert.deepEqual(result.activity, {
-      runId: current.id, attemptStates: { report: "running" }, attemptTimes: { report: { startedAt: running.startedAt } },
+      runId: current.id, state: "running", canvasRevision: current.canvasRevision,
+      attemptStates: { report: "running" }, attemptTimes: { report: { startedAt: running.startedAt } },
     });
     assert.deepEqual(result.artifacts.report, [{
       runId:earlier.id, artifactId:produced.artifactId, key:"result", path:"report.txt"
@@ -1925,9 +1926,8 @@ test("old connection-attributed Agent attempts freeze only against their origina
   await f.owner.refresh(run.id);
   await f.owner.flights.get(run.id);
   assert.equal(sends, 1, "ordinary refresh must not replace the older connection's reservation");
-  await f.owner.cancel(run.id);
   changedSource = { ...connection, id: "another-local-owner" };
-  assert.equal((await f.owner.refresh(run.id)).state, "cancelling");
+  assert.equal((await f.owner.cancel(run.id)).state, "cancelling");
   assert.equal(calls.length, 0);
   changedSource = undefined;
   const restored = await f.owner.refresh(run.id);

@@ -52,6 +52,7 @@
         }
       },
       "fields": [
+        { "path": "multiTurn", "label": "多轮迭代（带上此前对话）", "type": "boolean" },
         { "path": "agentBindingKey", "label": "Agent 绑定" },
         { "path": "target.agentAdapter", "label": "目标适配器" },
         { "path": "target.threadId", "label": "目标对话" },
@@ -60,6 +61,7 @@
         { "path": "briefRef.root", "label": "任务书位置", "type": "select", "options": ["canvas", "materials", "output", "runtime"] },
         { "path": "briefRef.path", "label": "任务书相对路径" },
         { "path": "independentFromNodeId", "label": "独立核验的原作者节点" },
+        { "path": "independentFromNodeIds", "label": "独立核验的原作者节点（每行一个，可多个）", "type": "lines" },
         { "path": "contextProjection.ref.root", "label": "结构化上下文位置", "type": "select", "options": ["canvas", "materials", "output", "runtime"] },
         { "path": "contextProjection.ref.path", "label": "结构化上下文相对路径" },
         { "path": "contextProjection.list", "label": "上下文列表字段" },

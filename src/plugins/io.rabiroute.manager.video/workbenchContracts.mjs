@@ -55,6 +55,10 @@ export const workbenchResponses = Object.freeze({
   "workbench.cli-text": object({ text: string }),
   "workbench.projects-create": project,
   "workbench.project-read": project,
+  "workbench.project-resources": { anyOf: [
+    object({ entries: array(object({ name: string, path: string, directory: { type: "boolean" } })) }),
+    object({ empty: { type: "boolean" } }),
+  ] },
   "workbench.project-save": project,
   "workbench.project-migrate": project,
   "workbench.canvases-list": object({ canvases: array(summary), nextCursor: cursor }),
