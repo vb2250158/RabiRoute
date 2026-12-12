@@ -1763,7 +1763,24 @@ watch([panelActive, () => gateway.value?.id], ([active, routeId], _, cleanup) =>
   });
 }, { immediate: true });
 
-onMounted(() => { if (panelActive.value && !loginRequested.value) void runMessageAdapterScan(); });
+const poolAccounts = ref<Array<{ id: string; name?: string; botUserId?: string; botNickname?: string; httpUrl: string; workingDir?: string }>>([]);
+
+/**
+ * Read the Manager-wide account pool. These accounts exist before any Route
+ * binds them, which is the point of keeping the pool outside Route config.
+ */
+async function loadPoolAccounts(): Promise<void> {
+  try {
+    const response = await fetch("/api/message/napcat-pool");
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok || body.ok === false) return;
+    poolAccounts.value = Array.isArray(body.accounts) ? body.accounts : [];
+  } catch {
+    // The pool list is an aid, never a prerequisite for the card to work.
+  }
+}
+
+onMounted(() => { if (panelActive.value && !loginRequested.value) { void runMessageAdapterScan(); void loadPoolAccounts(); } });
 
 async function selectLoginMode(instance: NapCatInstance, mode: NapcatLoginMode): Promise<void> {
   const target = resolveConfiguredNapcatInstance(instance);
@@ -1841,6 +1858,10 @@ watch([() => context.value?.routeId, () => gateway.value?.id, () => napcatAccoun
                         <div>{{ addNapcatResult.message }}</div>
                         <div v-for="step in addNapcatResult.steps" :key="step" class="section-note">{{ step }}</div>
                       </v-alert>
+                      <div v-if="!loginRequested && poolAccounts.length" class="section-note mb-2">
+                        账号池已登记 {{ poolAccounts.length }} 个 QQ（与本路线绑定无关）：
+                        {{ poolAccounts.map(a => a.botNickname ? `${a.botNickname}(${a.botUserId})` : a.botUserId || a.id).join("、") }}
+                      </div>
                       <div class="napcat-account-grid">
                         <div
                           v-for="instance in napcatAccountInstances().filter(item => !endpointProps.context?.instanceId || item.id === endpointProps.context.instanceId)"

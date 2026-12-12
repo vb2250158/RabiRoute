@@ -10,7 +10,7 @@ import { compileApiContract } from "../../../../manager/apiOperationContract.js"
 async function fixture(t: test.TestContext, overrides: Partial<NapcatControlRoutesContext> = {}) {
   const calls: Array<{ key: string; body: unknown }> = [];
   const native = (key: string) => async (body?: unknown) => { calls.push({ key, body }); return { ok: true, action: key }; };
-  const context: NapcatControlRoutesContext = { repairAll: native("repairAll"), ensureReady: native("ensureReady"), health: native("health"), loginPanel: native("loginPanel"), loginAction: native("loginAction"), configureOneBot: native("configureOneBot"), add: native("add"), launch: native("launch"), restart: native("restart"), remove: native("remove"), ...overrides };
+  const context: NapcatControlRoutesContext = { repairAll: native("repairAll"), ensureReady: native("ensureReady"), health: native("health"), loginPanel: native("loginPanel"), loginAction: native("loginAction"), configureOneBot: native("configureOneBot"), add: native("add"), launch: native("launch"), restart: native("restart"), remove: native("remove"), pool: async () => [], ...overrides };
   const registry = new ManagerPluginRouteRegistry();
   const definitions = createNapcatControlOperations(context);
   const registration = registry.registerOperations("napcat-fixture", definitions);
@@ -34,12 +34,16 @@ async function fixture(t: test.TestContext, overrides: Partial<NapcatControlRout
   return { registry, registration, definitions, calls, context, send };
 }
 
-test("all ten executable NapCat routes install from the same discoverable contracts", async t => {
+test("all ten executable NapCat routes plus the read-only pool query install from the same contracts", async t => {
   const f = await fixture(t);
   const suffixes = ["repair-all", "ensure-ready", "health", "login-panel", "login-action", "configure-onebot", "add", "launch", "restart", "remove"];
-  assert.equal(f.definitions.length, 10);
+  // The pool query is a read-only projection of the Manager-wide account pool and
+  // is registered ahead of the executable actions.
+  assert.equal(f.definitions.length, 11);
+  assert.equal(f.definitions[0]!.contract.operationId, "manager.napcat.pool.list");
+  assert.equal(f.definitions[0]!.contract.method, "GET");
   for (const [i, suffix] of suffixes.entries()) {
-    const operation = f.definitions[i];
+    const operation = f.definitions[i + 1];
     assert.equal(operation.contract.operationId, `manager.napcat.${suffix}`);
     assert.equal(compileApiContract(operation).contract.pathTemplate, "/api/message/napcat-" + suffix);
     const reply = await f.send(suffix, { gatewayId: "fixture", instanceId: "fixture", action: "refresh-qr", ignored: "preserved" });
@@ -52,6 +56,15 @@ test("all ten executable NapCat routes install from the same discoverable contra
   assert.equal((f.calls[4].body as any).ignored, "preserved");
   assert.equal((await f.send("health", {}, "GET")).status, 405);
   assert.equal((await f.send("health", {}, "POST", false)).status, 401);
+});
+
+test("the pool query reports accounts without touching any native action", async t => {
+  const accounts = [{ id: "yeyu", botUserId: "188016425", httpUrl: "http://127.0.0.1:13001" }];
+  const f = await fixture(t, { pool: async () => accounts });
+  const reply = await f.send("pool", {}, "GET");
+  assert.equal(reply.status, 200);
+  assert.deepEqual(reply.body, { ok: true, accounts });
+  assert.equal(f.calls.length, 0, "listing the pool must not invoke any native owner action");
 });
 
 test("repair-all ignores arbitrary malformed bytes while JSON actions decode only once", async t => {

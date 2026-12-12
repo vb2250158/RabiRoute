@@ -177,6 +177,7 @@ Codex 已并入新的 ChatGPT desktop，但 Codex 仍是 Agent 和 runtime 的�
 - `messageAdapterPolicies.napcat.readableGroupFileIds`：可选的 QQ 群文件元数据读取限制。未设置时，本机与已启用且鉴权的远端 Agent 默认可查询；显式数组仅允许所列精确群号，`[]` 拒绝全部。保存配置不自动填入空数组；移除该字段恢复默认。调用仍须精确 Route 和唯一启用的 NapCat 实例，账号能访问哪些群由 QQ 决定。只读取当前目录元数据，不下载、递归或修改 QQ。响应中的 `completenessUnknown` 与 `potentiallyTruncated` 表示无法证明群文件已查全。
 - `gatewayPort`：NapCat WebSocket Client 连接的端口。
 - `napcatInstances`：一条 Route 可以绑定多个 NapCat 实例，因此同一条消息端策略、日志和 Agent 里可以同时登录多个 QQ 账号。每个实例用唯一的 `id` 区分，并各自拥有独立的 OneBot HTTP 地址、RabiRoute WS 端口、NapCat 工作目录和登录状态；重复的实例标识会在保存时被拒绝。RabiRoute 在消息端卡片里为每个账号单独显示状态和登录控制；新增账号只追加实例，不会顶掉已登录的账号。多个 Route 仍可明确共用同一个 NapCat 和 HTTP 地址；自动端口分配只处理 RabiRoute 自己监听的端口，不会把已经配置的 NapCat 地址改到一个未启动的端口。
+- `data/endpoints/napcat/instances.json`：Manager 级的 NapCat 账号池，一个 QQ 账号的连接事实（OneBot/WebUI 地址、凭据、启动命令、工作目录、绑定 QQ 号）只在这里权威保存一次，先登录后绑定，和消息端绑定、角色都无关。Route 的 `napcatInstances` 仍保存每个账号的完整镜像和归属路由的字段（启用、自动登录、RabiRoute WS 端口），所以进程记录、端口修复和旧版本读取都不依赖池；读取时以池为准，同一账号被一处修改后所有绑定它的 Route 都会生效。启动时会把仍写在 Route 里的账号补齐进池（`ensure` 只在缺号时插入，不覆盖已有条目）。该文件在 `data/` 下，不进入版本库；卡片上的「账号列表」接口只返回不含凭据的投影。
 - `napcatHttpUrl`：RabiRoute 调用的 OneBot HTTP 服务地址，取自当前实例；无或零个启用实例时才回退到 Route 级字段。
 - `webhookPort`：Webhook 监听端口。未配置时回退到 `gatewayPort`。
 - `webhookPath`：Webhook 入口路径，默认 `/webhook`。

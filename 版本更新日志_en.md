@@ -8,6 +8,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.226 - 2026-12-13
 
+- NapCat (`io.rabiroute.endpoint.napcat` 0.1.41) moves QQ accounts into a Manager-wide pool at `data/endpoints/napcat/instances.json`. Each account keeps its OneBot/WebUI origins, credentials, launcher, working directory and bound QQ in one authoritative place, so it can sign in before any Route binds it, independent of endpoint bindings and personas. Accounts still written inside a Route are adopted during startup without overwriting entries already edited in the pool.
+
+- Routes keep a full mirror of each account plus the fields they own (enable, auto-login, WS port), so process records, port recovery and older readers never depend on the pool; reads resolve through the pool, one edited account applies to every Route that binds it, and a signed-in account is never rewritten. A new read-only `GET /api/message/napcat-pool` lists pooled accounts without credentials, and the endpoint card shows that summary.
+
 - Android reads the route and chat caches in the background, retains the visible conversation when returning, and discards stale reads after the connection changes.
 - Add iOS Agent Services using the active connection and PC instance. Closing the page or switching connections clears that page's session credential.
 - Add an Android Agent Services entry that verifies the original connection and PC instance before opening. Repeated taps open one view.
