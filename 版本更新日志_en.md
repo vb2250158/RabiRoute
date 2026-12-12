@@ -33,6 +33,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Workbench (`io.rabiroute.manager.video` 0.2.213) shows cached thumbnails when the canvas list reopens and refreshes visible thumbnails in the background.
+
 - Workbench (`io.rabiroute.manager.video` 0.2.212) waits for Play before requesting audio. It uses native playback controls, generates waveforms for short audio on demand, and reuses them when previews reopen.
 
 - Workbench (`io.rabiroute.manager.video` 0.2.211) precomputes the running-node wave paths when the viewport changes size, reducing per-frame rendering work.

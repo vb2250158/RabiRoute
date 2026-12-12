@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { previewAccessDenied } from "../../../../../ribiwebgui/src/readPreviewCache";
 import { visibleList, type CanvasCover, type CanvasPreview, type CanvasSummary } from "./workbenchEditor";
+import { readWorkbenchPreview, writeWorkbenchPreview } from "./workbenchReadPreviews";
 import type { CanvasThumbnail } from "../../workbenchThumbnail.mjs";
 
 const props = defineProps<{
@@ -17,6 +19,7 @@ const scroller = ref<HTMLElement>(), top = ref(0), height = ref(480), width = re
 const failedCovers = ref(new Set<string>());
 const readyCovers = ref(new Set<string>());
 const thumbnails = ref(new Map<string, CanvasThumbnail | null>());
+const verifiedThumbnails = new Set<string>();
 const mounted = ref(false);
 const columns = computed(() => Math.max(1, Math.floor((width.value + gap) / (cardWidth + gap))));
 const range = computed(() => visibleList(Math.ceil(props.rows.length / columns.value), top.value, height.value, rowHeight));
@@ -66,16 +69,47 @@ watch([() => props.projectId, () => previewRequests.value.map(card => card.key).
   if (!project) return;
   const controller = new AbortController();
   onCleanup(() => controller.abort());
-  const requests = previewRequests.value.filter(card => !thumbnails.value.has(`${project}/${card.key}`));
+  const requests = previewRequests.value.filter(card => !verifiedThumbnails.has(`${project}/${card.key}`));
+  if (!requests.length) return;
+  const cacheKey = ["workbench", "canvas-thumbnails", project];
+  const cached = readWorkbenchPreview<Record<string, CanvasThumbnail | null>>(cacheKey) ?? {};
+  const updates = new Map<string, CanvasThumbnail | null | undefined>();
+  for (const { key } of requests) {
+    if (Object.hasOwn(cached, key)) thumbnails.value.set(`${project}/${key}`, cached[key]!);
+  }
   for (let index = 0; index < requests.length && !controller.signal.aborted; index += 4) {
     await Promise.allSettled(requests.slice(index, index + 4).map(async ({ row, key }) => {
+      const identity = `${project}/${key}`;
       const response = await fetch(`/api/workbench/v2/projects/${encodeURIComponent(project)}/canvases/${encodeURIComponent(row.id)}/thumbnail?revision=${row.revision}`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]) });
+      if (controller.signal.aborted) return;
+      if (previewAccessDenied(response.status)) {
+        thumbnails.value.delete(identity);
+        updates.set(key, undefined);
+        return;
+      }
       if (!response.ok) return;
       const result = await response.json() as { revision: number; thumbnail: CanvasThumbnail | null };
       if (controller.signal.aborted || result.revision !== row.revision) return;
-      thumbnails.value.set(`${project}/${key}`, result.thumbnail);
-      if (thumbnails.value.size > 80) thumbnails.value.delete(thumbnails.value.keys().next().value!);
+      thumbnails.value.set(identity, result.thumbnail);
+      verifiedThumbnails.add(identity);
+      updates.set(key, result.thumbnail);
     }));
+    if (updates.size) {
+      const retained = new Map(Object.entries(readWorkbenchPreview<Record<string, CanvasThumbnail | null>>(cacheKey) ?? {}));
+      for (const [key, value] of updates) {
+        retained.delete(key);
+        if (value !== undefined) retained.set(key, value);
+      }
+      const entries = [...retained].slice(-12);
+      while (JSON.stringify(entries).length > 100_000) entries.shift();
+      writeWorkbenchPreview(cacheKey, Object.fromEntries(entries));
+      updates.clear();
+    }
+    while (thumbnails.value.size > 80) {
+      const oldest = thumbnails.value.keys().next().value!;
+      thumbnails.value.delete(oldest);
+      verifiedThumbnails.delete(oldest);
+    }
   }
 });
 onMounted(() => {
