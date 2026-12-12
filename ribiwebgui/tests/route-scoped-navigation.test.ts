@@ -15,7 +15,7 @@ import {
   routeScopedRuntimePath,
   routeScopedSpeechPath
 } from "../src/routeScopedNavigation";
-import { lanWebguiRedirectUrl } from "../src/webguiLanRedirect";
+import { lanWebguiRedirectUrl, redirectLoopbackWebguiToLan } from "../src/webguiLanRedirect";
 
 test("role-services chat uses a distinct path under both overview entry points", () => {
   for (const routeKey of ["", "main route"]) {
@@ -124,4 +124,38 @@ test("keeps an explicit local account sign-in URL on loopback", () => {
     ),
     ""
   );
+});
+
+test("an expired startup check cannot redirect when a valid LAN response arrives late", async t => {
+  const controller = new AbortController();
+  const replace = t.mock.fn();
+  const url = new URL("http://127.0.0.1:8790/#/overview");
+  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "window", { configurable: true, value: {
+    location: { hostname: url.hostname, search: url.search, href: url.href, replace }
+  } });
+  t.after(() => {
+    if (previousWindow) Object.defineProperty(globalThis, "window", previousWindow);
+    else Reflect.deleteProperty(globalThis, "window");
+  });
+  const startupTimeout = t.mock.method(AbortSignal, "timeout", () => controller.signal);
+  const fetchAccess = t.mock.method(globalThis, "fetch", async (_input: RequestInfo | URL, _init?: RequestInit) => {
+    const response = Response.json({ code: 0, data: {
+      enabled: true, token: "fixture-token", listeningOnLan: true,
+      urls: [{ url: "http://192.0.2.1:8790/" }]
+    } });
+    const readJson = response.json.bind(response);
+    response.json = async () => {
+      controller.abort();
+      return readJson();
+    };
+    return response;
+  });
+
+  assert.equal(await redirectLoopbackWebguiToLan(), false);
+  assert.equal(replace.mock.callCount(), 0);
+  assert.deepEqual(startupTimeout.mock.calls[0]?.arguments, [1000]);
+  const [urlRequested, requestOptions] = fetchAccess.mock.calls[0]?.arguments ?? [];
+  assert.equal(urlRequested, "/api/webgui-access");
+  assert.equal(requestOptions?.signal, controller.signal);
 });
