@@ -82,6 +82,8 @@ Dispatching records reconcile original evidence. Only positive transport-owner p
 
 LAN taskResult is persisted by the client before sending with eventId. Manager durably records original node, task and full-result hash before resultAck. Lost ACKs, reconnection and Manager restart do not apply the same result twice. A local completed display does not remove unsent result responsibility. All unfinished tasks remain; completed details may be compacted while minimal result and idempotency evidence remains.
 
+When a local Agent plugin is unavailable, Manager records that it sent no prompt before calling the adapter. The retained phone message keeps its original delivery ID and target when delivery resumes.
+
 The real Desktop can provide positive receipt recovery through exact deliveryId and promptHash in owner records. Its durable native idempotent acceptance contract has not been established. The entire crash window after Desktop acceptance but before adapter receipt persistence is not proven closed. Preserve awaiting-confirmation status when evidence is missing instead of claiming delivery or blindly executing twice.
 
 ## Read-only APIs

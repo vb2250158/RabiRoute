@@ -46,7 +46,9 @@ export async function executeEndpointOnOwner(
     } catch (error) { throw new EndpointDeliveryNotSentError(error); }
   }
   const execute = () => invokeScopedAgentManagerOperation<{ threadId: string; action: string; transport: string; nativeReceiptId?: string }>(
-    delivery.target.provider, "endpoint.execute", { delivery }, { signal: options.requestSignal, nativeArgs: [delivery, options, assertAuthorized, transport] }
+    delivery.target.provider, "endpoint.execute", { delivery }, { signal: options.requestSignal, nativeArgs: [delivery, options, assertAuthorized, transport] },
+    // Only this host-side lookup can attest that the adapter was never invoked.
+    error => { throw new EndpointDeliveryNotSentError(error); }
   );
   return options.invokeAgentOperation ? withAgentManagerInvocation(options, execute) : execute();
 }

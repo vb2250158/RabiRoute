@@ -11,7 +11,7 @@ import { AgentRequestPersistenceTransport } from "./persistenceTransport.js";
 import type { PreparedEndpointDelivery, EndpointDeliveryReceipt } from "./endpointDelivery.js";
 import { readNativeReceiptId } from "./nativeOwnerDelivery.js";
 import type { EndpointDeliveryNoFrameProof } from "./deliveryFailure.js";
-import { sameAgentParty, sameAgentPartyAddress, type AgentRequestEndpoint, type AgentDeliverySource } from "./endpoint.js";
+import { sameAgentParty, sameAgentPartyAddress, stableAgentEndpointIdentity, type AgentRequestEndpoint, type AgentDeliverySource } from "./endpoint.js";
 import { sameCodexWorkspace } from "../codexTaskIdentity.js";
 import { AgentReplyStateError } from "./replyError.js";
 import { AgentThreadContractError } from "./requestValidation.js";
@@ -29,6 +29,16 @@ type Reply = { ok: boolean; revision: number; value?: unknown; delta?: Delta; er
 type StoreOptions = { workerURL?: URL; timeoutMs?: number; maxQueue?: number };
 type QueuedOperation = { run(): Promise<unknown>; resource: AsyncResource; resolve(value: unknown): void; reject(error: unknown): void };
 const readCommands = new Set(["readEndpointDelivery", "readCallerEndpointDelivery", "listEndpointDeliveries", "readRequests", "close"]);
+
+function deliveryConversationKey(source: AgentRequestEndpoint, target: AgentRequestEndpoint): string {
+  const sessionAddress = (endpoint: AgentRequestEndpoint) => {
+    // The ledger scopes local sessions. Manager restarts and renewed authorization do not change the conversation.
+    const { managerInstanceId: _manager, authorizationIncarnation: _authorization, ownerDeviceId, ...session } = stableAgentEndpointIdentity(endpoint);
+    const ledgerLocal = session.kind === "local" && (!endpoint.ledgerOwnerDeviceId || ownerDeviceId === endpoint.ledgerOwnerDeviceId);
+    return { ...session, ownerDeviceId: ledgerLocal ? undefined : ownerDeviceId };
+  };
+  return JSON.stringify([sessionAddress(source), sessionAddress(target)]);
+}
 
 export class AgentRequestStoreUnavailableError extends Error {
   readonly code: string;
@@ -59,6 +69,7 @@ export class AgentRequestStore {
   peerIntakeRecords?: Pick<import("./peerDeliveryIntake.js").PeerDeliveryIntake, "readRecord" | "listRecords" | "cancel">;
   private readonly requests = new Map<string, AgentRequestRecord>();
   private readonly deliveries = new Map<string, EndpointDeliverySnapshot>();
+  private readonly lastConfirmedDeliveryTime = new Map<string, number>();
   private readonly unavailableDeliveryIds = new Set<string>();
   private readonly listeners = new Set<() => void>();
   private evidence: Model["evidence"] = { available: false, reason: "Agent request evidence is still loading." };
@@ -146,13 +157,23 @@ export class AgentRequestStore {
   }
   private publishInitial(model: Model): void {
     for (const record of model.requests) this.requests.set(record.id, record);
-    for (const delivery of model.deliveries) this.deliveries.set(delivery.deliveryId, delivery);
+    for (const delivery of model.deliveries) this.publishDelivery(delivery);
     for (const id of model.unavailableDeliveryIds) this.unavailableDeliveryIds.add(id);
     this.evidence = model.evidence;
     this.requestSnapshot = model.requestSnapshot;
     this.loaded = true;
     if (model.evidence.available) this.resolveReady();
     else this.rejectReady(new AgentRequestStoreUnavailableError(model.evidence.reason ?? "Original Agent request evidence is unavailable."));
+  }
+
+  private publishDelivery(delivery: EndpointDeliverySnapshot): void {
+    this.deliveries.set(delivery.deliveryId, delivery);
+    // Confirmed receipts are terminal. Update this projection only from persisted owner evidence.
+    if (delivery.state !== "committed" || delivery.source.kind === "connection" || !delivery.updatedAt) return;
+    const timestamp = Date.parse(delivery.updatedAt);
+    if (!Number.isFinite(timestamp)) return;
+    const key = deliveryConversationKey(delivery.source, delivery.target);
+    if (timestamp > (this.lastConfirmedDeliveryTime.get(key) ?? -Infinity)) this.lastConfirmedDeliveryTime.set(key, timestamp);
   }
   private receive(id: string, value: unknown): void {
     if (this.failure) return;
@@ -219,7 +240,7 @@ export class AgentRequestStore {
     for (const id of delta.removedRequests) this.requests.delete(id);
     for (const record of delta.requests) this.requests.set(record.id, record);
     for (const id of delta.removedDeliveries) this.deliveries.delete(id);
-    for (const delivery of delta.deliveries) this.deliveries.set(delivery.deliveryId, delivery);
+    for (const delivery of delta.deliveries) this.publishDelivery(delivery);
     if (delta.requests.length || delta.removedRequests.length || delta.deliveries.length || delta.removedDeliveries.length) {
       const observerFailed = () => { console.error(JSON.stringify({ event: "endpoint_delivery_listener_failed", result: "observer_failed" })); };
       for (const listener of this.listeners) {
@@ -340,6 +361,12 @@ export class AgentRequestStore {
       lastAttemptAt: value.lastAttemptAt, nextAttemptAt: value.nextAttemptAt, attemptCount: value.attemptCount,
       lastError: value.lastError, blockedReason: value.blockedReason, recoverMobileChat: value.recoverMobileChat
     }));
+  }
+
+  previousEndpointDeliveryAt(source: AgentDeliverySource, target: AgentRequestEndpoint): string | undefined {
+    if (source.kind === "connection") return undefined;
+    const timestamp = this.lastConfirmedDeliveryTime.get(deliveryConversationKey(source, target));
+    return timestamp === undefined ? undefined : new Date(timestamp).toISOString();
   }
   listUnavailableEndpointDeliveryIds(): string[] { this.assertLoaded(); return [...this.unavailableDeliveryIds]; }
   get(id: string): AgentRequestRecord | undefined {

@@ -86,7 +86,8 @@ export function invokeAgentProviderOperation<T = unknown>(
 }
 
 export function invokeScopedAgentManagerOperation<T = unknown>(
-  type: string, operation: string, payload: unknown, invocation?: AgentAdapterInvocation
+  type: string, operation: string, payload: unknown, invocation?: AgentAdapterInvocation,
+  beforeUnavailable?: (error: Error) => never
 ): Promise<T> {
   const current = scope.getStore();
   const requestSignal = current?.context.requestSignal;
@@ -95,16 +96,22 @@ export function invokeScopedAgentManagerOperation<T = unknown>(
     ? AbortSignal.any([requestSignal, operationSignal])
     : operationSignal ?? requestSignal;
   const authority = { ...invocation, signal, assertCurrent: invocation?.assertCurrent ?? current?.context.requestAuthority };
+  const unavailable = (): never => {
+    const error = Object.assign(new Error(`Agent plugin operation is unavailable: ${type}/${operation}.`),
+      { code: "AGENT_ADAPTER_UNAVAILABLE", statusCode: 503 });
+    if (beforeUnavailable) return beforeUnavailable(error);
+    throw error;
+  };
   if (current?.providers) {
     const provider = current.providers.get(type);
-    if (!provider) throw Object.assign(new Error(`Agent plugin operation is unavailable: ${type}/${operation}.`), { code: "AGENT_ADAPTER_UNAVAILABLE", statusCode: 503 });
+    if (!provider) return unavailable();
     return invokeAgentProviderOperation<T>(provider, operation, payload, authority);
   }
   // Explicit isolated callers can supply their original invoker without creating a platform fallback.
   if (current?.context.invokeAgentOperation) return current.context.invokeAgentOperation<T>(type, operation, payload, authority);
   if (!current) return withAgentManagerInvocation({ getProviders: () => [...publishedAgentAdapterProviders(currentAgentAdapterGeneration()).values()] },
-    () => invokeScopedAgentManagerOperation<T>(type, operation, payload, authority));
-  throw Object.assign(new Error(`Agent plugin operation is unavailable: ${type}/${operation}.`), { code: "AGENT_ADAPTER_UNAVAILABLE", statusCode: 503 });
+    () => invokeScopedAgentManagerOperation<T>(type, operation, payload, authority, beforeUnavailable));
+  return unavailable();
 }
 
 export type NativeAgentFunction<F extends (...args: any[]) => unknown> = (...args: Parameters<F>) => Promise<Awaited<ReturnType<F>>>;

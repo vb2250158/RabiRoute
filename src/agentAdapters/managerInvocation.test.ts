@@ -7,6 +7,7 @@ import { invokeAgentManagerOperation, resolvePublishedAgentManagerProviders, cre
 import { bridgeOperations } from "./managerNativeOperations.js";
 import { withAgentManagerInvocation, invokeScopedAgentManagerOperation } from "./managerInvocation.js";
 import { installAgentAdapterGenerationReader } from "../runtime/agentAdapterProviders.js";
+import { LocalAgentSessionTitles } from "../manager/localAgentSessionTitles.js";
 
 function gate() {
   let resolve!: () => void;
@@ -75,6 +76,28 @@ test("native I/O inherits client cancellation and preserves an operation-specifi
       return undefined as T;
     }
   }, () => invokeScopedAgentManagerOperation("fixture", "read", {}, { signal: operation.signal }));
+});
+
+test("a background source title refresh releases its native lease after the request ends", async t => {
+  const f = fixture();
+  await f.kernel.switch([f.candidate("A", "codex")]);
+  const getProviders = () => resolvePublishedAgentManagerProviders(f.kernel.current());
+  const [provider] = getProviders();
+  t.after(() => f.kernel.shutdown({ timeoutMs: 1_000 }));
+  const titles = new LocalAgentSessionTitles();
+  t.after(() => titles.stop());
+  const lookup = gate();
+  await withAgentManagerInvocation({ getProviders }, () => titles.resolve("codex", "source-task", "", async () => {
+    try {
+      const title = await invokeAgentManagerOperation<string>(f.kernel.current(), "codex", "read", {});
+      return { id: "source-task", title };
+    } finally {
+      lookup.resolve();
+    }
+  }));
+  await lookup.promise;
+  await titles.stop();
+  assert.equal(provider!.inspect().activeLeases, 0);
 });
 
 for (const mode of ["replace", "disable"] as const) {

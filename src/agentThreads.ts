@@ -42,6 +42,7 @@ import { parseAgentAdapterType, type AgentAdapterType } from "./agentAdapters/ty
 import { agentAdapterSupportsReceiptRecovery } from "./shared/agentAdapterCapabilities.js";
 import {
   agentIdentityForMessageSource,
+  formatRabiDeliveryTime,
   normalizeRabiDeliveryBlock,
   renderRabiDelivery,
   renderRabiDeliveryContent,
@@ -448,7 +449,7 @@ function standaloneWorkspacePolicyPrompt(
     `- 处理端：${RABI_MESSAGE_UNKNOWN}`,
     `- 会话：${RABI_MESSAGE_UNKNOWN} | ${RABI_MESSAGE_UNKNOWN}`,
     ...(deliveryId ? [`- 投递 ID：${deliveryId}`] : []),
-    `- 投递时间：${new Date().toLocaleString("zh-CN", { hour12: false })}`,
+    `- 投递时间：${formatRabiDeliveryTime()}`,
     "", RABI_MESSAGE_CONTENT_HEADER,
     renderRabiDeliveryContent({ messageContent: rawPrompt, contextBlocks, controlBlocks })
   ].join('\n');

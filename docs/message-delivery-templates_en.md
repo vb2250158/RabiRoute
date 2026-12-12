@@ -60,4 +60,6 @@ Verification covers direct/mediated rendering, provenance, complete parameters, 
 
 Agent source headers combine type and adapter on one line (`类型：Agent｜处理端：codex`) and use shorter session and delivery-time labels. The default Agent role is omitted; specific roles remain separate. Full session IDs, workspace paths and timestamps are retained. Replay reads both timestamp labels without rewriting historical receipt evidence.
 
+Newly generated times include the local UTC offset. Reliable deliveries from an Agent session show the previous confirmed receipt from that source to the same destination session directly below the current delivery time, for example `上次投递时间：2026-12-11 10:25:49（UTC+8） | 过去了 5分32秒`. The elapsed time ends when the new envelope is generated. Retries reuse the stored envelope.
+
 Formal replies use result and nextAction without a redundant prompt. New messages emit neither `[/回复]` nor `[补充说明]`. Distinct legacy prompt content is preserved under `[相关上下文]`; only exact duplicates are removed. The end marker is read only for historical receipts; new recovery uses full-message evidence.

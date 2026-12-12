@@ -6,6 +6,13 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## 0.15.215 - 2026-12-13
+
+- When a Route has several QQ accounts, message pagination cursors stay with the selected account. Switching accounts starts a fresh page.
+- Background Agent session-title refreshes use the published adapter and release their native invocation when finished.
+- Agent deliveries include the local UTC offset. New messages show the previous confirmed delivery from the same source to the same session. Retries keep the stored message.
+- When a local Agent adapter is unavailable, Manager retains the phone message if it can prove the prompt was never sent. Delivery resumes with the original ID and target once the adapter is available.
+
 ## 0.15.214 - 2026-12-13
 
 - Bundled skills can sync to each Agent after installation. References to source-only resources link to the project repository, while local links still resolve inside the package.
