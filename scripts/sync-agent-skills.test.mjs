@@ -55,6 +55,21 @@ test('retired files remain recoverable from the verified snapshot', t => {
   assert.equal(fs.readFileSync(path.join(result.backup, 'shared/legacy.py'), 'utf8'), 'private machine worker\n');
 });
 
+test('a lockfile from the earlier layout still updates its installed copy', t => {
+  const f = fixture(t);
+  syncSkills({ ...f, host: 'dsh', apply: true });
+  // The earlier installer stored the same digests under `hashes` instead of
+  // `installedHashes`; reading only the new key crashed on those installs.
+  const lockPath = path.join(f.targetRoot, 'shared/.rabi-skill-lock.json');
+  const lock = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+  f.write('target/shared/.rabi-skill-lock.json', JSON.stringify({ schemaVersion: 1, name: 'shared', type: 'codex', sourceRoot: 'x', installed: [], hashes: lock.installedHashes }));
+  assert.deepEqual(syncSkills({ ...f, host: 'dsh' }), [{ name: 'shared', state: 'in-sync' }]);
+  f.write('source/skills/shared/extra.md', 'New content\n');
+  const result = syncSkills({ ...f, host: 'dsh', apply: true });
+  assert.deepEqual(result.skills, [{ name: 'shared', state: 'in-sync' }]);
+  assert.equal(fs.readFileSync(path.join(f.targetRoot, 'shared/extra.md'), 'utf8'), 'New content\n');
+});
+
 test('write failure restores original bytes and removes partially added files', t => {
   const f = fixture(t);
   f.write('target/shared/SKILL.md', 'Original bytes\n');

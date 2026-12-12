@@ -24,6 +24,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Skill installation always uses real copies instead of junctions or symbolic links, and a linked target fails outright. The installer writes only catalogued skills, removes only the files its own lock file records, and preserves files added locally.
 
+- `scripts/sync-agent-skills.mjs` no longer crashes on a lockfile from the earlier layout: the previous installer recorded the same digests under `hashes`, so it now reads both that key and `installedHashes`. An installed copy keeps syncing without deleting its lockfile by hand.
+
 - Cross-Skill and documentation links in installed copies are rewritten to absolute source-checkout paths, and `SKILL.md` records the authoritative source; relative links inside a Skill stay unchanged.
 
 ## 0.15.211 - 2026-12-13

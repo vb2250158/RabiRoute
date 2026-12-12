@@ -138,8 +138,14 @@ export function syncSkills({ sourceRoot = ROOT, catalog = 'project-skills.json',
     assertCompatibleFileShapes(current, desired, currentDirectories, desiredDirectories);
     const lockPath = path.join(destination, LOCK);
     const lock = fs.existsSync(lockPath) ? JSON.parse(fs.readFileSync(lockPath, 'utf8')) : null;
+    // Earlier lockfiles recorded the same digests as `hashes`. Read both keys so an
+    // installed copy from the previous layout stays updatable instead of crashing.
+    const installed =
+      (lock && lock.installedHashes) ||
+      (lock && lock.hashes) ||
+      null;
     const changed = !same(hashes(current), hashes(desired));
-    if (changed && Object.keys(current).length && !adopt && (!lock || !same(hashes(current), lock.installedHashes))) throw new Error('Local edits require semantic review before --adopt: ' + entry.name);
+    if (changed && Object.keys(current).length && !adopt && (!installed || !same(hashes(current), installed))) throw new Error('Local edits require semantic review before --adopt: ' + entry.name);
     return { entry, sourceDir, destination, raw, desired, current, lock, changed };
   });
   if (!apply) return plans.map(p => ({ name: p.entry.name, state: p.changed ? 'changed' : 'in-sync' }));
