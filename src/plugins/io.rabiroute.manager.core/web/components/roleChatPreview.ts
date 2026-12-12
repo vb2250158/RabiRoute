@@ -1,20 +1,37 @@
+import type { RoleChatRow } from "../../../../roleChatLedger";
 import type { PersonaChatHistoryPage } from "@shared/personaChatHistory";
 import { getTimeoutMs } from "../../../../../ribiwebgui/src/timeoutSettingsClient";
 import { createPersonaService } from "../../../io.rabiroute.manager.persona/web/persona/personaServiceClient";
 
-export type RoleChatPreview = { text: string; receivedAt: string };
+export type RoleChatPreview = { text: string; receivedAt: string; source: "ledger" | "archive" };
 export type RoleChatPreviewTarget = { roleId: string; source: string };
 
 export async function readRoleChatPreview(target: RoleChatPreviewTarget, signal: AbortSignal): Promise<RoleChatPreview | null> {
-  const path = `/api/roles/${encodeURIComponent(target.roleId)}/chat-history?limit=1&summary=true&metadata=recorded`;
+  const base = `/api/roles/${encodeURIComponent(target.roleId)}`;
+  const service = createPersonaService(target.source);
   const timeout = AbortSignal.timeout(getTimeoutMs("webgui.persona.remote", 25000));
-  const response = await createPersonaService(target.source).fetch(path, { signal: AbortSignal.any([signal, timeout]) });
-  if (!response.ok) throw Object.assign(new Error("Unable to read the latest role message"), { status: response.status });
-  const result = await response.json() as { code: number; data: PersonaChatHistoryPage; message?: string };
-  if (result.code !== 0) throw new Error(result.message || "Unable to read the latest role message");
-  const { entries } = result.data;
-  const latest = entries[0];
-  return latest ? { text: latest.text.replace(/\s+/g, " ").trim(), receivedAt: latest.receivedAt } : null;
+  const readSignal = AbortSignal.any([signal, timeout]);
+  const strip = (text: string) => text.replace(/\s+/g, " ").trim();
+  const read = async <T>(response: Response): Promise<T> => {
+    if (!response.ok) throw Object.assign(new Error("Unable to read the latest role message"), { status: response.status });
+    const body = await response.json() as { code: number; data: T; message?: string };
+    if (body.code !== 0) throw new Error(body.message || "Unable to read the latest role message");
+    return body.data;
+  };
+  const response = await service.fetch(base + "/role-chat?summary=true", { signal: readSignal });
+  if (response.status !== 404) {
+    const page = await read<{ messages: RoleChatRow[] }>(response);
+    const latest = page.messages[0];
+    if (latest) return { text: strip(latest.text) || latest.attachments.map(file => file.name).join(" · "),
+      receivedAt: new Date(latest.time).toISOString(), source: "ledger" };
+  } else {
+    await response.body?.cancel();
+  }
+  readSignal.throwIfAborted();
+  const page = await read<PersonaChatHistoryPage>(await service.fetch(
+    base + "/chat-history?limit=1&summary=true&metadata=recorded", { signal: readSignal }));
+  const latest = page.entries[0];
+  return latest ? { text: strip(latest.text), receivedAt: latest.receivedAt, source: "archive" } : null;
 }
 
 /** Match the mobile inbox's day boundaries and zero-padded date and time. */

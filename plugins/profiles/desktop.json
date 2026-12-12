@@ -16,7 +16,7 @@
     {
       "id": "manager:video",
       "package": "io.rabiroute.manager.video",
-      "version": "0.2.216",
+      "version": "0.2.217",
       "enabled": true,
       "config": {},
       "grants": [],
@@ -30,7 +30,7 @@
     {
       "id": "manager:core",
       "package": "io.rabiroute.manager.core",
-      "version": "0.1.165",
+      "version": "0.1.167",
       "enabled": true,
       "config": {},
       "grants": []
@@ -38,7 +38,7 @@
     {
       "id": "manager:persona",
       "package": "io.rabiroute.manager.persona",
-      "version": "0.1.137",
+      "version": "0.1.138",
       "enabled": true,
       "config": {},
       "grants": []
@@ -321,7 +321,7 @@
     {
       "id": "endpoint:rabilink",
       "package": "io.rabiroute.endpoint.rabilink",
-      "version": "0.1.15",
+      "version": "0.1.16",
       "enabled": true,
       "config": {},
       "grants": []

@@ -570,7 +570,11 @@ async function loadCliImageModels(deviceId = serviceDeviceId.value, signal = Abo
     const models = localCliImageOptions(await (deviceId ? readPeerCliProviders(deviceId, signal) : readLocalCliProviders()));
     if (!signal.aborted && deviceId === serviceDeviceId.value) cliImageModels.value = models;
     return models;
-  } catch { return deviceId === serviceDeviceId.value ? cliImageModels.value : []; }
+  } catch (error) {
+    if (signal.aborted || deviceId !== serviceDeviceId.value) return [];
+    if (previewAccessDenied((error as { status?: number } | null)?.status)) cliImageModels.value = [];
+    return cliImageModels.value;
+  }
 }
 const imageRatios = [{label:"1:1",w:1024,h:1024},{label:"4:3",w:1152,h:864},{label:"3:4",w:864,h:1152},{label:"16:9",w:1344,h:768},{label:"9:16",w:768,h:1344},{label:"3:2",w:1248,h:832},{label:"2:3",w:832,h:1248}];
 function imageRatio(item: CanvasItem) {

@@ -1,3 +1,4 @@
+import { readRoleChat } from "../../../../roleChatLedger.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -312,6 +313,9 @@ test("a phone chat whose persona context fails settles as unconfirmed", async t 
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const pathname = new URL(String(input)).pathname;
     requests.push(pathname);
+    if (pathname === "/api/roles/Fixture/role-chat/changed") {
+      assert.deepEqual(JSON.parse(String(init?.body)), { id: "phone-failed-persona-projection" });
+    }
     if (pathname === "/api/internal/role-context/resolve") throw new Error("Role context request timed out.");
     if (pathname.endsWith("/finish")) completion = JSON.parse(String(init?.body));
     return Response.json({});
@@ -320,7 +324,13 @@ test("a phone chat whose persona context fails settles as unconfirmed", async t 
   try {
     onEvent("ready");
     await waitFor(() => completion !== undefined || Boolean(drainError));
-    assert.deepEqual(requests.filter(pathname => !pathname.startsWith("/api/desktop-pet/")), [
+    const wake = "/api/roles/Fixture/role-chat/changed";
+    assert.equal(requests.filter(pathname => pathname === wake).length, 1);
+    const { messages } = readRoleChat(path.join(dataDir, "roles", "Fixture"));
+    assert.deepEqual(messages.map(({ id, clientMessageId, text }) => ({ id, clientMessageId, text })), [
+      { id: "phone-failed-persona-projection", clientMessageId: "fixture-message", text: "fixture chat" }
+    ]);
+    assert.deepEqual(requests.filter(pathname => pathname !== wake && !pathname.startsWith("/api/desktop-pet/")), [
       "/worker/tasks/failed-persona-projection/host-received",
       "/api/internal/role-context/resolve",
       "/worker/tasks/failed-persona-projection/finish"

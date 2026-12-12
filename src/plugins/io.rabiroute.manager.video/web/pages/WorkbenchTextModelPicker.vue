@@ -3,8 +3,8 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import AgentAvatar from "../../../../../ribiwebgui/src/components/AgentAvatar.vue";
 import WorkbenchTargetMenu from "./WorkbenchTargetMenu.vue";
 import { previewAccessDenied } from "../../../../../ribiwebgui/src/readPreviewCache";
+import { cachedLocalCliTextProviders, readLocalCliProviders } from "../../../../../ribiwebgui/src/localCliCatalog";
 import { cachedWorkbenchChatModels, readWorkbenchChatModels, type WorkbenchAgentEntry, type WorkbenchAgentSelection } from "./workbenchAgentCatalog";
-import { cachedWorkbenchCliModels, cliPreviewAccessDenied, readWorkbenchCliModels } from "./workbenchReadPreviews";
 
 type Selection = Exclude<WorkbenchAgentSelection, { kind: "session" }>;
 type Model = { id: string; label: string; modelId?: string; accountUsername?: string; selection: Selection };
@@ -21,7 +21,7 @@ const open = ref(false);
 const search = ref("");
 const browsing = ref("");
 const api = ref<WorkbenchAgentEntry[]>(cachedWorkbenchChatModels() ?? []);
-const cli = ref(cachedWorkbenchCliModels() ?? []);
+const cli = ref(cachedLocalCliTextProviders() ?? []);
 const apiPreview = ref(api.value.length > 0);
 const cliPreview = ref(cli.value.length > 0);
 const errors = ref<string[]>([]);
@@ -41,12 +41,14 @@ async function loadModels() {
       if (previewAccessDenied(error?.status)) api.value = [];
       if (!controller.signal.aborted) errors.value.push("无法读取已登记的 API 模型。");
     }),
-    readWorkbenchCliModels(controller.signal).then(rows => {
+    readLocalCliProviders(false, true).then(rows => {
+      if (controller.signal.aborted) return;
       cli.value = rows;
       cliPreview.value = false;
     }, error => {
-      if (cliPreviewAccessDenied(error)) cli.value = [];
-      if (!controller.signal.aborted) errors.value.push("无法读取本机 CLI 模型。");
+      if (controller.signal.aborted) return;
+      if (previewAccessDenied(error?.status)) cli.value = [];
+      errors.value.push("无法读取本机 CLI 模型。");
     }),
   ]);
   lastLoadedAt = Date.now();

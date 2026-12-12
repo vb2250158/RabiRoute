@@ -10,6 +10,7 @@ const owners = {
   "manager/rabiLinkOwnerStore": () => import("../manager/rabiLinkOwnerStore.js"),
   "rabilinkConversationLedger": () => import("../rabilinkConversationLedger.js"),
   "rabilinkConversationReviewer": () => import("../rabilinkConversationReviewer.js"),
+  "roleChatLedger": () => import("../roleChatLedger.js"),
   "wearableHealth": () => import("../wearableHealth.js"),
   "wearableHealthAlertDelivery": () => import("../wearableHealthAlertDelivery.js"),
   "shared/systemEventIngress": () => import("../shared/systemEventIngress.js"),

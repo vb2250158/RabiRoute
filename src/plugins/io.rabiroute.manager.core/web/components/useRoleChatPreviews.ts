@@ -64,11 +64,12 @@ export function useRoleChatPreviews(targets: Readonly<Ref<ReadonlyMap<string, Ro
     const subscription = managerEventSource("/api/events");
     stream = subscription;
     let ready = false;
-    const refreshLocal = (roleId?: string) => {
+    const refreshLocal = (roleId?: string, archiveOnly = false) => {
       if (!pageActive() || stream !== subscription) return;
       for (const key of visible) {
         const target = targets.value.get(key);
-        if (target?.source === "" && (roleId === undefined || target.roleId === roleId)) pending.add(key);
+        if (target?.source === "" && (roleId === undefined || target.roleId === roleId)
+          && (!archiveOnly || previews.get(key)?.latest?.source !== "ledger")) pending.add(key);
       }
       pump();
     };
@@ -77,12 +78,14 @@ export function useRoleChatPreviews(targets: Readonly<Ref<ReadonlyMap<string, Ro
       if (ready) refreshLocal();
       ready = true;
     });
-    subscription.addEventListener("persona_chat_history_changed", event => {
-      let roleId: unknown;
-      try { roleId = JSON.parse((event as MessageEvent<string>).data)?.roleId; }
-      catch { return; }
-      if (typeof roleId === "string" && roleId) refreshLocal(roleId);
-    });
+    for (const eventType of ["role_chat_changed", "persona_chat_history_changed"]) {
+      subscription.addEventListener(eventType, event => {
+        let roleId: unknown;
+        try { roleId = JSON.parse((event as MessageEvent<string>).data)?.roleId; }
+        catch { return; }
+        if (typeof roleId === "string" && roleId) refreshLocal(roleId, eventType === "persona_chat_history_changed");
+      });
+    }
   }
 
   function syncClock() {

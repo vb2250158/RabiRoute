@@ -15,6 +15,7 @@ import {
   type RolePanelTimelineAppendResult,
   type RolePanelTimelineMessage
 } from "./rolePanelTimeline.js";
+import { appendRoleChat, archiveRoleChatAttachment, findRoleChatMessage, type RoleChatAttachment } from "./roleChatLedger.js";
 import {
   messageAdapterPolicyFor,
   type MessageEndpointType,
@@ -1939,6 +1940,35 @@ async function handleAgentReplyWithEgress(request: AgentReplyRequest, options: A
     return result;
   }
   if (target.targetType === "role_panel" || target.adapterType === "rolePanel") {
+    const roleDir = !agentReplyPersonaDeviceId(route) ? conversationDataDirForRoute(options, route) : undefined;
+    const sourceId = target.messageId;
+    const source = roleDir && sourceId?.startsWith("web-") ? findRoleChatMessage(roleDir, sourceId) : undefined;
+    if (roleDir && source) {
+      const deliveryId = requestField(request, "deliveryId");
+      const roleId = valueString(route.profile?.agentRoleId ?? route.runtime.agentRoleId);
+      if (!deliveryId || !roleId) return { ok: false, status: "blocked", reason: "Role chat reply requires an owning role and a stable delivery ID." };
+      const id = `reply-${createHash("sha256").update(deliveryId).digest("hex")}`;
+      const attachments: RoleChatAttachment[] = [];
+      if (content.kind !== "text" && content.file) {
+        const file = validatedOutboundFilePath(options.rootDir, content.file);
+        attachments.push(await archiveRoleChatAttachment(roleDir, roleId, file, {
+          kind: content.kind === "image" ? "image" : content.kind === "voice" ? "voice" : "file",
+          name: content.fileName || path.basename(file)
+        }));
+      }
+      const { row, inserted } = appendRoleChat(roleDir, { id, direction: "assistant", time: Date.now(), text,
+        attachments, replyToMessageId: source.id });
+      if (inserted) options.publishEvent?.("role_chat_changed", { roleId, cursor: row.cursor });
+      try {
+        await publishRabiLinkRelayMessage("角色聊天有新消息", { source: "RabiRoute role chat", deliveryId: `role-chat:${id}`,
+          proactive: false, targetDeviceKinds: ["phone"], presentation: ["notification"], relay: route.runtime.rabiLinkRelay,
+          metadata: { routeProfileId: route.profile?.id ?? route.runtime.id } });
+      } catch (error) {
+        appendOutboxLog(options, route, "warning", "role_chat_notification_unavailable", error instanceof Error ? error.message : String(error), { id });
+      }
+      return { ok: true, status: "sent", reason: "Saved in role chat.", routeProfileId: route.profile?.id ?? route.runtime.id,
+        messageId: source.id, targetType: "role_panel" };
+    }
     const result = await appendRolePanelReply(options, route, target, text, rolePanelAttachmentsForRequest(request, content), request);
     appendOutboxLog(options, route, result.ok ? "info" : "warning", result.ok ? "role_panel_reply_sent" : "reply_blocked", result.reason ?? "", withConversation({ ...result }));
     return result;
@@ -1972,8 +2002,17 @@ async function handleAgentReplyWithEgress(request: AgentReplyRequest, options: A
     const priority = requestedPriority === "quiet" || requestedPriority === "urgent" ? requestedPriority : "normal";
     try {
       const attachments: Array<Record<string, unknown>> = [];
+      let roleChatAttachment: RoleChatAttachment | undefined;
+      const roleDir = !proactive && !agentReplyPersonaDeviceId(route) ? conversationDataDirForRoute(options, route) : undefined;
+      const originalId = target.messageId || messageId;
+      const roleChatParent = roleDir && originalId ? findRoleChatMessage(roleDir, `phone-${originalId}`) : undefined;
+      const chatRoleId = roleChatParent ? valueString(route.profile?.agentRoleId ?? route.runtime.agentRoleId) : undefined;
       if (content.kind !== "text" && content.file) {
         const filePath = validatedOutboundFilePath(options.rootDir, content.file);
+        if (chatRoleId && roleDir) roleChatAttachment = await archiveRoleChatAttachment(roleDir, chatRoleId, filePath, {
+          kind: content.kind === "image" ? "image" : content.kind === "voice" ? "voice" : "file",
+          name: content.fileName || path.basename(filePath)
+        });
         attachments.push(await uploadRabiLinkRelayAttachment(
           filePath,
           mobileAttachmentContentType(content.kind, filePath),
@@ -1981,8 +2020,15 @@ async function handleAgentReplyWithEgress(request: AgentReplyRequest, options: A
           { url: route.runtime.rabiLinkRelay?.url, token: route.runtime.rabiLinkRelay?.token }
         ));
       }
+      if (chatRoleId && roleDir && roleChatParent && !request.questionOptions) {
+        const id = `reply-${createHash("sha256").update(deliveryId).digest("hex")}`;
+        const { row, inserted } = appendRoleChat(roleDir, { id, direction: "assistant", time: Date.now(), text: content.text,
+          attachments: roleChatAttachment ? [roleChatAttachment] : [], replyToMessageId: roleChatParent.id });
+        if (inserted) options.publishEvent?.("role_chat_changed", { roleId: chatRoleId, cursor: row.cursor });
+      }
       const relayResult = await publishRabiLinkRelayMessage(content.text, {
-        source: requestField(request, "source") || (proactive ? "RabiRoute active intelligence" : "RabiRoute Agent reply"),
+        source: chatRoleId && !request.questionOptions ? "RabiRoute role chat reply"
+          : requestField(request, "source") || (proactive ? "RabiRoute active intelligence" : "RabiRoute Agent reply"),
         taskId: proactive ? undefined : target.messageId || messageId,
         deliveryId,
         proactive,

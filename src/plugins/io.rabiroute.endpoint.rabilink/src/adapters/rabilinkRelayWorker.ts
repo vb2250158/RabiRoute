@@ -3,7 +3,8 @@ import { hostname } from "node:os";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { config, runtimeLayout } from "@rabiroute/host-api/config";
+import { config, runtimeLayout, rolePathsForRoute } from "@rabiroute/host-api/config";
+import { appendRoleChat, archiveRoleChatAttachment, wakeRoleChatOwner } from "@rabiroute/host-api/roleChatLedger";
 import { readAgentSendReceipt } from "@rabiroute/host-api/manager/agentSendIdempotency";
 import { isAgentThreadCapableAdapter } from "@rabiroute/host-api/shared/agentAdapterCapabilities";
 import type { AgentSessionDestination } from "@rabiroute/host-api/shared/agentDeliveryTarget";
@@ -540,7 +541,7 @@ export async function publishRabiLinkRelayMessage(
   } = {}
 ): Promise<Record<string, unknown>> {
   const value = text.trim();
-  if (!value) throw new Error("RabiLink outbound message text is empty.");
+  if (!value && !options.attachments?.length) throw new Error("RabiLink outbound message text and attachments are empty.");
   const relayUrl = options.relay?.url?.trim().replace(/\/+$/, "") || normalizedRelayBaseUrl();
   const relayToken = options.relay?.token?.trim() || config.rabiLinkRelayAppToken.trim();
   const relayEnabled = options.relay
@@ -697,6 +698,30 @@ async function handleRelayTask(profile: WebhookAdapterProfile, webhookPath: stri
         && task.deliveryMode === "direct"
         && (task.type === "rabilink.message" || task.type === "rabilink.configuration_request")
         && Boolean(payload.routeProfileId);
+      const roleChat = mobileChat && !questionAnswer && task.type === "rabilink.message"
+        && relayTaskField(task, "sourceDeviceKind") === "phone" && !clientMessageId.startsWith("rabi-call-v1.");
+      if (roleChat) {
+        const routeId = String(payload.routeProfileId).toLowerCase();
+        const route = config.routeProfiles.find(candidate => candidate.id.toLowerCase() === routeId && candidate.enabled !== false);
+        if (route && !route.agentRoleDeviceId) {
+          const { roleDir, roleId } = rolePathsForRoute(route);
+          if (roleDir && roleId) {
+            const media = await Promise.all(attachments.map(item => archiveRoleChatAttachment(roleDir, roleId, String(item.localPath), {
+              kind: item.kind === "image" ? "image" : item.kind === "audio" ? "voice" : "file",
+              name: String(item.fileName || item.name || "attachment"),
+              size: Number(item.size) || undefined
+            })));
+            const recorded = new Date(relayTaskRecordedAt(task)).getTime();
+            const id = `phone-${taskId}`;
+            const { inserted } = appendRoleChat(roleDir, { id, time: Number.isFinite(recorded) ? recorded : Date.now(),
+              direction: "user", text, attachments: media, clientMessageId: clientMessageId || undefined });
+            if (inserted) void wakeRoleChatOwner(roleId, id).catch(error => {
+              appendAdapterLog(profile.type, { level: "warning", event: "role_chat_wake_unavailable",
+                message: error instanceof Error ? error.message : String(error) });
+            });
+          }
+        }
+      }
       if (questionAnswer) payload.text = questionAnswer.text;
       try {
         acceptedRecord = await acceptWebhookPayload(

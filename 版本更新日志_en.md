@@ -6,6 +6,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## 0.15.208 - 2026-12-12
+
+- Role chat supports text and file attachments, with earlier messages available on the same page. Role cards show the latest earlier message while the new conversation is empty.
+
 ## 0.15.207 - 2026-12-12
 
 - Data upgrades now inspect only the plugins this installation actually ships. Optional components omitted by the installer are no longer reported as failed plugin-storage upgrade checks, so the upgrade entrance no longer fails as a whole because of uninstalled Agent adapters.
@@ -48,6 +52,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - Added 15 third-party message endpoints: Telegram, Discord, Slack, DingTalk, Microsoft Teams, Google Chat, Matrix, Mattermost, Zulip, WhatsApp, LINE, Signal, IRC, Email, and SMS. The host gained one generic route kind, `endpoint_message`, which carries the platform identity in the message record's `adapterType`, so a new endpoint no longer extends the host route enumeration; inbound traffic uses the shared record, context and identity lookup, and proactive sending is declared per endpoint through `sendVariants`. All plugins start at `0.1.1`: `io.rabiroute.endpoint.telegram`, `io.rabiroute.endpoint.discord`, `io.rabiroute.endpoint.slack`, `io.rabiroute.endpoint.dingtalk`, `io.rabiroute.endpoint.teams`, `io.rabiroute.endpoint.googlechat`, `io.rabiroute.endpoint.matrix`, `io.rabiroute.endpoint.mattermost`, `io.rabiroute.endpoint.zulip`, `io.rabiroute.endpoint.whatsapp`, `io.rabiroute.endpoint.line`, `io.rabiroute.endpoint.signal`, `io.rabiroute.endpoint.irc`, `io.rabiroute.endpoint.email`, and `io.rabiroute.endpoint.sms`.
 
 ## Unreleased
+
+- Workbench (`io.rabiroute.manager.video` 0.2.217) and Model Services (`io.rabiroute.manager.core` 0.1.167) show the cached local CLI catalog while refreshing in the background. Access denial clears the relevant preview and preserves the saved Workbench selection.
 
 - Workbench (`io.rabiroute.manager.video` 0.2.216) can preview text from the original run when the archive is missing and the original bytes can still be verified. Previewing leaves the current text and downstream nodes unchanged.
 

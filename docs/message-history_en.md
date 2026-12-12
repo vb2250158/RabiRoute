@@ -1,5 +1,9 @@
 English | [简体中文](message-history.md)
 
+Open **Role Services → Chat** and choose a role on the left to read and send messages on the right. On the web, you can pick, drop, or paste attachments and send them on their own. The bottom of each role card shows the latest message and its time. Click it to open the chat directly. Times use the viewing device's calendar and show the time for today, add “yesterday” for the previous day, and include the date for older messages. The device tag beside each role name identifies the computer where the history is stored.
+
+The role's computer keeps the conversation in `chat-history/role-chat.sqlite` inside the role folder and archives its attachments there. On the role’s computer, Web receives updates while the role chat is visible and the browser window is focused. Returning to the chat fetches messages added since the last sync. Choose **Earlier messages** on the role chat page to browse existing task replies and deliveries. This view uses their original records, pagination, and task links. **Open message history** leads to the original page for message endpoints. Existing role-panel attachments remain available through their original interface. The role card previews the latest native message, with the most recent earlier message available when the native conversation is empty.
+
 # Review message history
 
 Open **Message services** under **Connected services**, directly above **Agent services**. Each top tab belongs to one message endpoint. Its plugin supplies the name, icon, and order. Select a tab to review the current role’s conversations or use **Connection settings** to add, enable, disable, or configure the endpoint. The NapCat / OneBot tab provides groups, private chats, members, quoted messages, and media previews.

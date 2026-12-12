@@ -441,6 +441,9 @@
     "./rabilinkConversationReviewer": {
       "types": "./types/src/rabilinkConversationReviewer.d.ts"
     },
+    "./roleChatLedger": {
+      "types": "./types/src/roleChatLedger.d.ts"
+    },
     "./roleKnowledge": {
       "types": "./types/src/roleKnowledge.d.ts"
     },

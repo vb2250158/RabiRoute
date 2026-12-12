@@ -1,6 +1,8 @@
 export const pluginTranslations = {
   "en": {
     "聊天": "Chat",
+    "原有消息记录": "Earlier messages",
+    "打开消息记录页": "Open message history",
     "聊天消息": "Chat message",
     "暂无聊天记录": "No chat history yet",
     "聊天记录暂不可用": "Chat history is unavailable",
@@ -717,6 +719,8 @@ export const pluginTranslations = {
   },
   "ja": {
     "聊天": "チャット",
+    "原有消息记录": "以前のメッセージ",
+    "打开消息记录页": "メッセージ履歴を開く",
     "聊天消息": "チャットメッセージ",
     "暂无聊天记录": "チャット履歴はまだありません",
     "聊天记录暂不可用": "チャット履歴を取得できません",

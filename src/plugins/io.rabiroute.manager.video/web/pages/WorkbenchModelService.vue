@@ -6,6 +6,7 @@ import PeerServerSelect from "../../../../../ribiwebgui/src/components/PeerServe
 import { peerManagerPath } from "../../../../../ribiwebgui/src/peerManagerTarget";
 import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
 import { cachedLocalCliProviders, localCliImageOptions, readLocalCliProviders, readPeerCliProviders } from "../../../../../ribiwebgui/src/localCliCatalog";
+import { previewAccessDenied } from "../../../../../ribiwebgui/src/readPreviewCache";
 import { createMediaServiceClient, MediaServiceChangedError } from "./mediaServiceClient";
 import mediaCatalog from "../../catalog.json";
 import ModelLibraryTable from "../../../../../ribiwebgui/src/components/ModelLibraryTable.vue";
@@ -98,6 +99,9 @@ async function loadModelService() {
       ? readPeerCliProviders(serviceDeviceId.value, controller.signal) : readLocalCliProviders();
     requests.push(listing.then(providers => {
       if (!controller.signal.aborted) cliProviders.value = providers;
+    }, error => {
+      if (!controller.signal.aborted && previewAccessDenied(error?.status)) cliProviders.value = [];
+      throw error;
     }));
   }
   if (props.settings && !directories.value) requests.push(loadDirectory());

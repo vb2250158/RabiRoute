@@ -286,7 +286,9 @@ async function executeGatewayCommand(argv: readonly string[]): Promise<void> {
       ? { ...localRecord, adapterType: "planFeedback" }
       : { ...localRecord, adapterType: "rolePanel" };
     try {
-      const result = await forwardMessageAndWait(localMessageSpec.routeKind, record);
+      const builtinRoleChat = localMessageSpec.routeKind === "role_panel_message"
+        && messageId.startsWith("web-") && replyContext?.roleChat === true;
+      const result = await forwardMessageAndWait(localMessageSpec.routeKind, record, {}, { builtinRoleChat });
       const summary = deliverySummary(result);
       const exitCode = rolePanelDeliveryExitCode(result.status);
       if (exitCode === 1) {

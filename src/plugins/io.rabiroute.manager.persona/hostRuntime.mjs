@@ -18,6 +18,7 @@ import { createPersonaMessagingOperations } from "./src/manager/personaMessaging
 import { createPersonaDirectoryOperation } from "./src/manager/personaMessagingRoutes.js";
 import { createLanguageStyleOperations } from "./src/manager/languageStyleRoutes.js";
 import { createRolePanelOperations } from "./src/manager/rolePanelOperations.js";
+import { createRoleChatOperations } from "./src/manager/roleChatOperations.js";
 import { createDsBotAutomationRuleOwner, createDsBotAutomationRuleOperations } from "./src/manager/dsBotAutomationRuleOperations.js";
 export function createOwnedRuntime(ports) {
     const dsBotAutomationRuleOwner = createDsBotAutomationRuleOwner({
@@ -186,12 +187,27 @@ export function createOwnedRuntime(ports) {
         }),
         personaDirectoryOperation: createPersonaDirectoryOperation(() => ({ rolesRoot: ports.rolesRoot, runtimes: () => [...ports.runtimes.values()], personaPresentations: ports.routeCatalogPersonas })),
         languageStyleOperations: createLanguageStyleOperations(ports.languageStyleValidator),
-        rolePanelOperations: createRolePanelOperations({ runtimes: () => ports.runtimes,
+        rolePanelOperations: [...createRolePanelOperations({ runtimes: () => ports.runtimes,
             roleId: runtime => ports.roleIdForDefinition(runtime.definition),
             assertLocalOwner: runtime => ports.assertLocalPersonaOwner(runtime.definition, "Role panel messages"),
             deliver: ports.triggerGatewayRolePanelMessage,
             timelineAppender: () => { const application = ports.currentRoleStorageApplication(); return (roleId, message) => ports.appendRolePanelTimeline(roleId, message, application); },
             readMessages: (roleId, limit, signal) => ports.managerReadWorkerPool.queryRolePanelTimeline(ports.rolesRoot, roleId, limit, { signal }) }),
+            ...createRoleChatOperations({
+                roleDirectory: ports.roleDirForApi,
+                read: (roleDir, query, signal) => ports.managerReadWorkerPool.run({ type: "role_chat_read", roleDir, query }, { signal }),
+                route: roleId => {
+                    const candidates = [...ports.runtimes.values()].filter(runtime => runtime.definition.enabled !== false
+                        && !runtime.definition.agentRoleDeviceId && ports.roleIdForDefinition(runtime.definition) === roleId);
+                    return candidates.find(({ definition }) => (definition.messageAdapters ?? [definition.messageAdapterType]).includes("rabilink"))
+                        ?? candidates[0];
+                },
+                deliver: ports.triggerGatewayRolePanelMessage,
+                broadcastPhone: ports.broadcastRoleChatToPhones,
+                identity: () => ({ applicationGenerationId: ports.managerHostIdentity?.applicationGenerationId ?? ports.managerInstanceId, managerInstanceId: ports.managerInstanceId }),
+                publish: ports.publishManagerEvent,
+                isReadOnly: () => ports.managerReadOnly
+            })],
         languageStyleValidator: ports.languageStyleValidator,
         managerPluginRoutes: ports.managerPluginRoutes,
         registerManagerPluginHandlerRoutes: ports.registerManagerPluginHandlerRoutes,

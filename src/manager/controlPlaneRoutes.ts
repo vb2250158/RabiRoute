@@ -7468,6 +7468,24 @@ function triggerGatewayRolePanelMessage(
   return triggerGatewayLocalAgentMessage(runtime, "role-panel", messageId, text, attachments, replyContext, deliveryEnv, assertCurrent);
 }
 
+async function broadcastRoleChatToPhones(runtime: GatewayRuntime, messageId: string): Promise<void> {
+  const relay = rabiLinkRelayConfigFor(runtime.definition);
+  if (!relay.enabled || !relay.url || !relay.token) return;
+  const provider = resolvePublishedPluginService("endpoint.rabilink.egress@1") as import("@rabiroute/plugin-sdk").MessageEndpointEgressProvider | undefined;
+  if (!provider) return;
+  const routeProfileId = runtime.definition.routeProfiles?.[0]?.id ?? runtime.definition.id;
+  const lease = provider.acquire({ request: { routeProfileId, messageId } });
+  try {
+    await lease.call("publishRabiLinkRelayMessage", ["角色聊天有新消息", {
+      source: "RabiRoute role chat", deliveryId: `role-chat:${messageId}`,
+      proactive: false, targetDeviceKinds: ["phone"], presentation: ["notification"],
+      relay: { ...relay, deviceGuid: rabiGlobalConfig.read().rabiGuid }, metadata: { routeProfileId }
+    }]);
+  } finally {
+    lease.release();
+  }
+}
+
 function triggerGatewayPlanFeedback(
   runtime: GatewayRuntime,
   messageId: string,
@@ -9345,6 +9363,7 @@ get rootDir() { return rootDir; },
 get runtimes() { return runtimes; },
 get currentPersonaMessageAuthority() { return currentPersonaMessageAuthority; },
 get triggerGatewayRolePanelMessage() { return triggerGatewayRolePanelMessage; },
+get broadcastRoleChatToPhones() { return broadcastRoleChatToPhones; },
 get roleIdForDefinition() { return roleIdForDefinition; },
 get assertLocalPersonaOwner() { return assertLocalPersonaOwner; },
 get managerReadWorkerPool() { return managerReadWorkerPool; },

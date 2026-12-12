@@ -39,6 +39,7 @@ import { listPlanFeedback, planFeedbackSummary } from "../planFeedback.js";
 import { listPlanFeedbackFromSnapshot } from "../planFeedbackStore.js";
 import { readPlanStorageInventoryHash, readPlanStoragePackageSnapshot } from "../planStorageRepository.js";
 import { readRolePanelTimeline } from "../rolePanelTimeline.js";
+import { readRoleChat, type RoleChatPageOptions } from "../roleChatLedger.js";
 import type { RecentMessageContextQuery } from "../messageContextStore.js";
 import { readMessageProcessingProjection, type MessageProcessingReadInput } from "./messageProcessingReadProjection.js";
 import { roleFolderPath } from "../shared/routePaths.js";
@@ -103,6 +104,11 @@ export type ManagerReadWorkerTask =
       rolesRoot: string;
       roleId: string;
       limit: number;
+    }
+  | {
+      type: "role_chat_read";
+      roleDir: string;
+      query: RoleChatPageOptions;
     }
   | {
       type: "role_knowledge_catalog_snapshot";
@@ -327,6 +333,8 @@ export async function execute(task: Exclude<ManagerReadWorkerTask, { type: "mess
       const limit = Math.min(5_000, Math.max(1, Math.floor(task.limit) || 120));
       return readRolePanelTimeline(roleFolderPath(task.rolesRoot, roleId), limit);
     }
+    case "role_chat_read":
+      return readRoleChat(task.roleDir, task.query);
     case "critical_fact_record_verify":
       verifyCriticalProjectFactRecord(task.input);
       return true;

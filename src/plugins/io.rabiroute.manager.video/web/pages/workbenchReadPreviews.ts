@@ -1,5 +1,4 @@
 import { previewAccessDenied, readPersistentPreview, readPreview, writePersistentPreview, writePreview } from "../../../../../ribiwebgui/src/readPreviewCache";
-import { cachedLocalCliProviders, readLocalCliProviders, type LocalCliProvider } from "../../../../../ribiwebgui/src/localCliCatalog";
 
 export const workbenchCanvasListKey = (projectId: string) => ["workbench", "canvases", projectId];
 
@@ -10,30 +9,6 @@ export function readWorkbenchPreview<T>(key: readonly string[]): T | undefined {
 export function writeWorkbenchPreview(key: readonly string[], value: unknown) {
   writePreview(key, value);
   writePersistentPreview(key, value);
-}
-
-export function cliPreviewAccessDenied(error: unknown) {
-  // The shared CLI reader exposes HTTP failures through this error message.
-  return error instanceof Error && /^CLI discovery returned HTTP (401|403|404)$/.test(error.message);
-}
-
-const cliKey = ["workbench", "models", "local-cli"];
-type CliModelPreview = Pick<LocalCliProvider, "id" | "label" | "ready" | "workbenchTextModel" | "defaultModel" | "models">;
-export const cachedWorkbenchCliModels = () => cachedLocalCliProviders() ?? readPersistentPreview<CliModelPreview[]>(cliKey);
-
-export async function readWorkbenchCliModels(signal: AbortSignal) {
-  try {
-    const rows = await readLocalCliProviders(false, true);
-    signal.throwIfAborted();
-    writePersistentPreview(cliKey, rows.map(({ id, label, ready, workbenchTextModel, defaultModel, models }) => ({
-      id, label, ready, workbenchTextModel, defaultModel,
-      models: models.map(({ id, label }) => ({ id, label })),
-    })));
-    return rows;
-  } catch (error) {
-    if (!signal.aborted && cliPreviewAccessDenied(error)) writePersistentPreview(cliKey, undefined);
-    throw error;
-  }
 }
 
 export type WorkbenchMediaModelOption = { value: string; title: string; service?: string; subtitle?: string; disabled?: boolean };

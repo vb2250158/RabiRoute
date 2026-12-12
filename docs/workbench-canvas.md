@@ -224,7 +224,7 @@ WorkBuddy API 通过 `/v2/chat/completions` 流式生成正文，随请求发送
 
 文本节点按 WorkBuddy API、Codex API、Grok API 等提供商分组。模型目录保存在本机，打开选择器时可先看到上次读取的列表。提交节点时会重新核对实际模型和授权。
 
-Agent 节点的「Agent」选择器按三类分组：本机 CLI、本机已接入 Agent、其他电脑。CLI 分组列出本机检测到的 Codex CLI / WorkBuddy CLI 及其可用模型；后两组来自已连接的实例目录，选中后绑定该 Agent 的精确会话（threadId 与 instanceBinding 一起写入节点 target），同一台电脑上的会话与经由 RabiLink 连接的其他电脑上的会话都可选。右上角的「Agent 设置」显示本机 CLI 检测结果，并在缺少 CLI 时提供官方安装入口。
+Agent 节点的「Agent」选择器按三类分组：本机 CLI、本机已接入 Agent、其他电脑。CLI 分组列出本机检测到的 Codex CLI / WorkBuddy CLI 及其可用模型；后两组来自已连接的实例目录，选中后绑定该 Agent 的精确会话（threadId 与 instanceBinding 一起写入节点 target），同一台电脑上的会话与经由 RabiLink 连接的其他电脑上的会话都可选。右上角的「Agent 设置」显示本机 CLI 检测结果，并在缺少 CLI 时提供官方安装入口。打开文本模型选择器时会先显示本机 CLI 的上次记录，并在后台刷新。目录权限被撤销时清除预览，已保存的选中模型保留原 ID。
 
 节点设置里的「多轮迭代」打开后，CLI 会把本节点最近 20 条完整消息带入下一轮。已绑定会话沿用原会话的上下文。工作台对 Agent 节点的任务输入和续轮消息采用执行端的处理能力。
 

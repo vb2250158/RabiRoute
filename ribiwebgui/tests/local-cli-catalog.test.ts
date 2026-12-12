@@ -5,9 +5,9 @@ import test from "node:test";
 import vm from "node:vm";
 import { compileScript, parse } from "@vue/compiler-sfc";
 import { transformSync } from "esbuild";
-import { cachedLocalCliProviders, readLocalCliProviders, type LocalCliProvider } from "../src/localCliCatalog";
+import { cachedLocalCliProviders, cachedLocalCliTextProviders, localCliImageOptions, readLocalCliProviders, readPeerCliProviders, type LocalCliProvider } from "../src/localCliCatalog";
 import { cliModelLibraryMatches } from "../src/components/modelLibraryPresentation";
-import { readPreview, writePreview } from "../src/readPreviewCache";
+import { readPersistentPreview, writePersistentPreview, readPreview, writePreview } from "../src/readPreviewCache";
 import { pageRefreshEvent } from "../src/pageRefreshEvent";
 
 test("CLI rows retain all relevant model labels for the overflow dialog", () => {
@@ -25,12 +25,16 @@ test("CLI rows retain all relevant model labels for the overflow dialog", () => 
 
 test("CLI catalog paints the saved preview and replaces or clears it after a live read", async t => {
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, "window");
-  const session = new Map<string, string>();
+  const storage = () => {
+    const entries = new Map<string, string>();
+    return {
+      getItem: (key: string) => entries.get(key) ?? null,
+      setItem: (key: string, value: string) => entries.set(key, value),
+      removeItem: (key: string) => entries.delete(key),
+    };
+  };
   Object.defineProperty(globalThis, "window", { configurable: true, value: {
-    sessionStorage: {
-      getItem: (key: string) => session.get(key),
-      setItem: (key: string, value: string) => session.set(key, value),
-    },
+    sessionStorage: storage(), localStorage: storage(),
   } });
   t.after(() => {
     if (descriptor) Object.defineProperty(globalThis, "window", descriptor);
@@ -38,8 +42,15 @@ test("CLI catalog paints the saved preview and replaces or clears it after a liv
   });
   const old = [{ id: "codex", label: "Codex CLI", installUrl: "", installed: true,
     models: [{ id: "old", label: "Old model" }] }];
-  const updated = [{ ...old[0], models: [{ id: "new", label: "New model" }] }];
+  const updated = [{ ...old[0], refreshError: "private diagnostic", models: [{
+    id: "new", label: "New model", desktopAuthorized: true, workspaceAvailable: false,
+  }], imageModels: [{ id: "illustrator", label: "Illustrator" }] }];
   const key = ["local-cli-providers"];
+  const legacy = ["workbench", "models", "local-cli"];
+  const observed = [{ id: "workbuddy", label: "WorkBuddy", ready: true, models: [{ id: "legacy", label: "Saved CLI" }] }];
+  writePersistentPreview(legacy, observed);
+  assert.deepEqual(cachedLocalCliTextProviders(), observed);
+  assert.equal(cachedLocalCliProviders(), undefined, "the text-only legacy shape must not stand in for the full library");
   writePreview(key, old);
   const response = Promise.withResolvers<Response>();
   const requests: string[] = [];
@@ -56,9 +67,21 @@ test("CLI catalog paints the saved preview and replaces or clears it after a liv
   response.resolve(Response.json({ providers: old }));
   assert.deepEqual(await read, old);
   assert.deepEqual(await forced, updated);
-  assert.deepEqual(readPreview(key), updated);
-  await assert.rejects(readLocalCliProviders(true), /403/);
+  Object.assign(window, { sessionStorage: storage() });
+  const saved = readPersistentPreview<LocalCliProvider[]>(key);
+  assert.deepEqual(saved, [{ ...updated[0], refreshError: undefined }].map(({ refreshError, ...provider }) => provider));
+  assert.equal(saved?.[0].models[0].desktopAuthorized, true);
+  assert.equal(saved?.[0].models[0].workspaceAvailable, false);
+  assert.deepEqual(localCliImageOptions(saved ?? []).map(model => model.id), ["cli:codex:illustrator"]);
+  assert.equal(readPersistentPreview(legacy), undefined);
+  writePersistentPreview(legacy, observed);
+  writePreview(key, old);
+  await assert.rejects(readLocalCliProviders(true), { status: 403 });
   assert.equal(cachedLocalCliProviders(), undefined);
+  assert.equal(cachedLocalCliTextProviders(), undefined);
+  assert.equal(readPersistentPreview(key), undefined);
+  assert.equal(readPreview(key), undefined);
+  assert.equal(readPersistentPreview(legacy), undefined);
   assert.deepEqual(requests, ["/api/video/v2/cli", "/api/video/v2/cli?refresh=1", "/api/video/v2/cli?refresh=1", "/api/video/v2/cli?refresh=1"]);
 });
 
@@ -121,4 +144,10 @@ test("the model service coalesces catalog changes and forces a scan on page refr
   refresh();
   assert.equal(read.mock.callCount(), 3);
   assert.equal(events.close.mock.callCount(), 1);
+});
+
+
+test("a peer denial exposes the status without replacing the local catalog", async t => {
+  t.mock.method(globalThis, "fetch", async () => Response.json({ message: "Forbidden" }, { status: 403 }));
+  await assert.rejects(readPeerCliProviders("fixture-peer", new AbortController().signal), { status: 403 });
 });
