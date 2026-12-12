@@ -1,4 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { quotaResetTime } from './subscription-quota.mjs';
 import { readCatalogWithin } from './catalog-discovery-window.mjs';
 
@@ -45,6 +47,30 @@ export async function readOpenCodeGoQuota(key, signal, fetcher = fetch) {
 
 export function isOpenCodeGoConnection(row) {
   return row?.kind === 'llm' && row.provider === 'compatible' && row.endpoint === completionEndpoint;
+}
+
+/**
+ * 读取本机 OpenCode 客户端已登录的 opencode-go 凭据。
+ *
+ * 这台机器上 OpenCode 自己已经登录过（`~/.local/share/opencode/auth.json`），
+ * 但 RabiRoute 的 OpenCode 连接并未单独保存密钥，于是 configured 为 false、
+ * 目录发现被跳过，界面只剩一个模型。这里回落到那份本机凭据，让同一台机器上
+ * 的既有登录也能用于目录发现。只读，不写回、不复制密钥。
+ */
+export function readLocalOpenCodeCredential(home = process.env.USERPROFILE || process.env.HOME) {
+  if (typeof home !== 'string' || !home) return undefined;
+  const candidates = [
+    join(home, '.local', 'share', 'opencode', 'auth.json'),
+    join(home, '.config', 'opencode', 'auth.json'),
+  ];
+  for (const file of candidates) {
+    try {
+      const document = JSON.parse(readFileSync(file, 'utf8'));
+      const entry = document?.['opencode-go'] ?? document?.opencodeGo;
+      if (typeof entry?.key === 'string' && entry.key.trim()) return entry.key.trim();
+    } catch { /* try the next known location */ }
+  }
+  return undefined;
 }
 
 export function openCodeGoDisplayRow(row) {

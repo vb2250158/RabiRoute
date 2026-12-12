@@ -16,7 +16,7 @@ import {openSettingsStore} from '../../../../apps/desktop-assistant/src/settings
 import {createModelUsageStore} from '../../../../apps/desktop-assistant/src/model-usage-store.mjs';
 import {createModelCallHistory} from '../../io.rabiroute.manager.video/modelCallStore.mjs';
 import {createTrackedChatModel} from './tracked-chat-model.mjs';
-import {createOpenCodeGoCatalog,isOpenCodeGoConnection,openCodeGoDisplayRow,readOpenCodeGoQuota,withOpenCodeGoSession} from './opencode-go.mjs';
+import {createOpenCodeGoCatalog,isOpenCodeGoConnection,openCodeGoDisplayRow,readLocalOpenCodeCredential,readOpenCodeGoQuota,withOpenCodeGoSession} from './opencode-go.mjs';
 import {createCompatibleCatalog,isDiscoverableCompatibleConnection} from './compatible-model-catalog.mjs';
 import {readableWave,runAutodlSpeech} from './autodl-speech.mjs';
 import {createVideoModelService} from './video-model-service.mjs';
@@ -169,10 +169,16 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
   const compatibleCatalog=createCompatibleCatalog({signal});
   const catalogTimeout = source => () => publish('voice_assistant_model_catalog_timeout', { source });
   async function listOpenCodeGoModels(modelServices, forDisplay = false) {
-    const connections=modelServices.list().filter(row=>row.configured&&isOpenCodeGoConnection(row));
+    const connections=modelServices.list().filter(row=>isOpenCodeGoConnection(row));
     const displayWindow=forDisplay ? { onTimeout: catalogTimeout('opencode-go') } : undefined;
+    // 本机 OpenCode 客户端可能已登录，而 RabiRoute 的该连接并未单独保存密钥；
+    // 回落到那份既有凭据，避免明明能用却只显示一个模型。只读使用，不写回配置。
     const catalogs=await Promise.all(connections.map(row=>openCodeGoCatalog.models(
-      row,()=>modelServices.resolve(row.id),displayWindow,modelServices.credentialRevision(row.id))));
+      row,async()=>{
+        const saved=await modelServices.resolve(row.id).catch(()=>undefined);
+        if (typeof saved==='string' && saved.trim()) return saved;
+        return row.configured ? saved : readLocalOpenCodeCredential();
+      },displayWindow,modelServices.credentialRevision(row.id))));
     return catalogs.flat();
   }
   /**

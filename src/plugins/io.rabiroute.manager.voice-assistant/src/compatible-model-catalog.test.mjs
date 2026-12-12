@@ -77,3 +77,23 @@ test("a public catalog is read even without a key", async () => {
   assert.deepEqual(await catalog.models(connection, () => undefined), [{ model: "free-model", modelLabel: "free-model" }]);
   assert.equal(authorization, undefined, "no key means no authorization header");
 });
+
+test("reads the machine's existing OpenCode credential, and stays quiet when absent", async () => {
+  const { readLocalOpenCodeCredential } = await import("./opencode-go.mjs");
+  const { mkdtemp, mkdir, writeFile, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const home = await mkdtemp(join(tmpdir(), "opencode-cred-"));
+  try {
+    // No client login on this machine: no credential, no throw.
+    assert.equal(readLocalOpenCodeCredential(home), undefined);
+    // A machine where OpenCode itself signed in must be usable without reconfiguring RabiRoute.
+    await mkdir(join(home, ".local", "share", "opencode"), { recursive: true });
+    await writeFile(join(home, ".local", "share", "opencode", "auth.json"),
+      JSON.stringify({ "opencode-go": { type: "api", key: "oc_sk_fixture" } }));
+    assert.equal(readLocalOpenCodeCredential(home), "oc_sk_fixture");
+    // A malformed file is ignored instead of breaking model listing.
+    await writeFile(join(home, ".local", "share", "opencode", "auth.json"), "{not json");
+    assert.equal(readLocalOpenCodeCredential(home), undefined);
+  } finally { await rm(home, { recursive: true, force: true }); }
+});
