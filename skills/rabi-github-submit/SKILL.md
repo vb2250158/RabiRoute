@@ -18,7 +18,11 @@ For RabiRoute implementation tasks, passing tests starts delivery. Complete [dep
 - 工作区出现不属于本次范围的改动时，保留原地并报告归属，不清理、不暂存、不整体回退。
 - `git reset --hard`、`git reset --merge`、`git restore`、`git checkout -- <path>`、`git clean` 都会移除未提交工作，等同删除。只在用户明确要求放弃这些改动时使用；使用前先把 `git diff` 与未跟踪文件清单导出到仓库外的可恢复路径，并在报告中给出该路径。
 - 本地提交落后于远端时，先提交或逐项合并本地改动，再 rebase/merge。未推送的本地提交在同步前先建备份引用（`git branch backup/<date>-<topic> <sha>` 或同名 tag），避免换基线后变悬空对象。
-- 多个 Agent 共写同一开发线时，按文件、接口和语义交集逐项合并；有交集就核对归属并整合验证，不以「另一会话已有改动」为理由回退整个工作区。
+- 多个 Agent 共写同一开发线时按交集逐项处理，先判断能不能合并：
+  1. 能合并就直接合并——核对归属，按文件、接口和语义逐项整合，合并后验证受影响行为。
+  2. 对方架构已经变化、合并等于硬拼回旧结构时，不要硬合；在新架构上重新实现本次目标，旧实现先留在原处不动。
+  3. 新实现验证生效后，再删除被取代的旧实现。删除放在确认之后，不先删后补。
+  不以「另一会话已有改动」为理由回退整个工作区。
 - 按逻辑项分批提交，每个提交可独立验证、可独立回退。无关改动不混进同一提交，待交付改动不留到下次会话。
 
 ## Scope boundary: submission checks are not API permissions
