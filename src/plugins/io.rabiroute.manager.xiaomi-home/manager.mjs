@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 export const activate = definePlugin({
   async activate(context) {
     const host = context.services.require("host.message-endpoints@1");
+    const http = context.services.require("host.manager.http@1");
     await host.prepareModules(hostModules);
     const manager = host.manager;
     const implementation = createImplementation(host);
@@ -138,7 +139,13 @@ export const activate = definePlugin({
           roleDirectory: manager.roleDirectory,
           deliverEvent: eventDelivery.deliverEvent,
           hasEnabledEndpoint: eventDelivery.hasEnabledEndpoint,
-          activity: manager.activity
+          activity: manager.activity,
+          onVideoChanged() {
+            if (publishedOwner !== xiaomiHomeRuntime || !ready || context.lifecycle.signal.aborted) return;
+            http.publishManagerEvent("plugin_event", {
+              instanceId: context.identity.instanceId, name: "xiaomi.vacuum.video.changed", data: {}
+            });
+          }
         });
         activationStage = "executable contracts";
         const definitions = implementation.createXiaomiHomeManagerOperations({

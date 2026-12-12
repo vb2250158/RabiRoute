@@ -1,5 +1,7 @@
 import { WEBGUI_TOKEN_QUERY_KEY } from "./webguiAccessToken";
 
+const LAN_REDIRECT_STARTUP_BUDGET_MS = 1000;
+
 export type WebguiLanRedirectState = {
   enabled: boolean;
   token: string;
@@ -47,9 +49,12 @@ export function redirectCurrentWebguiToLan(state: WebguiLanRedirectState): boole
 export async function redirectLoopbackWebguiToLan(): Promise<boolean> {
   if (!isLoopbackHostname(window.location.hostname) || new URLSearchParams(window.location.search).get("local") === "1") return false;
   try {
-    const response = await fetch("/api/webgui-access");
+    const signal = AbortSignal.timeout(LAN_REDIRECT_STARTUP_BUDGET_MS);
+    const response = await fetch("/api/webgui-access", { signal });
+    if (!response.ok) return false;
     const body = await response.json();
-    if (!response.ok || body.code !== 0 || !body.data) return false;
+    signal.throwIfAborted();
+    if (body.code !== 0 || !body.data) return false;
     return redirectCurrentWebguiToLan(body.data as WebguiLanRedirectState);
   } catch {
     return false;

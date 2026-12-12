@@ -100,10 +100,12 @@ export class XiaomiVacuumCloud {
   constructor(
     private readonly runtimeDir: string,
     private readonly fetchImpl: typeof fetch = fetch,
-    private readonly protector: LocalSecretProtector = createLocalSecretProtector(runtimeDir, ".vacuum-cloud.key")
+    private readonly protector: LocalSecretProtector = createLocalSecretProtector(runtimeDir, ".vacuum-cloud.key"),
+    onVideoChanged?: () => void
   ) {
     this.file = path.join(runtimeDir, "vacuum-cloud-session.json");
-    this.video = new VacuumVideoTransport(runtimeDir, (deviceId, region, password, rememberPassword) => this.videoSource(deviceId, region, password, rememberPassword));
+    this.video = new VacuumVideoTransport(runtimeDir,
+      (deviceId, region, password, rememberPassword) => this.videoSource(deviceId, region, password, rememberPassword), onVideoChanged);
   }
 
   private passwordFile(deviceId: string, region: string): string {

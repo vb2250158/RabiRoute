@@ -61,8 +61,8 @@ export function localCliProviderPreview(provider: LocalCliProvider): LocalCliPro
   };
 }
 
-export async function readPeerCliProviders(deviceId: string, signal: AbortSignal): Promise<LocalCliProvider[]> {
-  const response = await fetch(peerManagerPath(deviceId, "/api/video/v2/cli"), { cache: "no-store", signal });
+export async function readPeerCliProviders(deviceId: string, signal: AbortSignal, fetchImpl = fetch): Promise<LocalCliProvider[]> {
+  const response = await fetchImpl(peerManagerPath(deviceId, "/api/video/v2/cli"), { cache: "no-store", signal });
   if (!response.ok) throw Object.assign(new Error(`CLI discovery returned HTTP ${response.status}`), { status: response.status });
   const { providers } = await response.json();
   if (!Array.isArray(providers)) throw new Error("CLI discovery did not return a provider list");

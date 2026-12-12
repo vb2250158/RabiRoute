@@ -4,9 +4,14 @@ import { homeDeviceClient, vacuumVideoClient, type VacuumVideoSession, type Vacu
 import { userFacingError } from "../../../../../../ribiwebgui/src/userFacingError";
 import { vacuumVideoPresentation } from "../../../../../../ribiwebgui/src/vacuumVideoPresentation";
 import { startVacuumLivePlayback } from "../../../../../../ribiwebgui/src/vacuumLivePlayback";
+import { managerEventSource } from "../../../../../../ribiwebgui/src/managerApi";
+import { previewAccessDenied, readPersistentPreview, writePersistentPreview } from "../../../../../../ribiwebgui/src/readPreviewCache";
 const props = defineProps<{ active: boolean; resourceId?: string; deviceId?: string }>();
 const controlsVisible = ref(false), loading = ref(false), error = ref("");
-const resource = ref<DeviceResource>(), checkedAt = ref("");
+type CameraPreview = { state: DeviceResource["state"]; checkedAt: string };
+const cameraKey = (id: string) => ["xiaomi-vacuum-camera", id];
+const resource = ref(props.resourceId ? readPersistentPreview<CameraPreview>(cameraKey(props.resourceId)) : undefined);
+const resourceIssue = ref("");
 const session = ref<VacuumVideoSession>(), videoBusy = ref(false), rendered = ref(false);
 const videoElement = ref<HTMLVideoElement>(), playbackGap = ref<number>();
 let livePlayback: ReturnType<typeof startVacuumLivePlayback> | undefined;
@@ -23,27 +28,60 @@ const showPlaybackControls = computed(() => controlsVisible.value || !rendered.v
 function togglePlaybackControls() { controlsVisible.value = !controlsVisible.value; }
 let stopRequest: Promise<void> | undefined;
 let controller: AbortController | undefined;
-let timer: ReturnType<typeof setTimeout> | undefined;
+let statusRequest: AbortController | undefined;
+let statusQueued = false;
+let events: EventSource | undefined;
+let selectionRevision = 0;
 const switchLabel = computed(() => !resource.value ? "摄像头状态未确认" : ({ on: "摄像头已开启", off: "摄像头已关闭", unavailable: "摄像头离线", unknown: "摄像头状态未知" } as Record<string, string>)[resource.value.state] || "摄像头状态未知");
-function cancel() { clearTimeout(timer); controller?.abort(); controller = undefined; loading.value = false; }
-async function refresh() {
+function cancel() {
+ controller?.abort(); controller = undefined; loading.value = false;
+ statusRequest?.abort(); statusRequest = undefined; statusQueued = false;
+ events?.close(); events = undefined;
+}
+async function refreshResource() {
  if (!props.active || document.hidden || !props.resourceId || controller) return;
- clearTimeout(timer);
- const id = props.resourceId, current = new AbortController(); controller = current; loading.value = true; error.value = "";
+ const id = props.resourceId, current = new AbortController(); controller = current; loading.value = true;
  try {
   const value = await homeDeviceClient.inspect(id, current.signal);
-  if (controller === current && props.resourceId === id) { resource.value = value; checkedAt.value = new Date().toLocaleTimeString(); }
-  const sessionId = session.value?.sessionId, queriedEpoch = epoch;
-  if (sessionId && controller === current) {
-   const value = await vacuumVideoClient.status(sessionId, current.signal);
-   if (controller === current && epoch === queriedEpoch && session.value?.sessionId === sessionId) session.value = value;
+  if (controller === current && props.resourceId === id) {
+   resource.value = { state: value.state, checkedAt: new Date().toLocaleTimeString() };
+   resourceIssue.value = "";
+   writePersistentPreview(cameraKey(id), resource.value);
   }
  } catch (cause) {
-  if (!current.signal.aborted && controller === current) { resource.value = undefined; error.value = userFacingError(cause); }
+  if (controller === current) {
+   resourceIssue.value = userFacingError(cause);
+   if (previewAccessDenied((cause as { status?: number } | null)?.status)) {
+    resource.value = undefined;
+    writePersistentPreview(cameraKey(id), undefined);
+   }
+  }
  } finally {
-  if (controller === current) { controller = undefined; loading.value = false; if (props.active && !document.hidden) timer = setTimeout(() => void refresh(), 5000); }
+  if (controller === current) { controller = undefined; loading.value = false; }
  }
 }
+async function refreshSession() {
+ const id = session.value?.sessionId;
+ if (!id || !props.active || document.hidden || stopping.value) return;
+ if (statusRequest) { statusQueued = true; return; }
+ const current = new AbortController(), queriedEpoch = epoch;
+ statusRequest = current;
+ try {
+  const value = await vacuumVideoClient.status(id, current.signal);
+  if (statusRequest === current && epoch === queriedEpoch && session.value?.sessionId === id) session.value = value;
+ } catch (cause) {
+  if (statusRequest === current && epoch === queriedEpoch) {
+   if (previewAccessDenied((cause as { status?: number } | null)?.status)) session.value = undefined;
+   error.value = userFacingError(cause);
+  }
+ } finally {
+  if (statusRequest === current) {
+   statusRequest = undefined;
+   if (statusQueued) { statusQueued = false; void refreshSession(); }
+  }
+ }
+}
+function refresh() { void refreshResource(); void refreshSession(); }
 async function refreshPasswordStatus() {
  const id = props.deviceId;
  if (!id || !props.active) return;
@@ -101,7 +139,23 @@ async function retryVideo() {
  await stopVideo();
  if (!session.value && props.active && !document.hidden) await startVideo();
 }
-function resume() { cancel(); if (document.hidden || !props.active) { void stopVideo(); return; } void refresh(); }
+function resume() {
+ if (document.hidden || !props.active) { cancel(); void stopVideo(); return; }
+ if (!events) {
+  const stream = managerEventSource("/api/events");
+  events = stream;
+  stream.addEventListener("open", () => { if (events === stream) void refreshSession(); });
+  stream.addEventListener("plugin_event", event => {
+   if (events !== stream) return;
+   try {
+    const payload = JSON.parse(event.data);
+    const change = payload?.data?.instanceId ? payload.data : payload;
+    if (change?.instanceId === "manager:xiaomi-home" && change.name === "xiaomi.vacuum.video.changed") void refreshSession();
+   } catch { /* Unrelated or invalid events cannot change the current session. */ }
+  });
+ }
+ refresh();
+}
 watch(() => [videoElement.value, streaming.value] as const, ([element, id]) => {
  livePlayback?.stop(); livePlayback = undefined; playbackGap.value = undefined;
  if (!element || !id) return;
@@ -109,9 +163,19 @@ watch(() => [videoElement.value, streaming.value] as const, ([element, id]) => {
  livePlayback = playback;
  void playback.finished.catch(cause => {if (livePlayback === playback) {rendered.value = false; error.value = userFacingError(cause);}});
 }, {flush: "post"});
-watch(() => [props.active, props.resourceId, props.deviceId], async () => { const id = props.deviceId; cancel(); await stopVideo(); if (props.deviceId !== id) return; session.value = undefined; resource.value = undefined; checkedAt.value = ""; error.value = ""; network.value = undefined; passwordSaved.value = false; passwordChecked.value = false; void refreshPasswordStatus(); resume(); });
+watch(() => [props.active, props.resourceId, props.deviceId], async () => {
+ const revision = ++selectionRevision, camera = props.resourceId;
+ cancel();
+ resource.value = camera ? readPersistentPreview<CameraPreview>(cameraKey(camera)) : undefined;
+ resourceIssue.value = "";
+ await stopVideo();
+ if (revision !== selectionRevision) return;
+ session.value = undefined; error.value = ""; network.value = undefined; passwordSaved.value = false; passwordChecked.value = false;
+ void refreshPasswordStatus();
+ resume();
+});
 onMounted(() => { document.addEventListener("visibilitychange", resume); void refreshPasswordStatus(); resume(); });
-onBeforeUnmount(() => { livePlayback?.stop(); livePlayback = undefined; cancel(); void stopVideo(); document.removeEventListener("visibilitychange", resume); });
+onBeforeUnmount(() => { selectionRevision++; livePlayback?.stop(); livePlayback = undefined; cancel(); void stopVideo(); document.removeEventListener("visibilitychange", resume); });
 </script>
 
 <template>
@@ -125,14 +189,15 @@ onBeforeUnmount(() => { livePlayback?.stop(); livePlayback = undefined; cancel()
       <div class="playback-bottom">
        <p v-if="playbackGap!==undefined" class="playback-caption" :title="'仅表示播放位置落后已收到视频的时间，不包含摄像头及网络延迟。'">播放缓冲 {{playbackGap.toFixed(2)}} 秒</p>
        <p v-if="error" class="playback-error" role="alert">{{error}}</p>
-       <div class="playback-actions"><span class="playback-caption">{{session?.connectionMode === 'relay' ? '中继' : '局域网'}} · 仅画面</span><v-btn v-if="resourceId" icon="mdi-refresh" variant="text" aria-label="刷新摄像头状态" :title="`${switchLabel} · ${checkedAt}`" :loading="loading" @click="refresh" /><v-btn variant="text" prepend-icon="mdi-stop-circle-outline" @click="stopVideo">退出视频</v-btn></div>
+       <div class="playback-actions"><span class="playback-caption">{{session?.connectionMode === 'relay' ? '中继' : '局域网'}} · 仅画面</span><v-btn v-if="resourceId" icon="mdi-refresh" variant="text" aria-label="刷新摄像头状态" :title="[switchLabel, resource?.checkedAt, resourceIssue].filter(Boolean).join(' · ')" :loading="loading && !resource" @click="refresh" /><v-btn variant="text" prepend-icon="mdi-stop-circle-outline" @click="stopVideo">退出视频</v-btn></div>
       </div>
      </div>
     </template>
     <div v-else class="video-placeholder" role="status" aria-live="polite">
-     <v-progress-circular v-if="['starting','connecting','stopping'].includes(view.phase)" indeterminate size="28" width="2" color="primary" />
+     <v-progress-circular v-if="['starting','stopping'].includes(view.phase)" indeterminate size="28" width="2" color="primary" />
      <v-icon v-else :icon="view.phase==='failed' ? 'mdi-video-off-outline' : 'mdi-video-outline'" size="32" />
      <strong>{{view.label}}</strong><span>{{view.phase==='idle' ? '开启后查看扫地机视角' : view.phase==='failed' ? '点击重新连接，或退出后管理密码' : '关闭地图会停止视频'}}</span>
+     <v-btn v-if="view.phase==='connecting'" variant="text" size="small" @click="refreshSession">查询视频状态</v-btn>
     </div>
    </div>
    <div v-if="!streaming" class="video-body">

@@ -35,7 +35,9 @@ export class VacuumVideoTransport {
   private disposed = false;
   private provisioning?: Promise<VacuumVideoProvision>;
   private readonly root: string;
-  constructor(runtimeDir: string, private readonly provision: (deviceId: string, region: string, password?: string, rememberPassword?: boolean) => Promise<VacuumVideoProvision>) {
+  constructor(runtimeDir: string,
+    private readonly provision: (deviceId: string, region: string, password?: string, rememberPassword?: boolean) => Promise<VacuumVideoProvision>,
+    private readonly changed?: () => void) {
     this.root = path.join(runtimeDir, "vacuum-video");
   }
   status(sessionId?: string): VacuumVideoSnapshot | { state: "idle"; available: boolean; audio: false } {
@@ -117,6 +119,7 @@ export class VacuumVideoTransport {
   }
   private save(active: ActiveVideo): void {
     atomicWriteFileSync(path.join(this.root, "sessions", `${active.snapshot.sessionId}.json`), JSON.stringify(active.snapshot), { mode: 0o600 });
+    try { this.changed?.(); } catch { /* Existing session reads remain authoritative. */ }
     recordDataMutationAudit({ group: "integration.xiaomi-home", event: "vacuum.video", owner: "VacuumVideoTransport", action: "video.session",
       target: { type: "video-session", id: active.snapshot.sessionId }, dataSource: { kind: "runtime", id: "xiaomi-miss" },
       outcome: active.snapshot.state === "failed" ? "failed" : active.snapshot.state === "stopped" ? "cancelled" : "committed", result: active.snapshot.state });

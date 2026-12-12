@@ -6,6 +6,7 @@ import { compileScript, parse } from "@vue/compiler-sfc";
 import ts from "typescript";
 import * as vue from "vue";
 import * as gatewayModel from "../../src/shared/gatewayConfigModel";
+import * as agentCapabilities from "../../src/shared/agentAdapterCapabilities";
 import * as endpointTypes from "../../src/shared/messageEndpointTypes";
 import * as speechContract from "../../src/shared/speechControlContract";
 import * as napcatContract from "../../src/shared/napcatStateContract";
@@ -66,6 +67,7 @@ function component(quick = false, overrides: Record<string, unknown> = {}, sourc
     if (name.endsWith("/userFacingError")) return { userFacingError: (error: Error) => error.message };
     if (name === "@shared/napcatStateContract") return napcatContract;
     if (name === "@shared/gatewayConfigModel") return gatewayModel;
+    if (name === "@shared/agentAdapterCapabilities") return agentCapabilities;
     if (name.endsWith("/webRelease")) return { webBrandIconUrl: () => "/assets/rabiroute-icon.png" };
     if (name.endsWith("/clipboard")) return { copyTextToClipboard: async (text: string) => { calls.push({ kind: "copy", value: text }); } };
     return {};
@@ -205,7 +207,8 @@ test("runtime log tab contains log output and refresh without connection or exec
   assert.match(source, /运行日志/);
   assert.match(source, /selectedRuntime\.log/);
   assert.match(source, /store\.ensureDiagnostics\(true\)/);
-  assert.match(source, /data-no-i18n>\{\{ logs \}\}/);
+  assert.match(source, /v-for="log in visibleLogs" :key="log\.key"/);
+  assert.match(source, /data-no-i18n>\{\{ log\.message \}\}/);
   assert.doesNotMatch(source, /诊断摘要|消息端连接|Codex Desktop 任务|手动触发|stat-card|status-row/);
   assert.doesNotMatch(source, /manualTriggerGateway|actionGateway|deleteGateway|napcatAddress|webhookAddress/);
 });

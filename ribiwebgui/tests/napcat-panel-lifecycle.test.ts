@@ -19,10 +19,13 @@ function panel(loginRequested: boolean, read?: (init: RequestInit) => Promise<un
       napcatInstances: [{ id: "account", enabled: true, botUserId: "10000" }] },
     selectedRuntime: {} });
   const requests: string[] = [];
+  const timers: number[] = [];
+  const streams: Array<EventTarget & { closed: boolean; close(): void }> = [];
+  const document = Object.assign(new EventTarget(), { hidden: false });
   const module = { exports: {} as any };
   vm.runInNewContext(code, {
-    module, exports: module.exports, URL, URLSearchParams, console, AbortController, AbortSignal,
-    window: { setTimeout: () => 1, clearTimeout() {} },
+    module, exports: module.exports, URL, URLSearchParams, console, AbortController, AbortSignal, document,
+    window: { setTimeout: (_callback: () => void, delay: number) => timers.push(delay), clearTimeout() {} },
     require(name: string) {
       if (name === "vue") return { ...vue, onMounted() {}, onBeforeUnmount() {} };
       if (name === "vue-router") return { useRoute: () => ({ query: {} }) };
@@ -30,6 +33,12 @@ function panel(loginRequested: boolean, read?: (init: RequestInit) => Promise<un
       if (name.includes("napcatStateContract")) return { NapcatState };
       if (name.includes("napcatLoginPresentation")) return { napcatLoginErrorMessage };
       if (name.includes("timeoutSettingsClient")) return { getTimeoutMs: () => 25 };
+      if (name.includes("managerApi")) return { managerEventSource: () => {
+        const source = Object.assign(new EventTarget(), { closed: false, close() { this.closed = true; } });
+        streams.push(source);
+        return source;
+      } };
+      if (name.includes("readPreviewCache")) return { previewAccessDenied: (status: number) => [401, 403, 404].includes(status) };
       if (name.includes("gatewayHelpers")) return { gatewayAdapterTypes: () => ["napcat"],
         isMessageInputsDisabled: () => false };
       if (name.includes("userFacingError")) return { userFacingError: (e: Error) => e.message };
@@ -47,7 +56,7 @@ function panel(loginRequested: boolean, read?: (init: RequestInit) => Promise<un
   let model: any;
   try { model = scope.run(() => module.exports.default.setup(props, { expose() {} })); }
   catch (error) { scope.stop(); throw error; }
-  return { model, store, props, requests, dispose: () => scope.stop() };
+  return { model, store, props, requests, streams, timers, document, dispose: () => scope.stop() };
 }
 
 test("native QR rejection appears on the first response without its account envelope", async () => {
@@ -115,3 +124,86 @@ for (const requested of [true, false]) {
     } finally { f.dispose(); }
   });
 }
+
+test("active NapCat status follows only its Route events, coalesces overlapping reads, and cancels on hide", async () => {
+  const reads: Array<{ complete(value: unknown): void; init: RequestInit }> = [];
+  const f = panel(true, init => new Promise(complete => reads.push({ complete, init })));
+  const notify = (gatewayId: string) => f.streams.at(-1)!.dispatchEvent(new MessageEvent("gateway_connection_changed", {
+    data: JSON.stringify({ gatewayId })
+  }));
+  const initial = { ok: true, loggedIn: false, qrCodeDataUrl: "fixture-qr" };
+  try {
+    await settle();
+    assert.equal(reads.length, 1);
+    notify("another-route");
+    await settle();
+    assert.equal(reads.length, 1);
+    notify("fixture");
+    notify("fixture");
+    reads[0].complete(initial);
+    await settle();
+    assert.equal(reads.length, 2);
+    assert.equal(f.model.napcatLoginUi(f.store.selectedGateway.napcatInstances[0]).panel.qrCodeDataUrl, "fixture-qr");
+    assert.deepEqual(f.timers, []);
+    f.document.hidden = true;
+    f.document.dispatchEvent(new Event("visibilitychange"));
+    assert.equal(f.streams[0].closed, true);
+    assert.equal(reads[1].init.signal!.aborted, true);
+    reads[1].complete({ ok: true, loggedIn: true });
+    notify("fixture");
+    await settle();
+    assert.equal(reads.length, 2);
+    assert.equal(f.model.napcatLoginUi(f.store.selectedGateway.napcatInstances[0]).panel.loggedIn, false);
+    f.document.hidden = false;
+    f.document.dispatchEvent(new Event("visibilitychange"));
+    f.streams.at(-1)!.dispatchEvent(new MessageEvent("ready"));
+    await settle();
+    assert.equal(reads.length, 3);
+    reads[2].complete({ ok: true, loggedIn: true });
+    await settle();
+    assert.equal(f.model.napcatLoginUi(f.store.selectedGateway.napcatInstances[0]).panel.loggedIn, true);
+    assert.deepEqual(f.timers, []);
+  } finally { f.dispose(); }
+});
+
+test("a new-device QR queries the original attempt only when requested and discards a late confirmation after cancel", async () => {
+  const actions: Array<Record<string, unknown>> = [];
+  let finishCheck: (value: unknown) => void = () => {};
+  const f = panel(true, async init => {
+    const body = JSON.parse(String(init.body));
+    if (!body.action) return { ok: true, loggedIn: false, qrCodeDataUrl: "fixture-qr" };
+    actions.push(body);
+    if (body.action === "password-login") return { ok: true, data: { needNewDevice: true, jumpUrl: "https://example.test/qr" } };
+    if (body.action === "new-device-qr") return { ok: true, data: { qrCodeDataUrl: "fixture-device-qr", bytes_token: "original-attempt" } };
+    if (body.action === "new-device-login") throw new Error("receipt unavailable");
+    return new Promise(resolve => { finishCheck = resolve; });
+  });
+  try {
+    await settle();
+    const instance = f.store.selectedGateway.napcatInstances[0];
+    const ui = f.model.napcatLoginUi(instance);
+    ui.password = "test-only";
+    await f.model.submitNapcatPasswordLogin(instance);
+    assert.equal(ui.newDevice.status, "waiting");
+    assert.deepEqual(actions.map(row => row.action), ["password-login", "new-device-qr"]);
+    assert.deepEqual(f.timers, []);
+    const pending = f.model.checkNapcatNewDevice(instance);
+    await settle();
+    assert.equal(actions[2].bytesToken, "original-attempt");
+    f.model.cancelNapcatNewDevice(instance);
+    finishCheck({ ok: true, data: { uint32_guarantee_status: 1, str_nt_succ_token: "fixture-confirmed" } });
+    await pending;
+    assert.equal(ui.newDevice, null);
+    assert.equal(actions.length, 3);
+    await f.model.submitNapcatPasswordLogin(instance);
+    const confirming = f.model.checkNapcatNewDevice(instance);
+    await settle();
+    finishCheck({ ok: true, data: { uint32_guarantee_status: 1, str_nt_succ_token: "fixture-confirmed" } });
+    await confirming;
+    assert.equal(ui.newDevice.status, "login-unconfirmed");
+    assert.equal(actions.at(-1)?.newDevicePullQrCodeSig, "fixture-confirmed");
+    const count = actions.length;
+    await f.model.checkNapcatNewDevice(instance);
+    assert.equal(actions.length, count, "a submitted login with an uncertain result must not replay");
+  } finally { f.dispose(); }
+});

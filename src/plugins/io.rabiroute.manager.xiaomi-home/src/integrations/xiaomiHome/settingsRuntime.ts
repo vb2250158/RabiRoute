@@ -39,6 +39,7 @@ type RuntimeFile = Readonly<{
 }>;
 
 type RuntimeDependencies = Readonly<{
+  onVideoChanged?: () => void;
   /** Explicit Manager acceptance mode: suppress persistence and autonomous background work. */
   readOnly?: boolean;
   roleDirectory?: (roleId: string) => string;
@@ -200,7 +201,7 @@ export class XiaomiHomeRuntimeController {
     credentialStore = new XiaomiHomeCredentialStore(artifacts.runtimeDir)
   ) {
     this.artifacts = artifacts;
-    this.vacuumCloud = new XiaomiVacuumCloud(artifacts.runtimeDir, dependencies.fetchImpl);
+    this.vacuumCloud = new XiaomiVacuumCloud(artifacts.runtimeDir, dependencies.fetchImpl, undefined, dependencies.onVideoChanged);
     this.credentialStore = credentialStore;
     this.snapshotValue = store.read();
     this.deployment = new HomeAssistantDeployment(artifacts.runtimeDir, () => this.snapshotValue.settings.baseUrl,

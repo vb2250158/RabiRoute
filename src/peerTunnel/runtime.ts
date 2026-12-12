@@ -22,6 +22,7 @@ import type { PeerConnectionStatus, TunnelTransport } from "../shared/peerTunnel
 import { issueInternalManagerHopHeaders } from "../shared/internalManagerHop.js";
 import type { ApiUpgradeInput, ApiHttpProxyInput } from "../manager/apiOperationContract.js";
 import { openPeerEvents, PEER_EVENT_LIMITS } from "./events.js";
+import { createPeerModelCatalogPreview } from "./modelCatalogPreview.js";
 
 type Config = { selectedDeviceId: string; accountSelections?: Record<string, string>; trustedDevices: TunnelGrant[]; services: Record<string, TunnelService> };
 // The Relay directory accepts up to eight advertised addresses per peer.
@@ -155,6 +156,13 @@ export class PeerTunnelRuntime {
   private retirement?: Promise<void>;
   private incomingCloseFailure?: { error: unknown };
   readonly identity;
+  readonly modelCatalogPreview = createPeerModelCatalogPreview(() => {
+    if (this.controller.signal.aborted) return;
+    const account = this.options.accountRelay?.();
+    if (account) return createHash("sha256").update(JSON.stringify([account.url, account.accountId, account.token])).digest("hex");
+    if (!this.applicationConnectionAllowed()) return;
+    return this.bootstrapScope();
+  }, (deviceId, signal) => this.modelCatalogReader(deviceId, signal));
   private track<T>(work: Promise<T>): Promise<T> {
     this.pending.add(work);
     void work.then(() => this.pending.delete(work), () => this.pending.delete(work));
@@ -575,6 +583,32 @@ export class PeerTunnelRuntime {
     const session = await beforeDispatch(this.session(id), "connection");
     return { response: await tunnelFetch(session, service, pathname, init), transport: this.connections.transportOf(session) };
   }
+  private async modelCatalogReader(id: string, signal: AbortSignal) {
+    const account = this.options.accountRelay?.();
+    const target = account ? await waitForPeer(this.accountPeerRoute(id, account), signal) : { tunnel: this, deviceId: id, guid: undefined };
+    if (target.tunnel) {
+      const { tunnel, deviceId } = target;
+      const session = await waitForPeer(tunnel.session(deviceId), signal);
+      const authorize = () => {
+        if (account) this.assertAccountRelay(account);
+        else if (this.options.accountRelay?.()) throw new TunnelDenied("peer_service_denied");
+        tunnel.assertSessionIdentity(session, tunnel.grant(deviceId));
+      };
+      authorize();
+      return { fingerprint: session.remote.publicKey, read: async (pathname: string, options: RequestInit) => {
+        authorize();
+        const response = await tunnelFetch(session, "manager", pathname, options);
+        try { authorize(); }
+        catch (error) { await response.body?.cancel().catch(() => {}); throw error; }
+        return response;
+      } };
+    }
+    if (account && target.guid) {
+      const guid = target.guid;
+      return { fingerprint: guid, read: (pathname: string, options: RequestInit) =>
+        fetchAccountHost(account, target.deviceId, "manager", pathname, options, () => this.assertAccountRelay(account), guid) };
+    }
+  }
   private async acquireAccountSession(pending: Promise<TunnelSession>, allowFallback: boolean, signal?: AbortSignal | null) {
     if (!allowFallback) return pending;
     const timer = new AbortController();
@@ -645,10 +679,10 @@ export class PeerTunnelRuntime {
   private async accountPeerRoute(id: string, account: AccountProxyRelay, target?: DiscoveredRabiPeer) {
     const peer = target ?? await this.target(id);
     this.assertAccountRelay(account);
-    if (!peer.capabilities.includes("host-account-tunnel-v1")) return { deviceId: peer.id, tunnel: undefined };
+    if (!peer.capabilities.includes("host-account-tunnel-v1")) return { deviceId: peer.id, guid: peer.guid, tunnel: undefined };
     const tunnel = this.options.accountTunnel?.();
     if (!tunnel) throw new TunnelDenied("peer_service_denied");
-    return { deviceId: peer.id, tunnel };
+    return { deviceId: peer.id, guid: peer.guid, tunnel };
   }
   private relayUrl(room: string) {
     const relay = this.options.relay(); const url = new URL(relay.url);

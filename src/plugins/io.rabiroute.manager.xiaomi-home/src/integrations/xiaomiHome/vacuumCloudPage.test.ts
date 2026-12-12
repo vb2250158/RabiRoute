@@ -12,7 +12,7 @@ function fixture(mapData?: Record<string, unknown>, pathReply?: Promise<unknown>
  const document: any = { hidden: false, getElementById: node, createElement: () => ({ append() {} }), addEventListener(name: string, cb: () => unknown) { this[name] = cb; } };
  const window: any = { addEventListener(name: string, cb: () => unknown) { this[name] = cb; } };
  const fakeURL = Object.assign(URL, { createObjectURL: () => "blob:test", revokeObjectURL() {} });
- const context = vm.createContext({ document, window, location: { pathname: "/api/agent/xiaomi-home/vacuum-cloud/connect" }, URL: fakeURL, URLSearchParams, Blob, Uint8Array, AbortSignal, Date, Number, JSON, atob, console,
+ const context = vm.createContext({ document, window, location: { pathname: "/api/agent/xiaomi-home/vacuum-cloud/connect" }, URL: fakeURL, URLSearchParams, Blob, Uint8Array, AbortController, AbortSignal, Date, Number, JSON, atob, console,
   setTimeout(cb: () => unknown) { const id = ++next; timers.set(id, cb); return id; }, clearTimeout(id: number) { timers.delete(id); },
   fetch: async (url: string) => { urls.push(url);if(url.includes("/path?"))return {ok:true,json:async()=>({code:0,data:await pathReply})};if (url.endsWith("/status")) return { ok: true, json: async () => ({ code: 0, data: { connected: false } }) };
    reads++; if (reject) throw Error("cloud unreachable"); return { ok: true, json: async () => ({ code: 0, data: {
@@ -22,18 +22,18 @@ function fixture(mapData?: Record<string, unknown>, pathReply?: Promise<unknown>
  });
  const script = vacuumCloudConnectPage("test-nonce").match(/<script nonce="test-nonce">([\s\S]*?)<\/script>/)![1]!;
  new vm.Script(script).runInContext(context);
- return { node, document, window, fills, urls, timers, reads: () => reads, fail: () => { reject = true; }, async tick() { const first = timers.entries().next().value!; timers.delete(first[0]); await first[1](); } };
+ return { node, document, window, fills, urls, timers, reads: () => reads, fail: () => { reject = true; } };
 }
 const settle = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
 
-test("auto rendering refresh is opt-in, serial, pausable and recognizes unchanged files", async () => {
+test("manual map refresh recognizes unchanged files and leaves no scheduled requests", async () => {
  const f = fixture(); await settle(); assert.equal(f.reads(), 0);
- await f.node("live").onclick(); await settle(); assert.equal(f.reads(), 1); assert.equal(f.timers.size, 1);
- await f.tick(); assert.equal(f.reads(), 2); assert.match(f.node("freshness").textContent, /未变化/);
+ await f.node("map").onclick(); assert.equal(f.reads(), 1); assert.equal(f.timers.size, 0);
+ await f.node("map").onclick(); assert.equal(f.reads(), 2); assert.match(f.node("freshness").textContent, /未变化/);
  assert.match(f.node("feedback").textContent, /没有新增轨迹点.*定位时间未验证/);
  const query=new URL(f.urls.at(-1)!,"http://localhost").searchParams;
  assert.equal(query.get("scope"),"a".repeat(64));assert.equal(query.get("poseId"),"1");
- f.node("live").onclick(); assert.equal(f.timers.size, 0); assert.match(f.node("live").textContent, /开启/);
+ assert.equal(f.timers.size, 0);
 });
 
 test("trajectory movement redraws an unchanged map while repeated positions do not", async () => {
@@ -54,17 +54,20 @@ test("switching devices clears the feedback continuation rather than reusing ano
 });
 
 test("hidden page suspends updates; visibility resumes and page exit stops", async () => {
- const f = fixture(); await settle(); f.node("live").onclick(); await settle();
+ const f = fixture(); await settle(); await f.node("map").onclick();
  f.document.hidden = true; f.document.visibilitychange(); assert.equal(f.timers.size, 0);
- assert.match(f.node("freshness").textContent, /页面隐藏/);
+ await f.node("map").onclick(); assert.equal(f.reads(), 1);
+ assert.match(f.node("freshness").textContent, /读取时间/);
  f.document.hidden = false; f.document.visibilitychange(); await settle(); assert.equal(f.reads(), 2);
  f.window.pagehide(); assert.equal(f.timers.size, 0);
 });
 
-test("three read failures stop refresh rather than replaying indefinitely", async () => {
- const f = fixture(); await settle(); f.fail(); f.node("live").onclick(); await settle();
- await f.tick(); await f.tick(); assert.equal(f.reads(), 3); assert.equal(f.timers.size, 0);
- assert.match(f.node("freshness").textContent, /自动刷新已暂停/);
+test("a cloud read failure retains the map and schedules no automatic retries", async () => {
+ const f = fixture({decoded:true,grid:{width:4,height:2,originX:0,originY:0,resolution:50,mapId:9,dataBase64:"AwMDAwMDAwM="},map:{},rooms:[]});
+ await settle(); await f.node("map").onclick(); f.fail(); await f.node("map").onclick();
+ assert.equal(f.reads(), 2); assert.equal(f.timers.size, 0);
+ assert.equal(f.node("mapview").hidden, false);
+ assert.match(f.node("freshness").textContent, /刷新失败，保留上次地图/);
 });
 
 test("the whole map fits the viewport and zoom/resize preserve native point coordinates", async () => {

@@ -113,7 +113,11 @@ test("unconfirmed native stop retains the session owner and release until actual
   const previous = readTimeoutOverrides();
   configureTimeouts({ ...previous, "backend.integrations.xiaomiHome.vacuumVideo.close.child": 10 });
   t.after(() => { configureTimeouts(previous); fs.rmSync(root, { recursive: true, force: true }); });
-  const video = new VacuumVideoTransport(root, async () => { throw new Error("No device calls allowed"); });
+  const published: string[] = [];
+  const video = new VacuumVideoTransport(root, async () => { throw new Error("No device calls allowed"); }, () => {
+    const saved = JSON.parse(fs.readFileSync(path.join(root, "vacuum-video", "sessions", "fixture-close.json"), "utf8"));
+    published.push(saved.state);
+  });
   const child = Object.assign(new EventEmitter(), { connected: true, exitCode: null, signalCode: null, send() {}, kill() { return false; } });
   const configPath = path.join(root, "session.yaml"); fs.writeFileSync(configPath, "fixture");
   let released = 0;
@@ -123,10 +127,12 @@ test("unconfirmed native stop retains the session owner and release until actual
   await assert.rejects(video.stop("fixture-close"), /termination is not confirmed/);
   assert.equal(released, 0); assert.equal(fs.existsSync(configPath), true);
   assert.equal((video.status("fixture-close") as any).state, "failed");
+  assert.equal(published.at(-1), "failed");
   assert.equal((video.status("fixture-close") as any).pageExit, "uncertain");
   await assert.rejects(video.start("123", "cn", "fixture-new-session-0001"), /already active/);
   child.emit("close", 0, null);
   assert.equal((await video.stop("fixture-close")).pageExit, "completed");
+  assert.equal(published.at(-1), "stopped");
   assert.equal(released, 1); assert.equal(fs.existsSync(configPath), false);
   await video.shutdown(); assert.equal(released, 1, "a confirmed release is not replayed");
 });

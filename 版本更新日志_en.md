@@ -6,7 +6,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
-## 0.15.211 - 2026-12-13
+## 0.15.212 - 2026-12-13
 
 - Agent endpoint plugins gain a skill-distribution extension point: `skills.sync` copies Rabi skills into that endpoint's own skill directory as real files, and `skills.inspect` reports installed, missing and stale skills without writing. Codex (`io.rabiroute.agent.codex` 0.1.60), DSH (`io.rabiroute.agent.dsh` 0.1.34) and WorkBuddy (`io.rabiroute.agent.workbuddy` 0.1.25) each implement it, exposed through the adapter catalog (`io.rabiroute.manager.agent-adapter-catalog` 0.1.8); a new Agent endpoint only implements these two operations and leaves Manager and the sync script unchanged.
 
@@ -14,11 +14,33 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Cross-Skill and documentation links in installed copies are rewritten to absolute source-checkout paths, and `SKILL.md` records the authoritative source; relative links inside a Skill stay unchanged.
 
+## 0.15.211 - 2026-12-13
+
+- Persona memory (io.rabiroute.manager.persona 0.1.144) cancels reads when leaving. It clears text when the role, computer, or read permission changes and retains loaded entries when returning to the same role.
+
+- The local speech catalog (io.rabiroute.manager.core 0.1.171) merges overlapping refreshes, cancels reads when leaving the page, and keeps the latest installation result.
+
+- The local WebGUI gives the LAN redirect check one second. The current page opens after a timeout, and late responses leave it in place.
+
+- Model Services (io.rabiroute.manager.core 0.1.170) shows the cached remote model catalog after verifying the computer and connection, then refreshes in the background. Older nodes keep using live reads.
+
 ## Workbench 0.2.220 - 2026-12-13
 
 - Audio cards can run as local speech steps from upstream text or segmented files. Valid clips can be reused, and downstream nodes receive a WAV and a measured timeline. Reference cards remain manual. Saving cards preserves web search content links.
 
 ## 0.15.210 - 2026-12-12
+
+- In Persona (io.rabiroute.manager.persona 0.1.143), the Agent capabilities table scrolls while the dialog title and table header stay visible.
+
+- Role Services has separate tabs for Roles, Chat, and Voice Assistant.
+
+- Official QQ Bot (io.rabiroute.endpoint.qqbot 0.1.10) streams the QR code, expiry, and authorization outcome from the current sign-in session. Reconnecting restores the same session’s state.
+
+- NapCat (io.rabiroute.endpoint.napcat 0.1.38) refreshes the visible sign-in card when its Route connection changes. After scanning on a new device, check the existing verification attempt.
+
+- Xiaomi Home (io.rabiroute.manager.xiaomi-home 0.1.19) shows the loaded map while fetching cloud records in the background and releases the vacuum video connection when you leave the page.
+
+- Persona shortcuts (io.rabiroute.manager.persona 0.1.142) accept run requests without the optional revision and return the original result on retries with the same execution ID.
 
 - The redesigned website adds a hero routing graphic, an interactive compatibility map, and a setup walkthrough. Existing demo and compatibility links still work.
 

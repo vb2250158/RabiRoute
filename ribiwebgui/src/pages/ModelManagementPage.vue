@@ -20,9 +20,10 @@ import AddModelDialog from "../components/AddModelDialog.vue";
 import LocalCliCatalog from "../components/LocalCliCatalog.vue";
 import AntigravityCliCatalog from "../components/AntigravityCliCatalog.vue";
 import { antigravityCliProviderId, readPeerAntigravityCliProvider } from "../antigravityCliModelService";
-import { readPeerCliProviders, type LocalCliProvider } from "../localCliCatalog";
+import { localCliProviderPreview, readPeerCliProviders, type LocalCliProvider } from "../localCliCatalog";
+import { readPeerModelCatalogScope, scopedPeerModelCatalog } from "../peerModelCatalog";
 import PeerServerSelect from "../components/PeerServerSelect.vue";
-import { speechControlClient } from "../../../src/plugins/io.rabiroute.manager.speech/web/speech/speechControlClient";
+import { createSpeechControlClient, speechControlClient } from "../../../src/plugins/io.rabiroute.manager.speech/web/speech/speechControlClient";
 import { speechLibraryAbilities, type CliModelLibraryRow, type ModelLibraryRow } from "../components/modelLibraryPresentation";
 import { modelLibraryTabs } from "../components/modelLibraryCategories";
 import { speechModelManagementClient, SpeechModelManagementRequestError } from "../../../src/plugins/io.rabiroute.manager.speech/web/speech/speechModelManagementClient";
@@ -82,8 +83,9 @@ const directorySaving = ref(false);
 const directoryLocalOnly = ref(false);
 const directoryError = ref("");
 const directorySaved = ref(false);
-let managerEvents: EventSource | null = null;
-let loadVersion = 0;
+let snapshotRead: AbortController | undefined;
+let queuedSnapshot: { promise: Promise<void>; resolve(): void; reject(error: unknown): void } | undefined;
+let snapshotRevision = 0;
 
 const copy = computed(() => isEnglish.value ? {
   refresh: "Refresh",
@@ -188,6 +190,7 @@ const remoteCatalogErrors = ref<string[]>([]);
 const remoteCatalogLoading = ref(false);
 const remoteRefresh = ref(0);
 const remoteAuthorityRevision = ref(0);
+let activeRemoteScope: string | undefined;
 const remoteKind = computed(() => {
   if (!deviceId.value || settings.value || apiManagement.value || callsOpen.value) return "";
   if (isSpeechCategory.value) return "speech";
@@ -202,41 +205,113 @@ function selectCallDevice(value: string) {
 watch([deviceId, remoteKind, remoteRefresh, remoteAuthorityRevision], async ([device, kind, , revision], previous, onCleanup) => {
   const controller = new AbortController();
   onCleanup(() => controller.abort());
-  if (!previous || previous[0] !== device || previous[1] !== kind || previous[3] !== revision) {
+  function clearRows() {
     remoteSpeech.value = [];
     remoteCliProviders.value = [];
     remoteAntigravity.value = undefined;
+  }
+  if (!previous || previous[0] !== device || previous[1] !== kind || previous[3] !== revision) {
+    activeRemoteScope = undefined;
+    clearRows();
   }
   remoteCatalogErrors.value = [];
   remoteCatalogLoading.value = false;
   if (!kind) return;
   remoteCatalogLoading.value = true;
   const signal = controller.signal;
-  async function loadCatalog<T>(request: Promise<T>, apply: (value?: T) => void) {
-    try {
-      const value = await request;
-      if (!signal.aborted) apply(value);
-    } catch (error) {
-      if (controller.signal.aborted) return;
-      if (previewAccessDenied((error as { status?: number } | null)?.status)) apply(undefined);
-      remoteCatalogErrors.value.push(userFacingError(error));
-    }
+  const key = (scope: string, source: string) => ["peer-model-library-v2", scope, source];
+  function clearScope(scope: string) {
+    for (const source of ["cli", "antigravity", "speech"]) writePersistentPreview(key(scope, source), undefined);
   }
   try {
+    let scope: string | undefined;
+    let transientScopeFailure = false;
+    try {
+      scope = await readPeerModelCatalogScope(device, signal);
+    } catch (error) {
+      if (signal.aborted) return;
+      const status = (error as { status?: number } | null)?.status;
+      if (previewAccessDenied(status) || status === 409) {
+        if (activeRemoteScope) clearScope(activeRemoteScope);
+        activeRemoteScope = undefined;
+        clearRows();
+        remoteCatalogErrors.value.push(userFacingError(error));
+        return;
+      }
+      transientScopeFailure = true;
+    }
+    if (signal.aborted) return;
+    if (!transientScopeFailure && activeRemoteScope !== scope) {
+      clearRows();
+      activeRemoteScope = scope;
+      if (scope && kind === "llm") {
+        remoteCliProviders.value = readPersistentPreview<LocalCliProvider[]>(key(scope, "cli")) ?? [];
+        remoteAntigravity.value = readPersistentPreview<LocalCliProvider>(key(scope, "antigravity"));
+      }
+      if (scope && kind === "speech") remoteSpeech.value = readPersistentPreview<SpeechCatalogEntry[]>(key(scope, "speech")) ?? [];
+    }
+    async function loadCatalog<T>(
+      source: "cli" | "antigravity" | "speech",
+      read: (fetchImpl?: typeof fetch) => Promise<T>,
+      apply: (value?: T) => void,
+      preview: (value: T) => unknown,
+      temporary = (_value: T) => false
+    ) {
+      try {
+        let verified = Boolean(scope);
+        let value: T;
+        try {
+          value = await read(scope ? scopedPeerModelCatalog(device, source, scope, signal) : undefined);
+        } catch (error) {
+          // Remote Speech contracts that predate the Manager model endpoint keep the original transport.
+          const status = (error as { status?: number } | null)?.status;
+          if (!scope || (status !== 409 && (source !== "speech" || status !== 404)) || signal.aborted) throw error;
+          if (status === 409 && activeRemoteScope === scope) {
+            clearScope(scope);
+            activeRemoteScope = undefined;
+            clearRows();
+          }
+          writePersistentPreview(key(scope, source), undefined);
+          apply(undefined);
+          verified = false;
+          value = await read();
+        }
+        if (signal.aborted || (verified && activeRemoteScope !== scope)) return;
+        apply(value);
+        if (scope && verified && !temporary(value)) writePersistentPreview(key(scope, source), value === undefined ? undefined : preview(value));
+      } catch (error) {
+        if (signal.aborted) return;
+        const status = (error as { status?: number } | null)?.status;
+        if (status === 409 && scope && activeRemoteScope === scope) {
+          clearScope(scope);
+          activeRemoteScope = undefined;
+          clearRows();
+        } else if (previewAccessDenied(status)) {
+          apply(undefined);
+          if (activeRemoteScope) writePersistentPreview(key(activeRemoteScope, source), undefined);
+        }
+        remoteCatalogErrors.value.push(userFacingError(error));
+      }
+    }
     if (kind === "llm") {
       await Promise.all([
-        loadCatalog(readPeerCliProviders(device, signal), value => { remoteCliProviders.value = value ?? []; }),
-        loadCatalog(readPeerAntigravityCliProvider(device, signal), value => {
-          if (value?.catalogState && !value.models.length) return;
-          remoteAntigravity.value = value;
-        }),
+        loadCatalog("cli", fetchImpl => readPeerCliProviders(device, signal, fetchImpl),
+          value => { remoteCliProviders.value = value ?? []; }, providers => providers.map(localCliProviderPreview)),
+        loadCatalog("antigravity", fetchImpl => readPeerAntigravityCliProvider(device, signal, fetchImpl),
+          value => {
+            if (value?.catalogState && !value.models.length) return;
+            remoteAntigravity.value = value;
+          }, value => value && localCliProviderPreview(value), value => Boolean(value?.catalogState)),
       ]);
     } else {
-      await loadCatalog(speechControlClient.models({ computeDeviceId: device, signal }),
-        value => { remoteSpeech.value = value?.models ?? []; });
+      await loadCatalog("speech", fetchImpl => fetchImpl
+        ? createSpeechControlClient(fetchImpl).models({ signal })
+        : speechControlClient.models({ computeDeviceId: device, signal }),
+      value => { remoteSpeech.value = value?.models ?? []; },
+      value => value.models.filter(model => model.installed).map(({ id, name, installed, capability }) => ({ id, name, installed, capability })));
     }
   } finally {
-    if (!controller.signal.aborted) remoteCatalogLoading.value = false;
+    if (!signal.aborted) remoteCatalogLoading.value = false;
   }
 }, { immediate: true });
 const remoteProviders = computed(() => remoteAntigravity.value
@@ -394,18 +469,30 @@ function modelActionDisabled(model: SpeechManagedModel): boolean {
 }
 
 async function loadSnapshot(): Promise<void> {
-  const version = ++loadVersion;
+  if (!needsLocalSpeech.value) return;
+  if (snapshotRead) {
+    if (!queuedSnapshot) {
+      let resolve!: () => void;
+      let reject!: (error: unknown) => void;
+      const promise = new Promise<void>((done, failed) => { resolve = done; reject = failed; });
+      queuedSnapshot = { promise, resolve, reject };
+    }
+    return queuedSnapshot.promise;
+  }
+  const controller = new AbortController();
+  snapshotRead = controller;
+  const revision = snapshotRevision;
   loading.value = true;
   actionError.value = "";
   try {
-    const next = await speechModelManagementClient.snapshot();
-    if (version === loadVersion) {
+    const next = await speechModelManagementClient.snapshot(controller.signal);
+    if (!controller.signal.aborted && revision === snapshotRevision) {
       snapshot.value = next;
       speechPreview.value = next.models.filter(model => model.downloaded).map(({ lastError: _lastError, ...model }) => model);
       writePersistentPreview(speechPreviewKey, speechPreview.value);
     }
   } catch (error) {
-    if (version === loadVersion) {
+    if (!controller.signal.aborted && revision === snapshotRevision) {
       if (error instanceof SpeechModelManagementRequestError && previewAccessDenied(error.status)) {
         snapshot.value = undefined;
         speechPreview.value = undefined;
@@ -414,14 +501,26 @@ async function loadSnapshot(): Promise<void> {
       actionError.value = userFacingError(error);
     }
   } finally {
-    if (version === loadVersion) loading.value = false;
+    if (snapshotRead === controller) {
+      snapshotRead = undefined;
+      const queued = queuedSnapshot;
+      queuedSnapshot = undefined;
+      if (queued && needsLocalSpeech.value) {
+        void loadSnapshot().then(queued.resolve, queued.reject);
+      } else {
+        loading.value = false;
+        queued?.resolve();
+      }
+    }
   }
 }
 
 async function installRuntime(): Promise<void> {
   actionError.value = "";
   try {
-    snapshot.value = await speechModelManagementClient.installRuntime();
+    const next = await speechModelManagementClient.installRuntime();
+    snapshotRevision++;
+    snapshot.value = next;
   } catch (error) {
     actionError.value = userFacingError(error);
   }
@@ -432,7 +531,9 @@ async function installModel(model: SpeechManagedModel): Promise<void> {
   startingModel.value = true;
   actionError.value = "";
   try {
-    snapshot.value = await speechModelManagementClient.installModel(model.alias);
+    const next = await speechModelManagementClient.installModel(model.alias);
+    snapshotRevision++;
+    snapshot.value = next;
   } catch (error) {
     actionError.value = userFacingError(error);
   } finally {
@@ -440,21 +541,36 @@ async function installModel(model: SpeechManagedModel): Promise<void> {
   }
 }
 
-function connectEvents(): void {
-  managerEvents = managerEventSource("/api/events");
-  managerEvents.addEventListener("ready", () => void loadSnapshot());
+function connectEvents() {
+  const managerEvents = managerEventSource("/api/events");
+  let connected = false;
+  managerEvents.addEventListener("ready", () => {
+    if (connected) void loadSnapshot();
+    connected = true;
+  });
   managerEvents.addEventListener("speech_model_management_changed", () => void loadSnapshot());
+  return managerEvents;
 }
 
+const needsLocalSpeech = computed(() => settings.value || (!deviceId.value && !apiManagement.value && !callsOpen.value && isSpeechCategory.value));
+function refreshModelPage() {
+  if (needsLocalSpeech.value) void loadSnapshot();
+}
+onMounted(() => window.addEventListener(pageRefreshEvent, refreshModelPage));
+onBeforeUnmount(() => window.removeEventListener(pageRefreshEvent, refreshModelPage));
 watch(settings, enabled => { if (enabled) void loadDirectorySettings(); }, { immediate: true });
-watch(() => settings.value || (!deviceId.value && !apiManagement.value && !callsOpen.value && isSpeechCategory.value), (needsSpeech, _previous, cleanup) => {
+watch(needsLocalSpeech, (needsSpeech, _previous, cleanup) => {
   if (!needsSpeech) return;
+  const events = connectEvents();
   void loadSnapshot();
-  connectEvents();
   cleanup(() => {
-    managerEvents?.close();
-    managerEvents = null;
-    loadVersion++;
+    events.close();
+    const wasReading = snapshotRead;
+    snapshotRead = undefined;
+    wasReading?.abort();
+    queuedSnapshot?.resolve();
+    queuedSnapshot = undefined;
+    loading.value = false;
   });
 }, { immediate: true });
 </script>

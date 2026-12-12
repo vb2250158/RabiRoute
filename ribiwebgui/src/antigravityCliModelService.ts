@@ -15,8 +15,8 @@ export const cachedAntigravityCliProvider = () => snapshot
   ? snapshot.provider
   : readPersistentPreview<AntigravityCliProvider>(previewKey);
 
-export async function readPeerAntigravityCliProvider(deviceId: string, signal: AbortSignal): Promise<AntigravityCliProvider | undefined> {
-  const response = await fetch(peerManagerPath(deviceId, path), { cache: "no-store", signal });
+export async function readPeerAntigravityCliProvider(deviceId: string, signal: AbortSignal, fetchImpl = fetch): Promise<AntigravityCliProvider | undefined> {
+  const response = await fetchImpl(peerManagerPath(deviceId, path), { cache: "no-store", signal });
   if (response.status === 404) return;
   if (!response.ok) throw Object.assign(new Error(`Antigravity model discovery returned HTTP ${response.status}`), { status: response.status });
   const provider = await response.json() as AntigravityCliProvider;

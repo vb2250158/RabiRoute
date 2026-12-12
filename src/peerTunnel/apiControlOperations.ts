@@ -3,6 +3,7 @@ import type { PeerTunnelRuntime } from "./runtime.js";
 import { PEER_EVENT_LIMITS } from "./events.js";
 import { TunnelDenied } from "./security.js";
 import { hasAuthenticatedConnectionRequest } from "../manager/connectionRequestAccess.js";
+import { isPeerModelCatalog, PeerModelCatalogIdentityUnavailable } from "./modelCatalogPreview.js";
 
 const empty = { type: "object", additionalProperties: false } as const;
 const selectionSchema = { type: "object", required: ["selectedDeviceId"], properties: { selectedDeviceId: { type: "string" } }, additionalProperties: false } as const;
@@ -21,14 +22,27 @@ const peerPurposes: Record<string, [string, string[]]> = {
   "selection.update": ["选择连接的远程主机", ["切换电脑", "选择主机", "select remote computer"]],
   "identity.read": ["查询本机 Rabi 主机身份", ["设备ID", "主机身份", "peer device identity"]],
   "probe": ["检查远程主机连接与延迟", ["网络诊断", "连接测试", "主机延迟", "probe remote computers"]],
+  "model-catalog.read": ["读取已验证的远端模型目录", ["模型目录", "模型缓存", "remote model catalog"]],
   "events": ["订阅远程主机连接状态", ["连接状态通知", "主机状态", "peer status events"]]
 };
 
-export function createPeerControlOperations(owner: Pick<PeerTunnelRuntime, "assertControl" | "selected" | "select" | "directory" | "probe" | "identity" | "events">): ApiOperationDefinition[] {
+export function createPeerControlOperations(owner: Pick<PeerTunnelRuntime, "assertControl" | "selected" | "select" | "directory" | "probe" | "identity" | "events" | "modelCatalogPreview">): ApiOperationDefinition[] {
   type Description = { id: string; description: string; method: "GET" | "POST" | "PUT"; path: string; schema?: ApiSchema; body?: ApiSchema; mutation?: boolean;
     run(input: ApiOperationInput, assertCurrent: () => void): ApiOperationResult | Promise<ApiOperationResult> };
   const json = (body: unknown): ApiOperationResult => ({ status: 200, body, headers: { "cache-control": "no-store" } });
   const descriptions: Description[] = [
+    { id: "model-catalog.read", description: "Read the active remote Manager identity or its fenced model catalog. A preview scope grants no permissions.", method: "GET", path: "model-catalog", schema: { type: "object", properties: { scope: { type: ["string", "null"] }, data: true }, required: ["scope"], additionalProperties: false }, run: async input => {
+      const { searchParams } = input.url;
+      const deviceId = searchParams.get("deviceId") || "";
+      const source = searchParams.get("source");
+      const key = searchParams.get("scope");
+      const error = (status: number, reason: string) => ({ status, body: { error: reason }, headers: { "cache-control": "no-store" } });
+      if (!/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/.test(deviceId)) return error(400, "peer_model_target_invalid");
+      if (!source && !key) return json({ scope: await owner.modelCatalogPreview.scope(deviceId, input.signal) });
+      if (!source || !isPeerModelCatalog(source) || !key || !/^[a-f0-9]{64}$/.test(key)) return error(400, "peer_model_scope_invalid");
+      const reply = await owner.modelCatalogPreview.read(deviceId, source, key, input.signal);
+      return { ...reply, headers: { "cache-control": "no-store" } };
+    } },
     { id: "servers.read", description: "Read the original discovered Peer directory, selected device and current connection/RTT status.", method: "GET", path: "servers", schema: directorySchema, run: async () => json(await owner.directory()) },
     { id: "selection.read", description: "Read the persisted selected Peer device without choosing a replacement.", method: "GET", path: "selection", schema: selectionSchema, run: () => json({ selectedDeviceId: owner.selected() }) },
     { id: "identity.read", description: "Read this Peer device ID, generation and public key; never expose its private key.", method: "GET", path: "identity", schema: { type: "object", required: ["deviceId", "generation", "publicKey"], properties: {
@@ -58,7 +72,8 @@ export function createPeerControlOperations(owner: Pick<PeerTunnelRuntime, "asse
           { required: ["event", "data"], properties: { event: { const: "selection" }, data: selectionSchema } }, { required: ["comment"], properties: { comment: true } }] },
       completion: "EOF after owner stop; notifications carry no durable replay cursor.", cancellation: "Detach original listeners and timer, discard queued frames and join accepted latency callbacks before lease release." }
     } : { mediaType: "application/json", schema: item.schema },
-      ...Object.fromEntries([403, 423, 426, 502].map(status => [status, { mediaType: "application/json", schema: errorSchema }])) },
+      ...Object.fromEntries((item.id === "model-catalog.read" ? [400, 401, 403, 404, 409, 423, 426, 502, 503, 504] : [403, 423, 426, 502])
+        .map(status => [status, { mediaType: "application/json", schema: errorSchema }])) },
     effects: { mode: item.mutation ? "connection-control" : item.id === "events" ? "connection-subscription" : "connection-observation",
       description: "Original native owners retain discovery cache, connection probes, trust bootstrap and selected-target persistence. Event heartbeats only measure live-channel RTT; identity excludes the private key. No persona or feature permission is introduced." },
     recovery: { strategy: "inspect-original-connection-before-retry", description: "Re-read original selection and connection status after an uncertain change. Reconnect events by refreshing current state; do not replay business writes or silently select local execution." },
@@ -78,7 +93,9 @@ export function createPeerControlOperations(owner: Pick<PeerTunnelRuntime, "asse
     catch (error) {
       await result?.stream?.cancel(error);
       input.signal?.throwIfAborted();
-      const status = error instanceof TunnelDenied ? error.message === "manager_read_only" ? 423 : 403 : error instanceof Error && error.message === "peer_upgrade_required" ? 426 : 502;
+      const status = error instanceof TunnelDenied ? error.message === "manager_read_only" ? 423 : 403
+        : error instanceof PeerModelCatalogIdentityUnavailable ? 503
+        : error instanceof Error && error.message === "peer_upgrade_required" ? 426 : 502;
       return { status, body: { error: error instanceof TunnelDenied || status === 426 ? (error as Error).message : "Remote connection failed; check target version, connection and network." }, headers: { "cache-control": "no-store" } };
     }
   } }));

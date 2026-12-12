@@ -6,7 +6,7 @@ English | <a href="./README.md">简体中文</a>
 
 # Xiaomi Home Manager plugin
 
-Xiaomi Setup also offers an [experimental vacuum cloud map connection](../../../../docs/vacuum-cloud-map_en.md). The same provider protects the QR session and shares read-only device and raw file APIs with Agents. Version-2 decoding and map display are available, with unverified pose freshness. Coordinate navigation and robot audio are not provided yet; no background map polling is added; the page can explicitly enable5/10/30-second refresh.
+Xiaomi Setup also offers an [experimental vacuum cloud map connection](../../../../docs/vacuum-cloud-map_en.md). The same provider protects the QR session and shares read-only device and raw file APIs with Agents. Version-2 decoding and map display are available, with unverified pose freshness. Coordinate navigation and robot audio are not provided yet. The map reads on entry to the embedded view, on explicit refresh, and when returning to a page that already loaded it. Video session status refreshes on owner events and reconnect.
 
 RabiRoute's single `xiaomiHome` message endpoint. It uses the Home Assistant REST API for resource discovery and state reads, subscribes to state changes over WebSocket, and exposes typed capability actions, motion events, and a local camera artifact ledger.
 

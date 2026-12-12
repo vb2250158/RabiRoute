@@ -96,7 +96,7 @@ watch([open, reload], async ([visible], _, onCleanup) => {
         {{ t('Agent 能力支持列表') }}
       </v-btn>
     </template>
-    <v-card>
+    <v-card class="agent-capabilities-card">
       <div class="agent-capabilities-heading">
         <v-card-title id="agent-capabilities-title">{{ t('Agent 能力支持列表') }}</v-card-title>
         <v-btn icon="mdi-close" variant="text" size="small" :aria-label="t('关闭')" @click="open = false" />
@@ -104,7 +104,7 @@ watch([open, reload], async ([visible], _, onCleanup) => {
       <v-card-subtitle class="agent-capabilities-caption">
         {{ t('已启用适配器在「Agent 服务」中的功能。✓ 已接入，— 未接入。会话需连接 Agent，用量需有采集记录。') }}
       </v-card-subtitle>
-      <v-card-text>
+      <v-card-text class="agent-capabilities-content">
         <v-progress-linear v-if="loading" indeterminate color="primary" :aria-label="t('正在读取 Agent 能力')" />
         <v-alert v-else-if="failed" type="error" variant="tonal">
           {{ t('暂时无法读取 Agent 能力。') }}
@@ -201,7 +201,20 @@ watch([open, reload], async ([visible], _, onCleanup) => {
   padding-inline-end: 12px;
 }
 .agent-capabilities-caption { white-space: normal; }
-.agent-capabilities-table :deep(.v-table__wrapper) { max-height: 60dvh; }
+.agent-capabilities-card,
+.agent-capabilities-content,
+.agent-capabilities-table { min-height: 0; }
+.agent-capabilities-card.v-card {
+  max-height: 100%;
+  overflow: hidden;
+}
+.agent-capabilities-content {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.agent-capabilities-table { max-height: 60dvh; }
+.agent-capabilities-table :deep(.v-table__wrapper) { overscroll-behavior: contain; }
 .agent-capabilities-table th,
 .agent-capabilities-table td { white-space: nowrap; }
 .agent-capabilities-table th:not(:first-child),

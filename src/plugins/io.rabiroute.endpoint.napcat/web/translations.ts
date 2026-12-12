@@ -1,5 +1,13 @@
 export const pluginTranslations = {
   "en": {
+    "检查登录状态": "Check sign-in status",
+    "检查验证结果": "Check verification result",
+    "在手机 QQ 确认后，检查验证结果。": "After confirming in QQ on your phone, check the verification result.",
+    "请在手机 QQ 上确认，再检查验证结果。": "Confirm in QQ on your phone, then check the verification result.",
+    "登录结果待确认，请检查登录状态。": "The sign-in result is unconfirmed. Check sign-in status.",
+    "验证状态读取失败，可以重新检查或获取二维码。": "Could not check verification. Check again or get a new QR code.",
+    "读取 QQ 登录状态超时，请稍后刷新状态。": "Checking QQ sign-in timed out. Refresh the status again later.",
+    "NapCat 未返回登录结果，请检查当前状态。": "NapCat did not return a sign-in result. Check the current status.",
     "正在读取 QQ 登录状态…": "Checking QQ sign-in status…",
     "读取 QQ 登录状态超时，正在继续检查；你可以关闭窗口稍后查看。": "Checking QQ sign-in timed out. Checks will continue; you can close this window and return later.",
     "QQ 登录失败，请在手机 QQ 查看登录提示后重试。": "QQ sign-in failed. Check the sign-in instructions in QQ on your phone, then retry.",
@@ -120,6 +128,14 @@ export const pluginTranslations = {
     "NapCat 进程归属管理尚未就绪，不能停止实例。": "NapCat process ownership is not ready. The instance cannot be stopped."
   },
   "ja": {
+    "检查登录状态": "ログイン状態を確認",
+    "检查验证结果": "認証結果を確認",
+    "在手机 QQ 确认后，检查验证结果。": "スマートフォンの QQ で確認してから認証結果を確認してください。",
+    "请在手机 QQ 上确认，再检查验证结果。": "スマートフォンの QQ で確認してから認証結果を確認してください。",
+    "登录结果待确认，请检查登录状态。": "ログイン結果は未確定です。ログイン状態を確認してください。",
+    "验证状态读取失败，可以重新检查或获取二维码。": "認証状態を確認できませんでした。再確認するか、QR コードを再取得してください。",
+    "读取 QQ 登录状态超时，请稍后刷新状态。": "QQ のログイン状態を確認できませんでした。しばらくしてから更新してください。",
+    "NapCat 未返回登录结果，请检查当前状态。": "NapCat がログイン結果を返しませんでした。現在の状態を確認してください。",
     "账号密码": "アカウントとパスワード",
     "等待监听就绪": "リスナーの準備を待っています",
     "0 表示自动分配，监听就绪后显示实际地址。": "0 は自動割り当てです。リスナーの準備ができると実際のアドレスが表示されます。",

@@ -853,6 +853,19 @@ test("WebGUI requests a bounded page for only the visible memory category", asyn
   assert.equal(requestUrl.searchParams.get("query"), "掉线");
 });
 
+test("memory page cancellation reaches its owning HTTP request", async t => {
+  const owner = new AbortController();
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    assert.match(String(input), /^\/api\/roles\/Rabi\/memory\?kind=recent/);
+    assert.ok(init?.signal);
+    owner.abort();
+    assert.equal(init.signal.aborted, true);
+    init.signal.throwIfAborted();
+    throw new Error("Expected request to be aborted");
+  });
+  await assert.rejects(loadRoleMemoryPage("Rabi", "recent", "", 24, "", owner.signal), { name: "AbortError" });
+});
+
 test("WebGUI can load memory tab counts without loading memory cards", async () => {
   const originalFetch = globalThis.fetch;
   const requests: string[] = [];
