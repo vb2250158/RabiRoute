@@ -186,9 +186,10 @@
         "0.1.30",
         "0.1.31",
         "0.1.32",
-        "0.1.33"
+        "0.1.33",
+        "0.1.34"
       ],
-      "toVersion": "0.1.34"
+      "toVersion": "0.1.35"
     },
     {
       "packageId": "io.rabiroute.agent.grok-bot",
@@ -243,9 +244,10 @@
         "0.1.21",
         "0.1.22",
         "0.1.23",
-        "0.1.24"
+        "0.1.24",
+        "0.1.25"
       ],
-      "toVersion": "0.1.25"
+      "toVersion": "0.1.26"
     },
     {
       "packageId": "io.rabiroute.endpoint.feishu",

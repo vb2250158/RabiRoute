@@ -361,7 +361,7 @@
     {
       "id": "agent:dsh",
       "package": "io.rabiroute.agent.dsh",
-      "version": "0.1.34",
+      "version": "0.1.35",
       "enabled": true,
       "config": {},
       "grants": []
@@ -369,7 +369,7 @@
     {
       "id": "agent:workbuddy",
       "package": "io.rabiroute.agent.workbuddy",
-      "version": "0.1.25",
+      "version": "0.1.26",
       "enabled": true,
       "config": {},
       "grants": []

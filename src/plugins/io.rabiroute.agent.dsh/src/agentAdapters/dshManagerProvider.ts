@@ -16,9 +16,10 @@ import type { AgentManagerDescriptor } from '@rabiroute/host-api/manager/agentMa
 import type http from 'node:http';
 export function createManager(options: AgentManagerImplementationOptions, descriptor: AgentManagerDescriptor, signal: AbortSignal): AgentOwnedManager {
   const recovery = new DshOwnerRecovery();
-  // 安装与升级都会走到这里：把 Rabi 技能自动投影到本端技能目录。失败只记录，不影响适配器可用。
-  if (!options.host.readOnly()) void autoSyncRabiSkills({ type: 'dsh', packageRoot: options.host.packageRoot, targetRoot: dshSkillDirectory(), signal });
   return {
+    start() {
+      if (!options.host.readOnly()) void autoSyncRabiSkills({ type: 'dsh', packageRoot: options.host.packageRoot, targetRoot: dshSkillDirectory(), signal });
+    },
     operations: {
       "binding.lookup": (payload, invocation) => recovery.lookup(payload, {
         assertAuthorized: invocation?.assertCurrent,

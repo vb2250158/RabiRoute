@@ -34,13 +34,14 @@ function observeWorkbuddyDelivery(
 }
 
 export function createManager(options: AgentManagerImplementationOptions, descriptor: AgentManagerDescriptor, signal: AbortSignal): AgentOwnedManager {
-  // 安装与升级都会走到这里：把 Rabi 技能自动投影到本端技能目录。失败只记录，不影响适配器可用。
-  if (!options.host.readOnly()) void autoSyncRabiSkills({ type: 'workbuddy', packageRoot: options.host.packageRoot, targetRoot: workbuddySkillDirectory(), signal });
   const ensureDesktopReady = createWorkbuddyDesktopBootstrap({
     scannerEntry: options.scannerEntry,
     applicationRoot: options.host.packageRoot
   });
   return {
+    start() {
+      if (!options.host.readOnly()) void autoSyncRabiSkills({ type: 'workbuddy', packageRoot: options.host.packageRoot, targetRoot: workbuddySkillDirectory(), signal });
+    },
     operations: {
       "threads.list": (payload: Parameters<typeof threads.listWorkbuddyThreads>[0]) => threads.listWorkbuddyThreads(payload),
       "threads.read": ({ threadId }: { threadId: string }) => threads.readWorkbuddyThread(threadId),

@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.212 - 2026-12-13
 
+- DSH (io.rabiroute.agent.dsh 0.1.35) and WorkBuddy (io.rabiroute.agent.workbuddy 0.1.26) schedule skill sync after publication. Candidate preparation and rollback before publication leave the skill directories unchanged.
+
 - Workbench (`io.rabiroute.manager.video` 0.2.221) audio cards synthesize upstream text or segmented files locally, reuse valid clips and pass a WAV and measured segment timeline downstream. Workflow audio only loads local models and shows the bound voice. Empty text cards display their configured API, CLI or session mode.
 
 - Agent endpoint plugins project Rabi skills into their own skill directory during startup, so installing or upgrading needs no manual sync. Codex (`io.rabiroute.agent.codex` 0.1.60), DSH (`io.rabiroute.agent.dsh` 0.1.34) and WorkBuddy (`io.rabiroute.agent.workbuddy` 0.1.25) trigger it themselves, exposed through the adapter catalog (`io.rabiroute.manager.agent-adapter-catalog` 0.1.8) as `skills.sync` and `skills.inspect`. A failed install records the error and startup continues; `RABI_AGENT_SKILLS=off` disables automatic sync.
