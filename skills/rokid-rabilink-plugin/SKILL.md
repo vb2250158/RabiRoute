@@ -9,7 +9,7 @@ Use this skill for Rokid/Rizon/Lingzhu platform integration with RabiLink.
 
 ## 新版 AIUI 的适用规范
 
-下文的导入格式与两工具轮询流程适用于 Rizon / 灵珠的任务通道。新版 `apps/rabilink-aiui` 是使用乐奇配置模型的独立设备 Agent，采用[通用接口传输](../../apps/rabilink-aiui/docs/generic-api-transport.md)与[设备 Agent 合同](../../docs/device-agent-adapter.md)，不沿用两工具模式或旧 Relay 业务配置。
+下文的导入格式与两工具轮询流程适用于 Rizon / 灵珠的任务通道。新版 `apps/rabilink-aiui` 是使用乐奇配置模型的独立设备 Agent，采用[通用接口传输](https://github.com/vb2250158/RabiRoute/blob/main/apps/rabilink-aiui/docs/generic-api-transport.md)与[设备 Agent 合同](../../docs/device-agent-adapter.md)，不沿用两工具模式或旧 Relay 业务配置。
 
 AIUI 绑定角色用于指引、Skill、聊天记录和默认来源 PC；未绑定也可以调用接口。已启用并鉴权的 Agent 使用全部当前及未来公共 Manager API，工作区、角色与 Route 绑定不提供接口授权。Relay 只负责连接、鉴权和通用中转，状态由明确选择的 PC 保存；新增接口不修改 Relay。
 

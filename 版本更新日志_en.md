@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.214 - 2026-12-13
 
+- Bundled skills can sync to each Agent after installation. References to source-only resources link to the project repository, while local links still resolve inside the package.
+
 - NapCat / OneBot (`io.rabiroute.endpoint.napcat` 0.1.40) lets one Route bind several QQ instances, so multiple accounts can stay signed in under the same endpoint policy, logs and Agent. Each instance keeps its own identity, OneBot HTTP origin, RabiRoute WS port, NapCat working directory and login state. Duplicate instance ids are rejected on save, as is two instances sharing one NapCat directory.
 
 - The endpoint card now shows status and sign-in controls per account and adds an "Add QQ" action. Adding an account appends an instance instead of replacing the signed-in one, and a second QQ no longer needs a new Route. Each instance keeps its own enable and auto-login settings, so a disabled account stays configured and can be re-enabled without another sign-in.
