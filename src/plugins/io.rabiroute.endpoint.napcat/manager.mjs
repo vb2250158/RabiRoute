@@ -162,6 +162,7 @@ export const activate = definePlugin({ async activate(context) {
       loginPanel: body => run(() => implementation.readNapcatLoginPanel(controlContext, body)),
       loginAction: body => run(() => implementation.runNapcatLoginAction(controlContext, body)),
       configureOneBot: body => run(() => implementation.configureNapcatOneBot(controlContext, body)),
+      pool: () => owner.poolAccounts(),
       launch: body => run(() => implementation.launchNapcatInstance(controlContext, body)),
       restart: body => run(() => implementation.restartNapcatInstance(controlContext, body))
     });

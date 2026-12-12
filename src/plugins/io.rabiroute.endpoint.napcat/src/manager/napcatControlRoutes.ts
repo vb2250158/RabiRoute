@@ -14,6 +14,8 @@ export type NapcatControlRoutesContext = {
   loginPanel: (request: NapcatLoginPanelRequest) => MaybePromise<NapcatControlResult>;
   loginAction: (request: NapcatLoginActionRequest) => MaybePromise<NapcatControlResult>;
   configureOneBot: (request: NapcatHealthRequest) => MaybePromise<NapcatControlResult>;
+  /** Read-only projection of the Manager-wide account pool; absent on older owners. */
+  pool?: () => MaybePromise<ReadonlyArray<Record<string, unknown>>>;
   add: (request: NapcatAddRequest) => MaybePromise<NapcatControlResult>;
   launch: (request: NapcatLaunchRequest) => MaybePromise<NapcatControlResult>;
   restart: (request: NapcatLaunchRequest) => MaybePromise<NapcatControlResult>;
@@ -30,8 +32,7 @@ const nativeInput = (fields: readonly string[]): ApiSchema => ({
 const bindingFields = ["gatewayId", "instanceId"];
 const launchFields = [...bindingFields, "forceRestart", "visible"];
 const healthFields = [...bindingFields, "httpUrl", "webuiUrl", "accessToken", "webuiToken", "gatewayPort", "readWebuiLoginInfo", "inspectProcesses", "requireWsConnection", "botUserId", "botNickname"];
-type Action = { suffix: string; key: keyof Omit<NapcatControlRoutesContext, "assertCurrent">; fields: readonly string[]; status: "always" | "not-false" | "truthy"; noStore?: boolean; description: string };
-const actions: readonly Action[] = [
+type Action = { suffix: string; key: keyof Omit<NapcatControlRoutesContext, "assertCurrent" | "pool">; fields: readonly string[]; status: "always" | "not-false" | "truthy"; noStore?: boolean; description: string };const actions: readonly Action[] = [
   { suffix: "repair-all", key: "repairAll", fields: [], status: "always", description: "Repair all configured native NapCat instances; ignore every request body without decoding it." },
   { suffix: "ensure-ready", key: "ensureReady", fields: [...launchFields, "requireWsConnection"], status: "always", description: "Ask the bound native NapCat owner to ensure readiness, retaining binding locks and supervisor rules." },
   { suffix: "health", key: "health", fields: healthFields, status: "always", description: "Inspect native NapCat health; inspection may contact the configured HTTP/WebUI endpoints and inspect processes." },
@@ -46,7 +47,30 @@ const actions: readonly Action[] = [
 
 /** Routing, discovery and decoding share these definitions; native owners retain all business actions. */
 export function createNapcatControlOperations(context: NapcatControlRoutesContext): readonly ApiOperationDefinition[] {
-  return actions.map(action => {
+  const poolContract: ApiOperationDefinition["contract"] = {
+    operationId: "manager.napcat.pool.list", contractVersion: "1.0.0", method: "GET",
+    pathTemplate: "/api/message/napcat-pool", exposure: "public", transport: "http",
+    description: "List the QQ accounts the Manager-wide NapCat pool knows about. Credentials and login state are not included.",
+    request: { path: empty, query: ignored, headers: ignored, body: { kind: "none" } },
+    responses: { "200": { mediaType: "application/json", schema: { type: "object", additionalProperties: true } }, "400": { mediaType: "application/json", schema: errorSchema } },
+    effects: { mode: "read", description: "Reads the local pool file. It does not start, stop, sign in or contact any NapCat instance." },
+    recovery: { strategy: "repeatable-read", description: "Repeat the read; the pool is append-or-replace by instance id." },
+    validators: [{ id: "native-napcat-owner", description: "The native owner supplies the projection and omits credentials." }]
+  };
+  const poolOperation: ApiOperationDefinition = {
+    contract: poolContract,
+    prepare: () => async () => {
+      try {
+        context.assertCurrent?.();
+        if (!context.pool) return { status: 503, body: { ok: false as const, message: "NapCat 实例池在本版本不可用。" } };
+        return { status: 200, body: { ok: true, accounts: await context.pool() } };
+      } catch (error) {
+        return { status: 400, body: { ok: false as const, message: error instanceof Error ? error.message : String(error) } };
+      }
+    },
+    handler: async () => ({ status: 503, body: { ok: false as const, message: "NapCat pool is unavailable." } })
+  };
+  return [poolOperation, ...actions.map((action): ApiOperationDefinition => {
     const headers = action.noStore ? { "cache-control": "no-store" } : undefined;
     const execute = async (input: ApiOperationInput) => {
       try {
@@ -68,5 +92,5 @@ export function createNapcatControlOperations(context: NapcatControlRoutesContex
       recovery: { strategy: "inspect-native-state-no-replay", receiptPath: "/api/message/napcat-health", description: "No request-level idempotency or operation receipt exists. After an uncertain mutation, inspect the original bound instance and configuration; do not automatically replay login, add, remove, repair or process actions. Plugin retirement stops admission and joins supervisor and real in-flight actions; bound processes survive Manager handover." },
       validators: [{ id: "native-napcat-owner", description: "Native request validation and response truthiness are retained, including NapcatLifecycleError.state, no-store login responses, ignored repair-all bytes and existing unbounded JSON input. Authenticated remote connections need no additional feature grant." }]
     }, prepare: () => { context.assertCurrent?.(); return execute; }, handler: execute };
-  });
+  })];
 }

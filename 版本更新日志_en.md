@@ -8,6 +8,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- NapCat (`io.rabiroute.endpoint.napcat` 0.1.40) moves QQ accounts into a Manager-wide pool at `data/endpoints/napcat/instances.json`. Each account's OneBot/WebUI origins, credentials, launcher, working directory and bound QQ are stored once and authoritatively, so an account can sign in before anyone decides which Route consumes it, independent of Route bindings and personas. Accounts still written inside a Route are adopted into the pool during startup without overwriting entries already edited there.
+
+- Routes keep a full mirror of each account plus the fields they own (enable, auto-login, WS port), so process records, port recovery and older readers never depend on the pool; reads resolve through the pool, one edited account applies to every Route that binds it, and an account that is currently signed in is never rewritten. A new read-only `GET /api/message/napcat-pool` lists pooled accounts without credentials, and the endpoint card shows that pool summary.
+
 - The WebGUI removes 113 unreferenced documentation-page rules from the global stylesheet, and the shell connection pulse, skeleton shimmer and account panel now read the theme motion tokens.
 
 - Fixes referenced but undefined style tokens: device link, computer control, role chat, shortcuts, control types and the voice caption overlay now use defined theme tokens (io.rabiroute.manager.core 0.1.175, io.rabiroute.manager.persona 0.1.145, io.rabiroute.manager.voice-assistant 1.1.97).

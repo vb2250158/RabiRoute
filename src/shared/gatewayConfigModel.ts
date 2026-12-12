@@ -1536,6 +1536,51 @@ export function normalizeNapCatInstances(definition: GatewayDefinition): NapCatI
   return instances;
 }
 
+/**
+ * Overlay Manager-wide pool facts onto one Route's bindings.
+ *
+ * The pool owns connection facts (OneBot/WebUI origin, tokens, launcher, working
+ * directory, bound QQ); the Route owns its binding (id, enabled, auto-login and
+ * the Route-owned WS port) plus a full mirror of those facts. Merging keeps
+ * `gatewayId + instanceId` as the identity, so process records, WebSocket leases
+ * and login state remain addressable, while one account edited in the pool is
+ * picked up by every Route that binds it.
+ *
+ * A binding with no pool entry keeps its inline fields, so an installation that
+ * has not been migrated yet behaves exactly as before.
+ */
+export function mergeNapCatInstancesWithPool(
+  definition: GatewayDefinition,
+  pool: readonly Partial<NapCatInstanceDefinition>[] | undefined
+): NapCatInstanceDefinition[] {
+  const bindings = normalizeNapCatInstances(definition);
+  if (!pool || pool.length === 0) return bindings;
+  const byId = new Map<string, Partial<NapCatInstanceDefinition>>();
+  for (const entry of pool) {
+    const id = sanitizeInstanceId(entry.id, "");
+    if (id) byId.set(id, entry);
+  }
+  if (byId.size === 0) return bindings;
+  return bindings.map((binding) => {
+    const shared = byId.get(binding.id);
+    if (!shared) return binding;
+    // Pool facts win for connection fields; Route-owned fields stay as bound.
+    return {
+      ...binding,
+      name: binding.name && binding.name !== binding.id ? binding.name : (shared.name ?? binding.name),
+      httpUrl: shared.httpUrl?.trim() || binding.httpUrl,
+      webuiUrl: shared.webuiUrl?.trim() || binding.webuiUrl,
+      accessToken: shared.accessToken ?? binding.accessToken,
+      webuiToken: shared.webuiToken ?? binding.webuiToken,
+      launchCommand: shared.launchCommand?.trim() || binding.launchCommand,
+      workingDir: shared.workingDir?.trim() || binding.workingDir,
+      botUserId: binding.botUserId ?? shared.botUserId,
+      botNickname: binding.botNickname ?? shared.botNickname
+    };
+  });
+}
+
+
 export function resolvePrimaryNapCatInstance(
   definition: GatewayDefinition,
   instances: NapCatInstanceDefinition[] = normalizeNapCatInstances(definition)
