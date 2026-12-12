@@ -281,7 +281,7 @@
     {
       "id": "endpoint:weixin",
       "package": "io.rabiroute.endpoint.weixin",
-      "version": "0.1.10",
+      "version": "0.1.11",
       "enabled": true,
       "config": {},
       "grants": []

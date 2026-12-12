@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, onScopeDispose, ref, shallowRef, watch } from "vue";
+import { managerEventSource } from "../../../../../ribiwebgui/src/managerApi";
 import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
 import { useGatewayStore } from "../../../../../ribiwebgui/src/stores/gatewayStore";
 import type { MessageEndpointCardContext } from "../../../../../ribiwebgui/src/messageEndpoints/messageEndpointCardContext";
@@ -9,7 +10,15 @@ const store = useGatewayStore();
 const routeId = computed(() => props.context?.routeId ?? store.selectedGateway?.id);
 const active = computed(() => props.context?.active !== false);
 const loginRequested = computed(() => props.context?.loginRequested === true);
-const state = computed(() => store.selectedRuntime.gatewayStatus?.messageAdapters?.weixin);
+type LoginState = { loginRequired?: boolean; loggedIn?: boolean; credentialsRetained?: boolean; qrCodeDataUrl?: string;
+  qrStatus?: string; loginAttemptId?: string; lastError?: string };
+const live = shallowRef<{ routeId: string; state: LoginState | null }>();
+const state = computed<LoginState | null | undefined>(() => {
+  const id = routeId.value;
+  if (!id) return;
+  if (live.value?.routeId === id) return live.value.state;
+  return store.runtimeFor(id).gatewayStatus?.messageAdapters?.weixin;
+});
 const qr = computed<string | undefined>(() => state.value?.qrCodeDataUrl || undefined);
 const status = computed<string>(() => state.value?.qrStatus || "");
 const needsPin = computed(() => status.value.includes("need_verifycode") && !!state.value?.loginAttemptId);
@@ -19,6 +28,26 @@ const error = ref("");
 const mode = ref<"owner" | "other">("owner");
 const pin = ref("");
 const pending = ref<"login" | "logout">();
+let operationRevision = 0;
+let pendingDeadline: ReturnType<typeof setTimeout> | undefined;
+let previousState: LoginState | null | undefined;
+let openLoginRequested = false;
+
+function finishPending() {
+  clearTimeout(pendingDeadline);
+  pendingDeadline = undefined;
+  previousState = undefined;
+  pending.value = undefined;
+}
+
+function awaitReadback(action: "login" | "logout") {
+  previousState = state.value;
+  pending.value = action;
+  pendingDeadline = setTimeout(() => {
+    error.value = action === "login" ? "暂未获取二维码，请重试。" : "暂未确认退出登录。";
+    finishPending();
+  }, 30_000);
+}
 const qrHint = computed(() => {
   if (needsPin.value) return "输入手机微信显示的验证码";
   if (status.value === "real_name_required") return "用本人微信扫码完成实名授权";
@@ -29,51 +58,91 @@ const qrHint = computed(() => {
 });
 
 watch(routeId, () => {
+  operationRevision++;
+  busy.value = false;
   error.value = "";
   mode.value = "owner";
   pin.value = "";
-  pending.value = undefined;
+  finishPending();
 });
 
-watch([routeId, active, loginRequested], async ([id, visible, requested], _, cleanup) => {
-  if (!id || !visible || !requested) return;
-  let current = true;
-  cleanup(() => { current = false; });
-  await store.ensureDiagnostics(true);
-  if (current && !authorized.value && !qr.value && !pending.value) {
+function startRequestedLogin() {
+  if (!openLoginRequested || live.value?.routeId !== routeId.value) return;
+  openLoginRequested = false;
+  if (!authorized.value && !qr.value && !pending.value) {
     mode.value = "owner";
-    await request("login");
+    void request("login");
   }
+}
+
+watch([routeId, active, loginRequested], ([id, visible, requested]) => {
+  openLoginRequested = Boolean(id && visible && requested);
+  startRequestedLogin();
 }, { immediate: true });
 
-watch([routeId, active, pending, qr], ([id, visible], _, cleanup) => {
+watch([routeId, active], ([id, visible], _, cleanup) => {
   if (!id || !visible) return;
-  let stopped = false;
-  let timer: ReturnType<typeof setTimeout>;
-  const startedAt = Date.now();
-  async function refresh() {
-    await store.ensureDiagnostics(true);
-    if (stopped) return;
-    if (pending.value) {
-      if ((pending.value === "login" && (qr.value || authorized.value))
-        || (pending.value === "logout" && !authorized.value && state.value?.loginRequired)) {
-        pending.value = undefined;
-      } else if (Date.now() - startedAt >= 30_000) {
-        error.value = pending.value === "login" ? "暂未获取二维码，请重试。" : "暂未确认退出登录。";
-        pending.value = undefined;
-      }
-    }
-    if (pending.value || qr.value) timer = setTimeout(refresh, 2500);
+  let source: EventSource | undefined;
+  function close() {
+    source?.close();
+    source = undefined;
   }
-  void refresh();
-  cleanup(() => { stopped = true; clearTimeout(timer); });
+  function visibilityChanged() {
+    if (document.hidden) { close(); return; }
+    if (source) return;
+    const stream = source = managerEventSource(`/api/message/weixin/routes/${encodeURIComponent(id!)}/login/events`);
+    stream.addEventListener("weixin_login_status", ({ data }: MessageEvent<string>) => {
+      if (source !== stream || routeId.value !== id) return;
+      try {
+        const result = JSON.parse(data) as { routeId: string; state: LoginState | null };
+        if (result.routeId === id) {
+          live.value = result;
+          startRequestedLogin();
+        }
+      } catch { /* Ignore malformed observations, preserving the last real state. */ }
+    });
+    stream.addEventListener("error", () => {
+      if (source !== stream || stream.readyState !== stream.CLOSED) return;
+      close();
+      live.value = { routeId: id!, state: null };
+      openLoginRequested = false;
+      finishPending();
+      error.value = "微信登录状态连接暂不可用，请重新打开设置。";
+    });
+  }
+  document.addEventListener("visibilitychange", visibilityChanged);
+  visibilityChanged();
+  cleanup(() => {
+    close();
+    document.removeEventListener("visibilitychange", visibilityChanged);
+  });
 }, { immediate: true });
+
+watch(state, value => {
+  if (!pending.value || !value) return;
+  if (pending.value === "login") {
+    const newChallenge = value.qrCodeDataUrl && (value.qrCodeDataUrl !== previousState?.qrCodeDataUrl
+      || value.loginAttemptId !== previousState?.loginAttemptId);
+    const endedWithoutChallenge = value.qrStatus !== previousState?.qrStatus &&
+      ["expired", "real_name_failed", "binded_redirect"].includes(value.qrStatus ?? "") && !value.qrCodeDataUrl;
+    if (newChallenge || authorized.value || endedWithoutChallenge) {
+      if (endedWithoutChallenge && value.qrStatus !== "expired") error.value = value.lastError || "微信绑定未完成，请重试。";
+      finishPending();
+    }
+  } else if (!authorized.value && value.loginRequired) {
+    finishPending();
+  }
+});
+
+onScopeDispose(finishPending);
 
 async function request(action: "login" | "pin" | "logout"): Promise<void> {
   const id = routeId.value;
   if (!id || busy.value || pending.value) return;
+  const revision = ++operationRevision;
   busy.value = true;
   error.value = "";
+  if (action !== "pin") awaitReadback(action);
   try {
     const body = action === "login" ? { mode: mode.value }
       : action === "pin" ? { pin: pin.value.trim(), attemptId: state.value?.loginAttemptId } : {};
@@ -82,13 +151,15 @@ async function request(action: "login" | "pin" | "logout"): Promise<void> {
     });
     const result = await response.json().catch(() => ({})) as { message?: string };
     if (!response.ok) throw new Error(result.message || `HTTP ${response.status}`);
-    if (routeId.value !== id) return;
+    if (operationRevision !== revision) return;
     pin.value = "";
-    if (action !== "pin") pending.value = action;
   } catch (cause) {
-    if (routeId.value === id) error.value = userFacingError(cause);
+    if (operationRevision === revision) {
+      finishPending();
+      error.value = userFacingError(cause);
+    }
   } finally {
-    busy.value = false;
+    if (operationRevision === revision) busy.value = false;
   }
 }
 </script>

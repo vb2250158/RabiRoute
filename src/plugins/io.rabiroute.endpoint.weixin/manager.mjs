@@ -1,5 +1,6 @@
 import { createImplementation as createEgress, hostModules as egressModules } from "./egress-runtime.mjs";
 import { definePlugin, ownMessageEndpointEgress, ownMessageEndpointScan } from "@rabiroute/plugin-sdk";
+import { weixinLoginEvents } from "./login-events.mjs";
 
 const empty = { type: "object", additionalProperties: false };
 const string = { type: "string", minLength: 1, maxLength: 256 };
@@ -60,7 +61,8 @@ export const activate = definePlugin({ async activate(context) {
   ownMessageEndpointEgress(context, { type: "weixin", operations: egress });
   context.effects.add(async () => {
     const registration = await host.manager.routes.registerOperationsAsync(context.identity.instanceId,
-      sessionOperations(host.manager, egress, context.lifecycle.signal), context.lifecycle.signal);
+      [...sessionOperations(host.manager, egress, context.lifecycle.signal),
+        weixinLoginEvents(host.manager, context.lifecycle.signal)], context.lifecycle.signal);
     return () => registration.dispose();
   }, "Weixin robot operations");
   ownMessageEndpointScan(context, { type: "weixin", label: "微信机器人", maturity: "experimental", mode: "immediate", async scan() {

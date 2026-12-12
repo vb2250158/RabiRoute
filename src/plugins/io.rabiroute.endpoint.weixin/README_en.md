@@ -4,6 +4,8 @@
 
 Open **Route → Message endpoints → WeChat Bot** and choose **Connect** to show the QR code. Confirm on your phone. The gear opens settings for this channel. To invite someone else, choose the invitation action and follow the identity or PIN prompt on the phone. Sign out from the same card.
 
+The card shows the last known state for that Route, then receives QR, PIN, and authorization updates. It reads the current state again when you return to the page.
+
 The Tencent iLink integration receives text, quotes, images, voice and transcripts, files, and video. The Route decides which messages to deliver to an Agent. Use `agent.send` for text, images, files, and native MP4 video, or find `manager.weixin.typing` to set or clear typing status.
 
 Tencent's official client provides direct conversations and sends images, video, and files. See the [Tencent iLink protocol](https://github.com/Tencent/openclaw-weixin/blob/main/docs/protocol.md).

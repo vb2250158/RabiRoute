@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.209 - 2026-12-12
 
+- The Weixin connector (io.rabiroute.endpoint.weixin 0.1.11) streams QR, verification, authorization and sign-out changes for the current Route. Closing the card stops the subscription, and reopening reads the current state.
+
 - Model Services (io.rabiroute.manager.core 0.1.168) caches speech events and Antigravity CLI models, keeping content visible during temporary refresh failures. io.rabiroute.manager.speech 0.1.21 includes the speech event cache sources and documentation. io.rabiroute.manager.performance 0.1.12 cancels hidden reads and resumes without losing unsaved settings.
 
 - Agent Usage Statistics (io.rabiroute.manager.agent-usage 0.1.7) shows cached totals on entry and updates each computer as collection completes. Revoked access clears the affected preview. Older computers retain their existing query path.
