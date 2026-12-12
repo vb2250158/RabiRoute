@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { deliveryRecordOwnerId, readDeliveryComputers, readDeliveryRecord, readDeliveryRecords, recoverDeliveryRecord } from "../../src/plugins/io.rabiroute.manager.diagnostics/web/deliveries/deliveryRecordClient";
+import { DeliveryRecordReadError, deliveryRecordOwnerId, readDeliveryComputers, readDeliveryRecord, readDeliveryRecords, recoverDeliveryRecord } from "../../src/plugins/io.rabiroute.manager.diagnostics/web/deliveries/deliveryRecordClient";
 import { deliveryRecordCopy, deliveryStateLabels } from "../../src/plugins/io.rabiroute.manager.diagnostics/web/deliveries/deliveryRecordCopy";
 import { deliveryComputerOptions, deliveryEndpointLabel, deliveryStatePresentation, deliveryTimeLabel } from "../../src/plugins/io.rabiroute.manager.diagnostics/web/deliveries/deliveryRecordPresentation";
 import * as presentation from "../../src/plugins/io.rabiroute.manager.diagnostics/web/deliveries/deliveryRecordPresentation";
+import * as preview from "../../src/plugins/io.rabiroute.manager.diagnostics/web/deliveries/deliveryRecordPreview";
+import type { AgentDeliveryRecordPage } from "../../src/shared/agentDeliveryRecord";
 import fs from "node:fs";
 import vm from "node:vm";
 import { compileScript, parse } from "@vue/compiler-sfc";
@@ -47,31 +49,109 @@ test("recovery errors and readback failures never retry the mutation", async () 
   await assert.rejects(recoverDeliveryRecord("original", "cancel", controller.signal, async () => { throw new Error("must not send"); }), { name: "AbortError" });
 });
 
-function recoveryPage(recover: (...args: any[]) => Promise<any>, read?: (...args: any[]) => Promise<any>) {
+function recoveryPage(recover: (...args: any[]) => Promise<any>, read?: (...args: any[]) => Promise<any>,
+  options: { list?: typeof readDeliveryRecords; cache?: Map<string, unknown> } = {}) {
   const source = fs.readFileSync(new URL("../../src/plugins/io.rabiroute.manager.diagnostics/web/pages/DeliveryRecordsPage.vue", import.meta.url), "utf8");
   const script = compileScript(parse(source).descriptor, { id: "delivery-recovery" });
   const compiled = ts.transpileModule(script.content, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } });
   const output = { exports: {} as any };
   const route = vue.reactive({ query: { nodeId: "node-original" } });
   const record = { id: "original", deliveryId: "original", state: "awaiting_confirmation", source: {}, target: {}, ownerScope: "node" };
-  vm.runInNewContext(compiled.outputText, { module: output, exports: output.exports, console, Error, AbortController, fetch,
+  const cache = options.cache ?? new Map();
+  const document = Object.assign(new EventTarget(), { hidden: false });
+  const streams: Array<EventTarget & { closed: boolean }> = [];
+  let mount = () => {};
+  let unmount = () => {};
+  vm.runInNewContext(compiled.outputText, { module: output, exports: output.exports, console, Error, AbortController, document, fetch,
     require(name: string) {
-      if (name === "vue") return { ...vue, onMounted() {}, onBeforeUnmount() {} };
+      if (name === "vue") return { ...vue, onMounted(callback: () => void) { mount = callback; },
+        onBeforeUnmount(callback: () => void) { unmount = callback; }, onActivated() {}, onDeactivated() {} };
       if (name === "vue-router") return { useRoute: () => route, useRouter: () => ({ replace() {} }) };
       if (name === "../../../../../ribiwebgui/src/i18n/index") return { useI18n: () => ({ locale: vue.ref("zh-CN") }) };
       if (name === "../../../../../ribiwebgui/src/userFacingError") return { userFacingError: (error: Error) => error.message };
+      if (name.endsWith("/managerApi")) return { managerEventSource: () => {
+        const source = Object.assign(new EventTarget(), { closed: false, close() { source.closed = true; } });
+        streams.push(source);
+        return source;
+      } };
+      if (name.endsWith("/readPreviewCache")) return {
+        previewAccessDenied: (status: number) => [401, 403, 404].includes(status),
+        readPersistentPreview: (key: readonly string[]) => cache.get(JSON.stringify(key)),
+        writePersistentPreview: (key: readonly string[], value: unknown) => {
+          if (value === undefined) cache.delete(JSON.stringify(key));
+          else cache.set(JSON.stringify(key), value);
+        }
+      };
       if (name === "../deliveries/deliveryRecordCopy") return { deliveryRecordCopy, deliveryStateLabels };
       if (name === "../deliveries/deliveryRecordPresentation") return presentation;
+      if (name === "../deliveries/deliveryRecordPreview") return preview;
       if (name === "../deliveries/deliveryRecordClient") return {
-        deliveryRecordOwnerId,
-        readDeliveryComputers: async () => [], readDeliveryRecords: async () => ({ records: [record], observedAt: "fixture", coverage: {} }),
+        deliveryRecordOwnerId, DeliveryRecordReadError,
+        readDeliveryComputers: async () => [], readDeliveryRecords: options.list ?? (async () => ({ records: [record], observedAt: "fixture", coverage: {} })),
         readDeliveryRecord: read ?? (async () => ({ ...record })), recoverDeliveryRecord: recover
       };
       throw new Error("Unexpected import " + name);
     }
   });
-  return { page: output.exports.default.setup({}, { expose() {} }), route, record };
+  const scope = vue.effectScope();
+  const page = scope.run(() => output.exports.default.setup({}, { expose() {} }));
+  return { page, route, record, document, streams, mount: () => mount(), dispose: () => { unmount(); scope.stop(); } };
 }
+
+test("delivery list cache stores only its first-page display projection", () => {
+  const records = Array.from({ length: 55 }, (_, index) => ({
+    id: String(index), deliveryId: String(index), intentId: "original-intent", state: "queued", ownerScope: "node",
+    source: { kind: "connection", connection: { id: "origin", managerInstanceId: "manager", transport: "local", unexpected: "private-fixture" } },
+    target: { provider: "codex", sessionId: "visible-task" }, reason: "private-fixture", repair: "private-fixture",
+    receipt: { raw: "private-fixture" }
+  })) as AgentDeliveryRecordPage["records"];
+  const saved = preview.deliveryRecordPreview({ records, observedAt: "time", nextCursor: "private-fixture",
+    coverage: { scope: "node", nodeId: "scope", includesDisconnectedNodeQueues: false, message: "private-fixture" } });
+  assert.equal(saved.records.length, 50);
+  assert.equal(saved.records[0].intentId, "original-intent");
+  assert.equal(saved.records[0].target.sessionId, "visible-task");
+  assert.ok(!JSON.stringify(saved).includes("private-fixture"));
+});
+
+test("delivery page renders the selected computer cache immediately, revalidates the first page and clears denied scope", async () => {
+  const coverage = { scope: "node", nodeId: "node-original", connected: true, includesDisconnectedNodeQueues: false } as const;
+  const makePage = (id: string): AgentDeliveryRecordPage => ({
+    records: [{ id, deliveryId: id, state: "received", source: {}, target: {}, ownerScope: "node" }],
+    observedAt: id, coverage
+  });
+  const key = JSON.stringify(["delivery-records-first-page", "node-original", ""]);
+  const cache = new Map<string, unknown>([[key, makePage("cached")], [JSON.stringify(["delivery-records-first-page", "other-node", ""]), makePage("other")]]);
+  let fail: (error: Error) => void = () => {};
+  const requests: Array<{ query: Parameters<typeof readDeliveryRecords>[0]; signal: AbortSignal; resolve(value: AgentDeliveryRecordPage): void }> = [];
+  const f = recoveryPage(async () => {}, undefined, { cache, list: (query, signal) => new Promise((resolve, reject) => {
+    requests.push({ query, signal, resolve }); fail = reject;
+  }) });
+  const settle = async () => { await Promise.resolve(); await vue.nextTick(); };
+  try {
+    assert.equal(f.page.records.value[0].deliveryId, "cached");
+    assert.equal(requests.length, 1);
+    f.mount();
+    assert.equal(requests.length, 1);
+    f.streams[0].dispatchEvent(new MessageEvent("rabilink_devices_changed"));
+    f.streams[0].dispatchEvent(new MessageEvent("rabilink_devices_changed"));
+    requests[0].resolve(makePage("fresh"));
+    await settle();
+    assert.equal(requests.length, 2);
+    assert.equal(f.page.records.value[0].deliveryId, "fresh");
+    fail(new DeliveryRecordReadError(403));
+    await settle();
+    assert.equal(f.page.records.value.length, 0);
+    assert.equal(cache.has(key), false);
+    assert.equal(cache.size >= 1, true);
+    f.route.query.nodeId = "other-node";
+    await settle();
+    assert.equal(f.page.records.value[0].deliveryId, "other");
+    f.document.hidden = true;
+    f.document.dispatchEvent(new Event("visibilitychange"));
+    assert.equal(requests[2].signal.aborted, true);
+    assert.equal(f.streams[0].closed, true);
+  } finally { f.dispose(); }
+});
 
 test("recovery UI keeps saved state on failure and adopts only readback", async () => {
   let reject = true;

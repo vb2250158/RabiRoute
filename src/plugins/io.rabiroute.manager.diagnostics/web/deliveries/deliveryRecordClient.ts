@@ -4,6 +4,12 @@ import type { AgentInstance } from "@shared/agentInstance";
 
 export type DeliveryRecordQuery = { state?: string; query?: string; cursor?: string; limit?: number; nodeId?: string };
 
+export class DeliveryRecordReadError extends Error {
+  constructor(readonly status: number, message?: string) {
+    super(message || `Delivery records: HTTP ${status}`);
+  }
+}
+
 /** Node queues own intent IDs; their displayed delivery ID may become a Manager receipt ID. */
 export function deliveryRecordOwnerId(record: AgentDeliveryRecord): string {
   return record.ownerScope === "node" ? record.intentId || record.id : record.deliveryId;
@@ -14,8 +20,11 @@ async function readEnvelope(pathname: string, signal: AbortSignal, fetcher: type
   const response = await fetcher(pathname, {
     method: "GET", ...init, cache: "no-store", signal: AbortSignal.any([signal, AbortSignal.timeout(getTimeoutMs("webgui.delivery.read", 15000))])
   });
-  const result = await response.json();
-  if (!response.ok || result.code !== 0) throw new Error(result.message || `Delivery records: HTTP ${response.status}`);
+  const result = await response.json().catch(error => {
+    if (response.ok) throw error;
+    return {};
+  });
+  if (!response.ok || result?.code !== 0) throw new DeliveryRecordReadError(response.status, result?.message);
   return result;
 }
 

@@ -1,13 +1,16 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import type { AgentDeliveryRecord, AgentDeliveryRecordPage } from "@shared/agentDeliveryRecord";
 import type { AgentInstance } from "@shared/agentInstance";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
-import { deliveryRecordOwnerId, readDeliveryComputers, readDeliveryRecord, readDeliveryRecords, recoverDeliveryRecord, type DeliveryRecoveryAction } from "../deliveries/deliveryRecordClient";
+import { managerEventSource } from "../../../../../ribiwebgui/src/managerApi";
+import { previewAccessDenied, readPersistentPreview, writePersistentPreview } from "../../../../../ribiwebgui/src/readPreviewCache";
+import { DeliveryRecordReadError, deliveryRecordOwnerId, readDeliveryComputers, readDeliveryRecord, readDeliveryRecords, recoverDeliveryRecord, type DeliveryRecoveryAction } from "../deliveries/deliveryRecordClient";
 import { deliveryRecordCopy, deliveryStateLabels } from "../deliveries/deliveryRecordCopy";
 import { deliveryComputerOptions, deliveryEndpointLabel, deliveryStatePresentation, deliveryTimeLabel } from "../deliveries/deliveryRecordPresentation";
+import { deliveryComputerPreview, deliveryFirstPageSize, deliveryRecordPreview } from "../deliveries/deliveryRecordPreview";
 
 const { locale } = useI18n();
 const props = defineProps<{ nodeId?: string }>();
@@ -30,13 +33,20 @@ const actionBusy = ref<DeliveryRecoveryAction | "">("");
 const actionNotice = ref("");
 let actionAbort: AbortController | undefined;
 let detailNodeId = "";
-const computers = ref<AgentInstance[]>([]);
+const computerPreviewKey = ["delivery-computers"];
+const computers = ref<AgentInstance[]>(readPersistentPreview<AgentInstance[]>(computerPreviewKey) ?? []);
 const computersLoading = ref(false);
 const computersError = ref("");
 let computersAbort: AbortController | undefined;
 let listAbort: AbortController | undefined;
 let detailAbort: AbortController | undefined;
-let applied = { query: "", state: "" };
+const formFilters = () => ({ query: String(query.value || "").trim(), state: String(state.value || "") });
+let applied = formFilters();
+let displayedScope = "";
+let pagedPastFirst = false;
+let backgroundRefreshQueued = false;
+let events: EventSource | undefined;
+let visible = false;
 const stateOptions = computed(() => [
   { title: copy.value.allStates, value: "" },
   ...Object.entries(deliveryStateLabels[locale.value]).filter(([value]) => value !== "local_accepted").map(([value, title]) => ({ title, value }))
@@ -53,6 +63,14 @@ const canCancel = computed(() => Boolean(detail.value && ["queued", "awaiting_co
   && detail.value.errorCode !== "DELIVERY_EVIDENCE_UNAVAILABLE"));
 const canReconcile = computed(() => detail.value?.state === "awaiting_confirmation"
   || Boolean(detail.value?.state === "cancelled" && detail.value.managerCancelPending));
+
+const cachedListKey = (nodeId: string, status: string) => ["delivery-records-first-page", nodeId, status];
+const isAccessDenied = (cause: unknown) => cause instanceof DeliveryRecordReadError && previewAccessDenied(cause.status);
+
+function rememberFirstPage() {
+  if (page.value && !applied.query) writePersistentPreview(cachedListKey(selectedNodeId.value, applied.state),
+    deliveryRecordPreview({ ...page.value, records: records.value }));
+}
 
 function stopDetailWork(): void {
   detailAbort?.abort();
@@ -81,6 +99,7 @@ async function recover(action: DeliveryRecoveryAction): Promise<void> {
     loading.value = false;
     detail.value = next;
     records.value = records.value.map(record => deliveryRecordOwnerId(record) === ownerId ? next : record);
+    rememberFirstPage();
     actionNotice.value = `${copy.value.recoveryReadback} ${recordStatus(next).label}`;
   } catch (cause) {
     if (isCurrent()) detailError.value = `${userFacingError(cause)} ${copy.value.recoveryUncertain}`;
@@ -90,17 +109,31 @@ async function recover(action: DeliveryRecoveryAction): Promise<void> {
 }
 
 async function loadComputers(): Promise<void> {
-  computersAbort?.abort();
+  if (computersAbort) return;
   const controller = new AbortController();
   computersAbort = controller;
   computersLoading.value = true;
   computersError.value = "";
   try {
     const next = await readDeliveryComputers(controller.signal);
-    if (!controller.signal.aborted) computers.value = next;
+    if (controller.signal.aborted) return;
+    computers.value = next;
+    writePersistentPreview(computerPreviewKey, deliveryComputerPreview(next));
   }
-  catch (cause) { if (!controller.signal.aborted) computersError.value = userFacingError(cause); }
-  finally { if (computersAbort === controller) computersLoading.value = false; }
+  catch (cause) {
+    if (controller.signal.aborted) return;
+    if (isAccessDenied(cause)) {
+      computers.value = [];
+      writePersistentPreview(computerPreviewKey, undefined);
+    }
+    computersError.value = userFacingError(cause);
+  }
+  finally {
+    if (computersAbort === controller) {
+      computersAbort = undefined;
+      computersLoading.value = false;
+    }
+  }
 }
 
 function selectComputer(nodeId: string): void {
@@ -112,23 +145,54 @@ function refresh(): void {
   void load();
 }
 
-async function load(more = false): Promise<void> {
+async function load(more = false, requested = more ? applied : formFilters()): Promise<void> {
+  const nodeId = selectedNodeId.value;
+  const scope = JSON.stringify([nodeId, requested.state, requested.query]);
+  const key = cachedListKey(nodeId, requested.state);
+  const changedScope = scope !== displayedScope;
+  if (changedScope) {
+    displayedScope = scope;
+    pagedPastFirst = false;
+    backgroundRefreshQueued = false;
+    page.value = requested.query ? undefined : readPersistentPreview<AgentDeliveryRecordPage>(key);
+    records.value = page.value?.records ?? [];
+  }
+  if (more && !page.value?.nextCursor) return;
+  if (!changedScope && listAbort && !listAbort.signal.aborted) return;
   listAbort?.abort();
+  applied = requested;
+  if (typeof document !== "undefined" && document.hidden) return;
   const controller = new AbortController();
   listAbort = controller;
   loading.value = true;
   error.value = "";
-  const requested = more ? applied : { query: String(query.value || "").trim(), state: state.value };
   try {
-    const next = await readDeliveryRecords({ ...requested, nodeId: selectedNodeId.value || undefined, cursor: more ? page.value?.nextCursor : undefined }, controller.signal);
+    const next = await readDeliveryRecords({ ...requested, limit: deliveryFirstPageSize,
+      nodeId: nodeId || undefined, cursor: more ? page.value?.nextCursor : undefined }, controller.signal);
     if (controller.signal.aborted) return;
-    applied = requested;
     records.value = more ? [...records.value, ...next.records] : next.records;
     page.value = next;
+    pagedPastFirst = more;
+    if (!more) rememberFirstPage();
   } catch (cause) {
-    if (!controller.signal.aborted) error.value = userFacingError(cause) || copy.value.loadFailed;
+    if (controller.signal.aborted) return;
+    if (isAccessDenied(cause)) {
+      page.value = undefined;
+      records.value = [];
+      for (const status of ["", ...Object.keys(deliveryStateLabels[locale.value])]) {
+        writePersistentPreview(cachedListKey(nodeId, status), undefined);
+      }
+    }
+    error.value = userFacingError(cause) || copy.value.loadFailed;
   } finally {
-    if (listAbort === controller) loading.value = false;
+    if (listAbort === controller) {
+      listAbort = undefined;
+      loading.value = false;
+      if (backgroundRefreshQueued) {
+        backgroundRefreshQueued = false;
+        refreshVisibleList();
+      }
+    }
   }
 }
 
@@ -153,10 +217,14 @@ async function showDetails(record: AgentDeliveryRecord, preserve = false): Promi
         listAbort?.abort();
         loading.value = false;
         records.value = records.value.map(item => deliveryRecordOwnerId(item) === ownerId ? next : item);
+        rememberFirstPage();
       }
     }
   } catch (cause) {
-    if (!controller.signal.aborted) detailError.value = userFacingError(cause);
+    if (!controller.signal.aborted) {
+      if (isAccessDenied(cause)) detail.value = undefined;
+      detailError.value = userFacingError(cause);
+    }
   } finally {
     if (detailAbort === controller) detailLoading.value = false;
   }
@@ -168,32 +236,103 @@ async function copyId(): Promise<void> {
   catch { copyStatus.value = copy.value.copyFailed; }
 }
 
+function refreshVisibleList() {
+  if (!visible || document.hidden || pagedPastFirst) return;
+  if (listAbort) {
+    backgroundRefreshQueued = true;
+    return;
+  }
+  void load(false, applied);
+}
+
+function disconnectEvents(): void {
+  events?.close();
+  events = undefined;
+}
+
+function connectEvents(): void {
+  if (events || document.hidden) return;
+  const stream = events = managerEventSource("/api/events");
+  let connected = false;
+  stream.addEventListener("ready", () => {
+    if (events !== stream) return;
+    if (connected) refreshVisibleList();
+    connected = true;
+  });
+  stream.addEventListener("rabilink_devices_changed", () => {
+    if (events !== stream || document.hidden) return;
+    if (!computersAbort) void loadComputers();
+    if (selectedNodeId.value) refreshVisibleList();
+  });
+}
+
+function visibilityChanged() {
+  if (document.hidden) {
+    disconnectEvents();
+    stopListWork();
+  } else {
+    connectEvents();
+    if (!computersAbort) void loadComputers();
+    refreshVisibleList();
+  }
+}
+
+function stopListWork() {
+  backgroundRefreshQueued = false;
+  listAbort?.abort();
+  listAbort = undefined;
+  loading.value = false;
+  computersAbort?.abort();
+  computersAbort = undefined;
+  computersLoading.value = false;
+}
+
 watch(selectedNodeId, () => {
   stopDetailWork();
   detailOpen.value = false;
-  records.value = [];
-  page.value = undefined;
   void load();
 }, { immediate: true });
 watch(detailOpen, open => { if (!open) stopDetailWork(); }, { flush: "sync" });
-onMounted(() => { void loadComputers(); });
-onBeforeUnmount(() => { listAbort?.abort(); stopDetailWork(); computersAbort?.abort(); });
+function activate() {
+  if (visible) return;
+  visible = true;
+  if (!document.hidden) {
+    if (!computersAbort) void loadComputers();
+    if (!listAbort && !pagedPastFirst) void load(false, applied);
+    connectEvents();
+  }
+  document.addEventListener("visibilitychange", visibilityChanged);
+}
+
+function deactivate() {
+  if (!visible) return;
+  visible = false;
+  disconnectEvents();
+  document.removeEventListener("visibilitychange", visibilityChanged);
+  stopListWork();
+  stopDetailWork();
+}
+
+onMounted(activate);
+onActivated(activate);
+onDeactivated(deactivate);
+onBeforeUnmount(deactivate);
 </script>
 
 <template>
   <section class="delivery-records-page">
     <header class="delivery-header">
       <div><h1>{{ copy.title }}</h1><p>{{ copy.intro }}</p></div>
-      <v-btn prepend-icon="mdi-refresh" variant="tonal" :loading="loading" @click="refresh">{{ copy.refresh }}</v-btn>
+      <v-btn prepend-icon="mdi-refresh" variant="tonal" :loading="loading && !page" @click="refresh">{{ copy.refresh }}</v-btn>
     </header>
     <v-alert type="info" variant="tonal" class="mb-4">{{ coverageText }}</v-alert>
-    <v-select :model-value="selectedNodeId" :label="copy.computer" :items="computerOptions" :loading="computersLoading" :disabled="Boolean(props.nodeId)" class="delivery-computer mb-4" hide-details @update:model-value="value => selectComputer(String(value || ''))" />
+    <v-autocomplete :model-value="selectedNodeId" :label="copy.computer" :items="computerOptions" :loading="computersLoading && !computers.length" :disabled="Boolean(props.nodeId)" class="delivery-computer mb-4" hide-details @update:model-value="value => selectComputer(String(value || ''))" />
     <v-alert v-if="computersError" type="warning" variant="tonal" class="mb-4">{{ copy.computerReadFailed }} {{ computersError }}</v-alert>
     <v-card class="app-card pa-4">
       <form class="delivery-filters" @submit.prevent="load()">
         <v-text-field v-model="query" :label="copy.search" prepend-inner-icon="mdi-magnify" hide-details clearable @click:clear="query = ''" />
-        <v-select v-model="state" :label="copy.state" :items="stateOptions" hide-details />
-        <v-btn type="submit" variant="tonal" :disabled="loading">{{ copy.apply }}</v-btn>
+        <v-autocomplete v-model="state" :label="copy.state" :items="stateOptions" hide-details />
+        <v-btn type="submit" variant="tonal">{{ copy.apply }}</v-btn>
       </form>
       <div class="delivery-read-time" aria-live="polite">
         <span v-if="page">{{ copy.observedAt }}: {{ time(page.observedAt) }} · {{ records.length }} {{ copy.records }}</span>
