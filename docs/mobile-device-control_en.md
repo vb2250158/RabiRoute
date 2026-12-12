@@ -204,6 +204,8 @@ sequenceDiagram
 
 Android virtual displays use an authorized ADB device to open an additional screen. The device control page lists configured bridges and lets you launch an app, capture the display, and target taps and swipes after opening it. An Agent selects a bridge from the unified device directory, calls `display.open`, then uses the returned target through `display.close`. Each display has a separate frame layout and input receipts. An Android 12 emulator verified isolation from the main screen and that two virtual displays could report frames and close independently.
 
+Once a close starts, that display stops accepting new captures and input. The close response waits for accepted input to settle and for the bridge process to exit. Use the original `requestId` to query accepted input. Other virtual displays remain usable.
+
 On Android 15 and later, the directory advertises `input.gamepad` once Android confirms the controller is bound to that display. It uses the same button, stick, and trigger format as desktop controllers. A batch can run for up to eight seconds. Buttons release and sticks recenter when the batch ends or is cancelled. Reuse the original `requestId` with `input.status` or `input.cancel`. `input.gamepad.close` releases that display's controller while the display remains open.
 
 On an Android 15 emulator, two virtual displays received their own button and stick events while the main screen received touch input. Two isolated Managers preserved the target, session name, and original input receipt across a Rabi tunnel. Existing capture and touch passed on an Android 12 emulator. Physical USB devices, the installed runtime, and multiplayer game recognition still require validation.

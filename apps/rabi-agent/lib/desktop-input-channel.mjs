@@ -50,7 +50,9 @@ export function bindDesktopInputChannel(channel, controlSessionId, signal, execu
     busy = true;
     try {
       const result = await execute({ ...command, webLiveInput: true });
-      send({ type: "result", requestId, state: result.state, reason: result.reason });
+      send({ type: "result", requestId, state: result.state, reason: result.reason,
+        ...(result.errorCode === "COMPUTER_DESKTOP_LAYOUT_CHANGED"
+          ? { errorCode: result.errorCode, releaseState: result.releaseState } : {}) });
     } catch (error) {
       if (error.uncertain === true || error.code === "COMPUTER_RESULT_UNCERTAIN") channel.close();
       else send({ type: "result", requestId, state: "failed", reason: error.message });

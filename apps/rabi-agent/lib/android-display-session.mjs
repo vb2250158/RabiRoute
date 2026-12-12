@@ -65,6 +65,7 @@ export class AndroidDisplaySession {
   #frameBytes = Buffer.alloc(0);
   #sequence = 0;
   #closePromise;
+  #onClose;
 
   constructor(adbExecutable, serial) {
     this.#adbExecutable = adbExecutable;
@@ -74,7 +75,7 @@ export class AndroidDisplaySession {
     this.#remoteJar = "/data/local/tmp/rabi-display-" + id + ".jar";
   }
 
-  static async open({ serial, serverPath, adb = "adb", ffmpeg = "ffmpeg", width = 480, height = 800, dpi = 160, signal } = {}) {
+  static async open({ serial, serverPath, adb = "adb", ffmpeg = "ffmpeg", width = 480, height = 800, dpi = 160, signal, onClose } = {}) {
     if (typeof serial !== "string" || !/^[A-Za-z0-9._:\[\]-]{1,128}$/.test(serial)) {
       throw new TypeError("Select an exact ADB device serial.");
     }
@@ -87,11 +88,12 @@ export class AndroidDisplaySession {
       throw new Error("Expected the official scrcpy " + ANDROID_DISPLAY_SERVER.version + " server.");
     }
     const session = new AndroidDisplaySession(adb, serial);
+    session.#onClose = onClose;
     try {
       await session.#start({ serverPath, ffmpeg, width, height, dpi, signal });
       return session;
     } catch (error) {
-      await session.close();
+      await session.close().catch(() => {});
       throw error;
     }
   }
@@ -263,7 +265,7 @@ export class AndroidDisplaySession {
   #fail(error) {
     if (!this.#closePromise && !this.#error) {
       this.#error = error;
-      void this.close();
+      void this.close().catch(() => {});
     }
   }
 
@@ -348,7 +350,11 @@ export class AndroidDisplaySession {
   }
 
   close() {
-    this.#closePromise ||= this.#cleanup();
+    if (!this.#closePromise) {
+      this.#closePromise = this.#cleanup();
+      try { this.#onClose?.(); } catch { /* Observers cannot block display cleanup. */ }
+      this.#onClose = undefined;
+    }
     return this.#closePromise;
   }
 
@@ -369,9 +375,15 @@ export class AndroidDisplaySession {
         }
         await Promise.race([exited, delay(900)]);
       }
-      if (this.#server.exitCode === null && this.#server.signalCode === null) this.#server.kill();
+      if (this.#server.exitCode === null && this.#server.signalCode === null) {
+        this.#server.kill();
+        await Promise.race([exited, delay(900)]);
+      }
     }
     if (this.#reversed) await this.#adb(["reverse", "--remove", "localabstract:" + this.#socketName]).catch(() => {});
     if (this.#pushed) await this.#adb(["shell", "-T", "rm", "-f", this.#remoteJar]).catch(() => {});
+    if (this.#server?.pid && this.#server.exitCode === null && this.#server.signalCode === null) {
+      throw new Error("Android display process exit was not confirmed.");
+    }
   }
 }

@@ -74,6 +74,8 @@ public static class RabiComputer {
     [DllImport("shcore.dll")] static extern int GetDpiForMonitor(IntPtr monitor,int kind,out uint x,out uint y);
 
     static long physicalInputEpoch,physicalMouseEpoch,physicalKeyboardEpoch,activePhysicalEpoch,activeMouseEpoch,activeKeyboardEpoch,activeDeadlineUtcMs,batchGeneration,foregroundInputEpoch;
+    static long desktopLayoutEpoch,activeInputLayoutEpoch=-1;
+    static DesktopCoordinateSource desktopCoordinateSource,layoutRevokedDesktopCoordinateSource;
     static volatile bool sharedControl,activeSharedInput,activePointerInput,activeKeyboardInput,activeRequiresForeground;
     static readonly int[] physicalHeld=new int[256];
     static string presentationPhase="ready",presentationRequestId;static bool nativeBarMode=true;
@@ -138,7 +140,19 @@ public static class RabiComputer {
     // Owned by the UI thread. A result can arrive before a detached row is first painted.
     class AgentPresentation { public string label,icon;public long expires; }
     static readonly Dictionary<string,AgentPresentation> agentPresentations=new Dictionary<string,AgentPresentation>();
-    class Frame : IDisposable { public string id;public Bitmap bitmap;public Rectangle bounds;public Dictionary<string,object> source;public DateTime created;public long physicalEpoch,foregroundEpoch;public bool shared;public Dictionary<string,Size> imageItems=new Dictionary<string,Size>(); public void Dispose(){if(!shared)bitmap.Dispose();} }
+    class Frame : IDisposable { public string id;public Bitmap bitmap;public Rectangle bounds;public Dictionary<string,object> source;public DateTime created;public long physicalEpoch,foregroundEpoch,layoutEpoch;public bool shared;public Dictionary<string,Size> imageItems=new Dictionary<string,Size>(); public void Dispose(){if(!shared)bitmap.Dispose();} }
+    // Live desktop input keeps geometry only. Observation and annotation still require a cached bitmap.
+    class DesktopCoordinateSource {
+        public string controlSessionId;
+        public long layoutEpoch;
+        public Dictionary<string,object> source;
+    }
+    sealed class DesktopPointerLayoutChanged : OperationCanceledException {
+        public readonly bool rejectedSource;
+        public DesktopPointerLayoutChanged(bool rejectedSource=false) : base(rejectedSource?"The desktop media layout changed.":"native-input-layout-changed"){
+            this.rejectedSource=rejectedSource;
+        }
+    }
     sealed class StaleInputSource : Exception {
         public readonly Dictionary<string,object> observationScope;
         public StaleInputSource(string reason,Dictionary<string,object> source) : base(reason) {
@@ -404,16 +418,20 @@ public static class RabiComputer {
         if(activeSharedInput)return mouse?activePointerInput:activeKeyboardInput;
         return !sharedControl||activeInputRequest!=null||Interlocked.Read(ref webInputExpires)>0;
     }
+    // Called under stateLock. Layout revocation only retires the pointer's held inputs.
+    static void ReleaseOwnedPointerButtons(){
+        foreach(int button in new List<int>(ownedButtons)){if(!PhysicalHeld(MouseVirtualKey((uint)button)))Mouse(0,0,(uint)button,0,true);ownedButtons.Remove(button);}
+    }
     static void ReleaseOwned(){
         lock(stateLock){
             foreach(ushort scan in new List<ushort>(ownedUnicode)){Key(0,scan,6,true);ownedUnicode.Remove(scan);}
             foreach(int key in new List<int>(ownedKeys)){if(!PhysicalHeld(key))Key((ushort)key,0,2,true);ownedKeys.Remove(key);}
-            foreach(int button in new List<int>(ownedButtons)){if(!PhysicalHeld(MouseVirtualKey((uint)button)))Mouse(0,0,(uint)button,0,true);ownedButtons.Remove(button);}
+            ReleaseOwnedPointerButtons();
             Interlocked.Exchange(ref webInputExpires,0);
         }
     }
     static void EndControl(string id,string reason,bool announce=true){
-        lock(stateLock){if(session==null||session!=id)return;ReleaseOwned();session=null;webDesktopSession=null;sharedControl=false;pointerVisible=false;lastActivity.Reset();UnregisterHotKey(bar.Handle,1);hotkeyRegistered=false;}
+        lock(stateLock){if(session==null||session!=id)return;ReleaseOwned();session=null;webDesktopSession=null;desktopCoordinateSource=null;layoutRevokedDesktopCoordinateSource=null;sharedControl=false;pointerVisible=false;lastActivity.Reset();UnregisterHotKey(bar.Handle,1);hotkeyRegistered=false;}
         if(ui!=null)ui.Post(_=>{ClearObservation();presentationPhase="stopped";presentationStopAction=null;bar.RefreshStatus();overlay.Invalidate();PublishPresentation();},null);if(announce)Event("control-ended",new{controlSessionId=id,reason=reason});
     }
     static void CheckInput(string id,string request){lock(stateLock){
@@ -428,11 +446,15 @@ public static class RabiComputer {
             if(!IsWindow(inputWindow)||Pid(inputWindow)!=inputPid)throw new InvalidOperationException("The original window changed.");
             if(activeRequiresForeground&&GetForegroundWindow()!=inputWindow)
                 throw new InvalidOperationException("The original foreground target changed.");
-        }}}
+        }
+        if(activeInputRequest==request&&activeInputLayoutEpoch>=0&&Interlocked.Read(ref desktopLayoutEpoch)!=activeInputLayoutEpoch)
+            throw new DesktopPointerLayoutChanged();
+    }}
     static bool IsCaptureSourceReference(Dictionary<string,object> source){
         return Str(source,"frameId")!=""&&Str(source,"imageItemId")!=""&&source.Count==(source.ContainsKey("imageView")?3:2);
     }
     static Dictionary<string,object> ValidateSource(Dictionary<string,object> request,Dictionary<string,object> source,bool reference=false,bool requireFresh=false){
+        if(source.ContainsKey("desktopCoordinateId"))throw new InvalidOperationException("Desktop media geometry is only available to its original live input session.");
         string target=Str(request,"instanceId");
         if(target!=""&&Str(source,"instanceId")!=""&&Str(source,"instanceId")!=target)throw new InvalidOperationException("The source belongs to a different computer instance.");
         string layout=Str(source,"layoutRevision");if(layout!=""&&layout!=LayoutRevision()){
@@ -449,6 +471,11 @@ public static class RabiComputer {
                 throw new InvalidOperationException(missing);
             }
             original=new Dictionary<string,object>(originalFrame.source);
+        }
+        if(originalFrame.layoutEpoch!=Interlocked.Read(ref desktopLayoutEpoch)){
+            const string changed="The source display layout changed; observe again.";
+            if(requireFresh)throw new StaleInputSource(changed,original);
+            throw new InvalidOperationException(changed);
         }
         if(target!=""&&Str(original,"instanceId")!=target)throw new InvalidOperationException("The source frame does not match the target computer/window identity.");
         if(reference){
@@ -775,6 +802,16 @@ public static class RabiComputer {
             CheckInput(sessionId,requestId);
         }
     }
+    static bool ReleaseRevokedPointerKeepingKeyboard(string owner,string request){
+        lock(stateLock){
+            if(!HasDesktopCoordinateGrant(owner)||cancelledRequests.Contains(request)||ownedKeys.Count==0||ownedUnicode.Count!=0||
+                Interlocked.Read(ref webInputExpires)<=Stopwatch.GetTimestamp()||
+                Interlocked.Read(ref physicalMouseEpoch)!=activeMouseEpoch||Interlocked.Read(ref physicalKeyboardEpoch)!=activeKeyboardEpoch||
+                (activeDeadlineUtcMs>0&&UtcMilliseconds()>=activeDeadlineUtcMs))return false;
+            ReleaseOwnedPointerButtons();
+            return true;
+        }
+    }
     static object ExecuteInputBatch(Dictionary<string,object> request){
         string id=Str(request,"controlSessionId"),requestId=Str(request,"requestId");
         var results=new List<object>();var source=Obj(Get(request,"source"));var actions=Items(Get(request,"actions"));
@@ -785,7 +822,7 @@ public static class RabiComputer {
         bool webLive=shared&&Bool(request,"webLiveInput")&&id==webDesktopSession;
         bool usesMouse=actions.Exists(action=>UsesPointer(Str(Obj(action),"type")));
         var result=new Dictionary<string,object>{{"batchId",requestId},{"state","injected"},{"results",results},{"completedActions",0},{"injectedEvents",0u}};
-        Frame captured=null;InputAnchor anchor=null;bool released=false;uint total=0;int completed=0;
+        Frame captured=null;InputAnchor anchor=null;bool released=false,revokedPointer=false;uint total=0;int completed=0;
         int segment=Math.Max(1,(int)Num(Obj(Get(RequestSettings(request),"input")),"nativeSegmentMs",16));
         lock(inputGate){
             // A browser-held gesture owns its native buttons and keys across calls.
@@ -808,10 +845,13 @@ public static class RabiComputer {
                     activePointerInput=false;activeKeyboardInput=false;activeSharedInput=shared;
                     activeRequiresForeground=!shared;
                     activePhysicalEpoch=Interlocked.Read(ref physicalInputEpoch);activeMouseEpoch=Interlocked.Read(ref physicalMouseEpoch);activeKeyboardEpoch=Interlocked.Read(ref physicalKeyboardEpoch);
+                    activeInputLayoutEpoch=webLive&&usesMouse?Interlocked.Read(ref desktopLayoutEpoch):-1;
                     activeDeadlineUtcMs=(long)Num(request,"deadlineUtcMs");activeInputRequest=requestId;activeInputSession=id;
                 }
                 bool useCaptureReference=IsCaptureSourceReference(source);
-                source=ValidateSource(request,source,useCaptureReference,Bool(request,"requireFreshSource"));
+                source=source.ContainsKey("desktopCoordinateId")
+                    ?ResolveDesktopCoordinateSource(request,source,webLive)
+                    :ValidateSource(request,source,useCaptureReference,Bool(request,"requireFreshSource"));
                 if(useCaptureReference&&Bool(request,"captureAfter")){
                     request["source"]=source;
                     CaptureSpec(request);
@@ -847,6 +887,12 @@ public static class RabiComputer {
                         catch(Exception error){if(captured!=null){captured.Dispose();captured=null;}result["capture"]=new{state="unavailable",reason=error.Message};CheckInput(id,requestId);}
                     }
                 }
+            }catch(DesktopPointerLayoutChanged error){
+                result["state"]=error.rejectedSource?"failed":"cancelled";
+                result["reason"]=error.Message;result["errorCode"]="COMPUTER_DESKTOP_LAYOUT_CHANGED";
+                revokedPointer=webLive&&usesMouse&&actions.TrueForAll(action=>{
+                    string type=Str(Obj(action),"type");return UsesPointer(type)||type=="wait";
+                });
             }catch(StaleInputSource error){
                 result["state"]="failed";result["errorCode"]="COMPUTER_INPUT_SOURCE_STALE";result["reason"]=error.Message;
                 if(error.observationScope!=null)result["observationScope"]=error.observationScope;
@@ -855,7 +901,12 @@ public static class RabiComputer {
             finally{
                 Phase("returning",request,source);
                 bool retained=webLive&&Str(result,"state")=="injected"&&Interlocked.Read(ref webInputExpires)>0;
-                try{if(!released&&!retained){ReleaseOwned();released=true;}}catch(Exception error){result["releaseReason"]=error.Message;}
+                try{
+                    if(!released&&!retained){
+                        retained=revokedPointer&&ReleaseRevokedPointerKeepingKeyboard(id,requestId);
+                        if(!retained){ReleaseOwned();released=true;}
+                    }
+                }catch(Exception error){result["releaseReason"]=error.Message;}
                 var returned=retained ? new Dictionary<string,object>{{"state","held"}} : ReturnInput(anchor,Str(result,"reason",Str(result,"state")),released);
                 result["returnState"]=returned;
                 if((!shared&&Str(returned,"state")=="yielded")||Str(result,"reason")=="physical-input-takeover"){result["state"]="yielded";result["reason"]="physical-input-takeover";}
@@ -1065,9 +1116,81 @@ public static class RabiComputer {
         var entries=new List<string>();foreach(var display in DesktopScreen.AllScreens)entries.Add(display.DeviceName+":"+display.Bounds+":"+display.WorkingArea+":"+DisplayScale(display).ToString(System.Globalization.CultureInfo.InvariantCulture));entries.Sort(StringComparer.Ordinal);
         using(var sha=SHA256.Create())return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(String.Join("|",entries.ToArray())))).Replace("-","").ToLowerInvariant();
     }
-    static object Displays(){
+    static void PublishDesktopLayoutChange(){
+        string owner;long epoch;
+        lock(stateLock){
+            epoch=Interlocked.Increment(ref desktopLayoutEpoch);
+            owner=webDesktopSession;
+            if(desktopCoordinateSource!=null)layoutRevokedDesktopCoordinateSource=desktopCoordinateSource;
+            desktopCoordinateSource=null;
+        }
+        if(owner!=null)Event("desktop-layout-changed",new{controlSessionId=owner,desktopLayoutEpoch=epoch});
+    }
+    static bool HasDesktopCoordinateGrant(string owner){
+        return !stopping&&!String.IsNullOrEmpty(owner)&&session==owner&&webDesktopSession==owner&&
+            !endingControlSessions.Contains(owner)&&Bool(settings,"enabled",true)&&Bool(Obj(Get(settings,"features")),"input",true)&&
+            (!idleEnabled||lastActivity.Elapsed.TotalSeconds<idleSeconds);
+    }
+    static void RequireDesktopCoordinateGrant(string owner){
+        if(!HasDesktopCoordinateGrant(owner))throw new InvalidOperationException("The original desktop input grant has expired or changed.");
+    }
+    static object BindDesktopCoordinateSource(Dictionary<string,object> request){
+        string owner=Str(request,"controlSessionId"),id=Str(request,"desktopCoordinateId");
+        Guid token;if(!Guid.TryParseExact(id,"D",out token))throw new ArgumentException("A desktop coordinate source ID is required.");
+        long epoch=Convert.ToInt64(Get(request,"desktopLayoutEpoch",-1));
+        var inputSource=Obj(Get(request,"source"));
+        var source=ValidateSource(request,inputSource);
+        string scope=Str(source,"scope");
+        if(Str(source,"kind")!="desktop"||(scope!="virtual"&&scope!="display")||Str(source,"coordinateSpace")!="capture"||
+            Str(source,"coordinateVariant")!="image"||Str(source,"frameId")==""||Str(source,"imageItemId")==""||
+            source.ContainsKey("imageView"))
+            throw new ArgumentException("Use the original desktop video capture source.");
+        lock(stateLock){
+            RequireDesktopCoordinateGrant(owner);
+            if(epoch!=Interlocked.Read(ref desktopLayoutEpoch)||Str(source,"layoutRevision")!=LayoutRevision())
+                throw new InvalidOperationException("The desktop media layout changed.");
+            source["desktopCoordinateId"]=id;
+            desktopCoordinateSource=new DesktopCoordinateSource{controlSessionId=owner,layoutEpoch=epoch,source=source};
+            return new{state="bound",source=source};
+        }
+    }
+    static object ReleaseDesktopCoordinateSource(Dictionary<string,object> request){
+        lock(stateLock){
+            if(desktopCoordinateSource!=null&&desktopCoordinateSource.controlSessionId==Str(request,"controlSessionId")&&
+                Str(desktopCoordinateSource.source,"desktopCoordinateId")==Str(request,"desktopCoordinateId"))desktopCoordinateSource=null;
+        }
+        return new{state="released"};
+    }
+    static Dictionary<string,object> ResolveDesktopCoordinateSource(Dictionary<string,object> request,Dictionary<string,object> source,bool webLive){
+        if(!webLive)throw new InvalidOperationException("Desktop media geometry requires live WebGUI input.");
+        string owner=Str(request,"controlSessionId");
+        lock(stateLock){
+            RequireDesktopCoordinateGrant(owner);
+            string coordinateId=Str(source,"desktopCoordinateId");
+            var pinned=desktopCoordinateSource;
+            if(pinned==null||pinned.controlSessionId!=owner||Str(pinned.source,"desktopCoordinateId")!=coordinateId)
+                pinned=layoutRevokedDesktopCoordinateSource;
+            if(pinned==null||pinned.controlSessionId!=owner||Str(pinned.source,"desktopCoordinateId")!=coordinateId)
+                throw new InvalidOperationException("The original desktop media source has ended.");
+            var expected=pinned.source;
+            foreach(string key in new[]{"instanceId","kind","frameId","imageItemId","coordinateSpace","coordinateVariant","width","height"})
+                if(Str(source,key)!=Str(expected,key))throw new InvalidOperationException("The desktop media coordinate source changed.");
+            if(Str(request,"instanceId")!=Str(expected,"instanceId")||SourceKey(source)!=SourceKey(expected)||source.ContainsKey("imageView"))
+                throw new InvalidOperationException("The desktop media source belongs to a different target or scope.");
+            if(pinned.layoutEpoch!=Interlocked.Read(ref desktopLayoutEpoch)||Str(expected,"layoutRevision")!=LayoutRevision())
+                throw new DesktopPointerLayoutChanged(true);
+            return new Dictionary<string,object>(expected);
+        }
+    }
+    static object Displays(Dictionary<string,object> request){
+        long epoch=Interlocked.Read(ref desktopLayoutEpoch);
         var displays=new List<object>();foreach(var display in DesktopScreen.AllScreens)displays.Add(new{displayId=display.DeviceName,name=display.DeviceName,primary=display.Primary,nativeBounds=Bounds(display.Bounds),workArea=Bounds(display.WorkingArea),scale=DisplayScale(display)});
-        return new{layoutRevision=LayoutRevision(),displays=displays,foregroundDisplayId=DesktopScreen.FromHandle(GetForegroundWindow()).DeviceName};
+        var result=new Dictionary<string,object>{{"layoutRevision",LayoutRevision()},{"displays",displays},{"foregroundDisplayId",DesktopScreen.FromHandle(GetForegroundWindow()).DeviceName}};
+        if(Bool(request,"desktopLayoutEpoch")){
+            if(epoch!=Interlocked.Read(ref desktopLayoutEpoch))throw new InvalidOperationException("Display layout changed during enumeration; query displays.list again.");
+            result["desktopLayoutEpoch"]=epoch;
+        }
+        return result;
     }
     static bool CaptureValuesEqual(string key,object left,object right){
         if(key!="region")return Convert.ToString(left)==Convert.ToString(right);
@@ -1158,6 +1281,7 @@ public static class RabiComputer {
     }
     static Frame Capture(Dictionary<string,object> request,Bitmap reusable=null,bool visibleOnly=false){
         long physicalEpoch=Interlocked.Read(ref physicalInputEpoch),foregroundEpoch=Interlocked.Read(ref foregroundInputEpoch);
+        long layoutEpoch=Interlocked.Read(ref desktopLayoutEpoch);
         var spec=CaptureSpec(request);var supplied=Obj(Get(request,"source"));IntPtr target;uint expected;
         string action=Str(request,"action");
         bool background=action=="screen.capture.background"||action=="recording.frame";
@@ -1184,8 +1308,8 @@ public static class RabiComputer {
                     TryWindowCaptureBounds(target,minimized,out current)?ReadWindowClientMap(target,receiver,current):null;
                 if(confirmed==null||confirmed.revision!=client.revision)client=null;
             }
-            if(layoutRevision!=LayoutRevision())throw new InvalidOperationException("Display layout changed during capture; query displays.list again.");
-            var result=new Frame{id=Guid.NewGuid().ToString(),bitmap=bitmap,bounds=bounds,created=DateTime.UtcNow,physicalEpoch=physicalEpoch,foregroundEpoch=foregroundEpoch,source=new Dictionary<string,object>(spec)};
+            if(layoutRevision!=LayoutRevision()||layoutEpoch!=Interlocked.Read(ref desktopLayoutEpoch))throw new InvalidOperationException("Display layout changed during capture; query displays.list again.");
+            var result=new Frame{id=Guid.NewGuid().ToString(),bitmap=bitmap,bounds=bounds,created=DateTime.UtcNow,physicalEpoch=physicalEpoch,foregroundEpoch=foregroundEpoch,layoutEpoch=layoutEpoch,source=new Dictionary<string,object>(spec)};
             result.source["kind"]=target==IntPtr.Zero?"desktop":"window";result.source["coordinateSpace"]="capture";result.source["coordinateVariant"]="raw";result.source["bounds"]=Bounds(bounds);result.source["rawBounds"]=Bounds(bounds);result.source["layoutRevision"]=layoutRevision;
             result.source["instanceId"]=Get(supplied,"instanceId",Get(request,"instanceId"));result.source["frameId"]=result.id;result.source["capturedAt"]=result.created.ToString("o");result.source["width"]=bitmap.Width;result.source["height"]=bitmap.Height;
             if(visibleOnly)result.source["captureMethod"]="visible-desktop";
@@ -1385,7 +1509,7 @@ public static class RabiComputer {
             string imageItemId=Guid.NewGuid().ToString();source["imageItemId"]=imageItemId;source["coordinateVariant"]="image";frame.imageItems[imageItemId]=new Size(width,height);
             lock(frameLock){frames.Add(frame.id,frame);frameOrder.Add(frame.id);EvictFrames(RequestSettings(request));cached=frames.ContainsKey(frame.id);}
             if(!cached)throw new InvalidOperationException("Raw frame exceeds the configured frame cache budget; select a smaller region or increase the saved cache budget.");
-            return new{mimeType=jpeg?"image/jpeg":"image/png",width=width,height=height,bounds=Bounds(frame.bounds),rawBounds=Bounds(frame.bounds),layoutRevision=Get(source,"layoutRevision"),capturedAt=frame.created.ToString("o"),frameId=frame.id,imageItemId=imageItemId,source=source,
+            return new{mimeType=jpeg?"image/jpeg":"image/png",width=width,height=height,bounds=Bounds(frame.bounds),rawBounds=Bounds(frame.bounds),layoutRevision=Get(source,"layoutRevision"),desktopLayoutEpoch=frame.layoutEpoch,capturedAt=frame.created.ToString("o"),frameId=frame.id,imageItemId=imageItemId,source=source,
                 transform=new{viewport=new{x=0,y=0,width=frame.bitmap.Width,height=frame.bitmap.Height},scaleX=(double)width/frame.bitmap.Width,scaleY=(double)height/frame.bitmap.Height},data=data};
         }finally{if(!cached)frame.Dispose();}
     }
@@ -1609,7 +1733,7 @@ public static class RabiComputer {
     static object Dispatch(Dictionary<string,object> request){
         string action=Str(request,"action");if(Str(request,"renderer")=="qt")externalQt=true;
 
-        if(action=="displays.list")return Displays();
+        if(action=="displays.list")return Displays(request);
         if(action=="windows.inspect")return InspectWindow(request);
         if(action=="windows.list")return Windows(request);
         if(action=="recording.presentation"){
@@ -1625,6 +1749,8 @@ public static class RabiComputer {
             }}finally{frame.Dispose();}
         }
         if(action=="screen.capture"||action=="screen.capture.background")return Screen(request);
+        if(action=="desktop.source.bind")return BindDesktopCoordinateSource(request);
+        if(action=="desktop.source.release")return ReleaseDesktopCoordinateSource(request);
         if(action=="input.detached.cancel"){CancelDetached(Str(request,"requestId"));return new{state="cancellation-requested"};}
         if(action=="input.gamepad.status")return VirtualXboxPad.Status(Str(request,"owner"));
         if(action=="input.gamepad.close")return VirtualXboxPad.Close(Str(request,"owner"));
@@ -1648,7 +1774,7 @@ public static class RabiComputer {
         if(action=="annotation.track.stop"){Tracking item;lock(tracking)tracking.TryGetValue(Str(request,"trackingId"),out item);return item==null?(object)new{state="absent"}:StopTracking(item,Bool(request,"clear"),"requested");}
         if(action.StartsWith("annotation.")){object result=null;UI(()=>result=Annotation(request));return result;}
         if(Str(request,"renderer")=="qt")externalQt=true;
-        if(action=="capabilities"){bool inJob;IsProcessInJob(GetCurrentProcess(),IntPtr.Zero,out inJob);return new{protocolVersion=2,settingsPatchVersion=1,captureSpecVersion=1,inputBatchVersion=2,imageViewVersion=1,captureSourceReferenceVersion=1,screenWaitVersion=1,windowInspectionVersion=1,windowInputVersion=1,windowClientPreviewVersion=1,annotationAppearanceVersion=1,inheritedJob=inJob,features=new[]{"input","annotation","tracking","backgroundInput","backgroundCapture","windowActivation","gamepad","windowClientPreview"},trackingAvailable=File.Exists(Path.Combine(NativeDirectory,"RabiAgent.Computer.Tracking.dll"))};}
+        if(action=="capabilities"){bool inJob;IsProcessInJob(GetCurrentProcess(),IntPtr.Zero,out inJob);return new{protocolVersion=2,settingsPatchVersion=1,captureSpecVersion=1,inputBatchVersion=2,imageViewVersion=1,captureSourceReferenceVersion=1,screenWaitVersion=1,windowInspectionVersion=1,windowInputVersion=1,windowClientPreviewVersion=1,annotationAppearanceVersion=1,desktopLayoutEventsVersion=1,desktopCoordinateSourceVersion=1,inheritedJob=inJob,features=new[]{"input","annotation","tracking","backgroundInput","backgroundCapture","windowActivation","gamepad","windowClientPreview"},trackingAvailable=File.Exists(Path.Combine(NativeDirectory,"RabiAgent.Computer.Tracking.dll"))};}
         throw new ArgumentException("Unsupported desktop operation.");
     }
     static void Handle(Dictionary<string,object> request){try{Emit(new{id=Get(request,"id"),result=Dispatch(request)});}catch(Exception error){var cause=error.GetBaseException();bool uncertain=false;lock(stateLock)uncertain=Str(request,"action")=="input.execute"&&(ownedKeys.Count>0||ownedButtons.Count>0||ownedUnicode.Count>0);Emit(new{id=Get(request,"id"),error=new{code="COMPUTER_NATIVE_FAILED",message=cause.Message,uncertain=uncertain}});}finally{if(Str(request,"action")=="input.execute")lock(stateLock){string id=Str(request,"requestId");int count;if(pendingInputCounts.TryGetValue(id,out count)){if(count<=1){pendingInputCounts.Remove(id);pendingInputSessions.Remove(id);cancelledRequests.Remove(id);}else pendingInputCounts[id]=count-1;}}if(Str(request,"action")=="control.begin")lock(stateLock){string id=Str(request,"controlSessionId");int count;if(pendingControlBegins.TryGetValue(id,out count)){if(count<=1){pendingControlBegins.Remove(id);endingControlSessions.Remove(id);}else pendingControlBegins[id]=count-1;}}}}
@@ -1866,7 +1992,7 @@ public static class RabiComputer {
             else if(action=="input.cancel"){MarkInputCancelled(request);recoveryReplies.Add(request);}
             else if(action=="control.end"){MarkControlEnded(request);recoveryReplies.Add(request);}
             else if(action=="control.begin"){ReserveControlBegin(request);ui.Post(_=>Handle(request),null);}
-            else if(action=="recording.presentation"||action=="control.presentation.update"||action=="control.end"||action=="control.activity"||action=="settings.update"||action=="annotation.show"||action=="annotation.update"||action=="annotation.clear"||action=="annotation.track.stop")ui.Post(_=>Handle(request),null);
+            else if(action=="recording.presentation"||action=="control.presentation.update"||action=="control.end"||action=="control.activity"||action=="desktop.source.bind"||action=="desktop.source.release"||action=="settings.update"||action=="annotation.show"||action=="annotation.update"||action=="annotation.clear"||action=="annotation.track.stop")ui.Post(_=>Handle(request),null);
             else ThreadPool.QueueUserWorkItem(_=>Handle(request));}}
         finally{stopping=true;foreach(string id in detachedJobs.Keys)CancelDetached(id);VirtualXboxPad.Shutdown();lock(screenWaitLock){if(screenWaitCancellation!=null)screenWaitCancellation.Cancel();}inputRequests.CompleteAdding();recoveryReplies.CompleteAdding();try{EndControl(session,"owner-disconnected");ReleaseOwned();}finally{lock(tracking)foreach(var item in tracking.Values)item.stopped=true;if(ui!=null)ui.Post(_=>{layers.Clear();Application.ExitThread();},null);gui.Join(5000);lock(frameLock){foreach(var frame in frames.Values)frame.Dispose();frames.Clear();}}}
     }
@@ -2024,7 +2150,10 @@ public static class RabiComputer {
         public void RaiseForAnnotation(){SetWindowPos(Handle,new IntPtr(-1),0,0,0,0,0x13);}
         protected override void WndProc(ref Message message){
             base.WndProc(ref message);
-            if(message.Msg==0x007e)Bounds=SystemInformation.VirtualScreen; // WM_DISPLAYCHANGE
+            if(message.Msg==0x007e){ // WM_DISPLAYCHANGE
+                PublishDesktopLayoutChange();
+                Bounds=SystemInformation.VirtualScreen;
+            }
         }
         void DrawPointer(Graphics graphics,Point position,string label,Color color,List<RectangleF> labels){
             var point=new Point(position.X-Left,position.Y-Top);

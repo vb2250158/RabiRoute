@@ -152,13 +152,18 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  let unlocks = 0;
  class VideoFixture {
    lastFrameAt = 0;
-   constructor(_player: unknown, private presented: (size: string) => void, readonly disconnect: () => void) {}
+   constructor(_player: unknown, private presented: (size: string) => void, readonly disconnect: () => void,
+     _enableInput: boolean, private presentedFrame: (at: number) => void) {}
    async readLink() { return {route:"P2P 直连",rttMs:0,presentedFps:58}; }
    offer() { return Promise.resolve("fixture-offer"); }
+   frame() {
+     this.lastFrameAt = clock;
+     this.presentedFrame(clock);
+   }
    async answer(answer: {sdp: string}) {
      assert.equal(answer.sdp, "fixture-answer");
-     this.lastFrameAt = clock;
      this.presented("1280 × 720");
+     this.frame();
    }
    close() { videoClosed++; }
  }
@@ -188,17 +193,30 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  const cleanup: Array<[string, string]> = [];
  let endReported = false;
  let failEnd!: () => void;
+ let workChanged: (() => void) | undefined;
+ let statusReads = 0;
+ let heldFrame: { signal?: AbortSignal | null; respond: (response: Response) => void } | undefined;
+ let holdNextFrame = false;
  const client = new ComputerControlClient(async (_url, init) => {
    const request = JSON.parse(String(init?.body));
+   if (request.action === "control.begin") return Response.json({ code: 0, data: {
+     state: "active", controlSessionId: "original-control", webLiveInput: true,
+   } });
+   if (request.action === "displays.list") return Response.json({ code: 0, data: { displays: [] } });
    if (request.action === "control.end") {
      cleanup.push([request.action, request.controlSessionId]);
      return new Promise((_resolve, reject) => { failEnd = () => { endReported = true; reject(new DOMException("signal timed out", "TimeoutError")); }; });
    }
    if (request.action === "control.status") {
+     statusReads++;
      if (endReported) cleanup.push([request.action, request.controlSessionId]);
      return Response.json({ code: 0, data: { state: endReported ? "ended" : "active" } });
    }
    captures.push([request.scope, request.displayId, request.maxWidth, request.desktopImageFormat]);
+   if (holdNextFrame) {
+     holdNextFrame = false;
+     return new Promise<Response>(respond => { heldFrame = { signal: init?.signal, respond }; });
+   }
    clock += 40;
    const transport = request.displayId ? "relay, agent-websocket" : "lan";
    return Response.json({ code: 0, data: { mimeType: "image/png", data: "dGVzdA==", source: {}, width: 10, height: 10 } },
@@ -206,7 +224,11 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  });
  const target = { id: "test-node", instanceId: "test-node", kind: "node", local: false, status: "online" };
  let confirmation: Promise<boolean> | undefined;
- const remote = module.exports.default.setup({ target, client, quality: { maxWidth: 960 } }, {
+ const events = { subscribe: (_target: unknown, callback: () => void) => {
+   workChanged = callback;
+   return () => { workChanged = undefined; };
+ } };
+ const remote = module.exports.default.setup({ target, client, events, quality: { maxWidth: 960 } }, {
    expose() {}, emit(event: string, completion: Promise<boolean>) { if (event === "close") confirmation = completion; }
  });
  await remote.refresh();
@@ -224,6 +246,34 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  assert.equal(remote.frameStats.value.bitrateKbps, 0.064);
  remote.updateFrameStats(2340, 2380, 0);
  assert.equal(remote.frameStats.value.fps, 0.5);
+ await remote.connect();
+ await new Promise(resolve => setImmediate(resolve));
+ assert.equal(statusReads, 1, "connecting reads the current control state once");
+ holdNextFrame = true;
+ const staleRefresh = remote.refresh();
+ await new Promise(resolve => setImmediate(resolve));
+ assert.ok(heldFrame, "the capture request must be in flight before hiding");
+ assert.equal(statusReads, 1, "frame work must not repeat the control status request");
+ const visibleReads = captures.length;
+ const visibleSchedules = waits.length;
+ fullscreenDocument.hidden = true;
+ remote.visibilityChanged();
+ assert.equal(heldFrame.signal?.aborted, true);
+ assert.equal(workChanged, undefined, "the hidden view must detach from control events");
+ await remote.refresh();
+ assert.equal(captures.length, visibleReads, "the hidden view must not fetch desktop frames");
+ assert.equal(waits.length, visibleSchedules, "the hidden view must not schedule a refresh");
+ fullscreenDocument.hidden = false;
+ remote.visibilityChanged();
+ await new Promise(resolve => setImmediate(resolve));
+ assert.equal(captures.length, visibleReads + 1, "visibility resumes the active session without waiting for a timer");
+ assert.equal(statusReads, 2);
+ workChanged?.();
+ await new Promise(resolve => setImmediate(resolve));
+ assert.equal(statusReads, 3, "the owner event wakes a control status read");
+ heldFrame.respond(Response.json({ code: 0, data: { mimeType: "image/png", data: "c3RhbGU=", source: {}, width: 10, height: 10 } }));
+ await staleRefresh;
+ assert.equal(remote.frame.value.url, "data:image/png;base64,dGVzdA==", "the retired request must not replace the resumed frame");
  remote.session.value = "original-control";
  await remote.close();
  assert.ok(confirmation);
@@ -474,12 +524,14 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  const stream = module.exports.default.setup(streamProps, {expose(){}, emit(){}});
  stream.session.value = "active-control";
  stream.video.value = {videoWidth:1280,videoHeight:720,requestVideoFrameCallback(){}};
+ const pendingControlStatus = stream.refreshControlStatus();
  await stream.refresh();
  assert.deepEqual(mediaRequests[0]?.desktopVideoOffer, {sdp:"fixture-offer",fps:60});
  assert.equal(mediaRequests[0]?.controlSessionId, "active-control");
  stream.visibleFrame.value = stream.frame.value;
  assert.equal(stream.videoPlaying.value, true);
  completeStatus(Response.json({code:0,data:{state:"active"}}));
+ await pendingControlStatus;
  assert.equal(stream.actualFps.value, 58);
  assert.equal(stream.resolution.value, "1280 × 720");
  const originalPeer = stream.receiver;
@@ -492,12 +544,22 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  const replies: Array<(value:unknown)=>void> = [];
  const active = stream.receiver;
  active.readLink = () => new Promise(resolve => replies.push(resolve));
- const late = stream.updateVideoLink(active);
- const newer = stream.updateVideoLink(active);
- replies[1]!({route:"服务器中转",rttMs:7}); await newer;
- replies[0]!({route:"P2P 直连",rttMs:90}); await late;
+ const waitsBeforeSampling = waits.length;
+ clock += 999;
+ active.frame();
+ assert.equal(replies.length, 0);
+ clock += 1;
+ active.frame();
+ assert.equal(replies.length, 1);
+ clock += 1500;
+ active.frame();
+ assert.equal(replies.length, 1, "a slow statistics read must not overlap another read");
+ replies[0]!({route:"服务器中转",rttMs:7});
+ await new Promise(resolve => setImmediate(resolve));
  assert.equal(stream.videoLink.value.route, "服务器中转");
- const closedSample = stream.updateVideoLink(active);
+ assert.equal(waits.length, waitsBeforeSampling, "statistics sampling must not schedule a timer during silence");
+ active.frame();
+ assert.equal(replies.length, 2);
  await stream.refresh();
  assert.equal(mediaRequests[1]?.desktopVideoOffer, undefined);
  assert.equal(mediaRequests[1]?.controlSessionId, "active-control");
@@ -511,8 +573,11 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  assert.equal(stream.videoPlaying.value, false);
  stream.visibleFrame.value = stream.frame.value;
  assert.equal(stream.resolution.value, "640 × 360");
- replies[2]!({route:"P2P 直连",rttMs:500}); await closedSample;
+ replies[1]!({route:"P2P 直连",rttMs:500});
+ await new Promise(resolve => setImmediate(resolve));
  assert.equal(stream.videoLink.value.route, "未知");
+ active.frame();
+ assert.equal(replies.length, 2, "a retired receiver cannot start another statistics read");
  stream.setTargetFps(24);
  await stream.refresh();
  assert.deepEqual(mediaRequests.at(-1)?.desktopVideoOffer, {sdp:"fixture-offer",fps:24});
@@ -550,6 +615,100 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  await legacyViewer.refresh();
  assert.equal(mediaRequests.at(-1)?.desktopVideoOffer, undefined);
  assert.equal(legacyViewer.frame.value.url, "data:image/png;base64,dGVzdA==");
+
+ const negotiatedCaptures: Record<string, unknown>[] = [], negotiatedInputs: any[] = [];
+ let layoutListener: (() => void) | undefined, inputEpoch = 1;
+ let statusEpoch: number | undefined = 1, rejectNextPointer = false;
+ const negotiatedClient = new ComputerControlClient(async (_url, init) => {
+   const body = JSON.parse(String(init?.body));
+   if (body.action === "control.status") return Response.json({ code: 0, data: {
+     state: "active", controlSessionId: body.controlSessionId, desktopVideoInputEpoch: statusEpoch,
+   } });
+   if (body.action === "input.execute") {
+     negotiatedInputs.push(body);
+     if (rejectNextPointer) {
+       assert.equal(body.source.desktopCoordinateId, "grant-1");
+       rejectNextPointer = false;
+       return Response.json({ code: 0, data: { state: "failed", reason: "The desktop media layout changed.",
+         errorCode: "COMPUTER_DESKTOP_LAYOUT_CHANGED", releaseState: "held" } });
+     }
+     return Response.json({ code: 0, data: { state: "injected" } });
+   }
+   if (body.action === "control.begin") return Response.json({ code: 0, data: {
+     state: "active", controlSessionId: "negotiated-control", webLiveInput: true,
+   } });
+   if (body.action === "displays.list") return Response.json({ code: 0, data: { displays: [] } });
+   negotiatedCaptures.push(body);
+   const source = { instanceId: target.instanceId, kind: "desktop", scope: "virtual", coordinateSpace: "capture",
+     coordinateVariant: "image", width: 640, height: 360, frameId: "frame-" + inputEpoch,
+     imageItemId: "image-" + inputEpoch, layoutRevision: "layout-" + inputEpoch };
+   return Response.json({ code: 0, data: { mimeType: "image/jpeg", width: 640, height: 360,
+     source, data: body.desktopVideoMetadata ? "" : "dGVzdA==", desktopLayoutEpoch: inputEpoch,
+     ...(body.desktopVideoMetadata ? { desktopVideoMetadata: true } : {}),
+     ...(body.desktopVideoOffer ? { desktopVideoAnswer: { sdp: "fixture-answer" }, desktopVideoMetadataSupported: true,
+       desktopVideoInputSource: { ...source, desktopCoordinateId: "grant-" + inputEpoch } } : {}),
+   } });
+ });
+ const negotiatedViewer = module.exports.default.setup({ target, client: negotiatedClient, events: {
+   subscribe: (_target: unknown, callback: () => void) => {
+     layoutListener = callback;
+     return () => { layoutListener = undefined; };
+   },
+ } }, { expose() {}, emit() {} });
+ negotiatedViewer.video.value = stream.video.value;
+ await negotiatedViewer.connect();
+ await new Promise(resolve => setImmediate(resolve));
+ negotiatedViewer.visibleFrame.value = negotiatedViewer.frame.value;
+ assert.equal(negotiatedViewer.interactive.value, true);
+ assert.equal(negotiatedCaptures.length, 1);
+ await negotiatedViewer.refresh();
+ assert.equal(negotiatedCaptures.length, 1, "a confirmed video grant needs no metadata captures");
+
+ negotiatedViewer.queue([{ type: "click", button: "left", x: 7, y: 8 }]);
+ await new Promise(resolve => setImmediate(resolve));
+ assert.equal(negotiatedInputs[0].source.desktopCoordinateId, "grant-1");
+ assert.equal(negotiatedInputs[0].controlSessionId, "negotiated-control");
+ const keyEvent = (code: string, key: string) => ({ code, key, preventDefault() {} }) as KeyboardEvent;
+ negotiatedViewer.keyDown(keyEvent("ShiftLeft", "Shift"));
+ await new Promise(resolve => setImmediate(resolve));
+ assert.equal(negotiatedInputs[1].actions[0].type, "keyDown");
+ assert.equal(negotiatedInputs[1].source, undefined, "a live key must not acquire the pointer coordinate grant");
+
+ rejectNextPointer = true;
+ negotiatedViewer.queue([{ type: "click", button: "left", x: 7, y: 8 }]);
+ negotiatedViewer.keyDown(keyEvent("KeyB", "b"));
+ negotiatedViewer.keyUp(keyEvent("KeyB", "b"));
+ await new Promise(resolve => setImmediate(resolve));
+ assert.deepEqual(negotiatedInputs.slice(3).map(input => input.actions[0]), [
+   { type: "keyDown", keys: ["B"] }, { type: "keyUp", keys: ["B"] },
+ ], "a native layout rejection can precede the status event and must preserve queued keys");
+ const beforeLayoutChange = negotiatedInputs.length;
+
+ layoutListener!();
+ await new Promise(resolve => setImmediate(resolve));
+ assert.equal(negotiatedViewer.interactive.value, true, "reconnection read retains a matching grant");
+ statusEpoch = undefined;
+ inputEpoch = 2;
+ layoutListener!();
+ await new Promise(resolve => setImmediate(resolve));
+ assert.equal(negotiatedViewer.interactive.value, false);
+ assert.equal(negotiatedViewer.awaitingVisibleFrame.value, true);
+ negotiatedViewer.queue([{ type: "click", button: "left", x: 7, y: 8 }]);
+ assert.equal(negotiatedInputs.length, beforeLayoutChange, "the invalidated layout cannot receive another click or release a held key");
+ assert.equal(negotiatedViewer.keyboardInteractive.value, true);
+ negotiatedViewer.keyDown(keyEvent("KeyA", "a"));
+ negotiatedViewer.keyUp(keyEvent("KeyA", "a"));
+ negotiatedViewer.keyUp(keyEvent("ShiftLeft", "Shift"));
+ await new Promise(resolve => setImmediate(resolve));
+ assert.deepEqual(negotiatedInputs.slice(beforeLayoutChange).map(input => input.actions[0]), [
+   { type: "keyDown", keys: ["A"] }, { type: "keyUp", keys: ["A"] }, { type: "keyUp", keys: ["Shift"] },
+ ]);
+ assert.ok(negotiatedInputs.slice(beforeLayoutChange).every(input => input.source === undefined && input.controlSessionId === "negotiated-control"));
+
+ await negotiatedViewer.refresh();
+ await new Promise(resolve => setImmediate(resolve));
+ await negotiatedViewer.refresh();
+ assert.ok(negotiatedCaptures.at(-1)?.desktopVideoMetadata, "unconfirmed status metadata keeps the legacy refresh path");
 });
 
 test("the phone preview renders named live activity, uses the exact stop ID and hides a rotated pointer", async t => {
@@ -583,7 +742,7 @@ test("the phone preview renders named live activity, uses the exact stop ID and 
  const load = (code: string) => {
    const module = { exports: {} as any };
    vm.runInNewContext(transformSync(code, { loader: "ts", format: "cjs" }).code, { module, exports: module.exports,
-     AbortController, performance, document,
+     AbortController, performance, document, window: new EventTarget(),
      setTimeout: (fn: () => void) => { timed.set(++timerId, fn); return timerId; }, clearTimeout: (id: number) => timed.delete(id),
      require(name: string) {
        if (name === "vue") return { ...vue, onMounted: (fn: () => void) => loaders.push(fn), onBeforeUnmount: (fn: () => void) => cleanup.push(fn) };

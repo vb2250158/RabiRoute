@@ -43,7 +43,7 @@ Windows 连接器 `0.2.1` 提供本地托盘：双击查看状态与日志，菜
 2. 将指令粘贴到目标电脑上的私密 Agent 聊天，或把下载的 `rabi-node-enroll.mjs` 私下传到目标电脑。在脚本所在目录用 Node.js 22.13 或更新版本运行 `node rabi-node-enroll.mjs`。两种方式都使用同一接入程序，支持 Windows、macOS 和 Linux，会沿用已有身份、完成接入或升级、启动连接器并确认上线。安装器和客户端发布分别校验，票据 30 分钟内只能成功兑换一次。
 3. 电脑上线后可使用电脑接口；要把消息投递给远端 Agent，打开「角色配置 → 消息连接器」，点击「添加 Agent」，选择远端电脑及其 Agent，再绑定目标会话。电脑用 `instanceId` 标识，Agent 用 `agentId` 标识。
 
-复制的指令包含安装器地址、SHA-256 和接入参数。Agent 校验下载后，用 `--invitation-stdin` 把参数交给安装器。
+复制的指令包含安装器地址、SHA-256 和接入参数，并说明后台连接器提供的远程能力。Agent 校验下载后，用 `--invitation-stdin` 把参数交给安装器。安装器返回 `connected: true` 后，接入完成。需要在目标电脑上亲自运行时，选「生成接入脚本」。
 
 新版 Core 的入网界面与安装器使用同一插件资源版本，摘要由构建时的原始文件计算。首次采用须配套支持该资源入口的 Manager。开启局域网访问后，目标电脑从主机直连地址读取固定版本的安装器，兑换仍使用一次性票据。使用 Relay 管理页时同样需要目标电脑能直连文件所属主机。旧 Core 界面继续使用 Web 壳原有的安装器资源。
 
@@ -120,7 +120,11 @@ Windows x64 的完整发布包从 0.4.36 起随签名资产下发 FFmpeg。节�
 
 选定签名版本后，在 Manager 主机运行 `node scripts/update-lan-agent-nodes.mjs <私有回执路径> <版本> <摘要> [节点 ID ...]`，再运行 `node scripts/restore-lan-agent-nodes.mjs <同一回执> [等待秒数]`。更新脚本保留仍有活动或无法确认空闲的终端，按已选版本请求连接器交接。恢复脚本核对该次请求及实际运行版本，按原 Shell 和工作目录重新打开本次关闭的空闲终端，回执保留新旧终端 ID。终端内存中的变量和正在执行的命令无法从工作目录恢复。
 
-维护窗口允许关闭活动终端时，更新脚本可追加 `--close-open-terminals`。可在节点上用 `prepare-lan-agent-node-release.mjs` 预先校验和暂存已分配的签名版本，再由更新脚本发起正常交接。Mac 旧版启动器迁移期间断连且无法从 Manager 恢复时，在 Mac 当前登录用户下运行 `sh restore-lan-agent-macos-local.sh <尝试发布的摘要前 12 位> <迁移前版本>`，用迁移备份恢复原 LaunchAgent，再从 Manager 回读连接。
+维护窗口允许关闭活动终端时，更新脚本可追加 `--close-open-terminals`。可在节点上用 `prepare-lan-agent-node-release.mjs` 预先校验和暂存已分配的签名版本，再由更新脚本发起正常交接。
+
+Mac 主配置的旧版迁移中断时，接入安装器会在原节点离线且凭据有效时检查迁移记录和备份。当前登录用户也可在 Mac 上运行 `node node-enrollment.mjs --recover-existing-mac`，用原配置完成同一恢复流程。恢复仅在相关 LaunchAgent 未运行或明确处于空闲状态时执行。`action: recovered` 与 `update: pending` 表示原版本已回连，升级仍待完成。任务仍运行或备份归属无法确认时保留现场。旧安装器仍可在 Mac 上通过 `restore-lan-agent-macos-local.sh` 恢复原 LaunchAgent，并在 Manager 核对上线。
+
+已有节点能用原凭据确认在线时沿用原登记。连接器忙碌或无法确认升级能力时，`connected: true` 与 `update: pending` 表示原节点已在线，升级仍待完成。
 
 旧连接器缺少内容摘要、IPC 交接或动态发现能力时，不能仅凭新清单宣称自动迁移完成。必要的首次安装只更新连接器及稳定启动器，保留原 `nodeCredential`、nodeId、实际任务、执行程序设置和工作目录；已有有效凭据不兑换新票据、不删除或重绑节点。旧 DSH 进程可能缓存 helper，磁盘替换不等于该进程已热更新；按原宿主受管重载并核对实际摘要与 Hook 行为。
 

@@ -8,7 +8,7 @@ function desktopBitrate(width, height, fps) {
 
 // FFmpeg's localhost RTP muxer writes a whole encoded picture at once. Only complete
 // H.264 access units enter the paced SRTP sender, so a damaged picture never starts a new GOP.
-export function desktopRtpPacer({ send, fail, kbps, now = () => performance.now(), schedule = setTimeout, cancel = clearTimeout }) {
+export function desktopRtpPacer({ send, fail, kbps, onFrameSent, now = () => performance.now(), schedule = setTimeout, cancel = clearTimeout }) {
   // Leave room above the encoder's VBV rate for packet headers and IDR recovery.
   const bytesPerMs = kbps * 1.25 / 8;
   const burst = Math.max(2300, bytesPerMs * 12);
@@ -50,11 +50,13 @@ export function desktopRtpPacer({ send, fail, kbps, now = () => performance.now(
         packet.writeUInt16BE(outputSeq, 2);
         outputSeq = (outputSeq + 1) & 65535;
         await send(packet);
+        if (closed) break;
         stats.sentPackets++;
         if (++index === active.packets.length) {
           stats.sentFrames++;
           if (active.idr) stats.sentKeyframes++;
           active = undefined;
+          onFrameSent?.();
         }
       }
     } catch (error) { if (!closed) fail(error); }
@@ -245,7 +247,7 @@ export function validDesktopOffer(offer) {
     && media.some(section => /^application \d+ UDP\/DTLS\/SCTP webrtc-datachannel\r?\n/.test(section)));
 }
 
-export async function startDesktopVideo(offer, geometry, signal, onMediaStats, onInputChannel) {
+export async function startDesktopVideo(offer, geometry, signal, onFrameSent, onInputChannel) {
   const { MediaStreamTrack, RTCPeerConnection, useH264 } = await import("werift");
   signal.throwIfAborted();
   const peer = new RTCPeerConnection({
@@ -258,14 +260,13 @@ export async function startDesktopVideo(offer, geometry, signal, onMediaStats, o
   });
   const track = new MediaStreamTrack({ kind: "video" });
   const socket = createSocket("udp4");
-  let closed = false, child, watchdog, mediaIdle, mediaStats, pacer;
+  let closed = false, child, watchdog, mediaIdle, pacer;
   function close() {
     if (closed) return;
     closed = true;
     signal.removeEventListener("abort", close);
     clearTimeout(watchdog);
     clearTimeout(mediaIdle);
-    clearTimeout(mediaStats);
     pacer?.close();
     child?.kill();
     track.stop();
@@ -290,7 +291,7 @@ export async function startDesktopVideo(offer, geometry, signal, onMediaStats, o
       if (closed || delivered || next >= candidates.length) return close();
       // A new FFmpeg process chooses its own RTP sequence and timestamp.
       pacer?.close();
-      pacer = desktopRtpPacer({ kbps, send: packet => sender.sendRtp(packet), fail: close });
+      pacer = desktopRtpPacer({ kbps, send: packet => sender.sendRtp(packet), fail: close, onFrameSent });
       const proc = child = spawn(defaultRecorderExecutable(), candidates[next++], { windowsHide: true, stdio: "ignore" });
       watchdog = setTimeout(() => proc.kill(), 2200);
       proc.once("error", close);
@@ -306,13 +307,6 @@ export async function startDesktopVideo(offer, geometry, signal, onMediaStats, o
         mediaIdle.unref();
       } else {
         mediaIdle.refresh();
-      }
-      if (onMediaStats && !mediaStats && !closed) {
-        mediaStats = setTimeout(() => {
-          mediaStats = undefined;
-          onMediaStats({ ...pacer.stats });
-        }, 1000);
-        mediaStats.unref();
       }
     });
     // werift retransmits NACKs from its packet history. On PLI restore decoder

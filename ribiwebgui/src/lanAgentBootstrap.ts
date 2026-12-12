@@ -56,13 +56,15 @@ export function buildLanAgentBootstrapScript(input: LanAgentBootstrapInput): str
 export function buildLanAgentBootstrapPrompt(input: LanAgentBootstrapInput, supportsInvitationStdin: boolean): string {
   const { installerUrl, installerSha256, invitation } = bootstrapParameters(input);
   return [
-    "请接入这台电脑。确认 Node.js 22.13+，缺少时从官方渠道安装。下载下列安装器并核对 SHA-256。",
+    "请把这台电脑接入下面指定的 RabiRoute Manager，并确认节点在线。接入会安装或复用后台连接器，并向该 Manager 提供这台电脑支持的远程能力，包括远程终端。",
+    "在目标电脑上确认 Node.js 22.13 或更新版本，缺少时从官方渠道安装。下载下面的安装器，确认 SHA-256 一致后执行。",
     `安装器 ${installerUrl}`,
     `SHA-256 ${installerSha256}`,
     supportsInvitationStdin
       ? "将下载文件保存为 node-enrollment.mjs，执行 node node-enrollment.mjs --invitation-stdin，将下方 JSON 通过标准输入传入。"
       : "用 Node.js 导入下载的安装器，将下方 JSON 原样传给它导出的 connect 函数并执行。",
     JSON.stringify(invitation),
-    "请保护票据，报告连接结果或具体错误。"
+    "已有节点优先沿用原登记和有效凭据。以 Manager 向该节点提供的签名版本为本次安装目标。等待安装器完成启动和回连检查。返回 connected: true 后，报告 nodeId 和安装器确认的运行版本。若 update 为 pending 或 disabled，分别报告升级待完成或已停用。",
+    "遇到阻塞时，报告卡住的步骤、脱敏后的错误和下一步。若需我在目标电脑上运行，请让我从「设备互联 → 节点管理 → 接入节点」生成接入脚本，并在目标电脑运行 node rabi-node-enroll.mjs。请保护票据，避免在回复或日志中回显。"
   ].join("\n");
 }

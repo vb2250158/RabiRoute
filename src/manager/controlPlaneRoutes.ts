@@ -8959,7 +8959,8 @@ export async function startManager(options: StartManagerOptions = {}): Promise<v
     await lanAgentRegistry.stopLocalComputer();
   });
   managerRuntimeOwner.register("computer_source_lifecycle",()=>lanAgentRegistry.stopComputerSourceLifecycle());
-  const androidDisplays = managerReadOnly ? undefined : new AndroidDisplayControl(process.env.RABI_ANDROID_DISPLAY_BRIDGES);
+  const androidDisplays = managerReadOnly ? undefined : new AndroidDisplayControl(process.env.RABI_ANDROID_DISPLAY_BRIDGES,
+    target => publishManagerEvent("android_display_changed", target));
   if (androidDisplays) managerRuntimeOwner.register("android_displays", () => androidDisplays.stop());
   const computerPlanLog = managerOperationalLog.bind("computer.control", "warn");
   const computerPlanPending = new Set<Promise<unknown>>();

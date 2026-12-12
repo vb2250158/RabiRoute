@@ -6,7 +6,10 @@ import { agentInstanceDisplayName, type AgentInstance } from "@shared/agentInsta
 import InstanceAgentSettings from "../components/InstanceAgentSettings.vue";
 import { routeScopedAdaptersPath } from "../routeScopedNavigation";
 import { copyTextToClipboard } from "../clipboard";
-import { managerAccessToken } from "../managerApi";
+import { managerAccessToken, managerEventSource } from "../managerApi";
+import { pageRefreshEvent } from "../pageRefreshEvent";
+import { previewAccessDenied, readPersistentPreview, writePersistentPreview } from "../readPreviewCache";
+import { getTimeoutMs } from "../timeoutSettingsClient";
 import { peerManagerPath } from "../peerManagerTarget";
 import { buildLanAgentBootstrapPrompt, buildLanAgentBootstrapScript, enrollmentInstallerUrl, enrollmentOrigin } from "../lanAgentBootstrap";
 import enrollmentInstallerAsset from "../nodeEnrollmentInstaller.mjs?url&no-inline";
@@ -17,11 +20,12 @@ import { lanAgentTaskMessage, lanAgentTaskStatus, recentTaskCopy } from "../i18n
 
 const { locale, t } = useI18n();
 const taskCopy = computed(() => recentTaskCopy[locale.value]);
+type Host = { deviceId: string; name?: string; online: boolean };
 const gatewayStore = useGatewayStore();
 const route = useRoute();
 const router = useRouter();
 const ownerDeviceId = computed(() => typeof route.query.deviceId === "string" ? route.query.deviceId : "");
-const hosts = ref<Array<{ deviceId: string; name: string; online: boolean }>>([]);
+const hosts = ref<Host[]>([]);
 const hostError = ref("");
 const hostItems = computed(() => {
   const items = [{ title: "本机", value: "" }, ...hosts.value.map(host => ({ title: `${host.name || host.deviceId}${host.online ? "" : "（离线）"}`, value: host.deviceId }))];
@@ -30,6 +34,9 @@ const hostItems = computed(() => {
 });
 const selectedHostName = computed(() => hostItems.value.find(item => item.value === ownerDeviceId.value)?.title || "本机");
 let refreshController: AbortController | undefined;
+let managerEvents: EventSource | undefined;
+let disposed = false;
+let enrollmentGeneration = 0;
 const instancePath = (instance: AgentInstance, suffix: string) => peerManagerPath(instance.ownerDeviceId || "", `/api/lan-agent/instances/${encodeURIComponent(instance.instanceId)}${suffix}`);
 function agentRoutes(instance: AgentInstance, agentId: string, routeId?: string) {
   return gatewayStore.gateways.filter(route => instance.local && !instance.ownerDeviceId ? route.id === routeId : Object.values(route.agentInstanceBindings || {}).some(binding => (binding.ownerDeviceId || "") === (instance.ownerDeviceId || "") && binding.instanceId === instance.instanceId && binding.agentId === agentId));
@@ -49,6 +56,7 @@ type NodeStatus = {
   updateState?: string;
   lastUpdateAt?: string;
   lastUpdateError?: string;
+  releaseSelectionIssue?: "invalid_selection";
 };
 
 type Task = {
@@ -63,13 +71,25 @@ type Task = {
 
 const nodes = ref<NodeStatus[]>([]);
 const instances = ref<AgentInstance[]>([]);
+const instancePreviewKey = (deviceId: string) => ["lan-agent-instance-list", deviceId];
+const instancePreview = ref<AgentInstance[]>(readPersistentPreview(instancePreviewKey(ownerDeviceId.value)) ?? []);
+const hasLiveInstances = ref(false);
+const displayedInstances = computed(() => hasLiveInstances.value ? instances.value : instancePreview.value);
 const addingInstanceId = ref("");
 const tasks = ref<Task[]>([]);
+const hasTaskCatalog = ref(false);
+const nodeById = computed(() => new Map(nodes.value.map(node => [node.nodeId, node])));
+const instanceById = computed(() => new Map(instances.value.map(instance => [instance.instanceId, instance])));
 const releaseVersion = ref("");
 const releasePublicKeySha256 = ref("");
 const loading = ref(false);
 const updatingNodeId = ref("");
 const error = ref("");
+const invalidInstanceRows = ref(0);
+const invalidNodeRows = ref(0);
+const invalidTaskRows = ref(0);
+const incompleteCatalog = ref(false);
+const invalidRows = computed(() => invalidInstanceRows.value + invalidNodeRows.value + invalidTaskRows.value);
 type EnrollmentAction = "copy" | "script";
 const completedEnrollment = ref<EnrollmentAction>();
 const enrollmentOpen = ref(false);
@@ -79,8 +99,9 @@ const managerUrl = ref("");
 const addressOverride = ref("");
 const localLanUrl = ref("");
 const managerGuid = ref("");
-const connectionToken = ref("");
+const connectionToken = ref(managerAccessToken());
 const enrollmentError = ref("");
+const manualCopy = ref<{ prompt: string; expiresAt: number }>();
 const namingInstance = ref<AgentInstance>();
 const nodeName = ref("");
 const savingName = ref(false);
@@ -97,20 +118,23 @@ async function saveName(): Promise<void> {
   if (!instance || savingName.value) return;
   savingName.value = true;
   nameError.value = "";
+  const requestedName = nodeName.value;
   try {
-    await readJson(await fetch(instancePath(instance, "/name"), {
+    const body = await readJson(await fetch(instancePath(instance, "/name"), {
       method: "PUT",
       headers: { "content-type": "application/json", "x-rabiroute-webgui-token": connectionToken.value },
-      body: JSON.stringify({ name: nodeName.value, expectedName: instance.name || "" })
+      body: JSON.stringify({ name: requestedName, expectedName: instance.name || "" })
     }));
-    await refresh();
-    if (error.value) throw new Error(error.value);
-    if ((instances.value.find(item => item.instanceId === instance.instanceId)?.name || "") !== nodeName.value.trim()) {
+    if (namingInstance.value !== instance || disposed) return;
+    const result = body.result as { nodeId?: string; name?: string } | undefined;
+    if (result?.nodeId !== instance.instanceId || text(result.name) !== requestedName.trim()) {
       throw new Error("名称保存结果未确认，请刷新后核对。");
     }
+    instances.value = instances.value.map(row => row.instanceId === instance.instanceId ? { ...row, name: result.name } : row);
     namingInstance.value = undefined;
+    void refresh();
   } catch (reason) {
-    nameError.value = userFacingError(reason);
+    if (namingInstance.value === instance && !disposed) nameError.value = userFacingError(reason);
   } finally {
     savingName.value = false;
   }
@@ -130,29 +154,57 @@ function downloadInstallScript(script: string): void {
 }
 
 async function prepareEnrollment(action: EnrollmentAction): Promise<void> {
-  if (loading.value || issuingTicket.value) return;
-  const target = { deviceId: ownerDeviceId.value, managerGuid: managerGuid.value, publicKeySha256: releasePublicKeySha256.value };
+  if (issuingTicket.value) return;
+  const deviceId = ownerDeviceId.value;
+  const generation = enrollmentGeneration;
+  const isCurrent = () => !disposed && enrollmentGeneration === generation && deviceId === ownerDeviceId.value;
+  const override = addressOverride.value.trim();
   enrollmentError.value = "";
   completedEnrollment.value = undefined;
   issuingTicket.value = action;
   try {
-    if (!target.managerGuid || !target.publicKeySha256) throw new Error("接入信息不完整，请刷新后重试。");
-    const origin = enrollmentOrigin(addressOverride.value.trim() || managerUrl.value);
-    const installerUrl = enrollmentInstallerUrl(enrollmentInstallerAsset, window.location.href, target.deviceId ? localLanUrl.value : origin);
-    const body = await readJson(await fetch(peerManagerPath(target.deviceId, "/api/lan-agent/enrollments"), {
-      method: "POST", headers: { "x-rabiroute-webgui-token": connectionToken.value }
+    if (action === "copy" && manualCopy.value && manualCopy.value.expiresAt > Date.now()) {
+      await copyTextToClipboard(manualCopy.value.prompt);
+      if (isCurrent()) {
+        completedEnrollment.value = action;
+        manualCopy.value = undefined;
+      }
+      return;
+    }
+    manualCopy.value = undefined;
+    if (override) enrollmentOrigin(override);
+    let target = { guid: managerGuid.value, key: releasePublicKeySha256.value, url: managerUrl.value, token: connectionToken.value, lanUrl: localLanUrl.value };
+    if (!target.guid || !target.key || (!override && !target.url)) {
+      const reads = readHostMetadata(deviceId);
+      const [access, meta, catalog] = await Promise.all([reads.access, reads.meta, reads.catalog]);
+      target = { guid: text(meta?.rabiGuid), key: text(catalog.releasePublicKeySha256), url: override || managerAddress(meta, deviceId, access.lanUrl), ...access };
+    }
+    if (!isCurrent()) return;
+    if (!target.guid || !target.key) throw new Error("接入信息不完整，请刷新后重试。");
+    const origin = enrollmentOrigin(override || target.url);
+    const installerUrl = enrollmentInstallerUrl(enrollmentInstallerAsset, window.location.href, deviceId ? target.lanUrl : origin);
+    const body = await readJson(await fetch(peerManagerPath(deviceId, "/api/lan-agent/enrollments"), {
+      method: "POST", headers: { "x-rabiroute-webgui-token": target.token },
+      signal: AbortSignal.timeout(getTimeoutMs("webgui.lanAgents.enrollment", 15000))
     }));
     const data = body.data as { ticket?: string; expiresAt?: number };
-    if (target.deviceId !== ownerDeviceId.value || target.managerGuid !== managerGuid.value) return;
+    if (!isCurrent() || (managerGuid.value && target.guid !== managerGuid.value)) return;
     if (!data?.ticket || !Number.isFinite(data.expiresAt) || data.expiresAt! <= Date.now()) throw new Error("未取得有效的一次性接入票据，请刷新后重试。");
     ticketExpiresAt.value = new Date(data.expiresAt!).toISOString();
-    const input = { managerUrl: origin, managerGuid: target.managerGuid, token: data.ticket,
-      publicKeySha256: target.publicKeySha256, installerUrl, installerSha256 };
+    const input = { managerUrl: origin, managerGuid: target.guid, token: data.ticket,
+      publicKeySha256: target.key, installerUrl, installerSha256 };
     if (action === "script") downloadInstallScript(buildLanAgentBootstrapScript(input));
-    else await copyTextToClipboard(buildLanAgentBootstrapPrompt(input, true));
-    completedEnrollment.value = action;
+    else {
+      const prompt = buildLanAgentBootstrapPrompt(input, true);
+      try { await copyTextToClipboard(prompt); }
+      catch (reason) {
+        if (isCurrent()) manualCopy.value = { prompt, expiresAt: data.expiresAt! };
+        throw reason;
+      }
+    }
+    if (isCurrent()) completedEnrollment.value = action;
   } catch (reason) {
-    enrollmentError.value = userFacingError(reason);
+    if (isCurrent()) enrollmentError.value = userFacingError(reason);
   } finally {
     issuingTicket.value = undefined;
   }
@@ -164,6 +216,37 @@ function text(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
+function catalogRows<T>(value: unknown, key: string, read: (row: Record<string, unknown>) => T | undefined) {
+  if (!Array.isArray(value)) return undefined;
+  const entries: T[] = [];
+  const seen = new Set<string>();
+  for (const row of value) {
+    if (!row || typeof row !== "object" || Array.isArray(row)) continue;
+    const id = text(row[key]);
+    if (!id.trim() || seen.has(id)) continue;
+    const entry = read(row);
+    if (entry === undefined) continue;
+    seen.add(id);
+    entries.push(entry);
+  }
+  return { entries, rejected: value.length - entries.length };
+}
+
+function readInstanceCatalog(value: unknown, deviceId: string) {
+  let rejectedAgents = 0;
+  const catalog = catalogRows<AgentInstance>(value, "instanceId", row => {
+    if (typeof row.connected !== "boolean" || typeof row.local !== "boolean") return;
+    const agents = catalogRows<AgentInstance["agents"][number]>(row.agents, "agentId", agent => {
+      if (!text(agent.provider).trim() || typeof agent.enabled !== "boolean") return;
+      return { ...agent, name: text(agent.name) || text(agent.agentId) } as AgentInstance["agents"][number];
+    });
+    rejectedAgents += agents?.rejected ?? 1;
+    return { ...row, agents: agents?.entries ?? [], ...(deviceId ? { ownerDeviceId: deviceId } : {}) } as AgentInstance;
+  });
+  if (catalog) catalog.rejected += rejectedAgents;
+  return catalog;
+}
+
 function formatTime(value: string | undefined): string {
   if (!value) return "—";
   const time = new Date(value);
@@ -171,9 +254,57 @@ function formatTime(value: string | undefined): string {
 }
 
 async function readJson(response: Response): Promise<Record<string, unknown>> {
-  const body = await response.json() as Record<string, unknown>;
-  if (!response.ok || body.code !== 0) throw new Error(text(body.message) || `请求失败：HTTP ${response.status}`);
+  const body = await response.json().catch(() => undefined) as Record<string, unknown> | undefined;
+  if (!response.ok || !body || body.code !== 0) {
+    throw Object.assign(new Error(text(body?.message) || `请求失败：HTTP ${response.status}`), { status: response.status });
+  }
   return body;
+}
+
+type HostMeta = { rabiGuid?: unknown; lanDiscovery?: { interfaces?: { address?: string }[] }; managerPort?: number };
+function managerAddress(meta: HostMeta | null, deviceId: string, lanUrl: string): string {
+  const address = text(meta?.lanDiscovery?.interfaces?.[0]?.address);
+  const port = meta?.managerPort;
+  const discoveredUrl = address && typeof port === "number" && Number.isInteger(port) && port > 0 && port <= 65535
+    ? `http://${address.includes(":") ? `[${address}]` : address}:${port}` : "";
+  for (const url of [discoveredUrl, deviceId ? "" : lanUrl]) {
+    if (!url) continue;
+    try { return enrollmentOrigin(url); } catch { /* Try the next reported address. */ }
+  }
+  return "";
+}
+
+let hostReads: ReturnType<typeof startHostReads> | undefined;
+function readHostMetadata(deviceId: string) {
+  if (hostReads?.deviceId === deviceId) return hostReads;
+  const pending = startHostReads(deviceId);
+  hostReads = pending;
+  void Promise.allSettled([pending.access, pending.meta, pending.catalog]).then(() => {
+    if (hostReads === pending) hostReads = undefined;
+  });
+  return pending;
+}
+
+function startHostReads(deviceId: string) {
+  const initialToken = managerAccessToken();
+  const access = fetch("/api/webgui-access", {
+    cache: "no-store", signal: AbortSignal.timeout(getTimeoutMs("webgui.lanAgents.access", 10000))
+  }).then(readJson).then(body => {
+    const data = body.data as { enabled?: boolean; token?: string; listeningOnLan?: boolean; urls?: { url: string }[] } | null | undefined;
+    return { token: text(data?.token) || initialToken, lanUrl: data?.enabled && data.listeningOnLan ? text(data.urls?.[0]?.url) : "" };
+  }).catch(() => ({ token: initialToken, lanUrl: "" }));
+  const request = async (path: string, signal = AbortSignal.timeout(getTimeoutMs("webgui.lanAgents.read", 15000))) => {
+    const read = (token: string) => fetch(path, { cache: "no-store", headers: { "x-rabiroute-webgui-token": token }, signal });
+    const response = await read(initialToken);
+    if (response.status !== 401 && response.status !== 403) return response;
+    const { token } = await access;
+    return token && token !== initialToken ? read(token) : response;
+  };
+  const meta = request(peerManagerPath(deviceId, "/meta")).then(async response => {
+    if (!response.ok) throw new Error("读取主机状态失败");
+    return await response.json() as HostMeta | null;
+  });
+  return { deviceId, access, meta, request, catalog: request(peerManagerPath(deviceId, "/api/lan-agent/nodes")).then(readJson) };
 }
 
 async function refresh(): Promise<void> {
@@ -183,41 +314,85 @@ async function refresh(): Promise<void> {
   const deviceId = ownerDeviceId.value;
   loading.value = true;
   error.value = "";
-  releasePublicKeySha256.value = "";
-  managerGuid.value = "";
-  managerUrl.value = "";
   try {
-    const access = await readJson(await fetch("/api/webgui-access", { cache: "no-store", signal: controller.signal }));
-    if (controller.signal.aborted) return;
-    const data = access.data as { enabled?: boolean; token?: string; listeningOnLan?: boolean; urls?: { url: string }[] };
-    localLanUrl.value = data.enabled && data.listeningOnLan ? data.urls?.[0]?.url || "" : "";
-    connectionToken.value = data.token || managerAccessToken();
-    const init = { cache: "no-store" as const, signal: controller.signal, headers: { "x-rabiroute-webgui-token": connectionToken.value } };
-    const [catalog, nodeCatalog, directory, meta] = await Promise.allSettled([
-      fetch(peerManagerPath(deviceId, "/api/lan-agent/instances"), init).then(readJson),
-      fetch(peerManagerPath(deviceId, "/api/lan-agent/nodes"), init).then(readJson),
-      fetch("/api/rabilink/peer/servers", init).then(async response => { if (!response.ok) throw new Error("读取主机列表失败"); return response.json(); }),
-      fetch(peerManagerPath(deviceId, "/meta"), init).then(async response => { if (!response.ok) throw new Error("读取主机状态失败"); return response.json(); })
+    const reads = readHostMetadata(deviceId);
+    void reads.access.then(async access => {
+      if (controller.signal.aborted) return;
+      localLanUrl.value = access.lanUrl;
+      connectionToken.value = access.token;
+      const meta = await reads.meta;
+      if (!controller.signal.aborted) managerUrl.value = managerAddress(meta, deviceId, access.lanUrl);
+    }).catch(() => {});
+    const directorySignal = AbortSignal.any([controller.signal, AbortSignal.timeout(getTimeoutMs("webgui.lanAgents.directory", 15000))]);
+    void reads.request("/api/rabilink/peer/servers", directorySignal).then(async response => {
+      if (!response.ok) throw new Error("读取主机列表失败");
+      const directory = await response.json();
+      if (controller.signal.aborted) return;
+      const peers = catalogRows<Host>(directory?.peers, "deviceId", row => {
+        if (typeof row.online !== "boolean") return;
+        return { deviceId: text(row.deviceId), name: text(row.name), online: row.online };
+      });
+      if (!peers) throw new Error("读取主机列表失败");
+      hosts.value = peers.entries.filter(host => host.deviceId !== gatewayStore.meta.rabiLinkRelay?.deviceId);
+      hostError.value = peers.rejected ? t("部分跨设备主机记录无法显示。") : "";
+    }).catch(reason => {
+      if (!controller.signal.aborted) hostError.value = reason instanceof Error && reason.name === "TimeoutError" ? t("跨设备主机列表读取超时。") : userFacingError(reason);
+    });
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(getTimeoutMs("webgui.lanAgents.read", 15000))]);
+    void reads.meta.then(meta => {
+      if (controller.signal.aborted) return;
+      managerGuid.value = text(meta?.rabiGuid);
+      managerUrl.value = managerAddress(meta, deviceId, localLanUrl.value);
+    }).catch(() => {});
+    const [catalog, nodeCatalog] = await Promise.allSettled([
+      reads.request(peerManagerPath(deviceId, "/api/lan-agent/instances"), signal).then(response => {
+        if (!controller.signal.aborted && previewAccessDenied(response.status)) {
+          instances.value = [];
+          instancePreview.value = [];
+          hasLiveInstances.value = false;
+          writePersistentPreview(instancePreviewKey(deviceId), undefined);
+        }
+        return readJson(response);
+      }).then(body => {
+        if (controller.signal.aborted) return;
+        const catalog = readInstanceCatalog(body.instances, deviceId);
+        if (!catalog) throw new Error("读取执行实例列表失败");
+        instances.value = catalog.entries;
+        hasLiveInstances.value = true;
+        writePersistentPreview(instancePreviewKey(deviceId), catalog.entries.map(instance => ({
+          instanceId: instance.instanceId, name: instance.name, hostname: instance.hostname,
+          local: instance.local, connected: false,
+          agents: instance.agents.map(({ agentId, name, provider }) => ({ agentId, name, provider, enabled: false })),
+        } satisfies AgentInstance)));
+        invalidInstanceRows.value = catalog.rejected;
+      }),
+      reads.catalog.then(body => {
+        if (controller.signal.aborted) return;
+        releaseVersion.value = text(body.releaseVersion);
+        releasePublicKeySha256.value = text(body.releasePublicKeySha256);
+        const nodeRows = catalogRows<NodeStatus>(body.nodes, "nodeId", row => typeof row.connected === "boolean" ? row as NodeStatus : undefined);
+        const taskRows = catalogRows<Task>(body.tasks, "taskId", row => {
+          if (!text(row.nodeId).trim()) return;
+          return { ...row, status: text(row.status), updatedAt: text(row.updatedAt) } as Task;
+        });
+        if (nodeRows) { nodes.value = nodeRows.entries; invalidNodeRows.value = nodeRows.rejected; }
+        if (taskRows) { tasks.value = taskRows.entries; invalidTaskRows.value = taskRows.rejected; hasTaskCatalog.value = true; }
+        incompleteCatalog.value = !nodeRows || !taskRows;
+      })
     ]);
     if (controller.signal.aborted) return;
-    if (directory.status === "fulfilled") {
-      hosts.value = (directory.value.peers || []).filter((host: { deviceId: string }) => host.deviceId !== gatewayStore.meta.rabiLinkRelay?.deviceId);
-      hostError.value = "";
-    } else hostError.value = userFacingError(directory.reason);
-    if (catalog.status === "rejected") throw catalog.reason;
-    instances.value = (catalog.value.instances as AgentInstance[]).map(instance => ({ ...instance, ...(deviceId ? { ownerDeviceId: deviceId } : {}) }));
-    if (meta.status === "fulfilled") {
-      managerGuid.value = text(meta.value.rabiGuid);
-      const address = meta.value.lanDiscovery?.interfaces?.[0]?.address;
-      if (address && meta.value.managerPort) managerUrl.value = `http://${address.includes(":") ? `[${address}]` : address}:${meta.value.managerPort}`;
-      else if (!deviceId && localLanUrl.value) managerUrl.value = new URL(localLanUrl.value).origin;
+    if (nodeCatalog.status === "rejected" && previewAccessDenied(nodeCatalog.reason?.status)) {
+      nodes.value = [];
+      tasks.value = [];
+      hasTaskCatalog.value = false;
+      releaseVersion.value = "";
+      releasePublicKeySha256.value = "";
+      invalidNodeRows.value = 0;
+      invalidTaskRows.value = 0;
+      incompleteCatalog.value = false;
     }
-    if (nodeCatalog.status === "rejected") { nodes.value = []; tasks.value = []; error.value = userFacingError(nodeCatalog.reason); return; }
-    const body = nodeCatalog.value;
-    nodes.value = Array.isArray(body.nodes) ? body.nodes as NodeStatus[] : [];
-    tasks.value = Array.isArray(body.tasks) ? body.tasks as Task[] : [];
-    releaseVersion.value = text(body.releaseVersion);
-    releasePublicKeySha256.value = text(body.releasePublicKeySha256);
+    if (catalog.status === "rejected") throw catalog.reason;
+    if (nodeCatalog.status === "rejected") error.value = userFacingError(nodeCatalog.reason);
   } catch (reason) {
     if (!controller.signal.aborted) error.value = userFacingError(reason);
   } finally {
@@ -225,32 +400,59 @@ async function refresh(): Promise<void> {
   }
 }
 
-async function requestUpdate(node: NodeStatus): Promise<void> {
-  updatingNodeId.value = node.nodeId;
+async function requestUpdate(nodeId: string): Promise<void> {
+  const node = nodeById.value.get(nodeId);
+  if (updatingNodeId.value || !node?.connected || node.releaseSelectionIssue === "invalid_selection") return;
+  const deviceId = ownerDeviceId.value;
+  updatingNodeId.value = nodeId;
   error.value = "";
   try {
-    await readJson(await fetch(peerManagerPath(ownerDeviceId.value, `/api/lan-agent/nodes/${encodeURIComponent(node.nodeId)}/update`), {
+    await readJson(await fetch(peerManagerPath(deviceId, `/api/lan-agent/nodes/${encodeURIComponent(nodeId)}/update`), {
       method: "POST",
       headers: { "content-type": "application/json", "x-rabiroute-webgui-token": connectionToken.value },
-      body: JSON.stringify({ version: releaseVersion.value || undefined })
+      body: "{}"
     }));
-    await refresh();
+    if (!disposed && deviceId === ownerDeviceId.value) await refresh();
   } catch (reason) {
-    error.value = userFacingError(reason);
+    if (!disposed && deviceId === ownerDeviceId.value) error.value = userFacingError(reason);
   } finally {
     updatingNodeId.value = "";
   }
 }
 
 watch(ownerDeviceId, () => {
+  enrollmentGeneration++;
   managerUrl.value = ""; managerGuid.value = ""; releaseVersion.value = ""; releasePublicKeySha256.value = "";
-  addressOverride.value = ""; completedEnrollment.value = undefined; ticketExpiresAt.value = ""; enrollmentError.value = ""; enrollmentOpen.value = false;
+  addressOverride.value = ""; completedEnrollment.value = undefined; ticketExpiresAt.value = ""; enrollmentError.value = ""; manualCopy.value = undefined; enrollmentOpen.value = false;
   instances.value = []; nodes.value = []; tasks.value = [];
+  hasTaskCatalog.value = false;
+  hasLiveInstances.value = false;
+  instancePreview.value = readPersistentPreview(instancePreviewKey(ownerDeviceId.value)) ?? [];
+  invalidInstanceRows.value = 0; invalidNodeRows.value = 0; invalidTaskRows.value = 0; incompleteCatalog.value = false;
   namingInstance.value = undefined; addingInstanceId.value = "";
   void refresh();
 });
-onMounted(() => { void refresh(); });
-onBeforeUnmount(() => { refreshController?.abort(); });
+watch(enrollmentOpen, open => {
+  if (!open) { enrollmentGeneration++; manualCopy.value = undefined; }
+});
+const refreshFromPage = () => { void refresh(); };
+onMounted(() => {
+  window.addEventListener(pageRefreshEvent, refreshFromPage);
+  managerEvents = managerEventSource("/api/events");
+  let connected = false;
+  managerEvents.addEventListener("ready", () => {
+    if (connected) refreshFromPage();
+    connected = true;
+  });
+  managerEvents.addEventListener("rabilink_devices_changed", refreshFromPage);
+  void refresh();
+});
+onBeforeUnmount(() => {
+  disposed = true;
+  refreshController?.abort();
+  managerEvents?.close();
+  window.removeEventListener(pageRefreshEvent, refreshFromPage);
+});
 </script>
 
 <template>
@@ -258,11 +460,17 @@ onBeforeUnmount(() => { refreshController?.abort(); });
     <div class="d-flex flex-wrap align-center justify-space-between ga-2 mb-3">
       <div>
         <h2 class="text-subtitle-1 font-weight-bold">节点管理</h2>
-        <p class="text-body-2 lan-muted mb-0">{{ selectedHostName }} · 在线 {{ onlineCount }} / {{ instances.length }} 个执行实例。</p>
+        <p class="text-body-2 lan-muted mb-0">
+          {{ selectedHostName }}
+          <template v-if="hasLiveInstances"> · 在线 {{ onlineCount }} / {{ instances.length }} 个执行实例。</template>
+          <template v-else-if="instancePreview.length">{{ locale === 'en'
+            ? ` · Last read · ${instancePreview.length} execution instances`
+            : ` · 上次读取 · ${instancePreview.length} 个执行实例。` }}</template>
+        </p>
       </div>
       <div class="d-flex flex-wrap ga-2">
         <v-btn prepend-icon="mdi-plus" color="primary" @click="enrollmentOpen = true">接入节点</v-btn>
-        <v-btn :loading="loading" prepend-icon="mdi-refresh" variant="tonal" @click="refresh">刷新</v-btn>
+        <v-btn :loading="loading && !displayedInstances.length" prepend-icon="mdi-refresh" variant="tonal" @click="refresh">刷新</v-btn>
       </div>
     </div>
 
@@ -270,6 +478,7 @@ onBeforeUnmount(() => { refreshController?.abort(); });
     <v-alert v-if="hostError" type="info" variant="tonal" class="mb-3">{{ hostError }}</v-alert>
 
     <v-alert v-if="error" type="error" variant="tonal" class="mb-4">{{ error }}</v-alert>
+    <v-alert v-if="invalidRows || incompleteCatalog" type="info" variant="tonal" class="mb-3">{{ t('部分节点、Agent 或任务记录无法显示。') }}</v-alert>
     <v-dialog :model-value="!!namingInstance" :persistent="savingName" max-width="480" @update:model-value="value => { if (!value && !savingName) namingInstance = undefined; }">
       <v-card title="修改名称">
         <v-card-text>
@@ -286,8 +495,8 @@ onBeforeUnmount(() => { refreshController?.abort(); });
       <v-card-text>
         <p class="mb-3">将接入指令粘贴到目标电脑的私密 Agent 聊天，或下载脚本后在目标电脑直接运行。</p>
         <div class="d-flex flex-wrap ga-2">
-          <v-btn prepend-icon="mdi-content-copy" color="primary" :loading="issuingTicket === 'copy'" :disabled="loading || !!issuingTicket" @click="prepareEnrollment('copy')">复制接入指令</v-btn>
-          <v-btn prepend-icon="mdi-download" variant="tonal" :loading="issuingTicket === 'script'" :disabled="loading || !!issuingTicket" @click="prepareEnrollment('script')">生成接入脚本</v-btn>
+          <v-btn prepend-icon="mdi-content-copy" color="primary" :loading="issuingTicket === 'copy'" :disabled="!!issuingTicket" @click="prepareEnrollment('copy')">复制接入指令</v-btn>
+          <v-btn prepend-icon="mdi-download" variant="tonal" :loading="issuingTicket === 'script'" :disabled="!!issuingTicket" @click="prepareEnrollment('script')">生成接入脚本</v-btn>
         </div>
         <v-alert v-if="completedEnrollment === 'copy'" type="success" variant="tonal" density="compact" class="mt-3">已复制 · 有效至 {{ formatTime(ticketExpiresAt) }}</v-alert>
         <v-alert v-if="completedEnrollment === 'script'" type="success" variant="tonal" density="compact" class="mt-3">
@@ -296,9 +505,10 @@ onBeforeUnmount(() => { refreshController?.abort(); });
           <p class="mt-1">凭证有效至 {{ formatTime(ticketExpiresAt) }}</p>
         </v-alert>
         <v-alert v-if="enrollmentError" type="error" variant="tonal" density="compact" class="mt-3">{{ enrollmentError }}</v-alert>
+        <v-textarea v-if="manualCopy" :model-value="manualCopy.prompt" label="手动复制接入指令" readonly rows="4" class="mt-3" />
         <details class="mt-4">
           <summary class="text-caption">连接设置</summary>
-          <v-text-field v-model="addressOverride" :placeholder="managerUrl" label="目标电脑可访问的 RabiRoute 地址" density="compact" hide-details class="mt-2" :disabled="!!issuingTicket" @update:model-value="completedEnrollment = undefined; enrollmentError = ''" />
+          <v-text-field v-model="addressOverride" :placeholder="managerUrl" label="目标电脑可访问的 RabiRoute 地址" density="compact" hide-details class="mt-2" :disabled="!!issuingTicket" @update:model-value="completedEnrollment = undefined; enrollmentError = ''; manualCopy = undefined" />
         </details>
       </v-card-text>
       <v-card-actions><v-spacer /><v-btn @click="enrollmentOpen = false">关闭</v-btn></v-card-actions>
@@ -312,18 +522,18 @@ onBeforeUnmount(() => { refreshController?.abort(); });
         </v-expansion-panel-text>
       </v-expansion-panel>
     </v-expansion-panels>
-    <v-alert v-if="!loading && !nodes.length" type="info" variant="tonal" class="mb-4">
+    <v-alert v-if="hasLiveInstances && !loading && !nodes.length" type="info" variant="tonal" class="mb-4">
       当前主机的终端与电脑能力可直接使用。其他电脑可通过「接入节点」加入此主机。
     </v-alert>
 
     <v-expansion-panels multiple>
-      <v-expansion-panel v-for="instance in instances" :key="instance.instanceId">
+      <v-expansion-panel v-for="instance in displayedInstances" :key="instance.instanceId">
         <v-expansion-panel-title>
-          <span class="instance-title">{{ instance.local ? `实例：${selectedHostName}` : `${agentInstanceDisplayName(instance)}（${instance.address || "离线"}）` }}</span>
-          <v-chip class="ml-3" size="small" :color="instance.connected ? 'success' : 'default'">{{ instance.connected ? "在线" : "离线" }}</v-chip>
-          <v-btn v-if="!instance.local" class="ml-2" icon="mdi-pencil" size="small" variant="text" title="修改名称" aria-label="修改名称" @click.stop="editName(instance)" />
+          <span class="instance-title">{{ instance.local ? `实例：${selectedHostName}` : agentInstanceDisplayName(instance) + (instance.address ? `（${instance.address}）` : '') }}</span>
+          <v-chip v-if="hasLiveInstances" class="ml-3" size="small" :color="instance.connected ? 'success' : 'default'">{{ instance.connected ? "在线" : "离线" }}</v-chip>
+          <v-btn v-if="hasLiveInstances && !instance.local" class="ml-2" icon="mdi-pencil" size="small" variant="text" title="修改名称" aria-label="修改名称" @click.stop="editName(instance)" />
         </v-expansion-panel-title>
-        <v-expansion-panel-text>
+        <v-expansion-panel-text v-if="hasLiveInstances">
           <v-expansion-panels multiple>
             <v-expansion-panel v-for="agent in instance.agents" :key="agent.agentId">
               <v-expansion-panel-title>{{ agent.name }}</v-expansion-panel-title>
@@ -338,13 +548,17 @@ onBeforeUnmount(() => { refreshController?.abort(); });
           <template v-if="!instance.local">
             <v-btn class="mt-3 mr-2" :disabled="!instance.connected" @click="addingInstanceId = addingInstanceId === instance.instanceId ? '' : instance.instanceId">配置执行程序</v-btn>
             <InstanceAgentSettings v-if="addingInstanceId === instance.instanceId" class="mt-4" :instance="instance" :agent="{ agentId: '', name: 'Agent', provider: instance.agents[0]?.provider || 'codex-desktop', enabled: true }" @saved="addingInstanceId = ''; refresh()" />
-            <v-btn v-for="node in nodes.filter(node => node.nodeId === instance.instanceId)" :key="node.nodeId" class="mt-3" :disabled="!node.connected" :loading="updatingNodeId === node.nodeId" @click="requestUpdate(node)">更新连接程序至 {{ releaseVersion }}</v-btn>
+            <p v-if="nodeById.get(instance.instanceId)?.releaseSelectionIssue === 'invalid_selection'" class="text-body-2 mt-3">{{ t("此节点的版本分配记录无效。") }}</p>
+            <v-btn v-else-if="nodeById.has(instance.instanceId)" class="mt-3" :disabled="!!updatingNodeId || !nodeById.get(instance.instanceId)?.connected" :loading="updatingNodeId === instance.instanceId" @click="requestUpdate(instance.instanceId)">{{ t("更新连接程序") }}</v-btn>
           </template>
+        </v-expansion-panel-text>
+        <v-expansion-panel-text v-else>
+          <p v-for="agent in instance.agents" :key="agent.agentId" class="text-body-2 mb-1">{{ agent.name }}</p>
         </v-expansion-panel-text>
       </v-expansion-panel>
     </v-expansion-panels>
 
-    <v-card class="mt-3" variant="outlined" data-no-i18n>
+    <v-card v-if="hasTaskCatalog" class="mt-3" variant="outlined" data-no-i18n>
       <v-card-title class="text-subtitle-1">{{ taskCopy.title }}</v-card-title>
       <v-table density="compact">
         <thead>
@@ -352,7 +566,7 @@ onBeforeUnmount(() => { refreshController?.abort(); });
         </thead>
         <tbody>
           <tr v-for="task in tasks" :key="task.taskId">
-            <td :title="task.nodeId">{{ agentInstanceDisplayName(instances.find(instance => instance.instanceId === task.nodeId) || { instanceId: task.nodeId }) }}</td>
+            <td :title="task.nodeId">{{ agentInstanceDisplayName(instanceById.get(task.nodeId) || { instanceId: task.nodeId }) }}</td>
             <td>{{ lanAgentTaskStatus(task.status, locale) }}</td>
             <td>{{ formatTime(task.updatedAt) }}</td>
             <td>{{ lanAgentTaskMessage(text(task.error) || text(task.result) || "—", locale) }}</td>

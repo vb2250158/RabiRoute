@@ -37,6 +37,20 @@ test("the peer validates input and binds it to the original desktop control sess
   assert.equal(executed.length, 1);
 });
 
+test("a confirmed layout rejection carries the original pointer and keyboard release state", async () => {
+  const f = fixture();
+  const requestId = randomUUID(), abort = new AbortController();
+  bindDesktopInputChannel(f.channel, randomUUID(), abort.signal, async () => ({
+    state: "failed", reason: "The desktop media layout changed.",
+    errorCode: "COMPUTER_DESKTOP_LAYOUT_CHANGED", releaseState: "held",
+  }));
+  f.open();
+  await f.receive({ type: "probe" });
+  await f.receive({ requestId, actions: [{ type: "move", x: 10, y: 10 }] });
+  assert.deepEqual(f.received.at(-1), { type: "result", requestId, state: "failed",
+    reason: "The desktop media layout changed.", errorCode: "COMPUTER_DESKTOP_LAYOUT_CHANGED", releaseState: "held" });
+});
+
 test("unreliable peers and invalid actions never reach desktop execution", async () => {
   const abort = new AbortController();
   const wrong = fixture({ ordered: false });

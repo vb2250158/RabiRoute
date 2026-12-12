@@ -116,4 +116,142 @@ setTimeout(() => {}, 5000);
   assert.equal(JSON.parse((await invokeCli(invitation)).stdout).action, "reused");
   assert.equal(downloads, Object.keys(assets).length);
   assert.equal(await fs.readFile(statePath, "utf8"), original);
+
+  const launcher = path.join(path.dirname(statePath), "rabi-agent-launcher.mjs");
+  const busyLauncher = nodeVersion => `
+    if (process.argv.at(-1) !== "status") throw Error("Online nodes must not hand off while busy");
+    console.log(JSON.stringify({ running: true, busy: true, details: "版本：${nodeVersion}" }));`;
+  await fs.writeFile(launcher, busyLauncher(version));
+  assert.deepEqual(JSON.parse((await invokeCli(invitation)).stdout), {
+    action: "reused", nodeId: "fixture-node", connected: true, version, digest: hash(payload)
+  });
+  await fs.writeFile(launcher, busyLauncher("1.2.2"));
+  assert.deepEqual(JSON.parse((await invokeCli(invitation)).stdout), {
+    action: "reused", nodeId: "fixture-node", connected: true, version: "1.2.2", update: "pending"
+  });
+  const legacy = JSON.parse(original);
+  delete legacy.managerGuid;
+  await fs.writeFile(statePath, JSON.stringify(legacy));
+  await fs.unlink(launcher);
+  assert.deepEqual(JSON.parse((await invokeCli(invitation)).stdout), {
+    action: "reused", nodeId: "fixture-node", connected: true, update: "pending"
+  });
+  assert.equal(downloads, Object.keys(assets).length);
+  assert.deepEqual(JSON.parse(await fs.readFile(statePath, "utf8")), legacy);
+});
+
+test("Mac setup rolls back an interrupted migration with the existing node identity", async t => {
+  const home = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "rabi-mac-recovery-fixture-")));
+  t.after(() => fs.rm(home, { recursive: true, force: true }));
+  const root = path.join(home, "Library", "Application Support", "RabiAgent");
+  const configPath = path.join(root, "config.json");
+  const launcher = path.join(root, "rabi-agent-launcher.mjs");
+  const hook = path.join(root, "hook-client.mjs");
+  const pointer = path.join(root, "current-release.json");
+  const oldDigest = "a".repeat(64);
+  const targetDigest = "b".repeat(64);
+  const oldRelease = path.join(root, "releases", `0.2.13-${oldDigest}`);
+  const oldEntry = path.join(oldRelease, "rabi-agent.mjs");
+  const statePath = path.join(root, `launcher-migration-${targetDigest.slice(0, 12)}.json`);
+  const backup = path.join(root, ".launcher-backup-Original");
+  const otherBackup = path.join(root, ".launcher-backup-Other");
+  const executable = path.join(home, "node");
+  const managerUrl = "http://192.0.2.1:1234";
+  const nodeId = "fixture-mac";
+  const publicKeySha256 = "c".repeat(64);
+  const config = JSON.stringify({ managerUrl, managerGuid: identity.guid, releasePublicKeySha256: publicKeySha256, nodeId, nodeCredential: "fixture-existing-node" });
+  const state = { nodeId, version: "0.4.19", digest: targetDigest, state: "prepared", originalVersion: "0.2.13" };
+  const originalPointer = JSON.stringify({ entrypoint: oldEntry });
+  await fs.mkdir(oldRelease, { recursive: true });
+  await fs.mkdir(backup);
+  await fs.writeFile(executable, "fixture executable", { mode: 0o700 });
+  for (const [file, bytes] of [
+    [configPath, config], [launcher, "interrupted launcher"], [hook, "interrupted hook"], [pointer, "{}"],
+    [statePath, JSON.stringify(state)], [oldEntry, "verified old entry"],
+    [path.join(oldRelease, "release-identity.json"), JSON.stringify({ version: "0.2.13", digest: oldDigest })],
+    [path.join(backup, "rabi-agent-launcher.mjs"), "original launcher"], [path.join(backup, "hook-client.mjs"), "original hook"],
+    [path.join(backup, "current-release.json"), originalPointer]
+  ]) await fs.writeFile(file, bytes, { mode: 0o600 });
+  await fs.cp(backup, otherBackup, { recursive: true });
+  await fs.writeFile(path.join(otherBackup, "hook-client.mjs"), "different hook");
+  const invoke = (recoverExisting = false, running = false) => run(process.execPath, ["--input-type=module", "--eval", `
+    import assert from "node:assert/strict";
+    import { syncBuiltinESMExports } from "node:module";
+    import { promisify } from "node:util";
+    import os from "node:os";
+    import fs from "node:fs/promises";
+    import childProcess from "node:child_process";
+    const uid = process.getuid?.() ?? 0;
+    const lstat = fs.lstat;
+    fs.lstat = async (...args) => {
+      const stat = await lstat(...args);
+      return Object.assign(stat, { uid, mode: (stat.mode & ~0o777) | 0o600 });
+    };
+    Object.defineProperty(process, "platform", { value: "darwin" });
+    Object.defineProperty(process, "getuid", { value: () => uid });
+    os.homedir = () => ${JSON.stringify(home)};
+    const label = "com.rabiroute.agent";
+    const migrationJob = "gui/" + uid + "/" + label + ".migrate.${targetDigest.slice(0, 12)}.verified";
+    const values = { Label: label, "ProgramArguments.0": ${JSON.stringify(executable)}, "ProgramArguments.1": ${JSON.stringify(launcher)},
+      "ProgramArguments.2": "--config", "ProgramArguments.3": ${JSON.stringify(configPath)} };
+    let online = false;
+    let offlineReads = 0;
+    const calls = [];
+    const jobs = new Set([migrationJob]);
+    childProcess.execFile = () => assert.fail("Only the mocked commands may run");
+    childProcess.execFile[promisify.custom] = async (program, args) => {
+      if (program === "/usr/bin/plutil") return { stdout: values[args[1]] };
+      if (program === "/bin/ps") return { stdout: "" };
+      assert.equal(program, "/bin/launchctl");
+      if (args[0] === "print" && !jobs.has(args[1])) throw Object.assign(Error(), { stderr: "Could not find service" });
+      if (args[0] === "print") return { stdout: ${JSON.stringify(configPath + "\n" + targetDigest)} + (${running} ? "\\nstate = running\\npid = 714" : "\\nstate = not running") };
+      if (args[0] === "bootout") { calls.push(args[0]); jobs.delete(args[1]); }
+      if (args[0] === "bootstrap") { calls.push(args[0]); assert.equal(jobs.size, 0); online = true; }
+      return { stdout: "" };
+    };
+    syncBuiltinESMExports();
+    globalThis.fetch = async (url, options) => {
+      const pathname = new URL(url).pathname;
+      const identity = ${JSON.stringify(identity)};
+      if (pathname === "/.well-known/rabiroute-manager") return Response.json({ data: identity });
+      assert.equal(options.headers.authorization, "Bearer fixture-existing-node");
+      const nodeId = ${JSON.stringify(nodeId)};
+      if (pathname === "/api/lan-agent/self") return Response.json({ data: { ...identity, nodeId, connected: online } });
+      if (pathname === "/api/lan-agent/nodes") {
+        if (offlineReads++ === 0) return Response.json({}, { status: 503 });
+        return Response.json({ nodes: [{ nodeId, connected: online, version: "0.2.13" }] });
+      }
+      assert.fail("Unexpected request: " + pathname);
+    };
+    const recoverExisting = ${recoverExisting};
+    if (recoverExisting) {
+      process.argv = [process.execPath, ${JSON.stringify(fileURLToPath(installer))}, "--recover-existing-mac"];
+      console.log = line => process.stdout.write(JSON.stringify({ result: JSON.parse(line), calls }) + "\\n");
+    }
+    try {
+      const { connect } = await import(${JSON.stringify(installer.href)});
+      if (!recoverExisting) console.log(JSON.stringify({ result: await connect(${JSON.stringify({ managerUrl, managerGuid: identity.guid, publicKeySha256, ticket: "fixture-ticket" })}), calls }));
+    }
+    catch (error) { process.stdout.write(JSON.stringify({ error: error.message, calls }) + "\\n"); }
+  `], { timeout: 15000 });
+
+  const ambiguous = JSON.parse((await invoke()).stdout);
+  assert.match(ambiguous.error, /unique verified macOS rollback backup/);
+  assert.deepEqual(ambiguous.calls, []);
+  assert.equal(await fs.readFile(launcher, "utf8"), "interrupted launcher");
+  await fs.writeFile(path.join(otherBackup, "hook-client.mjs"), "original hook");
+  const pending = JSON.parse((await invoke(true, true)).stdout);
+  assert.match(pending.error, /macOS job is still running/);
+  assert.deepEqual(pending.calls, []);
+  assert.equal(await fs.readFile(launcher, "utf8"), "interrupted launcher");
+  assert.deepEqual(JSON.parse(await fs.readFile(statePath, "utf8")), state);
+  const recovered = JSON.parse((await invoke(true)).stdout);
+  assert.deepEqual(recovered, {
+    result: { action: "recovered", nodeId, connected: true, version: "0.2.13", digest: oldDigest, update: "pending" }, calls: ["bootout", "bootstrap"]
+  });
+  assert.equal(await fs.readFile(configPath, "utf8"), config);
+  assert.equal(await fs.readFile(launcher, "utf8"), "original launcher");
+  assert.equal(await fs.readFile(hook, "utf8"), "original hook");
+  assert.equal(await fs.readFile(pointer, "utf8"), originalPointer);
+  assert.equal(JSON.parse(await fs.readFile(statePath, "utf8")).state, "restored-and-reconnected");
 });

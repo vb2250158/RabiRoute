@@ -6,6 +6,12 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## 0.15.219 - 2026-12-13
+
+- Core management (`io.rabiroute.manager.core` 0.1.176) discards stale pointer coordinates after a desktop layout change and uses the original receipt to track held keys. LAN enrollment keeps an already verified identity and shows updates as pending while an older connector is busy.
+- Rabi Agent SDK 0.4.47 restricts desktop coordinate leases to pointer input. Closing an Android virtual display fences new input and waits for the original requests and bridge process to settle, while other virtual displays stay available.
+
+
 ## 0.15.218 - 2026-12-13
 
 - A configured primary Agent session can recover after archiving in its original workspace. Concurrent recovery requests share the same reserved session and preserve a newer saved role binding.
