@@ -36,11 +36,15 @@ const viewLabels = computed(() => locale.value === "zh-CN"
   : locale.value === "ja" ? { guides: "ユーザーガイド", api: "API リファレンス（開発者）" }
   : { guides: "User guide", api: "API reference (developers)" });
 
-const rawDocuments = import.meta.glob("../../../docs/user-guide/*.md", {
+const rawDocuments = import.meta.glob("../../../../../docs/user-guide/*.md", {
   eager: true,
   query: "?raw",
   import: "default"
 }) as Record<string, string>;
+const previewAssets = Object.fromEntries(Object.entries(import.meta.glob<string>(
+  "../../../../../assets/readme-preview/*.webp",
+  { eager: true, query: "?url", import: "default" }
+)).map(([path, url]) => [path.replace(/^(?:\.\.\/)+/, ""), url]));
 
 const languageSwitchPattern = /<!-- docs-language-switch -->[\s\S]*?<!-- \/docs-language-switch -->/g;
 const repositoryBase = "https://github.com/vb2250158/RabiRoute/blob/main/";
@@ -223,7 +227,9 @@ const groupedDocuments = computed(() => {
 const outline = computed(() => headingEntries(activeDocument.value?.source || "").filter(item => item.depth > 1));
 
 const renderedMarkdown = computed(() => {
-  const source = activeDocument.value?.source || "";
+  const document = activeDocument.value;
+  if (!document) return "";
+  const source = document.source;
   const html = marked.parse(source, { async: false, gfm: true }) as string;
   if (typeof DOMParser === "undefined") return html;
   const parsed = new DOMParser().parseFromString(html, "text/html");
@@ -232,6 +238,13 @@ const renderedMarkdown = computed(() => {
     const entry = headings[index];
     if (entry) heading.id = entry.id;
   });
+  for (const element of parsed.querySelectorAll("img[src], a[href]")) {
+    const attribute = element.tagName === "IMG" ? "src" : "href";
+    const target = element.getAttribute(attribute);
+    if (!target?.startsWith("../../assets/readme-preview/")) continue;
+    const url = previewAssets[normalizeRepositoryPath(document.path, target)];
+    if (url) element.setAttribute(attribute, url);
+  }
   return parsed.body.innerHTML;
 });
 

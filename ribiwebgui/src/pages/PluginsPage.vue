@@ -96,33 +96,34 @@ function errorText(value: unknown): string {
 async function refresh(): Promise<void> {
   if (loading.value) { refreshQueued = true; return; }
   controller = new AbortController();
+  const signal = controller.signal;
   loading.value = true;
   error.value = "";
   const sequence = ++readSequence;
+  const current = () => live && sequence === readSequence && !signal.aborted;
   try {
-    const [native, available] = await Promise.allSettled([
-      readPluginManagementCatalog(controller.signal), readAvailablePluginPackages(controller.signal)
+    await Promise.all([
+      readPluginManagementCatalog(signal).then(catalog => {
+        if (current()) acceptCatalog(catalog, true);
+      }).catch(cause => {
+        if (!current()) return;
+        if (previewAccessDenied((cause as { status?: number })?.status)) {
+          readSequence++;
+          plugins.value = [];
+          packages.value = [];
+          removedInstances.value = [];
+          loaded.value = false;
+          hasPluginList.value = false;
+          writePersistentPreview(pluginPreviewKey, undefined);
+        }
+        error.value = userFacingError(cause);
+      }),
+      readAvailablePluginPackages(signal).then(available => {
+        if (current()) { packages.value = available; packageError.value = ""; }
+      }).catch(cause => {
+        if (current()) packageError.value = userFacingError(cause);
+      })
     ]);
-    if (live && sequence === readSequence) {
-      if (available.status === "fulfilled") { packages.value = available.value; packageError.value = ""; }
-      else packageError.value = userFacingError(available.reason);
-    }
-    if (native.status === "rejected") throw native.reason;
-    const catalog = native.value;
-    if (!live || sequence !== readSequence) return;
-    acceptCatalog(catalog);
-  } catch (cause) {
-    if (live && sequence === readSequence && !controller.signal.aborted) {
-      if (previewAccessDenied((cause as { status?: number })?.status)) {
-        plugins.value = [];
-        packages.value = [];
-        removedInstances.value = [];
-        loaded.value = false;
-        hasPluginList.value = false;
-        writePersistentPreview(pluginPreviewKey, undefined);
-      }
-      error.value = userFacingError(cause);
-    }
   } finally { loading.value = false; if (refreshQueued && live) { refreshQueued = false; void refresh(); } }
 }
 async function togglePlugin(plugin: ManagedPlugin, change: boolean | { version: string }): Promise<void> {
@@ -161,8 +162,9 @@ async function togglePlugin(plugin: ManagedPlugin, change: boolean | { version: 
   await saveQueue;
 }
 function packageKey(plugin: Pick<AvailablePluginPackage, "pluginId" | "version">): string { return `${plugin.pluginId}@${plugin.version}`; }
-function acceptCatalog(catalog: Awaited<ReturnType<typeof readPluginManagementCatalog>>): void {
-  ++readSequence; plugins.value = catalog.plugins; removedInstances.value = catalog.removedInstances; revision.value = catalog.revision; loaded.value = true;
+function acceptCatalog(catalog: Awaited<ReturnType<typeof readPluginManagementCatalog>>, fromRefresh = false): void {
+  if (!fromRefresh) readSequence++;
+  plugins.value = catalog.plugins; removedInstances.value = catalog.removedInstances; revision.value = catalog.revision; loaded.value = true;
   hasPluginList.value = true;
   writePersistentPreview(pluginPreviewKey, catalog.plugins.map(({ instanceId, pluginId, enabled, installed, status, manifest, runningVersion, missingCapabilities }) =>
     ({ instanceId, pluginId, enabled, installed, status, manifest, runningVersion, missingCapabilities })));

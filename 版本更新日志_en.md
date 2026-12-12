@@ -8,6 +8,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.213 - 2026-12-13
 
+- The Plugins page shows installed instances while the available packages load in the background.
+
+- Project documentation (Core 0.1.174) loads the bundled guide text, image previews, and links to full-size images.
+
 - Agent endpoints sync skills in the background so file I/O stays off the Manager thread. A legacy lock grants ownership only where the recorded file digests verify it, and other local files are preserved.
 
 ## 0.15.212 - 2026-12-13

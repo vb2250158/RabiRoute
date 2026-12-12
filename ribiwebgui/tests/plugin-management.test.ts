@@ -88,7 +88,7 @@ test("toggle uses the original instance ID and profile revision without replacin
   } finally { globalThis.fetch = original; }
 });
 
-function pageFixture(previews = new Map<string, unknown>()) {
+function pageFixture(previews = new Map<string, unknown>(), readPackages = async (): Promise<unknown[]> => []) {
   const source = fs.readFileSync(new URL("../src/pages/PluginsPage.vue", import.meta.url), "utf8");
   const script = source.match(/<script setup lang="ts">([\s\S]*?)<\/script>/)![1].replace(/^import .*;\r?\n/gm, "");
   const code = ts.transpileModule(script + "\nreturn { refresh, togglePlugin, selectPlugin, selectVersion, versionChoice, removedInstances, plugins, selected, query, visiblePlugins, error, loading, saving, rowErrors, installPackage, uninstallPlugin, packages, packageError, packageNotice, installing };", { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText;
@@ -113,14 +113,14 @@ function pageFixture(previews = new Map<string, unknown>()) {
     useRouter: () => ({ push: (to: { query: Record<string, string> }) => { route.query = to.query; } }),
     onMounted: () => {}, onBeforeUnmount: (callback: () => void) => { unmount = callback; },
     AbortController, filterManagedPlugins, pluginDisplayName, userFacingError: String,
-    readPreview: (parts: string[]) => previews.get(JSON.stringify(parts)),
-    writePreview: (parts: string[], value: unknown) => {
+    readPersistentPreview: (parts: string[]) => previews.get(JSON.stringify(parts)),
+    writePersistentPreview: (parts: string[], value: unknown) => {
       const key = JSON.stringify(parts);
       if (value === undefined) previews.delete(key);
       else previews.set(key, value);
     },
     previewAccessDenied: (status: number) => status === 401 || status === 403 || status === 404,
-    readAvailablePluginPackages: async () => [], importPluginPackage: async (directory: string) => { lifecycle.imports.push(directory); return []; },
+    readAvailablePluginPackages: readPackages, importPluginPackage: async (directory: string) => { lifecycle.imports.push(directory); return []; },
     installManagedPlugin: async (pack: { pluginId: string; version: string }, expected: string, instanceId: string) => {
       lifecycle.installs.push({ pluginId: pack.pluginId, instanceId, revision: expected });
       lifecycle.removed = lifecycle.removed.filter(item => item.instanceId !== instanceId);
@@ -150,6 +150,21 @@ function pageFixture(previews = new Map<string, unknown>()) {
   });
   return { state, route, updates, lifecycle, fail: () => { fail = true; }, deny: () => { denied = true; }, fetches: () => fetches, catalogRefreshes: () => catalogRefreshes, unmount: () => unmount() };
 }
+
+test("installed plugin rows become available while the optional package catalog is pending", async () => {
+  const packages = Promise.withResolvers<unknown[]>();
+  const f = pageFixture(new Map(), () => packages.promise);
+  const pending = f.state.refresh();
+  try {
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(f.state.plugins.value[0]?.instanceId, "speech");
+    assert.equal(f.state.loading.value, true);
+  } finally {
+    packages.resolve([]);
+    await pending;
+  }
+  assert.equal(f.state.loading.value, false);
+});
 
 test("reopening shows the cached catalog before the live refresh and clears it if access is denied", async () => {
   const previews = new Map<string, unknown>();
