@@ -32,6 +32,7 @@ import { normalizeSpeechTranscriptSegment } from "@shared/speechTranscript";
 import type { SelectionSpeechSettings } from "@shared/selectionSpeechContract";
 
 export type SpeechRecordsQuery = {
+  signal?: AbortSignal;
   limit?: number;
   kind?: "asr" | "tts";
   sessionId?: string;
@@ -43,6 +44,7 @@ export type SpeechRecordsQuery = {
 };
 
 export type SpeechAudioStreamEventsQuery = {
+  signal?: AbortSignal;
   limit?: number;
   clientId?: string;
   sourceDeviceId?: string;
@@ -50,6 +52,7 @@ export type SpeechAudioStreamEventsQuery = {
 };
 
 export type SpeechIngressHistoryQuery = {
+  signal?: AbortSignal;
   limit?: number;
   sourceDeviceId?: string;
   messageAdapterType?: "speech" | "rabilink";
@@ -69,7 +72,8 @@ export class SpeechControlRequestError extends Error {
   constructor(
     message: string,
     readonly detail = "",
-    readonly resolution = ""
+    readonly resolution = "",
+    readonly status?: number
   ) {
     super(message);
     this.name = "SpeechControlRequestError";
@@ -100,12 +104,12 @@ async function readManagerData<T>(pathname: string, init: RequestInit, fetchImpl
   try {
     body = JSON.parse(text) as SpeechControlEnvelope<T>;
   } catch {
-    throw new Error(text || `HTTP ${response.status}`);
+    throw new SpeechControlRequestError(text || `HTTP ${response.status}`, "", "", response.status);
   }
   if (!response.ok || body.code !== 0) {
     throw body.code === -1
-      ? new SpeechControlRequestError(body.message, body.detail || "", body.resolution || "")
-      : new Error(`HTTP ${response.status}`);
+      ? new SpeechControlRequestError(body.message, body.detail || "", body.resolution || "", response.status)
+      : new SpeechControlRequestError(`HTTP ${response.status}`, "", "", response.status);
   }
   return body.data;
 }
@@ -149,7 +153,7 @@ export function createSpeechControlClient(fetchImpl: typeof fetch = (...args) =>
     if (query.sourceDeviceId) search.set("sourceDeviceId", query.sourceDeviceId);
     if (query.before != null) search.set("before", String(query.before));
     const suffix = search.size ? `?${search.toString()}` : "";
-    return managerData(`/api/speech/records${suffix}`);
+    return managerData(`/api/speech/records${suffix}`, query.signal ? { signal: query.signal } : {});
   },
   speakers: (sessionId?: string): Promise<SpeechSpeakerRegistry> => {
     const search = new URLSearchParams();
@@ -211,7 +215,7 @@ export function createSpeechControlClient(fetchImpl: typeof fetch = (...args) =>
     if (query.sourceDeviceId) search.set("sourceDeviceId", query.sourceDeviceId);
     if (query.beforeSequence != null) search.set("beforeSequence", String(query.beforeSequence));
     const suffix = search.size ? `?${search.toString()}` : "";
-    return managerData(`/api/speech/audio-streams/events${suffix}`);
+    return managerData(`/api/speech/audio-streams/events${suffix}`, query.signal ? { signal: query.signal } : {});
   },
   speechMessages: (query: SpeechIngressHistoryQuery = {}): Promise<SpeechIngressHistoryPayload> => {
     const search = new URLSearchParams();
@@ -220,7 +224,7 @@ export function createSpeechControlClient(fetchImpl: typeof fetch = (...args) =>
     if (query.messageAdapterType) search.set("messageAdapterType", query.messageAdapterType);
     if (query.before != null) search.set("before", String(query.before));
     const suffix = search.size ? `?${search.toString()}` : "";
-    return managerData(`/api/speech/messages${suffix}`);
+    return managerData(`/api/speech/messages${suffix}`, query.signal ? { signal: query.signal } : {});
   },
   audioStreamToken: (): Promise<{ token: string }> => managerData(
     "/api/speech/audio-streams/token",

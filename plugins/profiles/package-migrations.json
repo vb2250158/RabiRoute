@@ -632,9 +632,10 @@
         "0.1.163",
         "0.1.164",
         "0.1.165",
-        "0.1.166"
+        "0.1.166",
+        "0.1.167"
       ],
-      "toVersion": "0.1.167"
+      "toVersion": "0.1.168"
     },
     {
       "packageId": "io.rabiroute.manager.desktop",
@@ -799,9 +800,10 @@
         "0.1.8",
         "0.1.9",
         "0.1.10",
-        "1.0.0"
+        "1.0.0",
+        "0.1.11"
       ],
-      "toVersion": "0.1.11"
+      "toVersion": "0.1.12"
     },
     {
       "packageId": "io.rabiroute.manager.persona",
@@ -1122,9 +1124,10 @@
         "0.1.17",
         "0.1.18",
         "1.0.0",
-        "0.1.19"
+        "0.1.19",
+        "0.1.20"
       ],
-      "toVersion": "0.1.20"
+      "toVersion": "0.1.21"
     },
     {
       "packageId": "io.rabiroute.manager.video",

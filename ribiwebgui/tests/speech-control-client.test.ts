@@ -2,6 +2,26 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createSpeechControlClient, SpeechControlRequestError, speechControlClient } from "../../src/plugins/io.rabiroute.manager.speech/web/speech/speechControlClient";
 
+test("audio history lanes retain the original cursor, source and cancellation signal", async () => {
+  const calls: Array<{ path: string; signal?: AbortSignal | null }> = [];
+  const request = new AbortController();
+  const client = createSpeechControlClient(async (path, init) => {
+    calls.push({ path: String(path), signal: init?.signal });
+    return new Response("fixture authorization expired", { status: 403 });
+  });
+  for (const result of [
+    client.audioStreamEvents({ limit: 200, clientId: "stored-device", beforeSequence: 17, signal: request.signal }),
+    client.speechMessages({ messageAdapterType: "rabilink", before: 42, signal: request.signal }),
+    client.records({ kind: "asr", sourceDeviceId: "stable-id", signal: request.signal })
+  ]) await assert.rejects(result, { name: "SpeechControlRequestError", status: 403 });
+  assert.deepEqual(calls.map(call => call.path), [
+    "/api/speech/audio-streams/events?limit=200&clientId=stored-device&beforeSequence=17",
+    "/api/speech/messages?messageAdapterType=rabilink&before=42",
+    "/api/speech/records?kind=asr&sourceDeviceId=stable-id"
+  ]);
+  assert.ok(calls.every(call => call.signal === request.signal));
+});
+
 test("candidate model catalogs target the requested machine without writing the speech selection", async () => {
   const calls: { path: string; init?: RequestInit }[] = [];
   const client = createSpeechControlClient(async (path, init) => {

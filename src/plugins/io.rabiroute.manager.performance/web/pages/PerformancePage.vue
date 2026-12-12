@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, watch } from "vue";
 import PerformanceTimelineChart from "../components/PerformanceTimelineChart.vue";
 import { managerEventSource } from "../../../../../ribiwebgui/src/managerApi";
 import { updateFrontendPerformanceConfig } from "../../../../../ribiwebgui/src/performance/frontendPerformanceReporter";
-import { loadPerformanceConfig, loadPerformanceLogs, loadPerformanceSummary, savePerformanceConfig } from "../performance/performanceClient";
+import { loadPerformanceConfig, loadPerformanceLogs, loadPerformanceSummary, PerformanceReadError, savePerformanceConfig } from "../performance/performanceClient";
+import { previewAccessDenied, readPreview, writePreview } from "../../../../../ribiwebgui/src/readPreviewCache";
 import { defaultPerformanceMonitoringConfig, type PerformanceMonitoringConfig, type PerformanceSample, type PerformanceSeriesPoint, type PerformanceSummary } from "@shared/performanceContract";
 import { registerPageSaveAction } from "../../../../../ribiwebgui/src/pageSaveAction";
 import { pluginCatalogStore } from "../../../../../ribiwebgui/src/pluginCatalogStore";
@@ -19,13 +20,14 @@ type PerformanceChartSeries = {
 };
 
 const props = defineProps<{ context?: { embedded?: boolean } }>();
-let disposed = false;
+let active = false;
 
-const summary = ref<PerformanceSummary>();
+const rangeMs = ref(60 * 60 * 1000);
+const summaryKey = (duration: number) => ["performance-summary", duration];
+const summary = shallowRef(readPreview<PerformanceSummary>(summaryKey(rangeMs.value)));
 const performanceStatusRenderers = computed(() => webRenderersAt(pluginCatalogStore.statusRenderers.value, "global.performance.summary"));
 const recentLogs = ref<PerformanceSample[]>([]);
 const config = ref<PerformanceMonitoringConfig>(defaultPerformanceMonitoringConfig());
-const rangeMs = ref(60 * 60 * 1000);
 const loading = ref(false);
 const saving = ref(false);
 const error = ref("");
@@ -36,6 +38,10 @@ const configHydrating = ref(true);
 let unregisterPageSaveAction: (() => void) | undefined;
 let events: EventSource | undefined;
 let refreshTimer: number | undefined;
+let refreshRequest: AbortController | undefined;
+let configRequest: AbortController | undefined;
+let refreshQueued = false;
+let liveSummary: PerformanceSummary | undefined;
 
 const rangeOptions = [
   { title: "最近 15 分钟", value: 15 * 60 * 1000 },
@@ -100,7 +106,9 @@ function formatBytes(value: number | undefined): string {
 }
 
 function scheduleRefresh(): void {
-  if (refreshTimer !== undefined) return;
+  if (!active || document.hidden) return;
+  refreshQueued = true;
+  if (refreshRequest || refreshTimer !== undefined) return;
   refreshTimer = window.setTimeout(() => {
     refreshTimer = undefined;
     void refresh();
@@ -108,27 +116,49 @@ function scheduleRefresh(): void {
 }
 
 async function refresh(): Promise<void> {
+  if (!active || document.hidden) return;
+  if (refreshTimer !== undefined) window.clearTimeout(refreshTimer);
+  refreshTimer = undefined;
+  refreshQueued = false;
+  refreshRequest?.abort();
+  const controller = refreshRequest = new AbortController();
+  const selectedRange = rangeMs.value;
+  const key = summaryKey(selectedRange);
   loading.value = true;
   error.value = "";
-  try {
-    const [nextSummary, logs] = await Promise.all([
-      loadPerformanceSummary(rangeMs.value),
-      loadPerformanceLogs(40)
-    ]);
-    summary.value = nextSummary;
-    recentLogs.value = logs;
-    if (!configLoaded.value) {
-      configHydrating.value = true;
-      config.value = { ...nextSummary.config };
-      configLoaded.value = true;
-      await nextTick();
-      configHydrating.value = false;
-    }
-  } catch (loadError) {
+  function report(loadError: unknown, discard: () => void) {
+    if (controller.signal.aborted) return;
+    if (loadError instanceof PerformanceReadError && previewAccessDenied(loadError.status)) discard();
     error.value = userFacingError(loadError);
-  } finally {
-    loading.value = false;
   }
+  const summaryRead = loadPerformanceSummary(selectedRange, controller.signal).then(async nextSummary => {
+    if (controller.signal.aborted) return;
+    summary.value = nextSummary;
+    liveSummary = nextSummary;
+    if (!configRequest && !configLoaded.value) await hydrateConfig(nextSummary.config);
+  }, loadError => report(loadError, () => {
+    summary.value = undefined;
+    liveSummary = undefined;
+    writePreview(key, undefined);
+  }));
+  const logRead = loadPerformanceLogs(40, controller.signal).then(logs => {
+    if (!controller.signal.aborted) recentLogs.value = logs;
+  }, loadError => report(loadError, () => { recentLogs.value = []; }));
+  await Promise.allSettled([summaryRead, logRead]);
+  if (refreshRequest === controller) {
+    refreshRequest = undefined;
+    loading.value = false;
+    if (refreshQueued) scheduleRefresh();
+  }
+}
+
+async function hydrateConfig(value: PerformanceMonitoringConfig) {
+  if (configLoaded.value) return;
+  configHydrating.value = true;
+  config.value = { ...value };
+  configLoaded.value = true;
+  await nextTick();
+  configHydrating.value = false;
 }
 
 async function saveConfig(): Promise<void> {
@@ -162,38 +192,96 @@ watch(config, () => {
   if (configLoaded.value && !configHydrating.value) configDirty.value = true;
 }, { deep: true });
 
-watch(rangeMs, () => { void refresh(); });
+watch(rangeMs, value => {
+  persistSummary();
+  summary.value = readPreview<PerformanceSummary>(summaryKey(value));
+  void refresh();
+});
 
-onMounted(async () => {
+function persistSummary() {
+  if (!liveSummary) return;
+  const { status, ...snapshot } = liveSummary;
+  writePreview(summaryKey(liveSummary.rangeMs), {
+    ...snapshot,
+    status: { ...status, logDirectory: "", lastError: undefined }
+  });
+  liveSummary = undefined;
+}
+
+function connect() {
+  if (document.hidden || events) return;
+  if (!configLoaded.value && !configRequest) void readConfig();
+  events = managerEventSource("/api/performance/events");
+  let ready = false;
+  events.addEventListener("ready", () => {
+    if (ready) scheduleRefresh();
+    ready = true;
+  });
+  events.addEventListener("sample", scheduleRefresh);
+  events.addEventListener("status", scheduleRefresh);
+  void refresh();
+}
+
+function disconnect() {
+  events?.close();
+  events = undefined;
+  refreshRequest?.abort();
+  refreshRequest = undefined;
+  configRequest?.abort();
+  configRequest = undefined;
+  loading.value = false;
+  refreshQueued = false;
+  if (refreshTimer !== undefined) window.clearTimeout(refreshTimer);
+  refreshTimer = undefined;
+}
+
+function visibilityChanged() {
+  if (document.hidden) disconnect();
+  else if (active) connect();
+}
+
+async function readConfig() {
+  const controller = configRequest = new AbortController();
+  try {
+    const value = await loadPerformanceConfig(controller.signal);
+    if (!controller.signal.aborted) await hydrateConfig(value);
+  } catch (error) {
+    if (!controller.signal.aborted && liveSummary && !(error instanceof PerformanceReadError && previewAccessDenied(error.status))) {
+      await hydrateConfig(liveSummary.config);
+    }
+  } finally {
+    if (configRequest === controller) configRequest = undefined;
+  }
+}
+
+function activate() {
+  if (active) return;
+  active = true;
   unregisterPageSaveAction = registerPageSaveAction({
     dirty: configDirty,
     ready: configLoaded,
     saving,
     save: saveConfig
   }, 350, computed(() => JSON.stringify(config.value)));
-  try {
-    config.value = { ...await loadPerformanceConfig() };
-    configLoaded.value = true;
-    await nextTick();
-  } catch {
-    // Summary request below reports the actionable error.
-  } finally {
-    configHydrating.value = false;
-  }
-  if (disposed) return;
-  await refresh();
-  if (disposed) return;
-  events = managerEventSource("/api/performance/events");
-  events.addEventListener("sample", scheduleRefresh);
-  events.addEventListener("status", scheduleRefresh);
-});
+  document.addEventListener("visibilitychange", visibilityChanged);
+  window.addEventListener("pagehide", persistSummary);
+  connect();
+}
 
-onBeforeUnmount(() => {
-  disposed = true;
-  events?.close();
-  if (refreshTimer !== undefined) window.clearTimeout(refreshTimer);
+function deactivate() {
+  active = false;
+  document.removeEventListener("visibilitychange", visibilityChanged);
+  window.removeEventListener("pagehide", persistSummary);
+  persistSummary();
+  disconnect();
   unregisterPageSaveAction?.();
-});
+  unregisterPageSaveAction = undefined;
+}
+
+onMounted(activate);
+onActivated(activate);
+onDeactivated(deactivate);
+onBeforeUnmount(deactivate);
 </script>
 
 <template>
@@ -230,8 +318,8 @@ onBeforeUnmount(() => {
     </section>
 
     <div class="performance-toolbar">
-      <v-select v-model="rangeMs" :items="rangeOptions" label="查看范围" density="compact" hide-details />
-      <v-btn variant="tonal" prepend-icon="mdi-refresh" :loading="loading" @click="refresh">刷新</v-btn>
+      <v-autocomplete v-model="rangeMs" :items="rangeOptions" label="查看范围" density="compact" hide-details />
+      <v-btn variant="tonal" prepend-icon="mdi-refresh" :loading="loading && !summary" @click="refresh">刷新</v-btn>
       <span v-if="summary">每 {{ Math.round(summary.bucketMs / 1000) }} 秒一个图表点</span>
     </div>
 

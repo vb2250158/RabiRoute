@@ -16,6 +16,7 @@ const modelId = ref("");
 const testing = ref(false);
 const result = ref<{ ok: boolean; message: string } | undefined>();
 let mounted = false;
+let refreshQueued = false;
 
 const copy = computed(() => isEnglish.value ? {
   ready: "Models available", unavailable: "Model list unavailable", models: "Models",
@@ -50,12 +51,21 @@ const rows = computed<CliModelLibraryRow[]>(() => {
 });
 
 async function load(refresh = false) {
-  if (loading.value) return;
+  if (loading.value) {
+    refreshQueued ||= refresh;
+    return;
+  }
   loading.value = true;
   try {
-    provider.value = await readAntigravityCliProvider(refresh ? "refresh" : "cached");
-    if (mounted && provider.value?.catalogState === "refreshing") {
-      provider.value = await readAntigravityCliProvider("wait");
+    const current = await readAntigravityCliProvider(refresh ? "refresh" : "latest");
+    if (!mounted) return;
+    if (current?.catalogState === "refreshing") {
+      if (!provider.value || current.models.length) provider.value = current;
+      const updated = await readAntigravityCliProvider("wait");
+      if (!mounted) return;
+      provider.value = updated;
+    } else {
+      provider.value = current;
     }
     if (!provider.value?.installed) open.value = false;
     if (modelId.value && !provider.value?.models.some(model => model.id === modelId.value)) {
@@ -63,10 +73,17 @@ async function load(refresh = false) {
       result.value = undefined;
     }
   } catch {
-    const cached = cachedAntigravityCliProvider();
-    provider.value = cached ? { ...cached, catalogState: "refresh-failed", refreshError: copy.value.requestFailed } : cached;
+    if (!mounted) return;
+    const previous = cachedAntigravityCliProvider() ?? provider.value;
+    provider.value = previous ? { ...previous, catalogState: "refresh-failed", refreshError: copy.value.requestFailed } : undefined;
   }
-  finally { loading.value = false; }
+  finally {
+    loading.value = false;
+    if (mounted && refreshQueued) {
+      refreshQueued = false;
+      void load(true);
+    }
+  }
 }
 
 function details(selected = "") {
@@ -96,7 +113,7 @@ onBeforeUnmount(() => { mounted = false; window.removeEventListener(pageRefreshE
 </script>
 
 <template>
-  <slot :rows="rows" :loading="loading" :details="details" />
+  <slot :rows="rows" :loading="loading && !provider" :details="details" />
   <v-dialog v-model="open" :aria-label="provider?.label" max-width="600">
     <v-card v-if="provider?.installed" :title="provider.label" :subtitle="status">
       <v-card-text class="d-flex flex-column ga-3">

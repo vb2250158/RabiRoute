@@ -23,6 +23,12 @@ Performance pages read bounded Manager memory directly: recent raw records are c
 
 File counts and disk bytes use an in-memory index. Startup, configuration updates and hourly retention cleanup scan the directory; regular writes apply the actual appended UTF-8 byte count, and successful deletions remove their entries. A failed write checks only the affected file instead of recounting every shard for each batch. The index is rebuildable from disk. Sampling intervals, record formats and retention settings stay unchanged; external edits are recounted during those scans.
 
+## Page previews and refresh
+
+Performance monitoring shows the last charts and summary for the selected time range. Hiding the tab cancels pending configuration, summary, and log reads and closes the subscription. Returning keeps the view and refreshes in the background. Loaded configuration and unsaved edits stay in place. Sample and status events trigger updates while the page is visible.
+
+In Model Services, the Antigravity CLI catalog shows its cached models first. Existing rows remain available during refresh and after a temporary failure. If access is revoked, the browser discards that catalog preview.
+
 ## Capture a CPU profile on demand
 
 Run `node scripts/resolve-manager.mjs` to discover the current Manager and verify the returned instance with `/meta`, then use its existing connection.

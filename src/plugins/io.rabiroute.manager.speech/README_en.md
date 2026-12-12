@@ -8,6 +8,8 @@ This plugin registers 39 executable endpoints: 32 typed operations and 7 exact H
 
 
 Speech message lists asynchronously scan delivery receipts once per request; the existing ledger remains the owner of history and completed delivery status.
+
+Speech diagnostics restores recent event summaries for the selected device. Events, transcripts, and retained-audio metadata update independently. Loading older entries reads the selected history. Switching devices or collapsing the display cancels outstanding history reads.
 ## Public endpoints
 
 All paths below are relative to `/api/speech`. Typed operation IDs use the `manager.speech.` prefix. Multiple names in one row follow the method order.

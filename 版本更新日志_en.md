@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.209 - 2026-12-12
 
+- Model Services (io.rabiroute.manager.core 0.1.168) caches speech events and Antigravity CLI models, keeping content visible during temporary refresh failures. io.rabiroute.manager.speech 0.1.21 includes the speech event cache sources and documentation. io.rabiroute.manager.performance 0.1.12 cancels hidden reads and resumes without losing unsaved settings.
+
 - Agent Usage Statistics (io.rabiroute.manager.agent-usage 0.1.7) shows cached totals on entry and updates each computer as collection completes. Revoked access clears the affected preview. Older computers retain their existing query path.
 
 - Log Diagnostics 0.1.23 immediately displays the last first page of delivery records for the selected computer and status, then refreshes it in the background. Reconnecting preserves expanded history, and details and action receipts are still read live.

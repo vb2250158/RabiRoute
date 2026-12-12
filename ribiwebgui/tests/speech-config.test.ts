@@ -6,6 +6,8 @@ import { createRequire } from "node:module";
 import { compileScript, parse } from "@vue/compiler-sfc";
 import { transformSync } from "esbuild";
 import { modelLibraryCategories } from "../src/components/modelLibraryCategories";
+import * as readPreviewCache from "../src/readPreviewCache";
+import * as timeoutSettingsClient from "../src/timeoutSettingsClient";
 import * as speechContract from "../../src/shared/speechControlContract";
 import { ManagerSpeechControl } from "../../src/plugins/io.rabiroute.manager.speech/src/manager/speechControl";
 import * as playbackPresentation from "../../src/plugins/io.rabiroute.manager.speech/web/speech/playbackPresentation";
@@ -327,6 +329,7 @@ function selectionRecoveryWorkbench(t: import("node:test").TestContext, failFirs
   vm.runInNewContext(code, { module, exports: module.exports, Blob, Buffer, Date, console, setTimeout, clearTimeout,
     URL: { createObjectURL: () => "blob:fixture", revokeObjectURL() {} },
     Audio: class { addEventListener() {} async play() {} },
+    document: Object.assign(new EventTarget(), { hidden: false }),
     window: { localStorage: { getItem: () => null, setItem() {} }, setTimeout, clearTimeout },
     require: (name: string) => {
       if (name === "vue") return { ...vue, onMounted() {}, onBeforeUnmount: (fn: () => void) => unmount.push(fn) };
@@ -344,6 +347,8 @@ function selectionRecoveryWorkbench(t: import("node:test").TestContext, failFirs
       if (name.endsWith("/speechControlClient")) return { SpeechControlRequestError: RequestError, speechControlClient: {} };
       if (name.endsWith("/pluginCatalogStore")) return { pluginCatalogStore: { statusRenderers: vue.ref([]) } };
       if (name.endsWith("/pluginRenderers")) return { webRenderersAt: () => [] };
+      if (name.endsWith("/readPreviewCache")) return readPreviewCache;
+      if (name.endsWith("/timeoutSettingsClient")) return timeoutSettingsClient;
       if (name.endsWith(".vue")) return {};
       throw new Error(`Unexpected workbench dependency: ${name}`);
     }

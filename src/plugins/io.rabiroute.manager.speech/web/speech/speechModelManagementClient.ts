@@ -53,7 +53,7 @@ async function updateDirectorySettings(patch: SpeechModelDirectorySettingsPatch)
 export const speechModelManagementClient = {
   directorySettings: (): Promise<SpeechModelDirectorySettings> => request("/api/speech/model-management/settings"),
   updateDirectorySettings,
-  snapshot: (): Promise<SpeechModelManagementSnapshot> => request("/api/speech/model-management"),
+  snapshot: (signal?: AbortSignal): Promise<SpeechModelManagementSnapshot> => request("/api/speech/model-management", { signal }),
   installRuntime: (): Promise<SpeechModelManagementSnapshot> => request(
     "/api/speech/model-management/runtime/install",
     { method: "POST" }

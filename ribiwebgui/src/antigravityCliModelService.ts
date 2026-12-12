@@ -1,20 +1,24 @@
-import type { LocalCliProvider } from "./localCliCatalog";
+import { localCliProviderPreview, type LocalCliProvider } from "./localCliCatalog";
 import { peerManagerPath } from "./peerManagerTarget";
+import { previewAccessDenied, readPersistentPreview, writePersistentPreview } from "./readPreviewCache";
 
 const path = "/api/agent-adapters/antigravityCli/models";
 export const antigravityCliProviderId = "antigravityCli";
 
 type AntigravityCliProvider = LocalCliProvider & { catalogState?: "refreshing" | "refresh-failed" };
-type ReadMode = "cached" | "refresh" | "wait";
+type ReadMode = "cached" | "latest" | "refresh" | "wait";
+const previewKey = ["antigravity-cli-models"];
 let snapshot: { checkedAt: number; provider: AntigravityCliProvider | undefined } | undefined;
 let pending: { mode: ReadMode; request: Promise<AntigravityCliProvider | undefined> } | undefined;
 
-export const cachedAntigravityCliProvider = () => snapshot?.provider;
+export const cachedAntigravityCliProvider = () => snapshot
+  ? snapshot.provider
+  : readPersistentPreview<AntigravityCliProvider>(previewKey);
 
 export async function readPeerAntigravityCliProvider(deviceId: string, signal: AbortSignal): Promise<AntigravityCliProvider | undefined> {
   const response = await fetch(peerManagerPath(deviceId, path), { cache: "no-store", signal });
   if (response.status === 404) return;
-  if (!response.ok) throw new Error(`Antigravity model discovery returned HTTP ${response.status}`);
+  if (!response.ok) throw Object.assign(new Error(`Antigravity model discovery returned HTTP ${response.status}`), { status: response.status });
   const provider = await response.json() as AntigravityCliProvider;
   if (provider.id !== antigravityCliProviderId || !Array.isArray(provider.models)) {
     throw new Error("Antigravity CLI did not return its model list");
@@ -24,7 +28,7 @@ export async function readPeerAntigravityCliProvider(deviceId: string, signal: A
 
 export function readAntigravityCliProvider(mode: ReadMode = "cached"): Promise<AntigravityCliProvider | undefined> {
   if (pending) {
-    if (mode === "cached" || mode === pending.mode || pending.mode === "refresh") return pending.request;
+    if (mode === "cached" || mode === "latest" || mode === pending.mode || pending.mode === "refresh") return pending.request;
     return pending.request.catch(() => undefined).then(() => readAntigravityCliProvider(mode));
   }
   if (mode === "cached" && snapshot && Date.now() - snapshot.checkedAt < 30_000) return Promise.resolve(snapshot.provider);
@@ -38,8 +42,9 @@ export function readAntigravityCliProvider(mode: ReadMode = "cached"): Promise<A
         response = await fetch(path, options);
       }
     }
-    if (response.status === 404 || response.status === 401 || response.status === 403) {
+    if (previewAccessDenied(response.status)) {
       snapshot = { checkedAt: Date.now(), provider: undefined };
+      writePersistentPreview(previewKey, undefined);
       return undefined;
     }
     if (!response.ok) throw new Error(`Antigravity model discovery returned HTTP ${response.status}`);
@@ -47,7 +52,12 @@ export function readAntigravityCliProvider(mode: ReadMode = "cached"): Promise<A
     if (provider.id !== antigravityCliProviderId || !Array.isArray(provider.models)) {
       throw new Error("Antigravity CLI did not return its model list");
     }
+    if (provider.catalogState) {
+      const cached = provider.models.length ? undefined : cachedAntigravityCliProvider();
+      return cached ? { ...provider, models: cached.models } : provider;
+    }
     snapshot = { checkedAt: Date.now(), provider };
+    writePersistentPreview(previewKey, localCliProviderPreview(provider));
     return provider;
   })().finally(() => { pending = undefined; });
   pending = { mode, request };

@@ -2,7 +2,7 @@
 import { translateText } from "../../../../../ribiwebgui/src/i18n/index";
 import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
 import { playbackOutputLabel } from "../speech/playbackPresentation";
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { storeToRefs } from "pinia";
 import {
   type SpeechAudioStreamClient,
@@ -25,6 +25,8 @@ import { transcriptSpeakerPresentation } from "../speech/speechSpeakerPresentati
 import { pluginCatalogStore } from "../../../../../ribiwebgui/src/pluginCatalogStore";
 import TrustedWebRendererHost from "../../../../../ribiwebgui/src/components/TrustedWebRendererHost.vue";
 import { webRenderersAt } from "../../../../../ribiwebgui/src/pluginRenderers";
+import { previewAccessDenied, readPersistentPreview, writePersistentPreview } from "../../../../../ribiwebgui/src/readPreviewCache";
+import { getTimeoutMs } from "../../../../../ribiwebgui/src/timeoutSettingsClient";
 const store = useGatewayStore();
 const speech = useSpeechStore();
 const speechStatusRenderers = computed(() => webRenderersAt(pluginCatalogStore.statusRenderers.value, "route.speech.summary"));
@@ -48,7 +50,16 @@ const playbackQueued = computed(() => Number(playback.value?.queued || 0));
 const playbackVolume = ref(100);
 const playbackVolumeSaving = ref(false);
 const audioStreamSaving = ref(false);
-const audioHistoryLoading = ref(false);
+type HistoryLane = "events" | "transcripts" | "audio";
+type HistoryRead = "latest" | "change" | "earlier";
+const audioHistoryPending = reactive<Partial<Record<HistoryLane, HistoryRead>>>({});
+const audioHistoryReads = new Map<HistoryLane, AbortController>();
+const audioHistoryReadbacks = new Map<HistoryLane, () => void>();
+const audioPageSize = 200;
+const audioEventsAccessDenied = ref(false);
+let olderAudioEventSequence: number | undefined;
+let olderTranscriptTime: number | undefined;
+let readOlderTranscripts = false;
 const durableAudioEvents = ref<SpeechAudioStreamEvent[]>([]);
 const publicAudioTranscripts = ref<SpeechIngressRecord[]>([]);
 const publicTranscriptDeliveries = ref<Record<string, SpeechRouteDeliveryHistory[]>>({});
@@ -94,7 +105,11 @@ function toggleAudioLog(): void {
   } catch {
     // The control remains usable when storage is unavailable.
   }
-  if (audioLogExpanded.value) void loadAudioHistory();
+  if (audioLogExpanded.value) {
+    if (!durableAudioEvents.value.length) restoreAudioEventPreview();
+    void loadAudioHistory();
+  }
+  else stopAudioHistoryReads();
 }
 
 const providers = computed(() => status.value?.providers[activeKind.value] ?? []);
@@ -142,7 +157,13 @@ const selectedAudioStreamLabel = computed(() => {
 });
 const latestPlaybackFailure = computed(() => [...(playback.value?.jobs ?? [])].reverse().find(job => job.status === "error"));
 const selectedAudioStreamClient = computed(() => audioStream.value?.clients.find(client => client.id === audioStream.value?.selectedClientId));
+const audioHistoryScope = computed(() => {
+  const client = selectedAudioStreamClient.value;
+  return client?.sourceDeviceId ? `device:${client.sourceDeviceId}` : client ? `client:${client.id}` : "";
+});
+const audioEventsPreviewKey = (scope: string) => ["speech-audio-events", scope];
 const selectedAudioStreamEvents = computed(() => {
+  if (audioEventsAccessDenied.value) return [];
   const merged = new Map<string, SpeechAudioStreamEvent>();
   for (const event of [...durableAudioEvents.value, ...(audioStream.value?.events || [])]) {
     const key = event.id || `sequence:${event.sequence}`;
@@ -152,7 +173,7 @@ const selectedAudioStreamEvents = computed(() => {
   return [...merged.values()]
     .filter(event => (
       !selectedAudioStreamClient.value
-      || event.sourceDeviceId === sourceDeviceId
+      || (sourceDeviceId && event.sourceDeviceId === sourceDeviceId)
       || (!event.sourceDeviceId && event.clientId === selectedAudioStreamClient.value.id)
     ))
     .sort((left, right) => right.sequence - left.sequence);
@@ -210,60 +231,126 @@ function mergeAudioEvents(events: SpeechAudioStreamEvent[], append = false): voi
   durableAudioEvents.value = [...merged.values()].sort((left, right) => right.sequence - left.sequence);
 }
 
-async function loadAudioHistory(options: { earlierEvents?: boolean; earlierTranscripts?: boolean } = {}): Promise<void> {
+function stopAudioHistoryReads() {
+  for (const [lane, request] of audioHistoryReads) {
+    request.abort();
+    delete audioHistoryPending[lane];
+  }
+  audioHistoryReads.clear();
+  audioHistoryReadbacks.clear();
+}
+
+function restoreAudioEventPreview() {
+  const scope = audioHistoryScope.value;
+  durableAudioEvents.value = scope && audioLogExpanded.value
+    ? readPersistentPreview<SpeechAudioStreamEvent[]>(audioEventsPreviewKey(scope)) ?? []
+    : [];
+}
+
+async function readAudioHistory<T>(lane: HistoryLane, mode: HistoryRead,
+  read: (client: SpeechAudioStreamClient, signal: AbortSignal) => Promise<T>,
+  apply: (result: T, scope: string) => void, discard: (scope: string) => void): Promise<void> {
   const client = selectedAudioStreamClient.value;
-  if (!client) {
-    durableAudioEvents.value = [];
-    publicAudioTranscripts.value = [];
-    publicTranscriptDeliveries.value = {};
-    retainedAsrRecords.value = {};
+  if (!client || !audioLogExpanded.value || document.hidden) return;
+  if (audioHistoryReads.has(lane)) {
+    if (mode !== "earlier") audioHistoryReadbacks.set(lane, () => void readAudioHistory(lane, mode, read, apply, discard));
     return;
   }
-  audioHistoryLoading.value = true;
+  const scope = audioHistoryScope.value;
+  const request = new AbortController();
+  const deadline = AbortSignal.timeout(getTimeoutMs("webgui.plugins.read", 15000));
+  const signal = AbortSignal.any([request.signal, deadline]);
+  audioHistoryReads.set(lane, request);
+  audioHistoryPending[lane] = mode;
   try {
-    const eventBefore = options.earlierEvents
-      ? Math.min(...durableAudioEvents.value.map(event => event.sequence))
-      : undefined;
-    const transcriptBefore = options.earlierTranscripts
-      ? Math.min(...publicAudioTranscripts.value.map(record => record.time))
-      : undefined;
-    const [eventsPayload, transcriptPayload, retainedPayload] = await Promise.all([
-      speechControlClient.audioStreamEvents({
-        limit: 200,
-        sourceDeviceId: client.sourceDeviceId,
-        beforeSequence: Number.isFinite(eventBefore) ? eventBefore : undefined
-      }),
-      speechControlClient.speechMessages({
-        limit: 200,
-        messageAdapterType: "rabilink",
-        before: Number.isFinite(transcriptBefore) ? transcriptBefore : undefined
-      }),
-      speechControlClient.records({
-        limit: 1000,
-        kind: "asr",
-        sourceDeviceId: client.sourceDeviceId
-      })
-    ]);
-    mergeAudioEvents(eventsPayload.events, options.earlierEvents === true);
-    audioEventsHaveMore.value = eventsPayload.events.length === 200;
-    const transcriptMap = new Map<string, SpeechIngressRecord>();
-    for (const record of options.earlierTranscripts
-      ? [...publicAudioTranscripts.value, ...transcriptPayload.records]
-      : transcriptPayload.records) {
-      transcriptMap.set(record.id, record);
-    }
-    publicAudioTranscripts.value = [...transcriptMap.values()].sort((left, right) => right.time - left.time);
-    publicTranscriptDeliveries.value = {
-      ...(options.earlierTranscripts ? publicTranscriptDeliveries.value : {}),
-      ...transcriptPayload.deliveriesByRecordId
-    };
-    audioTranscriptsHaveMore.value = transcriptPayload.records.length === 200;
-    retainedAsrRecords.value = Object.fromEntries(retainedPayload.records.map(record => [record.id, record]));
+    const result = await read(client, signal);
+    if (!signal.aborted && audioHistoryScope.value === scope) apply(result, scope);
   } catch (error) {
+    if (request.signal.aborted || audioHistoryScope.value !== scope) return;
+    if (error instanceof SpeechControlRequestError && previewAccessDenied(error.status)) {
+      audioHistoryReadbacks.delete(lane);
+      discard(scope);
+    }
     recordRequestError(error);
   } finally {
-    audioHistoryLoading.value = false;
+    if (audioHistoryReads.get(lane) === request) {
+      audioHistoryReads.delete(lane);
+      delete audioHistoryPending[lane];
+      const readback = audioHistoryReadbacks.get(lane);
+      audioHistoryReadbacks.delete(lane);
+      readback?.();
+    }
   }
+}
+
+function loadAudioEventPage(mode: "latest" | "earlier") {
+  const earlier = mode === "earlier";
+  if (earlier && olderAudioEventSequence === undefined) return;
+  return readAudioHistory("events", mode, (client, signal) => speechControlClient.audioStreamEvents({
+    limit: audioPageSize, signal,
+    ...(client.sourceDeviceId ? { sourceDeviceId: client.sourceDeviceId } : { clientId: client.id }),
+    beforeSequence: earlier ? olderAudioEventSequence : undefined
+  }), ({ events }, scope) => {
+    audioEventsAccessDenied.value = false;
+    mergeAudioEvents(events, earlier);
+    audioEventsHaveMore.value = events.length === audioPageSize;
+    olderAudioEventSequence = events.length ? Math.min(...events.map(event => event.sequence)) : undefined;
+    if (!earlier) {
+      const display = durableAudioEvents.value.slice(0, 50).map(({ id, sequence, time, direction, stage, kind, level,
+        clientId, sourceDeviceId, bytes, totalBytes, streamSequence }) => ({
+        id, sequence, time, direction, stage, kind, level, clientId, sourceDeviceId, bytes, totalBytes, streamSequence,
+        message: ""
+      }));
+      writePersistentPreview(audioEventsPreviewKey(scope), display);
+    }
+  }, scope => {
+    audioEventsAccessDenied.value = true;
+    durableAudioEvents.value = [];
+    audioEventsHaveMore.value = false;
+    olderAudioEventSequence = undefined;
+    writePersistentPreview(audioEventsPreviewKey(scope), undefined);
+  });
+}
+
+function loadRetainedAudio() {
+  return readAudioHistory("audio", "latest", (client, signal) => speechControlClient.records({
+    limit: 1000, kind: "asr", sourceDeviceId: client.sourceDeviceId, signal
+  }), ({ records }) => {
+    retainedAsrRecords.value = Object.fromEntries(records.map(record => [record.id, record]));
+  }, () => { retainedAsrRecords.value = {}; });
+}
+
+function loadAudioTranscripts(mode: HistoryRead) {
+  const earlier = mode === "earlier";
+  if (earlier && olderTranscriptTime === undefined) return;
+  return readAudioHistory("transcripts", mode, (_client, signal) => speechControlClient.speechMessages({
+    limit: audioPageSize, messageAdapterType: "rabilink", signal, before: earlier ? olderTranscriptTime : undefined
+  }), ({ records, deliveriesByRecordId }) => {
+    const previous = new Map(publicAudioTranscripts.value.map(record => [record.id, record]));
+    const preserveOlder = mode === "change" && readOlderTranscripts;
+    const merged = earlier || preserveOlder ? new Map(previous) : new Map<string, SpeechIngressRecord>();
+    for (const record of records) merged.set(record.id, record);
+    publicAudioTranscripts.value = [...merged.values()].sort((left, right) => right.time - left.time);
+    publicTranscriptDeliveries.value = { ...(earlier || preserveOlder ? publicTranscriptDeliveries.value : {}), ...deliveriesByRecordId };
+    if (!preserveOlder) {
+      audioTranscriptsHaveMore.value = records.length === audioPageSize;
+      olderTranscriptTime = records.length ? Math.min(...records.map(record => record.time)) : undefined;
+    }
+    if (mode === "latest") readOlderTranscripts = false;
+    if (earlier) readOlderTranscripts = true;
+    if (mode === "change" && records.some(record => record.sourceDeviceId === selectedAudioStreamClient.value?.sourceDeviceId
+      && !previous.has(record.id))) void loadRetainedAudio();
+  }, () => {
+    publicAudioTranscripts.value = [];
+    publicTranscriptDeliveries.value = {};
+    audioTranscriptsHaveMore.value = false;
+    olderTranscriptTime = undefined;
+    readOlderTranscripts = false;
+  });
+}
+
+async function loadAudioHistory(): Promise<void> {
+  await Promise.all([loadAudioEventPage("latest"), loadAudioTranscripts("latest"), loadRetainedAudio()]);
 }
 
 function transcriptTime(record: SpeechIngressRecord): string {
@@ -409,26 +496,34 @@ watch(() => playback.value?.volume, volume => {
   if (playbackVolumeSaving.value || playbackVolumeTimer || pendingPlaybackVolume != null) return;
   if (volume != null) playbackVolume.value = normalizePlaybackVolume(volume);
 }, { immediate: true });
-watch(
-  () => selectedAudioStreamClient.value?.sourceDeviceId || "",
-  () => {
-    if (audioLogExpanded.value) void loadAudioHistory();
-  },
-  { immediate: true }
-);
-watch(
-  () => audioStream.value?.events?.[0]?.sequence,
-  () => {
-    if (audioStream.value?.events?.length) mergeAudioEvents(audioStream.value.events, true);
-  }
-);
+watch(audioHistoryScope, scope => {
+  stopAudioHistoryReads();
+  audioEventsAccessDenied.value = false;
+  restoreAudioEventPreview();
+  retainedAsrRecords.value = {};
+  audioEventsHaveMore.value = false;
+  olderAudioEventSequence = undefined;
+  if (!scope) {
+    publicAudioTranscripts.value = [];
+    publicTranscriptDeliveries.value = {};
+    audioTranscriptsHaveMore.value = false;
+    olderTranscriptTime = undefined;
+    readOlderTranscripts = false;
+  } else if (audioLogExpanded.value) void loadAudioHistory();
+}, { immediate: true });
 watch(recordsVersion, () => {
-  if (audioLogExpanded.value) void loadAudioHistory();
+  if (audioLogExpanded.value) void loadAudioTranscripts("change");
 });
 
 let releaseSpeech: (() => void) | undefined;
 let disposed = false;
+function onAudioHistoryVisibility() {
+  if (document.hidden) stopAudioHistoryReads();
+  else if (audioLogExpanded.value) void loadAudioHistory();
+}
+
 onMounted(async () => {
+  document.addEventListener("visibilitychange", onAudioHistoryVisibility);
   const release = await speech.acquire(unsubscribe => { releaseSpeech = unsubscribe; });
   if (disposed) {
     release();
@@ -439,6 +534,8 @@ onMounted(async () => {
 });
 onBeforeUnmount(() => {
   disposed = true;
+  document.removeEventListener("visibilitychange", onAudioHistoryVisibility);
+  stopAudioHistoryReads();
   window.clearTimeout(playbackVolumeTimer);
   releaseSpeech?.();
 });
@@ -555,7 +652,7 @@ onBeforeUnmount(() => {
                 >
                   {{ audioEventDirection(event).label }}
                 </v-chip>
-                <span>{{ event.message }}</span>
+                <span>{{ event.message || event.kind }}</span>
                 <code>
                   <template v-if="event.bytes">{{ audioBytesLabel(event.bytes) }}</template>
                   <template v-if="event.streamSequence != null"> · seq {{ event.streamSequence }}</template>
@@ -567,8 +664,9 @@ onBeforeUnmount(() => {
                 size="small"
                 variant="text"
                 prepend-icon="mdi-history"
-                :loading="audioHistoryLoading"
-                @click="loadAudioHistory({ earlierEvents: true })"
+                :loading="audioHistoryPending.events === 'earlier'"
+                :disabled="Boolean(audioHistoryPending.events)"
+                @click="loadAudioEventPage('earlier')"
               >
                 加载更早的收发与处理日志
               </v-btn>
@@ -590,7 +688,7 @@ onBeforeUnmount(() => {
                   size="small"
                   variant="text"
                   prepend-icon="mdi-refresh"
-                  :loading="audioHistoryLoading"
+                  :loading="Boolean(audioHistoryPending.transcripts) && !publicAudioTranscripts.length"
                   @click="loadAudioHistory()"
                 >
                   刷新历史
@@ -620,8 +718,9 @@ onBeforeUnmount(() => {
                   size="small"
                   variant="text"
                   prepend-icon="mdi-history"
-                  :loading="audioHistoryLoading"
-                  @click="loadAudioHistory({ earlierTranscripts: true })"
+                  :loading="audioHistoryPending.transcripts === 'earlier'"
+                  :disabled="Boolean(audioHistoryPending.transcripts)"
+                  @click="loadAudioTranscripts('earlier')"
                 >
                   加载更早的公共转写
                 </v-btn>
