@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.210 - 2026-12-12
 
+- Xiaomi Home (io.rabiroute.manager.xiaomi-home 0.1.19) shows the loaded map while fetching cloud records in the background and releases the vacuum video connection when you leave the page.
+
 - Persona shortcuts (io.rabiroute.manager.persona 0.1.142) accept run requests without the optional revision and return the original result on retries with the same execution ID.
 
 - The redesigned website adds a hero routing graphic, an interactive compatibility map, and a setup walkthrough. Existing demo and compatibility links still work.

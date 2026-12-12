@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "io.rabiroute.manager.xiaomi-home",
-  "version": "0.1.18",
+  "version": "0.1.19",
   "entries": {
     "manager": {
       "execution": "in_process",
@@ -17,6 +17,7 @@
   ],
   "requires": [
     "manager.core@1",
+    "host.manager.http@1",
     "host.message-endpoints@1"
   ],
   "optional": [],

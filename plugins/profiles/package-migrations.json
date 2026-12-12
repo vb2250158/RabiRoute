@@ -1369,9 +1369,10 @@
         "0.1.15",
         "0.1.16",
         "1.0.0",
-        "0.1.17"
+        "0.1.17",
+        "0.1.18"
       ],
-      "toVersion": "0.1.18"
+      "toVersion": "0.1.19"
     },
     {
       "packageId": "io.rabiroute.manager.yeyu-gamer",

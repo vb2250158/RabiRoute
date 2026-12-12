@@ -6,7 +6,7 @@
 
 # Xiaomi Home Manager 插件
 
-米家 Setup 另提供[扫地机云地图连接（实验）](../../../../docs/vacuum-cloud-map.md)：米家扫码会话由同一组件保护保存，Agent 共用只读设备与原始文件接口。支持 version-2 解码和地图显示，位置快照时效未验证；尚未提供坐标导航或机器人音频桥接，不新增后台地图轮询；页面可显式开启5/10/30秒刷新。
+米家 Setup 提供[扫地机云地图连接（实验）](../../../../docs/vacuum-cloud-map.md)。米家扫码会话由同一组件保护保存，Agent 共用只读设备与原始文件接口。支持 version-2 解码和地图显示，位置信息为云端快照。地图在嵌入页面打开、手动刷新或返回前台时读取。视频会话跟随原服务的状态事件更新。
 
 RabiRoute 的唯一 `xiaomiHome` 消息端。它通过 Home Assistant REST API 提供设备目录和状态查询，通过 WebSocket 订阅状态变化，并提供 typed capability 动作门、有人移动事件和本机摄像头 artifact 账本。
 

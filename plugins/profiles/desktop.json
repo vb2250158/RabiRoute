@@ -237,7 +237,7 @@
     {
       "id": "manager:xiaomi-home",
       "package": "io.rabiroute.manager.xiaomi-home",
-      "version": "0.1.18",
+      "version": "0.1.19",
       "enabled": true,
       "config": {
         "baseUrl": "http://127.0.0.1:8123",
