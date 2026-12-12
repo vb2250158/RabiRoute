@@ -43,7 +43,10 @@ export function listAgentDeliveryRecords(store: AgentRequestStore, url: URL): Ag
     id, deliveryId: id, state: "blocked", source: {}, target: {}, ownerScope: "manager",
     errorCode: "DELIVERY_EVIDENCE_UNAVAILABLE", reason: "Original delivery evidence is unavailable or invalid. Its ID remains reserved; automatic replay is forbidden."
   }));
-  const sorted = [...store.listEndpointDeliveryMetadata().map(projectAgentDelivery), ...unavailable]
+  const ledger = [...store.listEndpointDeliveryMetadata().map(projectAgentDelivery), ...unavailable];
+  const ids = new Set(ledger.map(record => record.id));
+  const intake = store.peerIntakeRecords?.listRecords().filter(record => !ids.has(record.id)) ?? [];
+  const sorted = [...ledger, ...intake]
     .filter(value => (!state || value.state === state) && (!query || [value.id, value.intentId,
       value.source.provider, value.source.sessionId, value.source.nodeId, value.target.provider, value.target.sessionId,
       value.source.connection?.id, value.source.connection?.transport, value.source.connection?.managerInstanceId,
@@ -60,7 +63,7 @@ export function readAgentDeliveryRecord(store: AgentRequestStore, id: string): A
   const value = store.getEndpointDelivery(id);
   return value ? projectAgentDelivery(value) : store.listUnavailableEndpointDeliveryIds().includes(id)
     ? { id, deliveryId: id, state: "blocked", source: {}, target: {}, ownerScope: "manager", errorCode: "DELIVERY_EVIDENCE_UNAVAILABLE",
-      reason: "Original delivery evidence is unavailable or invalid. Its ID remains reserved; automatic replay is forbidden." } : undefined;
+      reason: "Original delivery evidence is unavailable or invalid. Its ID remains reserved; automatic replay is forbidden." } : store.peerIntakeRecords?.readRecord(id);
 }
 
 /** Both HTTP registrations and the compatibility handler call the same read-only owner projection. */
@@ -104,11 +107,18 @@ export async function controlDeliveryRecord(context: DeliveryRecordsContext, url
     }
     await context.agentRequests.ready();
     assertCurrent();
+    const intake = context.agentRequests.peerIntakeRecords;
     const original = await context.agentRequests.readEndpointDelivery(id);
     assertCurrent();
-    if (!original) return context.agentRequests.listUnavailableEndpointDeliveryIds().includes(id)
-      ? failure(503, "DELIVERY_EVIDENCE_UNAVAILABLE", "The original delivery evidence is unavailable; its ID remains reserved.")
-      : failure(404, "DELIVERY_NOT_FOUND", "Delivery record not found.");
+    if (action === "cancel" && original?.state !== "committed") intake?.cancel(id);
+    if (!original) {
+      if (context.agentRequests.listUnavailableEndpointDeliveryIds().includes(id)) {
+        return failure(503, "DELIVERY_EVIDENCE_UNAVAILABLE", "The original delivery evidence is unavailable; its ID remains reserved.");
+      }
+      const queued = intake?.readRecord(id);
+      return queued ? { status: 200, body: { code: 0, data: queued } }
+        : failure(404, "DELIVERY_NOT_FOUND", "Delivery record not found.");
+    }
     if (action === "cancel") await context.agentRequests.cancelEndpointDelivery(id, assertCurrent);
     else if (original.state === "dispatching") {
       if (!context.reconcileManagerDelivery) return failure(503, "DELIVERY_RECONCILIATION_UNAVAILABLE", "The original receipt owner is unavailable.");

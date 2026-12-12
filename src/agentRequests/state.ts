@@ -82,6 +82,7 @@ export type AgentRequestRecord = {
   target: AgentRequestParty;
   targetHistory?: AgentRequestParty[];
   responseInstruction: string;
+  peerIntakeNonce?: string;
   messageProcessingRequirementId?: string;
   planId?: string;
   createdAt: string;
@@ -110,7 +111,7 @@ export type AgentCommunicationPreparation = {
   planId?: string;
 };
 
-export type PrepareAgentCommunicationInput = Omit<AgentCommunicationPreparation, "deliveryId" | "requestId"> & { deliveryId?: string };
+export type PrepareAgentCommunicationInput = Omit<AgentCommunicationPreparation, "deliveryId" | "requestId"> & { deliveryId?: string; peerIntakeNonce?: string };
 
 type AgentRequestStoreFile = {
   version: number;
@@ -730,6 +731,17 @@ export class AgentRequestState {
     const nextAction = cleanText(input.nextAction, 4_000) || undefined;
     const deliveryId = callerAgentDeliveryId(input.deliveryId) ?? randomUUID();
     if (input.deliveryId !== undefined && this.hasEndpointDeliveryReservation(deliveryId)) {
+      if (input.peerIntakeNonce && responsePolicy === "required" && !inReplyToRequestId
+        && !this.deliveries.has(deliveryId) && !this.unavailableDeliveryIds.has(deliveryId)) {
+        const owners = [...this.requests.values()].filter(record => record.deliveryId === deliveryId);
+        const original = owners[0];
+        if (owners.length === 1 && original?.status === "pending_delivery" && original.peerIntakeNonce === input.peerIntakeNonce
+          && original.responseInstruction === responseInstruction && sameAgentParty(original.source, source)
+          && sameAgentParty(original.target, target) && original.target.workspace === target.workspace
+          && !original.pendingResponseDeliveryId && !original.response) {
+          return { deliveryId, requestId: original.id, responsePolicy, responseInstruction, source: original.source, target: original.target };
+        }
+      }
       throw new AgentThreadContractError("Original delivery reservation already exists; automatic replay is forbidden.", "deliveryId", "validation",
         "Reconcile the original delivery; do not create another request when its endpoint evidence is unavailable.", "AGENT_DELIVERY_RESERVATION_EXISTS");
     }
@@ -768,6 +780,7 @@ export class AgentRequestState {
         source,
         target,
         responseInstruction,
+        ...(input.peerIntakeNonce ? { peerIntakeNonce: input.peerIntakeNonce } : {}),
         messageProcessingRequirementId,
         planId,
         createdAt: timestamp,

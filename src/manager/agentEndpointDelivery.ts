@@ -2,12 +2,13 @@ import { agentSessionUsesOwnerDirectory, withAgentManagerInvocation } from "../a
 import { createHash } from "node:crypto";
 import path from 'node:path';
 import { storeWebChatAttachments } from './agentWebChatAttachments.js';
-import { resolveEndpointExecutionOptions, type EndpointExecutionOptions } from "../agentRequests/executionOptions.js";
+import { resolveEndpointDeliveryModes, resolveEndpointExecutionOptions, type EndpointExecutionOptions } from "../agentRequests/executionOptions.js";
 import type { AgentThreadRequest, AgentThreadRequestOptions, AgentThreadRemoteSource, AgentThreadSummary } from "../agentThreads.js";
 import type { AgentRequestStore, AgentRequestParty } from "../agentRequests/store.js";
 import type { AgentRequestEndpoint } from "../agentRequests/endpoint.js";
-import { sameAgentEndpoint } from "../agentRequests/endpoint.js";
-import { EndpointDeliveryRecovery, EndpointVerificationError, reconcileEndpointDelivery, type EndpointDeliveryOptions, type EndpointVerificationPhase, type PreparedEndpointDelivery, type EndpointDeliveryReceipt } from "../agentRequests/endpointDelivery.js";
+import { agentDeliverySourceForParty, sameAgentEndpoint, sourceScopedAgentDeliveryId } from "../agentRequests/endpoint.js";
+import { EndpointDeliveryRecovery, EndpointVerificationError, executeEndpointAgentDelivery, reconcileEndpointDelivery, resumeReservedDelivery, type EndpointDeliveryOptions, type EndpointVerificationPhase, type PreparedEndpointDelivery, type EndpointDeliveryReceipt } from "../agentRequests/endpointDelivery.js";
+import { PeerDeliveryIntake, type PeerDeliveryIntent, type PeerDeliveryProgress } from "../agentRequests/peerDeliveryIntake.js";
 import { executePreparedEndpointDelivery } from "../agentRequests/endpointExecution.js";
 import { EndpointTransportReceipts } from "../agentRequests/endpointTransportReceipts.js";
 import { assertEndpointOwnerDirectory, executeEndpointOnOwner, recoverEndpointOwnerReceipt } from "../agentRequests/ownerExecution.js";
@@ -18,7 +19,7 @@ import type { AgentAdapterType } from "../agentAdapters/types.js";
 import { agentIdentityForMessageSource } from "../shared/rabiMessage.js";
 import type { RabiLinkAgentPrincipal } from "./rabiLinkAgentDevices.js";
 import { parseAgentAdapterType } from "../agentAdapters/types.js";
-import { agentWorkspaceMismatch, completeAgentSessionId, normalizeAgentThreadSourceType } from "../agentRequests/requestValidation.js";
+import { AgentThreadContractError, PeerAgentTargetVerificationError, agentWorkspaceMismatch, completeAgentSessionId, normalizeAgentThreadSourceType } from "../agentRequests/requestValidation.js";
 import { EndpointDeliveryNotSentError, validateEndpointDeliveryNoFrameProof } from "../agentRequests/deliveryFailure.js";
 import type { PeerAgentEndpointBridge } from "./peerAgentEndpointBridge.js";
 import { LocalAgentSessionTitles } from "./localAgentSessionTitles.js";
@@ -68,6 +69,7 @@ export type AgentEndpointDeliveryContext = {
   peer?: PeerAgentEndpointBridge;
   sessionTitles?: LocalAgentSessionTitles;
   recoverMobileChatOnly?: boolean;
+  peerIntake?: { file: string; onError: (error: unknown) => void };
 };
 const digest = (parts: unknown[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 
@@ -76,6 +78,58 @@ export function createAgentEndpointDelivery(context: AgentEndpointDeliveryContex
   const managerInstanceId = context.registry.localInstanceId;
   const receipts = new EndpointTransportReceipts(context.receiptDirectory);
   const sessionTitles = context.sessionTitles ?? new LocalAgentSessionTitles();
+  const intake = context.peerIntake && context.peer
+    ? new PeerDeliveryIntake(context.peerIntake.file, advancePeerDelivery, context.peerIntake.onError)
+    : undefined;
+
+  function awaitingPeerReceipt(record: { lastError?: PreparedEndpointDelivery["lastError"] }): PeerDeliveryProgress {
+    return { state: "unknown", code: record.lastError?.code ?? "PEER_DELIVERY_RECEIPT_UNCONFIRMED",
+      evidence: { stage: "target_receipt", message: record.lastError?.message ?? "Waiting for the original target receipt." } };
+  }
+
+  async function advancePeerDelivery(id: string, intent: PeerDeliveryIntent, active: () => void, signal: AbortSignal): Promise<PeerDeliveryProgress> {
+    if (!intent.ownershipNonce) return { state: "blocked", code: "PEER_INTAKE_OWNER_EVIDENCE_MISSING" };
+    const address = context.peer?.targetAddress(intent.request);
+    if (!address || address.authorizationIncarnation !== intent.bindingScope) {
+      return { state: "blocked", code: "PEER_DELIVERY_BINDING_CHANGED" };
+    }
+    const guard = () => {
+      active();
+      context.peer!.authorize(address);
+    };
+    const execution = options(undefined, guard, undefined, undefined, intent.callerExecutionOptions, undefined, intent.defaultDeliveryMode, signal);
+    delete execution.admitPeerSend;
+    execution.peerIntakeNonce = intent.ownershipNonce;
+    execution.resolveSource = () => intent.source;
+    try {
+      await context.store.ready();
+      const original = await context.store.readEndpointDelivery(id);
+      if (original) {
+        if (!sameAgentEndpoint(original.target, address)) return { state: "blocked", code: "AGENT_DELIVERY_ID_CONFLICT" };
+        if (original.state === "frozen" || original.state === "cancelled") return { state: "cancelled" };
+        await resumeReservedDelivery(original, execution);
+      } else {
+        await executeEndpointAgentDelivery(intent.request, execution);
+      }
+      const current = context.store.getEndpointDelivery(id);
+      if (current?.state === "committed" && current.receipt?.accepted) return { state: "delivered", evidence: current.receipt };
+      if (current?.state === "prepared" && !current.blockedReason) return { state: "pending", code: current.lastError?.code ?? "PEER_DELIVERY_WAITING_TO_DISPATCH",
+        ...(current.lastError?.message ? { evidence: { stage: "target_dispatch", message: current.lastError.message } } : {}) };
+      if (current?.state === "dispatching") return awaitingPeerReceipt(current);
+      return { state: "blocked", code: current?.lastError?.code ?? "PEER_DELIVERY_RESERVATION_UNAVAILABLE" };
+    } catch (error) {
+      const current = context.store.getEndpointDelivery(id);
+      if (current?.state === "dispatching") return awaitingPeerReceipt(current);
+      if (error instanceof EndpointDeliveryNotSentError && current?.state === "prepared" && !current.blockedReason) {
+        return { state: "pending", code: error.code, evidence: { stage: "target_dispatch", message: error.message } };
+      }
+      if (error instanceof PeerAgentTargetVerificationError) return { state: error.retryable ? "pending" : "blocked", code: error.code,
+        evidence: { stage: "target_verification", step: error.step, peerStatus: error.peerStatus,
+          peerRequestId: error.peerRequestId, peerErrorCode: error.peerErrorCode, message: error.message } };
+      if (error instanceof AgentThreadContractError) return { state: "blocked", code: error.code, evidence: { stage: error.stage, field: error.field, message: error.message } };
+      throw error;
+    }
+  }
   function remoteEndpoint(nodeId: string, agentId: string, sessionId: string, explicitProvider?: string, authorizationIncarnation?: string): AgentRequestEndpoint {
     return { kind: "instance", managerInstanceId, instanceId: nodeId, nodeId, agentId,
       provider: explicitProvider === "codex-desktop" ? "codex" : explicitProvider!, sessionId,
@@ -190,9 +244,9 @@ export function createAgentEndpointDelivery(context: AgentEndpointDeliveryContex
     }
     return party;
   }
-  async function transport(delivery: PreparedEndpointDelivery, assertAuthorized: () => void, reconcile: boolean): Promise<EndpointDeliveryReceipt | undefined> {
+  async function transport(delivery: PreparedEndpointDelivery, assertAuthorized: () => void, reconcile: boolean, signal?: AbortSignal): Promise<EndpointDeliveryReceipt | undefined> {
     assertAuthorized();
-    if (context.peer?.owns(delivery.target)) return context.peer.transport(delivery, assertAuthorized, reconcile);
+    if (context.peer?.owns(delivery.target)) return context.peer.transport(delivery, assertAuthorized, reconcile, signal);
     if (context.service?.owns(delivery.target)) return context.service.transport(delivery, assertAuthorized, reconcile);
     if (delivery.target.kind === "device") {
       if (!context.device) throw new Error("Device endpoint owner is unavailable.");
@@ -240,7 +294,8 @@ export function createAgentEndpointDelivery(context: AgentEndpointDeliveryContex
   }
   function options(remoteSource?: AgentThreadRemoteSource, requestAuthority?: () => void, deviceSource?: RabiLinkAgentPrincipal,
     serviceSource?: AgentServiceSourcePrincipal, callerExecutionOptions?: EndpointDeliveryOptions["callerExecutionOptions"],
-    localSourceSession?: AgentThreadRequestOptions["localSourceSession"]): EndpointDeliveryOptions {
+    localSourceSession?: AgentThreadRequestOptions["localSourceSession"], defaultDeliveryMode?: AgentThreadRequest["deliveryMode"],
+    peerIntakeSignal?: AbortSignal): EndpointDeliveryOptions {
     if ((remoteSource || deviceSource || serviceSource) && !requestAuthority) throw new Error("Remote source requires original HTTP admission authority.");
     if ([remoteSource, deviceSource, serviceSource].filter(Boolean).length > 1) throw new Error("A request cannot assert two authenticated source owners.");
     const originalDeviceSource = deviceSource ? Object.freeze({ ...deviceSource }) : undefined;
@@ -252,6 +307,10 @@ export function createAgentEndpointDelivery(context: AgentEndpointDeliveryContex
     const localProvider = parseAgentAdapterType(localSourceSession?.provider);
     const localSessionId = localSourceSession?.sessionId;
     const assertRequest = () => { requestAuthority?.(); };
+    const requestDefaultMode = (request: AgentThreadRequest, declaredSourceType = request.messageSource?.type) =>
+      originalCallerExecutionOptions && !request.messageProcessing
+      && (declaredSourceType === undefined || declaredSourceType === "agent" || declaredSourceType === "agent_hook" || declaredSourceType === "system")
+        ? defaultDeliveryMode ?? context.config.getAgentDeliveryMode?.() : undefined;
     const withLedgerAddress = (source: AgentRequestParty, request: AgentThreadRequest): AgentRequestParty => {
       if (source.endpoint && context.peer && (request.instanceBinding?.ownerDeviceId || request.ledgerOwnerDeviceId || source.endpoint.ownerDeviceId)) {
         return { ...source, endpoint: { ...source.endpoint, ledgerOwnerDeviceId: context.peer.localDeviceId() } };
@@ -283,13 +342,9 @@ export function createAgentEndpointDelivery(context: AgentEndpointDeliveryContex
           return context.service.resolveExecutionOptions(exactRequest, target);
         }
         const localOptions = target.endpoint?.kind === "local" ? context.localOptions(exactRequest) : undefined;
-        const sourceType = declaredSourceType ?? request.messageSource?.type;
-        const defaultMode = originalCallerExecutionOptions && !request.messageProcessing
-          && (sourceType === undefined || sourceType === "agent" || sourceType === "agent_hook" || sourceType === "system")
-          ? context.config.getAgentDeliveryMode?.() : undefined;
         return resolveEndpointExecutionOptions({ ...exactRequest,
           dshBaseUrl: target.agentAdapter === "dsh" ? localOptions?.dshBaseUrl : undefined
-        }, target.workspace, localOptions?.codexDefaults, defaultMode);
+        }, target.workspace, localOptions?.codexDefaults, requestDefaultMode(request, declaredSourceType));
       },
       resolveSource: async request => {
         assertRequest();
@@ -380,7 +435,7 @@ export function createAgentEndpointDelivery(context: AgentEndpointDeliveryContex
           return originalSource;
         }
         const id = completeAgentSessionId(request.threadId, "threadId");
-        const peerTarget = await context.peer?.resolveTarget(request);
+        const peerTarget = await context.peer?.resolveTarget(request, peerIntakeSignal ? { signal: peerIntakeSignal } : undefined);
         assertRequest();
         if (peerTarget) return peerTarget;
         const service = await context.service?.resolveTarget(request);
@@ -409,16 +464,69 @@ export function createAgentEndpointDelivery(context: AgentEndpointDeliveryContex
       },
       onCommitted: context.onCommitted,
       dispatch: async (delivery, guard) => {
-        const receipt = await transport(delivery, guard, false);
+        const receipt = await transport(delivery, guard, false, peerIntakeSignal);
         if (!receipt) throw new Error("No exact owner receipt; original attempt must not be replayed.");
         return receipt;
-      }, reconcile: (delivery, guard) => transport(delivery, guard, true) };
+      }, reconcile: (delivery, guard) => transport(delivery, guard, true, peerIntakeSignal) };
     const resolveSource = deliveryOptions.resolveSource;
     deliveryOptions.resolveSource = async request => withLedgerAddress(await resolveSource(request), request);
+    if (intake && !remoteSource && !deviceSource && !serviceSource && context.peer) {
+      deliveryOptions.admitPeerSend = async (request, source) => {
+        const callerId = request.deliveryId;
+        const sourceAddress = agentDeliverySourceForParty(source);
+        if (!callerId || !sourceAddress) return undefined;
+        const id = sourceScopedAgentDeliveryId(sourceAddress, callerId);
+        const known = intake.read(id);
+        const destination = context.peer!.targetAddress(request);
+        const mode = requestDefaultMode(request);
+        const modes = destination && resolveEndpointDeliveryModes(request, mode);
+        const steering = modes && Object.values(modes).includes("steer");
+        const eligible = destination && !request.inReplyToRequestId && !request.messageProcessing && (known || !steering);
+        if (!eligible) {
+          if (known) throw new AgentThreadContractError("This delivery ID already belongs to a queued peer request.", "deliveryId", "validation",
+            "Query the original delivery with this ID and preserve its target and payload.", "AGENT_DELIVERY_ID_CONFLICT");
+          return undefined;
+        }
+        if (!known) {
+          const previous = await context.store.readCallerEndpointDelivery(sourceAddress, callerId);
+          assertRequest();
+          if (previous || context.store.hasEndpointDeliveryReservation(id)) return undefined;
+        }
+        if (request.responsePolicy === "required" && !request.responseInstruction?.trim()) throw new Error("responseInstruction is required when responsePolicy is required.");
+        assertRequest();
+        if (!known) context.peer!.authorize(destination);
+        let record;
+        try {
+          record = intake.accept(id, { request, source, callerExecutionOptions: originalCallerExecutionOptions, defaultDeliveryMode: mode,
+            bindingScope: destination.authorizationIncarnation });
+        } catch (error) {
+          if (!(error instanceof Error) || !error.message.startsWith("DELIVERY_INTENT_CONFLICT:")) throw error;
+          throw new AgentThreadContractError("deliveryId conflicts with the original queued target or payload.", "deliveryId", "validation",
+            "Query the original delivery with this ID and preserve its target and payload.", "AGENT_DELIVERY_ID_CONFLICT");
+        }
+        const accepted = context.store.getEndpointDelivery(id)?.receipt?.accepted === true;
+        const status = accepted || record.state === "delivered" ? "delivered" : record.state === "blocked" ? "failed"
+          : record.state === "unknown" ? "delivery_unconfirmed" : record.state === "cancelled" ? "cancelled" : "queued";
+        return { statusCode: status === "delivered" ? 200 : status === "failed" || status === "cancelled" ? 409 : 202, data: {
+          action: "send", ok: status === "queued" || status === "delivered", status, acceptance: "manager-durable", callerDeliveryId: callerId,
+          delivery: { deliveryId: id, status, targetThreadId: destination.sessionId },
+          ...(status !== "delivered" && record.error ? { errorCode: record.error } : {})
+        } };
+      };
+    }
+    if (intake) deliveryOptions.readPeerIntake = id => intake.read(id);
     return deliveryOptions;
   }
   const recovery = new EndpointDeliveryRecovery(options(), { mobileChatOnly: context.recoverMobileChatOnly });
   return { options, authorize, refreshEndpoints, recovery, remoteEndpoint, stopSessionTitles: () => sessionTitles.stop(),
+    startPeerIntake: () => {
+      if (!intake) return;
+      context.store.peerIntakeRecords = intake;
+      intake.start();
+    }, stopPeerIntake: () => {
+      if (context.store.peerIntakeRecords === intake) context.store.peerIntakeRecords = undefined;
+      return intake?.stop();
+    },
     reconcileRecord: (deliveryId: string, assertCurrent: () => void) =>
       reconcileEndpointDelivery(deliveryId, options(undefined, assertCurrent), { receiptOnly: true }) };
 }

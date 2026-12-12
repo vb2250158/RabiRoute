@@ -84,8 +84,7 @@ export function endpointExecutionOptionsHash(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(normalizeEndpointExecutionOptions(value))).digest("hex");
 }
 
-export function resolveEndpointExecutionOptions(request: AgentThreadRequest, ownerWorkspace: string | undefined,
-  defaults: AgentThreadRequestOptions["codexDefaults"], defaultDeliveryMode?: AgentDeliveryMode): EndpointExecutionOptions {
+export function resolveEndpointDeliveryModes(request: AgentThreadRequest, defaultDeliveryMode?: AgentDeliveryMode) {
   const explicit = request.deliveryMode;
   if (explicit !== undefined && !isAgentDeliveryMode(explicit)) throw new Error("Invalid deliveryMode. Use steer or queue.");
   if (explicit && (request.codexDeliveryMode || request.dshDeliveryMode || request.workbuddyDeliveryMode)) {
@@ -99,6 +98,12 @@ export function resolveEndpointExecutionOptions(request: AgentThreadRequest, own
   const dshDeliveryMode = request.dshDeliveryMode ?? (provider === "dsh" ? mode : undefined);
   const codexDeliveryMode = request.codexDeliveryMode ?? (provider === "codex" ? mode : undefined);
   const workbuddyDeliveryMode = request.workbuddyDeliveryMode ?? (provider === "workbuddy" && mode === "steer" ? (explicit ? "steer" : "direct") : undefined);
+  return { codexDeliveryMode, dshDeliveryMode, workbuddyDeliveryMode };
+}
+
+export function resolveEndpointExecutionOptions(request: AgentThreadRequest, ownerWorkspace: string | undefined,
+  defaults: AgentThreadRequestOptions["codexDefaults"], defaultDeliveryMode?: AgentDeliveryMode): EndpointExecutionOptions {
+  const { codexDeliveryMode, dshDeliveryMode, workbuddyDeliveryMode } = resolveEndpointDeliveryModes(request, defaultDeliveryMode);
   if (request.agentAdapter === "deviceAgent") {
     if (request.cwd !== undefined || request.model !== undefined || request.reasoningEffort !== undefined || request.sandbox !== undefined || request.dshDeliveryMode !== undefined || request.codexDeliveryMode !== undefined || request.workbuddyDeliveryMode !== undefined) {
       throw new Error("Device endpoint uses its own runtime and cannot apply PC execution options.");

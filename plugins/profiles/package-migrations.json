@@ -459,9 +459,10 @@
         "0.1.14",
         "1.0.0",
         "0.1.15",
-        "0.1.16"
+        "0.1.16",
+        "0.1.17"
       ],
-      "toVersion": "0.1.17"
+      "toVersion": "0.1.18"
     },
     {
       "packageId": "io.rabiroute.manager.bilibili-history",

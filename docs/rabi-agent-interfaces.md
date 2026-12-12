@@ -486,6 +486,8 @@ CLI 正常关闭且原 generation/instance 复核成功后不覆盖提交输出�
 
 Agent 间消息继续使用 `/api/agent/threads` 和原正式回执，`instanceBinding.ownerDeviceId` 指明目标主机。已连接 PC 的真实原生 Agent 可以主动发起消息；正式回复及 caller 回读使用原 `ledgerOwnerDeviceId`。来源主机拥有正式意图，接收主机的 `/api/agent/prepared-deliveries` 与 `/reconcile` 只记录执行回执。
 
+明确绑定目标主机的新对等投递可先由来源 Manager 持久接收，返回 HTTP `202` 和 `acceptance=manager-durable`。`queued` 表示已入队。请使用原调用方身份和原 `deliveryId` 查询该投递，收到原生收件证据后才视为 `delivered`。来源 Manager 重启后沿原记录恢复。目标主机只接收和核对原执行回执。
+
 
 
 普通 Route、显式会话和后台 worker 的原消息包使用原生投递接口；不把用户或系统事件伪装成 Agent 来源。调用方从自己的 Manager 经现有 Peer 路径访问目标：

@@ -12,6 +12,8 @@ import type { AgentThreadRequest, AgentThreadRemoteSource } from "../agentThread
 import { agentReplyRequest } from "../agentRequests/replyParameters.js";
 import { remoteAgentTargetKey, resolvePrimaryAgentTarget } from "../shared/routeAgentTargets.js";
 import { normalizeAgentInstanceBinding } from "../shared/agentInstance.js";
+import { setTimeout as sleep } from "node:timers/promises";
+import { PeerRequestNotDispatchedError } from "../peerTunnel/runtime.js";
 
 test("peer target keys retain owning PC while old connector identities remain unchanged", () => {
   const binding = { ownerDeviceId: "pc-b", instanceId: "instance", agentId: "codex" };
@@ -182,7 +184,182 @@ test("a stored peer return address resolves its actual target cwd and rejects an
   assert.notEqual(reconnected.endpoint?.authorizationIncarnation,address!.endpoint?.authorizationIncarnation);
   assert.equal(reconnected.endpoint?.sessionId,address!.endpoint?.sessionId);
   assert.equal(reconnected.workspace,directory);
-  returnedId="another-task";await assert.rejects(bridge.resolveStoredTarget(address!),/Exact peer task owner/);
+  returnedId="another-task";await assert.rejects(bridge.resolveStoredTarget(address!),{code:"PEER_TARGET_SESSION_UNCONFIRMED",step:"session"});
+});
+
+test("peer verification reports the failed step and proves no dispatch started", async t => {
+  const { agentThreadRequestFailureData } = await import("../agentThreads.js");
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "peer-target-diagnostics-"));
+  const store = new AgentRequestStore(path.join(directory, "requests.json"));
+  t.after(async () => { await store.close(); fs.rmSync(directory, { recursive: true, force: true }); });
+  const request: AgentThreadRequest = { action: "send", agentAdapter: "codex", threadId: "target",
+    instanceBinding: { ownerDeviceId: "pc-b", instanceId: "instance-b", agentId: "local:codex" } };
+  const goodInstance = { instances: [{ local: true, instanceId: "instance-b" }] };
+  const cases = [
+    { step: "instance", code: "PEER_TARGET_LOOKUP_TIMEOUT", retryable: true, status: 0, body: {} },
+    { step: "instance", code: "PEER_TARGET_MANAGER_UNAVAILABLE", retryable: true, status: 503, body: {} },
+    { step: "instance", code: "PEER_TARGET_INTERFACE_UNAVAILABLE", retryable: true, status: 404, body: {} },
+    { step: "instance", code: "PEER_TARGET_INSTANCE_CHANGED", retryable: false, status: 200, body: { instances: [] } },
+    { step: "session", code: "PEER_TARGET_ACCESS_DENIED", retryable: false, status: 403, body: {} },
+    { step: "session", code: "PEER_TARGET_SESSION_MISSING", retryable: false, status: 404, body: { resolution: "missing" } },
+    { step: "session", code: "PEER_TARGET_SESSION_ARCHIVED", retryable: false, status: 200, body: { thread: { id: "target", archived: true } } },
+    { step: "session", code: "PEER_TARGET_CODEX_OWNER_UNAVAILABLE", retryable: true, status: 200,
+      body: { thread: { id: "target", archived: false, status: { type: "unavailable" } } }, waitForOwner: true }
+  ];
+  for (const item of cases) {
+    const bridge = createPeerAgentEndpointBridge({ managerInstanceId: "instance-a", localDeviceId: () => "pc-a", scope: () => "scope", store,
+      receiptDirectory: path.join(directory, "receipts"), readLocal: async () => { throw new Error("Not a local target"); },
+      localOptions: () => ({ allowedWorkspaces: [] }), principal: () => undefined,
+      request: async () => { throw new Error("Unexpected dispatch"); },
+      requestResult: async (device, method, pathname, _body, signal) => {
+        assert.equal(device, "pc-b");
+        assert.ok(signal);
+        assert.equal(pathname, method === "GET" ? "/api/lan-agent/instances" : "/api/agent/threads");
+        if (method === "GET" && item.step === "session") return { status: 200, body: { data: goodInstance } };
+        if (!item.status) throw new DOMException("deadline expired", "TimeoutError");
+        return { status: item.status, body: item.body, requestId: "peer-fixture-id" };
+      } });
+    const queue = item.waitForOwner ? { signal: new AbortController().signal } : undefined;
+    if (queue) assert.equal((await bridge.resolveTarget(request))?.threadId, "target");
+    await assert.rejects(bridge.resolveTarget(request, queue), error => {
+      const failure = agentThreadRequestFailureData(error, request);
+      const detail = failure.error as Record<string, unknown>;
+      assert.equal(failure.errorCode, item.code);
+      assert.equal(detail.stage, "target_verification");
+      assert.equal(detail.step, item.step);
+      assert.equal(detail.retryable, item.retryable);
+      assert.equal(detail.commitState, "not_started");
+      if (queue) {
+        assert.equal(detail.peerStatus, 200);
+        assert.equal(detail.peerRequestId, "peer-fixture-id");
+      }
+      return true;
+    });
+  }
+});
+
+test("a queued peer send survives source restart, destination outage and a lost native acknowledgement", { timeout: 45_000 }, async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "peer-intake-recovery-"));
+  const store = new AgentRequestStore(path.join(directory, "a.json"));
+  const targetStore = new AgentRequestStore(path.join(directory, "b.json"));
+  const scope = () => "paired-scope";
+  const readLocal: PeerAgentEndpointOptions["readLocal"] = async (_provider, id) => ({ id, title: id, cwd: directory, updatedAt: "" });
+  const native = { frames: 0, receiptReads: 0, failReads: true, failBeforeDispatch: true, loseAck: true };
+  let pendingLookup: AbortSignal | undefined;
+  let holdLookup = false;
+  const b = createPeerAgentEndpointBridge({
+    managerInstanceId: "instance-b", localDeviceId: () => "pc-b", scope, store: targetStore,
+    receiptDirectory: path.join(directory, "b-receipts"), readLocal, localOptions: () => ({ allowedWorkspaces: [directory] }),
+    principal: () => ({ scope: scope(), sourceDeviceId: "pc-a", deviceOwner: true }),
+    request: async () => { throw new Error("unexpected outbound request from B"); },
+    executeOwner: async value => {
+      native.frames++;
+      assert.match(value.prompt, /work on the original task/);
+      assert.equal(value.executionOptions.model, "original-route-model");
+      return { threadId: value.target.sessionId, action: "started", transport: "fixture-desktop" };
+    }
+  });
+  const a = createPeerAgentEndpointBridge({
+    managerInstanceId: "instance-a", localDeviceId: () => "pc-a", scope, store,
+    receiptDirectory: path.join(directory, "a-receipts"), readLocal, localOptions: () => ({ allowedWorkspaces: [directory] }),
+    principal: () => undefined,
+    request: async (device, _method, route, body, signal) => {
+      assert.equal(device, "pc-b");
+      if (route === "/api/lan-agent/instances") {
+        if (holdLookup) {
+          assert.ok(signal);
+          pendingLookup = signal;
+          return new Promise((_resolve, reject) => {
+            signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+          });
+        }
+        if (native.failReads) throw new DOMException("peer lookup timed out", "TimeoutError");
+        return { instances: [{ instanceId: "instance-b", local: true }] };
+      }
+      if (route === "/api/agent/threads") return { thread: await readLocal("codex", (body as AgentThreadRequest).threadId!) };
+      if (route.endsWith("/reconcile")) native.receiptReads++;
+      else if (native.failBeforeDispatch) {
+        native.failBeforeDispatch = false;
+        throw new PeerRequestNotDispatchedError("connection", new Error("peer disconnected before acquiring a session"));
+      }
+      const receipt = await b.prepareExecution({} as IncomingMessage)(body as Parameters<ReturnType<typeof b.prepareExecution>>[0], route.endsWith("/reconcile"));
+      if (native.loseAck) {
+        native.loseAck = false;
+        throw new Error("transport closed after the native owner persisted its receipt");
+      }
+      return { receipt };
+    }
+  });
+  const errors: unknown[] = [];
+  const buildOwner = () => createAgentEndpointDelivery({ store, registry: { localInstanceId: "instance-a" }, authority: {},
+    config: { getAgentDeliveryMode: () => "queue" }, peer: a, readLocal, receiptDirectory: path.join(directory, "a-native"),
+    localOptions: () => ({ allowedWorkspaces: [directory] }),
+    peerIntake: { file: path.join(directory, "intake.sqlite"), onError: (error: unknown) => errors.push(error) }
+  } as unknown as AgentEndpointDeliveryContext);
+  let owner = buildOwner();
+  t.after(async () => {
+    await owner.stopPeerIntake();
+    await Promise.all([store.close(), targetStore.close()]);
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+  const request: AgentThreadRequest = { action: "send", deliveryId: "stable-handoff", agentAdapter: "codex",
+    threadId: "target", instanceBinding: { ownerDeviceId: "pc-b", instanceId: "instance-b", agentId: "local:codex" },
+    sourceThreadId: "source", messageSource: { type: "agent", agentAdapter: "codex", sessionId: "source", sessionName: "Source" },
+    prompt: "work on the original task", responsePolicy: "required", responseInstruction: "return a receipt",
+    codexDeliveryMode: "queue", model: "original-route-model" };
+  const sendOptions = () => owner.options(undefined, undefined, undefined, undefined, { codexDeliveryMode: "queue" });
+  owner.startPeerIntake();
+  const result = await executeEndpointAgentDelivery(request, sendOptions());
+  assert.equal(result.statusCode, 202);
+  assert.equal(result.data.acceptance, "manager-durable");
+  const id = (result.data.delivery as { deliveryId: string }).deliveryId;
+  const waitFor = async (predicate: () => boolean) => {
+    for (let i = 0; i < 800; i++) {
+      if (predicate()) return;
+      await sleep(25);
+    }
+    assert.fail(`The original delivery did not reach its expected state: ${JSON.stringify(owner.options().readPeerIntake?.(id))}`);
+  };
+  await waitFor(() => owner.options().readPeerIntake?.(id)?.error === "PEER_TARGET_LOOKUP_TIMEOUT");
+  assert.equal(native.frames, 0);
+  assert.equal(await store.readEndpointDelivery(id), undefined);
+  holdLookup = true;
+  await waitFor(() => pendingLookup !== undefined);
+  const stopped = owner.stopPeerIntake();
+  assert.equal(owner.stopPeerIntake(), stopped);
+  await stopped;
+  assert.equal(pendingLookup?.aborted, true);
+  assert.deepEqual(errors, []);
+  holdLookup = false;
+  owner = buildOwner();
+  assert.equal(owner.options().readPeerIntake?.(id)?.state, "pending");
+  await assert.rejects(executeEndpointAgentDelivery({ ...request, prompt: "conflicting body" }, sendOptions()), { code: "AGENT_DELIVERY_ID_CONFLICT" });
+  const crash = new Error("fixture interrupted after preparing the request");
+  const bind = t.mock.method(store, "bindEndpointDelivery", async () => { throw crash; });
+  const abort = t.mock.method(store, "abort", async () => { throw crash; });
+  native.failReads = false;
+  owner.startPeerIntake();
+  await waitFor(() => owner.options().readPeerIntake?.(id)?.error === "PEER_INTAKE_RECOVERY_ERROR");
+  await owner.stopPeerIntake();
+  bind.mock.restore();
+  abort.mock.restore();
+  const original = store.list().find(record => record.deliveryId === id);
+  assert.ok(original?.peerIntakeNonce);
+  assert.equal(original.status, "pending_delivery");
+  assert.equal(native.frames, 0);
+  owner = buildOwner();
+  owner.startPeerIntake();
+  await waitFor(() => owner.options().readPeerIntake?.(id)?.error === "DELIVERY_NOT_SENT");
+  assert.equal(native.frames, 0);
+  await waitFor(() => owner.options().readPeerIntake?.(id)?.state === "delivered");
+  assert.equal(native.frames, 1);
+  assert.ok(native.receiptReads >= 1);
+  assert.equal((await store.readEndpointDelivery(id))?.receipt?.accepted, true);
+  assert.equal((await store.readEndpointDelivery(id))?.preparation.requestId, original.id);
+  const duplicate = await executeEndpointAgentDelivery({ ...request, model: "updated-route-model" }, sendOptions());
+  assert.equal(duplicate.data.status, "delivered");
+  assert.equal(native.frames, 1);
+  assert.deepEqual(errors, [crash]);
 });
 
 test("Peer DSBot delivery preserves original receipts after target tasks close and rejects only new IDs", async t => {

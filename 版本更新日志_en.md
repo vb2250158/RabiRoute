@@ -6,6 +6,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## 0.15.206 - 2026-12-12
+
+- The originating Manager queues new cross-host Agent deliveries durably and follows the original receipt through restart. Agent Thread Control 0.1.18 reports queued, received, and failed deliveries.
+
 ## 0.15.205 - 2026-12-12
 
 - The node directory validates release selections per device. A malformed selection leaves healthy devices and their release digests visible and reports the reason for the affected device.

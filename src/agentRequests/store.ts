@@ -55,6 +55,8 @@ function workerEnvironment(): NodeJS.ProcessEnv {
 
 /** One durable owner; this process publishes only committed request/metadata projections. */
 export class AgentRequestStore {
+  /** Registered by the Manager that owns the durable pre-dispatch intake. */
+  peerIntakeRecords?: Pick<import("./peerDeliveryIntake.js").PeerDeliveryIntake, "readRecord" | "listRecords" | "cancel">;
   private readonly requests = new Map<string, AgentRequestRecord>();
   private readonly deliveries = new Map<string, EndpointDeliverySnapshot>();
   private readonly unavailableDeliveryIds = new Set<string>();

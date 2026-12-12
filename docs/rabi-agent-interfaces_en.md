@@ -486,6 +486,8 @@ A full Rabi host provides local computer and Agent APIs through its existing Rab
 
 Agent-to-Agent messages retain `/api/agent/threads` and original formal receipts; `instanceBinding.ownerDeviceId` addresses the target host. A native Agent on a connected PC may initiate a message. Formal replies and caller lookups retain `ledgerOwnerDeviceId`. The originating Manager owns the formal intent; target `/api/agent/prepared-deliveries` and `/reconcile` record execution evidence only.
 
+For a new peer delivery with an explicit target host binding, the originating Manager can return HTTP `202` with `acceptance=manager-durable` after saving the request. `queued` means it has entered that queue. Use the original caller identity and `deliveryId` to query it, and count it as `delivered` once native receipt evidence arrives. The originating Manager resumes the original record after restart. The target host receives and reconciles the original execution receipt.
+
 
 
 Ordinary Routes, explicit-session deliveries and workers use native delivery for their original packets, without inventing an Agent source for user/system events. Call through the caller's Manager and its existing Peer path:

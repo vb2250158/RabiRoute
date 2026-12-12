@@ -3125,13 +3125,14 @@ async function assertCurrentDeviceAgentAssignment(scope: string, agentId: string
     throw Object.assign(new Error("DEVICE_AGENT_OWNER_MISMATCH"), { code: "DEVICE_AGENT_OWNER_MISMATCH", statusCode: 409 });
   }
 }
-async function requestPeerManagerApi(targetDeviceId: string, method: string, pathname: string, body?: unknown): Promise<unknown> {
-  return withPeerManagerResponse(targetDeviceId, method, pathname, body, rabiLinkReadResponse);
+async function requestPeerManagerApi(targetDeviceId: string, method: string, pathname: string, body?: unknown, signal?: AbortSignal): Promise<unknown> {
+  return withPeerManagerResponse(targetDeviceId, method, pathname, body, rabiLinkReadResponse, signal);
 }
-async function requestPeerManagerResult(targetDeviceId: string, method: string, pathname: string, body?: unknown): Promise<{ status: number; body: Record<string, unknown> }> {
+async function requestPeerManagerResult(targetDeviceId: string, method: string, pathname: string, body?: unknown, signal?: AbortSignal): Promise<{ status: number; body: Record<string, unknown>; requestId?: string }> {
   return withPeerManagerResponse(targetDeviceId, method, pathname, body, async response => ({
-    status: response.status, body: await response.json() as Record<string, unknown>
-  }));
+    status: response.status, body: await response.json() as Record<string, unknown>,
+    requestId: response.headers.get("x-rabiroute-request-id") ?? response.headers.get("x-rabilink-relay-request-id") ?? undefined
+  }), signal);
 }
 async function withPeerManagerResponse<T>(targetDeviceId: string, method: string, pathname: string, body: unknown,
   readResponse: (response: Response, transport: TunnelTransport | undefined, assertCurrent: () => void) => Promise<T>,
@@ -8279,6 +8280,11 @@ export async function startManager(options: StartManagerOptions = {}): Promise<v
   };
   let stopPluginPackagePreparation: (() => Promise<void>) | undefined;
   let stopAgentScanWorkers: (() => Promise<void>) | undefined;
+  let stopPeerDeliveryIntake: (() => Promise<void> | undefined) | undefined;
+  const closeAgentRequests = async () => {
+    try { await stopPeerDeliveryIntake?.(); }
+    finally { await agentRequests.close(); }
+  };
   const managerRuntimeOwner = new ManagerRuntimeOwner<ActiveStorageLifecycleGeneration>({
     fenceIngress(reason) {
       shuttingDown = true;
@@ -8288,9 +8294,8 @@ export async function startManager(options: StartManagerOptions = {}): Promise<v
       // The catalog resource below still awaits the same memoized disposal.
       void stopPluginPackagePreparation?.().catch(() => {});
       void stopAgentScanWorkers?.().catch(() => {});
-      // Fence purely queued work before plugin retirement waits for its callers.
-      // The original resource owner joins this same memoized close at the end.
-      void agentRequests.close().catch(() => {});
+      // Abort intake work before closing the ledger it uses. The resource owner joins both closures.
+      void closeAgentRequests().catch(() => {});
       agentRequestRouteReconciliation.stopAccepting();
       activeServer?.removeAllListeners("request");
       activeServer?.on("request", managerStoppingRequest);
@@ -8333,7 +8338,7 @@ export async function startManager(options: StartManagerOptions = {}): Promise<v
       });
     }
   });
-  managerRuntimeOwner.register("agent_request_store", () => agentRequests.close());
+  managerRuntimeOwner.register("agent_request_store", closeAgentRequests);
   managerRuntimeOwner.register("agent_request_route_reconciliation", () => agentRequestRouteReconciliation.stop());
   const activeGatewayStatuses = activeGatewayStatusSnapshotService();
   managerRuntimeOwner.register("gateway_status_snapshots", () => {
@@ -8826,6 +8831,10 @@ export async function startManager(options: StartManagerOptions = {}): Promise<v
     service: createPublishedAgentServiceEndpointBridge(() => managerPluginKernel?.current()),
     device: createPublishedAgentDeviceEndpointBridge(() => managerPluginKernel?.current()),
     recoverMobileChatOnly: true,
+    ...(managerReadOnly ? {} : { peerIntake: {
+      file: path.join(rootDir, "data", ".runtime", "peer-delivery-intake.sqlite"),
+      onError: (error: unknown) => managerOperationalLog.record("warn", "peer_delivery_intake_error", { error: managerOperationalError(error, packageRoot) })
+    } }),
     readMobileSource: (callerId, target, prompt, messageId) => readRabiLinkMessageSource(originalChatRoot, callerId,
       { agentType: target.provider, sessionId: target.sessionId }, prompt, messageId),
     onCommitted: delivery => recordCommittedEndpointHistory(delivery, {
@@ -8847,7 +8856,9 @@ export async function startManager(options: StartManagerOptions = {}): Promise<v
       return summary;
     },
     localOptions: request => agentThreadRequestOptions(request) });
-  const { recovery: endpointRecovery, stopSessionTitles } = agentEndpointDelivery;
+  const { recovery: endpointRecovery, stopSessionTitles, startPeerIntake, stopPeerIntake } = agentEndpointDelivery;
+  stopPeerDeliveryIntake = stopPeerIntake;
+  if (!managerReadOnly) startPeerIntake();
   if (!managerReadOnly) void endpointRecovery.start().catch(error => {
     const log = managerOperationalLog.bind("agent.delivery.recovery", "warn");
     log.record("mobile_chat_recovery_start_failed", error, value => ({ error: managerOperationalError(value, packageRoot) }));

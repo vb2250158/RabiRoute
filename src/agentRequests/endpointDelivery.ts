@@ -62,6 +62,9 @@ export type EndpointDeliveryOptions = {
   managerInstanceId: string;
   resolveSource: (request: AgentThreadRequest) => Promise<AgentRequestParty> | AgentRequestParty;
   resolveTarget: (request: AgentThreadRequest) => Promise<AgentRequestParty> | AgentRequestParty;
+  admitPeerSend?: (request: AgentThreadRequest, source: AgentRequestParty) => Promise<AgentThreadRequestResult | undefined>;
+  readPeerIntake?: (deliveryId: string) => import("../../apps/rabi-agent/lib/delivery-store.mjs").StoredDeliveryRecord | undefined;
+  peerIntakeNonce?: string;
   resolveExecutionOptions: (request: AgentThreadRequest, target: AgentRequestParty, declaredSourceType?: RabiMessageSource["type"]) => EndpointExecutionOptions;
   storeWebChatAttachments?: (attachments: ReturnType<typeof decodeWebChatAttachments>) => Promise<string>;
   /** Captured from the original HTTP body before Manager defaults; never read as a body authority object. */
@@ -188,7 +191,14 @@ function matchesRequestHash(original: PreparedEndpointDelivery, request: AgentTh
 async function resumeCallerDelivery(request: AgentThreadRequest, source: AgentRequestParty, target: AgentRequestParty,
   deliveryId: string | undefined, options: EndpointDeliveryOptions): Promise<AgentThreadRequestResult | undefined> {
   if (!deliveryId) return undefined;
-  const original = await options.store.readCallerEndpointDelivery(agentDeliverySourceForParty(source)!, request.deliveryId!);
+  let original: PreparedEndpointDelivery | undefined;
+  try { original = await options.store.readCallerEndpointDelivery(agentDeliverySourceForParty(source)!, request.deliveryId!); }
+  catch (error) {
+    // Only the durable intake owner can ask the store to reattach a prepared
+    // request whose executable envelope has never been committed.
+    if (options.peerIntakeNonce && (error as { code?: unknown })?.code === "AGENT_DELIVERY_RESERVATION_EXISTS") return undefined;
+    throw error;
+  }
   if (!original) return undefined;
   if (original.callerDeliveryId !== request.deliveryId
     || !sameAgentParty(target, original.preparation.target)
@@ -199,7 +209,7 @@ async function resumeCallerDelivery(request: AgentThreadRequest, source: AgentRe
   return resumeReservedDelivery(original, options);
 }
 
-function resumeReservedDelivery(original: PreparedEndpointDelivery, options: EndpointDeliveryOptions): Promise<AgentThreadRequestResult> {
+export function resumeReservedDelivery(original: PreparedEndpointDelivery, options: EndpointDeliveryOptions): Promise<AgentThreadRequestResult> {
   guard(original, options)();
   if (original.state === "prepared" && original.executionOptions.workbuddyDeliveryMode === "steer") {
     const failure = notSentResult(original, new Error("原 WorkBuddy 引导已停止派发，请保留原编号。需要引导当前会话时，请显式发送一条新消息。"));
@@ -381,6 +391,8 @@ export async function executeEndpointAgentDelivery(request: AgentThreadRequest, 
   const webChatAttachments = request.webChatAttachments === undefined ? undefined : decodeWebChatAttachments(request.webChatAttachments);
   if (request.imagePaths !== undefined && !Array.isArray(request.imagePaths)) throw new Error("imagePaths must be an array.");
   const source = await options.resolveSource(request);
+  const admitted = await options.admitPeerSend?.(request, source);
+  if (admitted) return admitted;
   const resolvedTarget = await options.resolveTarget(request);
   const originalRequest = request.inReplyToRequestId ? options.store.get(request.inReplyToRequestId) : undefined;
   // The original request owns the reply's target role. Fresh resolvers still own its complete endpoint identity.
@@ -446,7 +458,8 @@ export async function executeEndpointAgentDelivery(request: AgentThreadRequest, 
       ...(stableDeliveryId ? { deliveryId: stableDeliveryId } : {}),
       responseInstruction: request.responseInstruction, inReplyToRequestId: request.inReplyToRequestId,
       result: request.result, nextAction: request.nextAction,
-      messageProcessingRequirementId: request.messageProcessing?.requirementId, planId: request.messageProcessing?.planId });
+      messageProcessingRequirementId: request.messageProcessing?.requirementId, planId: request.messageProcessing?.planId,
+      peerIntakeNonce: options.peerIntakeNonce });
     let delivery: PreparedEndpointDelivery;
     try {
       const attachmentBlock = webChatAttachments?.length ? await options.storeWebChatAttachments!(webChatAttachments) : undefined;

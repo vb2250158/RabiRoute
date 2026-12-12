@@ -90,6 +90,35 @@ test('caller creation lookup cannot disclose metadata after the original connect
   await assert.rejects(owner.prepare(req).lookupCallerDelivery('same-caller'), /original access revoked/);
 });
 
+test('HTTP caller lookup reports durable intake before a peer delivery reservation exists', async t => {
+  const store = new RealAgentRequestStore({ read: () => undefined, write: () => assert.fail('receipt lookup cannot dispatch or write') });
+  t.after(() => store.close());
+  const endpoint: AgentRequestEndpoint = { kind: 'local', managerInstanceId: 'manager', agentId: 'local:codex', provider: 'codex',
+    sessionId: 'source', authorizationIncarnation: 'original' };
+  const id = sourceScopedAgentDeliveryId(endpoint, 'original');
+  const f = await fixture(t, context({
+    agentRequests: store,
+    readEndpointDeliveryOptions: () => ({
+      resolveSource: (request: import('../../../../agentThreads.js').AgentThreadRequest) => {
+        const sessionId = request.sourceThreadId!;
+        return { endpoint: { ...endpoint, sessionId }, threadId: sessionId, agentType: 'agent' };
+      },
+      readPeerIntake: (key: string) => key === id ? { state: 'pending', attempts: 2, error: 'PEER_TARGET_LOOKUP_TIMEOUT', nextAttemptAt: null,
+        receipt: { stage: 'target_verification', step: 'instance' }, metadata: { privateLabel: 'excluded' } } : undefined
+    } as any)
+  }));
+  const route = f.base + '/api/agent/deliveries/caller/original?agentAdapter=codex&sourceThreadId=';
+  const response = await fetch(route + 'source');
+  assert.equal(response.status, 200);
+  const result = await response.json() as { data: unknown };
+  assert.deepEqual(result.data, { deliveryId: id, state: 'queued', canSubmitSameIntent: false, intake: {
+    attemptCount: 2, errorCode: 'PEER_TARGET_LOOKUP_TIMEOUT', nextAttemptAt: null, diagnosis: { stage: 'target_verification', step: 'instance' }
+  } });
+  const other = await fetch(route + 'other-source');
+  assert.equal(other.status, 404);
+  assert.equal((await other.json() as { errorCode: string }).errorCode, 'DELIVERY_NOT_RESERVED');
+});
+
 function deferred<T>() { let resolve!: (value:T)=>void; const promise = new Promise<T>(done => { resolve = done; }); return {promise,resolve}; }
 function request() { return new http.IncomingMessage(new Socket()); }
 function context(overrides: Partial<AgentThreadControlRoutesContext> = {}): AgentThreadControlRoutesContext {

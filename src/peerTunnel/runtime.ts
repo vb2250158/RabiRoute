@@ -30,6 +30,32 @@ const PEER_FILE_REQUEST_LIMIT = 16 * 1024;
 // One file.read reply carries at most 64 KiB of file data and its JSON/base64 envelope.
 const PEER_FILE_RESPONSE_LIMIT = 160 * 1024;
 const PEER_MANAGER_READ_RESPONSE_LIMIT = 2 * 1024 * 1024;
+
+export class PeerRequestNotDispatchedError extends Error {
+  constructor(readonly stage: "directory" | "connection", cause: unknown) {
+    super(`Peer request stopped during ${stage}; the original HTTP request was not dispatched.`, { cause });
+  }
+}
+
+async function waitForPeer<T>(pending: Promise<T>, signal?: AbortSignal | null): Promise<T> {
+  if (!signal) return pending;
+  // Discovery and dial promises belong to the connection pool. Cancelling
+  // one HTTP request must release its wait without cancelling another caller.
+  let abort!: () => void;
+  const cancelled = new Promise<never>((_, reject) => {
+    abort = () => reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+    if (signal.aborted) abort();
+  });
+  try {
+    const value = await Promise.race([cancelled, pending]);
+    signal.throwIfAborted();
+    return value;
+  } finally {
+    signal.removeEventListener("abort", abort);
+  }
+}
+
 function computerJsonRequest(service: string | undefined, pathname: string, method: string | undefined, headers: Headers) {
   return service === "manager" && method?.toUpperCase() === "POST"
     && /^\/api\/lan-agent\/instances\/[^/%?]+\/computer$/.test(pathname)
@@ -504,10 +530,19 @@ export class PeerTunnelRuntime {
 
   async fetchWithTransport(id: string, service: string, pathname: string, init: RequestInit = {}, directOnly = false): Promise<{ response: Response; transport: TunnelTransport | undefined }> {
     if (service === PERSONA_PEER_SERVICE && !personaPeerRequestAllowed({ method: init.method || "GET", path: pathname })) throw new TunnelDenied("peer_service_denied");
+    const preparedSend = service === "manager" && init.method === "POST" && pathname === "/api/agent/prepared-deliveries";
+    const beforeDispatch = async <T>(work: Promise<T>, stage: "directory" | "connection") => {
+      try { return await waitForPeer(work, init.signal); }
+      catch (error) {
+        if (preparedSend) throw new PeerRequestNotDispatchedError(stage, error);
+        throw error;
+      }
+    };
+    init.signal?.throwIfAborted();
     const account = this.options.accountRelay?.();
     if (account) {
       if (this.options.readOnly) throw new TunnelDenied("manager_read_only");
-      const { tunnel, deviceId } = await this.accountPeerRoute(id, account);
+      const { tunnel, deviceId } = await beforeDispatch(this.accountPeerRoute(id, account), "directory");
       this.assertAccountRelay(account);
       if (tunnel) {
         if (directOnly) return tunnel.fetchWithTransport(deviceId, service, pathname, init, true);
@@ -524,7 +559,8 @@ export class PeerTunnelRuntime {
           }
         } else {
           init.signal?.throwIfAborted();
-          const session = await this.acquireAccountSession(tunnel.session(deviceId), canUseAccountBeforeDispatch(service, pathname, method, headers), init.signal);
+          const session = await beforeDispatch(
+            this.acquireAccountSession(tunnel.session(deviceId), canUseAccountBeforeDispatch(service, pathname, method, headers), init.signal), "connection");
           this.assertAccountRelay(account);
           if (session) return { response: await tunnelFetch(session, service, pathname, init), transport: tunnel.connections.transportOf(session) };
         }
@@ -533,10 +569,10 @@ export class PeerTunnelRuntime {
       return { response: await fetchAccountHost(account, deviceId, service, pathname, init, () => this.assertAccountRelay(account)), transport: "relay" };
     }
     if (directOnly) {
-      const { session, transport } = await this.establishedDirectSession(id);
+      const { session, transport } = await waitForPeer(this.establishedDirectSession(id), init.signal);
       return { response: await tunnelFetch(session, service, pathname, init), transport };
     }
-    const session = await this.session(id);
+    const session = await beforeDispatch(this.session(id), "connection");
     return { response: await tunnelFetch(session, service, pathname, init), transport: this.connections.transportOf(session) };
   }
   private async acquireAccountSession(pending: Promise<TunnelSession>, allowFallback: boolean, signal?: AbortSignal | null) {

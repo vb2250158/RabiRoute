@@ -12,11 +12,15 @@ import { executeEndpointOnOwner, recoverEndpointOwnerReceipt } from "../agentReq
 import type { PreparedEndpointDelivery, EndpointDeliveryReceipt } from "../agentRequests/endpointDelivery.js";
 import type { RabiLinkAgentPrincipal } from "./rabiLinkAgentDevices.js";
 import { EndpointDeliveryNotSentError, validateEndpointDeliveryNoFrameProof } from "../agentRequests/deliveryFailure.js";
+import { PeerAgentTargetVerificationError } from "../agentRequests/requestValidation.js";
+import { getTimeoutMs } from "../shared/timeoutSettings.js";
+import { TunnelDenied } from "../peerTunnel/security.js";
+import { PeerRequestNotDispatchedError } from "../peerTunnel/runtime.js";
 
 import type { PeerOriginalChatCompletion } from "../automation/originalChat.js";
 
 export const peerOriginalChatCompletionPath = "/api/agent/prepared-deliveries/original-chat";
-export type PeerAgentRequest = (deviceId: string, method: "GET" | "POST", pathname: string, body?: unknown) => Promise<unknown>;
+export type PeerAgentRequest = (deviceId: string, method: "GET" | "POST", pathname: string, body?: unknown, signal?: AbortSignal) => Promise<unknown>;
 export type PeerCallerSource = Pick<AgentThreadRequest, "sourceThreadId" | "sourceAgentType" | "messageSource" | "ledgerOwnerDeviceId" | "inReplyToRequestId">;
 export type PeerAgentEndpointOptions = {
   managerInstanceId: string;
@@ -24,7 +28,8 @@ export type PeerAgentEndpointOptions = {
   scope(): string;
   request: PeerAgentRequest;
   /** Preserve authoritative status/body for caller receipt diagnostics, including 404 and 409. */
-  requestResult?: (deviceId: string, method: "GET" | "POST", pathname: string, body?: unknown) => Promise<{ status: number; body: Record<string, unknown> }>;
+  requestResult?: (deviceId: string, method: "GET" | "POST", pathname: string, body?: unknown, signal?: AbortSignal) =>
+    Promise<{ status: number; body: Record<string, unknown>; requestId?: string }>;
   store: AgentRequestStore;
   receiptDirectory: string;
   readLocal(provider: AgentAdapterType, sessionId: string): Promise<AgentThreadSummary>;
@@ -38,7 +43,8 @@ export type PeerAgentEndpointOptions = {
   completeOriginalChat?: (sourceDeviceId: string, proof: PeerOriginalChatCompletion, guard: () => void) => Promise<unknown>;
 };
 
-type PeerAgentResponse = Record<string, unknown> & { instances?: AgentInstance[]; thread?: AgentThreadSummary;
+type PeerAgentResponse = Record<string, unknown> & { instances?: AgentInstance[];
+  thread?: AgentThreadSummary & { status?: { type?: string } };
   receipt?: EndpointDeliveryReceipt; notSent?: unknown; error?: { message?: string } };
 const unwrap = (value: unknown): PeerAgentResponse => {
   if (!value || typeof value !== "object") throw new Error("Peer Manager returned no operation result.");
@@ -77,22 +83,90 @@ export function createPeerAgentEndpointBridge(options: PeerAgentEndpointOptions)
     if (!owns(value) || !options.scope() || !sameAgentEndpoint(value, value.kind === "local" ? localEndpoint(value.ownerDeviceId!, value.provider, value.sessionId)
       : endpoint({ ownerDeviceId: value.ownerDeviceId, instanceId: value.instanceId!, agentId: value.agentId }, value.provider, value.sessionId))) throw new Error("Original peer execution owner changed.");
   }
-  async function readRemote(value: AgentRequestEndpoint, verifyInstance = false): Promise<AgentThreadSummary> {
-    const guard = fence(); authorize(value);
-    if (verifyInstance) {
-      const catalog = unwrap(await options.request(value.ownerDeviceId!, "GET", "/api/lan-agent/instances")); guard();
-      if (!catalog.instances?.some(row => row.local && row.instanceId === value.instanceId)) throw new Error("Peer target does not match the connected Manager's local instance.");
+  async function readTarget(deviceId: string, step: "instance" | "session", method: "GET" | "POST",
+    pathname: string, signal: AbortSignal, body?: unknown) {
+    let response: unknown;
+    let peerStatus: number | undefined;
+    let peerRequestId: string | undefined;
+    let peerErrorCode: string | undefined;
+    try {
+      if (options.requestResult) {
+        const result = await options.requestResult(deviceId, method, pathname, body, signal);
+        peerStatus = result.status;
+        if (result.requestId && /^[a-zA-Z0-9_.:-]{1,128}$/.test(result.requestId)) peerRequestId = result.requestId;
+        const code = result.body?.errorCode ?? result.body?.error;
+        if (typeof code === "string" && /^[A-Z][A-Z0-9_]{2,79}$/.test(code)) peerErrorCode = code;
+        response = result.body;
+      } else {
+        response = await options.request(deviceId, method, pathname, body, signal);
+      }
+    } catch (cause) {
+      const status = (cause as { statusCode?: unknown } | null)?.statusCode;
+      if (status === 401 || status === 403 || cause instanceof TunnelDenied) {
+        throw new PeerAgentTargetVerificationError(step, "PEER_TARGET_ACCESS_DENIED", "Access to the original remote execution owner was denied.", false,
+          typeof status === "number" ? status : undefined, { cause });
+      }
+      throw new PeerAgentTargetVerificationError(step, signal.aborted || (cause instanceof Error && cause.name === "TimeoutError")
+        ? "PEER_TARGET_LOOKUP_TIMEOUT" : "PEER_TARGET_TRANSPORT_UNAVAILABLE",
+      "The remote Manager did not complete the execution owner lookup.", true, undefined, { cause });
     }
-    const response = unwrap(await options.request(value.ownerDeviceId!, "POST", "/api/agent/threads", {
-      action: "read", agentAdapter: value.provider, agentTargetId: `local:${value.provider}`, threadId: value.sessionId })); guard();
-    if (!response.thread || response.thread.id !== value.sessionId || response.thread.archived) throw new Error("Exact peer task owner is unavailable.");
+    if (peerStatus === 401 || peerStatus === 403) {
+      throw new PeerAgentTargetVerificationError(step, "PEER_TARGET_ACCESS_DENIED", "Access to the original remote execution owner was denied.", false,
+        peerStatus, undefined, peerRequestId, peerErrorCode);
+    }
+    if (peerStatus !== undefined && peerStatus >= 500) {
+      throw new PeerAgentTargetVerificationError(step, "PEER_TARGET_MANAGER_UNAVAILABLE", "The remote execution owner lookup returned a service error.",
+        true, peerStatus, undefined, peerRequestId, peerErrorCode);
+    }
+    const envelope = response as { code?: unknown; data?: unknown; ok?: unknown } | undefined;
+    if (peerStatus === 404) {
+      const exactMissing = step === "session" && (peerErrorCode === "AGENT_THREAD_NOT_FOUND"
+        || (envelope as { resolution?: unknown } | undefined)?.resolution === "missing");
+      throw new PeerAgentTargetVerificationError(step, exactMissing ? "PEER_TARGET_SESSION_MISSING" : "PEER_TARGET_INTERFACE_UNAVAILABLE",
+        exactMissing ? "The remote Manager confirmed that the original session is missing."
+          : "The remote Manager did not expose the required lookup interface.", !exactMissing, peerStatus, undefined, peerRequestId, peerErrorCode);
+    }
+    if (!envelope || typeof envelope !== "object" || envelope.code === -1 || envelope.ok === false || peerStatus !== undefined && peerStatus >= 400) {
+      throw new PeerAgentTargetVerificationError(step, "PEER_TARGET_LOOKUP_REJECTED", "The remote Manager rejected the execution owner lookup.", false,
+        peerStatus, undefined, peerRequestId, peerErrorCode);
+    }
+    return { data: unwrap(envelope.data ?? envelope), peerStatus, peerRequestId };
+  }
+  async function readRemote(value: AgentRequestEndpoint, verifyInstance = false, queue?: { signal: AbortSignal }): Promise<AgentThreadSummary> {
+    const guard = fence(); authorize(value);
+    const timeout = AbortSignal.timeout(getTimeoutMs("backend.manager.peerAgentEndpointBridge.targetLookup", 30_000));
+    const signal = queue ? AbortSignal.any([queue.signal, timeout]) : timeout;
+    if (verifyInstance) {
+      const { data: catalog } = await readTarget(value.ownerDeviceId!, "instance", "GET", "/api/lan-agent/instances", signal); guard();
+      if (!Array.isArray(catalog.instances)) throw new PeerAgentTargetVerificationError("instance", "PEER_TARGET_INVALID_RESPONSE", "The remote Manager returned an invalid instance catalog.", true);
+      if (!catalog.instances.some(row => row.local && row.instanceId === value.instanceId)) {
+        throw new PeerAgentTargetVerificationError("instance", "PEER_TARGET_INSTANCE_CHANGED", "The connected remote Manager has a different execution instance.", false);
+      }
+    }
+    const { data: response, peerStatus, peerRequestId } = await readTarget(value.ownerDeviceId!, "session", "POST", "/api/agent/threads", signal, {
+      action: "read", agentAdapter: value.provider, agentTargetId: `local:${value.provider}`, threadId: value.sessionId }); guard();
+    if (!response.thread || response.thread.id !== value.sessionId) {
+      throw new PeerAgentTargetVerificationError("session", "PEER_TARGET_SESSION_UNCONFIRMED", "The remote Manager did not confirm the exact session.", false);
+    }
+    if (response.thread.archived) {
+      throw new PeerAgentTargetVerificationError("session", "PEER_TARGET_SESSION_ARCHIVED", "The original remote session is archived.", false);
+    }
+    if (queue && value.provider === "codex" && response.thread.status?.type === "unavailable") {
+      throw new PeerAgentTargetVerificationError("session", "PEER_TARGET_CODEX_OWNER_UNAVAILABLE",
+        "The remote session exists, but its Codex Desktop connection is unavailable.", true, peerStatus, undefined, peerRequestId);
+    }
     authorize(value); return response.thread;
   }
-  async function resolveTarget(request: AgentThreadRequest): Promise<AgentRequestParty | undefined> {
+  function targetAddress(request: AgentThreadRequest): AgentRequestEndpoint | undefined {
     const binding = request.instanceBinding;
     if (!binding?.ownerDeviceId || binding.ownerDeviceId === options.localDeviceId()) return undefined;
     if (!request.agentAdapter || !request.threadId) throw new Error("Peer delivery requires an explicit provider and complete session ID.");
-    const value = endpoint(binding, request.agentAdapter, request.threadId), summary = await readRemote(value, true);
+    return endpoint(binding, request.agentAdapter, request.threadId);
+  }
+  async function resolveTarget(request: AgentThreadRequest, queue?: { signal: AbortSignal }): Promise<AgentRequestParty | undefined> {
+    const value = targetAddress(request);
+    if (!value) return undefined;
+    const summary = await readRemote(value, true, queue);
     return { endpoint: value, agentAdapter: request.agentAdapter, agentType: request.messageProcessing?.targetAgentType || "agent",
       threadId: summary.id, threadName: summary.title, workspace: summary.cwd };
   }
@@ -124,10 +198,17 @@ export function createPeerAgentEndpointBridge(options: PeerAgentEndpointOptions)
       agentAdapter: identity.agentAdapter, agentType: request.sourceAgentType || 'agent',
       threadId: sessionId, threadName: identity.sessionName, ...(identity.workspace ? { workspace: identity.workspace } : {}) };
   }
-  async function transport(delivery: PreparedEndpointDelivery, guard: () => void, reconcile: boolean): Promise<EndpointDeliveryReceipt | undefined> {
+  async function transport(delivery: PreparedEndpointDelivery, guard: () => void, reconcile: boolean, signal?: AbortSignal): Promise<EndpointDeliveryReceipt | undefined> {
     const current = fence(); guard(); authorize(delivery.target);
-    const result = unwrap(await options.request(delivery.target.ownerDeviceId!, "POST", "/api/agent/prepared-deliveries" + (reconcile ? "/reconcile" : ""),
-      { ledgerOwnerDeviceId: options.localDeviceId(), delivery })); current(); guard();
+    let result: PeerAgentResponse;
+    try {
+      result = unwrap(await options.request(delivery.target.ownerDeviceId!, "POST", "/api/agent/prepared-deliveries" + (reconcile ? "/reconcile" : ""),
+        { ledgerOwnerDeviceId: options.localDeviceId(), delivery }, signal));
+    } catch (error) {
+      if (!reconcile && error instanceof PeerRequestNotDispatchedError) throw new EndpointDeliveryNotSentError(error);
+      throw error;
+    }
+    current(); guard();
     if (result.notSent) {
       validateEndpointDeliveryNoFrameProof(delivery, result.notSent);
       throw new EndpointDeliveryNotSentError("Peer execution owner proved no prompt frame was sent.", result.notSent);
@@ -200,7 +281,7 @@ export function createPeerAgentEndpointBridge(options: PeerAgentEndpointOptions)
       guard(); return result;
     };
   }
-  return { owns, authorize, resolveTarget, resolveSource, transport, forwardReply, forwardCallerLookup, prepareExecution, prepareOriginalChatCompletion, routeThread,
+  return { owns, authorize, targetAddress, resolveTarget, resolveSource, transport, forwardReply, forwardCallerLookup, prepareExecution, prepareOriginalChatCompletion, routeThread,
     localDeviceId: options.localDeviceId, resolveStoredTarget };
 }
 export type PeerAgentEndpointBridge = ReturnType<typeof createPeerAgentEndpointBridge>;

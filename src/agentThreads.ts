@@ -6,7 +6,7 @@ import { readNativeReceiptId } from "./agentRequests/nativeOwnerDelivery.js";
 import { agentDeliveryPromptHash } from "./agentRequests/store.js";
 export { executeEndpointOnOwner } from "./agentRequests/ownerExecution.js";
 import { AgentReplyStateError } from "./agentRequests/replyError.js";
-import { AgentThreadContractError, agentThreadAmbiguity, agentThreadUnsupported, callerAgentDeliveryId, normalizeAgentThreadSourceType, type AgentThreadSourceType } from "./agentRequests/requestValidation.js";
+import { AgentThreadContractError, PeerAgentTargetVerificationError, agentThreadAmbiguity, agentThreadUnsupported, callerAgentDeliveryId, normalizeAgentThreadSourceType, type AgentThreadSourceType } from "./agentRequests/requestValidation.js";
 export type { AgentThreadSourceType } from "./agentRequests/requestValidation.js";
 import { promptConfirmsDelivery } from "./shared/deliveryIdentity.js";
 import type { AgentInstanceBinding } from "./shared/agentInstance.js";
@@ -310,6 +310,12 @@ function agentThreadRequestFailureDataWithoutCaller(
   error: unknown,
   request: Pick<AgentThreadRequest, "action" | "sourceAgentType"> = {}
 ): Record<string, unknown> {
+  if (error instanceof PeerAgentTargetVerificationError) {
+    return { action: request.action ?? null, status: "failed", message: error.message, errorCode: error.code,
+      error: { stage: "target_verification", step: error.step, code: error.code, message: error.message,
+        peerStatus: error.peerStatus, peerRequestId: error.peerRequestId, peerErrorCode: error.peerErrorCode,
+        retryable: error.retryable, commitState: "not_started" } };
+  }
   if (["AGENT_REQUEST_STORE_UNAVAILABLE", "AGENT_REQUEST_COMMIT_UNKNOWN"].includes(String((error as { code?: unknown })?.code))) {
     const failure = error as { code: string; commitState?: string };
     const unknown = failure.commitState === "unknown";

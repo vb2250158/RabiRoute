@@ -163,8 +163,11 @@ async function handleAgentThreadBody(
   } catch (error) {
     const unavailable = ["AGENT_REQUEST_STORE_UNAVAILABLE", "AGENT_REQUEST_COMMIT_UNKNOWN"].includes(String((error as { code?: unknown })?.code));
     const unknown = unavailable && (error as { commitState?: string }).commitState === "unknown";
-    return { status: unavailable ? 503 : 400, ...(unknown ? { mutationOutcome: "unknown" as const } : {}),
-      body: { code: -1, ...context.agentThreadRequestFailureData(error, managedBody), ...((error as { uncertain?: boolean })?.uncertain || unknown ? { uncertain: true } : {}) } };
+    const failure = context.agentThreadRequestFailureData(error, managedBody);
+    const detail = failure.error as { stage?: string; retryable?: boolean } | undefined;
+    const targetUnavailable = detail?.stage === "target_verification" && detail.retryable === true;
+    return { status: unavailable || targetUnavailable ? 503 : 400, ...(unknown ? { mutationOutcome: "unknown" as const } : {}),
+      body: { code: -1, ...failure, ...((error as { uncertain?: boolean })?.uncertain || unknown ? { uncertain: true } : {}) } };
   }
 }
 
@@ -232,6 +235,18 @@ export function createAgentThreadControlOwner(context: AgentThreadControlRoutesC
               message: "The original delivery store cannot prove absence. Preserve the original ID until its evidence is restored." } };
           }
           if (!delivery) {
+            try {
+              const intake = endpointOptions.readPeerIntake?.(deliveryId);
+              fence();
+              if (intake) return { status: 200, body: { code: 0, creation, repair: creationRepair, data: {
+                deliveryId, state: intake.state === "blocked" || intake.state === "cancelled" ? intake.state : "queued", canSubmitSameIntent: false,
+                intake: { attemptCount: intake.attempts, errorCode: intake.error, nextAttemptAt: intake.nextAttemptAt, diagnosis: intake.receipt }
+              } } };
+            } catch {
+              fence();
+              return { status: 503, body: { code: -1, errorCode: "DELIVERY_EVIDENCE_UNAVAILABLE", canSubmitSameIntent: false, creation, repair: creationRepair,
+                message: "The peer delivery intake could not be read. Keep the original ID and query it again." } };
+            }
             if (context.agentRequests.hasEndpointDeliveryReservation(deliveryId)) return { status: 409, body: {
               code: -1, errorCode: "DELIVERY_EVIDENCE_UNAVAILABLE", canSubmitSameIntent: false, creation, repair: creationRepair,
               message: "The original delivery is reserved but its evidence cannot currently be read. Preserve its ID; do not submit another prompt." } };

@@ -178,7 +178,7 @@
     {
       "id": "manager:agent-thread-control",
       "package": "io.rabiroute.manager.agent-thread-control",
-      "version": "0.1.17",
+      "version": "0.1.18",
       "enabled": true,
       "config": {},
       "grants": []

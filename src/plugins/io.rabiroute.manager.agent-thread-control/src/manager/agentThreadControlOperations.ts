@@ -26,6 +26,7 @@ const response = { mediaType: 'application/json', schema: { type: 'object', requ
   agentAdapter: text, threadId: text, query: text, errorCode: { type: 'string' }, field: { type: 'string' }, repair: { type: 'string' }, offset: { type: 'number' }, nextOffset: { anyOf: [{ type: 'number' }, { type: 'null' }] },
   threads: { type: 'array', items: { type: 'object', required: ['id', 'title'], properties: { id: text, title: text, updatedAt: text, cwd: text, archived: { type: 'boolean' }, parentThreadId: text, readOnly: { type: 'boolean' } } } },
   dsBot: true, thread: true, history: true, resolution: text, ok: { type: 'boolean' }, status: text, message: text, warning: text, communication: { type: 'object' }, delivery: { type: 'object' },
+  acceptance: text, callerDeliveryId: text,
   source: { type: 'object' }, messageSource: source, error: true, handoffReturn: { type: 'object' }, uncertain: { type: 'boolean' } } } };
 const headers = { 'cache-control': 'no-store' };
 const toResult = (result: { status: number; body: Record<string, unknown> }): ApiOperationResult => ({ ...result, headers });
@@ -35,7 +36,8 @@ const receiptEndpoint = { type: 'object', required: ['kind', 'managerInstanceId'
     provider: receiptText, sessionId: receiptText, authorizationIncarnation: receiptText, ownerDeviceId: receiptText, ledgerOwnerDeviceId: receiptText,
     instanceId: receiptText, nodeId: receiptText } };
 const callerReceiptData = { type: 'object', required: ['deliveryId', 'state', 'canSubmitSameIntent'], additionalProperties: false,
-  properties: { deliveryId: receiptText, state: { enum: ['prepared', 'dispatching', 'committed', 'cancelled'] }, canSubmitSameIntent: { type: 'boolean' },
+  properties: { deliveryId: receiptText, state: { enum: ['queued', 'blocked', 'prepared', 'dispatching', 'committed', 'cancelled'] }, canSubmitSameIntent: { type: 'boolean' },
+    intake: { type: 'object', properties: { attemptCount: { type: 'integer' }, errorCode: text, nextAttemptAt: text, diagnosis: { type: 'object' } }, additionalProperties: false },
     detailPath: receiptText,
     receipt: { type: 'object', required: ['deliveryId', 'generation', 'endpoint', 'promptHash', 'executionOptionsHash', 'accepted', 'action', 'transport'], additionalProperties: false,
       properties: { deliveryId: receiptText, generation: receiptText, endpoint: receiptEndpoint, promptHash: receiptText, executionOptionsHash: receiptText,

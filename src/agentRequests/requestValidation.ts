@@ -10,6 +10,16 @@ export class AgentThreadContractError extends Error {
   }
 }
 
+/** Failure observed before resolving an exact remote execution owner. */
+export class PeerAgentTargetVerificationError extends Error {
+  constructor(readonly step: "instance" | "session", readonly code: string, message: string,
+    readonly retryable: boolean, readonly peerStatus?: number, options?: ErrorOptions,
+    readonly peerRequestId?: string, readonly peerErrorCode?: string) {
+    super(message, options);
+    this.name = "PeerAgentTargetVerificationError";
+  }
+}
+
 /** Discovery describes the same target; it never changes a frozen execution intent. */
 export function agentWorkspaceMismatch(target: { provider: string; sessionId: string; instanceId?: string; agentId?: string; ownerDeviceId?: string }): AgentThreadContractError {
   const binding = target.instanceId && target.agentId ? { instanceBinding: { instanceId: target.instanceId, agentId: target.agentId,
