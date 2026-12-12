@@ -6,6 +6,12 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## 0.15.208 - 2026-12-12
+
+- Collaboration rule: delivery counts only when the running release, the pushed commit, and the remote head agree; align the remote before building, and keep deploying when the running release lags instead of reporting the gap as delivery context.
+
+- The global and project entries require a pre-delivery self-check that rereads artifacts, effective versions, remaining gaps, and cleanup items; the execution skill states four closing checks.
+
 ## 0.15.207 - 2026-12-12
 
 - Data upgrades now inspect only the plugins this installation actually ships. Optional components omitted by the installer are no longer reported as failed plugin-storage upgrade checks, so the upgrade entrance no longer fails as a whole because of uninstalled Agent adapters.
