@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, useId } from "vue";
-import { frontWaterWavelength, runningWaterPaths } from "./workbenchRunningWater";
+import { createRunningWaterPaths, frontWaterWavelength } from "./workbenchRunningWater";
 
 const surface = ref<HTMLSpanElement>();
 const svg = ref<SVGSVGElement>();
@@ -13,6 +13,8 @@ const fillGradientId = useId();
 const crestGradientId = useId();
 const minimumVisibleFraction = .01;
 let width = 0, height = 0;
+let rearPaths: ReturnType<typeof createRunningWaterPaths> | undefined;
+let frontPaths: ReturnType<typeof createRunningWaterPaths> | undefined;
 let visible = false;
 let animationFrame: number | undefined;
 let resizeObserver: ResizeObserver | undefined;
@@ -20,10 +22,10 @@ let intersectionObserver: IntersectionObserver | undefined;
 let reducedMotion: MediaQueryList | undefined;
 
 function draw(time: number) {
-  if (!width || !height) return;
+  if (!rearPaths || !frontPaths) return;
   const seconds = time / 1000;
-  const rear = runningWaterPaths(width, height, seconds, "rear");
-  const front = runningWaterPaths(width, height, seconds, "front");
+  const rear = rearPaths(seconds);
+  const front = frontPaths(seconds);
   rearFill.value?.setAttribute("d", rear.fill);
   rearEdge.value?.setAttribute("d", rear.edge);
   frontFill.value?.setAttribute("d", front.fill);
@@ -57,8 +59,12 @@ onMounted(() => {
   reducedMotion.addEventListener("change", updateAnimation);
   document.addEventListener("visibilitychange", updateAnimation);
   const resize = () => {
-    width = element.clientWidth;
-    height = element.clientHeight;
+    const nextWidth = element.clientWidth, nextHeight = element.clientHeight;
+    if (width === nextWidth && height === nextHeight) return;
+    width = nextWidth;
+    height = nextHeight;
+    rearPaths = width && height ? createRunningWaterPaths(width, height, "rear") : undefined;
+    frontPaths = width && height ? createRunningWaterPaths(width, height, "front") : undefined;
     svg.value?.setAttribute("viewBox", `0 0 ${width || 1} ${height || 1}`);
     draw(reducedMotion?.matches ? 0 : performance.now());
   };

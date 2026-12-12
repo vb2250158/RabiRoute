@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { runningWaterPaths, waterSurfaceAt } from "./workbenchRunningWater";
+import { createRunningWaterPaths, runningWaterPaths, waterSurfaceAt } from "./workbenchRunningWater";
 
 const layers = ["rear", "front"] as const;
 
@@ -48,4 +48,15 @@ test("both layers fit a running card and extend the fill below the success trans
       }
     }
   }
+});
+
+test("a reusable card renderer keeps frames and card sizes independent", () => {
+  const narrow = createRunningWaterPaths(156, 72, "front");
+  const wide = createRunningWaterPaths(267, 122, "rear");
+  const first = narrow(0);
+  assert.notEqual(narrow(.36).edge, first.edge);
+  assert.deepEqual(wide(.36), runningWaterPaths(267, 122, .36, "rear"));
+  assert.deepEqual(narrow(0), first);
+  assert.ok(first.fill.endsWith("V144.0H0Z"));
+  assert.ok(wide(0).fill.endsWith("V244.0H0Z"));
 });
