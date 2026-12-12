@@ -17,12 +17,12 @@
     .titlebar h1 { margin:0; font-size:24px; line-height:1.2; }
     #shortcuts { display:flex; flex:1; min-width:0; align-items:center; }
     #shortcuts:empty { display:none; }
-    .account-avatar { display:grid; place-items:center; flex:0 0 44px; padding:0 8px 0 0; }
+    .account-avatar { display:grid; place-items:center; flex:0 0 44px; min-height:44px; padding:0 8px 0 0; }
     .account-avatar .avatar { width:36px; height:36px; }
     .account-copy { flex:1; min-width:0; display:grid; text-align:start; margin-inline:2px 8px; }
     .account-name, .account-status { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:start; padding:0; }
-    .account-name { min-height:24px; font-size:18px; font-weight:650; }
-    .account-status { min-height:24px; font-size:12px; color:var(--muted); }
+    .account-name { min-height:44px; font-size:18px; font-weight:650; display:flex; align-items:center; }
+    .account-status { min-height:44px; font-size:12px; color:var(--muted); display:flex; align-items:center; }
     .status-dot { display:inline-block; width:7px; height:7px; border-radius:50%; margin-inline-end:5px; background:currentColor; }
     .shortcut { flex:0 0 48px; min-height:48px; display:grid; place-items:center; border-radius:12px; padding:0; }
     .shortcut-text { padding-inline:8px; }
@@ -41,6 +41,10 @@
     .row { display:flex; align-items:center; border-bottom:1px solid var(--border); }
     .row.pinned { background:color-mix(in srgb, var(--surface) 94%, var(--accent)); }
     .row.pinned + .row:not(.pinned) { border-top:1px solid var(--canvas); }
+    @media (prefers-reduced-motion: no-preference) {
+      .list .row.is-new { animation: home-row-in 200ms cubic-bezier(.22, 1, .36, 1) both; }
+    }
+    @keyframes home-row-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
     .open { flex:1; min-width:0; display:flex; gap:10px; align-items:center; padding:8px 16px; text-align:start; min-height:64px; }
     .avatar { flex:0 0 40px; width:40px; height:40px; display:grid; place-items:center; border-radius:50%; background:var(--input); color:var(--accent); font-weight:600; object-fit:cover; }
     .copy { min-width:0; flex:1; display:grid; gap:2px; }
@@ -245,8 +249,8 @@
       if (suppressTap && event.detail !== 0) event.stopImmediatePropagation();
     }, true);
 
-    function rowView(conversation, timeLabel) {
-      const row = element("li", conversation.unread > 0 ? "row has-unread" : "row");
+    function rowView(conversation, timeLabel, isNew) {
+      const row = element("li", [conversation.unread > 0 ? "row has-unread" : "row", isNew ? "is-new" : ""].filter(Boolean).join(" "));
       if (conversation.pinned) row.classList.add("pinned");
       const open = actionButton("", "open", { id: conversation.id });
       open.className = "open";
@@ -280,6 +284,16 @@
       row.append(open);
       if (conversation.actions) bindConversationActions(open, conversation.id);
       return row;
+    }
+
+    function leaveNode(node) {
+      if (!node || typeof node.remove !== "function") return;
+      if (typeof node.animate !== "function" || (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches)) { node.remove(); return; }
+      const animation = node.animate(
+        [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateY(6px)" }],
+        { duration: 150, easing: "cubic-bezier(.22, 1, .36, 1)", fill: "forwards" });
+      const remove = () => node.remove();
+      animation.finished.then(remove, remove);
     }
 
     function avatarUrl(value) {
@@ -337,7 +351,7 @@
         let entry = renderedRows.get(row.id);
         const timeLabel = row.time > 0 ? formatTime(new Date(row.time)) : "";
         if (!sameItem(entry?.row, row) || entry.timeLabel !== timeLabel) {
-          const node = rowView(row, timeLabel);
+          const node = rowView(row, timeLabel, !entry);
           if (entry) {
             if (focused && entry.node.contains(focused)) {
               nextFocus = node.querySelector(".open");
@@ -353,7 +367,7 @@
       }
       while (position) {
         const next = position.nextElementSibling;
-        position.remove();
+        leaveNode(position);
         position = next;
       }
       renderedRows = nextRows;

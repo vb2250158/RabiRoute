@@ -216,6 +216,7 @@ export function createAssistantPanel(React, { Button = 'button', Input = 'input'
     const checksPassed=serviceRows.length>0&&serviceRows.every(item=>item.status==='passed')
     const showChecks=testRunning||(checksExpanded??!checksPassed)
     const live=assistantLiveState(state,connectionError)
+    const voiceState=live.working?'thinking':live.playing?'speaking':live.listening?'listening':'idle'
     const voicePreference=state?.settings?.voiceEnabled
     const voiceDisabled=voicePreference===false
     const beforeVoice=Boolean(VoiceLobby&&!preview&&state?.voice?.phase!=='running')
@@ -611,7 +612,7 @@ export function createAssistantPanel(React, { Button = 'button', Input = 'input'
     if(editing&&settingsPresentation==='page'&&Modal)return h('section',{style:layout,className:'va-panel va-full-page'},h('style',null,assistantPanelStyles),h(Modal,{open:true,title:({conversation:'对话设置',speech:speechKind==='asr'?'语音识别设置':'语音播报设置',devices:'音频设备',appearance:'字幕与外观',search:'联网搜索设置',setup:'连接与测试'})[settingsTab]||'助手设置',onClose:requestClose},settingsBody))
     return h('section',{style:layout,className:'va-panel'+(state?.canvas?.visible&&state.canvas.persistent?' va-has-canvas':''),'aria-label':'语音助手'},h('style',null,assistantPanelStyles),
       preview&&h('div',{className:'va-preview'},h('strong',null,'这是设置预览，不能实际对话'),h('p',null,'这里可以查看设置操作。模型列表是示例，不会连接服务、录音或播放声音。'),state?.capabilities?.assistantUrl&&/^http:\/\/127\.0\.0\.1:\d+\/\?voice-assistant=1$/.test(state.capabilities.assistantUrl)&&h('a',{href:state.capabilities.assistantUrl},'打开 DSH 语音助手 →')),
-      h('div',{className:'va-live-header'},h('div',null,!beforeVoice&&state?.settings?.assistantName&&state.settings.assistantName!=='语音助手'&&h('strong',null,state.settings.assistantName),!idleBackground&&h('span',{className:'va-status','data-running':!connectionError&&live.listening,role:'status'},live.title)),h('div',{style:row},voiceSwitch,
+      h('div',{className:'va-live-header'},h('div',null,!beforeVoice&&state?.settings?.assistantName&&state.settings.assistantName!=='语音助手'&&h('strong',null,state.settings.assistantName),!idleBackground&&h('span',{className:'va-status','data-running':!connectionError&&live.listening,role:'status'},live.title),!idleBackground&&h('span',{className:'va-voice-state','data-state':voiceState,'aria-hidden':'true'},h('span',{className:'va-voice-state-halo'}),h('span',{className:'va-voice-state-dots'},[0,1,2].map(index=>h('i',{key:index}))),h('span',{className:'va-voice-state-bars'},[0,1,2,3,4].map(index=>h('i',{key:index}))))),h('div',{style:row},voiceSwitch,
         !beforeVoice&&state?.capabilities?.contextManagement&&h(Button,{disabled:busy||connectionError||state.context?.busy||testRunning,onClick:()=>setClearPrompt(true),...(BackgroundTranscript?{title:'清除上下文','aria-label':'清除上下文'}:{})},BackgroundTranscript?assistantIcon('clear'):'清除上下文'),
         h(Button,{disabled:!state||connectionError,onClick:openSettings,...(BackgroundTranscript?{title:'设置','aria-label':'设置'}:{})},BackgroundTranscript?assistantIcon('settings'):'设置'))),
       connectionError&&h(Button,{disabled:busy,onClick:()=>void refresh().catch(report)},'重新连接'),

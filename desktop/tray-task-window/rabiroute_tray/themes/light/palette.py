@@ -1,3 +1,4 @@
+# Generated from ribiwebgui/src/themes/light/tokens.css by scripts/generate-tray-palettes.mjs. Do not edit.
 from __future__ import annotations
 
 from PySide6.QtGui import QPalette
@@ -5,7 +6,7 @@ from PySide6.QtGui import QPalette
 MENU_STYLESHEET = """
 QMenu {
     background: #ffffff;
-    border: 1px solid #d6e2e8;
+    border: 1px solid #dbe5ea;
     border-radius: 8px;
     color: #112033;
     font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif;
@@ -21,10 +22,10 @@ QMenu::item:selected {
     color: #0c2a4a;
 }
 QMenu::item:disabled {
-    color: #a9b4be;
+    color: #a4afb8;
 }
 QMenu::separator {
-    background: #e5ebef;
+    background: #dbe5ea;
     height: 1px;
     margin: 5px 8px;
 }
@@ -32,7 +33,8 @@ QMenu::separator {
 
 THEME = {
     "menu_stylesheet": MENU_STYLESHEET,
-    "color_replacements": {},
+    "color_replacements": {
+    },
     "application_palette": {
         QPalette.ColorRole.Window: "#f6f8fb",
         QPalette.ColorRole.WindowText: "#112033",
@@ -46,6 +48,6 @@ THEME = {
         QPalette.ColorRole.BrightText: "#ffffff",
         QPalette.ColorRole.Highlight: "#19bfc1",
         QPalette.ColorRole.HighlightedText: "#0c2a4a",
-        QPalette.ColorRole.Link: "#0f8b8d",
+        QPalette.ColorRole.Link: "#0b6f72",
     },
 }

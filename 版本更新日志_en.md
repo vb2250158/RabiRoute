@@ -36,6 +36,14 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Chat-history reads now require an explicit instance when a Route has several, instead of guessing. Configuration normalization keeps every instance; duplicate ids collapse to one entry rather than failing the whole Route.
 
+- Tray theme colors are generated from the RibiWebGUI theme tokens: `node desktop/tray-task-window/scripts/generate-tray-palettes.mjs` rewrites the light and dark palettes and `--check` only verifies. The tray menu border, disabled items, separator and link colors now match the current main-interface tokens instead of being mirrored by hand.
+
+- The desktop assistant and the shared voice panel use the brand teal and a shared alias layer for every state color. The voice state gains listening, thinking, speaking and idle indicators that stay still when the system reduces motion.
+
+- The voice assistant caption window and chart window share one skin, so both follow the caption appearance setting in light and dark.
+
+- RabiLink Mobile (Android 0.3.113-dev and iOS 0.1.2 build 12) gives the voice assistant page a light theme that follows the system, adds enter and leave transitions to the chat and conversation list, and keeps the account and avatar tap targets at least 44 pixels.
+
 ## 0.15.212 - 2026-12-13
 
 - DSH (io.rabiroute.agent.dsh 0.1.35) and WorkBuddy (io.rabiroute.agent.workbuddy 0.1.26) schedule skill sync after publication. Candidate preparation and rollback before publication leave the skill directories unchanged.

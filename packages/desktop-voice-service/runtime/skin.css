@@ -1,0 +1,38 @@
+/* Shared skin for the caption and canvas windows; colors follow the WebGUI brand tokens. */
+:root,
+body[data-skin="dark"] {
+  --skin-canvas: #0f172a;
+  --skin-surface: #19242e;
+  --skin-subtle: #202c37;
+  --skin-border: rgba(255, 255, 255, .25);
+  --skin-border-strong: #31414f;
+  --skin-divider: rgba(131, 234, 210, .15);
+  --skin-text: #ffffff;
+  --skin-muted: #b9c7da;
+  --skin-accent: #43d4d7;
+  --skin-button: rgba(255, 255, 255, .08);
+  --skin-panel: rgba(15, 23, 42, .85);
+  --skin-panel-rgb: 15 23 42;
+  --skin-spoken: #a8ffe0;
+  --skin-spoken-shadow: 0 0 5px #8affd533;
+  --skin-remaining: #bdc8d5;
+  --skin-text-shadow: 0 1px 3px #000, 0 0 2px #000;
+}
+body[data-skin="light"] {
+  --skin-canvas: #eef6f8;
+  --skin-surface: #ffffff;
+  --skin-subtle: #f5f8fa;
+  --skin-border: rgba(17, 32, 51, .16);
+  --skin-border-strong: #dbe5ea;
+  --skin-divider: rgba(17, 32, 51, .12);
+  --skin-text: #142033;
+  --skin-muted: #465870;
+  --skin-accent: #19bfc1;
+  --skin-button: rgba(0, 0, 0, .06);
+  --skin-panel: rgba(245, 248, 255, .85);
+  --skin-panel-rgb: 245 248 255;
+  --skin-spoken: #075c46;
+  --skin-spoken-shadow: none;
+  --skin-remaining: #576775;
+  --skin-text-shadow: 0 1px 3px #fff, 0 0 2px #fff;
+}

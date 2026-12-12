@@ -79,7 +79,7 @@ app.whenReady().then(async()=>{
   isolated.webRequest.onBeforeRequest((details,callback)=>callback({cancel:!details.url.startsWith(ROOT)&&!details.url.startsWith('blob:')}))
   win=new BrowserWindow({show:false,title:'语音助手音频',webPreferences:{session:isolated,preload:join(__dirname,'preload.cjs'),contextIsolation:true,sandbox:true,nodeIntegration:false,backgroundThrottling:false}})
   safeWindow(win);win.webContents.on('render-process-gone',()=>app.quit())
-  canvasPresenter=createCanvasPresenter({BrowserWindow,screen,session:isolated,preload:join(__dirname,'preload.cjs'),send,safeWindow})
+  canvasPresenter=createCanvasPresenter({BrowserWindow,screen,session:isolated,preload:join(__dirname,'preload.cjs'),send,safeWindow,skin:()=>captionSettings.skin})
   tray=new Tray(nativeImage.createFromPath(join(__dirname,'voice.png')));tray.setToolTip('语音助手');tray.on('double-click',()=>send({event:'presenter.action',action:'open-settings'}));trayMenu()
   ipcMain.on('device-message',(event,value)=>{
     if(!value||typeof value!=='object')return
