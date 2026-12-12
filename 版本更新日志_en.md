@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.212 - 2026-12-13
 
+- Workbench (`io.rabiroute.manager.video` 0.2.221) audio cards synthesize upstream text or segmented files locally, reuse valid clips and pass a WAV and measured segment timeline downstream. Workflow audio only loads local models and shows the bound voice. Empty text cards display their configured API, CLI or session mode.
+
 - Agent endpoint plugins project Rabi skills into their own skill directory during startup, so installing or upgrading needs no manual sync. Codex (`io.rabiroute.agent.codex` 0.1.60), DSH (`io.rabiroute.agent.dsh` 0.1.34) and WorkBuddy (`io.rabiroute.agent.workbuddy` 0.1.25) trigger it themselves, exposed through the adapter catalog (`io.rabiroute.manager.agent-adapter-catalog` 0.1.8) as `skills.sync` and `skills.inspect`. A failed install records the error and startup continues; `RABI_AGENT_SKILLS=off` disables automatic sync.
 
 - The submission rules fix the closing order: verify, commit this change set item by item, and only then align with the upstream. Aligning the baseline never replaces delivery; removing uncommitted local work through `reset --hard`, `restore`, `checkout -- <path>` or `clean` counts as deletion, so it happens only when the user explicitly asks to discard that work, after exporting a recoverable copy outside the repository and reporting its path. Unpushed local commits get a backup ref before any upstream alignment.
@@ -31,6 +33,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - Cross-Skill and documentation links in installed copies are rewritten to absolute source-checkout paths, and `SKILL.md` records the authoritative source; relative links inside a Skill stay unchanged.
 
 - Skill sync preserves unmanaged files and local edits and reports conflicts. Skill inspection ignores supplementary user files, and the adapter catalog (`io.rabiroute.manager.agent-adapter-catalog` 0.1.9) returns the actual receipt.
+
+- The Role services role list now orders every computer by the same last-activity rule (`io.rabiroute.manager.core` 0.1.173). Previously activity only applied inside each computer because cards were grouped local first and then by peer, so a role used moments ago on another computer landed at the end; the saved last conversation time now decides the order of all cards, route-only cards without a persona follow, and equal activity keeps the original device order.
 
 ## 0.15.211 - 2026-12-13
 
