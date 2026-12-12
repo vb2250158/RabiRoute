@@ -16,7 +16,7 @@
 
 import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync, writeFileSync, existsSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -227,10 +227,68 @@ const messageSources = enabledMessageSources(mainProfile).map(instance => {
     group: otherMessageSources.has(instance.id) ? "other" : "chat",
     label: manifest.displayName,
     description: manifest.description ?? "",
+    // 带 egress 能力的入口既能接收消息也能回发。
+    egress: Array.isArray(manifest.provides) && manifest.provides.some(capability =>
+      typeof capability === "string" && capability.startsWith(`endpoint.${instance.id.split(":")[1]}.egress`)),
     inRelease: releaseVersion !== null,
   };
 });
 messageSources.sort((a, b) => sourceRank(a.id) - sourceRank(b.id) || a.id.localeCompare(b.id, "en"));
+
+/* ---------- 图标 ----------
+   图标和清单一起生成，页面代码不维护名单：新增适配器或消息端后重新运行本脚本即可。 */
+
+const brandDir = join(repoRoot, "site", "media", "brands");
+const imageExtensions = [".svg", ".png", ".jpg", ".jpeg", ".webp"];
+
+function readJsonFile(path, fallback) {
+  try {
+    return JSON.parse(readFileSync(path, "utf8"));
+  } catch (error) {
+    if (error.code === "ENOENT") return fallback;
+    throw error;
+  }
+}
+
+function toRepoPath(absolutePath) {
+  return relative(repoRoot, absolutePath).split(sep).join("/");
+}
+
+// 个别适配器的图形不在插件目录里，或需要沿用别的插件的图形，登记在 site/media/brands/agent-logos.json。
+const agentLogoOverrides = readJsonFile(join(brandDir, "agent-logos.json"), {});
+// 没有第三方品牌的入口用通用图形，登记在 site/media/brands/endpoints/endpoints.json。
+const endpointIconConfig = readJsonFile(join(brandDir, "endpoints", "endpoints.json"), { neutral: [] });
+
+function findPluginAsset(packageName, baseName) {
+  const directory = join(repoRoot, "src", "plugins", packageName, "web", "assets");
+  for (const extension of imageExtensions) {
+    const candidate = join(directory, baseName + extension);
+    if (existsSync(candidate)) return toRepoPath(candidate);
+  }
+  return null;
+}
+
+function agentLogo(agent) {
+  if (Object.hasOwn(agentLogoOverrides, agent.type)) {
+    const override = agentLogoOverrides[agent.type];
+    if (override && !existsSync(join(repoRoot, override))) throw new Error(`登记的 Agent 端图标不存在：${override}`);
+    return override || null;
+  }
+  // 常见情况是文件名与适配器类型相同；带 -cli、-bot 后缀的适配器沿用去掉后缀的图形。
+  const candidates = [agent.type];
+  const stripped = agent.type.replace(/-(cli|bot)$/, "");
+  if (stripped !== agent.type) candidates.push(stripped);
+  for (const candidate of candidates) {
+    const asset = findPluginAsset(agent.package, candidate);
+    if (asset) return asset;
+  }
+  return null;
+}
+
+const endpointIconDir = join(brandDir, "endpoints");
+const endpointIconFiles = existsSync(endpointIconDir) ? readdirSync(endpointIconDir).filter(name => name.endsWith(".svg")) : [];
+const endpointIcons = Object.fromEntries(endpointIconFiles.map(name => [name.slice(0, -4), `site/media/brands/endpoints/${name}`]));
+if (!Object.hasOwn(endpointIcons, "fallback")) throw new Error("缺少通用消息端图标：site/media/brands/endpoints/fallback.svg");
 
 const count = list => list.length;
 const data = {
@@ -253,3 +311,24 @@ writeFileSync(options.out, `${banner}export const agentData = ${JSON.stringify(d
 console.log(`已写入 ${options.out}`);
 console.log(`发行版 ${releaseTag}：共 ${data.counts.total} 个已启用 Agent 适配器，发行版已含 ${data.counts.inRelease} 个，主线待发布 ${data.counts.mainOnly} 个`);
 console.log(`成熟度：已验证 ${data.counts.verified} · 实验支持 ${data.counts.experimental} · 人工接力 ${data.counts.stub}`);
+
+// 图标模块与清单写在同一目录，页面只导入这个模块。
+const agentLogoEntries = agents.map(agent => [agent.type, agentLogo(agent)]).filter(([, file]) => file);
+const endpointIconEntries = Object.entries(endpointIcons);
+const assetsOut = join(dirname(options.out), "brand-assets.js");
+const assetsBanner = "// 由 site/generate-agent-data.mjs 生成，请勿手改。\n";
+const assetsSource = [
+  ...agentLogoEntries.map(([, file], index) => `import agentLogo${index} from "../${file}";`),
+  ...endpointIconEntries.map(([, file], index) => `import endpointIcon${index} from "../${file}";`),
+  `export const agentLogos = { ${agentLogoEntries.map(([type], index) => `${JSON.stringify(type)}: agentLogo${index}`).join(", ")} };`,
+  `export const endpointIcons = { ${endpointIconEntries.map(([type], index) => `${JSON.stringify(type)}: endpointIcon${index}`).join(", ")} };`,
+  `export const neutralEndpointIcons = new Set(${JSON.stringify(endpointIconConfig.neutral ?? [])});`,
+].join("\n");
+writeFileSync(assetsOut, `${assetsBanner}${assetsSource}\n`);
+
+const agentsWithoutLogo = agents.filter(agent => !agentLogoEntries.some(([type]) => type === agent.type)).map(agent => agent.type);
+const sourcesWithoutIcon = messageSources.filter(source => !Object.hasOwn(endpointIcons, source.type)).map(source => source.type);
+console.log(`已写入 ${assetsOut}`);
+console.log(`图标：Agent 端 ${agentLogoEntries.length}/${agents.length}，消息端 ${messageSources.length - sourcesWithoutIcon.length}/${messageSources.length}`);
+if (agentsWithoutLogo.length) console.log(`  Agent 端没有图标，显示首字母：${agentsWithoutLogo.join("、")}`);
+if (sourcesWithoutIcon.length) console.log(`  消息端没有图标，显示通用图形：${sourcesWithoutIcon.join("、")}`);

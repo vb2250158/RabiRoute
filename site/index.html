@@ -8,48 +8,62 @@
   <meta property="og:title" content="RabiRoute">
   <meta property="og:description" content="让我们的所有 Agent，连接我们的一切。">
   <meta property="og:image" content="https://rabiroute.cottongame.com/hero.webp">
-  <meta name="theme-color" content="#10161d">
+  <meta name="theme-color" content="#060b13">
   <link rel="icon" href="favicon.png" type="image/png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="site.css">
 </head>
 <body>
   <a class="skip" href="#main" data-copy="skip">跳到正文</a>
-  <header class="top">
+
+  <header class="top" data-top>
     <div class="shell nav">
-      <a class="brand" href="./"><img src="favicon.png" width="36" height="36" alt="">RabiRoute</a>
-      <nav aria-label="主导航" data-label="navigation">
+      <a class="brand" href="./"><img src="favicon.png" width="36" height="36" alt=""><span>RabiRoute</span></a>
+
+      <nav class="nav-links" id="nav-links" aria-label="主导航" data-label="navigation">
+        <a href="#uses" data-copy="navUses">能做什么</a>
+        <a href="#connect" data-copy="navConnect">能连什么</a>
+        <a href="#setup" data-copy="navSetup">配置</a>
+        <a href="#community" data-copy="navCommunity">社区</a>
         <a href="https://github.com/vb2250158/RabiRoute/blob/main/docs/getting-started.md" data-doc="docs/getting-started" data-copy="docs">文档</a>
-        <a href="#message-endpoints" data-copy="compatibility">兼容性</a>
-        <a href="#community" data-copy="community">社区</a>
-        <a href="https://github.com/vb2250158/RabiRoute" data-copy="github">GitHub</a>
-        <a href="#download" data-copy="downloads">下载</a>
+        <a class="nav-mobile-download" href="#download" data-copy="downloads">下载</a>
       </nav>
-      <div class="languages" role="group" aria-label="切换语言" data-label="languages">
-        <button type="button" data-language="zh" lang="zh-Hans" aria-label="简体中文" aria-pressed="true">简</button>
-        <button type="button" data-language="en" lang="en" aria-label="English" aria-pressed="false">EN</button>
-        <button type="button" data-language="ja" lang="ja" aria-label="日本語" aria-pressed="false">日本語</button>
+
+      <div class="nav-tools">
+        <div class="languages" role="group" aria-label="切换语言" data-label="languages">
+          <button type="button" data-language="zh" lang="zh-Hans" aria-label="简体中文" aria-pressed="true">简</button>
+          <button type="button" data-language="en" lang="en" aria-label="English" aria-pressed="false">EN</button>
+          <button type="button" data-language="ja" lang="ja" aria-label="日本語" aria-pressed="false"><span class="lang-long">日本語</span><span class="lang-short">日</span></button>
+        </div>
+        <a class="button primary small" href="#download" data-copy="downloads">下载</a>
+        <button type="button" class="menu-toggle" data-menu-toggle aria-expanded="false" aria-controls="nav-links" aria-label="导航菜单" data-label="menuToggle">
+          <span aria-hidden="true"></span>
+        </button>
       </div>
     </div>
   </header>
 
   <main id="main">
+    <!-- 首屏 -->
     <section class="hero">
+      <div class="hero-sky" aria-hidden="true">
+        <span class="orbit orbit-a"></span>
+        <span class="orbit orbit-b"></span>
+        <span class="orbit orbit-c"></span>
+      </div>
+
       <div class="shell hero-layout">
         <div class="hero-copy">
-          <p class="eyebrow" data-copy="license">MIT 开源 · 自托管</p>
+          <p class="eyebrow"><span class="pulse" aria-hidden="true"></span><span data-copy="license">开源 · 自行托管 · MIT</span></p>
           <h1><span data-copy="headlineFirst">让我们的所有 Agent，</span> <em data-copy="headlineLast">连接我们的一切。</em></h1>
           <p class="intro" data-copy="intro">用 RabiRoute 连起你已有的 Agent、聊天、电脑、设备和服务。从手机或电脑接着原会话聊，也能让 Agent 调用这些连接，把任务交给另一个 Agent。</p>
           <div class="actions">
             <a id="windows-download" class="button primary" href="https://github.com/vb2250158/RabiRoute/releases/download/v0.15.192/RabiRoute-0.15.192-windows-x64-setup.exe" data-asset="setup"><span class="download-icon" aria-hidden="true"></span><span data-copy="downloadWindows">下载 Windows 版</span></a>
-            <a class="button outline" href="#scenarios"><span class="play-icon" aria-hidden="true"></span><span data-copy="watchDemo">观看演示</span></a>
+            <a class="button outline" href="#uses"><span class="play-icon" aria-hidden="true"></span><span data-copy="watchDemo">看它能做什么</span></a>
           </div>
           <p class="platform"><span data-copy="platform">Windows x64 · 安装版</span><a class="text-link" href="https://github.com/vb2250158/RabiRoute/releases/download/android-v0.3.99/RabiLink-Android-0.3.99.apk" data-copy="downloadAndroid">下载 Android 版</a></p>
-          <button type="button" class="hero-replay" data-hero-replay hidden>
-            <span class="hero-replay-icon" aria-hidden="true"></span>
-            <span data-copy="replay">重播</span>
-          </button>
         </div>
+
         <figure class="hero-art" aria-hidden="true">
           <div class="hero-visual" data-hero-stage>
             <img src="media/rabi-nightfall.webp" width="1536" height="1024" alt="" fetchpriority="high">
@@ -58,34 +72,53 @@
       </div>
     </section>
 
-    <!-- 支持的 Agent 端 -->
-    <!-- 场景演示 -->
-    <section class="section scenarios" id="scenarios">
+    <!-- 已适配的 Agent 端 -->
+    <section class="marquee-band" data-marquee hidden>
+      <div class="shell marquee-head">
+        <p id="marquee-title" data-copy="marqueeTitle">已适配的 Agent 端</p>
+        <a class="text-link" href="#connect" data-copy="marqueeLink">查看完整列表</a>
+      </div>
+      <div class="marquee">
+        <ul class="marquee-track" data-marquee-track aria-labelledby="marquee-title"></ul>
+      </div>
+    </section>
+
+    <!-- 能做什么 -->
+    <section class="section uses" id="uses" aria-labelledby="uses-title">
+      <span id="scenarios" class="section-anchor" aria-hidden="true"></span>
       <div class="shell">
-        <div class="section-head">
-          <h2 data-copy="scenariosTitle">看看 RabiRoute 怎么用</h2>
-          <p class="section-note" data-copy="scenariosNote">从手机分别给两台电脑发消息，换台电脑继续输入，或者让一个 Agent 把任务交给另一个 Agent。</p>
+        <div class="section-head" data-reveal>
+          <p class="kicker" data-copy="usesKicker">能做什么</p>
+          <h2 id="uses-title" data-copy="usesTitle">用 RabiRoute 能做什么</h2>
+          <p class="section-note" data-copy="usesNote">给电脑上的 Agent 发消息，换台电脑接着聊，让 Agent 互相接力，或者把重复的步骤串成流程。</p>
         </div>
 
-        <div class="scenario-stage" data-scenario-stage>
-          <div class="scenario-tabs" role="tablist" aria-label="使用场景" data-label="scenarioTabs">
-            <button type="button" role="tab" id="tab-1" aria-controls="panel-1" aria-selected="true" data-scenario="0" data-copy="scenario1Title">手机聊多台电脑</button>
-            <button type="button" role="tab" id="tab-2" aria-controls="panel-2" aria-selected="false" tabindex="-1" data-scenario="1" data-copy="scenario2Title">电脑接着聊</button>
-            <button type="button" role="tab" id="tab-3" aria-controls="panel-3" aria-selected="false" tabindex="-1" data-scenario="2" data-copy="handoffTitle">Agent 之间接力</button>
-            <button type="button" role="tab" id="tab-4" aria-controls="panel-4" aria-selected="false" tabindex="-1" data-scenario="3" data-copy="scenario3Title">把步骤串成流程</button>
+        <div class="scenario-stage spot" data-scenario-stage data-reveal>
+          <div class="scenario-tabs" role="tablist" aria-label="使用场景" data-label="scenarioTabs" data-tabs>
+            <span class="tab-indicator" aria-hidden="true"></span>
+            <button type="button" role="tab" id="tab-1" aria-controls="panel-1" aria-selected="true" data-scenario="0"><span class="tab-index" aria-hidden="true">01</span><span data-copy="scenario1Title">手机聊多台电脑</span></button>
+            <button type="button" role="tab" id="tab-2" aria-controls="panel-2" aria-selected="false" tabindex="-1" data-scenario="1"><span class="tab-index" aria-hidden="true">02</span><span data-copy="scenario2Title">电脑接着聊</span></button>
+            <button type="button" role="tab" id="tab-3" aria-controls="panel-3" aria-selected="false" tabindex="-1" data-scenario="2"><span class="tab-index" aria-hidden="true">03</span><span data-copy="handoffTitle">Agent 之间接力</span></button>
+            <button type="button" role="tab" id="tab-4" aria-controls="panel-4" aria-selected="false" tabindex="-1" data-scenario="3"><span class="tab-index" aria-hidden="true">04</span><span data-copy="scenario3Title">把步骤串成流程</span></button>
           </div>
 
           <div class="scenario-tools">
-            <small data-copy="scenarioSample">演示使用示例数据</small>
             <button type="button" class="scenario-play" data-scenario-play hidden>
               <span class="scenario-play-icon" aria-hidden="true"></span>
-              <span data-scenario-play-label data-copy="scenarioPlay">播放这段演示</span>
+              <span data-scenario-play-label data-copy="scenarioPlay">播放</span>
             </button>
           </div>
 
+          <ol class="phase-bar" data-phase-bar aria-hidden="true">
+            <li data-phase="1"><b>1</b><span data-copy="phase1">你发消息</span></li>
+            <li data-phase="2"><b>2</b><span data-copy="phase2">RabiRoute 处理</span></li>
+            <li data-phase="3"><b>3</b><span data-copy="phase3">Agent 执行</span></li>
+            <li data-phase="4"><b>4</b><span data-copy="phase4">回复回到聊天</span></li>
+          </ol>
+
           <article class="scenario-panel" role="tabpanel" id="panel-1" aria-labelledby="tab-1" data-panel="0">
             <div class="panel-copy">
-              <h3 data-copy="scenario1Headline">一个 RabiLink，两台电脑各做各的</h3>
+              <h3 data-copy="scenario1Headline">一个手机，两台电脑各做各的</h3>
               <p data-copy="scenario1Desc">给办公电脑上的 Codex 发测试请求，再给家里电脑上的 DSH 发整理任务。RabiRoute 把两条消息分别送进已绑定的原会话，回复也回到各自的聊天。</p>
               <a class="text-link" href="https://github.com/vb2250158/RabiRoute/blob/main/docs/user-guide/first-route.md" data-doc="docs/user-guide/first-route" data-copy="scenario1Guide">怎么绑定会话</a>
             </div>
@@ -96,26 +129,28 @@
                 <div class="sync-heading"><span class="sync-desktop" aria-hidden="true"></span><strong data-copy="syncAgents">电脑上的原会话</strong></div>
               </div>
               <div class="sync-row">
-                <div class="sync-chat sync-conversation">
+                <div class="sync-chat sync-conversation sync-device-phone sync-phone-top">
                   <h4><span class="sync-dot" aria-hidden="true"></span><span data-copy="syncOffice">办公电脑</span></h4>
                   <p class="sync-message sync-user" data-reveal="0" data-copy="demoMessage">跑一下登录测试</p>
                   <p class="sync-message sync-answer" data-reveal="6" data-copy="demoReply">登录测试通过，12/12。</p>
                 </div>
                 <div class="sync-rail" data-send="1" data-return="5" aria-hidden="true"><span></span></div>
-                <div class="sync-chat sync-host">
+                <div class="sync-chat sync-host sync-device-desktop">
+                  <span class="sync-frame-bar" aria-hidden="true"><i></i><i></i><i></i></span>
                   <h4><span class="sync-dot" aria-hidden="true"></span>Codex <small data-copy="syncOffice">办公电脑</small></h4>
                   <p class="sync-message sync-user" data-reveal="2" data-copy="demoMessage">跑一下登录测试</p>
                   <p class="sync-message sync-answer" data-reveal="4" data-copy="demoReply">登录测试通过，12/12。</p>
                 </div>
               </div>
               <div class="sync-row sync-secondary">
-                <div class="sync-chat sync-conversation">
+                <div class="sync-chat sync-conversation sync-device-phone sync-phone-bottom">
                   <h4><span class="sync-dot" aria-hidden="true"></span><span data-copy="syncHome">家里电脑</span></h4>
                   <p class="sync-message sync-user" data-reveal="2" data-copy="demoHomeMessage">把这周的改动整理成发布说明</p>
                   <p class="sync-message sync-answer" data-reveal="8" data-copy="demoHomeReply">发布说明草稿已整理好。</p>
                 </div>
                 <div class="sync-rail" data-send="3" data-return="7" aria-hidden="true"><span></span></div>
-                <div class="sync-chat sync-host">
+                <div class="sync-chat sync-host sync-device-desktop">
+                  <span class="sync-frame-bar" aria-hidden="true"><i></i><i></i><i></i></span>
                   <h4><span class="sync-dot" aria-hidden="true"></span>DSH <small data-copy="syncHome">家里电脑</small></h4>
                   <p class="sync-message sync-user" data-reveal="4" data-copy="demoHomeMessage">把这周的改动整理成发布说明</p>
                   <p class="sync-message sync-answer" data-reveal="6" data-copy="demoHomeReply">发布说明草稿已整理好。</p>
@@ -137,14 +172,16 @@
                 <div class="sync-heading"><span class="sync-desktop" aria-hidden="true"></span><strong data-copy="syncOffice">办公电脑</strong></div>
               </div>
               <div class="sync-row">
-                <div class="sync-chat sync-conversation">
+                <div class="sync-chat sync-conversation sync-device-browser">
+                  <span class="sync-frame-bar" aria-hidden="true"><i></i><i></i><i></i><b>RabiRoute</b></span>
                   <h4><span class="sync-dot" aria-hidden="true"></span><span data-copy="syncWeb">RabiRoute 网页</span></h4>
                   <p class="sync-history" data-copy="syncSelected">办公电脑 · Codex · 登录测试</p>
                   <p class="sync-message sync-user" data-reveal="0" data-copy="demoDesktopMessage">再跑一下密码重置测试</p>
                   <p class="sync-message sync-answer" data-reveal="5" data-copy="demoDesktopReply">密码重置测试通过，4/4。</p>
                 </div>
                 <div class="sync-rail" data-send="1" data-return="4" aria-hidden="true"><span></span></div>
-                <div class="sync-chat sync-host">
+                <div class="sync-chat sync-host sync-device-desktop">
+                  <span class="sync-frame-bar" aria-hidden="true"><i></i><i></i><i></i></span>
                   <h4><span class="sync-dot" aria-hidden="true"></span>Codex <small data-copy="syncOriginal">原会话</small></h4>
                   <p class="sync-history" data-copy="demoReply">登录测试通过，12/12。</p>
                   <p class="sync-message sync-user" data-reveal="2" data-copy="demoDesktopMessage">再跑一下密码重置测试</p>
@@ -167,13 +204,15 @@
                 <div class="sync-heading"><span class="sync-desktop" aria-hidden="true"></span><strong data-copy="syncHome">家里电脑</strong></div>
               </div>
               <div class="sync-row">
-                <div class="sync-chat sync-conversation">
+                <div class="sync-chat sync-conversation sync-device-desktop">
+                  <span class="sync-frame-bar" aria-hidden="true"><i></i><i></i><i></i></span>
                   <h4><span class="sync-dot" aria-hidden="true"></span>Codex <small data-copy="handoffWork">登录修复</small></h4>
                   <p class="sync-message sync-user" data-reveal="0" data-copy="handoffMessage">请核对发布说明里的登录修复。</p>
                   <p class="sync-message sync-answer" data-reveal="5" data-copy="handoffReply">已核对，包含登录和密码重置修复。</p>
                 </div>
                 <div class="sync-rail" data-send="1" data-return="4" aria-hidden="true"><span></span></div>
-                <div class="sync-chat sync-host">
+                <div class="sync-chat sync-host sync-device-desktop">
+                  <span class="sync-frame-bar" aria-hidden="true"><i></i><i></i><i></i></span>
                   <h4><span class="sync-dot" aria-hidden="true"></span>DSH <small data-copy="handoffNotes">发布说明</small></h4>
                   <p class="sync-message sync-user" data-reveal="2" data-copy="handoffMessage">请核对发布说明里的登录修复。</p>
                   <p class="sync-message sync-answer" data-reveal="3" data-copy="handoffReply">已核对，包含登录和密码重置修复。</p>
@@ -211,97 +250,168 @@
       </div>
     </section>
 
-    <section class="section message-endpoints" id="message-endpoints" aria-labelledby="message-endpoints-title">
+    <!-- 能连什么 -->
+    <section class="section connect" id="connect" aria-labelledby="connect-title">
+      <span id="message-endpoints" class="section-anchor" aria-hidden="true"></span>
+      <span id="agents" class="section-anchor" aria-hidden="true"></span>
       <div class="shell">
-        <div class="section-head message-endpoints-head">
-          <div>
-            <h2 id="message-endpoints-title" data-copy="messageEndpointsTitle">支持哪些消息端？</h2>
-            <p class="section-note" data-copy="messageEndpointsIntro">从你常用的聊天软件发消息，RabiRoute 把它送到你选定的 Agent 会话。</p>
-          </div>
-          <a class="text-link" href="https://github.com/vb2250158/RabiRoute/blob/main/docs/user-guide/routes-and-adapters.md" data-doc="docs/user-guide/routes-and-adapters" data-copy="messageEndpointsGuide">查看接入方式</a>
+        <div class="section-head" data-reveal>
+          <p class="kicker" data-copy="connectKicker">能连什么</p>
+          <h2 id="connect-title" data-copy="connectTitle">你已有的聊天软件、电脑和 Agent，都能接进来</h2>
+          <p class="section-note" data-copy="connectNote">RabiRoute 是多入口消息网关、消息分诊台和策略调度层：接收来件、识别类型、补齐资料、送到正确窗口，并记录流转过程。</p>
         </div>
-        <div class="message-endpoints-grid">
-          <div class="message-endpoints-group" data-message-group="chat">
-            <h3 data-copy="messageGroupChat">聊天消息</h3>
-            <ul class="message-endpoints-list" role="list"></ul>
+
+        <div class="map" data-map data-reveal>
+          <svg class="map-svg" data-map-svg viewBox="0 0 1200 760" role="img" aria-label="RabiRoute 连接的消息端、Agent 端和设备"></svg>
+          <div class="live" data-live aria-hidden="true">
+            <div class="live-frame">
+              <span class="sync-frame-bar"><i></i><i></i><i></i></span>
+              <h4 data-live-source-title></h4>
+              <div class="live-chat" data-live-source-chat></div>
+            </div>
+            <div class="live-link"><i class="live-packet" data-live-packet aria-hidden="true"></i><span data-live-link></span></div>
+            <div class="live-frame sync-host">
+              <span class="sync-frame-bar"><i></i><i></i><i></i></span>
+              <h4 data-live-target-title></h4>
+              <div class="live-chat sync-host" data-live-target-chat></div>
+            </div>
           </div>
-          <div class="message-endpoints-group" data-message-group="other">
-            <h3 data-copy="messageGroupOther">语音、设备与自动触发</h3>
-            <ul class="message-endpoints-list" role="list"></ul>
+          <div class="map-tip" data-map-tip hidden></div>
+          <div class="map-note">
+            <span class="map-legend"><i class="map-legend-dot is-message" aria-hidden="true"></i><span data-copy="mapLegendMessages">消息服务</span><b data-map-message-count></b></span>
+            <span class="map-legend"><i class="map-legend-dot is-agent" aria-hidden="true"></i><span data-copy="mapLegendAgents">Agent服务</span><b data-map-agent-count></b></span>
+            <span data-copy="archDetailHint">点开任一端，查看它能做什么</span>
           </div>
         </div>
-        <p class="message-endpoints-note" data-message-endpoints-note data-copy="loading">正在读取发布数据…</p>
+
+        <figure class="real" data-reveal>
+          <div class="real-window">
+            <span class="real-window-bar" aria-hidden="true"><i></i><i></i><i></i></span>
+            <img src="../assets/readme-preview/message-services-zh.webp" width="1280" height="885" loading="lazy" alt="RabiRoute 消息服务页面：一条来自聊天软件的消息和 Agent 的回复" data-alt="realAlt" data-real-shot>
+          </div>
+          <figcaption>
+            <strong data-copy="realTitle">消息服务</strong>
+            <span data-copy="realDesc">聊天软件里的消息进入消息服务，Agent 在原任务里继续，回复回到同一个会话。</span>
+          </figcaption>
+        </figure>
       </div>
     </section>
 
-    <section class="section agents" id="agents">
+    <!-- 怎么配置 -->
+    <section class="section setup" id="setup" aria-labelledby="setup-title">
       <div class="shell">
-        <div class="agents-head">
-          <h2 class="agents-count"><strong data-count="total" hidden></strong> <span data-count-caption>Agent 适配器</span></h2>
-          <p class="agents-note" data-count-note>正在读取发布数据…</p>
-          <ul class="agent-badges" data-badges aria-label="代表性 Agent 端" data-label="agentBadges"></ul>
-          <button type="button" class="button outline" data-toggle-list aria-expanded="false" aria-controls="agent-list-panel" data-copy="viewFullList">查看完整兼容列表</button>
+        <div class="section-head" data-reveal>
+          <p class="kicker" data-copy="setupKicker">怎么配置</p>
+          <h2 id="setup-title" data-copy="setupTitle">四步接上第一条路由</h2>
+          <p class="section-note" data-copy="setupNote">全程在 RabiRoute 的网页界面里完成，不需要改配置文件。</p>
         </div>
-
-        <div class="agent-list-panel" id="agent-list-panel" hidden>
-          <div class="list-controls">
-            <div class="filters" role="group" aria-label="筛选接入状态" data-label="filterStatus">
-              <button type="button" data-filter="all" aria-pressed="true" data-copy="filterAll">全部</button>
-              <button type="button" data-filter="release" aria-pressed="false" data-copy="filterRelease">发行版已含</button>
-              <button type="button" data-filter="verified" aria-pressed="false" data-copy="filterVerified">已验证</button>
-              <button type="button" data-filter="experimental" aria-pressed="false" data-copy="filterExperimental">实验支持</button>
-              <button type="button" data-filter="stub" aria-pressed="false" data-copy="filterStub">人工接力</button>
+        <ol class="setup-steps">
+          <li class="spot" data-reveal="1">
+            <span class="setup-index" aria-hidden="true">1</span>
+            <div class="setup-copy">
+              <h3 data-copy="setup1Title">安装并打开</h3>
+              <p data-copy="setup1Desc">运行 Windows 安装版，从开始菜单启动，在系统托盘打开网页界面。</p>
+              <a class="text-link" href="https://github.com/vb2250158/RabiRoute/blob/main/docs/getting-started.md" data-doc="docs/getting-started" data-copy="guide">安装指南</a>
             </div>
-            <label class="search">
-              <span class="visually-hidden" data-copy="searchLabel">搜索 Agent 名称</span>
-              <input type="search" data-search autocomplete="off" placeholder="搜索 Agent 名称" data-placeholder="searchPlaceholder">
-            </label>
-          </div>
+          </li>
+          <li class="spot" data-reveal="2">
+            <span class="setup-index" aria-hidden="true">2</span>
+            <div class="setup-copy">
+              <h3 data-copy="setup2Title">启用消息端</h3>
+              <p data-copy="setup2Desc">在「角色配置 → 消息」里添加消息端，打开连接配置完成平台授权。</p>
+              <a class="text-link" href="https://github.com/vb2250158/RabiRoute/blob/main/docs/user-guide/routes-and-adapters.md" data-doc="docs/user-guide/routes-and-adapters" data-copy="setup2Guide">查看接入方式</a>
+            </div>
+          </li>
+          <li class="spot" data-reveal="3">
+            <span class="setup-index" aria-hidden="true">3</span>
+            <div class="setup-copy">
+              <h3 data-copy="setup3Title">选定 Agent 和会话</h3>
+              <p data-copy="setup3Desc">在「Agent 端」添加 Agent，选择它已有的任务，核对工作目录，并设为「主控 Agent」。</p>
+              <a class="text-link" href="https://github.com/vb2250158/RabiRoute/blob/main/docs/user-guide/first-route.md" data-doc="docs/user-guide/first-route" data-copy="setup3Guide">怎么绑定会话</a>
+            </div>
+          </li>
+          <li class="spot" data-reveal="4">
+            <span class="setup-index" aria-hidden="true">4</span>
+            <div class="setup-copy">
+              <h3 data-copy="setup4Title">发一条投递测试</h3>
+              <p data-copy="setup4Desc">在频道检查里对 Agent 节点做投递测试。同一个测试 ID 出现在原会话里，投递就通了。</p>
+              <a class="text-link" href="https://github.com/vb2250158/RabiRoute/blob/main/docs/user-guide/agents-and-sessions.md" data-doc="docs/user-guide/agents-and-sessions" data-copy="setup4Guide">查看会话使用指南</a>
+            </div>
+          </li>
+        </ol>
+      </div>
+    </section>
 
-          <ul class="maturity-legend">
-            <li><span class="dot verified" aria-hidden="true"></span><span data-copy="legendVerified">已验证：项目内有完整实现、配置入口和自动化契约测试</span></li>
-            <li><span class="dot experimental" aria-hidden="true"></span><span data-copy="legendExperimental">实验支持：代码链路和配置入口已存在，真实环境端到端仍需按环境验收</span></li>
-            <li><span class="dot stub" aria-hidden="true"></span><span data-copy="legendStub">人工接力：只有有限集成，不应视为可靠后台投递</span></li>
-          </ul>
-
-          <p class="list-empty" data-empty hidden data-copy="listEmpty">没有匹配的 Agent 端。</p>
-          <ul class="agent-list" data-agent-list></ul>
-          <p class="list-source" data-copy="listSource">数据来自仓库的 plugins/profiles/desktop.json 与各适配器清单，数量与列表共用这一份发布数据。</p>
+    <!-- 为什么放在自己电脑上 -->
+    <section class="section values" aria-labelledby="values-title">
+      <div class="shell">
+        <div class="section-head" data-reveal>
+          <p class="kicker" data-copy="valuesKicker">为什么</p>
+          <h2 id="values-title" data-copy="valuesTitle">放在自己的电脑上</h2>
         </div>
+        <ul class="value-grid" role="list">
+          <li class="value-card spot" data-reveal="1">
+            <span class="value-icon" data-icon="shield" aria-hidden="true"></span>
+            <h3 data-copy="value1Title">自托管，数据留在你这里</h3>
+            <p data-copy="value1Desc">RabiRoute 跑在你自己的电脑上，消息、记录和会话都由你掌握。</p>
+          </li>
+          <li class="value-card spot" data-reveal="2">
+            <span class="value-icon" data-icon="code" aria-hidden="true"></span>
+            <h3 data-copy="value2Title">MIT 开源</h3>
+            <p data-copy="value2Desc">源码公开，可以自己读、自己改、自己发版。</p>
+          </li>
+          <li class="value-card spot" data-reveal="3">
+            <span class="value-icon" data-icon="devices" aria-hidden="true"></span>
+            <h3 data-copy="value3Title">跨电脑、跨设备</h3>
+            <p data-copy="value3Desc">办公电脑、家里电脑、手机和眼镜，用同一套连接接力。</p>
+          </li>
+          <li class="value-card spot" data-reveal="4">
+            <span class="value-icon" data-icon="plug" aria-hidden="true"></span>
+            <h3 data-copy="value4Title">Agent 可调用的开放接口</h3>
+            <p data-copy="value4Desc">通过 HTTP、CLI 和 MCP，让 Agent 自己发消息、查记录、交付任务。</p>
+          </li>
+        </ul>
       </div>
     </section>
 
     <!-- 下载 -->
-    <section class="download-section" id="download">
-      <div class="shell download-layout">
-        <div>
-          <h2 data-copy="downloadTitle">下载 RabiRoute</h2>
-          <p data-copy="downloadText">运行安装向导，从系统托盘打开 RabiRoute。</p>
-          <p class="release-tag" data-release-tag>发行版 v0.15.192</p>
-        </div>
-        <div class="download-links">
-          <div class="download-option">
-            <a class="button primary" href="https://github.com/vb2250158/RabiRoute/releases/download/v0.15.192/RabiRoute-0.15.192-windows-x64-setup.exe" data-asset="setup"><span class="download-icon" aria-hidden="true"></span><span data-copy="downloadWindows">下载 Windows 版</span></a>
-            <div class="support-links">
-              <a href="https://github.com/vb2250158/RabiRoute/releases/download/v0.15.192/RabiRoute-0.15.192-windows-x64-portable.zip" data-asset="portable" data-copy="portable">便携版</a>
-              <a href="https://github.com/vb2250158/RabiRoute/releases/download/v0.15.192/SHA256SUMS.txt" data-asset="checksums" data-copy="checksums">SHA-256 校验</a>
-              <a href="https://github.com/vb2250158/RabiRoute/blob/main/docs/getting-started.md" data-doc="docs/getting-started" data-copy="guide">安装指南</a>
-            </div>
+    <section class="section download-section" id="download" aria-labelledby="download-title">
+      <div class="shell">
+        <div class="download-panel spot" data-reveal>
+          <div class="download-copy">
+            <p class="kicker" data-copy="downloadKicker">开始使用</p>
+            <h2 id="download-title" data-copy="downloadTitle">下载 RabiRoute</h2>
+            <p data-copy="downloadText">运行安装向导，从系统托盘打开 RabiRoute。</p>
+            <p class="release-tag" data-release-tag>发行版 v0.15.192</p>
           </div>
+          <div class="download-links">
+            <div class="download-option">
+              <span class="download-platform" aria-hidden="true">Windows</span>
+              <a class="button primary" href="https://github.com/vb2250158/RabiRoute/releases/download/v0.15.192/RabiRoute-0.15.192-windows-x64-setup.exe" data-asset="setup"><span class="download-icon" aria-hidden="true"></span><span data-copy="downloadWindows">下载 Windows 版</span></a>
+              <div class="support-links">
+                <a href="https://github.com/vb2250158/RabiRoute/releases/download/v0.15.192/RabiRoute-0.15.192-windows-x64-portable.zip" data-asset="portable" data-copy="portable">便携版</a>
+                <a href="https://github.com/vb2250158/RabiRoute/releases/download/v0.15.192/SHA256SUMS.txt" data-asset="checksums" data-copy="checksums">SHA-256 校验</a>
+                <a href="https://github.com/vb2250158/RabiRoute/blob/main/docs/getting-started.md" data-doc="docs/getting-started" data-copy="guide">安装指南</a>
+              </div>
+            </div>
 
-          <div class="download-option">
-            <a class="button outline" href="https://github.com/vb2250158/RabiRoute/releases/download/android-v0.3.99/RabiLink-Android-0.3.99.apk"><span class="download-icon" aria-hidden="true"></span><span data-copy="downloadAndroid">下载 Android 版</span></a>
-            <div class="support-links">
-              <span data-copy="androidPlatform">Android 12+ · ARM64</span>
-              <a href="https://github.com/vb2250158/RabiRoute/releases/download/android-v0.3.99/SHA256SUMS.txt" data-copy="checksums">SHA-256 校验</a>
+            <div class="download-option">
+              <span class="download-platform" aria-hidden="true">Android</span>
+              <a class="button outline" href="https://github.com/vb2250158/RabiRoute/releases/download/android-v0.3.99/RabiLink-Android-0.3.99.apk"><span class="download-icon" aria-hidden="true"></span><span data-copy="downloadAndroid">下载 Android 版</span></a>
+              <div class="support-links">
+                <span data-copy="androidPlatform">Android 12+ · ARM64</span>
+                <a href="https://github.com/vb2250158/RabiRoute/releases/download/android-v0.3.99/SHA256SUMS.txt" data-copy="checksums">SHA-256 校验</a>
+              </div>
             </div>
           </div>
         </div>
       </div>
     </section>
-    <section class="community-section" id="community" aria-labelledby="community-title">
+
+    <!-- 社区 -->
+    <section class="section community-section" id="community" aria-labelledby="community-title">
       <div class="shell">
-        <div class="community-layout">
+        <div class="community-layout spot" data-reveal>
           <div class="community-copy">
             <div class="community-kicker"><img src="./favicon.png" width="25" height="25" alt=""><span data-copy="communityKicker">RabiRoute 社区</span></div>
             <h2 id="community-title" data-copy="communityTitle">Rabi 的信件整理站</h2>
@@ -324,8 +434,9 @@
   </main>
 
   <footer class="shell footer">
-    <a class="brand" href="./"><img src="favicon.png" width="29" height="29" alt="">RabiRoute</a>
-    <div>
+    <a class="brand" href="./"><img src="favicon.png" width="29" height="29" alt=""><span>RabiRoute</span></a>
+    <p class="footer-note" data-copy="footerNote">让我们的所有 Agent，连接我们的一切。</p>
+    <div class="footer-links">
       <a href="https://github.com/vb2250158/RabiRoute">GitHub</a>
       <a href="https://github.com/vb2250158/RabiRoute/releases" data-copy="releases">版本记录</a>
       <a href="https://github.com/vb2250158/RabiRoute/blob/main/LICENSE">MIT License</a>
@@ -333,7 +444,7 @@
   </footer>
 
   <noscript>
-    <p class="noscript" data-copy="noscript">本页的兼容列表与演示需要启用 JavaScript 才能显示。下载与文档入口仍可直接使用。</p>
+    <p class="noscript" data-copy="noscript">本页的结构图与演示需要启用 JavaScript 才能显示。下载与文档入口仍可直接使用。</p>
   </noscript>
 
   <script type="module" src="./site.js"></script>

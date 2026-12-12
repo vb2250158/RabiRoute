@@ -4,8 +4,8 @@ const introDurationMs = 4460;
 
 export function setupHeroMotion(reducedMotion) {
   const stage = document.querySelector("[data-hero-stage]");
+  if (!stage) return;
   const replay = document.querySelector("[data-hero-replay]");
-  if (!stage || !replay) return;
 
   let visible = false;
   let played = false;
@@ -44,18 +44,18 @@ export function setupHeroMotion(reducedMotion) {
       if (motion !== image) return;
       unavailable = true;
       showPoster();
-      replay.hidden = true;
+      if (replay) replay.hidden = true;
     }, { once: true });
     image.src = introFrames;
   }
 
   function syncPlayback() {
-    replay.hidden = reducedMotion.matches || unavailable;
+    if (replay) replay.hidden = reducedMotion.matches || unavailable;
     if (!canPlay()) showPoster();
     else if (!played && !motion) play();
   }
 
-  replay.addEventListener("click", play);
+  replay?.addEventListener("click", play);
   new IntersectionObserver(([entry]) => {
     visible = entry.isIntersecting;
     syncPlayback();

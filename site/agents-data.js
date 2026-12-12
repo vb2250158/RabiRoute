@@ -87,7 +87,7 @@ export const agentData = {
       "featured": true,
       "inRelease": true,
       "version": "0.1.0",
-      "mainVersion": "0.1.1"
+      "mainVersion": "0.1.2"
     },
     {
       "id": "agent:gemini-cli",
@@ -104,7 +104,7 @@ export const agentData = {
       "featured": true,
       "inRelease": true,
       "version": "0.1.0",
-      "mainVersion": "0.1.0"
+      "mainVersion": "0.1.1"
     },
     {
       "id": "agent:dsh",
@@ -185,7 +185,7 @@ export const agentData = {
       "featured": false,
       "inRelease": true,
       "version": "0.1.0",
-      "mainVersion": "0.1.0"
+      "mainVersion": "0.1.1"
     },
     {
       "id": "agent:antigravity-cli",
@@ -219,7 +219,7 @@ export const agentData = {
       "featured": false,
       "inRelease": true,
       "version": "0.1.9",
-      "mainVersion": "0.1.9"
+      "mainVersion": "0.1.10"
     },
     {
       "id": "agent:cline",
@@ -236,7 +236,7 @@ export const agentData = {
       "featured": false,
       "inRelease": true,
       "version": "0.1.0",
-      "mainVersion": "0.1.0"
+      "mainVersion": "0.1.1"
     },
     {
       "id": "agent:codebuddy",
@@ -272,7 +272,7 @@ export const agentData = {
       "featured": false,
       "inRelease": true,
       "version": "0.1.5",
-      "mainVersion": "0.1.6"
+      "mainVersion": "0.1.7"
     },
     {
       "id": "agent:crush",
@@ -313,7 +313,7 @@ export const agentData = {
       "featured": false,
       "inRelease": true,
       "version": "0.1.11",
-      "mainVersion": "0.1.13"
+      "mainVersion": "0.1.14"
     },
     {
       "id": "agent:goose",
@@ -330,7 +330,7 @@ export const agentData = {
       "featured": false,
       "inRelease": true,
       "version": "0.1.0",
-      "mainVersion": "0.1.0"
+      "mainVersion": "0.1.1"
     },
     {
       "id": "agent:grok-bot",
@@ -366,7 +366,7 @@ export const agentData = {
       "featured": false,
       "inRelease": true,
       "version": "0.1.0",
-      "mainVersion": "0.1.0"
+      "mainVersion": "0.1.1"
     },
     {
       "id": "agent:kilo-code",
@@ -383,7 +383,7 @@ export const agentData = {
       "featured": false,
       "inRelease": true,
       "version": "0.1.0",
-      "mainVersion": "0.1.0"
+      "mainVersion": "0.1.1"
     },
     {
       "id": "agent:kimi-cli",
@@ -400,7 +400,7 @@ export const agentData = {
       "featured": false,
       "inRelease": true,
       "version": "0.1.0",
-      "mainVersion": "0.1.0"
+      "mainVersion": "0.1.1"
     },
     {
       "id": "agent:kiro",
@@ -417,7 +417,7 @@ export const agentData = {
       "featured": false,
       "inRelease": true,
       "version": "0.1.0",
-      "mainVersion": "0.1.0"
+      "mainVersion": "0.1.1"
     },
     {
       "id": "agent:openclaw",
@@ -434,7 +434,7 @@ export const agentData = {
       "featured": false,
       "inRelease": true,
       "version": "0.1.0",
-      "mainVersion": "0.1.0"
+      "mainVersion": "0.1.1"
     },
     {
       "id": "agent:openhands",
@@ -451,7 +451,7 @@ export const agentData = {
       "featured": false,
       "inRelease": true,
       "version": "0.1.0",
-      "mainVersion": "0.1.0"
+      "mainVersion": "0.1.1"
     },
     {
       "id": "agent:qoder",
@@ -468,7 +468,7 @@ export const agentData = {
       "featured": false,
       "inRelease": true,
       "version": "0.1.0",
-      "mainVersion": "0.1.0"
+      "mainVersion": "0.1.1"
     },
     {
       "id": "agent:qwen-code",
@@ -485,7 +485,7 @@ export const agentData = {
       "featured": false,
       "inRelease": true,
       "version": "0.1.0",
-      "mainVersion": "0.1.0"
+      "mainVersion": "0.1.1"
     },
     {
       "id": "agent:roo-code",
@@ -502,7 +502,7 @@ export const agentData = {
       "featured": false,
       "inRelease": true,
       "version": "0.1.0",
-      "mainVersion": "0.1.0"
+      "mainVersion": "0.1.1"
     },
     {
       "id": "agent:trae",
@@ -519,7 +519,7 @@ export const agentData = {
       "featured": false,
       "inRelease": true,
       "version": "0.1.0",
-      "mainVersion": "0.1.1"
+      "mainVersion": "0.1.2"
     },
     {
       "id": "agent:device-agent",
@@ -636,7 +636,9 @@ export const agentData = {
       "transport": "acp",
       "transportMode": "stdio",
       "resumesSessions": true,
-      "capabilities": {},
+      "capabilities": {
+        "agentThreads": true
+      },
       "featured": false,
       "inRelease": false,
       "version": "0.1.3",
@@ -650,6 +652,7 @@ export const agentData = {
       "group": "chat",
       "label": "NapCat / OneBot",
       "description": "连接 QQ 群聊和私聊",
+      "egress": true,
       "inRelease": true
     },
     {
@@ -658,6 +661,7 @@ export const agentData = {
       "group": "chat",
       "label": "QQ 官方机器人",
       "description": "连接 QQ 开放平台的机器人",
+      "egress": true,
       "inRelease": true
     },
     {
@@ -666,6 +670,7 @@ export const agentData = {
       "group": "chat",
       "label": "微信机器人",
       "description": "通过腾讯 iLink 收发微信消息",
+      "egress": true,
       "inRelease": true
     },
     {
@@ -674,6 +679,7 @@ export const agentData = {
       "group": "chat",
       "label": "企业微信",
       "description": "连接企业微信智能机器人",
+      "egress": true,
       "inRelease": true
     },
     {
@@ -682,6 +688,7 @@ export const agentData = {
       "group": "chat",
       "label": "飞书",
       "description": "连接飞书应用消息",
+      "egress": true,
       "inRelease": true
     },
     {
@@ -690,6 +697,7 @@ export const agentData = {
       "group": "chat",
       "label": "手机 / RabiLink",
       "description": "连接 RabiLink 手机及 Relay 消息",
+      "egress": true,
       "inRelease": true
     },
     {
@@ -698,6 +706,7 @@ export const agentData = {
       "group": "other",
       "label": "语音消息端",
       "description": "将语音转写按订阅发送给人格与消息路由",
+      "egress": true,
       "inRelease": true
     },
     {
@@ -706,6 +715,7 @@ export const agentData = {
       "group": "other",
       "label": "通用 Webhook",
       "description": "通过 HTTP 接入自定义消息",
+      "egress": false,
       "inRelease": true
     },
     {
@@ -714,6 +724,7 @@ export const agentData = {
       "group": "other",
       "label": "自动化调度",
       "description": "执行自动化中的定时任务；无需添加消息连接器",
+      "egress": false,
       "inRelease": true
     },
     {
@@ -722,6 +733,7 @@ export const agentData = {
       "group": "other",
       "label": "米家 / Xiaomi Home",
       "description": "连接家庭设备、状态与事件",
+      "egress": false,
       "inRelease": true
     },
     {
@@ -730,7 +742,143 @@ export const agentData = {
       "group": "other",
       "label": "可穿戴健康同步",
       "description": "从手机与可穿戴设备同步健康记录",
+      "egress": false,
       "inRelease": true
+    },
+    {
+      "id": "endpoint:dingtalk",
+      "type": "dingtalk",
+      "group": "chat",
+      "label": "钉钉",
+      "description": "连接钉钉机器人，接收单聊与群聊消息并回发",
+      "egress": true,
+      "inRelease": false
+    },
+    {
+      "id": "endpoint:discord",
+      "type": "discord",
+      "group": "chat",
+      "label": "Discord",
+      "description": "连接 Discord 服务器频道与私信",
+      "egress": true,
+      "inRelease": false
+    },
+    {
+      "id": "endpoint:email",
+      "type": "email",
+      "group": "chat",
+      "label": "邮件",
+      "description": "用 SMTP 与 IMAP 连接邮箱收发邮件消息",
+      "egress": true,
+      "inRelease": false
+    },
+    {
+      "id": "endpoint:googlechat",
+      "type": "googlechat",
+      "group": "chat",
+      "label": "Google Chat",
+      "description": "连接 Google Chat",
+      "egress": true,
+      "inRelease": false
+    },
+    {
+      "id": "endpoint:irc",
+      "type": "irc",
+      "group": "chat",
+      "label": "IRC",
+      "description": "连接 IRC 频道与私聊消息",
+      "egress": true,
+      "inRelease": false
+    },
+    {
+      "id": "endpoint:line",
+      "type": "line",
+      "group": "chat",
+      "label": "LINE",
+      "description": "连接 LINE Messaging API",
+      "egress": true,
+      "inRelease": false
+    },
+    {
+      "id": "endpoint:matrix",
+      "type": "matrix",
+      "group": "chat",
+      "label": "Matrix",
+      "description": "连接 Matrix 聊天室",
+      "egress": true,
+      "inRelease": false
+    },
+    {
+      "id": "endpoint:mattermost",
+      "type": "mattermost",
+      "group": "chat",
+      "label": "Mattermost",
+      "description": "连接 Mattermost 团队协作",
+      "egress": true,
+      "inRelease": false
+    },
+    {
+      "id": "endpoint:signal",
+      "type": "signal",
+      "group": "chat",
+      "label": "Signal",
+      "description": "连接 Signal 私聊与群聊",
+      "egress": true,
+      "inRelease": false
+    },
+    {
+      "id": "endpoint:slack",
+      "type": "slack",
+      "group": "chat",
+      "label": "Slack",
+      "description": "连接 Slack 工作区的频道与私聊",
+      "egress": true,
+      "inRelease": false
+    },
+    {
+      "id": "endpoint:sms",
+      "type": "sms",
+      "group": "chat",
+      "label": "短信",
+      "description": "连接 Twilio 兼容短信网关",
+      "egress": true,
+      "inRelease": false
+    },
+    {
+      "id": "endpoint:teams",
+      "type": "teams",
+      "group": "chat",
+      "label": "Microsoft Teams",
+      "description": "连接 Microsoft Teams 机器人",
+      "egress": true,
+      "inRelease": false
+    },
+    {
+      "id": "endpoint:telegram",
+      "type": "telegram",
+      "group": "chat",
+      "label": "Telegram",
+      "description": "连接 Telegram 机器人消息",
+      "egress": true,
+      "inRelease": false
+    },
+    {
+      "id": "endpoint:whatsapp",
+      "type": "whatsapp",
+      "group": "chat",
+      "label": "WhatsApp",
+      "description": "连接 WhatsApp Cloud API",
+      "egress": true,
+      "inRelease": false
+    },
+    {
+      "id": "endpoint:zulip",
+      "type": "zulip",
+      "group": "chat",
+      "label": "Zulip",
+      "description": "连接 Zulip 团队聊天",
+      "egress": true,
+      "inRelease": false
     }
   ]
 };

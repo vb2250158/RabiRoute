@@ -1,0 +1,9 @@
+{
+  "cursor-cli": "site/media/brands/cursor.svg",
+  "opencode": "site/media/brands/opencode.svg",
+  "gemini-cli": "site/media/brands/gemini-cli.png",
+  "dsh": "site/media/brands/dsh.png",
+  "marvis": "site/media/brands/marvis.png",
+  "device-agent": "site/media/brands/device-agent.png",
+  "antigravity-cli": "src/plugins/io.rabiroute.agent.antigravity/web/assets/antigravity.png"
+}

@@ -1,0 +1,13 @@
+{
+  "neutral": [
+    "rabilink",
+    "speech",
+    "webhook",
+    "heartbeat",
+    "email",
+    "sms",
+    "irc",
+    "wearable-companion",
+    "fallback"
+  ]
+}
