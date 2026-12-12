@@ -30,7 +30,7 @@ test("project queue checks access after a concurrent mutation completes",async t
 test("asset inspection failures preserve sticky revocation and do not publish metadata",async t=>{
   const stateRoot=await root(t),access=authority();const assets=new VideoAssets({stateRoot,installed:async()=>true,inspectAsset:async()=>{access.revoke();throw new Error("bad media");}});
   const request={headers:{},async *[Symbol.asyncIterator](){yield Buffer.from("fixture");}};
-  await assert.rejects(assets.upload(request,"image",access),/revoked/);assert.equal((await fs.readdir(path.join(stateRoot,"assets"))).filter(name=>name.endsWith(".json")).length,0);
+  await assert.rejects(assets.upload(request,"video",access),/revoked/);assert.equal((await fs.readdir(path.join(stateRoot,"assets"))).filter(name=>name.endsWith(".json")).length,0);
 });
 test("model configure does not write settings after asynchronous root validation revocation",async t=>{
   const stateRoot=await root(t),access=authority();const models=new VideoModels({stateRoot,alive:()=>false,validateModelRoot:async()=>{access.revoke();return null;}},{models:[]},()=>{});

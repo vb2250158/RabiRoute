@@ -246,7 +246,7 @@ test("replacement waits for the old native job and reloads its final receipt and
   assert.deepEqual(operationIds(contracts), oldOperations);
   const expectUnavailable = async ({ contract }) => {
     const pathname = contract.method === "*" ? "/api/video/models-native-extension" : contract.pathTemplate.replace(/:[A-Za-z][A-Za-z0-9]*/g, local.job.id);
-    const fixtures = { artifact: local.job.id, node: "fixture-node", provider: "fixture", model: "fixture", input: "fixture", base: {}, edited: {}, text: "fixture", revision: "a".repeat(64) };
+    const fixtures = { artifact: local.job.id, node: "fixture-node", provider: "fixture", model: "fixture", input: "fixture", path: "fixture", name: "fixture", base: {}, edited: {}, text: "fixture", revision: "a".repeat(64) };
     const sample = schema => Object.fromEntries((schema?.required ?? []).map(key => {
       assert.ok(Object.hasOwn(fixtures, key), `Missing fixture for ${contract.operationId}: ${key}`);
       return [key, fixtures[key]];

@@ -139,13 +139,14 @@ test("compute receipts share the GPU queue but stay outside workspace history an
 });
 test("reference validation can use remote inspection while the authoritative asset remains local",async t=>{
   const assetId="22222222-2222-4222-8222-222222222222";
+  const input=Buffer.from("input");
   const f=await fixture(t,async(route,init)=>{
-    if(route.startsWith("/api/video/compute/assets?")){assert.equal(init.body.toString(),"input");return Response.json({id:assetId,kind:"image",size:5,width:512,height:512});}
+    if(route.startsWith("/api/video/compute/assets?")){assert.deepEqual(Buffer.from(init.body),input);return Response.json({id:assetId,kind:"video",size:input.length,width:512,height:512});}
     if(route===`/api/video/compute/assets/${assetId}`){assert.equal(init.method,"DELETE");return Response.json({removed:true});}
     throw new Error("Unexpected request");
   });
-  const request=Object.assign((async function*(){yield Buffer.from("input");})(),{headers:{},destroy(){}});
-  const asset=await f.service.assets.upload(request,"image",undefined,(kind,file,access)=>f.service.remote.inspect("pc-b",kind,file,access));
+  const request=Object.assign((async function*(){yield input;})(),{headers:{},destroy(){}});
+  const asset=await f.service.assets.upload(request,"video",undefined,(kind,file,access)=>f.service.remote.inspect("pc-b",kind,file,access));
   assert.notEqual(asset.id,assetId);assert.equal(asset.width,512);
-  assert.equal((await fs.readFile((await f.service.assets.file(asset.id)).file)).toString(),"input");
+  assert.deepEqual(await fs.readFile((await f.service.assets.file(asset.id)).file),input);
 });

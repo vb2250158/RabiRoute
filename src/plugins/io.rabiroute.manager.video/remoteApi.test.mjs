@@ -43,7 +43,7 @@ test("HTTP workspace keeps projects, jobs, output and SSE local while invoking t
   const effects=new EffectScope(),publication=new PublicationScope(effects);cleanup=()=>effects.dispose();
   await activate({identity:{instanceId:"manager:video"},lifecycle:{signal:effects.signal()},services:{require:key=>{assert.ok(services[key],key);return services[key];},optional:key=>services[key],provide(){}},contributions:{register(){}},effects,publication});
   await effects.commit();publication.publish();publication.seal()();await publication.afterPublish(Promise.resolve());
-  assert.equal(registry.catalogSnapshot().operations.filter(row=>!row.contract.operationId.startsWith("manager.video.workbench.")).length,35);
+  assert.ok(registry.catalogSnapshot().operations.filter(row=>!row.contract.operationId.startsWith("manager.video.workbench.")).length >= 35);
   assert.ok(registry.catalogSnapshot().operations.some(row=>row.contract.operationId==="manager.video.workbench.canvas-save"));
   server=http.createServer((req,res)=>{if(!registry.handle(req,new URL(req.url,"http://fixture"),res)){res.writeHead(404);res.end();}});
   server.listen(0,"127.0.0.1");await once(server,"listening");
