@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -256,4 +257,93 @@ test("upstream error hides token and private error payload", async t => {
   await value.run();
   assert.equal(value.responses[0].status, 503);
   assert.doesNotMatch(JSON.stringify(value.responses[0].body), /do-not-leak|private content/);
+});
+
+function secondQq(definition: GatewayDefinition, enabled = true): string {
+  const accessToken = randomUUID();
+  definition.napcatInstances!.push({ id: "qq-two", enabled, gatewayPort: 8790,
+    httpUrl: "http://127.0.0.1:3001", accessToken, botUserId: "20002" });
+  return accessToken;
+}
+
+test("a legacy group-file request selects the one enabled QQ and never guesses between enabled accounts", async t => {
+  const singleEnabled = fixture(t);
+  secondQq(singleEnabled.definition, false);
+  await singleEnabled.run();
+  assert.equal(singleEnabled.count(), 1);
+  assert.equal(singleEnabled.responses[0].status, 200);
+  assert.equal(singleEnabled.responses[0].body.data.instanceId, "qq-one");
+
+  const ambiguous = fixture(t);
+  secondQq(ambiguous.definition);
+  await ambiguous.run();
+  assert.equal(ambiguous.count(), 0);
+  assert.equal(ambiguous.responses[0].body.errorCode, "QQ_GROUP_FILES_INSTANCE_AMBIGUOUS");
+});
+
+test("the executable query contract uses the explicit QQ instance and original group-file policy", async t => {
+  for (const remote of [true, false]) {
+    const selected = fixture(t, { remote, query: `routeId=route-one&groupId=${groupId}&instanceId=qq-two&folderId=folder_1` });
+    const accessToken = secondQq(selected.definition);
+    let calls = 0;
+    selected.context.readFiles = async (endpoint, group, folder) => {
+      calls++;
+      assert.deepEqual(endpoint, { httpUrl: "http://127.0.0.1:3001", accessToken });
+      assert.equal(group, groupId);
+      assert.equal(folder, "folder_1");
+      return page;
+    };
+    const definition = createAgentGroupFilesOperation(selected.context);
+    const operation = compileApiOperation(definition);
+    const response = { setHeader() {} } as unknown as http.ServerResponse;
+    const input = await readApiOperationInput(operation, selected.request, new URL(selected.request.url!, "http://localhost:8000"), response);
+    const result = await definition.handler(input);
+    validateApiOperationResult(operation, result);
+    assert.equal(result.status, 200);
+    assert.match(JSON.stringify(result.body), /"instanceId":"qq-two"/);
+    assert.equal(JSON.stringify(result.body).includes(accessToken), false);
+    assert.doesNotMatch(JSON.stringify(result.body), /do-not-leak/);
+    selected.definition.messageAdapterPolicies = { napcat: { readableGroupFileIds: [] } };
+    await selected.run();
+    assert.equal(selected.responses[0].body.errorCode, "QQ_GROUP_FILES_GROUP_NOT_ALLOWED");
+    assert.equal(calls, 1);
+  }
+});
+
+test("explicit disabled, missing and malformed QQ instance requests never probe upstream", async t => {
+  for (const [selection, code] of [["qq-two", "INSTANCE_UNAVAILABLE"], ["missing", "INSTANCE_UNAVAILABLE"],
+    ["", "INVALID_QUERY"], ["qq-one&instanceId=qq-two", "INVALID_QUERY"], ["a".repeat(257), "INVALID_QUERY"]]) {
+    const selected = fixture(t, { query: `routeId=route-one&groupId=${groupId}&instanceId=${selection}` });
+    secondQq(selected.definition, false);
+    await selected.run();
+    assert.equal(selected.count(), 0);
+    assert.equal(selected.responses[0].body.errorCode, `QQ_GROUP_FILES_${code}`);
+  }
+  const duplicate = fixture(t, { query: `routeId=route-one&groupId=${groupId}&instanceId=qq-two` });
+  secondQq(duplicate.definition);
+  secondQq(duplicate.definition, false);
+  await duplicate.run();
+  assert.equal(duplicate.count(), 0);
+  assert.equal(duplicate.responses[0].body.errorCode, "QQ_GROUP_FILES_INSTANCE_UNAVAILABLE");
+});
+
+test("in-flight group metadata stays bound to the selected account and permits unrelated QQ changes", async t => {
+  for (const [variant, status] of [["selected-token", 403], ["selected-bot", 403], ["selected-disabled", 403], ["sibling", 200]] as const) {
+    const selected = fixture(t, { query: `routeId=route-one&groupId=${groupId}&instanceId=qq-two` });
+    secondQq(selected.definition);
+    let called = false;
+    selected.context.readFiles = async () => {
+      called = true;
+      const [other, exact] = selected.definition.napcatInstances!;
+      if (variant === "selected-token") exact.accessToken = randomUUID();
+      if (variant === "selected-bot") exact.botUserId = "20003";
+      if (variant === "selected-disabled") exact.enabled = false;
+      if (variant === "sibling") other.accessToken = randomUUID();
+      return page;
+    };
+    await selected.run();
+    assert.equal(called, true);
+    assert.equal(selected.responses[0].status, status);
+    if (status === 403) assert.equal(selected.responses[0].body.data, undefined);
+  }
 });

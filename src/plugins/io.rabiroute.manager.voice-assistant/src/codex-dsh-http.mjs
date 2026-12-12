@@ -42,7 +42,8 @@ export function normalizeDshCodexQuota(usage) {
 
 export function readDshCodexQuota(account, signal) {
   return withSubscriptionResponse('CODEX', 'https://chatgpt.com/backend-api/wham/usage', account, signal,
-    async response => normalizeDshCodexQuota(await readSubscriptionCatalog(response)), undefined, accountHeaders(account));
+    async response => normalizeDshCodexQuota(await readSubscriptionCatalog(response)), undefined, accountHeaders(account),
+    { useMachineQuotaProxy: true });
 }
 
 export function generateWithDshCodex(account, model, prompt, parts, signal, onPreview, onUsage) {

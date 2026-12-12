@@ -70,17 +70,17 @@ function operations(group: string, prefix: string, definitions: readonly Definit
           }
       : pathTemplate === "/api/agent/qq/diagnostics" && method === "GET"
         ? {
-            requestBody: "无请求体；必须传唯一非空 routeId query。",
-            response: "仅返回所选 Route 的唯一已启用 QQ 实例 ID、WS 连接布尔值与 OneBot online/good 布尔值；探针失败不表示离线。",
-            auth: "可信本机与已认证启用 Agent 权限对等；远端使用原始授权 lease 并在探针前后复验，仍核对精确 Route 和唯一已启用 QQ 实例。",
-            effects: "只读当前 Route 的 WS 状态，并在授权后对其唯一实例发起短时 OneBot GET get_status；不读取消息或写入状态。",
+            requestBody: "无请求体；必须传唯一非空 routeId；instanceId 可选且至多一次。",
+            response: "仅返回所选 Route 的指定 QQ 实例 ID、WS 连接布尔值与 OneBot online/good 布尔值；探针失败不表示离线。",
+            auth: "可信本机与已认证启用 Agent 权限对等；远端使用原始授权 lease 并在探针前后复验，仍核对精确 Route 和所选启用 QQ 实例；有多个启用实例时必须指定 instanceId。",
+            effects: "只读当前 Route 的 WS 状态，并在授权后对所选实例发起短时 OneBot GET get_status；不读取消息或写入状态。",
             retry: "只读无幂等键；探针不可用时显示未知，不自动切换 Route 或实例。", mutating: false, idempotencyRequired: false
           }
       : pathTemplate === "/api/agent/qq/group-files" && method === "GET"
          ? {
-             requestBody: "无请求体；必须传唯一非空 routeId、groupId，folderId 可选且至多一次。",
+             requestBody: "无请求体；必须传唯一非空 routeId、groupId，folderId 与 instanceId 可选且各至多一次。",
              response: "返回选定群的有界文件/文件夹元数据；completenessUnknown 与 potentiallyTruncated 表示不可据此证明文件不存在。",
-             auth: "可信本机与已认证启用 Agent 权限对等；核对精确 Route 与唯一 QQ 实例。readableGroupFileIds 未设置时允许读取；显式列表只允许所列精确群 ID，空列表禁用群文件读取。",
+             auth: "可信本机与已认证启用 Agent 权限对等；核对精确 Route 与所选启用的 QQ 实例；有多个启用实例时必须指定 instanceId。readableGroupFileIds 未设置时允许读取；显式列表只允许所列精确群 ID，空列表禁用群文件读取。",
              effects: "只读所选 QQ 实例的 get_group_root_files 或 get_group_files_by_folder；不下载、不发送文件。",
              retry: "只读无幂等键；结果不完整时不据此去重，授权或实例不可用时不跨 Route 回退。", mutating: false, idempotencyRequired: false
            }
@@ -146,8 +146,8 @@ const catalog: readonly AgentApiOperation[] = Object.freeze([
     ["PUT", "/api/agent/uploads/:uploadId", "上传当前远端 Agent 的上传文件，不自动外发"],
     ["GET", "/api/agent/uploads/:uploadId", "核对当前远端 Agent 的文件上传回执"],
     ["GET", "/api/agent/help", "按 operationId、方法或路径查询当前接口帮助", "operationId path method"],
-    ["GET", "/api/agent/qq/diagnostics", "查询唯一已启用 QQ 实例的脱敏只读诊断", "routeId"],
-    ["GET", "/api/agent/qq/group-files", "读取精确群的有界 QQ 文件元数据", "routeId groupId folderId"],
+    ["GET", "/api/agent/qq/diagnostics", "查询选定 QQ 实例的脱敏只读诊断", "routeId instanceId", "routeId"],
+    ["GET", "/api/agent/qq/group-files", "读取精确群的有界 QQ 文件元数据", "routeId groupId folderId instanceId", "routeId groupId"],
     ["GET", "/api/agent/qq/stickers", "读取所选 QQ 账号的收藏表情 ID 和描述", "routeId instanceId count", "routeId"],
     ["GET", "/api/agent/qq/stickers/:stickerId/preview", "预览所选 QQ 账号的收藏表情", "routeId instanceId", "routeId"],
     ["GET", "/api/agent/qq/history", "鉴权连接读取选定 QQ 会话历史分页", "routeId kind target cursor limit"],
