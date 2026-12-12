@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from "vue";
 import { translateText as t, useI18n } from "../../../../../ribiwebgui/src/i18n/index";
+import { previewAccessDenied, readPersistentPreview, writePersistentPreview } from "../../../../../ribiwebgui/src/readPreviewCache";
 import UsageTrendChart from "./UsageTrendChart.vue";
 import { createModelUsageReader, uniqueModelCalls, type ModelUsageResult } from "../model-service-usage";
 import {
-  addCounts, downloadUsageCsv, emptyCounts, rangeLength, readDevices, readSnapshot, shiftDay, uncachedInput,
+  addCounts, downloadUsageCsv, emptyCounts, rangeLength, readDevices, readSnapshot, shiftDay, uncachedInput, UsageRequestError,
   type Counts, type DateRange, type UsageDevice, type UsageRow, type UsageSnapshot
 } from "../usage-client";
 
@@ -32,14 +33,15 @@ const agentFilter = ref("");
 const modelFilter = ref("");
 const chosenDay = ref("");
 const page = ref(1);
-const results = ref<DeviceResult[]>([]);
+const usagePreviewKey = () => ["agent-usage", timeZone, range.value.from, range.value.to];
+const results = ref<DeviceResult[]>(readPersistentPreview<DeviceResult[]>(usagePreviewKey()) ?? []);
 const loading = ref(false);
 const directoryError = ref(false);
 const dateError = ref(false);
 const coverageOpen = ref(false);
 const pageSize = 15;
 let request: AbortController | undefined;
-let timer: ReturnType<typeof setTimeout> | undefined;
+let active = false;
 
 const deviceTitle = (device: UsageDevice) => device.name || device.hostname || (device.local ? t("本机") : device.instanceId || device.id);
 const labelModel = (model: string) => model || t("模型未记录");
@@ -94,7 +96,7 @@ const pageCount = computed(() => Math.max(1, Math.ceil(detailRows.value.length /
 const visibleRows = computed(() => detailRows.value.slice((page.value - 1) * pageSize, page.value * pageSize));
 const successful = computed(() => results.value.filter(result => result.snapshot?.indexedAt ||
   result.modelUsage?.state === "ready" || result.modelUsage?.rows.length).length);
-const collecting = computed(() => loading.value || results.value.some(result => result.state === "collecting" || result.snapshot?.refreshing));
+const collecting = computed(() => loading.value && !successful.value);
 const hasGaps = computed(() => directoryError.value || results.value.some(result =>
   ["offline", "unsupported", "uninstalled", "unavailable"].includes(result.state) ||
   (result.modelUsage && (result.modelUsage.state !== "ready" || result.modelUsage.unreported > 0)) ||
@@ -109,78 +111,68 @@ const statusText = (status: string) => ({
 watch([deviceFilter, agentFilter, modelFilter, chosenDay, range], () => { page.value = 1; });
 watch(pageCount, count => { page.value = Math.min(page.value, count); });
 
-function clearRequest() {
+async function refresh(force = false) {
   request?.abort();
-  if (timer) clearTimeout(timer);
-  timer = undefined;
-}
-
-async function refresh(readDirectory = true, force = false) {
-  clearRequest();
   calendarToday.value = calendar.format(new Date());
   const current = new AbortController();
   request = current;
   const signal = current.signal;
-  if (readDirectory && (!results.value.length || force)) loading.value = true;
+  const selectedRange = range.value;
+  const previewKey = usagePreviewKey();
+  loading.value = true;
   try {
     let devices = results.value.map(result => result.device);
-    if (readDirectory) {
-      try {
-        const directory = await readDevices(signal);
-        if (signal.aborted) return;
-        devices = directory.computers;
-        directoryError.value = Boolean(directory.sourceErrors?.length);
-      } catch {
-        if (signal.aborted) return;
-        directoryError.value = true;
-        if (!devices.length) devices = [{ id: "local", instanceId: "local", local: true, status: "online", kind: "host" }];
+    try {
+      const directory = await readDevices(signal);
+      if (signal.aborted) return;
+      devices = directory.computers;
+      directoryError.value = Boolean(directory.sourceErrors?.length);
+    } catch (error) {
+      if (signal.aborted) return;
+      directoryError.value = true;
+      if (error instanceof UsageRequestError && previewAccessDenied(error.status)) {
+        results.value = [];
+        writePersistentPreview(previewKey, undefined);
+        return;
       }
+      if (!devices.length) devices = [{ id: "local", instanceId: "local", local: true, status: "online", kind: "host" }];
     }
     if (signal.aborted) return;
-    const previous = new Map(results.value.map(result => [result.device.id, result]));
+    const deviceKey = (device: UsageDevice) => JSON.stringify([device.id, device.instanceId, device.ownerDeviceId]);
+    const previous = new Map(results.value.map(result => [deviceKey(result.device), result]));
     results.value = devices.map(device => {
-      const saved = previous.get(device.id);
+      const saved = previous.get(deviceKey(device));
       if (device.status === "offline") return { device, state: "offline", snapshot: saved?.snapshot, modelUsage: saved?.modelUsage };
       if (device.kind === "node") return { device, state: "unsupported" };
       return { device, state: "collecting", snapshot: saved?.snapshot, modelUsage: saved?.modelUsage };
     });
-    const indices = results.value.map((_, index) => index).filter(index => {
-      const result = results.value[index];
-      if (result.state !== "collecting") return false;
-      if (readDirectory) return true;
-      const prior = previous.get(result.device.id);
-      if (prior?.state === "ready" && !prior.snapshot?.refreshing) {
-        results.value[index] = prior;
-        return false;
-      }
-      if (prior?.state === "uninstalled" || prior?.state === "unavailable") {
-        results.value[index] = prior;
-        return false;
-      }
-      return true;
-    });
+    const indices = results.value.flatMap((result, index) => result.state === "collecting" ? [index] : []);
     await Promise.all(Array.from({ length: Math.min(4, indices.length) }, async () => {
       for (let index = indices.shift(); index !== undefined && !signal.aborted; index = indices.shift()) {
         const device = devices[index];
-        const recheck = force || previous.get(device.id)?.state === "offline";
-        const agentRead = readSnapshot(device, range.value, timeZone, signal, recheck).then(reply => {
+        const prior = previous.get(deviceKey(device));
+        const recheck = force || prior?.state === "offline";
+        const agentRead = readSnapshot(device, selectedRange, timeZone, signal, recheck).then(reply => {
           if (signal.aborted) return;
           results.value[index] = {
             ...results.value[index], state: reply.state,
-            snapshot: reply.snapshot?.indexedAt ? reply.snapshot : previous.get(device.id)?.snapshot
+            snapshot: reply.snapshot?.indexedAt ? reply.snapshot : reply.discardPreview ? undefined : prior?.snapshot
           };
         });
-        const modelRead = readDirectory || !previous.get(device.id)?.modelUsage
-          ? readModelUsage(device, range.value, timeZone, signal, recheck).then(modelUsage => {
-            if (!signal.aborted) results.value[index] = { ...results.value[index], modelUsage };
-          }) : undefined;
+        const modelRead = readModelUsage(device, selectedRange, timeZone, signal, recheck).then(modelUsage => {
+          if (signal.aborted) return;
+          const saved = prior?.modelUsage;
+          if (saved && modelUsage.state === "unavailable" && !modelUsage.accessDenied && !modelUsage.rows.length) {
+            modelUsage = { ...saved, state: "unavailable" };
+          }
+          results.value[index] = { ...results.value[index], modelUsage };
+        });
         await Promise.all([agentRead, modelRead]);
       }
     }));
     if (!signal.aborted) {
-      const inProgress = results.value.some(result => result.state === "collecting" || result.snapshot?.refreshing);
-      const recent = range.value.to >= shiftDay(calendarToday.value, -3);
-      timer = setTimeout(() => void refresh(!inProgress), inProgress ? 2500 : recent ? 60000 : 300000);
+      const saved = results.value.filter(result => result.snapshot?.indexedAt || result.modelUsage?.rows.length);
+      writePersistentPreview(previewKey, saved.length ? saved : undefined);
     }
   } finally {
     if (!signal.aborted) loading.value = false;
@@ -192,12 +184,12 @@ function applyRange() {
   dateError.value = !rangeLength(next);
   if (dateError.value) return;
   if (next.from !== range.value.from || next.to !== range.value.to) {
-    results.value = results.value.map(({ device, state }) => ({ device, state }));
+    range.value = next;
+    results.value = readPersistentPreview<DeviceResult[]>(usagePreviewKey()) ?? [];
     chosenDay.value = "";
     agentFilter.value = "";
     modelFilter.value = "";
   }
-  range.value = next;
   void refresh();
 }
 
@@ -215,10 +207,28 @@ function exportCsv() {
   downloadUsageCsv(dayFiltered.value, "rabi-usage-" + range.value.from + "-" + range.value.to + ".csv");
 }
 
-onMounted(() => { if (!request) void refresh(); });
-onActivated(() => { if (!request || request.signal.aborted) void refresh(); });
-onDeactivated(clearRequest);
-onBeforeUnmount(clearRequest);
+function refreshWhenVisible() {
+  if (active && !document.hidden && !loading.value) void refresh();
+}
+
+function activate() {
+  if (active) return;
+  active = true;
+  document.addEventListener("visibilitychange", refreshWhenVisible);
+  refreshWhenVisible();
+}
+
+function deactivate() {
+  active = false;
+  document.removeEventListener("visibilitychange", refreshWhenVisible);
+  request?.abort();
+  loading.value = false;
+}
+
+onMounted(activate);
+onActivated(activate);
+onDeactivated(deactivate);
+onBeforeUnmount(deactivate);
 </script>
 
 <template>
@@ -231,8 +241,8 @@ onBeforeUnmount(clearRequest);
         <div class="date-presets">
           <v-btn variant="tonal" size="small" @click="preset(7)">{{ t("近 7 天") }}</v-btn>
           <v-btn variant="tonal" size="small" @click="preset(30)">{{ t("近 30 天") }}</v-btn>
-          <v-btn icon="mdi-refresh" size="small" variant="text" :loading="loading"
-            :aria-label="t('刷新用量')" :title="t('刷新用量')" @click="refresh(true, true)" />
+          <v-btn icon="mdi-refresh" size="small" variant="text" :loading="collecting"
+            :aria-label="t('刷新用量')" :title="t('刷新用量')" @click="refresh(true)" />
         </div>
       </form>
       <p v-if="dateError" role="alert" class="usage-note">{{ t("最多查询 90 天，请检查起止日期。") }}</p>
@@ -246,7 +256,6 @@ onBeforeUnmount(clearRequest);
       </div>
       <div class="filter-footer">
         <span>{{ timeZone }}</span>
-        <span v-if="range.to >= calendarToday">{{ t("今天的数据持续更新") }}</span>
       </div>
     </section>
 

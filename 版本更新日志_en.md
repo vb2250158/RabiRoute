@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.209 - 2026-12-12
 
+- Agent Usage Statistics (io.rabiroute.manager.agent-usage 0.1.7) shows cached totals on entry and updates each computer as collection completes. Revoked access clears the affected preview. Older computers retain their existing query path.
+
 - Log Diagnostics 0.1.23 immediately displays the last first page of delivery records for the selected computer and status, then refreshes it in the background. Reconnecting preserves expanded history, and details and action receipts are still read live.
 
 - Message Services lists local endpoints independently of the selected role. Link existing endpoints in role settings and browse history by QQ account. History reads request a refresh if an endpoint is removed or its storage ownership changes. Existing endpoint configurations are preserved. Updates Persona to 0.1.139, Message Connectors to 0.1.43, and NapCat to 0.1.37.

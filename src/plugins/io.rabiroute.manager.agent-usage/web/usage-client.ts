@@ -1,4 +1,5 @@
 import { peerManagerPath } from "../../../../ribiwebgui/src/peerManagerTarget";
+import { previewAccessDenied } from "../../../../ribiwebgui/src/readPreviewCache";
 
 export const DAY_MS = 86400000;
 export type Counts = { input: number; cached: number; output: number; cacheWrite: number; requests: number; unknownCacheInput?: number };
@@ -16,7 +17,7 @@ export type UsageDevice = {
 };
 export type DateRange = { from: string; to: string };
 
-class UsageRequestError extends Error {
+export class UsageRequestError extends Error {
   constructor(public status: number) { super(`Usage HTTP ${status}`); }
 }
 
@@ -36,14 +37,19 @@ export async function readSnapshot(device: UsageDevice, range: DateRange, timeZo
   const query = new URLSearchParams({ ...range, timeZone });
   const path = peerManagerPath(device.ownerDeviceId || "", `/api/agent-usage/snapshot?${query}`);
   try {
-    const snapshot = await read<UsageSnapshot>(refresh ? `${path}&refresh=1` : path, signal).catch(error => {
-      if (refresh && error instanceof UsageRequestError && error.status === 400) return read<UsageSnapshot>(path, signal);
+    const requested = refresh ? `${path}&refresh=1` : path;
+    const snapshot = await read<UsageSnapshot>(`${requested}&wait=1`, signal).catch(error => {
+      if (error instanceof UsageRequestError && error.status === 400) return read<UsageSnapshot>(requested, signal).catch(cause => {
+        if (refresh && cause instanceof UsageRequestError && cause.status === 400) return read<UsageSnapshot>(path, signal);
+        throw cause;
+      });
       throw error;
     });
     if (!Array.isArray(snapshot.rows) || !Array.isArray(snapshot.sources)) throw new Error("Invalid usage snapshot");
     return { snapshot, state: snapshot.state } as const;
   } catch (error) {
-    return { snapshot: undefined, state: error instanceof UsageRequestError && error.status === 404 ? "uninstalled" : "unavailable" } as const;
+    const status = error instanceof UsageRequestError ? error.status : undefined;
+    return { snapshot: undefined, state: status === 404 ? "uninstalled" : "unavailable", discardPreview: previewAccessDenied(status) } as const;
   }
 }
 

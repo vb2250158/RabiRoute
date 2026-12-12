@@ -12,7 +12,7 @@ const envelope = {
 export function usageOperation(owner) {
   return {
     contract: {
-      operationId: "manager.agent-usage.snapshot.read", contractVersion: "1.0.0",
+      operationId: "manager.agent-usage.snapshot.read", contractVersion: "1.1.0",
       method: "GET", pathTemplate: "/api/agent-usage/snapshot", exposure: "public", transport: "http",
       description: "Read this computer's Agent token totals by local calendar day, Agent and model.",
       request: {
@@ -20,12 +20,12 @@ export function usageOperation(owner) {
         path: { type: "object", additionalProperties: false },
         query: {
           type: "object", required: ["from", "to", "timeZone"], additionalProperties: false,
-          properties: { from: { ...string, pattern: "^\\d{4}-\\d{2}-\\d{2}$" }, to: { ...string, pattern: "^\\d{4}-\\d{2}-\\d{2}$" }, timeZone: { ...string, minLength: 1, maxLength: 80 }, refresh: { ...string, enum: ["1"] } }
+          properties: { from: { ...string, pattern: "^\\d{4}-\\d{2}-\\d{2}$" }, to: { ...string, pattern: "^\\d{4}-\\d{2}-\\d{2}$" }, timeZone: { ...string, minLength: 1, maxLength: 80 }, refresh: { ...string, enum: ["1"] }, wait: { ...string, enum: ["1"] } }
         }
       },
       responses: { "200": envelope, "400": envelope },
       effects: { mode: "read", description: "Reads a local derived snapshot and schedules a bounded refresh of supported Agent logs. Exposes only daily aggregates and coverage through existing Manager connection authorization." },
-      recovery: { strategy: "repeatable-read", description: "For collecting snapshots, read the same computer and date range again. Offline or missing sources report coverage independently." },
+      recovery: { strategy: "repeatable-read", description: "Request wait=1 to return when the range's worker job settles. Without wait, read the available snapshot immediately. Offline or missing sources report coverage independently." },
       validators: [{ id: "agent-usage.date-range", description: "Inclusive calendar dates, recognized IANA time zone and up to 90 days." }]
     },
     discovery: {
@@ -33,11 +33,13 @@ export function usageOperation(owner) {
       category: { id: "agent-usage", title: "用量统计" },
       tags: ["token", "usage", "用量", "模型", "Agent"]
     },
-    handler: ({ query }) => {
+    handler: async ({ query, signal }) => {
       const range = parseUsageRange(query);
       const headers = { "cache-control": "private, no-store" };
       if (!range) return { status: 400, headers, body: { code: -1, message: "INVALID_USAGE_RANGE" } };
-      return { status: 200, headers, body: { code: 0, data: owner.read(range, query.refresh === "1") } };
+      const refresh = query.refresh === "1";
+      const data = query.wait === "1" ? await owner.readSettled(range, refresh, signal) : owner.read(range, refresh);
+      return { status: 200, headers, body: { code: 0, data } };
     }
   };
 }

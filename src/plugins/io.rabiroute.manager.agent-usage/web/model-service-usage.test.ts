@@ -70,6 +70,6 @@ test("reuses completed days, refreshes recent receipts, and isolates a different
   await read({ ...device, id: "new-computer", ownerDeviceId: "peer" }, historic, "UTC", signal);
   assert.equal(requests, 3);
   allow = false;
-  assert.deepEqual(await read(device, historic, "UTC", signal, true), { rows: [], unreported: 0, state: "unavailable" });
+  assert.deepEqual(await read(device, historic, "UTC", signal, true), { rows: [], unreported: 0, state: "unavailable", accessDenied: true });
   assert.equal((await read(device, historic, "UTC", signal)).rows.length, 0);
 });

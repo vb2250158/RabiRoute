@@ -20,6 +20,7 @@ export type ModelUsageResult = {
   rows: ModelCallRow[];
   unreported: number;
   state: "ready" | "partial" | "unavailable" | "uninstalled";
+  accessDenied?: boolean;
 };
 type ModelUsageDay = Pick<ModelUsageResult, "rows" | "unreported"> & { pending: boolean };
 type ModelUsagePage = { days: Map<string, ModelUsageDay>; state: ModelUsageResult["state"]; accessDenied?: boolean };
@@ -117,7 +118,7 @@ export function createModelUsageReader(now = Date.now) {
       : { days: new Map(), state: "ready" };
     if (result.accessDenied) {
       cache.delete(key);
-      return { rows: [], unreported: 0, state: "unavailable" };
+      return { rows: [], unreported: 0, state: "unavailable", accessDenied: true };
     }
     if (!signal.aborted && result.state === "ready" && stale.length) {
       for (const day of days) {

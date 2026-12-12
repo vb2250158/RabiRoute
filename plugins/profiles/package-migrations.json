@@ -2,6 +2,13 @@
   "schemaVersion": 1,
   "packages": [
     {
+      "packageId": "io.rabiroute.manager.agent-usage",
+      "fromVersions": [
+        "0.1.6"
+      ],
+      "toVersion": "0.1.7"
+    },
+    {
       "packageId": "io.rabiroute.agent.antigravity",
       "fromVersions": [
         "0.1.1",
