@@ -83,8 +83,9 @@ const directorySaving = ref(false);
 const directoryLocalOnly = ref(false);
 const directoryError = ref("");
 const directorySaved = ref(false);
-let managerEvents: EventSource | null = null;
-let loadVersion = 0;
+let snapshotRead: AbortController | undefined;
+let queuedSnapshot: { promise: Promise<void>; resolve(): void; reject(error: unknown): void } | undefined;
+let snapshotRevision = 0;
 
 const copy = computed(() => isEnglish.value ? {
   refresh: "Refresh",
@@ -468,18 +469,30 @@ function modelActionDisabled(model: SpeechManagedModel): boolean {
 }
 
 async function loadSnapshot(): Promise<void> {
-  const version = ++loadVersion;
+  if (!needsLocalSpeech.value) return;
+  if (snapshotRead) {
+    if (!queuedSnapshot) {
+      let resolve!: () => void;
+      let reject!: (error: unknown) => void;
+      const promise = new Promise<void>((done, failed) => { resolve = done; reject = failed; });
+      queuedSnapshot = { promise, resolve, reject };
+    }
+    return queuedSnapshot.promise;
+  }
+  const controller = new AbortController();
+  snapshotRead = controller;
+  const revision = snapshotRevision;
   loading.value = true;
   actionError.value = "";
   try {
-    const next = await speechModelManagementClient.snapshot();
-    if (version === loadVersion) {
+    const next = await speechModelManagementClient.snapshot(controller.signal);
+    if (!controller.signal.aborted && revision === snapshotRevision) {
       snapshot.value = next;
       speechPreview.value = next.models.filter(model => model.downloaded).map(({ lastError: _lastError, ...model }) => model);
       writePersistentPreview(speechPreviewKey, speechPreview.value);
     }
   } catch (error) {
-    if (version === loadVersion) {
+    if (!controller.signal.aborted && revision === snapshotRevision) {
       if (error instanceof SpeechModelManagementRequestError && previewAccessDenied(error.status)) {
         snapshot.value = undefined;
         speechPreview.value = undefined;
@@ -488,14 +501,26 @@ async function loadSnapshot(): Promise<void> {
       actionError.value = userFacingError(error);
     }
   } finally {
-    if (version === loadVersion) loading.value = false;
+    if (snapshotRead === controller) {
+      snapshotRead = undefined;
+      const queued = queuedSnapshot;
+      queuedSnapshot = undefined;
+      if (queued && needsLocalSpeech.value) {
+        void loadSnapshot().then(queued.resolve, queued.reject);
+      } else {
+        loading.value = false;
+        queued?.resolve();
+      }
+    }
   }
 }
 
 async function installRuntime(): Promise<void> {
   actionError.value = "";
   try {
-    snapshot.value = await speechModelManagementClient.installRuntime();
+    const next = await speechModelManagementClient.installRuntime();
+    snapshotRevision++;
+    snapshot.value = next;
   } catch (error) {
     actionError.value = userFacingError(error);
   }
@@ -506,7 +531,9 @@ async function installModel(model: SpeechManagedModel): Promise<void> {
   startingModel.value = true;
   actionError.value = "";
   try {
-    snapshot.value = await speechModelManagementClient.installModel(model.alias);
+    const next = await speechModelManagementClient.installModel(model.alias);
+    snapshotRevision++;
+    snapshot.value = next;
   } catch (error) {
     actionError.value = userFacingError(error);
   } finally {
@@ -514,21 +541,36 @@ async function installModel(model: SpeechManagedModel): Promise<void> {
   }
 }
 
-function connectEvents(): void {
-  managerEvents = managerEventSource("/api/events");
-  managerEvents.addEventListener("ready", () => void loadSnapshot());
+function connectEvents() {
+  const managerEvents = managerEventSource("/api/events");
+  let connected = false;
+  managerEvents.addEventListener("ready", () => {
+    if (connected) void loadSnapshot();
+    connected = true;
+  });
   managerEvents.addEventListener("speech_model_management_changed", () => void loadSnapshot());
+  return managerEvents;
 }
 
+const needsLocalSpeech = computed(() => settings.value || (!deviceId.value && !apiManagement.value && !callsOpen.value && isSpeechCategory.value));
+function refreshModelPage() {
+  if (needsLocalSpeech.value) void loadSnapshot();
+}
+onMounted(() => window.addEventListener(pageRefreshEvent, refreshModelPage));
+onBeforeUnmount(() => window.removeEventListener(pageRefreshEvent, refreshModelPage));
 watch(settings, enabled => { if (enabled) void loadDirectorySettings(); }, { immediate: true });
-watch(() => settings.value || (!deviceId.value && !apiManagement.value && !callsOpen.value && isSpeechCategory.value), (needsSpeech, _previous, cleanup) => {
+watch(needsLocalSpeech, (needsSpeech, _previous, cleanup) => {
   if (!needsSpeech) return;
+  const events = connectEvents();
   void loadSnapshot();
-  connectEvents();
   cleanup(() => {
-    managerEvents?.close();
-    managerEvents = null;
-    loadVersion++;
+    events.close();
+    const wasReading = snapshotRead;
+    snapshotRead = undefined;
+    wasReading?.abort();
+    queuedSnapshot?.resolve();
+    queuedSnapshot = undefined;
+    loading.value = false;
   });
 }, { immediate: true });
 </script>

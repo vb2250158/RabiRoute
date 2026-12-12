@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.211 - 2026-12-13
 
+- The local speech catalog (io.rabiroute.manager.core 0.1.171) merges overlapping refreshes, cancels reads when leaving the page, and keeps the latest installation result.
+
 - The local WebGUI gives the LAN redirect check one second. The current page opens after a timeout, and late responses leave it in place.
 
 - Model Services (io.rabiroute.manager.core 0.1.170) shows the cached remote model catalog after verifying the computer and connection, then refreshes in the background. Older nodes keep using live reads.
