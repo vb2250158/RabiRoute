@@ -33,6 +33,6 @@ onScopeDispose(() => observer?.disconnect());
 </template>
 
 <style scoped>
-.control-type-line { display: flex; gap: 8px; min-width: 0; overflow: hidden; color: var(--rr-text-muted, var(--rr-text)); font-size: 12px; }
+.control-type-line { display: flex; gap: 8px; min-width: 0; overflow: hidden; color: var(--rr-muted); font-size: 12px; }
 .control-type { display: inline-flex; align-items: center; flex: none; gap: 4px; white-space: nowrap; }
 </style>

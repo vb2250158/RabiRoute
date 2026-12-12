@@ -197,7 +197,7 @@ onScopeDispose(() => controller.abort());
 .instruction-catalog { display: grid; gap: 16px; }
 .instruction-filters { display: grid; grid-template-columns: minmax(12rem, 20rem) minmax(12rem, 1fr) auto; align-items: center; gap: 12px; }
 .instruction-columns { display: grid; grid-template-columns: minmax(12rem, 22%) minmax(0, 1fr); align-items: start; gap: 16px; }
-nav { max-height: 70dvh; overflow: auto; background: var(--rr-surface); border: 1px solid var(--rr-divider); border-radius: 8px; }
+nav { max-height: 70dvh; overflow: auto; background: var(--rr-surface); border: 1px solid var(--rr-border-soft); border-radius: 8px; }
 h2 { font-size: 1rem; margin-block: 6px; }
 nav h2 { padding-inline: 16px; margin-block-start: 12px; }
 .instruction-detail { display: grid; gap: 16px; }
@@ -206,12 +206,12 @@ nav h2 { padding-inline: 16px; margin-block-start: 12px; }
 .instruction-variant { flex: 0 1 12rem; min-width: 9rem; }
 .instruction-purpose p { margin-top: 5px; line-height: 1.6; }
 .instruction-reference { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); align-items: start; gap: 12px; }
-.instruction-reference > section { min-width: 0; border: 1px solid var(--rr-divider); border-radius: 8px; padding: 12px 14px 4px; }
+.instruction-reference > section { min-width: 0; border: 1px solid var(--rr-border-soft); border-radius: 8px; padding: 12px 14px 4px; }
 .instruction-detail h3 { font-size: .95rem; margin-bottom: 2px; }
 .instruction-detail h3 .v-icon { margin-inline-end: 3px; color: rgb(var(--v-theme-primary)); }
-.instruction-context { color: var(--rr-text-muted, var(--rr-text)); font-size: .85rem; }
+.instruction-context { color: var(--rr-muted); font-size: .85rem; }
 .instruction-reference > section > .instruction-context { padding-block: 10px; }
-.instruction-try { border-top: 1px solid var(--rr-divider); padding-top: 12px; }
+.instruction-try { border-top: 1px solid var(--rr-border-soft); padding-top: 12px; }
 .instruction-try summary { cursor: pointer; font-weight: 600; }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 18rem; overflow: auto; margin-block-start: 8px; }
 img { display: block; max-width: 100%; max-height: 55dvh; }

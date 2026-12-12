@@ -28,6 +28,8 @@
   --rr-duration-slow: 320ms;
   --rr-motion-distance: 6px;
   --rr-motion-scale: .96;
+  --rr-duration-pulse: 2.8s;
+  --rr-duration-shimmer: 1.4s;
 
   --rr-sidebar-width: 264px;
 

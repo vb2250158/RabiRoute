@@ -305,7 +305,7 @@ onBeforeUnmount(() => {
 .role-chat-messages { display: flex; flex-direction: column; gap: 12px; min-height: 0; overflow: auto; padding: 16px; }
 .role-chat-message { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .role-chat-message.is-mine { align-items: flex-end; }
-.role-chat-message time { font-size: 12px; color: var(--rr-text-muted); }
+.role-chat-message time { font-size: 12px; color: var(--rr-muted); }
 .role-chat-bubble { max-width: min(560px, 90%); padding: 8px 12px; border: 1px solid var(--rr-border); border-radius: 10px; background: var(--rr-surface); }
 .is-mine .role-chat-bubble { background: rgba(var(--v-theme-primary), 0.11); }
 .role-chat-text { white-space: pre-wrap; overflow-wrap: anywhere; }

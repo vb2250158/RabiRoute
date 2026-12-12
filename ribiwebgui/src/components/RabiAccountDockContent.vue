@@ -509,7 +509,7 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 .rabi-account-name { font-size: 13px; font-weight: 600; }
-.rabi-account-chevron { margin-inline-start: auto; color: var(--rr-muted); transition: transform 160ms ease; }
+.rabi-account-chevron { margin-inline-start: auto; color: var(--rr-muted); transition: transform var(--rr-duration-base) var(--rr-ease-out); }
 .rabi-account-trigger.is-open .rabi-account-chevron { transform: rotate(180deg); }
 :global(.rabi-account-popover.v-overlay__content > .rabi-account-menu.v-list) {
   width: min(232px, calc(100vw - 32px));
@@ -583,7 +583,7 @@ onBeforeUnmount(() => {
   cursor: pointer;
   color: rgb(var(--v-theme-on-surface));
   background: rgba(var(--v-theme-secondary), 0.16);
-  transition: box-shadow 0.18s ease;
+  transition: box-shadow var(--rr-duration-base) var(--rr-ease-out);
 }
 .rabi-profile-avatar:hover:not(:disabled),
 .rabi-profile-avatar:focus-visible:not(:disabled) { box-shadow: 0 0 0 4px rgba(var(--v-theme-primary), 0.18); }
@@ -602,14 +602,11 @@ onBeforeUnmount(() => {
   color: #fff;
   font-size: 11px;
   opacity: 0;
-  transition: opacity 0.18s ease;
+  transition: opacity var(--rr-duration-base) var(--rr-ease-out);
 }
 .rabi-profile-avatar:hover:not(:disabled) .rabi-profile-mask,
 .rabi-profile-avatar:focus-visible .rabi-profile-mask { opacity: 1; }
 .rabi-profile-spinner { position: absolute; color: #fff; }
 .rabi-profile-avatar-copy { min-width: 0; flex: 1; }
 .rabi-profile-file { display: none; }
-@media (prefers-reduced-motion: reduce) {
-  .rabi-account-chevron, .rabi-profile-avatar, .rabi-profile-mask { transition: none; }
-}
 </style>

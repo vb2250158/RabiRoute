@@ -244,7 +244,7 @@
   border-radius: 50%;
   background: var(--rr-success-text);
   opacity: 0;
-  animation: rr-connection-pulse 2.8s var(--rr-ease-out) infinite;
+  animation: rr-connection-pulse var(--rr-duration-pulse) var(--rr-ease-out) infinite;
 }
 
 @keyframes rr-connection-pulse {

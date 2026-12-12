@@ -44,13 +44,13 @@ const nested = computed(() => {
 
 <style scoped>
 .instruction-field { padding-block: 10px; min-width: 0; overflow-wrap: anywhere; }
-.instruction-field + .instruction-field { border-top: 1px solid var(--rr-divider); }
+.instruction-field + .instruction-field { border-top: 1px solid var(--rr-border-soft); }
 .field-identity, .field-constraints { display: flex; align-items: baseline; gap: 4px 10px; flex-wrap: wrap; }
 .field-identity > code { font-weight: 600; font-size: .9rem; }
-.field-type, .field-presence, .field-constraints { color: var(--rr-text-muted, var(--rr-text)); font-size: .76rem; }
+.field-type, .field-presence, .field-constraints { color: var(--rr-muted); font-size: .76rem; }
 .field-presence.required { color: rgb(var(--v-theme-primary)); font-weight: 600; }
 p { margin-top: 4px; font-size: .82rem; line-height: 1.5; }
 .field-nested { margin-top: 5px; }
 .field-nested summary { cursor: pointer; font-size: .82rem; }
-.field-variant { border-inline-start: 1px solid var(--rr-divider); margin-inline-start: 4px; padding-inline-start: 12px; }
+.field-variant { border-inline-start: 1px solid var(--rr-border-soft); margin-inline-start: 4px; padding-inline-start: 12px; }
 </style>

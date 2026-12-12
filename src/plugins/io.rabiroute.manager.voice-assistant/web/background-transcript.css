@@ -51,7 +51,7 @@
   border: 1px solid var(--rr-border, var(--va-line));
   border-radius: var(--rr-radius-l, 12px);
   background: var(--rr-surface, var(--va-surface));
-  box-shadow: var(--rr-panel-shadow, 0 8px 24px rgb(0 0 0 / 16%));
+  box-shadow: var(--rr-shadow-menu);
 }
 .va-transcript-sheet h2 { margin: 0 0 6px; font-size: 14px; }
 .va-transcript-sheet p { margin: 6px 0 0; color: var(--rr-muted, var(--va-muted)); }

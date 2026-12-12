@@ -202,7 +202,7 @@
   inset: 0;
   background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--rr-text) 6%, transparent), transparent);
   transform: translateX(-100%);
-  animation: rr-shimmer 1.4s var(--rr-ease-in-out) infinite;
+  animation: rr-shimmer var(--rr-duration-shimmer) var(--rr-ease-in-out) infinite;
 }
 
 .rr-skeleton__block--title { height: 44px; max-width: 420px; }

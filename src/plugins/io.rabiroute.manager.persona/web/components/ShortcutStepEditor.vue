@@ -119,6 +119,6 @@ function patchCompletion(field: keyof Condition, value: string) {
 
 <style scoped>
 .step-editor { display: grid; gap: 10px; margin-block-end: 14px; }
-.step-editor-row { padding: 8px 12px; border: 1px solid var(--rr-divider); border-radius: 7px; }
+.step-editor-row { padding: 8px 12px; border: 1px solid var(--rr-border-soft); border-radius: 7px; }
 .step-fields { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr)); }
 </style>

@@ -899,8 +899,8 @@ onBeforeUnmount(() => { titleRequest.abort(); window.removeEventListener(pageRef
 .device-history-steps { margin-bottom: 12px; }
 .device-history-ruler {
   margin-bottom: 8px;
-  --timeline-border: var(--rr-divider);
-  --timeline-lane-divider: var(--rr-divider);
+  --timeline-border: var(--rr-border-soft);
+  --timeline-lane-divider: var(--rr-border-soft);
   --timeline-shadow: var(--rr-shadow-card);
   --timeline-focus: rgb(var(--v-theme-on-surface));
   --timeline-playhead: rgb(var(--v-theme-on-surface));

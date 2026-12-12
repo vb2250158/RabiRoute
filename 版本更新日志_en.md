@@ -6,6 +6,12 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## Unreleased
+
+- The WebGUI removes 113 unreferenced documentation-page rules from the global stylesheet, and the shell connection pulse, skeleton shimmer and account panel now read the theme motion tokens.
+
+- Fixes referenced but undefined style tokens: device link, computer control, role chat, shortcuts, control types and the voice caption overlay now use defined theme tokens (io.rabiroute.manager.core 0.1.175, io.rabiroute.manager.persona 0.1.145, io.rabiroute.manager.voice-assistant 1.1.97).
+
 ## 0.15.213 - 2026-12-13
 
 - The Plugins page shows installed instances while the available packages load in the background.

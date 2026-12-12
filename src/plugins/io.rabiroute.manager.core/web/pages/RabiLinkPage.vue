@@ -382,7 +382,7 @@ summary:focus-visible { outline: 2px solid currentColor; outline-offset: 4px; }
 }
 .rabilink-device--linked:hover { border-color: var(--rr-accent-text); }
 .rabilink-device-header { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto 54px; gap: 10px; align-items: center; }
-.rabilink-device-icon, .rabilink-device-arrow { color: var(--rr-text-muted); }
+.rabilink-device-icon, .rabilink-device-arrow { color: var(--rr-muted); }
 .rabilink-device-actions { display: flex; align-items: center; justify-content: flex-end; gap: 2px; height: 32px; }
 .rabilink-device-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rabilink-device-meta { height: 20px; display: flex; align-items: center; gap: 8px; }
