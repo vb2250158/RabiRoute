@@ -634,9 +634,10 @@
         "0.1.164",
         "0.1.165",
         "0.1.166",
-        "0.1.167"
+        "0.1.167",
+        "0.1.168"
       ],
-      "toVersion": "0.1.168"
+      "toVersion": "0.1.169"
     },
     {
       "packageId": "io.rabiroute.manager.desktop",
@@ -932,9 +933,10 @@
         "0.1.136",
         "0.1.137",
         "0.1.138",
-        "0.1.139"
+        "0.1.139",
+        "0.1.140"
       ],
-      "toVersion": "0.1.140"
+      "toVersion": "0.1.141"
     },
     {
       "packageId": "io.rabiroute.manager.plan-feedback-delivery",

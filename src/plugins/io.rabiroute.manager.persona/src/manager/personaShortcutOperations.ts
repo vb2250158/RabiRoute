@@ -88,6 +88,7 @@ type Context = {
   identity(): PersonaResourceIdentity;
   isReadOnly(): boolean;
   changed(roleId: string): void;
+  runChanged?(roleId: string, shortcutId: string, executionId: string): void;
   invokeDevice?(input: ApiOperationInput, body: Record<string, unknown>, group?: { executionId: string; intent: string; recordingId?: string }): Promise<ApiOperationResult>;
   observeStep?(input: ApiOperationInput, execution: ShortcutExecution, step: ShortcutStepReceipt, webSessionToken?: string): void;
 };
@@ -530,6 +531,7 @@ function shortcutExecutionOperations(context: Context, roleIdSchema: object, sho
               intent: item.title, initiatedBy, state: "running", startedAt: Date.now(), steps: [] };
             await atomicRoleJson(receipt, { fingerprint, execution }, check);
             active.set(key, controller);
+            context.runChanged?.(roleId, shortcutId, executionId);
             return { controller, execution, parameters, program: item.executable, resources: item.resources ?? [] };
           });
           if (claim.existing) return json(claim.existing.state === "running" ? 202 : 200, claim.existing);
@@ -537,7 +539,10 @@ function shortcutExecutionOperations(context: Context, roleIdSchema: object, sho
           const sources = [controller.signal, AbortSignal.timeout(110_000)];
           if (input.signal) sources.push(input.signal);
           const signal = AbortSignal.any(sources);
-          const changed = () => atomicRoleJson(receipt, { fingerprint, execution });
+          const changed = async () => {
+            await atomicRoleJson(receipt, { fingerprint, execution });
+            context.runChanged?.(roleId, shortcutId, executionId);
+          };
           const invoke = async (payload: Record<string, unknown>, audit = true, operationSignal = signal) => {
             const { agentType: _agent, id: _id, webSessionToken: _web, ...body } = payload;
             if (command!.target.kind === "computer" && command!.webSessionToken) body.webSessionToken = command!.webSessionToken;

@@ -20,10 +20,13 @@ function fixture(apply: () => Promise<void>, timeoutMs = 50, unavailableInstance
     callback();
   } });
   const receiver = bindGatewayRouteSnapshotReceiver({ identity, initialRevision: gatewayRouteSnapshotRevision(boot), input, output: published, applySnapshot: apply, unavailableInstances: () => unavailableInstances });
-  const owner = createGatewayRouteActivationOwner({ timeoutMs, declarations: async () => [{ endpointType: "webhook", routeKeys: ["webhookPath"], runtimeFields: { webhookPath: { paths: ["webhookPath"] } } }] });
+  const settled: { operationId: string; state: string | undefined }[] = [];
+  const owner = createGatewayRouteActivationOwner({ timeoutMs,
+    onSettled: operationId => settled.push({ operationId, state: owner.receipt(operationId)?.state }),
+    declarations: async () => [{ endpointType: "webhook", routeKeys: ["webhookPath"], runtimeFields: { webhookPath: { paths: ["webhookPath"] } } }] });
   owner.attach(child, identity, boot, gatewayRouteSnapshotRevision(boot));
   const runtime: GatewayRouteActivationRuntime = { definition: { ...boot, webhookPath: "/after" }, process: child, needsRestart: true, readiness: "ready" };
-  return { owner, runtime, acknowledgements, drop(value: boolean) { drop = value; },
+  return { owner, runtime, child, settled, acknowledgements, drop(value: boolean) { drop = value; },
     async dispose() { owner.detach(child); await receiver.dispose(); input.destroy(); output.destroy(); published.destroy(); }
   };
 }
@@ -57,6 +60,13 @@ test("shared and unknown fields keep real restart while endpoint changes compare
   assert.deepEqual(result.gateways[0]?.restartReasons, ["route.groupNotificationTemplate"]);
   assert.equal(f.runtime.needsRestart, true);
   assert.equal(applied, 1);
+  f.owner.attach(f.child, identity, boot, gatewayRouteSnapshotRevision(boot));
+  assert.deepEqual(f.settled, [], "An unrelated boot revision cannot notify the save owner.");
+  const replacement = { ...identity, gatewayGenerationId: "replacement" };
+  const revision = gatewayRouteSnapshotRevision(f.runtime.definition);
+  f.owner.attach(f.child, replacement, f.runtime.definition, revision);
+  f.owner.attach(f.child, replacement, f.runtime.definition, revision);
+  assert.deepEqual(f.settled, [{ operationId: "shared-update", state: "applied" }]);
 });
 
 test("a lost ACK is recovered by the original catalog ID without applying a newer draft", async t => {

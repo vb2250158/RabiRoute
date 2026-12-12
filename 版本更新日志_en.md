@@ -6,6 +6,14 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## 0.15.210 - 2026-12-12
+
+- Model Services (io.rabiroute.manager.core 0.1.169) shows each remote CLI catalog as soon as it arrives. Closing the dialog cancels pending reads, changes to the selected computer or account load the current list, and older computers continue to use the general catalog.
+
+- Persona (io.rabiroute.manager.persona 0.1.141) supports a default message template for each role and updates the matching shortcut run when its state changes.
+
+- Route saves, lifecycle changes, and readiness now update through events. The page keeps the loaded state visible, refreshes after reconnecting, and retains the compatibility query for older hosts.
+
 ## 0.15.209 - 2026-12-12
 
 - Workbench (io.rabiroute.manager.video 0.2.219) keeps the cached empty canvas list visible during background refresh. The first read still shows a loading indicator.

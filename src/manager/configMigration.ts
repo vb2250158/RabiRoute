@@ -5,6 +5,7 @@ import {
   ensureDefaultPersonaRules,
   ensureDefaultPersonaAutomations,
   mergePersonaAutomationRules,
+  normalizeOptionalTemplate,
   normalizePersonaAutomationRules,
   projectGatewayAutomationRules,
   normalizeCodexHookSettings,
@@ -121,12 +122,23 @@ export function personaConfigFragmentFromValue(parsed: unknown, options: { gatew
   if (options.gatewayProjection && isJsonObject(parsed)) parsed = { ...parsed, automationRules: projectGatewayAutomationRules(parsed.automationRules) };
   const rules = personaRulesFromValue(parsed);
   const fragment: Partial<GatewayDefinition> = {};
+  const defaultMessageTemplate = options.gatewayProjection && isJsonObject(parsed)
+    ? normalizeOptionalTemplate(parsed.defaultMessageDeliveryTemplate)?.trim()
+    : undefined;
   if (isJsonObject(parsed)) {
     if (parsed.automationScheduleSchemaVersion === 1) fragment.automationScheduleSchemaVersion = 1;
     const configuredAutomations = normalizePersonaAutomationRules(parsed.automationRules);
     fragment.automationRules = Array.isArray(parsed.automationRules)
       ? ensureDefaultPersonaAutomations(configuredAutomations)
       : ensureDefaultPersonaAutomations(personaAutomationRulesFromNotificationRules(rules));
+    // Resolve inheritance only when building the gateway's executable rules.
+    // Editable role rules keep their original (possibly empty) template.
+    if (defaultMessageTemplate) {
+      fragment.automationRules = fragment.automationRules.map(rule =>
+        rule.trigger.type === "message" && rule.action.type === "deliver_agent" && !rule.action.template?.trim()
+          ? { ...rule, action: { ...rule.action, template: defaultMessageTemplate } }
+          : rule);
+    }
     if (isJsonObject(parsed.recentMessageLimits) || parsed.recentMessageLimit != null) {
       fragment.recentMessageLimits = normalizeRecentMessageLimits(
         parsed.recentMessageLimits,
@@ -144,7 +156,9 @@ export function personaConfigFragmentFromValue(parsed: unknown, options: { gatew
     }
   }
   if (rules) {
-    fragment.notificationRules = isJsonObject(parsed) && Array.isArray(parsed.automationRules) ? rules : defaultPersonaRules(rules);
+    fragment.notificationRules = defaultMessageTemplate && fragment.automationRules
+      ? notificationRulesFromPersonaAutomations(fragment.automationRules)
+      : isJsonObject(parsed) && Array.isArray(parsed.automationRules) ? rules : defaultPersonaRules(rules);
   }
   return fragment;
 }

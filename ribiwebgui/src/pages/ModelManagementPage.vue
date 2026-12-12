@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { userFacingError } from "../userFacingError";
-import { computed, defineAsyncComponent, ref, watch } from "vue";
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import type {
   SpeechManagedModel,
@@ -10,6 +10,7 @@ import type {
   SpeechModelDirectorySettings
 } from "@shared/speechModelManagement";
 import { managerEventSource } from "../managerApi";
+import { pageRefreshEvent } from "../pageRefreshEvent";
 import { previewAccessDenied, readPersistentPreview, writePersistentPreview } from "../readPreviewCache";
 import { useI18n } from "../i18n/index";
 import ModelLibraryTable from "../components/ModelLibraryTable.vue";
@@ -179,50 +180,87 @@ watch(addOpen, open => {
     void router.replace({ query: { ...route.query, section: undefined } });
   }
 });
-const remoteSpeech = ref<Awaited<ReturnType<typeof speechControlClient.models>>["models"]>([]);
+type SpeechCatalogEntry = Pick<Awaited<ReturnType<typeof speechControlClient.models>>["models"][number], "id" | "name" | "installed" | "capability">;
+const remoteSpeech = ref<SpeechCatalogEntry[]>([]);
 const remoteCliProviders = ref<LocalCliProvider[]>([]);
+const remoteAntigravity = ref<LocalCliProvider>();
 const remoteCatalogErrors = ref<string[]>([]);
 const remoteCatalogLoading = ref(false);
+const remoteRefresh = ref(0);
+const remoteAuthorityRevision = ref(0);
+const remoteKind = computed(() => {
+  if (!deviceId.value || settings.value || apiManagement.value || callsOpen.value) return "";
+  if (isSpeechCategory.value) return "speech";
+  return capability.value === "llm" && addOpen.value ? "llm" : "";
+});
 function selectModelDevice(value: string) {
   void router.replace({ query: { ...route.query, deviceId: value || undefined } });
 }
 function selectCallDevice(value: string) {
   void router.replace({ query: { ...route.query, callDeviceId: value === "*" ? undefined : value } });
 }
-watch(() => [deviceId.value, capability.value, callsOpen.value] as const, async ([device, kind, calls], _previous, onCleanup) => {
+watch([deviceId, remoteKind, remoteRefresh, remoteAuthorityRevision], async ([device, kind, , revision], previous, onCleanup) => {
   const controller = new AbortController();
   onCleanup(() => controller.abort());
-  remoteSpeech.value = [];
-  remoteCliProviders.value = [];
+  if (!previous || previous[0] !== device || previous[1] !== kind || previous[3] !== revision) {
+    remoteSpeech.value = [];
+    remoteCliProviders.value = [];
+    remoteAntigravity.value = undefined;
+  }
   remoteCatalogErrors.value = [];
   remoteCatalogLoading.value = false;
-  if (calls || !device || (!isSpeechCategory.value && kind !== "llm")) return;
+  if (!kind) return;
   remoteCatalogLoading.value = true;
+  const signal = controller.signal;
+  async function loadCatalog<T>(request: Promise<T>, apply: (value?: T) => void) {
+    try {
+      const value = await request;
+      if (!signal.aborted) apply(value);
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      if (previewAccessDenied((error as { status?: number } | null)?.status)) apply(undefined);
+      remoteCatalogErrors.value.push(userFacingError(error));
+    }
+  }
   try {
     if (kind === "llm") {
-      const [cli, antigravity] = await Promise.allSettled([
-        readPeerCliProviders(device, controller.signal), readPeerAntigravityCliProvider(device, controller.signal)
+      await Promise.all([
+        loadCatalog(readPeerCliProviders(device, signal), value => { remoteCliProviders.value = value ?? []; }),
+        loadCatalog(readPeerAntigravityCliProvider(device, signal), value => {
+          if (value?.catalogState && !value.models.length) return;
+          remoteAntigravity.value = value;
+        }),
       ]);
-      if (controller.signal.aborted) return;
-      const providers = cli.status === "fulfilled" ? cli.value : [];
-      const separate = antigravity.status === "fulfilled" ? antigravity.value : undefined;
-      remoteCliProviders.value = separate
-        ? [...providers.filter(provider => provider.id !== antigravityCliProviderId), separate] : providers;
-      for (const result of [cli, antigravity]) {
-        if (result.status === "rejected") remoteCatalogErrors.value.push(userFacingError(result.reason));
-      }
     } else {
-      const response = await speechControlClient.models({ computeDeviceId: device, signal: controller.signal });
-      if (!controller.signal.aborted) remoteSpeech.value = response.models;
+      await loadCatalog(speechControlClient.models({ computeDeviceId: device, signal }),
+        value => { remoteSpeech.value = value?.models ?? []; });
     }
-  } catch (error) {
-    if (!controller.signal.aborted) remoteCatalogErrors.value.push(userFacingError(error));
   } finally {
     if (!controller.signal.aborted) remoteCatalogLoading.value = false;
   }
 }, { immediate: true });
+const remoteProviders = computed(() => remoteAntigravity.value
+  ? [...remoteCliProviders.value.filter(provider => provider.id !== antigravityCliProviderId), remoteAntigravity.value]
+  : remoteCliProviders.value);
+function refreshRemoteCatalog(): void {
+  if (remoteKind.value) remoteRefresh.value++;
+}
+watch(() => Boolean(remoteKind.value), (active, _previous, cleanup) => {
+  if (!active) return;
+  const events = managerEventSource("/api/events");
+  let connected = false;
+  const reset = () => { remoteAuthorityRevision.value++; };
+  events.addEventListener("rabilink_account_changed", reset);
+  events.addEventListener("ready", () => {
+    if (connected) reset();
+    connected = true;
+  });
+  cleanup(() => events.close());
+}, { immediate: true });
+onMounted(() => window.addEventListener(pageRefreshEvent, refreshRemoteCatalog));
+onBeforeUnmount(() => window.removeEventListener(pageRefreshEvent, refreshRemoteCatalog));
 const remoteCliRows = computed<CliModelLibraryRow[]>(() =>
-  remoteCliProviders.value.flatMap(provider => provider.models
+  remoteProviders.value.flatMap(provider => provider.models
     .map(model => ({
       id: `cli:${provider.id}:${model.id}`, name: model.label, modelId: model.id,
       size: "—", runtime: provider.label, runtimeIcon: "mdi-console", sourceUrl: provider.installUrl,
@@ -409,7 +447,7 @@ function connectEvents(): void {
 }
 
 watch(settings, enabled => { if (enabled) void loadDirectorySettings(); }, { immediate: true });
-watch(() => settings.value || (!apiManagement.value && !callsOpen.value && ["tts", "asr", "speaker"].includes(capability.value)), (needsSpeech, _previous, cleanup) => {
+watch(() => settings.value || (!deviceId.value && !apiManagement.value && !callsOpen.value && isSpeechCategory.value), (needsSpeech, _previous, cleanup) => {
   if (!needsSpeech) return;
   void loadSnapshot();
   connectEvents();

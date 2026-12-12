@@ -54,6 +54,8 @@ The Automation area starts with the Message rules / Agent Hook tabs, without a d
 
 In Role → Automation → Message rules, choose a message type on the left to view its rules and count. Select Add message rule and choose Create from template or Create manually. Edit the preview and select Create to add the rule. Closing or cancelling discards the preview. Choose Scheduled tasks for an interval, daily time, or one-off time, then select Notify Agent or Run script. Select Confirm when editing an existing rule. Cancel or close discards those edits. Confirmed changes save in the background. On narrow screens, the type bar moves to the top and scrolls horizontally.
 
+Select Message template settings to edit this role’s default message template. Rules without their own delivery instructions use this template. Clear the template and save to restore the standard message format.
+
 Under the rule action, use **Type** to choose **Notify Agent**, **Run script**, or a delivery template. You can then edit the trigger, destination, and text. **Save as custom template** captures the current text and trigger type. Once saved, the template is available to other rules for this role.
 
 **Trigger scenarios** shows the scenarios used by the rule. Use **Add scenario** to choose group replies, private messages, or other supported scenarios. Picking the first scenario from **All scenarios** narrows the rule to that scenario. Choose **All scenarios** in the same menu to restore all scenarios for the current channel. Use **Add restriction** to choose and configure a group, private contact, speaker, or message match as available.

@@ -199,6 +199,8 @@ export function createOwnedRuntime(ports) {
             identity: () => ({ applicationGenerationId: ports.managerHostIdentity?.applicationGenerationId ?? ports.managerInstanceId, managerInstanceId: ports.managerInstanceId }),
             isReadOnly: () => ports.managerReadOnly,
             changed: roleId => ports.publishManagerEvent("role_catalog_changed", { roleId }),
+            runChanged: (roleId, shortcutId, executionId) =>
+                ports.publishManagerEvent("persona_shortcut_run_changed", { roleId, shortcutId, executionId }),
             invokeDevice: (input, body, group) => ports.managerPluginRoutes.invokeDeviceCommand(input, body, group),
             observeStep: (input, execution, step, webSessionToken) => ports.managerPluginRoutes.observeDeviceGroupStep(input, execution, step, webSessionToken)
         }),

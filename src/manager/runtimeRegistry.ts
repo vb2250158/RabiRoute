@@ -1,6 +1,7 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import type { GatewayDefinition } from "../shared/gatewayConfigModel.js";
 import type { GatewayEndpoint } from "../gatewayLifecycle.js";
+import type { GatewayRuntimeState } from "../shared/gatewayRuntimeState.js";
 
 export type GatewayRuntime = {
   definition: GatewayDefinition;
@@ -23,6 +24,17 @@ export type GatewayRuntime = {
 export type RuntimeRegistryOptions = {
   appendLine?: (runtimeId: string, line: string) => void;
 };
+
+export function gatewayRuntimeState(runtime: GatewayRuntime): GatewayRuntimeState {
+  return {
+    id: runtime.definition.id,
+    lifecycleState: runtime.readiness,
+    running: runtime.readiness === "ready",
+    pid: runtime.process?.pid ?? null,
+    startedAt: runtime.startedAt,
+    stoppedAt: runtime.stoppedAt
+  };
+}
 
 export class RuntimeRegistry {
   private readonly runtimes = new Map<string, GatewayRuntime>();

@@ -253,7 +253,6 @@ const brandIconUrl = webBrandIconUrl();
 // Utility pages at or after this order are host maintenance pages and share the "系统" group.
 const SYSTEM_NAVIGATION_ORDER = 70;
 const routeOptions = computed(() => store.gateways.map(gateway => {
-  const runtime = store.runtimeFor(gateway.id);
   const title = String(gateway.routeName || gateway.name || gateway.id);
   return { title, value: gateway.id };
 }));
@@ -431,6 +430,8 @@ onMounted(() => {
   });
   managerEvents.addEventListener("ready", async () => {
     void refreshManagementMetadata();
+    void store.refreshRouteActivation();
+    void store.refreshGatewayRuntimeStates();
     // Subscribe before rereading so recovery between page boot and SSE readiness is visible.
     if (pluginCatalogStore.status.value === "loading" || pluginCatalogStore.status.value === "idle") {
       await refreshWebPluginCatalog();
@@ -438,6 +439,16 @@ onMounted(() => {
     if (pluginCatalogStore.status.value === "unavailable" || pluginCatalogStore.lastRefreshError.value) {
       await handlePluginCatalogChanged();
     }
+  });
+  managerEvents.addEventListener("gateway_runtime_changed", event => {
+    try { store.applyGatewayRuntimeState(JSON.parse((event as MessageEvent<string>).data)); }
+    catch { /* A malformed observation cannot replace the last confirmed state. */ }
+  });
+  managerEvents.addEventListener("route_catalog_activation_changed", event => {
+    try {
+      const { operationId } = JSON.parse((event as MessageEvent<string>).data);
+      if (typeof operationId === "string") void store.refreshRouteActivation(operationId);
+    } catch { /* Malformed events cannot advance the original receipt. */ }
   });
   managerEvents.addEventListener("plugin_catalog_changed", () => { void handlePluginCatalogChanged(); });
   managerEvents.addEventListener("role_catalog_changed", raw => {

@@ -92,10 +92,13 @@ const petCompanionSession = ref<CompanionSession | null>(null);
 const expressionTab = ref<"text" | "voice" | "companion">("text");
 const automationPreview = ref<PersonaAutomationRuleDefinition | null>(null);
 const automationTestOpen = ref(false);
+const messageTemplateSettingsOpen = ref(false);
+const defaultMessageTemplateDraft = ref("");
 const dailyTimeDrafts = ref<Record<string, string[]>>({});
 const automationEdit = ref<PersonaAutomationRuleDefinition | null>(null);
 watch([() => store.selectedRoleId, () => store.sourceDeviceId], () => {
   automationDialog.value = false;
+  messageTemplateSettingsOpen.value = false;
   dailyTimeDrafts.value = {};
 }, { flush: "sync" });
 const PersonaMessages = defineAsyncComponent(() => import("../components/PersonaMessages.vue"));
@@ -128,6 +131,21 @@ watch(automationDialog, open => {
 }, { flush: "sync" });
 const automationWorkspaceTab = ref<"messages" | "hooks">("messages");
 const templateVariablesDialog = ref(false);
+
+function openMessageTemplateSettings(): void {
+  defaultMessageTemplateDraft.value = store.draft?.defaultMessageDeliveryTemplate ?? "";
+  messageTemplateSettingsOpen.value = true;
+}
+
+function confirmMessageTemplateSettings(): void {
+  if (!store.ready || !store.draft) return;
+  const template = defaultMessageTemplateDraft.value.trim();
+  if (template !== (store.draft.defaultMessageDeliveryTemplate ?? "")) {
+    store.draft.defaultMessageDeliveryTemplate = template;
+  }
+  messageTemplateSettingsOpen.value = false;
+}
+
 type PersonaPageTab = "profile" | "messages" | "expression" | "avatar" | "skills" | "shortcuts" | "automation";
 const activePersonaPageTab = ref<PersonaPageTab>("profile");
 function personaTabFromQuery(tab: unknown): PersonaPageTab | undefined {
@@ -1823,8 +1841,12 @@ onBeforeUnmount(() => {
               <section class="automation-rule-content" :aria-label="selectedAutomationEndpointTitle">
                 <div class="automation-toolbar">
                   <strong>{{ selectedAutomationEndpointTitle }}</strong>
-                  <v-btn v-if="selectedAutomationEndpoint !== 'schedule' && automationRoute" variant="text" size="small" @click="automationTestOpen = true">试算规则</v-btn>
-                  <v-btn v-if="canCreateAutomationForEndpoint" color="secondary" variant="tonal" prepend-icon="mdi-plus" @click="openAutomationCreation">{{ selectedAutomationEndpoint === 'schedule' ? '新增定时任务' : '新增消息规则' }}</v-btn>
+                  <div class="d-flex flex-wrap ga-2">
+                    <v-btn v-if="selectedAutomationEndpoint !== 'schedule' && automationRoute" variant="text" @click="automationTestOpen = true">试算规则</v-btn>
+                    <v-btn v-if="selectedAutomationEndpoint !== 'schedule'" variant="text" prepend-icon="mdi-file-document-outline"
+                      :disabled="!store.ready" @click="openMessageTemplateSettings">{{ t('消息模板设置') }}</v-btn>
+                    <v-btn v-if="canCreateAutomationForEndpoint" color="secondary" variant="tonal" prepend-icon="mdi-plus" @click="openAutomationCreation">{{ selectedAutomationEndpoint === 'schedule' ? '新增定时任务' : '新增消息规则' }}</v-btn>
+                  </div>
                 </div>
 
                 <v-select v-if="linkedAutomationRoutes.length > 1" :model-value="automationRoute?.id"
@@ -1886,6 +1908,22 @@ onBeforeUnmount(() => {
         </v-window-item>
       </v-window>
     </template>
+
+    <v-dialog v-model="messageTemplateSettingsOpen" max-width="620" scrollable aria-labelledby="message-template-settings-title">
+      <v-card class="app-card">
+        <v-card-title id="message-template-settings-title">{{ t('消息模板设置') }}</v-card-title>
+        <v-card-text>
+          <p class="section-note mb-4">{{ t('当前角色的消息规则未填写投递补充时，使用此模板。留空则只发送基础消息。') }}</p>
+          <v-textarea v-model="defaultMessageTemplateDraft" :label="t('默认消息模板')"
+            variant="outlined" rows="6" :hint="t('模板中用 `{变量名}` 引用。')" persistent-hint />
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn variant="text" @click="messageTemplateSettingsOpen = false">{{ t('取消') }}</v-btn>
+          <v-btn color="secondary" variant="tonal" :disabled="!store.ready" @click="confirmMessageTemplateSettings">{{ t('保存') }}</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
 
     <v-dialog v-model="templateVariablesDialog" max-width="760" scrollable aria-labelledby="template-variables-title">
       <v-card>

@@ -4,7 +4,7 @@ import { usePersonaService } from "../persona/personaServiceClient";
 import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
 import ShortcutStepEditor from './ShortcutStepEditor.vue';
 
-const { fetch } = usePersonaService();
+const { fetch, events } = usePersonaService();
 
 type Labels = { game?: string; app?: string; devices?: string[]; tags?: string[]; folder?: string[] };
 type Parameter = { name: string; type: "string" | "number" | "boolean" | "json"; label?: string; default?: unknown };
@@ -176,21 +176,61 @@ function showRun(result: Run) {
   execution.value = result;
 }
 
-async function readRun(current = attempt.value) {
+async function readRun(current = attempt.value, signal = runLifetime.signal) {
   if (!current) return;
-  showRun(await request<Run>(`${itemRuns(current.item)}/${current.id}`, { signal: runLifetime.signal }));
+  const result = await request<Run>(`${itemRuns(current.item)}/${current.id}`, { signal });
+  if (!signal.aborted) showRun(result);
 }
 
-watch([activeRun, () => attempt.value?.id], ([active], _, onCleanup) => {
-  if (!active) return;
-  let stopped = false;
-  let timer: ReturnType<typeof setTimeout>;
-  const poll = async () => {
-    await readRun().catch(() => {}); // The POST can still be claiming the receipt.
-    if (!stopped) timer = setTimeout(poll, 600);
-  };
-  timer = setTimeout(poll, 600);
-  onCleanup(() => { stopped = true; clearTimeout(timer); });
+watch([activeRun, () => attempt.value?.id, () => props.roleId], ([active, id, roleId], _, onCleanup) => {
+  const current = attempt.value;
+  if (!active || !current || !id) return;
+  let closed = false;
+  let reading = false;
+  let changed = false;
+  let stream: EventSource | undefined;
+  let receiptRequest: AbortController | undefined;
+  async function update() {
+    changed = true;
+    if (reading) return;
+    reading = true;
+    try {
+      while (changed && !closed && !document.hidden) {
+        changed = false;
+        receiptRequest = new AbortController();
+        try { await readRun(current, receiptRequest.signal); }
+        catch { /* The first notification may precede the POST's receipt claim. */ }
+        finally { receiptRequest = undefined; }
+      }
+    } finally { reading = false; }
+  }
+  function visibilityChanged() {
+    if (document.hidden) {
+      stream?.close();
+      stream = undefined;
+      receiptRequest?.abort();
+      return;
+    }
+    if (stream) return;
+    const source = stream = events("/api/events");
+    source.addEventListener("ready", () => { if (stream === source) void update(); });
+    source.addEventListener("persona_shortcut_run_changed", ({ data }: MessageEvent<string>) => {
+      if (stream !== source) return;
+      try {
+        const event = JSON.parse(data);
+        if (event.roleId === roleId && event.shortcutId === current?.item.id && event.executionId === id) void update();
+      } catch { /* Ignore malformed notifications. */ }
+    });
+  }
+  document.addEventListener("visibilitychange", visibilityChanged);
+  visibilityChanged();
+  onCleanup(() => {
+    closed = true;
+    stream?.close();
+    stream = undefined;
+    receiptRequest?.abort();
+    document.removeEventListener("visibilitychange", visibilityChanged);
+  });
 });
 
 function showRecent(run: Run) {

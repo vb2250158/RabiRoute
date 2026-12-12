@@ -34,13 +34,17 @@ export type GatewayRouteActivationRuntime = {
 export function createGatewayRouteActivationOwner(options: Readonly<{
   declarations(): Promise<readonly EndpointRouteConfigDeclaration[]>;
   timeoutMs: number | (() => number);
+  onSettled?(operationId: string): void;
 }>) {
   const children = new WeakMap<ChildProcess, Supervisor>();
   const receipts = new Map<string, Map<string, GatewayRouteActivationReceipt>>();
   function record(operationId: string, receipt: GatewayRouteActivationReceipt) {
     let items = receipts.get(operationId);
     if (!items) receipts.set(operationId, items = new Map());
+    const wasRequested = receipt.state !== "requested" && items.get(receipt.gatewayId)?.state === "requested"
+      && summarize(operationId, items.values()).state === "requested";
     items.set(receipt.gatewayId, Object.freeze(receipt));
+    if (wasRequested && summarize(operationId, items.values()).state !== "requested") options.onSettled?.(operationId);
   }
   function summarize(operationId: string, items: Iterable<GatewayRouteActivationReceipt>): RouteCatalogActivationReceipt {
     const gateways = Object.freeze([...items]);

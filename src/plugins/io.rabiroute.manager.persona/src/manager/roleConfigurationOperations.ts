@@ -19,7 +19,7 @@ const automationDeliveryTemplates = { type: "array", items: { type: "object", ad
 } };
 const configurationWithTemplates = { ...configuration, properties: {
   ...configuration.properties,
-  automationDeliveryTemplates
+  automationDeliveryTemplates, defaultMessageDeliveryTemplate: string
 } };
 const configurationInput = { type: "object", properties: {
   ...configurationWithTemplates.properties,
@@ -155,7 +155,10 @@ export function createRoleConfigurationOperations(context: RoleConfigurationCont
           allowAnyContentType: true, schema: { type: "object", required: action === "create" ? ["roleId", "title"] : action === "document" ? ["expectedRevision", "document"] : action === "config-patch" ? ["expectedRevision", "config"] : ["expectedRevision"], properties: {
             expectedRevision: string, roleId: string, title: string, confirmationId: string, document: string,
             config: action === "config" ? configurationInput : action === "config-patch"
-              ? { type: "object", properties: { automationDeliveryTemplates: { anyOf: [automationDeliveryTemplates, { type: "null" }] } } }
+              ? { type: "object", properties: {
+                automationDeliveryTemplates: { anyOf: [automationDeliveryTemplates, { type: "null" }] },
+                defaultMessageDeliveryTemplate: { type: ["string", "null"] }
+              } }
               : configurationWithTemplates
           } } }
       },

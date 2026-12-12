@@ -9,6 +9,7 @@ import { createHash } from "node:crypto";
 import { createRoleConfigurationOperations } from "./roleConfigurationOperations.js";
 import { ManagerPluginRouteRegistry } from "../../../../manager/managerPluginRouteRegistry.js";
 import { markAuthenticatedConnectionRequest } from "../../../../manager/connectionRequestAccess.js";
+import { readPersonaConfigFragment } from "../../../../manager/configMigration.js";
 
 async function fixture(t: test.TestContext, port = 0) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "role-content-api-"));
@@ -111,6 +112,43 @@ test("role delivery templates round-trip through configuration and survive older
     config: { ...legacy.body.data.config, automationDeliveryTemplates: [] } }, "clear-templates");
   assert.equal(clear.status, 200, JSON.stringify(clear.body));
   assert.deepEqual((await f.call("/Existing/configuration")).body.data.config.automationDeliveryTemplates, []);
+});
+
+test("the saved default applies only to message deliveries without a rule template", async t => {
+  const f = await fixture(t);
+  const original = (await f.call("/Existing/configuration")).body.data;
+  const target = { kind: "recipient", recipientId: "primary" };
+  const messageTrigger = { type: "message", routeKinds: ["private"] };
+  const automationRules = [
+    { id: "inherit", trigger: messageTrigger, action: { type: "deliver_agent", target } },
+    { id: "explicit", trigger: messageTrigger, action: { type: "deliver_agent", target, template: "Rule template" } },
+    { id: "script", trigger: messageTrigger, action: { type: "run_script", scriptPath: "check.py" } },
+    { id: "schedule", trigger: { type: "schedule", schedule: { id: "timer", type: "interval", intervalSeconds: 60 } },
+      action: { type: "deliver_agent", target, message: "Scheduled task" } }
+  ];
+  const template = "Reply to {senderName}\nInclude a summary";
+  const saved = await f.call("/Existing/configuration", "PUT", { expectedRevision: original.revision,
+    config: { ...original.config, automationRules, defaultMessageDeliveryTemplate: template } }, "save-message-default");
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  assert.equal((await f.call("/Existing/configuration")).body.data.config.defaultMessageDeliveryTemplate, template);
+
+  const file = path.join(f.root, "Existing", "personaConfig.json");
+  const projectedRules = () => readPersonaConfigFragment(file, { gatewayProjection: true }).notificationRules;
+  assert.deepEqual(projectedRules()?.map(rule => [rule.id, rule.template]), [
+    ["inherit", template], ["explicit", "Rule template"]
+  ]);
+  assert.equal(readPersonaConfigFragment(file).notificationRules?.[0]?.template, "");
+  const scheduled = readPersonaConfigFragment(file, { gatewayProjection: true }).automationRules?.find(rule => rule.id === "schedule");
+  assert.equal(scheduled?.action.type, "deliver_agent");
+  assert.equal(scheduled?.action.type === "deliver_agent" && (scheduled.action.template ?? ""), "");
+
+  const older = await f.call("/Existing/configuration", "PUT", { expectedRevision: saved.body.data.revision,
+    config: { automationRules } }, "older-editor");
+  assert.equal(older.body.data.config.defaultMessageDeliveryTemplate, template);
+  const cleared = await f.call("/Existing/configuration", "PUT", { expectedRevision: older.body.data.revision,
+    config: { ...older.body.data.config, defaultMessageDeliveryTemplate: "" } }, "clear-message-default");
+  assert.equal(cleared.status, 200, JSON.stringify(cleared.body));
+  assert.equal(projectedRules()?.[0]?.template, "");
 });
 
 test("document revision covers text and configuration and document retries keep the original receipt", async t => {

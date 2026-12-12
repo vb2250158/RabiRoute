@@ -524,7 +524,7 @@ import { MobileDsBotTurns, readMobileDsBotAdmissions, readMobileDsBotReplyComple
   type DshMobileTurnRecord, type MobileDsBotAdmission, type MobileDsBotReply } from "../automation/mobileDsBotReply.js";
 import { assertRabiLinkSpeechPolicySupport, rabiLinkSpeechPolicyHeaders } from "./rabiLinkSpeechModelPolicy.js";
 import { allowsRabiLinkSpeechModelRequest, isNewRabiLinkWorkbenchModelRequest, providesRabiLinkModel, rabiLinkCategoryModelSharingEnabled, rabiLinkSpeechCatalogScope, speechRequestNeedsEngine, type RabiLinkModelCategory } from "../shared/rabiLinkModelServices.js";
-import { RuntimeRegistry, type GatewayRuntime } from "./runtimeRegistry.js";
+import { gatewayRuntimeState, RuntimeRegistry, type GatewayRuntime } from "./runtimeRegistry.js";
 import {
   gatewayRuntimeStartDecision,
   gatewayRuntimeSyncAction,
@@ -3546,6 +3546,7 @@ let installedGatewayEndpointTypes: ReadonlySet<string> = new Set();
 let installedEndpointRouteDeclarations: readonly EndpointRouteConfigDeclaration[] = [];
 const gatewayRouteActivations = createGatewayRouteActivationOwner({
   timeoutMs: () => getTimeoutMs("backend.manager.gatewayRouteSnapshot.ack", 30_000),
+  onSettled: operationId => publishManagerEvent("route_catalog_activation_changed", { operationId }),
   declarations: async () => mergeEndpointRouteDeclarations((await readEndpointRouteDeclarations(gatewayRouteDeclarationPackages)).declarations, installedEndpointRouteDeclarations)
 });
 const routeMutationActivation = (operationId: string) => gatewayRouteActivations.receipt(operationId);
@@ -3618,7 +3619,10 @@ const gatewayRuntimeService = new ManagerGatewayRuntimeService<GatewayDefinition
     }
     runtime.needsRestart = true;
     appendLog(runtime, "restarting because gateway config changed");
-    runtime.process.kill();
+    if (runtime.process.kill()) {
+      runtime.readiness = "stopping";
+      publishGatewayRuntimeState(runtime);
+    }
   }
 });
 
@@ -3975,6 +3979,10 @@ function gatewayProcessAdapterTypes(definition: GatewayDefinition) {
   return sharedGatewayMessageAdapterTypes(definition, installedGatewayEndpointTypes, Boolean(relay.enabled && relay.url && relay.token));
 }
 
+function publishGatewayRuntimeState(runtime: GatewayRuntime): void {
+  publishManagerEvent("gateway_runtime_changed", gatewayRuntimeState(runtime));
+}
+
 function startGatewayRuntime(id: string): void {
   const runtime = runtimes.get(id);
   if (!runtime) {
@@ -3985,6 +3993,7 @@ function startGatewayRuntime(id: string): void {
     runtime.readiness = "blocked";
     runtime.lastError = "Route catalog startup is not ready.";
     appendLog(runtime, "skip start until route catalog startup is ready");
+    publishGatewayRuntimeState(runtime);
     return;
   }
   const runtimeAdapters = gatewayProcessAdapterTypes(runtime.definition);
@@ -4054,6 +4063,7 @@ function startGatewayRuntime(id: string): void {
   runtime.startedAt = new Date().toISOString();
   runtime.stoppedAt = null;
   appendLog(runtime, `starting pid=${child.pid ?? "unknown"}; awaiting exact Gateway READY`);
+  publishGatewayRuntimeState(runtime);
   managerOperationalLog.record("info", "gateway_started", {
     routeId: runtime.definition.id,
     childPid: child.pid,
@@ -4088,6 +4098,7 @@ function startGatewayRuntime(id: string): void {
         runtime.readiness = "ready";
         runtime.endpoints = ready.endpoints;
         runtime.lastError = null;
+        publishGatewayRuntimeState(runtime);
         if (ready.routeSnapshotProtocol === 1 && ready.routeRevision === routeBoot.revision && child.pid) {
           gatewayRouteActivations.attach(child, { gatewayId: runtime.definition.id, gatewayGenerationId: agentStateGeneration, pid: child.pid }, routeBoot.definition, routeBoot.revision, ready.unavailableInstances);
         }
@@ -4118,8 +4129,9 @@ function startGatewayRuntime(id: string): void {
     for (const line of data.toString().split(/\r?\n/).filter(Boolean)) {
       appendLog(runtime, `ERR ${line}`);
       runtime.lastError = line.slice(-2_000);
-      if (/EADDRINUSE|address already in use/i.test(line) && runtime.readiness !== "ready") {
+      if (/EADDRINUSE|address already in use/i.test(line) && runtime.readiness !== "ready" && runtime.readiness !== "blocked") {
         runtime.readiness = "blocked";
+        publishGatewayRuntimeState(runtime);
       }
     }
   });
@@ -4172,6 +4184,7 @@ function startGatewayRuntime(id: string): void {
       runtime.log.push(`[${new Date().toISOString()}] Gateway background failure: ${message}`);
       if (runtime.log.length > 200) runtime.log.splice(0, runtime.log.length - 200);
     }
+    if (!runtime.process) publishGatewayRuntimeState(runtime);
     publishManagerEvent("gateway_connection_changed", { gatewayId: id });
   };
   child.once("exit", finishExit);
@@ -4195,6 +4208,7 @@ function stopGatewayRuntime(id: string): void {
 
   appendLog(runtime, "stopping");
   runtime.readiness = "stopping";
+  publishGatewayRuntimeState(runtime);
   managerOperationalLog.record("info", "gateway_stop_requested", {
     routeId: runtime.definition.id,
     childPid: runtime.process.pid,

@@ -17,7 +17,7 @@ function fixture(t: TestContext, name = "WorkbenchPanel", props: Record<string, 
   const template = compileTemplate({ source: descriptor.template!.content, filename: file.pathname, id: name, compilerOptions: { bindingMetadata: script.bindings } });
   assert.deepEqual(template.errors, []);
   const requests: { url: URL; method: string; body: any }[] = [];
-  const blobs: Blob[] = [], cleanup: (() => void)[] = [],emitted:{name:string;value:unknown}[]=[],storage=new Map<string,string>();
+  const blobs: Blob[] = [], cleanup: (() => void)[] = [], mounted: (() => void)[] = [],emitted:{name:string;value:unknown}[]=[],storage=new Map<string,string>();
   let respond: (url: URL, method: string, body: any) => any = () => ({});
   let uuid = 0;
   const canvas = { positions: vue.ref({}), viewport: vue.ref(), transform: vue.ref({}), grid: vue.ref({}), scale:vue.ref(1),offset:vue.ref({x:0,y:0}),selectedIds:vue.ref([]),world:(point:any)=>point,fit() {}, add(id: string) { canvas.positions.value[id] = { x: 10, y: 20 }; } };
@@ -39,7 +39,7 @@ function fixture(t: TestContext, name = "WorkbenchPanel", props: Record<string, 
       return result instanceof Response?result:{ ok: true, json: async () => result };
     },
     require: (dependency: string) => {
-      if (dependency === "vue") return { ...vue, onMounted() {}, onBeforeUnmount: (fn: () => void) => cleanup.push(fn) };
+      if (dependency === "vue") return { ...vue, onMounted: (fn: () => void) => mounted.push(fn), onBeforeUnmount: (fn: () => void) => cleanup.push(fn) };
       if (dependency.endsWith("browserUuid")) return { browserUuid: () => `new-${++uuid}` };
       if (dependency === "./useVideoCanvas") return { useVideoCanvas: () => canvas };
       if (dependency.endsWith("managerApi")) return { managerEventSource: () => ({ addEventListener() {}, close() {} }) };
@@ -56,7 +56,7 @@ function fixture(t: TestContext, name = "WorkbenchPanel", props: Record<string, 
   const reactiveProps=vue.reactive(props),model = scope.run(() => module.exports.default.setup(reactiveProps, { expose() {}, emit(name:string,value:unknown) {emitted.push({name,value});} }));
   if (model.positions) canvas.positions = model.positions;
   const dispose=()=>{cleanup.splice(0).forEach(fn=>fn());scope.stop();};t.after(dispose);
-  return { model, canvas, requests, blobs, descriptor,storage,emitted,props:reactiveProps,dispose,flush:()=>vue.nextTick(),respond(fn: typeof respond) { respond = fn; } };
+  return { model, canvas, requests, blobs, descriptor,storage,emitted,props:reactiveProps,dispose,mount: () => mounted.splice(0).forEach(fn => fn()), flush:()=>vue.nextTick(),respond(fn: typeof respond) { respond = fn; } };
 }
 
 test("canvas settings load the live graph while project metadata is still pending", async t => {
@@ -471,16 +471,52 @@ test("definition import preserves material bundles and accepts original linear d
   await m.importFile({target:{value:"bundle.json",files:[{size:100,text:async()=>JSON.stringify({source,materials})}]}});assert.deepEqual(f.requests[0].body.source,source);assert.deepEqual(f.requests[0].body.materials,materials);
   const original={nodes:[],source:"original provenance"};await m.importFile({target:{value:"source.json",files:[{size:100,text:async()=>JSON.stringify(original)}]}});const imports = f.requests.filter(request => request.method === "POST");assert.deepEqual(imports[1].body.source,original);assert.equal(imports[1].body.materials,undefined);assert.equal(f.emitted.filter(event => event.name === "media").length, 2);
 });
-test("edition trigger retries the exact original request after an unknown delivery result",async t=>{
-  const f=fixture(t,"WorkbenchRunPanel",{projectId:"project",canvasId:"template",revision:3,dirty:false}),m=f.model;m.editionDate.value="2026-11-17";m.editionLabel.value="本期";
-  f.respond(()=>{throw new Error("response lost");});await m.action(m.triggerEdition);assert.equal(m.editionRequest.value.date,"2026-11-17");assert.ok(f.storage.get("workbench-trigger:project:template"));
-  m.editionDate.value="2026-11-18";m.editionLabel.value="later edit";
-  f.respond((_url,_method,body)=>({trigger:{...body,projectId:"project",templateId:"template",canvasId:"edition",runId:"original-run",phase:"accepted"},run:{id:"original-run",projectId:"project",canvasId:"edition",state:"running",attempts:{}}}));
-  await m.action(m.triggerEdition);assert.deepEqual(f.requests[1].body,f.requests[0].body);assert.equal(m.editionRequest.value,undefined);assert.equal(f.storage.has("workbench-trigger:project:template"),false);assert.equal(f.emitted.at(-1)!.name,"edition");assert.equal(f.emitted.at(-1)!.value,"edition");assert.equal(m.run.value,undefined);
+const retainedEditionKey = "workbench-trigger:project:template";
+const originalEdition = { id: "original-edition", date: "2026-11-17", label: "本期" };
+
+async function editionRecoveryFixture(t: TestContext) {
+  const f = fixture(t, "WorkbenchRunPanel", { projectId: "project", canvasId: "template", revision: 3, dirty: false });
+  f.storage.set(retainedEditionKey, JSON.stringify(originalEdition));
+  f.respond(() => ({ runs: [], nextCursor: null }));
+  f.mount();
+  await f.flush();
+  assert.deepEqual(JSON.parse(JSON.stringify(f.model.editionRequest.value)), originalEdition);
+  return f;
+}
+
+test("edition recovery retries the exact original request after an unknown delivery result", async t => {
+  const f = await editionRecoveryFixture(t);
+  const m = f.model;
+  f.respond(() => { throw new Error("response lost"); });
+  await m.action(m.triggerEdition);
+  assert.equal(f.storage.get(retainedEditionKey), JSON.stringify(originalEdition));
+
+  f.respond((_url, _method, body) => ({
+    trigger: { ...body, projectId: "project", templateId: "template", canvasId: "edition", runId: "original-run", phase: "accepted" },
+    run: { id: "original-run", projectId: "project", canvasId: "edition", state: "running", attempts: {} },
+  }));
+  await m.action(m.triggerEdition);
+  assert.deepEqual(f.requests.filter(row => row.method === "POST").map(row => row.body), [originalEdition, originalEdition]);
+  assert.equal(m.editionRequest.value, undefined);
+  assert.equal(f.storage.has(retainedEditionKey), false);
+  assert.deepEqual(f.emitted.at(-1), { name: "edition", value: "edition" });
+  assert.equal(m.run.value, undefined);
 });
-test("mismatched edition receipts retain the original request and block an alternate run",async t=>{
-  const f=fixture(t,"WorkbenchRunPanel",{projectId:"project",canvasId:"template",revision:3,dirty:false}),m=f.model;m.editionDate.value="2026-11-17";
-  f.respond((_url,_method,body)=>({trigger:{...body,projectId:"wrong",templateId:"template",canvasId:"edition",runId:"run"},run:{id:"run",projectId:"wrong",canvasId:"edition",state:"running",attempts:{}}}));await m.action(m.triggerEdition);assert.ok(m.editionRequest.value);assert.equal(f.emitted.length,0);assert.match(m.error.value,/不一致/);await m.action(()=>m.start());assert.equal(f.requests.length,1);assert.match(m.error.value,/原期次/);
+
+test("mismatched edition receipts retain the original request and block an alternate run", async t => {
+  const f = await editionRecoveryFixture(t);
+  const m = f.model;
+  f.respond((_url, _method, body) => ({
+    trigger: { ...body, projectId: "wrong", templateId: "template", canvasId: "edition", runId: "run", phase: "accepted" },
+    run: { id: "run", projectId: "wrong", canvasId: "edition", state: "running", attempts: {} },
+  }));
+  await m.action(m.triggerEdition);
+  assert.equal(f.storage.get(retainedEditionKey), JSON.stringify(originalEdition));
+  assert.equal(f.emitted.length, 0);
+  assert.match(m.error.value, /不一致/);
+  await m.action(() => m.start());
+  assert.deepEqual(f.requests.filter(row => row.method === "POST").map(row => row.body), [originalEdition]);
+  assert.match(m.error.value, /原期次/);
 });
 
 test("canvas list distinguishes waiting, failure and a successful empty response", async t => {

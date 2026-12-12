@@ -92,7 +92,7 @@ test("compact controls retain accessible names, selection and theme tokens", () 
   assert.match(table, /class="model-table-shell" tabindex="0" role="region"/);
   assert.match(source, /summary:focus-visible/);
   assert.match(source, /prefers-reduced-motion: reduce/);
-  assert.match(source, /\.capability-filter \{ flex-wrap: wrap; \}/);
+  assert.match(source, /\.capability-filter\s*\{[^}]*flex-wrap:\s*wrap;/);
   assert.doesNotMatch(source.split("<style scoped>")[1] ?? "", /#[0-9a-fA-F]{3,8}\b|color: white|linear-gradient/);
 });
 
@@ -100,7 +100,8 @@ test("call history has a deep link and loads separately from the catalog", () =>
   const source = fs.readFileSync(new URL("../src/pages/ModelManagementPage.vue", import.meta.url), "utf8");
   assert.match(source, /route\.query\.view === "calls"/);
   assert.match(source, /route\.query\.tab === "calls"/);
-  assert.match(source, /<v-tab value="calls" aria-controls="model-calls-panel">/);
+  assert.match(source, /<v-tab\b[^>]*\bvalue="calls"[^>]*\baria-controls="model-calls-panel"[^>]*>/);
   assert.match(source, /<ModelCallHistory v-if="callsOpen" id="model-calls-panel" role="tabpanel"/);
-  assert.match(source, /if \(calls \|\| !device \|\| \(!isSpeechCategory\.value && kind !== "llm"\)\) return/);
+  assert.match(source, /const remoteKind = computed\(\(\) => \{\s*if \(!deviceId\.value \|\| settings\.value \|\| apiManagement\.value \|\| callsOpen\.value\) return ""/);
+  assert.match(source, /return capability\.value === "llm" && addOpen\.value \? "llm" : ""/);
 });

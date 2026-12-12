@@ -19,6 +19,7 @@ import {
 } from "../utils/gatewayHelpers";
 import { routeKeyFromWebguiHash } from "../routeScopedNavigation";
 import { agentAdapterValues } from "@shared/gatewayConfigModel";
+import { readGatewayRuntimeState, type GatewayRuntimeState } from "@shared/gatewayRuntimeState";
 import { cloneGatewayValue, mergeGatewayDraft, sameGatewayValue } from "../gatewayDraft";
 import { routeActivationFollowUpPending, routeActivationSaveMessage, type RouteActivationFeedback } from "../routeActivationFeedback";
 import { localAgentTargetKey } from "@shared/routeAgentTargets";
@@ -40,10 +41,6 @@ type LoadOptions = {
 };
 
 const routeCatalogMutationLedger = new RouteCatalogMutationLedger();
-
-/** A Gateway restart is bounded by Manager readiness; follow the same operation for this long. */
-const ROUTE_ACTIVATION_FOLLOW_UP_MS = 60_000;
-const ROUTE_ACTIVATION_POLL_MS = 1_500;
 
 export type GatewayRouteSummary = Readonly<{
   id: string;
@@ -87,6 +84,9 @@ function normalizeAgentAdapterType(value: unknown): AgentAdapterType | null {
 export const useGatewayStore = defineStore("gateway", () => {
   const gateways = ref<GatewayDefinition[]>([]);
   const managerRows = ref<RuntimeStatus[]>([]);
+  const runtimeEvents = new Map<string, { sequence: number; state: GatewayRuntimeState }>();
+  let runtimeEventSequence = 0;
+  let runtimeCatchUp: Promise<void> | undefined;
   const routeSummaries = ref<GatewayRouteSummary[]>([]);
   const routeBootstrapLoading = ref(false);
   const routeBootstrapError = ref("");
@@ -119,6 +119,7 @@ export const useGatewayStore = defineStore("gateway", () => {
   const saveMessage = ref("");
   /** The exact operation whose native activation is still pending, if any. */
   const activationFollowUp = ref("");
+  let activationRead: { operationId: string; again: boolean; flight?: Promise<void> } | undefined;
   let saveFlight: Promise<void> | undefined;
   let saveFlightDraft: { routeId: string | undefined; draft: GatewayDefinition | undefined } | undefined;
   const pendingSaveDrafts = new Map<string, { id: string; submitted: GatewayDefinition }>();
@@ -199,6 +200,42 @@ export const useGatewayStore = defineStore("gateway", () => {
 
   function runtimeFor(id: string): RuntimeStatus {
     return managerRows.value.find(row => row.id === id) || {} as RuntimeStatus;
+  }
+
+  function applyRuntimeRows(value: unknown, observedAt: number): void {
+    managerRows.value = asManagerRows(value).map(row => {
+      const newer = runtimeEvents.get(row.id);
+      return newer && newer.sequence > observedAt ? { ...row, ...newer.state } : row;
+    });
+  }
+
+  function applyGatewayRuntimeState(value: unknown): void {
+    const state = readGatewayRuntimeState(value);
+    if (!state) return;
+    runtimeEvents.set(state.id, { sequence: ++runtimeEventSequence, state });
+    const row = managerRows.value.find(item => item.id === state.id);
+    if (row) Object.assign(row, state);
+    const index = routeSummaries.value.findIndex(item => item.id === state.id);
+    const summary = routeSummaries.value[index];
+    if (summary && summary.running !== state.running) routeSummaries.value[index] = { ...summary, running: state.running };
+  }
+
+  function refreshGatewayRuntimeStates(): Promise<void> | undefined {
+    if (!managerRows.value.length && !routeSummaries.value.length) return;
+    if (runtimeCatchUp) return runtimeCatchUp;
+    const observedAt = runtimeEventSequence;
+    runtimeCatchUp = (async () => {
+      try {
+        const response = await fetch(`${apiBase}/gateways?summary=1`, { cache: "no-store" });
+        if (!response.ok) return;
+        const body = await response.json() as GatewayPayload;
+        if (body.code !== 0) return;
+        for (const row of asManagerRows(body.data?.manager)) {
+          if ((runtimeEvents.get(row.id)?.sequence ?? 0) <= observedAt) applyGatewayRuntimeState(row);
+        }
+      } catch { /* The last confirmed state remains available while the connection recovers. */ }
+    })().finally(() => { runtimeCatchUp = undefined; });
+    return runtimeCatchUp;
   }
 
   function touch(): void {
@@ -320,16 +357,17 @@ export const useGatewayStore = defineStore("gateway", () => {
   async function loadRouteSummaries(): Promise<void> {
     routeBootstrapLoading.value = true;
     routeBootstrapError.value = "";
+    const observedAt = runtimeEventSequence;
     try {
       const response = await fetch(`${apiBase}/gateways?summary=1`);
       const body = await response.json() as GatewayPayload;
       if (!response.ok || body.code !== 0 || !body.data) {
         throw new Error(body.message || "插件 API 没有返回 route 摘要");
       }
-      managerRows.value = asManagerRows(body.data.manager);
+      applyRuntimeRows(body.data.manager, observedAt);
       applyRouteCatalogVersion(body.routeCatalog);
       managerError.value = managerErrorOf(body.data.manager);
-      routeSummaries.value = routeSummariesFrom(body.data.manager);
+      routeSummaries.value = routeSummariesFrom(managerRows.value);
       routeSummariesLoaded = true;
     } catch (loadError) {
       routeSummariesLoaded = false;
@@ -353,15 +391,16 @@ export const useGatewayStore = defineStore("gateway", () => {
     error.value = "";
     try {
       await loadMeta();
+      const observedAt = runtimeEventSequence;
       const response = await fetch(`${apiBase}/gateways?summary=1&includeConfig=1`);
       const body = await response.json() as GatewayPayload;
       if (!response.ok || body.code !== 0 || !body.data?.config) {
         throw new Error(body.message || "插件 API 没有返回 gateway 配置");
       }
-      managerRows.value = asManagerRows(body.data.manager);
+      applyRuntimeRows(body.data.manager, observedAt);
       applyRouteCatalogVersion(body.routeCatalog);
       managerError.value = managerErrorOf(body.data.manager);
-      routeSummaries.value = routeSummariesFrom(body.data.manager);
+      routeSummaries.value = routeSummariesFrom(managerRows.value);
       routeSummariesLoaded = true;
       diagnosticsLoaded.value = false;
       if (!dirty.value || options.replaceDirtyConfig) {
@@ -397,13 +436,14 @@ export const useGatewayStore = defineStore("gateway", () => {
   async function ensureDiagnostics(force = false): Promise<void> {
     if (diagnosticsLoading.value || (diagnosticsLoaded.value && !force)) return;
     diagnosticsLoading.value = true;
+    const observedAt = runtimeEventSequence;
     try {
       const response = await fetch(`${apiBase}/gateways`);
       const body = await response.json() as GatewayPayload;
       if (!response.ok || body.code !== 0 || !body.data) {
         throw new Error(body.message || "Manager 没有返回运行诊断");
       }
-      managerRows.value = asManagerRows(body.data.manager);
+      applyRuntimeRows(body.data.manager, observedAt);
       managerError.value = managerErrorOf(body.data.manager);
       diagnosticsLoaded.value = true;
     } catch (diagnosticsError) {
@@ -590,7 +630,7 @@ export const useGatewayStore = defineStore("gateway", () => {
       pending = undefined;
       saveState.value = "saved";
       saveMessage.value = routeActivationSaveMessage(body.activation);
-      if (routeActivationFollowUpPending(body.activation)) void followRouteActivation(operationId);
+      if (routeActivationFollowUpPending(body.activation)) followRouteActivation(operationId);
     } catch (saveError) {
       if (pending && submitted) {
         try {
@@ -598,6 +638,7 @@ export const useGatewayStore = defineStore("gateway", () => {
           if (recovered.receipt?.state === "committed") {
             saveState.value = "saved";
             saveMessage.value = routeActivationSaveMessage(recovered.activation, true);
+            if (routeActivationFollowUpPending(recovered.activation)) followRouteActivation(pending.operationId);
             return;
           }
         } catch (recoveryError) {
@@ -617,54 +658,50 @@ export const useGatewayStore = defineStore("gateway", () => {
     }
   }
 
-  /**
-   * The Manager returns `requested` when the Gateway child must restart for this Route.
-   * That restart normally finishes within seconds, so poll the *same* operation until its
-   * activation reaches a terminal state and then show the real outcome. This never
-   * resubmits the write and never clears an unsaved draft.
-   */
-  async function followRouteActivation(operationId: string): Promise<void> {
-    if (activationFollowUp.value === operationId) return;
+  function followRouteActivation(operationId: string): void {
     activationFollowUp.value = operationId;
-    const deadline = Date.now() + ROUTE_ACTIVATION_FOLLOW_UP_MS;
-    try {
-      while (activationFollowUp.value === operationId) {
-        await new Promise<void>(resolve => globalThis.setTimeout(resolve, ROUTE_ACTIVATION_POLL_MS));
-        if (activationFollowUp.value !== operationId) return;
-        let activation: RouteActivationFeedback | undefined;
-        try {
-          const response = await boundedRouteCatalogMutationFetch(`${apiBase}/gateways/mutations/${encodeURIComponent(operationId)}`, {});
-          if (!response.ok) {
-            // A Gateway restart can briefly disturb the Manager; give up only at the deadline.
-            if (Date.now() >= deadline) return;
-            continue;
-          }
-          activation = ((await response.json().catch(() => ({}))) as { activation?: RouteActivationFeedback }).activation;
-        } catch {
-          // A transient Manager restart window is expected here; retry until the deadline.
-          if (Date.now() >= deadline) return;
-          continue;
-        }
-        if (!activation) return;
-        if (!routeActivationFollowUpPending(activation)) {
-          // Only report this activation while the save result still owns the banner.
-          if (saveState.value === "saved" && saveMessage.value) saveMessage.value = routeActivationSaveMessage(activation);
-          return;
-        }
-        if (Date.now() >= deadline) return;
-      }
-    } finally {
-      if (activationFollowUp.value === operationId) activationFollowUp.value = "";
+    // A terminal event can arrive before the mutation response reaches this page.
+    void refreshRouteActivation(operationId);
+  }
+
+  function refreshRouteActivation(operationId = activationFollowUp.value): Promise<void> | undefined {
+    if (!operationId || activationFollowUp.value !== operationId) return;
+    if (activationRead?.operationId === operationId) {
+      activationRead.again = true;
+      return activationRead.flight;
     }
+    const read: NonNullable<typeof activationRead> = { operationId, again: false };
+    activationRead = read;
+    read.flight = (async () => {
+      try {
+        const response = await boundedRouteCatalogMutationFetch(`${apiBase}/gateways/mutations/${encodeURIComponent(operationId)}`, {});
+        if (!response.ok) return;
+        const { activation } = await response.json() as { activation?: RouteActivationFeedback };
+        if (!activation || routeActivationFollowUpPending(activation) || activationFollowUp.value !== operationId) return;
+        activationFollowUp.value = "";
+        if (saveState.value === "saved" && saveMessage.value) saveMessage.value = routeActivationSaveMessage(activation);
+      } catch {
+        // Retain the durable save result. A connection or owner event can prompt another read.
+      }
+    })().finally(() => {
+      if (activationRead !== read) return;
+      activationRead = undefined;
+      if (read.again) void refreshRouteActivation(operationId);
+    });
+    return read.flight;
   }
 
   async function actionGateway(id: string, action: "start" | "stop" | "restart"): Promise<void> {
+    const observedAt = runtimeEventSequence;
     const response = await fetch(`${apiBase}/gateways/${encodeURIComponent(id)}/${action}`, { method: "POST" });
     const body = await response.json().catch(() => ({}));
     if (!response.ok || body.code !== 0) {
       throw new Error(body.message || body.error || `${action} gateway failed`);
     }
-    window.setTimeout(() => void load(), action === "restart" ? 1000 : 700);
+    if ((runtimeEvents.get(id)?.sequence ?? 0) > observedAt) return;
+    const state = readGatewayRuntimeState(asManagerRows(body.data).find(row => row.id === id));
+    if (state) applyGatewayRuntimeState(state);
+    else void refreshGatewayRuntimeStates();
   }
 
   async function manualTriggerGateway(id: string, payload: {
@@ -1151,6 +1188,7 @@ export const useGatewayStore = defineStore("gateway", () => {
     saveState,
     saveMessage,
     activationFollowUp,
+    refreshRouteActivation,
     dirty,
     error,
     quickSetupDialogOpen,
@@ -1170,6 +1208,8 @@ export const useGatewayStore = defineStore("gateway", () => {
     saveChangedRoutes,
     reloadSelectedGateway,
     actionGateway,
+    applyGatewayRuntimeState,
+    refreshGatewayRuntimeStates,
     manualTriggerGateway,
     testAgentDelivery,
     openConfigFile,

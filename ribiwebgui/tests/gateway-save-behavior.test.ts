@@ -11,14 +11,6 @@ import type { RouteActivationFeedback } from "../src/routeActivationFeedback";
 Object.assign(globalThis, { window: { location: { pathname: "/", hash: "" } } });
 const { useGatewayStore } = await import("../src/stores/gatewayStore");
 
-async function waitFor(predicate: () => boolean, timeoutMs: number): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (predicate()) return;
-    await new Promise<void>(resolve => setTimeout(resolve, 25));
-  }
-}
-
 async function fixture(initialRows: any[] = [{ id: "a", configName: "a", enabled: true }, { id: "b", configName: "b", enabled: true }]) {
   setActivePinia(createPinia());
   const store = useGatewayStore();
@@ -36,9 +28,15 @@ async function fixture(initialRows: any[] = [{ id: "a", configName: "a", enabled
   let revision = "a".repeat(64);
   let activation: RouteActivationFeedback | undefined;
   let activationAfterRecovery: RouteActivationFeedback | undefined;
+  let beforeActivationRead: (() => Promise<void>) | undefined;
+  const receiptReads: string[] = [];
   let resolvedActivationReads = 0;
+  let managerRows: unknown[] = [];
+  let actionReply: (() => Promise<unknown[]>) | undefined;
+  const runtimeActions: string[] = [];
+  const catalogUrls: string[] = [];
   const committed = new Set<string>();
-  const payload = () => ({ code: 0, data: { config: { gateways: rows }, manager: [] }, routeCatalog: { routeConfigHash: revision }, ...(activation ? { activation } : {}) });
+  const payload = () => ({ code: 0, data: { config: { gateways: rows }, manager: managerRows }, routeCatalog: { routeConfigHash: revision }, ...(activation ? { activation } : {}) });
   globalThis.fetch = (async (url: string, init?: RequestInit) => {
     if (url.endsWith("/meta")) return Response.json({ applicationGenerationId: generation, managerInstanceId: "test-manager" });
     if (url.endsWith("/network-options")) return Response.json({ code: 0, data: {} });
@@ -46,8 +44,10 @@ async function fixture(initialRows: any[] = [{ id: "a", configName: "a", enabled
       recoveries++;
       if (recoveryUnavailable) throw new TypeError("recovery unavailable");
       const operationId = decodeURIComponent(url.split("/mutations/")[1]);
+      receiptReads.push(operationId);
       const followUp = activationAfterRecovery;
       if (followUp) resolvedActivationReads++;
+      if (beforeActivationRead) await beforeActivationRead();
       return Response.json({ ...payload(), ...(followUp ? { activation: followUp } : {}), receipt: { operationId, state: committed.has(operationId) ? "committed" : "not_committed" } });
     }
     if (init?.method === "PUT") {
@@ -70,7 +70,12 @@ async function fixture(initialRows: any[] = [{ id: "a", configName: "a", enabled
       rows = rows.filter(row => row.id !== id);
       return Response.json({ ...payload(), receipt: { operationId, state: "committed", routeConfigHash: revision } });
     }
+    if (init?.method === "POST" && /\/(start|stop|restart)$/.test(url)) {
+      runtimeActions.push(url);
+      return Response.json({ code: 0, data: actionReply ? await actionReply() : managerRows });
+    }
     assert.equal(init?.method, undefined, "Saving must not replace the catalog");
+    catalogUrls.push(url);
     catalogReads++;
     if (beforeCatalogReply) beforeCatalogReply();
     if (catalogResponse) return catalogResponse();
@@ -90,9 +95,57 @@ async function fixture(initialRows: any[] = [{ id: "a", configName: "a", enabled
     changeRevision() { revision = "b".repeat(64); },
     activation(value: RouteActivationFeedback) { activation = value; },
     get resolvedActivationReads() { return resolvedActivationReads; },
+    receiptReads,
+    catalogUrls, runtimeActions,
+    runtimeRows(value: unknown[]) { managerRows = value; },
+    actionReply(value: () => Promise<unknown[]>) { actionReply = value; },
+    delayActivationRead(action?: () => Promise<void>) { beforeActivationRead = action; },
     activationAfterRecovery(value: RouteActivationFeedback) { activationAfterRecovery = value; }
   };
 }
+
+test("runtime action uses the reply and ordered events without reading or replacing Route configuration", async t => {
+  const f = await fixture();
+  const state = (lifecycleState: string, pid: number | null) => ({ id: "a", name: "authoritative", lifecycleState, pid });
+  f.runtimeRows([{ ...state("stopped", null), log: ["existing diagnostics"] }]);
+  await f.store.load();
+  const baseline = f.catalogReads;
+  f.store.gateways[0].name = "unsaved local draft";
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+
+  f.actionReply(async () => [state("starting", 100)]);
+  await f.store.actionGateway("a", "start");
+  assert.equal(f.store.runtimeFor("a").lifecycleState, "starting");
+  f.store.applyGatewayRuntimeState(state("ready", 100));
+  assert.equal(f.store.runtimeFor("a").running, true);
+  assert.equal(f.store.routeSummaries[0].running, true);
+
+  f.actionReply(async () => {
+    f.store.applyGatewayRuntimeState(state("stopped", null));
+    return [state("stopping", 100)];
+  });
+  await f.store.actionGateway("a", "stop");
+  t.mock.timers.tick(20_000);
+  assert.deepEqual(f.runtimeActions, ["/gateways/a/start", "/gateways/a/stop"]);
+  assert.equal(f.catalogReads, baseline);
+  assert.equal(f.store.runtimeFor("a").lifecycleState, "stopped");
+  assert.deepEqual(f.store.runtimeFor("a").log, ["existing diagnostics"]);
+  assert.equal(f.store.gateways[0].name, "unsaved local draft");
+});
+
+test("reconnecting reads a runtime summary and an older HTTP snapshot cannot overwrite a new event", async () => {
+  const f = await fixture();
+  f.runtimeRows([{ id: "a", lifecycleState: "starting", running: false, pid: 10 }]);
+  await f.store.load();
+  f.beforeCatalogReply(() => f.store.applyGatewayRuntimeState({ id: "a", lifecycleState: "ready", pid: 20 }));
+  await f.store.refreshGatewayRuntimeStates();
+  assert.equal(f.catalogUrls.at(-1), "/gateways?summary=1");
+  assert.equal(f.store.runtimeFor("a").pid, 20);
+  assert.equal(f.store.runtimeFor("a").running, true);
+  await f.store.load();
+  assert.equal(f.store.runtimeFor("a").pid, 20);
+  assert.equal(f.store.routeSummaries[0].running, true);
+});
 
 test("an empty role can configure a connection without creating a named route", async () => {
   const state = await fixture([]);
@@ -152,27 +205,58 @@ test("original-operation recovery preserves an uncertain native result without r
 test("a requested activation never shows a waiting hint and is followed to the real outcome", async () => {
   const f = await fixture();
   f.activation({ state: "requested" });
-  f.activationAfterRecovery({ state: "applied" });
   f.store.gateways[0].name = "needs gateway restart";
   await f.store.save("a");
   assert.equal(f.store.saveState, "saved");
   assert.equal(f.store.saveMessage, "当前路线已保存", "A pending restart must not surface as a wait");
-  assert.equal(f.store.activationFollowUp.length > 0, true);
-  await waitFor(() => f.store.saveMessage === "当前路线已保存并生效", 10_000);
+  const operationId = f.store.activationFollowUp;
+  assert.ok(operationId);
+  assert.deepEqual(f.receiptReads, [operationId]);
+  assert.equal(f.store.refreshRouteActivation("other-operation"), undefined);
+  f.activationAfterRecovery({ state: "applied" });
+  await f.store.refreshRouteActivation(operationId);
+  // An event arriving during the initial read is replayed once after that read settles.
+  if (f.store.activationFollowUp) await new Promise<void>(resolve => setImmediate(resolve));
   assert.equal(f.store.saveMessage, "当前路线已保存并生效");
   assert.equal(f.store.activationFollowUp, "");
   assert.equal(f.writes, 1, "Following an activation never resubmits the write");
   assert.ok(f.resolvedActivationReads >= 1, "The follow-up must read the original operation");
+  assert.deepEqual(f.receiptReads, [operationId, operationId]);
 });
 
-test("a requested activation that never confirms keeps only the saved wording", async () => {
+test("a requested activation that never confirms keeps the saved wording without periodic reads", async t => {
   const f = await fixture();
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   f.activation({ state: "requested" });
   f.store.gateways[0].name = "never confirmed";
   await f.store.save("a");
   assert.equal(f.store.saveMessage, "当前路线已保存");
   assert.equal(f.writes, 1);
   assert.equal(f.rows[0].name, "never confirmed", "The saved value is already durable");
+  t.mock.timers.tick(60_000);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(f.receiptReads.length, 1);
+});
+
+test("matching owner events during an in-flight read coalesce into one fresh check", async () => {
+  const f = await fixture();
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  f.delayActivationRead(() => held);
+  f.activation({ state: "requested" });
+  f.activationAfterRecovery({ state: "requested" });
+  f.store.gateways[0].name = "queued terminal event";
+  await f.store.save("a");
+  const id = f.store.activationFollowUp;
+  const first = f.store.refreshRouteActivation(id);
+  const second = f.store.refreshRouteActivation(id);
+  assert.deepEqual(f.receiptReads, [id]);
+  f.activationAfterRecovery({ state: "applied" });
+  release();
+  await Promise.all([first, second]);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual(f.receiptReads, [id, id]);
+  assert.equal(f.store.saveMessage, "当前路线已保存并生效");
 });
 
 test("an applied activation is reported immediately without a follow-up read", async () => {

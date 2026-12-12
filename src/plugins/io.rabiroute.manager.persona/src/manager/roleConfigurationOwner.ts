@@ -321,8 +321,9 @@ async function command(context: Context, roleId: string, action: string, body: C
         // retains this version; only creation and the explicit upgrade advance it.
         const scheduleSchemaVersion = current.automationScheduleSchemaVersion;
         if (action === "config") for (const key of ROLE_CONFIGURATION_KEYS) {
-          // Older editors omit this metadata. An empty array explicitly removes the templates.
-          if (key !== "automationDeliveryTemplates" || Object.hasOwn(fragment, key)) delete current[key];
+          // Older editors omit template settings. Empty values explicitly clear them.
+          if ((key !== "automationDeliveryTemplates" && key !== "defaultMessageDeliveryTemplate")
+            || Object.hasOwn(fragment, key)) delete current[key];
         }
         const value: Record<string, unknown> = { ...current, ...fragment };
         if (action === "config-patch") for (const [key, valuePart] of Object.entries(fragment)) if (valuePart === null) delete value[key];
