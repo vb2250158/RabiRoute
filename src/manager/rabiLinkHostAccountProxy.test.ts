@@ -55,3 +55,22 @@ test("a normal Relay status still passes the original response through", async t
   assert.equal(response.headers.get("etag"), '"v1"');
   assert.equal((await response.json() as { code: number }).code, 0);
 });
+
+test("a model directory pin requires a Relay-owned target acknowledgement", async t => {
+  const guid = "22222222-2222-4222-8222-222222222222";
+  let replyGuid: string | undefined;
+  let denied = false;
+  t.mock.method(globalThis, "fetch", async (_target: unknown, options?: RequestInit) => {
+    const envelope = JSON.parse(String(options?.body));
+    assert.equal(envelope.expectedTargetDeviceGuid, guid);
+    if (denied) return new Response(null, { status: 403 });
+    return relayReply({ statusCode: 200, verifiedTargetDeviceGuid: replyGuid,
+      data: { bodyBase64: "e30=", contentType: "application/json" } });
+  });
+  const fetchCatalog = () => fetchAccountHost(relay, "pc-b", "manager", "/api/video/v2/cli", {}, () => {}, guid);
+  assert.equal((await fetchCatalog()).status, 409, "older successful Relay reply cannot fill this key");
+  replyGuid = guid;
+  assert.equal((await fetchCatalog()).status, 200);
+  denied = true;
+  assert.equal((await fetchCatalog()).status, 403, "the caller can evict an explicitly denied preview");
+});

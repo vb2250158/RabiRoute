@@ -40,9 +40,15 @@ async function fixture(t: test.TestContext) {
   return { runtime, request, root, registry, registration, authority, credential, acquiring: acquiringPromise, gate: (value: Promise<void>) => { gate = value; } };
 }
 
-test("six executable controls use native directory, identity, persisted selection and SSE with no persona grant", { timeout: 10000 }, async t => {
+test("peer controls use native directory, identity, persisted selection and SSE with no persona grant", { timeout: 10000 }, async t => {
   const f = await fixture(t);
-  assert.equal(f.registry.catalogSnapshot().operations.length, 6);
+  assert.equal(f.registry.catalogSnapshot().operations.length, 7);
+  const scope = await f.request("model-catalog?deviceId=target");
+  assert.equal(scope.status, 403, "the catalog route does not grant access to an untrusted target");
+  await scope.arrayBuffer();
+  const forged = await f.request("model-catalog?deviceId=target&source=cli&scope=" + "a".repeat(64));
+  assert.equal(forged.status, 409);
+  assert.deepEqual(await forged.json(), { error: "peer_model_preview_scope_changed" });
   const identity = await (await f.request("identity")).json(); assert.equal(identity.deviceId, "source"); assert.equal(identity.privateKey, undefined);
   const directory = await (await f.request("servers")).json(); assert.equal(directory.peers[0].deviceId, "target");
   const stream = await f.request("events?ids=" + encodeURIComponent(JSON.stringify(["target"]))); assert.equal(stream.status, 200);

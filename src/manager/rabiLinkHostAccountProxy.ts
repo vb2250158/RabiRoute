@@ -8,7 +8,7 @@ import { rabiLinkTransportAssertionPresent } from "./rabiLinkAgentDeviceConnecti
 
 export type AccountProxyRelay = { url: string; token: string; accountId: string };
 type HostResult = { statusCode?: number; headers?: Record<string, string>; data?: unknown; uncertain?: boolean;
-  ok?: boolean; code?: string };
+  ok?: boolean; code?: string; verifiedTargetDeviceGuid?: string };
 const BODY_LIMIT = 180 * 1024;
 /** A Relay that cannot confirm a target answers `{ok:false, code}` without a status code. Forward that original
  * code and uncertainty instead of keeping a status table that has to guess every future failure. */
@@ -32,13 +32,19 @@ async function requestBody(input: ApiHttpProxyInput) {
   return size ? Buffer.concat(chunks).toString("base64") : undefined;
 }
 
-export async function callAccountHost(relay: AccountProxyRelay, targetDeviceId: string, request: object, signal?: AbortSignal): Promise<HostResult> {
+export async function callAccountHost(relay: AccountProxyRelay, targetDeviceId: string, request: object, signal?: AbortSignal, expectedTargetDeviceGuid?: string): Promise<HostResult> {
   const timeout = AbortSignal.timeout(25000);
   const response = await fetch(`${relay.url}/api/rabilink/device/api`, {
     method: "POST", redirect: "error", signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-    headers: { "x-rabilink-token": relay.token, "content-type": "application/json", "x-rabi-timeout-ms": "24000" }, body: JSON.stringify({ targetDeviceId, request })
+    headers: { "x-rabilink-token": relay.token, "content-type": "application/json", "x-rabi-timeout-ms": "24000" }, body: JSON.stringify({ targetDeviceId, request, ...(expectedTargetDeviceGuid ? { expectedTargetDeviceGuid } : {}) })
   });
-  if (!response.ok) { await response.body?.cancel(); throw new Error(`Account Relay HTTP ${response.status}.`); }
+  if (!response.ok) {
+    await response.body?.cancel();
+    if (expectedTargetDeviceGuid && [400, 401, 403, 404, 409].includes(response.status)) {
+      return { ok: false, statusCode: response.status, data: { bodyBase64: "e30=", contentType: "application/json" } };
+    }
+    throw new Error(`Account Relay HTTP ${response.status}.`);
+  }
   const result = await response.json() as { data?: { structuredContent?: HostResult } };
   if (!result.data?.structuredContent) throw new Error("Invalid account Relay response.");
   return result.data.structuredContent;
@@ -56,7 +62,7 @@ function responseBody(result: HostResult) {
   return Buffer.from(raw.bodyBase64, "base64");
 }
 
-export async function fetchAccountHost(relay: AccountProxyRelay, deviceId: string, service: string, path: string, init: RequestInit, authorize: () => void) {
+export async function fetchAccountHost(relay: AccountProxyRelay, deviceId: string, service: string, path: string, init: RequestInit, authorize: () => void, expectedTargetDeviceGuid?: string) {
   authorize();
   if (service === "speech") {
     const target = `${relay.url}/api/rabilink/speech${path}`;
@@ -82,8 +88,12 @@ export async function fetchAccountHost(relay: AccountProxyRelay, deviceId: strin
     method, path: servicePath(service, path), headers,
     ...(bodyBase64 ? { bodyBase64 } : {}),
     ...(["GET", "HEAD", "OPTIONS"].includes(method) ? {} : { operationId: headers["idempotency-key"] || randomUUID() })
-  }, init.signal || undefined);
+  }, init.signal || undefined, expectedTargetDeviceGuid);
   authorize();
+  if (expectedTargetDeviceGuid && result.statusCode && result.statusCode >= 200 && result.statusCode < 300
+    && result.verifiedTargetDeviceGuid !== expectedTargetDeviceGuid) {
+    return new Response(null, { status: 409 });
+  }
   if (!result.statusCode) {
     const failure = unconfirmedFailure(result);
     if (!failure) throw new Error(result.uncertain ? "Remote outcome is uncertain." : "Remote response unavailable.");

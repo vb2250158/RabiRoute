@@ -6,6 +6,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## 0.15.211 - 2026-12-13
+
+- Model Services (io.rabiroute.manager.core 0.1.170) shows the cached remote model catalog after verifying the computer and connection, then refreshes in the background. Older nodes keep using live reads.
+
 ## 0.15.210 - 2026-12-12
 
 - In Persona (io.rabiroute.manager.persona 0.1.143), the Agent capabilities table scrolls while the dialog title and table header stay visible.
