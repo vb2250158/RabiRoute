@@ -39,6 +39,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Message Connectors `io.rabiroute.manager.message-adapter-control` 0.1.42 opens with cached remote primary Agent names and refreshes the visible view when the device directory changes. Permission loss clears the affected names, and temporary connection failures keep the last names.
+
 - Core 0.1.165 synchronizes the verified role-card latest-message previews and timestamps, the role chat entry, and the remote-control page sources. Persona 0.1.137 supports configurable list, search, and count labels while retaining the details visibility event.
 
 - Workbench (`io.rabiroute.manager.video` 0.2.213) shows cached thumbnails when the canvas list reopens and refreshes visible thumbnails in the background.

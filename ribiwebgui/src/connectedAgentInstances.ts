@@ -7,14 +7,18 @@ type ConnectedPeer = { id: string; online: boolean; deviceKind: string; name?: s
 export type AgentDirectoryDiagnostic = Readonly<{
   source: "access" | "local-instances" | "device-agents" | "peer-directory" | "peer-instances" | "peer-adapters";
   ownerDeviceId?: string;
+  denied?: true;
   message: string;
 }>;
 export type AgentInstanceDirectory = Readonly<{ instances: AgentInstance[]; diagnostics: AgentDirectoryDiagnostic[] }>;
 type DirectoryTarget = Readonly<{ provider: string; ownerDeviceId?: string }>;
 type InstanceBatch = (instances: AgentInstance[]) => void;
 
+class DirectoryAccessDenied extends Error {}
+
 export function agentDirectoryFailure(source: AgentDirectoryDiagnostic["source"], error: unknown, ownerDeviceId?: string): AgentDirectoryDiagnostic {
-  return { source, ...(ownerDeviceId ? { ownerDeviceId } : {}), message: error instanceof Error ? error.message : String(error) };
+  return { source, ...(ownerDeviceId ? { ownerDeviceId } : {}), ...(error instanceof DirectoryAccessDenied ? { denied: true as const } : {}),
+    message: error instanceof Error ? error.message : String(error) };
 }
 
 /** Directory diagnostics follow the source owner, never another Agent's card. */
@@ -35,6 +39,7 @@ export function unassignedAgentDirectoryDiagnostics(diagnostics: readonly AgentD
 function directoryReader(request: typeof fetch, headers: Record<string, string>, signal?: AbortSignal) {
   return async (pathname: string) => {
     const response = await request(pathname, { cache: "no-store", headers, signal });
+    if (response.status === 401 || response.status === 403) throw new DirectoryAccessDenied("已连接主机目录访问被拒绝。");
     const body = await response.json();
     if (!response.ok || body.code === -1) throw new Error(body.message || "读取已连接主机失败。");
     return body;

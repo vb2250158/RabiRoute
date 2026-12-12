@@ -3,11 +3,83 @@ import fs from "node:fs";
 import test from "node:test";
 import { baseParse, NodeTypes, type ElementNode, type TemplateChildNode } from "@vue/compiler-dom";
 import { parse } from "@vue/compiler-sfc";
+import { transformSync } from "esbuild";
 import { agentDirectoryDiagnosticsForTarget, agentDirectoryFailure, readAgentInstanceDirectory, readConnectedAgentInstances, unassignedAgentDirectoryDiagnostics, type AgentDirectoryDiagnostic } from "../src/connectedAgentInstances";
 import type { GatewayDefinition } from "../src/types";
 
 const response = (body: unknown, status = 200) => Response.json(body, { status });
 const manifest = { type: "codex", label: "Codex", capabilities: { managedTasks: { agentThreads: true } } };
+const routePage = new URL("../../src/plugins/io.rabiroute.manager.message-adapter-control/web/pages/RouteConfigPage.vue", import.meta.url);
+
+function pageMethods(code: string, first: string, last: string) {
+  const start = code.indexOf(first);
+  const end = code.indexOf(last, start);
+  assert.ok(start >= 0 && end > start);
+  return transformSync(code.slice(start, end), { loader: "ts" }).code;
+}
+
+test("the primary Agent card updates its directory on visible device changes and reconnect", () => {
+  const { descriptor } = parse(fs.readFileSync(routePage, "utf8"));
+  const code = pageMethods(descriptor.scriptSetup!.content, "let connectionEvents:", "onBeforeUnmount(()");
+  const events = new EventTarget();
+  const document = Object.assign(new EventTarget(), { hidden: false });
+  const gateway = { value: { id: "route-a" } };
+  const remoteItems = { value: [{ enabled: true }] };
+  const unexpected = () => assert.fail("The primary card must not query full connection diagnostics");
+  let directoryReads = 0;
+  new Function("managerEventSource", "window", "document", "primaryOnly", "gateway", "props", "route", "ref", "onMounted",
+    "pageRefreshEvent", "agentDirectoryChecked", "remoteAgentItems", "lanAgentLoading", "refreshLanAgentNodes", "runMessageAdapterScan",
+    "runAgentScan", `${code}`)(() => events, new EventTarget(), document, { value: true }, gateway, { embedded: true },
+      { query: {} }, (value: unknown) => ({ value }), (fn: () => void) => fn(), "page-refresh", { value: true }, remoteItems,
+      { value: false }, () => { directoryReads++; }, unexpected, unexpected);
+  assert.equal(directoryReads, 1);
+  events.dispatchEvent(new Event("ready"));
+  assert.equal(directoryReads, 1, "first SSE ready joins the entry read");
+  events.dispatchEvent(new Event("rabilink_devices_changed"));
+  assert.equal(directoryReads, 2);
+  document.hidden = true;
+  document.dispatchEvent(new Event("visibilitychange"));
+  events.dispatchEvent(new Event("rabilink_devices_changed"));
+  events.dispatchEvent(new Event("ready"));
+  assert.equal(directoryReads, 2);
+  document.hidden = false;
+  document.dispatchEvent(new Event("visibilitychange"));
+  assert.equal(directoryReads, 3);
+  events.dispatchEvent(new Event("ready"));
+  assert.equal(directoryReads, 4);
+  remoteItems.value[0]!.enabled = false;
+  events.dispatchEvent(new Event("rabilink_devices_changed"));
+  assert.equal(directoryReads, 4);
+});
+
+test("primary Agent display preview keeps a temporary error and clears only on matching denial or removal", () => {
+  const { descriptor } = parse(fs.readFileSync(routePage, "utf8"));
+  const code = pageMethods(descriptor.scriptSetup!.content, "function updatePrimaryDirectoryLabel", "const primaryAgentItems");
+  const values: unknown[] = [];
+  const target = { provider: "codex", instanceId: "same", agentId: "agent-a", ownerDeviceId: "pc-a" };
+  const update = new Function("primaryDirectoryTarget", "agentDirectoryDiagnosticsForTarget", "setPrimaryDirectoryLabel", `${code}\n return updatePrimaryDirectoryLabel;`)(
+    { value: target }, agentDirectoryDiagnosticsForTarget, (label: unknown) => values.push(label));
+  const instance = { instanceId: "same", ownerDeviceId: "pc-a", name: "Studio", address: "private", agents: [{ agentId: "agent-a", name: "Agent A", sessionId: "private" }] };
+  update({ instances: [instance], diagnostics: [{ source: "peer-instances", ownerDeviceId: "pc-b", denied: true }] });
+  assert.deepEqual(values, [{ instanceName: "Studio", agentName: "Agent A" }]);
+  update({ instances: [], diagnostics: [{ source: "peer-instances", ownerDeviceId: "pc-a" }] });
+  assert.equal(values.length, 1);
+  update({ instances: [], diagnostics: [{ source: "peer-instances", ownerDeviceId: "pc-a", denied: true }] });
+  update({ instances: [], diagnostics: [] });
+  assert.deepEqual(values.slice(1), [undefined, undefined]);
+});
+
+test("remote directory carries owner-scoped HTTP denial even when the response is not JSON", async () => {
+  const directory = await readConnectedAgentInstances(async input => {
+    const url = String(input);
+    if (url === "/meta") return response({ rabiLinkRelay: { deviceId: "self" } });
+    if (url === "/api/rabilink/peer/list") return response({ peers: [{ id: "pc-a", online: true, deviceKind: "pc" }] });
+    if (url.endsWith("/api/agent-adapters/catalog")) return response({ code: 0, data: { adapters: [] } });
+    return new Response("Forbidden", { status: 403 });
+  }, {});
+  assert.equal(directory.diagnostics[0]?.ownerDeviceId, "pc-a");
+  assert.equal(directory.diagnostics[0]?.denied, true);
+});
 
 test("unconfigured device and failed Peer discovery preserve the three local cards, route binding and successful hosts", async () => {
   const route: GatewayDefinition = { id: "demo", gatewayPort: 0, agentAdapters: ["codex", "dsh", "copilotCli"],

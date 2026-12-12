@@ -16,6 +16,8 @@ This built-in Manager plugin uses the original scan service and message-adapter 
 
 Message Connectors saves the last observed card statuses by route and view. When the page opens, it reads the Manager's disk cache and checks connections in the background. Successful checks update each card, and temporary failures retain the previous status. The cache stores status labels in `.runtime/connector-status-previews.json` under the Manager data directory.
 
+The remote primary Agent in Profile shows the device and Agent names saved in the browser while it reads the current directory. Device directory changes and reconnection refresh the visible page. The cache holds names scoped to the route, device, and Agent instance. A permission failure clears the affected names.
+
 Scanning reuses the native provider registry, parallel bounded scans and health summarizer. A timeout is not evidence that an adapter is offline or logged out. The operation does not install adapters, change configuration, launch processes, log in or repair anything. Authenticated remote connections use the same public contract and existing explicit user disables, without another per-adapter permission layer.
 
 Native probes may read local material, inspect processes or contact configured endpoints. The scan deadline bounds response waiting only. Actual adapter and NapCat probes share the service tracking set. Retirement stops admission, joins registered operations and real probes, then unregisters providers. HTTP 200 and scan observations do not prove physical-device, login or messaging acceptance.

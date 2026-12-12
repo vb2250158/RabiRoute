@@ -18,7 +18,7 @@ const emptyMessageScan = () => ({
 <script setup lang="ts">
 import SettingsHelp from "../../../../../ribiwebgui/src/components/SettingsHelp.vue";
 import { translateText } from "../../../../../ribiwebgui/src/i18n/index";
-import { agentDirectoryDiagnosticsForTarget, agentDirectoryFailure, readAgentInstanceDirectory, unassignedAgentDirectoryDiagnostics, type AgentDirectoryDiagnostic } from "../../../../../ribiwebgui/src/connectedAgentInstances";
+import { agentDirectoryDiagnosticsForTarget, agentDirectoryFailure, readAgentInstanceDirectory, unassignedAgentDirectoryDiagnostics, type AgentDirectoryDiagnostic, type AgentInstanceDirectory } from "../../../../../ribiwebgui/src/connectedAgentInstances";
 import RoleBindingEditor from "../components/RoleBindingEditor.vue";
 import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
 import { registerPageSaveAction } from "../../../../../ribiwebgui/src/pageSaveAction";
@@ -40,7 +40,7 @@ import { agentInstanceDisplayName, type AgentInstance } from "@shared/agentInsta
 import type { AgentTargetSession, RemoteAgentTarget, RouteAgentTarget } from "@shared/routeAgentTargets";
 import { managerAccessToken, managerEventSource } from "../../../../../ribiwebgui/src/managerApi";
 import { pageRefreshEvent } from "../../../../../ribiwebgui/src/pageRefreshEvent";
-import { previewAccessDenied, readPreview, writePreview } from "../../../../../ribiwebgui/src/readPreviewCache";
+import { previewAccessDenied, readPersistentPreview, readPreview, writePersistentPreview, writePreview } from "../../../../../ribiwebgui/src/readPreviewCache";
 import { pluginCatalogStore } from "../../../../../ribiwebgui/src/pluginCatalogStore";
 import { xiaomiHomeAuthClient } from "../../../../../ribiwebgui/src/xiaomiHomeAuthClient";
 import { webRenderersAt, type WebRendererContribution } from "../../../../../ribiwebgui/src/pluginRenderers";
@@ -214,13 +214,19 @@ async function refreshLanAgentNodes(): Promise<void> {
   agentDirectoryRequest = request;
   lanAgentLoading.value = true;
   try {
-    const access = await fetch("/api/webgui-access", { signal: request.signal }).then(response => response.json());
+    const response = await fetch("/api/webgui-access", { signal: request.signal });
+    if (response.status === 401 || response.status === 403) {
+      if (!request.signal.aborted && agentDirectoryRequest === request) setPrimaryDirectoryLabel(undefined);
+      throw new Error(translateText("Agent 目录访问被拒绝。"));
+    }
+    const access = await response.json();
     const token = access.data?.token || managerAccessToken();
     const headers = { "x-rabiroute-webgui-token": token };
     const directory = await readAgentInstanceDirectory(fetch, headers, request.signal);
     if (request.signal.aborted || agentDirectoryRequest !== request) return;
     agentInstances.value = directory.instances;
     agentDirectoryDiagnostics.value = directory.diagnostics;
+    updatePrimaryDirectoryLabel(directory);
   } catch (error) {
     if (request.signal.aborted || agentDirectoryRequest !== request) return;
     agentInstances.value = [];
@@ -241,10 +247,12 @@ function scanAgentsOnEntry(): void {
 let connectionEvents: EventSource | undefined;
 let connectionRefreshPending = false;
 let remoteRefreshPending = false;
+let primaryDirectoryVisible = false;
+let primaryDirectoryStreamReady = false;
 const connectionViewActive = ref(false);
 
 function connectionViewVisible(): boolean {
-  return Boolean(connectionEvents && gateway.value && !document.hidden
+  return Boolean(!primaryOnly.value && connectionEvents && gateway.value && !document.hidden
     && (!props.embedded || props.messageEndpoint || route.query.tab === "messages"));
 }
 
@@ -264,6 +272,13 @@ function requestConnectionRefresh(refreshMessages = false): void {
 }
 
 function syncConnectionView(): void {
+  if (primaryOnly.value) {
+    const visible = Boolean(connectionEvents && gateway.value && !document.hidden);
+    const entered = visible && !primaryDirectoryVisible;
+    primaryDirectoryVisible = visible;
+    if (entered || !agentDirectoryChecked.value) refreshRemoteOnDeviceChange();
+    return;
+  }
   const previous = connectionViewActive.value;
   connectionViewActive.value = connectionViewVisible();
   if (!connectionViewActive.value) return;
@@ -276,13 +291,22 @@ function syncConnectionView(): void {
   if (!previous) connectorRecovery.wake();
 }
 
-function refreshAfterConnectionSignal(): void {
+function refreshAfterConnectionSignal(event: Event): void {
+  if (primaryOnly.value) {
+    if (event.type !== "ready" || primaryDirectoryStreamReady) refreshRemoteOnDeviceChange();
+    if (event.type === "ready") primaryDirectoryStreamReady = true;
+    return;
+  }
   if (!connectionViewVisible()) return;
   requestConnectionRefresh();
   connectorRecovery.wake();
 }
 
 function refreshConnectorPage(): void {
+  if (primaryOnly.value) {
+    refreshRemoteOnDeviceChange();
+    return;
+  }
   if (!connectionViewVisible()) return;
   requestConnectionRefresh(true);
   if (props.messageEndpoint) return;
@@ -291,7 +315,8 @@ function refreshConnectorPage(): void {
 }
 
 function refreshRemoteOnDeviceChange(): void {
-  if (props.messageEndpoint || !connectionViewVisible() || !remoteAgentItems.value.some(agent => agent.enabled)) return;
+  const visible = primaryOnly.value ? primaryDirectoryVisible : connectionViewVisible();
+  if (props.messageEndpoint || !visible || !remoteAgentItems.value.some(agent => agent.enabled)) return;
   if (lanAgentLoading.value) {
     remoteRefreshPending = true;
     return;
@@ -313,10 +338,6 @@ function onGatewayConnectionChanged(event: MessageEvent<string>): void {
 }
 
 onMounted(() => {
-  if (primaryOnly.value) {
-    if (gateway.value?.remoteAgentTargets?.length) void refreshLanAgentNodes();
-    return;
-  }
   window.addEventListener(pageRefreshEvent, refreshConnectorPage);
   connectionEvents = managerEventSource("/api/events");
   connectionEvents.addEventListener("ready", refreshAfterConnectionSignal);
@@ -333,6 +354,7 @@ onBeforeUnmount(() => {
   window.removeEventListener("online", refreshAfterConnectionSignal);
   connectionEvents?.close();
   connectionEvents = undefined;
+  primaryDirectoryVisible = false;
   connectionRefreshPending = false;
   connectionViewActive.value = false;
   connectorRecovery.clear();
@@ -1126,8 +1148,44 @@ const primaryLocalAgentType = computed(() => primaryAgent.value?.binding ? undef
 
 const remoteAgentCardOpened = ref<Record<string, boolean>>({});
 
+type PrimaryDirectoryLabel = { instanceName: string; agentName: string };
+const primaryDirectoryTarget = computed(() => primaryOnly.value
+  ? gateway.value?.remoteAgentTargets?.find(target => target.id === gateway.value?.primaryAgentTarget) : undefined);
+const primaryDirectoryLabelKey = computed(() => {
+  const target = primaryDirectoryTarget.value;
+  return target && gateway.value ? ["route-primary-agent-display", gateway.value.id, target.ownerDeviceId || "", target.instanceId, target.agentId] : undefined;
+});
+const primaryDirectoryLabel = shallowRef<PrimaryDirectoryLabel>();
+watch(primaryDirectoryLabelKey, (key, previous) => {
+  if (key && previous && key.every((part, index) => part === previous[index])) return;
+  primaryDirectoryLabel.value = key ? readPersistentPreview<PrimaryDirectoryLabel>(key) : undefined;
+  if (key && primaryDirectoryVisible) refreshRemoteOnDeviceChange();
+}, { immediate: true, flush: "sync" });
+
+function setPrimaryDirectoryLabel(label: PrimaryDirectoryLabel | undefined): void {
+  const key = primaryDirectoryLabelKey.value;
+  if (!key) return;
+  primaryDirectoryLabel.value = label;
+  writePersistentPreview(key, label);
+}
+
+function updatePrimaryDirectoryLabel(directory: AgentInstanceDirectory): void {
+  const target = primaryDirectoryTarget.value;
+  if (!target) return;
+  const diagnostics = agentDirectoryDiagnosticsForTarget(directory.diagnostics, target);
+  if (diagnostics.some(item => item.denied)) {
+    setPrimaryDirectoryLabel(undefined);
+    return;
+  }
+  const instance = directory.instances.find(item => item.instanceId === target.instanceId && item.ownerDeviceId === target.ownerDeviceId);
+  const agent = instance?.agents.find(item => item.agentId === target.agentId);
+  if (agent) setPrimaryDirectoryLabel({ instanceName: instance?.name || "", agentName: agent.name });
+  else if (!diagnostics.length) setPrimaryDirectoryLabel(undefined);
+}
+
 const primaryAgentItems = computed(() => [...visibleAgentItems.value, ...remoteAgentItems.value].map(agent => ({
-  title: agent.title,
+  title: agent.id === primaryDirectoryTarget.value?.id && "agent" in agent && !agent.agent && primaryDirectoryLabel.value?.agentName
+    ? `远端 · ${primaryDirectoryLabel.value.instanceName ? `${primaryDirectoryLabel.value.instanceName} / ` : ""}${primaryDirectoryLabel.value.agentName}（${agent.instanceId}）` : agent.title,
   value: agent.id,
   provider: "provider" in agent ? agent.provider : agent.type,
   props: { disabled: !agent.enabled }
