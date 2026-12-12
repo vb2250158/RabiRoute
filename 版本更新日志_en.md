@@ -6,6 +6,16 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## Unreleased
+
+- The WebGUI gains a shared motion foundation and UI primitives: transitions read the theme duration and easing tokens, and the system reduced-motion setting zeroes them globally; new status badge, empty state, danger zone, skeleton, data table and in-app confirmation dialog.
+
+- Role services and Settings (io.rabiroute.manager.core 0.1.172) use the in-app confirmation dialog for deleting a Route, rotating the access key and leaving unsaved role changes; role cards gain enter, leave and reflow transitions, first load shows a skeleton, and Settings panels cross-fade.
+
+- Log Diagnostics (io.rabiroute.manager.diagnostics 0.1.24) uses the shared skeleton and empty state for loading, no filter match and no logs.
+
+- The plugin page uses the shared badge and empty state for status markers and empty lists; the sidebar Route selector is searchable and the role source picker gains a search box.
+
 ## 0.15.212 - 2026-12-13
 
 - Agent endpoint plugins gain a skill-distribution extension point: `skills.sync` copies Rabi skills into that endpoint's own skill directory as real files, and `skills.inspect` reports installed, missing and stale skills without writing. Codex (`io.rabiroute.agent.codex` 0.1.60), DSH (`io.rabiroute.agent.dsh` 0.1.34) and WorkBuddy (`io.rabiroute.agent.workbuddy` 0.1.25) each implement it, exposed through the adapter catalog (`io.rabiroute.manager.agent-adapter-catalog` 0.1.8); a new Agent endpoint only implements these two operations and leaves Manager and the sync script unchanged.

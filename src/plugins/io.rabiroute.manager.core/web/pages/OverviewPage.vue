@@ -16,6 +16,7 @@ import { pluginCatalogStore } from "../../../../../ribiwebgui/src/pluginCatalogS
 import { roleConfigPath } from "../../../../../ribiwebgui/src/roleScopedNavigation";
 import { routeScopedAdaptersPath } from "../../../../../ribiwebgui/src/routeScopedNavigation";
 import { isRoleServicesChatPath, roleServicesChatPath } from "../../../../../ribiwebgui/src/roleServicesNavigation";
+import { sortRoleCardsByLastActive } from "../../../../../ribiwebgui/src/roleCatalogOrdering";
 import type { GatewayDefinition } from "../../../../../ribiwebgui/src/types";
 import { adapterLabel, gatewayAdapterTypes } from "../../../../../ribiwebgui/src/utils/gatewayHelpers";
 import { personaSourceKey } from "../../../io.rabiroute.manager.persona/web/persona/personaSourcePresentation";
@@ -23,6 +24,10 @@ import { RemotePersonaReadError, remotePersonaClient, type PersonaSourceDevice }
 import { getTimeoutMs } from "../../../../../ribiwebgui/src/timeoutSettingsClient";
 import { previewAccessDenied, readPreview, writePreview } from "../../../../../ribiwebgui/src/readPreviewCache";
 import { roleRequest } from "../../../../../ribiwebgui/src/roleConfigurationClient";
+import RrStatusBadge from "../../../../../ribiwebgui/src/components/ui/RrStatusBadge.vue";
+import RrEmptyState from "../../../../../ribiwebgui/src/components/ui/RrEmptyState.vue";
+import RrSkeleton from "../../../../../ribiwebgui/src/components/ui/RrSkeleton.vue";
+import { confirmDialog } from "../../../../../ribiwebgui/src/components/ui/confirmDialog";
 
 import { useRoute } from "vue-router";
 import RoleDeviceTag from "../components/RoleDeviceTag.vue";
@@ -102,14 +107,14 @@ const groups = computed(() => {
   }));
 });
 
-const cards = computed(() => groups.value.flatMap(group => group.cards.map(card => ({
+const cards = computed(() => sortRoleCardsByLastActive(groups.value.flatMap(group => group.cards.map(card => ({
   ...card,
   cardKey: JSON.stringify([group.source, card.key]),
   source: group.source,
   device: group.title,
   unavailable: group.unavailable,
   status: group.unavailable || (group.catalog?.cached || group.overviewStale ? "上次读取" : "")
-}))));
+}))), card => [card.device, card.key]));
 const chatRoles = computed(() => cards.value.flatMap(card => card.role && !card.role.error ? [{
   key: card.cardKey,
   roleId: card.role.roleId,
@@ -359,7 +364,13 @@ async function runGatewayAction(id: string, action: "start" | "stop" | "restart"
 async function deleteGateway(gateway: GatewayDefinition): Promise<void> {
   if (deletingGatewayId.value) return;
   const name = store.configNameFor(gateway);
-  const confirmed = window.confirm(translateText(`删除路由配置「${name}」？\n\n只会删除 adapterConfig.json 并停止该路由，历史消息和日志会保留在路由目录里。`));
+  const confirmed = await confirmDialog({
+    tone: "danger",
+    title: translateText(`删除路由配置「${name}」？`),
+    message: translateText("只会删除 adapterConfig.json 并停止该路由，历史消息和日志会保留在路由目录里。"),
+    confirmText: translateText("删除"),
+    cancelText: translateText("取消")
+  });
   if (!confirmed) return;
   deletingGatewayId.value = gateway.id;
   gatewayActionError.value = "";
@@ -392,7 +403,7 @@ async function deleteGateway(gateway: GatewayDefinition): Promise<void> {
     </RoleChatWorkspace>
     <template v-else>
       <v-alert v-if="gatewayActionError" type="error" variant="tonal">{{ gatewayActionError }}</v-alert>
-      <div v-if="cards.length" class="route-card-grid">
+      <TransitionGroup v-if="cards.length" name="rr-list" tag="div" class="route-card-grid">
         <v-card v-for="card in cards" :key="card.cardKey" class="app-card glass-card route-card">
           <div class="route-card-head">
             <div class="route-card-identity">
@@ -447,7 +458,7 @@ async function deleteGateway(gateway: GatewayDefinition): Promise<void> {
                   </span>
                   <span v-else class="route-flow-empty route-flow-empty--agent">{{ t("未选择 Agent") }}</span>
                   <span v-if="flowStatuses(flow).length" class="route-flow-statuses">
-                    <span v-for="status in flowStatuses(flow)" :key="status" class="route-flow-badge">{{ t(status) }}</span>
+                    <RrStatusBadge v-for="status in flowStatuses(flow)" :key="status" :label="t(status)" tone="warning" size="small" :dot="false" />
                   </span>
                 </li>
               </template>
@@ -528,9 +539,11 @@ async function deleteGateway(gateway: GatewayDefinition): Promise<void> {
               :datetime="previews.get(card.cardKey)?.latest?.receivedAt">{{ cardChatTimes.get(card.cardKey) }}</time>
           </v-btn>
         </v-card>
+      </TransitionGroup>
+      <div v-if="catalogsLoading && !cards.length" role="status" :aria-label="t('加载中')">
+        <RrSkeleton variant="cards" :lines="3" />
       </div>
-      <v-progress-linear v-if="catalogsLoading" indeterminate color="secondary" :aria-label="t('加载中')" />
-      <div v-else-if="!cards.length && !devicesError" class="text-medium-emphasis">{{ t("暂无角色") }}</div>
+      <RrEmptyState v-else-if="!cards.length && !devicesError" compact icon="mdi-account-outline" :title="t('暂无角色')" />
       <template v-for="group in groups" :key="group.source ?? 'other-routes'">
         <v-alert v-if="group.catalog?.error && group.online" type="warning" variant="tonal" density="compact">
           <span data-no-i18n>{{ group.title }}</span> · {{ group.catalog.error }}
@@ -588,15 +601,12 @@ async function deleteGateway(gateway: GatewayDefinition): Promise<void> {
   gap: 8px;
   min-height: 98px;
   padding: 10px 14px !important;
-  transition: border-color var(--rr-duration-base, .2s) ease, box-shadow var(--rr-duration-base, .2s) ease;
+  transition: border-color var(--rr-duration-base) var(--rr-ease-out), box-shadow var(--rr-duration-base) var(--rr-ease-out), transform var(--rr-duration-base) var(--rr-ease-out);
 }
 
 .route-card:hover {
   border-color: var(--rr-accent-border) !important;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .route-card { transition: none; }
+  transform: translateY(-1px);
 }
 
 .route-card-head {
@@ -813,16 +823,6 @@ async function deleteGateway(gateway: GatewayDefinition): Promise<void> {
 .route-flow--paused .route-flow-sources,
 .route-flow--paused .route-flow-agent {
   opacity: .55;
-}
-
-.route-flow-badge {
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: var(--rr-warning-surface);
-  color: var(--rr-warning-text);
-  font-size: 11px;
-  font-weight: 600;
-  white-space: nowrap;
 }
 
 .route-flow-statuses {

@@ -1,6 +1,24 @@
 import { pluginTranslation } from "./translationRegistry";
 
 export const englishCatalog: Record<string, string> = {
+  // Shared UI primitives and confirmation dialogs
+  "暂无数据": "No data",
+  "读取失败": "Could not load",
+  "搜索角色或电脑": "Search roles or computers",
+  "没有匹配的角色": "No matching roles",
+  "没有匹配的电脑": "No matching computers",
+  "离开当前角色？": "Leave this role?",
+  "离开": "Leave",
+  "留在本页": "Stay on this page",
+  "切换配置？": "Switch configuration?",
+  "切换": "Switch",
+  "保留修改": "Keep changes",
+  "暂无日志": "No logs",
+  "当前筛选条件下暂无日志": "No logs match the current filters",
+  "清除筛选": "Clear filters",
+  "轮换访问密钥？": "Rotate the access key?",
+  "轮换密钥": "Rotate key",
+  "只会删除 adapterConfig.json 并停止该路由，历史消息和日志会保留在路由目录里。": "Only adapterConfig.json is deleted and the route is stopped. History messages and logs stay in the route directory.",
   "接入节点": "Connect a node",
   "复制接入指令": "Copy setup command",
   "复制后，粘贴到目标电脑上的私密 Agent 聊天。接入程序会检查已有安装并确认上线。": "Paste into a private Agent chat on the target computer. Setup checks the existing installation and confirms the node is online.",

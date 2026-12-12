@@ -1,0 +1,110 @@
+/* Shared motion. Every transition reads the foundation tokens, so timings and easings
+   stay identical across the shell, the pages and the plugin interfaces.
+
+   Vue presets: <Transition name="rr-fade|rr-rise|rr-pop"> and <TransitionGroup name="rr-list">. */
+
+/* Reduced motion. foundation.css already zeroes the tokens; this also covers durations written
+   directly in component styles, and removes the stagger delays so nothing waits. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    transition-delay: 0ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Fade: panels, tab content, skeleton to content. */
+.rr-fade-enter-active,
+.rr-fade-leave-active {
+  transition: opacity var(--rr-duration-base) var(--rr-ease-out);
+}
+
+.rr-fade-enter-from,
+.rr-fade-leave-to {
+  opacity: 0;
+}
+
+/* Rise: content that appears in place. */
+.rr-rise-enter-active {
+  transition: opacity var(--rr-duration-base) var(--rr-ease-out), transform var(--rr-duration-base) var(--rr-ease-out);
+}
+
+.rr-rise-leave-active {
+  transition: opacity var(--rr-duration-exit) var(--rr-ease-in);
+}
+
+.rr-rise-enter-from {
+  opacity: 0;
+  transform: translateY(var(--rr-motion-distance));
+}
+
+.rr-rise-leave-to {
+  opacity: 0;
+}
+
+/* Pop: dialogs, menus and popovers. */
+.rr-pop-enter-active {
+  transition: opacity var(--rr-duration-base) var(--rr-ease-emphasized), transform var(--rr-duration-base) var(--rr-ease-emphasized);
+}
+
+.rr-pop-leave-active {
+  transition: opacity var(--rr-duration-exit) var(--rr-ease-in), transform var(--rr-duration-exit) var(--rr-ease-in);
+}
+
+.rr-pop-enter-from,
+.rr-pop-leave-to {
+  opacity: 0;
+  transform: scale(var(--rr-motion-scale));
+}
+
+/* List: add, remove and reflow. High-frequency rows (logs, streaming text) stay unanimated. */
+.rr-list-move {
+  transition: transform var(--rr-duration-base) var(--rr-ease-out);
+}
+
+.rr-list-enter-active {
+  transition: opacity var(--rr-duration-base) var(--rr-ease-out), transform var(--rr-duration-base) var(--rr-ease-out);
+}
+
+.rr-list-leave-active {
+  transition: opacity var(--rr-duration-exit) var(--rr-ease-in), transform var(--rr-duration-exit) var(--rr-ease-in);
+}
+
+.rr-list-enter-from {
+  opacity: 0;
+  transform: translateY(var(--rr-motion-distance));
+}
+
+.rr-list-leave-to {
+  opacity: 0;
+  transform: scale(var(--rr-motion-scale));
+}
+
+/* Panel switch: for content toggled with v-show, where a <Transition> cannot wrap it.
+   The animation restarts whenever the element is shown again. */
+.rr-panel-enter {
+  animation: rr-panel-in var(--rr-duration-base) var(--rr-ease-out) backwards;
+}
+
+@keyframes rr-panel-in {
+  from { opacity: 0; }
+}
+
+/* Collapse: height without measuring. Toggle rr-collapse--open on the wrapper. */
+.rr-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows var(--rr-duration-base) var(--rr-ease-out);
+}
+
+.rr-collapse--open {
+  grid-template-rows: 1fr;
+}
+
+.rr-collapse > * {
+  min-height: 0;
+  overflow: hidden;
+}

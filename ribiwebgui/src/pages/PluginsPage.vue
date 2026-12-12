@@ -9,6 +9,8 @@ import { readMarketIndex, marketRows, type MarketPackage } from "../pluginMarket
 import { pluginCatalogStore } from "../pluginCatalogStore";
 import { refreshWebPluginCatalog } from "../pluginModuleBootstrap";
 import { previewAccessDenied, readPersistentPreview, writePersistentPreview } from "../readPreviewCache";
+import RrEmptyState from "../components/ui/RrEmptyState.vue";
+import RrStatusBadge from "../components/ui/RrStatusBadge.vue";
 
 const { t } = useI18n();
 const route = useRoute();
@@ -73,7 +75,16 @@ const statusOptions = computed(() => [{ title: t("全部状态"), value: "all" }
 function statusLabel(plugin: ManagedPlugin): string {
   if (plugin.initialization) return t(plugin.status === "active" && plugin.runningVersion !== plugin.initialization.identity.version ? "更新初始化中" : "初始化中");
   return t(plugin.status === "disabled" ? "未启用" : statusLabels[plugin.status] || plugin.status); }
-function statusColor(plugin: ManagedPlugin): string { if (plugin.initialization || plugin.status === "initializing") return "info"; return plugin.status === "active" ? "success" : ["failed", "settings_error", "retirement_unconfirmed"].includes(plugin.status) ? "error" : "default"; }
+type PluginStatusTone = "success" | "warning" | "error" | "info" | "running" | "neutral";
+function statusTone(plugin: ManagedPlugin): PluginStatusTone {
+  if (plugin.initialization || plugin.status === "initializing") return "info";
+  if (plugin.status === "active") return "running";
+  if (["failed", "settings_error", "retirement_unconfirmed"].includes(plugin.status)) return "error";
+  if (plugin.status === "waiting_dependency") return "warning";
+  if (["preparing", "activating", "stopping", "retiring"].includes(plugin.status)) return "info";
+  return "neutral";
+}
+function statusPulse(plugin: ManagedPlugin): boolean { return plugin.status === "active" && !plugin.initialization; }
 function selectPlugin(plugin?: ManagedPlugin): void {
   void router.push({ path: "/plugins", query: plugin ? { instance: plugin.instanceId } : {} });
 }
@@ -278,7 +289,7 @@ onBeforeUnmount(() => { live = false; controller?.abort(); });
           <code class="plugin-identifier">{{ selected.pluginId }}</code>
           <p v-if="selected.manifest.description" class="page-subtitle">{{ t(selected.manifest.description) }}</p>
         </div>
-        <div class="plugin-row-state"><v-chip :color="statusColor(selected)" size="small" variant="tonal">{{ statusLabel(selected) }}</v-chip><v-switch :model-value="selected.enabled" :aria-label="`${t('启用插件')} ${pluginDisplayName(selected)}`" color="primary" hide-details density="compact" :loading="saving.has(selected.instanceId)" :disabled="!loaded || saving.has(selected.instanceId)" @update:model-value="togglePlugin(selected, $event === true)" /></div>
+        <div class="plugin-row-state"><RrStatusBadge :label="statusLabel(selected)" :tone="statusTone(selected)" :pulse="statusPulse(selected)" size="small" /><v-switch :model-value="selected.enabled" :aria-label="`${t('启用插件')} ${pluginDisplayName(selected)}`" color="primary" hide-details density="compact" :loading="saving.has(selected.instanceId)" :disabled="!loaded || saving.has(selected.instanceId)" @update:model-value="togglePlugin(selected, $event === true)" /></div>
       </section>
       <v-alert v-if="rowErrors[selected.instanceId]" type="error" variant="tonal" class="mb-5">{{ rowErrors[selected.instanceId] }}</v-alert>
       <v-alert v-if="selected.error" :type="selected.status === 'active' ? 'warning' : 'error'" variant="tonal" class="mb-5"><pre class="plugin-error">{{ errorText(selected.error) }}</pre></v-alert>
@@ -315,7 +326,7 @@ onBeforeUnmount(() => { live = false; controller?.abort(); });
     </template>
 
     <template v-else-if="hasPluginList && tab === 'installed'">
-      <div class="plugin-list-heading"><strong>{{ t("已安装") }} <b>{{ plugins.length }}</b></strong><span class="running-count">{{ t("运行中") }} {{ activeCount }}</span></div>
+      <div class="plugin-list-heading"><strong>{{ t("已安装") }} <b>{{ plugins.length }}</b></strong><RrStatusBadge :label="`${t('运行中')} ${activeCount}`" tone="running" pulse size="small" /></div>
       <ul class="plugin-list">
         <li v-for="plugin in visiblePlugins" :key="plugin.instanceId" class="plugin-list-row">
           <div class="card-heading">
@@ -327,7 +338,7 @@ onBeforeUnmount(() => { live = false; controller?.abort(); });
           </div>
           <p class="card-description" :title="t(plugin.manifest.description || '')">{{ t(plugin.manifest.description || "") }}</p>
           <div class="card-footer">
-            <span class="card-status" :class="`status-${statusColor(plugin)}`">{{ statusLabel(plugin) }}</span>
+            <RrStatusBadge :label="statusLabel(plugin)" :tone="statusTone(plugin)" :pulse="statusPulse(plugin)" size="small" />
             <button v-if="rowErrors[plugin.instanceId] || plugin.error || plugin.retiringActivations?.length" class="card-warning" type="button" :title="rowErrors[plugin.instanceId] || errorText(plugin.error) || t('旧运行实例正在停止')" @click="selectPlugin(plugin)">
               <v-icon icon="mdi-alert-circle-outline" size="15" />{{ t("查看详情") }}
             </button>
@@ -335,7 +346,7 @@ onBeforeUnmount(() => { live = false; controller?.abort(); });
           </div>
         </li>
       </ul>
-      <div v-if="!visiblePlugins.length" class="plugin-empty"><v-icon icon="mdi-puzzle-outline" size="36" /><p>{{ t(query || status !== 'all' ? "没有匹配的插件" : "没有可用的插件记录") }}</p></div>
+      <RrEmptyState v-if="!visiblePlugins.length" icon="mdi-puzzle-outline" :title="t(query || status !== 'all' ? '没有匹配的插件' : '没有可用的插件记录')" />
     </template>
     <v-alert v-if="packageNotice" type="success" variant="tonal" class="mt-4" role="status">{{ packageNotice }}</v-alert>
     <v-alert v-if="packageError" type="error" variant="tonal" class="mt-4" role="alert">{{ packageError }}</v-alert>
@@ -356,7 +367,7 @@ onBeforeUnmount(() => { live = false; controller?.abort(); });
           </div>
         </li>
       </ul>
-      <p v-if="!visibleMarket.length && !marketLoading" class="plugin-empty">{{ t("没有匹配的插件") }}</p>
+      <RrEmptyState v-if="!visibleMarket.length && !marketLoading" icon="mdi-storefront-outline" :title="t('没有匹配的插件')" />
     </section>
   </div>
 </template>
@@ -375,11 +386,6 @@ onBeforeUnmount(() => { live = false; controller?.abort(); });
 .plugin-list-heading { gap: 14px; margin: 18px 0 12px; font-size: .84rem; color: var(--rr-muted-soft); }
 .plugin-list-heading strong { color: var(--rr-heading); font-weight: 600; }
 .plugin-list-heading b { margin-left: 4px; font-variant-numeric: tabular-nums; }
-.running-count, .card-status { display: inline-flex; align-items: center; gap: 6px; }
-.running-count::before, .card-status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
-.running-count::before, .status-success { color: var(--rr-success-text); }
-.status-error { color: var(--rr-error-text); }
-.status-info { color: var(--rr-info-text); }
 .plugin-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 0; list-style: none; }
 .plugin-list-row { min-width: 0; display: flex; flex-direction: column; padding: 15px 17px 10px; border: 1px solid var(--rr-border-soft); border-radius: 12px; background: var(--rr-surface); }
 .plugin-list-row:focus-within { border-color: var(--rr-accent-border); }
@@ -397,7 +403,7 @@ onBeforeUnmount(() => { live = false; controller?.abort(); });
 .plugin-version, .plugin-identifier, .plugin-description, .plugin-count { font-size: .75rem; color: var(--rr-muted-faint); }
 .plugin-version, .plugin-identifier { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .card-footer .plugin-version, .market-footer > :last-child { margin-left: auto; }
-.card-status, .card-warning { flex: none; }
+.card-warning { flex: none; }
 .card-warning { display: inline-flex; align-items: center; gap: 4px; color: var(--rr-warning-text); }
 .plugin-row-state { gap: 14px; }
 .plugin-name-line { gap: 12px; }
@@ -421,7 +427,6 @@ onBeforeUnmount(() => { live = false; controller?.abort(); });
 .plugin-capabilities { display: flex; flex-wrap: wrap; gap: 8px; }
 .plugin-count { margin-left: 8px; }
 .plugin-error { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
-.plugin-empty { text-align: center; color: rgba(var(--v-theme-on-surface), .6); padding: 60px 16px; }
 @media (max-width: 600px) {
   .plugin-import { flex-direction: column; align-items: stretch; }
 
