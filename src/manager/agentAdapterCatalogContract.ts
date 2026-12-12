@@ -72,7 +72,7 @@ export function agentAdapterCatalogContract(definition: typeof AGENT_CATALOG_OPE
     : key === "skills" ? { adapter: text, names: text }
     : key === "hooks" || key === "skillsInspect" ? { adapter: text } : {};
   const skillReceipt = { type: "object", required: ["ok", "type", "targetRoot"], properties: { ok: { const: true }, type: text, targetRoot: text,
-    installed: stringArray, unchanged: stringArray, removed: stringArray }, additionalProperties: false };
+    installed: stringArray, unchanged: stringArray, removed: stringArray, skippedSymlinks: stringArray }, additionalProperties: false };
   const skillReport = { type: "object", required: ["ok", "targetRoot", "present", "missing", "stale"], properties: { ok: { const: true }, targetRoot: text,
     present: stringArray, missing: stringArray, stale: stringArray }, additionalProperties: false };
   const data: ApiSchema = key === "catalog" ? envelope({ type: "object", required: ["schemaVersion", "adapters"], properties: { schemaVersion: { const: 1 }, adapters: { type: "array", items: manifest } }, additionalProperties: false })

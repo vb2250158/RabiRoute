@@ -22,6 +22,7 @@ import { evaluateLanAgentRequest, assertTrustedLanAgentPrincipal } from "../../.
 import { registerLanAgentBodyGuard } from "../../../../manager/lanAgentBodyAuthority.js";
 import { markAuthenticatedConnectionRequest } from "../../../../manager/connectionRequestAccess.js";
 import { compileApiContract, validateApiOperationResult } from "../../../../manager/apiOperationContract.js";
+import type { AgentSkillReceipt } from "../../../../agentAdapters/agentSkillInstallation.js";
 
 test("executable adapter catalog and connection routes share owner normalization, revision fences and authenticated remote success", async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "api-adapter-catalog-"));
@@ -50,8 +51,14 @@ test("executable adapter catalog and connection routes share owner normalization
   service.updateHooks = async adapter => { assert.equal(adapter, "codex"); hookUpdates++; return { message: "fixture update completed" }; };
   const skillCalls: Array<{ names?: readonly string[] }> = [];
   let inspectCalls = 0;
-  service.syncSkills = async (adapter, names) => { assert.equal(adapter, "codex"); skillCalls.push({ names });
-    return { type: "codex", targetRoot: "/fixture/skills", installed: ["shared-skill"], unchanged: [], removed: [] }; };
+  const skillReceipt = {
+    type: "codex", targetRoot: "/fixture/skills", installed: ["shared-skill"], unchanged: [], removed: [], skippedSymlinks: []
+  } satisfies AgentSkillReceipt;
+  service.syncSkills = async (adapter, names) => {
+    assert.equal(adapter, "codex");
+    skillCalls.push({ names });
+    return skillReceipt;
+  };
   service.inspectSkills = async adapter => { assert.equal(adapter, "codex"); inspectCalls++;
     return { targetRoot: "/fixture/skills", present: ["shared-skill"], missing: [], stale: [] }; };
   const registry = new ManagerPluginRouteRegistry();
@@ -125,7 +132,7 @@ test("executable adapter catalog and connection routes share owner normalization
   // Skill projection is forwarded to the selected adapter's own owner, never performed by the catalog itself.
   const synced = await call("/api/agent-adapters/skills/sync?adapter=codex", { method: "POST" });
   assert.equal(synced.status, 200);
-  assert.deepEqual(await synced.json(), { ok: true, type: "codex", targetRoot: "/fixture/skills", installed: ["shared-skill"], unchanged: [], removed: [] });
+  assert.deepEqual(await synced.json(), { ok: true, ...skillReceipt });
   const selective = await call("/api/agent-adapters/skills/sync?adapter=codex&names=shared-skill,other-skill", { method: "POST" });
   assert.equal(selective.status, 200); assert.deepEqual(skillCalls, [{ names: undefined }, { names: ["shared-skill", "other-skill"] }]);
   const inspected = await call("/api/agent-adapters/skills?adapter=codex"); assert.equal(inspected.status, 200);
