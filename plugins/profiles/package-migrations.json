@@ -650,9 +650,10 @@
         "0.1.170",
         "0.1.171",
         "0.1.172",
-        "0.1.173"
+        "0.1.173",
+        "0.1.174"
       ],
-      "toVersion": "0.1.174"
+      "toVersion": "0.1.175"
     },
     {
       "packageId": "io.rabiroute.manager.desktop",
@@ -1031,9 +1032,10 @@
         "0.1.27",
         "0.1.28",
         "1.0.0",
-        "0.1.29"
+        "0.1.29",
+        "0.1.31"
       ],
-      "toVersion": "0.1.31"
+      "toVersion": "0.1.32"
     },
     {
       "packageId": "io.rabiroute.manager.voice-assistant",

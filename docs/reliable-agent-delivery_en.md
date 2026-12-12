@@ -12,6 +12,16 @@ Status: source-connected; isolated fault tests and installed-runtime acceptance 
 
 Business Hooks or plugins choose when to send, content, target and reply policy. Rabi durably accepts explicit delivery intents, transmits in the background, recovers, and stores acceptance evidence. `responsePolicy=none` does not weaken the reliability of a submitted delivery.
 
+## Queueing a message to a bound remote session
+
+From the local host, send `POST /api/agent/threads` with `action=send`, the full session ID, the remote `instanceBinding`, a stable `deliveryId`, and queue mode. The Manager saves the original request and binding before verifying the remote instance and session. A `202` response with `acceptance=manager-durable` and `status=queued` means the local Manager owns subsequent delivery, including while the peer is offline.
+
+Look up the returned delivery ID in **Delivery records**, or query `GET /api/agent/deliveries/caller/:callerDeliveryId` from the original source. Diagnostic records identify the instance or session lookup and include the peer HTTP status and request ID when available. The sender retries proven pre-dispatch connection failures with the same ID and backoff. After dispatch, it checks the original receipt and retries only with durable proof that no prompt frame was sent. A Manager restart resumes this accepted queue.
+
+A remote Codex session may remain readable while its Desktop connection is unavailable. When the peer reports `unavailable`, a queued send records `PEER_TARGET_CODEX_OWNER_UNAVAILABLE` and stays pending until the Desktop connection recovers.
+
+Steering, formal replies, and message-processing handoffs keep their existing contracts. Query unreserved historical requests by their original IDs. Upgrading does not enqueue saved drafts.
+
 ## Viewing records
 
 Open **Delivery records** (`/deliveries`) in the WebGUI sidebar. The default owner is the current host; select an original computer to inspect its client queue. Filter by status, search IDs, page through records, and open details for targets, attempt counts, errors and receipts.

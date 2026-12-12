@@ -6,6 +6,12 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## 0.15.216 - 2026-12-13
+
+- Phone requests can briefly wait for an in-progress role-context index refresh. The original authorization is checked after the wait, and a timeout remains retryable.
+- Core management (`io.rabiroute.manager.core` 0.1.175) organizes the guides by task in all three languages and adds a Message services entry. The overview follows the Route lifecycle when enabling restart.
+- ADB bridges notify Device Control when the original APK installation settles. The panel checks the same receipt on an event or reconnect (`io.rabiroute.manager.route-control` 0.1.32).
+
 ## 0.15.215 - 2026-12-13
 
 - When a Route has several QQ accounts, message pagination cursors stay with the selected account. Switching accounts starts a fresh page.

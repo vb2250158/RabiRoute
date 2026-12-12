@@ -56,7 +56,7 @@ Codexデスクトップタスクは、そのモデル、ツール、サンドボ
 4. メッセージレコード、AgentPacket、およびOutboxの結果を個別にチェックする。
 5. アイデンティティ、トークン、クッキー、プライベートチャット、およびプライベート絶対パスを削除する。
 
-![An example Log diagnostics screenshot without accounts, tokens, or private messages](../../assets/screenshots/webgui-diagnostics-en.png)
+問い合わせには画面名、接続インスタンス、発生時刻、配信先タスク、配信 ID を添えます。ログや画像のアカウント、トークン、個人メッセージは伏せてください。
 
 共有する前に、自分のスクリーンショットを確認してください。実際のルート名、アカウント、タスク名、絶対パス、メッセージ テキストが表示される場合は、それらをトリミングまたはカバーします。
 

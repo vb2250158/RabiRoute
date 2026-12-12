@@ -31,6 +31,8 @@ Start with the user guide for everyday operation, use the API reference for inte
 
 ## Find a task
 
+- [Connect QQ and open group chats, direct messages, or forwarded conversations](user-guide/message-services_en.md).
+
 | What you want to do | Start here |
 | --- | --- |
 | Connect QQ, Weixin, WeCom, or Feishu | [Communication and message inputs](user-guide/routes-and-adapters_en.md) |
@@ -106,8 +108,6 @@ Start with the user guide for everyday operation, use the API reference for inte
 - [Camera events and HA recovery](home-camera-events_en.md): explicit persona binding, clip storage, elevated startup, bounded recovery and migration acceptance.
 
 - [Development candidate verification](developer-candidate-admission_en.md): frozen inputs, reusable candidate evidence and admission at existing publication owners.
-
-- [Development validation paths and timing](development-validation_en.md): candidate paths, isolated pilot results, and installed acceptance boundaries.
 
 - [Reliable Agent delivery](reliable-agent-delivery_en.md): durable acceptance, reconnect recovery, original receipts, and delivery-record queries.
 

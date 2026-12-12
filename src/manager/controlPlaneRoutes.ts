@@ -7891,9 +7891,10 @@ async function resolveSendManagedPlanAttachment<T>(
 
 const roleKnowledgeCatalogRefreshes = new Map<string, Promise<void>>();
 
-function requestRoleKnowledgeCatalogRefresh(roleDir: string): void {
+function requestRoleKnowledgeCatalogRefresh(roleDir: string): Promise<void> {
   const key = path.resolve(roleDir);
-  if (roleKnowledgeCatalogRefreshes.has(key)) return;
+  const current = roleKnowledgeCatalogRefreshes.get(key);
+  if (current) return current;
   const refresh = managerCatalogWorkerPool.queryRoleKnowledgeCatalogSnapshot(roleDir, { timeoutMs: getTimeoutMs("backend.manager.controlPlaneRoutes.requestRoleKnowledgeCatalogRefresh.managerCatalogWorkerPool.queryRoleKnowledgeCatalogSnapshot.timeoutMs", 300_000) })
     .then(() => undefined)
     .catch((error) => {
@@ -7906,6 +7907,7 @@ function requestRoleKnowledgeCatalogRefresh(roleDir: string): void {
       if (roleKnowledgeCatalogRefreshes.get(key) === refresh) roleKnowledgeCatalogRefreshes.delete(key);
     });
   roleKnowledgeCatalogRefreshes.set(key, refresh);
+  return refresh;
 }
 
 function recalledKnowledgeForMessage(source: RegisterMessageGroupRequirementInput["source"]): KnowledgeRecallMatch[] {

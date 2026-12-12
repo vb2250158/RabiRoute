@@ -34,7 +34,7 @@ export class AndroidAdbControl {
   private readonly receipts = new Map<string, Install & { expiresAt: number }>();
   private expiry?: ReturnType<typeof setTimeout>;
 
-  constructor(private readonly device: Device, private readonly retired: AbortSignal) {
+  constructor(private readonly device: Device, private readonly retired: AbortSignal, private readonly installChanged?: () => void) {
     this.capabilities = ["adb.status", "adb.apps.list", "adb.apps.open", "adb.logs.read",
       ...(device.aapt ? ["adb.install.begin", "adb.install.chunk", "adb.install.commit", "adb.install.status", "adb.install.cancel"] : [])];
   }
@@ -185,7 +185,12 @@ export class AndroidAdbControl {
       const apk = join(row.directory!, "install.apk");
       row.work = this.install(apk).then(async result => {
         try { await this.complete(row, result); }
-        catch { row.result = result; this.touch(row); }
+        catch {
+          const newlySettled = !row.result;
+          row.result = result;
+          this.touch(row);
+          if (newlySettled) this.publishInstallChange();
+        }
         return result;
       });
       return this.receipt(row);
@@ -265,9 +270,17 @@ export class AndroidAdbControl {
   private async complete(row: Install, result: NonNullable<Install["result"]>) {
     await this.release(row);
     clearTimeout(this.expiry);
+    const newlySettled = !row.result;
     row.result = result;
     this.receipts.set(row.requestId, { ...row, work: undefined, expiresAt: Date.now() + receiptLifetime });
     this.upload = undefined;
+    if (newlySettled) this.publishInstallChange();
+  }
+
+  private publishInstallChange() {
+    if (this.retired.aborted) return;
+    try { this.installChanged?.(); }
+    catch { /* The stored receipt remains available through its original status operation. */ }
   }
 
   private async release(row?: Install) {

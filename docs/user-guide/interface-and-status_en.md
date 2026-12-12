@@ -56,6 +56,10 @@ Replace the final page with `overview` or another WebGUI route when needed. This
 
 Open **Connected services → Role services**. The Roles tab opens by default. Select Voice assistant to switch tabs. Existing `#/overview` and `#/voice-assistant` links open their respective tabs. Workbench is also under Connected services.
 
+## Message services
+
+Open **Message services** to browse conversations by platform and connection. Use **Logs & diagnostics** to see whether an Agent received a message. [Message services and QQ history](message-services_en.md)
+
 ## Agent sessions
 
 Reopening **Connected services → Agent services** restores the previous computer directory, local session list, and the last selected local session. Computer and session status refresh in the background. Selecting a Codex session opens its newest page. Use **Load older messages** to read earlier pages.

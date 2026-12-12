@@ -22,7 +22,8 @@ function bridgeConfig(value: unknown): value is BridgeConfig {
 }
 
 /** Adds ADB operations at the bridge owner and uses the existing Android peer routing for other owners. */
-export function withAndroidAdbBridges(computer: DeviceComputerPort | undefined, root: string, lifecycle: AbortSignal) {
+export function withAndroidAdbBridges(computer: DeviceComputerPort | undefined, root: string, lifecycle: AbortSignal,
+  installChanged?: (bridgeId: string) => void) {
   const original = computer?.androidDisplays;
   const retirement = new AbortController();
   const lifetime = lifecycle ? AbortSignal.any([lifecycle, retirement.signal]) : retirement.signal;
@@ -39,7 +40,8 @@ export function withAndroidAdbBridges(computer: DeviceComputerPort | undefined, 
         continue;
       }
       serials.add(row.serial);
-      bridges.set(row.id, { name: row.name, controller: new AndroidAdbControl(row, lifetime), phoneDeviceId: row.phoneDeviceId });
+      bridges.set(row.id, { name: row.name, controller: new AndroidAdbControl(row, lifetime, () => installChanged?.(row.id)),
+        phoneDeviceId: row.phoneDeviceId });
       if (row.phoneDeviceId && row.phoneModel && !phoneModels.has(row.phoneDeviceId)) {
         phoneModels.set(row.phoneDeviceId, row.phoneModel.trim());
       }

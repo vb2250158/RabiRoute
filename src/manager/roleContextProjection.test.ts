@@ -112,3 +112,37 @@ test("cold role context returns retryable 503 without a storage fallback", async
   });
   assert.equal(refreshes, 1);
 });
+
+test("a slow catalog refresh returns the authorized warming response without hanging the request", async () => {
+  let refreshed = 0;
+  await withServer({ resolve: () => undefined, requestRefresh: () => {
+    refreshed++;
+    return new Promise<void>(() => {});
+  } }, async managerBaseUrl => {
+    await assert.rejects(fetchRoleContextProjection({ ...request(managerBaseUrl), waitForReady: true, timeoutMs: 6_000 }),
+      { code: "ROLE_CONTEXT_WARMING", statusCode: 503 });
+  });
+  assert.equal(refreshed, 1);
+});
+
+test("mobile delivery waits on the original catalog refresh without another HTTP request", async () => {
+  let published: RoleKnowledgeSnapshot | undefined;
+  let requested!: () => void;
+  const refreshRequested = new Promise<void>(resolve => { requested = resolve; });
+  let publish!: () => void;
+  const refresh = new Promise<void>(resolve => { publish = resolve; });
+  const snapshot = projection("Rabi");
+  let refreshes = 0;
+  await withServer({ resolve: () => published, requestRefresh: () => {
+    refreshes++;
+    requested();
+    return refresh;
+  } }, async managerBaseUrl => {
+    const ready = fetchRoleContextProjection({ ...request(managerBaseUrl), waitForReady: true });
+    await refreshRequested;
+    published = snapshot;
+    publish();
+    assert.deepEqual(await ready, snapshot);
+  });
+  assert.equal(refreshes, 1);
+});

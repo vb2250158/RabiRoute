@@ -34,6 +34,8 @@ Register providers through the SDK and declare workers and Web renderers where a
 4. Resolving by name, replacing archived sessions, and creating sessions are optional. When the chosen binding mode permits one of these actions, use the provider's workspace and disambiguation rules. Automatic creation must make resolution, reservation, persistence of the native ID, and first delivery recoverable. Reuse a created ID if first delivery fails. Reading or browsing cannot create sessions.
 5. Providers without sessions bind an appropriate service instance, device, or command configuration. State whether execution starts new work or addresses an existing target. Represent open and copy actions as a manual handoff.
 
+Mobile direct chat waits briefly for the persona knowledge index, then can deliver the original message using the configured persona. Optional recall is deferred while the index warms. Persona, device and authorization checks still follow the original route.
+
 ### Receipts and permissions
 
 Distinguish launched, accepted, completed, rejected, and uncertain outcomes. Report a stage only when supported by the native receipt, target history, or process-exit contract. Preserve the original delivery ID and content identity when an outcome is uncertain. Use the declared recovery surface to check it. Replaying an unknown delivery can duplicate it. Report async identifiers and terminal status where supported. Manual handoff reports only the manual action.

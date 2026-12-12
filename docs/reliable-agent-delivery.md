@@ -12,6 +12,16 @@ Stop Hook 在当前轮次结束时核对本会话的待回复请求，每个原�
 
 业务 Hook 或插件决定何时发送、消息内容、目标与是否要求回复。Rabi 对明确提交的投递负责：先在原客户端持久受理，再后台传输、恢复与保存接收证据。`responsePolicy=none` 不降低这次投递的可靠性。
 
+## 向已绑定的远程会话排队
+
+本机调用 `POST /api/agent/threads`，传入 `action=send`、完整会话 ID、远端 `instanceBinding`、稳定 `deliveryId`，并使用排队模式。Manager 先保存原请求和目标绑定，再核验远端实例与会话。返回 `202`、`acceptance=manager-durable` 和 `status=queued` 时，即使当前远端离线，本机已经负责后续传输。
+
+在「投递记录」查返回的正式投递编号，或用调用方编号查 `GET /api/agent/deliveries/caller/:callerDeliveryId`。查询沿用发送时的来源。实例和会话核验异常按原阶段记录，远端返回错误时附其状态码和可用的请求编号。未发出请求的连接故障按原编号退避重试。进入提交后只核对原回执，收到目标端持久的无帧证据才可重试。Manager 重启会继续本队列中已受理的消息。
+
+即使远端能读出 Codex 会话，Desktop 连接仍可能暂时不可用。远端明确返回 `unavailable` 时，排队投递记录 `PEER_TARGET_CODEX_OWNER_UNAVAILABLE`，保持待发送，等 Desktop 恢复后继续原投递。
+
+引导模式、正式回复和消息处理交接沿用各自原有合同。旧截图中没有正式预留的历史请求需要按原编号核查，升级不会把本地草稿转成新投递。
+
 ## 查看投递记录
 
 在 WebGUI 侧栏打开“投递记录”（`/deliveries`）。默认查看当前主机，也可选择已连接的原电脑。列表支持状态、编号搜索与分页；详情显示目标、尝试次数、错误及已有接收回执。

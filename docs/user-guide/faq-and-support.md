@@ -56,7 +56,7 @@ Codex Desktop 任务拥有模型、工具、沙箱和审批。RabiRoute 的兼�
 4. 确认消息记录、AgentPacket 和 Outbox 分别是否存在。
 5. 删除真实身份、token、Cookie、私聊和绝对私有路径。
 
-![不含账号、令牌和私聊内容的日志诊断截图示例](../../assets/screenshots/webgui-diagnostics-zh.png)
+提交诊断前记录出问题的侧栏页面、连接实例、发生时间、目标任务和投递编号。日志截图或摘录请遮掉账号、Token 和私人消息。
 
 分享前仍要逐项检查自己的截图：如果出现真实 Route 名、账号、任务名、绝对路径或消息正文，请裁掉或遮挡后再提交。
 

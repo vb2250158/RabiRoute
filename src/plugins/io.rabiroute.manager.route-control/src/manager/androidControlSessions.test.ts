@@ -43,7 +43,9 @@ test("display close waits for the original owner and fences admission until the 
 
 test("ending an ADB session keeps the bridge reserved until the submitted install and cleanup finish", async t => {
   const nativeInstall = deferred<{ state: "failed"; detail: string }>();
-  const controller = new AndroidAdbControl({ serial: "fixture", aapt: "fixture" }, new AbortController().signal);
+  let notifications = 0;
+  const controller = new AndroidAdbControl({ serial: "fixture", aapt: "fixture" }, new AbortController().signal,
+    () => { notifications++; });
   Object.defineProperty(controller, "install", { value: () => nativeInstall.promise });
   const sessions = new AndroidControlSessions((_target, id) => controller.releaseControlSession(id));
   t.after(async () => {
@@ -56,6 +58,7 @@ test("ending an ADB session keeps the bridge reserved until the submitted instal
   assert.equal(data(await controller.execute({ ...begin, requestId: "legacy" }, undefined, "old-client")).state, "uploading");
   assert.equal(data(await sessions.control("bridge", "owner", { action: "control.begin", requestId: "first" }, undefined, canBegin)).state, "busy");
   await controller.execute({ action: "adb.install.cancel", requestId: "legacy" }, undefined, "old-client");
+  assert.equal(notifications, 1);
 
   const lease = data(await sessions.control("bridge", "owner", { action: "control.begin", requestId: "first" }, undefined, canBegin));
   const controlled = (body: Record<string, unknown>) => sessions.write("bridge", "owner", lease.controlSessionId, undefined,
@@ -63,6 +66,7 @@ test("ending an ADB session keeps the bridge reserved until the submitted instal
   assert.equal(data(await controlled(begin)).state, "uploading");
   await controlled({ action: "adb.install.chunk", requestId: "apk", offset: 0, data: "YQ==" });
   assert.equal(data(await controlled({ action: "adb.install.commit", requestId: "apk" })).state, "installing");
+  assert.equal(notifications, 1, "accepted upload and status reads must not publish a terminal notification");
 
   let finished = false;
   const ending = sessions.control("bridge", "owner", { action: "control.end", controlSessionId: lease.controlSessionId })
@@ -77,6 +81,7 @@ test("ending an ADB session keeps the bridge reserved until the submitted instal
   assert.equal(data(await ending).state, "ended");
   assert.equal(data(await sessions.control("bridge", "next-owner", next, undefined, canBegin)).state, "active");
   assert.equal(data(await controller.execute({ action: "adb.install.status", requestId: "apk" })).state, "failed");
+  assert.equal(notifications, 2, "the install and session cleanup publish only one terminal change");
 });
 
 test("failed cleanup retains the aborted session and retries before admitting new writes", async t => {

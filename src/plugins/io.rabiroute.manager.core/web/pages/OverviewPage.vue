@@ -19,6 +19,7 @@ import { isRoleServicesChatPath, roleServicesChatPath } from "../../../../../rib
 import { sortRoleCardsByLastActive } from "../../../../../ribiwebgui/src/roleCatalogOrdering";
 import type { GatewayDefinition } from "../../../../../ribiwebgui/src/types";
 import { adapterLabel, gatewayAdapterTypes } from "../../../../../ribiwebgui/src/utils/gatewayHelpers";
+import { readGatewayRuntimeState } from "../../../../shared/gatewayRuntimeState";
 import { personaSourceKey } from "../../../io.rabiroute.manager.persona/web/persona/personaSourcePresentation";
 import { RemotePersonaReadError, remotePersonaClient, type PersonaSourceDevice } from "../../../io.rabiroute.manager.persona/web/persona/remotePersonaReference";
 import { getTimeoutMs } from "../../../../../ribiwebgui/src/timeoutSettingsClient";
@@ -51,6 +52,14 @@ let discovery: AbortController | undefined;
 const gatewayActionId = ref("");
 const gatewayActionError = ref("");
 const deletingGatewayId = ref("");
+const transitioningGatewayIds = computed(() => {
+  const ids = new Set<string>();
+  for (const row of store.managerRows) {
+    const state = readGatewayRuntimeState(row);
+    if (state?.lifecycleState === "starting" || state?.lifecycleState === "stopping") ids.add(state.id);
+  }
+  return ids;
+});
 
 type RoleCard = { key: string; role?: RoleSummary; routes: GatewayDefinition[]; peerFlows?: readonly RouteFlow[] };
 
@@ -347,7 +356,7 @@ onBeforeUnmount(registerPageSaveAction({
 }));
 
 async function runGatewayAction(id: string, action: "start" | "stop" | "restart"): Promise<void> {
-  if (!id || gatewayActionId.value) return;
+  if (!id || gatewayActionId.value || transitioningGatewayIds.value.has(id)) return;
   gatewayActionId.value = `${id}:${action}`;
   gatewayActionError.value = "";
   try {
@@ -355,9 +364,7 @@ async function runGatewayAction(id: string, action: "start" | "stop" | "restart"
   } catch (error) {
     gatewayActionError.value = userFacingError(error);
   } finally {
-    window.setTimeout(() => {
-      gatewayActionId.value = "";
-    }, action === "restart" ? 1000 : 700);
+    gatewayActionId.value = "";
   }
 }
 
@@ -501,7 +508,7 @@ async function deleteGateway(gateway: GatewayDefinition): Promise<void> {
                         :title="t('重启此路由')"
                         :aria-label="t('重启此路由')"
                         :loading="gatewayActionId === `${gw.id}:restart`"
-                        :disabled="Boolean(gatewayActionId)"
+                        :disabled="Boolean(gatewayActionId) || transitioningGatewayIds.has(gw.id)"
                         @click="runGatewayAction(gw.id, 'restart')"
                       />
                       <v-btn

@@ -6,6 +6,8 @@ English | <a href="./routes-and-adapters.md">简体中文</a> | <a href="./route
 
 # Routes and message adapters
 
+Use **Message services** to add or manage platform connections and browse their history. Use **Role settings → Message connectors** to choose a Route, set message rules, and bind the Agent that receives matching messages. [Message services and QQ history](message-services_en.md)
+
 A Route is an independently controlled message-flow configuration. It combines message sources, a handler, workspace, persona binding, and output intent.
 
 Manage Routes under Role settings → Message connectors. Select a persona first, then select or add one of its message Routes. New Routes reference the current persona and source PC automatically. Persona rules live only in persona configuration; endpoint connections and Agents remain in Route configuration, linked by persona ID and source PC without copying persona directories. Preview older configurations with the [upgrade script](../persona-message-config-upgrade_en.md) before applying changes.
@@ -49,7 +51,7 @@ Accept accounts, networks, and hardware in their own environments; see [current 
 
 ## Add a message adapter
 
-Open **Message connectors** and add an entry under **Message sources**. Choose an input for communication, smart devices, or desktop automation, then open its configuration panel.
+For QQ and other chat platforms, start with **Message services → Add message input**. Complete the connection, save it, then confirm the Route, primary Agent, and rules under the relevant role’s message connectors.
 
 Each adapter shows maturity, connection state, dependency checks, and its own settings. Stabilize one source before adding another.
 
@@ -59,9 +61,7 @@ To inspect the complete delivery path for the current Route, select **Channel ch
 
 Each Agent node provides **Delivery test**. Save the Route, then select the button to send a real message with a UUID test ID to that Agent’s configured session. The UI reports success only after the adapter confirms receipt. Codex additionally verifies that the ID appears in the target Desktop task. The test does not wait for an Agent answer and does not send to QQ, WeChat, or another external platform. Marvis currently supports manual copy/open handoff only, so it cannot run this test.
 
-![Message connectors showing the current Route state, message inputs, and primary Agent](../../assets/screenshots/webgui-adapters-en.png)
-
-The documentation sample Route was paused for the screenshot, while NapCat and Scheduled trigger remain visible in its input list. Confirm the inputs and primary Agent before enabling a Route.
+The example shows connection instances and conversations. Review the saved Route and primary Agent in **Role settings → Message connectors**. [Message services and QQ history](message-services_en.md)
 
 ## Input and output are separate gates
 

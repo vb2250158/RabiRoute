@@ -16,6 +16,7 @@ export type RoleContextProjectionRequest = {
   signalText?: string;
   includePendingConsolidation?: boolean;
   consolidationTrigger?: "auto" | "manual" | "api";
+  waitForReady?: boolean;
 };
 
 export type RoleContextProjectionResponse = {
@@ -38,13 +39,25 @@ export class RoleContextProjectionError extends Error {
 
 type JsonResponse = (response: http.ServerResponse, statusCode: number, body: unknown) => void;
 
+async function waitForCatalogRefresh(refresh: void | Promise<void>): Promise<void> {
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([refresh, new Promise<void>(resolve => {
+      deadline = setTimeout(resolve, getTimeoutMs("persona.mobileChat.contextWarmWait", 2_000));
+      deadline.unref?.();
+    })]);
+  } finally {
+    if (deadline) clearTimeout(deadline);
+  }
+}
+
 export type RoleContextProjectionRouteContext = {
   identity: Readonly<{ applicationGenerationId: string; managerInstanceId: string }>;
   isLoopback: (remoteAddress: string | undefined) => boolean;
   verifyCapability: (routeId: string, roleId: string, capability: string) => boolean;
   readJsonBody: <T>(request: http.IncomingMessage, maxBytes?: number) => Promise<T>;
   resolve: (request: RoleContextProjectionRequest) => RoleKnowledgeSnapshot | undefined;
-  requestRefresh: (roleId: string) => void;
+  requestRefresh: (roleId: string) => void | Promise<void>;
   jsonResponse: JsonResponse;
 };
 
@@ -73,21 +86,31 @@ export function handleRoleContextProjectionRequest(
   }
   const capability = String(request.headers[ROLE_CONTEXT_CAPABILITY_HEADER] || "").trim();
   void context.readJsonBody<RoleContextProjectionRequest>(request, 64 * 1024)
-    .then((body) => {
+    .then(async (body) => {
       const roleId = String(body?.roleId || "").trim();
       const routeId = String(request.headers[ROLE_CONTEXT_ROUTE_HEADER] || body.routeId || "").trim();
       if (!roleId || !context.verifyCapability(routeId, roleId, capability)) {
         context.jsonResponse(response, 403, { code: -1, error: "PERSONA_CAPABILITY_REQUIRED", message: "Persona capability is invalid." });
         return;
       }
-      const projection = context.resolve({
+      const query: RoleContextProjectionRequest = {
         roleId,
         signalText: String(body.signalText || ""),
         includePendingConsolidation: body.includePendingConsolidation === true,
         consolidationTrigger: body.consolidationTrigger
-      });
+      };
+      let projection = context.resolve(query);
+      if (!projection && body.waitForReady === true) {
+        await waitForCatalogRefresh(context.requestRefresh(roleId));
+        if (response.destroyed || response.writableEnded) return;
+        if (!context.verifyCapability(routeId, roleId, capability)) {
+          context.jsonResponse(response, 403, { code: -1, error: "PERSONA_CAPABILITY_REQUIRED", message: "Persona capability is invalid." });
+          return;
+        }
+        projection = context.resolve(query);
+      }
       if (!projection) {
-        context.requestRefresh(roleId);
+        if (body.waitForReady !== true) void context.requestRefresh(roleId);
         response.setHeader("retry-after", "1");
         context.jsonResponse(response, 503, { code: -1, error: "ROLE_CONTEXT_WARMING", message: "Role context is warming; retry shortly." });
         return;
@@ -175,7 +198,8 @@ export async function fetchRoleContextProjection(input: FetchRoleContextProjecti
         routeId: input.routeId,
         signalText: input.signalText,
         includePendingConsolidation: input.includePendingConsolidation,
-        consolidationTrigger: input.consolidationTrigger
+        consolidationTrigger: input.consolidationTrigger,
+        waitForReady: input.waitForReady
       } satisfies RoleContextProjectionRequest),
       signal: controller.signal
     });

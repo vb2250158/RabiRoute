@@ -6,37 +6,7 @@ English | <a href="./personas-and-rules.md">简体中文</a> | <a href="./person
 
 # Roles and message rules
 
-A Route decides how messages enter and which handler receives them. A role supplies identity, background, and decision guidance. They are stored separately and can be reused independently.
-
-The Message connectors tab under Role settings configures message Routes. Message history has its own sidebar entry immediately below Plans & memory, and follows the computer and role selected in the top bar. It is no longer a tab inside Role settings.
-
-In Message connectors, choose Add message endpoint or Add Agent, then select a type to open its connection or setup dialog. Each added connector has an on/off switch that preserves its settings when turned off. To reconnect or change settings, open Channel check and choose View settings.
-
-Custom Route variables are maintained through internal configuration and code. WebGUI no longer exposes a variable editor; existing values and template references remain effective.
-
-## Browse message history by channel
-
-The QQ tab combines groups and private chats in one conversation list, ordered by their latest message. Drag the divider between the list and messages to resize it; the browser remembers the width. Focus the divider and use the arrow keys to resize, or double-click to restore the default. Groups additionally show members, owners and admins; private chats hide the member panel. Names come from the selected account’s existing QQ connection. Offline connections leave saved conversations and messages usable. Route, account and conversation identity keep identical numeric targets on different accounts separate. On phones, choose a conversation before viewing its history, with group members available from the header button. Online accounts read their available recent conversations and QQ history; offline accounts can browse saved role records. Conversation rows have two lines, with the most recently active conversation first. Messages run from oldest to newest; opening a conversation positions the page at its newest message, with earlier history above. This page adds no send action.
-
-Conversation rows, message bubbles and group members display QQ avatars, with initials or icons when an image or sender identity is unavailable. Outgoing messages use the account reported by the selected QQ connection.
-
-Mentions, quotes, emoji and forwarded messages show readable content or labels. Available images load thumbnails as they enter view; select one to enlarge or download it. Voice messages, videos and files support preview or download. Quote cards show the original message summary and open the full message when selected. Reads use the original account, conversation and message. An unavailable connection or missing message ID leaves a placeholder; failed reads can be retried. Forwarded messages retain their label.
-
-If contacts or members cannot be updated, the current account retains loaded names, avatars and member snapshots. A compact notice offers Details and a retry button. Switching accounts reads information for the newly selected account.
-
-New messages incrementally update the current conversation and its list entry. Reading at the bottom follows new messages; reading earlier messages preserves the current position. Select Back to latest messages to return to the latest page.
-
-Open Message history in the sidebar to switch directly between system messages, Agent deliveries, and plan approvals and feedback. Open Automation message history for message rule, scheduled task, and Agent rule triggers, replies grouped by their source task, and configured automation delivery channels. Endpoint tabs use the name and icon from their configuration cards. Removing NapCat hides its tab. Adding it again restores access to retained records. [Review message history](../message-history_en.md)
-
-Each channel loads and filters independently using browser-page scrolling. Switching tabs retains loaded messages, conversation filters and reading position. Load earlier messages continues backwards; Refresh returns to the channel’s latest page. Copy a Conversation ID from Conversation and source to filter it. Incoming and outgoing messages appear together. Endpoint history preserves original conversation and send/receive identities without inventing shared receipts.
-
-An unavailable index leaves other tabs usable and displays a warning. Refresh channels discovers channels again. Rebuilding an index, changing archive layout or replacing a source expires its continuation; refresh the channel to start again.
-
-## Open forwarded chat records
-
-Select a merged-forward card in QQ history to view sender avatars, names, times, text and images. Select an image to enlarge it. Nested chat records can be opened in the same viewer; Back returns to the previous record and page. Each page displays up to 100 items, with Previous and Next for the rest. Unreadable individual items preserve other messages and the next-page action.
-
-The sidebar keeps Message history and removes the duplicate Delivery records entry. Existing delivery data, message details and direct diagnostic links remain available.
+Use **Role settings → Message connectors** to associate a Route and its Agent. Use **Automation** to select which messages or schedules trigger work. Browse QQ conversations in [Message services](message-services_en.md), or continue a task in [Agent services](agents-and-sessions_en.md).
 
 ## Switch computers and roles
 
@@ -122,11 +92,11 @@ The character card describes identity, appearance, personality, motivations, lik
 - **Identity relations**: recognized identities, unrecognized accounts, and voiceprint classification.
 - **Message context**: recent-message limits per endpoint.
 - **Automation**: message triggers, scheduled tasks, and available template variables.
-- **Message history (sidebar)**: final replies captured by Hooks from this role's tasks and Agent-to-Agent messages sent through the managed thread interface, newest received first. Load earlier replies, see source task names and click to locate them in Codex, or refresh manually; new replies are inserted at the top while retaining loaded records, expanded details, and the reading position.
+- **Recorded replies**: final replies captured by Hooks from this role's tasks and Agent-to-Agent messages sent through the managed thread interface, newest received first. Load earlier replies, see source task names and click to locate them in Codex, or refresh manually; new replies are inserted at the top while retaining loaded records, expanded details, and the reading position.
 
 NapCat / QQ combines groups and private chats in one two-line conversation list, ordered by recent activity. Older conversations show yesterday or a date. Messages run from oldest to newest and open at the bottom, using the browser's page scrollbar. The conversation header stays visible; time separators mark gaps or a new day, and long messages can be expanded. Hover or focus a message and select **Message details**, or right-click it, to inspect its full time, source, and message ID. Group members appear in owner, administrator, then member order and can be searched by name or QQ ID. On narrow screens, open members using the conversation header button; private chats have no member panel.
 
-When no role is selected, **Expression & voice**, **Virtual avatar**, **Identity relations**, and **Message history (sidebar)** are unavailable. Profile settings and default message rules remain accessible.
+When no role is selected, **Expression & voice**, **Virtual avatar**, **Identity relations**, and **Recorded replies** are unavailable. Profile settings and default message rules remain accessible.
 
 History starts with Hook replies received after this feature becomes available; it does not import earlier conversations. Install Agent Hooks and bind the task to a role or its Route/plan. Tasks without an unambiguous role owner are not recorded under any persona. The complete body supplied by the Hook is retained and displayed as a Markdown preview, including headings, emphasis, lists, code blocks, and tables. Web links can be opened; local-path links remain text, and embedded HTML is not executed. Replayed callbacks appear once, while different later replies in the same turn are retained. The plan-task completion notification switch only controls notifications; it does not disable recording received final replies.
 
@@ -316,5 +286,3 @@ The current WebGUI has no side-effect-free RouteDecision or AgentPacket preview.
 
 - Validate rules and delivery: [Operations, logs, and troubleshooting](operations-and-troubleshooting_en.md).
 - Understand reply permission: [Safety, replies, and data](safety-and-data_en.md).
-
-
