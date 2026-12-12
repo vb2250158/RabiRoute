@@ -11,6 +11,7 @@ const loading = ref(false);
 const failed = ref(false);
 const partial = ref(false);
 const usageEnabled = ref(false);
+const expandedAdapter = ref<string | null>(null);
 
 const columns = [
   { feature: "listSessions", label: "会话列表" },
@@ -21,10 +22,28 @@ const columns = [
 ] as const;
 type Feature = (typeof columns)[number]["feature"];
 type PublishedManifest = AgentAdapterManifest & {
-  capabilities: { agentServices?: Partial<Record<Feature, true>> };
+  capabilities: {
+    agentServices?: Partial<Record<Feature, true>>;
+    rabiEnhancements?: unknown;
+  };
 };
-type AdapterRow = { key: string; manifest: PublishedManifest };
+type Enhancement = { id: string; label: string };
+type AdapterRow = { key: string; manifest: PublishedManifest; enhancements: Enhancement[] };
+const inlineEnhancementLimit = 3;
 const adapters = shallowRef<AdapterRow[]>([]);
+
+function enhancementsFrom(value: unknown): Enhancement[] {
+  const enhancements = new Map<string, Enhancement>();
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      if (!item || typeof item.id !== "string" || typeof item.label !== "string") continue;
+      const id = item.id.trim();
+      const label = item.label.trim();
+      if (id && label && !enhancements.has(id)) enhancements.set(id, { id, label });
+    }
+  }
+  return [...enhancements.values()];
+}
 
 function adapterRows(catalog: WebPluginCatalog) {
   const active = new Map(catalog.plugins.filter(plugin => plugin.status === "active").map(plugin => [plugin.instanceId, plugin]));
@@ -40,14 +59,17 @@ function adapterRows(catalog: WebPluginCatalog) {
     const owner = active.get(instanceId);
     if (!owner || owner.pluginId !== pluginId || !owner.manifest.capabilities.includes(capability)) continue;
     const key = `${instanceId}:${type}`;
-    rows.set(key, { key, manifest });
+    rows.set(key, { key, manifest, enhancements: enhancementsFrom(manifest.capabilities.rabiEnhancements) });
   }
   return [...rows.values()].sort((a, b) => a.manifest.label.localeCompare(b.manifest.label));
 }
 
 const reload = ref(0);
 watch([open, reload], async ([visible], _, onCleanup) => {
-  if (!visible) return;
+  if (!visible) {
+    expandedAdapter.value = null;
+    return;
+  }
   let current = true;
   onCleanup(() => { current = false; });
   loading.value = true;
@@ -68,7 +90,7 @@ watch([open, reload], async ([visible], _, onCleanup) => {
 </script>
 
 <template>
-  <v-dialog v-model="open" max-width="1120" aria-labelledby="agent-capabilities-title">
+  <v-dialog v-model="open" :persistent="expandedAdapter !== null" no-click-animation max-width="1120" aria-labelledby="agent-capabilities-title">
     <template #activator="{ props: activator }">
       <v-btn v-bind="activator" color="primary" variant="tonal" size="small" class="agent-capabilities-trigger">
         {{ t('Agent 能力支持列表') }}
@@ -96,6 +118,7 @@ watch([open, reload], async ([visible], _, onCleanup) => {
               <tr>
                 <th scope="col">{{ t('适配器') }}</th>
                 <th v-for="column in columns" :key="column.feature" scope="col">{{ t(column.label) }}</th>
+                <th scope="col" class="agent-enhancements-heading">{{ t('Rabi 集成增强') }}</th>
               </tr>
             </thead>
             <tbody>
@@ -115,6 +138,50 @@ watch([open, reload], async ([visible], _, onCleanup) => {
                     <span aria-hidden="true">—</span>
                     <span class="agent-capabilities-status-label">{{ t('未接入') }}</span>
                   </template>
+                </td>
+                <td class="agent-enhancements-cell">
+                  <div v-if="adapter.enhancements.length" class="agent-enhancements-inline">
+                    <v-chip
+                      v-for="tag in adapter.enhancements.slice(0, inlineEnhancementLimit)"
+                      :key="tag.id"
+                      size="small"
+                      variant="tonal"
+                      class="agent-enhancements-chip"
+                      :title="t(tag.label)"
+                      :text="t(tag.label)"
+                    />
+                    <v-dialog
+                      v-if="adapter.enhancements.length > inlineEnhancementLimit"
+                      :model-value="expandedAdapter === adapter.key"
+                      max-width="440"
+                      scrollable
+                      :aria-label="`${adapter.manifest.label} · ${t('Rabi 集成增强')}`"
+                      @update:model-value="value => expandedAdapter = value ? adapter.key : null"
+                    >
+                      <template #activator="{ props: showAll }">
+                        <v-btn
+                          v-bind="showAll"
+                          variant="tonal"
+                          size="x-small"
+                          rounded="pill"
+                          :aria-label="`${t('查看全部增强标签')} · ${adapter.manifest.label}`"
+                        >…</v-btn>
+                      </template>
+                      <template #default="{ isActive }">
+                        <v-card>
+                          <div class="agent-capabilities-heading">
+                            <v-card-title>{{ t('Rabi 集成增强') }}</v-card-title>
+                            <v-btn icon="mdi-close" variant="text" size="small" :aria-label="t('关闭')" @click="isActive.value = false" />
+                          </div>
+                          <v-card-subtitle>{{ adapter.manifest.label }}</v-card-subtitle>
+                          <v-card-text class="agent-enhancements-all">
+                            <v-chip v-for="tag in adapter.enhancements" :key="tag.id" variant="tonal" :text="t(tag.label)" />
+                          </v-card-text>
+                        </v-card>
+                      </template>
+                    </v-dialog>
+                  </div>
+                  <span v-else :aria-label="t('暂无 Rabi 集成增强')">—</span>
                 </td>
               </tr>
             </tbody>
@@ -140,6 +207,24 @@ watch([open, reload], async ([visible], _, onCleanup) => {
 .agent-capabilities-table th:not(:first-child),
 .agent-capabilities-table td { text-align: center; }
 .agent-capabilities-table tbody th { font-weight: 500; }
+.agent-capabilities-table .agent-enhancements-heading,
+.agent-capabilities-table .agent-enhancements-cell { text-align: start; }
+.agent-enhancements-inline,
+.agent-enhancements-all {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.agent-enhancements-all {
+  align-content: flex-start;
+  flex-wrap: wrap;
+}
+.agent-enhancements-chip { max-width: 110px; }
+.agent-enhancements-chip :deep(.v-chip__content) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .agent-capabilities-adapter {
   display: inline-flex;
   align-items: center;

@@ -1,5 +1,8 @@
 export const pluginTranslations = {
   "en": {
+    "Rabi 集成增强": "Rabi integrations",
+    "查看全部增强标签": "View all Rabi integrations",
+    "暂无 Rabi 集成增强": "No Rabi integrations",
     "Agent 能力支持列表": "Agent capabilities",
     "已启用适配器在「Agent 服务」中的功能。✓ 已接入，— 未接入。会话需连接 Agent，用量需有采集记录。": "Features available in Agent Services for enabled adapters. ✓ Available. — Not integrated. Sessions require a connected Agent and usage requires collected records.",
     "正在读取 Agent 能力": "Loading Agent capabilities",
@@ -1022,6 +1025,9 @@ export const pluginTranslations = {
     "WebGUI 只读取安全摘要，不显示真实 voice ID 或 API key；改配置请直接编辑 voice-profile.json。": "The WebGUI reads only a safe summary and never shows real voice IDs or API keys. Edit voice-profile.json to change the settings."
   },
   "ja": {
+    "Rabi 集成增强": "Rabi 連携拡張",
+    "查看全部增强标签": "すべての Rabi 連携拡張を表示",
+    "暂无 Rabi 集成增强": "Rabi 連携拡張なし",
     "Agent 能力支持列表": "Agent の対応機能",
     "已启用适配器在「Agent 服务」中的功能。✓ 已接入，— 未接入。会话需连接 Agent，用量需有采集记录。": "有効なアダプターが「Agent サービス」で使える機能。✓ 対応済み、— 未対応。会話には Agent への接続、使用量には収集済みの記録が必要です。",
     "正在读取 Agent 能力": "Agent の対応機能を読み込み中",
