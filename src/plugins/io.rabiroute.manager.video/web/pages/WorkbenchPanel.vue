@@ -853,12 +853,12 @@ onBeforeUnmount(()=>{
         <v-btn :disabled="listLoading" @click="list()">搜索</v-btn>
         <v-btn v-if="listLoaded" variant="text" prepend-icon="mdi-refresh" :disabled="listLoading" @click="list()">刷新</v-btn>
       </div>
-      <p v-if="listLoading && !rows.length" class="list-message" role="status">正在加载画布…</p>
+      <p v-if="listLoading && !listLoaded" class="list-message" role="status">正在加载画布…</p>
       <p v-if="openingCanvasId" class="list-message" role="status">正在打开画布…</p>
       <v-alert v-if="listError" type="error" variant="tonal" class="list-message">
         {{ listError }} <v-btn variant="text" @click="list()">重试</v-btn>
       </v-alert>
-      <p v-if="listLoaded && !listLoading && !listError && !rows.length" class="list-message">
+      <p v-if="listLoaded && !listError && !rows.length" class="list-message">
         {{ search.trim() ? '没有匹配的画布。' : '还没有画布。' }}
       </p>
       <p v-else-if="search.trim() && !visibleRows.length" class="list-message">

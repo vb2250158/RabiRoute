@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.209 - 2026-12-12
 
+- Workbench (io.rabiroute.manager.video 0.2.219) keeps the cached empty canvas list visible during background refresh. The first read still shows a loading indicator.
+
 - Persona 0.1.140 restores Rabi integrations in the Agent capabilities table. It shows tags declared by active plugins, with additional tags available from the same row.
 
 - The Weixin connector (io.rabiroute.endpoint.weixin 0.1.11) streams QR, verification, authorization and sign-out changes for the current Route. Closing the card stops the subscription, and reopening reads the current state.
