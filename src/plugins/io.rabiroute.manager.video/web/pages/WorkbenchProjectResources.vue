@@ -1,9 +1,12 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, ref, shallowReactive, watch, type Directive } from "vue";
+import { computed, onBeforeUnmount, reactive, ref, shallowReactive, watch } from "vue";
+import { previewAccessDenied } from "../../../../../ribiwebgui/src/readPreviewCache";
 import { projectAttachmentType } from "../../workbenchGraph.mjs";
+import { readWorkbenchPreview, writeWorkbenchPreview } from "./workbenchReadPreviews";
 
 type Entry = { name: string; path: string; directory: boolean };
-type Directory = { entries: Entry[]; loading: boolean; error: string };
+type DirectoryPreview = [path: string, entries: Entry[]][];
+type Directory = { entries?: Entry[]; loading: boolean; error: string };
 type ResourceRow = Entry & { parent: string; depth: number };
 const props = defineProps<{ projectId: string; importing?: boolean; picker?: boolean }>();
 const emit = defineEmits<{ import: [paths: string[]]; changed: [] }>();
@@ -12,17 +15,13 @@ const openFolders = reactive(new Set<string>());
 const selected = reactive(new Set<string>());
 const directories = shallowReactive(new Map<string, Directory>());
 const directoryRequests = new Map<string, AbortController>();
-const folderEmpty = reactive(new Map<string, boolean>());
-const emptyRequests = new Map<string, AbortController>();
-const observedFolders = new WeakMap<Element, string>();
-const visibleFolders = new Set<string>();
-let folderObserver: IntersectionObserver | undefined;
 const uploadFolder = ref("");
 const fileInput = ref<HTMLInputElement>();
 const uploading = ref(false);
 const uploadError = ref("");
 const dropTarget = ref<string>();
 const resourceBase = computed(() => `/api/workbench/v2/projects/${encodeURIComponent(props.projectId)}/resources`);
+const previewKey = computed(() => ["workbench", "resources", props.projectId]);
 const root = computed(() => directories.get(""));
 const rows = computed(() => {
   const visible: ResourceRow[] = [];
@@ -38,79 +37,64 @@ const rows = computed(() => {
 let uploadController: AbortController | undefined;
 onBeforeUnmount(() => {
   uploadController?.abort();
-  folderObserver?.disconnect();
   for (const controller of directoryRequests.values()) controller.abort();
-  for (const controller of emptyRequests.values()) controller.abort();
 });
 
-async function checkFolder(path: string) {
-  if (directoryRequests.has(path) || emptyRequests.has(path)) return;
-  const controller = new AbortController();
-  emptyRequests.set(path, controller);
-  try {
-    const query = new URLSearchParams({ path, checkEmpty: "1" });
-    const response = await fetch(resourceBase.value + "?" + query,
-      { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]) });
-    if (!response.ok) {
-      if (!controller.signal.aborted) folderEmpty.delete(path);
-      return;
-    }
-    const data = await response.json();
-    if (!controller.signal.aborted && typeof data.empty === "boolean") folderEmpty.set(path, data.empty);
-  } catch {
-    if (!controller.signal.aborted) folderEmpty.delete(path);
-  } finally { emptyRequests.delete(path); }
+function cacheDirectory(key: readonly string[], path: string, entries: Entry[]) {
+  const preview: DirectoryPreview[number] = [path, entries];
+  const retained = (readWorkbenchPreview<DirectoryPreview>(key) ?? []).filter(([directory]) => directory !== path);
+  // Keep the project snapshot within the shared preview entry limit.
+  if (JSON.stringify(preview).length <= 100_000) retained.push(preview);
+  const recent = retained.slice(-16);
+  while (JSON.stringify(recent).length > 100_000) recent.shift();
+  writeWorkbenchPreview(key, recent.length ? recent : undefined);
 }
 
-const vObserveFolder: Directive<HTMLElement, string | undefined> = {
-  mounted(element, { value: path }) {
-    if (path === undefined || typeof IntersectionObserver === "undefined") return;
-    observedFolders.set(element, path);
-    folderObserver ??= new IntersectionObserver(entries => {
-      for (const entry of entries) {
-        const folder = observedFolders.get(entry.target);
-        if (folder === undefined) continue;
-        if (entry.isIntersecting) {
-          visibleFolders.add(folder);
-          if (!openFolders.has(folder)) void checkFolder(folder);
-        } else visibleFolders.delete(folder);
-      }
-    });
-    folderObserver.observe(element);
-  },
-  unmounted(element) {
-    const path = observedFolders.get(element);
-    if (path === undefined) return;
-    visibleFolders.delete(path);
-    observedFolders.delete(element);
-    folderObserver?.unobserve(element);
-  },
-};
+function invalidateDirectory(key: readonly string[], path: string) {
+  const inDirectory = (entry: string) => !path || entry === path || entry.startsWith(path + "/");
+  const retained = path
+    ? (readWorkbenchPreview<DirectoryPreview>(key) ?? []).filter(([directory]) => !inDirectory(directory))
+    : [];
+  writeWorkbenchPreview(key, retained.length ? retained : undefined);
+  for (const [directory, request] of directoryRequests) {
+    if (directory !== path && inDirectory(directory)) {
+      request.abort();
+      directoryRequests.delete(directory);
+    }
+  }
+  for (const directory of directories.keys()) if (inDirectory(directory)) directories.delete(directory);
+  for (const folder of openFolders) if (folder !== path && inDirectory(folder)) openFolders.delete(folder);
+  for (const file of selected) if (inDirectory(file)) selected.delete(file);
+  if (inDirectory(uploadFolder.value)) uploadFolder.value = path.slice(0, Math.max(path.lastIndexOf("/"), 0));
+  if (dropTarget.value !== undefined && inDirectory(dropTarget.value)) dropTarget.value = undefined;
+}
 
 async function loadDirectory(path: string, replacePending = false) {
   const pending = directoryRequests.get(path);
   if (pending && !replacePending) return;
   pending?.abort();
-  emptyRequests.get(path)?.abort();
   const controller = new AbortController();
   directoryRequests.set(path, controller);
-  const entries = directories.get(path)?.entries ?? [];
+  const key = previewKey.value;
+  const entries = directories.get(path)?.entries ?? readWorkbenchPreview<DirectoryPreview>(key)?.find(([directory]) => directory === path)?.[1];
   directories.set(path, { entries, loading: true, error: "" });
+  let accessDenied = false;
   try {
     const query = path ? `?${new URLSearchParams({ path })}` : "";
     const response = await fetch(resourceBase.value + query,
       { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]) });
+    accessDenied = previewAccessDenied(response.status);
     const data = await response.json();
     if (!response.ok) throw new Error(data.message || "无法读取项目资源。");
+    if (!Array.isArray(data.entries)) throw new Error("无法读取项目资源。");
     if (!controller.signal.aborted) {
       directories.set(path, { entries: data.entries, loading: false, error: "" });
-      folderEmpty.set(path, data.entries.length === 0);
-      if (!data.entries.length) openFolders.delete(path);
+      cacheDirectory(key, path, data.entries);
     }
   } catch (cause) {
     if (!controller.signal.aborted) {
-      folderEmpty.delete(path);
-      directories.set(path, { entries, loading: false, error: cause instanceof Error ? cause.message : "无法读取项目资源。" });
+      if (accessDenied) invalidateDirectory(key, path);
+      directories.set(path, { entries: accessDenied ? undefined : entries, loading: false, error: cause instanceof Error ? cause.message : "无法读取项目资源。" });
     }
   } finally {
     if (directoryRequests.get(path) === controller) directoryRequests.delete(path);
@@ -123,9 +107,6 @@ function refresh() {
   for (const row of rows.value) {
     if (row.directory && openFolders.has(row.path)) void loadDirectory(row.path);
   }
-  for (const path of visibleFolders) {
-    if (!openFolders.has(path)) void checkFolder(path);
-  }
 }
 
 watch(expanded, refresh, { immediate: true });
@@ -134,19 +115,11 @@ function toggle(event: Event) {
   expanded.value = (event.currentTarget as HTMLDetailsElement).open;
 }
 
-function canExpandFolder(path: string) {
-  return folderEmpty.get(path) !== true;
-}
-
 function selectRow(row: ResourceRow) {
   if (!row.directory) {
     if (selected.has(row.path)) selected.delete(row.path);
     else selected.add(row.path);
     uploadFolder.value = row.parent;
-    return;
-  }
-  if (!canExpandFolder(row.path)) {
-    uploadFolder.value = row.path;
     return;
   }
   if (openFolders.has(row.path)) {
@@ -161,10 +134,7 @@ function selectRow(row: ResourceRow) {
 
 const fileIcons = { text: "mdi-file-document-outline", image: "mdi-file-image-outline", audio: "mdi-file-music-outline", video: "mdi-file-video-outline" };
 function resourceIcon(row: ResourceRow) {
-  if (row.directory) {
-    if (!canExpandFolder(row.path)) return "mdi-folder-outline";
-    return openFolders.has(row.path) ? "mdi-folder-open" : "mdi-folder";
-  }
+  if (row.directory) return openFolders.has(row.path) ? "mdi-folder-open" : "mdi-folder";
   const type = projectAttachmentType(row.path);
   return type ? fileIcons[type.kind] : "mdi-file-outline";
 }
@@ -186,8 +156,6 @@ async function upload(files: File[], target = uploadFolder.value || "resources")
         });
         const entry = await response.json();
         if (!response.ok) throw new Error(entry.message || "上传失败");
-        emptyRequests.get(target)?.abort();
-        folderEmpty.set(target, false);
         if (!props.picker || projectAttachmentType(entry.path)) selected.add(entry.path);
         uploaded = true;
       } catch (cause) {
@@ -235,33 +203,34 @@ defineExpose({ clearSelection: () => selected.clear(), refresh });
     <div class="resource-body" :class="{ 'drag-over': dropTarget === '' }"
       @dragover.stop.prevent="markDrop($event, uploadFolder)" @dragleave.stop="leaveDrop" @drop.stop.prevent="fromDrop($event)">
       <p v-if="root?.error" class="resource-status" role="alert">{{ root.error }}</p>
-      <p v-else-if="root?.loading && !rows.length" class="resource-status" role="status">正在读取资源…</p>
+      <p v-else-if="root?.loading && !root.entries" class="resource-status" role="status">正在读取资源…</p>
       <p v-else-if="root && !rows.length" class="resource-status">将文件拖入列表，或点击上传。</p>
       <ul v-if="rows.length" class="resource-list" aria-label="项目文件">
         <li v-for="row in rows" :key="row.path" :style="{ '--resource-indent': row.depth * 16 + 'px' }"
           @dragover.stop.prevent="markDrop($event, row.directory ? row.path : row.parent)"
           @dragleave.stop="leaveDrop" @drop.stop.prevent="fromDrop($event, (row.directory ? row.path : row.parent) || 'resources')">
-          <button v-observe-folder="row.directory ? row.path : undefined" type="button" class="resource-entry" :title="row.path"
-            :aria-label="row.name" :aria-description="row.directory && folderEmpty.get(row.path) ? '空文件夹' : undefined"
-            :aria-expanded="row.directory && canExpandFolder(row.path) ? openFolders.has(row.path) : undefined"
+          <button type="button" class="resource-entry" :title="row.path"
+            :aria-label="row.name" :aria-expanded="row.directory ? openFolders.has(row.path) : undefined"
             :aria-pressed="row.directory ? undefined : selected.has(row.path)"
             :class="{ 'drag-over': row.directory && dropTarget === row.path }"
             :disabled="!row.directory && picker && !projectAttachmentType(row.path)" @click="selectRow(row)">
-            <v-icon v-if="row.directory && canExpandFolder(row.path)" :icon="openFolders.has(row.path) ? 'mdi-chevron-down' : 'mdi-chevron-right'" size="14" />
+            <v-icon v-if="row.directory" :icon="openFolders.has(row.path) ? 'mdi-chevron-down' : 'mdi-chevron-right'" size="14" />
             <span v-else class="resource-caret" aria-hidden="true" />
             <v-icon :icon="resourceIcon(row)" size="16" />
             <span class="resource-name">{{ row.name }}</span>
           </button>
           <p v-if="row.directory && openFolders.has(row.path) && directories.get(row.path)?.error" class="resource-status folder-status" role="alert">{{ directories.get(row.path)?.error }}</p>
-          <p v-else-if="row.directory && openFolders.has(row.path) && directories.get(row.path)?.loading && !directories.get(row.path)?.entries.length"
+          <p v-else-if="row.directory && openFolders.has(row.path) && directories.get(row.path)?.loading && !directories.get(row.path)?.entries"
             class="resource-status folder-status" role="status">正在读取…</p>
+          <p v-else-if="row.directory && openFolders.has(row.path) && directories.get(row.path)?.entries?.length === 0"
+            class="resource-status folder-status">空文件夹</p>
         </li>
       </ul>
     </div>
     <div class="resource-actions">
       <v-btn size="small" variant="text" prepend-icon="mdi-upload" :loading="uploading" :title="uploadFolder || 'resources'"
         @click="fileInput?.click()">上传文件</v-btn>
-      <v-btn size="x-small" variant="text" icon="mdi-refresh" aria-label="刷新项目资源" :disabled="root?.loading" @click="refresh" />
+      <v-btn size="x-small" variant="text" icon="mdi-refresh" aria-label="刷新项目资源" :disabled="root?.loading && !root.entries" @click="refresh" />
       <v-spacer />
       <v-btn v-if="selected.size || picker" size="small" variant="tonal" color="primary" :loading="importing" :disabled="!selected.size || uploading"
         @click="emit('import', [...selected])">{{ picker ? '添加附件' : '创建资源节点' }}（{{ selected.size }}）</v-btn>

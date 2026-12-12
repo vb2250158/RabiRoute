@@ -14,12 +14,12 @@ const fields = computed(() => (props.fields ?? configFields[props.kind] ?? []).f
   if (props.kind === 'generate' && props.modelValue.command?.model?.startsWith('api:')) return field.path==='command.model';
   if (props.kind === "generate" && String(props.modelValue.command?.model || "").startsWith("cli:") &&
       ["command.frames", "command.seed", "deviceId"].includes(field.path)) return false;
-  // The Agent picker owns the target once a CLI or an exact session is bound; a session still needs its source task.
-  if (props.modelValue.cli) return !/^(agentBindingKey|target\.|source\.)/.test(field.path);
-  if (props.modelValue.target?.threadId) return !/^(agentBindingKey|target\.)/.test(field.path);
   // 独立核验的单节点声明与多节点声明互斥（workbenchGraph 校验会直接拒），界面上只给一种。
   if (field.path === "independentFromNodeIds") return props.modelValue.independentFromNodeId === undefined;
   if (field.path === "independentFromNodeId") return !Array.isArray(props.modelValue.independentFromNodeIds);
+  // The Agent picker owns the target once a CLI or an exact session is bound; a session still needs its source task.
+  if (props.modelValue.cli) return !/^(agentBindingKey|target\.|source\.)/.test(field.path);
+  if (props.modelValue.target?.threadId) return !/^(agentBindingKey|target\.)/.test(field.path);
   return true;
 }));
 const parameters = computed(() => (Array.isArray(props.modelValue.parameterSchema) ? props.modelValue.parameterSchema : [])
