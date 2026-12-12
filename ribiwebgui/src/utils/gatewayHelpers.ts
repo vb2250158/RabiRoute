@@ -310,11 +310,15 @@ export function applyAdapterDefaults(gateway: GatewayDefinition): void {
         webuiToken: gateway.napcatWebuiToken || ""
       }];
     } else {
+      // One Route may host several QQ instances. Only give the primary entry a
+      // usable port and keep every other entry untouched, so editing one account
+      // cannot silently drop its siblings.
       const primary = gateway.napcatInstances.find(instance => instance.enabled !== false)
         ?? gateway.napcatInstances[0];
-      primary.gatewayPort = Number(primary.gatewayPort ?? gateway.gatewayPort ?? 0);
-      primary.enabled = true;
-      gateway.napcatInstances = [primary];
+      if (primary) {
+        primary.gatewayPort = Number(primary.gatewayPort ?? gateway.gatewayPort ?? 0);
+        primary.enabled = true;
+      }
     }
   }
   if (adapters.includes("heartbeat")) {

@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { NapcatLifecycleOwner, type NapcatBinding, type NapcatProcessIdentity } from "./napcatLifecycleOwner.js";
+import { NapcatLifecycleOwner, validateNapcatBindings, type NapcatBinding, type NapcatProcessIdentity } from "./napcatLifecycleOwner.js";
 import { validateNapcatRouteCardinality } from "../../../../shared/gatewayConfigModel.js";
 import { confirmBundledNapcatStopped } from './napcatProcessDriver.js';
 
@@ -32,14 +32,24 @@ function fixture(t: test.TestContext) {
     setFailStop: (value: boolean) => { failStop = value; } };
 }
 
-test("one Route cannot own two QQ instances, including disabled extra configuration", async t => {
+test("one Route may own several QQ instances but duplicate instance ids are rejected", async t => {
   const f = fixture(t);
-  await assert.rejects(f.owner.reconcile([f.binding("a"), { ...f.binding("b"), gatewayId: "route-a" }]), /一条路由只能/);
-  assert.throws(() => validateNapcatRouteCardinality({ id: "route", gatewayPort: 8789, napcatInstances: [
+  // Two different accounts on the same Route are valid: each keeps its own
+  // process record, lease and login state, keyed by gatewayId + instanceId.
+  await f.owner.reconcile([f.binding("a"), { ...f.binding("b"), gatewayId: "route-a" }]);
+  assert.doesNotThrow(() => validateNapcatRouteCardinality({ id: "route", gatewayPort: 8789, napcatInstances: [
     { id: "a", gatewayPort: 8789, httpUrl: "http://localhost:3000" },
     { id: "b", enabled: false, gatewayPort: 8790, httpUrl: "http://localhost:3001" }
-  ] }), /一条路由只能/);
-  assert.deepEqual(f.stopped, []);
+  ] }));
+  // The same instance id twice is still an identity conflict.
+  assert.throws(() => validateNapcatRouteCardinality({ id: "route", gatewayPort: 8789, napcatInstances: [
+    { id: "a", gatewayPort: 8789, httpUrl: "http://localhost:3000" },
+    { id: "a", gatewayPort: 8790, httpUrl: "http://localhost:3001" }
+  ] }), /重复/);
+  assert.throws(() => validateNapcatBindings([
+    { gatewayId: "route-a", instanceId: "a", httpUrl: "http://localhost:3000" },
+    { gatewayId: "route-a", instanceId: "a", httpUrl: "http://localhost:3001" }
+  ]), /重复绑定/);
 });
 
 test("correcting management endpoints and first account binding preserve the signed-in process", async t => {

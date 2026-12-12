@@ -522,7 +522,7 @@ Agent forwarding tests must inject an isolated delivery boundary rather than dep
 
 ### NapCat binding and management ownership
 
-`src/plugins/io.rabiroute.endpoint.napcat/src/manager/napcatLifecycleOwner.ts` reconciles Route bindings with durable process records. Removal, disabling, and startup recovery share this owner; termination verifies PID, creation time, and executable path. Ordinary QQ is excluded from discovery. Each Route permits one QQ instance. `src/plugins/io.rabiroute.endpoint.napcat/src/messageEndpoints/napcatWebuiSession.ts` privately reuses short-lived management credentials, combines concurrent authentication, and renews explicitly rejected credentials. It does not own QQ authentication state. See [NapCat operations](./napcat-unattended_en.md) for recovery behavior.
+`src/plugins/io.rabiroute.endpoint.napcat/src/manager/napcatLifecycleOwner.ts` reconciles Route bindings with durable process records. Removal, disabling, and startup recovery share this owner; termination verifies PID, creation time, and executable path. Ordinary QQ is excluded from discovery. Each Route may own several QQ instances; instance identity is gatewayId + instanceId, and each keeps its own process record, WebSocket lease, ports and login state. `src/plugins/io.rabiroute.endpoint.napcat/src/messageEndpoints/napcatWebuiSession.ts` privately reuses short-lived management credentials, combines concurrent authentication, and renews explicitly rejected credentials. It does not own QQ authentication state. See [NapCat operations](./napcat-unattended_en.md) for recovery behavior.
 
 ### Role Hook settings and Agent callbacks
 

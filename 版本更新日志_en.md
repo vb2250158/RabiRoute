@@ -14,9 +14,21 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Agent endpoints sync skills in the background so file I/O stays off the Manager thread. A legacy lock grants ownership only where the recorded file digests verify it, and other local files are preserved.
 
+## 0.15.214 - 2026-12-13
+
+- NapCat / OneBot (`io.rabiroute.endpoint.napcat` 0.1.39) lets one Route bind several QQ instances, so multiple accounts can stay signed in under the same endpoint policy, logs and Agent. Each instance keeps its own identity, OneBot HTTP origin, RabiRoute WS port, NapCat working directory and login state. Duplicate instance ids are rejected on save, as is two instances sharing one NapCat directory.
+
+- The endpoint card now shows status and sign-in controls per account and adds an "Add QQ" action. Adding an account appends an instance instead of replacing the signed-in one, and a second QQ no longer needs a new Route. Each instance keeps its own enable and auto-login settings, so a disabled account stays configured and can be re-enabled without another sign-in.
+
+- Chat-history reads now require an explicit instance when a Route has several, instead of guessing. Configuration normalization keeps every instance; duplicate ids collapse to one entry rather than failing the whole Route.
+
 ## 0.15.212 - 2026-12-13
 
 - DSH (io.rabiroute.agent.dsh 0.1.35) and WorkBuddy (io.rabiroute.agent.workbuddy 0.1.26) schedule skill sync after publication. Candidate preparation and rollback before publication leave the skill directories unchanged.
+
+- Workbench (`io.rabiroute.manager.video` 0.2.222) fixes saving a web search card after choosing a model with a dotted version such as GPT-6.2-Sol. Reopening the canvas preserves that choice; runs still resolve it against authorized services.
+
+- Workbench (`io.rabiroute.manager.video` 0.2.221) audio cards synthesize upstream text or segmented files locally, reuse valid clips and pass a WAV and measured segment timeline downstream. Workflow audio only loads local models and shows the bound voice. Empty text cards display their configured API, CLI or session mode.
 
 - Agent endpoint plugins project Rabi skills into their own skill directory during startup, so installing or upgrading needs no manual sync. Codex (`io.rabiroute.agent.codex` 0.1.60), DSH (`io.rabiroute.agent.dsh` 0.1.34) and WorkBuddy (`io.rabiroute.agent.workbuddy` 0.1.25) trigger it themselves, exposed through the adapter catalog (`io.rabiroute.manager.agent-adapter-catalog` 0.1.8) as `skills.sync` and `skills.inspect`. A failed install records the error and startup continues; `RABI_AGENT_SKILLS=off` disables automatic sync.
 

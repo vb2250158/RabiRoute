@@ -95,9 +95,9 @@ async function addManagedNapcatInstance(
   const definition = runtime.definition;
   if (definition.enabled === false || !sharedDefinitionUsesNapcat(definition)) throw new Error("NapCat 未绑定到启用的 Rabi 消息端，不能启动或登录。");
   const instances = sharedNormalizeNapCatInstances(definition);
-  if (instances.length > 0) {
-    throw new Error("每个 Route 只能绑定一个 NapCat；如需另一个 QQ，请新建 Route。");
-  }
+  // Several QQ accounts may share one Route. Every account still needs its own
+  // instance id, ports and working directory; prepareManagedNapcatInstance
+  // allocates all three from the ports already claimed above.
   const index = instances.length + 1;
   const id = `napcat-${randomUUID()}`;
   const used = new Set<number>();
@@ -126,7 +126,10 @@ async function addManagedNapcatInstance(
   const instance = prepared.instance;
   steps.push(...prepared.steps);
 
-  definition.napcatInstances = [instance];
+  // Append to the Route's existing accounts. Replacing the array would silently
+  // unbind every other QQ already logged in on this Route.
+  const existing = sharedNormalizeNapCatInstances(definition).filter(item => item.id !== instance.id);
+  definition.napcatInstances = [...existing, instance];
   const primary = definition.napcatInstances.find((item) => item.enabled !== false) ?? instance;
   definition.gatewayPort = primary.gatewayPort;
   definition.napcatHttpUrl = primary.httpUrl;

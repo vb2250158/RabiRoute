@@ -1484,39 +1484,56 @@ export function sanitizeInstanceId(value: unknown, fallback: string): string {
   return raw.replace(/[^\p{L}\p{N}_-]+/gu, "-").replace(/-+/g, "-").replace(/^[-_]+|[-_]+$/g, "") || fallback;
 }
 
+/**
+ * A Route may host several NapCat instances so one person can run multiple QQ
+ * accounts in the same Route policy, log and agent scope. Cardinality is not a
+ * policy decision here; what must stay unique is the instance identity, because
+ * process records, WebSocket leases and login state are keyed by
+ * `gatewayId + instanceId`.
+ */
 export function validateNapcatRouteCardinality(definition: GatewayDefinition): void {
-  if (Array.isArray(definition.napcatInstances) && definition.napcatInstances.length > 1) {
-    throw new Error("一条路由只能绑定一个 QQ，请为另一个 QQ 新建路由。");
+  const instances = Array.isArray(definition.napcatInstances) ? definition.napcatInstances : [];
+  const ids = new Set<string>();
+  for (const instance of instances) {
+    const id = sanitizeInstanceId(instance.id, "default");
+    if (ids.has(id)) {
+      throw new Error(`路由 ${definition.id} 内有重复的 NapCat 实例标识 ${id}，请为每个 QQ 使用不同的实例标识。`);
+    }
+    ids.add(id);
   }
 }
 
 export function normalizeNapCatInstances(definition: GatewayDefinition): NapCatInstanceDefinition[] {
   const source = Array.isArray(definition.napcatInstances) ? definition.napcatInstances : [];
-  // A Route owns exactly one NapCat endpoint. Older configurations may contain
-  // several entries; preserve the endpoint that previously acted as primary
-  // (the first enabled entry, otherwise the first entry) and discard the rest.
-  // Multiple QQ accounts belong in separate Routes so their policy, logs and
-  // lifecycle stay isolated.
-  const item = source.find((candidate) => candidate.enabled !== false) ?? source[0];
-  if (!item) return [];
-
-  const id = sanitizeInstanceId(item.id, "default");
-  const gatewayPort = Number(item.gatewayPort ?? definition.gatewayPort ?? 0);
+  // Keep every declared instance. Identity is `gatewayId + instanceId`, so each
+  // entry owns its own process record, WebSocket lease and login state. Entries
+  // that sanitize to an already-seen id are dropped instead of throwing, so an
+  // older config cannot fail the whole Route on load; validateNapcatRouteCardinality
+  // reports the duplicate at the write boundary.
+  const seen = new Set<string>();
+  const instances: NapCatInstanceDefinition[] = [];
+  for (const item of source) {
+    const id = sanitizeInstanceId(item.id, "default");
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const gatewayPort = Number(item.gatewayPort ?? definition.gatewayPort ?? 0);
     assertValidPort(gatewayPort, `NapCat instance port for ${definition.id}/${id}`, true);
-  return [{
-    ...item,
-    id,
-    name: item.name?.trim() || id,
-    enabled: item.enabled !== false,
-    autoLoginOnRabiStart: item.autoLoginOnRabiStart !== false,
-    gatewayPort,
-    httpUrl: item.httpUrl?.trim() || definition.napcatHttpUrl || "http://127.0.0.1:3000",
-    webuiUrl: item.webuiUrl?.trim() || definition.napcatWebuiUrl || "http://127.0.0.1:6099/webui",
-    accessToken: item.accessToken ?? definition.napcatAccessToken ?? "",
-    webuiToken: item.webuiToken ?? definition.napcatWebuiToken ?? "",
-    launchCommand: item.launchCommand?.trim() || undefined,
-    workingDir: item.workingDir?.trim() || undefined
-  }];
+    instances.push({
+      ...item,
+      id,
+      name: item.name?.trim() || id,
+      enabled: item.enabled !== false,
+      autoLoginOnRabiStart: item.autoLoginOnRabiStart !== false,
+      gatewayPort,
+      httpUrl: item.httpUrl?.trim() || definition.napcatHttpUrl || "http://127.0.0.1:3000",
+      webuiUrl: item.webuiUrl?.trim() || definition.napcatWebuiUrl || "http://127.0.0.1:6099/webui",
+      accessToken: item.accessToken ?? definition.napcatAccessToken ?? "",
+      webuiToken: item.webuiToken ?? definition.napcatWebuiToken ?? "",
+      launchCommand: item.launchCommand?.trim() || undefined,
+      workingDir: item.workingDir?.trim() || undefined
+    });
+  }
+  return instances;
 }
 
 export function resolvePrimaryNapCatInstance(

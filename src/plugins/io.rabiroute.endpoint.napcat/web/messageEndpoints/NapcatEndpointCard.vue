@@ -673,7 +673,50 @@ function napcatAccountRows(): NapCatAccountRow[] {
 }
 
 function napcatAccountInstances(): NapCatInstance[] {
-  return ensureNapcatInstances().slice(0, 1);
+  return ensureNapcatInstances();
+}
+
+const addingNapcatInstance = ref(false);
+
+const addNapcatResult = ref<{ ok: boolean; message: string; steps: string[] } | null>(null);
+
+/**
+ * Create another QQ account on this Route. The Manager allocates the new
+ * instance's ports and working directory, starts it, and appends it to the
+ * existing accounts; this card only refreshes what the Manager reports.
+ */
+async function addNapcatAccount(): Promise<void> {
+  const gatewayId = gateway.value?.id;
+  if (!gatewayId || addingNapcatInstance.value) return;
+  addingNapcatInstance.value = true;
+  addNapcatResult.value = null;
+  try {
+    if (store.dirty) {
+      await store.save(gatewayId);
+      if (gateway.value?.id !== gatewayId) return;
+    }
+    const response = await fetch("/api/message/napcat-add", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ gatewayId })
+    });
+    const body = await response.json().catch(() => ({}));
+    if (gateway.value?.id !== gatewayId) return;
+    addNapcatResult.value = {
+      ok: response.ok && body.ok !== false,
+      message: body.message || (response.ok ? "已创建 QQ 实例。" : "创建 QQ 实例失败。"),
+      steps: Array.isArray(body.steps) ? body.steps : []
+    };
+    await store.load();
+    if (gateway.value?.id !== gatewayId) return;
+    const createdId = String(body.instance?.id || "");
+    if (createdId) await loadNapcatLoginPanel(resolveConfiguredNapcatInstance(
+      ensureNapcatInstances().find(item => item.id === createdId) ?? ensureNapcatInstances()[0]!));
+  } catch (error) {
+    addNapcatResult.value = { ok: false, message: userFacingError(error), steps: [] };
+  } finally {
+    addingNapcatInstance.value = false;
+  }
 }
 
 function napcatAccountRowFor(instance: NapCatInstance): NapCatAccountRow | undefined {
@@ -1776,6 +1819,28 @@ watch([() => context.value?.routeId, () => gateway.value?.id, () => napcatAccoun
                       <div v-for="step in auto.steps" :key="step" class="section-note">{{ step }}</div>
                     </v-alert>
                     <div class="full-span">
+                      <div v-if="!loginRequested" class="d-flex align-center flex-wrap ga-2 mb-2">
+                        <span class="section-note">
+                          这条路线已登录 {{ napcatAccountInstances().length }} 个 QQ。每个 QQ 独立登录、独立端口，互不影响。
+                        </span>
+                        <v-spacer />
+                        <v-btn
+                          size="small"
+                          variant="tonal"
+                          color="primary"
+                          prepend-icon="mdi-plus"
+                          :loading="addingNapcatInstance"
+                          :disabled="addingNapcatInstance"
+                          @click="addNapcatAccount"
+                        >
+                          添加 QQ
+                        </v-btn>
+                      </div>
+                      <v-alert v-if="addNapcatResult" :type="addNapcatResult.ok ? 'success' : 'error'"
+                        variant="tonal" density="compact" class="mb-2">
+                        <div>{{ addNapcatResult.message }}</div>
+                        <div v-for="step in addNapcatResult.steps" :key="step" class="section-note">{{ step }}</div>
+                      </v-alert>
                       <div class="napcat-account-grid">
                         <div
                           v-for="instance in napcatAccountInstances().filter(item => !endpointProps.context?.instanceId || item.id === endpointProps.context.instanceId)"

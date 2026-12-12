@@ -49,7 +49,7 @@ RabiRoute 负责消息进入、规则匹配、上下文包装、处理端投递�
 
 | 入口 | 状态 | 实际边界 |
 | --- | --- | --- |
-| NapCat / OneBot | 已验证 | 每个 Route 绑定一个 NapCat；多个 QQ 使用多个 Route。Gateway 子进程通过 WebSocket 接收 QQ 群聊和私聊；Manager 可扫描、绑定、隐藏启动、重启、移除和修复各 Route 的 NapCat。Route 卡片通过 Manager 代理快速登录、密码登录、扫码登录、腾讯验证码与新设备确认，不再要求打开 NapCat WebUI。OneBot HTTP 用于状态查询和外发；合并转发消息会展开为文本/媒体证据。收到的 QQ 图片会立即保存为本机附件；下载失败会保留明确的不可用状态，不让处理端把图片当成已经看过。 |
+| NapCat / OneBot | 已验证 | 每条 Route 可绑定多个 NapCat 实例，多个 QQ 可在同一条 Route 内各自独立登录、各自持有端口与工作目录。Gateway 子进程通过 WebSocket 接收 QQ 群聊和私聊；Manager 可扫描、绑定、隐藏启动、重启、移除和修复各 Route 的 NapCat。Route 卡片通过 Manager 代理快速登录、密码登录、扫码登录、腾讯验证码与新设备确认，不再要求打开 NapCat WebUI。OneBot HTTP 用于状态查询和外发；合并转发消息会展开为文本/媒体证据。收到的 QQ 图片会立即保存为本机附件；下载失败会保留明确的不可用状态，不让处理端把图片当成已经看过。 |
 | 角色自动化 | 本机实现与自动化测试已验证；长期运行待继续观察 | 角色规则统一支持消息或定时触发，并可通知 Agent 或运行受限本机脚本。旧消息模板规则兼容迁移；配置好的脚本可以直接运行，只能来自角色 `scripts/` 目录，Agent 与脚本结果分开记录。 |
 | 外发语言风格风控 | 本机实现与自动化测试已验证 | 角色可绑定语言风格 Skill。`/api/agent/send` 默认校验；失败时在 Outbox 前返回原因，同一 `deliveryId` 可用 `styleValidation=0` 二次确认。通用校验 API 与 Codex Hook 复用同一规则；Hook 只提示。 |
 | 定时任务运行入口 | 已验证 | Gateway 子进程承载定时角色自动化；支持间隔、时间窗口、每天指定时间和单次指定时间。通知 Agent 时可选在固定 Codex 线程忙碌时跳过；脚本动作运行所属角色目录内已配置的脚本。 |

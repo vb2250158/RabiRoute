@@ -1,5 +1,7 @@
 # NapCat / OneBot
 
+One Route may bind several QQ instances, so multiple accounts can stay signed in under the same endpoint policy, logs and Agent. Each instance keeps a unique id plus its own OneBot HTTP origin, RabiRoute WS port, NapCat working directory and login state. The card shows status per account and offers **Add QQ**; adding appends an instance instead of replacing the signed-in one. Duplicate instance ids and two instances sharing one NapCat directory are rejected.
+
 The sign-in card reads the current account when it opens and refreshes when the Route's connection changes. An existing QR code stays visible during background reads. If you have confirmed the QR in QQ and OneBot is still connecting, select **Check sign-in status** to read the native result. For a new device, confirm on your phone and select **Check verification result**. The card shows native QQ errors such as account restrictions or an expired QR code. Closing the card cancels outstanding status reads.
 
 Failed sends expose `deliveryError.code` for `NAPCAT_LOGIN_REQUIRED`, `QQ_PERMISSION_DENIED`, `NAPCAT_AUTHENTICATION_FAILED`, `NAPCAT_CONNECTION_FAILED`, and `RABI_ROUTE_PERMISSION_DENIED`, with a Chinese `message` and a machine-readable `recoveryAction`. A login error requires verified expired login on the same instance and a connection failure proving that the request was not sent. Timeouts retain `platformResult=unknown`. The initial response and original-ID receipt preserve the same diagnostics. Restoring login does not resend a completed failed delivery.

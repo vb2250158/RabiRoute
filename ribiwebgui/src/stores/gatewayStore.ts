@@ -1137,15 +1137,16 @@ export const useGatewayStore = defineStore("gateway", () => {
           webuiToken: gateway.napcatWebuiToken || ""
         }];
       } else {
+        // Quick setup edits the primary account only; other QQ instances on the
+        // same Route keep their own ports and working directories.
         const primary = gateway.napcatInstances.find(instance => instance.enabled !== false)
           ?? gateway.napcatInstances[0];
-        gateway.napcatInstances = [{
-          ...primary,
-          enabled: true,
-          gatewayPort: values.gatewayPort,
-          httpUrl: values.napcatHttpUrl,
-          webuiUrl: values.napcatWebuiUrl || primary.webuiUrl
-        }];
+        if (primary) {
+          primary.enabled = true;
+          primary.gatewayPort = values.gatewayPort;
+          primary.httpUrl = values.napcatHttpUrl;
+          primary.webuiUrl = values.napcatWebuiUrl || primary.webuiUrl;
+        }
       }
     }
     gateway.heartbeatIntervalSeconds = values.heartbeatIntervalSeconds || gateway.heartbeatIntervalSeconds;

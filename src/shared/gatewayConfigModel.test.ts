@@ -212,29 +212,43 @@ test("Codex message processing requires Codex to be the selected primary Agent",
   }), true);
 });
 
-test("a Route keeps only its primary NapCat endpoint when migrating a multi-instance config", () => {
-  const firstEnabled = normalizeNapCatInstances(gateway({
+test("a Route keeps every NapCat instance declared for it", () => {
+  const instances = normalizeNapCatInstances(gateway({
     napcatInstances: [{
-      id: "disabled-old-primary",
+      id: "disabled-account",
       enabled: false,
       gatewayPort: 8789,
       httpUrl: localUrl(3000)
     }, {
-      id: "selected-primary",
+      id: "primary-account",
       gatewayPort: 8791,
       httpUrl: localUrl(3001),
       autoLoginOnRabiStart: false
     }, {
-      id: "discarded-secondary",
+      id: "second-account",
       gatewayPort: 8792,
       httpUrl: localUrl(3002)
     }]
   }));
 
-  assert.equal(firstEnabled.length, 1);
-  assert.equal(firstEnabled[0]?.id, "selected-primary");
-  assert.equal(firstEnabled[0]?.enabled, true);
-  assert.equal(firstEnabled[0]?.autoLoginOnRabiStart, false);
+  assert.equal(instances.length, 3);
+  assert.deepEqual(instances.map(item => item.id), ["disabled-account", "primary-account", "second-account"]);
+  assert.equal(instances[0]?.enabled, false);
+  assert.equal(instances[1]?.enabled, true);
+  assert.equal(instances[1]?.autoLoginOnRabiStart, false);
+  assert.equal(instances[2]?.autoLoginOnRabiStart, true);
+});
+
+test("duplicate NapCat instance ids collapse to one entry instead of failing the Route", () => {
+  const instances = normalizeNapCatInstances(gateway({
+    napcatInstances: [
+      { id: "same", gatewayPort: 8791, httpUrl: localUrl(3001) },
+      { id: "same", gatewayPort: 8792, httpUrl: localUrl(3002) }
+    ]
+  }));
+
+  assert.equal(instances.length, 1);
+  assert.equal(instances[0]?.httpUrl, localUrl(3001));
 });
 
 test("Xiaomi Home survives Route save and reload for package-declared host selection", () => {
@@ -824,7 +838,7 @@ test("legacy disabled adapter list backfills policy input state", () => {
   assert.equal(messageAdapterPolicyFor(normalized, "heartbeat").inputEnabled, true);
 });
 
-test("NapCat normalization keeps one endpoint and applies defaults", () => {
+test("NapCat normalization keeps distinct endpoints and collapses duplicate ids", () => {
   const instances = normalizeNapCatInstances(gateway({
     napcatInstances: [
       { id: "bot", gatewayPort: 8791, httpUrl: localUrl(3001) },
@@ -834,6 +848,15 @@ test("NapCat normalization keeps one endpoint and applies defaults", () => {
   assert.equal(instances.length, 1);
   assert.equal(instances[0].id, "bot");
   assert.equal(instances[0].webuiUrl, localUrl(6099, "/webui"));
+
+  const distinct = normalizeNapCatInstances(gateway({
+    napcatInstances: [
+      { id: "bot", gatewayPort: 8791, httpUrl: localUrl(3001) },
+      { id: "second", gatewayPort: 8792, httpUrl: localUrl(3002) }
+    ]
+  }));
+  assert.equal(distinct.length, 2);
+  assert.deepEqual(distinct.map(item => item.id), ["bot", "second"]);
 });
 
 test("legacy NapCat endpoint fields do not create a runnable default instance", () => {
@@ -858,11 +881,14 @@ test("NapCat primary resolution chooses the first enabled normalized instance", 
     ]
   }));
 
-  assert.equal(resolved.primaryIndex, 0);
+  // The disabled account stays declared so it can be re-enabled without
+  // re-login; the first enabled entry is the Route-level primary.
+  assert.equal(resolved.primaryIndex, 1);
   assert.equal(resolved.primary?.id, "on");
-  assert.equal(resolved.instances.length, 1);
-  assert.equal(resolved.instances[0].enabled, true);
-  assert.equal(resolved.instances[0].webuiUrl, localUrl(6099, "/webui"));
+  assert.equal(resolved.instances.length, 2);
+  assert.deepEqual(resolved.instances.map(item => item.id), ["off", "on"]);
+  assert.equal(resolved.instances[1].enabled, true);
+  assert.equal(resolved.instances[1].webuiUrl, localUrl(6099, "/webui"));
 });
 
 test("NapCat primary sync backfills gateway fields and clears stale tokens", () => {
@@ -967,7 +993,10 @@ test("auto assignment allocates unique Route listener ports and preserves NapCat
   assert.equal(items[0].gatewayPort, items[0].napcatInstances?.[0].gatewayPort);
   assert.equal(items[0].napcatHttpUrl, items[0].napcatInstances?.[0].httpUrl);
   assert.equal(items[0].napcatAccessToken, "a1");
-  assert.equal(items[0].napcatInstances?.length, 1);
+  // Both QQ accounts on the first Route stay declared; only the primary one
+  // supplies the Route-level mirror fields asserted above.
+  assert.equal(items[0].napcatInstances?.length, 2);
+  assert.deepEqual(items[0].napcatInstances?.map(item => item.id), ["a1", "a2"]);
   validateGatewayPortConflicts(items);
 });
 

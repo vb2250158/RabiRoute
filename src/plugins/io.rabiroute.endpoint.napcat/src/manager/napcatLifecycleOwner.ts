@@ -44,11 +44,14 @@ function sameBinding(left: NapcatBinding, right: NapcatBinding): boolean {
 }
 
 export function validateNapcatBindings(bindings: readonly NapcatBinding[]): void {
-  const routes = new Set<string>();
+  const keys = new Set<string>();
   const directories = new Set<string>();
   for (const binding of bindings) {
-    if (routes.has(binding.gatewayId)) throw new Error("一条路由只能绑定一个 QQ，请为另一个 QQ 新建路由。");
-    routes.add(binding.gatewayId);
+    // A Route may own several QQ instances; what must stay unique is the exact
+    // binding key, because process records and leases are keyed by it.
+    const key = napcatBindingKey(binding);
+    if (keys.has(key)) throw new Error(`路由 ${binding.gatewayId} 内的 NapCat 实例 ${binding.instanceId} 重复绑定，请为每个 QQ 使用不同的实例标识。`);
+    keys.add(key);
     if (!binding.workingDir) continue;
     const directory = normalizedPath(binding.workingDir);
     if ([...directories].some(existing => existing === directory || existing.startsWith(`${directory}/`) || directory.startsWith(`${existing}/`))) {

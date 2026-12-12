@@ -36,6 +36,8 @@ const historyScope = computed(() => selected.value ? {
 } : undefined);
 const qqRoutes = computed(() => selected.value && selected.value.adapter === 'napcat'
   ? [{ routeId: selected.value.gatewayId, name: selected.value.name, instanceId: selected.value.instanceId }] : []);
+// One Route may host several QQ accounts; each arrives as its own instance, so
+// the selected instance stays the only one this panel reads history for.
 const version = ref(0);
 const messageVersion = ref(0);
 const gatewayConnectionChange = ref<{ gatewayId: string }>();
