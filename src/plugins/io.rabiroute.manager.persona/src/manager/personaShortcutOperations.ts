@@ -505,7 +505,7 @@ function shortcutExecutionOperations(context: Context, roleIdSchema: object, sho
           }
           if (context.isReadOnly()) throw fault(403, "MANAGER_READ_ONLY", "This Manager is read-only.");
           const supplied = command!.parameters ?? {};
-          const fingerprint = apiDigest({ target: command!.target, revision: command!.revision,
+          const fingerprint = apiDigest({ target: command!.target, ...(command!.revision !== undefined && { revision: command!.revision }),
             ...(Object.keys(supplied).length > 0 && { parameters: supplied }) });
           const claim = await withRoleLock(directory, async () => {
             await assertRoleAcceptsWork(directory);
