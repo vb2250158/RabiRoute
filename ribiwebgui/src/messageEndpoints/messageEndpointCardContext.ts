@@ -3,6 +3,7 @@ import type { MessageAdapterScanResult } from "../types";
 export type MessageEndpointCardContext = Readonly<{
   messageEndpointType: string;
   routeId: string;
+  instanceId?: string;
   active?: boolean;
   loginRequested?: boolean;
   scan?: MessageAdapterScanResult;

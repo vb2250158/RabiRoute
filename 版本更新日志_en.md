@@ -6,9 +6,17 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
-## 0.15.208 - 2026-12-12
+## 0.15.209 - 2026-12-12
+
+- Message Services lists local endpoints independently of the selected role. Link existing endpoints in role settings and browse history by QQ account. History reads request a refresh if an endpoint is removed or its storage ownership changes. Existing endpoint configurations are preserved. Updates Persona to 0.1.139, Message Connectors to 0.1.43, and NapCat to 0.1.37.
 
 - Workbench 0.2.218 shows cached Agent conversations immediately and reads new replies when the original run emits an update. Access changes clear the session cache, while temporary read failures preserve visible history.
+
+- The version log moves backlogged released entries into 0.15.203–0.15.206, and the public host contract export list is synchronized so a build no longer leaves unrelated file differences.
+
+## 0.15.208 - 2026-12-12
+
+- Workbench (`io.rabiroute.manager.video` 0.2.217) and Model Services (`io.rabiroute.manager.core` 0.1.167) show the cached local CLI catalog while refreshing in the background. Access denial clears the relevant preview and preserves the saved Workbench selection.
 
 - Role chat supports text and file attachments, with earlier messages available on the same page. Role cards show the latest earlier message while the new conversation is empty.
 
@@ -26,15 +34,39 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - The originating Manager queues new cross-host Agent deliveries durably and follows the original receipt through restart. Agent Thread Control 0.1.18 reports queued, received, and failed deliveries.
 
+- Workbench (`io.rabiroute.manager.video` 0.2.216) can preview text from the original run when the archive is missing and the original bytes can still be verified. Previewing leaves the current text and downstream nodes unchanged.
+
+- Workbench (`io.rabiroute.manager.video` 0.2.215) shows cached project folders while refreshing in the background. When access is revoked, it clears the cached listings and selections for the affected folder and its descendants.
+
 ## 0.15.205 - 2026-12-12
 
 - The node directory validates release selections per device. A malformed selection leaves healthy devices and their release digests visible and reports the reason for the affected device.
 
 - Workbench (io.rabiroute.manager.video 0.2.214) exposes the single-node and multi-node independent-reviewer settings, shows only the selected mutually exclusive field, synchronizes the node definition with the fallback field table, and adds a drift test so configuration does not silently disappear from the editor.
 
+- Workbench (`io.rabiroute.manager.video` 0.2.213) shows cached thumbnails when the canvas list reopens and refreshes visible thumbnails in the background.
+
+- Message Connectors `io.rabiroute.manager.message-adapter-control` 0.1.42 opens with cached remote primary Agent names and refreshes the visible view when the device directory changes. Permission loss clears the affected names, and temporary connection failures keep the last names.
+
+- Core 0.1.165 synchronizes the verified role-card latest-message previews and timestamps, the role chat entry, and the remote-control page sources. Persona 0.1.137 supports configurable list, search, and count labels while retaining the details visibility event.
+
 ## 0.15.204 - 2026-12-12
 
 - Voice Assistant (`io.rabiroute.manager.voice-assistant` 1.1.93) shows background transcripts in chronological order with time markers across dates and longer gaps. The list follows new entries at the bottom and preserves your position while you read earlier entries.
+
+- Workbench (`io.rabiroute.manager.video` 0.2.212) waits for Play before requesting audio. It uses native playback controls, generates waveforms for short audio on demand, and reuses them when previews reopen.
+
+- Workbench (`io.rabiroute.manager.video` 0.2.211) precomputes the running-node wave paths when the viewport changes size, reducing per-frame rendering work.
+
+- Codex (`io.rabiroute.agent.codex` 0.1.59) loads the original task in Desktop before direct delivery and checks configured session recovery against the native owner. Its connection card lists Hook and MCP Apps.
+
+- DSH (`io.rabiroute.agent.dsh` 0.1.33) checks configured session recovery against the original owner and follows the same reserved ID while replacement creation is pending. Its connection card lists DS Bot, Hook, and Agent mode.
+
+- Workbench (`io.rabiroute.manager.video` 0.2.210) remembers the canvas view position and zoom: leaving the canvas, switching canvases, or refreshing the page returns to where the user left off. The archive is written when the canvas opens and when zooming or dragging ends, so the same world point stays at the viewport centre after a window size change.
+
+- Collaborative saves treat the canvas view as an ordinary canvas edit: a commit that only renames the canvas does not overwrite the archived view, two different views still raise the existing field-level conflict, and a legacy canvas without a view accepts its first archive.
+
+- Fix the Windows package build and type checks: restore the Agent adapter contract clauses required by the build check, correct the Doubao CLI card, workbench run-variable and attachment-reference typing, move the core and workbench package migration targets to the versions shipped in the current release, and update the Agent adapter contract check for the rescan that runs after gateway or capability changes.
 
 ## 0.15.203 - 2026-12-12
 
@@ -53,39 +85,11 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Returning from a child Agent to its original session keeps the history request active.
 
+- RabiLink Relay management (`io.rabiroute.manager.rabilink-relay` 0.1.15) drains accepted operations before closing the old Peer connections and proxy streams together during replacement. Existing selections migrate to the bundled version.
+
 ## 0.15.202 - 2026-12-12
 
 - Added 15 third-party message endpoints: Telegram, Discord, Slack, DingTalk, Microsoft Teams, Google Chat, Matrix, Mattermost, Zulip, WhatsApp, LINE, Signal, IRC, Email, and SMS. The host gained one generic route kind, `endpoint_message`, which carries the platform identity in the message record's `adapterType`, so a new endpoint no longer extends the host route enumeration; inbound traffic uses the shared record, context and identity lookup, and proactive sending is declared per endpoint through `sendVariants`. All plugins start at `0.1.1`: `io.rabiroute.endpoint.telegram`, `io.rabiroute.endpoint.discord`, `io.rabiroute.endpoint.slack`, `io.rabiroute.endpoint.dingtalk`, `io.rabiroute.endpoint.teams`, `io.rabiroute.endpoint.googlechat`, `io.rabiroute.endpoint.matrix`, `io.rabiroute.endpoint.mattermost`, `io.rabiroute.endpoint.zulip`, `io.rabiroute.endpoint.whatsapp`, `io.rabiroute.endpoint.line`, `io.rabiroute.endpoint.signal`, `io.rabiroute.endpoint.irc`, `io.rabiroute.endpoint.email`, and `io.rabiroute.endpoint.sms`.
-
-## Unreleased
-
-- Workbench (`io.rabiroute.manager.video` 0.2.217) and Model Services (`io.rabiroute.manager.core` 0.1.167) show the cached local CLI catalog while refreshing in the background. Access denial clears the relevant preview and preserves the saved Workbench selection.
-
-- Workbench (`io.rabiroute.manager.video` 0.2.216) can preview text from the original run when the archive is missing and the original bytes can still be verified. Previewing leaves the current text and downstream nodes unchanged.
-
-- Workbench (`io.rabiroute.manager.video` 0.2.215) shows cached project folders while refreshing in the background. When access is revoked, it clears the cached listings and selections for the affected folder and its descendants.
-
-- Message Connectors `io.rabiroute.manager.message-adapter-control` 0.1.42 opens with cached remote primary Agent names and refreshes the visible view when the device directory changes. Permission loss clears the affected names, and temporary connection failures keep the last names.
-
-- Core 0.1.165 synchronizes the verified role-card latest-message previews and timestamps, the role chat entry, and the remote-control page sources. Persona 0.1.137 supports configurable list, search, and count labels while retaining the details visibility event.
-
-- Workbench (`io.rabiroute.manager.video` 0.2.213) shows cached thumbnails when the canvas list reopens and refreshes visible thumbnails in the background.
-
-- Workbench (`io.rabiroute.manager.video` 0.2.212) waits for Play before requesting audio. It uses native playback controls, generates waveforms for short audio on demand, and reuses them when previews reopen.
-
-- Workbench (`io.rabiroute.manager.video` 0.2.211) precomputes the running-node wave paths when the viewport changes size, reducing per-frame rendering work.
-
-- Codex (`io.rabiroute.agent.codex` 0.1.59) loads the original task in Desktop before direct delivery and checks configured session recovery against the native owner. Its connection card lists Hook and MCP Apps.
-
-- DSH (`io.rabiroute.agent.dsh` 0.1.33) checks configured session recovery against the original owner and follows the same reserved ID while replacement creation is pending. Its connection card lists DS Bot, Hook, and Agent mode.
-
-- RabiLink Relay management (`io.rabiroute.manager.rabilink-relay` 0.1.15) drains accepted operations before closing the old Peer connections and proxy streams together during replacement. Existing selections migrate to the bundled version.
-
-- Workbench (`io.rabiroute.manager.video` 0.2.210) remembers the canvas view position and zoom: leaving the canvas, switching canvases, or refreshing the page returns to where the user left off. The archive is written when the canvas opens and when zooming or dragging ends, so the same world point stays at the viewport centre after a window size change.
-
-- Collaborative saves treat the canvas view as an ordinary canvas edit: a commit that only renames the canvas does not overwrite the archived view, two different views still raise the existing field-level conflict, and a legacy canvas without a view accepts its first archive.
-
-- Fix the Windows package build and type checks: restore the Agent adapter contract clauses required by the build check, correct the Doubao CLI card, workbench run-variable and attachment-reference typing, move the core and workbench package migration targets to the versions shipped in the current release, and update the Agent adapter contract check for the rescan that runs after gateway or capability changes.
 
 ## 0.15.198 - 2026-12-11
 

@@ -1,7 +1,7 @@
 import { ReadSettingsError } from "@rabiroute/host-api/shared/readSettingsError";
 import type { ApiOperationContract, ApiOperationDefinition, ApiOperationDiscovery, ApiOperationResult } from "@rabiroute/host-api/manager/apiOperationContract";
 import { QQ_READ_LIMITS, QQ_READ_KINDS, QQ_MESSAGE_ID_PATTERN, QQ_ATTACHMENT_INDEX_PATTERN, QQ_TARGET_ID_PATTERN, QQ_FORWARD_PATH_PATTERN, QQ_FORWARD_NODE_PATTERN,
-  QQ_HISTORY_QUERY_SCHEMA, QQ_MESSAGE_QUERY_SCHEMA, QQ_FORWARD_QUERY_SCHEMA, QQ_FORWARD_LIMITS, projectPublicQqMessage, qqReadOperationContract, type QqReadTarget } from "./qqReadContract.js";
+  QQ_HISTORY_QUERY_SCHEMA, QQ_MESSAGE_QUERY_SCHEMA, QQ_FORWARD_QUERY_SCHEMA, QQ_FORWARD_LIMITS, QQ_INSTANCE_QUERY_FIELD, projectPublicQqMessage, qqReadOperationContract, type QqReadTarget } from "./qqReadContract.js";
 import type http from "node:http";
 import { createHash } from "node:crypto";
 import { normalizeNapCatInstances, definitionUsesNapcat, type GatewayDefinition } from "@rabiroute/host-api/shared/gatewayConfigModel";
@@ -97,16 +97,17 @@ async function readQqMessageResult(request: http.IncomingMessage, url: URL,
   if (!authorized()) return fail(403, "QQ_READ_AUTH_REQUIRED");
   const contacts = selected.kind === 'contacts';
   const forwardList = selected.kind === "forward";
-  const allowed = contacts ? ['routeId'] : Object.keys(history ? QQ_HISTORY_QUERY_SCHEMA.properties : forwardList ? QQ_FORWARD_QUERY_SCHEMA.properties : QQ_MESSAGE_QUERY_SCHEMA.properties);
+  const allowed = contacts ? ['routeId', 'instanceId'] : Object.keys(history ? QQ_HISTORY_QUERY_SCHEMA.properties : forwardList ? QQ_FORWARD_QUERY_SCHEMA.properties : QQ_MESSAGE_QUERY_SCHEMA.properties);
   const keys = [...url.searchParams.keys()];
   const routeId = url.searchParams.get("routeId") ?? "";
+  const instanceId = url.searchParams.get("instanceId") ?? "";
   const kind = url.searchParams.get("kind") ?? "";
   const target = url.searchParams.get("target") ?? "";
   const cursor = url.searchParams.get("cursor");
   const limit = Number(url.searchParams.get("limit") ?? (forwardList ? QQ_FORWARD_LIMITS.pageDefault : QQ_READ_LIMITS.historyDefault));
   const offsetText = url.searchParams.get("offset") ?? "0", offset = Number(offsetText);
   if (keys.some(key => !allowed.includes(key) || !url.searchParams.get(key)) || new Set(keys).size !== keys.length
-    || !routeId || routeId.length > QQ_READ_LIMITS.routeIdChars || (!contacts && (!(QQ_READ_KINDS as readonly string[]).includes(kind) || !QQ_TARGET_ID_PATTERN.test(target)))
+    || !routeId || routeId.length > QQ_READ_LIMITS.routeIdChars || instanceId.length > QQ_READ_LIMITS.routeIdChars || (!contacts && (!(QQ_READ_KINDS as readonly string[]).includes(kind) || !QQ_TARGET_ID_PATTERN.test(target)))
     || (selected.kind === 'members' && kind !== 'group')
     || (forwardList && (!QQ_FORWARD_NODE_PATTERN.test(offsetText) || !Number.isSafeInteger(offset)))
     || ((selected.kind === "forward" || selected.kind === "forward-node" || selected.kind === "forward-attachment")
@@ -116,9 +117,15 @@ async function readQqMessageResult(request: http.IncomingMessage, url: URL,
     || request.headers["content-length"] !== undefined || request.headers["transfer-encoding"] !== undefined) return fail(400, "QQ_READ_INVALID_QUERY");
   const definition = context.route(routeId);
   if (!definition || definition.enabled !== true || !definitionUsesNapcat(definition)) return fail(409, "QQ_READ_ROUTE_UNAVAILABLE");
-  if (!Array.isArray(definition.napcatInstances) || definition.napcatInstances.length !== 1 || definition.napcatInstances[0]?.enabled === false) return fail(409, "QQ_READ_INSTANCE_AMBIGUOUS");
-  const instance = normalizeNapCatInstances(definition)[0]!;
-  const configuredBotUserId = String(definition.napcatInstances[0]?.botUserId ?? "");
+  const selectInstance = () => {
+    if (!Array.isArray(definition.napcatInstances) || definition.napcatInstances.length === 0) return undefined;
+    const instances = normalizeNapCatInstances(definition);
+    return instanceId ? instances.find(row => row.id === instanceId)
+      : instances.length === 1 ? instances[0] : undefined;
+  };
+  const instance = selectInstance();
+  if (!instance || instance.enabled === false) return fail(409, instanceId ? "QQ_READ_INSTANCE_UNAVAILABLE" : "QQ_READ_INSTANCE_AMBIGUOUS");
+  const configuredBotUserId = String(instance.botUserId ?? "");
   const endpoint = { httpUrl: instance.httpUrl, accessToken: instance.accessToken ?? "" };
   let concurrency: number, timeoutMs: number;
   const mediaRead = selected.kind === "attachment" || selected.kind === "forward-attachment";
@@ -135,12 +142,11 @@ async function readQqMessageResult(request: http.IncomingMessage, url: URL,
   const closed = () => { if (!response.writableEnded) controller.abort(); };
   response.once("close", closed);
   const current = () => {
-    const now = normalizeNapCatInstances(definition);
+    const now = selectInstance();
     if (!authorized()) throw new QqReadError(403, "QQ_READ_AUTHORIZATION_REVOKED");
     if (context.route(routeId) !== definition || definition.enabled !== true || !definitionUsesNapcat(definition)
-      || definition.napcatInstances?.length !== 1 || now.length !== 1 || now[0]?.enabled === false
-      || now[0]?.id !== instance.id || now[0]?.httpUrl !== endpoint.httpUrl || (now[0]?.accessToken ?? "") !== endpoint.accessToken
-      || String(definition.napcatInstances[0]?.botUserId ?? "") !== configuredBotUserId) throw new QqReadError(409, "QQ_READ_ROUTE_CHANGED");
+      || !now || now.enabled === false || now.id !== instance.id || now.httpUrl !== endpoint.httpUrl || (now.accessToken ?? "") !== endpoint.accessToken
+      || String(now.botUserId ?? "") !== configuredBotUserId) throw new QqReadError(409, "QQ_READ_ROUTE_CHANGED");
   };
   const page = async (anchor: string | null, count: number) => {
     current();
@@ -152,7 +158,7 @@ async function readQqMessageResult(request: http.IncomingMessage, url: URL,
     const rows = data.messages.filter((row): row is QqMessage => qqMessageMatches(row, kind, target, "history"));
     return { rows: rows.slice(0, count), skippedCount: data.messages.length - rows.length };
   };
-  const project = (row: QqMessage) => projectPublicQqMessage(row, { routeId, kind: kind as "group" | "private", target });
+  const project = (row: QqMessage) => projectPublicQqMessage(row, { routeId, ...(instanceId ? { instanceId } : {}), kind: kind as "group" | "private", target });
   try {
     if (selected.kind === 'contacts') {
       current();
@@ -226,7 +232,7 @@ async function readQqMessageResult(request: http.IncomingMessage, url: URL,
     if (selected.kind === "forward" || selected.kind === "forward-node" || selected.kind === "forward-attachment") {
       const bundle = await readQqForward({ root: row, forwardPath: selected.forwardPath, endpoint, signal: controller.signal, current, transport: context.transport });
       current();
-      const selection = { routeId, kind: kind as "group" | "private", target };
+      const selection = { routeId, ...(instanceId ? { instanceId } : {}), kind: kind as "group" | "private", target };
       if (selected.kind === "forward") {
         const rawPage = bundle.nodes.slice(offset, offset + limit);
         const entries = rawPage.flatMap((value, index) => {
@@ -319,7 +325,7 @@ export function createQqMessageOperations(context: QqMessageRoutesContext): read
     const contract: ApiOperationContract = {...base,operationId:`agent.qq.${kind}.read`,pathTemplate,aliases:[`agent:GET:${pathTemplate}`],
       description:kind==='members' ? 'Read members of the exact selected QQ group; private chats never use this operation.' : 'Read safe group/friend display names for the exact selected QQ account.',
       request:{...base.request,query:kind==='contacts'
-        ? {type:'object',required:['routeId'],additionalProperties:false,properties:{routeId:{type:'string',minLength:1,maxLength:QQ_READ_LIMITS.routeIdChars}}}
+        ? {type:'object',required:['routeId'],additionalProperties:false,properties:{routeId:{type:'string',minLength:1,maxLength:QQ_READ_LIMITS.routeIdChars},instanceId:QQ_INSTANCE_QUERY_FIELD}}
         : {...QQ_MESSAGE_QUERY_SCHEMA,properties:{...QQ_MESSAGE_QUERY_SCHEMA.properties,kind:{const:'group'}}}},
       responses:{...base.responses,'200':{mediaType:'application/json',schema:{type:'object',required:['code','data'],properties:{code:{const:0},data:{type:'object',required:['routeId','instanceId','entries'],properties:{routeId:{type:'string'},instanceId:{type:'string'},entries:{type:'array',items:{type:'object'}},warnings:{type:'array',items:{type:'string'}},account:{type:'object',required:['userId','name'],additionalProperties:false,properties:{userId:{type:'string',pattern:QQ_TARGET_ID_PATTERN.source},name:{type:'string'}}}}}}}}}
     };

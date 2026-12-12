@@ -282,6 +282,19 @@ function refreshMessageHistoryDatabase(directory: string, indexPath: string): Me
   } finally { db.close(); }
 }
 
+function endpointClause(query: RecentMessageContextQuery, alias: string, args: (string | number)[]): string {
+  const scope = query.endpointScope;
+  if (!scope) return '';
+  const gateway = `json_extract(${alias}.payload,'$.gatewayId')`;
+  const instance = `json_extract(${alias}.payload,'$.instanceId')`;
+  args.push(scope.gatewayId);
+  const route = scope.routeOwned ? `(${gateway}=? OR ${gateway} IS NULL)` : `${gateway}=?`;
+  if (!scope.instanceId) return ` AND ${route}`;
+  args.push(scope.instanceId);
+  const account = scope.routeOwned && scope.allowLegacyInstance ? `(${instance}=? OR ${instance} IS NULL)` : `${instance}=?`;
+  return ` AND ${route} AND ${account}`;
+}
+
 function sourceClause(query: RecentMessageContextQuery, alias: string, _args: (string | number)[]): string {
   // Archive endpoints describe physical writes, not min/max event time or
   // legacy sequence. Filter indexed documents, never prune an entire archive
@@ -411,15 +424,17 @@ export function searchMessageHistoryIndexResult(directory: string, query: Recent
       const scopeArgs: (string|number)[] = [], scope = sourceClause(query,'s',scopeArgs);
       const visibility = currentRecordLimit === undefined ? '' : ' AND (s.current=0 OR d.position<?)';
       if(currentRecordLimit!==undefined)scopeArgs.push(currentRecordLimit);
-      const keys = db.prepare(`SELECT DISTINCT d.conversationKey FROM documents d JOIN sources s ON s.file=d.source WHERE ${scope}${visibility} AND d.adapter=? AND d.conversationKey>? ORDER BY d.conversationKey LIMIT 101`).all(...scopeArgs,adapter,query.page.conversationCursor ?? '').map(row => String(row.conversationKey));
+      const endpoint = endpointClause(query,'d',scopeArgs);
+      const keys = db.prepare(`SELECT DISTINCT d.conversationKey FROM documents d JOIN sources s ON s.file=d.source WHERE ${scope}${visibility}${endpoint} AND d.adapter=? AND d.conversationKey>? ORDER BY d.conversationKey LIMIT 101`).all(...scopeArgs,adapter,query.page.conversationCursor ?? '').map(row => String(row.conversationKey));
       nextConversationCursor = keys.length > 100 ? keys[99]! : null;
       conversations = [];
       const originalArgs: (string|number)[] = [], originalScope = sourceClause(query,'original_source',originalArgs);
       const originalVisibility = currentRecordLimit === undefined ? '' : ' AND (original_source.current=0 OR original.position<?)';
       if(currentRecordLimit!==undefined)originalArgs.push(currentRecordLimit);
-      const latest = db.prepare(`SELECT d.payload FROM documents d JOIN sources s ON s.file=d.source WHERE ${scope}${visibility} AND d.adapter=? AND d.conversationKey=?
+      const originalEndpoint = endpointClause(query,'original',originalArgs);
+      const latest = db.prepare(`SELECT d.payload FROM documents d JOIN sources s ON s.file=d.source WHERE ${scope}${visibility}${endpoint} AND d.adapter=? AND d.conversationKey=?
         AND d.rowid=(SELECT original.rowid FROM documents original JOIN sources original_source ON original_source.file=original.source
-          WHERE original.recordKey=d.recordKey AND ${originalScope}${originalVisibility} ORDER BY original_source.ordinal,original.position,original.rowid LIMIT 1)
+          WHERE original.recordKey=d.recordKey AND ${originalScope}${originalVisibility}${originalEndpoint} ORDER BY original_source.ordinal,original.position,original.rowid LIMIT 1)
         ORDER BY d.sourceOrder DESC,d.position DESC,d.rowid DESC LIMIT 1`);
       for (const key of keys.slice(0,100)) {
         const latestRow = latest.get(...scopeArgs,adapter,key,...originalArgs);
@@ -465,6 +480,7 @@ export function searchMessageHistoryIndexResult(directory: string, query: Recent
     } else strategy = "ordered";
     const args: (string | number)[] = [];
     const eligible = sourceClause(query, "s", args);
+    const endpoint = endpointClause(query, 'd', args);
     const filters: string[] = [];
     if (currentRecordLimit !== undefined) { filters.push("(s.current=0 OR d.position<?)"); args.push(currentRecordLimit); }
     if (terms.length) {
@@ -486,12 +502,13 @@ export function searchMessageHistoryIndexResult(directory: string, query: Recent
     // Mid-sized postings use indexed write-order traversal with a membership set;
     // this avoids sorting every matching document before yielding the first K.
     const select = `SELECT d.rowid,d.recordKey,d.seq,d.time,d.id,s.ordinal AS sourceOrder,d.position,d.chars
-      FROM documents d${(orderedMembership || strategy === "ordered") ? " INDEXED BY document_write_order" : ""} JOIN sources s ON s.file=d.source WHERE ${eligible} ${filters.length ? "AND " + filters.join(" AND ") : ""}`;
+      FROM documents d${(orderedMembership || strategy === "ordered") ? " INDEXED BY document_write_order" : ""} JOIN sources s ON s.file=d.source WHERE ${eligible}${endpoint} ${filters.length ? "AND " + filters.join(" AND ") : ""}`;
     const duplicateQueryArgs: (string | number)[] = [];
     const duplicateClause = sourceClause(query, "s", duplicateQueryArgs);
+    const duplicateEndpoint = endpointClause(query, 'd', duplicateQueryArgs);
     if (currentRecordLimit !== undefined) duplicateQueryArgs.push(currentRecordLimit);
     const duplicates = db.prepare(`SELECT d.rowid,d.recordKey,d.seq,d.time,d.id,s.ordinal AS sourceOrder,d.position,d.chars
-      FROM documents d JOIN sources s ON s.file=d.source WHERE d.recordKey=? AND ${duplicateClause}
+      FROM documents d JOIN sources s ON s.file=d.source WHERE d.recordKey=? AND ${duplicateClause}${duplicateEndpoint}
       ${currentRecordLimit === undefined ? "" : "AND (s.current=0 OR d.position<?)"} ORDER BY s.ordinal,d.position,d.rowid LIMIT 1`);
     const payload = db.prepare("SELECT payload FROM documents WHERE rowid=?");
     const result: MessageContextRecord[] = [];

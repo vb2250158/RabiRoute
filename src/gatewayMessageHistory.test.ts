@@ -44,6 +44,7 @@ test("history hints admit only the exact live Gateway and project local owner ro
   assert.deepEqual(events(gatewayMessageHistoryLine({ ...identity, pid: 1235 })), []);
   assert.deepEqual(events(gatewayMessageHistoryLine({ ...identity, gatewayId: "other" })), []);
   assert.deepEqual(events(line, true, { ...definition, agentRoleDeviceId: "other-pc", routeProfiles: [] }), []);
+  assert.deepEqual(events(line, true, { ...definition, agentRoleId: undefined, routeProfiles: [], messageServiceConnection: true }), [{ gatewayId: "route-one" }]);
   assert.equal(parseGatewayMessageHistoryLine(line.replace('"protocolVersion":1', '"protocolVersion":2'), identity), null);
   assert.equal(parseGatewayMessageHistoryLine("arbitrary log", identity), null);
   assert.equal(parseGatewayMessageHistoryLine(line.slice(0, -1), identity), null);

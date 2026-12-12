@@ -9,9 +9,10 @@ import { endpointHistoryTime } from '../../../../../ribiwebgui/src/historyConver
 import MessageEndpointHistory from './MessageEndpointHistory.vue';
 import QqReadNotice from './QqReadNotice.vue';
 import { previewAccessDenied, readPreview, writePreview } from '../../../../../ribiwebgui/src/readPreviewCache';
-const props=defineProps<{roleId:string;adapter:string;title:string;version:number;messageVersion?:number;active:boolean}>();
+import { messageServiceHistoryUrl, type MessageServiceHistoryScope } from '../persona/messageServiceHistoryClient';
+const props=defineProps<{roleId:string;adapter:string;title:string;version:number;messageVersion?:number;active:boolean;historyScope?:MessageServiceHistoryScope}>();
 const {fetch,deviceId}=usePersonaService(),{t}=useI18n();
-const previewKey = ['message-conversations', deviceId, props.roleId, props.adapter];
+const previewKey = ['message-conversations', deviceId, props.roleId, props.adapter, props.historyScope?.gatewayId ?? '', props.historyScope?.instanceId ?? ''];
 const cached = readPreview<QqConversation[]>(previewKey);
 const usingPreview = ref(Boolean(cached));
 const detailOpen = ref(false);
@@ -23,7 +24,9 @@ async function load(more=false){
   request?.abort();const controller=new AbortController();request=controller;loading.value=true;
   try{
     const query=new URLSearchParams({adapter:props.adapter});if(more&&cursor.value)query.set('cursor',cursor.value);
-    const response=await fetch(`/api/roles/${encodeURIComponent(props.roleId)}/message-history-conversations?${query}`,{signal:controller.signal});
+    const url = props.historyScope ? messageServiceHistoryUrl(props.historyScope, 'conversations', query)
+      : `/api/roles/${encodeURIComponent(props.roleId)}/message-history-conversations?${query}`;
+    const response=await fetch(url,{signal:controller.signal});
     if(controller.signal.aborted)return;
     if(previewAccessDenied(response.status)) {
       conversations.value=[]; selectedKey.value=''; cursor.value=null; usingPreview.value=false;
@@ -50,7 +53,7 @@ onBeforeUnmount(()=>request?.abort());
     <template #list-actions><v-btn icon="mdi-refresh" size="small" variant="text" :aria-label="t('刷新会话')" @click="load()" /></template>
     <template #list-notice><span v-if="usingPreview" class="text-caption">{{ t('上次读取') }}</span><QqReadNotice v-if="error" summary="会话暂时无法更新，已有记录仍可查看。" :detail="error" @retry="load()" /></template>
     <template #list-footer><v-btn v-if="cursor" variant="text" :disabled="loading" @click="load(true)">{{t('更多会话')}}</v-btn></template>
-    <KeepAlive :max="12"><MessageEndpointHistory v-if="selected" :key="selected.conversationKey" :role-id="roleId" :adapter="adapter" :title="selected.title||selected.target" :conversation-key="selected.conversationKey" :version="version" :message-version="messageVersion" :active="active" bubble /></KeepAlive>
+    <KeepAlive :max="12"><MessageEndpointHistory v-if="selected" :key="selected.conversationKey" :role-id="roleId" :history-scope="historyScope" :adapter="adapter" :title="selected.title||selected.target" :conversation-key="selected.conversationKey" :version="version" :message-version="messageVersion" :active="active" bubble /></KeepAlive>
     <div v-if="!selected&&!loading" class="pa-4 text-medium-emphasis">{{t('选择会话查看消息记录。')}}</div>
     <template #details><div class="text-subtitle-2 mb-3">{{t('会话与来源')}}</div><div data-no-i18n>{{title}}</div><details class="mt-3 text-caption"><summary>{{t('连接与标识')}}</summary><div class="mt-2" data-no-i18n>{{selected?.gatewayId}}</div><div class="mt-2" data-no-i18n>{{selected?.instanceId}}</div><div class="endpoint-identity" data-no-i18n>{{selected?.conversationKey}}</div></details></template>
   </HistoryConversationLayout>

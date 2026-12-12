@@ -1,7 +1,6 @@
 import { AGENT_HOOK_DESTINATIONS, originalChatChannel } from '@shared/agentHookAutomation';
 import type { ChatHistoryCategory, MessageHistoryChannelCatalog } from '@shared/personaHistoryChannels';
 import type { MessageEndpointCatalogEntry } from './messageEndpoints/messageEndpointCatalog';
-import type { MessageEndpointHistoryLayout } from './pluginRenderers';
 
 export const chatHistoryLabels = {
   agent: 'Agent 间投递',
@@ -11,7 +10,7 @@ export const chatHistoryLabels = {
 } satisfies Record<ChatHistoryCategory, string>;
 
 export const automationHistoryGroup = { id: 'group:automation', label: '自动化消息记录', icon: 'mdi-robot-outline' };
-export type HistoryChannel = { id: string; label: string; icon: string; adapter?: string; category?:'agent'|'panel'|'replies'; automation?: true; historyLayout?: MessageEndpointHistoryLayout };
+export type HistoryChannel = { id: string; label: string; icon: string; adapter?: string; category?:'agent'|'panel'|'replies'; automation?: true };
 export function historyChannels(catalog: MessageHistoryChannelCatalog, endpoints:readonly MessageEndpointCatalogEntry[]=[]): HistoryChannel[] {
   const channels:HistoryChannel[] = [
     {id:'chat:agent',label:chatHistoryLabels.agent,icon:'mdi-send-outline',category:'agent'},
@@ -28,30 +27,6 @@ export function historyChannels(catalog: MessageHistoryChannelCatalog, endpoints
     const presentation=endpoints.find(endpoint=>endpoint.type===adapter);
     const automation = AGENT_HOOK_DESTINATIONS.some(target => target.value !== originalChatChannel && target.value === adapter);
     channels.push({ ...(automation ? { automation: true as const } : {}), id:`endpoint:${adapter}`, adapter, label:presentation?.title??adapter,icon:presentation?.icon??'mdi-puzzle-outline' });
-  }
-  return channels;
-}
-
-export function messageServiceChannels(
-  catalog: MessageHistoryChannelCatalog,
-  endpoints: readonly MessageEndpointCatalogEntry[],
-  includeLocalEndpoints: boolean
-): HistoryChannel[] {
-  const configured = new Set(catalog.adapters);
-  const available = endpoints.filter(endpoint => includeLocalEndpoints || configured.has(endpoint.type));
-  const registered = new Set(available.map(endpoint => endpoint.type));
-  const channels: HistoryChannel[] = available.map(endpoint => ({
-    id: `endpoint:${endpoint.type}`, adapter: endpoint.type, label: endpoint.title, icon: endpoint.icon,
-    // Older NapCat packages predate the presentation field.
-    historyLayout: endpoint.historyLayout ?? (endpoint.type === 'napcat' ? 'group-chat' : 'conversations')
-  }));
-  const internal = new Set(historyChannels({ adapters: [], chatCategories: [] }).map(channel => channel.adapter));
-  for (const adapter of configured) {
-    if (!adapter || adapter === 'disabled' || internal.has(adapter) || registered.has(adapter)) continue;
-    channels.push({
-      id: `endpoint:${adapter}`, adapter, label: adapter, icon: 'mdi-puzzle-outline',
-      historyLayout: adapter === 'napcat' ? 'group-chat' : 'conversations'
-    });
   }
   return channels;
 }

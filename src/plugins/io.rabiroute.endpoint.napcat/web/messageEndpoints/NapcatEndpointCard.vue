@@ -1764,7 +1764,7 @@ watch([() => context.value?.routeId, () => gateway.value?.id, () => napcatAccoun
                     <div class="full-span">
                       <div class="napcat-account-grid">
                         <div
-                          v-for="instance in napcatAccountInstances()"
+                          v-for="instance in napcatAccountInstances().filter(item => !endpointProps.context?.instanceId || item.id === endpointProps.context.instanceId)"
                           :key="instance.id"
                           class="napcat-account-card"
                           :class="{ disabled: instance.enabled === false }"

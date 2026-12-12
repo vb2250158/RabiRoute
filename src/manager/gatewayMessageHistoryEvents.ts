@@ -11,7 +11,7 @@ type MessageHistoryScope = {
   roleIdForDefinition(definition: GatewayDefinition): string;
   roleDirectory(roleId: string): string;
 };
-type MessageHistoryEvent = Readonly<{ roleId: string; gatewayId: string }>;
+type MessageHistoryEvent = Readonly<{ roleId?: string; gatewayId: string }>;
 
 function ownedEvents(input: MessageHistoryScope): ReadonlyArray<MessageHistoryEvent> {
   const directories = new Set(localPersonaMessageDirectories(input.rootDir, input.definition, input.routeDataDir).map(directoryKey));
@@ -23,6 +23,9 @@ function ownedEvents(input: MessageHistoryScope): ReadonlyArray<MessageHistoryEv
     if (!routeOwnsLocalPersona(definition)) continue;
     const roleId = input.roleIdForDefinition(definition);
     if (roleId && directories.has(directoryKey(input.roleDirectory(roleId)))) roles.add(roleId);
+  }
+  if (roles.size === 0 && input.definition.messageServiceConnection && !input.definition.agentRoleId && !input.definition.agentRoleDeviceId) {
+    return [Object.freeze({ gatewayId: input.definition.id })];
   }
   return [...roles].map(roleId => Object.freeze({ roleId, gatewayId: input.definition.id }));
 }

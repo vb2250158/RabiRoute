@@ -249,11 +249,11 @@ test("connected services gives Agent sessions and message history separate role 
   assert.deepEqual(nav.utility, []);
   assert.equal(nav.interconnection[0].title, "消息服务");
   assert.equal(nav.interconnection[1].title, "Agent服务");
-  assert.deepEqual(nav.interconnection.map(item => item.to), ["/roles/demo%20role/message-services", "/roles/demo%20role/agent-sessions", "/device-link", "/model-services"]);
+  assert.deepEqual(nav.interconnection.map(item => item.to), ["/message-services", "/roles/demo%20role/agent-sessions", "/device-link", "/model-services"]);
   assert.equal(nav.interconnection[2].title, "设备互联");
   assert.deepEqual(buildWebNavigation(contributions, "", "").interconnection.slice(0, 2).map(item => item.to),
-    ["/roles/message-services", "/roles/agent-sessions"]);
-  assert.equal(rolePathForSelection("/roles/demo%20role/message-services", "other"), "/roles/other/message-services");
+    ["/message-services", "/roles/agent-sessions"]);
+  assert.equal(rolePathForSelection("/roles/demo%20role/message-services", "other"), "/message-services");
   assert.equal(rolePathForSelection("/roles/demo%20role/message-history", "other"), "/roles/other/message-history");
   assert.equal(rolePathForSelection("/roles/agent-sessions", "demo role"), "/roles/demo%20role/agent-sessions");
   assert.equal(rolePathForSelection("/roles/demo%20role/agent-sessions", "other"), "/roles/other/agent-sessions");
@@ -277,7 +277,7 @@ test("diagnostics keeps its direct record pages alongside the Message services s
       ...pair({ id: "history", owner: builtinOwner("persona"), routeId: "role.message-history", label: "消息记录", icon: "mdi-message-text-outline", slot: "route-primary", order: 35 })
     ], "main", "Example");
     assert.deepEqual(groups.utility.map(item => item.to), ["/routes/main/runtime"]);
-    assert.deepEqual(groups.interconnection.map(item => item.to), ["/roles/Example/message-services"]);
+    assert.deepEqual(groups.interconnection.map(item => item.to), ["/message-services"]);
     assert.ok(registeredWebPages().find(page => page.routeId === "global.deliveries")?.paths.some(path => path.path === "/deliveries"));
   } finally { dispose(); }
 });

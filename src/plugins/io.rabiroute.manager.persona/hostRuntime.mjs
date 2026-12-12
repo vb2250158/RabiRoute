@@ -4,6 +4,7 @@ import { createRoleConfigurationOperations } from "./src/manager/roleConfigurati
 import { createPersonaResourceOperations } from "./src/manager/personaResourceOperations.js";
 import { createPersonaPlanOperations } from "./src/manager/personaPlanOperations.js";
 import { createPersonaHistoryOperations } from "./src/manager/personaHistoryOperations.js";
+import { createMessageServiceOperations, messageServiceHistorySources } from "./src/manager/messageServiceHistory.js";
 import { PersonaStorageOwner } from "./src/manager/personaStorageOperations.js";
 import { createPersonaStorageOperations } from "./src/manager/personaStorageOperations.js";
 import { createPersonaRecordingOperations } from "./src/manager/personaRecordingOperations.js";
@@ -91,7 +92,36 @@ export function createOwnedRuntime(ports) {
             identity: () => ({ applicationGenerationId: ports.managerHostIdentity?.applicationGenerationId ?? ports.managerInstanceId, managerInstanceId: ports.managerInstanceId }),
             send: body => ports.handleAgentThreadRequest(body, ports.agentThreadRequestOptions(body))
         }),
-        personaHistoryOperations: createPersonaHistoryOperations({
+        personaHistoryOperations: [...createMessageServiceOperations({
+            identity: () => ({ applicationGenerationId: ports.managerHostIdentity?.applicationGenerationId ?? ports.managerInstanceId, managerInstanceId: ports.managerInstanceId }),
+            instances: () => ports.routeCatalogConfig.gateways.flatMap(route => {
+                const adapters = ports.sharedGatewayAdapterTypes(route).filter(adapter =>
+                    !['disabled', 'rolePanel', 'remoteAgent', 'wearable', 'heartbeat'].includes(adapter));
+                const routeName = route.name || route.configName || route.id;
+                return adapters.flatMap(adapter => {
+                    if (adapter !== 'napcat') return [{ gatewayId: route.id, adapter, name: routeName, acceptsLegacyInstance: true }];
+                    const accounts = ports.sharedNormalizeNapCatInstances(route);
+                    return accounts.map(account => ({
+                        gatewayId: route.id, adapter, instanceId: account.id,
+                        name: account.botNickname || account.name || routeName,
+                        acceptsLegacyInstance: accounts.length === 1
+                    }));
+                });
+            }),
+            sources: gatewayId => {
+                const route = ports.routeCatalogConfig.gateways.find(candidate => candidate.id === gatewayId);
+                if (!route) return [];
+                const directoryFor = definition => ports.messageServiceRouteDirectory?.(definition)
+                    ?? (definition.dataDir ? ports.path.resolve(ports.rootDir, definition.dataDir) : undefined);
+                const otherRouteDirectories = ports.routeCatalogConfig.gateways
+                    .filter(candidate => candidate !== route).map(directoryFor).filter(Boolean);
+                const roleDirectories = ports.routeCatalogPersonas()
+                    .filter(role => ports.path.resolve(role.rolesRoot) === ports.path.resolve(ports.rolesRoot))
+                    .map(role => ports.roleDirForApi(role.roleId));
+                return messageServiceHistorySources(directoryFor(route), otherRouteDirectories, roleDirectories);
+            },
+            queryHistory: ports.queryMessageHistory
+        }), ...createPersonaHistoryOperations({
             roleDir: ports.roleDirForApi,
             configuredHistoryAdapters: roleId => [...new Set(ports.routeCatalogConfig.gateways
                     .filter(route => route.agentRoleId === roleId && !route.agentRoleDeviceId)
@@ -117,7 +147,7 @@ export function createOwnedRuntime(ports) {
             },
             identity: () => ({ applicationGenerationId: ports.managerHostIdentity?.applicationGenerationId ?? ports.managerInstanceId, managerInstanceId: ports.managerInstanceId }),
             queryHistory: ports.queryMessageHistory
-        }),
+        })],
         PersonaStorageOwner,
         createPersonaStorageOperations,
         personaStorageContext: Object.freeze(ports.createPersonaStorageOperationsContext()),

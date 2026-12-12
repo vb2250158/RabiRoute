@@ -15,10 +15,11 @@ import { qqConversationTime } from '../../../../../ribiwebgui/src/qqChatLayout';
 import { waitForChatHistoryFrame } from '../../../../../ribiwebgui/src/personaChatHistoryLayout';
 import {qqNavigationRead} from '../../../../../ribiwebgui/src/qqPreviewQueue';
 import { routeScopedAdaptersPath } from '../../../../../ribiwebgui/src/routeScopedNavigation';
+import { messageServiceHistoryUrl, type MessageServiceHistoryScope } from '../persona/messageServiceHistoryClient';
 import { mergeQqConversations, qqConversationIdentity, qqConfiguredRoute, qqMessagePreview,qqPartsPreview,qqDisplayParts,type QqHistoryRecord } from '../../../../../ribiwebgui/src/qqMessagePresentation';
 
 const props = defineProps<{roleId:string;version:number;messageVersion?:number;active:boolean;routes:HistoryQqRoute[];
-  gatewayConnectionChange?: { gatewayId: string }}>();
+  gatewayConnectionChange?: { gatewayId: string }; historyScope?:MessageServiceHistoryScope}>();
 const {fetch,deviceId} = usePersonaService(), {t,locale} = useI18n();
 const display = useDisplay();
 const narrow = computed(()=>display.width.value<=760);
@@ -98,7 +99,7 @@ async function loadContacts() {
     const batch=props.routes.slice(start,start+2);
     const results=await Promise.allSettled(batch.map(async route=>{
       try {
-        const directory=await json(`/api/agent/qq/contacts?${new URLSearchParams({routeId:route.routeId})}`,controller.signal);
+        const directory=await json(`/api/agent/qq/contacts?${new URLSearchParams({routeId:route.routeId,...(props.historyScope && route.instanceId ? {instanceId:route.instanceId}:{})})}`,controller.signal);
         const directoryUnavailable=directory.warnings?.includes('QQ_GROUP_LIST_UNAVAILABLE')
           && directory.warnings?.includes('QQ_FRIEND_LIST_UNAVAILABLE');
         if(directory.account?.userId && !directoryUnavailable) return directory;
@@ -115,6 +116,7 @@ async function loadContacts() {
       try {
       // Refresh successful directories while retaining already-read names for an offline directory.
       const route=batch[index]!,instance=result.value.instanceId;
+      if(props.historyScope && route.instanceId!==instance){failed=true;failures.push(t('QQ 账号状态暂时无法更新。'));continue;}
       const accountKey=JSON.stringify([route.routeId,instance]);
       const id=result.value.account?.userId;
       if(!id){failed=true;failures.push(t('QQ 账号状态暂时无法更新。'));continue;}
@@ -171,7 +173,9 @@ async function load(older=false) {
   const controller=new AbortController();request=controller;loading.value=true;error.value='';
   try {
     const query=new URLSearchParams();if(older&&cursor.value)query.set('cursor',cursor.value);
-    const data=await json(`/api/roles/${encodeURIComponent(props.roleId)}/message-history-conversations?${query}`,controller.signal);
+    const url=props.historyScope ? messageServiceHistoryUrl(props.historyScope,'conversations',query)
+      : `/api/roles/${encodeURIComponent(props.roleId)}/message-history-conversations?${query}`;
+    const data=await json(url,controller.signal);
     if(controller.signal.aborted)return;
     const retained=selected.value;
     const incoming=(data.conversations as QqConversation[]).map(row=>({...row,preview:row.previewFormat==='plain'?row.preview:qqMessagePreview(row.preview)}));
@@ -207,10 +211,11 @@ async function loadMembers() {
   if(!route){memberError.value=t('此会话的 QQ 连接不可用，仍可浏览已有记录。');return;}
   const controller=new AbortController();memberRequest=controller;membersLoading.value=true;
   try {
-    const data=await json(`/api/agent/qq/group-members?${new URLSearchParams({routeId:route.routeId,kind:'group',target:conversation.target})}`,controller.signal);
+    const data=await json(`/api/agent/qq/group-members?${new URLSearchParams({routeId:route.routeId,kind:'group',target:conversation.target,...(props.historyScope && route.instanceId ? {instanceId:route.instanceId}:{})})}`,controller.signal);
     if(!controller.signal.aborted&&memberRequestKey===cacheKey){
       memberSnapshots.delete(cacheKey);memberSnapshots.set(cacheKey,data.entries);
       while(memberSnapshots.size>8)memberSnapshots.delete(memberSnapshots.keys().next().value!);
+      if(!Array.isArray(data.entries))throw new Error(t('QQ 账号状态暂时无法更新。'));
       members.value=data.entries;
     }
   }catch(cause){if(!controller.signal.aborted&&memberRequestKey===cacheKey)memberError.value=userFacingError(cause);}
@@ -259,7 +264,7 @@ onBeforeUnmount(()=>{restorePosition?.abort();request?.abort();memberRequest?.ab
       <v-btn v-if="cursor" :disabled="loading" variant="text" @click="load(true)">{{ t('更多会话') }}</v-btn>
     </template>
     <div class="qq-conversation-detail">
-      <MessageEndpointHistory v-if="selected" :key="qqConversationIdentity(selected)" :role-id="roleId" adapter="napcat" :title="nameFor(selected)" :conversation-key="selected.storedConversationKey??selected.conversationKey" :qq-selection="routeFor(selected)&&selected.kind!=='unknown'?{routeId:routeFor(selected)!.routeId,kind:selected.kind,target:selected.target}:undefined" :qq-live="qqLive" :sender-names="senderNames" :sender-avatars="senderAvatars" :own-qq-id="ownQqId" :member-count="selected.kind==='group'&&!membersLoading&&!memberError?members.length:undefined" :version="version" :message-version="messageVersion" :active="active&&(!narrow||detailOpen)" @latest="latestMessage" bubble>
+      <MessageEndpointHistory v-if="selected" :key="qqConversationIdentity(selected)" :role-id="roleId" :history-scope="historyScope" adapter="napcat" :title="nameFor(selected)" :conversation-key="selected.storedConversationKey??selected.conversationKey" :qq-selection="routeFor(selected)&&selected.kind!=='unknown'?{routeId:routeFor(selected)!.routeId,...(historyScope?.instanceId?{instanceId:historyScope.instanceId}:{}),kind:selected.kind,target:selected.target}:undefined" :qq-live="qqLive" :sender-names="senderNames" :sender-avatars="senderAvatars" :own-qq-id="ownQqId" :member-count="selected.kind==='group'&&!membersLoading&&!memberError?members.length:undefined" :version="version" :message-version="messageVersion" :active="active&&(!narrow||detailOpen)" @latest="latestMessage" bubble>
       </MessageEndpointHistory>
       <v-alert v-else type="info" variant="tonal">{{ t('选择群聊或私聊查看消息记录。') }}</v-alert>
     </div>

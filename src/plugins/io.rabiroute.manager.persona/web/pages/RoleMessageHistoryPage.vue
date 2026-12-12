@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useRoute } from "vue-router";
 import PersonaMessageHistory from "../components/PersonaMessageHistory.vue";
+import MessageServicesPage from "./MessageServicesPage.vue";
 import { providePersonaService } from "../persona/personaServiceClient";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 
@@ -20,7 +21,7 @@ let events: EventSource | undefined;
 let connected = false;
 let routeConfigHash: string | undefined;
 onMounted(() => {
-  if (!roleId) return;
+  if (!roleId || messageServices.value) return;
   events = service.events("/api/events");
   events.addEventListener("ready", () => {
     if (connected) { version.value += 1; messageVersion.value += 1; catalogVersion.value += 1; captureVersion.value += 1; }
@@ -72,8 +73,9 @@ onBeforeUnmount(() => { events?.close(); });
 </script>
 
 <template>
-  <div class="page-shell">
-    <PersonaMessageHistory v-if="roleId" :key="`${roleId}:${messageServices}`" :message-services="messageServices" :role-id="roleId" :version="version" :message-version="messageVersion"
+  <MessageServicesPage v-if="messageServices" />
+  <div v-else class="page-shell">
+    <PersonaMessageHistory v-if="roleId" :key="roleId" :role-id="roleId" :version="version" :message-version="messageVersion"
       :catalog-version="catalogVersion" :capture-version="captureVersion" :gateway-connection-change="gatewayConnectionChange" :index-result="indexResult" />
     <v-alert v-else type="info" variant="tonal">{{ t('请选择或新建角色。') }}</v-alert>
   </div>

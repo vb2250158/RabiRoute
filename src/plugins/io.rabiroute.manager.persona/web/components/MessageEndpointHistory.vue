@@ -17,8 +17,9 @@ import {qqNavigationRead} from '../../../../../ribiwebgui/src/qqPreviewQueue';
 import { endpointHistoryJoins, groupAdjacentMessages, historyPageForDisplay, mergeSavedHistoryWindow } from '../../../../../ribiwebgui/src/historyConversationPresentation';
 import { previewAccessDenied, readPreview, writePreview } from '../../../../../ribiwebgui/src/readPreviewCache';
 import { qqHistoryRecord,mergeQqHistoryWindow, type QqHistoryMessage as QqNativeHistoryMessage, type QqHistoryRecord, type QqSelection } from '../../../../../ribiwebgui/src/qqMessagePresentation';
+import { messageServiceHistoryUrl, type MessageServiceHistoryScope } from '../persona/messageServiceHistoryClient';
 
-const props = defineProps<{ roleId: string; adapter: string; title: string; version: number; messageVersion?:number; active: boolean; conversationKey?: string; bubble?: boolean; senderNames?: Record<string,string>; senderAvatars?: Record<string,string>; ownQqId?: string; qqSelection?: QqSelection; qqLive?:boolean; memberCount?:number }>();
+const props = defineProps<{ roleId: string; adapter: string; title: string; version: number; messageVersion?:number; active: boolean; conversationKey?: string; bubble?: boolean; senderNames?: Record<string,string>; senderAvatars?: Record<string,string>; ownQqId?: string; qqSelection?: QqSelection; qqLive?:boolean; memberCount?:number; historyScope?:MessageServiceHistoryScope }>();
 const emit=defineEmits<{latest:[QqHistoryRecord]}>();
 const { fetch, deviceId } = usePersonaService();
 const { t,locale } = useI18n();
@@ -34,7 +35,7 @@ const imagePreview=ref<{blob:Blob;name:string}>(),quotedMessage=ref<QqNativeHist
 const listElement = ref<HTMLElement>(), virtualList = ref<{ scrollToIndex(index: number): void }>();
 const conversation = ref(props.conversationKey ?? ''), appliedConversation = ref(props.conversationKey ?? '');
 type TextPreview = { key: string; text: string; time: number; outgoing: boolean };
-const previewKey = () => ['message-text', deviceId, props.roleId, props.adapter, appliedConversation.value];
+const previewKey = () => ['message-text', deviceId, props.roleId, props.adapter, props.historyScope?.gatewayId ?? '', props.historyScope?.instanceId ?? '', appliedConversation.value];
 // Native QQ identity can change independently from the role and Manager session.
 const canPreview = () => props.adapter !== 'napcat' && Boolean(appliedConversation.value);
 const textPreview = ref<TextPreview[]>(canPreview() ? readPreview<TextPreview[]>(previewKey()) ?? [] : []);
@@ -62,7 +63,12 @@ async function load(older = false,update=false) {
     const query = new URLSearchParams(live?{...live,limit:'50'}:{ adapter: props.adapter, limit: '50', includeArchives: '1' });
     if (!live&&appliedConversation.value) query.set('conversationKey', appliedConversation.value);
     if (older && cursor.value) query.set('cursor', cursor.value);
-    const response = await (live?qqNavigationRead(controller.signal,()=>fetch(`/api/agent/qq/history?${query}`,{signal:controller.signal})):fetch(`/api/roles/${encodeURIComponent(props.roleId)}/message-endpoint-timeline?${query}`, { signal: controller.signal }));
+    const localQuery = new URLSearchParams();
+    if(appliedConversation.value)localQuery.set('conversationKey',appliedConversation.value);
+    if(older&&cursor.value)localQuery.set('cursor',cursor.value);
+    const storedUrl = props.historyScope ? messageServiceHistoryUrl(props.historyScope, 'messages', localQuery)
+      : `/api/roles/${encodeURIComponent(props.roleId)}/message-endpoint-timeline?${query}`;
+    const response = await (live?qqNavigationRead(controller.signal,()=>fetch(`/api/agent/qq/history?${query}`,{signal:controller.signal})):fetch(storedUrl, { signal: controller.signal }));
     if (!controller.signal.aborted && canPreview() && previewAccessDenied(response.status)) {
       textPreview.value = [];
       writePreview(previewKey(), undefined);

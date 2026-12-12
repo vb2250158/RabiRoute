@@ -5,6 +5,7 @@
   "license": "MIT",
   "description": "Public declarations and export signatures for RabiRoute shared host owners.",
   "exports": {
+    "./modules.json": "./modules.json",
     "./adapters/messageAdapter": {
       "types": "./types/src/adapters/messageAdapter.d.ts"
     },
@@ -44,11 +45,11 @@
     "./agentAdapters/managerTypes": {
       "types": "./types/src/agentAdapters/managerTypes.d.ts"
     },
-    "./agentAdapters/stateReporter": {
-      "types": "./types/src/agentAdapters/stateReporter.d.ts"
-    },
     "./agentAdapters/stateReportOrder": {
       "types": "./types/src/agentAdapters/stateReportOrder.d.ts"
+    },
+    "./agentAdapters/stateReporter": {
+      "types": "./types/src/agentAdapters/stateReporter.d.ts"
     },
     "./agentAdapters/types": {
       "types": "./types/src/agentAdapters/types.d.ts"
@@ -377,7 +378,6 @@
     "./messageProcessing/sendContextReview": {
       "types": "./types/src/messageProcessing/sendContextReview.d.ts"
     },
-    "./modules.json": "./modules.json",
     "./observability/dataMutationAudit": {
       "types": "./types/src/observability/dataMutationAudit.d.ts"
     },

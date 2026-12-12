@@ -570,3 +570,30 @@ test("message lookup accepts exact channel and storage IDs, including unified re
     assert.deepEqual(searchMessageHistoryIndexResult(f.directory, { limit: 10, query, unified: { sort: "relevance", offset: 0, kinds: [] } }, f.index).entries.map(row => row.id), ["message-original-a"]);
   }
 });
+
+
+test("message endpoint scope is applied before catalog paging and record selection", t => {
+  const f = fixture();
+  t.after(() => fs.rmSync(f.root, { recursive: true, force: true }));
+  const rows = [
+    f.record(4, "selected", { gatewayId: "route-a", instanceId: "account-a", conversationKey: "group-a" }),
+    f.record(5, "wrong instance", { gatewayId: "route-a", instanceId: "account-b", conversationKey: "group-b" }),
+    f.record(6, "wrong route", { gatewayId: "route-b", instanceId: "account-a", conversationKey: "group-c" }),
+    f.record(7, "legacy only", { conversationKey: "legacy-group" }),
+  ];
+  fs.writeFileSync(f.current, rows.map(row => JSON.stringify(row)).join("\n") + "\n");
+  refreshMessageHistoryIndex(f.directory, f.index);
+  const query = { adapter: "synthetic", includeArchives: false, limit: 20,
+    endpointScope: { gatewayId: "route-a", instanceId: "account-a", routeOwned: true, allowLegacyInstance: true } };
+  assert.deepEqual(searchMessageHistoryIndexResult(f.directory, query, f.index).entries.map(row => row.sequence), [4, 7]);
+  assert.deepEqual(searchMessageHistoryIndexResult(f.directory, {
+    ...query, endpointScope: { ...query.endpointScope, routeOwned: false },
+  }, f.index).entries.map(row => row.sequence), [4]);
+  assert.deepEqual(searchMessageHistoryIndexResult(f.directory, {
+    ...query, endpointScope: { ...query.endpointScope, allowLegacyInstance: false },
+  }, f.index).entries.map(row => row.sequence), [4]);
+  const catalog = searchMessageHistoryIndexResult(f.directory, {
+    ...query, page: { conversations: true, catalogOnly: true },
+  }, f.index).page?.conversations;
+  assert.deepEqual(catalog?.map(row => row.conversationKey), ["group-a", "legacy-group"]);
+});

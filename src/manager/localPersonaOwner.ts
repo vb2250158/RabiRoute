@@ -37,7 +37,7 @@ export function localPersonaMessageDirectories(rootDir: string, definition: Pers
 }
 
 /** A local plan may only choose a Route owned by that local persona, even with an explicit ID. */
-export function localPersonaRuntimeForDelivery<R extends { definition: PersonaOwner & { id: string } }>(
+export function localPersonaRuntimeForDelivery<R extends { definition: PersonaOwner & { id: string; messageServiceConnection?: boolean } }>(
   runtimes: Iterable<R>, roleId: string, gatewayId: string, roleIdForDefinition: (definition: R["definition"]) => string
 ): R {
   const candidates = [...runtimes];
@@ -45,10 +45,15 @@ export function localPersonaRuntimeForDelivery<R extends { definition: PersonaOw
     const runtime = candidates.find(item => item.definition.id === gatewayId);
     if (!runtime) throw new Error(`Gateway not found: ${gatewayId}`);
     assertLocalPersonaOwner(runtime.definition, "Local persona delivery");
-    if (roleIdForDefinition(runtime.definition) !== roleId) throw new Error(`Gateway ${gatewayId} is not bound to role ${roleId}.`);
+    if ((runtime.definition.messageServiceConnection && !runtime.definition.agentRoleId)
+      || roleIdForDefinition(runtime.definition) !== roleId) throw new Error(`Gateway ${gatewayId} is not bound to role ${roleId}.`);
     return runtime;
   }
-  const matches = candidates.filter(runtime => routeOwnsLocalPersona(runtime.definition) && roleIdForDefinition(runtime.definition) === roleId);
+  const associated = candidates.filter(runtime => routeOwnsLocalPersona(runtime.definition)
+    && (!runtime.definition.messageServiceConnection || runtime.definition.agentRoleId)
+    && roleIdForDefinition(runtime.definition) === roleId);
+  const roleConnections = associated.filter(runtime => !runtime.definition.messageServiceConnection);
+  const matches = roleConnections.length ? roleConnections : associated;
   if (matches.length === 0) throw new Error(`No local gateway is bound to role ${roleId}.`);
   if (matches.length > 1) throw new Error(`Multiple gateways are bound to role ${roleId}; gatewayId is required.`);
   return matches[0]!;

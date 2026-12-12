@@ -20,7 +20,7 @@ const definition = { id: "test-route", enabled: true, messageAdapters: ["napcat"
 const row = { message_id: 123, message_type: "group", group_id: "456", time: 100, user_id: "789",
   message: [{ type: "text", data: { text: "hello" } }, { type: "video", data: { file: "abc.mp4", url: "https://media.qq.com/private-key", thumb: "cover.png" } }] };
 const envelope = (data: unknown) => Response.json({ status: "ok", retcode: 0, data });
-async function serve(transport: typeof fetch, options: { local?: boolean; route?: () => GatewayDefinition | undefined; authority?: LanAgentAuthority;
+async function serve(transport: typeof fetch, options: { local?: boolean; route?: (routeId: string) => GatewayDefinition | undefined; authority?: LanAgentAuthority;
   connection?: (request: http.IncomingMessage) => (() => void) | undefined; typed?: boolean } = {}) {
   const context: QqMessageRoutesContext = { local: () => options.local !== false, route: options.route ?? (() => definition), transport,
     json: (reply, status, body) => { reply.writeHead(status, { "content-type": "application/json" }); reply.end(JSON.stringify(body)); } };
@@ -38,6 +38,22 @@ async function serve(transport: typeof fetch, options: { local?: boolean; route?
     close: async () => { server.closeAllConnections(); await registration?.dispose(); await new Promise<void>(resolve => server.close(() => resolve())); } };
 }
 const query = "?routeId=test-route&kind=group&target=456";
+
+test("QQ read keeps two configured NapCat routes and their chosen accounts isolated", async () => {
+  const upstreams: string[] = [];
+  const second = { ...definition, id: 'second-route', napcatInstances: [
+    { id: 'second-instance', enabled: true, httpUrl: 'http://127.0.0.1:12346', accessToken: 'second-fixture', gatewayPort: 0 }] };
+  const app = await serve(async url => {
+    upstreams.push(new URL(String(url)).port);
+    return envelope({ messages: [row] });
+  }, { route: id => id === second.id ? second : definition, typed: true });
+  try {
+    assert.equal((await nativeHttpTestFetch(`${app.base}/api/agent/qq/history${query}&instanceId=second-instance`)).status, 409);
+    assert.equal((await nativeHttpTestFetch(`${app.base}/api/agent/qq/history${query}&instanceId=test-instance`)).status, 200);
+    assert.equal((await nativeHttpTestFetch(`${app.base}/api/agent/qq/history?routeId=second-route&kind=group&target=456&instanceId=second-instance`)).status, 200);
+    assert.deepEqual(upstreams, ['12345', '12346']);
+  } finally { await app.close(); }
+});
 
 test("history carries cursor, masks upstream URLs and returns usable attachment links", async () => {
   const app = await serve(async (_url, init) => {

@@ -55,7 +55,7 @@ const route = useRoute();
 const router = useRouter();
 const roles = useRoleStore();
 const roleCreation = ref<InstanceType<typeof RoleManagementActions> | null>(null);
-const showRoleSwitcher = computed(() => isRolePage(route.path));
+const showRoleSwitcher = computed(() => isRolePage(route.path) && !route.path.endsWith("/message-services"));
 const roleSourceQuery = computed(() => roles.sourceDeviceId ? { source: roles.sourceDeviceId } : {});
 const embeddedPlanView = computed(() => Boolean(route.params.planId) && window.self !== window.top);
 const bootstrapManagerConnected = ref(false);

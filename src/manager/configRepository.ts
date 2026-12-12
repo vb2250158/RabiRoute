@@ -542,7 +542,7 @@ export class ManagerConfigRepository {
     }
     const roleCounts = new Map<string, number>();
     for (const item of normalized.gateways) {
-      if (item.agentRoleId && !item.agentRoleDeviceId) {
+      if (item.agentRoleId && !item.agentRoleDeviceId && !item.messageServiceConnection) {
         roleCounts.set(item.agentRoleId, (roleCounts.get(item.agentRoleId) ?? 0) + 1);
       }
     }
@@ -551,7 +551,7 @@ export class ManagerConfigRepository {
       if (existing && (!item.roleConnection || existing.agentRoleId !== item.agentRoleId)) {
         throw new Error("Manage this connection in its role configuration.");
       }
-      if (item.roleConnection && (!item.agentRoleId || item.agentRoleDeviceId || roleCounts.get(item.agentRoleId) !== 1)) {
+      if (item.roleConnection && (item.messageServiceConnection || !item.agentRoleId || item.agentRoleDeviceId || roleCounts.get(item.agentRoleId) !== 1)) {
         throw new Error("A role connection must be the only connection for its local role.");
       }
     }

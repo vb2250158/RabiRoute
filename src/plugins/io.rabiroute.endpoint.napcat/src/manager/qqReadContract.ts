@@ -12,19 +12,20 @@ export const QQ_TARGET_ID_PATTERN = /^[1-9]\d{0,15}$/;
 export const QQ_FORWARD_LIMITS = Object.freeze({ pageDefault: 100, pageMax: 100 });
 export const QQ_FORWARD_PATH_PATTERN = /^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))*$/;
 export const QQ_FORWARD_NODE_PATTERN = /^(?:0|[1-9]\d*)$/;
-export type QqReadSelection = { routeId: string; kind: typeof QQ_READ_KINDS[number]; target: string };
+export type QqReadSelection = { routeId: string; instanceId?: string; kind: typeof QQ_READ_KINDS[number]; target: string };
 export type QqReadTarget = { kind: "history" } | { kind: "message"; messageId: string } | { kind: "attachment"; messageId: string; index: number }
   | { kind: "forward"; messageId: string; forwardPath: string }
   | { kind: "forward-node"; messageId: string; forwardPath: string; nodeIndex: number }
   | { kind: "forward-attachment"; messageId: string; forwardPath: string; nodeIndex: number; index: number };
 const sharedQuery = { routeId: { type: "string", minLength: 1, maxLength: QQ_READ_LIMITS.routeIdChars },
   kind: { enum: QQ_READ_KINDS }, target: { type: "string", pattern: QQ_TARGET_ID_PATTERN.source } } as const;
-export const QQ_MESSAGE_QUERY_SCHEMA = freezeApiData({ type: "object", required: Object.keys(sharedQuery), properties: sharedQuery, additionalProperties: false } as const);
-export const QQ_HISTORY_QUERY_SCHEMA = freezeApiData({ ...QQ_MESSAGE_QUERY_SCHEMA, properties: { ...sharedQuery,
+export const QQ_INSTANCE_QUERY_FIELD = { type: "string", minLength: 1, maxLength: QQ_READ_LIMITS.routeIdChars } as const;
+export const QQ_MESSAGE_QUERY_SCHEMA = freezeApiData({ type: "object", required: Object.keys(sharedQuery), properties: { ...sharedQuery, instanceId: QQ_INSTANCE_QUERY_FIELD }, additionalProperties: false } as const);
+export const QQ_HISTORY_QUERY_SCHEMA = freezeApiData({ ...QQ_MESSAGE_QUERY_SCHEMA, properties: { ...QQ_MESSAGE_QUERY_SCHEMA.properties,
   cursor: { type: "string", pattern: QQ_MESSAGE_ID_PATTERN.source },
   limit: { type: "string", minLength: 1, description: `Existing server Number(value) normalization; a finite integer from 1 to ${QQ_READ_LIMITS.historyMax}.` }
 } } as const);
-export const QQ_FORWARD_QUERY_SCHEMA = freezeApiData({ ...QQ_MESSAGE_QUERY_SCHEMA, properties: { ...sharedQuery,
+export const QQ_FORWARD_QUERY_SCHEMA = freezeApiData({ ...QQ_MESSAGE_QUERY_SCHEMA, properties: { ...QQ_MESSAGE_QUERY_SCHEMA.properties,
   offset: { type: "string", pattern: QQ_FORWARD_NODE_PATTERN.source, description: "Nonnegative safe integer raw-node offset; defaults to zero." },
   limit: { type: "string", minLength: 1, description: `Finite integer from 1 to ${QQ_FORWARD_LIMITS.pageMax}; defaults to ${QQ_FORWARD_LIMITS.pageDefault}.` }
 } } as const);

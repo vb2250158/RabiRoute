@@ -81,7 +81,8 @@ function agentCardContext(type: AgentAdapterType, targetId = localAgentTargetKey
 
 const MessageProcessingBoard = defineAsyncComponent(() => import("../components/MessageProcessingBoard.vue"));
 
-const props = defineProps<{ embedded?: boolean; connectionId?: string; roleSection?: "primary" | "messages"; messageEndpoint?: string }>();
+const props = defineProps<{ embedded?: boolean; connectionId?: string; roleSection?: "primary" | "messages"; messageEndpoint?: string;
+  addMessageEndpoint?: boolean; napcatInstanceId?: string; externalMessageEndpointCreation?: boolean }>();
 const primaryOnly = computed(() => props.roleSection === "primary");
 const connectionsOnly = computed(() => props.roleSection === "messages");
 
@@ -433,6 +434,7 @@ onBeforeUnmount(registerPageSaveAction({
   save: async () => {
     const routeId = pendingRouteChanges.value[0];
     pendingRouteChanges.value = pendingRouteChanges.value.slice(1);
+    if (!routeId || !store.isGatewayDirty(routeId)) return;
     try {
       await store.save(routeId);
     } catch (error) {
@@ -716,6 +718,11 @@ async function openEndpointSetup(type: MessageEndpointType): Promise<void> {
   if (endpointNeedsRouteForLogin.value || type === "xiaomiHome") await connectEndpoint(type);
 }
 
+onMounted(() => {
+  const endpoint = endpointCatalog.value.find(item => item.type === props.messageEndpoint);
+  if (props.addMessageEndpoint && endpoint) void openEndpointSetup(endpoint.type);
+});
+
 function chooseEndpoint(type: MessageEndpointType) {
   pendingEndpoint = type;
   endpointPickerOpen.value = false;
@@ -755,13 +762,11 @@ async function connectEndpoint(type: MessageAdapterType): Promise<void> {
       setGatewayAdapters(target, [...addedAdapters.value, type]);
       applyAdapterDefaults(target);
       store.touch();
-      queueRouteChange(target.id);
     } else if (disabled && !adding) {
       toggleAdapterDisabled(target, type);
       store.touch();
-      queueRouteChange(target.id);
     }
-    if (adding || disabled || store.dirty) {
+    if (adding || disabled || store.isGatewayDirty(target.id)) {
       await store.save(target.id);
       if (gateway.value?.id !== target.id || openEndpointType.value !== type) return;
     }
@@ -1848,11 +1853,14 @@ if (!primaryOnly.value) {
       <RoleBindingEditor v-if="!embedded" />
 
       <v-card v-if="!primaryOnly" class="app-card glass-card section-card connector-section">
-        <div v-if="!messageEndpoint" class="section-title-row">
+        <div v-if="!messageEndpoint || $slots['message-endpoint-actions']" class="section-title-row">
           <div>
             <div class="section-title">消息端</div>
           </div>
-          <v-dialog v-model="endpointPickerOpen" max-width="960" :aria-label="translateText('添加消息端')"
+          <div v-if="$slots['message-endpoint-actions']" class="d-flex flex-wrap ga-2">
+            <slot name="message-endpoint-actions" />
+          </div>
+          <v-dialog v-if="!externalMessageEndpointCreation" v-model="endpointPickerOpen" max-width="960" :aria-label="translateText('添加消息端')"
             @after-enter="endpointPickerSearch?.focus()" @after-leave="applyPendingEndpoint">
             <template #activator="{ props: dialogProps }">
               <v-btn v-bind="dialogProps" variant="tonal" size="small" prepend-icon="mdi-plus"
@@ -1901,9 +1909,10 @@ if (!primaryOnly.value) {
             </div>
           </div>
         </div>
-        <v-btn v-if="endpointToAdd" variant="tonal" prepend-icon="mdi-plus" :disabled="store.saving"
+        <v-btn v-if="endpointToAdd && !externalMessageEndpointCreation" variant="tonal" prepend-icon="mdi-plus" :disabled="store.saving"
           @click="openEndpointSetup(endpointToAdd.type)">{{ translateText('添加消息端') }}</v-btn>
-        <p v-else-if="!displayedEndpointCards.length" class="text-body-2 mb-0">尚未添加消息端</p>
+        <p v-else-if="!displayedEndpointCards.length && !$slots['message-endpoint-links']" class="text-body-2 mb-0">尚未添加消息端</p>
+        <slot name="message-endpoint-links" />
         <p v-if="messageTileError" role="alert" class="text-error text-body-2 mt-2 mb-0">{{ messageTileError }}</p>
         <p v-if="gatewayConnectionError" role="alert" class="text-error text-body-2 mt-2 mb-0">{{ gatewayConnectionError }}</p>
 
@@ -1921,7 +1930,7 @@ if (!primaryOnly.value) {
               <AutomationEndpointSettings v-if="endpointSettingsOpen && endpointDraft" :gateway="endpointDraft" :endpoint="openEndpoint.type" expanded @speech-changed="endpointSpeechChanged = true" />
               <MessageEndpointCardHost v-if="!endpointSettingsOpen && !endpointPreparing && (!endpointNeedsRouteForLogin || endpointLoginRequested)"
                 :renderers="settingsRenderersForMessageEndpoint(openEndpoint.type)"
-                :context="{ messageEndpointType: openEndpoint.type, routeId: gateway.id, loginRequested: endpointLoginRequested || addingEndpoint === 'qqbot', scan: messageScanFor(openEndpoint.type), scanError: messageAdapterScan.error, scanLoading: messageAdapterScan.loading, refreshScan: runMessageAdapterScan, guidedSetup: pendingXiaomiActivation, connectionReady: resumeXiaomiActivation }"
+                :context="{ messageEndpointType: openEndpoint.type, routeId: gateway.id, ...(props.napcatInstanceId ? { instanceId: props.napcatInstanceId } : {}), loginRequested: endpointLoginRequested || addingEndpoint === 'qqbot', scan: messageScanFor(openEndpoint.type), scanError: messageAdapterScan.error, scanLoading: messageAdapterScan.loading, refreshScan: runMessageAdapterScan, guidedSetup: pendingXiaomiActivation, connectionReady: resumeXiaomiActivation }"
                 :active="true"
                 :enabled="!isAdapterDisabled(gateway, openEndpoint.type)"
                 :lifecycle-revision="adapterLifecycleRevision[openEndpoint.type] || 0"

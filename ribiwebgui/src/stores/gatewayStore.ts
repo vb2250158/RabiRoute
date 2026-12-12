@@ -549,7 +549,7 @@ export const useGatewayStore = defineStore("gateway", () => {
       if (!base && current) throw new Error("配置冲突：当前路线名称已存在，请更换名称。");
       const merged = base && current ? mergeGatewayDraft(base, draft, current) : draft;
       const anotherRoleConnection = currentItems.some(item =>
-        item.id !== id && item.agentRoleId === merged.agentRoleId && !item.agentRoleDeviceId
+        item.id !== id && item.agentRoleId === merged.agentRoleId && !item.agentRoleDeviceId && !item.messageServiceConnection
       );
       if (emptyRoleConnections.has(id) && anotherRoleConnection) {
         throw new Error("配置冲突：该角色已经有连接配置，请重新加载后编辑。");
@@ -722,7 +722,7 @@ export const useGatewayStore = defineStore("gateway", () => {
   }
 
   function prepareRoleConnection(roleId: string): void {
-    if (!routeConfigLoaded.value || !roleId || gateways.value.some(item => item.agentRoleId === roleId && !item.agentRoleDeviceId)) return;
+    if (!routeConfigLoaded.value || !roleId || gateways.value.some(item => item.agentRoleId === roleId && !item.agentRoleDeviceId && !item.messageServiceConnection)) return;
     const roleKey = sanitizeConfigName(roleId) || "role";
     const occupied = new Set(gateways.value.map(item => configNameFor(item).toLowerCase()));
     let id = roleKey;
@@ -749,6 +749,54 @@ export const useGatewayStore = defineStore("gateway", () => {
     gateways.value.push(gateway);
     selectedGatewayId.value = gateway.id;
     touch();
+  }
+
+  function prepareMessageEndpoint(name: string): string {
+    const random = crypto.getRandomValues(new Uint32Array(4));
+    const id = `message-${Array.from(random, word => word.toString(16).padStart(8, "0")).join("")}`;
+    gateways.value.push({
+      id, configName: id, name, enabled: true, gatewayPort: 0, messageServiceConnection: true,
+      messageAdapterType: "disabled", messageAdapters: [], agentAdapters: []
+    });
+    return id;
+  }
+
+  function isSavedGateway(id: string): boolean {
+    return savedGateways.value.some(item => item.id === id);
+  }
+
+  function isGatewayDirty(id: string): boolean {
+    const gateway = gateways.value.find(item => item.id === id);
+    return Boolean(gateway && isChanged(gateway));
+  }
+
+  function discardMessageEndpointDraft(id: string): void {
+    if (saving.value || isSavedGateway(id) || routeCatalogMutationLedger.unresolved().length) return;
+    gateways.value = gateways.value.filter(item => item.id !== id);
+  }
+
+  async function associateMessageEndpoint(routeId: string, roleId: string): Promise<void> {
+    if (saving.value) throw new Error("另一项配置操作正在执行，请稍后重试。");
+    const endpoint = gateways.value.find(item => item.id === routeId);
+    const saved = savedGateways.value.find(item => item.id === routeId);
+    if (!endpoint || !saved || saved.agentRoleId || saved.agentRoleDeviceId || saved.roleConnection || !roleId) {
+      throw new Error("请选择本机尚未关联角色的消息端。");
+    }
+    endpoint.messageServiceConnection = true;
+    endpoint.agentRoleId = roleId;
+    endpoint.agentRoleFile = "persona.md";
+    touch();
+    try {
+      await save(routeId);
+    } catch (error) {
+      if (saveState.value !== "confirming") {
+        endpoint.messageServiceConnection = saved.messageServiceConnection;
+        endpoint.agentRoleId = saved.agentRoleId;
+        endpoint.agentRoleFile = saved.agentRoleFile;
+        touch();
+      }
+      throw error;
+    }
   }
 
   function renameGatewayConfig(id: string, rawName: unknown): { ok: boolean; name: string; message?: string } {
@@ -1128,6 +1176,11 @@ export const useGatewayStore = defineStore("gateway", () => {
     selectGateway,
     prepareRoleConnection,
     discardEmptyRoleConnections,
+    prepareMessageEndpoint,
+    isSavedGateway,
+    isGatewayDirty,
+    discardMessageEndpointDraft,
+    associateMessageEndpoint,
     addGateway,
     renameGatewayConfig,
     removeGateway,

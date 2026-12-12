@@ -5,6 +5,7 @@ import path from "node:path";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ManagerConfigRepository } from "./configRepository.js";
+import { localPersonaRuntimeForDelivery } from "./localPersonaOwner.js";
 import {
   DEFAULT_RECENT_MESSAGE_LIMIT,
   gatewayRuntimeAdapterTypes,
@@ -20,6 +21,32 @@ function writeJson(filePath: string, value: unknown): void {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   fs.writeFileSync(filePath, JSON.stringify(value, null, 2), "utf8");
 }
+
+test("a saved message endpoint can link to an existing role without replacing its primary connection", () => {
+  const rootDir = makeTempRoot();
+  try {
+    const repo = new ManagerConfigRepository({ rootDir, managerPort: 31_337 });
+    writeJson(repo.adapterConfigPath("primary"), { id: "primary", configName: "primary", gatewayPort: 23001,
+      agentRoleId: "LocalRole", roleConnection: true, messageAdapters: ["rolePanel"] });
+    const initial = repo.readConfig();
+    initial.gateways.push({ id: "wecom-endpoint", configName: "wecom-endpoint", gatewayPort: 23002,
+      messageServiceConnection: true, messageAdapters: ["wecom"], wecomBotId: "fixture-bot", wecomBotSecret: "fixture-secret" });
+    repo.writeConfig(initial, { configName: "wecom-endpoint", previousId: "wecom-endpoint" });
+    const saved = repo.readConfig();
+    const standalone = saved.gateways.find(route => route.id === "wecom-endpoint")!;
+    assert.equal(Boolean(standalone.agentRoleId), false);
+    assert.throws(() => localPersonaRuntimeForDelivery([{ definition: standalone }], "Rabi", standalone.id, () => "Rabi"), /not bound/);
+    standalone.agentRoleId = "LocalRole";
+    standalone.agentRoleFile = "persona.md";
+    repo.writeConfig(saved, { configName: "wecom-endpoint", previousId: "wecom-endpoint" });
+    const entries = repo.readConfig().gateways.map(definition => ({ definition }));
+    const roleOf = (definition: GatewayDefinition) => definition.agentRoleId || '';
+    assert.equal(localPersonaRuntimeForDelivery(entries, "LocalRole", "", roleOf).definition.id, "primary");
+    const linked = localPersonaRuntimeForDelivery(entries, "LocalRole", "wecom-endpoint", roleOf).definition;
+    assert.deepEqual([linked.id, linked.messageAdapters, linked.wecomBotId, linked.wecomBotSecret, linked.messageServiceConnection],
+      ["wecom-endpoint", ["wecom"], "fixture-bot", "fixture-secret", true]);
+  } finally { fs.rmSync(rootDir, { recursive: true, force: true }); }
+});
 
 test("scoped Route saves preserve unrelated legacy delivery rules without validating or rewriting them", () => {
   const rootDir = makeTempRoot();
