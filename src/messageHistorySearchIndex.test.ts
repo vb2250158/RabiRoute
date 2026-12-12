@@ -348,8 +348,17 @@ test("an external catalog edit cannot borrow an earlier owner's append proof", t
   refreshMessageHistoryIndex(f.directory, f.index);
   const result = probeMessageHistoryIndex(f.directory, { limit: 10 }, f.index, { proof,
     ownerTarget: { stamp: commit.stamp, records: commit.records, layoutVersion: proof.layoutVersion, catalogStamp: commit.catalogStamp } });
-  assert.equal(result.ready, false); if (!result.ready) assert.equal(result.diagnostic, "owner_target_stale");
-  assert.equal(probeMessageHistoryIndex(f.directory, { limit: 10 }, f.index).ready, true);
+  assert.equal(result.ready, false);
+  if (result.ready) return;
+  assert.equal(result.diagnostic, "owner_target_stale");
+  assert.ok(result.externalTarget);
+  assert.equal(probeMessageHistoryIndex(f.directory, { limit: 10 }, f.index, { target: result.externalTarget }).ready, true);
+
+  fs.writeFileSync(catalog, JSON.stringify({ ...JSON.parse(fs.readFileSync(catalog, "utf8")), revisionTag: "external-changed-again" }));
+  refreshMessageHistoryIndex(f.directory, f.index);
+  const later = probeMessageHistoryIndex(f.directory, { limit: 10 }, f.index, { proof, target: result.target });
+  assert.equal(later.ready, false);
+  if (!later.ready) assert.equal(later.externalTarget, undefined, "A newer publication cannot replace this request's observation");
 });
 
 test("a frozen owner catalog survives a transient replacement only inside a proven commit window", t => {

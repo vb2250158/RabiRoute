@@ -10211,6 +10211,7 @@ createPluginCatalogOperations: () => createPluginCatalogOperations({
           }
         },
         webModules: {
+          catalogSnapshot: () => webPluginModules.catalogSnapshot(),
           list: async (webRelease, invocation) => {
             invocation?.assertCurrent(); const value = await managerWebPatches.modules(webPluginModules.list(), webRelease);
             invocation?.assertCurrent(); return value;

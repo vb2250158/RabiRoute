@@ -36,7 +36,7 @@ function requiredCapabilities(value: JsonRecord): readonly string[] | undefined 
   return capabilities;
 }
 
-function activeWebPlugins(catalog: WebPluginCatalog): ReadonlyMap<string, WebPluginCatalogPlugin> {
+export function activeWebPlugins(catalog: WebPluginCatalog): ReadonlyMap<string, WebPluginCatalogPlugin> {
   const plugins = new Map<string, WebPluginCatalogPlugin>();
   const ambiguousInstances = new Set<string>();
   for (const plugin of catalog.plugins) {

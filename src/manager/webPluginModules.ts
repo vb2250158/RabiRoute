@@ -111,8 +111,14 @@ export function retainedWebPackageCatalog(options: Readonly<{
   };
 }
 
+export type WebPluginModuleCatalogSnapshot = Readonly<{
+  generation: string;
+  revision: Readonly<{ plugins: number; contributions: number }>;
+}>;
+
 export class WebPluginModuleRegistry {
   private current = new Map<string, ResolvedWebPluginModule>();
+  private snapshot?: WebPluginModuleCatalogSnapshot;
   private readonly retained = new Map<string, ResolvedWebPluginModule>();
   private readonly retainedKeysByModule = new Map<string, string[]>();
   private packageCatalog?: RetainedWebPackageCatalog;
@@ -169,6 +175,10 @@ export class WebPluginModuleRegistry {
         .sort((left, right) => left.id.localeCompare(right.id))
         .map(({ rootPath: _rootPath, sourceRoot: _sourceRoot, contentTypes: _contentTypes, ...module }) => Object.freeze(module))
     );
+  }
+
+  catalogSnapshot(): WebPluginModuleCatalogSnapshot | undefined {
+    return this.snapshot;
   }
 
   update(loaded: LoadedPluginProfile, generation: PluginGeneration): void {
@@ -230,7 +240,10 @@ export class WebPluginModuleRegistry {
       next.set(module.id, module);
       this.retain(module);
     }
+    const snapshot = Object.freeze({ generation: generation.id,
+      revision: Object.freeze({ plugins: generation.sequence, contributions: generation.contributions.revision }) });
     this.current = next;
+    this.snapshot = snapshot;
   }
 
   async read(

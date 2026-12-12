@@ -6,6 +6,13 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## 0.15.217 - 2026-12-13
+
+- Message search no longer polls idle indexes. Queries catch up on writes from other processes, and late results from a stopped search owner are discarded after reconnecting.
+- The WebGUI reads the plugin catalog and its modules in parallel on startup. It reuses prefetched modules from the same catalog revision and fetches the current modules after a publication change.
+- Rabi Agent SDK 0.4.46 reads the connection operation directly. If an older Manager rejects the filter, the SDK verifies its identity before reading the general catalog.
+
+
 ## 0.15.216 - 2026-12-13
 
 - Phone requests can briefly wait for an in-progress role-context index refresh. The original authorization is checked after the wait, and a timeout remains retryable.

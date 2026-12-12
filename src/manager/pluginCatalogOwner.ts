@@ -23,7 +23,7 @@ export function createPluginCatalogOwner(context: PluginCatalogApiContext, readO
       let dispatched = false;
       const runtime = context.runtime, render = context.renderCatalog, reconciliation = context.reconciliation, modules = context.webModules;
       const reconcile = reconciliation?.reconcile, diagnostics = reconciliation?.diagnostics, readReadiness = reconciliation?.readiness;
-      const list = modules?.list, read = modules?.read, rootReader = context.root;
+      const list = modules?.list, read = modules?.read, moduleSnapshot = modules?.catalogSnapshot, rootReader = context.root;
       const originalGeneration = runtime.current();
       const management = context.management, listInstances = management?.list, updateInstance = management?.update;
       const packages = management?.packages, importPackage = management?.importPackage, inspectUrl = management?.inspectUrl, importUrl = management?.importUrl, install = management?.install, uninstall = management?.uninstall;
@@ -54,7 +54,8 @@ export function createPluginCatalogOwner(context: PluginCatalogApiContext, readO
           || management?.packages !== packages || management?.importPackage !== importPackage || management?.install !== install || management?.uninstall !== uninstall
           || context.runtime !== runtime || context.renderCatalog !== render || context.reconciliation !== reconciliation
           || context.webModules !== modules || reconciliation?.reconcile !== reconcile || reconciliation?.diagnostics !== diagnostics
-          || reconciliation?.readiness !== readReadiness || modules?.list !== list || modules?.read !== read || context.root !== rootReader || rootReader?.() !== root) {
+          || reconciliation?.readiness !== readReadiness || modules?.list !== list || modules?.read !== read
+          || modules?.catalogSnapshot !== moduleSnapshot || context.root !== rootReader || rootReader?.() !== root) {
           fail(409, "API_PLUGIN_SOURCE_CHANGED", "source");
         }
       };
@@ -123,9 +124,14 @@ export function createPluginCatalogOwner(context: PluginCatalogApiContext, readO
               return { ...json(200, { code: 0, data: status() }), mutationOutcome: "unknown" };
             }
             if (action === "modules.list") {
+              const catalogSnapshot = moduleSnapshot?.call(modules);
               const values = await (list?.call(modules, input.webRelease, invocation) ?? []);
               assertCurrent();
-              return json(200, { code: 0, data: { schemaVersion: 1, modules: values } });
+              const after = runtime.current();
+              const sameCatalog = catalogSnapshot && catalogSnapshot === moduleSnapshot?.call(modules)
+                && catalogSnapshot.generation === after.id && catalogSnapshot.revision.plugins === after.sequence
+                && catalogSnapshot.revision.contributions === after.contributions.revision;
+              return json(200, { code: 0, data: { schemaVersion: 1, modules: values, ...(sameCatalog ? { catalogSnapshot } : {}) } });
             }
             if (action === "modules.read") {
               // The old native route only matched a 64-hex revision; other revisions remain a 404.

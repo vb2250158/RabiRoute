@@ -1,7 +1,7 @@
 import type { GenerationRuntime, PluginGeneration } from "../plugin-kernel/index.js";
 import type { HotPatchInvocation } from "../plugin-kernel/hotPatchProcess.js";
 import type { PluginCatalogInput } from "./pluginCatalogPresentation.js";
-import type { WebPluginModule } from "./webPluginModules.js";
+import type { WebPluginModule, WebPluginModuleCatalogSnapshot } from "./webPluginModules.js";
 
 /** Native asynchronous owners recheck this assertion inside queues and before publication. */
 export type PluginCatalogInvocation = Readonly<{ signal?: AbortSignal; assertCurrent(): void }>;
@@ -27,6 +27,7 @@ export type PluginCatalogApiContext = {
     uninstall?(instanceId: string, expectedRevision: string, invocation: PluginCatalogInvocation): Promise<unknown>;
   };
   webModules?: {
+    catalogSnapshot?(): WebPluginModuleCatalogSnapshot | undefined;
     list(webRelease?: string | null, invocation?: PluginCatalogInvocation): Promise<readonly WebPluginModule[]> | readonly WebPluginModule[];
     read(id: string, rev: string, relativePath: string, invocation?: PluginCatalogInvocation): Promise<Readonly<{ module: WebPluginModule; source: Buffer; path: string; contentType?: string }>>;
   };

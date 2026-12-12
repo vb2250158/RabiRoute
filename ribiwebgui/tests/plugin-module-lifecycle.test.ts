@@ -6,7 +6,8 @@ import { registeredWebCommands } from '../src/pluginCommands';
 import { retainMountedTrustedWebPage } from '../src/pluginPages';
 import { installWebRuntime } from '../src/webRuntime';
 register(new URL('./fixtures/web-module-lifecycle-loader.mjs', import.meta.url));
-const {refreshWebPluginModules: refresh, disposeWebPluginModules: dispose, webPluginModulesPending: pending} = await import('../src/pluginModules');
+const {refreshWebPluginModules: refresh, disposeWebPluginModules: dispose, webPluginModulesPending: pending,
+  prefetchWebPluginModuleCatalog: prefetch} = await import('../src/pluginModules');
 type Api = {instanceIds: readonly string[];forInstance(id:string):{registerCommand(input:unknown):()=>void;registerPage(input:unknown):()=>void}};
 type Activate = (id:string, revision:string, api:Api)=>unknown;
 function gate() { let release!:()=>void;const promise=new Promise<void>(resolve=>release=resolve);return {promise,release}; }
@@ -21,6 +22,18 @@ async function fixture(run:(f:{catalog:ReturnType<typeof descriptor>[];activate:
   globalThis.fetch=async(input)=>{assert.ok(String(input).startsWith('/api/plugins/modules'));f.reads++;return new Response(JSON.stringify({code:0,data:{modules:f.catalog}}),{status:200});};
   try {await run(f);} finally {await dispose();globalThis.fetch=previousFetch;delete globals.__webModuleLifecycleTest;assert.deepEqual(keys(),[]);}
 }
+
+test('prefetch performs only a metadata read and cannot survive owner revocation',async()=>fixture(async f=>{
+  f.activate=(_id,_rev,api)=>command(api,api.instanceIds[0]!);
+  f.catalog=[descriptor('old')];
+  const beforeRevocation=await prefetch(new AbortController().signal);
+  assert.deepEqual(keys(),[]);
+  await dispose();
+  f.catalog=[descriptor('current')];
+  await refresh({prefetched:beforeRevocation});
+  assert.deepEqual(keys(),['lifecycle.current']);
+  assert.equal(f.reads,2);
+}));
 
 test('background catalog intents do not join hung activation; default refresh still awaits its original work',async()=>fixture(async f=>{
   const a=gate();let entered=false,finished=false;

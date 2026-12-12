@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { setImmediate } from "node:timers/promises";
@@ -7,6 +10,9 @@ import { managerMessageIndexWorkerPool, managerMessageSearchWorkerPool, ManagerR
 import type { ManagerReadWorkerTask } from "./managerReadWorkerTasks.js";
 import { installDataMutationAuditSink, type RecordedDataMutationAudit } from "../observability/dataMutationAudit.js";
 import { publishMessageHistoryChange } from "../messageHistoryChanges.js";
+import { appendMessageContextToDir, messageContextArchiveIndexPath, messageContextCurrentPath } from "../messageContextStore.js";
+import { probeMessageHistoryIndex, refreshMessageHistoryIndex } from "../messageHistorySearchIndex.js";
+import { messageHistoryAppendProof } from "../messageHistorySourceVersion.js";
 
 test('browsing cursor conflicts cross the worker boundary without rebuilding a healthy index', async t => {
   stopMessageHistorySearch(); t.after(stopMessageHistorySearch);
@@ -130,7 +136,7 @@ test("a target that does not become visible stops waiting within the source barr
   assert.ok(calls > 1);
 });
 
-test("periodic reconciliation wakes a known role even if no commit notification arrives", async t => {
+test("completed searches leave known roles idle while an owner commit still wakes its index", async t => {
   stopMessageHistorySearch(); t.after(stopMessageHistorySearch);
   t.mock.timers.enable({ apis: ["setInterval"] });
   let builds = 0;
@@ -138,10 +144,69 @@ test("periodic reconciliation wakes a known role even if no commit notification 
   t.mock.method(managerMessageSearchWorkerPool, "run", async () => ({ ready: true, result: { entries: [],
     coverage: { indexVersion: "index", sourceVersion: "source", indexedAt: "now", sourceSnapshotIndexed: true },
     metrics: { strategy: "ordered", candidates: 0, elapsedMs: 1 } } }));
-  await queryMessageHistory("synthetic-missed-notification", { limit: 10 }, { signal: new AbortController().signal });
+  const role = "synthetic-completed-search";
+  await queryMessageHistory(role, { limit: 10 }, { signal: new AbortController().signal });
   assert.equal(builds, 0);
-  t.mock.timers.tick(60_000); await setImmediate(); assert.equal(builds, 1);
+  t.mock.timers.tick(180_000); await setImmediate(); assert.equal(builds, 0);
+  publishMessageHistoryChange(role); await setImmediate(); assert.equal(builds, 1);
   stopMessageHistorySearch(); t.mock.timers.tick(120_000); await setImmediate(); assert.equal(builds, 1);
+});
+
+test("a separate writer is recovered by the next search using real source and index files", async t => {
+  stopMessageHistorySearch();
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "message-search-external-writer-"));
+  const role = path.join(root, "role");
+  const indexPath = path.join(root, "search.sqlite");
+  t.after(() => {
+    stopMessageHistorySearch();
+    assert.equal(path.dirname(root), path.resolve(os.tmpdir()));
+    assert.ok(path.basename(root).startsWith("message-search-external-writer-"));
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  const item = { id: "own", adapter: "synthetic", channel: "synthetic", kind: "group", direction: "inbound" as const, status: "accepted" as const,
+    sender: "Sender", target: "Room", messageId: "initial", conversationKey: "room", time: 1000, text: "own commit" };
+  const catalog = messageContextArchiveIndexPath(role);
+  fs.mkdirSync(path.dirname(catalog), { recursive: true });
+  fs.writeFileSync(catalog, JSON.stringify({ schemaVersion: 1, nextSequence: 1, archives: [], legacyImportedAt: new Date().toISOString() }));
+  appendMessageContextToDir(role, item, { archiveCheck: false });
+  assert.ok(messageHistoryAppendProof(role)?.commits.length);
+  refreshMessageHistoryIndex(role, indexPath);
+  let builds = 0;
+  t.mock.method(managerMessageIndexWorkerPool, "run", async (task: ManagerReadWorkerTask) => {
+    assert.equal(task.type, "message_history_index");
+    builds++;
+    return refreshMessageHistoryIndex(task.roleDir, task.indexPath);
+  });
+  t.mock.method(managerMessageSearchWorkerPool, "run", async (task: ManagerReadWorkerTask) => {
+    assert.equal(task.type, "message_history_search");
+    return probeMessageHistoryIndex(task.roleDir, task.query, task.indexPath,
+      { target: task.target, proof: task.proof, ownerTarget: task.ownerTarget, visibilityDeadlineAt: task.visibilityDeadlineAt });
+  });
+  const search = (query?: string) => queryMessageHistory(role, { limit: 10, query },
+    { signal: AbortSignal.timeout(15_000), deadlineAt: performance.now() + 15_000, indexPath });
+  assert.equal((await search()).entries.length, 1);
+  const external = { ...item, schemaVersion: 1, id: "external", messageId: "external", sequence: 2, time: 1001,
+    recordedAt: new Date(1_001_000).toISOString(), text: "external source needle" };
+  const appendFromAnotherProcess = (record: typeof external) => {
+    const writer = spawnSync(process.execPath, ["-e", "const fs=require('node:fs'); fs.appendFileSync(process.argv[1],fs.readFileSync(0));",
+      messageContextCurrentPath(role)], { input: JSON.stringify(record) + "\n", encoding: "utf8" });
+    assert.equal(writer.status, 0, writer.stderr);
+  };
+  appendFromAnotherProcess(external);
+  await setImmediate();
+  assert.equal(builds, 0, "External writes do not trigger an idle reconcile job");
+  const result = await search("external source needle");
+  assert.deepEqual(result.entries.map(row => row.id), ["external"]);
+  assert.equal(builds, 1);
+  stopMessageHistorySearch();
+  appendFromAnotherProcess({ ...external, id: "external-after-stop", messageId: "external-after-stop",
+    sequence: 3, time: 1002, recordedAt: new Date(1_002_000).toISOString(), text: "offline append needle" });
+  publishMessageHistoryChange(role);
+  await setImmediate();
+  assert.equal(builds, 1, "The previous subscription does not handle notifications after stop");
+  const afterReconnect = await search("needle");
+  assert.deepEqual(afterReconnect.entries.map(row => row.id).sort(), ["external", "external-after-stop"]);
+  assert.equal(builds, 2, "The new subscription recovers exactly one missed append pass");
 });
 
 function holdIndexTasks(t: test.TestContext) {
@@ -186,40 +251,26 @@ test("a queued index pass absorbs writes before it starts and repeats for writes
   assert.equal(jobs.length, 3);
 });
 
-test("periodic reconciliation admits one role at a time and lets source changes advance independently", async t => {
+test("owner events wake only the matching known roles", async t => {
   const jobs = holdIndexTasks(t);
   t.mock.timers.enable({ apis: ["setInterval"] });
   t.mock.method(managerMessageSearchWorkerPool, "run", async () => emptyProbe);
-  const roles = ["first", "second", "third", "new"].map(role => path.resolve(`synthetic-reconcile-${role}`));
+  const roles = ["first", "second", "third", "new"].map(role => path.resolve(`synthetic-notification-${role}`));
   for (const role of roles.slice(0, 3)) await searchFixtureRole(role);
-  t.mock.timers.tick(60_000);
-  assert.deepEqual(jobs.map(job => job.directory), [roles[0]]);
-
-  await searchFixtureRole(roles[3]);
-  t.mock.timers.tick(60_000);
-  assert.equal(jobs.length, 1);
+  t.mock.timers.tick(180_000);
+  assert.equal(jobs.length, 0);
+  publishMessageHistoryChange(roles[3]);
+  assert.equal(jobs.length, 0);
   publishMessageHistoryChange(roles[1]);
-  assert.deepEqual(jobs.map(job => job.directory), roles.slice(0, 2));
-  jobs[1].finish();
+  publishMessageHistoryChange(roles[2]);
+  assert.deepEqual(jobs.map(job => job.directory), roles.slice(1, 3));
+  for (const job of jobs) job.finish();
   await setImmediate();
-  jobs[0].finish();
-  await setImmediate();
-  assert.deepEqual(jobs.map(job => job.directory), roles.slice(0, 3));
-  jobs[2].finish();
-  await setImmediate();
-
-  const nextRoundStart = jobs.length;
-  t.mock.timers.tick(60_000);
-  assert.equal(jobs[nextRoundStart].directory, roles[0]);
-  for (let i = 0; i < roles.length; i++) {
-    const job = jobs[nextRoundStart + i];
-    assert.equal(job?.directory, roles[i]);
-    job.finish();
-    await setImmediate();
-  }
+  t.mock.timers.tick(180_000);
+  assert.equal(jobs.length, 2);
 });
 
-test("stopping reconciliation drops remaining roles and allows a restarted service to reconcile", async t => {
+test("stopping the service drops pending changes and a restarted service receives its own events", async t => {
   const jobs = holdIndexTasks(t);
   t.mock.timers.enable({ apis: ["setInterval"] });
   t.mock.method(managerMessageSearchWorkerPool, "run", async () => emptyProbe);
@@ -227,7 +278,7 @@ test("stopping reconciliation drops remaining roles and allows a restarted servi
   const next = path.resolve("synthetic-reconcile-stop-next");
   await searchFixtureRole(first);
   await searchFixtureRole(next);
-  t.mock.timers.tick(60_000);
+  publishMessageHistoryChange(first);
   assert.deepEqual(jobs.map(job => job.directory), [first]);
   jobs[0].start();
   publishMessageHistoryChange(first);
@@ -238,21 +289,45 @@ test("stopping reconciliation drops remaining roles and allows a restarted servi
   jobs[0].finish();
   await setImmediate();
   assert.equal(jobs.length, 1);
-  t.mock.timers.tick(60_000);
+  publishMessageHistoryChange(first);
+  assert.equal(jobs.length, 1);
+  publishMessageHistoryChange(next);
   assert.deepEqual(jobs.map(job => job.directory), [first, next]);
+});
+
+test("a stopped service does not publish a late search result after the same role reconnects", async t => {
+  stopMessageHistorySearch(); t.after(stopMessageHistorySearch);
+  let releaseOld!: () => void;
+  const oldProbe = new Promise<typeof emptyProbe>(resolve => { releaseOld = () => resolve(emptyProbe); });
+  let probes = 0;
+  t.mock.method(managerMessageSearchWorkerPool, "run", async () => ++probes === 1 ? oldProbe : emptyProbe);
+  const role = path.resolve("synthetic-reconnected-search");
+  const beforeRestart = searchFixtureRole(role);
+  const stopped = assert.rejects(beforeRestart, /SEARCH_BUSY: search service stopped/);
+  assert.equal(probes, 1);
+  stopMessageHistorySearch();
+  const afterRestart = searchFixtureRole(role);
+  releaseOld();
+  await afterRestart;
+  await stopped;
+  assert.equal(probes, 2);
 });
 
 test("the visibility stage cannot reset the original request deadline", async t => {
   stopMessageHistorySearch(); t.after(stopMessageHistorySearch);
+  let now = 0;
+  const budgets: number[] = [];
+  t.mock.method(performance, "now", () => now);
   t.mock.method(managerMessageIndexWorkerPool, "run", async () => ({}));
-  t.mock.method(managerMessageSearchWorkerPool, "run", async () => {
-    await new Promise(resolve => setTimeout(resolve, 20));
+  t.mock.method(managerMessageSearchWorkerPool, "run", async (_task: ManagerReadWorkerTask, options: { timeoutMs: number }) => {
+    budgets.push(options.timeoutMs);
+    now += 20;
     return { ready: false, reason: "MESSAGE_HISTORY_INDEX_LAGGING", target: { guards: { current: "target" } } };
   });
-  const began = performance.now();
   await assert.rejects(queryMessageHistory("synthetic-shared-deadline", { limit: 10 },
-    { signal: new AbortController().signal, deadlineAt: began + 80 }), /LAGGING|DEADLINE/);
-  assert.ok(performance.now() - began < 180);
+    { signal: new AbortController().signal, deadlineAt: 80 }), /LAGGING|DEADLINE/);
+  assert.deepEqual(budgets, [80, 60, 40, 20]);
+  assert.equal(now, 80);
 });
 
 test("query traces correlate request stages without recording search text or message bodies", async t => {

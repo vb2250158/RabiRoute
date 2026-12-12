@@ -67,6 +67,7 @@ export function createManagerClient(options: {
   endpointSession: { ensure(options?: { diagnostic?: boolean; forceDiscovery?: boolean }): Promise<LocalManagerEndpoint> };
 } | {
   managerUrl?: string; credential?: string; agentType?: string; sessionId?: string; timeoutMs?: number; fetchImpl?: typeof fetch;
+  discoveryOperationId?: string;
   callHistory?: { source: string; directory?: string; targetKey?: string };
   configPath?: string; config?: { managerUrl: string; nodeCredential?: string; managerGuid?: string; [key: string]: unknown };
   discover?: (...args: unknown[]) => Promise<unknown>;
