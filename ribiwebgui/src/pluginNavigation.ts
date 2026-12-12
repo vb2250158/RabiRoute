@@ -46,10 +46,11 @@ type JsonRecord = Record<string, unknown>;
 const renderedSlots = new Set(["route-primary", "persona-secondary", "utility", "footer"]);
 export const roleServicesTitle = "角色服务";
 export const roleServicesTabs = [
-  { routeId: "route.overview", title: "角色列表", icon: "mdi-view-dashboard-outline" },
-  { routeId: "global.voice-assistant", title: "语音助手", icon: "mdi-microphone-message" }
+  { id: "roles", routeId: "route.overview", title: "角色列表", icon: "mdi-view-dashboard-outline" },
+  { id: "chat", routeId: "route.overview", title: "聊天", icon: "mdi-message-text-outline" },
+  { id: "voice", routeId: "global.voice-assistant", title: "语音助手", icon: "mdi-microphone-message" }
 ] as const;
-const [roleList, voiceAssistant] = roleServicesTabs;
+const [roleList, , voiceAssistant] = roleServicesTabs;
 const interconnectionRoutes = new Set<WebPageRouteId>([
   roleList.routeId, voiceAssistant.routeId, "global.video", "role.agent-sessions", "role.message-history",
   "global.lan-agents", "global.device-link", "global.model-services"

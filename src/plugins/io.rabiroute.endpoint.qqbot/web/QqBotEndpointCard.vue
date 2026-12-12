@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, ref, watch } from "vue";
 import { browserUuid } from "../../../../ribiwebgui/src/browserUuid";
+import { managerEventSource } from "../../../../ribiwebgui/src/managerApi";
 import { useGatewayStore } from "../../../../ribiwebgui/src/stores/gatewayStore";
 import type { MessageEndpointCardContext } from "../../../../ribiwebgui/src/messageEndpoints/messageEndpointCardContext";
 import type { AccountSnapshot } from "../src/accounts";
@@ -56,24 +57,28 @@ async function startScan(): Promise<void> {
   error.value = "";
   const path = "/api/message/qqbot/qr/" + encodeURIComponent(browserUuid());
   let active = true;
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let source: EventSource | undefined;
+  const receiptRead = new AbortController();
   let headers: Record<string, string> | undefined;
   const remove = () => {
     if (headers) void fetch(path, { method: "DELETE", headers }).catch(() => undefined);
   };
   cancelQr = () => {
     active = false;
-    clearTimeout(timer);
+    source?.close();
+    receiptRead.abort();
     remove();
   };
   function render(result: QrStatus): void {
     if (!active || gateway.value?.id !== routeId) return;
     if (result.state === "failed" || result.state === "cancelled") {
+      source?.close();
       qrImage.value = "";
       error.value = result.message || "扫码未完成，请重试。";
       return;
     }
     if (result.state === "ready") {
+      source?.close();
       const account = result.accounts?.[0];
       if (!account) {
         qrImage.value = "";
@@ -86,17 +91,18 @@ async function startScan(): Promise<void> {
       return;
     }
     qrImage.value = result.qrCodeDataUrl || "";
-    timer = setTimeout(() => void poll(), 1500);
   }
   function report(cause: unknown): void {
     if (!active) return;
     qrImage.value = "";
     error.value = cause instanceof Error ? cause.message : "无法开始 QQ 扫码。";
   }
-  async function poll(): Promise<void> {
+  async function recoverReceipt(): Promise<void> {
     if (!active) return;
     try {
-      render(await responseData<QrStatus>(await fetch(path, { headers })));
+      const result = await responseData<QrStatus>(await fetch(path, { headers, signal: receiptRead.signal }));
+      if (result.state === "waiting") throw new Error("扫码状态连接已断开，请重新获取二维码。");
+      render(result);
     } catch (cause) {
       report(cause);
     }
@@ -110,8 +116,24 @@ async function startScan(): Promise<void> {
       "x-rabiroute-expected-application-generation-id": identity.applicationGenerationId,
       "x-rabiroute-expected-manager-instance-id": identity.managerInstanceId };
     const result = await responseData<QrStatus>(await fetch(path, { method: "POST", headers }));
-    if (active) render(result);
-    else remove();
+    if (!active) { remove(); return; }
+    render(result);
+    if (result.state !== "waiting") return;
+    const query = new URLSearchParams({
+      applicationGenerationId: identity.applicationGenerationId,
+      managerInstanceId: identity.managerInstanceId
+    });
+    const stream = source = managerEventSource(path + "/events?" + query);
+    stream.addEventListener("qr_status", ({ data }: MessageEvent<string>) => {
+      try { render(JSON.parse(data) as QrStatus); }
+      catch (cause) { stream.close(); report(cause); }
+    });
+    stream.addEventListener("error", () => {
+      if (!active || source !== stream || stream.readyState !== stream.CLOSED) return;
+      source = undefined;
+      stream.close();
+      void recoverReceipt();
+    });
   } catch (cause) {
     report(cause);
   }

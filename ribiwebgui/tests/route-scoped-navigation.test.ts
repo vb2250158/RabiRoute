@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { isRoleServicesChatPath, roleServicesChatPath } from "../src/roleServicesNavigation";
 import {
   routeKeyFromWebguiHash,
   routeScopedAdaptersPath,
@@ -15,6 +16,17 @@ import {
   routeScopedSpeechPath
 } from "../src/routeScopedNavigation";
 import { lanWebguiRedirectUrl } from "../src/webguiLanRedirect";
+
+test("role-services chat uses a distinct path under both overview entry points", () => {
+  for (const routeKey of ["", "main route"]) {
+    const overview = routeScopedOverviewPath(routeKey);
+    const chat = roleServicesChatPath(overview);
+    assert.equal(chat, overview + "/chat");
+    assert.equal(isRoleServicesChatPath(chat), true);
+    assert.equal(isRoleServicesChatPath(overview), false);
+    assert.equal(routeKeyFromWebguiHash(`#${chat}?role=Example&device=peer`), routeKey);
+  }
+});
 
 test("builds Route-scoped overview and knowledge paths from a config name", () => {
   assert.equal(routeScopedOverviewPath("main route"), "/routes/main%20route/overview");

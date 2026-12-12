@@ -9,6 +9,8 @@ import { adapterRuntimeKey, adapterErrorsFor, applyAdapterDefaults, gatewayAdapt
 import MessageEndpointDependencyPanel from "../../../../../ribiwebgui/src/messageEndpoints/MessageEndpointDependencyPanel.vue";
 import { isNapcatPortSetting, publishedNapcatWsUrl } from "../../../../../ribiwebgui/src/napcatRuntimeEndpoint";
 import { getTimeoutMs } from "../../../../../ribiwebgui/src/timeoutSettingsClient";
+import { managerEventSource } from "../../../../../ribiwebgui/src/managerApi";
+import { previewAccessDenied } from "../../../../../ribiwebgui/src/readPreviewCache";
 import { napcatLoginErrorMessage } from "../napcatLoginPresentation";
 
 const store = useGatewayStore();
@@ -58,7 +60,7 @@ type NapcatLoginUiState = {
     newDevicePullQrCodeSig: string;
     qrCodeDataUrl: string;
     bytesToken: string;
-    status: "loading" | "waiting" | "scanned" | "confirmed" | "error";
+    status: "loading" | "waiting" | "scanned" | "confirmed" | "login-unconfirmed" | "error";
   } | null;
 };
 
@@ -127,18 +129,27 @@ const managingNapcatLogin = ref<Record<string, boolean>>({});
 
 const napcatLoginPanels = ref<Record<string, NapcatLoginUiState>>({});
 
-let napcatPanelPollTimer = 0;
-
 let napcatPanelDisposed = false;
-let napcatPanelRequest: AbortController | undefined;
+const napcatPanelRequests = new Map<string, { routeId: string; controller: AbortController }>();
+const napcatPanelReadbacks = new Set<string>();
+
+function cancelNapcatPanelReads(instanceId?: string, routeId?: string) {
+  for (const [id, request] of napcatPanelRequests) {
+    if ((instanceId && id !== instanceId) || (routeId && request.routeId !== routeId)) continue;
+    request.controller.abort();
+    napcatPanelRequests.delete(id);
+    napcatPanelReadbacks.delete(id);
+    const panel = napcatLoginPanels.value[id];
+    if (panel) panel.loading = false;
+  }
+}
+
+const napcatPageHidden = () => typeof document !== "undefined" && document.hidden;
 
 onBeforeUnmount(() => {
   napcatPanelDisposed = true;
-  napcatPanelRequest?.abort();
-  window.clearTimeout(napcatPanelPollTimer);
+  cancelNapcatPanelReads();
 });
-
-const napcatNewDevicePollTimers = new Map<string, number>();
 
 const adoptingNapcatOwner = ref<Record<string, boolean>>({});
 
@@ -840,51 +851,6 @@ async function applyNapcatScanHealth(payload: unknown): Promise<void> {
   napcatHealthPausedAfterFix.value = nextPaused;
 }
 
-function napcatHealthUserId(body: Record<string, any>): string {
-  return String(body.http?.userId || body.loginInfo?.userId || body.webui?.loginInfo?.userId || "");
-}
-
-function napcatHealthShowsExpectedLogin(instance: NapCatInstance, body: Record<string, any> | undefined): boolean {
-  if (!body) return false;
-  const qqLoggedIn = Boolean(
-    body.http?.ok
-    || body.http?.online === true
-    || (body.loginInfo?.source !== "webui" && body.loginInfo?.online === true)
-    || (body.loginInfo?.source === "webui" && body.loginInfo?.online === true)
-    || body.webui?.loginInfo?.online === true
-  );
-  if (!qqLoggedIn) return false;
-  const expected = napcatExpectedUserId(instance);
-  const actual = napcatHealthUserId(body);
-  return !expected || !actual || expected === actual;
-}
-
-function scheduleNapcatLoginRecheck(instance: NapCatInstance): void {
-  for (const delay of [8000, 20000, 45000]) {
-    window.setTimeout(async () => {
-      const target = resolveConfiguredNapcatInstance(instance);
-      try {
-        const health = await runNapcatInstanceHealth(target);
-        napcatInstanceHealthResult.value = {
-          ...napcatInstanceHealthResult.value,
-          [target.id]: health
-        };
-        if (napcatHealthShowsExpectedLogin(target, health)) {
-          napcatLaunchResult.value = {
-            ...napcatLaunchResult.value,
-            [target.id]: {
-              ok: true,
-              message: "QQ 已登录，NapCat 已进入可用状态。"
-            }
-          };
-        }
-      } catch {
-        // The visible health panel already keeps the latest explicit check result.
-      }
-    }, delay);
-  }
-}
-
 function napcatLoginUi(instance: NapCatInstance): NapcatLoginUiState {
   const existing = napcatLoginPanels.value[instance.id];
   if (existing) return existing;
@@ -913,14 +879,18 @@ function napcatQuickLoginOptions(instance: NapCatInstance): Array<{ title: strin
   }));
 }
 
-async function loadNapcatLoginPanel(instance: NapCatInstance): Promise<void> {
+async function loadNapcatLoginPanel(instance: NapCatInstance, readback = false): Promise<void> {
   const target = resolveConfiguredNapcatInstance(instance);
   const ui = napcatLoginUi(target);
   const gatewayId = gateway.value?.id;
-  if (ui.loading || napcatPanelDisposed) return;
+  if (!gatewayId || napcatPanelDisposed || !panelActive.value || napcatPageHidden()) return;
+  if (napcatPanelRequests.has(target.id)) {
+    if (readback) napcatPanelReadbacks.add(target.id);
+    return;
+  }
   ui.loading = true;
   const request = new AbortController();
-  napcatPanelRequest = request;
+  napcatPanelRequests.set(target.id, { routeId: gatewayId, controller: request });
   const deadline = AbortSignal.timeout(getTimeoutMs("webgui.plugins.read", 15000));
   try {
     const response = await fetch("/api/message/napcat-login-panel", {
@@ -929,9 +899,17 @@ async function loadNapcatLoginPanel(instance: NapCatInstance): Promise<void> {
       signal: AbortSignal.any([request.signal, deadline]),
       body: JSON.stringify({ gatewayId, instanceId: target.id })
     });
+    if (gateway.value?.id !== gatewayId || napcatPanelDisposed || request.signal.aborted) return;
+    if (previewAccessDenied(response.status)) {
+      napcatPanelReadbacks.delete(target.id);
+      ui.panel = null;
+      ui.password = "";
+      ui.captcha = null;
+      cancelNapcatNewDevice(target);
+    }
     const body = await response.json() as NapcatLoginPanelData;
     if (!response.ok || body.ok === false) throw new Error(body.message || "NapCat 登录控制加载失败。");
-    if (gateway.value?.id !== gatewayId || napcatPanelDisposed || request.signal.aborted) return;
+    if (gateway.value?.id !== gatewayId || request.signal.aborted) return;
     ui.panel = body;
     ui.error = body.loggedIn ? "" : napcatLoginErrorMessage(body.loginError);
     if (body.health) napcatInstanceHealthResult.value = { ...napcatInstanceHealthResult.value, [target.id]: body.health };
@@ -951,13 +929,12 @@ async function loadNapcatLoginPanel(instance: NapCatInstance): Promise<void> {
     }
   } catch (error) {
     if (gateway.value?.id !== gatewayId || napcatPanelDisposed || request.signal.aborted) return;
-    ui.error = deadline.aborted ? "读取 QQ 登录状态超时，正在继续检查；你可以关闭窗口稍后查看。" : userFacingError(error);
+    ui.error = deadline.aborted ? "读取 QQ 登录状态超时，请稍后刷新状态。" : userFacingError(error);
   } finally {
-    ui.loading = false;
-    if (napcatPanelRequest === request) napcatPanelRequest = undefined;
-    if (!napcatPanelDisposed && !request.signal.aborted && gateway.value?.id === gatewayId && ui.visible) {
-      window.clearTimeout(napcatPanelPollTimer);
-      napcatPanelPollTimer = window.setTimeout(() => { void loadNapcatLoginPanel(target); }, 3000);
+    if (napcatPanelRequests.get(target.id)?.controller === request) {
+      napcatPanelRequests.delete(target.id);
+      ui.loading = false;
+      if (napcatPanelReadbacks.delete(target.id) && ui.visible) void loadNapcatLoginPanel(target);
     }
   }
 }
@@ -966,22 +943,12 @@ async function postNapcatLoginAction(instance: NapCatInstance, payload: Record<s
   const response = await fetch("/api/message/napcat-login-action", {
     method: "POST",
     headers: { "content-type": "application/json" },
+    signal: AbortSignal.timeout(getTimeoutMs("webgui.plugins.read", 15000)),
     body: JSON.stringify({ gatewayId: gateway.value?.id, instanceId: instance.id, ...payload })
   });
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok || body.ok === false) throw new Error(body.message || "NapCat 登录请求失败。");
+  const body = await response.json().catch(() => undefined);
+  if (!response.ok || body?.ok !== true) throw new Error(body?.message || "NapCat 未返回登录结果，请检查当前状态。");
   return body;
-}
-
-function scheduleNapcatPanelRefresh(instance: NapCatInstance): void {
-  for (const delay of [1500, 5000, 10000]) {
-    window.setTimeout(() => {
-      const ui = napcatLoginUi(instance);
-      if (!ui.visible) return;
-      void loadNapcatLoginPanel(resolveConfiguredNapcatInstance(instance));
-    }, delay);
-  }
-  scheduleNapcatLoginRecheck(instance);
 }
 
 async function submitNapcatQuickLogin(instance: NapCatInstance): Promise<void> {
@@ -995,7 +962,7 @@ async function submitNapcatQuickLogin(instance: NapCatInstance): Promise<void> {
   try {
     const result = await postNapcatLoginAction(instance, { action: "quick-login", userId: ui.quickUserId });
     ui.message = result.message || "已提交快速登录请求。";
-    scheduleNapcatPanelRefresh(instance);
+    await loadNapcatLoginPanel(instance, true);
   } catch (error) {
     ui.error = userFacingError(error);
   } finally {
@@ -1044,7 +1011,7 @@ async function handleNapcatPasswordChallenge(instance: NapCatInstance, result: R
     return;
   }
   ui.message = result.message || "已提交密码登录请求。";
-  scheduleNapcatPanelRefresh(instance);
+  await loadNapcatLoginPanel(instance, true);
 }
 
 async function submitNapcatPasswordLogin(instance: NapCatInstance): Promise<void> {
@@ -1156,52 +1123,55 @@ async function submitNapcatCaptcha(instance: NapCatInstance, ticket: string, ran
 }
 
 function cancelNapcatNewDevice(instance: NapCatInstance): void {
-  const timer = napcatNewDevicePollTimers.get(instance.id);
-  if (timer) window.clearTimeout(timer);
-  napcatNewDevicePollTimers.delete(instance.id);
   const ui = napcatLoginPanels.value[instance.id];
   if (ui) ui.newDevice = null;
 }
 
 async function prepareNapcatNewDeviceQr(instance: NapCatInstance): Promise<void> {
   const ui = napcatLoginUi(instance);
-  if (!ui.newDevice) return;
-  ui.newDevice.status = "loading";
+  const challenge = ui.newDevice;
+  const routeId = gateway.value?.id;
+  if (!challenge || !routeId || challenge.status === "login-unconfirmed") return;
+  challenge.status = "loading";
+  challenge.bytesToken = "";
   try {
     const result = await postNapcatLoginAction(instance, {
       action: "new-device-qr",
       userId: ui.userId,
-      jumpUrl: ui.newDevice.jumpUrl
+      jumpUrl: challenge.jumpUrl
     });
-    if (!ui.newDevice) return;
-    ui.newDevice.qrCodeDataUrl = String(result.data?.qrCodeDataUrl || "");
-    ui.newDevice.bytesToken = String(result.data?.bytes_token || "");
-    if (!ui.newDevice.qrCodeDataUrl || !ui.newDevice.bytesToken) throw new Error("新设备二维码内容不完整，请重试。");
-    ui.newDevice.status = "waiting";
-    scheduleNapcatNewDevicePoll(instance);
+    if (ui.newDevice !== challenge || gateway.value?.id !== routeId || !panelActive.value) return;
+    challenge.qrCodeDataUrl = String(result.data?.qrCodeDataUrl || "");
+    challenge.bytesToken = String(result.data?.bytes_token || "");
+    if (!challenge.qrCodeDataUrl || !challenge.bytesToken) throw new Error("新设备二维码内容不完整，请重试。");
+    challenge.status = "waiting";
   } catch (error) {
-    if (ui.newDevice) ui.newDevice.status = "error";
-    ui.error = userFacingError(error);
+    if (ui.newDevice === challenge && gateway.value?.id === routeId && panelActive.value) {
+      challenge.status = "error";
+      ui.error = userFacingError(error);
+    }
   }
 }
 
-function scheduleNapcatNewDevicePoll(instance: NapCatInstance): void {
-  const current = napcatNewDevicePollTimers.get(instance.id);
-  if (current) window.clearTimeout(current);
-  const timer = window.setTimeout(() => void pollNapcatNewDevice(instance), 2500);
-  napcatNewDevicePollTimers.set(instance.id, timer);
-}
-
-async function pollNapcatNewDevice(instance: NapCatInstance): Promise<void> {
+async function checkNapcatNewDevice(instance: NapCatInstance): Promise<void> {
   const ui = napcatLoginUi(instance);
   const challenge = ui.newDevice;
-  if (!challenge?.bytesToken) return;
+  const routeId = gateway.value?.id;
+  const userId = ui.userId;
+  const password = ui.password;
+  if (!routeId || !challenge?.bytesToken || ["confirmed", "login-unconfirmed"].includes(challenge.status)
+    || ui.busy || !panelActive.value) return;
+  const current = () => !napcatPanelDisposed && gateway.value?.id === routeId && panelActive.value &&
+    ui.newDevice === challenge && ui.userId === userId;
+  ui.busy = true;
+  ui.error = "";
   try {
     const result = await postNapcatLoginAction(instance, {
       action: "new-device-poll",
-      userId: ui.userId,
+      userId,
       bytesToken: challenge.bytesToken
     });
+    if (!current()) return;
     const status = Number(result.data?.uint32_guarantee_status ?? -1);
     if (status === 3) challenge.status = "scanned";
     if (status === 1) {
@@ -1209,18 +1179,22 @@ async function pollNapcatNewDevice(instance: NapCatInstance): Promise<void> {
       const token = String(result.data?.str_nt_succ_token || challenge.newDevicePullQrCodeSig || "");
       const login = await postNapcatLoginAction(instance, {
         action: "new-device-login",
-        userId: ui.userId,
-        password: ui.password,
+        userId,
+        password,
         newDevicePullQrCodeSig: token
       });
+      if (!current()) return;
       cancelNapcatNewDevice(instance);
       await handleNapcatPasswordChallenge(instance, login);
       return;
     }
-    scheduleNapcatNewDevicePoll(instance);
   } catch (error) {
-    if (ui.newDevice) ui.newDevice.status = "error";
-    ui.error = userFacingError(error);
+    if (current()) {
+      challenge.status = challenge.status === "confirmed" ? "login-unconfirmed" : "error";
+      ui.error = userFacingError(error);
+    }
+  } finally {
+    ui.busy = false;
   }
 }
 
@@ -1260,7 +1234,6 @@ async function startNapcatAndManage(instance: NapCatInstance): Promise<void> {
         target = resolveConfiguredNapcatInstance(target);
       }
     }
-    if (body.needsUserAction === true) scheduleNapcatLoginRecheck(target);
     const loginUi = napcatLoginUi(target);
     loginUi.visible = true;
     await loadNapcatLoginPanel(target);
@@ -1660,10 +1633,12 @@ function napcatHealthPayload(instance?: NapCatInstance): Record<string, unknown>
 const endpointProps = defineProps<{ context?: import("../../../../../ribiwebgui/src/messageEndpoints/messageEndpointCardContext").MessageEndpointCardContext }>();
 const context = computed(() => endpointProps.context);
 const loginRequested = computed(() => context.value?.loginRequested === true);
+const panelActive = computed(() => context.value?.active !== false &&
+  (!context.value?.routeId || context.value.routeId === gateway.value?.id));
 
 async function refreshVisibleNapcatHealth(): Promise<void> {
   if (!gateway.value || !gatewayAdapterTypes(gateway.value).includes("napcat")) return;
-  if (store.dirty || loginRequested.value) return;
+  if (store.dirty || loginRequested.value || !panelActive.value || napcatPageHidden()) return;
   if (repairingNapcatAll.value) return;
   const instances = ensureNapcatInstances().filter(instance => instance.enabled !== false && !napcatHealthPausedAfterFix.value[instance.id]);
   if (instances.length === 0) return;
@@ -1680,32 +1655,72 @@ async function refreshVisibleNapcatHealth(): Promise<void> {
 
 // Reset the old Route before the immediate refresh captures this Route's UI state.
 watch(() => gateway.value?.id, () => {
-  napcatPanelRequest?.abort();
-  window.clearTimeout(napcatPanelPollTimer);
+  cancelNapcatPanelReads();
   napcatLoginPanels.value = {};
   napcatInstanceHealthResult.value = {};
 }, { immediate: true });
 
 watch(
-  () => [store.loading, store.dirty, gateway.value?.id, JSON.stringify((gateway.value?.napcatInstances ?? []).map(instance => ({
+  () => [store.loading, store.dirty, panelActive.value, gateway.value?.id, JSON.stringify((gateway.value?.napcatInstances ?? []).map(instance => ({
     id: instance.id,
     enabled: instance.enabled,
     gatewayPort: instance.gatewayPort,
     httpUrl: instance.httpUrl,
     webuiUrl: instance.webuiUrl
   })))],
-  ([loading, dirty, gatewayId, instancesKey]) => {
-    if (loading || dirty || repairingNapcatAll.value) return;
+  ([loading, dirty, active, gatewayId, instancesKey], previous) => {
+    if (loading || dirty || !active || repairingNapcatAll.value) return;
     const key = `${gatewayId || ""}:${instancesKey || ""}`;
-    if (key === lastAutoNapcatHealthKey.value) return;
+    if (key === lastAutoNapcatHealthKey.value && previous?.[2] !== false) return;
     lastAutoNapcatHealthKey.value = key;
     void refreshVisibleNapcatHealth();
   },
   { immediate: true }
 );
-onBeforeUnmount(() => { for (const timer of napcatNewDevicePollTimers.values()) window.clearTimeout(timer); napcatNewDevicePollTimers.clear(); });
+watch([panelActive, () => gateway.value?.id], ([active, routeId], _, cleanup) => {
+  if (!active || !routeId || typeof document === "undefined") return;
+  const id = routeId;
+  let source: EventSource | undefined;
+  let opened = false;
+  let suspended = false;
+  const refresh = () => {
+    for (const instance of napcatAccountInstances()) {
+      if (napcatLoginPanels.value[instance.id]?.visible) void loadNapcatLoginPanel(instance, true);
+    }
+  };
+  function synchronizeVisibility() {
+    if (document.hidden) {
+      suspended = true;
+      source?.close();
+      source = undefined;
+      cancelNapcatPanelReads(undefined, id);
+      return;
+    }
+    if (source) return;
+    const stream = source = managerEventSource("/api/events");
+    stream.addEventListener("ready", () => {
+      if (source !== stream) return;
+      if (opened || suspended) refresh();
+      opened = true;
+      suspended = false;
+    });
+    stream.addEventListener("gateway_connection_changed", ({ data }: MessageEvent<string>) => {
+      if (source !== stream) return;
+      try { if (JSON.parse(data)?.gatewayId === id) refresh(); }
+      catch { /* Leave the card unchanged on malformed notifications. */ }
+    });
+  }
+  document.addEventListener("visibilitychange", synchronizeVisibility);
+  synchronizeVisibility();
+  cleanup(() => {
+    source?.close();
+    source = undefined;
+    document.removeEventListener("visibilitychange", synchronizeVisibility);
+    cancelNapcatPanelReads(undefined, id);
+  });
+}, { immediate: true });
 
-onMounted(() => { if (!loginRequested.value) void runMessageAdapterScan(); });
+onMounted(() => { if (panelActive.value && !loginRequested.value) void runMessageAdapterScan(); });
 
 async function selectLoginMode(instance: NapCatInstance, mode: NapcatLoginMode): Promise<void> {
   const target = resolveConfiguredNapcatInstance(instance);
@@ -1723,8 +1738,8 @@ async function selectLoginMode(instance: NapCatInstance, mode: NapcatLoginMode):
 }
 
 watch([() => context.value?.routeId, () => gateway.value?.id, () => napcatAccountInstances()[0]?.id,
-  () => context.value?.active, loginRequested], ([, , , active, requested], _, cleanup) => {
-  if (!active || !requested) return;
+  () => context.value?.active, loginRequested], ([, routeId, , active, requested], _, cleanup) => {
+  if (!routeId || !active || !requested || !panelActive.value) return;
   const instance = napcatAccountInstances()[0];
   if (!instance) return;
   const ui = napcatLoginUi(instance);
@@ -1736,11 +1751,10 @@ watch([() => context.value?.routeId, () => gateway.value?.id, () => napcatAccoun
     }
   });
   cleanup(() => {
-    napcatPanelRequest?.abort();
+    cancelNapcatPanelReads(instance.id, routeId);
     ui.visible = false;
     ui.password = "";
-    window.clearTimeout(napcatPanelPollTimer);
-    cancelNapcatNewDevice(instance);
+    ui.newDevice = null;
   });
 }, { immediate: true });
 
@@ -1961,12 +1975,19 @@ watch([() => context.value?.routeId, () => gateway.value?.id, () => napcatAccoun
                                       :src="napcatLoginUi(instance).newDevice?.qrCodeDataUrl"
                                       alt="QQ 新设备验证二维码"
                                     />
-                                    <v-progress-circular v-else indeterminate color="primary" />
+                                    <v-progress-circular v-else-if="napcatLoginUi(instance).newDevice?.status === 'loading'" indeterminate color="primary" />
                                     <div class="section-note">
-                                      {{ napcatLoginUi(instance).newDevice?.status === 'scanned' ? '已扫码，请在手机 QQ 上确认。' : napcatLoginUi(instance).newDevice?.status === 'confirmed' ? '验证完成，正在登录。' : napcatLoginUi(instance).newDevice?.status === 'error' ? '验证状态读取失败，请重新获取二维码。' : '等待扫码确认。' }}
+                                      {{ napcatLoginUi(instance).newDevice?.status === 'scanned' ? '请在手机 QQ 上确认，再检查验证结果。' : napcatLoginUi(instance).newDevice?.status === 'confirmed' ? '验证完成，正在登录。' : napcatLoginUi(instance).newDevice?.status === 'login-unconfirmed' ? '登录结果待确认，请检查登录状态。' : napcatLoginUi(instance).newDevice?.status === 'error' ? '验证状态读取失败，可以重新检查或获取二维码。' : '在手机 QQ 确认后，检查验证结果。' }}
                                     </div>
                                     <div class="d-flex ga-2 flex-wrap">
-                                      <v-btn size="small" variant="tonal" @click="prepareNapcatNewDeviceQr(instance)">重新获取二维码</v-btn>
+                                      <v-btn v-if="napcatLoginUi(instance).newDevice?.status === 'login-unconfirmed'" size="small" variant="tonal"
+                                        :disabled="napcatLoginUi(instance).loading" @click="loadNapcatLoginPanel(instance)">检查登录状态</v-btn>
+                                      <v-btn v-else size="small" variant="tonal" :loading="napcatLoginUi(instance).busy"
+                                        :disabled="!napcatLoginUi(instance).newDevice?.bytesToken || napcatLoginUi(instance).newDevice?.status === 'loading'"
+                                        @click="checkNapcatNewDevice(instance)">检查验证结果</v-btn>
+                                      <v-btn v-if="napcatLoginUi(instance).newDevice?.status !== 'login-unconfirmed'" size="small" variant="text"
+                                        :disabled="napcatLoginUi(instance).busy || napcatLoginUi(instance).newDevice?.status === 'loading'"
+                                        @click="prepareNapcatNewDeviceQr(instance)">重新获取二维码</v-btn>
                                       <v-btn size="small" variant="text" color="error" @click="cancelNapcatNewDevice(instance)">取消验证</v-btn>
                                     </div>
                                   </template>
@@ -2033,6 +2054,9 @@ watch([() => context.value?.routeId, () => gateway.value?.id, () => napcatAccoun
                                   >
                                     刷新二维码
                                   </v-btn>
+                                  <v-btn v-if="loginRequested" size="small" variant="text"
+                                    :disabled="napcatLoginUi(instance).busy || napcatLoginUi(instance).loading"
+                                    @click="loadNapcatLoginPanel(instance)">检查登录状态</v-btn>
                                 </div>
                               </v-window-item>
                             </v-window>

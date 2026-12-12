@@ -52,6 +52,31 @@ test("QQ OAuth binds the mobile-selected bot without disclosing credentials and 
   const headers = { "x-rabiroute-expected-application-generation-id": identity.applicationGenerationId,
     "x-rabiroute-expected-manager-instance-id": identity.managerInstanceId };
   const request = (id: string, method = "GET") => fetch(base + id, { method, headers });
+  const subscribe = (id: string, override: Partial<typeof identity> = {}) =>
+    fetch(`${base}${id}/events?${new URLSearchParams({ ...identity, ...override })}`);
+  async function streamFrames(response: Response) {
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get("content-type") ?? "", /^text\/event-stream/);
+    assert.match(response.headers.get("cache-control") ?? "", /no-store/);
+    const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = "";
+    return {
+      async next() {
+        while (!buffer.includes("\n\n")) {
+          const { done, value } = await reader.read();
+          if (done) return undefined;
+          buffer += value;
+        }
+        const end = buffer.indexOf("\n\n");
+        const frame = buffer.slice(0, end);
+        buffer = buffer.slice(end + 2);
+        assert.match(frame, /^event: qr_status$/m);
+        assert.ok(!frame.includes(credentials.appSecret));
+        return JSON.parse(frame.split("\n").find(line => line.startsWith("data: "))!.slice(6));
+      },
+      close: () => reader.cancel()
+    };
+  }
   async function eventually(id: string, predicate: (state: any) => boolean) {
     for (let attempt = 0; attempt < 25; attempt++) {
       const result = await (await request(id)).json();
@@ -72,11 +97,23 @@ test("QQ OAuth binds the mobile-selected bot without disclosing credentials and 
   assert.equal((await started.json()).data.state, "waiting");
   assert.equal((await request(id, "POST")).status, 200);
   assert.equal(starts, 1);
+  assert.equal((await subscribe(id, { managerInstanceId: "retired-manager" })).status, 409);
+  assert.equal((await subscribe(randomUUID())).status, 404);
+  const live = await streamFrames(await subscribe(id));
+  assert.equal((await live.next()).state, "waiting");
   callbacks!.onQrDisplayed!("https://q.qq.com/fixture-qr");
-  const waiting = await eventually(id, state => !!state.qrCodeDataUrl);
+  const waiting = await live.next();
   assert.match(waiting.qrCodeDataUrl, /^data:image\/png;base64,/);
+  const reconnected = await streamFrames(await subscribe(id));
+  assert.deepEqual(await reconnected.next(), waiting);
+  await reconnected.close();
+  assert.equal(sdkSignal?.aborted, false);
+  callbacks!.onQrExpired!();
+  assert.deepEqual(await live.next(), { state: "waiting" });
   callbacks!.onSuccess([credentials]);
-  const ready = await eventually(id, state => state.state === "ready");
+  const ready = await live.next();
+  assert.equal(ready.state, "ready");
+  assert.equal(await live.next(), undefined);
   assert.equal(ready.accounts.length, 1);
   const account = ready.accounts[0];
   assert.equal(account.appId, credentials.appId);
@@ -96,7 +133,11 @@ test("QQ OAuth binds the mobile-selected bot without disclosing credentials and 
   deferCheck = true;
   await request(cancelled, "POST");
   callbacks!.onSuccess([credentials]);
+  const cancelledStream = await streamFrames(await subscribe(cancelled));
+  assert.equal((await cancelledStream.next()).state, "waiting");
   assert.equal((await (await request(cancelled, "DELETE")).json()).data.state, "cancelled");
+  assert.equal((await cancelledStream.next()).state, "cancelled");
+  assert.equal(await cancelledStream.next(), undefined);
   assert.equal(sdkSignal?.aborted, true);
   finishCheck();
   assert.equal((await (await request(cancelled)).json()).data.state, "cancelled");

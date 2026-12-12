@@ -318,9 +318,10 @@
         "0.1.33",
         "0.1.34",
         "0.1.35",
-        "0.1.36"
+        "0.1.36",
+        "0.1.37"
       ],
-      "toVersion": "0.1.37"
+      "toVersion": "0.1.38"
     },
     {
       "packageId": "io.rabiroute.endpoint.rabilink",
@@ -1406,9 +1407,10 @@
         "0.1.5",
         "0.1.6",
         "0.1.7",
-        "0.1.8"
+        "0.1.8",
+        "0.1.9"
       ],
-      "toVersion": "0.1.9"
+      "toVersion": "0.1.10"
     },
     {
       "packageId": "io.rabiroute.agent.doubao-cli",

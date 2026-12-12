@@ -19,6 +19,7 @@ import RoleManagementActions from "./components/RoleManagementActions.vue";
 import RabiAccountDock from "./components/RabiAccountDock.vue";
 import { useI18n } from "./i18n/index";
 import { routeScopedPageFromPath, routeScopedPathForCurrentPage, routeKeyFromWebguiHash, showsRouteSwitcher } from "./routeScopedNavigation";
+import { isRoleServicesChatPath, roleServicesChatPath } from "./roleServicesNavigation";
 import { pluginCatalogStore } from "./pluginCatalogStore";
 import { buildWebNavigation, roleServicesTabs, roleServicesTitle } from "./pluginNavigation";
 import { gatewayPersonaDisplayName } from "./personaPresentation";
@@ -35,7 +36,7 @@ import {
   resolveWebThemeResource,
   type WebThemeId
 } from "./pluginThemes";
-import { isWebPageRouteActive, resolveRegisteredWebPagePath, webPageDataRequirements } from "./pluginPages";
+import { isWebPageRouteActive, resolveRegisteredWebPagePath, webPageDataRequirements, webPageRenderer } from "./pluginPages";
 import { PLUGIN_RECOVERY_ROUTE_NAME } from "./router";
 import { managerEventSource, pageRefreshEvent } from "./managerApi";
 import { API_REFERENCE_CHANGED } from "./docs/apiReferenceClient";
@@ -212,8 +213,14 @@ const showDiagnosticsHistoryTabs = computed(() => activePluginRouteId.value === 
 const roleServicesActive = computed(() => roleServicesTabs.some(tab => tab.routeId === activePluginRouteId.value));
 const roleServicesTabLinks = computed(() => roleServicesTabs
   .filter(tab => isWebPageRouteActive(pluginCatalogStore.pages.value, tab.routeId))
-  .map(tab => ({ ...tab, to: resolveRegisteredWebPagePath(tab.routeId, selectedRouteKey.value) })));
-const showRoleServicesTabs = computed(() => roleServicesActive.value && roleServicesTabLinks.value.length === roleServicesTabs.length);
+  .filter(tab => tab.id !== "chat" || webPageRenderer(tab.routeId)?.paths.some(entry => isRoleServicesChatPath(entry.path)))
+  .map(tab => {
+    const path = resolveRegisteredWebPagePath(tab.routeId, selectedRouteKey.value);
+    return { ...tab, to: tab.id === "chat" ? roleServicesChatPath(path) : path };
+  }));
+const activeRoleServicesTab = computed(() => activePluginRouteId.value === "route.overview"
+  ? (isRoleServicesChatPath(route.path) ? "chat" : "roles") : "voice");
+const showRoleServicesTabs = computed(() => roleServicesActive.value && roleServicesTabLinks.value.length > 1);
 const interconnectionNavItems = computed(() => [
   ...navigationGroups.value.interconnection,
   ...navigationGroups.value.utility.filter(item => item.order < SYSTEM_NAVIGATION_ORDER)
@@ -713,9 +720,9 @@ function selectGateway(id: string): void {
       </div>
     </header>
     <div v-if="showRoleServicesTabs" class="role-services-tabs">
-      <v-tabs :model-value="activePluginRouteId" :aria-label="t(roleServicesTitle)" color="primary" show-arrows>
-        <v-tab v-for="tab in roleServicesTabLinks" :key="tab.routeId" :id="`role-services-tab-${tab.routeId}`"
-          :value="tab.routeId" :to="tab.to" :prepend-icon="tab.icon" aria-controls="role-services-panel">
+      <v-tabs :model-value="activeRoleServicesTab" :aria-label="t(roleServicesTitle)" color="primary" show-arrows>
+        <v-tab v-for="tab in roleServicesTabLinks" :key="tab.id" :id="`role-services-tab-${tab.id}`"
+          :value="tab.id" :to="tab.to" :prepend-icon="tab.icon" aria-controls="role-services-panel">
           {{ t(tab.title) }}
         </v-tab>
       </v-tabs>
@@ -742,7 +749,7 @@ function selectGateway(id: string): void {
             :route-id="String(activeRoute.meta.pluginRouteId || '')"
             :id="showRoleServicesTabs ? 'role-services-panel' : undefined"
             :role="showRoleServicesTabs ? 'tabpanel' : undefined"
-            :aria-labelledby="showRoleServicesTabs ? `role-services-tab-${activePluginRouteId}` : undefined"
+            :aria-labelledby="showRoleServicesTabs ? `role-services-tab-${activeRoleServicesTab}` : undefined"
             v-if="activeRoute.meta.keepAlive"
             :key="`${String(activeRoute.meta.pluginRouteId || activeRoute.name || activeRoute.path)}:${String(activeRoute.params.roleId || activeRoute.params.id || '')}:${String(activeRoute.query.source || '')}`"
           />
@@ -750,7 +757,7 @@ function selectGateway(id: string): void {
         <PluginPageHost :component="Component" :route-id="String(activeRoute.meta.pluginRouteId || '')" v-if="!activeRoute.meta.keepAlive"
           :id="showRoleServicesTabs ? 'role-services-panel' : undefined"
           :role="showRoleServicesTabs ? 'tabpanel' : undefined"
-          :aria-labelledby="showRoleServicesTabs ? `role-services-tab-${activePluginRouteId}` : undefined"
+          :aria-labelledby="showRoleServicesTabs ? `role-services-tab-${activeRoleServicesTab}` : undefined"
           :key="`${String(activeRoute.meta.pluginRouteId || activeRoute.name || activeRoute.path)}:${String(activeRoute.params.roleId || activeRoute.params.id || '')}:${String(activeRoute.query.source || '')}`" />
       </router-view>
     </v-main>

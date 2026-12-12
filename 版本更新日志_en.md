@@ -8,6 +8,12 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.210 - 2026-12-12
 
+- Role Services has separate tabs for Roles, Chat, and Voice Assistant.
+
+- Official QQ Bot (io.rabiroute.endpoint.qqbot 0.1.10) streams the QR code, expiry, and authorization outcome from the current sign-in session. Reconnecting restores the same session’s state.
+
+- NapCat (io.rabiroute.endpoint.napcat 0.1.38) refreshes the visible sign-in card when its Route connection changes. After scanning on a new device, check the existing verification attempt.
+
 - Xiaomi Home (io.rabiroute.manager.xiaomi-home 0.1.19) shows the loaded map while fetching cloud records in the background and releases the vacuum video connection when you leave the page.
 
 - Persona shortcuts (io.rabiroute.manager.persona 0.1.142) accept run requests without the optional revision and return the original result on retries with the same execution ID.
