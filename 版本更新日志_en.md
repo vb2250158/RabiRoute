@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.210 - 2026-12-12
 
+- In Persona (io.rabiroute.manager.persona 0.1.143), the Agent capabilities table scrolls while the dialog title and table header stay visible.
+
 - Role Services has separate tabs for Roles, Chat, and Voice Assistant.
 
 - Official QQ Bot (io.rabiroute.endpoint.qqbot 0.1.10) streams the QR code, expiry, and authorization outcome from the current sign-in session. Reconnecting restores the same session’s state.
