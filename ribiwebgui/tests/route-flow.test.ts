@@ -127,7 +127,7 @@ test("Route-flow wording ships in both translated locales", () => {
 });
 
 test("the role list draws Route lines from configuration only", () => {
-  assert.match(overviewSource, /<div v-if="card\.routeStatus" class="route-card-footer route-card-state">[\s\S]*?<ul v-else class="route-card-footer route-flow-list"/);
+  assert.match(overviewSource, /<div v-if="card\.routeStatus" class="route-card-flow route-card-state">[\s\S]*?<ul v-else class="route-card-flow route-flow-list"/);
   assert.match(overviewSource, /routeFlow\b/);
   assert.match(overviewSource, /route-flow-agent--paused/);
   // Configuration, not process liveness: the page still never reads runtime state.
