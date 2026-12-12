@@ -8,6 +8,8 @@
 
 旧实例退役只撤销自己的路由和原生会话，并等待已接收的请求、流、连接尝试和实际 HTTP/WebSocket producer 关闭。只有当前同步回调的拥有者可以停止共享 Relay/LAN 服务，旧实例不会关闭新实例。此生命周期不改变已鉴权远端的公共接口能力。
 
+停用共享 LAN 监听时，Peer 先开始关闭它拥有的已升级连接，监听器等待这些连接实际退出。Relay 和本机有限 HTTP 请求的超时与取消覆盖完整响应体。Relay 事件流断开或心跳超时时自动重连，收到新的 `ready` 事件后才恢复在线状态。
+
 隔离验证：`node --import tsx --test --test-concurrency=1 src/peerTunnel/pluginRuntime.test.ts` 覆盖候选失败、提交回滚、成功替换、旧慢请求排空、原生 HEAD 和真实取消清理；不连接真实远端。安装版运行验收由统一发布流程另行完成。
 
 版本 `2.0.0`：设备 Agent 管理接口由独立的设备 Agent 插件拥有；此包继续负责 Relay/Peer 传输与设备配置。

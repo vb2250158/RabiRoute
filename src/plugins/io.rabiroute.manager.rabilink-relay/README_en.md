@@ -8,6 +8,8 @@ Candidates prepare only their own Peer instance, video receiver, and routes. Pub
 
 Retirement releases only the activation's own routes and native sessions, joining accepted requests, streams, connection attempts, and actual HTTP/WebSocket producers. Only the owner of the current synchronization callback may stop the shared Relay/LAN services; an old activation cannot close its replacement. This lifecycle does not change the public API capabilities available to authenticated remote connections.
 
+When the shared LAN listener stops, Peer starts closing the upgraded connections it owns, and the listener waits for those sockets to close. Deadlines and cancellation for finite Relay and local HTTP requests remain active through the response body. The Relay event stream reconnects automatically after disconnect or heartbeat expiry. A fresh `ready` event restores online status.
+
 Isolated verification: `node --import tsx --test --test-concurrency=1 src/peerTunnel/pluginRuntime.test.ts` covers candidate failure, publication rollback, successful replacement, old slow-request drain, native HEAD, and actual cancellation cleanup without connecting to real remote peers. Installed-runtime acceptance belongs to the coordinated publication workflow.
 
 Version `2.0.0`: Device Agent management belongs to its independent Agent plugin; this package retains Relay/Peer transport and device configuration.

@@ -29,6 +29,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- RabiLink Relay management (`io.rabiroute.manager.rabilink-relay` 0.1.15) drains accepted operations before closing the old Peer connections and proxy streams together during replacement. Existing selections migrate to the bundled version.
+
 - Workbench (`io.rabiroute.manager.video` 0.2.210) remembers the canvas view position and zoom: leaving the canvas, switching canvases, or refreshing the page returns to where the user left off. The archive is written when the canvas opens and when zooming or dragging ends, so the same world point stays at the viewport centre after a window size change.
 
 - Collaborative saves treat the canvas view as an ordinary canvas edit: a commit that only renames the canvas does not overwrite the archived view, two different views still raise the existing field-level conflict, and a legacy canvas without a view accepts its first archive.

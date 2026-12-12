@@ -73,9 +73,16 @@ export const activate = definePlugin({
             if (ownsSharedRuntime) runtime.syncActiveRabiLinkRelay = async () => {};
             peerUpgrades?.stopAccepting();
             peer?.stopAccepting();
+            const retire = registration => Promise.resolve().then(() => registration.dispose());
+            const operations = Promise.allSettled(
+                [profileOperations, videoOperations, peerControls].filter(Boolean).map(retire)
+            );
+            // A proxy drain may depend on the old tunnel closing. Drain regular
+            // operations first on replacement, then join the tunnel and proxies together.
+            const native = (ownsSharedRuntime ? Promise.resolve() : operations).then(() => peer?.stop());
             const results = await Promise.allSettled([
-                ...[profileOperations, videoOperations, peerControls, peerHttp, peerUpgrades]
-                    .filter(Boolean).map(registration => Promise.resolve().then(() => registration.dispose())),
+                ...[peerHttp, peerUpgrades].filter(Boolean).map(retire),
+                native,
                 Promise.resolve().then(() => video?.stop()),
                 ...synchronizations,
                 ...(ownsSharedRuntime ? [
@@ -84,8 +91,8 @@ export const activate = definePlugin({
                     Promise.resolve().then(() => runtime.rabiLinkAccountRuntime.stop())
                 ] : [])
             ]);
-            const native = await Promise.allSettled([Promise.resolve().then(() => peer?.stop())]);
-            const failure = [...results, ...native].find(result => result.status === "rejected");
+            results.push(...await operations);
+            const failure = results.find(result => result.status === "rejected");
             if (failure) throw failure.reason;
         })();
         context.effects.adopt(stopOwner, "prepared Manager RabiLink Relay owner");
