@@ -55,7 +55,7 @@ import { formatPlanDirectorySortLabel, formatPlanDirectorySortLabelTitle, format
 import type { PlanKnowledgeView, PlanListSortMode } from "../../../../../ribiwebgui/src/planPresentationStyles";
 import { pluginCatalogStore } from "../../../../../ribiwebgui/src/pluginCatalogStore";
 import { useGatewayStore } from "../../../../../ribiwebgui/src/stores/gatewayStore";
-import { previewAccessDenied, readPreview, writePreview } from "../../../../../ribiwebgui/src/readPreviewCache";
+import { clearPreviewPrefix, previewAccessDenied, readPreview, writePreview } from "../../../../../ribiwebgui/src/readPreviewCache";
 import type { PlanAttachmentPresentation } from "@shared/planAttachmentContract";
 import type { RoleMemory, RolePlan, RolePlanApprovalContract, RolePlanFeedback, RolePlanHistoryRecord, RolePlanStep } from "../../../../../ribiwebgui/src/types";
 
@@ -333,6 +333,8 @@ let knowledgeFilterTimer = 0;
 let memoryClockTimer = 0;
 let planListAbort: AbortController | null = null;
 let knowledgeCountsAbort: AbortController | null = null;
+let memoryListWork: { controller: AbortController; firstPage: boolean } | undefined;
+let memoryFirstPagePending = false;
 const planEventRefresh = createBoundedPlanRefresh({
   allowed: () => knowledgePageWorkAllowed() && showsPlanList.value && Boolean(roleId.value),
   busy: () => loading.value || loadingMorePlans.value,
@@ -351,6 +353,32 @@ function cancelPlanListWork(keepPending = false): void {
   planCatalogInitializing.value = false;
   loading.value = false;
   loadingMorePlans.value = false;
+}
+
+function beginMemoryListWork(firstPage: boolean): AbortController {
+  const controller = new AbortController();
+  memoryListWork = { controller, firstPage };
+  memoryLoading.value = true;
+  return controller;
+}
+
+function finishMemoryListWork(controller: AbortController): void {
+  if (memoryListWork?.controller !== controller) return;
+  memoryListWork = undefined;
+  memoryLoading.value = false;
+  scheduleProgressiveSentinelRefresh();
+}
+
+function cancelMemoryListWork(keepPending = false): void {
+  memoryFirstPagePending = keepPending && (memoryFirstPagePending || memoryListWork?.firstPage === true
+    || (Boolean(knowledgeFilterTimer) && showsMemoryList.value));
+  memoryListWork?.controller.abort();
+  memoryListWork = undefined;
+  memoryLoading.value = false;
+}
+
+function resumeMemoryFirstPage(): void {
+  if (memoryFirstPagePending && showsMemoryList.value && knowledgePageWorkAllowed()) void refreshKnowledge();
 }
 let planAgentStatusGeneration = 0;
 let cachedKnowledgeScrollY = 0;
@@ -1141,26 +1169,43 @@ function resetMemoryPageCounts(): void {
   pendingMemoryConsolidationRuns.value = 0;
 }
 
+function clearMemoryListSnapshot(): void {
+  recentMemory.value = [];
+  consolidatedMemory.value = [];
+  archivedMemory.value = [];
+  memoryPreviewRows.value = [];
+  memoryNextCursor.value = "";
+  resetMemoryPageCounts();
+  closeMemoryDetail();
+}
+
+function reportMemoryReadError(role: string, error: unknown): void {
+  if (error instanceof ManagerRequestError && previewAccessDenied(error.status)) {
+    clearPreviewPrefix(["memory-list", String(route.query.source || ""), role]);
+    clearMemoryListSnapshot();
+  }
+  memoryError.value = userFacingError(error);
+}
+
 async function loadMoreMemory(limit = 24): Promise<void> {
   const selectedRoleId = roleId.value;
   const cursor = memoryNextCursor.value;
   const currentRequest = requestVersion;
   if (!selectedRoleId || !cursor || memoryLoading.value || !showsMemoryList.value || !knowledgePageWorkAllowed()) return;
-  memoryLoading.value = true;
+  const controller = beginMemoryListWork(false);
   try {
     const kind = currentMemoryKind();
-    const page = await loadRoleMemoryPage(selectedRoleId, kind, cursor, limit, normalizedQuery.value);
-    if (currentRequest !== requestVersion || selectedRoleId !== roleId.value || kind !== currentMemoryKind()) return;
+    const page = await loadRoleMemoryPage(selectedRoleId, kind, cursor, limit, normalizedQuery.value, controller.signal);
+    if (controller.signal.aborted || currentRequest !== requestVersion || selectedRoleId !== roleId.value || kind !== currentMemoryKind()) return;
     if (kind === "recent") recentMemory.value = mergeKnowledgePage(recentMemory.value, page.items);
     else if (kind === "consolidated") consolidatedMemory.value = mergeKnowledgePage(consolidatedMemory.value, page.items);
     else archivedMemory.value = mergeKnowledgePage(archivedMemory.value, page.items);
     memoryNextCursor.value = page.nextCursor;
     memoryPageCounts.value = page.counts;
   } catch (loadError) {
-    if (currentRequest === requestVersion) memoryError.value = userFacingError(loadError);
+    if (!controller.signal.aborted && currentRequest === requestVersion) reportMemoryReadError(selectedRoleId, loadError);
   } finally {
-    if (currentRequest === requestVersion) memoryLoading.value = false;
-    scheduleProgressiveSentinelRefresh();
+    finishMemoryListWork(controller);
   }
 }
 
@@ -1338,14 +1383,14 @@ async function refreshMemoryKnowledge(selectedRoleId: string, currentRequest: nu
     memoryLoading.value = false;
     return;
   }
-  memoryLoading.value = true;
+  const controller = beginMemoryListWork(true);
   const kind = currentMemoryKind();
   const query = normalizedQuery.value;
   const previewKey = ["memory-list", String(route.query.source || ""), selectedRoleId, kind, query];
   memoryPreviewRows.value = readPreview<KnowledgePreviewRow[]>(previewKey) ?? [];
   try {
-    const memory = await loadRoleMemoryPage(selectedRoleId, kind, "", 24, query);
-    if (currentRequest !== requestVersion || selectedRoleId !== roleId.value || kind !== currentMemoryKind()) return;
+    const memory = await loadRoleMemoryPage(selectedRoleId, kind, "", 24, query, controller.signal);
+    if (controller.signal.aborted || currentRequest !== requestVersion || selectedRoleId !== roleId.value || kind !== currentMemoryKind()) return;
     if (kind === "recent") {
       recentMemory.value = memory.items;
       consolidatedMemory.value = [];
@@ -1364,16 +1409,9 @@ async function refreshMemoryKnowledge(selectedRoleId: string, currentRequest: nu
     memoryPreviewRows.value = [];
     writePreview(previewKey, memory.items.map(({ id, title, updatedAt }) => ({ id, title, updatedAt })));
   } catch (loadError) {
-    if (currentRequest === requestVersion) {
-      if (loadError instanceof ManagerRequestError && previewAccessDenied(loadError.status)) {
-        memoryPreviewRows.value = [];
-        writePreview(previewKey, undefined);
-      }
-      memoryError.value = userFacingError(loadError);
-    }
+    if (!controller.signal.aborted && currentRequest === requestVersion) reportMemoryReadError(selectedRoleId, loadError);
   } finally {
-    if (currentRequest === requestVersion) memoryLoading.value = false;
-    scheduleProgressiveSentinelRefresh();
+    finishMemoryListWork(controller);
   }
 }
 
@@ -1457,7 +1495,11 @@ async function refreshKnowledgeCounts(): Promise<void> {
 
 async function refreshKnowledge(): Promise<void> {
   const selectedRoleId = roleId.value;
-  if (!knowledgePageWorkAllowed()) return;
+  if (!knowledgePageWorkAllowed()) {
+    if (selectedRoleId && showsMemoryList.value) memoryFirstPagePending = true;
+    return;
+  }
+  cancelMemoryListWork();
   cancelPlanListWork();
   planEventReset.value = false;
   const currentRequest = ++requestVersion;
@@ -1509,9 +1551,10 @@ async function refreshKnowledge(): Promise<void> {
     return;
   }
   await refreshMemoryKnowledge(selectedRoleId, currentRequest);
-  if (activeView.value === "recent_memory") {
+  if (currentRequest === requestVersion && selectedRoleId === roleId.value
+    && activeView.value === "recent_memory" && knowledgePageWorkAllowed() && !memoryError.value) {
     void refreshPendingMemoryConsolidationRuns(selectedRoleId).catch((loadError) => {
-      if (currentRequest === requestVersion && selectedRoleId === roleId.value) {
+      if (currentRequest === requestVersion && selectedRoleId === roleId.value && knowledgePageWorkAllowed()) {
         memoryError.value = userFacingError(loadError);
       }
     });
@@ -1519,6 +1562,7 @@ async function refreshKnowledge(): Promise<void> {
 }
 
 watch([activeView, query], () => {
+  cancelMemoryListWork();
   cancelPlanListWork();
   planPageError.value = "";
   planListReady.value = false;
@@ -1527,7 +1571,6 @@ watch([activeView, query], () => {
   requestVersion += 1;
   loading.value = false;
   loadingMorePlans.value = false;
-  memoryLoading.value = false;
   planNextCursor.value = "";
   memoryNextCursor.value = "";
   planDetailQueue = [];
@@ -1549,6 +1592,7 @@ watch(
     const previousRoleId = previous?.[0];
     const previousRouteBootstrapLoading = previous?.[1];
     if (previous && nextRoleId !== previousRoleId) {
+      cancelMemoryListWork();
       cancelPlanListWork();
       requestVersion++;
       plans.value = [];
@@ -1568,10 +1612,9 @@ watch(
       planListTagQuery.value = "";
       planListDialogOpen.value = false;
       resetApprovalAttachmentState();
-      resetMemoryPageCounts();
+      clearMemoryListSnapshot();
       closePlanMediaPreview();
       closePlanMarkdownPreview();
-      closeMemoryDetail();
     }
     if (!nextRoleId || managerLoading) return;
     if (!previous || nextRoleId !== previousRoleId || previousRouteBootstrapLoading === true) void refreshKnowledge();
@@ -2576,8 +2619,9 @@ async function refreshPendingMemoryConsolidationRuns(expectedRoleId = roleId.val
     pendingMemoryConsolidationRuns.value = 0;
     return;
   }
+  const currentRequest = requestVersion;
   const pendingRuns = await loadPendingMemoryConsolidationRunCount(expectedRoleId);
-  if (expectedRoleId !== roleId.value) return;
+  if (currentRequest !== requestVersion || expectedRoleId !== roleId.value || !knowledgePageWorkAllowed() || memoryError.value) return;
   pendingMemoryConsolidationRuns.value = pendingRuns;
 }
 
@@ -2585,9 +2629,10 @@ function handleMemoryConsolidationChanged(raw: Event): void {
   try {
     const data = JSON.parse((raw as MessageEvent).data || "{}") as { roleId?: string; status?: string };
     if (data.roleId !== roleId.value) return;
-    if (activeView.value === "recent_memory") {
+    if (activeView.value === "recent_memory" && knowledgePageWorkAllowed()) {
+      const currentRequest = requestVersion;
       void refreshPendingMemoryConsolidationRuns().catch((loadError) => {
-        memoryError.value = userFacingError(loadError);
+        if (currentRequest === requestVersion && knowledgePageWorkAllowed()) memoryError.value = userFacingError(loadError);
       });
     }
     if (data.status === "completed" && showsMemoryList.value) void refreshKnowledge();
@@ -2644,6 +2689,7 @@ function connectManagerEvents(): void {
 }
 
 function disconnectManagerEvents(): void {
+  cancelMemoryListWork(true);
   cancelPlanListWork(true);
   managerEvents?.close();
   managerEvents = null;
@@ -2672,6 +2718,7 @@ function handleKnowledgeVisibilityChange(): void {
     return;
   }
   connectManagerEvents();
+  resumeMemoryFirstPage();
   memoryClock.value = Date.now();
   scheduleMemoryClockDeadline();
   schedulePlanCardObserverRefresh();
@@ -2697,6 +2744,7 @@ function activateKnowledgePage(): void {
   schedulePlanDetailObserverRefresh();
   scheduleProgressiveSentinelRefresh();
   connectManagerEvents();
+  resumeMemoryFirstPage();
   scheduleMemoryClockDeadline();
   void nextTick(() => {
     window.scrollTo({ top: cachedKnowledgeScrollY, behavior: "auto" });
@@ -2729,6 +2777,8 @@ function deactivateKnowledgePage(): void {
 
 onMounted(() => {
   cachedKnowledgeScrollY = Math.max(0, window.scrollY);
+  // The initial mount performs its own refresh after attaching visibility handlers.
+  memoryFirstPagePending = false;
   activateKnowledgePage();
   void refreshKnowledge();
 });

@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.211 - 2026-12-13
 
+- Persona memory (io.rabiroute.manager.persona 0.1.144) cancels reads when leaving. It clears text when the role, computer, or read permission changes and retains loaded entries when returning to the same role.
+
 - The local speech catalog (io.rabiroute.manager.core 0.1.171) merges overlapping refreshes, cancels reads when leaving the page, and keeps the latest installation result.
 
 - The local WebGUI gives the LAN redirect check one second. The current page opens after a timeout, and late responses leave it in place.

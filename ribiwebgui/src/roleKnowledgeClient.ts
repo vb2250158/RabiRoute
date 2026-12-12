@@ -733,13 +733,14 @@ async function loadRoleMemoryPage(
   kind: RoleMemoryKind,
   cursor = "",
   limit = 24,
-  query = ""
+  query = "",
+  signal?: AbortSignal
 ): Promise<RoleMemoryPage> {
   const params = new URLSearchParams({ kind, limit: String(limit) });
   if (cursor) params.set("cursor", cursor);
   if (query.trim()) params.set("query", query.trim());
   const data = await managerData<RoleMemoryPage | RoleMemoryPayload>(
-    `/api/roles/${encodeURIComponent(roleId)}/memory?${params.toString()}`
+    `/api/roles/${encodeURIComponent(roleId)}/memory?${params.toString()}`, { signal }
   );
   if ("items" in data) {
     return {
