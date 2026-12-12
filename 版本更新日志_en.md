@@ -6,6 +6,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## 0.15.205 - 2026-12-12
+
+- The node directory validates release selections per device. A malformed selection leaves healthy devices and their release digests visible and reports the reason for the affected device.
+
 ## 0.15.204 - 2026-12-12
 
 - Voice Assistant (`io.rabiroute.manager.voice-assistant` 1.1.93) shows background transcripts in chronological order with time markers across dates and longer gaps. The list follows new entries at the bottom and preserves your position while you read earlier entries.
@@ -32,6 +36,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - Added 15 third-party message endpoints: Telegram, Discord, Slack, DingTalk, Microsoft Teams, Google Chat, Matrix, Mattermost, Zulip, WhatsApp, LINE, Signal, IRC, Email, and SMS. The host gained one generic route kind, `endpoint_message`, which carries the platform identity in the message record's `adapterType`, so a new endpoint no longer extends the host route enumeration; inbound traffic uses the shared record, context and identity lookup, and proactive sending is declared per endpoint through `sendVariants`. All plugins start at `0.1.1`: `io.rabiroute.endpoint.telegram`, `io.rabiroute.endpoint.discord`, `io.rabiroute.endpoint.slack`, `io.rabiroute.endpoint.dingtalk`, `io.rabiroute.endpoint.teams`, `io.rabiroute.endpoint.googlechat`, `io.rabiroute.endpoint.matrix`, `io.rabiroute.endpoint.mattermost`, `io.rabiroute.endpoint.zulip`, `io.rabiroute.endpoint.whatsapp`, `io.rabiroute.endpoint.line`, `io.rabiroute.endpoint.signal`, `io.rabiroute.endpoint.irc`, `io.rabiroute.endpoint.email`, and `io.rabiroute.endpoint.sms`.
 
 ## Unreleased
+
+- Core 0.1.165 synchronizes the verified role-card latest-message previews and timestamps, the role chat entry, and the remote-control page sources. Persona 0.1.137 supports configurable list, search, and count labels while retaining the details visibility event.
 
 - Workbench (`io.rabiroute.manager.video` 0.2.213) shows cached thumbnails when the canvas list reopens and refreshes visible thumbnails in the background.
 

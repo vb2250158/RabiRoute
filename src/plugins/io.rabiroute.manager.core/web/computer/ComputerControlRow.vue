@@ -437,7 +437,7 @@ onBeforeUnmount(() => { disposed = true; ++readRevision; ++actionRevision; readC
       <span v-if="trackingRows.length" class="current-work">{{ t('最近状态：') }}{{ trackingSummary }}</span>
       <span v-if="remoteDesktopIssue" class="computer-note" role="status">{{ remoteDesktopIssue }}</span>
     </footer>
-    <ComputerRemoteDesktop v-if="remoteDesktopOpen && active" :key="remoteDesktopRevision" :target="target" :client="client"
+    <ComputerRemoteDesktop v-if="remoteDesktopOpen && active" :key="remoteDesktopRevision" :target="target" :client="client" :events="events"
       :quality="desktopQuality" @close="closeRemoteDesktop" @reconnect="remoteDesktopRevision++">
       <template #quality>
         <template v-if="draft && recordingQualityFields?.maxWidth">

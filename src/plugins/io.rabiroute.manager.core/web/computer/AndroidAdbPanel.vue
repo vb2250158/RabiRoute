@@ -2,7 +2,9 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
-import { managerAccessToken } from "../../../../../ribiwebgui/src/managerApi";
+import { managerAccessToken, managerEventSource } from "../../../../../ribiwebgui/src/managerApi";
+import { peerManagerPath } from "../../../../../ribiwebgui/src/peerManagerTarget";
+import { readPreview, writePreview } from "../../../../../ribiwebgui/src/readPreviewCache";
 import { requestDeviceScreenOperation, type AndroidAdbAction, type AndroidControlAction, type AndroidDisplayDirectoryEntry } from "../../../../../ribiwebgui/src/rabiLinkHomeClient";
 
 type App = { packageId: string; versionCode: string; versionName?: string };
@@ -14,8 +16,12 @@ const apps = ref<App[]>([]);
 const packageId = ref<string | null>(null);
 const logs = ref<Array<{ pid: string; text: string }>>([]);
 const file = ref<File>();
-const receipt = ref<InstallReceipt>();
+const storageKey = "rabi-adb-install:" + JSON.stringify([props.entry.target.ownerDeviceId, props.entry.target.bridgeId]);
+const installId = ref(window.sessionStorage.getItem(storageKey) || undefined);
+const receiptPreviewKey = (id: string) => [storageKey, id];
+const receipt = ref(installId.value ? readPreview<InstallReceipt>(receiptPreviewKey(installId.value)) : undefined);
 const busy = ref("");
+const refreshingApps = ref(false);
 const message = ref("");
 const maxApkBytes = ref(512 * 1024 * 1024);
 const chunkBytes = ref(192 * 1024);
@@ -26,32 +32,51 @@ const percent = computed(() => receipt.value?.size ? Math.round((receipt.value.r
 const labels: Record<string, string> = { uploading: "正在上传 APK", installing: "手机正在安装 APK",
   installed: "已安装并核对版本", failed: "APK 安装失败", uncertain: "结果待确认，请查看应用版本",
   cancelled: "已取消 APK 上传", absent: "原安装回执已过期" };
-const storageKey = "rabi-adb-install:" + JSON.stringify([props.entry.target.ownerDeviceId, props.entry.target.bridgeId]);
 const controlStorageKey = storageKey + ":control";
 const browserStorageKey = "rabi-adb-control-browser";
-let installId = window.sessionStorage.getItem(storageKey) || undefined;
 let uploadFile: File | undefined;
+let appReadVersion = 0;
 let launch: { packageId: string; requestId: string } | undefined;
-let receiptTimer: ReturnType<typeof setTimeout> | undefined;
-let receiptPolls = 0;
-function scheduleReceipt() {
-  clearTimeout(receiptTimer);
-  if (lifetime.signal.aborted || receipt.value?.state !== "installing" || !props.entry.online || busy.value || receiptPolls >= 60) return;
-  receiptTimer = setTimeout(() => {
-    receiptPolls++;
-    void perform("receipt", checkReceipt).finally(scheduleReceipt);
-  }, 1500);
+let receiptEvents: EventSource | undefined;
+let receiptReadQueued = false;
+
+function requestReceiptRead() {
+  if (lifetime.signal.aborted || document.hidden || !props.entry.online || !installId.value) return;
+  if (busy.value) {
+    receiptReadQueued = true;
+    return;
+  }
+  void perform("receipt", checkReceipt);
+}
+
+function syncReceiptEvents() {
+  if (lifetime.signal.aborted || document.hidden || !props.entry.online || !installId.value) {
+    receiptEvents?.close();
+    receiptEvents = undefined;
+    return;
+  }
+  if (receiptEvents) return;
+  const { bridgeId, ownerDeviceId } = props.entry.target;
+  const stream = managerEventSource(peerManagerPath(ownerDeviceId ?? "", "/api/events"));
+  receiptEvents = stream;
+  stream.addEventListener("open", () => { if (receiptEvents === stream) requestReceiptRead(); });
+  stream.addEventListener("plugin_event", event => {
+    if (receiptEvents !== stream) return;
+    try {
+      const payload = JSON.parse(event.data);
+      const change = payload?.data?.instanceId ? payload.data : payload;
+      if (change?.instanceId === "manager:route-control" && change.name === "android.adb.install.changed"
+          && change.data?.bridgeId === bridgeId) requestReceiptRead();
+    } catch { /* Ignore unrelated or malformed notifications. */ }
+  });
 }
 onBeforeUnmount(() => {
   lifetime.abort();
-  clearTimeout(receiptTimer);
+  document.removeEventListener("visibilitychange", syncReceiptEvents);
+  syncReceiptEvents();
 });
 watch(packageId, () => { logs.value = []; });
-watch(() => receipt.value?.state, () => {
-  receiptPolls = 0;
-  scheduleReceipt();
-});
-watch([() => props.entry.online, busy], scheduleReceipt);
+watch([installId, () => props.entry.online], syncReceiptEvents);
 
 function call(input: AndroidAdbAction | AndroidControlAction) {
   const scoped = input.action.startsWith("control.") || ("controlSessionId" in input && Boolean(input.controlSessionId));
@@ -79,22 +104,41 @@ async function perform(kind: string, work: () => Promise<void>) {
   catch (error) {
     if (!lifetime.signal.aborted) message.value = error instanceof Error && error.message === "ANDROID_ADB_INSTALL_BUSY"
       ? "这台手机已有 APK 安装任务" : "操作结果待确认，请重试或查看原回执";
-  } finally { busy.value = ""; }
+  } finally {
+    busy.value = "";
+    if (receiptReadQueued) {
+      receiptReadQueued = false;
+      requestReceiptRead();
+    }
+  }
 }
 
 async function readApps() {
+  const version = ++appReadVersion;
   const value = await call({ action: "adb.apps.list" });
-  apps.value = Array.isArray(value.apps) ? value.apps : [];
+  if (version === appReadVersion && !lifetime.signal.aborted) apps.value = Array.isArray(value.apps) ? value.apps : [];
 }
 
-function refresh() {
-  return perform("apps", async () => {
-    const [value] = await Promise.all([call({ action: "adb.status" }), readApps(), installId && checkReceipt()]);
+async function refresh() {
+  if (refreshingApps.value) return;
+  refreshingApps.value = true;
+  message.value = "";
+  requestReceiptRead();
+  try {
+    const [value] = await Promise.all([call({ action: "adb.status" }), readApps()]);
     if (typeof value.maxApkBytes === "number") maxApkBytes.value = value.maxApkBytes;
     if (typeof value.chunkBytes === "number") chunkBytes.value = value.chunkBytes;
-  });
+  } catch {
+    if (!lifetime.signal.aborted) message.value = "无法刷新应用，请重试";
+  } finally {
+    refreshingApps.value = false;
+  }
 }
-onMounted(() => { if (props.entry.online) void refresh(); });
+onMounted(() => {
+  document.addEventListener("visibilitychange", syncReceiptEvents);
+  syncReceiptEvents();
+  if (props.entry.online) void refresh();
+});
 watch(() => props.entry.online, online => { if (online) void refresh(); });
 
 function choose(value: File | File[] | null) {
@@ -103,9 +147,12 @@ function choose(value: File | File[] | null) {
 }
 
 function recordInstall(value: InstallReceipt) {
+  const previousState = receipt.value?.state;
   receipt.value = value;
+  const id = installId.value;
   if (value.state !== "uploading" && value.state !== "installing") {
-    installId = undefined;
+    if (id) writePreview(receiptPreviewKey(id), undefined);
+    installId.value = undefined;
     uploadFile = undefined;
     window.sessionStorage.removeItem(storageKey);
     window.sessionStorage.removeItem(controlStorageKey);
@@ -113,13 +160,16 @@ function recordInstall(value: InstallReceipt) {
       packageId.value = value.app.packageId;
       file.value = undefined;
     }
+  } else if (id && previousState !== value.state) {
+    writePreview(receiptPreviewKey(id), { state: value.state, received: value.received, size: value.size });
   }
 }
 
 async function checkReceipt() {
-  if (!installId) return;
+  const requestId = installId.value;
+  if (!requestId) return;
   const controlSessionId = window.sessionStorage.getItem(controlStorageKey) ?? undefined;
-  recordInstall(await call({ action: "adb.install.status", requestId: installId }) as InstallReceipt);
+  recordInstall(await call({ action: "adb.install.status", requestId }) as InstallReceipt);
   if (!running.value) await endControl(controlSessionId);
   if (receipt.value?.state === "installed") await readApps();
 }
@@ -131,8 +181,8 @@ function install() {
       message.value = "请选择 512 MiB 以内的 APK 文件";
       return;
     }
-    const freshInstall = !installId;
-    const requestId = installId ??= browserUuid();
+    const freshInstall = !installId.value;
+    const requestId = installId.value ??= browserUuid();
     window.sessionStorage.setItem(storageKey, requestId);
     if (freshInstall && props.entry.capabilities.includes("control.begin")) {
       window.sessionStorage.setItem(controlStorageKey, "pending");
@@ -184,9 +234,10 @@ function install() {
 
 function cancelUpload() {
   return perform("cancel", async () => {
-    if (!installId) return;
+    const requestId = installId.value;
+    if (!requestId) return;
     const controlSessionId = window.sessionStorage.getItem(controlStorageKey) ?? undefined;
-    recordInstall(await call({ action: "adb.install.cancel", requestId: installId,
+    recordInstall(await call({ action: "adb.install.cancel", requestId,
       ...(controlSessionId && controlSessionId !== "pending" ? { controlSessionId } : {}) }) as InstallReceipt);
     await endControl(controlSessionId);
   });
@@ -223,8 +274,8 @@ function readLogs() {
         <v-btn variant="tonal" :loading="busy === 'install'" :disabled="!entry.online || !file || Boolean(busy) || receipt?.state === 'installing'"
           @click="install">{{ t(receipt?.state === 'uploading' ? '继续上传' : '安装 APK') }}</v-btn>
       </div>
-      <v-progress-linear v-if="running" :model-value="percent" :indeterminate="receipt?.state === 'installing'" rounded
-        :aria-label="t(labels[receipt?.state ?? ''] ?? '')" />
+      <v-progress-linear v-if="receipt?.state === 'uploading'" :model-value="percent" rounded
+        :aria-label="t(labels.uploading)" />
       <div v-if="receipt" class="adb-receipt">
         <span role="status">{{ t(labels[receipt.state] ?? receipt.state) }}<template v-if="receipt.state === 'uploading'"> {{ percent }}%</template>
           <template v-if="receipt.app"> · {{ receipt.app.packageId }} · {{ receipt.app.versionName || receipt.app.versionCode }}</template>
@@ -239,7 +290,7 @@ function readLogs() {
     <section class="adb-section">
       <div class="adb-receipt">
         <h3>{{ t('应用与日志') }}</h3>
-        <v-btn size="small" prepend-icon="mdi-refresh" variant="text" :loading="busy === 'apps'" :disabled="!entry.online || Boolean(busy)"
+        <v-btn size="small" prepend-icon="mdi-refresh" variant="text" :loading="refreshingApps" :disabled="!entry.online || refreshingApps"
           @click="refresh">{{ t('刷新应用') }}</v-btn>
       </div>
       <v-autocomplete v-model="packageId" :items="appItems" :label="t('搜索已安装应用')" variant="outlined" density="compact" hide-details

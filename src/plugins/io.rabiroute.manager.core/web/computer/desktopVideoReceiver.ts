@@ -17,7 +17,8 @@ export class DesktopVideoReceiver {
   private inputChannel?: DesktopInputChannel;
   lastFrameAt = 0;
   constructor(private readonly player: HTMLVideoElement, private readonly presented: (size: string) => void,
-    private readonly failed: () => void, private readonly enableInputChannel = false) {
+    private readonly failed: () => void, private readonly enableInputChannel = false,
+    private readonly framePresented?: (at: number) => void) {
     this.peer.onconnectionstatechange = () => {
       clearTimeout(this.disconnectWatch);
       const state = this.peer.connectionState;
@@ -57,6 +58,7 @@ export class DesktopVideoReceiver {
       this.presentationHeight = videoHeight;
       this.presented(videoWidth + " × " + videoHeight);
     }
+    this.framePresented?.(now);
     if (!this.closed) this.callbackId = this.player.requestVideoFrameCallback(this.count);
   };
 

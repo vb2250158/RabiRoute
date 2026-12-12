@@ -46,7 +46,8 @@ export class DesktopMp4Receiver {
   private route: DesktopVideoLink["route"] = "未知";
   lastFrameAt = this.started;
 
-  constructor(private readonly player: HTMLVideoElement, private readonly presented: (size: string) => void) {}
+  constructor(private readonly player: HTMLVideoElement, private readonly presented: (size: string) => void,
+    private readonly framePresented?: (at: number) => void) {}
 
   async play(request: (signal: AbortSignal) => Promise<{ body: ReadableStream<Uint8Array>; transport: keyof typeof directRoute }>) {
     const { signal } = this.stop;
@@ -110,7 +111,8 @@ export class DesktopMp4Receiver {
     if (frame.processingDuration !== undefined) this.decodeMs = frame.processingDuration * 1000;
     this.lastFrameAt = now;
     if (first) this.presented(`${frame.width} × ${frame.height}`);
-    this.callback = this.player.requestVideoFrameCallback(this.onFrame);
+    this.framePresented?.(now);
+    if (!this.stop.signal.aborted) this.callback = this.player.requestVideoFrameCallback(this.onFrame);
   };
 
   async readLink(): Promise<DesktopVideoLink> {

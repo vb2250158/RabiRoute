@@ -298,12 +298,20 @@ export class LanAgentReleaseStore {
 
   selectedReleaseDigest(nodeId: string): string | undefined {
     const selections = this.selections();
-    return Object.hasOwn(selections, nodeId) ? selections[nodeId] : undefined;
+    if (!Object.hasOwn(selections, nodeId)) return undefined;
+    const digest = selections[nodeId];
+    if (!releaseHash(digest)) throw new Error("Invalid node release selection.");
+    return digest;
   }
 
   nodeReleaseDigests(nodeIds: readonly string[], commonManifest: LanAgentReleaseManifest): ReadonlyMap<string, string> {
     const selections = this.selections(), commonDigest = lanAgentReleaseManifestDigest(commonManifest);
-    return new Map(nodeIds.map(nodeId => [nodeId, Object.hasOwn(selections, nodeId) ? selections[nodeId]! : commonDigest]));
+    const digests = new Map<string, string>();
+    for (const nodeId of nodeIds) {
+      const digest = Object.hasOwn(selections, nodeId) ? selections[nodeId] : commonDigest;
+      if (releaseHash(digest)) digests.set(nodeId, digest);
+    }
+    return digests;
   }
 
   readAsset(version: string, platform: string, assetPath: string, nodeId?: string, snapshot?: string): Buffer {
@@ -443,12 +451,9 @@ export class LanAgentReleaseStore {
     }
   }
 
-  private selections(): Record<string, string> {
+  private selections(): Record<string, unknown> {
     const file = path.join(this.archiveRoot(), "selections.json");
-    if (!fs.existsSync(file)) return Object.create(null) as Record<string, string>;
-    const selections = readJson(file);
-    if (!Object.values(selections).every(releaseHash)) throw new Error("Invalid node release selections.");
-    return selections as Record<string, string>;
+    return fs.existsSync(file) ? readJson(file) : Object.create(null);
   }
   private archivedRelease(digest: string): { manifest: LanAgentReleaseManifest; root: string } {
     if (!releaseHash(digest)) throw new Error("Invalid archived release digest.");

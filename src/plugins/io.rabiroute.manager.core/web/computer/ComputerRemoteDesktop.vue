@@ -6,10 +6,11 @@ import { DesktopMp4Receiver } from "./desktopMp4Receiver";
 import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 import { ComputerControlRequestError, type ComputerControlClient } from "./computerControlClient";
+import type { ComputerControlEvents } from "./computerControlEvents";
 import { computerRecordingQuality, type ComputerTarget } from "./computerControlPresentation";
 
 const { t } = useI18n();
-const props = defineProps<{ target: ComputerTarget; client: ComputerControlClient; quality?: { maxWidth: number } }>();
+const props = defineProps<{ target: ComputerTarget; client: ComputerControlClient; events?: ComputerControlEvents; quality?: { maxWidth: number } }>();
 const emit = defineEmits<{ close: [completion: Promise<boolean>]; reconnect: [] }>();
 const target = { ...props.target };
 const webSessionId = browserUuid();
@@ -22,8 +23,8 @@ const videoBox = ref<{ width: string; height: string }>();
 const videoPlaying = ref(false);
 const videoResolution = ref("");
 const videoLink = shallowRef<DesktopVideoLink>({ route: "未知" });
-let videoLinkTimer: ReturnType<typeof setTimeout> | undefined;
-let linkSample = 0;
+let lastLinkSampleAt = -Infinity;
+let linkSample: Promise<void> | undefined;
 const frameRates = [5, 10, 15, 24, 30, 60];
 const streamKey = "rabi.remoteDesktop.streamFps." + JSON.stringify([target.ownerDeviceId || "", target.instanceId]);
 function savedTargetFps() {
@@ -35,15 +36,17 @@ function setTargetFps(value: number) {
   if (!frameRates.includes(value) || targetFps.value === value) return;
   targetFps.value = value;
   try { localStorage.setItem(streamKey, String(value)); } catch { /* The active dialog keeps the preference. */ }
-  if (receiver || mp4Receiver) closeVideo();
+  if (receiver || mp4Receiver) restartVideo();
 }
-async function updateVideoLink(candidate: DesktopVideoReceiver | DesktopMp4Receiver) {
-  clearTimeout(videoLinkTimer);
-  const sample = ++linkSample;
-  const link = await candidate.readLink(target.address);
-  if (candidate !== (receiver ?? mp4Receiver) || sample !== linkSample) return;
-  videoLink.value = link;
-  videoLinkTimer = setTimeout(() => { void updateVideoLink(candidate); }, 1000);
+function updateVideoLink(candidate: DesktopVideoReceiver | DesktopMp4Receiver, at: number) {
+  if (candidate !== (receiver ?? mp4Receiver) || linkSample || at - lastLinkSampleAt < 1000) return;
+  lastLinkSampleAt = at;
+  const sample = candidate.readLink(target.address).then(link => {
+    if (linkSample === sample) videoLink.value = link;
+  }, () => { /* Keep the previous metrics if this read fails. */ }).finally(() => {
+    if (linkSample === sample) linkSample = undefined;
+  });
+  linkSample = sample;
 }
 let receiver: DesktopVideoReceiver | undefined;
 let mp4Receiver: DesktopMp4Receiver | undefined;
@@ -56,6 +59,7 @@ let videoMetadataSupported = false;
 let videoMetadataDisabled = false;
 let conditionalCaptureDisabled = false;
 const phase = ref<"connecting" | "connected" | "reconnecting" | "ended" | "interrupted">("connecting");
+const awaitingVisibleFrame = ref(false);
 const issue = ref("");
 const inputIssue = ref("");
 const paused = ref(false);
@@ -71,6 +75,9 @@ const displays = ref<{ title: string; value: string }[]>([]);
 const displayId = ref("");
 type Source = Record<string, unknown>;
 type Frame = { url: string; mimeType: "image/jpeg" | "image/png"; source: Source; width: number; height: number; metadataOnly?: boolean; hash?: string };
+type VideoInput = { receiver: DesktopVideoReceiver; epoch: number; source: Source; confirmed: boolean };
+let videoInput: VideoInput | undefined;
+let videoFrameDeadline: ReturnType<typeof setTimeout> | undefined;
 type Point = { x: number; y: number };
 type Command = Record<string, unknown>;
 const frame = shallowRef<Frame>();
@@ -92,7 +99,7 @@ const bitrate = computed(() => {
 const actualFps = computed(() => videoPlaying.value ? videoLink.value.presentedFps : frameStats.value?.fps);
 const frameTime = computed(() => videoLink.value.processingMs ?? videoLink.value.decodeMs);
 let lastStatsAt = 0;
-const interactive = computed(() => phase.value === "connected" && !paused.value && !closing.value
+const interactive = computed(() => phase.value === "connected" && !paused.value && !closing.value && !awaitingVisibleFrame.value
   && !!visibleFrame.value && (!visibleFrame.value.metadataOnly || videoPlaying.value));
 const fullscreen = ref(false);
 const recordingExit = ref(false);
@@ -155,11 +162,14 @@ const call = (body: Command, signal?: AbortSignal, keepalive = false) =>
   props.client.remoteDesktop(target, webSessionId, body, signal, keepalive);
 
 let timer: ReturnType<typeof setTimeout> | undefined;
+let frameRead: AbortController | undefined;
+let captureReady = false;
 let release: Promise<boolean> | undefined;
 let pendingBegin: Promise<Command> | undefined;
 let pendingSessionRelease: { id: string; result: Promise<boolean> } | undefined;
-let lastStatusAt = 0;
-let checkingStatus = false;
+let statusRead: AbortController | undefined;
+let statusReadQueued = false;
+let unsubscribeStatus: (() => void) | undefined;
 const moveIntervalMs = 16;
 let lastMoveAt = -Infinity;
 let failedFrames = 0;
@@ -179,7 +189,10 @@ function cancelHover() {
 const heldKeys = new Map<string, string>();
 
 function markVisible() {
-  if (desktop.value?.getAttribute("src") === frame.value?.url) visibleFrame.value = frame.value;
+  if (frame.value && desktop.value?.getAttribute("src") === frame.value.url) {
+    visibleFrame.value = frame.value;
+    awaitingVisibleFrame.value = false;
+  }
 }
 
 function updateFrameStats(started: number, received: number, bytes: number) {
@@ -204,7 +217,13 @@ function resetFrameStats() {
 }
 
 function closeVideo(retryDelay = 0) {
-  clearTimeout(videoLinkTimer);
+  clearTimeout(videoFrameDeadline);
+  videoFrameDeadline = undefined;
+  const hadLiveCoordinates = videoInput?.confirmed === true;
+  videoInput = undefined;
+  if (hadLiveCoordinates) awaitingVisibleFrame.value = true;
+  linkSample = undefined;
+  lastLinkSampleAt = -Infinity;
   receiver?.close();
   receiver = undefined;
   mp4Receiver?.close();
@@ -217,17 +236,25 @@ function closeVideo(retryDelay = 0) {
   videoLayout = undefined;
   videoMetadataSupported = false;
   retryVideoAt = performance.now() + retryDelay;
-  if (visibleFrame.value?.metadataOnly) discardInput();
+  if (hadLiveCoordinates || visibleFrame.value?.metadataOnly) discardInput();
+}
+
+function restartVideo() {
+  const wasEventDriven = videoInput?.confirmed === true;
+  closeVideo();
+  if (wasEventDriven) scheduleFrameRefresh(0);
 }
 
 function retryVideo() {
   const wasRtc = !!receiver;
+  const wasEventDriven = videoInput?.confirmed === true;
   closeVideo(videoRetryDelay);
   preferPeerVideo = wasRtc;
   videoRetryDelay = Math.min(12_000, videoRetryDelay * 2);
+  if (wasEventDriven) scheduleFrameRefresh(0);
 }
 
-watch([displayId, () => props.quality?.maxWidth], () => closeVideo(), { flush: "sync" });
+watch([displayId, () => props.quality?.maxWidth], restartVideo, { flush: "sync" });
 watch(desktop, (image, _previous, cleanup) => {
   if (!image) return;
   const observer = new ResizeObserver(([entry]) => {
@@ -246,12 +273,10 @@ function tryVideo() {
   try {
     const candidate = new DesktopVideoReceiver(player, size => {
       if (candidate !== receiver) return;
-      const firstFrame = !videoPlaying.value;
       videoRetryDelay = 750;
       videoPlaying.value = true;
       videoResolution.value = size;
-      if (firstFrame) void updateVideoLink(candidate);
-    }, () => { if (candidate === receiver) retryVideo(); }, enableInputChannel);
+    }, () => { if (candidate === receiver) retryVideo(); }, enableInputChannel, at => updateVideoLink(candidate, at));
     receiver = candidate;
     return candidate;
   } catch { closeVideo(60_000); }
@@ -267,8 +292,7 @@ function tryPeerVideo(display: string, maxWidth: number) {
     videoPlaying.value = true;
     videoResolution.value = size;
     videoMetadataSupported = true;
-    void updateVideoLink(candidate);
-  });
+  }, at => updateVideoLink(candidate, at));
   mp4Receiver = candidate;
   videoLayout = previous.source.layoutRevision;
   const streamId = browserUuid();
@@ -288,27 +312,101 @@ function connectionInterrupted(error: unknown) {
     || error instanceof Error && (error.name === "TimeoutError" || error.name === "TypeError");
 }
 
+function acceptVideoInput(candidate: DesktopVideoReceiver, image: Source, frame: Frame) {
+  if (!props.events || !liveInput.value || candidate !== receiver ||
+      !Number.isSafeInteger(image.desktopLayoutEpoch) || Number(image.desktopLayoutEpoch) < 0) return;
+  const source = image.desktopVideoInputSource as Source | undefined;
+  if (!source || typeof source.desktopCoordinateId !== "string" || !source.desktopCoordinateId ||
+      source.kind !== "desktop" || source.coordinateSpace !== "capture" || source.coordinateVariant !== "image" ||
+      typeof source.frameId !== "string" || !source.frameId || typeof source.imageItemId !== "string" || !source.imageItemId ||
+      typeof source.layoutRevision !== "string" || !source.layoutRevision ||
+      source.width !== frame.width || source.height !== frame.height ||
+      !["instanceId", "frameId", "imageItemId", "scope", "displayId", "layoutRevision"].every(key => source[key] === frame.source[key])) return;
+  videoInput = { receiver: candidate, epoch: Number(image.desktopLayoutEpoch), source, confirmed: false };
+  void refreshControlStatus();
+}
+
+function observeVideoDeadline(input: VideoInput) {
+  const frameMissingAfter = 6500;
+  const check = () => {
+    if (videoInput !== input || input.receiver !== receiver || stop.signal.aborted || document.hidden) return;
+    const remaining = frameMissingAfter - (performance.now() - (input.receiver.lastFrameAt || answerAt));
+    if (remaining <= 0) retryVideo();
+    else videoFrameDeadline = setTimeout(check, remaining);
+  };
+  clearTimeout(videoFrameDeadline);
+  check();
+}
+
 async function refreshControlStatus() {
   const id = session.value;
-  if (!id || checkingStatus || Date.now() - lastStatusAt <= 2500) return;
-  checkingStatus = true;
-  lastStatusAt = Date.now();
+  if (!id || stop.signal.aborted || document.hidden) return;
+  if (statusRead) {
+    statusReadQueued = true;
+    return;
+  }
+  const controller = new AbortController();
+  statusRead = controller;
+  const input = videoInput;
+  const signal = AbortSignal.any([stop.signal, controller.signal, AbortSignal.timeout(7500)]);
   try {
-    const state = await call({ action: "control.status", controlSessionId: id }, AbortSignal.any([stop.signal, AbortSignal.timeout(7500)]));
-    if (!stop.signal.aborted && session.value === id && state.state !== "active") {
+    const state = await call({ action: "control.status", controlSessionId: id }, signal);
+    if (signal.aborted || session.value !== id) return;
+    if (state.state !== "active") {
       phase.value = "ended";
       void endSession();
+    } else if (input && videoInput === input) {
+      if (state.controlSessionId === id && state.desktopVideoInputEpoch === input.epoch) {
+        if (!input.confirmed) {
+          input.confirmed = true;
+          clearTimeout(timer);
+          timer = undefined;
+          observeVideoDeadline(input);
+        }
+      } else if (input.confirmed) restartVideo();
+      else videoInput = undefined;
     }
-  } catch { /* A status timeout does not invalidate a live video connection. */ }
-  finally { checkingStatus = false; }
+  } catch {
+    if (!controller.signal.aborted && !stop.signal.aborted && input?.confirmed && videoInput === input) restartVideo();
+  }
+  finally {
+    if (statusRead === controller) {
+      statusRead = undefined;
+      if (statusReadQueued) {
+        statusReadQueued = false;
+        void refreshControlStatus();
+      }
+    }
+  }
+}
+
+function stopStatusRead() {
+  unsubscribeStatus?.();
+  unsubscribeStatus = undefined;
+  statusRead?.abort();
+  statusRead = undefined;
+  statusReadQueued = false;
+}
+
+function scheduleFrameRefresh(delay: number) {
+  if (stop.signal.aborted || document.hidden) return;
+  clearTimeout(timer);
+  timer = setTimeout(() => {
+    timer = undefined;
+    void refresh();
+  }, delay);
 }
 
 async function refresh() {
-  if (stop.signal.aborted) return;
+  if (stop.signal.aborted || document.hidden || frameRead || videoInput?.confirmed) return;
+  clearTimeout(timer);
+  timer = undefined;
+  const controller = new AbortController();
+  frameRead = controller;
+  const signal = AbortSignal.any([stop.signal, controller.signal]);
   let negotiatingReceiver: DesktopVideoReceiver | undefined;
   let metadataReceiver: DesktopVideoReceiver | DesktopMp4Receiver | undefined;
   let previousHash: string | undefined;
-  void refreshControlStatus();
   try {
     const display = displayId.value;
     const quality = props.quality ?? computerRecordingQuality();
@@ -322,7 +420,7 @@ async function refresh() {
       try { offer = await candidate.offer(); }
       catch { if (candidate === receiver) retryVideo(); }
     }
-    if (stop.signal.aborted) return;
+    if (signal.aborted) return;
     const negotiating = !!offer && candidate === receiver;
     if (negotiating) negotiatingReceiver = candidate;
     if (!negotiating && videoMetadataSupported && !videoMetadataDisabled) metadataReceiver = receiver ?? mp4Receiver;
@@ -335,11 +433,11 @@ async function refresh() {
       ...(previousHash ? { desktopPreviousFrameHash: previousHash } : {}),
       ...(negotiating ? { desktopVideoOffer: { sdp: offer, fps: targetFps.value } } : {}),
       ...(metadataReceiver ? { desktopVideoMetadata: true } : {}) },
-      AbortSignal.any([stop.signal, AbortSignal.timeout(negotiating ? 15000 : 7500)]));
+      AbortSignal.any([signal, AbortSignal.timeout(negotiating ? 15000 : 7500)]));
     const received = performance.now();
-    if (stop.signal.aborted) return;
+    if (signal.aborted) return;
     if (display !== displayId.value) {
-      timer = setTimeout(refresh, 0);
+      scheduleFrameRefresh(0);
       return;
     }
     const width = Number(image.width), height = Number(image.height);
@@ -351,7 +449,7 @@ async function refresh() {
     const metadata = image.desktopVideoMetadata === true;
     const previousFrame = frame.value;
     if (metadata && (!metadataReceiver || metadataReceiver !== (receiver ?? mp4Receiver) || !previousFrame)) {
-      timer = setTimeout(refresh, 0);
+      scheduleFrameRefresh(0);
       return;
     }
     const hash = typeof image.desktopFrameHash === "string" && /^[0-9a-f]{64}$/.test(image.desktopFrameHash) ? image.desktopFrameHash : undefined;
@@ -370,16 +468,20 @@ async function refresh() {
         videoMetadataSupported = image.desktopVideoMetadataSupported === true;
         answerAt = performance.now();
         await candidate.answer(image.desktopVideoAnswer);
+        acceptVideoInput(candidate, image, nextFrame);
       } catch { if (candidate === receiver) retryVideo(); }
-      if (stop.signal.aborted) return;
-      if (display !== displayId.value) { timer = setTimeout(refresh, 0); return; }
+      if (signal.aborted) return;
+      if (display !== displayId.value) { scheduleFrameRefresh(0); return; }
     } else if ((receiver || mp4Receiver) && (videoLayout !== nextFrame.source.layoutRevision ||
       nextFrame.width !== frame.value?.width || nextFrame.height !== frame.value?.height)) {
       discardInput();
       closeVideo();
     }
     // An unchanged image does not emit another load event, but still has a fresh native source.
-    if (visibleFrame.value?.url === nextFrame.url) visibleFrame.value = nextFrame;
+    if (visibleFrame.value?.url === nextFrame.url) {
+      visibleFrame.value = nextFrame;
+      awaitingVisibleFrame.value = false;
+    }
     frame.value = nextFrame;
     captureTransport.value = transportLabels;
     if (!metadata) updateFrameStats(captureStarted, received, image.data.length);
@@ -388,22 +490,22 @@ async function refresh() {
     issue.value = "";
     phase.value = "connected";
     const interval = metadataReceiver || videoPlaying.value ? 800 : 1000 / targetFps.value;
-    timer = setTimeout(refresh, Math.max(document.hidden ? 1400 : 0, interval - (received - captureStarted)));
+    if (!videoInput?.confirmed) scheduleFrameRefresh(Math.max(0, interval - (received - captureStarted)));
   } catch (error) {
-    if (stop.signal.aborted) return;
+    if (signal.aborted) return;
     if (negotiatingReceiver && negotiatingReceiver === receiver && error instanceof ComputerControlRequestError && error.status === 400) {
       retryVideo();
-      timer = setTimeout(refresh, 0);
+      scheduleFrameRefresh(0);
       return;
     }
     if (previousHash && error instanceof ComputerControlRequestError && error.status === 400) {
       conditionalCaptureDisabled = true;
-      timer = setTimeout(refresh, 0);
+      scheduleFrameRefresh(0);
       return;
     }
     if (metadataReceiver) {
       if (error instanceof ComputerControlRequestError && error.status === 400) videoMetadataDisabled = true;
-      timer = setTimeout(refresh, videoMetadataDisabled ? 0 : 400);
+      scheduleFrameRefresh(videoMetadataDisabled ? 0 : 400);
       return;
     }
     if (receiver || mp4Receiver) retryVideo();
@@ -417,7 +519,9 @@ async function refresh() {
       : error instanceof Error ? error.message : String(error);
     discardInput();
     if (phase.value === "interrupted") void endSession();
-    else timer = setTimeout(refresh, Math.min(2000, 400 * failedFrames));
+    else scheduleFrameRefresh(Math.min(2000, 400 * failedFrames));
+  } finally {
+    if (frameRead === controller) frameRead = undefined;
   }
 }
 
@@ -451,7 +555,8 @@ async function connect() {
     }
   }
   if (!stop.signal.aborted) {
-    void refresh();
+    captureReady = true;
+    visibilityChanged();
     void readDisplays();
   }
 }
@@ -519,6 +624,7 @@ function endSession() {
   releaseKeyboardLock();
   if (viewport.value && document.fullscreenElement === viewport.value) void document.exitFullscreen().catch(() => {});
   stop.abort();
+  stopStatusRead();
   closeVideo();
   clearTimeout(timer);
   discardInput();
@@ -572,7 +678,7 @@ function point(event: Pick<MouseEvent, "clientX" | "clientY">, current: Frame): 
 function queue(actions: Command[], current = visibleFrame.value, move = false) {
   if (!interactive.value || !current) return;
   flushPress();
-  const next = { actions, source: current.source, move };
+  const next = { actions, source: videoInput?.confirmed && videoPlaying.value ? videoInput.source : current.source, move };
   if (move && inputs.at(-1)?.move) inputs[inputs.length - 1] = next;
   else inputs.push(next);
   void send();
@@ -921,7 +1027,21 @@ function pageHide() {
   void endSession();
 }
 function visibilityChanged() {
-  if (document.hidden) { discardInput(); closeVideo(); }
+  if (document.hidden) {
+    awaitingVisibleFrame.value = true;
+    clearTimeout(timer);
+    timer = undefined;
+    frameRead?.abort();
+    frameRead = undefined;
+    stopStatusRead();
+    discardInput();
+    closeVideo();
+    return;
+  }
+  if (!captureReady || stop.signal.aborted) return;
+  if (!unsubscribeStatus && session.value) unsubscribeStatus = props.events?.subscribe(target, () => { void refreshControlStatus(); });
+  void refreshControlStatus();
+  void refresh();
 }
 onMounted(() => {
   window.addEventListener("pagehide", pageHide);

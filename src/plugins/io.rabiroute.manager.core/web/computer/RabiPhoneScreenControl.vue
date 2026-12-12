@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
-import { managerAccessToken } from "../../../../../ribiwebgui/src/managerApi";
+import { managerAccessToken, managerEventSource } from "../../../../../ribiwebgui/src/managerApi";
+import { peerManagerPath } from "../../../../../ribiwebgui/src/peerManagerTarget";
 import { requestPhoneScreenOperation, requestDeviceScreenOperation, type AndroidDisplayTarget, type PhoneControlAction } from "../../../../../ribiwebgui/src/rabiLinkHomeClient";
 import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
 import type { PhoneDevice } from "./phoneDevice";
@@ -23,8 +24,9 @@ const guideMessages: Record<string, string> = {
   "notifications-disabled": "手机远程控制通知已关闭。请打开 RabiLink 后重试。",
   "guide-unconfirmed": "请查看手机是否已弹出引导，或打开 RabiLink 后重试。",
 };
-const canTouch = computed(() => Boolean(props.display || props.phone?.capabilities.includes("phone-input-v1")));
-const canOpenApps = computed(() => Boolean(props.display || props.phone?.capabilities.includes("phone-apps-v1")));
+const inputReady = ref<boolean>();
+const canTouch = computed(() => Boolean(props.display || inputReady.value !== false && props.phone?.capabilities.includes("phone-input-v1")));
+const canOpenApps = computed(() => Boolean(props.display || inputReady.value !== false && props.phone?.capabilities.includes("phone-apps-v1")));
 type AppEntry = { appId: string; name: string; packageName: string };
 const apps = ref<AppEntry[]>([]);
 const selectedApp = ref<string>();
@@ -44,9 +46,11 @@ let recovery: AbortController | undefined;
 let probe: AbortController | undefined;
 let guideRequest: AbortController | undefined;
 let observedInitialStatus = false;
-let statusTimer: ReturnType<typeof setTimeout> | undefined;
 let markerTimer: ReturnType<typeof setTimeout> | undefined;
-let supportsFeedback = false;
+let statusEvents: EventSource | undefined;
+let statusEventsReady = false;
+let refreshPending = false;
+let statusGeneration = 0;
 let disposed = false;
 let initialCapture = false;
 let gesture: { pointerId: number; x: number; y: number; at: number; source: Record<string, unknown> } | undefined;
@@ -64,25 +68,100 @@ function clearFeedback() {
 
 function watchVisibility() {
   if (document.hidden) {
+    closeStatusEvents();
     probe?.abort();
     probe = undefined;
-    clearTimeout(statusTimer);
+    refreshPending = false;
     clearFeedback();
-  } else void refreshStatus();
+  } else {
+    openStatusEvents();
+    void refreshStatus();
+  }
+}
+
+function closeStatusEvents() {
+  statusEvents?.close();
+  statusEvents = undefined;
+  statusEventsReady = false;
+}
+
+function openStatusEvents() {
+  const phone = props.phone;
+  const display = props.display;
+  if (statusEvents || (!display && !phone?.capabilities.includes("phone-screen-status-events-v1"))) return;
+  const path = display ? peerManagerPath(display.ownerDeviceId ?? "", "/api/events")
+    : `/api/device-control/phone-screen/events?${new URLSearchParams({ deviceId: phone!.id, guid: phone!.guid })}`;
+  const events = managerEventSource(path);
+  statusEvents = events;
+  const ready = () => {
+    if (events !== statusEvents || statusEventsReady) return;
+    statusEventsReady = true;
+    if (message.value === "手机状态连接已中断，请刷新状态。") message.value = "";
+    void refreshStatus();
+  };
+  events.addEventListener("ready", ready);
+  if (display) {
+    events.addEventListener("open", ready);
+    events.addEventListener("android_display_changed", (event: MessageEvent) => {
+      if (events !== statusEvents) return;
+      let data: unknown;
+      try { data = JSON.parse(String(event.data)); } catch { return; }
+      if (record(data) && data.bridgeId === display.bridgeId && data.surfaceId === display.surfaceId) void refreshStatus();
+    });
+  } else events.addEventListener("phone_screen_changed", () => {
+    if (events === statusEvents) void refreshStatus();
+  });
+  events.onerror = () => {
+    if (events !== statusEvents || !statusEventsReady) return;
+    statusEventsReady = false;
+    statusGeneration++;
+    clearFrame();
+    clearFeedback();
+    probe?.abort();
+    probe = undefined;
+    refreshPending = false;
+    state.value = undefined;
+    initialCapture = false;
+    message.value = "手机状态连接已中断，请刷新状态。";
+  };
 }
 
 onMounted(() => {
   document.addEventListener("visibilitychange", watchVisibility);
+  window.addEventListener("focus", watchVisibility);
   watchVisibility();
 });
 onBeforeUnmount(() => {
   disposed = true;
   document.removeEventListener("visibilitychange", watchVisibility);
-  clearTimeout(statusTimer);
+  window.removeEventListener("focus", watchVisibility);
+  closeStatusEvents();
   clearFeedback();
   active?.abort(); recovery?.abort(); probe?.abort();
   guideRequest?.abort();
 });
+
+const targetKey = computed(() => props.display ? JSON.stringify([props.display.ownerDeviceId, props.display.bridgeId, props.display.surfaceId])
+  : JSON.stringify([props.phone?.id, props.phone?.guid]));
+watch(() => [targetKey.value, props.phone?.capabilities.includes("phone-screen-status-events-v1")],
+  ([target], [previousTarget]) => {
+    closeStatusEvents();
+    if (target !== previousTarget) {
+      statusGeneration++;
+      active?.abort(); recovery?.abort(); probe?.abort(); guideRequest?.abort();
+      active = recovery = probe = guideRequest = undefined;
+      refreshPending = busy.value = inputRunning.value = inputUnconfirmed.value = false;
+      originalInput.value = "";
+      observedInitialStatus = initialCapture = false;
+      inputReady.value = state.value = undefined;
+      apps.value = [];
+      selectedApp.value = undefined;
+      message.value = guideState.value = "";
+      clearFrame();
+      clearFeedback();
+    }
+    if (!disposed) watchVisibility();
+  });
 
 function clearFrame() {
   gesture = undefined;
@@ -101,6 +180,7 @@ async function requestGuide() {
     if (!controller.signal.aborted) {
       const next = String(result.state);
       guideState.value = next === "sharing" ? "" : Object.hasOwn(guideMessages, next) ? next : "guide-unconfirmed";
+      if (next === "sharing") void refreshStatus();
     }
   } catch {
     if (!controller.signal.aborted) guideState.value = "guide-unconfirmed";
@@ -110,8 +190,8 @@ async function requestGuide() {
 }
 
 async function refreshStatus(manual = false) {
-  if (probe || disposed || document.hidden) return;
-  clearTimeout(statusTimer);
+  if (disposed || document.hidden) return;
+  if (probe) { refreshPending = true; return; }
   const controller = new AbortController();
   probe = controller;
   const originalFrame = source.value;
@@ -123,26 +203,33 @@ async function refreshStatus(manual = false) {
     if (controller.signal.aborted) return;
     if (props.display && result.state === "closed") {
       state.value = "closed";
-      supportsFeedback = false;
       clearFrame();
       clearFeedback();
       return;
     }
     if (result.state !== "sharing" && result.state !== "consent-required") throw new Error("PHONE_SCREEN_INVALID_RESPONSE");
+    inputReady.value = typeof result.inputReady === "boolean" ? result.inputReady : undefined;
+    if (inputReady.value === false || result.state === "consent-required") {
+      gesture = undefined;
+      tapping.value = false;
+      apps.value = [];
+      selectedApp.value = undefined;
+    }
     if (source.value === originalFrame && state.value === originalState) {
       state.value = result.state;
       if (result.state === "consent-required") initialCapture = false;
       else guideState.value = "";
+      if (result.state === "consent-required" && originalState === "sharing") statusGeneration++;
       if (result.state !== "sharing" || (typeof result.layoutRevision === "string" &&
-          originalFrame && originalFrame.layoutRevision !== result.layoutRevision)) clearFrame();
+          originalFrame && originalFrame.layoutRevision !== result.layoutRevision) ||
+          (typeof result.windowRevision === "number" && typeof originalFrame?.windowRevision === "number" &&
+            result.windowRevision !== originalFrame.windowRevision)) clearFrame();
     }
     if (!observedInitialStatus) {
       observedInitialStatus = true;
       if (result.state === "consent-required") void requestGuide();
     }
     const next = readPhoneScreenFeedback(result);
-    // Older phones continue to respond to manual refresh without a monitoring loop.
-    if (record(result.activity)) supportsFeedback = true;
     clearFeedback();
     if (next) {
       const remaining = (next.pointer?.remainingMs ?? 0) - (performance.now() - requestedAt);
@@ -153,17 +240,24 @@ async function refreshStatus(manual = false) {
       }, remaining);
     }
     if (manual) message.value = "";
-  } catch {
+  } catch (error) {
     failed = true;
     if (!controller.signal.aborted) {
       clearFeedback();
+      if (error instanceof Error && ["PHONE_SCREEN_NOT_CONNECTED", "PHONE_SCREEN_DEVICE_UNKNOWN", "PHONE_SCREEN_CREDENTIAL_CHANGED"].includes(error.message)) {
+        clearFrame();
+        statusGeneration++;
+        state.value = undefined;
+        initialCapture = false;
+      }
       if (manual || state.value === undefined) message.value = "无法读取手机画面，请刷新状态。";
     }
   } finally {
     if (probe === controller) {
       probe = undefined;
-      if (!disposed && !document.hidden && (supportsFeedback || props.remote)) {
-        statusTimer = setTimeout(() => void refreshStatus(), !failed && (source.value || feedback.value?.operation) ? 300 : 1000);
+      if (refreshPending) {
+        refreshPending = false;
+        void refreshStatus();
       }
     }
   }
@@ -188,12 +282,13 @@ async function run(action: "screen.capture" | "screen.wait") {
   if (!input) return;
   active?.abort();
   const controller = new AbortController();
+  const generation = statusGeneration;
   active = controller;
   busy.value = true;
   message.value = action === "screen.wait" ? "正在等待画面变化" : "";
   try {
     const result = await request(input, controller.signal);
-    if (controller.signal.aborted) return;
+    if (controller.signal.aborted || generation !== statusGeneration) return;
     if (action === "screen.capture" && acceptCapture(result)) {
       message.value = "";
     } else if (action === "screen.wait" && result.state === "changed" && acceptCapture(result.capture)) {
@@ -214,7 +309,10 @@ async function run(action: "screen.capture" | "screen.wait") {
       message.value = "无法读取手机画面，请刷新状态。";
     }
   } finally {
-    if (active === controller) busy.value = false;
+    if (active === controller) {
+      busy.value = false;
+      if (props.display || !statusEventsReady) void refreshStatus();
+    }
   }
 }
 
@@ -271,6 +369,7 @@ async function loadApps() {
 async function performAction(intent: Omit<TouchRequest, "requestId"> | Omit<LaunchRequest, "requestId">) {
   if (busy.value || inputUnconfirmed.value) return;
   const controller = new AbortController();
+  const generation = statusGeneration;
   active = controller;
   const requestId = browserUuid();
   originalInput.value = requestId;
@@ -283,7 +382,7 @@ async function performAction(intent: Omit<TouchRequest, "requestId"> | Omit<Laun
     const result = await request({ ...intent, requestId }, controller.signal);
     if (!controller.signal.aborted) {
       applyInputState(result);
-      if (result.state === "completed") {
+      if (result.state === "completed" && generation === statusGeneration) {
         const capture = result.capture;
         if (!record(capture)) refresh = true;
         else if (capture.state === "captured") refresh = !acceptCapture(capture);
@@ -296,7 +395,11 @@ async function performAction(intent: Omit<TouchRequest, "requestId"> | Omit<Laun
   } catch {
     if (!controller.signal.aborted) { inputUnconfirmed.value = true; message.value = "手机操作结果待确认"; }
   } finally {
-    if (active === controller) { busy.value = false; inputRunning.value = false; }
+    if (active === controller) {
+      busy.value = false;
+      inputRunning.value = false;
+      if (props.display || !statusEventsReady) void refreshStatus();
+    }
   }
   if (refresh) void run("screen.capture");
 }
@@ -387,6 +490,9 @@ async function readInput(action: "input.status" | "input.cancel", requestId = or
     </div>
     <p v-else-if="state === 'closed'" role="status">{{ t('独立屏已关闭。') }}</p>
     <p v-else-if="state === 'sharing' && !display" role="status">{{ t('手机已开启屏幕共享。') }}</p>
+    <p v-if="state === 'sharing' && inputReady === false && phone?.capabilities.includes('phone-input-v1')" role="status">
+      {{ t('请在手机的无障碍设置中启用「RabiLink 手机触屏」。') }}
+    </p>
     <div v-if="image" class="phone-preview">
       <img :src="image" :alt="t(display ? '独立屏截图' : '手机截图')" :class="{ tapping }" draggable="false"
         @click="tapPreview" @pointerdown="startGesture" @pointerup="finishGesture" @pointercancel="cancelGesture" @lostpointercapture="cancelGesture" />

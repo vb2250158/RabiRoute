@@ -238,7 +238,10 @@ async function run(context: LanAgentRoutesContext, route: ManagementRoute | Comp
         const release = context.releases.manifest();
         const currentNodes = context.registry.listNodes();
         const digests = context.releases.nodeReleaseDigests(currentNodes.map(node => node.nodeId), release);
-        const nodes = currentNodes.map(node => ({ ...node, releaseDigest: digests.get(node.nodeId)! }));
+        const nodes = currentNodes.map(node => {
+          const releaseDigest = digests.get(node.nodeId);
+          return releaseDigest ? { ...node, releaseDigest } : { ...node, releaseSelectionIssue: "invalid_selection" };
+        });
         const result = { code: 0, nodes, tasks: context.registry.listTasks(100), releaseVersion: release.version, releasePublicKeySha256: release.publicKeySha256,
           credentialDiagnostics: context.authority?.getSnapshot().diagnostics ?? [] };
         guard(); return output(200, result);
@@ -256,6 +259,8 @@ async function run(context: LanAgentRoutesContext, route: ManagementRoute | Comp
           const publication = context.releases.assignRelease(nodeId, selection, body.expectedReleaseDigest);
           releaseSelectionCommitted = true;
           version = publication.version;
+        } else if (version) {
+          context.releases.selectedReleaseDigest(nodeId);
         }
         version ??= context.releases.manifest(nodeId).version;
         guard(); mutated = true;

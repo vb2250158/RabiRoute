@@ -7,7 +7,10 @@ export function activateCore(api: WebContributionApi): readonly (() => void)[] {
       {
         routeId: "route.overview", rendererId: "builtin.web-page.overview.v1",
         loader: () => import("./pages/OverviewPage.vue"),
-        paths: [{ path: "/overview", title: "角色列表" }, { path: "/routes/:id/overview", title: "角色列表" }],
+        paths: [
+          { path: "/overview", title: "角色列表" }, { path: "/routes/:id/overview", title: "角色列表" },
+          { path: "/overview/chat", title: "聊天" }, { path: "/routes/:id/overview/chat", title: "聊天" }
+        ],
         navigation: { resolvePath: routeScopedOverviewPath, allowedSlots: ["utility"], allowedIcons: ["mdi-view-dashboard-outline"] }
       },
       {

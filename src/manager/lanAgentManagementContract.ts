@@ -11,7 +11,8 @@ const node = object({ nodeId: text, connected: flag, name: text, hostname: text,
   agentTypes: strings, allowedWorkspaces: strings, agents: { type: "array", items: agent }, terminalShells: strings,
   computerCapabilities: strings, taskTargeting: text, connectedAt: text, lastSeenAt: text, remoteAddress: text,
   targetVersion: text, updateState: text, lastUpdateAt: text, lastUpdateError: text,
-  releaseDigest: { type: "string", pattern: "^[a-f0-9]{64}$", description: "Current selected publication digest for this stable node, including the common release when unassigned. Use for release selection compare-and-set." } }, ["nodeId", "connected"], true);
+  releaseDigest: { type: "string", pattern: "^[a-f0-9]{64}$", description: "Current selected publication digest for this stable node, including the common release when unassigned. Use for release selection compare-and-set." },
+  releaseSelectionIssue: { type: "string", const: "invalid_selection", description: "The node's recorded publication selection is invalid." } }, ["nodeId", "connected"], true);
 const taskProperties = { taskId: text, idempotencyKey: text, nodeId: text, targetAgent: text, agentId: text,
   threadId: text, message: text, cwd: text, status: text, createdAt: text, updatedAt: text, result: text, error: text };
 const taskHistory = object(taskProperties, ["taskId", "nodeId", "status"], true);

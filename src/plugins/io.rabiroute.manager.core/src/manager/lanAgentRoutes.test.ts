@@ -33,11 +33,11 @@ function jsonResponse(response: http.ServerResponse, statusCode: number, body: u
   response.end(payload);
 }
 
-async function startServer(verifiedConnection = false) {
+async function startServer(verifiedConnection = false, invalidNodeId?: string) {
   let updateRequests = 0;
   let name = "";
   const registry = {
-    listNodes: () => [{ nodeId: "node-a", connected: true }],
+    listNodes: () => [{ nodeId: "node-a", connected: true }, ...(invalidNodeId ? [{ nodeId: invalidNodeId, connected: true }] : [])],
     listTasks: () => [],
     listInstances: () => [{ instanceId: "node-a", name, local: false, connected: false, agents: [] }],
     setNodeName: (nodeId: string, nextName: unknown, expectedName: string) => {
@@ -53,8 +53,15 @@ async function startServer(verifiedConnection = false) {
     assignTask: () => { throw new Error("not used"); }
   } as unknown as LanAgentRegistry;
   const releases = {
-    manifest: () => ({ version: "0.1.0", publicKeySha256: "a".repeat(64) }),
-    nodeReleaseDigests: (nodeIds: readonly string[]) => new Map(nodeIds.map(nodeId => [nodeId, "a".repeat(64)]))
+    manifest: (nodeId?: string) => {
+      if (nodeId && nodeId === invalidNodeId) throw new Error("Invalid node release selection.");
+      return { version: nodeId ? "0.1.1" : "0.1.0", publicKeySha256: "a".repeat(64) };
+    },
+    nodeReleaseDigests: (nodeIds: readonly string[]) => new Map(nodeIds.filter(nodeId => nodeId !== invalidNodeId).map(nodeId => [nodeId, "a".repeat(64)])),
+    selectedReleaseDigest: (nodeId: string) => {
+      if (nodeId === invalidNodeId) throw new Error("Invalid node release selection.");
+      return undefined;
+    }
   } as unknown as LanAgentReleaseStore;
   const server = http.createServer((request, response) => {
     if (verifiedConnection) markAuthenticatedConnectionRequest(request);
@@ -129,6 +136,30 @@ test("LAN Agent management accepts the explicit WebGUI token", async () => {
       body: JSON.stringify({ version: "0.2.0" })
     });
     assert.equal(update.status, 202);
+    assert.equal(app.updateRequests(), 1);
+  } finally {
+    await app.close();
+  }
+});
+
+test("a corrupt release selection leaves the catalog and neighboring node updates available", async () => {
+  const app = await startServer(true, "node-b");
+  const url = `${app.baseUrl}/api/lan-agent/nodes`;
+  try {
+    const response = await fetch(url);
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.releasePublicKeySha256, "a".repeat(64));
+    assert.deepEqual(body.nodes, [
+      { nodeId: "node-a", connected: true, releaseDigest: "a".repeat(64) },
+      { nodeId: "node-b", connected: true, releaseSelectionIssue: "invalid_selection" }
+    ]);
+    const options = { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ version: "0.2.0" }) };
+    assert.equal((await fetch(`${url}/node-b/update`, options)).status, 400);
+    assert.equal(app.updateRequests(), 0);
+    const responseUpdate = await fetch(`${url}/node-a/update`, { ...options, body: "{}" });
+    assert.equal(responseUpdate.status, 202);
+    assert.equal((await responseUpdate.json()).result.targetVersion, "0.1.1");
     assert.equal(app.updateRequests(), 1);
   } finally {
     await app.close();

@@ -369,6 +369,30 @@ test("node release selection preserves the common signed bytes, freezes candidat
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+test("a malformed release selection isolates its node while healthy nodes can list, read and update", () => {
+  const root = temporaryDirectory("rabi-selected-release-local-corruption-");
+  try {
+    const agentRoot = path.join(root, "common"), candidate = path.join(root, "candidate");
+    writeAgent(agentRoot); writeAgent(candidate);
+    fs.writeFileSync(path.join(candidate, "lib", "worker.mjs"), "export const isolatedFix = true;\n");
+    const store = new LanAgentReleaseStore({ rootDir: root, agentRoot });
+    const common = store.manifest(), original = store.publication(), selected = store.importRelease(candidate);
+    store.assignRelease("healthy", selected.releaseDigest, original.releaseDigest);
+    const selectionFile = path.join(root, "data/lan-agent-releases/selections.json");
+    const invalid = { retiredDigest: "corrupt" };
+    fs.writeFileSync(selectionFile, JSON.stringify({ healthy: selected.releaseDigest, invalid }));
+    assert.deepEqual([...store.nodeReleaseDigests(["healthy", "invalid", "unassigned"], common)], [
+      ["healthy", selected.releaseDigest], ["unassigned", original.releaseDigest]
+    ]);
+    assert.deepEqual(store.publication("healthy"), selected);
+    assert.deepEqual(store.publication("unassigned"), original);
+    assert.throws(() => store.publication("invalid"), /Invalid node release selection/);
+    assert.throws(() => store.assignRelease("invalid", null, original.releaseDigest), /Invalid node release selection/);
+    assert.deepEqual(store.assignRelease("healthy", null, selected.releaseDigest), original);
+    assert.deepEqual(JSON.parse(fs.readFileSync(selectionFile, "utf8")), { invalid });
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test("failed release registration or signing leaves node selections and common publication intact", () => {
   const root = temporaryDirectory("rabi-selected-release-failure-");
   try {

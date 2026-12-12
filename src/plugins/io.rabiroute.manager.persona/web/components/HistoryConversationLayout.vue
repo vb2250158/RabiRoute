@@ -8,7 +8,7 @@ import { useI18n } from '../../../../../ribiwebgui/src/i18n/index';
 import AgentAvatar from '../../../../../ribiwebgui/src/components/AgentAvatar.vue';
 const props = defineProps<{items:HistoryConversationItem[];grouped?:boolean;compact?:boolean;projectPreviewLimit?:number;selected:string;search:string;loading?:boolean;detailsTitle?:string;hasDetails?:boolean;detailOpen?:boolean;infoOpen?:boolean;
   /** Count for a caller that renders its own list through the list slot. */
-  conversationCount?:number;
+  conversationCount?:number;listLabel?:string;searchLabel?:string;countLabel?:string;
   /** Two-level device tree; omitted keeps the original single-group list. */
   devices?:HistoryConversationDevice[];deviceLoading?:ReadonlySet<string>;deviceStatus?:ReadonlyMap<string,string>;revealSelected?:boolean}>();
 const emit = defineEmits<{select:[string];search:[];'update:search':[string];'update:detailOpen':[boolean];'update:infoOpen':[boolean];back:[];expandDevice:[string];'details-visible':[boolean]}>();
@@ -105,10 +105,10 @@ watch(() => props.selected, () => { if(props.infoOpen===undefined) infoOpen.valu
 </script>
 <template>
   <div ref="root" class="history-conversations" :class="{'history-project-view':grouped,'history-compact':compact,'history-tree':Boolean(devices),'history-with-details':hasDetails,'history-detail-open':detailOpen,'history-dragging':dragging||details.dragging.value}" :style="style">
-    <aside class="history-list" :aria-label="t('会话列表')">
-      <div class="history-search"><v-text-field :model-value="search" @update:model-value="emit('update:search',$event||'')" @keydown.enter.prevent="emit('search')" :placeholder="t('搜索会话或任务')" :aria-label="t('搜索会话或任务')" prepend-inner-icon="mdi-magnify" density="compact" variant="solo-filled" flat clearable hide-details /><slot name="list-actions" /></div>
+    <aside class="history-list" :aria-label="t(listLabel || '会话列表')">
+      <div class="history-search"><v-text-field :model-value="search" @update:model-value="emit('update:search',$event||'')" @keydown.enter.prevent="emit('search')" :placeholder="t(searchLabel || '搜索会话或任务')" :aria-label="t(searchLabel || '搜索会话或任务')" prepend-inner-icon="mdi-magnify" density="compact" variant="solo-filled" flat clearable hide-details /><slot name="list-actions" /></div>
       <div class="history-list-meta">
-        <span class="history-list-count">{{ conversationCount ?? items.length }} {{ t('个会话') }}</span>
+        <span class="history-list-count">{{ conversationCount ?? items.length }} {{ t(countLabel || '个会话') }}</span>
         <span v-if="loading" class="history-list-state">{{ t('正在加载') }}</span>
         <span v-else-if="search.trim()" class="history-list-state">{{ t('按搜索词筛选') }}</span>
         <span v-else-if="devices" class="history-list-state">{{ devices.length }} {{ t('个节点') }} · {{ projectCount }} {{ t('个项目') }}</span>

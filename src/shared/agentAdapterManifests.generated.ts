@@ -152,7 +152,8 @@ export const installedAgentAdapterManifests = [
         "hooks": true,
         "agentThreads": true,
         "imageAttachments": true,
-        "deliveryReceiptRecovery": true
+        "deliveryReceiptRecovery": true,
+        "configuredSessionRecovery": true
       }
     }
   },
@@ -257,6 +258,7 @@ export const installedAgentAdapterManifests = [
         "memoryConsolidationAgent": true,
         "hooks": true,
         "agentThreads": true,
+        "configuredSessionRecovery": true,
         "imageAttachments": true
       }
     }

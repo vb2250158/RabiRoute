@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { translateText, useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useGatewayStore } from "../../../../../ribiwebgui/src/stores/gatewayStore";
 import { useRoleStore, type RoleSummary } from "../../../../../ribiwebgui/src/stores/roleStore";
 import PersonaAvatar from "../../../../../ribiwebgui/src/components/PersonaAvatar.vue";
@@ -15,6 +15,7 @@ import { registerPageSaveAction } from "../../../../../ribiwebgui/src/pageSaveAc
 import { pluginCatalogStore } from "../../../../../ribiwebgui/src/pluginCatalogStore";
 import { roleConfigPath } from "../../../../../ribiwebgui/src/roleScopedNavigation";
 import { routeScopedAdaptersPath } from "../../../../../ribiwebgui/src/routeScopedNavigation";
+import { isRoleServicesChatPath, roleServicesChatPath } from "../../../../../ribiwebgui/src/roleServicesNavigation";
 import type { GatewayDefinition } from "../../../../../ribiwebgui/src/types";
 import { adapterLabel, gatewayAdapterTypes } from "../../../../../ribiwebgui/src/utils/gatewayHelpers";
 import { personaSourceKey } from "../../../io.rabiroute.manager.persona/web/persona/personaSourcePresentation";
@@ -23,9 +24,18 @@ import { getTimeoutMs } from "../../../../../ribiwebgui/src/timeoutSettingsClien
 import { previewAccessDenied, readPreview, writePreview } from "../../../../../ribiwebgui/src/readPreviewCache";
 import { roleRequest } from "../../../../../ribiwebgui/src/roleConfigurationClient";
 
+import { useRoute } from "vue-router";
+import RoleDeviceTag from "../components/RoleDeviceTag.vue";
+import { formatRoleChatTime, type RoleChatPreviewTarget } from "../components/roleChatPreview";
+import { useRoleChatPreviews } from "../components/useRoleChatPreviews";
+
+const RoleChatWorkspace = defineAsyncComponent(() => import("../components/RoleChatWorkspace.vue"));
+const route = useRoute();
+const chatOpen = computed(() => isRoleServicesChatPath(route.path));
+
 const store = useGatewayStore();
 const roles = useRoleStore();
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const devicePreviewKey = ["role-catalog-computers"];
 const cachedDevices = ref<Pick<PersonaSourceDevice, "deviceId" | "name">[]>(readPreview(devicePreviewKey) ?? []);
 const devices = ref<PersonaSourceDevice[]>([]);
@@ -42,7 +52,7 @@ type RoleCard = { key: string; role?: RoleSummary; routes: GatewayDefinition[]; 
 const computers = computed(() => {
   const name = store.meta.rabiName?.trim() || store.meta.computerName?.trim();
   return [
-    { source: "", title: name ? `${t("本机")} · ${name}` : t("本机"), unavailable: "", trusted: true, online: true },
+    { source: "", title: name || t("本机"), unavailable: "", trusted: true, online: true },
     ...devices.value
       .filter(device => personaSourceKey(store.meta, device.deviceId))
       .map(device => ({
@@ -91,6 +101,51 @@ const groups = computed(() => {
     })
   }));
 });
+
+const cards = computed(() => groups.value.flatMap(group => group.cards.map(card => ({
+  ...card,
+  cardKey: JSON.stringify([group.source, card.key]),
+  source: group.source,
+  device: group.title,
+  unavailable: group.unavailable,
+  status: group.unavailable || (group.catalog?.cached || group.overviewStale ? "上次读取" : "")
+}))));
+const chatRoles = computed(() => cards.value.flatMap(card => card.role && !card.role.error ? [{
+  key: card.cardKey,
+  roleId: card.role.roleId,
+  title: card.role.title || card.role.roleId,
+  avatarUrl: card.role.avatarUrl,
+  source: card.source ?? "",
+  device: card.device,
+  status: t(card.status),
+  unavailable: card.unavailable === "上次读取" ? "" : card.unavailable
+}] : []));
+const catalogsLoading = computed(() => devicesLoading.value || groups.value.some(group => group.catalog?.loading && !group.unavailable));
+const previewTargets = computed(() => {
+  const targets = new Map<string, RoleChatPreviewTarget | null>();
+  if (chatOpen.value) return targets;
+  for (const card of cards.value) {
+    if (!card.role || card.role.error) continue;
+    targets.set(card.cardKey, card.unavailable ? null : { source: card.source ?? "", roleId: card.role.roleId });
+  }
+  return targets;
+});
+const { previews, now, setVisible, refresh: refreshChatPreviews, reset: resetChatPreviews } = useRoleChatPreviews(previewTargets);
+const yesterdayLabel = computed(() => new Intl.RelativeTimeFormat(locale.value, { numeric: "auto" }).format(-1, "day"));
+const cardChatTimes = computed(() => new Map([...previews].flatMap(([key, preview]) => preview.latest
+  ? [[key, formatRoleChatTime(preview.latest.receivedAt, now.value, yesterdayLabel.value)] as const]
+  : [])));
+
+function chatPreviewStatus(key: string, unavailable: string): string {
+  const preview = previews.get(key);
+  if (unavailable || preview?.failed) return t("聊天记录暂不可用");
+  if (!preview) return t("加载中");
+  return t(preview.latest ? "聊天消息" : "暂无聊天记录");
+}
+
+function chatLink(roleId: string, source: string | null) {
+  return { path: roleServicesChatPath(route.path), query: { role: roleId, device: source || undefined } };
+}
 
 const endpointCatalog = computed(() => new Map(
   messageEndpointCatalog(pluginCatalogStore.settingsRenderers.value).map(item => [item.type, item])
@@ -265,12 +320,16 @@ async function loadComputers(force = false): Promise<void> {
 roles.restoreCatalogPreview("");
 for (const device of cachedDevices.value) roles.restoreCatalogPreview(device.deviceId);
 onMounted(() => void loadComputers());
-watch(() => roles.catalogRefreshRevision, () => void loadComputers(true));
+watch(() => roles.catalogRefreshRevision, () => {
+  void loadComputers(true);
+  refreshChatPreviews();
+});
 watch(() => store.meta.managerInstanceId, (_id, previous) => {
   if (!previous) return;
   devices.value = [];
   cachedDevices.value = [];
   peerOverviews.value.clear();
+  resetChatPreviews();
   void loadComputers();
 });
 onBeforeUnmount(() => discovery?.abort());
@@ -316,45 +375,84 @@ async function deleteGateway(gateway: GatewayDefinition): Promise<void> {
 </script>
 
 <template>
-  <div class="page-shell role-list-page">
-    <div class="page-header">
-      <h1 class="page-title">{{ t("角色列表") }}</h1>
-    </div>
-
-    <v-alert v-if="gatewayActionError" type="error" variant="tonal">{{ gatewayActionError }}</v-alert>
-    <section v-for="group in groups" :key="group.source ?? 'other-routes'" class="role-computer-group">
-        <header class="role-computer-heading">
-          <h2 data-no-i18n>{{ group.title }}</h2>
-          <span v-if="group.unavailable || group.catalog?.cached || group.overviewStale">{{ t(group.unavailable || "上次读取") }}</span>
-        </header>
-        <v-progress-linear v-if="group.catalog && !group.cards.length && !group.unavailable && (group.catalog.loading || (!group.catalog.loaded && !group.catalog.error))" indeterminate color="secondary" :aria-label="t('加载中')" />
-        <v-alert v-if="group.catalog?.error && group.online !== false" :type="group.catalog.partial ? 'warning' : 'error'" variant="tonal" density="compact">
-          {{ group.catalog.error }}
-          <v-btn variant="text" size="small" @click="loadComputer(group.source ?? '', true, discovery?.signal)">{{ t("重试") }}</v-btn>
+  <div class="page-shell role-list-page" :class="{ 'role-chat-page': chatOpen }">
+    <RoleChatWorkspace v-if="chatOpen" :roles="chatRoles" :loading="catalogsLoading">
+      <template #notice>
+        <v-alert v-if="devicesError" type="warning" variant="tonal" density="compact">
+          {{ devicesError }}
+          <v-btn variant="text" size="small" @click="loadComputers(true)">{{ t("重试") }}</v-btn>
         </v-alert>
-        <div v-if="group.catalog?.loaded && !group.cards.length && !group.unavailable" class="role-computer-empty">{{ t("暂无角色") }}</div>
-        <div v-if="group.cards.length" class="route-card-grid">
-          <v-card
-            v-for="card in group.cards"
-            :key="card.key"
-            class="app-card glass-card route-card"
-          >
-            <div class="route-card-head">
-            <component
-              :is="card.role && !card.role.error && !group.unavailable ? 'RouterLink' : 'div'"
-              :to="card.role && !card.role.error && !group.unavailable ? { path: roleConfigPath(card.role.roleId), query: group.source ? { source: group.source } : {} } : undefined"
-              class="route-card-identity"
-            >
+        <template v-for="group in groups" :key="group.source ?? 'other-routes'">
+          <v-alert v-if="group.catalog?.error && group.online" type="warning" variant="tonal" density="compact">
+            <span data-no-i18n>{{ group.title }}</span> · {{ group.catalog.error }}
+            <v-btn variant="text" size="small" @click="loadComputer(group.source ?? '', true, discovery?.signal)">{{ t("重试") }}</v-btn>
+          </v-alert>
+        </template>
+      </template>
+    </RoleChatWorkspace>
+    <template v-else>
+      <v-alert v-if="gatewayActionError" type="error" variant="tonal">{{ gatewayActionError }}</v-alert>
+      <div v-if="cards.length" class="route-card-grid">
+        <v-card v-for="card in cards" :key="card.cardKey" class="app-card glass-card route-card">
+          <div class="route-card-head">
+            <div class="route-card-identity">
               <PersonaAvatar :role-id="card.role?.roleId || card.routes[0]?.agentRoleId || ''" :avatar-url="card.role?.avatarUrl" :size="36" />
               <div class="route-card-copy">
-                <div class="route-card-title" data-no-i18n :title="card.role?.title || card.role?.roleId || store.configNameFor(card.routes[0])">{{ card.role?.title || card.role?.roleId || store.configNameFor(card.routes[0]) }}</div>
+                <div class="route-card-title">
+                  <span class="route-card-name" data-no-i18n :title="card.role?.title || card.role?.roleId || store.configNameFor(card.routes[0])">{{ card.role?.title || card.role?.roleId || store.configNameFor(card.routes[0]) }}</span>
+                  <RoleDeviceTag v-if="card.role" :name="card.device" :status="t(card.status)" />
+                </div>
                 <div v-if="card.role?.error" class="route-card-subtitle" :title="card.role.error">{{ card.role.error }}</div>
                 <div v-else-if="card.role && card.role.title !== card.role.roleId" class="route-card-subtitle" data-no-i18n>{{ card.role.roleId }}</div>
                 <div v-else-if="!card.role && card.routes[0]?.agentRoleId" class="route-card-subtitle" data-no-i18n>{{ card.routes[0].agentRoleId }}</div>
               </div>
-              <v-icon v-if="card.role && !card.role.error && !group.unavailable" class="route-card-chevron ms-auto" icon="mdi-chevron-right" size="18" aria-hidden="true" />
-            </component>
-            <div v-if="card.routes.length" class="route-card-tools">
+            </div>
+            <div v-if="card.routeStatus" class="route-card-flow route-card-state">
+              <v-icon :icon="card.routeStatus.icon" size="16" aria-hidden="true" />
+              <span>{{ t(card.routeStatus.text) }}</span>
+            </div>
+            <ul v-else class="route-card-flow route-flow-list" :aria-label="t('消息路线')">
+              <template v-for="{ key, flow } in card.flowEntries" :key="key">
+                <li v-if="flow.routeDisabled" class="route-flow-disabled">
+                  <v-icon icon="mdi-pause-circle-outline" size="16" aria-hidden="true" />
+                  <span class="route-flow-disabled-name" data-no-i18n :title="flow.routeId">{{ flow.routeId }}</span>
+                  <span>{{ t("路由已停用") }}</span>
+                </li>
+                <li
+                  v-else
+                  class="route-flow"
+                  :class="{ 'route-flow--paused': flow.inputsPaused || flow.agent?.paused, 'route-flow--incomplete': !flow.agent || !flow.endpoints.length }"
+                  :aria-label="flowLabel(flow)"
+                >
+                  <span class="route-flow-sources">
+                    <span
+                      v-for="item in flow.endpoints"
+                      :key="item.type"
+                      class="route-flow-source"
+                      :class="{ 'route-flow-source--paused': item.paused }"
+                      :title="flowInputTooltip(flow, item)"
+                    >
+                      <MessageConnectorIcon :endpoint="item.type" :fallback="endpointIcon(item.type)" :size="18" />
+                      <span v-if="item.type === 'automation' && flow.endpoints.length === 1">{{ endpointTitle(item.type) }}</span>
+                    </span>
+                    <span v-if="!flow.endpoints.length" class="route-flow-empty">{{ t("暂无消息入口") }}</span>
+                  </span>
+                  <v-icon class="route-flow-wire" icon="mdi-arrow-right" size="15" aria-hidden="true" />
+                  <span v-if="flow.agent" class="route-flow-agent" :class="{ 'route-flow-agent--paused': flow.agent.paused }" :title="agentTooltip(flow.agent)">
+                    <AgentAvatar :provider="flow.agent.provider" :size="18" />
+                    <span class="route-flow-agent-copy">
+                      <span class="route-flow-agent-name" data-no-i18n>{{ compactAgentTitle(flow.agent.provider) }}</span>
+                      <span v-if="flow.agent.sessionName || flow.agent.remote" class="route-flow-agent-session" data-no-i18n>{{ flow.agent.sessionName || t("远端 Agent") }}</span>
+                    </span>
+                  </span>
+                  <span v-else class="route-flow-empty route-flow-empty--agent">{{ t("未选择 Agent") }}</span>
+                  <span v-if="flowStatuses(flow).length" class="route-flow-statuses">
+                    <span v-for="status in flowStatuses(flow)" :key="status" class="route-flow-badge">{{ t(status) }}</span>
+                  </span>
+                </li>
+              </template>
+            </ul>
+            <div v-if="card.routes.length || (card.role && !card.role.error && !card.unavailable)" class="route-card-tools">
               <v-menu location="bottom end" :close-on-content-click="false">
                 <template #activator="{ props }">
                   <v-btn
@@ -362,11 +460,15 @@ async function deleteGateway(gateway: GatewayDefinition): Promise<void> {
                     icon="mdi-dots-horizontal"
                     variant="text"
                     size="small"
-                    :title="t('路由操作')"
-                    :aria-label="t('路由操作')"
+                    :title="t('更多操作')"
+                    :aria-label="t('更多操作')"
                   />
                 </template>
                 <v-card class="route-card-menu">
+                  <v-list v-if="card.role && !card.role.error && !card.unavailable" density="compact">
+                    <v-list-item prepend-icon="mdi-account-heart-outline" :title="t('角色配置')"
+                      :to="{ path: roleConfigPath(card.role.roleId), query: card.source ? { source: card.source } : {} }" />
+                  </v-list>
                   <div v-for="gw in card.routes" :key="gw.id" class="route-card-route">
                     <div class="route-card-subtitle route-card-route-name" data-no-i18n>{{ store.configNameFor(gw) }}</div>
                     <div v-if="gatewayAdapterTypes(gw).length" class="route-card-connectors">
@@ -415,60 +517,31 @@ async function deleteGateway(gateway: GatewayDefinition): Promise<void> {
                 </v-card>
               </v-menu>
             </div>
-            </div>
-            <div v-if="card.routeStatus" class="route-card-footer route-card-state">
-              <v-icon :icon="card.routeStatus.icon" size="16" aria-hidden="true" />
-              <span>{{ t(card.routeStatus.text) }}</span>
-            </div>
-            <ul v-else class="route-card-footer route-flow-list" :aria-label="t('消息路线')">
-              <template v-for="{ key, flow } in card.flowEntries" :key="key">
-                <li v-if="flow.routeDisabled" class="route-flow-disabled">
-                  <v-icon icon="mdi-pause-circle-outline" size="16" aria-hidden="true" />
-                  <span class="route-flow-disabled-name" data-no-i18n :title="flow.routeId">{{ flow.routeId }}</span>
-                  <span>{{ t("路由已停用") }}</span>
-                </li>
-                <li
-                  v-else
-                  class="route-flow"
-                  :class="{ 'route-flow--paused': flow.inputsPaused || flow.agent?.paused, 'route-flow--incomplete': !flow.agent || !flow.endpoints.length }"
-                  :aria-label="flowLabel(flow)"
-                >
-                  <span class="route-flow-sources">
-                    <span
-                      v-for="item in flow.endpoints"
-                      :key="item.type"
-                      class="route-flow-source"
-                      :class="{ 'route-flow-source--paused': item.paused }"
-                      :title="flowInputTooltip(flow, item)"
-                    >
-                      <MessageConnectorIcon :endpoint="item.type" :fallback="endpointIcon(item.type)" :size="18" />
-                      <span v-if="item.type === 'automation' && flow.endpoints.length === 1">{{ endpointTitle(item.type) }}</span>
-                    </span>
-                    <span v-if="!flow.endpoints.length" class="route-flow-empty">{{ t("暂无消息入口") }}</span>
-                  </span>
-                  <v-icon class="route-flow-wire" icon="mdi-arrow-right" size="15" aria-hidden="true" />
-                  <span v-if="flow.agent" class="route-flow-agent" :class="{ 'route-flow-agent--paused': flow.agent.paused }" :title="agentTooltip(flow.agent)">
-                    <AgentAvatar :provider="flow.agent.provider" :size="18" />
-                    <span class="route-flow-agent-copy">
-                      <span class="route-flow-agent-name" data-no-i18n>{{ compactAgentTitle(flow.agent.provider) }}</span>
-                      <span v-if="flow.agent.sessionName || flow.agent.remote" class="route-flow-agent-session" data-no-i18n>{{ flow.agent.sessionName || t("远端 Agent") }}</span>
-                    </span>
-                  </span>
-                  <span v-else class="route-flow-empty route-flow-empty--agent">{{ t("未选择 Agent") }}</span>
-                  <span v-if="flowStatuses(flow).length" class="route-flow-statuses">
-                    <span v-for="status in flowStatuses(flow)" :key="status" class="route-flow-badge">{{ t(status) }}</span>
-                  </span>
-                </li>
-              </template>
-            </ul>
-          </v-card>
-        </div>
-    </section>
-    <v-progress-linear v-if="devicesLoading && !devices.length" indeterminate color="secondary" :aria-label="t('加载中')" />
-    <v-alert v-if="devicesError" type="warning" variant="tonal" density="compact">
-      {{ devicesError }}
-      <v-btn variant="text" size="small" @click="loadComputers(true)">{{ t("重试") }}</v-btn>
-    </v-alert>
+          </div>
+          <v-btn v-if="card.role && !card.role.error" v-intersect="(onScreen: boolean) => setVisible(card.cardKey, onScreen)"
+            class="route-card-history" :to="chatLink(card.role.roleId, card.source)"
+            variant="tonal" size="small" block prepend-icon="mdi-message-text-outline" :aria-label="t('聊天记录')">
+            <span v-if="previews.get(card.cardKey)?.latest?.text" class="route-card-preview"
+              :title="previews.get(card.cardKey)?.latest?.text" data-no-i18n>{{ previews.get(card.cardKey)?.latest?.text }}</span>
+            <span v-else class="route-card-preview route-card-preview--status">{{ chatPreviewStatus(card.cardKey, card.unavailable) }}</span>
+            <time v-if="cardChatTimes.get(card.cardKey)" class="route-card-preview-time" data-no-i18n
+              :datetime="previews.get(card.cardKey)?.latest?.receivedAt">{{ cardChatTimes.get(card.cardKey) }}</time>
+          </v-btn>
+        </v-card>
+      </div>
+      <v-progress-linear v-if="catalogsLoading" indeterminate color="secondary" :aria-label="t('加载中')" />
+      <div v-else-if="!cards.length && !devicesError" class="text-medium-emphasis">{{ t("暂无角色") }}</div>
+      <template v-for="group in groups" :key="group.source ?? 'other-routes'">
+        <v-alert v-if="group.catalog?.error && group.online" type="warning" variant="tonal" density="compact">
+          <span data-no-i18n>{{ group.title }}</span> · {{ group.catalog.error }}
+          <v-btn variant="text" size="small" @click="loadComputer(group.source ?? '', true, discovery?.signal)">{{ t("重试") }}</v-btn>
+        </v-alert>
+      </template>
+      <v-alert v-if="devicesError" type="warning" variant="tonal" density="compact">
+        {{ devicesError }}
+        <v-btn variant="text" size="small" @click="loadComputers(true)">{{ t("重试") }}</v-btn>
+      </v-alert>
+    </template>
   </div>
 </template>
 
@@ -484,37 +557,19 @@ async function deleteGateway(gateway: GatewayDefinition): Promise<void> {
   gap: 14px;
 }
 
-@container (min-width: 620px) {
+@container (min-width: 700px) {
   .route-card-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
-@container (min-width: 940px) {
+@container (min-width: 1050px) {
   .route-card-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 
-.role-computer-group {
-  display: grid;
-  gap: 10px;
-}
-
-.role-computer-heading {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  color: var(--rr-muted-soft);
-  font-size: 12px;
-}
-
-.role-computer-heading h2 {
-  margin: 0;
-  font-size: 16px;
-  color: var(--rr-heading);
-  overflow-wrap: anywhere;
-}
-
-.role-computer-empty {
-  color: var(--rr-muted-soft);
-  font-size: 13px;
+.role-chat-page {
+  grid-template-rows: minmax(0, 1fr);
+  height: calc(var(--rr-content-height, 100dvh - 88px) - 48px);
+  min-height: 0;
+  padding-bottom: 16px;
 }
 
 .route-card-head,
@@ -540,36 +595,21 @@ async function deleteGateway(gateway: GatewayDefinition): Promise<void> {
   border-color: var(--rr-accent-border) !important;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .route-card { transition: none; }
+}
+
 .route-card-head {
   gap: 8px;
   min-height: 40px;
 }
 
 .route-card-identity {
-  flex: 1 1 0;
+  flex: 1 1 56%;
   gap: 9px;
-  color: inherit;
-  text-decoration: none;
 }
 
-.route-card-chevron {
-  flex: 0 0 auto;
-  color: var(--rr-muted-faint);
-  transition: transform var(--rr-duration-base, .2s) ease, color var(--rr-duration-base, .2s) ease;
-}
-
-a.route-card-identity:hover .route-card-chevron,
-a.route-card-identity:focus-visible .route-card-chevron {
-  color: var(--rr-accent-text);
-  transform: translateX(2px);
-}
-
-a.route-card-identity:hover .route-card-title,
-a.route-card-identity:focus-visible .route-card-title {
-  color: rgb(var(--v-theme-secondary));
-}
-
-.route-card-title,
+.route-card-name,
 .route-card-subtitle {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -577,10 +617,14 @@ a.route-card-identity:focus-visible .route-card-title {
 }
 
 .route-card-copy {
+  flex: 1;
   min-width: 0;
 }
 
 .route-card-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   color: var(--rr-heading);
   font-size: 15px;
   font-weight: 600;
@@ -595,13 +639,42 @@ a.route-card-identity:focus-visible .route-card-title {
   line-height: 16px;
 }
 
-.route-card-footer {
-  min-height: 28px;
-  margin: auto 0 0;
-  padding: 3px 8px;
-  border: 1px solid var(--rr-border-faint);
-  border-radius: var(--rr-radius-m);
-  background: var(--rr-subtle);
+.route-card-flow {
+  flex: 1 1 44%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.route-card-history {
+  grid-template-columns: max-content minmax(0, 1fr) max-content;
+  justify-content: start;
+  margin-top: auto;
+}
+
+.route-card-history :deep(.v-btn__content) {
+  min-width: 0;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.route-card-preview {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: start;
+}
+
+.route-card-preview--status,
+.route-card-preview-time {
+  color: var(--rr-muted-soft);
+}
+
+.route-card-preview-time {
+  flex: 0 0 auto;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }
 
 .route-card-state {
@@ -627,7 +700,7 @@ a.route-card-identity:focus-visible .route-card-title {
 
 .route-flow {
   display: grid;
-  grid-template-columns: fit-content(58%) 15px minmax(0, 1fr);
+  grid-template-columns: minmax(0, auto) 14px minmax(0, 1fr);
   align-items: center;
   gap: 6px;
   min-height: 20px;
@@ -688,6 +761,8 @@ a.route-card-identity:focus-visible .route-card-title {
 }
 
 .route-flow-agent-name {
+  flex-shrink: 0;
+  max-width: 100%;
   color: var(--rr-heading);
   font-size: 12px;
   font-weight: 600;
@@ -755,10 +830,6 @@ a.route-card-identity:focus-visible .route-card-title {
   grid-column: 1 / -1;
   flex-wrap: wrap;
   gap: 4px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .route-card-chevron { transition: none; }
 }
 
 .route-card-menu {
