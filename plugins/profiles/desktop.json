@@ -361,7 +361,7 @@
     {
       "id": "agent:dsh",
       "package": "io.rabiroute.agent.dsh",
-      "version": "0.1.30",
+      "version": "0.1.33",
       "enabled": true,
       "config": {},
       "grants": []

@@ -1,5 +1,6 @@
 export const pluginTranslations = {
   "en": {
+    "Agent 模式": "Agent mode",
     "连接 DSH": "Connect DSH",
     "DSH 登录链接": "DSH login link",
     "使用登录链接连接": "Connect using a login link",
@@ -9,6 +10,7 @@ export const pluginTranslations = {
     "填写 DSH 地址，或使用登录链接连接。": "Enter the DSH address or connect using a login link."
   },
   "ja": {
+    "Agent 模式": "Agent モード",
     "连接 DSH": "DSHを接続してください",
     "DSH 登录链接": "DSH ログイン リンク",
     "使用登录链接连接": "ログイン リンクを使用して接続します",

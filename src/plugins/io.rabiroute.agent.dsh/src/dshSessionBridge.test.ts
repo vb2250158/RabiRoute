@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { executeEndpointOnOwner } from "./agentAdapters/dshOwnerExecution.js";
 import { createManager } from "./agentAdapters/dshManagerProvider.js";
+import { DshOwnerRecovery } from "./dshOwnerRecovery.js";
 import type { AgentManagerImplementationOptions } from "@rabiroute/host-api/manager/agentManagerHostPorts";
 import type { AgentManagerDescriptor } from "@rabiroute/host-api/manager/agentManagerProviders";
 import { EndpointDeliveryNotSentError } from "@rabiroute/host-api/agentRequests/deliveryFailure";
@@ -114,6 +115,53 @@ function installDshRpcStub(rows: SessionRow[], response?: (body: RpcRequest, sig
     fs.rmSync(temp, { recursive: true, force: true });
   } };
 }
+
+test("a reserved DSH replacement resumes initialization after an ambiguous native create", async () => {
+  const rows = [{ ...row(1), archived: true }, row(2, "Configured name")];
+  let lostCreate = false;
+  const stub = installDshRpcStub(rows, body => {
+    if (body.method === "session/create" && !lostCreate) {
+      lostCreate = true;
+      // The owner wrote the row before the HTTP caller lost the response.
+      throw new Error("create response lost");
+    }
+  });
+  const recovery = new DshOwnerRecovery({
+    discover: () => ({ homeDir: "/fixture", discoveredBaseUrls: [] }),
+    reachable: async url => url === fixtureBaseUrl,
+    authorize: async () => {}, verify: async () => {}, launch: async () => assert.fail("owner is already ready")
+  });
+  const binding = { baseUrl: fixtureBaseUrl, sessionId: id(1), workspace: "C:/work/example", title: "Configured name", replacementSessionId: id(199) };
+  try {
+    assert.equal((await recovery.lookup(binding)).status, "archived");
+    await assert.rejects(recovery.recoverBinding(binding), /transport failed/);
+    const result = await recovery.recoverBinding(binding);
+    assert.deepEqual(result, { status: "ready", baseUrl: fixtureBaseUrl, sessionId: id(199), workspace: "C:/work/example" });
+    assert.equal(rows.find(row => row.sessionId === id(2))?.projections?.values?.title, "Configured name");
+    assert.equal(stub.requests.filter(request => request.method === "session/create").length, 1);
+    assert.ok(stub.requests.filter(request => request.method === "session/list").every(request => request.payload.args._request.sessionIds.length === 1));
+  } finally { stub.restore(); }
+});
+
+test("DSH binding recovery only creates for a confirmed absent or archived original in the same workspace", async () => {
+  const rows = [row(1), { ...row(2), cwd: "C:/different", archived: true }];
+  const stub = installDshRpcStub(rows);
+  const recovery = new DshOwnerRecovery({
+    discover: () => ({ homeDir: "/fixture", discoveredBaseUrls: [] }),
+    reachable: async () => true,
+    authorize: async () => {}, verify: async () => {}, launch: async () => assert.fail("owner is already ready")
+  });
+  const binding = { baseUrl: fixtureBaseUrl, workspace: "C:/work/example", title: "Recovery", replacementSessionId: id(199) };
+  try {
+    assert.equal((await recovery.recoverBinding({ ...binding, sessionId: id(1) })).sessionId, id(1));
+    assert.equal((await recovery.recoverBinding({ ...binding, sessionId: id(2) })).status, "workspace_mismatch");
+    assert.equal(stub.requests.some(request => request.method === "workspace/create"), false);
+    const recover = () => recovery.recoverBinding({ ...binding, sessionId: id(3) });
+    const replacements = await Promise.all([recover(), recover()]);
+    assert.deepEqual(replacements.map(result => result.sessionId), [id(199), id(199)]);
+    assert.equal(stub.requests.filter(request => request.method === "session/create").length, 1);
+  } finally { stub.restore(); }
+});
 
 test("complete owner list: filter and paginate locally beyond 50/100; read exact late ID", async () => {
   const rows = Array.from({ length: 230 }, (_, i) => row(i + 1));

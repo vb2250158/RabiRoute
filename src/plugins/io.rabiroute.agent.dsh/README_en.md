@@ -17,6 +17,8 @@ Under Primary Agent settings, choose a DSH session or a local DSBot as the desti
 
 Single-session reads and deliveries to a bound session request its native ID from DSH. The delivery validates the workspace and requires an acceptance result from DSH. If an older DSH owner returns the full catalog, RabiRoute matches the original session by its complete ID.
 
+When recovering a configured local session, the adapter waits for readiness through the managed DSH launcher, then checks the original session ID. If the original session is archived or the original trusted connection confirms deletion, the adapter initializes a replacement under the ID reserved by RabiRoute. It rechecks that ID after an uncertain creation result and uses the title and mode from the binding. DSBot uses its own delivery API.
+
 The session list shows top-level sessions that can be bound independently. Subagent records are available through their parent session. Discovery reports unbindable top-level sessions in a single notice.
 
 A scan without a selected address prefers the discovered local DSH service. If a selected address fails to respond, the scan reports that address and any discovered local address that responded. The scan suggests creating a session only after successfully reading an empty catalog.

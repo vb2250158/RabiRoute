@@ -1,6 +1,11 @@
 {
   "type": "dsh",
   "capability": "agent.adapter.dsh@1",
+  "rabiEnhancements": [
+    { "id": "ds-bot", "label": "DS Bot" },
+    { "id": "hook", "label": "Hook" },
+    { "id": "agent-mode", "label": "Agent 模式" }
+  ],
   "agentServices": {
     "listSessions": true,
     "readMessageHistory": true,
@@ -26,6 +31,7 @@
         "memoryConsolidationAgent": true,
         "hooks": true,
         "agentThreads": true,
+        "configuredSessionRecovery": true,
         "imageAttachments": true
       }
     }

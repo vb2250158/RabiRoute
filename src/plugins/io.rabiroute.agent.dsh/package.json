@@ -1,6 +1,6 @@
 {
   "name": "io.rabiroute.agent.dsh",
-  "version": "0.1.30",
+  "version": "0.1.33",
   "type": "module",
   "license": "MIT",
   "files": [
@@ -22,6 +22,9 @@
   "peerDependencies": {
     "@rabiroute/plugin-sdk": "^1.1.0"
   },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
   "rabi": {
     "manifest": "rabi.plugin.json",
     "sourceLayout": 1,
@@ -33,8 +36,5 @@
   },
   "scripts": {
     "build": "rabi-plugin-build"
-  },
-  "dependencies": {
-    "ws": "^8.18.0"
   }
 }

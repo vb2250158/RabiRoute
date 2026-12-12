@@ -495,6 +495,9 @@ export async function createDshSession(params: {
   baseUrl?: string;
   agentPreset?: string;
   sessionId?: string;
+  resumeReserved?: boolean;
+  assertAuthorized?: () => void | Promise<void>;
+  signal?: AbortSignal;
 }): Promise<DshSessionSummary> {
   const title = params.title.trim();
   const cwd = params.cwd.trim();
@@ -504,10 +507,55 @@ export async function createDshSession(params: {
   if (params.sessionId && !isDshSessionId(params.sessionId)) {
     throw new Error(`Invalid DSH session id: ${params.sessionId}`);
   }
+  const { assertAuthorized, signal } = params;
+  const reservedId = params.sessionId?.trim();
+  if (params.resumeReserved && !reservedId) throw new Error("A reserved DSH replacement session ID is required.");
+  await assertAuthorized?.();
+  signal?.throwIfAborted();
+  const existingRow = params.resumeReserved && reservedId
+    ? await findDshSessionRow(baseUrl, reservedId, assertAuthorized, signal)
+    : undefined;
+  const existing = existingRow && dshSessionSummary(existingRow);
+  if (existing && (existing.archived || !sameDshWorkspace(existing.cwd, cwd))) {
+    throw new Error("DSH reserved replacement is archived or belongs to a different workspace.");
+  }
+  const sessionId = existing?.id ?? await createDshSessionInWorkspace({
+    baseUrl, cwd, agentPreset: params.agentPreset, reservedId, assertAuthorized, signal
+  });
+  if (existing) await ensureDshSessionPreset(baseUrl, existing, params.agentPreset, assertAuthorized, signal);
+  if (existing?.title !== title) {
+    const renamed = await dshRpc<{ title?: string }>(baseUrl, "session/rename", { request: { sessionId, title } }, assertAuthorized, signal);
+    if (!renamed.ok) {
+      throw new Error(`DSH session was created but rename failed: ${renamed.error.message || renamed.error.code || "unknown error"}`);
+    }
+  }
+  const listed = params.resumeReserved
+    ? await readDshSession(sessionId, baseUrl, assertAuthorized, signal)
+    : (await readDshSessionCatalog(baseUrl, assertAuthorized, signal)).find((item) => item.id === sessionId);
+  if (!listed) throw new Error(`DSH session was created but is missing from the owner catalog: ${sessionId}`);
+  if (!sameDshWorkspace(listed.cwd, cwd)) {
+    throw new Error(`DSH session creation returned a workspace different from requested workspace: ${listed.cwd || "unknown"} != ${cwd}`);
+  }
+  if (params.resumeReserved && (listed.archived || listed.title !== title || (params.agentPreset?.trim() && listed.agentPreset !== params.agentPreset.trim()))) {
+    throw new Error("DSH reserved replacement initialization could not be verified.");
+  }
+  return { ...listed, title };
+}
+
+async function createDshSessionInWorkspace(params: {
+  baseUrl: string;
+  cwd: string;
+  agentPreset?: string;
+  reservedId?: string;
+  assertAuthorized?: () => void | Promise<void>;
+  signal?: AbortSignal;
+}): Promise<string> {
+  const { baseUrl, cwd, reservedId, assertAuthorized, signal } = params;
   const registered = await dshRpc<{ workspace?: { workspaceId?: string; path?: string } }>(
     baseUrl,
     "workspace/create",
-    { request: { path: cwd } }
+    { request: { path: cwd } },
+    assertAuthorized, signal
   );
   if (!registered.ok) {
     throw new Error(`DSH workspace registration failed: ${registered.error.message || registered.error.code || "unknown error"}`);
@@ -523,23 +571,16 @@ export async function createDshSession(params: {
   }
   const payload: Record<string, string> = { workspaceId };
   if (params.agentPreset?.trim()) payload.agentPreset = params.agentPreset.trim();
-  if (params.sessionId?.trim()) payload.sessionId = params.sessionId.trim();
-  const created = await dshRpc<{ sessionId?: string }>(baseUrl, "session/create", { request: payload });
+  if (reservedId) payload.sessionId = reservedId;
+  const created = await dshRpc<{ sessionId?: string }>(baseUrl, "session/create", { request: payload }, assertAuthorized, signal);
   if (!created.ok) {
     throw new Error(`DSH session creation failed: ${created.error.message || created.error.code || "unknown error"}`);
   }
   const sessionId = typeof created.value.sessionId === "string" ? created.value.sessionId.trim() : "";
-  if (!isDshSessionId(sessionId)) throw new Error("DSH session creation returned an invalid sessionId.");
-  const renamed = await dshRpc<{ title?: string }>(baseUrl, "session/rename", { request: { sessionId, title } });
-  if (!renamed.ok) {
-    throw new Error(`DSH session was created but rename failed: ${renamed.error.message || renamed.error.code || "unknown error"}`);
+  if (!isDshSessionId(sessionId) || (reservedId && sessionId !== reservedId)) {
+    throw new Error("DSH session creation returned a different or invalid sessionId.");
   }
-  const listed = (await readDshSessionCatalog(baseUrl)).find((item) => item.id === sessionId);
-  if (!listed) throw new Error(`DSH session was created but is missing from the owner catalog: ${sessionId}`);
-  if (!listed.cwd || !sameDshWorkspace(listed.cwd, cwd)) {
-    throw new Error(`DSH session creation returned a workspace different from requested workspace: ${listed.cwd || "unknown"} != ${cwd}`);
-  }
-  return { ...listed, title };
+  return sessionId;
 }
 
 function uniquelyLatestDshSession(matches: DshSessionSummary[]): DshSessionSummary | null {
@@ -652,6 +693,29 @@ export async function readDshSession(
   const summary = item ? dshSessionSummary(item) : null;
   if (!summary) throw new DshSessionNotFoundError(sessionId);
   return { ...summary, cwd: typeof item!.cwd === "string" && item!.cwd.trim() ? item!.cwd : undefined };
+}
+
+export type DshBindingInspection = {
+  status: "ready" | "archived" | "missing" | "workspace_mismatch";
+  baseUrl: string;
+  sessionId: string;
+  workspace?: string;
+};
+
+/** Only a successful reply from the exact owner can establish absence. */
+export async function inspectDshBinding(
+  baseUrl: string,
+  sessionId: string,
+  workspace: string,
+  assertAuthorized?: () => void | Promise<void>,
+  signal?: AbortSignal
+): Promise<DshBindingInspection> {
+  if (!isDshSessionId(sessionId) || !workspace.trim()) throw new Error("The original DSH session ID and workspace are required.");
+  const row = await findDshSessionRow(baseUrl, sessionId, assertAuthorized, signal);
+  if (!row) return { status: "missing", baseUrl, sessionId };
+  if (row.origin === "subagent") throw new Error("DSH subagent sessions are recovered through their original parent session.");
+  const status = !sameDshWorkspace(row.cwd, workspace) ? "workspace_mismatch" : row.archived === true ? "archived" : "ready";
+  return { status, baseUrl, sessionId, workspace: row.cwd };
 }
 
 /** URL understood by DSH Web to select one exact session without sending it a prompt. */

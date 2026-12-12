@@ -16,6 +16,17 @@ export function createManager(options: AgentManagerImplementationOptions, descri
   const recovery = new DshOwnerRecovery();
   return {
     operations: {
+      "binding.lookup": (payload, invocation) => recovery.lookup(payload, {
+        assertAuthorized: invocation?.assertCurrent,
+        signal: invocation?.signal ? AbortSignal.any([signal, invocation.signal]) : signal
+      }),
+      "binding.recover": (payload, invocation) => recovery.recoverBinding({
+        ...payload,
+        replacementSessionId: typeof payload.reservationId === "string" ? `session-${payload.reservationId}` : undefined
+      }, {
+        assertAuthorized: invocation?.assertCurrent,
+        signal: invocation?.signal ? AbortSignal.any([signal, invocation.signal]) : signal
+      }),
       "threads.history": (payload, invocation) => readDshNativeHistory(payload.sessionId, {
         baseUrl: payload.baseUrl, beforeSeq: payload.cursor === undefined ? undefined : Number(payload.cursor),
         maxMessages: payload.limit, signal: invocation?.signal, assertAuthorized: invocation?.assertCurrent
