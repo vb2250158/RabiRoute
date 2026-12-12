@@ -8,6 +8,7 @@ import { agentDeliveryPromptHash } from "@rabiroute/host-api/agentRequests/store
 import { EndpointDeliveryNotSentError } from "@rabiroute/host-api/agentRequests/deliveryFailure";
 import type { NativeOwnerDelivery } from "@rabiroute/host-api/agentRequests/nativeOwnerDelivery";
 import { executeEndpointOnOwner } from "./codexOwnerExecution.js";
+import { CodexDesktopPromptNotSentError } from "../codexDesktopBridge.js";
 
 test("Windows Desktop queue runs only when the original request selected queue", async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "rabi-codex-delivery-mode-"));
@@ -43,7 +44,7 @@ test("Windows Desktop queue runs only when the original request selected queue",
   let queueAttempts = 0;
   const transport = {
     ipcReady: async () => false,
-    sendCodex: async () => assert.fail("Unavailable IPC cannot send this request"),
+    sendCodex: async () => { throw new CodexDesktopPromptNotSentError(new Error("fixture owner is still loading")); },
     selectTransport: (value: string) => { selected.push(value); }
   };
   const queue = {
@@ -63,10 +64,10 @@ test("Windows Desktop queue runs only when the original request selected queue",
   for (const mode of [undefined, "steer"] as const) {
     const request = { ...delivery, executionOptions: { cwd: root, codexDeliveryMode: mode } };
     await assert.rejects(executeEndpointOnOwner(request, {}, () => {}, transport, queue),
-      error => error instanceof EndpointDeliveryNotSentError && /直连不可用/.test(error.message));
+      error => error instanceof EndpointDeliveryNotSentError && /fixture owner is still loading/.test(error.message));
   }
   assert.equal(queueAttempts, 0);
-  assert.deepEqual(selected, []);
+  assert.deepEqual(selected.splice(0), ["desktop-ipc", "desktop-ipc"]);
 
   const request = { ...delivery, executionOptions: { cwd: root, codexDeliveryMode: "queue" as const } };
   assert.deepEqual(await executeEndpointOnOwner(request, {}, () => {}, transport, queue),

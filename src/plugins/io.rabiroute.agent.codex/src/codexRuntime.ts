@@ -81,6 +81,7 @@ type CodexTaskBootstrap = {
   client: CodexAppServerClient;
   threadId: string;
 };
+type GuardedCodexThreadCreate = CodexThreadCreateParams & { assertCurrent?: () => void };
 
 export function createCodexRuntime(options: { desktopBridgeOptions?: CodexDesktopBridgeOptions; createDesktopBridge?: (options: CodexDesktopBridgeOptions) =>
   Pick<CodexDesktopBridge, "close" | "deliver" | "isReady" | "threadActiveSince"> & Partial<Pick<CodexDesktopBridge, "watchProgress">> } = {}) {
@@ -132,8 +133,8 @@ export function createCodexRuntime(options: { desktopBridgeOptions?: CodexDeskto
     if (!options.createDesktopBridge) void repairedDesktop.ready();
   }
 
-  async function isCodexDesktopReady(threadId?: string, includeRepair = true): Promise<boolean> {
-    return await desktopBridge.isReady(threadId) || (includeRepair && !options.createDesktopBridge && await repairedDesktop.ready());
+  async function isCodexDesktopReady(threadId?: string): Promise<boolean> {
+    return await desktopBridge.isReady(threadId) || (!options.createDesktopBridge && await repairedDesktop.ready());
   }
   const readActivityOwners = createCodexDesktopActivityOwner();
 
@@ -395,7 +396,7 @@ export function createCodexRuntime(options: { desktopBridgeOptions?: CodexDeskto
   }
 
 
-  async function bootstrapEmptyDesktopThread(params: CodexThreadCreateParams): Promise<CodexTaskBootstrap> {
+  async function bootstrapEmptyDesktopThread(params: GuardedCodexThreadCreate): Promise<CodexTaskBootstrap> {
     const client = createCodexMetadataClient(params.cwd);
     try {
       const result = await client.request("thread/start", {
@@ -404,12 +405,12 @@ export function createCodexRuntime(options: { desktopBridgeOptions?: CodexDeskto
         ephemeral: false,
         serviceName: "rabiroute-desktop-bootstrap",
         developerInstructions: params.developerInstructions
-      }) as { thread?: { id?: string } };
+      }, params.assertCurrent) as { thread?: { id?: string } };
       const threadId = result.thread?.id;
       if (!threadId) throw new Error(`thread/start did not return thread id: ${JSON.stringify(result)}`);
       params.onCreationStage?.("thread_created", threadId);
       params.onCreationStage?.("naming", threadId);
-      await client.request("thread/name/set", { threadId, name: params.title });
+      await client.request("thread/name/set", { threadId, name: params.title }, params.assertCurrent);
       return { client, threadId };
     } catch (error) {
       client.close();
@@ -493,8 +494,9 @@ export function createCodexRuntime(options: { desktopBridgeOptions?: CodexDeskto
       reasoningEffort: params.reasoningEffort,
       imagePaths: params.imagePaths
     };
-    const repaired = !options.createDesktopBridge && process.platform === "win32" && params.deliveryMode !== "queue"
-      && !await desktopBridge.isReady() ? await repairedDesktop.deliver({ ...input, rolloutPath: params.thread.rolloutPath }) : undefined;
+    const nativeThreadId = params.deliveryMode === "queue" ? params.thread.id : undefined;
+    const repaired = !options.createDesktopBridge && process.platform === "win32" && !await desktopBridge.isReady(nativeThreadId)
+      ? await repairedDesktop.deliver({ ...input, deliveryMode: params.deliveryMode, rolloutPath: params.thread.rolloutPath }) : undefined;
     const delivery = repaired ?? await desktopBridge.deliver(input);
     // Steering an accepted first turn does not introduce a first message or a new title.
     if (preserveEmptyTaskTitle && repaired?.action !== "steered") {
@@ -665,7 +667,7 @@ export function createCodexRuntime(options: { desktopBridgeOptions?: CodexDeskto
     };
   }
 
-  async function createCodexThread(params: CodexThreadCreateParams): Promise<CodexThreadCreateResult> {
+  async function createCodexThread(params: GuardedCodexThreadCreate): Promise<CodexThreadCreateResult> {
     const normalizedParams = {
       ...params,
       title: normalizeCodexThreadTitle(params.title)

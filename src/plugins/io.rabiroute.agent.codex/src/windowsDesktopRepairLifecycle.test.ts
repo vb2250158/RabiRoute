@@ -8,9 +8,37 @@ import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 import { openCodexRepairThroughExplorer } from "./windowsDesktopRepairLifecycle.js";
+import { activeDesktopRepairDirectory, publishDesktopRepairRevision, reconcileDesktopRepairActivation, stageDesktopRepairActivation } from "./windowsDesktopRepairState.js";
 
 const interactive = process.platform === "win32" && process.env.RABI_TEST_INTERACTIVE_WINDOWS_DESKTOP === "1";
 const compiler = path.join(process.env.SystemRoot ?? "C:\\Windows", "Microsoft.NET", "Framework64", "v4.0.30319", "csc.exe");
+
+test("an interrupted Desktop repair publishes only its original verified launch", async t => {
+  const state = await mkdtemp(path.join(os.tmpdir(), "rabi-codex-activation-test-"));
+  t.after(() => rm(state, { recursive: true, force: true }));
+  const previous = "a".repeat(64), revision = "b".repeat(64);
+  const launchId = randomUUID(), packageId = "OpenAI.Codex_1.0.0.0_x64__2p2nqsd0c76g0";
+  await publishDesktopRepairRevision(state, previous);
+  await stageDesktopRepairActivation(state, { revision, launchId, packageId });
+  let returnedLaunchId = randomUUID();
+  let disconnected = 0;
+  const connect = async (directory: string, expectedLaunch: string) => {
+    assert.equal(directory, path.join(state, `repair-${revision}`));
+    assert.equal(expectedLaunch, launchId);
+    return {
+      owner: { launchId: returnedLaunchId, desktop: { package: packageId } },
+      isCurrent: async () => true,
+      socket: { close() { disconnected += 1; } }
+    };
+  };
+  assert.equal(await reconcileDesktopRepairActivation(state, () => {}, connect), undefined);
+  assert.equal(await activeDesktopRepairDirectory(state), path.join(state, `repair-${previous}`));
+  returnedLaunchId = launchId;
+  assert.equal(await reconcileDesktopRepairActivation(state, () => {}, connect), revision);
+  assert.equal(await activeDesktopRepairDirectory(state), path.join(state, `repair-${revision}`));
+  assert.equal(await reconcileDesktopRepairActivation(state, () => {}, connect), undefined);
+  assert.equal(disconnected, 2);
+});
 
 test("the Explorer launch reports the child's start error instead of treating dispatch as a start", {
   skip: !interactive,

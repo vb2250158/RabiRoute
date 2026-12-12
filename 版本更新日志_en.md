@@ -33,6 +33,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Codex (`io.rabiroute.agent.codex` 0.1.59) loads the original task in Desktop before direct delivery and checks configured session recovery against the native owner. Its connection card lists Hook and MCP Apps.
+
 - DSH (`io.rabiroute.agent.dsh` 0.1.33) checks configured session recovery against the original owner and follows the same reserved ID while replacement creation is pending. Its connection card lists DS Bot, Hook, and Agent mode.
 
 - RabiLink Relay management (`io.rabiroute.manager.rabilink-relay` 0.1.15) drains accepted operations before closing the old Peer connections and proxy streams together during replacement. Existing selections migrate to the bundled version.

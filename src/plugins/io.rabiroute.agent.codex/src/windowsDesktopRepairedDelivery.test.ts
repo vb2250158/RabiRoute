@@ -78,6 +78,29 @@ test("the repaired Desktop starts the next turn in the original idle conversatio
   assert.equal(result.action, "started");
 });
 
+test("the repaired connection queues behind the active turn and starts the original task once", async () => {
+  const methods: string[] = [];
+  let active = true;
+  const result = await deliverOnRepairedAppServer(async (method, params) => {
+    methods.push(method);
+    if (method === "thread/read") return { thread: { id: input.threadId, status: { type: active ? "active" : "idle" } } };
+    assert.equal(method, "turn/start");
+    assert.deepEqual(params, { threadId: input.threadId, input: [{ type: "text", text: input.prompt, text_elements: [] },
+      { type: "localImage", path: "C:/Fixture/test.png" }], cwd: input.cwd, sandboxPolicy: { type: "workspaceWrite" },
+      model: input.model, effort: input.reasoningEffort });
+    return { turn: { id: "next-turn" } };
+  }, { ...input, deliveryMode: "queue", imagePaths: ["C:/Fixture/test.png"] }, {
+    ...activeEvidence("current-turn"),
+    waitForTurnChange: async threadId => {
+      assert.equal(threadId, input.threadId);
+      assert.deepEqual(methods, ["thread/read"]);
+      active = false;
+    }
+  });
+  assert.equal(result.action, "started");
+  assert.deepEqual(methods, ["thread/read", "thread/read", "turn/start"]);
+});
+
 test("the repaired owner resumes an unloaded conversation by ID without changing its settings", async () => {
   const methods: string[] = [];
   const result = await deliverOnRepairedAppServer(async (method, params) => {
@@ -209,4 +232,35 @@ test("the verified socket survives readiness and delivery until the repair owner
   desktop.dispose();
   assert.equal(await desktop.deliver(input), undefined);
   assert.equal(connects, 3);
+});
+
+test("a disconnected repaired owner releases a queued delivery before any prompt is sent", { timeout: 5_000 }, async t => {
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  t.after(() => {
+    for (const socket of server.clients) socket.terminate();
+    server.close();
+  });
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const methods: string[] = [];
+  server.on("connection", socket => socket.on("message", bytes => {
+    const { id, method } = JSON.parse(bytes.toString());
+    methods.push(method);
+    if (method === "thread/read") {
+      socket.send(JSON.stringify({ id, result: { thread: { id: input.threadId, status: { type: "active" } } } }), () => socket.close());
+    } else if (typeof id === "number") socket.send(JSON.stringify({ id, result: {} }));
+  }));
+  const desktop = createRepairedCodexDesktop({
+    readDirectory: async () => "repair-fixture",
+    connect: async () => {
+      const socket = new WebSocket(`ws://127.0.0.1:${address.port}`);
+      await once(socket, "open");
+      return { socket, isCurrent: async () => true,
+        owner: { schemaVersion: 1, desktop: { pid: 1, started: "", package: "" }, launcherPid: 2, relayPid: 3, backendPid: 4, port: address.port } };
+    }
+  });
+  t.after(() => desktop.dispose());
+  await assert.rejects(desktop.deliver({ ...input, deliveryMode: "queue" }), CodexDesktopPromptNotSentError);
+  assert.deepEqual(methods, ["initialize", "initialized", "thread/read"]);
 });

@@ -17,10 +17,30 @@ import {
   readCodexDesktopThreadsByIds,
   listCodexDesktopThreadsFromRowsForTest,
   listCodexDesktopActivityCandidates,
-  subscribeCodexDesktopDelivery
+  subscribeCodexDesktopDelivery,
+  waitForCodexDesktopOwnerThread
 } from "./codexDesktopBridge.js";
 import type { AgentManagerImplementationOptions } from "../../../manager/agentManagerHostPorts.js";
 import type { AgentManagerDescriptor } from "../../../manager/agentManagerProviders.js";
+
+test("an acknowledged new task becomes available when the native WAL publishes its exact ID", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "rabi-codex-index-notify-"));
+  const file = path.join(root, "state.sqlite");
+  const db = new DatabaseSync(file);
+  t.after(() => {
+    db.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  db.exec(`PRAGMA journal_mode=WAL;
+    CREATE TABLE threads (id TEXT PRIMARY KEY, title TEXT, cwd TEXT, rollout_path TEXT,
+      updated_at INTEGER, updated_at_ms INTEGER, recency_at INTEGER, recency_at_ms INTEGER,
+      archived INTEGER, first_user_message TEXT)`);
+  const pending = waitForCodexDesktopOwnerThread("target", AbortSignal.timeout(2_000), file);
+  const insert = db.prepare("INSERT INTO threads VALUES (?, '', '', '', 1, 1000, 1, 1000, 0, '')");
+  insert.run("another");
+  insert.run("target");
+  assert.equal((await pending).id, "target");
+});
 
 test("activity candidates include resumed older tasks and exclude archives and child agents", t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "rabi-codex-activity-"));
@@ -1558,7 +1578,7 @@ test("Windows checks the chat receiver type and addresses the prompt only to tha
     return { type: "response", requestId: request.requestId, resultType: "success", result: {} };
   });
   const bridge = new CodexDesktopBridge({ platform: "win32", pipePaths: [router.pipePath],
-    connectVerifiedWindowsPipe: async name => net.connect(name) });
+    connectVerifiedWindowsPipe: async name => net.connect(name), openThread: async () => {}, ownerLoadTimeoutMs: 25 });
   t.after(async () => { bridge.close(); await router.close(); });
   await bridge.connect();
   for (const [clientId, clientType] of [["editor", "vscode"], ["app", "desktop"]]) {
@@ -1574,5 +1594,51 @@ test("Windows checks the chat receiver type and addresses the prompt only to tha
   owner = "app";
   assert.equal(await bridge.isReady(threadId), true);
   await bridge.deliver(delivery);
+  assert.deepEqual(prompts.map(request => request.targetClientId), ["app"]);
+});
+
+test("Windows opens the selected chat once and waits on its Desktop event before writing the prompt", async t => {
+  const threadId = "019f0000-0000-7000-8000-000000000051";
+  let publishOpened!: () => void;
+  const opened = new Promise<void>(resolve => { publishOpened = resolve; });
+  let publishDiscovery!: () => void;
+  const checkedAfterOpen = new Promise<void>(resolve => { publishDiscovery = resolve; });
+  let ownerLoaded = false;
+  const openRequests: string[] = [];
+  const prompts: IpcRequest[] = [];
+  const router = await createMockDesktopRouter((request, methods) => {
+    if (request.method === "initialize") return { type: "response", requestId: request.requestId,
+      resultType: "success", result: { clientId: "rabi" } };
+    if (request.method === "thread-owner-discovery") {
+      assert.equal(request.params?.conversationId, threadId);
+      if (methods.filter(method => method === "thread-owner-discovery").length === 2) publishDiscovery();
+      return { type: "response", requestId: request.requestId, resultType: ownerLoaded ? "success" : "error",
+        handledByClientId: ownerLoaded ? "app" : undefined };
+    }
+    prompts.push(request);
+    return { type: "response", requestId: request.requestId, resultType: "success", result: {} };
+  }, null);
+  const bridge = new CodexDesktopBridge({ platform: "win32", pipePaths: [router.pipePath],
+    connectVerifiedWindowsPipe: async name => net.connect(name), ownerLoadTimeoutMs: 1_000,
+    openThread: async id => { openRequests.push(id); publishOpened(); } });
+  t.after(async () => { bridge.close(); await router.close(); });
+  await bridge.connect();
+  router.broadcast({ type: "broadcast", method: "client-status-changed", sourceClientId: "app",
+    params: { clientId: "app", clientType: "desktop", status: "connected" } });
+  const delivery = bridge.deliver({ threadId, prompt: "fixture only", cwd: process.cwd(), sandbox: "workspace-write" });
+  await opened;
+  await checkedAfterOpen;
+  ownerLoaded = true;
+  router.broadcast({ type: "broadcast", method: "thread-stream-state-changed", sourceClientId: "app",
+    params: { conversationId: "a different chat" } });
+  router.broadcast({ type: "broadcast", method: "thread-stream-state-changed", sourceClientId: "editor",
+    params: { conversationId: threadId } });
+  await new Promise<void>(resolve => setTimeout(resolve, 30));
+  assert.equal(router.methods.filter(method => method === "thread-owner-discovery").length, 2);
+  assert.equal(prompts.length, 0);
+  router.broadcast({ type: "broadcast", method: "thread-stream-state-changed", sourceClientId: "app",
+    params: { conversationId: threadId } });
+  assert.equal((await delivery).openedThread, true);
+  assert.deepEqual(openRequests, [threadId]);
   assert.deepEqual(prompts.map(request => request.targetClientId), ["app"]);
 });

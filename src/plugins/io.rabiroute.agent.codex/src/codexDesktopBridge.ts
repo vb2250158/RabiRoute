@@ -29,6 +29,8 @@ export class CodexDesktopPromptNotSentError extends Error {
 }
 type PromptWriteAttempt = { promptWriteAttempted: boolean; observerGeneration: number; requestId?: string };
 
+class CodexDesktopOwnerUnavailableError extends Error {}
+
 export type CodexDesktopThread = {
   id: string;
   /** Name shown in the Codex Desktop left sidebar; empty when the index has no Name. */
@@ -146,6 +148,7 @@ export type CodexDesktopBridgeOptions = {
   deliveryReceiptReader?: (threadId: string, marker: string, signal?: AbortSignal) => boolean | Promise<boolean>;
   loadRetryAttempts?: number;
   loadRetryDelayMs?: number;
+  ownerLoadTimeoutMs?: number;
   openThread?: (threadId: string) => Promise<void>;
   onBroadcast?: (message: Extract<IpcMessage, { type: "broadcast" }>) => void;
   onThreadActivity?: (threadId: string | null, active: boolean) => void;
@@ -560,6 +563,42 @@ export function readCodexDesktopOwnerThread(
   return thread ? { ...thread, title: "" } : null;
 }
 
+/** Handle creation visibility via changes to the Desktop database or its WAL. */
+export async function waitForCodexDesktopOwnerThread(
+  threadId: string, signal?: AbortSignal, databasePath = findCodexDesktopStateDatabase()
+): Promise<CodexDesktopThread> {
+  if (!databasePath) throw new Error("Codex Desktop task index is unavailable.");
+  const deadline = AbortSignal.timeout(getTimeoutMs("agent.codex.bindingIndexReady", 10_000));
+  const lifetime = signal ? AbortSignal.any([signal, deadline]) : deadline;
+  lifetime.throwIfAborted();
+  const databaseName = path.basename(databasePath);
+  return new Promise((resolve, reject) => {
+    const watcher = fs.watch(path.dirname(databasePath), { persistent: false }, (_event, fileName) => {
+      if (fileName === null || fileName === databaseName || fileName === `${databaseName}-wal`) read();
+    });
+    const cleanup = () => {
+      watcher.close();
+      lifetime.removeEventListener("abort", onAbort);
+    };
+    const fail = (error: unknown) => { cleanup(); reject(error); };
+    const onAbort = () => fail(lifetime.reason);
+    function read() {
+      try {
+        const exact = readCodexDesktopOwnerThread(threadId, databasePath);
+        if (!exact) return;
+        cleanup();
+        resolve(exact);
+      } catch (error) {
+        fail(error);
+      }
+    }
+    watcher.once("error", fail);
+    lifetime.addEventListener("abort", onAbort, { once: true });
+    if (lifetime.aborted) onAbort();
+    else read();
+  });
+}
+
 /** The first message may replace a blank task's sidebar name; preserve that name only when needed. */
 export function readCodexDesktopDeliveryThread(
   threadId: string,
@@ -607,7 +646,11 @@ export function codexDesktopDeepLinkForTest(threadId: string): string {
 }
 
 export async function openCodexDesktopThread(threadId: string): Promise<void> {
-  const deepLink = codexDesktopDeepLinkForTest(threadId);
+  await activateCodexDesktop(codexDesktopDeepLinkForTest(threadId));
+}
+
+/** Dispatch through the OS-registered app. Native IPC verifies the owner afterwards. */
+export async function activateCodexDesktop(deepLink = "codex://"): Promise<void> {
   const command = process.platform === "win32" ? "explorer.exe" : process.platform === "darwin" ? "open" : "xdg-open";
   const child = spawn(command, [deepLink], {
     detached: true,
@@ -675,7 +718,7 @@ function diagnosticErrorMessage(error: unknown): string {
 
 function isDesktopOwnerLoading(error: unknown): boolean {
   const text = error instanceof Error ? error.message : String(error);
-  return text.includes("no-client-found")
+  return text.includes("no-client-found") || text.includes("IPC has no confirmed receiver for the selected chat")
     || text.includes("no rollout found for thread id");
 }
 
@@ -743,6 +786,7 @@ export class CodexDesktopBridge {
   private lateWatchGeneration = 0;
   private readonly lateStartKeys = new Set<string>();
   private readonly activeThreads = new Set<string>();
+  private readonly ownerLoadWaiters = new Map<string, (error?: Error) => void>();
   private readonly queuedIdleWaiters = new Map<string, (error?: Error) => void>();
   private readonly activeThreadSinceMs = new Map<string, number>();
   private readonly deliveryQueues = new Map<string, Promise<CodexDesktopDelivery>>();
@@ -823,14 +867,19 @@ export class CodexDesktopBridge {
       if (message.method === "client-status-changed") {
         const status = message.params as { clientId?: string; clientType?: string; status?: string } | null;
         if (status?.clientId && status.clientId === message.sourceClientId) {
-          if (status.status === "connected" && status.clientType === "desktop") this.desktopClients.add(status.clientId);
-          else this.desktopClients.delete(status.clientId);
+          if (status.status === "connected" && status.clientType === "desktop") {
+            this.desktopClients.add(status.clientId);
+            for (const wake of this.ownerLoadWaiters.values()) wake();
+          } else this.desktopClients.delete(status.clientId);
         }
         return;
       }
       if (message.method === "thread-stream-state-changed" && message.params && typeof message.params === "object") {
         const params = message.params as { conversationId?: unknown; threadId?: unknown; change?: unknown };
         const threadId = nonEmptyString(params.conversationId) || nonEmptyString(params.threadId);
+        if (threadId && message.sourceClientId && this.desktopClients.has(message.sourceClientId)) {
+          this.ownerLoadWaiters.get(threadId)?.();
+        }
         const watcher = this.progressWatchers.get(threadId);
         if (watcher) {
           try {
@@ -989,7 +1038,7 @@ export class CodexDesktopBridge {
   private async threadOwner(threadId: string): Promise<string> {
     const response = await this.request("thread-owner-discovery", { hostId: "local", conversationId: threadId });
     if (response.resultType !== "success" || !response.handledByClientId || !this.desktopClients.has(response.handledByClientId)) {
-      throw new Error("Codex Desktop IPC has no confirmed receiver for the selected chat.");
+      throw new CodexDesktopOwnerUnavailableError("Codex Desktop IPC has no confirmed receiver for the selected chat.");
     }
     return response.handledByClientId;
   }
@@ -1031,7 +1080,7 @@ export class CodexDesktopBridge {
       ? await this.threadOwner((params as { conversationId: string }).conversationId) : undefined;
     await assertAuthorized?.();
     if (connection !== this.socket || (targetClientId && !this.desktopClients.has(targetClientId))) {
-      throw new Error("Desktop IPC receiver changed before dispatch.");
+      throw new CodexDesktopOwnerUnavailableError("Desktop IPC receiver changed before dispatch.");
     }
     const response = new Promise<IpcResponse>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -1413,11 +1462,53 @@ export class CodexDesktopBridge {
     return "started";
   }
 
+  private async openWindowsThread(threadId: string): Promise<void> {
+    const timeout = this.options.ownerLoadTimeoutMs ?? getTimeoutMs("agent.codex.desktopOwnerLoad", 20_000);
+    let changed = false;
+    let cancel: Error | undefined;
+    let timedOut = false;
+    let resume: (() => void) | undefined;
+    const wake = (error?: Error) => {
+      changed = true;
+      cancel ??= error;
+      resume?.();
+    };
+    this.ownerLoadWaiters.set(threadId, wake);
+    const timeoutHandle = setTimeout(() => {
+      timedOut = true;
+      wake();
+    }, timeout);
+    try {
+      // Subscribe before opening: Desktop may publish the snapshot before the
+      // platform launcher returns. Events only wake verification of the exact owner.
+      await this.options.openThread(threadId);
+      for (;;) {
+        if (cancel) throw cancel;
+        changed = false;
+        const finalCheck = timedOut;
+        try {
+          await this.threadOwner(threadId);
+          if (cancel) throw cancel;
+          return;
+        } catch (error) {
+          if (finalCheck || !(error instanceof CodexDesktopOwnerUnavailableError)) throw error;
+        }
+        if (!changed) await new Promise<void>(resolve => { resume = resolve; });
+        resume = undefined;
+      }
+    } finally {
+      clearTimeout(timeoutHandle);
+      this.ownerLoadWaiters.delete(threadId);
+    }
+  }
+
   private async deliverNow(params: CodexDesktopTurnDelivery, promptAttempt: PromptWriteAttempt): Promise<CodexDesktopDelivery> {
     let openedThread = false;
     let lastError: unknown;
     const deliveryStartedAtMs = Date.now();
-    for (let attempt = 0; attempt < this.options.loadRetryAttempts; attempt += 1) {
+    const windows = this.windowsDesktop();
+    const attempts = windows ? 2 : this.options.loadRetryAttempts;
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
       try {
         const action = await this.deliverToOwner(params, promptAttempt);
         const wasActive = this.activeThreads.has(params.threadId);
@@ -1429,6 +1520,12 @@ export class CodexDesktopBridge {
       } catch (error) {
         lastError = error;
         if (error instanceof Error && error.name === "CodexDesktopDeliveryUnconfirmedError") throw error;
+        if (windows) {
+          if (openedThread || promptAttempt.promptWriteAttempted || !(error instanceof CodexDesktopOwnerUnavailableError)) throw error;
+          openedThread = true;
+          await this.openWindowsThread(params.threadId);
+          continue;
+        }
         if (!isDesktopOwnerLoading(error)) throw error;
         if (!openedThread) {
           openedThread = true;
@@ -1439,7 +1536,7 @@ export class CodexDesktopBridge {
           openedThread,
           error: diagnosticErrorMessage(error)
         });
-        if (attempt + 1 < this.options.loadRetryAttempts) await wait(this.options.loadRetryDelayMs);
+        if (attempt + 1 < attempts) await wait(this.options.loadRetryDelayMs);
       }
     }
     throw new Error(`Codex Desktop 只请求打开一次任务 ${params.threadId}，但当前窗口没有加载该任务 owner（工作目录：${params.cwd}）。消息未投递，也没有启动备用 Runtime。请在 Codex Desktop 左侧手动打开目标任务后重试；如果仍停在项目层，请回到 RabiRoute 重新选择任务。原始错误：${lastError instanceof Error ? lastError.message : String(lastError)}`);
@@ -1469,6 +1566,7 @@ export class CodexDesktopBridge {
 
   close(): void {
     this.clearLateState();
+    for (const wake of this.ownerLoadWaiters.values()) wake(new Error("Codex Desktop bridge closed"));
     this.socket?.destroy();
     this.socket = null;
     this.clientId = "initializing-client";

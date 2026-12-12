@@ -72,10 +72,9 @@ export async function executeEndpointOnOwner(delivery: NativeOwnerDelivery, _opt
     throw new EndpointDeliveryNotSentError(error);
   }
   if (endpoint.kind !== "local" && !sameCodexWorkspace(thread.cwd, cwd)) throw agentWorkspaceMismatch(endpoint);
-  if (queue.platform === "win32" && transport.selectTransport && transport.ipcReady && !await transport.ipcReady(thread.id)) {
-    if (codexDeliveryMode !== "queue") {
-      throw new EndpointDeliveryNotSentError("Codex Desktop 直连不可用，无法插队引导。");
-    }
+  // Direct delivery owns Desktop session loading. A queue preflight must not
+  // reject an unopened task before that native recovery can run.
+  if (codexDeliveryMode === "queue" && queue.platform === "win32" && transport.selectTransport && transport.ipcReady && !await transport.ipcReady(thread.id)) {
     let enqueue: Awaited<ReturnType<typeof prepareCodexDesktopQueue>>;
     try {
       if (model !== undefined || reasoningEffort !== undefined || sandbox !== undefined || delivery.executionOptions.localImages?.length) {

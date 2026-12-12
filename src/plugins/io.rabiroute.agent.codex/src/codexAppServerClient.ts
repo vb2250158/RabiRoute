@@ -87,9 +87,9 @@ export class CodexAppServerClient {
 
   constructor(private readonly options: CodexAppServerClientOptions) {}
 
-  async request(method: string, params: unknown): Promise<unknown> {
+  async request(method: string, params: unknown, assertCurrent?: () => void): Promise<unknown> {
     await this.start();
-    return this.requestConnectedWithOverloadRetry(method, params);
+    return this.requestConnectedWithOverloadRetry(method, params, assertCurrent);
   }
 
   async start(): Promise<void> {
@@ -180,10 +180,11 @@ export class CodexAppServerClient {
     });
   }
 
-  private async requestConnectedWithOverloadRetry(method: string, params: unknown): Promise<unknown> {
+  private async requestConnectedWithOverloadRetry(method: string, params: unknown, assertCurrent?: () => void): Promise<unknown> {
     const retryLimit = this.options.overloadRetryLimit ?? defaultOverloadRetryLimit;
     const baseMs = this.options.overloadRetryBaseMs ?? defaultOverloadRetryBaseMs;
     for (let attempt = 0; ; attempt += 1) {
+      assertCurrent?.();
       try {
         return await this.requestConnected(method, params);
       } catch (error) {

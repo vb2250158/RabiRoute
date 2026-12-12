@@ -6,12 +6,15 @@ import * as endpointOwner from "./codexOwnerExecution.js";
 import { createCodexRuntime } from '../codexRuntime.js';
 import { resolveCodexSession } from '../codexSessionResolver.js';
 import { promptConfirmsDelivery } from '../agentRequests/rolloutReceipt.js';
-import { readCodexDesktopThread, readCodexDesktopThreadsByIds, codexDesktopDeepLinkForTest, subscribeCodexDesktopDelivery, openCodexDesktopThread, codexDesktopDeliveryReceiptConfirmed } from '../codexDesktopBridge.js';
+import { activateCodexDesktop, findCodexDesktopStateDatabase, readCodexDesktopOwnerThread, readCodexDesktopThread, readCodexDesktopThreadsByIds, codexDesktopDeepLinkForTest, subscribeCodexDesktopDelivery, openCodexDesktopThread, codexDesktopDeliveryReceiptConfirmed, waitForCodexDesktopOwnerThread } from '../codexDesktopBridge.js';
 import { readCodexTurnImages } from '../manager/completionImages.js';
 import { recoverAgentResponseDeliveryFromRollout } from './codexReceiptRecovery.js';
 import { updateHooks } from './codexHookInstallation.js';
 import path from 'node:path';
 import { createCodexDesktopRepairOperations } from './codexDesktopRepairOperations.js';
+import { createCodexConfiguredBindingOperations, createCodexConfiguredDesktopStartup, type ReserveConfiguredCodexSession } from './codexConfiguredBinding.js';
+import { startConfiguredWindowsCodexDesktop } from '../windowsDesktopRepairLifecycle.js';
+import { desktopRepairStateDirectory, reconcileDesktopRepairActivation } from '../windowsDesktopRepairState.js';
 import type { AgentRequestStore } from '@rabiroute/host-api/agentRequests/store';
 import { commonManagerOperations, nativeOperations, createAgentScanOperations, type AgentOwnedManager } from '@rabiroute/host-api/agentAdapters/managerNativeOperations';
 import type { AgentManagerImplementationOptions } from '@rabiroute/host-api/manager/agentManagerHostPorts';
@@ -24,9 +27,43 @@ export function createManager(options: AgentManagerImplementationOptions, descri
   } });
   const historyReader = new CodexNativeHistoryReader();
   const remoteTasks = new CodexRemoteTaskOwner(options.host);
+  const configuredBinding = createCodexConfiguredBindingOperations({
+    readExact(sessionId) {
+      const database = findCodexDesktopStateDatabase();
+      if (!database) throw new Error("Codex Desktop task index is unavailable.");
+      return readCodexDesktopOwnerThread(sessionId, database);
+    },
+    ensureDesktop: createCodexConfiguredDesktopStartup({
+      ready: () => runtime.isCodexDesktopReady(),
+      async activate(assertCurrent) {
+        if (process.platform !== "win32") return activateCodexDesktop();
+        if (await reconcileDesktopRepairActivation(desktopRepairStateDirectory(), () => {
+          signal.throwIfAborted();
+          assertCurrent?.();
+        })) return;
+        await startConfiguredWindowsCodexDesktop(signal);
+      }
+    }),
+    awaitCreated: waitForCodexDesktopOwnerThread,
+    create: runtime.createCodexThread,
+    rename: runtime.renameCodexThread
+  });
+  const bindingInvocation = (invocation?: { assertCurrent?: () => void; signal?: AbortSignal }) => ({
+    signal: invocation?.signal ? AbortSignal.any([signal, invocation.signal]) : signal,
+    assertCurrent() {
+      if (options.host.readOnly()) throw new Error("This RabiRoute installation is read-only.");
+      invocation?.assertCurrent?.();
+    }
+  });
   let unsubscribe: (() => void) | undefined;
   return {
     operations: {
+      "binding.lookup": (payload, invocation) => configuredBinding.lookup(payload, bindingInvocation(invocation)),
+      "binding.recover": (payload, invocation) => {
+        const reserve = Array.isArray(invocation?.nativeArgs) ? invocation.nativeArgs[0] : undefined;
+        if (typeof reserve !== "function") throw new Error("The original Codex Desktop task-creation reservation is required.");
+        return configuredBinding.recover(payload, reserve as ReserveConfiguredCodexSession, bindingInvocation(invocation));
+      },
       "threads.history": (payload, invocation) => historyReader.read(payload.sessionId, {
         cursor: payload.cursor, limit: payload.limit, signal: invocation?.signal, maxBytes: 2 * 1024 * 1024,
         includeRecord: record => {
@@ -53,7 +90,7 @@ export function createManager(options: AgentManagerImplementationOptions, descri
         const args = invocation?.nativeArgs as Parameters<typeof endpointOwner.executeEndpointOnOwner> | undefined;
         if (!args) throw new Error("Original native endpoint arguments are required.");
         return endpointOwner.executeEndpointOnOwner(args[0], args[1], args[2], {
-          ipcReady: threadId => runtime.isCodexDesktopReady(threadId, args[0].executionOptions.codexDeliveryMode !== "queue"),
+          ipcReady: runtime.isCodexDesktopReady,
           ...args[3], sendCodex: args[3]?.sendCodex ?? runtime.sendCodexThreadMessage });
       },
       "endpoint.recover": (_payload, invocation) => {

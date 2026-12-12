@@ -1,6 +1,9 @@
+import { EventEmitter, once } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
 import { WebSocket } from "ws";
 import type { CodexDesktopDelivery, CodexDesktopReasoningEffort, CodexThreadCreateParams,
   CodexThreadCreateResult, CodexTurnSandbox } from "@rabiroute/host-api/agentAdapters/codexContracts";
+import { getTimeoutMs } from "@rabiroute/host-api/shared/timeoutSettings";
 import { CodexDesktopPromptNotSentError } from "./codexDesktopBridge.js";
 import { connectRepairedCodexOwner } from "./windowsDesktopRepairOwnerConnection.js";
 import { activeDesktopRepairDirectory } from "./windowsDesktopRepairState.js";
@@ -11,7 +14,12 @@ type RepairedDelivery = {
   threadId: string; prompt: string; cwd: string; sandbox: CodexTurnSandbox;
   model?: string; reasoningEffort?: CodexDesktopReasoningEffort; imagePaths?: string[];
   rolloutPath?: string;
+  deliveryMode?: "queue";
   assertAuthorized?: () => void | Promise<void>;
+};
+type RepairedDeliveryDependencies = {
+  readActivity: typeof readCodexRolloutActivity;
+  waitForTurnChange?: (threadId: string, signal: AbortSignal) => Promise<void>;
 };
 
 const sandboxPolicy = { "read-only": "readOnly", "workspace-write": "workspaceWrite", "danger-full-access": "dangerFullAccess" } as const;
@@ -22,7 +30,7 @@ function rememberActiveTurn(turns: Map<string, string>, threadId: string, turnId
   if (turns.size > 128) turns.delete(turns.keys().next().value!);
 }
 
-function rpcForSocket(socket: WebSocket, turns: Map<string, string>): Rpc {
+function rpcForSocket(socket: WebSocket, turns: Map<string, string>, turnChanges: EventEmitter): Rpc {
   let nextId = 0;
   const pending = new Map<number, (error?: Error, data?: unknown) => void>();
   const fail = (error: Error) => {
@@ -39,7 +47,10 @@ function rpcForSocket(socket: WebSocket, turns: Map<string, string>): Rpc {
       const threadId = reply?.params?.threadId, turnId = reply?.params?.turn?.id;
       if (typeof threadId === "string" && typeof turnId === "string") {
         if (reply.method === "turn/started") rememberActiveTurn(turns, threadId, turnId);
-        if (reply.method === "turn/completed" && turns.get(threadId) === turnId) turns.delete(threadId);
+        if (reply.method === "turn/completed") {
+          if (turns.get(threadId) === turnId) turns.delete(threadId);
+          turnChanges.emit(`turn:${threadId}`);
+        }
       }
       return;
     }
@@ -66,7 +77,7 @@ function rpcForSocket(socket: WebSocket, turns: Map<string, string>): Rpc {
 }
 
 export async function deliverOnRepairedAppServer(rpc: Rpc, params: RepairedDelivery,
-  dependencies = { readActivity: readCodexRolloutActivity },
+  dependencies: RepairedDeliveryDependencies = { readActivity: readCodexRolloutActivity },
   activeTurns?: Map<string, string>): Promise<CodexDesktopDelivery> {
   let openedThread = false;
   let attempted = false;
@@ -90,6 +101,16 @@ export async function deliverOnRepairedAppServer(rpc: Rpc, params: RepairedDeliv
       openedThread = true;
       await params.assertAuthorized?.();
       thread = await readExactThread();
+    }
+    if (params.deliveryMode === "queue" && thread.status?.type === "active") {
+      const budget = AbortSignal.timeout(getTimeoutMs("codex.desktop.queuedTurn", 600_000));
+      while (thread.status?.type === "active") {
+        if (dependencies.waitForTurnChange) await dependencies.waitForTurnChange(threadId, budget);
+        else await delay(2_000, undefined, { signal: budget });
+        budget.throwIfAborted();
+        await params.assertAuthorized?.();
+        thread = await readExactThread();
+      }
     }
     const status = thread.status?.type;
     const input = [{ type: "text", text: params.prompt, text_elements: [] },
@@ -172,10 +193,14 @@ export function createRepairedCodexDesktop({
   connect = connectRepairedCodexOwner,
   onSlowOperation = (_timing: { operation: string; elapsedMs: number; phases: Record<string, number> }) => {}
 } = {}) {
-  type LiveConnection = NonNullable<Awaited<ReturnType<typeof connect>>> & { directory: string; rpc: Rpc; activeTurns: Map<string, string> };
+  type LiveConnection = NonNullable<Awaited<ReturnType<typeof connect>>> & {
+    directory: string; rpc: Rpc; activeTurns: Map<string, string>;
+    waitForTurnChange: NonNullable<RepairedDeliveryDependencies["waitForTurnChange"]>;
+  };
   let live: LiveConnection | undefined;
   let connecting: Promise<LiveConnection | undefined> | undefined;
   let disposed = false;
+  const deliveries = new Map<string, Promise<CodexDesktopDelivery | undefined>>();
 
   async function getLive(): Promise<LiveConnection | undefined> {
     const directory = await readDirectory();
@@ -198,7 +223,18 @@ export function createRepairedCodexDesktop({
       if (!connection) return undefined;
       const { socket } = connection;
       const activeTurns = new Map<string, string>();
-      const rpc = rpcForSocket(socket, activeTurns);
+      const turnChanges = new EventEmitter();
+      const lifetime = new AbortController();
+      socket.once("close", () => lifetime.abort(new Error("The verified Codex Desktop connection closed.")));
+      const rpc = rpcForSocket(socket, activeTurns, turnChanges);
+      const waitForTurnChange: LiveConnection["waitForTurnChange"] = async (threadId, budget) => {
+        // A restored turn may finish before its notification reaches this connection.
+        const refresh = AbortSignal.timeout(2_000);
+        const current = AbortSignal.any([lifetime.signal, budget]);
+        try { await once(turnChanges, `turn:${threadId}`, { signal: AbortSignal.any([current, refresh]) }); }
+        catch (error) { if (current.aborted || !refresh.aborted) throw error; }
+        current.throwIfAborted();
+      };
       let initialized = false;
       try {
         if (directory !== await readDirectory() || disposed) return undefined;
@@ -206,7 +242,7 @@ export function createRepairedCodexDesktop({
         if (disposed || socket.readyState !== WebSocket.OPEN) return undefined;
         socket.send(JSON.stringify({ method: "initialized" }));
         initialized = true;
-        return live = { ...connection, directory, rpc, activeTurns };
+        return live = { ...connection, directory, rpc, activeTurns, waitForTurnChange };
       } catch (error) {
         throw new CodexDesktopPromptNotSentError(error);
       } finally {
@@ -217,7 +253,7 @@ export function createRepairedCodexDesktop({
     return result?.directory === directory ? result : undefined;
   }
 
-  async function run<T>(operation: string, execute: (rpc: Rpc, turns: Map<string, string>) => Promise<T>): Promise<T | undefined> {
+  async function run<T>(operation: string, execute: (rpc: Rpc, connection: LiveConnection) => Promise<T>): Promise<T | undefined> {
     const started = performance.now();
     const connection = await getLive();
     if (!connection) return undefined;
@@ -227,7 +263,7 @@ export function createRepairedCodexDesktop({
       try { return await connection.rpc(method, params); }
       finally { phases[method] = (phases[method] ?? 0) + Math.round(performance.now() - rpcStarted); }
     };
-    try { return await execute(timedRpc, connection.activeTurns); }
+    try { return await execute(timedRpc, connection); }
     finally {
       const elapsedMs = Math.round(performance.now() - started);
       if (elapsedMs >= 250) {
@@ -252,10 +288,19 @@ export function createRepairedCodexDesktop({
       }).catch(() => undefined);
     },
     deliver(params: RepairedDelivery) {
-      return run("deliver", (rpc, turns) => deliverOnRepairedAppServer(rpc, params, undefined, turns));
+      const { threadId } = params;
+      const previous = deliveries.get(threadId);
+      const pending = (previous?.catch(() => undefined) ?? Promise.resolve()).then(() =>
+        run("deliver", (rpc, connection) => deliverOnRepairedAppServer(rpc, params, {
+          readActivity: readCodexRolloutActivity, waitForTurnChange: connection.waitForTurnChange
+        }, connection.activeTurns)));
+      deliveries.set(threadId, pending);
+      return pending.finally(() => {
+        if (deliveries.get(threadId) === pending) deliveries.delete(threadId);
+      });
     },
     create(params: CodexThreadCreateParams) {
-      return run("create", (rpc, turns) => createOnRepairedAppServer(rpc, params, turns));
+      return run("create", (rpc, connection) => createOnRepairedAppServer(rpc, params, connection.activeTurns));
     },
     dispose() {
       disposed = true;

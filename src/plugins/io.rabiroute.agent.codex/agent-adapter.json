@@ -1,6 +1,10 @@
 {
   "type": "codex",
   "capability": "agent.adapter.codex@1",
+  "rabiEnhancements": [
+    { "id": "hook", "label": "Hook" },
+    { "id": "mcp-apps", "label": "MCP Apps" }
+  ],
   "agentServices": {
     "listSessions": true,
     "readMessageHistory": true,
@@ -28,7 +32,8 @@
         "hooks": true,
         "agentThreads": true,
         "imageAttachments": true,
-        "deliveryReceiptRecovery": true
+        "deliveryReceiptRecovery": true,
+        "configuredSessionRecovery": true
       }
     }
   },

@@ -1,12 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { setTimeout as delay } from "node:timers/promises";
 import type { ApiOperationDefinition, ApiOperationInput } from "@rabiroute/host-api/manager/apiOperationContract";
 import { createDesktopRepairApproval } from "../windowsDesktopRepairApproval.js";
 import { installWindowsDesktopRepair } from "../windowsDesktopRepairInstall.js";
-import { closeConfirmedWindowsCodexDesktop, discoverWindowsCodexDesktopForRepair, openCodexRepairThroughExplorer, recoverWindowsCodexDesktop,
+import { closeConfirmedWindowsCodexDesktop, discoverWindowsCodexDesktopForRepair, launchAndWaitForRepairedCodexDesktop, recoverWindowsCodexDesktop,
   type WindowsCodexDesktopTarget } from "../windowsDesktopRepairLifecycle.js";
-import { connectRepairedCodexOwner } from "../windowsDesktopRepairOwnerConnection.js";
-import { desktopRepairStateDirectory, publishDesktopRepairRevision } from "../windowsDesktopRepairState.js";
+import { desktopRepairStateDirectory, reconcileDesktopRepairActivation, stageDesktopRepairActivation } from "../windowsDesktopRepairState.js";
 
 const empty = { type: "object", additionalProperties: false } as const;
 const response = { mediaType: "application/json", schema: { type: "object", additionalProperties: true } } as const;
@@ -87,20 +85,16 @@ export function createCodexDesktopRepairOperations(options: {
       options.signal.throwIfAborted();
       if (options.readOnly()) throw new Error("This RabiRoute installation is read-only.");
       const launchId = randomUUID();
+      await stageDesktopRepairActivation(stateDirectory, { revision: installation.revision, launchId, packageId: original.packageId });
       await closeConfirmedWindowsCodexDesktop(original);
       try {
-        await openCodexRepairThroughExplorer(original.desktop, { launcher: installation.launcher, launchId });
-        const deadline = Date.now() + 40_000;
-        do {
-          const connection = await connectRepairedCodexOwner(installation.directory, launchId).catch(() => undefined);
-          if (connection) {
-            connection.socket.close();
-            if (connection.owner.desktop.package !== original.packageId) break;
-            await publishDesktopRepairRevision(stateDirectory, installation.revision);
-            return { state: "connected", revision: installation.revision };
-          }
-          await delay(500);
-        } while (Date.now() < deadline);
+        await launchAndWaitForRepairedCodexDesktop(original.desktop, installation.directory,
+          { launcher: installation.launcher, launchId }, options.signal);
+        const revision = await reconcileDesktopRepairActivation(stateDirectory, () => {
+          options.signal.throwIfAborted();
+          if (options.readOnly()) throw new Error("This RabiRoute installation is read-only.");
+        });
+        if (revision === installation.revision) return { state: "connected", revision };
         throw new Error("The repaired Codex Desktop connection did not verify.");
       } catch (error) {
         const reason = error instanceof Error ? error.message.split(/\r?\n/)[0] : "Unknown startup error.";
