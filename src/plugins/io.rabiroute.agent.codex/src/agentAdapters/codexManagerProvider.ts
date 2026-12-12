@@ -10,7 +10,8 @@ import { activateCodexDesktop, findCodexDesktopStateDatabase, readCodexDesktopOw
 import { readCodexTurnImages } from '../manager/completionImages.js';
 import { recoverAgentResponseDeliveryFromRollout } from './codexReceiptRecovery.js';
 import { updateHooks } from './codexHookInstallation.js';
-import { installSkills, inspectSkills } from './codexSkillInstallation.js';
+import { installSkills, inspectSkills, codexSkillDirectory } from './codexSkillInstallation.js';
+import { autoSyncRabiSkills } from '@rabiroute/host-api/agentAdapters/agentSkillInstallation';
 import path from 'node:path';
 import { createCodexDesktopRepairOperations } from './codexDesktopRepairOperations.js';
 import { createCodexConfiguredBindingOperations, createCodexConfiguredDesktopStartup, type ReserveConfiguredCodexSession } from './codexConfiguredBinding.js';
@@ -132,6 +133,8 @@ export function createManager(options: AgentManagerImplementationOptions, descri
       unsubscribe ??= subscribeCodexDesktopDelivery(event => {
         options.host.publishManagerEvent('agent.delivery-receipt', { ...event, provider: 'codex' });
       });
+      // 安装与升级都会走到这里：把 Rabi 技能自动投影到本端技能目录。失败只记录，不影响适配器可用。
+      if (!options.host.readOnly()) void autoSyncRabiSkills({ type: 'codex', packageRoot: options.host.packageRoot, targetRoot: codexSkillDirectory(), signal });
     },
     unpublish() {
       unsubscribe?.();

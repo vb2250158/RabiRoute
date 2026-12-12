@@ -8,7 +8,8 @@ import { createWorkbuddyDesktopBootstrap } from '../workbuddyDesktopBootstrap.js
 import { legacyWorkbuddyDesktopLayout, type WorkbuddyDesktopLayout } from '../workbuddyDesktopLayout.js';
 import { workbuddyHomeDir } from '../workbuddySessionStore.js';
 import { updateHooks } from './workbuddyHookInstallation.js';
-import { installSkills, inspectSkills } from './workbuddySkillInstallation.js';
+import { installSkills, inspectSkills, workbuddySkillDirectory } from './workbuddySkillInstallation.js';
+import { autoSyncRabiSkills } from '@rabiroute/host-api/agentAdapters/agentSkillInstallation';
 import type { AgentInitialThreadCreationInput, AgentThreadDeliveryObservation } from '@rabiroute/host-api/agentThreads';
 import { commonManagerOperations, nativeOperations, createAgentScanOperations, type AgentOwnedManager } from '@rabiroute/host-api/agentAdapters/managerNativeOperations';
 import type { AgentManagerImplementationOptions } from '@rabiroute/host-api/manager/agentManagerHostPorts';
@@ -33,6 +34,8 @@ function observeWorkbuddyDelivery(
 }
 
 export function createManager(options: AgentManagerImplementationOptions, descriptor: AgentManagerDescriptor, signal: AbortSignal): AgentOwnedManager {
+  // 安装与升级都会走到这里：把 Rabi 技能自动投影到本端技能目录。失败只记录，不影响适配器可用。
+  if (!options.host.readOnly()) void autoSyncRabiSkills({ type: 'workbuddy', packageRoot: options.host.packageRoot, targetRoot: workbuddySkillDirectory(), signal });
   const ensureDesktopReady = createWorkbuddyDesktopBootstrap({
     scannerEntry: options.scannerEntry,
     applicationRoot: options.host.packageRoot

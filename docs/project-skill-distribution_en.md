@@ -109,6 +109,10 @@ curl "<managerBaseUrl>/api/agent-adapters/skills?adapter=workbuddy"
 
 Each endpoint plugin decides its own skill directory: Codex uses `~/.codex/skills`, DSH uses `~/.dsh/skills`, WorkBuddy uses `skills/` under its home. Adding an Agent endpoint means implementing these two operations; Manager and the sync script stay unchanged.
 
+**Installing and upgrading sync automatically.** Each endpoint plugin projects once during its own startup, so a fresh install or upgrade needs no manual sync. A failed skill install never disables the Agent endpoint: the real error is recorded and startup continues, leaving manual sync or a retry after diagnosis available. Set `RABI_AGENT_SKILLS=off` to disable automatic sync on one machine.
+
+The trigger follows each plugin's own lifecycle: Codex has an explicit `start()`, while the DSH and WorkBuddy Managers trigger when they are created. Read-only installations do not sync.
+
 **Always real copies, never junctions or symbolic links.** Links bind endpoints to each other and some hosts fail to scan through them; the installer refuses a linked target instead of writing through it.
 
 The installer writes only catalogued skills and leaves every other source in that directory untouched. Each skill's `.rabi-skill-lock.json` records the files this mechanism installed, and only those files are removed when the source drops them; locally added files are preserved.

@@ -218,3 +218,27 @@ export function inspectRabiSkills(options: Readonly<{ packageRoot: string; targe
   }
   return Object.freeze({ targetRoot, present: Object.freeze(present), missing: Object.freeze(missing), stale: Object.freeze(stale) });
 }
+
+/**
+ * 插件启动后自动把技能投影到本端技能目录。
+ *
+ * 安装与升级都会走到这里，因此用户不需要再手动触发一次同步。
+ * 技能安装失败不能让 Agent 端不可用：记录真实错误后返回 null，插件继续发布。
+ * 设置 `RABI_AGENT_SKILLS = off` 可在这台机器上关闭自动同步。
+ */
+export async function autoSyncRabiSkills(options: Readonly<{
+  type: string;
+  packageRoot: string;
+  targetRoot: string;
+  signal?: AbortSignal;
+}>): Promise<AgentSkillReceipt | null> {
+  if ((process.env.RABI_AGENT_SKILLS ?? "").trim().toLowerCase() === "off") return null;
+  try {
+    options.signal?.throwIfAborted();
+    return installRabiSkills(options);
+  } catch (error) {
+    recordDataMutationAudit({ group: "config", event: "agent_skills_autosync_failed", owner: "agent-skill-installer", action: "auto-sync-skills",
+      dataSource: { kind: "file", id: options.packageRoot }, target: { type: "agent", id: options.type }, outcome: "failed", error });
+    return null;
+  }
+}

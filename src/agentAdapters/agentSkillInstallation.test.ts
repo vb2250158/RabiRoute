@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { installRabiSkills, inspectRabiSkills, resolveRabiSkillSource } from "./agentSkillInstallation.js";
+import { installRabiSkills, inspectRabiSkills, resolveRabiSkillSource, autoSyncRabiSkills } from "./agentSkillInstallation.js";
 
 /** Minimal Rabi-owned Skill source: two Skills, one with a nested support file. */
 function scaffold(t: { after(fn: () => void): void }) {
@@ -128,4 +128,34 @@ test("inspect compares against the projected form, so a fresh install is not rep
   installRabiSkills({ type: "fixture", packageRoot, targetRoot: target });
   const report = inspectRabiSkills({ packageRoot, targetRoot: target });
   assert.deepEqual(report.stale, []);
+});
+
+test("auto sync installs on activation and reports the receipt", async t => {
+  const { packageRoot, target } = scaffold(t);
+  const receipt = await autoSyncRabiSkills({ type: "fixture", packageRoot, targetRoot: target });
+  assert.ok(receipt);
+  assert.deepEqual([...receipt.installed].sort(), ["other-skill", "shared-skill"]);
+});
+
+test("auto sync never blocks the Agent endpoint when installation fails", async t => {
+  const { packageRoot, root, target } = scaffold(t);
+  const outside = path.join(root, "outside");
+  fs.mkdirSync(path.join(outside, "shared-skill"), { recursive: true });
+  try { fs.symlinkSync(path.join(outside, "shared-skill"), path.join(target, "shared-skill"), "junction"); }
+  catch { t.skip("This platform does not allow creating a link for the fixture."); return; }
+  // A refused target must degrade to a recorded failure, not a startup failure.
+  await assert.doesNotReject(() => autoSyncRabiSkills({ type: "fixture", packageRoot, targetRoot: target }));
+  assert.equal(await autoSyncRabiSkills({ type: "fixture", packageRoot, targetRoot: target }), null);
+});
+
+test("auto sync can be turned off on one machine", async t => {
+  const { packageRoot, target } = scaffold(t);
+  const previous = process.env.RABI_AGENT_SKILLS;
+  process.env.RABI_AGENT_SKILLS = "off";
+  try {
+    assert.equal(await autoSyncRabiSkills({ type: "fixture", packageRoot, targetRoot: target }), null);
+    assert.equal(fs.existsSync(path.join(target, "shared-skill")), false);
+  } finally {
+    if (previous === undefined) delete process.env.RABI_AGENT_SKILLS; else process.env.RABI_AGENT_SKILLS = previous;
+  }
 });

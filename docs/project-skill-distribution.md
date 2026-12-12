@@ -109,6 +109,10 @@ curl "<managerBaseUrl>/api/agent-adapters/skills?adapter=workbuddy"
 
 各端技能目录由该端插件自己决定：Codex 用 `~/.codex/skills`，DSH 用 `~/.dsh/skills`，WorkBuddy 用其 home 下的 `skills/`。新增 Agent 端只需在插件里实现这两个操作，不必改 Manager 或同步脚本。
 
+**安装与升级会自动同步。** 各端插件在自己启动时调用一次投影，因此装好或升级 RabiRoute 后不需要再手动跑同步。技能安装失败不会让 Agent 端不可用：记录真实错误后继续启动，之后可手动触发或排查后重试。需要在这台机器上关闭自动同步时设置环境变量 `RABI_AGENT_SKILLS=off`。
+
+各端触发点按插件自身生命周期选择：Codex 有明确的 `start()`，DSH 与 WorkBuddy 的 Manager 在创建时触发。只读安装不执行同步。
+
 **一律真实复制，不建 junction 或符号链接。** 链接会让不同 Agent 端互相绑定、并让某些宿主扫描不到技能；安装器在目标端出现链接时直接报错，不穿过去写。
 
 安装器只写清单内的技能，不动该目录中其他来源的技能。每个技能目录内的 `.rabi-skill-lock.json` 记录本机制安装过的文件，只有这些文件会在下次投影中因源端删除而被清理；本地自行添加的文件保留。
