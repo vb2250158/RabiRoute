@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- The submission rules fix the closing order: verify, commit this change set item by item, and only then align with the upstream. Aligning the baseline never replaces delivery; removing uncommitted local work through `reset --hard`, `restore`, `checkout -- <path>` or `clean` counts as deletion, so it happens only when the user explicitly asks to discard that work, after exporting a recoverable copy outside the repository and reporting its path. Unpushed local commits get a backup ref before any upstream alignment, and Agents sharing one development line merge intersecting files, interfaces and semantics item by item instead of reverting the whole worktree.
+
 - The WebGUI gains a shared motion foundation and UI primitives: transitions read the theme duration and easing tokens, and the system reduced-motion setting zeroes them globally; new status badge, empty state, danger zone, skeleton, data table and in-app confirmation dialog.
 
 - Role services and Settings (io.rabiroute.manager.core 0.1.172) use the in-app confirmation dialog for deleting a Route, rotating the access key and leaving unsaved role changes; role cards gain enter, leave and reflow transitions, first load shows a skeleton, and Settings panels cross-fade.
