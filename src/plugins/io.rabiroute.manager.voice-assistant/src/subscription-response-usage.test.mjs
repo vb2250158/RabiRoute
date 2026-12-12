@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import { test } from "node:test";
 import { createModelCallHistory } from "../../io.rabiroute.manager.video/modelCallStore.mjs";
-import { readSubscriptionText } from "./subscription-responses-http.mjs";
+import { environmentProxy, readSubscriptionText } from "./subscription-responses-http.mjs";
 
 const event = obj => "data: " + JSON.stringify(obj) + "\n\n";
 
@@ -41,4 +41,19 @@ test("records reported usage once on a failed call without changing the error", 
   assert.equal(row.status, "failed");
   assert.deepEqual(row.usage, { outputTokens: 17 });
   assert.equal(duplicate, undefined);
+});
+
+test("an imported account without its own proxy still uses the machine proxy", () => {
+  // Older runtimes ignore NODE_USE_ENV_PROXY, so the code reads the settings itself.
+  assert.equal(environmentProxy({ HTTPS_PROXY: "http://127.0.0.1:7897" }), "http://127.0.0.1:7897");
+  assert.equal(environmentProxy({ https_proxy: "http://127.0.0.1:7897" }), "http://127.0.0.1:7897");
+  assert.equal(environmentProxy({ HTTP_PROXY: "http://127.0.0.1:7897" }), "http://127.0.0.1:7897");
+  // A service-started Manager may see no proxy variables at all; the user registry
+  // must still answer, otherwise quota reads silently fail as unavailable.
+  assert.equal(environmentProxy({}), "http://127.0.0.1:7897");
+  // An explicit bypass still wins over both sources.
+  assert.equal(environmentProxy({ NO_PROXY: "*" }), undefined);
+  assert.equal(environmentProxy({ NO_PROXY: "localhost,127.0.0.1" }), "http://127.0.0.1:7897");
+  // Values that are not proxy URLs are never turned into an agent.
+  assert.equal(environmentProxy({ HTTPS_PROXY: "   " }), "http://127.0.0.1:7897");
 });
