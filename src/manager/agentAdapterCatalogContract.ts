@@ -22,7 +22,9 @@ export const AGENT_CATALOG_OPERATIONS = freezeApiData([
   { key: "connections", method: "GET", path: "/api/agent-adapters/dsh/connections" },
   { key: "connect", method: "POST", path: "/api/agent-adapters/dsh/connection" },
   { key: "disconnect", method: "DELETE", path: "/api/agent-adapters/dsh/connection" },
-  { key: "hooks", method: "POST", path: "/api/agent-adapters/hooks/update" }
+  { key: "hooks", method: "POST", path: "/api/agent-adapters/hooks/update" },
+  { key: "skills", method: "POST", path: "/api/agent-adapters/skills/sync" },
+  { key: "skillsInspect", method: "GET", path: "/api/agent-adapters/skills" }
 ] as const);
 export type AgentCatalogOperationKey = typeof AGENT_CATALOG_OPERATIONS[number]["key"];
 const text = { type: "string" } as const;
@@ -66,9 +68,16 @@ export function agentAdapterCatalogContract(definition: typeof AGENT_CATALOG_OPE
   const connectionOperation = ["connection", "connections", "connect", "disconnect"].includes(key);
   const query = scanKind ? Object.fromEntries(Object.entries(AGENT_SCAN_QUERY_FIELDS[scanKind]).map(([name, fallback]) => [name,
     { type: "string", ...(fallback !== null ? { default: String(fallback) } : {}), description: fallback === null ? "Existing optional string selection." : "Existing Number(value || default) normalization; provider owns paging bounds." }]))
-    : key === "connection" ? { baseUrl: text } : key === "hooks" ? { adapter: text } : {};
+    : key === "connection" ? { baseUrl: text }
+    : key === "skills" ? { adapter: text, names: text }
+    : key === "hooks" || key === "skillsInspect" ? { adapter: text } : {};
+  const skillReceipt = { type: "object", required: ["ok", "type", "targetRoot"], properties: { ok: { const: true }, type: text, targetRoot: text,
+    installed: stringArray, unchanged: stringArray, removed: stringArray }, additionalProperties: false };
+  const skillReport = { type: "object", required: ["ok", "targetRoot", "present", "missing", "stale"], properties: { ok: { const: true }, targetRoot: text,
+    present: stringArray, missing: stringArray, stale: stringArray }, additionalProperties: false };
   const data: ApiSchema = key === "catalog" ? envelope({ type: "object", required: ["schemaVersion", "adapters"], properties: { schemaVersion: { const: 1 }, adapters: { type: "array", items: manifest } }, additionalProperties: false })
     : scanKind ? scan : key === "hooks" ? { type: "object", required: ["ok", "message"], properties: { ok: { const: true }, message: text }, additionalProperties: false }
+    : key === "skills" ? skillReceipt : key === "skillsInspect" ? skillReport
     : { type: "object", required: ["ok", "revision", ...(key === "connections" ? ["endpoints"] : key === "disconnect" ? [] : ["connection"])],
       properties: { ok: { const: true }, revision: integer, ...(key === "connection" || key === "connections" ? { partial: bool, diagnostics: connectionDiagnostics } : {}), ...(key === "connections" ? { endpoints: { type: "array", maxItems: 100, items: connection } }
         : key === "disconnect" ? {} : { connection }) }, additionalProperties: false };
@@ -77,21 +86,25 @@ export function agentAdapterCatalogContract(definition: typeof AGENT_CATALOG_OPE
     description: key === "catalog" ? "Read registered adapter maturity, transport and implemented capabilities; metadata is not an API permission grant."
       : scanKind ? `Explicitly scan ${scanKind === "all" ? "available Agent hosts" : scanKind} through its existing bounded worker; never executes a prompt or creates a replacement session.`
       : key === "hooks" ? "Install/update existing Hook integration files for the selected adapter."
+      : key === "skills" ? "Project Rabi-owned Skills into the selected adapter's own Skill directory as real copies; never creates junctions or symlinks."
+      : key === "skillsInspect" ? "Report which Rabi-owned Skills the selected adapter can currently read, without writing anything."
       : `Use the existing DSH connection owner for ${key}; metadata never includes credentials.`, exposure: "public", transport: "http",
     request: { ...(mutation ? { get deadlineMs() { return getTimeoutMs("agent.dsh.connection", DSH_CONNECTION_REQUEST_TIMEOUT_MS); } } : {}), path: { type: "object", properties: {}, additionalProperties: false }, query: { type: "object", properties: query, additionalProperties: false }, headers: { type: "object" },
       body: mutation ? { kind: "json", maxBytes: DSH_CONNECTION_BODY_MAX_BYTES, schema: { type: "object", required: key === "disconnect" ? ["baseUrl", "expectedRevision"] : ["expectedRevision"],
         properties: { baseUrl: text, expectedRevision: integer, ...(key === "connect" ? { launchUrl: text } : {}) }, additionalProperties: false,
         ...(key === "connect" ? { oneOf: [{ required: ["launchUrl"], properties: { launchUrl: true } }, { required: ["baseUrl"], properties: { baseUrl: true } }] } : {}) } } : { kind: "none" } },
-    responses: { "200": { mediaType: "application/json", schema: data }, "500": connectionOperation || key === "hooks" ? ownerError : readError,
+    responses: { "200": { mediaType: "application/json", schema: data }, "500": connectionOperation || key === "hooks" || key === "skills" || key === "skillsInspect" ? ownerError : readError,
       "503": connectionOperation ? ownerError : readError, ...(connectionOperation ? { "400": ownerError, "401": ownerError, "403": ownerError, "405": ownerError, "409": ownerError, "413": ownerError, "415": ownerError } : {}) },
-    effects: { mode: mutation ? "connection-write" : key === "hooks" ? "installation-write" : scanKind ? "explicit-scan" : "owner-read",
+    effects: { mode: mutation ? "connection-write" : key === "hooks" || key === "skills" ? "installation-write" : scanKind ? "explicit-scan" : "owner-read",
       description: mutation ? "Changes the existing machine-private protected DSH login store under its expectedRevision fence; no Agent prompt or session is created."
         : key === "hooks" ? "May replace installed Hook integration files through the existing installer; does not execute an Agent prompt."
+        : key === "skills" ? "Copies Rabi-owned Skill files into the selected adapter's Skill directory. Only files previously recorded in that Skill's own lock file are removed; other Skills and other sources are untouched."
         : scanKind ? "Probes local/selected host metadata, sessions and models through the worker owner. Only an explicit request scans; no background scan is introduced."
         : "Reads current safe owner metadata; this catalog neither grants nor denies public API access." },
-    recovery: { strategy: mutation ? "read-connection-revision" : key === "hooks" ? "inspect-installed-hooks" : "owner-read",
+    recovery: { strategy: mutation ? "read-connection-revision" : key === "hooks" ? "inspect-installed-hooks" : key === "skills" ? "inspect-installed-skills" : "owner-read",
       description: mutation ? "After timeout/disconnection or conflict, read the same connection metadata and revision before deciding another write. Never replay, replace the origin or reuse an old revision automatically."
-        : key === "hooks" ? "Inspect installed Hook version/files after uncertainty before deciding another install; no automatic replay." : "Retain original host/provider/selection. Busy, cancellation or a missing host is not permission to launch a different Runtime, create a session or scan repeatedly." },
+        : key === "hooks" ? "Inspect installed Hook version/files after uncertainty before deciding another install; no automatic replay."
+        : key === "skills" ? "After uncertainty, read the adapter's Skill directory and lock files before deciding another install; repeated installs of identical content are no-ops, but never assume an unseen partial write succeeded." : "Retain original host/provider/selection. Busy, cancellation or a missing host is not permission to launch a different Runtime, create a session or scan repeatedly." },
     validators: [{ id: "agent.adapters.existing-owner", description: "Manifest and native provider extras remain owned by the adapters. Scan queries retain shared numeric defaults and existing provider paging normalization. Worker capacity, five-minute default budget, cancellation and child-process cleanup remain with AgentAdapterCatalogService." },
       { id: "agent.adapters.dsh-owner", description: "DSH management retains authenticated-connection/local safety checks without persona grants, clean local-origin validation, existing 90-second verification deadline, protected credential storage and expectedRevision compare/write. launchUrl is write-only input and never appears in discovery or metadata output." }] };
 }

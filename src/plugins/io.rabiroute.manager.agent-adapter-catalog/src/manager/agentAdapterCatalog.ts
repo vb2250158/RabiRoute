@@ -99,6 +99,17 @@ export class AgentAdapterCatalogService {
     return this.track(this.runControlled(controller => this.provider(adapter).invoke<{message:string}>("hooks.update", {}, { signal: controller.signal })));
   }
 
+  async syncSkills(adapter: string, names?: readonly string[]): Promise<Record<string, unknown>> {
+    this.assertAccepting();
+    return this.track(this.runControlled(controller => this.provider(adapter).invoke<Record<string, unknown>>("skills.sync",
+      names === undefined ? {} : { names }, { signal: controller.signal })));
+  }
+
+  async inspectSkills(adapter: string): Promise<Record<string, unknown>> {
+    this.assertAccepting();
+    return this.track(this.runControlled(controller => this.provider(adapter).invoke<Record<string, unknown>>("skills.inspect", {}, { signal: controller.signal })));
+  }
+
   async catalog(): Promise<AgentAdapterCatalogSnapshot> {
     this.assertAccepting();
     const manifests = this.listManifests ? await this.track(this.listManifests()) : this.getProviders().map(provider => provider.manifest as AgentAdapterManifest);

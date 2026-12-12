@@ -10,6 +10,7 @@ import { activateCodexDesktop, findCodexDesktopStateDatabase, readCodexDesktopOw
 import { readCodexTurnImages } from '../manager/completionImages.js';
 import { recoverAgentResponseDeliveryFromRollout } from './codexReceiptRecovery.js';
 import { updateHooks } from './codexHookInstallation.js';
+import { installSkills, inspectSkills } from './codexSkillInstallation.js';
 import path from 'node:path';
 import { createCodexDesktopRepairOperations } from './codexDesktopRepairOperations.js';
 import { createCodexConfiguredBindingOperations, createCodexConfiguredDesktopStartup, type ReserveConfiguredCodexSession } from './codexConfiguredBinding.js';
@@ -116,7 +117,9 @@ export function createManager(options: AgentManagerImplementationOptions, descri
         const thread = readCodexDesktopThread(payload.sessionId);
         return thread?.rolloutPath ? readCodexTurnImages(thread.rolloutPath, payload.turnId, invocation?.onError as ((error: Error) => void) | undefined, thread.id) : [];
       },
-      'hooks.update': () => updateHooks({ packageRoot: options.host.packageRoot, stateRoot: options.host.rootDir })
+      'hooks.update': () => updateHooks({ packageRoot: options.host.packageRoot, stateRoot: options.host.rootDir }),
+      'skills.sync': payload => installSkills(options.host.packageRoot, Array.isArray(payload?.names) ? payload.names : undefined),
+      'skills.inspect': () => inspectSkills(options.host.packageRoot)
     },
     apiOperations: invoke => [...createAgentScanOperations(descriptor.type, {
       codexLimit: 200, codexOffset: 0, codexQuery: null, codexCatalogTimeoutMs: null

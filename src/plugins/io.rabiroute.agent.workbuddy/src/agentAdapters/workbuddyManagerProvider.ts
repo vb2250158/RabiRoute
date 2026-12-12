@@ -8,6 +8,7 @@ import { createWorkbuddyDesktopBootstrap } from '../workbuddyDesktopBootstrap.js
 import { legacyWorkbuddyDesktopLayout, type WorkbuddyDesktopLayout } from '../workbuddyDesktopLayout.js';
 import { workbuddyHomeDir } from '../workbuddySessionStore.js';
 import { updateHooks } from './workbuddyHookInstallation.js';
+import { installSkills, inspectSkills } from './workbuddySkillInstallation.js';
 import type { AgentInitialThreadCreationInput, AgentThreadDeliveryObservation } from '@rabiroute/host-api/agentThreads';
 import { commonManagerOperations, nativeOperations, createAgentScanOperations, type AgentOwnedManager } from '@rabiroute/host-api/agentAdapters/managerNativeOperations';
 import type { AgentManagerImplementationOptions } from '@rabiroute/host-api/manager/agentManagerHostPorts';
@@ -81,7 +82,9 @@ export function createManager(options: AgentManagerImplementationOptions, descri
         listWorkbuddyThreads: threads.listWorkbuddyThreads, readWorkbuddyThread: threads.readWorkbuddyThread, sendWorkbuddyThreadMessage: threads.sendWorkbuddyThreadMessage
       }), 'hooks.update': (_payload, invocation) => updateHooks(options.host.packageRoot, undefined, {
         signal: invocation?.signal
-      })
+      }),
+      'skills.sync': payload => installSkills(options.host.packageRoot, Array.isArray(payload?.names) ? payload.names : undefined),
+      'skills.inspect': () => inspectSkills(options.host.packageRoot)
     }, apiOperations: invoke => createAgentScanOperations(descriptor.type, {
       workbuddyLimit: 200, workbuddyOffset: 0, workbuddyQuery: null, workbuddyWorkspace: null
     }, invoke)

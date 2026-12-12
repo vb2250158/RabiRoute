@@ -6,6 +6,18 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## 0.15.211 - 2026-12-13
+
+- Agent endpoint plugins gain a skill-distribution extension point: `skills.sync` copies Rabi skills into that endpoint's own skill directory as real files, and `skills.inspect` reports installed, missing and stale skills without writing. Codex (`io.rabiroute.agent.codex` 0.1.60), DSH (`io.rabiroute.agent.dsh` 0.1.34) and WorkBuddy (`io.rabiroute.agent.workbuddy` 0.1.25) each implement it, exposed through the adapter catalog (`io.rabiroute.manager.agent-adapter-catalog` 0.1.8); a new Agent endpoint only implements these two operations and leaves Manager and the sync script unchanged.
+
+- Skill installation always uses real copies instead of junctions or symbolic links, and a linked target fails outright. The installer writes only catalogued skills, removes only the files its own lock file records, and preserves files added locally.
+
+- Cross-Skill and documentation links in installed copies are rewritten to absolute source-checkout paths, and `SKILL.md` records the authoritative source; relative links inside a Skill stay unchanged.
+
+## Workbench 0.2.220 - 2026-12-13
+
+- Audio cards can run as local speech steps from upstream text or segmented files. Valid clips can be reused, and downstream nodes receive a WAV and a measured timeline. Reference cards remain manual. Saving cards preserves web search content links.
+
 ## 0.15.210 - 2026-12-12
 
 - The redesigned website adds a hero routing graphic, an interactive compatibility map, and a setup walkthrough. Existing demo and compatibility links still work.

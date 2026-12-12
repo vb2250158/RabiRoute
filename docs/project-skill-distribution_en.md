@@ -87,6 +87,32 @@ The `agentSkills` section of `project-skills.json` records each source directory
 
 The DSH enhancement plugin owns `skills/dsh-rabi-tools` and `skill-catalog.json`; `plugins/rabi-dsh-context` owns lifecycle events. Codex binding guidance remains in `plugins/rabi-codex-context/skills`. Search, plans and delivery policy have one shared owner.
 
+### Installing into each local Agent endpoint (extension point)
+
+Rabi-owned skills ship with the installation (the `skills/` directory of the installed release). Each Agent endpoint plugin implements the same pair of operations and projects that directory into **its own** skill directory:
+
+| Operation | Effect |
+| --- | --- |
+| `skills.sync` | Copies Rabi skills into this endpoint's skill directory as real files; identical content is not rewritten |
+| `skills.inspect` | Read-only report of which Rabi skills this endpoint has, lacks, or holds stale |
+
+Manager-side entry points:
+
+```powershell
+# Copy into one Agent endpoint
+curl -X POST "<managerBaseUrl>/api/agent-adapters/skills/sync?adapter=codex"
+# Sync only the named skills
+curl -X POST "<managerBaseUrl>/api/agent-adapters/skills/sync?adapter=dsh&names=rabiroute-build,plan-task-orchestration"
+# Read-only check, writes nothing
+curl "<managerBaseUrl>/api/agent-adapters/skills?adapter=workbuddy"
+```
+
+Each endpoint plugin decides its own skill directory: Codex uses `~/.codex/skills`, DSH uses `~/.dsh/skills`, WorkBuddy uses `skills/` under its home. Adding an Agent endpoint means implementing these two operations; Manager and the sync script stay unchanged.
+
+**Always real copies, never junctions or symbolic links.** Links bind endpoints to each other and some hosts fail to scan through them; the installer refuses a linked target instead of writing through it.
+
+The installer writes only catalogued skills and leaves every other source in that directory untouched. Each skill's `.rabi-skill-lock.json` records the files this mechanism installed, and only those files are removed when the source drops them; locally added files are preserved.
+
 ```powershell
 node scripts/sync-agent-skills.mjs --target-root <real-skill-source> --host all
 node scripts/sync-agent-skills.mjs --target-root <real-skill-source> --backup-root <external-backup-root> --host all --apply
@@ -101,6 +127,6 @@ Source, target, and backup roots must not contain one another. Existing ancestor
 
 Cross-directory Markdown references resolve to the local source checkout in installed copies. Keep that checkout available and rerun projection after moving it. Paths and receipts remain machine-local; do not copy those projections to another machine or commit them into public skills. For cross-machine use, obtain the same fixed source commit and project on the destination machine.
 
-Existing shared asset junctions remain intact: write their real source, not the links. Filter dedicated client entries by hosts. Shared scan roots may expose other hosts' entries, so host-only descriptions also restrict invocation. Discovery is not execution.
+Existing shared asset junctions remain intact: write their real source, not the links. Filter dedicated client entries by hosts. Shared scan roots may expose other hosts' entries, so host-only descriptions also restrict invocation. Discovery is not execution. The `skills.sync` extension point described above requires the opposite: what it writes must be a real copy, and a linked target fails outright rather than reusing the junction approach.
 
 Run `npm run check:skills`, then rerun the installer without writing and require in-sync results. Verify host discovery, skill reading and actual first-turn tool calls separately. Public review includes references, scripts, tests and package output; remove private project, person, account, path and credential data while retaining accurate product identifiers and required license attribution.

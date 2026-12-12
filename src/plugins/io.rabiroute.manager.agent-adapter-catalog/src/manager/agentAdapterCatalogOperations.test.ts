@@ -48,6 +48,12 @@ test("executable adapter catalog and connection routes share owner normalization
   const service = new AgentAdapterCatalogService({ rootDir: root, getRuntimes: () => [], listManifests: async () => [manifest], getProviders: () => providers });
   let hookUpdates = 0;
   service.updateHooks = async adapter => { assert.equal(adapter, "codex"); hookUpdates++; return { message: "fixture update completed" }; };
+  const skillCalls: Array<{ names?: readonly string[] }> = [];
+  let inspectCalls = 0;
+  service.syncSkills = async (adapter, names) => { assert.equal(adapter, "codex"); skillCalls.push({ names });
+    return { type: "codex", targetRoot: "/fixture/skills", installed: ["shared-skill"], unchanged: [], removed: [] }; };
+  service.inspectSkills = async adapter => { assert.equal(adapter, "codex"); inspectCalls++;
+    return { targetRoot: "/fixture/skills", present: ["shared-skill"], missing: [], stale: [] }; };
   const registry = new ManagerPluginRouteRegistry();
   const registration = registry.registerOperations("adapter-catalog", createAgentAdapterCatalogOperations(service));
   const dshInvoke = providers[1]!.invoke.bind(providers[1]!);
@@ -116,6 +122,15 @@ test("executable adapter catalog and connection routes share owner normalization
   const oversized = await call(target, { method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ launchUrl: "x".repeat(16384), expectedRevision: 2 }) }); assert.equal(oversized.status, 413);
   const update = await call("/api/agent-adapters/hooks/update?adapter=codex", { method: "POST" }); assert.equal(update.status, 200); assert.equal(hookUpdates, 1);
+  // Skill projection is forwarded to the selected adapter's own owner, never performed by the catalog itself.
+  const synced = await call("/api/agent-adapters/skills/sync?adapter=codex", { method: "POST" });
+  assert.equal(synced.status, 200);
+  assert.deepEqual(await synced.json(), { ok: true, type: "codex", targetRoot: "/fixture/skills", installed: ["shared-skill"], unchanged: [], removed: [] });
+  const selective = await call("/api/agent-adapters/skills/sync?adapter=codex&names=shared-skill,other-skill", { method: "POST" });
+  assert.equal(selective.status, 200); assert.deepEqual(skillCalls, [{ names: undefined }, { names: ["shared-skill", "other-skill"] }]);
+  const inspected = await call("/api/agent-adapters/skills?adapter=codex"); assert.equal(inspected.status, 200);
+  assert.deepEqual(await inspected.json(), { ok: true, targetRoot: "/fixture/skills", present: ["shared-skill"], missing: [], stale: [] });
+  assert.equal(inspectCalls, 1);
   assert.equal((await call("/api/scan/agents?codexLimit=1&codexLimit=2")).status, 400); assert.equal(observed.length, 5);
   authority.revokeNode("fixture-node");
   assert.equal((await disconnect(2)).status, 403); assert.equal(store.readMetadata().revision, 2);

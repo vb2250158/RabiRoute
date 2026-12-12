@@ -87,8 +87,34 @@ RabiRoute 不向项目或 Agent 端推送技能：本机 Codex / DSH / WorkBuddy
 
 DSH 工具映射由其增强插件的 `skills/dsh-rabi-tools` 与 `skill-catalog.json` 维护，生命周期事件由 `plugins/rabi-dsh-context` 处理。Codex 绑定由 `plugins/rabi-codex-context/skills` 维护。通用检索、计划与发送流程只在 Rabi 维护一次。
 
+### 安装到本机各 Agent 端（扩展点）
+
+Rabi 拥有的技能目录随安装包一起分发（安装版本目录下的 `skills/`）。每个 Agent 端插件实现同一组操作，把该目录投影到**自己的**技能目录：
+
+| 操作 | 作用 |
+| --- | --- |
+| `skills.sync` | 把 Rabi 技能真实复制到本端技能目录；同名内容一致时不重写 |
+| `skills.inspect` | 只读报告本端已有哪些 Rabi 技能、缺哪些、哪些已过期 |
+
+Manager 侧统一入口：
+
 ```powershell
-# 只比较；共享资产仓库用 all，独立宿主目录可选 codex、dsh、workbuddy
+# 真实复制到指定 Agent 端
+curl -X POST "<managerBaseUrl>/api/agent-adapters/skills/sync?adapter=codex"
+# 只同步指定技能
+curl -X POST "<managerBaseUrl>/api/agent-adapters/skills/sync?adapter=dsh&names=rabiroute-build,plan-task-orchestration"
+# 只读核对，不写盘
+curl "<managerBaseUrl>/api/agent-adapters/skills?adapter=workbuddy"
+```
+
+各端技能目录由该端插件自己决定：Codex 用 `~/.codex/skills`，DSH 用 `~/.dsh/skills`，WorkBuddy 用其 home 下的 `skills/`。新增 Agent 端只需在插件里实现这两个操作，不必改 Manager 或同步脚本。
+
+**一律真实复制，不建 junction 或符号链接。** 链接会让不同 Agent 端互相绑定、并让某些宿主扫描不到技能；安装器在目标端出现链接时直接报错，不穿过去写。
+
+安装器只写清单内的技能，不动该目录中其他来源的技能。每个技能目录内的 `.rabi-skill-lock.json` 记录本机制安装过的文件，只有这些文件会在下次投影中因源端删除而被清理；本地自行添加的文件保留。
+
+```powershell
+# 源码侧显式投影（与上述扩展点同一套校验语义，供开发和排障使用）
 node scripts/sync-agent-skills.mjs --target-root <真实技能源目录> --host all
 
 # 写前备份，逐文件回读，记录源与安装内容的 SHA-256
@@ -106,6 +132,6 @@ node scripts/sync-agent-skills.mjs --source-root <DSH插件源码> --catalog ski
 
 跨目录 Markdown 引用在本机安装副本中解析为源仓库的实际路径，完整参考资料仍由源仓库拥有；因此安装机器必须保留该源码目录。锁文件与安装路径属于本机派生数据，不回流到公开技能。源码移动后重新运行同步器。跨机应先取得同一固定提交，再在该机器重新投影，不能直接复制含另一台机器绝对路径的安装副本。
 
-已接入共享资产的客户端继续使用 junction；同步器要求写真实源目录，不覆盖链接。为独立客户端创建入口时按 hosts 过滤。共享扫描根可能看到其他宿主技能，因此宿主专用技能的触发说明也必须明确限制；文件可发现不表示会自动执行。
+已接入共享资产的客户端继续使用 junction；同步器要求写真实源目录，不覆盖链接。为独立客户端创建入口时按 hosts 过滤。共享扫描根可能看到其他宿主技能，因此宿主专用技能的触发说明也必须明确限制；文件可发现不表示会自动执行。上面新增的 `skills.sync` 扩展点反向要求：写入的必须是真实副本，目标端已存在链接时直接失败，不再沿用 junction 方案。
 
 验收运行 `npm run check:skills`，再无写入重跑同步器确认全部 in-sync。最后分别核对客户端发现、按需读取和真实首轮调用；文件同步不替代模型行为验收。公开副本清理项目、人名、账号、私有路径和凭据，脚本与测试也包括在内；必要的产品标识及许可署名保持准确。

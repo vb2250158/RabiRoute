@@ -15,6 +15,9 @@
     "./adapters/webhookAdapter": {
       "types": "./types/src/adapters/webhookAdapter.d.ts"
     },
+    "./agentAdapters/agentSkillInstallation": {
+      "types": "./types/src/agentAdapters/agentSkillInstallation.d.ts"
+    },
     "./agentAdapters/codexContracts": {
       "types": "./types/src/agentAdapters/codexContracts.d.ts"
     },

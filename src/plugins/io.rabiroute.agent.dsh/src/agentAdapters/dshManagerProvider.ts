@@ -7,6 +7,7 @@ import * as runtime from '../dshSessionBridge.js';
 import { createDshConnectionOperations } from '../manager/dshConnectionOperations.js';
 import { DshOwnerRecovery } from '../dshOwnerRecovery.js';
 import { updateHooks } from './dshHookInstallation.js';
+import { installSkills, inspectSkills } from './dshSkillInstallation.js';
 import { handleDshConnectionRequest } from '../manager/dshConnectionRoutes.js';
 import { commonManagerOperations, nativeOperations, createAgentScanOperations, type AgentOwnedManager } from '@rabiroute/host-api/agentAdapters/managerNativeOperations';
 import type { AgentManagerImplementationOptions } from '@rabiroute/host-api/manager/agentManagerHostPorts';
@@ -97,7 +98,9 @@ export function createManager(options: AgentManagerImplementationOptions, descri
           signal?: AbortSignal;
         } | undefined);
       },
-      'hooks.update': (_payload, invocation) => updateHooks(options.host.packageRoot)
+      'hooks.update': (_payload, invocation) => updateHooks(options.host.packageRoot),
+      'skills.sync': payload => installSkills(options.host.packageRoot, Array.isArray(payload?.names) ? payload.names : undefined),
+      'skills.inspect': () => inspectSkills(options.host.packageRoot)
     },
     apiOperations: invoke => [...createAgentScanOperations(descriptor.type, {
         dshLimit: 200, dshOffset: 0, dshQuery: null, dshBaseUrl: null
