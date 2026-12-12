@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from "vue";
-import { fetchAudioPreview, readAudioWaveform } from "./workbenchAudioWaveform";
+import { cachedAudioWaveform, fetchAudioPreview, readAudioWaveform } from "./workbenchAudioWaveform";
 
 const props = defineProps<{ src: string; label: string }>();
 const emit = defineEmits<{ unavailable: [] }>();
@@ -9,9 +9,7 @@ const duration = ref(0);
 const elapsed = ref(0);
 const playing = ref(false);
 const buffering = ref(false);
-const loading = ref(true);
-const playbackSource = ref("");
-const localAudio = shallowRef<Blob>();
+const waveformRequested = ref(false);
 const error = ref("");
 const peaks = shallowRef<number[]>();
 const progress = computed(() => duration.value ? elapsed.value / duration.value : 0);
@@ -22,45 +20,27 @@ function formatTime(seconds: number) {
   return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
 }
 
-watch(() => props.src, async (src, _previous, onCleanup) => {
-  const controller = new AbortController();
-  let objectUrl: string | undefined;
-  onCleanup(() => {
-    controller.abort();
-    if (objectUrl) URL.revokeObjectURL(objectUrl);
-  });
+watch(() => props.src, src => {
   duration.value = 0;
   elapsed.value = 0;
   playing.value = false;
   buffering.value = false;
-  loading.value = true;
-  playbackSource.value = "";
-  localAudio.value = undefined;
+  waveformRequested.value = false;
   error.value = "";
-  peaks.value = undefined;
-  try {
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]);
-    const file = await fetchAudioPreview(src, signal);
-    if (controller.signal.aborted) return;
-    if (file) {
-      localAudio.value = file;
-      objectUrl = URL.createObjectURL(file);
-    }
-  } catch {
-    // Uncached or large audio can still play through the normal range endpoint.
-  }
-  if (controller.signal.aborted) return;
-  playbackSource.value = objectUrl ?? src;
-  loading.value = false;
+  peaks.value = cachedAudioWaveform(src);
 }, { immediate: true });
 
-watch([() => props.src, localAudio, duration], async ([src, file, length], _previous, onCleanup) => {
-  if (!file || !length) return;
+watch([() => props.src, waveformRequested, duration], async ([src, requested, length], _previous, onCleanup) => {
+  if (!requested || !length || length > 600 || peaks.value || typeof OfflineAudioContext === "undefined") return;
   const controller = new AbortController();
   onCleanup(() => controller.abort());
   try {
-    const waveform = await readAudioWaveform(src, file, length, controller.signal);
-    if (!controller.signal.aborted) peaks.value = waveform;
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]);
+    const file = await fetchAudioPreview(src, signal);
+    if (file) {
+      const waveform = await readAudioWaveform(src, file, length, signal);
+      if (!signal.aborted) peaks.value = waveform;
+    }
   } catch {
     // The seek control and playback still work if the decoder cannot produce peaks.
   }
@@ -103,9 +83,9 @@ function reportError() {
 
 <template>
   <div class="artifact-audio-player" role="group" :aria-label="label" @pointerdown.stop>
-    <audio v-if="playbackSource" :key="playbackSource" ref="audio" :src="playbackSource" preload="metadata"
+    <audio v-if="src" :key="src" ref="audio" :src="src" preload="none"
       @loadedmetadata="updateMediaTime" @durationchange="updateMediaTime" @timeupdate="updateMediaTime"
-      @play="playing = true" @pause="playing = false; buffering = false" @ended="playing = false; buffering = false"
+      @play="playing = true; waveformRequested = true" @pause="playing = false; buffering = false" @ended="playing = false; buffering = false"
       @waiting="reportBuffering" @stalled="reportBuffering" @playing="buffering = false" @canplay="buffering = false"
       @error="reportError" />
     <div class="artifact-audio-wave" :class="{ 'has-peaks': peaks }" :style="{ '--played': `${progress * 100}%` }">
@@ -117,11 +97,11 @@ function reportError() {
         aria-label="播放进度" :aria-valuetext="displayTime" @input="seek" @dblclick.stop />
     </div>
     <div class="artifact-audio-controls">
-      <button type="button" :disabled="loading" :aria-label="playing ? '暂停' : '播放'" @click="togglePlayback" @dblclick.stop>
+      <button type="button" :disabled="!src" :aria-label="playing ? '暂停' : '播放'" @click="togglePlayback" @dblclick.stop>
         <v-icon :icon="playing ? 'mdi-pause' : 'mdi-play'" size="16" aria-hidden="true" />
       </button>
       <span v-if="error" class="artifact-audio-error" role="status">{{ error }}</span>
-      <span v-else-if="loading || buffering" class="artifact-audio-time" role="status">{{ loading ? '正在加载音频…' : '正在缓冲…' }}</span>
+      <span v-else-if="buffering" class="artifact-audio-time" role="status">正在缓冲…</span>
       <span v-else class="artifact-audio-time">{{ displayTime }}</span>
     </div>
   </div>

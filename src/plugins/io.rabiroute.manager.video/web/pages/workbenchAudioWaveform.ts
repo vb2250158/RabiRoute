@@ -1,6 +1,8 @@
 const maxAudioBytes = 32 * 1024 * 1024;
 const waveformCache = new Map<string, number[]>();
 
+export const cachedAudioWaveform = (src: string) => waveformCache.get(src);
+
 export function waveformPeaks(audio: Pick<AudioBuffer, "length" | "numberOfChannels" | "getChannelData">, count = 64): number[] {
   const peaks = Array.from({ length: count }, () => 0);
   for (let channel = 0; channel < audio.numberOfChannels; channel++) {
