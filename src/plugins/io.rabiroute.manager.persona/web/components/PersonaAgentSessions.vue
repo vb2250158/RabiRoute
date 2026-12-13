@@ -47,7 +47,6 @@ const nodeLoading = ref(false), nodeError = ref('');
 const entries = reactive(new Map<string, SessionEntry>());
 const deviceLoading = reactive(new Set<string>());
 const deviceErrors = reactive(new Map<string, string>());
-const deviceReadIssues = reactive(new Map<string, { title: string; items: { key: string; provider: string; message: string }[] }>());
 const deviceResults = reactive(new Map<string, 'ready' | 'no-agents' | 'partial'>());
 /** Every node keeps its own client so a read can never borrow another computer's owner. */
 const clients = new Map<string, ReturnType<typeof createAgentSessionClient>>();
@@ -229,6 +228,21 @@ const members = ref<PersonaAgentTask[]>([]), selectedMember = ref<PersonaAgentTa
 const currentSession = computed(() => selectedMember.value || selected.value);
 const currentSessionId = computed(() => currentSession.value?.id || '');
 const sessionTitle = (task:PersonaAgentTask) => task.agentNickname || task.title || task.id;
+/** Stable per selected session, so the detail pane cross-fades only when another session opens. */
+const sessionKey = computed(() => selection.value ? selection.value.entry + SEPARATOR + selection.value.taskId : 'none');
+function dayKey(time: string) { const date = new Date(time); return Number.isFinite(date.getTime()) ? `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}` : ''; }
+/** A date rule appears whenever the calendar day changes between two messages. */
+function dayBreak(index: number) {
+  const message = messages.value[index];
+  if (!message?.time) return false;
+  const key = dayKey(message.time);
+  return !!key && (index === 0 || dayKey(messages.value[index - 1]?.time || '') !== key);
+}
+function dayLabel(time: string) {
+  const date = new Date(time);
+  if (!Number.isFinite(date.getTime())) return '';
+  return `${date.toLocaleDateString(locale.value, { year: 'numeric', month: 'long', day: 'numeric' })} ${date.toLocaleDateString(locale.value, { weekday: 'short' })}`;
+}
 
 const events = ref<AgentHistoryEvent[]>([]), expanded = ref(new Set<string>());
 const listElement = ref<HTMLElement>(), virtualList = ref<{scrollToIndex(index:number):void}>();
@@ -330,7 +344,7 @@ async function readDevice(node: AgentNode, force: boolean): Promise<void> {
   deviceRequests.set(node.id, request);
   activityRequests.get(node.id)?.abort();
   deviceResults.delete(node.id);
-  deviceLoading.add(node.id); deviceErrors.delete(node.id); deviceReadIssues.delete(node.id);
+  deviceLoading.add(node.id); deviceErrors.delete(node.id);
   try {
     const client = clientFor(node);
     const pages: Promise<void>[] = [];
@@ -369,7 +383,6 @@ async function readDevice(node: AgentNode, force: boolean): Promise<void> {
     await Promise.all(pages);
     if (!request.signal.aborted) {
       for (const [key, entry] of entries) if (entry.node.id === node.id && !currentKeys.has(key)) entries.delete(key);
-      if (issues.length) deviceReadIssues.set(node.id, { title: node.name, items: issues.sort((a, b) => a.provider.localeCompare(b.provider)) });
       deviceResults.set(node.id, issues.length ? 'partial' : currentKeys.size ? 'ready' : 'no-agents');
       storeOverview();
     }
@@ -422,7 +435,7 @@ async function refreshAll() {
   deviceLoading.clear();
   for (const request of moreRequests.values()) request.abort();
   moreRequests.clear();
-  deviceResults.clear(); deviceErrors.clear(); deviceReadIssues.clear();
+  deviceResults.clear(); deviceErrors.clear();
   const selectedNode = selection.value?.entry.split(SEPARATOR, 1)[0];
   await Promise.all(nodes.value.filter(node => node.kind === 'local' || node.id === selectedNode || previouslyRead.has(node.id))
     .map(node => loadDevice(node, true)));
@@ -519,7 +532,7 @@ watch(() => [props.roleId, props.active], () => {
     for (const request of activityRequests.values()) request.abort();
     deviceRequests.clear(); deviceFlights.clear();
     deviceLoading.clear();
-    entries.clear(); deviceResults.clear(); deviceErrors.clear(); deviceReadIssues.clear();
+    entries.clear(); deviceResults.clear(); deviceErrors.clear();
     selection.value = undefined; events.value = []; members.value = [];
     loadedRole = props.roleId;
     directoryReady = false;
@@ -571,21 +584,21 @@ onBeforeUnmount(() => {
       <template #list-notice>
         <v-alert v-if="nodeError" type="warning" variant="tonal" density="compact" class="mx-2 mb-1">{{ nodeError }}</v-alert>
         <v-alert v-for="[deviceId, message] in [...deviceErrors]" :key="deviceId" type="error" variant="tonal" density="compact" class="mx-2 mb-1">{{ message }}</v-alert>
-        <details v-for="[deviceId, issue] in [...deviceReadIssues]" :key="deviceId" class="mx-2 mb-1 text-caption">
-          <summary>{{ t('部分 Agent 会话读取失败') }} · {{ issue.title }} ({{ issue.items.length }})</summary>
-          <ul class="pl-4"><li v-for="item in issue.items" :key="item.key"><strong>{{ item.provider }}</strong> · {{ item.message }}</li></ul>
-        </details>
         <v-alert v-if="taskError" type="error" variant="tonal" density="compact" class="mx-2 mb-1">{{ taskError }}</v-alert>
       </template>
       <template #list-footer>
         <v-btn v-if="selectedEntry?.nextOffset !== null && selectedEntry" block variant="text" size="small" :loading="selectedEntry?.loading" @click="loadMore(selectedEntry!)">{{ t('加载更多会话') }}</v-btn>
       </template>
-      <template v-if="currentSession">
+      <Transition name="session-swap" mode="out-in">
+        <div v-if="currentSession" :key="sessionKey" class="session-body">
         <v-btn v-if="selectedMember" variant="text" prepend-icon="mdi-arrow-left" class="session-parent-link" :title="selected ? sessionTitle(selected) : ''" @click="selectedMember=undefined">{{t('返回主会话')}}</v-btn>
         <header class="session-heading">
-          <div><h3 data-no-i18n>{{ sessionTitle(currentSession) }}</h3><div class="text-caption text-medium-emphasis" data-no-i18n>{{ currentSession.cwd }}</div></div>
-          <v-btn icon="mdi-refresh" variant="text" :loading="loadingHistory" :aria-label="t('刷新会话历史')" @click="loadHistory()" />
+          <AgentAvatar v-if="agent?.provider" :provider="agent.provider" :size="30" />
+          <div class="session-heading-text"><h3 data-no-i18n>{{ sessionTitle(currentSession) }}</h3><div v-if="currentSession.cwd" class="session-cwd" data-no-i18n><v-icon icon="mdi-folder-outline" size="13" />{{ currentSession.cwd }}</div></div>
+          <v-spacer />
+          <v-btn icon="mdi-refresh" variant="text" size="small" :loading="loadingHistory" :aria-label="t('刷新会话历史')" @click="loadHistory()" />
         </header>
+        <v-progress-linear v-if="loadingHistory && messages.length" indeterminate class="session-loading" :aria-label="t('正在加载历史记录')" />
         <v-alert v-if="selectedEntry && selectedEntry.node.kind !== 'local'" type="info" variant="tonal" density="compact" class="session-remote-note">
           {{ t('该会话位于远端节点') }} {{ agentNodeLabel(selectedEntry.node) }}，{{ t('发送会投递到远端电脑。') }}
         </v-alert>
@@ -593,16 +606,17 @@ onBeforeUnmount(() => {
         <v-alert v-else-if="partialHistory" type="info" variant="tonal" density="compact" class="mb-4">{{ t('已读取最近一部分历史，可继续加载更早消息。') }}</v-alert>
         <div class="session-messages">
           <v-btn v-if="olderHistory" variant="text" size="small" class="mb-4" block :loading="loadingHistory" @click="loadHistory(true)">{{ t('加载更早的消息') }}</v-btn>
-          <template v-for="message in messages" :key="message.id">
-            <div v-if="message.instructionHeading" class="session-instruction">
-              <button type="button" class="session-instruction-toggle" :aria-expanded="expanded.has(message.id)" @click="toggle(message.id)">
-                <v-icon :icon="expanded.has(message.id) ? 'mdi-chevron-up' : 'mdi-chevron-down'" size="14" />
+          <template v-for="(message, index) in messages" :key="message.id">
+            <div v-if="dayBreak(index)" class="session-day"><span>{{ dayLabel(message.time) }}</span></div>
+            <div v-if="message.instructionHeading" class="session-instruction" :style="{ '--message-index': Math.min(index, 10) }">
+              <button type="button" class="session-instruction-toggle" :class="{ 'is-open': expanded.has(message.id) }" :aria-expanded="expanded.has(message.id)" @click="toggle(message.id)">
+                <v-icon icon="mdi-chevron-down" size="14" />
                 <span>{{ t('已注入的指令') }} · {{ message.instructionHeading }}</span>
               </button>
-              <div v-if="expanded.has(message.id)" class="session-instruction-body markdown-preview" data-no-i18n v-html="renderInstructionMarkdown(message.text)" />
+              <Transition name="rr-rise"><div v-if="expanded.has(message.id)" class="session-instruction-body markdown-preview" data-no-i18n v-html="renderInstructionMarkdown(message.text)" /></Transition>
             </div>
-            <article v-else class="session-message" :class="{ 'session-user': message.role === 'user', 'joins-previous': grouping.joinsPrevious.has(message.id), 'joins-next': grouping.joinsNext.has(message.id) }" :data-message-role="message.role" :data-entry-id="message.id">
-              <AgentAvatar v-if="!grouping.joinsPrevious.has(message.id)" :provider="agent?.provider" :kind="message.role === 'user' ? 'user' : 'agent'" :size="36" />
+            <article v-else class="session-message" :class="{ 'session-user': message.role === 'user', 'joins-previous': grouping.joinsPrevious.has(message.id), 'joins-next': grouping.joinsNext.has(message.id) }" :style="{ '--message-index': Math.min(index, 10) }" :data-message-role="message.role" :data-entry-id="message.id">
+              <AgentAvatar v-if="!grouping.joinsPrevious.has(message.id)" :provider="agent?.provider" :kind="message.role === 'user' ? 'user' : 'agent'" :size="40" />
               <span v-else class="session-avatar-spacer" aria-hidden="true" />
               <div class="session-message-content">
                 <div v-if="!grouping.joinsPrevious.has(message.id)" class="session-sender">{{ message.role === 'user' ? t('用户') : t('最终回复') }}<time v-if="message.time" :datetime="message.time">{{ new Date(message.time).toLocaleString(locale) }}</time></div>
@@ -612,10 +626,9 @@ onBeforeUnmount(() => {
           </template>
           <p v-if="selectedEntry?.live && !loadingHistory && !messages.length && !historyError" class="text-center text-body-2 text-medium-emphasis pa-8">{{ t('这段会话还没有可显示的正文。') }}</p>
         </div>
-      </template>
-      <template v-else>
-        <div class="session-placeholder"><v-icon icon="mdi-forum-outline" size="34" /><p>{{ t('选择会话查看用户输入和最终回复。') }}</p></div>
-      </template>
+        </div>
+        <div v-else key="empty" class="session-placeholder"><span class="session-placeholder-icon"><v-icon icon="mdi-forum-outline" size="34" /></span><p>{{ t('选择会话查看用户输入和最终回复。') }}</p></div>
+      </Transition>
       <template #composer><PersonaAgentSessionComposer :target="composerTarget" :request="composerRequest" @sent="refreshAfterSend" /></template>
       <template v-if="membersAvailable" #details>
         <div class="session-members-heading"><span>{{ t('子 Agent') }}</span><v-btn icon="mdi-refresh" variant="text" size="x-small" :loading="loadingMembers" :aria-label="t('刷新子 Agent')" @click="loadMembers()" /></div>
@@ -635,27 +648,47 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.agent-session-history{display:flex;flex-direction:column;min-width:0;min-height:0;height:100%;}
+/* Motion constants of this panel. They live here so the plugin does not depend on a newer Web shell. */
+.agent-session-history{--rr-ease-spring:cubic-bezier(.34,1.56,.64,1);--rr-stagger:24ms;display:flex;flex-direction:column;min-width:0;min-height:0;height:100%;}
 .session-members-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 6px;font-size:13px;}
 .session-member-list :deep(.v-list-item){min-height:64px;padding-inline:6px;}
 .session-member-list :deep(.agent-avatar){margin-right:8px;}
 .session-member-list :deep(.v-list-item-title),.session-member-list :deep(.v-list-item-subtitle){font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+/* Session switch: the old pane leaves fast, the new one rises in. */
+.session-swap-enter-active{transition:opacity var(--rr-duration-base) var(--rr-ease-out),transform var(--rr-duration-base) var(--rr-ease-out);}
+.session-swap-leave-active{transition:opacity var(--rr-duration-exit) var(--rr-ease-in);}
+.session-swap-enter-from{opacity:0;transform:translateY(var(--rr-motion-distance));}
+.session-swap-leave-to{opacity:0;}
+.session-body{min-width:0;}
 .session-parent-link{align-self:flex-start;margin-bottom:4px;}
 .session-remote-note{margin:-8px 0 16px;}
-.session-heading{position:sticky;top:0;z-index:3;background:rgb(var(--v-theme-background));display:flex;align-items:center;justify-content:space-between;gap:16px;padding:8px 16px 18px;border-bottom:1px solid var(--rr-border-faint);margin-bottom:20px;}
-.session-heading h3{font-size:17px;font-weight:600;overflow-wrap:anywhere;}
+/* The heading floats over the messages: content scrolls beneath a blurred bar. */
+.session-heading{position:sticky;top:0;z-index:3;display:flex;align-items:center;gap:12px;padding:10px 16px 12px;margin-bottom:16px;background:color-mix(in srgb, rgb(var(--v-theme-background)) 90%, transparent);backdrop-filter:blur(14px) saturate(1.4);border-bottom:1px solid var(--rr-border-faint);}
+.session-heading-text{min-width:0;}
+.session-heading h3{font-size:17px;font-weight:600;line-height:1.35;overflow-wrap:anywhere;}
+.session-cwd{display:flex;align-items:center;gap:4px;margin-top:2px;font-size:12px;color:rgba(var(--v-theme-on-surface),.6);}
+.session-cwd .v-icon{flex:none;opacity:.7;}
+.session-loading{margin:-16px 0 16px;height:2px;}
 .session-placeholder{display:flex;flex-direction:column;align-items:center;gap:10px;padding:80px 16px;color:rgba(var(--v-theme-on-surface),.45);}
 .session-placeholder p{margin:0;font-size:13px;}
-.session-messages{padding:0 16px;min-width:0;}
-.session-message{display:flex;gap:12px;margin-bottom:24px;min-width:0;}
+.session-placeholder-icon{display:inline-flex;animation:session-float var(--rr-duration-pulse) var(--rr-ease-in-out) infinite alternate;}
+@keyframes session-float{from{transform:translateY(-3px);}to{transform:translateY(3px);}}
+.session-messages{padding:0 16px 8px;min-width:0;}
+/* Messages rise in sequence when a session opens; later ones share the last step. */
+.session-message{display:flex;gap:12px;margin-bottom:24px;min-width:0;animation:session-rise var(--rr-duration-base) var(--rr-ease-out) both;animation-delay:calc(var(--message-index,0) * var(--rr-stagger));}
+@keyframes session-rise{from{opacity:0;transform:translateY(var(--rr-motion-distance));}}
+.session-day{display:flex;align-items:center;gap:12px;margin:4px 0 20px;font-size:11px;color:rgba(var(--v-theme-on-surface),.5);}
+.session-day::before,.session-day::after{content:'';flex:1;height:1px;background:var(--rr-border-faint);}
+.session-day>span{flex:none;}
 .session-message-content{min-width:0;max-width:92%;}
-.session-sender{display:flex;align-items:center;gap:12px;font-size:12px;color:rgb(var(--v-theme-on-surface));opacity:.7;margin-bottom:7px;}
-.session-sender time{font-size:11px;}
-.session-bubble{padding:14px 18px;border-radius:4px 14px 14px 14px;background:rgba(var(--v-theme-on-surface),.06);overflow-wrap:anywhere;}
+.session-sender{display:flex;align-items:center;gap:10px;margin-bottom:6px;font-size:12px;font-weight:600;color:rgba(var(--v-theme-on-surface),.78);}
+.session-sender time{font-size:11px;font-weight:400;color:rgba(var(--v-theme-on-surface),.5);}
+.session-bubble{padding:12px 16px;border:1px solid var(--rr-border-faint);border-radius:4px 16px 16px 16px;background:rgba(var(--v-theme-on-surface),.045);overflow-wrap:anywhere;transition:border-color var(--rr-duration-fast) var(--rr-ease-out);}
+.session-bubble:hover{border-color:var(--rr-border);}
 .session-user{flex-direction:row-reverse;}
 .session-user .session-sender{justify-content:flex-end;}
-.session-user .session-bubble{border-radius:14px 4px 14px 14px;background:rgba(var(--v-theme-secondary),.12);}
-.session-avatar-spacer{flex:0 0 36px;}
+.session-user .session-bubble{border-radius:16px 4px 16px 16px;border-color:transparent;background:color-mix(in srgb, rgb(var(--v-theme-secondary)) 13%, transparent);}
+.session-avatar-spacer{flex:0 0 40px;}
 .session-message.joins-next{margin-bottom:3px;}
 .session-message.joins-next:not(.session-user) .session-bubble{border-end-start-radius:3px;}
 .session-user.joins-next .session-bubble{border-end-end-radius:3px;}
@@ -673,9 +706,11 @@ onBeforeUnmount(() => {
 .markdown-preview :deep(li + li),.markdown-preview :deep(li > * + *){margin-block-start:.25rem;}
 .markdown-preview :deep(:not(pre) > code){padding:.08em .3em;border-radius:4px;background:rgba(var(--v-theme-on-surface),.09);font-size:.9em;}
 .markdown-preview :deep(pre){padding:.7em .85em;border-radius:6px;background:rgba(var(--v-theme-on-surface),.07);font-size:.9em;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;}
-.session-instruction{display:grid;justify-items:center;gap:8px;margin-bottom:20px;}
-.session-instruction-toggle{display:flex;align-items:center;gap:4px;max-width:100%;min-height:32px;padding:0 8px;color:rgba(var(--v-theme-on-surface),.64);font-size:12px;border-radius:5px;}
-.session-instruction-toggle:hover,.session-instruction-toggle:focus-visible{background:rgba(var(--v-theme-on-surface),.08);}
+.session-instruction{display:grid;justify-items:center;gap:8px;margin-bottom:20px;animation:session-rise var(--rr-duration-base) var(--rr-ease-out) both;animation-delay:calc(var(--message-index,0) * var(--rr-stagger));}
+.session-instruction-toggle{display:flex;align-items:center;gap:4px;max-width:100%;min-height:32px;padding:0 10px;color:rgba(var(--v-theme-on-surface),.64);font-size:12px;border:1px solid var(--rr-border-faint);border-radius:16px;transition:background-color var(--rr-duration-fast) var(--rr-ease-out),border-color var(--rr-duration-fast) var(--rr-ease-out);}
+.session-instruction-toggle:hover,.session-instruction-toggle:focus-visible{background:rgba(var(--v-theme-on-surface),.08);border-color:var(--rr-border);}
+.session-instruction-toggle .v-icon{flex:none;transition:transform var(--rr-duration-base) var(--rr-ease-out);}
+.session-instruction-toggle.is-open .v-icon{transform:rotate(180deg);}
 .session-instruction-toggle>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .session-instruction-body{width:100%;min-width:0;padding:12px 16px;background:rgba(var(--v-theme-on-surface),.045);border-radius:8px;overflow-wrap:anywhere;overflow-x:auto;}
 @media(max-width:760px){.session-messages{padding:0 4px;}.session-message-content{max-width:calc(100% - 52px);}.session-sender{flex-wrap:wrap;gap:4px 10px;}}

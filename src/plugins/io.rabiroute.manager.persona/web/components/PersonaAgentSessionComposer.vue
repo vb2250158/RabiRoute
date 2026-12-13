@@ -109,7 +109,7 @@ function handleKey(event: KeyboardEvent) {
     <div class="composer-row">
       <input ref="picker" type="file" multiple hidden @change="pickFiles" />
       <v-btn icon="mdi-paperclip" variant="text" size="small" :aria-label="t('添加附件')" :title="t(canAttach ? '添加附件' : '此 Agent 端仅支持发送文字。')" :disabled="!canAttach || draft?.busy || !!draft?.intent" @click="picker?.click()" />
-      <v-textarea :model-value="draft?.text || ''" @update:model-value="edit" @keydown="handleKey" @paste="pasteFiles" :aria-label="t('发送消息到此会话')" :placeholder="t('发送消息到此会话')" :readonly="draft?.busy || !!draft?.intent" :maxlength="200000" rows="1" max-rows="5" auto-grow density="compact" variant="outlined" hide-details />
+      <v-textarea :model-value="draft?.text || ''" @update:model-value="edit" @keydown="handleKey" @paste="pasteFiles" :aria-label="t('发送消息到此会话')" :placeholder="t('发送消息到此会话')" :readonly="draft?.busy || !!draft?.intent" :maxlength="200000" rows="1" max-rows="5" auto-grow density="compact" variant="plain" hide-details />
       <v-btn type="submit" :icon="draft?.status === 'uncertain' ? 'mdi-receipt-text-check-outline' : 'mdi-send'" color="secondary" variant="text" :aria-label="t(draft?.status === 'uncertain' ? '查询发送回执' : draft?.status === 'retry' ? '重试原消息' : '发送消息')" :title="t(draft?.status === 'uncertain' ? '查询发送回执' : draft?.status === 'retry' ? '重试原消息' : '发送消息')" :loading="draft?.busy" :disabled="draft?.busy || (!draft?.text.trim() && !draft?.files.length)" />
     </div>
     <p v-if="draft?.message" class="text-caption text-medium-emphasis" role="status">{{ t(draft.message) }}</p>
@@ -117,9 +117,12 @@ function handleKey(event: KeyboardEvent) {
 </template>
 
 <style scoped>
-.session-composer{flex:none;min-width:0;padding:8px 12px;border-top:1px solid rgba(var(--v-theme-on-surface),.12);background:rgb(var(--v-theme-background));}
-.composer-row{display:flex;align-items:flex-end;gap:4px;}
+.session-composer{flex:none;min-width:0;padding:8px 16px 12px;background:rgb(var(--v-theme-background));}
+/* One rounded field carries the border, the focus ring and the send action. */
+.composer-row{display:flex;align-items:flex-end;gap:4px;padding:4px 6px;border:1px solid var(--rr-border);border-radius:14px;background:rgb(var(--v-theme-surface));transition:border-color var(--rr-duration-fast) var(--rr-ease-out),box-shadow var(--rr-duration-base) var(--rr-ease-out);}
+.composer-row:focus-within{border-color:rgb(var(--v-theme-secondary));box-shadow:var(--rr-ring-accent);}
 .composer-row :deep(.v-input){min-width:0;}
+.composer-row :deep(.v-field__input){padding-block:6px;}
 .composer-files{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px;}
 .composer-filename{display:block;max-width:min(210px,50vw);overflow:hidden;text-overflow:ellipsis;}
 </style>

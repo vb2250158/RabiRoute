@@ -43,7 +43,7 @@ const rowHeight = computed(() => props.compact ? 30 : 40);
 /** A device with no loaded rows asks its owner once, then the caller streams them in. */
 function toggleDevice(row: Extract<HistoryDeviceRow,{kind:'device'}>) {
   const next = new Set(collapsedDevices.value);
-  if (next.has(row.key)) next.delete(row.key);
+  if (next.has(row.key)) { next.delete(row.key); markReveal(); }
   else { next.add(row.key); return; }
   collapsedDevices.value = next;
   if (!row.loaded && row.device.status !== 'offline') emit('expandDevice', row.device.key);
@@ -65,11 +65,38 @@ watch(rows, list => {
   }
   if (changed) collapsedGroups.value = next;
 }, { immediate: true });
-function expandGroup(key:string) { expandedGroups.value = new Set([...expandedGroups.value,key]); }
+function expandGroup(key:string) { markReveal(); expandedGroups.value = new Set([...expandedGroups.value,key]); }
 function toggleGroup(key:string) {
   const next = new Set(collapsedGroups.value);
-  if (next.has(key)) next.delete(key); else next.add(key);
+  if (next.has(key)) { next.delete(key); markReveal(); } else next.add(key);
   collapsedGroups.value = next;
+}
+/** Rows mounted right after a fold opens rise in one after another; rows mounted by scrolling stay still. */
+let revealUntil = 0, revealCount = 0;
+function markReveal() { revealUntil = performance.now() + 400; revealCount = 0; }
+const vReveal = {
+  mounted(element: HTMLElement) {
+    if (performance.now() > revealUntil) return;
+    element.style.setProperty('--reveal-index', String(Math.min(revealCount++, 14)));
+    element.classList.add('is-revealing');
+  }
+};
+/** Arrow keys walk the visible sessions and Enter opens the focused one. */
+const focusedKey = ref('');
+const sessionRows = computed(() => rows.value.filter((row): row is Extract<HistoryDeviceRow,{kind:'conversation'}> => row.kind === 'conversation'));
+watch(() => props.selected, value => { focusedKey.value = value; }, { immediate: true });
+function moveFocus(step: number) {
+  const list = sessionRows.value;
+  if (!list.length) return;
+  const index = list.findIndex(row => row.key === (focusedKey.value || props.selected));
+  const next = index === -1 ? (step > 0 ? 0 : list.length - 1) : Math.min(list.length - 1, Math.max(0, index + step));
+  focusedKey.value = list[next]!.key;
+  conversationList.value?.scrollToIndex(rows.value.findIndex(row => row.key === focusedKey.value));
+}
+function listKey(event: KeyboardEvent) {
+  if (event.key === 'ArrowDown') { event.preventDefault(); moveFocus(1); }
+  else if (event.key === 'ArrowUp') { event.preventDefault(); moveFocus(-1); }
+  else if (event.key === 'Enter' && focusedKey.value) { event.preventDefault(); choose(focusedKey.value); }
 }
 const conversationList = ref<{scrollToIndex(index: number): void}>();
 const selectedItem = computed(() => props.revealSelected ? items.value.find(item => item.key === props.selected) : undefined);
@@ -78,6 +105,7 @@ watch([() => selectedItem.value?.key, () => selectedItem.value?.device?.key, () 
   const deviceKey = `device:${device}`, projectKey = `project:${device}:${project}`;
   seededDevices.add(deviceKey);
   seededProjects.add(projectKey);
+  markReveal();
   collapsedDevices.value.delete(deviceKey);
   collapsedGroups.value.delete(projectKey);
   if (!rows.value.some(row => row.key === key)) expandGroup(projectKey);
@@ -117,7 +145,7 @@ watch(() => props.selected, () => { if(props.infoOpen===undefined) infoOpen.valu
       </div>
       <v-progress-linear v-if="loading && items.length" indeterminate :aria-label="t('正在加载历史记录')" />
       <slot name="list-notice" />
-      <v-list class="history-session-scroll" bg-color="transparent">
+      <v-list class="history-session-scroll" bg-color="transparent" tabindex="0" @keydown="listKey">
         <slot name="list">
         <template v-if="loading && !items.length">
           <div role="status" :aria-label="t('正在加载历史记录')"><RrSkeleton variant="list" :lines="6" /></div>
@@ -125,10 +153,10 @@ watch(() => props.selected, () => { if(props.infoOpen===undefined) infoOpen.valu
         <template v-else>
         <v-virtual-scroll ref="conversationList" :items="rows" item-key="key" :item-height="rowHeight" :renderless="true"><template #default="{item:row,itemRef}:{item:HistoryDeviceRow;itemRef?:VNodeRef}">
         <!-- 设备层：这一台电脑 / 实例，折叠后只剩一行 -->
-        <v-list-item v-if="row.kind==='device'" :ref="itemRef" :key="row.key" class="history-device-row" :class="{'is-collapsed':!deviceExpanded(row.key),'is-offline':row.device.status==='offline','is-unknown':row.device.status==='unknown'}"
+        <v-list-item v-if="row.kind==='device'" v-reveal :ref="itemRef" :key="row.key" class="history-device-row" :class="{'is-collapsed':!deviceExpanded(row.key),'is-offline':row.device.status==='offline','is-unknown':row.device.status==='unknown'}"
           :aria-expanded="deviceExpanded(row.key)" @click="toggleDevice(row)">
           <template #prepend><v-icon :icon="row.device.icon || 'mdi-monitor'" size="17" class="history-device-icon" /></template>          <v-list-item-title class="history-device-title">
-            <v-icon :icon="deviceExpanded(row.key) ? 'mdi-chevron-down' : 'mdi-chevron-right'" size="15" class="history-chevron" />
+            <v-icon icon="mdi-chevron-down" size="15" class="history-chevron" :class="{'is-collapsed':!deviceExpanded(row.key)}" />
             <span class="history-device-name" data-no-i18n>{{ row.device.title }}</span>
           </v-list-item-title>
           <template #append>
@@ -141,20 +169,20 @@ watch(() => props.selected, () => { if(props.infoOpen===undefined) infoOpen.valu
             </template>
           </template>
         </v-list-item>
-        <v-list-item v-else-if="row.kind==='status'" :ref="itemRef" :key="row.key" class="history-device-notice" role="status">
+        <v-list-item v-else-if="row.kind==='status'" v-reveal :ref="itemRef" :key="row.key" class="history-device-notice" role="status">
           <v-list-item-title class="history-device-state">{{ t(row.label) }}</v-list-item-title>
         </v-list-item>
         <!-- 项目层：设备下的工作目录，再折叠一次 -->
-        <v-list-item v-else-if="row.kind==='group'" :ref="itemRef" :key="row.key" class="history-project-heading" :class="{ 'is-collapsed':collapsedGroups.has(row.key) }" @click="toggleGroup(row.key)">
-          <template #prepend><v-icon :icon="collapsedGroups.has(row.key) ? 'mdi-chevron-right' : 'mdi-chevron-down'" size="15" class="history-chevron" /><v-icon icon="mdi-folder-outline" size="15" class="history-project-icon" /></template>
+        <v-list-item v-else-if="row.kind==='group'" v-reveal :ref="itemRef" :key="row.key" class="history-project-heading" :class="{ 'is-collapsed':collapsedGroups.has(row.key) }" @click="toggleGroup(row.key)">
+          <template #prepend><v-icon icon="mdi-chevron-down" size="15" class="history-chevron" :class="{'is-collapsed':collapsedGroups.has(row.key)}" /><v-icon icon="mdi-folder-outline" size="15" class="history-project-icon" /></template>
           <v-list-item-title class="history-project-name" data-no-i18n>{{ row.title }}</v-list-item-title>
           <template #append><span class="history-project-count">{{ row.count }}</span><time v-if="row.latest" class="history-project-time" :datetime="row.latest">{{ date(row.latest) }}</time></template>
         </v-list-item>
-        <v-list-item v-else-if="row.kind==='more'" :ref="itemRef" :key="row.key" class="history-project-more-row" :aria-label="t('展开其余')+' '+row.title" @click="expandGroup(row.groupKey)">
+        <v-list-item v-else-if="row.kind==='more'" v-reveal :ref="itemRef" :key="row.key" class="history-project-more-row" :aria-label="t('展开其余')+' '+row.title" @click="expandGroup(row.groupKey)">
           <v-list-item-title class="history-more-label">{{ t('展开其余') }} {{ row.remaining }}</v-list-item-title>
         </v-list-item>
-        <v-list-item v-else :ref="itemRef" :key="row.key" class="history-session-row" :active="row.conversation.key===selected" @click="choose(row.conversation.key)">
-          <template #prepend><AgentAvatar v-if="row.conversation.agentProvider !== undefined" :provider="row.conversation.agentProvider" :size="compact ? 16 : 20" /><span v-else class="history-avatar" aria-hidden="true">{{ row.conversation.title.slice(0,1) }}</span></template>
+        <v-list-item v-else v-reveal :ref="itemRef" :key="row.key" class="history-session-row" :class="{'is-focused':focusedKey===row.conversation.key&&row.conversation.key!==selected}" :active="row.conversation.key===selected" @click="choose(row.conversation.key)">
+          <template #prepend><AgentAvatar v-if="row.conversation.agentProvider !== undefined" :provider="row.conversation.agentProvider" :size="compact ? 18 : 22" /><span v-else class="history-avatar" aria-hidden="true">{{ row.conversation.title.slice(0,1) }}</span></template>
           <v-list-item-title class="history-row-title"><span class="history-row-name" data-no-i18n>{{row.conversation.title}}</span>
             <span v-if="row.conversation.running" class="history-row-running-dot" role="img" :aria-label="t('运行中')"></span>
             <time v-else :datetime="row.conversation.time" :title="fullDate(row.conversation.time)">{{date(row.conversation.time)}}</time>
@@ -186,7 +214,8 @@ watch(() => props.selected, () => { if(props.infoOpen===undefined) infoOpen.valu
   </div>
 </template>
 <style scoped>
-.history-conversations{display:grid;grid-template-columns:var(--history-list-width) 12px minmax(0,1fr);align-items:stretch;min-width:0;min-height:0;height:100%;flex:1;}
+/* Motion constants of this panel. They live here so the plugin does not depend on a newer Web shell. */
+.history-conversations{--rr-ease-spring:cubic-bezier(.34,1.56,.64,1);--rr-stagger:24ms;display:grid;grid-template-columns:var(--history-list-width) 12px minmax(0,1fr);align-items:stretch;min-width:0;min-height:0;height:100%;flex:1;}
 .history-conversations.history-with-details{grid-template-columns:var(--history-list-width) 12px minmax(0,1fr) 12px var(--history-details-width);}
 .history-list{display:flex;flex-direction:column;min-width:0;min-height:0;height:100%;background:rgba(var(--v-theme-on-surface),.025);}
 .history-search{display:flex;align-items:center;gap:4px;padding:8px 8px 4px;}
@@ -202,13 +231,21 @@ watch(() => props.selected, () => { if(props.infoOpen===undefined) infoOpen.valu
 .history-session-scroll{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding:0;overscroll-behavior:contain;}
 
 /* 三层共用：紧凑行，缩进逐级递进 */
-.history-session-scroll :deep(.v-list-item){min-height:40px;padding:2px 8px;border-radius:5px;margin:0 4px;transition:background-color var(--rr-duration-fast) var(--rr-ease-out),box-shadow var(--rr-duration-fast) var(--rr-ease-out);}
-.history-session-scroll :deep(.v-list-item:hover){background:rgba(var(--v-theme-on-surface),.045);}
+.history-session-scroll:focus-visible{outline:2px solid color-mix(in srgb, rgb(var(--v-theme-secondary)) 60%, transparent);outline-offset:-2px;border-radius:8px;}
+.history-session-scroll :deep(.v-list-item){position:relative;min-height:40px;padding:2px 8px;border-radius:8px;margin:0 6px;overflow:hidden;transition:background-color var(--rr-duration-fast) var(--rr-ease-out),box-shadow var(--rr-duration-fast) var(--rr-ease-out),transform var(--rr-duration-fast) var(--rr-ease-out);}
+.history-session-scroll :deep(.v-list-item:hover){background:rgba(var(--v-theme-on-surface),.05);}
+/* Hover, selection and keyboard focus are styled here; the framework overlay would double them. */
+.history-session-scroll :deep(.v-list-item__overlay){display:none;}
+.history-session-scroll :deep(.v-list-item:active){transform:scale(.99);}
+/* A fold that opens lets its rows rise in sequence; scrolling never replays it. */
+.history-session-scroll :deep(.v-list-item.is-revealing){animation:history-row-rise var(--rr-duration-base) var(--rr-ease-out) both;animation-delay:calc(var(--reveal-index,0) * var(--rr-stagger));}
+@keyframes history-row-rise{from{opacity:0;transform:translateY(var(--rr-motion-distance));}}
 .history-session-scroll :deep(.v-list-item__content){min-width:0;}
 .history-session-scroll :deep(.v-list-item-title){min-width:0;}
 .history-session-scroll :deep(.v-list-item-subtitle){font-size:11.5px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;line-height:16px;opacity:.72;}
 .history-session-scroll :deep(.v-list-item__spacer){display:none;}
-.history-chevron{flex:none;opacity:.55;margin-inline-end:2px;}
+.history-chevron{flex:none;opacity:.55;margin-inline-end:2px;transition:transform var(--rr-duration-base) var(--rr-ease-out);}
+.history-chevron.is-collapsed{transform:rotate(-90deg);}
 .history-list :deep(.agent-avatar){margin-inline-end:7px;}
 .history-avatar{display:grid;place-items:center;width:20px;height:20px;flex:none;margin-inline-end:7px;border-radius:5px;background:rgba(var(--v-theme-on-surface),.08);font-size:10px;}
 
@@ -238,8 +275,17 @@ watch(() => props.selected, () => { if(props.infoOpen===undefined) infoOpen.valu
 
 /* 会话层 */
 .history-session-row :deep(.v-list-item__prepend){margin-inline-start:26px;margin-inline-end:0;}
-.history-session-row :deep(.v-list-item--active),.history-session-row.v-list-item--active{background:rgba(var(--v-theme-secondary),.10);box-shadow:inset 2px 0 0 rgb(var(--v-theme-secondary));}
-.history-session-row.v-list-item--active:hover{background:rgba(var(--v-theme-secondary),.14);}
+.history-session-row :deep(.agent-avatar){transition:transform var(--rr-duration-base) var(--rr-ease-spring);}
+.history-session-row:hover :deep(.agent-avatar){transform:scale(1.1);}
+.history-session-row.v-list-item--active :deep(.agent-avatar){transform:scale(1.14);}
+.history-session-row.v-list-item--active{background:color-mix(in srgb, rgb(var(--v-theme-secondary)) 12%, transparent);}
+.history-session-row.v-list-item--active:hover{background:color-mix(in srgb, rgb(var(--v-theme-secondary)) 17%, transparent);}
+/* The accent bar springs in and one soft sheen passes once, so the eye lands on the new selection. */
+.history-session-row.v-list-item--active::before{content:'';position:absolute;inset-inline-start:0;top:7px;bottom:7px;width:3px;border-radius:0 3px 3px 0;background:rgb(var(--v-theme-secondary));animation:history-accent-in var(--rr-duration-base) var(--rr-ease-spring) both;}
+.history-session-row.v-list-item--active::after{content:'';position:absolute;inset:0;pointer-events:none;background:linear-gradient(100deg,transparent 25%,color-mix(in srgb, rgb(var(--v-theme-secondary)) 20%, transparent) 50%,transparent 75%);transform:translateX(-100%);animation:history-sheen var(--rr-duration-draw) var(--rr-ease-out) both;}
+.history-session-row.is-focused{box-shadow:inset 0 0 0 1px color-mix(in srgb, rgb(var(--v-theme-secondary)) 55%, transparent);}
+@keyframes history-accent-in{from{transform:scaleY(0);}}
+@keyframes history-sheen{to{transform:translateX(100%);}}
 .history-row-title{display:flex;align-items:baseline;gap:6px;font-size:12.5px;line-height:18px;font-weight:400;}
 .history-row-name{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .history-row-title>time{flex:none;font-size:10px;opacity:.5;font-variant-numeric:tabular-nums;}
@@ -266,6 +312,19 @@ watch(() => props.selected, () => { if(props.infoOpen===undefined) infoOpen.valu
 @keyframes history-running-breathe{
   from{transform:scale(.9);opacity:.35;}
   to{transform:scale(1.15);opacity:.75;}
+}
+/* A ring leaves the dot on the same slow rhythm as its glow. */
+.history-row-running-dot::before{
+  content:'';
+  position:absolute;
+  inset:-4px;
+  border-radius:50%;
+  border:1px solid currentColor;
+  animation:history-running-ripple var(--rr-duration-pulse) var(--rr-ease-out) infinite;
+}
+@keyframes history-running-ripple{
+  0%{transform:scale(.35);opacity:.75;}
+  70%,100%{transform:scale(1.25);opacity:0;}
 }
 .history-project-more-row{font-size:11px;}
 .history-project-more-row :deep(.v-list-item__content){margin-inline-start:26px;}
