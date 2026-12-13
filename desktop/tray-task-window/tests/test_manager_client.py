@@ -38,7 +38,11 @@ class _RecordingManagerClient(ManagerClient):
         if path.endswith("/memory"):
             return {"code": 0, "data": {"recent": [], "consolidated": []}}
         if path == "/api/speech/selection-reader/settings":
-            return {"code": 0, "data": {"enabled": True, "advanced": True, "model": "tts/test"}}
+            return {"code": 0, "data": {
+                "enabled": True, "advanced": True, "model": "tts/test",
+                "voice": "speaker:0", "speed": 1.15, "language": "ja",
+                "instructions": "语气轻一点", "emotion": "平静",
+            }}
         if path == "/api/speech/models":
             return {"code": 0, "data": {"models": [{"id": "tts/test", "capability": "tts"}]}}
         return {"data": {"manager": [{"id": "route-1"}]}}
@@ -465,6 +469,26 @@ class ManagerSnapshotTest(unittest.TestCase):
         self.assertEqual(client.binary_posts[0][1]["input"], "划选文字")
         self.assertTrue(client.binary_posts[0][1]["play"])
         self.assertEqual(client.binary_posts[0][2], 120)
+
+    def test_selection_speech_forwards_model_parameters_to_synthesis(self) -> None:
+        client = _RecordingManagerClient()
+        settings = client.selection_speech_settings()
+        self.assertEqual(settings.voice, "speaker:0")
+        self.assertEqual(settings.speed, 1.15)
+        self.assertEqual(settings.language, "ja")
+        self.assertEqual(settings.instructions, "语气轻一点")
+        self.assertEqual(settings.emotion, "平静")
+
+        result = client.synthesize_speech(
+            "划选文字", "local-tts/onnx-vits", voice=settings.voice, speed=settings.speed,
+            language=settings.language, instructions=settings.instructions, emotion=settings.emotion,
+        )
+        self.assertTrue(result.ok)
+        body = client.binary_posts[0][1]
+        self.assertEqual(body["voice"], "speaker:0")
+        self.assertEqual(body["speed"], 1.15)
+        self.assertEqual(body["language"], "ja")
+        self.assertEqual(body["instructions"], "整段语音以平静为整体情绪基调。语气轻一点")
 
     def test_selection_speech_catalog_and_synthesis_use_the_same_explicit_machine(self) -> None:
         client = _RecordingManagerClient()

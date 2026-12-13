@@ -43,7 +43,7 @@ export function normalizeDshCodexQuota(usage) {
 export function readDshCodexQuota(account, signal) {
   return withSubscriptionResponse('CODEX', 'https://chatgpt.com/backend-api/wham/usage', account, signal,
     async response => normalizeDshCodexQuota(await readSubscriptionCatalog(response)), undefined, accountHeaders(account),
-    { useMachineQuotaProxy: true });
+    { useMachineProxy: true });
 }
 
 export function generateWithDshCodex(account, model, prompt, parts, signal, onPreview, onUsage) {
@@ -53,12 +53,12 @@ export function generateWithDshCodex(account, model, prompt, parts, signal, onPr
     store: false, stream: true, include: ['reasoning.encrypted_content'],
   });
   return withSubscriptionResponse('CODEX', origin+'/responses', account, signal, response=>readSubscriptionText(response,onPreview,onUsage), body,
-    {...accountHeaders(account), 'session-id':randomUUID()});
+    {...accountHeaders(account), 'session-id':randomUUID()}, { useMachineProxy: true });
 }
 
 export async function readDshCodexSearch(response, onUsage) {
   const lines = createInterface({ input: response, crlfDelay: Infinity });
-  const sources = [], answers = new Set();
+  const sources = [], referenced = [], answers = new Set();
   let searched = false, completed = false, bytes = 0;
   function collect(item) {
     if (item?.type === 'web_search_call' && item.status === 'completed') {
@@ -68,7 +68,7 @@ export async function readDshCodexSearch(response, onUsage) {
     if (item?.type === 'message') for (const part of item.content ?? []) {
       if (part.type !== 'output_text') continue;
       if (typeof part.text === 'string') answers.add(part.text);
-      sources.push(...(part.annotations ?? []).filter(entry => entry.type === 'url_citation'));
+      referenced.push(...(part.annotations ?? []).filter(entry => entry.type === 'url_citation'));
     }
   }
   try {
@@ -79,13 +79,8 @@ export async function readDshCodexSearch(response, onUsage) {
       if (!data || data === '[DONE]') continue;
       const event = JSON.parse(data);
       if (event.type === 'response.web_search_call.completed') searched = true;
-      if (event.type === 'response.output_item.done') {
-        collect(event.item);
-        if (event.item?.type === 'web_search_call' && event.item.status === 'completed') {
-          const citations = searchSources(sources);
-          if (citations.length) return { sources: citations };
-        }
-      }
+      // The tool finishes before the answer, its citations and the usage event.
+      if (event.type === 'response.output_item.done') collect(event.item);
       if (event.type === 'response.completed') {
         const sample = observedResponseTokens(event.response);
         if (sample) onUsage?.(sample);
@@ -104,9 +99,11 @@ export async function readDshCodexSearch(response, onUsage) {
       }
     }
   } finally { lines.close(); }
-  const citations = searchSources(sources);
-  if (!completed || !searched || !citations.length) throw Error('MODEL_SERVICE_CODEX_SEARCH_UNCONFIRMED');
-  return { sources: citations, summary: [...answers].join('\n').slice(0, 8000) };
+  // Prefer final citations with titles over the tool's often URL-only candidate list.
+  const citations = searchSources([...referenced, ...sources]);
+  const summary = [...answers].join('\n').trim().slice(0, 8000);
+  if (!completed || !searched || !citations.length || !summary) throw Error('MODEL_SERVICE_CODEX_SEARCH_UNCONFIRMED');
+  return { sources: citations, summary };
 }
 
 export function searchWithDshCodex(account, model, query, signal, onUsage) {
@@ -115,5 +112,5 @@ export function searchWithDshCodex(account, model, query, signal, onUsage) {
     tools: [{ type: 'web_search' }], tool_choice: 'required', store: false, stream: true,
     include: ['web_search_call.action.sources'] });
   return withSubscriptionResponse('CODEX', origin + '/responses', account, signal, response=>readDshCodexSearch(response,onUsage), body,
-    { ...accountHeaders(account), 'session-id': randomUUID() });
+    { ...accountHeaders(account), 'session-id': randomUUID() }, { useMachineProxy: true });
 }

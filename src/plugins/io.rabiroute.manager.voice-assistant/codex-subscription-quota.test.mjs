@@ -19,10 +19,19 @@ test('Codex web search returns provider-reported citations only after a complete
   const completedSearch = { type:'response.output_item.done', item:{
     type:'web_search_call', status:'completed', action:{type:'search', sources:[{url:'https://example.org/result'}]},
   } };
-  const early = Readable.from(['data: '+JSON.stringify(completedSearch)+'\n']);
-  assert.deepEqual(await readDshCodexSearch(early), {
-    sources:[{title:'example.org',url:'https://example.org/result',snippet:''}],
-  });
+  const events = (...rows) => Readable.from(rows.map(row => `data: ${JSON.stringify(row)}\n\n`));
+  const completed = { type:'response.completed', response:{output:[completedSearch.item,message], usage:{input_tokens:27,output_tokens:12}} };
+  const usage = [];
+  const answer = await readDshCodexSearch(events(completedSearch, {type:'response.output_item.done',item:message}, completed), sample => usage.push(sample));
+  assert.equal(answer.summary, '摘要');
+  assert.deepEqual(answer.sources, [
+    {title:'Official',url:'https://example.org/source',snippet:''},
+    {title:'example.org',url:'https://example.org/result',snippet:''},
+  ]);
+  assert.deepEqual(usage.map(row=>row.outputTokens), [12]);
+  await assert.rejects(readDshCodexSearch(events(completedSearch,{type:'response.incomplete'})), /SEARCH_UNCONFIRMED/);
+  await assert.rejects(readDshCodexSearch(events(completedSearch)), /SEARCH_UNCONFIRMED/);
+  await assert.rejects(readDshCodexSearch(stream([completedSearch.item])), /SEARCH_UNCONFIRMED/);
 
   const limit = {type:'response.failed', response:{error:{code:'usage_limit_reached'}}};
   await assert.rejects(readDshCodexSearch(Readable.from(['data: '+JSON.stringify(limit)+'\n'])), {

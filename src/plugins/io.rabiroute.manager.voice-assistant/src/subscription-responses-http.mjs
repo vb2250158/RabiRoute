@@ -66,12 +66,12 @@ export function createMachineQuotaProxy({ readUserProxy = registryProxy, now = D
   };
 }
 
-const machineQuotaProxy = createMachineQuotaProxy();
+const machineProxy = createMachineQuotaProxy();
 
-export async function withSubscriptionResponse(provider, url, account, signal, consume, body, extraHeaders = {}, { useMachineQuotaProxy = false } = {}) {
+export async function withSubscriptionResponse(provider, url, account, signal, consume, body, extraHeaders = {}, { useMachineProxy = false } = {}) {
   let proxy = account.proxyUrl;
-  if (!proxy && useMachineQuotaProxy) {
-    proxy = await machineQuotaProxy(url, { signal });
+  if (!proxy && useMachineProxy) {
+    proxy = await machineProxy(url, { signal });
     signal?.throwIfAborted();
   }
   const agent = proxy ? new HttpsProxyAgent(proxy) : undefined;
@@ -80,6 +80,7 @@ export async function withSubscriptionResponse(provider, url, account, signal, c
     response = await new Promise((resolve, reject) => {
       const req = request(url, {
         method: body === undefined ? 'GET' : 'POST', signal, agent,
+        ...(useMachineProxy ? { rejectUnauthorized: true } : {}),
         headers: {
           ...(account.accessToken ? { authorization:'Bearer '+account.accessToken } : {}),
           accept: body ? 'text/event-stream' : 'application/json',

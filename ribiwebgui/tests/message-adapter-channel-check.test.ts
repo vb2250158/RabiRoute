@@ -39,10 +39,10 @@ test("channel checking shows connection status and limits real delivery tests to
   const button = pageSource.indexOf('prepend-icon="mdi-connection"');
   const folderButton = pageSource.indexOf('prepend-icon="mdi-folder-open-outline"');
   assert.ok(button >= 0 && button < folderButton, "channel check belongs in the page header before file operations");
-  assert.match(pageSource, /async function runChannelCheck\(\): Promise<void> \{[\s\S]*const scanAgents = runAgentScan;[\s\S]*Promise\.all\(\[runMessageAdapterScan\(\), scanAgents\(\), refreshLanAgentNodes\(\)\]\)/);
+  assert.match(pageSource, /async function runChannelCheck\(\): Promise<void> \{[\s\S]*if \(!inspectAgentConnections\.value\) \{[\s\S]*await runMessageAdapterScan\(\);[\s\S]*return;[\s\S]*Promise\.all\(\[runMessageAdapterScan\(\), runAgentScan\(\), refreshLanAgentNodes\(\)\]\)/);
   assert.match(pageSource, /function openChannelCheckDialog\(\): void \{[\s\S]*channelCheckDialogOpen\.value = true;[\s\S]*void runChannelCheck\(\);/);
   assert.match(pageSource, /<v-dialog v-model="channelCheckDialogOpen" max-width="1180" scrollable>/);
-  assert.match(pageSource, /class="channel-topology"/);
+  assert.match(pageSource, /channel-topology': !connectionsOnly/);
   assert.match(pageSource, /class="channel-topology-column channel-topology-messages"/);
   assert.match(pageSource, /class="channel-topology-node channel-topology-manager-node"/);
   assert.match(pageSource, /class="channel-topology-column channel-topology-agents"/);

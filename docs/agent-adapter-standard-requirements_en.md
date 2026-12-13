@@ -22,7 +22,8 @@ Register providers through the SDK and declare workers and Web renderers where a
 
 ## Adding an Agent connector and configuring the primary Agent
 
-- In a role's Message Connectors, select a device and its Agent. Selecting the Agent adds the connector and saves its device and instance in one step. Its card shows installation, sign-in, or connectivity status.
+- In Agent Services → Agent Endpoints, browse and search Agent endpoints by computer. A computer being online does not mean an Agent is ready. Opening settings for an endpoint that supports a check runs the check automatically. Handle missing software or sign-in on the corresponding endpoint.
+- In a role's Message Connectors, select a device and an existing Agent endpoint to bind it. Enabling, disabling, or removing the binding changes only that role's access to the endpoint. It does not install software, change authorization, or remove the endpoint itself. The card links to Agent Endpoints for connection settings.
 - When the user selects a primary Agent in Basic Info, check the role's saved binding against that Agent's native requirements. Apply the selection directly if its configuration is ready. If required settings are missing, open Primary Agent Configuration and apply the selection after it is saved. Closing the dialog keeps the previous primary Agent.
 - Store the native session and execution directory with the binding that uses them. Primary Agent Configuration shows only the fields the provider needs or supports. Explicit deliveries, plans, and tasks choose their own session where applicable. Adding or browsing a connector and choosing a primary Agent do not create sessions or send messages.
 

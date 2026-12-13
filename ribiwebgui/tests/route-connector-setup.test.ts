@@ -16,9 +16,10 @@ const script = transformSync(compileScript(descriptor, { id: "route-connector-se
 
 function fixture(t: test.TestContext, roleSection?: "messages" | "primary", fetcher: typeof fetch = fetch) {
   const route = vue.reactive<GatewayDefinition>({
-    id: "fixture", configName: "fixture", messageAdapters: [], agentAdapters: ["codex"], primaryAgentTarget: "local:codex"
+    id: "fixture", configName: "fixture", agentRoleId: "test-role", messageAdapters: [], agentAdapters: ["codex"], primaryAgentTarget: "local:codex"
   } as GatewayDefinition);
   const saves: GatewayDefinition[] = [];
+  const navigations: unknown[] = [];
   let saveError = "";
   let xiaomiAuthorization = "authorization_required";
   const store = vue.reactive({
@@ -38,7 +39,7 @@ function fixture(t: test.TestContext, roleSection?: "messages" | "primary", fetc
       endpointType, catalog: { title: endpointType, order: 1, group: { id: "chat", title: "Chat", order: 1 } }
     }))),
     agentAdapters: vue.ref(["codex", "dsh", "minimaxCode"].map(type => ({
-      type, title: type, location: "local", renderer: { key: type }, manifest: { capabilities: {} }
+      type, title: type, location: "local", renderer: { key: type }, manifest: { capabilities: type === "minimaxCode" ? { managedTasks: { hooks: true } } : {} }
     })))
   };
   const require = createRequire(file);
@@ -49,7 +50,7 @@ function fixture(t: test.TestContext, roleSection?: "messages" | "primary", fetc
     require(id: string) {
       if (id.endsWith(".vue")) return {};
       if (id === "vue") return { ...vue, onMounted() {}, onBeforeUnmount() {} };
-      if (id === "vue-router") return { useRoute: () => ({ query: {}, params: {} }), useRouter: () => ({}) };
+      if (id === "vue-router") return { useRoute: () => ({ query: { source: "source-device" }, params: {} }), useRouter: () => ({ push: (target: unknown) => navigations.push(JSON.parse(JSON.stringify(target))) }) };
       if (id.endsWith("/stores/gatewayStore")) return { useGatewayStore: () => store };
       if (id.endsWith("/pluginCatalogStore")) return { pluginCatalogStore: catalog };
       if (id.endsWith("/pageSaveAction")) return { registerPageSaveAction: () => () => {} };
@@ -60,7 +61,7 @@ function fixture(t: test.TestContext, roleSection?: "messages" | "primary", fetc
   const scope = vue.effectScope();
   t.after(() => scope.stop());
   const model = scope.run(() => module.exports.default.setup({ embedded: true, roleSection }, { expose() {} }));
-  return { model, route, saves, catalog, failSave(message: string) { saveError = message; }, authorizeXiaomi() { xiaomiAuthorization = "ready"; } };
+  return { model, route, saves, catalog, navigations, failSave(message: string) { saveError = message; }, authorizeXiaomi() { xiaomiAuthorization = "ready"; } };
 }
 
 test("a disabled Xiaomi endpoint opens setup and resumes activation only after authorization", async t => {
@@ -137,7 +138,18 @@ test("WeChat setup requests its login UI only after the Route save succeeds", as
 });
 
 test("choosing an Agent in Message Connectors adds it immediately without binding a session", async t => {
-  const { model, route, saves } = fixture(t, "messages");
+  const { model, route, saves, navigations } = fixture(t, "messages");
+  assert.equal(model.availableAgentsToAdd.value.length, 0, "installed adapters alone are not bindable candidates");
+  model.agentEndMachines.value = [
+    { local: true, kind: "host", instanceId: "pc", agents: [
+      { provider: "minimaxCode", name: "MiniMax", bindable: true },
+      { provider: "dsh", name: "Unavailable", bindable: false }
+    ] },
+    { local: false, kind: "host", instanceId: "peer", ownerDeviceId: "owner", agents: [
+      { provider: "claudeCode", agentId: "local:claudeCode", name: "Claude", bindable: true }
+    ] }
+  ];
+  assert.equal(model.availableAgentsToAdd.value.some((entry: { type: string }) => entry.type === "dsh"), false);
   const candidate = model.availableAgentsToAdd.value.find((entry: { type: string }) => entry.type === "minimaxCode");
   assert.ok(candidate);
   await model.addSelectedAgent(candidate.key);
@@ -150,6 +162,21 @@ test("choosing an Agent in Message Connectors adds it immediately without bindin
   model.setAgentEnabled("local:minimaxCode", false);
   assert.equal(route.agentAdapters?.includes("minimaxCode"), true);
   assert.equal(route.disabledAgentTargets?.includes("local:minimaxCode"), true);
+  model.openAgentConnectionSettings(candidate.key, "minimaxCode");
+  assert.deepEqual(navigations.at(-1), { path: "/roles/test-role/agent-sessions", query: { source: "source-device", tab: "agents", agent: "local:minimaxCode" } });
+  assert.equal(model.agentSettingsTarget.value, undefined);
+  const peerKey = "peer:owner:peer:local%3AclaudeCode";
+  await model.addSelectedAgent(peerKey);
+  assert.deepEqual(saves.at(-1)?.remoteAgentTargets, [{ instanceId: "peer", agentId: "local:claudeCode", ownerDeviceId: "owner", id: peerKey, provider: "claudeCode" }]);
+  model.openAgentConnectionSettings(peerKey, "claudeCode");
+  assert.deepEqual(navigations.at(-1), { path: "/roles/test-role/agent-sessions", query: { source: "source-device", tab: "agents", agent: peerKey } });
+  await model.removeAgentBinding("local:minimaxCode");
+  await model.removeAgentBinding(peerKey);
+  assert.deepEqual(saves.at(-1)?.agentAdapters, ["codex"]);
+  assert.deepEqual(saves.at(-1)?.remoteAgentTargets, []);
+  assert.equal(saves.at(-1)?.primaryAgentTarget, "local:codex");
+  assert.equal(saves.at(-1)?.disabledAgentTargets, undefined);
+  assert.equal(saves.at(-1)?.codexHooks, undefined);
 });
 
 test("role primary selection opens configuration only for missing required settings", async t => {
@@ -194,14 +221,14 @@ test("a configured Agent with a missing plugin stops initializing when the catal
 
 test("cards show disk statuses before probes complete and persist fresh observations", async t => {
   const requests: Array<{ url: string; init?: RequestInit }> = [];
-  const { model } = fixture(t, "messages", async (url, init) => {
+  const { model } = fixture(t, undefined, async (url, init) => {
     requests.push({ url: String(url), init });
     return Response.json(init?.method === "PATCH" ? {} : { "local:codex": "login" });
   });
   assert.equal(model.localAgentTileStatus("codex", true), "unchecked");
   model.connectionViewActive.value = true;
   await new Promise<void>(resolve => setImmediate(resolve));
-  assert.match(requests[0].url, /connector-preview\?routeId=fixture&view=role$/);
+  assert.match(requests[0].url, /connector-preview\?routeId=fixture&view=route$/);
   assert.equal(model.connectorPreviewStatus("local:codex"), "login");
   assert.equal(model.localAgentTileStatus("codex", true), "unchecked");
 
@@ -220,16 +247,17 @@ test("cards show disk statuses before probes complete and persist fresh observat
   assert.deepEqual(JSON.parse(String(requests[1].init?.body)), { "local:codex": "switch" });
 });
 
-test("the role keeps the Codex switch when direct connection is unavailable", t => {
-  const { model } = fixture(t, "messages");
-  model.agentScan.value.agents.codex = { installed: true, hostReady: false };
-  model.agentScan.value.agents.dsh = { installed: true, hostReady: false };
-  assert.equal(model.localAgentTileStatus("codex", true), "switch");
-  assert.equal(model.localAgentTileStatus("dsh", true), "offline");
-  assert.equal(model.agentConnectionLabel("codex"), "桌面直连不可用");
-  assert.equal(model.agentConnectionLabel("dsh"), "未连接");
-  model.agentScan.value.agents.codex.installed = false;
-  assert.equal(model.localAgentTileStatus("codex", true), "offline");
-  model.agentScan.value.agents.codex.hostReady = true;
-  assert.equal(model.agentConnectionLabel("codex"), "已连接");
+test("role connector checks and refreshes leave Agent probes and recovery to Agent Services", async t => {
+  const requests: string[] = [];
+  const { model } = fixture(t, "messages", async url => {
+    requests.push(String(url));
+    return Response.json({});
+  });
+  await model.runChannelCheck();
+  await model.runAgentScan();
+  await model.retryConnectorObservation("agent:codex");
+  await model.retryConnectorObservation("remoteAgents");
+  await model.reconnectLocalAgent("codex");
+  await model.reconnectRemoteAgent("unknown");
+  assert.deepEqual(requests, ["/api/scan/message-adapters?gatewayId=fixture"]);
 });

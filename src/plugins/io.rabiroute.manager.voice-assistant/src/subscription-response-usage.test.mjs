@@ -9,7 +9,7 @@ import https from "node:https";
 import { syncBuiltinESMExports } from "node:module";
 import { test } from "node:test";
 import { createModelCallHistory } from "../../io.rabiroute.manager.video/modelCallStore.mjs";
-import { discoverDshCodexModels, readDshCodexQuota } from "./codex-dsh-http.mjs";
+import { discoverDshCodexModels, generateWithDshCodex, readDshCodexQuota, searchWithDshCodex } from "./codex-dsh-http.mjs";
 import { refreshSubscriptionAccount } from "./subscription-oauth.mjs";
 import { createMachineQuotaProxy, readSubscriptionText } from "./subscription-responses-http.mjs";
 
@@ -128,7 +128,7 @@ test("the default lookup uses bounded asynchronous Windows registry IO", async t
   }]);
 });
 
-test("only the real Codex quota request opts into machine proxy fallback", async t => {
+test("Codex quota and responses honor machine proxy, explicit proxy and bypass without changing catalog or OAuth routing", async t => {
   const environment = { HTTPS_PROXY: process.env.HTTPS_PROXY, NO_PROXY: process.env.NO_PROXY };
   process.env.HTTPS_PROXY = fixtureProxy;
   process.env.NO_PROXY = "unrelated.invalid";
@@ -136,12 +136,17 @@ test("only the real Codex quota request opts into machine proxy fallback", async
   const request = t.mock.method(https, "request", (url, options, callback) => {
     const { pathname } = new URL(url);
     calls.push({ path: pathname, proxy: options.agent?.proxy?.hostname });
+    if (pathname.endsWith('/responses')) assert.equal(options.rejectUnauthorized, true);
     const pending = new EventEmitter();
     pending.end = () => {
       const data = pathname.endsWith("/models") ? { models: [] }
         : pathname.endsWith("/oauth/token") ? { access_token: "fixture", expires_in: 3600 }
         : {};
-      const response = Readable.from([JSON.stringify(data)]);
+      const stream = event({type: 'response.completed', response: {output: [
+        { type: 'web_search_call', status: 'completed', action: {sources: [{url:'https://example.org/source'}]} },
+        { type: 'message', content: [{type:'output_text',text:'completed answer'}] }
+      ]}});
+      const response = Readable.from([pathname.endsWith('/responses') ? stream : JSON.stringify(data)]);
       response.statusCode = 200;
       response.headers = {};
       callback(response);
@@ -160,10 +165,24 @@ test("only the real Codex quota request opts into machine proxy fallback", async
   await discoverDshCodexModels({});
   await refreshSubscriptionAccount("codex", { refreshToken: "fixture" });
   await readDshCodexQuota({ proxyUrl: "http://account.invalid:3128" });
+  const search = account => searchWithDshCodex(account, 'model', 'query');
+  assert.equal((await search({})).summary, 'completed answer');
+  assert.equal(await generateWithDshCodex({}, 'model', 'request', []), 'completed answer');
+  await search({proxyUrl: 'http://account.invalid:3128'});
+  process.env.NO_PROXY = 'chatgpt.com:443';
+  await search({});
+  await generateWithDshCodex({}, 'model', 'request', []);
+  await search({proxyUrl: 'http://account.invalid:3128'});
   assert.deepEqual(calls, [
     { path: "/backend-api/wham/usage", proxy: "fixture.invalid" },
     { path: "/backend-api/codex/models", proxy: undefined },
     { path: "/oauth/token", proxy: undefined },
     { path: "/backend-api/wham/usage", proxy: "account.invalid" },
+    { path: "/backend-api/codex/responses", proxy: "fixture.invalid" },
+    { path: "/backend-api/codex/responses", proxy: "fixture.invalid" },
+    { path: "/backend-api/codex/responses", proxy: "account.invalid" },
+    { path: "/backend-api/codex/responses", proxy: undefined },
+    { path: "/backend-api/codex/responses", proxy: undefined },
+    { path: "/backend-api/codex/responses", proxy: "account.invalid" },
   ]);
 });

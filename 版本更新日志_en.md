@@ -10,6 +10,11 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Settings (`io.rabiroute.manager.core` 0.1.177) now uses a left-hand feature list with the matching panel on the right: desktop and appearance, selection and read-aloud, chat and input, storage and directories, LAN access, and timeouts. The desktop plugin (`io.rabiroute.manager.desktop` 0.1.11) moves its selection settings out of the desktop card into the dedicated category together with the read-aloud model.
 - Selection read-aloud accepts per-model TTS parameters. The UI reads the capabilities a model declares and only shows the voice, language, speed, emotion, and style controls it supports; fixed-speaker models such as ONNX-VITS offer their built-in voice list. Parameters are saved with the selection reader settings and sent with the Windows read-aloud synthesis request. Voice Service (`io.rabiroute.manager.speech` 0.1.25) and RabiSpeech (`rabi-speech` 0.1.11) supply them.
+- Agent Services adds a searchable Agent directory grouped by computer. Opening settings automatically checks endpoints that support scanning. Adding an Agent to a role only binds an existing endpoint; disabling or removing the binding leaves endpoint settings unchanged. Message Adapter Control updates to `io.rabiroute.manager.message-adapter-control` 0.1.46.
+- Persona (`io.rabiroute.manager.persona` 0.1.150) opens Add message input in a centered dialog grouped by purpose with search. Choosing a type continues the existing connection setup and role association.
+- Voice Assistant (`io.rabiroute.manager.voice-assistant` 1.1.103) uses the same machine proxy settings for Codex search and text generation as for quota checks when an account has no proxy. Search now waits for the full answer before returning the summary, citations and usage.
+- The desktop screenshot toolbar now anchors to the available area of the screen that owns the selection: near the bottom edge it moves above the selection instead of the taskbar or off-screen, and it re-anchors when the overlay resizes or monitor scaling changes. The text properties bar follows the same bounds.
+
 
 ## 0.15.231 - 2026-12-13
 

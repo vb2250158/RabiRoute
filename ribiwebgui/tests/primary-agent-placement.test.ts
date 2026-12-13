@@ -19,14 +19,17 @@ test("the role profile owns primary Agent details while the standalone route kee
   assert.match(source.slice(agentSectionIndex, primarySelectorIndex), /v-if="!roleSection && primaryAgentItems\.length"/);
 });
 
-test("connection cards open connection settings separately from Agent session and model settings", () => {
+test("role connection cards link to Agent Services while the profile retains binding details", () => {
   assert.equal((source.match(/icon="mdi-cog-outline"/g) ?? []).length, 3);
   assert.match(source, /grid-template-columns: repeat\(4, minmax\(0, 1fr\)\)/);
   assert.match(source, /grid-template-areas: "icon title title" "controls controls settings"/);
-  assert.match(source, /<template v-if="!connectionsOnly">\s*<v-alert\s+v-for="warning in agentWarnings\(agent\.type\)"[\s\S]*<AgentAdapterCardHost :renderer="agent\.renderer"/);
-  assert.match(source, /v-else-if="connectionsOnly"[\s\S]*v-else-if="target\.ownerDeviceId"/);
+  assert.match(source, /v-if="!connectionsOnly && agentCardOpened\[agent\.type\]"[\s\S]*<AgentAdapterCardHost :renderer="agent\.renderer"/);
+  assert.match(source, /v-if="!connectionsOnly && remoteAgentCardOpened\[target\.id\]"[\s\S]*<PeerRouteAgentSettings v-else-if="target\.ownerDeviceId"/);
+  assert.match(source, /@click="openAgentConnectionSettings\(agent\.id, agent\.type\)"/);
+  assert.match(source, /@click="openAgentConnectionSettings\(target\.id, target\.provider\)"/);
+  assert.equal((source.match(/role-agent-binding-controls"/g) ?? []).length, 2);
   assert.equal((source.match(/>\s*主控 Agent 配置\s*<\/v-btn>/g) ?? []).length, 1);
-  assert.equal((source.match(/primaryOnly \? "主控 Agent 配置" : connectionsOnly \? "连接配置"/g) ?? []).length, 2);
+  assert.equal((source.match(/primaryOnly \? "主控 Agent 配置" : "配置详情"/g) ?? []).length, 2);
   assert.match(source, /if \(scan\.hostReady !== undefined\) return scan\.hostReady \? "已连接" : "未连接"/);
   assert.doesNotMatch(source, /maturityLabel|maturityColor/);
 });

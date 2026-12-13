@@ -63,7 +63,9 @@ import { messageEndpointCatalog, messageEndpointGroups } from "../../../../../ri
 import { agentTileStatus, canRefreshMessageConnection, messageEndpointConnection, messageEndpointTileStatus, type ConnectorTileStatus, type MessageEndpointObservation, type NapcatHealth } from "../messageEndpointConnection";
 import { createConnectorRecovery } from "../connectorRecovery";
 import ConnectorTileStatusControl from "../components/ConnectorTileStatusControl.vue";
-import CodexDesktopRepairGuide from "../components/CodexDesktopRepairGuide.vue";
+import { roleAgentSessionsPath } from "../../../../../ribiwebgui/src/roleScopedNavigation";
+import { agentEndForBinding, agentEndMachineKey, agentEndProvider, agentEndSelectionKey, readAgentEndDirectory, type AgentEndMachine } from "../../../../../ribiwebgui/src/agentAdapters/agentEndDirectory";
+import { isAgentAdapterType } from "@shared/agentAdapterCapabilities";
 import { connectorPreviewPath, isConnectorStatusPreview, type ConnectorStatusPreviews } from "../../src/connectorStatusPreview";
 
 function agentCardContext(type: AgentAdapterType, targetId = localAgentTargetKey(type)): AgentAdapterCardContext {
@@ -88,6 +90,7 @@ const props = defineProps<{ embedded?: boolean; connectionId?: string; roleSecti
   addMessageEndpoint?: boolean; napcatInstanceId?: string; externalMessageEndpointCreation?: boolean }>();
 const primaryOnly = computed(() => props.roleSection === "primary");
 const connectionsOnly = computed(() => props.roleSection === "messages");
+const inspectAgentConnections = computed(() => !props.roleSection && !props.messageEndpoint);
 
 const messageEndpointSettingsRenderers = computed(() => webRenderersAt(
   pluginCatalogStore.settingsRenderers.value,
@@ -195,9 +198,12 @@ const agentDirectoryChecked = ref(false);
 
 const runAgentTypeScan = agentScanner.scan;
 
-async function runAgentScan(): Promise<void> { await agentScanner.scanAll(enabledLocalAgentTypes.value); }
+async function runAgentScan(): Promise<void> {
+  if (inspectAgentConnections.value) await agentScanner.scanAll(enabledLocalAgentTypes.value);
+}
 
 const agentInstances = ref<AgentInstance[]>([]);
+const agentEndMachines = shallowRef<AgentEndMachine[]>([]);
 
 const lanAgentLoading = ref(false);
 
@@ -226,14 +232,23 @@ async function refreshLanAgentNodes(): Promise<void> {
     const access = await response.json();
     const token = access.data?.token || managerAccessToken();
     const headers = { "x-rabiroute-webgui-token": token };
-    const directory = await readAgentInstanceDirectory(fetch, headers, request.signal);
-    if (request.signal.aborted || agentDirectoryRequest !== request) return;
-    agentInstances.value = directory.instances;
-    agentDirectoryDiagnostics.value = directory.diagnostics;
-    updatePrimaryDirectoryLabel(directory);
+    if (connectionsOnly.value) {
+      const directory = await readAgentEndDirectory(fetch, headers, request.signal);
+      if (request.signal.aborted || agentDirectoryRequest !== request) return;
+      agentEndMachines.value = directory.instances;
+      agentInstances.value = directory.instances;
+      agentDirectoryDiagnostics.value = directory.diagnostics;
+    } else {
+      const directory = await readAgentInstanceDirectory(fetch, headers, request.signal);
+      if (request.signal.aborted || agentDirectoryRequest !== request) return;
+      agentInstances.value = directory.instances;
+      agentDirectoryDiagnostics.value = directory.diagnostics;
+      updatePrimaryDirectoryLabel(directory);
+    }
   } catch (error) {
     if (request.signal.aborted || agentDirectoryRequest !== request) return;
     agentInstances.value = [];
+    agentEndMachines.value = [];
     agentDirectoryDiagnostics.value = [agentDirectoryFailure("access", error)];
   } finally {
     if (agentDirectoryRequest === request) {
@@ -245,7 +260,7 @@ async function refreshLanAgentNodes(): Promise<void> {
 }
 
 function scanAgentsOnEntry(): void {
-  if (connectionViewVisible()) agentScanner.enter(enabledLocalAgentTypes.value);
+  if (inspectAgentConnections.value && connectionViewVisible()) agentScanner.enter(enabledLocalAgentTypes.value);
 }
 
 let connectionEvents: EventSource | undefined;
@@ -288,8 +303,10 @@ function syncConnectionView(): void {
   if (!connectionViewActive.value) return;
   if (!props.messageEndpoint) {
     if (gateway.value?.remoteAgentTargets?.length && (!previous || !agentDirectoryChecked.value)) void refreshLanAgentNodes();
-    scanAgentsOnEntry();
-    if (!previous) void runAgentScan();
+    if (inspectAgentConnections.value) {
+      scanAgentsOnEntry();
+      if (!previous) void runAgentScan();
+    }
   }
   requestConnectionRefresh(!previous);
   if (!previous) connectorRecovery.wake();
@@ -314,7 +331,7 @@ function refreshConnectorPage(): void {
   if (!connectionViewVisible()) return;
   requestConnectionRefresh(true);
   if (props.messageEndpoint) return;
-  void runAgentScan();
+  if (inspectAgentConnections.value) void runAgentScan();
   if (gateway.value?.remoteAgentTargets?.length) void refreshLanAgentNodes();
 }
 
@@ -529,7 +546,6 @@ function localAgentTileStatus(type: AgentAdapterType, enabled: boolean): Connect
   if (!agentDefs.value.some(agent => agent.type === type)) return unavailablePluginTileStatus();
   const scan = agentScanFor(type);
   const error = agentScanner.retryable.value[type] && scan ? "" : agentScanErrors.value[type] || "";
-  if (connectionsOnly.value && type === "codex" && scan?.installed && scan.hostReady === false && !error) return "switch";
   if (!scan && agentScanner.retryable.value[type] && connectorPreviewStatus(`local:${type}`)) return "unchecked";
   return agentTileStatus({ scan, error });
 }
@@ -558,6 +574,7 @@ async function retryConnectorObservation(key: RecoveryLane): Promise<void> {
     await runMessageAdapterScan();
     return;
   }
+  if (!inspectAgentConnections.value) return;
   if (key === "remoteAgents") {
     await refreshLanAgentNodes();
     return;
@@ -615,6 +632,7 @@ async function reconnectMessageEndpoint(type: MessageAdapterType): Promise<void>
 }
 
 async function reconnectLocalAgent(type: AgentAdapterType): Promise<void> {
+  if (!inspectAgentConnections.value) return;
   const revision = connectionViewRevision;
   if (!await recoverGatewayConnection(false) || connectionViewRevision !== revision) return;
   if (!agentDefs.value.some(agent => agent.type === type)) await pluginCatalogStore.refresh();
@@ -624,6 +642,7 @@ async function reconnectLocalAgent(type: AgentAdapterType): Promise<void> {
 }
 
 async function reconnectRemoteAgent(targetId: string): Promise<void> {
+  if (!inspectAgentConnections.value) return;
   const revision = connectionViewRevision;
   if (!await recoverGatewayConnection(false) || connectionViewRevision !== revision) return;
   await refreshLanAgentNodes();
@@ -830,8 +849,11 @@ const channelCheckItems = computed(() => {
 });
 
 async function runChannelCheck(): Promise<void> {
-  const scanAgents = runAgentScan;
-  await Promise.all([runMessageAdapterScan(), scanAgents(), refreshLanAgentNodes()]);
+  if (!inspectAgentConnections.value) {
+    await runMessageAdapterScan();
+    return;
+  }
+  await Promise.all([runMessageAdapterScan(), runAgentScan(), refreshLanAgentNodes()]);
 }
 
 function openChannelCheckDialog(): void {
@@ -857,7 +879,7 @@ function agentDeliveryTestCompletedAt(value: string): string {
 }
 
 async function runAgentDeliveryTest(type: AgentAdapterType, targetId = localAgentTargetKey(type)): Promise<void> {
-  if (!gateway.value) return;
+  if (!gateway.value || !inspectAgentConnections.value) return;
   agentDeliveryTest.value = { loading: targetId, result: null, error: "" };
   try {
     if (store.dirty) {
@@ -888,12 +910,9 @@ function channelCheckOverallLabel(): string {
   if (!connectionsOnly.value && runtime.value.running === false) return "Manager 未运行";
   const scans = enabledChannelCheckScans();
   if (connectionsOnly.value) {
-    const local = channelCheckAgentItems.value.filter(agent => agent.enabled);
-    const remote = remoteAgentItems.value.filter(agent => agent.enabled);
-    if (!scans.length && !local.length && !remote.length) return "没有启用的通道";
-    const statuses = [...local.map(agent => localAgentTileStatus(agent.type, true)), ...remote.map(remoteAgentTileStatus)];
-    if (scans.some(scan => !scan) || statuses.some(status => status === "loading")) return "检查完成，状态待确认";
-    const connected = statuses.every(status => status === "switch") && scans.every(scan => ["可用", "已发现"].includes(scanConnectionLabel(scan)));
+    if (!scans.length) return "没有启用的通道";
+    if (scans.some(scan => !scan)) return "检查完成，状态待确认";
+    const connected = scans.every(scan => ["可用", "已发现"].includes(scanConnectionLabel(scan)));
     return connected ? "连接状态正常" : "发现需要处理的通道";
   }
   if (!scans.length) return "没有启用的通道";
@@ -1024,10 +1043,13 @@ const visibleAgentItems = computed(() => configuredAgentRows(agentDefs.value, ag
 
 function remoteAgentRow(target: RemoteAgentTarget) {
   const instance = agentInstances.value.find(item => item.instanceId === target.instanceId && item.ownerDeviceId === target.ownerDeviceId);
-  const agent = instance?.agents.find(item => item.agentId === target.agentId);
+  const endMachine = connectionsOnly.value ? agentEndMachines.value.find(item => item.instanceId === target.instanceId && item.ownerDeviceId === target.ownerDeviceId) : undefined;
+  const agentEnd = endMachine && agentEndForBinding(endMachine, target, target.provider);
+  const agent = agentEnd || instance?.agents.find(item => item.agentId === target.agentId);
+  const settingsTargetId = agentEnd && endMachine ? agentEndSelectionKey(endMachine, agentEnd) : target.id;
   const definition = agentDefs.value.find(item => item.type === target.provider);
   const agentLabel = agent?.name || (definition ? `${definition.title} · ${target.agentId}` : target.agentId);
-  return { ...target, instance, agent, enabled: agentTargetEnabled(target.id), diagnostics: agentDirectoryDiagnosticsForTarget(agentDirectoryDiagnostics.value, target), title: `远端 · ${instance ? `${agentInstanceDisplayName(instance)} / ` : ''}${agentLabel}（${instance?.address || target.instanceId}）` };
+  return { ...target, instance, agent, settingsTargetId, enabled: agentTargetEnabled(target.id), diagnostics: agentDirectoryDiagnosticsForTarget(agentDirectoryDiagnostics.value, target), title: `远端 · ${instance ? `${agentInstanceDisplayName(instance)} / ` : ''}${agentLabel}（${instance?.address || target.instanceId}）` };
 }
 
 const remoteAgentItems = computed(() => (gateway.value?.remoteAgentTargets || []).map(remoteAgentRow));
@@ -1104,7 +1126,37 @@ async function saveConnectorDiskPreview(statuses: ConnectorStatusPreviews): Prom
 
 const agentDiscoveryDiagnostics = computed(() => unassignedAgentDirectoryDiagnostics(agentDirectoryDiagnostics.value, gateway.value?.remoteAgentTargets || []));
 
-const availableAgentsToAdd = computed(() => [
+type AvailableAgentBinding = {
+  key: string;
+  type: AgentAdapterType;
+  title: string;
+  subtitle?: string;
+  device: { value: string; title: string; subtitle?: string };
+  nodeId?: string;
+  agentId?: string;
+  ownerDeviceId?: string;
+};
+
+const roleAgentsToBind = computed<AvailableAgentBinding[]>(() => {
+  const current = gateway.value;
+  if (!current) return [];
+  const available = new Map<string, AvailableAgentBinding>();
+  const boundEnds = new Set(remoteAgentItems.value.map(target => target.settingsTargetId));
+  for (const machine of agentEndMachines.value) for (const agent of machine.agents) {
+    const type = agentEndProvider(agent.provider);
+    if (!agent.bindable || !isAgentAdapterType(type)) continue;
+    const key = agentEndSelectionKey(machine, agent);
+    if (boundEnds.has(key) || configuredRouteAgentTarget(current, key) || available.has(key)) continue;
+    available.set(key, {
+      key, type, title: agent.name || type,
+      device: { value: agentEndMachineKey(machine), title: agentInstanceDisplayName(machine), subtitle: machine.address || undefined },
+      ...(key === localAgentTargetKey(type) ? {} : { nodeId: machine.instanceId, agentId: agent.agentId, ownerDeviceId: machine.ownerDeviceId })
+    });
+  }
+  return [...available.values()];
+});
+
+const availableAgentsToAdd = computed<AvailableAgentBinding[]>(() => connectionsOnly.value ? roleAgentsToBind.value : [
   ...agentDefs.value.filter(agent => agent.location !== "device" && !agentTypes.value.includes(agent.type)).map(agent => ({
     ...agent, key: localAgentTargetKey(agent.type), subtitle: undefined,
     device: { value: agent.location, title: translateText(agentLocationLabel(agent.location)), subtitle: undefined },
@@ -1414,7 +1466,7 @@ async function addSelectedAgent(key: string): Promise<void> {
   agentAdditionError.value = "";
   try {
     addRouteAgent(current, candidate.type, candidate.nodeId, candidate.agentId, candidate.ownerDeviceId);
-    if (!candidate.nodeId && supportsManagedTaskFeature(candidate.type, "hooks") && !current.codexHooks) {
+    if (!connectionsOnly.value && !candidate.nodeId && supportsManagedTaskFeature(candidate.type, "hooks") && !current.codexHooks) {
       current.codexHooks = { ...DEFAULT_CODEX_HOOK_SETTINGS };
     }
     store.touch();
@@ -1595,22 +1647,40 @@ async function initializePlanAssistants(): Promise<void> {
   }
 }
 
-async function removeAgent(type: AgentAdapterType): Promise<void> {
-  if (!gateway.value || store.saving) return;
-  removeRouteAgent(gateway.value, localAgentTargetKey(type));
-  delete agentCardOpened.value[type];
+async function removeAgentBinding(targetId: string): Promise<void> {
+  const current = gateway.value;
+  if (!current || store.saving) return;
+  const target = configuredRouteAgentTarget(current, targetId);
+  if (!target) return;
+  removeRouteAgent(current, targetId);
+  if (target.binding) delete remoteAgentCardOpened.value[targetId];
+  else delete agentCardOpened.value[target.provider];
   closeAgentSettings();
   store.touch();
-  await saveAgentSettings();
+  if (!connectionsOnly.value) {
+    await saveAgentSettings();
+    return;
+  }
+  agentAdditionError.value = "";
+  try {
+    await store.save(current.id);
+  } catch (cause) {
+    if (gateway.value?.id === current.id) agentAdditionError.value = userFacingError(cause);
+    queueRouteChange(current.id);
+  }
 }
 
-async function removeRemoteAgent(targetId: string): Promise<void> {
-  if (!gateway.value || store.saving) return;
-  removeRouteAgent(gateway.value, targetId);
-  delete remoteAgentCardOpened.value[targetId];
-  closeAgentSettings();
-  store.touch();
-  await saveAgentSettings();
+function openAgentConnectionSettings(targetId: string, provider: AgentAdapterType): void {
+  if (connectionsOnly.value) {
+    const roleId = gateway.value?.agentRoleId || String(route.params.roleId || "");
+    const source = typeof route.query.source === "string" ? route.query.source : undefined;
+    const settingsTargetId = remoteAgentItems.value.find(target => target.id === targetId)?.settingsTargetId ?? targetId;
+    void router.push({ path: roleAgentSessionsPath(roleId), query: { source, tab: "agents", agent: settingsTargetId } });
+  } else if (targetId === localAgentTargetKey(provider)) {
+    openAgentSettings(provider);
+  } else {
+    openRemoteAgentSettings(targetId);
+  }
 }
 
 function selectPrimaryAgent(value: unknown): void {
@@ -1689,7 +1759,7 @@ function setAgentEnabled(targetId: string, enabled: boolean | null): void {
 }
 
 watch(() => [gateway.value?.id, enabledLocalAgentTypes.value.join("\n"), agentDefs.value.map(provider => provider.renderer.key).join("\n")], () => {
-  if (!props.messageEndpoint) scanAgentsOnEntry();
+  scanAgentsOnEntry();
 });
 
 const automaticRecoveryLanes = computed(() => {
@@ -1703,7 +1773,7 @@ const automaticRecoveryLanes = computed(() => {
   if (displayedEndpointCards.value.some(card => card.available && !isAdapterDisabled(target, card.type)
     && gatewayTileStatus(adapterNeedsGatewayRuntime(card.type)) === "switch"
     && canRefreshMessageConnection(messageObservation(target, card.type)))) lanes.add("messages");
-  if (props.messageEndpoint) return lanes;
+  if (!inspectAgentConnections.value) return lanes;
   for (const type of enabledLocalAgentTypes.value) {
     const scan = agentScanFor(type);
     if (scan?.auth?.required && scan.auth.loggedIn === false) continue;
@@ -1763,12 +1833,12 @@ const observedConnectorStatuses = computed<ConnectorStatusPreviews>(() => {
         statuses[`message:${card.type}`] = messageTileStatus(card.type);
       }
     }
-    for (const agent of props.messageEndpoint ? [] : visibleAgentItems.value) {
+    for (const agent of inspectAgentConnections.value ? visibleAgentItems.value : []) {
       if (agent.enabled && agentScanFor(agent.type) && !agentScanLoading.value[agent.type] && !agentScanErrors.value[agent.type]) {
         statuses[`local:${agent.type}`] = localAgentTileStatus(agent.type, agent.enabled);
       }
     }
-    for (const target of props.messageEndpoint ? [] : remoteAgentItems.value) {
+    for (const target of inspectAgentConnections.value ? remoteAgentItems.value : []) {
       if (target.enabled && agentDirectoryChecked.value && !lanAgentLoading.value && !target.diagnostics.length) {
         statuses[`remote:${target.id}`] = remoteAgentTileStatus(target);
       }
@@ -2025,36 +2095,33 @@ if (!primaryOnly.value) {
               <strong class="message-endpoint-name">{{ agent.title }}</strong>
               <v-btn class="connector-settings-button" icon="mdi-cog-outline" variant="text" size="small"
                 :title="translateText('连接配置')" :aria-label="translateText('连接配置') + ' · ' + agent.title"
-                @click="openAgentSettings(agent.type)" />
-              <div class="connector-tile-controls">
+                @click="openAgentConnectionSettings(agent.id, agent.type)" />
+              <div v-if="connectionsOnly" class="connector-tile-controls role-agent-binding-controls">
+                <v-switch :model-value="agent.enabled" :disabled="store.saving" color="primary" density="compact" hide-details
+                  :aria-label="translateText('为此角色启用 Agent') + ' · ' + agent.title" @update:model-value="setAgentEnabled(agent.id, $event)" />
+                <v-btn size="small" variant="text" :disabled="store.saving" :aria-label="translateText('解绑 Agent') + ' · ' + agent.title"
+                  @click="removeAgentBinding(agent.id)">{{ translateText('解绑') }}</v-btn>
+              </div>
+              <div v-else class="connector-tile-controls">
               <ConnectorTileStatusControl :status="localAgentTileStatus(agent.type, agent.enabled)" :preview-status="connectorPreviewStatus(`local:${agent.type}`)" :name="agent.title"
                 :offline-label="agentScanFor(agent.type)?.hostReady === false && !agentScanErrors[agent.type] ? agentConnectionLabel(agent.type) : undefined"
                 :disabled="store.saving" @reconnect="reconnectLocalAgent(agent.type)">
                 <v-switch :model-value="agent.enabled" :disabled="store.saving" color="primary" density="compact" hide-details
                   :aria-label="translateText('启用此 Agent') + ' · ' + agent.title" @update:model-value="setAgentEnabled(agent.id, $event)" />
               </ConnectorTileStatusControl>
-              <CodexDesktopRepairGuide v-if="connectionsOnly && agent.type === 'codex'"
-                :eligible="agent.enabled && agentScanFor('codex')?.hostReady === false && !!agentScanFor('codex')?.installed && !agentScanErrors.codex && !agentScanLoading.codex"
-                @repaired="runAgentTypeScan('codex')" />
               </div>
             </div>
-            <v-dialog v-if="agentCardOpened[agent.type]" eager scrollable max-width="760" :persistent="store.saving"
+            <v-dialog v-if="!connectionsOnly && agentCardOpened[agent.type]" eager scrollable max-width="760" :persistent="store.saving"
               :model-value="agentSettingsTarget === localAgentTargetKey(agent.type)" @update:model-value="open => { if (!open) closeLocalAgentSettings(agent.type); }">
               <v-card rounded="xl">
                 <v-card-title class="d-flex align-center justify-space-between">
                   <div class="text-wrap">
-                    <div>{{ translateText(primaryOnly ? "主控 Agent 配置" : connectionsOnly ? "连接配置" : "配置详情") }}</div>
+                    <div>{{ translateText(primaryOnly ? "主控 Agent 配置" : "配置详情") }}</div>
                     <div class="text-caption text-medium-emphasis">{{ agent.title }}</div>
                   </div>
                   <v-btn variant="text" density="comfortable" icon="mdi-close" aria-label="关闭" :disabled="store.saving" @click="closeLocalAgentSettings(agent.type)" />
                 </v-card-title>
                 <v-card-text>
-                <div v-if="connectionsOnly" class="status-row mb-3">
-                  <span>{{ translateText('连接状态') }}</span>
-                  <b>{{ translateText(agentConnectionLabel(agent.type)) }}</b>
-                </div>
-                <p v-if="connectionsOnly && agent.type === 'codex' && agentScanFor(agent.type)?.hostReady === false && !agentScanErrors[agent.type]"
-                  class="section-note mb-3">{{ translateText('当前无法向运行中的 Codex 会话插入消息。选择「排队」时，符合条件的原会话仍可接收文本。事件 Hook 独立运行。') }}</p>
                 <template v-if="!primaryOnly">
                 <v-btn v-if="agentScanFor(agent.type)?.auth?.loginUrl && agentScanFor(agent.type)?.auth?.loggedIn !== true"
                   size="small" variant="tonal" class="mb-3" @click="openExternalUrl(agentScanFor(agent.type)?.auth?.loginUrl)">打开登录</v-btn>
@@ -2139,7 +2206,6 @@ if (!primaryOnly.value) {
                   <component v-for="renderer in settingsRenderersForAgentConnection(agent.type, agent.renderer)"
                     :is="renderer.component" :key="renderer.key" :context="agentCardContext(agent.type)" />
                 </template>
-                <template v-if="!connectionsOnly">
                 <v-alert
                   v-for="warning in agentWarnings(agent.type)"
                   :key="warning"
@@ -2315,14 +2381,11 @@ if (!primaryOnly.value) {
                     </v-alert>
                   </div>
 
-                </template>
                 </v-card-text>
                 <v-card-actions>
-                  <v-btn v-if="!primaryOnly" variant="text" size="small" @click="removeAgent(agent.type)">移除此 Agent</v-btn>
+                  <v-btn v-if="!primaryOnly" variant="text" size="small" @click="removeAgentBinding(agent.id)">移除此 Agent</v-btn>
                   <v-btn v-if="!primaryOnly && connectorNeedsAction(localAgentTileStatus(agent.type, agent.enabled))"
                     variant="text" size="small" @click="setAgentEnabled(agent.id, false); closeAgentSettings()">停用</v-btn>
-                  <v-btn v-if="connectionsOnly" size="small" variant="text" prepend-icon="mdi-refresh"
-                    :loading="Boolean(agentScanLoading[agent.type])" @click="runAgentTypeScan(agent.type)">刷新连接状态</v-btn>
                   <span v-if="agentSetupError" role="alert" class="text-error text-body-2">{{ agentSetupError }}</span>
                   <v-spacer />
                   <v-btn v-if="pendingPrimaryTarget || store.dirty" size="small" variant="tonal" color="primary" :loading="store.saving" @click="saveAgentSettings">确定</v-btn>
@@ -2337,8 +2400,14 @@ if (!primaryOnly.value) {
               <strong class="message-endpoint-name">{{ target.title }}</strong>
               <v-btn class="connector-settings-button" icon="mdi-cog-outline" variant="text" size="small"
                 :title="translateText('连接配置')" :aria-label="translateText('连接配置') + ' · ' + target.title"
-                @click="openRemoteAgentSettings(target.id)" />
-              <div class="connector-tile-controls">
+                @click="openAgentConnectionSettings(target.id, target.provider)" />
+              <div v-if="connectionsOnly" class="connector-tile-controls role-agent-binding-controls">
+                <v-switch :model-value="target.enabled" :disabled="store.saving" color="primary" density="compact" hide-details
+                  :aria-label="translateText('为此角色启用 Agent') + ' · ' + target.title" @update:model-value="setAgentEnabled(target.id, $event)" />
+                <v-btn size="small" variant="text" :disabled="store.saving" :aria-label="translateText('解绑 Agent') + ' · ' + target.title"
+                  @click="removeAgentBinding(target.id)">{{ translateText('解绑') }}</v-btn>
+              </div>
+              <div v-else class="connector-tile-controls">
               <ConnectorTileStatusControl :status="remoteAgentTileStatus(target)" :preview-status="connectorPreviewStatus(`remote:${target.id}`)" :name="target.title"
                 :disabled="store.saving || lanAgentLoading" @reconnect="reconnectRemoteAgent(target.id)">
                 <v-switch :model-value="target.enabled" :disabled="store.saving" color="primary" density="compact" hide-details
@@ -2346,12 +2415,12 @@ if (!primaryOnly.value) {
               </ConnectorTileStatusControl>
               </div>
             </div>
-            <v-dialog v-if="remoteAgentCardOpened[target.id]" eager scrollable max-width="760" :persistent="store.saving"
+            <v-dialog v-if="!connectionsOnly && remoteAgentCardOpened[target.id]" eager scrollable max-width="760" :persistent="store.saving"
               :model-value="agentSettingsTarget === target.id" @update:model-value="open => { if (!open) closeAgentSettings(); }">
               <v-card rounded="xl">
                 <v-card-title class="d-flex align-center justify-space-between">
                   <div class="text-wrap">
-                    <div>{{ translateText(primaryOnly ? "主控 Agent 配置" : connectionsOnly ? "连接配置" : "配置详情") }}</div>
+                    <div>{{ translateText(primaryOnly ? "主控 Agent 配置" : "配置详情") }}</div>
                     <div class="text-caption text-medium-emphasis">{{ target.title }}</div>
                   </div>
                   <v-btn variant="text" density="comfortable" icon="mdi-close" aria-label="关闭" :disabled="store.saving" @click="closeAgentSettings()" />
@@ -2361,15 +2430,11 @@ if (!primaryOnly.value) {
                   <strong>{{ directoryDiagnosticTitle(diagnostic) }}</strong>：{{ userFacingError({ message: diagnostic.message }) }}
                 </v-alert>
                 <AgentAdapterCardHost v-if="target.provider === 'deviceAgent'" :renderer="agentDefs.find(item => item.type === target.provider)?.renderer" :context="agentCardContext(target.provider, target.id)" />
-                <div v-else-if="connectionsOnly" class="status-row">
-                  <span>连接状态</span>
-                  <b>{{ translateText(target.instance?.connected && target.agent ? '已发现' : '暂不可用') }}</b>
-                </div>
                 <PeerRouteAgentSettings v-else-if="target.ownerDeviceId" :key="`${gateway.id}:${target.id}`" :target="target" :agent="target.agent" :connected="!!target.instance?.connected" @selected="session => updateRemoteSession(target.id, session)" />
                 <InstanceAgentSettings v-else-if="target.instance && target.agent" :key="target.id" :instance="target.instance" :agent="target.agent" @saved="refreshLanAgentNodes" />
                 <v-alert v-else type="warning" variant="tonal">此远端 Agent 暂不可用，配置仍然保留，不会改投本机。请刷新实例列表。</v-alert>
                 <v-btn class="mt-2" size="small" variant="text" prepend-icon="mdi-refresh" :loading="lanAgentLoading" @click="refreshLanAgentNodes">刷新实例列表</v-btn>
-                <PrimaryAgentAdvancedSettings v-if="!connectionsOnly && gateway.primaryAgentTarget === target.id && target.provider !== 'deviceAgent'" :gateway="gateway" :provider="target.provider" :target-title="target.title" :capabilities="agentDefs.find(item => item.type === target.provider)?.manifest.capabilities || {}" :error="codexPlanAssistants.error" :notice="codexPlanAssistants.message" @change="touch">
+                <PrimaryAgentAdvancedSettings v-if="gateway.primaryAgentTarget === target.id && target.provider !== 'deviceAgent'" :gateway="gateway" :provider="target.provider" :target-title="target.title" :capabilities="agentDefs.find(item => item.type === target.provider)?.manifest.capabilities || {}" :error="codexPlanAssistants.error" :notice="codexPlanAssistants.message" @change="touch">
                   <template #plan-actions>
                     <div v-if="gateway.codexPlanAssistantEnabled" class="catalog-param-grid">
                       <v-text-field v-model.number="codexPlanAssistants.count" type="number" :min="1" :max="8" label="协助会话数量" />
@@ -2380,7 +2445,7 @@ if (!primaryOnly.value) {
                 </PrimaryAgentAdvancedSettings>
                 </v-card-text>
                 <v-card-actions>
-                  <v-btn v-if="!primaryOnly" variant="text" size="small" @click="removeRemoteAgent(target.id)">移除此 Agent</v-btn>
+                  <v-btn v-if="!primaryOnly" variant="text" size="small" @click="removeAgentBinding(target.id)">移除此 Agent</v-btn>
                   <v-btn v-if="!primaryOnly && connectorNeedsAction(remoteAgentTileStatus(target))"
                     variant="text" size="small" @click="setAgentEnabled(target.id, false); closeAgentSettings()">停用</v-btn>
                   <span v-if="agentSetupError" role="alert" class="text-error text-body-2">{{ agentSetupError }}</span>
@@ -2403,7 +2468,7 @@ if (!primaryOnly.value) {
           <v-icon color="secondary">mdi-connection</v-icon>
           <div>
             <div>通道检查</div>
-            <div class="section-note">{{ translateText(connectionsOnly ? '检查已启用的消息端和 Agent 连接。' : '检查当前 Route 从消息端经过 Manager 到 Agent 端的完整链路。') }}</div>
+            <div class="section-note">{{ translateText(connectionsOnly ? '检查此角色启用的消息端。Agent 端的状态可在「Agent 服务」查看。' : '检查当前 Route 从消息端经过 Manager 到 Agent 端的完整链路。') }}</div>
           </div>
           <v-spacer />
           <v-btn icon="mdi-close" variant="text" title="关闭" @click="channelCheckDialogOpen = false" />
@@ -2426,7 +2491,7 @@ if (!primaryOnly.value) {
             {{ messageAdapterScan.error }}
           </v-alert>
 
-          <div class="channel-topology" aria-label="消息端到 Agent 端的通道拓扑">
+          <div :class="{ 'channel-topology': !connectionsOnly }" :aria-label="translateText(connectionsOnly ? '消息端检查' : '消息端到 Agent 端的通道拓扑')">
             <section class="channel-topology-column channel-topology-messages">
               <div class="channel-topology-heading">
                 <v-icon size="18">mdi-message-processing-outline</v-icon>
@@ -2462,9 +2527,9 @@ if (!primaryOnly.value) {
               </div>
             </section>
 
-            <div class="channel-topology-bridge" aria-hidden="true" />
+            <div v-if="!connectionsOnly" class="channel-topology-bridge" aria-hidden="true" />
 
-            <section class="channel-topology-manager">
+            <section v-if="!connectionsOnly" class="channel-topology-manager">
               <div class="channel-topology-heading channel-topology-heading-center">
                 <v-icon size="18">mdi-routes</v-icon>
                 <span>分诊与路由</span>
@@ -2477,9 +2542,9 @@ if (!primaryOnly.value) {
               </div>
             </section>
 
-            <div class="channel-topology-bridge" aria-hidden="true" />
+            <div v-if="!connectionsOnly" class="channel-topology-bridge" aria-hidden="true" />
 
-            <section class="channel-topology-column channel-topology-agents">
+            <section v-if="!connectionsOnly" class="channel-topology-column channel-topology-agents">
               <div class="channel-topology-heading">
                 <v-icon size="18">mdi-robot-outline</v-icon>
                 <span>Agent 端</span>
@@ -2696,6 +2761,13 @@ if (!primaryOnly.value) {
 .connector-tile-controls {
   grid-area: controls;
   justify-self: start;
+}
+
+.role-agent-binding-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
 }
 
 .connector-settings-button {

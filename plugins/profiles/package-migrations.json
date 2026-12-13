@@ -655,9 +655,10 @@
         "0.1.172",
         "0.1.173",
         "0.1.174",
-        "0.1.175"
+        "0.1.175",
+        "0.1.176"
       ],
-      "toVersion": "0.1.176"
+      "toVersion": "0.1.177"
     },
     {
       "packageId": "io.rabiroute.manager.desktop",
@@ -670,9 +671,10 @@
         "0.1.6",
         "0.1.8",
         "1.0.0",
-        "0.1.9"
+        "0.1.9",
+        "0.1.10"
       ],
-      "toVersion": "0.1.10"
+      "toVersion": "0.1.11"
     },
     {
       "packageId": "io.rabiroute.manager.desktop-pet",
@@ -786,9 +788,11 @@
         "0.1.40",
         "0.1.41",
         "0.1.42",
-        "0.1.43"
+        "0.1.43",
+        "0.1.44",
+        "0.1.45"
       ],
-      "toVersion": "0.1.44"
+      "toVersion": "0.1.46"
     },
     {
       "packageId": "io.rabiroute.manager.message-processing-automation",
@@ -966,9 +970,11 @@
         "0.1.144",
         "0.1.145",
         "0.1.146",
-        "0.1.147"
+        "0.1.147",
+        "0.1.148",
+        "0.1.149"
       ],
-      "toVersion": "0.1.148"
+      "toVersion": "0.1.150"
     },
     {
       "packageId": "io.rabiroute.manager.plan-feedback-delivery",
@@ -1140,9 +1146,14 @@
         "1.1.92",
         "1.1.93",
         "1.1.96",
-        "1.1.97"
+        "1.1.97",
+        "1.1.98",
+        "1.1.99",
+        "1.1.100",
+        "1.1.101",
+        "1.1.102"
       ],
-      "toVersion": "1.1.102"
+      "toVersion": "1.1.103"
     },
     {
       "packageId": "io.rabiroute.manager.speech",
@@ -1169,9 +1180,10 @@
         "0.1.20",
         "0.1.21",
         "0.1.22",
-        "0.1.23"
+        "0.1.23",
+        "0.1.24"
       ],
-      "toVersion": "0.1.24"
+      "toVersion": "0.1.25"
     },
     {
       "packageId": "io.rabiroute.manager.video",

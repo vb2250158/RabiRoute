@@ -5,6 +5,7 @@ import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 import { pluginCatalogStore } from "../../../../../ribiwebgui/src/pluginCatalogStore";
 import { isWebPageRouteActive, onTrustedWebPageRegistrationChange, registeredWebPages, retainMountedTrustedWebPage } from "../../../../../ribiwebgui/src/pluginPages";
 import AgentAdapterCapabilitiesDialog from "../components/AgentAdapterCapabilitiesDialog.vue";
+import AgentEndDirectory from "../components/AgentEndDirectory.vue";
 import PersonaAgentSessions from "../components/PersonaAgentSessions.vue";
 import { providePersonaService } from "../persona/personaServiceClient";
 
@@ -27,10 +28,16 @@ const usageView = computed(() => {
     return defineAsyncComponent(page.loader);
   }
 });
-const tab = computed(() => route.query.tab === "usage" ? "usage" : "sessions");
+const tab = computed(() => {
+  const value = route.query.tab;
+  return value === "usage" || value === "agents" ? value : "sessions";
+});
 function selectTab(value: unknown) {
-  if (value !== "sessions" && value !== "usage") return;
-  void router.replace({ query: { ...route.query, tab: value === "usage" ? value : undefined } });
+  if ((value !== "sessions" && value !== "usage" && value !== "agents") || value === tab.value) return;
+  void router.replace({ query: { ...route.query, tab: value === "sessions" ? undefined : value, agent: undefined } });
+}
+function selectAgent(agent: string | undefined) {
+  if (tab.value === "agents") void router.replace({ query: { ...route.query, agent } });
 }
 watch([tab, usageView], ([active, view], _, onCleanup) => {
   if (active === "usage" && view) onCleanup(retainMountedTrustedWebPage(usageRouteId));
@@ -43,6 +50,7 @@ watch([tab, usageView], ([active, view], _, onCleanup) => {
       <v-tabs :model-value="tab" color="primary" show-arrows :aria-label="t('Agent服务')" @update:model-value="selectTab">
         <v-tab id="agent-services-tab-sessions" value="sessions" aria-controls="agent-services-panel-sessions">{{ t('Agent 会话') }}</v-tab>
         <v-tab id="agent-services-tab-usage" value="usage" aria-controls="agent-services-panel-usage">{{ t('用量统计') }}</v-tab>
+        <v-tab id="agent-services-tab-agents" value="agents" aria-controls="agent-services-panel-agents">{{ t('Agent端列表') }}</v-tab>
       </v-tabs>
       <AgentAdapterCapabilitiesDialog v-if="tab === 'sessions'" />
     </div>
@@ -50,10 +58,13 @@ watch([tab, usageView], ([active, view], _, onCleanup) => {
       <PersonaAgentSessions v-if="roleId" :role-id="roleId" :active="true" />
       <v-alert v-else type="info" variant="tonal">{{ t('请选择或新建角色。') }}</v-alert>
     </section>
-    <section v-else id="agent-services-panel-usage" class="agent-services-panel" role="tabpanel" aria-labelledby="agent-services-tab-usage">
+    <section v-else-if="tab === 'usage'" id="agent-services-panel-usage" class="agent-services-panel" role="tabpanel" aria-labelledby="agent-services-tab-usage">
       <component :is="usageView" v-if="usageView" embedded />
       <v-progress-linear v-else-if="pluginCatalogStore.status.value === 'loading'" indeterminate color="primary" />
       <v-alert v-else type="info" variant="tonal">{{ t('用量统计暂不可用。') }}</v-alert>
+    </section>
+    <section v-else id="agent-services-panel-agents" class="agent-services-panel" role="tabpanel" aria-labelledby="agent-services-tab-agents">
+      <AgentEndDirectory :selected-agent="typeof route.query.agent === 'string' ? route.query.agent : undefined" @select-agent="selectAgent" />
     </section>
   </div>
 </template>

@@ -1,5 +1,9 @@
 # Voice assistant
 
+[中文](README.md)
+
+Codex subscription search, text generation and quota checks prefer the account proxy. Without one, they respect `NO_PROXY` and `HTTPS_PROXY` / `HTTP_PROXY`. Windows processes that lack proxy variables also check the current user's `HTTPS_PROXY`. Search requires a complete answer and sources.
+
 For a full repository build, run `npm ci` at the root, then `npm run build`. This repository is not an npm workspace: root dev dependencies and the root lockfile supply React and React DOM for Web compilation, alongside Vue/Vite, at the versions declared by this plugin. Its own dependencies still describe the standalone package. Existing local `node_modules` do not replace clean root-lockfile validation.
 
 Recognition diagnostics use the packaged Microsoft MIT-licensed Mandarin question “今天天气怎么样？” (What is the weather like today?). No system voice, PowerShell, Azure SDK or runtime download is required. The [diagnostic resources](../../../apps/desktop-assistant/assets/diagnostics/README_en.md) record the source, fixed hash and complete license, also shipped in the plugin’s `diagnostic-assets`. The selected ASR must support Mandarin. A sample failure still permits independent model and playback checks and leaves the voice chain untested. Normal microphone recognition does not depend on this sample.

@@ -1350,7 +1350,16 @@ class SystemSelectionController(QObject):
             model = resolve_selection_speech_model(settings, self._manager.speech_models(target))
             if not model:
                 return SpeechActionResult(ok=False, message="没有可用的 TTS 模型。")
-            return self._manager.synthesize_speech(selected.text, model, target)
+            return self._manager.synthesize_speech(
+                selected.text,
+                model,
+                target,
+                voice=settings.voice or "default",
+                speed=settings.speed if settings.speed is not None else 1,
+                language=settings.language or None,
+                instructions=settings.instructions or None,
+                emotion=settings.emotion,
+            )
 
         def completed(task: QtAsyncTask, result: SpeechActionResult) -> None:
             if self._action_task is task:

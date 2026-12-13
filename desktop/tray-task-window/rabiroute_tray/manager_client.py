@@ -67,6 +67,11 @@ class SelectionSpeechSettings:
     model: str = ""
     read_aloud_enabled: bool = True
     compute_device_id: str | None = None
+    voice: str = ""
+    speed: float | None = None
+    language: str = ""
+    instructions: str = ""
+    emotion: str = ""
 
 
 @dataclass(frozen=True)
@@ -509,12 +514,18 @@ class ManagerClient:
         data = payload.get("data")
         row = data if isinstance(data, dict) else {}
         device_id = row.get("computeDeviceId")
+        speed = row.get("speed")
         return SelectionSpeechSettings(
             enabled=row.get("enabled") is True,
             advanced=row.get("advanced") is True,
             model=str(row.get("model") or "").strip()[:200],
             read_aloud_enabled=row.get("readAloudEnabled", True) is True,
             compute_device_id=device_id.strip()[:200] if isinstance(device_id, str) else None,
+            voice=str(row.get("voice") or "").strip()[:200],
+            speed=float(speed) if isinstance(speed, (int, float)) and not isinstance(speed, bool) else None,
+            language=str(row.get("language") or "").strip()[:40],
+            instructions=str(row.get("instructions") or "").strip()[:2000],
+            emotion=str(row.get("emotion") or "").strip()[:40],
         )
 
     def desktop_plugin_catalog(self) -> DesktopPluginCatalog:
@@ -604,19 +615,35 @@ class ManagerClient:
         rows = data.get("models") if isinstance(data, dict) else []
         return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
 
-    def synthesize_speech(self, text: str, model: str, compute_device_id: str | None = None) -> SpeechActionResult:
+    def synthesize_speech(
+        self,
+        text: str,
+        model: str,
+        compute_device_id: str | None = None,
+        *,
+        voice: str = "default",
+        speed: float = 1.0,
+        language: str | None = None,
+        instructions: str | None = None,
+        emotion: str = "",
+    ) -> SpeechActionResult:
         try:
             query = "" if compute_device_id is None else f"?computeDeviceId={quote(compute_device_id, safe='')}"
+            instruction_parts = []
+            if emotion:
+                instruction_parts.append(f"整段语音以{emotion}为整体情绪基调。")
+            if instructions:
+                instruction_parts.append(instructions)
             self._post_binary(
                 "/api/speech/tts" + query,
                 {
                     "model": model,
                     "input": text,
-                    "voice": "default",
+                    "voice": voice or "default",
                     "responseFormat": "wav",
-                    "speed": 1,
-                    "language": None,
-                    "instructions": None,
+                    "speed": speed if isinstance(speed, (int, float)) and not isinstance(speed, bool) else 1,
+                    "language": language or None,
+                    "instructions": "".join(instruction_parts) or None,
                     "sampleRate": None,
                     "play": True,
                     "sessionId": None,
