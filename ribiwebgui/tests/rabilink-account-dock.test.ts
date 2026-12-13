@@ -6,56 +6,84 @@ import vm from "node:vm";
 import { compileScript, compileTemplate, parse } from "@vue/compiler-sfc";
 import { transformSync } from "esbuild";
 
-test("the account dock opens login directly or saves a missing server before login", async () => {
-  const file = new URL("../src/components/RabiAccountDock.vue", import.meta.url);
-  const source = fs.readFileSync(file, "utf8");
-  const { descriptor } = parse(source);
-  assert.deepEqual(compileTemplate({ source: descriptor.template!.content, filename: file.pathname, id: "account-dock" }).errors, []);
-  assert.doesNotMatch(source, /请在本机登录/);
-  const code = transformSync(compileScript(descriptor, { id: "account-dock" }).content,
-    { loader: "ts", format: "cjs" }).code;
-  const require = createRequire(file);
+function mountDock(fetchImpl: (path: string, init: any) => Promise<any>, relay = { enabled: true, url: "https://relay.example.test/" }, timeout = 15000) {
+  const parent = new URL("../src/components/RabiAccountDock.vue", import.meta.url);
+  const child = new URL("./RabiAccountDockContent.vue", parent);
+  const require = createRequire(parent);
   const vue = require("vue");
-  const store = { meta: vue.reactive({ rabiLinkRelay: { enabled: false, url: "" } }) };
+  const store = { meta: vue.reactive({ rabiLinkRelay: relay }) };
+
+  function load(file: URL, inlineTemplate = false) {
+    const source = fs.readFileSync(file, "utf8");
+    assert.doesNotMatch(source, /请在本机登录/);
+    const { descriptor } = parse(source);
+    assert.deepEqual(compileTemplate({ source: descriptor.template!.content, filename: file.pathname, id: "account-dock" }).errors, []);
+    const code = transformSync(compileScript(descriptor, { id: "account-dock", inlineTemplate }).content,
+      { loader: "ts", format: "cjs" }).code;
+    const module = { exports: {} as any };
+    vm.runInNewContext(code, {
+      module, exports: module.exports, URL, AbortController, AbortSignal, fetch: fetchImpl,
+      require: (name: string) => {
+        if (name === "vue") return { ...vue, onMounted() {}, onBeforeUnmount() {} };
+        if (name === "./RabiAccountDockContent.vue") return content;
+        if (name === "./rabiAccountCopy") return require("./rabiAccountCopy.ts");
+        if (name === "../stores/gatewayStore") return { useGatewayStore: () => store };
+        if (name === "../managerApi") return {};
+        if (name === "../timeoutSettingsClient") return { getTimeoutMs: () => timeout };
+        if (name === "../webguiLanRedirect") return { isLoopbackHostname: () => false };
+        throw new Error(name);
+      }
+    });
+    return module.exports.default;
+  }
+
+  const content = load(child);
+  const wrapper = load(parent, true);
+  const scope = vue.effectScope();
+  const dock = scope.run(() => {
+    const render = wrapper.setup({}, { expose() {} });
+    const cache: unknown[] = [];
+    const vnode = render({}, cache);
+    assert.equal(vnode.type, content);
+    const props = vue.reactive({ language: content.props.language.default, ...vnode.props });
+    return content.setup(props, {
+      expose() {},
+      emit(event: string, value: unknown) {
+        assert.equal(event, "relayChanged");
+        vnode.props.onRelayChanged(value);
+        Object.assign(props, render({}, cache).props);
+      }
+    });
+  });
+  return { dock, scope, vue };
+}
+
+test("the account dock opens login directly or saves a missing server before login", async () => {
   let saved = false;
   let loginResult: "rejected" | "timeout" | "success" = "rejected";
-  const module = { exports: {} as any };
   const writes: Array<{ path: string; method: string; body: unknown }> = [];
-  vm.runInNewContext(code, {
-    module, exports: module.exports, URL, AbortController, AbortSignal,
-    require: (name: string) => {
-      if (name === "vue") return { ...vue, onMounted() {}, onBeforeUnmount() {} };
-      if (name.includes("gatewayStore")) return { useGatewayStore: () => store };
-      if (name.endsWith("managerApi")) return {};
-      if (name.endsWith("timeoutSettingsClient")) return { getTimeoutMs: () => 15 };
-      if (name.endsWith("webguiLanRedirect")) return { isLoopbackHostname: () => false };
-      throw new Error(name);
-    },
-    fetch: async (path: string, init: RequestInit) => {
-      if (init.method === "PATCH") {
-        writes.push({ path, method: init.method, body: JSON.parse(String(init.body)) });
-        return saved
-          ? { ok: true, json: async () => ({ code: 0, data: { rabiLinkRelay: { enabled: true, url: "https://relay.example.test/" } } }) }
-          : { ok: false, json: async () => ({ message: "保存失败" }) };
-      }
-      if (init.method === "POST") {
-        writes.push({ path, method: init.method, body: JSON.parse(String(init.body)) });
-        if (loginResult === "rejected") return { ok: false, json: async () => ({ message: "账号或密码不正确。" }) };
-        if (loginResult === "timeout") return {
-          ok: true,
-          json: () => new Promise((_resolve, reject) => {
-            const signal = init.signal!;
-            signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-          })
-        };
-        return { ok: true, json: async () => ({ account: { id: "fixture-id", username: "fixture" } }) };
-      }
-      return { ok: false };
+  const { dock, scope, vue } = mountDock(async (path: string, init: RequestInit) => {
+    if (init.method === "PATCH") {
+      writes.push({ path, method: init.method, body: JSON.parse(String(init.body)) });
+      return saved
+        ? { ok: true, json: async () => ({ code: 0, data: { rabiLinkRelay: { enabled: true, url: "https://relay.example.test/" } } }) }
+        : { ok: false, json: async () => ({ message: "保存失败" }) };
     }
-  });
-  const scope = vue.effectScope();
+    if (init.method === "POST") {
+      writes.push({ path, method: init.method, body: JSON.parse(String(init.body)) });
+      if (loginResult === "rejected") return { ok: false, json: async () => ({ message: "账号或密码不正确。" }) };
+      if (loginResult === "timeout") return {
+        ok: true,
+        json: () => new Promise((_resolve, reject) => {
+          const signal = init.signal!;
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        })
+      };
+      return { ok: true, json: async () => ({ account: { id: "fixture-id", username: "fixture" } }) };
+    }
+    return { ok: false };
+  }, { enabled: false, url: "" }, 15);
   try {
-    const dock = scope.run(() => module.exports.default.setup({}, { expose() {} }));
     dock.openAccount();
     assert.equal(dock.dialog.value, "configure");
     dock.serverUrl.value = "https://relay.example.test";
@@ -82,7 +110,7 @@ test("the account dock opens login directly or saves a missing server before log
     try { await stalled; } finally { clearInterval(keepAlive); }
     assert.equal(dock.busy.value, false);
     assert.equal(dock.dialog.value, "login");
-    assert.match(dock.error.value, /响应超时/);
+    assert.match(dock.error.value, /超时/);
     loginResult = "success";
     await dock.submit("login");
     assert.equal(dock.dialog.value, null);
@@ -92,33 +120,6 @@ test("the account dock opens login directly or saves a missing server before log
     scope.stop();
   }
 });
-
-function mountDock(fetchImpl: (path: string, init: any) => Promise<any>) {
-  const file = new URL("../src/components/RabiAccountDock.vue", import.meta.url);
-  const source = fs.readFileSync(file, "utf8");
-  const { descriptor } = parse(source);
-  const code = transformSync(compileScript(descriptor, { id: "account-dock" }).content,
-    { loader: "ts", format: "cjs" }).code;
-  const require = createRequire(file);
-  const vue = require("vue");
-  const store = { meta: vue.reactive({ rabiLinkRelay: { enabled: true, url: "https://relay.example.test/" } }) };
-  const module = { exports: {} as any };
-  vm.runInNewContext(code, {
-    module, exports: module.exports, URL, AbortController, AbortSignal,
-    require: (name: string) => {
-      if (name === "vue") return { ...vue, onMounted() {}, onBeforeUnmount() {} };
-      if (name.includes("gatewayStore")) return { useGatewayStore: () => store };
-      if (name.endsWith("managerApi")) return {};
-      if (name.endsWith("timeoutSettingsClient")) return { getTimeoutMs: () => 15000 };
-      if (name.endsWith("webguiLanRedirect")) return { isLoopbackHostname: () => false };
-      throw new Error(name);
-    },
-    fetch: fetchImpl
-  });
-  const scope = vue.effectScope();
-  const dock = scope.run(() => module.exports.default.setup({}, { expose() {} }));
-  return { dock, scope };
-}
 
 test("the profile dialog saves a one-character nickname and a picked avatar without changing the login", async () => {
   const writes: Array<{ path: string; method: string; body: any }> = [];

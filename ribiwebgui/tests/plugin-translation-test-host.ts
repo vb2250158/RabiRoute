@@ -8,8 +8,10 @@ export async function registerSourcePluginTranslations(): Promise<() => void> {
   for (const directory of fs.readdirSync(root)) {
     const entry = new URL(`${directory}/web/translations.ts`, root);
     if (!fs.existsSync(entry)) continue;
-    const { pluginTranslations } = await import(entry.href);
-    disposers.push(registerPluginTranslations(directory, pluginTranslations));
+    const source = await import(entry.href);
+    const catalog = source.pluginTranslations ?? source.translations;
+    if (!catalog) throw new Error(`Missing Web translation catalog export for ${directory}`);
+    disposers.push(registerPluginTranslations(directory, catalog));
   }
   return () => { for (const dispose of disposers.reverse()) dispose(); };
 }
