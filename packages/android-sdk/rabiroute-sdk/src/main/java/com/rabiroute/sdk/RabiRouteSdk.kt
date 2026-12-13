@@ -603,10 +603,20 @@ class RabiRouteSdk @JvmOverloads constructor(
     }
 
     /** Exchange the current Relay connection for a WebView session scoped to this computer. */
-    fun openMobileSettingsSession(relayBaseUrl: String, token: String, targetDeviceId: String): JSONObject =
-        requestJson("${relayBaseUrl.trimEnd('/')}/api/rabilink/mobile/web-session", "POST",
-            JSONObject().put("targetDeviceId", targetDeviceId).toString(), mapOf("X-RabiLink-Token" to token),
-            maxResponseBytes = 4096).getJSONObject("data")
+    @JvmOverloads
+    fun openMobileSettingsSession(relayBaseUrl: String, token: String, targetDeviceId: String,
+                                  targetDeviceGuid: String? = null): JSONObject {
+        require(targetDeviceGuid == null || targetDeviceGuid.isNotBlank())
+        val payload = JSONObject().put("targetDeviceId", targetDeviceId).put("targetDeviceGuid", targetDeviceGuid)
+        val session = requestJson("${relayBaseUrl.trimEnd('/')}/api/rabilink/mobile/web-session", "POST",
+            payload.toString(), mapOf("X-RabiLink-Token" to token), maxResponseBytes = 4096).getJSONObject("data")
+        if (targetDeviceGuid != null) {
+            check(session.opt("targetDeviceId") == targetDeviceId && session.opt("targetDeviceGuid") == targetDeviceGuid) {
+                "The Relay did not confirm the selected device. Refresh the device list or update the Relay."
+            }
+        }
+        return session
+    }
 
     /** Authenticated connection roster only; profiles and personas are PC-owned. */
     fun getDeviceConnections(relayBaseUrl: String, token: String): JSONObject {

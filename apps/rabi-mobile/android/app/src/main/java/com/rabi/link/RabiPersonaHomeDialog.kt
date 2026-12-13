@@ -28,6 +28,7 @@ internal enum class RabiPersonaPage(val label: String, val tab: String?, vararg 
     SKILLS("技能", "skills"),
     SHORTCUTS("快捷操作", "shortcuts"),
     AUTOMATION("自动化", "automation"),
+    AGENT_SERVICES("Agent 服务", null),
 }
 
 internal class RabiPersonaHomeDialog(

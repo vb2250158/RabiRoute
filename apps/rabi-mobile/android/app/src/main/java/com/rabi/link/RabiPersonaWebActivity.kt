@@ -5,7 +5,6 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.view.Gravity
 import android.view.MotionEvent
@@ -41,7 +40,8 @@ internal class RabiPersonaWebTarget(
     val root: Uri = origin.buildUpon().encodedPath(path).build()
     val roleSettings = "/roles/${Uri.encode(roleId)}/config"
     val settings: Uri = root.buildUpon()
-        .encodedFragment(roleSettings + (page.tab?.let { "?tab=$it" } ?: "")).build()
+        .encodedFragment(if (page == RabiPersonaPage.AGENT_SERVICES) "/roles/agent-sessions?source="
+            else roleSettings + (page.tab?.let { "?tab=$it" } ?: "")).build()
 
     fun includes(url: Uri): Boolean = url.scheme == origin.scheme && url.host.equals(origin.host, ignoreCase = true) &&
         url.userInfo == null && effectivePort(url) == effectivePort(origin) && url.encodedPath?.startsWith(path) == true &&
@@ -49,6 +49,11 @@ internal class RabiPersonaWebTarget(
 
     fun isRoleSettings(url: Uri): Boolean = includes(url) && url.encodedPath == path &&
         url.encodedFragment?.substringBefore('?') == roleSettings
+
+    fun allowsFileSelection(url: Uri): Boolean = if (page == RabiPersonaPage.AGENT_SERVICES) {
+        includes(url) && url.encodedPath == path &&
+            url.encodedFragment?.substringBefore('?')?.matches(Regex("/roles/[^/]+/agent-sessions")) == true
+    } else isRoleSettings(url)
 
     private fun effectivePort(url: Uri): Int = if (url.port != -1) url.port else if (url.scheme == "https") 443 else 80
 
@@ -69,6 +74,8 @@ class RabiPersonaWebActivity : Activity() {
     private lateinit var relay: RabiLinkRelayConfig
     private lateinit var origin: Uri
     private lateinit var workerId: String
+    private var workerGuid: String? = null
+    private lateinit var accountId: String
     private lateinit var roleId: String
     private lateinit var page: RabiPersonaPage
     @Volatile private var target: RabiPersonaWebTarget? = null
@@ -82,13 +89,15 @@ class RabiPersonaWebActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         relay = RabiLinkRelaySettings.load(this)
+        accountId = RabiLinkRelaySettings.accountId(this)
         val base = RabiPersonaWebTarget.relayOrigin(intent.getStringExtra("origin").orEmpty())
         workerId = intent.getStringExtra("worker").orEmpty()
+        workerGuid = intent.getStringExtra("workerGuid")
         roleId = intent.getStringExtra("role").orEmpty()
         page = RabiPersonaPage.entries.find { it.name == intent.getStringExtra("page") } ?: RabiPersonaPage.PROFILE
         if (base == null || !relay.configured || base != RabiPersonaWebTarget.relayOrigin(relay.baseUrl) ||
-            workerId.isBlank() || roleId.isBlank() || !MessageDigest.isEqual(
-                connectionProof(relay), intent.getByteArrayExtra("connection") ?: ByteArray(0))) {
+            workerId.isBlank() || (if (page == RabiPersonaPage.AGENT_SERVICES) workerGuid.isNullOrBlank() else roleId.isBlank()) ||
+            !MessageDigest.isEqual(connectionProof(relay, accountId), intent.getByteArrayExtra("connection") ?: ByteArray(0))) {
             finish()
             return
         }
@@ -123,7 +132,10 @@ class RabiPersonaWebActivity : Activity() {
             addView(LinearLayout(this@RabiPersonaWebActivity).apply {
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(8), 0, dp(8), 0)
-                addView(RabiMobileUi.iconAction(this@RabiPersonaWebActivity, R.drawable.ic_ui_back, "返回角色配置") { goBack() },
+                addView(RabiMobileUi.iconAction(this@RabiPersonaWebActivity, R.drawable.ic_ui_back,
+                    if (page == RabiPersonaPage.AGENT_SERVICES) "返回电脑列表" else "返回角色配置") {
+                    if (page == RabiPersonaPage.AGENT_SERVICES) finish() else goBack()
+                },
                     LinearLayout.LayoutParams(dp(48), dp(48)))
                 addView(RabiMobileUi.title(this@RabiPersonaWebActivity, page.label, 17f).apply {
                     maxLines = 1
@@ -140,7 +152,7 @@ class RabiPersonaWebActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        if (::browser.isInitialized && RabiLinkRelaySettings.load(this) != relay) finish()
+        if (::browser.isInitialized && !currentConnection()) finish()
     }
 
     private fun client() = object : WebViewClient() {
@@ -165,7 +177,10 @@ class RabiPersonaWebActivity : Activity() {
         }
 
         override fun onPageFinished(view: WebView, url: String) {
-            if (target?.includes(Uri.parse(url)) == true) progress.visibility = View.INVISIBLE
+            val current = target ?: return
+            if (!current.includes(Uri.parse(url))) return
+            progress.visibility = View.INVISIBLE
+            applyRequestedSection(current)
         }
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
@@ -178,14 +193,14 @@ class RabiPersonaWebActivity : Activity() {
                     it.key.equals("x-rabilink-mobile-session", ignoreCase = true) && it.value == "expired"
                 } == true) {
                 closeSession()
-                showLoadError("本次角色配置会话已结束，可用手机当前连接重新打开。")
+                showLoadError("本次会话已结束，可用手机当前连接重新打开。")
             } else if (request.isForMainFrame && response.statusCode >= 400) showLoadError()
         }
     }
 
     private fun openSettings() {
         if (opening) return
-        if (RabiLinkRelaySettings.load(this) != relay) {
+        if (!currentConnection()) {
             finish()
             return
         }
@@ -198,7 +213,7 @@ class RabiPersonaWebActivity : Activity() {
         progress.visibility = View.VISIBLE
         thread(name = "mobile-settings-session") {
             val result = runCatching {
-                val session = RabiRouteSdk().openMobileSettingsSession(origin.toString(), relay.token, workerId)
+                val session = RabiRouteSdk().openMobileSettingsSession(origin.toString(), relay.token, workerId, workerGuid)
                 val path = session.getString("path")
                 val secret = session.getString("secret")
                 require(Regex("/mobile-settings/[A-Za-z0-9_-]{22}/").matches(path) &&
@@ -207,28 +222,31 @@ class RabiPersonaWebActivity : Activity() {
             }
             runOnUiThread {
                 if (isDestroyed || isFinishing) return@runOnUiThread
-                if (RabiLinkRelaySettings.load(this) != relay) {
+                if (!currentConnection()) {
                     finish()
                     return@runOnUiThread
                 }
                 result.fold({ (next, secret) ->
                     target = next
                     CookieManager.getInstance().setCookie(next.root.toString(), cookie(next, secret)) { accepted ->
+                        if (target !== next || isDestroyed || isFinishing || !currentConnection()) {
+                            CookieManager.getInstance().setCookie(next.root.toString(), cookie(next, "", "; Max-Age=0"))
+                            if (!isDestroyed && !isFinishing && !currentConnection()) finish()
+                            return@setCookie
+                        }
                         opening = false
-                        if (!isDestroyed && !isFinishing) {
-                            if (!accepted) showLoadError()
-                            else {
-                                browser.visibility = View.VISIBLE
-                                browser.loadUrl(next.settings.toString())
-                                applyRequestedSection(next)
-                            }
+                        if (!accepted) showLoadError()
+                        else {
+                            browser.visibility = View.VISIBLE
+                            browser.loadUrl(next.settings.toString())
                         }
                     }
                 }, { error ->
                     opening = false
                     showLoadError(when ((error as? RabiHttpException)?.statusCode) {
                         401 -> "当前手机连接无法验证，请检查应用连接后重试。"
-                        404 -> "角色所在的电脑暂时不可用，请检查电脑连接。"
+                        404 -> "所选电脑暂时不可用，请检查电脑连接。"
+                        409 -> "所选电脑已变化，请返回电脑列表刷新后重试。"
                         else -> LOAD_ERROR
                     })
                 })
@@ -242,8 +260,11 @@ class RabiPersonaWebActivity : Activity() {
         CookieManager.getInstance().setCookie(current.root.toString(), cookie(current, "", "; Max-Age=0"), null)
     }
 
+    private fun currentConnection() = RabiLinkRelaySettings.load(this) == relay &&
+        RabiLinkRelaySettings.accountId(this) == accountId
+
     private fun applyRequestedSection(current: RabiPersonaWebTarget) {
-        if (page == RabiPersonaPage.PROFILE) return
+        if (page == RabiPersonaPage.PROFILE || page == RabiPersonaPage.AGENT_SERVICES || userInteractedWithPage) return
         val select = when {
             page == RabiPersonaPage.PRIMARY_AGENT -> """
                 const labels = ['主控 Agent', 'Primary Agent', 'メイン Agent'];
@@ -264,42 +285,58 @@ class RabiPersonaWebActivity : Activity() {
                     .find(element => labels.includes(element.textContent.trim().toLowerCase()));
                 if (!tab || tab.disabled || tab.getAttribute('aria-disabled') === 'true') return false;
                 if (tab.getAttribute('aria-selected') === 'true') return true;
-                tab.click();
+                if (lastTab !== tab) {
+                    lastTab = tab;
+                    tab.click();
+                }
                 return false;
             """.trimIndent()
         }
         val script = """
             (() => {
                 const expected = ${JSONObject.quote("#" + current.roleSettings)};
-                if (location.hash.split('?')[0] !== expected) return false;
-                $select
+                if (window.rabiMobileSectionObserver === expected) return;
+                window.rabiMobileSectionObserver = expected;
+                let lastTab = null;
+                let updatePending = false;
+                let stopped = false;
+                function apply() {
+                    if (location.hash.split('?')[0] !== expected) return false;
+                    $select
+                }
+                function onChange() {
+                    if (stopped || updatePending) return;
+                    updatePending = true;
+                    requestAnimationFrame(() => {
+                        updatePending = false;
+                        if (!stopped && apply()) stop();
+                    });
+                }
+                function stop() {
+                    stopped = true;
+                    observer.disconnect();
+                    clearTimeout(deadline);
+                    window.removeEventListener('hashchange', onChange);
+                    window.removeEventListener('pointerdown', stop, true);
+                    window.removeEventListener('keydown', stop, true);
+                }
+                const observer = new MutationObserver(onChange);
+                const deadline = setTimeout(stop, 75000);
+                observer.observe(document.documentElement, {
+                    childList: true, subtree: true, attributes: true,
+                    attributeFilter: ['aria-selected', 'aria-disabled', 'disabled'],
+                });
+                window.addEventListener('hashchange', onChange);
+                window.addEventListener('pointerdown', stop, true);
+                window.addEventListener('keydown', stop, true);
+                onChange();
             })()
         """.trimIndent()
-        // The first document can finish before the shell registers the role route and its tabs.
-        val deadline = SystemClock.elapsedRealtime() + 75000
-        var selectedAt = 0L
-        fun check() {
-            if (target !== current || userInteractedWithPage || isFinishing || isDestroyed ||
-                SystemClock.elapsedRealtime() >= deadline) return
-            if (!current.isRoleSettings(Uri.parse(browser.url.orEmpty()))) {
-                browser.postDelayed(::check, 500)
-                return
-            }
-            browser.evaluateJavascript(script) { applied ->
-                val now = SystemClock.elapsedRealtime()
-                if (applied != "true") selectedAt = 0L
-                else {
-                    if (page == RabiPersonaPage.PRIMARY_AGENT) return@evaluateJavascript
-                    if (selectedAt == 0L) selectedAt = now
-                    if (now - selectedAt >= 1500) return@evaluateJavascript
-                }
-                browser.postDelayed(::check, 500)
-            }
-        }
-        browser.postDelayed(::check, 500)
+        browser.evaluateJavascript(script, null)
     }
 
-    private fun showLoadError(text: String = LOAD_ERROR) {
+    private fun showLoadError(text: String = if (page == RabiPersonaPage.AGENT_SERVICES)
+        "暂时无法加载 Agent 服务，请检查所选电脑的连接。" else LOAD_ERROR) {
         progress.visibility = View.INVISIBLE
         browser.visibility = View.INVISIBLE
         setMessage(text)
@@ -313,7 +350,7 @@ class RabiPersonaWebActivity : Activity() {
 
     private fun fileChooser() = object : WebChromeClient() {
         override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
-            if (target?.isRoleSettings(Uri.parse(view.url.orEmpty())) != true ||
+            if (target?.allowsFileSelection(Uri.parse(view.url.orEmpty())) != true ||
                 params.mode !in listOf(FileChooserParams.MODE_OPEN, FileChooserParams.MODE_OPEN_MULTIPLE)) return false
             pendingFile?.onReceiveValue(null)
             pendingFile = callback
@@ -341,7 +378,7 @@ class RabiPersonaWebActivity : Activity() {
         val callback = pendingFile ?: return
         pendingFile = null
         val items = WebChromeClient.FileChooserParams.parseResult(resultCode, data)
-        val selected = items?.takeIf { target?.isRoleSettings(Uri.parse(browser.url.orEmpty())) == true &&
+        val selected = items?.takeIf { target?.allowsFileSelection(Uri.parse(browser.url.orEmpty())) == true &&
             it.all { uri -> DocumentsContract.isDocumentUri(this, uri) } }
         callback.onReceiveValue(selected)
     }
@@ -376,15 +413,16 @@ class RabiPersonaWebActivity : Activity() {
         private fun cookie(target: RabiPersonaWebTarget, value: String, expiry: String = "") =
             "__Secure-rabilink_mobile_settings=$value; Path=${target.path}; HttpOnly; Secure; SameSite=Strict$expiry"
 
-        private fun connectionProof(relay: RabiLinkRelayConfig): ByteArray =
-            MessageDigest.getInstance("SHA-256").digest(relay.token.toByteArray(Charsets.UTF_8))
+        private fun connectionProof(relay: RabiLinkRelayConfig, accountId: String): ByteArray =
+            MessageDigest.getInstance("SHA-256").digest("${relay.token}\u0000$accountId".toByteArray(Charsets.UTF_8))
 
         internal fun open(activity: Activity, origin: Uri, relay: RabiLinkRelayConfig, workerId: String,
-            roleId: String, page: RabiPersonaPage, requestCode: Int) {
+            roleId: String, page: RabiPersonaPage, requestCode: Int, workerGuid: String? = null) {
             activity.startActivityForResult(Intent(activity, RabiPersonaWebActivity::class.java).apply {
                 putExtra("origin", origin.toString())
-                putExtra("connection", connectionProof(relay))
+                putExtra("connection", connectionProof(relay, RabiLinkRelaySettings.accountId(activity)))
                 putExtra("worker", workerId)
+                putExtra("workerGuid", workerGuid)
                 putExtra("role", roleId)
                 putExtra("page", page.name)
             }, requestCode)

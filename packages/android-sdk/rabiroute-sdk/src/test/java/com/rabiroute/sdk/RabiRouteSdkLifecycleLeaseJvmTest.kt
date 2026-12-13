@@ -1,21 +1,56 @@
 package com.rabiroute.sdk
 
+import com.sun.net.httpserver.HttpServer
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.lang.reflect.InvocationTargetException
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicReference
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RabiRouteSdkLifecycleLeaseJvmTest {
+    @Test
+    fun mobileWebSessionChecksTheEchoedWorkerWithoutChangingLegacyRequests() {
+        val requestBody = AtomicReference(JSONObject())
+        val responseGuid = AtomicReference("guid-selected")
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/api/rabilink/mobile/web-session") { request ->
+            val payload = JSONObject(request.requestBody.bufferedReader().use { it.readText() })
+            requestBody.set(payload)
+            val data = JSONObject().put("path", "/mobile-settings/fixture/")
+            if (payload.has("targetDeviceGuid")) {
+                data.put("targetDeviceId", "pc-selected").put("targetDeviceGuid", responseGuid.get())
+            }
+            val bytes = JSONObject().put("code", 0).put("data", data).toString().toByteArray(Charsets.UTF_8)
+            request.sendResponseHeaders(200, bytes.size.toLong())
+            request.responseBody.use { it.write(bytes) }
+        }
+        server.start()
+        try {
+            val url = "http://127.0.0.1:${server.address.port}"
+            val sdk = RabiRouteSdk(timeoutMs = 1_000)
+            assertEquals("/mobile-settings/fixture/", sdk.openMobileSettingsSession(url, "fixture", "pc-selected").getString("path"))
+            assertFalse(requestBody.get().has("targetDeviceGuid"))
+            sdk.openMobileSettingsSession(url, "fixture", "pc-selected", "guid-selected")
+            assertEquals("guid-selected", requestBody.get().getString("targetDeviceGuid"))
+            responseGuid.set("guid-replaced")
+            assertTrue(runCatching { sdk.openMobileSettingsSession(url, "fixture", "pc-selected", "guid-selected") }
+                .exceptionOrNull() is IllegalStateException)
+        } finally {
+            server.stop(0)
+        }
+    }
+
     @Test
     fun everyManagerOperationCarriesTheDiscoveredLifecycleLease() {
         val observedGeneration = AtomicReference("")
