@@ -99,9 +99,9 @@ footer { margin-top:auto; padding-bottom:max(8px, env(safe-area-inset-bottom)); 
 .background-sheet h2 { margin:0; font-size:14px; }
 .background-sheet p { font-size:13px; color:var(--mab-muted); }
 .background-sheet ol { list-style:none; margin:0; padding:0; }
-.background-sheet li { display:grid; grid-template-columns:auto 1fr; align-items:baseline; gap:8px; max-width:none; padding:8px 0; background:transparent; }
+.background-sheet li { max-width:none; padding:6px 0; background:transparent; }
 .background-sheet li span { white-space:pre-wrap; }
-.background-sheet time { color:var(--mab-muted); font-size:12px; }
+.background-sheet time { display:block; text-align:center; margin-bottom:6px; color:var(--mab-muted); font-size:12px; }
 #voiceLobby { display:flex; align-items:center; gap:8px; width:min(420px, 100%); margin-inline:auto; }
 #voiceLobby > button { flex:none; min-height:48px; }
 #personaPicker { flex:1; min-width:0; position:relative; }

@@ -1025,12 +1025,6 @@ button.channel-topology-node:focus-visible {
   background: var(--rr-subtle);
 }
 
-/* The account the caller navigated in from; siblings stay listed and editable. */
-.napcat-account-card.focused {
-  border-color: rgb(var(--v-theme-primary));
-  box-shadow: inset 3px 0 0 rgb(var(--v-theme-primary));
-}
-
 .napcat-account-head {
   display: flex;
   align-items: flex-start;

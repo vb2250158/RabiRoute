@@ -2404,3 +2404,11 @@ watch([() => context.value?.routeId, () => gateway.value?.id, () => napcatAccoun
     </details>
   </template>
 </template>
+
+<style scoped>
+/* The account the caller navigated in from; siblings stay listed and editable. */
+.napcat-account-card.focused {
+  border-color: rgb(var(--v-theme-primary));
+  box-shadow: inset 3px 0 0 rgb(var(--v-theme-primary));
+}
+</style>
