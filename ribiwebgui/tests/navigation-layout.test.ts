@@ -60,9 +60,9 @@ test("the role list displays catalog roles while host settings live on the Setti
   assert.match(overviewSource, /roles\.catalogFor\(computer\.source\)/);
   assert.match(overviewSource, /grid-template-columns: repeat\(3, minmax\(0, 1fr\)\)/);
   assert.doesNotMatch(overviewSource, /Rabi 实例|目录配置|局域网访问 WebGUI|RabiLink 系统转接服务/);
-  assert.match(settingsSource, /class="section-title">目录配置<\/div>/);
+  assert.match(settingsSource, /class="section-title">\{\{ translateText\('目录配置'\) \}\}<\/div>/);
   const lanSettings = settingsSource.match(/<section\b[^>]*id="settings-panel-lan"[^>]*>([\s\S]*?)<\/section>/)?.[1] ?? "";
-  assert.match(lanSettings, /class="section-title">局域网访问 WebGUI<\/div>/);
+  assert.match(lanSettings, /class="section-title">\{\{ translateText\('局域网访问 WebGUI'\) \}\}<\/div>/);
   assert.match(lanSettings, /<v-switch\b[^>]*@update:model-value="toggleWebguiLanAccess"/);
 });
 
@@ -76,13 +76,15 @@ test("role cards show connector icons and open route actions without an enable s
 test("system selection settings render through the trusted Desktop renderer on Settings", () => {
   assert.match(settingsSource, /TrustedWebRendererHost/);
   assert.doesNotMatch(settingsSource, /selectionSpeechEnabled|selectionSpeechAdvanced|selectionSpeechModel/);
-  assert.match(desktopSettingsRendererSource, /开启滑词菜单/);
-  assert.match(desktopSettingsRendererSource, /small-title">滑词朗读/);
+  const selectionSpeechSettingsSource = fs.readFileSync(new URL("../../src/plugins/io.rabiroute.manager.core/web/components/SelectionSpeechSettings.vue", import.meta.url), "utf8");
+  assert.doesNotMatch(desktopSettingsRendererSource, /开启滑词菜单/);
+  assert.match(selectionSpeechSettingsSource, /translateText\('开启滑词菜单'\)/);
+  assert.match(selectionSpeechSettingsSource, /class="section-title">\{\{ translateText\("划词与朗读"\) \}\}<\/div>/);
   assert.match(desktopSettingsRendererSource, /系统级截图/);
   assert.match(desktopSettingsRendererSource, /Windows 登录启动/);
   assert.match(desktopSettingsRendererSource, /themeOptions/);
   assert.match(desktopSettingsRendererSource, /option\.webResourceId/);
-  assert.match(desktopSettingsRendererSource, /selectionSpeechAdvanced/);
+  assert.doesNotMatch(desktopSettingsRendererSource, /selectionSpeechAdvanced/);
   assert.match(desktopSettingsRendererSource, /desktopScreenshotShortcut/);
   assert.match(desktopSettingsRendererSource, /desktopAutostart/);
   assert.doesNotMatch(speechSource, /selectionSpeechEnabled|selectionSpeechAdvanced|selectionSpeechModel/);
