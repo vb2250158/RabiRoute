@@ -331,6 +331,10 @@ The release contains:
 
 The portable ZIP supports extraction to a new empty folder only; it is not an in-place upgrade medium. A ZIP cannot remove surplus executables, watchers, scheduled tasks, or sign-in entries from an old directory, so an existing installation must be upgraded by Setup's fail-closed stop and migration flow. As a final composition-root gate, Host checks both the active version package root and the state/install root for exact retired Desktop, Tray, and watcher files before creating Manager or the tray. Any match returns `legacy_overlay_blocked`, deletes nothing, and directs the user to a clean folder or Setup. Similarly suffixed backup files do not match, and a clean Setup installation is not blocked.
 
+## Daily Windows releases
+
+Run [`daily-windows-release.ps1`](../scripts/daily-windows-release.ps1) with `-PlanOnly` to check remote main, the target version, and existing releases. A regular run builds and prepares notes from a pinned commit, then verifies Setup, the portable archive, and components against `SHA256SUMS.txt`. It checks the remote again before publishing. An existing draft, a tag conflict, or a change to remote main leaves the existing release and generated artifacts available for review. The script records the outcome in `report.json` in its work directory.
+
 ## Logs and acceptance
 
 Host writes:

@@ -6,6 +6,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## 0.15.227 - 2026-12-13
+
+- Daily Windows releases build from a pinned commit, verify artifact checksums, and check the remote again before publishing. Existing drafts are preserved.
+
 ## 0.15.226 - 2026-12-13
 
 - Android reads the route and chat caches in the background, retains the visible conversation when returning, and discards stale reads after the connection changes.
