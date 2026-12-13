@@ -135,7 +135,7 @@ type AssetTarget = {
 | goose | 无自有原生根 | goose 文档：`~/.agents/skills/` 是推荐标准，`.goose/skills` 仅向后兼容 | 共享根覆盖 |
 | openhands | `.openhands/skills` 为 legacy | OpenHands 文档：User skills 推荐 `~/.agents/skills/` | 共享根覆盖 |
 | amp | `~/.config/amp/skills` | Amp 文档优先级：`~/.config/agents/skills` → `~/.agents/skills` → `~/.config/amp/skills` | 共享根覆盖 |
-| trae | 未确认 | 官方有 Skills 文档，目录待核对 | 待查 |
+| trae | 无公开文件目录 | TRAE 支持 Agent Skills，但官方只提供 Settings → Rule & Skills 的界面导入，未公开可写入的文件路径 | 无法投影 |
 
 注意 Kiro 与 Roo Code 的共同点：**原生根在同层内的优先级高于 `.agents`**。这意味着光靠共享根
 不够——如果用户机器上装了同名技能，会盖掉 Rabi 的。这两个必须接原生根。
