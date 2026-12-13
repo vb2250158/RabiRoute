@@ -9,6 +9,8 @@ import { AgentReplyStateError } from "./agentRequests/replyError.js";
 import { AgentThreadContractError, PeerAgentTargetVerificationError, agentThreadAmbiguity, agentThreadUnsupported, callerAgentDeliveryId, normalizeAgentThreadSourceType, type AgentThreadSourceType } from "./agentRequests/requestValidation.js";
 export type { AgentThreadSourceType } from "./agentRequests/requestValidation.js";
 import { promptConfirmsDelivery } from "./shared/deliveryIdentity.js";
+import { agentDeliveryFields, agentDeliveryFieldOwner } from "./shared/agentDeliverySupport.js";
+import { agentExecutionControls } from "./shared/agentExecutionControls.js";
 import type { AgentInstanceBinding } from "./shared/agentInstance.js";
 import { randomUUID } from "node:crypto";
 import { recoverAgentResponseDeliveryFromRollout } from "./agentRequests/deliveryRecovery.js";
@@ -1007,14 +1009,18 @@ async function executeAgentThreadRequest(
   if (request.deliveryMode !== undefined && (action !== "send" || !options.endpointDelivery)) {
     throw new AgentThreadContractError("发送方式只用于向已有 Agent 会话投递。", "deliveryMode", "validation", "使用 action=send 并指定已有会话。");
   }
-  if (request.codexDeliveryMode !== undefined && (action !== "send" || request.agentAdapter !== "codex" || !options.endpointDelivery)) {
-    throw new Error("Codex delivery mode requires the original desktop endpoint.");
-  }
-  if (request.minimaxCodeDeliveryMode !== undefined && (action !== "send" || request.agentAdapter !== "minimaxCode" || !options.endpointDelivery)) {
-    throw new Error("MiniMax Code delivery mode requires the original local endpoint.");
-  }
-  if (request.workbuddyDeliveryMode !== undefined && (action !== "send" || !options.endpointDelivery)) {
-    throw agentThreadUnsupported("action", "WorkBuddy 引导使用受跟踪的 Agent 会话发送入口。");
+  // 端专属投递字段：只允许用于「向已有会话投递」，且只能出现在它自己的端上。
+  // 归属与字段清单来自登记表，这里不列举端名。
+  for (const field of agentDeliveryFields()) {
+    if ((request as Record<string, unknown>)[field] === undefined) continue;
+    const owner = agentDeliveryFieldOwner(field);
+    if (!owner) continue;
+    if (action !== "send" || !options.endpointDelivery) {
+      throw new Error(`${field} requires the original ${owner.label} endpoint.`);
+    }
+    if (request.agentAdapter !== owner.type) {
+      throw new Error(`${field} is only supported by ${owner.label}.`);
+    }
   }
   if (action === "ds_bot_catalog" || action === "ds_bot_deliver" || action === "ds_bot_reconcile") {
     if (request.agentAdapter !== "dsh") throw new Error("DSBot operations require the selected DSH provider.");
@@ -1108,7 +1114,8 @@ async function executeAgentThreadRequest(
     if (request.history !== undefined) {
       const history = await invokeScopedAgentManagerOperation(agentAdapter, "threads.history", {
         sessionId: threadId, cursor: request.history.cursor, limit: request.history.limit,
-        ...(agentAdapter === "dsh" ? { baseUrl: await dshBaseUrlFor(options) } : {})
+        ...(agentExecutionControls(agentAdapter).connectionFields.includes("dshBaseUrl")
+          ? { baseUrl: await dshBaseUrlFor(options) } : {})
       }, { assertCurrent: options.requestAuthority, signal: options.requestSignal });
       return { statusCode: 200, data: { action, agentAdapter, threadId, history } };
     }
@@ -1133,7 +1140,7 @@ async function executeAgentThreadRequest(
 
   if (action === "open") {
     const agentAdapter = threadAgentAdapter(request);
-    if (agentAdapter === "workbuddy" || scopedAgentManagerCapabilities(agentAdapter).sessionOperations) {
+    if (scopedAgentManagerCapabilities(agentAdapter).sessionOperations) {
       throw agentThreadUnsupported("action", `Open this task in the ${agentAdapter} application.`);
     }
     const threadId = normalizeThreadId(request.threadId);
@@ -1168,7 +1175,7 @@ async function executeAgentThreadRequest(
 
   if (action === "resolve") {
     const agentAdapter = threadAgentAdapter(request);
-    if (agentAdapter === "workbuddy" || scopedAgentManagerCapabilities(agentAdapter).sessionOperations) {
+    if (scopedAgentManagerCapabilities(agentAdapter).sessionOperations) {
       throw agentThreadUnsupported("action", `Find the task with list and use the complete ${agentAdapter} task ID.`);
     }
     const rawThreadId = optionalText(request.threadId, "threadId", maxThreadIdLength);
