@@ -69,10 +69,15 @@ public final class RabiGlassPcBackend {
         default boolean synthesizeReply(JSONObject item) { return true; }
         void onDeliveryState(String clientMessageId, String routeProfileId, String state, String failure);
         ReplyDeliveryResult onReply(String messageId, String routeProfileId, String text, byte[] pcm, JSONArray attachments);
+        default boolean onRoleChatNotice(String workerId, String routeId, String messageId) { return false; }
+        default ReplyDeliveryResult onReply(String transportId, String localId, String routeProfileId, String text, byte[] pcm, JSONArray attachments) {
+            return onReply(localId, routeProfileId, text, pcm, attachments);
+        }
         default ReplyDeliveryResult onReplyAudio(String messageId, String routeProfileId, String text, byte[] pcm) {
             return new ReplyDeliveryResult(true, false, false, SOURCE_PHONE, "");
         }
         default void onReplyAudioFailed(String messageId, String failure) { }
+        default void onReplyAudioFailed(String transportId, String localId, String failure) { onReplyAudioFailed(localId, failure); }
         default ReplyDeliveryResult onQuestion(String messageId, String routeProfileId, String text, JSONObject question) {
             return onReply(messageId, routeProfileId, text, new byte[0], null);
         }
@@ -1869,12 +1874,37 @@ public final class RabiGlassPcBackend {
         return (scope.isEmpty() || scope.equals(replyScope())) && (ownerDevice.isEmpty() || ownerDevice.equals(deviceId));
     }
 
+    static String replyStorageId(JSONObject item, String transportId, boolean question) {
+        String deliveryId = item.optString("deliveryId");
+        if (question || clean(deliveryId).isEmpty() || !"RabiRoute role chat reply".equals(item.optString("source"))) return transportId;
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256").digest(deliveryId.getBytes(StandardCharsets.UTF_8));
+            StringBuilder result = new StringBuilder("reply-");
+            for (byte value : digest) result.append(String.format(java.util.Locale.ROOT, "%02x", value & 0xff));
+            return result.toString();
+        } catch (java.security.NoSuchAlgorithmException error) { throw new IllegalStateException(error); }
+    }
+
     private synchronized void deliverReply(JSONObject item) throws Exception {
         String text = item.optString("text", "").trim();
         String messageId = replyMessageId(item);
         if (messageId.isEmpty()) throw new IllegalArgumentException("RabiLink 回复缺少消息编号");
         String sourceWorker = item.optString("sourceWorkerId");
         String routeProfileId = item.optString("routeProfileId", "");
+        if ("RabiRoute role chat".equals(item.optString("source"))) {
+            String reference = item.optString("deliveryId");
+            String prefix = "role-chat:";
+            if (!reference.startsWith(prefix) || reference.length() == prefix.length()) {
+                throw new IllegalArgumentException("角色聊天通知缺少原消息编号");
+            }
+            if (!wasDelivered(messageId) && !listener.onRoleChatNotice(sourceWorker, routeProfileId, reference.substring(prefix.length()))) {
+                throw new IllegalStateException("角色聊天等待从电脑同步");
+            }
+            queueMessageReceipt(item, SOURCE_PHONE, "delivered", "", true);
+            markDelivered(messageId);
+            cleanupCompletedReply(messageId);
+            return;
+        }
         if (!sourceWorker.isEmpty() && !routeProfileId.isEmpty()) {
             routeProfileId = RabiRouteMetadataCache.INSTANCE.conversationId(context, relayConnection(), sourceWorker, routeProfileId);
             item = new JSONObject(item.toString()).put("routeProfileId", routeProfileId);
@@ -1913,8 +1943,9 @@ public final class RabiGlassPcBackend {
         JSONArray attachments = materializeIncomingAttachments(sourceAttachments, messageId);
         if (!preferences.edit().putString("replyCall:" + messageId, listener.replyCallId(item)).commit())
             throw new java.io.IOException("Cannot persist reply call association; reply retained for retry");
+        String localId = replyStorageId(item, messageId, question);
         ReplyDeliveryResult delivery = question ? listener.onQuestion(messageId, routeProfileId, text, item)
-                : listener.onReply(messageId, routeProfileId, text, pcm, attachments);
+                : listener.onReply(messageId, localId, routeProfileId, text, pcm, attachments);
         if (shouldRetryReplyDelivery(delivery)) throw new IllegalStateException("回复尚未被当前输出设备确认");
         // Text/attachments reaching the local ledger is the delivery terminal.
         // Playback is a separate observable outcome and must never re-deliver
@@ -1930,8 +1961,8 @@ public final class RabiGlassPcBackend {
         markDelivered(messageId);
         cleanupCompletedReply(messageId);
         requestDrain(0);
-        if (wantsTts && !callReply) scheduleReplyAudio(item, messageId, routeProfileId, text);
-        if (!audioFailure.isEmpty()) listener.onReplyAudioFailed(messageId, audioFailure);
+        if (wantsTts && !callReply) scheduleReplyAudio(item, messageId, localId, routeProfileId, text);
+        if (!audioFailure.isEmpty()) listener.onReplyAudioFailed(messageId, localId, audioFailure);
         listener.onStatus(playbackFailed ? playbackFailureNotice() : "Rabi 回复已投递到移动设备消息端");
     }
 
@@ -1943,7 +1974,7 @@ public final class RabiGlassPcBackend {
                 body, 240_000, worker, scope));
     }
 
-    private void scheduleReplyAudio(JSONObject item, String messageId, String routeProfileId, String text) {
+    private void scheduleReplyAudio(JSONObject item, String transportId, String localId, String routeProfileId, String text) {
         long generation = replySourceGeneration;
         String targetDeviceId = deviceId;
         String scope = replyScope();
@@ -1953,7 +1984,7 @@ public final class RabiGlassPcBackend {
                 try {
                     byte[] pcm = synthesizeReplyAudio(text, targetDeviceId, "", scope);
                     if (!running || generation != replySourceGeneration) return;
-                    ReplyDeliveryResult audio = listener.onReplyAudio(messageId, routeProfileId, text, pcm);
+                    ReplyDeliveryResult audio = listener.onReplyAudio(localId, routeProfileId, text, pcm);
                     synchronized (this) {
                         if (!running || generation != replySourceGeneration) return;
                         if (audio.played) queueMessageReceipt(item, audio.outputDeviceKind, "played", "", true);
@@ -1961,11 +1992,11 @@ public final class RabiGlassPcBackend {
                         if (audio.playbackRequested) requestDrain(0);
                     }
                 } catch (Exception error) {
-                    if (running && generation == replySourceGeneration) listener.onReplyAudioFailed(messageId, shortError(error));
+                    if (running && generation == replySourceGeneration) listener.onReplyAudioFailed(transportId, localId, shortError(error));
                 }
             });
         } catch (RejectedExecutionException queueFullOrStopped) {
-            if (running) listener.onReplyAudioFailed(messageId, "语音合成队列繁忙");
+            if (running) listener.onReplyAudioFailed(transportId, localId, "语音合成队列繁忙");
         }
     }
 

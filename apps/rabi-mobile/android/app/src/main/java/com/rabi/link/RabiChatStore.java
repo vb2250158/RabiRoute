@@ -191,6 +191,36 @@ public final class RabiChatStore {
         notifyChanged(changedConversation, false);
     }
 
+    public void mergeRoleChatCache(String conversationId, JSONArray page) {
+        if (page.length() == 0) return;
+        boolean changed = false;
+        synchronized (LOCK) {
+            try {
+                JSONArray values = readArray(chatFile);
+                Set<String> known = new java.util.HashSet<>();
+                for (int i = 0; i < values.length(); i++) {
+                    JSONObject value = values.getJSONObject(i);
+                    if (conversationId.equals(value.optString("routeProfileId"))) known.add(value.optString("id"));
+                }
+                for (int i = 0; i < page.length(); i++) {
+                    JSONObject value = page.getJSONObject(i);
+                    if (!known.add(value.getString("id"))) continue;
+                    values.put(value.put("routeProfileId", conversationId));
+                    changed = true;
+                }
+                if (changed) {
+                    List<JSONObject> ordered = new ArrayList<>();
+                    for (int i = 0; i < values.length(); i++) ordered.add(values.getJSONObject(i));
+                    ordered.sort(java.util.Comparator.comparingLong(value -> value.optLong("createdAt")));
+                    JSONArray retained = new JSONArray();
+                    for (int i = Math.max(0, ordered.size() - 1000); i < ordered.size(); i++) retained.put(ordered.get(i));
+                    write(chatFile, retained.toString());
+                }
+            } catch (Exception error) { throw new IllegalStateException(error); }
+        }
+        if (changed) notifyChanged(conversationId, false);
+    }
+
     public void updateDelivery(String clientMessageId, String deliveryState, String failure) {
         String target = clean(clientMessageId);
         if (target.isEmpty()) return;

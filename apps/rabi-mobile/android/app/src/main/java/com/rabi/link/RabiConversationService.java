@@ -661,12 +661,24 @@ public final class RabiConversationService extends Service {
                 showAgentMessage(messageId, routeProfileId, text);
                 return new RabiGlassPcBackend.ReplyDeliveryResult(true, false, false, RabiGlassPcBackend.SOURCE_PHONE, "");
             }
+            @Override public boolean onRoleChatNotice(String workerId, String routeId, String messageId) {
+                if (workerId.isEmpty() || routeId.isEmpty()) return false;
+                return RoleChatCache.INSTANCE.syncNotice(RabiConversationService.this,
+                        RabiLinkRelaySettings.load(RabiConversationService.this), workerId, routeId, messageId,
+                        (id, conversation, text) -> {
+                            showAgentMessage(id, conversation, text);
+                            return kotlin.Unit.INSTANCE;
+                        });
+            }
             @Override public RabiGlassPcBackend.ReplyDeliveryResult onReply(String messageId, String routeProfileId, String text, byte[] pcm, org.json.JSONArray attachments) {
+                return onReply(messageId, messageId, routeProfileId, text, pcm, attachments);
+            }
+            @Override public RabiGlassPcBackend.ReplyDeliveryResult onReply(String transportId, String messageId, String routeProfileId, String text, byte[] pcm, org.json.JSONArray attachments) {
                 String ttsPath = persistTtsMessage(text, routeProfileId, pcm);
                 if ((text != null && !text.trim().isEmpty()) || (pcm != null && pcm.length > 0)) {
                     chatStore.append(messageId, "assistant", pcm != null && pcm.length > 0 ? "tts" : "text", text,
                             pcm != null && pcm.length > 0 ? "Agent-TTS.wav" : "", pcm != null && pcm.length > 0 ? "audio/wav" : "text/plain", routeProfileId, ttsPath);
-                    if (pcm != null && pcm.length > 0 && !ttsPath.isEmpty()) chatStore.updatePlayback(messageId, "ready", "");
+                    if (pcm != null && pcm.length > 0 && !ttsPath.isEmpty()) chatStore.attachReplyAudio(messageId, ttsPath);
                 }
                 for (int index = 0; attachments != null && index < attachments.length(); index++) {
                     org.json.JSONObject item = attachments.optJSONObject(index); if (item == null) continue;
@@ -678,7 +690,7 @@ public final class RabiConversationService extends Service {
                         ? "Agent 发来了 " + (attachments == null ? 0 : attachments.length()) + " 个附件"
                         : text;
                 updateRuntime("reply", replySummary); showAgentMessage(messageId, routeProfileId, replySummary);
-                String replyCall = getSharedPreferences("rabi_glass_phone_backend", MODE_PRIVATE).getString("replyCall:" + messageId, "");
+                String replyCall = getSharedPreferences("rabi_glass_phone_backend", MODE_PRIVATE).getString("replyCall:" + transportId, "");
                 RabiVoiceCallSession call = voiceCall;
                 boolean liveReply = call != null && call.acceptsReply(replyCall, routeProfileId);
                 if (!liveReply && com.rabi.link.modules.rokid.RabiGlassTextOutput.enabled(RabiConversationService.this)
@@ -708,11 +720,14 @@ public final class RabiConversationService extends Service {
                 return playReplyAudio(messageId, pcm, "", voiceCall, false);
             }
             @Override public void onReplyAudioFailed(String messageId, String failure) {
+                onReplyAudioFailed(messageId, messageId, failure);
+            }
+            @Override public void onReplyAudioFailed(String transportId, String messageId, String failure) {
                 String detail = friendlyError(failure);
                 chatStore.updatePlayback(messageId, "failed", detail);
                 updateRuntime("ttsPlayback", "回复已收取 · 语音合成失败 · " + detail);
                 RabiVoiceCallSession call = voiceCall;
-                String callId = getSharedPreferences("rabi_glass_phone_backend", MODE_PRIVATE).getString("replyCall:" + messageId, "");
+                String callId = getSharedPreferences("rabi_glass_phone_backend", MODE_PRIVATE).getString("replyCall:" + transportId, "");
                 if (call != null && call.acceptsReply(callId, call.routeId)) callStatus("error", "回复已收取 · " + detail);
             }
             private RabiGlassPcBackend.ReplyDeliveryResult playReplyAudio(String messageId, byte[] pcm, String replyCall,

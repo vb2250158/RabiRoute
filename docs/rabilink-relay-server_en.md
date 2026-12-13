@@ -125,6 +125,8 @@ Phones that support `phone-screen-status-events-v1` report changes to Relay usin
 
 ## Tasks, output and service forwarding
 
+After receiving a role chat notice, the phone reads the original entry with `GET /api/roles/{roleId}/role-chat?id=...`. It confirms delivery after reading and saving that exact entry. If the entry is unavailable, the original delivery remains pending. The local chat uses the stable record ID to deduplicate replies. Voice calls and transport receipts retain the original delivery ID.
+
 The Rokid/Lingzhu endpoints `/rokid/rabilink/input` and `/api/rabilink/devices/input` preserve raw bodies and task IDs, leases, destinations and verified identities. Unsupported claim formats return 426. PCs interpret text aliases, health metrics, processingPolicy, routeProfileId and record-first before invoking the existing message and health handlers.
 
 Android persona text chats read the original `eventId` at `GET /rokid/rabilink/tasks/{eventId}`. Relay admission leaves the message in Sending. The PC reports `host_received` after recording the message, and `delivered` requires acceptance by the configured Primary Agent. The optional `chatDeliveryStatus` carries this evidence. While Relay retains the task, retrying the same payload from the same phone and destination with the original `clientMessageId` returns its existing task.

@@ -125,6 +125,8 @@ Android 使用安装时生成的稳定设备 ID。Manager 从 `GET /api/rabilink
 
 ## 任务、下行和服务中转
 
+手机收到角色聊天通知后，按原记录 ID 查询 `GET /api/roles/{roleId}/role-chat?id=...`。只有读到并保存该条原记录后，手机才确认投递。如果原记录尚不可读，手机沿原投递保留待确认状态。角色回复用稳定记录 ID 合并，通话和平台回执仍沿原输运 ID。
+
 Rokid/Lingzhu 外部入口 `/rokid/rabilink/input` 和 `/api/rabilink/devices/input` 接受原正文，创建带原 ID、租约、目标和身份的任务信封。不支持当前领取格式的请求返回 426。PC 解释文本别名、健康指标、processingPolicy、routeProfileId 和 record-first，随后调用既有消息和健康处理模块。
 
 Android 角色文字聊天继续按原 `eventId` 读取 `GET /rokid/rabilink/tasks/{eventId}`。Relay 入队保留发送中，PC 写入收信记录后上报 `host_received`，主人格接收回执才产生 `delivered`。两者通过可选的 `chatDeliveryStatus` 返回。Relay 保留任务期间，同一手机、目标和 `clientMessageId` 重复提交相同正文返回原任务。

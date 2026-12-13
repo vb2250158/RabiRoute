@@ -1755,6 +1755,21 @@ class MainActivity : Activity() {
     }
 
     private fun openAttachment(message: RabiChatStore.Message) {
+        if (RoleChatCache.isRemoteAttachment(message.localPath)) {
+            val relay = RabiLinkRelaySettings.load(this)
+            val route = availableRoutes.firstOrNull { it.id == message.routeProfileId }
+            val worker = routeComputers?.takeIf { it.first == relay }?.second?.get(route?.rawJson?.optString("ownerWorkerId"))
+                ?: return toast("角色所在电脑暂时无法连接")
+            runAsync({ RoleChatCache.download(this, relay, worker, message.localPath, message.fileName) }, { file ->
+                if (RabiLinkRelaySettings.load(this) == relay) runCatching {
+                    val uri = FileProvider.getUriForFile(this, "$packageName.files", file)
+                    val type = message.contentType.ifBlank { java.net.URLConnection.guessContentTypeFromName(message.fileName).orEmpty() }
+                    startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, type.ifBlank { "application/octet-stream" })
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                }.onFailure { toast("没有可打开该文件的应用") }
+            }, error = { toast("暂时无法下载附件") })
+            return
+        }
         try {
             val uri = if (message.localPath.startsWith("content://")) android.net.Uri.parse(message.localPath)
                 else FileProvider.getUriForFile(this, "$packageName.files", File(message.localPath))
