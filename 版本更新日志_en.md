@@ -6,6 +6,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## 0.15.224 - 2026-12-13
+
+- Diagnostics use the shared gateway lifecycle state. Live status overrides stale snapshots while retaining process details and diagnostic records.
+
 ## 0.15.223 - 2026-12-13
 
 - The local Web GUI can serve verified gzip assets. The original file remains available when a sidecar is corrupted, differs from its source, or the browser does not accept gzip.

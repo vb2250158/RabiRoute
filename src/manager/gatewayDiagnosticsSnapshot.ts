@@ -8,7 +8,7 @@ import {
 } from "../shared/gatewayConfigModel.js";
 import { sanitizeConfigName, sanitizeRoleId, routeRuntimeParts } from "../shared/routeIdentity.js";
 import { roleFilePath, roleFolderPath } from "../shared/routePaths.js";
-import type { GatewayRuntime } from "./runtimeRegistry.js";
+import { gatewayRuntimeState, type GatewayRuntime } from "./runtimeRegistry.js";
 import type { RouteCatalogPersonaPresentation } from "./routeCatalogTransaction.js";
 
 export type GatewayDiagnosticsRuntimeInput = Readonly<{
@@ -95,14 +95,13 @@ export function memoryOnlyGatewayRuntimeStatus(
   const roleId = sanitizeRoleId(definition.agentRoleId);
   const activeRolesDir = path.resolve(rootDir, definition.rolesDir ?? path.join("data", "roles"));
   const roleFileName = definition.agentRoleFile ?? "persona.md";
+  const runtimeState = gatewayRuntimeState(runtime);
   const memoryStatus: Record<string, unknown> = {
-    id: definition.id,
+    ...runtimeState,
     name: definition.name,
     configName: sanitizeConfigName(definition.configName) || routeRuntimeParts(definition.id).configName,
     routeName: definition.routeName,
     enabled: definition.enabled,
-    running: runtime.readiness === "ready",
-    lifecycleState: runtime.readiness,
     messageAdapterType: definition.messageAdapterType ?? "napcat",
     messageAdapters: definition.messageAdapters ?? [definition.messageAdapterType ?? "napcat"],
     agentRoleId: definition.agentRoleId,
@@ -129,25 +128,17 @@ export function memoryOnlyGatewayRuntimeStatus(
     notificationRules: definition.notificationRules,
     endpoints: runtime.endpoints,
     lastError: runtime.lastError,
-    pid: runtime.process?.pid ?? null,
-    startedAt: runtime.startedAt,
-    stoppedAt: runtime.stoppedAt,
     lastExit: runtime.lastExit,
     log: runtime.log.slice(-30)
   };
   return {
     ...memoryStatus,
     ...(cached ?? {}),
-    id: definition.id,
+    ...runtimeState,
     name: definition.name,
     enabled: definition.enabled,
-    running: runtime.readiness === "ready",
-    lifecycleState: runtime.readiness,
     endpoints: runtime.endpoints,
     lastError: runtime.lastError,
-    pid: runtime.process?.pid ?? null,
-    startedAt: runtime.startedAt,
-    stoppedAt: runtime.stoppedAt,
     lastExit: runtime.lastExit,
     log: runtime.log.slice(-30)
   };
