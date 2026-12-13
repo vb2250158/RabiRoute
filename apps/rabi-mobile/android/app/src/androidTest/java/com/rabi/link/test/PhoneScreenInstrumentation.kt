@@ -37,6 +37,7 @@ class PhoneScreenInstrumentation : Instrumentation() {
     private var overlapOnly = false
     private var appsFixture = false
     private var referenceOnly = false
+    private var screenEventsOnly = false
     private val phoneId = "rabi-phone-screenfixture"
 
     override fun onCreate(arguments: Bundle?) {
@@ -47,6 +48,7 @@ class PhoneScreenInstrumentation : Instrumentation() {
         touchFixture = overlapOnly || arguments?.getString("touch-fixture") == "yes"
         appsFixture = arguments?.getString("apps-fixture") == "yes"
         referenceOnly = arguments?.getString("reference-only") == "yes"
+        screenEventsOnly = arguments?.getString("screen-events-only") == "yes"
         start()
     }
 
@@ -55,6 +57,10 @@ class PhoneScreenInstrumentation : Instrumentation() {
         var code = Activity.RESULT_OK
         var relayBackend: RabiGlassPcBackend? = null
         var restoreTouch: (() -> Unit)? = null
+        val observedStates = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val screenListener = Runnable {
+            observedStates.add(PhoneScreenAccess().execute("screen.status", JSONObject(), Runnable {}, "screen-events-test").getString("state"))
+        }
         try {
             val service = Intent(targetContext, PhoneScreenShareService::class.java)
             val access = PhoneScreenAccess()
@@ -71,6 +77,7 @@ class PhoneScreenInstrumentation : Instrumentation() {
             targetContext.stopService(service)
             await { state() == "consent-required" }
             assertConsentRequired(access, guard)
+            PhoneScreenAccess.addStatusListener(screenListener)
             val base = relayUrl
             val automation = getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
             if (touchFixture) restoreTouch = enableTestTouch(automation)
@@ -95,6 +102,14 @@ class PhoneScreenInstrumentation : Instrumentation() {
                 root?.packageName == "com.android.systemui" && approve(root)
             }
             await { state() == "sharing" }
+            await { "sharing" in observedStates }
+            if (screenEventsOnly) {
+                val stop = checkNotNull(notice()).actions.single { it.title.toString() == "停止共享" }.actionIntent
+                verifyRelayScreenStop { stop.send() }
+                await { state() == "consent-required" && observedStates.lastOrNull() == "consent-required" && notice() == null }
+                report.putString("screenEvents", "PASS: native consent and stop publish screen status, and Relay reads the revoked share")
+                return
+            }
             val label = "设备控制 · 测试会话"
             repeat(2) {
                 val frame = access.execute("screen.capture", JSONObject().put("maxWidth", 32).put("observerLabel", label), guard, "fixture-phone")
@@ -208,6 +223,8 @@ class PhoneScreenInstrumentation : Instrumentation() {
                 } finally { stoppingWait.shutdownNow() }
             }
             await { state() == "consent-required" && notice() == null }
+            await { observedStates.lastOrNull() == "consent-required" }
+            report.putString("screenEvents", "PASS: the phone emits an authoritative status change for consent and stopping share")
             assertConsentRequired(access, guard)
             val invalidated = call("screen.wait", label, waitArgs(350))
             check(invalidated.getString("state") == "target-changed" && !invalidated.has("capture"))
@@ -221,11 +238,36 @@ class PhoneScreenInstrumentation : Instrumentation() {
             code = Activity.RESULT_CANCELED
             report.putString("error", error.stackTraceToString())
         } finally {
+            PhoneScreenAccess.removeStatusListener(screenListener)
             restoreTouch?.invoke()
             relayBackend?.stop()
             targetContext.stopService(Intent(targetContext, PhoneScreenShareService::class.java))
             finish(code, report)
         }
+    }
+
+    private fun verifyRelayScreenStop(stop: () -> Unit) {
+        val base = requireNotNull(relayUrl)
+        val token = requireNotNull(relayToken)
+        val connection = URL("$base/api/rabilink/mobile/screen/events?targetId=$phoneId&targetGuid=").openConnection() as HttpURLConnection
+        try {
+            connection.connectTimeout = 4000
+            connection.readTimeout = 8000
+            connection.setRequestProperty("x-rabilink-token", token)
+            connection.setRequestProperty("accept", "text/event-stream")
+            check(connection.responseCode == 200)
+            connection.inputStream.bufferedReader().use { reader ->
+                check(reader.lineSequence().any { it == "event: ready" })
+                val initial = remote("screen.status")
+                check(initial.first == 200 && initial.second.getJSONObject("data").getString("state") == "sharing")
+                stop()
+                check(reader.lineSequence().any { line ->
+                    if (line != "event: phone_screen_changed") return@any false
+                    val status = remote("screen.status")
+                    status.first == 200 && status.second.getJSONObject("data").getString("state") == "consent-required"
+                }) { "Relay did not deliver the stop-sharing notification" }
+            }
+        } finally { connection.disconnect() }
     }
 
     private fun verifyApps(automation: UiAutomation, source: JSONObject, report: Bundle,

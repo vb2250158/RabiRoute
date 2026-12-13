@@ -331,6 +331,10 @@ GitHub Actions 通过 `RABIROUTE_RELEASE_OUTPUT` 显式指定 Runner 本机输�
 
 便携 ZIP 只支持解压到新的空目录，不是原地覆盖升级介质。ZIP 无法删除旧目录里多余的 EXE、watcher、计划任务或登录启动入口；既有安装必须由 Setup 执行 fail-closed 停止与迁移。作为最后一道组合根门禁，Host 在创建 Manager 或托盘前同时检查当前版本包根与状态/安装根中的退役 Desktop、Tray 与 watcher 文件；发现任意精确旧入口就以 `legacy_overlay_blocked` 拒绝启动，不自动删除文件，并明确要求换空目录或运行 Setup。相似后缀备份文件不命中，干净的 Setup 安装也不会被误拦。
 
+## 每日 Windows 发行
+
+运行 [`daily-windows-release.ps1`](../scripts/daily-windows-release.ps1) 并加 `-PlanOnly`，可读取远端主线、目标版本和现有发行记录。正常运行时，脚本从已锁定的提交构建与生成发行说明，按 `SHA256SUMS.txt` 校验 Setup、便携包及组件。发布前再次核对远端。已有发行草稿或标签冲突、主线已变化时，保留原发行记录和已生成的产物。处理结果写入工作目录的 `report.json`。
+
 ## 日志与验收
 
 Host 日志位于：

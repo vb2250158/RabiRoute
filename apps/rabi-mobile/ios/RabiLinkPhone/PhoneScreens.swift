@@ -49,6 +49,51 @@ private enum PhoneTheme {
 }
 
 @MainActor
+private struct PhoneAgentServicesScreen: View {
+    @ObservedObject var model: PhoneConnectionModel
+    let workerId: String
+    let workerGuid: String
+    let connectionId: UUID
+    @State private var session: PhoneAgentWebSession?
+    @State private var failure: String?
+    @State private var attempt = 0
+
+    var body: some View {
+        Group {
+            if model.connectionId != connectionId || !model.connected {
+                Text("连接已变化，请返回电脑列表重新打开。")
+                    .multilineTextAlignment(.center)
+                    .padding()
+            } else if let session {
+                PhoneAgentServicesWebView(session: session) { message in
+                    self.session = nil
+                    failure = message
+                }
+            } else if let failure {
+                VStack(spacing: 12) {
+                    Text(failure).multilineTextAlignment(.center)
+                    Button("重试") { self.failure = nil; attempt += 1 }
+                }
+                .padding()
+            } else {
+                ProgressView("正在打开 Agent 服务…")
+            }
+        }
+        .navigationTitle("Agent 服务")
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: attempt) {
+            do {
+                let opened = try await model.openAgentServices(workerId: workerId, workerGuid: workerGuid, originalConnectionId: connectionId)
+                try Task.checkCancellation()
+                session = opened
+            } catch {
+                if !Task.isCancelled { failure = error.localizedDescription }
+            }
+        }
+    }
+}
+
+@MainActor
 struct PhoneHomeScreen: View {
     @ObservedObject var model: PhoneConnectionModel
     @AppStorage("mobileAppearance") private var appearance = PhoneAppearance.system
@@ -63,6 +108,7 @@ struct PhoneHomeScreen: View {
 
     private enum Destination: Hashable {
         case conversation(PhoneConversation.ID)
+        case agentServices(String, String, UUID)
         case appearance
         case connection
         case location
@@ -77,6 +123,9 @@ struct PhoneHomeScreen: View {
                     switch destination {
                     case let .conversation(id):
                         PhoneConversationScreen(id: id, model: model)
+                            .toolbar(.visible, for: .navigationBar)
+                    case let .agentServices(workerId, workerGuid, connectionId):
+                        PhoneAgentServicesScreen(model: model, workerId: workerId, workerGuid: workerGuid, connectionId: connectionId)
                             .toolbar(.visible, for: .navigationBar)
                     case .appearance:
                         appearanceSettings
@@ -121,6 +170,21 @@ struct PhoneHomeScreen: View {
                 ["action": "appearance", "label": "皮肤与外观"],
                 ["action": "location", "label": "定位访问"],
             ],
+            "agentStatus": [
+                "title": model.catalogError ?? (model.catalogLoading ? "正在读取电脑列表…" :
+                    model.connected ? "暂无已连接的电脑" : "请先在设置中连接 RabiLink"),
+                "detail": model.catalogError == nil ? "" : "请检查手机和电脑的连接。",
+                "action": model.connected ? "" : "settings",
+                "actionLabel": model.connected ? "" : "打开设置",
+            ],
+            "agentConnected": model.connected,
+            "agentRefreshing": model.catalogLoading,
+            "agentComputers": model.agentComputers.sorted { ($0.online ? 0 : 1, $0.name ?? $0.id, $0.id) <
+                ($1.online ? 0 : 1, $1.name ?? $1.id, $1.id) }.map { worker -> [String: Any] in
+                    ["id": worker.id, "guid": worker.guid ?? "", "label": worker.name ?? worker.id,
+                     "online": model.connected && model.agentDirectoryVerified && worker.online,
+                     "statusKnown": model.connected && model.agentDirectoryVerified]
+                },
             "conversations": conversations.map { conversation -> [String: Any] in
                 let workspaceId = conversation.id.workspaceId
                 return [
@@ -148,6 +212,13 @@ struct PhoneHomeScreen: View {
             model.reloadCatalogs()
             model.refreshOutgoingReceipts()
         case "reloadLocalInbox": model.retryInboxRestore()
+        case "reloadAgentServices": model.reloadCatalogs()
+        case "openAgentServices":
+            if path.isEmpty, model.connected, model.agentDirectoryVerified, let connectionId = model.connectionId,
+               let workerId = event["id"] as? String, let workerGuid = event["guid"] as? String, !workerGuid.isEmpty,
+               model.agentComputers.contains(where: { $0.id == workerId && $0.guid == workerGuid && $0.online }) {
+                path.append(.agentServices(workerId, workerGuid, connectionId))
+            }
         case "settings": path.append(.connection)
         case "appearance": path.append(.appearance)
         case "location": path.append(.location)

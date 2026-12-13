@@ -19,6 +19,9 @@ final class PhoneConnectionModel: ObservableObject {
     @Published private(set) var sendingAnswers: Set<String> = []
     @Published private(set) var inboxError: String?
     @Published private(set) var catalogLoading = false
+    @Published private(set) var catalogError: String?
+    @Published private(set) var agentComputers: [PhoneDirectory.Worker] = []
+    @Published private(set) var agentDirectoryVerified = false
     @Published private(set) var signingIn = false
     @Published private(set) var applicationChoices: [PhoneAccountApplications.Application] = []
 
@@ -29,7 +32,8 @@ final class PhoneConnectionModel: ObservableObject {
     private var outgoingReceiptFallback: Task<Void, Never>?
     private var downloadTask: Task<Void, Never>?
     private var catalogTask: Task<Void, Never>?
-    private var connectionId: UUID?
+    private var catalogRefreshPending = false
+    @Published private(set) var connectionId: UUID?
     private var reconnectOnForeground = UserDefaults.standard.object(forKey: "relayAutoConnect") as? Bool ?? true
     private var worker: RelayPhoneConnection?
     private var inboxStore: PhoneInboxStore?
@@ -107,17 +111,33 @@ final class PhoneConnectionModel: ObservableObject {
         }
     }
 
-    func reloadCatalogs() {
-        guard catalogTask == nil, connected, let worker, let connectionId else { return }
+    func reloadCatalogs(invalidated: Bool = false) {
+        guard connected, let worker, let connectionId else { return }
+        guard catalogTask == nil else {
+            if invalidated { catalogRefreshPending = true }
+            return
+        }
         catalogLoading = true
+        catalogError = nil
         catalogTask = Task { [weak self] in
             guard let self else { return }
             defer {
-                if self.connectionId == connectionId { self.catalogTask = nil; self.catalogLoading = false }
+                if self.connectionId == connectionId {
+                    self.catalogTask = nil
+                    self.catalogLoading = false
+                    let refreshPending = self.catalogRefreshPending
+                    self.catalogRefreshPending = false
+                    if refreshPending { self.reloadCatalogs() }
+                }
             }
             do {
                 try await worker.refreshCatalogs({ directory in
                     guard !Task.isCancelled, self.connectionId == connectionId else { return }
+                    if self.agentComputers != directory || !self.agentDirectoryVerified {
+                        try? self.inboxStore?.saveComputerPreviews(directory)
+                        if self.agentComputers != directory { self.agentComputers = directory }
+                        self.agentDirectoryVerified = true
+                    }
                     let knownWorkers = Set(directory.map(\.id))
                     var updated = self.inbox
                     let filtered = updated.catalogs.filter { knownWorkers.contains($0.key) }
@@ -128,11 +148,26 @@ final class PhoneConnectionModel: ObservableObject {
                 }, changed: { workerId, catalog in
                     guard !Task.isCancelled, self.connectionId == connectionId else { return }
                     var updated = self.inbox
+                    guard updated.catalogs[workerId] != catalog else { return }
                     updated.catalogs[workerId] = catalog
                     try? self.saveInbox(updated)
                 })
-            } catch { return }
+            } catch {
+                if !Task.isCancelled, self.connectionId == connectionId {
+                    self.catalogError = "暂时无法读取电脑列表。"
+                    self.agentDirectoryVerified = false
+                }
+            }
         }
+    }
+
+    func openAgentServices(workerId: String, workerGuid: String, originalConnectionId: UUID) async throws -> PhoneAgentWebSession {
+        guard connected, agentDirectoryVerified, connectionId == originalConnectionId, let worker,
+              !workerGuid.isEmpty, agentComputers.contains(where: { $0.id == workerId && $0.guid == workerGuid && $0.online })
+        else { throw RelayPhoneError.disconnected }
+        let session = try await worker.openAgentServices(workerId: workerId, workerGuid: workerGuid)
+        guard connected, connectionId == originalConnectionId, !Task.isCancelled else { throw RelayPhoneError.disconnected }
+        return session
     }
 
     func togglePin(_ key: String) {
@@ -480,6 +515,8 @@ final class PhoneConnectionModel: ObservableObject {
             inboxConversations = []
             inbox = PhoneInbox()
             sendingAnswers.removeAll()
+            agentComputers = []
+            agentDirectoryVerified = false
         }
         inboxError = nil
         inboxLoading = true
@@ -495,18 +532,22 @@ final class PhoneConnectionModel: ObservableObject {
                 try Task.checkCancellation()
                 let store = try PhoneInboxStore(address: scope.address, credential: scope.credential)
                 let inbox = try store.load()
+                let previews = store.loadComputerPreviews() ?? inbox.catalogs.map {
+                    PhoneInboxStore.ComputerPreview(id: $0.key, name: $0.value.name)
+                }
                 try Task.checkCancellation()
                 let conversations = PhoneConversation.group(inbox)
-                return (store, inbox, conversations)
+                return (store, inbox, previews, conversations)
             }
             do {
-                let (store, inbox, conversations) = try await withTaskCancellationHandler {
+                let (store, inbox, previews, conversations) = try await withTaskCancellationHandler {
                     try await reader.value
                 } onCancel: { reader.cancel() }
                 guard let self, !Task.isCancelled, self.inboxScope == scope else { return false }
                 self.inboxStore = store
                 self.inboxConversations = conversations
                 self.inbox = inbox
+                self.agentComputers = previews.map { PhoneDirectory.Worker(id: $0.id, guid: nil, name: $0.name, online: false) }
                 return true
             } catch {
                 if let self, !Task.isCancelled, self.inboxScope == scope {
@@ -592,7 +633,10 @@ final class PhoneConnectionModel: ObservableObject {
         downloadTask = nil
         catalogTask?.cancel()
         catalogTask = nil
+        catalogRefreshPending = false
         catalogLoading = false
+        catalogError = nil
+        agentDirectoryVerified = false
         worker = nil
         connecting = false
         connected = false
@@ -616,7 +660,10 @@ final class PhoneConnectionModel: ObservableObject {
                     self.status = "已连接"
                     self.refreshOutgoingReceipts()
                     self.startDownloadTask()
-                    self.reloadCatalogs()
+                    self.reloadCatalogs(invalidated: true)
+                }, directoryChanged: {
+                    guard self.connectionId == id else { return }
+                    self.reloadCatalogs(invalidated: true)
                 }, taskReceiptChanged: { taskId in
                     guard self.connectionId == id else { return }
                     self.receiveOutgoingReceipt(taskId)
@@ -629,6 +676,7 @@ final class PhoneConnectionModel: ObservableObject {
             } catch {
                 guard !Task.isCancelled, connectionId == id else { return }
                 connected = false
+                agentDirectoryVerified = false
                 outgoingTask?.cancel()
                 outgoingReceiptFallback?.cancel()
                 outgoingReceiptFallback = nil

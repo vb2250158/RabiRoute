@@ -81,6 +81,12 @@ struct PhoneInbox: Codable, Sendable {
 }
 
 struct PhoneInboxStore: Sendable {
+    struct ComputerPreview: Codable, Equatable, Sendable {
+        let id: String
+        let name: String?
+    }
+
+    private static let computerPreviewLimit = 100
     let url: URL
     let mediaCache: URL
 
@@ -117,6 +123,21 @@ struct PhoneInboxStore: Sendable {
 
     func save(_ inbox: PhoneInbox) throws {
         try JSONEncoder().encode(inbox).write(to: url, options: [.atomic, .completeFileProtection])
+    }
+
+    private var computerCacheURL: URL { url.deletingPathExtension().appendingPathExtension("computers.json") }
+
+    func loadComputerPreviews() -> [ComputerPreview]? {
+        guard let data = try? Data(contentsOf: computerCacheURL) else { return nil }
+        return try? JSONDecoder().decode([ComputerPreview].self, from: data)
+    }
+
+    func saveComputerPreviews(_ workers: [PhoneDirectory.Worker]) throws {
+        let rows = workers.prefix(Self.computerPreviewLimit).map {
+            ComputerPreview(id: $0.id, name: $0.name.map { String($0.prefix(200)) })
+        }
+        guard rows != loadComputerPreviews() else { return }
+        try JSONEncoder().encode(rows).write(to: computerCacheURL, options: [.atomic, .completeFileProtection])
     }
 
     func mediaURL(_ attachment: PhoneAttachment) throws -> URL {

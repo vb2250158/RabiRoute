@@ -79,4 +79,3 @@ test("several bindings each resolve against their own pool entry", () => {
   assert.deepEqual(merged.map(item => item.httpUrl), [localUrl(9001), localUrl(9002)]);
   assert.deepEqual(merged.map(item => item.gatewayPort), [8791, 8792]);
 });
-
