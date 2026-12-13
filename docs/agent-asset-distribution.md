@@ -64,7 +64,35 @@ MCP 侧无任何实现，需要新建，不能沿用上述形状（每端配置�
 
 ## 四、目标架构
 
+### 4.0 先纠正方向：不该给 35 个端各写一份投影器
+
+`~/.agents/skills/` 是 Agent Skills 生态的**跨客户端约定**（agentskills.io
+`client-implementation/adding-skills-support`）：客户端的原生目录之外，再扫一份
+`.agents/skills/`，则「别的合规客户端装的技能对你自动可见」。
+
+规范原文的对照表：
+
+| 作用域 | 路径 | 用途 |
+| --- | --- | --- |
+| 项目 | `<repo>/.agents/skills/` | 跨客户端互操作 |
+| 用户 | `~/.agents/skills/` | 跨客户端互操作 |
+
+明确点名读 `~/.agents/skills` 的端包括 Codex、Cursor、Copilot。所以：
+
+- **共享根投一次，合规端全部可见**——这是「自动适配」的正解，不是把同一份技能往
+  35 个目录各复制一遍。
+- 原生目录仍然要投，但只补**不读 `.agents` 的端**（warp 读 `~/.warp/skills`、
+  windsurf 读 `~/.codeium/windsurf/skills`、gemini 读 `~/.gemini/skills` 等）。
+
+现状缺口：`~/.agents/skills` 已有 29 个技能，但 lock 是 **legacy schema**
+（`type` 为 undefined、`installed` 为空、只有 `sourceHashes`/`installedHashes`），
+且没有任何 adapter 认领它——属于旧版投影器的遗留，无人维护、会静默过期。
+
+因此后续的正确做法是：**共享根由 manager 级统一投影一次**（不挂在某个 adapter 的
+`start()` 上，避免 35 个 adapter 互相覆盖同一目录），各 adapter 只负责自己的原生根。
+
 ### 4.1 一张能力矩阵
+
 
 新增 `src/agentAdapters/agentAssetTargets.ts`，把「端 → 目录」的判断集中一处，
 各插件不再各写一份。每个条目带 `evidence` 字段，说明目录是从哪里确认的——
