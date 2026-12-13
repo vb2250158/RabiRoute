@@ -80,7 +80,8 @@ function recoverableManagerRead(service: string | undefined, pathname: string, m
   if (computer) return { limit: PEER_FILE_RESPONSE_LIMIT, waitMs: 0, error: "peer_file_error_response_incomplete" };
   if (method !== "GET" && method !== "HEAD") return;
   const [route = "", query] = pathname.split("?", 2);
-  if (["/meta", "/health", "/api/lan-agent/instances"].includes(route)) {
+  const agentDirectoryRead = query === undefined && ["/api/agent-adapters/catalog", "/api/agent-adapters/setup"].includes(route);
+  if (agentDirectoryRead || ["/meta", "/health", "/api/lan-agent/instances"].includes(route)) {
     return { limit: PEER_MANAGER_READ_RESPONSE_LIMIT, waitMs: 0, error: "peer_read_error_response_incomplete" };
   }
   if (method === "GET" && /^\/api\/lan-agent\/instances\/[^/%]+\/terminals(?:\/[^/%]+)?$/.test(route)) {

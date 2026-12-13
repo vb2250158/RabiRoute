@@ -108,6 +108,8 @@ function receiptForTask(task: LanAgentTask): LanAgentResultReceipt {
 }
 
 type Connection = {
+  presenceCandidates?: ReadonlyMap<string, string>;
+  presence?: { report: NonNullable<AgentInstance['agentPresence']>; expiresAt: number };
   connectionId: string;
   socket: WebSocket;
   captureTransport: "lan" | "agent-websocket";
@@ -175,6 +177,30 @@ function normalizeTextList(value: unknown, maxItems: number, maxLength: number):
     .map(item => typeof item === "string" ? item.trim() : "")
     .filter(item => Boolean(item) && item.length <= maxLength))]
     .slice(0, maxItems);
+}
+
+// The catalog can be restored from disk; installation evidence must never be.
+// Full reports replace eligibility only after validating their configuration. A
+// refresh cannot submit a catalog, re-enable an endpoint, or renew another socket.
+function liveAgentPresence(connection: Connection, frame: Record<string, unknown>, refresh = false): Connection['presence'] {
+  if (!refresh) {
+    const eligible = new Map<string, string>();
+    if (Array.isArray(frame.agents)) for (const agent of frame.agents) {
+      if (agent.enabled === undefined || agent.enabled === true) eligible.set(agent.agentId, agent.provider);
+    }
+    connection.presenceCandidates = eligible;
+  } else if ('agents' in frame) return;
+  const proof = frame.agentPresence as { version?: unknown; verified?: unknown } | undefined;
+  if (proof?.version !== 1 || !Array.isArray(proof.verified) || proof.verified.length > 128) return;
+  const candidates = new Map(connection.presenceCandidates);
+  const verified: Pick<InstanceAgent, 'agentId' | 'provider'>[] = [];
+  for (const item of proof.verified) {
+    if (typeof item?.provider !== 'string' || candidates.get(item.agentId) !== item.provider) continue;
+    verified.push({ agentId: item.agentId, provider: item.provider });
+    candidates.delete(item.agentId);
+  }
+  // Allow 40 s jitter after the one-minute refresh. Heartbeats do not renew evidence.
+  return { report: { version: 1, verified }, expiresAt: performance.now() + 100_000 };
 }
 
 function normalizeHello(value: unknown): LanAgentNodeHello {
@@ -536,6 +562,13 @@ export class LanAgentRegistry {
     catch { return { computerSettingsIssue: "This computer's settings could not be read; other computers remain available." }; }
   }
 
+  private presenceProjection(nodeId: string): Pick<AgentInstance, 'agentPresence'> {
+    const connection = this.connections.get(nodeId);
+    const presence = connection?.presence;
+    if (!presence || presence.expiresAt <= performance.now() || !this.computerConnectionId(nodeId)) return {};
+    return { agentPresence: structuredClone(presence.report) };
+  }
+
   listInstances(localAgents: InstanceAgent[] = [], includeLocalVersion = false): AgentInstance[] {
     let version: string | undefined;
     if (includeLocalVersion) {
@@ -547,6 +580,7 @@ export class LanAgentRegistry {
       instanceId: node.nodeId, name: node.name, hostname: node.hostname, local: false, ...this.computerSettingsProjection(node.nodeId), address: node.remoteAddress, connected: node.connected, version: node.version,
       lastSeenAt: node.lastSeenAt,
       agents: (node.agents ?? []).map(agent => ({ ...agent, enabled: agent.enabled })),
+      ...this.presenceProjection(node.nodeId),
       terminalShells: node.terminalShells, computerCapabilities: node.computerCapabilities, computerSettingsDefinitionVersions: node.computerSettingsDefinitionVersions, platform: node.platform
     }))];
   }
@@ -1044,6 +1078,7 @@ export class LanAgentRegistry {
         lastUpdateAt: previousStatus?.lastUpdateAt,
         lastUpdateError: previousStatus?.lastUpdateError
       };
+      connection.presence = liveAgentPresence(connection, message.node as Record<string, unknown>);
       connection.nodeId = hello.nodeId;
       this.connections.set(hello.nodeId, connection);
       this.nodes.set(hello.nodeId, status);
@@ -1051,7 +1086,7 @@ export class LanAgentRegistry {
       this.persist();
       let release: Readonly<{ version: string; releaseDigest: string }> | undefined;
       try { release = this.options.currentRelease?.(hello.nodeId); } catch { /* Keep the connection available if release publication is unavailable. */ }
-      this.send(connection.socket, { type: "connected", nodeId: hello.nodeId, managerTime: nowIso(), ...(release ? { release } : {}) });
+      this.send(connection.socket, { type: "connected", nodeId: hello.nodeId, agentPresenceVersion: 1, managerTime: nowIso(), ...(release ? { release } : {}) });
       this.scheduleConnectionProbe(connection);
       this.deliveryEvents.emit("instanceReady", hello.nodeId);
       this.deliveryEvents.emit("change");
@@ -1106,7 +1141,13 @@ export class LanAgentRegistry {
       return;
     }
     if (type === "agentCatalog") {
+      connection.presence = undefined;
+      if (message.presenceOnly === true) {
+        connection.presence = liveAgentPresence(connection, message, true);
+        return;
+      }
       const agents = normalizeInstanceAgents(message.agents);
+      connection.presence = liveAgentPresence(connection, message);
       this.nodes.set(connection.nodeId, { ...this.requireNode(connection.nodeId), agents });
       this.persist();
       this.deliveryEvents.emit("change");

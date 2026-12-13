@@ -118,9 +118,11 @@
         "0.1.56",
         "0.1.57",
         "0.1.58",
-        "0.1.59"
+        "0.1.59",
+        "0.1.60",
+        "0.1.61-quota.1"
       ],
-      "toVersion": "0.1.60"
+      "toVersion": "0.1.61"
     },
     {
       "packageId": "io.rabiroute.agent.copilot-cli",
@@ -132,9 +134,13 @@
         "1.0.0",
         "0.1.5",
         "0.1.6",
-        "0.1.7"
+        "0.1.7",
+        "0.1.8",
+        "0.1.9-mcp.1",
+        "0.1.9-mcp.2",
+        "0.1.9"
       ],
-      "toVersion": "0.1.8"
+      "toVersion": "0.1.10"
     },
     {
       "packageId": "io.rabiroute.agent.device-agent",
@@ -188,9 +194,12 @@
         "0.1.31",
         "0.1.32",
         "0.1.33",
-        "0.1.34"
+        "0.1.34",
+        "0.1.35",
+        "0.1.36",
+        "0.1.37"
       ],
-      "toVersion": "0.1.35"
+      "toVersion": "0.1.38"
     },
     {
       "packageId": "io.rabiroute.agent.grok-bot",
@@ -246,9 +255,11 @@
         "0.1.22",
         "0.1.23",
         "0.1.24",
-        "0.1.25"
+        "0.1.25",
+        "0.1.26",
+        "0.1.27"
       ],
-      "toVersion": "0.1.26"
+      "toVersion": "0.1.28"
     },
     {
       "packageId": "io.rabiroute.endpoint.feishu",
@@ -426,9 +437,13 @@
         "1.0.0",
         "1.1.0",
         "0.1.7",
-        "0.1.8"
+        "0.1.8",
+        "0.1.9",
+        "0.1.10",
+        "0.1.11",
+        "0.1.12"
       ],
-      "toVersion": "0.1.9"
+      "toVersion": "0.1.13"
     },
     {
       "packageId": "io.rabiroute.manager.agent-communication",

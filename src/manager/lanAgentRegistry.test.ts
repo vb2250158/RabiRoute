@@ -285,7 +285,7 @@ function closeServer(server: http.Server): Promise<void> {
   return new Promise(resolve => server.close(() => resolve()));
 }
 
-async function connectNode(port: number, token: string, nodeId: string, agents?: Array<Record<string, unknown>>, taskTargeting: string | null = "explicit-session-v1", hostname?: string, helloReply = "connected", socketOptions: WebSocket.ClientOptions = {}): Promise<ConnectedClient> {
+async function connectNode(port: number, token: string, nodeId: string, agents?: Array<Record<string, unknown>>, taskTargeting: string | null = "explicit-session-v1", hostname?: string, helloReply = "connected", socketOptions: WebSocket.ClientOptions = {}, agentPresence?: unknown): Promise<ConnectedClient> {
   const socket = new WebSocket(`ws://127.0.0.1:${port}/api/lan-agent/connect`, socketOptions);
   const messages: Array<Record<string, unknown>> = [];
   const waiters = new Map<string, Array<(message: Record<string, unknown>) => void>>();
@@ -307,10 +307,82 @@ async function connectNode(port: number, token: string, nodeId: string, agents?:
   await new Promise<void>((resolve, reject) => { socket.once("open", () => resolve()); socket.once("error", reject); });
   socket.send(JSON.stringify({ type: "authenticate", token }));
   await waitFor("authenticated");
-  socket.send(JSON.stringify({ type: "hello", node: { nodeId, hostname, version: "0.1.0", platform: "win32-x64", agentTypes: [...new Set(["codex-desktop", ...(agents ?? []).map(agent => agent.provider)])], allowedWorkspaces: ["C:/work"], agents, taskTargeting } }));
+  socket.send(JSON.stringify({ type: "hello", node: { nodeId, hostname, version: "0.1.0", platform: "win32-x64", agentTypes: [...new Set(["codex-desktop", ...(agents ?? []).map(agent => agent.provider)])], allowedWorkspaces: ["C:/work"], agents, taskTargeting, agentPresence } }));
   await waitFor(helloReply);
   return { socket, messages, waitFor };
 }
+
+test("node installation evidence belongs to the current live catalog, not its persisted agents", async t => {
+  const statePath = temporaryStatePath();
+  const registry = new LanAgentRegistry({ statePath });
+  const server = http.createServer();
+  registry.attach(server, { enabled: () => true, getToken: () => 'fixture' });
+  const port = await listen(server);
+  const first = { agentId: 'one', provider: 'codex' }, second = { agentId: 'two', provider: 'codex' };
+  const disabled = { agentId: 'disabled', provider: 'codex', enabled: false };
+  const agents = [first, second, disabled];
+  const expected = { version: 1, verified: [first] };
+  const evidence = () => registry.listInstances()[1]?.agentPresence;
+  let client: ConnectedClient | undefined;
+  try {
+    client = await connectNode(port, 'fixture', 'alpha', agents, undefined, undefined, 'connected', {}, {
+      version: 1, verified: [null, disabled, { ...first, arbitrary: 'discard' }, first, { ...second, provider: 'codex-desktop' }, { ...first, agentId: 'other' }]
+    });
+    assert.deepEqual(evidence(), expected);
+    evidence()!.verified.pop();
+    assert.deepEqual(evidence(), expected);
+    assert.equal(registry.listInstances()[1]?.agents.length, 3);
+    assert.equal(Object.hasOwn(registry.listNodes()[0]!, 'agentPresence'), false);
+    assert.equal(fs.readFileSync(statePath, 'utf8').includes('agentPresence'), false);
+    const catalog = async (agentPresence?: unknown) => {
+      const changed = new Promise<void>(resolve => {
+        const off = registry.onDeliveryRecoveryEvent(() => { off(); resolve(); });
+      });
+      client!.socket.send(JSON.stringify({ type: 'agentCatalog', agents, agentPresence }));
+      await changed;
+    };
+    await catalog();
+    assert.equal(evidence(), undefined);
+    await catalog({ version: 1, verified: [] });
+    assert.deepEqual(evidence(), { version: 1, verified: [] });
+    await catalog({ version: 2, verified: [first] });
+    assert.equal(evidence(), undefined);
+    await catalog(expected);
+    assert.deepEqual(evidence(), expected);
+    let wakeups = 0;
+    const unsubscribe = registry.onDeliveryRecoveryEvent(() => { wakeups++; });
+    const refresh = async (extra: Record<string, unknown> = {}) => {
+      client!.socket.send(JSON.stringify({ type: 'agentCatalog', presenceOnly: true, agentPresence: expected, ...extra }));
+      client!.socket.ping();
+      await once(client!.socket, 'pong');
+    };
+    await refresh({ agents: [second] });
+    assert.equal(evidence(), undefined);
+    assert.equal(registry.listInstances()[1]?.agents.length, 3);
+    await refresh({ agentPresence: { version: 1, verified: [disabled, { ...first, provider: 'dsh' }] } });
+    assert.deepEqual(evidence(), { version: 1, verified: [] });
+    await refresh();
+    assert.deepEqual(evidence(), expected);
+    unsubscribe();
+    assert.equal(wakeups, 0);
+    const later = performance.now() + 100_001;
+    const clock = t.mock.method(performance, 'now', () => later);
+    assert.equal(evidence(), undefined);
+    clock.mock.restore();
+    await catalog(expected);
+    assert.deepEqual(evidence(), expected);
+    client = await connectNode(port, 'fixture', 'alpha', agents);
+    assert.equal(evidence(), undefined);
+    await catalog(expected);
+    assert.deepEqual(evidence(), expected);
+    client.socket.close();
+    await once(client.socket, 'close');
+    assert.equal(evidence(), undefined);
+  } finally {
+    client?.socket.close(); registry.close(); await closeServer(server);
+    fs.rmSync(path.dirname(statePath), { recursive: true, force: true });
+  }
+});
 
 test("LAN Agent registry authenticates, persists state, routes updates, and protects task ownership", async () => {
   const statePath = temporaryStatePath();

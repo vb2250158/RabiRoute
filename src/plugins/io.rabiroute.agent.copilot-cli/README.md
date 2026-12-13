@@ -2,6 +2,10 @@
 
 # Copilot CLI
 
+本机的「一键补齐」仅在客户端和启动入口已核实、用户目录存在且整个 MCP 配置文件不存在时可用。点击后只新增 Rabi 注册，不替换已有文件、不写批准或信任设置。操作后重新检查；如有冲突或检查失败，请在 Copilot CLI 中确认，不要重复提交。
+
+「Agent端列表」的 MCP 列检查 [Copilot CLI 用户级配置](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers)（`COPILOT_HOME` 或 `~/.copilot` 下的 `mcp-config.json`）。仅当 `mcpServers.rabi` 指向当前安装包的 Node 和 `apps/rabi-mcp/knowledge-mcp.mjs` 时显示「已配置」。文件或明确的服务列表中没有该项则显示「未配置」。格式错误、同名冲突或旧路径显示检查失败，HTTP 等不支持核实的传输不当成缺失。检查不运行命令、不请求服务、不改配置。结果不代表项目覆盖、会话启用状态或工具已获批准。
+
 本包拥有此 Agent 的配置卡片、扫描、会话操作和投递实现。Manager 与 Gateway 使用同一原生插件 profile；停用后拒绝新工作，已受理操作沿原租约完成，保留原会话与外部执行 owner。能力及成熟度由包内 agent-adapter.json 声明。
 
 从配置卡片选择本机已发现的 Copilot CLI 会话，保存完整 ID。投递以 `--resume=<完整 ID>` 续接。只有名称的旧配置按工作目录唯一匹配；名称不明确时请刷新并选择目标。清空绑定可以启动新会话。已绑定时请在 `COPILOT_CLI_ARGS` 中省略会话选择参数。 [GitHub Copilot CLI 命令参考](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference)

@@ -303,10 +303,7 @@ async function authenticatedFetch(baseUrl: string, method: string, body: string,
   const { origin, cookie, invalidate } = await prepareDshAuthentication(baseUrl, assertAuthorized, signal);
   let response: Response;
   try {
-    response = await fetch(`${origin}/api/${method}`, {
-      method: 'POST', redirect: 'manual', signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(getTimeoutMs("agent.dsh.request", 30000))]) : AbortSignal.timeout(getTimeoutMs("agent.dsh.request", 30000)),
-      headers: { 'content-type': 'application/json', ...(cookie ? { cookie } : {}) }, body
-    });
+    response = await dispatchDshRpc(origin, method, body, cookie, signal);
   } catch {
     await assertAuthorized?.();
     throw new Error('DSH RPC transport failed; result may be unknown, check the original receipt before retrying.');
@@ -321,6 +318,43 @@ async function authenticatedFetch(baseUrl: string, method: string, body: string,
     throw new DshConnectionError('DSH authentication required or expired. Reconnect DSH in the local RabiRoute WebGUI; this RPC was not replayed.', 401);
   }
   return response;
+}
+
+function dispatchDshRpc(origin: string, method: string, body: string, cookie?: string, signal?: AbortSignal) {
+  const timeout = AbortSignal.timeout(getTimeoutMs("agent.dsh.request", 30_000));
+  return fetch(`${origin}/api/${method}`, {
+    method: 'POST', redirect: 'manual', signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    headers: { 'content-type': 'application/json', ...(cookie ? { cookie } : {}) }, body
+  });
+}
+
+/** Read only the exact authenticated owner's plugin inventory; never refresh, invalidate, or replay its login. */
+export async function fetchDshPluginInventory(baseUrl: string, body: string, assertAuthorized?: () => void, signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  const origin = dshLocalOrigin(baseUrl);
+  // Windows DPAPI unprotect does not write. The shared non-Windows key reader can create a key or change its permissions.
+  if (process.platform !== 'win32') throw new DshConnectionError('Read-only DSH credential access is not supported on this platform.', 501);
+  const store = currentConnectionStore();
+  const saved = store.resolve(origin, Date.now(), assertAuthorized);
+  if (saved?.state !== 'connected') throw new DshConnectionError('An existing authorized DSH connection is required.', 401);
+  const assertSameCredential = () => {
+    signal?.throwIfAborted();
+    assertAuthorized?.();
+    const current = store.resolve(origin, Date.now(), assertAuthorized);
+    if (current?.state !== 'connected' || current.cookie !== saved.cookie || current.expiresAt !== saved.expiresAt) {
+      throw new DshConnectionError('DSH connection authorization changed during inspection.', 409);
+    }
+  };
+  assertSameCredential();
+  const response = await dispatchDshRpc(origin, 'pluginManager/listPlugins', body, saved.cookie, signal);
+  if (!response.ok) {
+    await response.body?.cancel();
+    assertSameCredential();
+    if (response.status === 401 || response.status === 403) {
+      throw new DshConnectionError('DSH plugin inspection was not authorized.', response.status);
+    }
+  }
+  return { response, assertSameCredential };
 }
 
 /** Prepare the original owner's credential for either HTTP or the Gateway WebSocket. */

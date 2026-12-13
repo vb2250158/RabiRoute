@@ -19,7 +19,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { applicationRuntimeLayout } from "@rabiroute/host-api/shared/runtimeLayout";
-import { dshAuthenticatedFetch } from "./dshHttpAuth.js";
+import { dshAuthenticatedFetch, fetchDshPluginInventory } from "./dshHttpAuth.js";
 import { DEFAULT_DSH_BASE_URL, resolveDshBaseUrl } from "./dshDiscovery.js";
 
 export { DEFAULT_DSH_BASE_URL };
@@ -146,9 +146,21 @@ export async function ensureDshSessionPreset(baseUrl: string, session: DshSessio
 }
 
 export async function dshRpc<T>(baseUrl: string, method: string, payload: unknown, assertAuthorized?: () => void | Promise<void>, signal?: AbortSignal): Promise<DshRpcOk<T> | DshRpcError> {
+  return readDshRpc(method, payload, body => dshAuthenticatedFetch(baseUrl, method, body, assertAuthorized, signal), assertAuthorized);
+}
+
+export async function readDshPluginInventory(baseUrl: string, assertAuthorized?: () => void, signal?: AbortSignal) {
+  let assertSameCredential: (() => void) | undefined;
+  return readDshRpc<unknown>("pluginManager/listPlugins", {}, async body => {
+    const owner = await fetchDshPluginInventory(baseUrl, body, assertAuthorized, signal);
+    assertSameCredential = owner.assertSameCredential;
+    return owner.response;
+  }, () => assertSameCredential?.());
+}
+
+async function readDshRpc<T>(method: string, payload: unknown, fetchResponse: (body: string) => Promise<Response>, assertAuthorized?: () => void | Promise<void>): Promise<DshRpcOk<T> | DshRpcError> {
   const rpcId = randomUUID();
-  const response = await dshAuthenticatedFetch(baseUrl, method,
-    JSON.stringify({ type: "client-request", rpcId, method, payload: { args: payload } }), assertAuthorized, signal);
+  const response = await fetchResponse(JSON.stringify({ type: "client-request", rpcId, method, payload: { args: payload } }));
   if (!response.ok) {
     throw new Error(`DSH ${method} transport failed with HTTP ${response.status}.`);
   }

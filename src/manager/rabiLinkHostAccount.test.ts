@@ -162,6 +162,11 @@ test("account-only hosts join automatically, call a legacy PC, and isolate other
         response.writeHead(200, { "content-type": "application/json" });
         if (stallFileBody && target.kind === "peer") { response.write('{"terminal":'); return; }
         response.end(JSON.stringify({ hop: target.kind }));
+      } else if (["/api/agent-adapters/catalog", "/api/agent-adapters/setup"].includes(requestUrl.pathname)) {
+        const target = validateInternalManagerHop(request, { generation });
+        if (!target) { response.writeHead(403).end(); return; }
+        if (request.method === "HEAD" && target.kind === "peer") { response.writeHead(403).end(); return; }
+        response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ hop: target.kind, name }));
       } else if (request.url?.startsWith("/meta")) {
         const target = validateInternalManagerHop(request, { generation });
         if (!target) { response.writeHead(403).end(); return; }
@@ -379,6 +384,10 @@ test("account-only hosts join automatically, call a legacy PC, and isolate other
     await assert.rejects(async () => (await sendComputer({ ...mutation, path: "C:/unknown-outcome.txt" })).json());
     assert.deepEqual(second.fileHops.slice(-2), ["peer:upload.begin", "peer:upload.begin"]);
   } finally { configureTimeouts(previousTimeouts); }
+  for (const pathname of ["/api/agent-adapters/catalog", "/api/agent-adapters/setup"]) {
+    const targetDenied = await fetch(`${proxyUrl}/pc-b/manager${pathname}`, { method: "HEAD", signal: AbortSignal.timeout(1_500) });
+    assert.equal(targetDenied.status, 403, "a target's explicit rejection must not fall back to a route that would answer 200");
+  }
   const blockedSession = new Promise<never>(() => {});
   const nativeSession = native.session.bind(native);
   const mockSession = t.mock.method(native, "session", (deviceId: string, probe?: boolean) =>
@@ -393,6 +402,10 @@ test("account-only hosts join automatically, call a legacy PC, and isolate other
     assert.equal((await result.response.json()).name, "pc-b");
     const proxied = await fetch(`${proxyUrl}/pc-b/manager/meta`, { signal: AbortSignal.timeout(1_000) });
     assert.equal((await proxied.json()).name, "pc-b");
+    for (const pathname of ["/api/agent-adapters/catalog", "/api/agent-adapters/setup"]) {
+      const recovered = await fetch(`${proxyUrl}/pc-b/manager${pathname}`, { signal: AbortSignal.timeout(1_000) });
+      assert.deepEqual(await recovered.json(), { hop: "relay", name: "pc-b" });
+    }
     const relayProbe = (await savedSelection.probe(["pc-b"])).peers.find(peer => peer.deviceId === "pc-b");
     assert.equal(relayProbe?.state, "connected");
     assert.equal(relayProbe?.transport, "relay");
@@ -403,6 +416,10 @@ test("account-only hosts join automatically, call a legacy PC, and isolate other
     await assert.rejects(savedSelection.fetch("pc-b", "manager", "/meta"), /peer_identity_changed/);
     const denied = await fetch(`${proxyUrl}/pc-b/manager/meta`);
     assert.equal(denied.status, 403);
+    for (const pathname of ["/api/agent-adapters/catalog", "/api/agent-adapters/setup"]) {
+      const deniedRead = await fetch(`${proxyUrl}/pc-b/manager${pathname}`, { signal: AbortSignal.timeout(1_000) });
+      assert.equal(deniedRead.status, 403, "a denied native identity must not fall back even for directory reads");
+    }
   } finally {
     mockSession.mock.restore();
     configureTimeouts(previousTimeouts);

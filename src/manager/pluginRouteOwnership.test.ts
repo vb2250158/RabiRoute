@@ -221,14 +221,16 @@ test("catalog owns aggregate APIs while Agent packages independently own dedicat
   await mount(catalogInstance, catalogFixture.module.activate, catalogFixture.ports, catalogFixture.manifest);
   const aggregateRoutes = routes.catalogSnapshot().operations.filter(operation => operation.owner.instanceId === catalogInstance);
   assert.deepEqual(aggregateRoutes.map(operation => operation.contract.pathTemplate).sort(), [
-    "/api/agent-adapters/catalog", "/api/agent-adapters/hooks/update", "/api/scan/agents"
+    "/api/agent-adapters/catalog", "/api/agent-adapters/hooks/update", "/api/agent-adapters/setup",
+    "/api/agent-adapters/skills", "/api/agent-adapters/skills/sync", "/api/scan/agents"
   ]);
-  for (const url of ["/api/scan/agents", "/api/agent-adapters/catalog"]) {
+  for (const url of ["/api/scan/agents", "/api/agent-adapters/catalog", "/api/agent-adapters/setup"]) {
     assert.deepEqual(owners(url), [catalogInstance]);
   }
 
   const packages = (await canonicalPluginSourcesFixture()).filter(source => source.manifest.id.startsWith("io.rabiroute.agent."));
-  assert.equal(packages.length, 10);
+  assert.deepEqual(packages.map(row => row.manifest.id).sort(), JSON.parse(source('plugins/profiles/desktop.json')).instances
+    .map((row: { package: string }) => row.package).filter((id: string) => id.startsWith('io.rabiroute.agent.')).sort());
   const agents: Array<{ type: string; instanceId: string; remount(): Promise<void> }> = [];
   for (const { directory: sourceRoot, manifest } of packages) {
     const packageId = manifest.id;

@@ -25,7 +25,7 @@ import { ComputerService } from "./lib/computer-service.mjs";
 import { ComputerSettingsReplica } from "./lib/computer-settings-replica.mjs";
 
 import { uploadHistoryDirectory } from "./lib/upload-history-store.mjs";
-import { instanceAgents, agentCatalog, configureInstanceAgent, resolveInstanceAgent, withoutSessionBindings } from "./lib/instance-agents.mjs";
+import { instanceAgents, agentCatalog, verifiedNodeAgents, configureInstanceAgent, resolveInstanceAgent, withoutSessionBindings } from "./lib/instance-agents.mjs";
 import { resolveNodeWorkspaces, resolveTaskWorkspace } from "./lib/cwd-policy.mjs";
 
 const packageJson = JSON.parse(fs.readFileSync(new URL("./package.json", import.meta.url), "utf8"));
@@ -1255,7 +1255,28 @@ class RabiAgentRuntime {
     const owner = await this.agentPluginOwnerPromise;
     await owner.ensureProvider(provider);
     if (this.stopped) throw new Error("Rabi Agent is stopping.");
-    return owner.context();
+    const context = owner.context();
+    this.presenceProviders = context.getProviders;
+    if (!this.presenceTypes?.has(provider) && Date.now() >= (this.nextPresenceRefresh ?? 0)) this.refreshAgentPresence();
+    return context;
+  }
+
+  refreshAgentPresence() {
+    const connection = this.captureManagementConnection();
+    if (!connection.isCurrent() || this.draining || this.presenceSocket !== this.socket || !this.config.agents?.length) return;
+    if (this.presenceProviders) this.nextPresenceRefresh = Date.now() + HEARTBEAT_MS;
+    this.presenceCheck?.abort();
+    const check = this.presenceCheck = new AbortController();
+    const signal = AbortSignal.any([check.signal, this.agentPluginAbort.signal, AbortSignal.timeout(5000)]);
+    const config = this.config;
+    const agents = config.agents.filter(row => row && (row.enabled === undefined || row.enabled === true));
+    const getProviders = this.presenceProviders ?? (() => []);
+    verifiedNodeAgents(agents, getProviders, signal).catch(() => []).then(verified => {
+      if (check.signal.aborted || this.draining || !connection.isCurrent() || this.config !== config
+          || connection.managerGuid !== this.socketManagerGuid) return;
+      this.presenceTypes = new Set(verified.map(row => row.provider === 'codex-desktop' ? 'codex' : row.provider));
+      this.send({ type: 'agentCatalog', presenceOnly: true, agentPresence: { version: 1, verified } });
+    });
   }
 
   stop() {
@@ -1467,7 +1488,13 @@ class RabiAgentRuntime {
       this.publishDesktop("已连接主机");
       this.retryMs = RECONNECT_BASE_MS;
       clearInterval(this.heartbeatTimer);
-      this.heartbeatTimer = setInterval(() => this.send({ type: "heartbeat" }), HEARTBEAT_MS);
+      this.presenceSocket = message.agentPresenceVersion === 1 ? this.socket : undefined;
+      this.refreshAgentPresence();
+      let ticks = 0;
+      this.heartbeatTimer = setInterval(() => {
+        this.send({ type: "heartbeat" });
+        if (++ticks % 4 === 0) this.refreshAgentPresence();
+      }, HEARTBEAT_MS);
       this.heartbeatTimer.unref?.();
       if (this.candidatePending) process.send?.({ type: "candidateConnected", nodeId: this.config.nodeId });
       else if (this.config.autoUpdate !== false && typeof message.release?.releaseDigest === "string"
@@ -1534,7 +1561,8 @@ class RabiAgentRuntime {
             writePrivateJson(this.configPath, next);
             this.config = next;
             result = agentCatalog(next);
-            this.send({ type: "agentCatalog", agents: result });
+            this.send({ type: "agentCatalog", agents: result, agentPresence: { version: 1, verified: [] } });
+            this.refreshAgentPresence();
           } else {
             const { manageInstanceAgent, EndpointTransportReceipts, sameAgentEndpoint,
               CODEX_DESKTOP_LATE_RECEIPT_WINDOW_MS } = await trace.run("module", () => import("./runtime/management.mjs"));

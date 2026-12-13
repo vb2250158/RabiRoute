@@ -162,7 +162,7 @@
     {
       "id": "manager:agent-adapter-catalog",
       "package": "io.rabiroute.manager.agent-adapter-catalog",
-      "version": "0.1.9",
+      "version": "0.1.13",
       "enabled": true,
       "config": {},
       "grants": []
@@ -329,7 +329,7 @@
     {
       "id": "agent:codex",
       "package": "io.rabiroute.agent.codex",
-      "version": "0.1.60",
+      "version": "0.1.61",
       "enabled": true,
       "config": {},
       "grants": []
@@ -337,7 +337,7 @@
     {
       "id": "agent:copilot-cli",
       "package": "io.rabiroute.agent.copilot-cli",
-      "version": "0.1.8",
+      "version": "0.1.10",
       "enabled": true,
       "config": {},
       "grants": []
@@ -361,7 +361,7 @@
     {
       "id": "agent:dsh",
       "package": "io.rabiroute.agent.dsh",
-      "version": "0.1.35",
+      "version": "0.1.38",
       "enabled": true,
       "config": {},
       "grants": []
@@ -369,7 +369,7 @@
     {
       "id": "agent:workbuddy",
       "package": "io.rabiroute.agent.workbuddy",
-      "version": "0.1.26",
+      "version": "0.1.28",
       "enabled": true,
       "config": {},
       "grants": []

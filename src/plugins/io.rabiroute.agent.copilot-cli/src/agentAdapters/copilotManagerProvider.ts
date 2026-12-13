@@ -1,6 +1,7 @@
 import { CopilotControlService } from '../manager/agentProviderControlService.js';
 import { createCopilotControlOperations } from '../manager/copilotControlOperations.js';
 import { getCopilotStatus } from './copilotManagerApi.js';
+import { copilotMcpOwner } from './copilotMcpOwner.js';
 import { commonManagerOperations, createAgentScanOperations, type AgentOwnedManager } from '@rabiroute/host-api/agentAdapters/managerNativeOperations';
 import type { AgentManagerImplementationOptions } from '@rabiroute/host-api/manager/agentManagerHostPorts';
 import type { AgentManagerDescriptor } from '@rabiroute/host-api/manager/agentManagerProviders';
@@ -21,6 +22,7 @@ export function createManager(options: AgentManagerImplementationOptions, descri
   return {
     operations: {
       ...createCopilotNativeThreadOperations(() => options.host.readOnly()),
+      ...copilotMcpOwner(options.host, signal),
       ...commonManagerOperations(options, descriptor, signal, {
         model: 'copilotModel', reasoningEffort: 'copilotReasoningEffort'
       }), 'status': () => getCopilotStatus({

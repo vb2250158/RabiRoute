@@ -24,6 +24,8 @@ Rename tasks in the WorkBuddy application. Version 0.1.5's generic gateway prefe
 
 This package owns the Agent's settings card, discovery, session operations, and delivery implementation. Manager and Gateway use the same native plugin profile. Disabling rejects new work while admitted operations retain their original leases, sessions, and external execution owners. Package metadata declares supported capabilities and maturity.
 
+The Agent list checks this machine's user-level Hook settings and installed files against the current release bundle. It does not execute Hooks or modify settings, and cannot confirm that an already-open WorkBuddy task has loaded the Hooks. A hand-written command does not count as a Rabi installation. Disabled, unreadable, or ambiguous configurations report an inspection failure. This package does not offer one-click installation from the Agent list.
+
 The manifest declares `entries.web.module: "./web/client.mjs"` directly. The complete Web build generates this file, re-exporting `activate` from the package's independent `/assets/…` module. The publisher pins the card assets to the same Web release; no additional `web.mjs` forwarding file is needed.
 
 See the [Agent integration requirements](../../../docs/agent-adapter-standard-requirements_en.md) for configuration switching and shared-task dependencies, and the [SDK](../../../plugins/contracts/plugin-sdk/README_en.md) for lifecycle contracts.

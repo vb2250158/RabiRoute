@@ -38,7 +38,28 @@ export function normalizeCodexQuota(value: unknown): { buckets: QuotaBucket[] } 
   }) };
 }
 
-export function createCodexQuotaOperation(readQuota: (signal: AbortSignal) => Promise<unknown>, ownerSignal: AbortSignal): ApiOperationDefinition {
+// One observation per active owner. No quota request is made by the Agent directory.
+export function createCodexQuotaEvidence(ownerSignal: AbortSignal, now = Date.now) {
+  const freshnessMs = 5 * 60_000;
+  let latest = 0;
+  let last: { at: number; state: 'ready' | 'failed' } | undefined;
+  return {
+    begin() {
+      const id = ++latest;
+      return (state: 'ready' | 'failed') => {
+        if (id === latest && !ownerSignal.aborted) last = { state, at: now() };
+      };
+    },
+    inspect() {
+      ownerSignal.throwIfAborted();
+      const age = last && now() - last.at;
+      return { quota: { state: last && age !== undefined && age >= 0 && age < freshnessMs ? last.state : 'unchecked' } };
+    }
+  };
+}
+
+export function createCodexQuotaOperation(readQuota: (signal: AbortSignal) => Promise<unknown>, ownerSignal: AbortSignal,
+  evidence?: ReturnType<typeof createCodexQuotaEvidence>): ApiOperationDefinition {
   const empty = { type: "object", additionalProperties: false };
   return {
     contract: {
@@ -77,14 +98,17 @@ export function createCodexQuotaOperation(readQuota: (signal: AbortSignal) => Pr
       const headers = { "Cache-Control": "private, no-store" };
       if (!localModelSettingsRequestAllowed(input.request)) return { status: 403, headers, body: { code: -1 } };
       const signal = input.signal ? AbortSignal.any([input.signal, ownerSignal]) : ownerSignal;
+      signal.throwIfAborted();
+      const observe = evidence?.begin();
       try {
-        signal.throwIfAborted();
         const data = normalizeCodexQuota(await readQuota(signal));
         signal.throwIfAborted();
         if (!localModelSettingsRequestAllowed(input.request)) return { status: 403, headers, body: { code: -1 } };
+        observe?.(data.buckets.length ? 'ready' : 'failed');
         return { status: 200, headers, body: { code: 0, data } };
       } catch (error) {
         if (signal.aborted) throw error;
+        if (localModelSettingsRequestAllowed(input.request)) observe?.('failed');
         return { status: 503, headers, body: { code: -1 } };
       }
     }

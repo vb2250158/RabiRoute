@@ -8,6 +8,7 @@ import { createWorkbuddyDesktopBootstrap } from '../workbuddyDesktopBootstrap.js
 import { legacyWorkbuddyDesktopLayout, type WorkbuddyDesktopLayout } from '../workbuddyDesktopLayout.js';
 import { workbuddyHomeDir } from '../workbuddySessionStore.js';
 import { updateHooks } from './workbuddyHookInstallation.js';
+import { inspectWorkbuddyHooks } from './workbuddyHookInspection.js';
 import { installSkills, inspectSkills, workbuddySkillDirectory } from './workbuddySkillInstallation.js';
 import { autoSyncRabiSkills } from '@rabiroute/host-api/agentAdapters/agentSkillInstallation';
 import type { AgentInitialThreadCreationInput, AgentThreadDeliveryObservation } from '@rabiroute/host-api/agentThreads';
@@ -84,7 +85,9 @@ export function createManager(options: AgentManagerImplementationOptions, descri
       },
       ...nativeOperations({
         listWorkbuddyThreads: threads.listWorkbuddyThreads, readWorkbuddyThread: threads.readWorkbuddyThread, sendWorkbuddyThreadMessage: threads.sendWorkbuddyThreadMessage
-      }), 'hooks.update': (_payload, invocation) => updateHooks(options.host.packageRoot, undefined, {
+      }),
+      'setup.inspect': (_payload, invocation) => inspectWorkbuddyHooks(options.host.packageRoot, { signal: invocation?.signal }),
+      'hooks.update': (_payload, invocation) => updateHooks(options.host.packageRoot, undefined, {
         signal: invocation?.signal
       }),
       'skills.sync': payload => installSkills(options.host.packageRoot, Array.isArray(payload?.names) ? payload.names : undefined),

@@ -10,6 +10,7 @@ import { updateHooks } from './dshHookInstallation.js';
 import { installSkills, inspectSkills, dshSkillDirectory } from './dshSkillInstallation.js';
 import { autoSyncRabiSkills } from '@rabiroute/host-api/agentAdapters/agentSkillInstallation';
 import { handleDshConnectionRequest } from '../manager/dshConnectionRoutes.js';
+import { inspectDshHook } from '../manager/dshHookInspection.js';
 import { commonManagerOperations, nativeOperations, createAgentScanOperations, type AgentOwnedManager } from '@rabiroute/host-api/agentAdapters/managerNativeOperations';
 import type { AgentManagerImplementationOptions } from '@rabiroute/host-api/manager/agentManagerHostPorts';
 import type { AgentManagerDescriptor } from '@rabiroute/host-api/manager/agentManagerProviders';
@@ -21,6 +22,10 @@ export function createManager(options: AgentManagerImplementationOptions, descri
       if (!options.host.readOnly()) void autoSyncRabiSkills({ type: 'dsh', packageRoot: options.host.packageRoot, targetRoot: dshSkillDirectory(), signal });
     },
     operations: {
+      "setup.inspect": (_payload, invocation) => inspectDshHook({
+        assertAuthorized: invocation?.assertCurrent,
+        signal: invocation?.signal ? AbortSignal.any([signal, invocation.signal]) : signal
+      }),
       "binding.lookup": (payload, invocation) => recovery.lookup(payload, {
         assertAuthorized: invocation?.assertCurrent,
         signal: invocation?.signal ? AbortSignal.any([signal, invocation.signal]) : signal

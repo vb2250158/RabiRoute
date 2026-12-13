@@ -1,5 +1,5 @@
 import { CodexNativeHistoryReader, createCodexDesktopActivityOperation, createCodexNativeOperations } from "../manager/providerNativeOperations.js";
-import { createCodexQuotaOperation } from "../manager/codexQuotaOperation.js";
+import { createCodexQuotaEvidence, createCodexQuotaOperation } from "../manager/codexQuotaOperation.js";
 import { CodexRemoteTaskOwner } from "./codexRemoteTask.js";
 import type { CodexDesktopProgressMessage, CodexDesktopTurnOutcome } from "../codexDesktopProgress.js";
 import * as endpointOwner from "./codexOwnerExecution.js";
@@ -57,9 +57,11 @@ export function createManager(options: AgentManagerImplementationOptions, descri
       invocation?.assertCurrent?.();
     }
   });
+  const quota = createCodexQuotaEvidence(signal);
   let unsubscribe: (() => void) | undefined;
   return {
     operations: {
+      'setup.inspect': () => quota.inspect(),
       "binding.lookup": (payload, invocation) => configuredBinding.lookup(payload, bindingInvocation(invocation)),
       "binding.recover": (payload, invocation) => {
         const reserve = Array.isArray(invocation?.nativeArgs) ? invocation.nativeArgs[0] : undefined;
@@ -125,7 +127,7 @@ export function createManager(options: AgentManagerImplementationOptions, descri
     apiOperations: invoke => [...createAgentScanOperations(descriptor.type, {
       codexLimit: 200, codexOffset: 0, codexQuery: null, codexCatalogTimeoutMs: null
     }, invoke), ...createCodexNativeOperations({ readActivity: runtime.readCodexSessionActivity }), createCodexDesktopActivityOperation(runtime.readActiveCodexDesktopSessions),
-    createCodexQuotaOperation(requestSignal => runtime.readCodexQuota(options.host.rootDir, requestSignal), signal),
+    createCodexQuotaOperation(requestSignal => runtime.readCodexQuota(options.host.rootDir, requestSignal), signal, quota),
     ...createCodexDesktopRepairOperations({ pluginDirectory: path.dirname(path.dirname(options.scannerEntry)),
       desktopReady: () => runtime.isCodexDesktopReady(), readOnly: () => options.host.readOnly(), signal })],
     start() {

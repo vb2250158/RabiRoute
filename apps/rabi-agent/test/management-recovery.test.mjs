@@ -62,6 +62,26 @@ function lateSubscriptionFixture(t, f, observationMs) {
       deliveryMarker: f.delivery.deliveryId, threadId: f.delivery.target.sessionId, method }) };
 }
 
+test('node installation checks require negotiated support, never mount a provider and discard old socket replies', async t => {
+  const f = fixture(t);
+  f.runtime.config.agents = [{ agentId: 'one', provider: 'codex', workspace: f.directory }];
+  const mount = t.mock.method(f.runtime, 'agentPluginContext', async () => { throw new Error('must not run'); });
+  f.runtime.handleManagerMessage(JSON.stringify({ type: 'connected' }));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.replies.length, 0);
+  f.runtime.handleManagerMessage(JSON.stringify({ type: 'connected', agentPresenceVersion: 1 }));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.replies.length, 1);
+  assert.deepEqual(f.replies[0].agentPresence, { version: 1, verified: [] });
+  assert.equal(f.replies[0].presenceOnly, true);
+  assert.deepEqual(Object.keys(f.replies[0]).sort(), ['agentPresence', 'presenceOnly', 'type']);
+  f.runtime.refreshAgentPresence();
+  f.runtime.socket = { close() {} };
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.replies.length, 1);
+  assert.equal(mount.mock.callCount(), 0);
+});
+
 test('workspace errors retain their code without serializing remote directories or guidance', async t => {
   const f = fixture(t);
   t.mock.method(f.runtime, 'agentPluginContext', async () => { throw Object.assign(new Error('Workspace conflict'), {

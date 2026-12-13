@@ -1,6 +1,53 @@
 import { randomUUID } from "node:crypto";
+import { constants } from "node:fs";
+import { access, stat } from "node:fs/promises";
+import path from "node:path";
 import { resolveTaskWorkspace } from "./cwd-policy.mjs";
 import { normalizeDshBinding } from "../../../src/plugins/io.rabiroute.agent.dsh/apps/rabi-agent/lib/dsh.mjs";
+
+// The node can only attest to known local launchers, never a name supplied by a profile.
+const launchers = new Map(Object.entries({ codex: 'codex', copilotCli: 'copilot', claudeCode: 'claude',
+  dsh: 'dsh', minimaxCode: 'mcode', opencode: 'opencode', geminiCli: 'gemini', codebuddy: 'codebuddy',
+  aider: 'aider', amp: 'amp', goose: 'goose', qwenCode: 'qwen', cline: 'cline', kiro: 'kiro-cli' }));
+
+export async function nodeLauncherPresent(type, signal, env = process.env) {
+  const command = launchers.get(type);
+  if (!command) return false;
+  const windows = process.platform === 'win32';
+  const roots = (env.PATH || env.Path || '').split(path.delimiter).map(entry => entry.trim().replace(/^"(.*)"$/, '$1'))
+    .filter(entry => path.isAbsolute(entry) && !/^[\\/]{2}/.test(entry) && (!windows || /^[a-z]:[\\/]/i.test(entry))).slice(0, 96);
+  for (const root of new Set(roots)) {
+    if (windows && type === 'claudeCode' && /[\\/]AnthropicClaude$/i.test(root)) continue;
+    for (const suffix of windows ? ['.exe', '.cmd', '.bat'] : ['']) {
+      signal.throwIfAborted();
+      const target = path.join(root, command + suffix);
+      try {
+        const file = await stat(target);
+        if (!file.isFile() || !file.size) continue;
+        await access(target, constants.X_OK);
+        return true;
+      } catch { /* An inaccessible entry proves nothing. */ }
+    }
+  }
+  return false;
+}
+
+export async function verifiedNodeAgents(agents, getProviders, signal, present = nodeLauncherPresent) {
+  const owners = new Map(getProviders().map(owner => [owner.type, owner]));
+  const checks = new Map();
+  const ids = new Map();
+  for (const row of agents) ids.set(row.agentId, (ids.get(row.agentId) || 0) + 1);
+  const rows = await Promise.all(agents.map(async ({ agentId, provider }) => {
+    const type = provider === 'codex-desktop' ? 'codex' : provider;
+    if (ids.get(agentId) !== 1 || typeof agentId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,191}$/.test(agentId)
+        || !owners.get(type)?.identity?.activationId) return;
+    if (!checks.has(type)) checks.set(type, Promise.resolve().then(() => present(type, signal)).catch(() => false));
+    if (await checks.get(type) === true) return { agentId, provider, type };
+  }));
+  signal.throwIfAborted();
+  const current = new Set(getProviders());
+  return rows.filter(row => row && current.has(owners.get(row.type))).map(({ agentId, provider }) => ({ agentId, provider }));
+}
 
 const isProfileRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
 

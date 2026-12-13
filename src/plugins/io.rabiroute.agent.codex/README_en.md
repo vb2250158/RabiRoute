@@ -2,6 +2,8 @@
 
 # Codex
 
+The Agent directory uses only Codex CLI quota checks already made by the active plugin instance on this computer in the last five minutes. A valid window, even with zero remaining, confirms integration. Empty or failed reads indicate a failed check. Missing or expired observations show Not checked. Opening the directory never queries the account, launches the CLI or reads sessions. The directory stores no account details or quota values.
+
 This package owns the Agent's settings card, discovery, session operations, and delivery implementation. Manager and Gateway use the same native plugin profile. Disabling rejects new work while admitted operations retain their original leases, sessions, and external execution owners. Package metadata declares supported capabilities and maturity.
 
 The manifest declares `entries.web.module: "./web/client.mjs"` directly. The complete Web build generates this file, re-exporting `activate` from the package's independent `/assets/…` module. The publisher pins the card assets to the same Web release; no additional `web.mjs` forwarding file is needed.

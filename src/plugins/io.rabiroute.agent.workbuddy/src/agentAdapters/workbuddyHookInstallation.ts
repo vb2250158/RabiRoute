@@ -1,84 +1,19 @@
 import { getTimeoutMs } from "@rabiroute/host-api/shared/timeoutSettings";
-import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import os from "node:os";
-import { createRequire } from "node:module";
-import { promisify } from "node:util";
-import { recordDataMutationAudit } from "@rabiroute/host-api/observability/dataMutationAudit";
 import { listWorkbuddySessionDescriptors } from "../workbuddySessionStore.js";
-import { workbuddyHomeDir } from "../workbuddyHome.js";
+import {
+  hasWorkbuddyHookMarker, materializeHookDeclaration, workbuddyHookDeclarationPath, workbuddyHookEntryPath,
+  workbuddyHookPackageRoot, workbuddyHookPaths, type HookDeclaration
+} from "./workbuddyHookLayout.js";
 
-
-const WORKBUDDY_HOOK_PACKAGE = "rabi-workbuddy-context";
-
-
-/**
- * Marker kept inside every WorkBuddy hook command. Re-running the installer must
- * replace our own entries while leaving hooks the user configured by hand alone,
- * and this is the only stable way to recognise ours after a config round-trip.
- */
-const WORKBUDDY_HOOK_MARKER = "rabi-workbuddy-hook.mjs";
-
-
-/**
- * Stable install root for the WorkBuddy hook scripts. It deliberately lives
- * outside the versioned release payload: `settings.json` records absolute script
- * paths, so a release that moved them would break every session until the user
- * reinstalled the hooks.
- */
-function workbuddyHookInstallRoot(): string {
-  const configured = process.env.RABI_WORKBUDDY_HOOK_ROOT?.trim();
-  if (configured) return path.join(configured, WORKBUDDY_HOOK_PACKAGE);
-  const base = process.env.LOCALAPPDATA
-    || path.join(os.homedir(), "AppData", "Local");
-  return path.join(base, "RabiRoute", "agent-hooks", WORKBUDDY_HOOK_PACKAGE);
-}
-
-
-function workbuddySettingsPath(): string {
-  const configured = process.env.RABI_WORKBUDDY_SETTINGS_FILE?.trim();
-  if (configured) return configured;
-  return path.join(workbuddyHomeDir(), "settings.json");
-}
-
-
-type HookCommand = { type?: string; command?: string; timeout?: number };
-
-type HookGroup = { matcher?: string; hooks?: HookCommand[] };
-
-type HookDeclaration = Record<string, HookGroup[]>;
-
-
-function isOurHookGroup(group: HookGroup): boolean {
-  return (group?.hooks || []).some(hook => String(hook?.command || "").includes(WORKBUDDY_HOOK_MARKER));
-}
-
-
-/**
- * Turn the shipped plugin declaration into a user-level declaration. The plugin
- * form resolves its own files through `CODEBUDDY_PLUGIN_ROOT`; a settings-level
- * hook has no plugin root, so the install directory is substituted verbatim.
- */
-function materializeHookDeclaration(declaration: HookDeclaration, installRoot: string): HookDeclaration {
-  const materialized: HookDeclaration = {};
-  for (const [event, groups] of Object.entries(declaration || {})) {
-    materialized[event] = (groups || []).map(group => ({
-      ...(group.matcher === undefined ? {} : { matcher: group.matcher }),
-      hooks: (group.hooks || []).map(hook => ({
-        ...hook,
-        command: String(hook.command || "").split("process.env.CODEBUDDY_PLUGIN_ROOT").join(JSON.stringify(installRoot))
-      }))
-    }));
-  }
-  return materialized;
-}
-
+export { workbuddyHookPaths } from "./workbuddyHookLayout.js";
 
 function mergeHookDeclaration(existing: HookDeclaration, incoming: HookDeclaration): HookDeclaration {
   const merged: HookDeclaration = {};
   for (const [event, groups] of Object.entries(existing || {})) {
-    const kept = (groups || []).filter(group => !isOurHookGroup(group));
+    const kept = (groups || []).filter(group => !hasWorkbuddyHookMarker(group));
     if (kept.length) merged[event] = kept;
   }
   for (const [event, groups] of Object.entries(incoming || {})) {
@@ -133,7 +68,7 @@ const activeWorkbuddyProbes = new Map<string, ChildProcess>();
 
 
 export async function probeWorkbuddyHook(installRoot: string, options: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<WorkbuddyHookProbe> {
-  const scriptPath = path.join(installRoot, "scripts", WORKBUDDY_HOOK_MARKER);
+  const scriptPath = workbuddyHookEntryPath(installRoot);
   const failed = (detail: string): WorkbuddyHookProbe => ({ ok: false, scriptPath, detail });
   if (options.signal?.aborted) return failed("自检已取消");
   if (!fs.existsSync(scriptPath)) return failed("未找到 Hook 入口脚本");
@@ -244,8 +179,8 @@ function workbuddyRestartGuidance(): string[] {
  * for users who prefer `/plugin` management.
  */
 export async function installWorkbuddyHooks(rootDir: string, options: { signal?: AbortSignal } = {}): Promise<{ message: string }> {
-  const packageRoot = path.join(rootDir, "dist", "agent-hooks", "plugins", WORKBUDDY_HOOK_PACKAGE);
-  const declarationFile = path.join(packageRoot, "hooks", "hooks.json");
+  const packageRoot = workbuddyHookPackageRoot(rootDir);
+  const declarationFile = workbuddyHookDeclarationPath(packageRoot);
   if (!fs.existsSync(declarationFile)) {
     throw new Error("当前安装缺少 WorkBuddy Hook 安装包，请更新 RabiRoute 安装包后重试。");
   }
@@ -254,11 +189,10 @@ export async function installWorkbuddyHooks(rootDir: string, options: { signal?:
     throw new Error("WorkBuddy Hook 安装包的 hooks.json 缺少 hooks 声明。");
   }
 
-  const installRoot = workbuddyHookInstallRoot();
+  const { installRoot, settingsPath } = workbuddyHookPaths();
   fs.mkdirSync(path.dirname(installRoot), { recursive: true });
   await fs.promises.cp(packageRoot, installRoot, { recursive: true, force: true });
 
-  const settingsPath = workbuddySettingsPath();
   const settings = readSettingsFile(settingsPath);
   const existing = (settings.hooks && typeof settings.hooks === "object" ? settings.hooks : {}) as HookDeclaration;
   const merged = mergeHookDeclaration(existing, materializeHookDeclaration(declaration.hooks, installRoot));
@@ -281,11 +215,6 @@ export async function installWorkbuddyHooks(rootDir: string, options: { signal?:
   return { message: lines.join("\n") };
 }
 
-
-/** Exposed for diagnostics and tests: where the WorkBuddy hook files land. */
-export function workbuddyHookPaths(): { installRoot: string; settingsPath: string } {
-  return { installRoot: workbuddyHookInstallRoot(), settingsPath: workbuddySettingsPath() };
-}
 
 import { runHookInstallation, type HookInstaller } from "@rabiroute/host-api/agentAdapters/hookInstallationShared";
 

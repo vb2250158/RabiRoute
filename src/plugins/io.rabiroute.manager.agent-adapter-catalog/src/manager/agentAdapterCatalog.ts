@@ -3,6 +3,7 @@ import { resolvePublishedAgentManagerProviders, type AgentManagerProvider } from
 import type { PluginGeneration } from "@rabiroute/host-api/plugin-kernel/generationRuntime";
 import { scanAgentAdapters } from "@rabiroute/host-api/agentAdapters/managerApi";
 import { createAgentAdapterCatalogOperations, runAgentAdapterCatalogOperation } from "./agentAdapterCatalogOperations.js";
+import { inspectAgentAdapterSetup, type AgentAdapterSetupSnapshot } from "./agentAdapterSetup.js";
 import { AGENT_CATALOG_OPERATIONS } from "@rabiroute/host-api/manager/agentAdapterCatalogContract";
 import type { ApiOperationDefinition, ApiOperationRegistration } from "@rabiroute/host-api/manager/apiOperationContract";
 import { fileURLToPath } from "node:url";
@@ -117,6 +118,41 @@ export class AgentAdapterCatalogService {
       schemaVersion: 1,
       adapters: manifests.map(cloneManifest)
     };
+  }
+
+  captureSetupOwner(type: string) {
+    this.assertAccepting();
+    const owner = this.getProviders().find(provider => provider.type === type);
+    if (!owner || owner.manifest.capabilities.setupInstallation !== 1 || owner.manifest.capabilities.setupInspection !== 1) return;
+    return (authorize: () => void, signal?: AbortSignal) => this.track(this.runControlled(async controller => {
+      const assertCurrent = () => {
+        controller.signal.throwIfAborted();
+        this.assertAccepting();
+        authorize();
+        if (this.provider(type) !== owner) throw new Error('Setup owner changed');
+      };
+      assertCurrent();
+      const options = { signal: controller.signal, assertCurrent };
+      const verifyInstalled = async () => {
+        assertCurrent();
+        const row = (await inspectAgentAdapterSetup([owner], options.signal)).agents[type];
+        assertCurrent();
+        return row?.installed === true && row.mcp.state === 'missing' && row.mcp.canInstall === true;
+      };
+      if (!await verifyInstalled()) return false;
+      try { await owner.invoke('setup.install', { kinds: ['mcp'] }, { ...options, verifyInstalled }); }
+      catch { /* A lost acknowledgement is reconciled by the owner read below, never a second write. */ }
+      assertCurrent();
+      const verified = (await inspectAgentAdapterSetup([owner], options.signal)).agents[type];
+      assertCurrent();
+      return verified?.installed === true && verified.mcp.state === 'ready';
+    }, signal));
+  }
+
+  inspectSetup(signal?: AbortSignal): Promise<AgentAdapterSetupSnapshot> {
+    this.assertAccepting();
+    const providers = this.getProviders();
+    return this.track(this.runControlled(controller => inspectAgentAdapterSetup(providers, controller.signal), signal));
   }
 
   scanAll(options: AgentScanOptions = {}, signal?: AbortSignal): Promise<Record<string, unknown>> {

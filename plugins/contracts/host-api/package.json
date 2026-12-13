@@ -48,6 +48,9 @@
     "./agentAdapters/managerTypes": {
       "types": "./types/src/agentAdapters/managerTypes.d.ts"
     },
+    "./agentAdapters/mcpInstallationShared": {
+      "types": "./types/src/agentAdapters/mcpInstallationShared.d.ts"
+    },
     "./agentAdapters/stateReportOrder": {
       "types": "./types/src/agentAdapters/stateReportOrder.d.ts"
     },

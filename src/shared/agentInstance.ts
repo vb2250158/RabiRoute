@@ -18,7 +18,11 @@ export type InstanceAgent = {
   dshBaseUrl?: string;
 };
 
+/** Live node evidence only; absence means unverified, not an empty configuration. */
+export type AgentPresence = { version: 1; verified: Pick<InstanceAgent, "agentId" | "provider">[] };
+
 export type AgentInstance = {
+  agentPresence?: AgentPresence;
   instanceId: string;
   /** RabiLink Manager owning this instance; absent for the current Manager. */
   ownerDeviceId?: string;

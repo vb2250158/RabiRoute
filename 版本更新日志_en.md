@@ -13,6 +13,12 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - Workbench (`io.rabiroute.manager.video` 0.2.229): the canvas shows runtime feedback directly. Cards distinguish queued, running, waiting, succeeded, failed, reused, blocked and interrupted states; failed, blocked, interrupted and stopped cards show the reason; running cards show the latest output line and a real progress bar; the toolbar shows the latest run's finished count, failures, waits, suspected stalls and elapsed time. A running node is only marked as suspected stalled after 10 minutes without new output (30 minutes for Agent nodes); waiting for a person, confirmation or an Agent, and queueing, are normal. A node reports progress by printing `RABI-PROGRESS {"current":3,"total":8,"unit":"segments"}` on stdout or stderr. The run progress endpoint now returns a real `updatedAt`.
 - Workbench (`io.rabiroute.manager.video` 0.2.227): the run panel shows the original scope, successes and reused results. Filter to issues and jump to the affected card. Resume preserves the original parameters and scope and cannot queue while the original execution is unsettled. Recorded file digests are no longer presented as live verification.
 
+## 0.15.234 - 2026-12-14
+
+- Rabi Agent 0.4.49 negotiates presence checks with the host. Periodic reports carry verified endpoint IDs and types only. Legacy, disconnected, expired and mismatched reports provide no proof. Authorized hosts can recover read-only catalog and status requests over the existing relay, never after an explicit denial.
+- The connector now locks its WebSocket dependency to ws 8.23.0, matching the host. Existing settings, sessions, working directories and permissions are preserved.
+- Agent Adapter Catalog (`io.rabiroute.manager.agent-adapter-catalog` 0.1.13) checks presence per provider. WorkBuddy (`io.rabiroute.agent.workbuddy` 0.1.28) and DSH (`io.rabiroute.agent.dsh` 0.1.38) report Hook status. Codex (`io.rabiroute.agent.codex` 0.1.61) only reuses recent quota checks; Copilot CLI (`io.rabiroute.agent.copilot-cli` 0.1.10) creates missing MCP settings on explicit local request without overwriting files.
+
 ## 0.15.233 - 2026-12-13
 
 - Align the Codex adapter contract check: role sections and message-endpoint settings no longer start an Agent scan, and entering Route settings uses the shared scan entry so message-only configuration does not rescan.
