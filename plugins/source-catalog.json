@@ -577,6 +577,13 @@
       "versionFile": "rabi.plugin.json"
     },
     {
+      "sourceId": "io.rabiroute.manager.social-media",
+      "directory": "src/plugins/io.rabiroute.manager.social-media",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.manager.social-media",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
       "sourceId": "io.rabiroute.manager.speech",
       "directory": "src/plugins/io.rabiroute.manager.speech",
       "ecosystem": "rabiroute",
