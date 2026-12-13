@@ -6,6 +6,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## 0.15.223 - 2026-12-13
+
+- The local Web GUI can serve verified gzip assets. The original file remains available when a sidecar is corrupted, differs from its source, or the browser does not accept gzip.
+
 ## 0.15.222 - 2026-12-13
 
 - Persona (`io.rabiroute.manager.persona` 0.1.145) can read an individual role chat message by its original ID. Android confirms delivery after storing the original message, deduplicates replies by a stable ID, and retains the original transport ID for call binding.

@@ -14,7 +14,7 @@ function collection(operationId: string, pathTemplate: string, description: stri
     responses: { default: { mediaType: "*/*", passthrough: true } },
     effects: { mode: "resource-read", description: "Reads only the configured package assets/dist or manifest-verified immutable Web release root. Existing ingress authentication and public-static exceptions apply; no new credential, pairing or persona grant." },
     recovery: { strategy: "repeatable-read", description: "Retain the requested immutable revision for old pages. A missing or corrupt resource fails before response bytes. Retry ordinary reads only after rediscovering a changed Manager identity." },
-    validators: [{ id: "manager.webgui-static.native-owner", description: "Retains native media/cache/status/HEAD behavior, package asset priority, active-release shell rewriting and API/Host-private exclusions. Range, conditional validators, compression and CSP are not implemented by the original static chain and remain ignored/absent." },
+    validators: [{ id: "manager.webgui-static.native-owner", description: "Retains native media/cache/status/HEAD behavior, package asset priority, active-release shell rewriting and API/Host-private exclusions. Versioned JavaScript and CSS can negotiate verified gzip sidecars. Range, conditional validators and CSP remain ignored or absent." },
       { id: "manager.webgui-static.root-and-integrity", description: "Decode once; reject NUL, traversal, escaping links, replaced roots/files and manifest/hash mismatch. Revalidate connection authority and resource identity after every asynchronous read and before each response chunk." }]
   }, handler };
 }
