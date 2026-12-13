@@ -12,6 +12,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - RabiLink Mobile (Android 0.3.121-dev) restores the light theme on the voice assistant page, which follows the system light and dark setting.
 
+- Workbench (`io.rabiroute.manager.video` 0.2.222) uses the main-interface theme tokens in the canvas, run panel, Agent chat, media bindings, node fields and audio preview, so the light theme no longer forces a dark surface.
+
 ## 0.15.225 - 2026-12-13
 
 - RabiLink Relay can verify the selected device ID and instance GUID when a phone opens a Web session, and rejects a changed target.

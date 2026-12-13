@@ -38,10 +38,10 @@ function bind(parameter:string,from:string){const to=id(p.node),next=p.links.fil
 </template>
 
 <style scoped>
-.media-field { display:grid; gap:6px; min-width:0; color:var(--wb-muted); font-size:12px; }
-.media-field input { width:100%; min-width:0; padding:6px 9px; border:1px solid var(--wb-border); border-radius:6px; background:var(--wb-input); color:var(--wb-text); }
+.media-field { display:grid; gap:6px; min-width:0; color:var(--rr-muted); font-size:12px; }
+.media-field input { width:100%; min-width:0; padding:6px 9px; border:1px solid var(--rr-border); border-radius:6px; background:var(--rr-input); color:var(--rr-text); }
 .media-bindings { display:grid; gap:8px; min-width:0; border:0; padding:8px 0 0; }
-.media-bindings legend { color:var(--wb-muted); font-size:12px; }
+.media-bindings legend { color:var(--rr-muted); font-size:12px; }
 .media-bindings p { margin:0; font-size:12px; overflow-wrap:anywhere; }
-.media-bindings button { color:var(--wb-accent); }
+.media-bindings button { color:var(--rr-accent); }
 </style>
