@@ -5,7 +5,11 @@ import os from "node:os";
 import { pathToFileURL } from "node:url";
 
 import { getTimeoutMs } from "./timeout-settings.mjs";
-const DEFAULT_TIMEOUT_MS = 8000;
+// WorkBuddy runs this hook inline on every turn, so a Manager that is busy or
+// restarting must not delay the user's prompt. A healthy Manager answers in
+// 200-500 ms; 2.5 s keeps that headroom while capping a degraded round trip at
+// a third of the old 8 s budget. Override via `hooks.manager.request`.
+const DEFAULT_TIMEOUT_MS = 2500;
 
 /**
  * Adapter tag the Manager uses to route this hook stream. WorkBuddy must send it
