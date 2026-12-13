@@ -8,6 +8,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.224 - 2026-12-13
 
+- Add regression coverage for Web asset caching, compression fallback, and message-history event isolation. Update the Message Services and Codex Desktop guides.
 - Regression checks cover plugin translations, connected accounts, role message previews, and device video events.
 - Role status prefers the role connection and falls back to the message route for the same source when needed. Web regression checks cover navigation and the model-call history entry.
 - Android Voice Assistant orders background transcripts by time and preserves the reading position. Opening glasses settings during recording hands off the existing connection between the foreground and the recording service, and discards callbacks from retired connections.

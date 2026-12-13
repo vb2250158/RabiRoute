@@ -34,6 +34,7 @@ function mdiFontSubsets(): Plugin {
     }
   };
 }
+
 const managerProxyPaths = [
   "/gateways",
   "/network-options",

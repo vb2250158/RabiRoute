@@ -48,6 +48,7 @@ async function readUntil(reader, expected, timeoutMs = 2000) {
     text += decoder.decode(result.value, { stream: true });
   }
   assert.match(text, new RegExp(expected));
+  return text;
 }
 
 async function withProxyFixture(run, { prepare } = {}) {
@@ -191,6 +192,49 @@ test("a newer mismatched gzip sidecar cannot replace the published WebGUI asset"
     assert.equal(response.headers.get("content-encoding"), "gzip");
     assert.equal(await response.text(), unchangedAssetText);
   }, { prepare: prepareStaticAssets }));
+
+test("history invalidation follows each authenticated connection's app scope", () =>
+  withProxyFixture(async ({ baseUrl, cookie, workerHeaders }) => {
+    const otherApp = await fetch(`${baseUrl}/manage/api/apps`, {
+      method: "POST", headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({ name: "Other history app" })
+    });
+    assert.equal(otherApp.status, 200);
+    const otherHeaders = { "x-rabilink-token": (await otherApp.json()).app.token };
+    const newWorker = await fetch(`${baseUrl}/worker/webgui-requests?deviceId=pc-other&deviceGuid=guid-other&capabilities=webgui&waitMs=0`, { headers: otherHeaders });
+    assert.equal(newWorker.status, 200);
+    await newWorker.json();
+    const controller = new AbortController();
+    const connect = headers => fetch(`${baseUrl}/api/rabilink/events`, { headers, signal: controller.signal });
+    try {
+      const [first, second] = await Promise.all([connect(workerHeaders), connect(otherHeaders)]);
+      assert.equal(first.status, 200);
+      assert.equal(second.status, 200);
+      const reader = first.body.getReader();
+      const otherReader = second.body.getReader();
+      await Promise.all([readUntil(reader, "event: ready"), readUntil(otherReader, "event: ready")]);
+      const publish = (headers, workerId, workerGuid) => fetch(`${baseUrl}/worker/webgui-events`, {
+        method: "POST", headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ deviceId: workerId, deviceGuid: workerGuid, streamPath: "/api/events",
+          deliveryChannel: "connection", eventType: "persona_chat_history_invalidated", data: { workerId, workerGuid } })
+      });
+      assert.equal((await publish(otherHeaders, "pc-proxy", "guid-proxy")).status, 403);
+      assert.equal((await publish(workerHeaders, "pc-proxy", "guid-proxy")).status, 202);
+      assert.equal((await publish(otherHeaders, "pc-other", "guid-other")).status, 202);
+      const [firstText, secondText] = await Promise.all([
+        readUntil(reader, '"workerGuid":"guid-proxy"'), readUntil(otherReader, '"workerGuid":"guid-other"')
+      ]);
+      const frame = firstText.match(/event: persona_chat_history_invalidated\ndata: ([^\n]+)/);
+      assert.ok(frame);
+      const { type, time, ...owner } = JSON.parse(frame[1]);
+      assert.equal(type, "persona_chat_history_invalidated");
+      assert.ok(Number.isFinite(Date.parse(time)));
+      assert.deepEqual(owner, { workerId: "pc-proxy", workerGuid: "guid-proxy" });
+      assert.doesNotMatch(secondText, /guid-proxy/);
+    } finally {
+      controller.abort();
+    }
+  }));
 
 test("rotating the app credential closes an open mobile settings stream immediately", () =>
   withProxyFixture(async ({ baseUrl, cookie, appId, workerHeaders }) => {

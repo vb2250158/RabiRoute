@@ -46,7 +46,9 @@ Preserve both the RabiRoute and native authorization boundaries. Each owner prot
 
 ## Capabilities, discovery, and UI
 
-WorkBuddy and Google Antigravity declare Hook support in `agent-adapter.json` under `rabiEnhancements`. The Manager publishes it as `manifest.capabilities.rabiEnhancements` on each adapter’s active registration. Use the declaration to check support. Verify installation and actual invocation through the adapter’s operations and runtime events.
+Agent adapters declare Rabi-specific integrations in `agent-adapter.json` under `rabiEnhancements`. Each entry has a stable `id` and a display `label`. The Manager entry publishes them as `manifest.capabilities.rabiEnhancements` on its own `agent-adapter` registration in `GET /api/plugins/catalog?host=web`. The dialog shows the first three tags in declaration order. Select the ellipsis to see any remaining tags. The adapter's Web module owns label translations.
+
+WorkBuddy and Google Antigravity use this field to declare Hook support. Verify installation and invocation through the adapter operations and runtime events.
 
 The Agent Services capability table reads active `agent-adapter` registrations from `GET /api/plugins/catalog?host=web`. Each adapter declares `agentServices` in its own `agent-adapter.json` and publishes it with its Manager provider as `manifest.capabilities.agentServices`. The keys are `listSessions`, `readMessageHistory`, `sendMessages`, `viewSubagents`, and `usageStatistics`. Set a key to `true` when the feature is integrated into Agent Services. Usage additionally requires the usage module and collected records. Feature requests still reach their native owners through the [unified Agent API](unified-agent-api_en.md).
 

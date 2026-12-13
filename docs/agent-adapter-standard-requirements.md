@@ -46,7 +46,9 @@
 
 ## 能力、发现与界面
 
-WorkBuddy 和 Google Antigravity 在各自的 `agent-adapter.json` 中用 `rabiEnhancements` 声明 Hook。Manager 随本端的活动 `agent-adapter` 注册发布 `manifest.capabilities.rabiEnhancements`。支持情况按声明查询，安装状态和实际触发分别按本端操作及运行事件核对。
+各 Agent 端在自己的 `agent-adapter.json` 用 `rabiEnhancements` 声明 Rabi 专属集成。条目使用稳定的 `id` 和显示用的 `label`，由 Manager 入口通过 `GET /api/plugins/catalog?host=web` 发布到本端 `agent-adapter` 注册记录的 `manifest.capabilities.rabiEnhancements`。弹窗按声明顺序显示前三个标签，更多标签可点「…」查看。标签翻译归本端 Web 模块维护。
+
+WorkBuddy 和 Google Antigravity 用此字段声明 Hook 支持。安装状态和实际触发分别按本端操作及运行事件核对。
 
 Agent 服务能力表读取 `GET /api/plugins/catalog?host=web` 中已启用适配器的 `agent-adapter` 注册记录。各适配器在自己的 `agent-adapter.json` 声明 `agentServices`，由其 Manager 入口随原 provider 发布到 `manifest.capabilities.agentServices`。键为 `listSessions`、`readMessageHistory`、`sendMessages`、`viewSubagents`、`usageStatistics`。仅把已接入 Agent 服务页面的功能设为 `true`。用量统计还依赖用量模块及实际采集记录。操作仍沿 [统一 Agent API](unified-agent-api.md) 路由到各自的原生拥有者。
 
