@@ -1,6 +1,9 @@
 {
   "type": "openhands",
   "capability": "agent.adapter.openhands@1",
+  "rabiEnhancements": [
+    { "id": "skills", "label": "Skills" }
+  ],
   "agentStateReporting": true,
   "agentServices": {
     "listSessions": true,

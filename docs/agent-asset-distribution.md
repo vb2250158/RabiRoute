@@ -164,11 +164,14 @@ manifest 里同步声明，否则功能已经能用、UI 上却是空的。
 qwen-code、claude-code、copilot-cli、cursor-cli、opencode、warp、windsurf、kiro、
 openclaw、roo-code。
 
-两个刻意不标的：
+只有 `antigravity` 不标：它只有 hook 投影，没有技能投影。
 
-- `antigravity`：只有 hook 投影，没有技能投影。
-- `minimax-code`：没有自己的技能目录，能读到技能靠复用 `~/.codex/skills` 与共享根。
-  标成「Rabi 直接增强」会让人误以为有原生接入。
+`minimax-code`、`goose`、`openhands`、`amp` 虽然**没有自己的技能目录**，但它们都读
+`~/.agents/skills`——那是 Rabi 自己投的共享根，技能确实由 Rabi 提供，所以必须标。
+
+判据是「Rabi 投的技能这个端读不读得到」，不是「它有没有自己的技能目录」。早先按后者判断，
+把 minimax-code 判成「不标」，是错的：`~/.minimax/AGENTS.md` 明确写着 MCode 读
+`~/.codex/skills`、`~/.agents/skills`、`~/.claude/skills` 三个根。
 
 新增一个端时，**这四处要一起改**，漏一处就是静默不一致：
 `xxxSkillInstallation.ts` → provider 注册 → `start()` 里的 autoSync → `agent-adapter.json` 的 `rabiEnhancements`。

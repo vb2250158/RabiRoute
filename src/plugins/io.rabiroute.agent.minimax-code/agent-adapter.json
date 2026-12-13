@@ -1,6 +1,9 @@
 {
   "type": "minimaxCode",
   "capability": "agent.adapter.minimax-code@1",
+  "rabiEnhancements": [
+    { "id": "skills", "label": "Skills" }
+  ],
   "agentStateReporting": true,
   "agentServices": { "listSessions": true, "readMessageHistory": true, "sendMessages": true },
   "turnDelivery": {
