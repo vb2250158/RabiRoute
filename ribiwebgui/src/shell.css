@@ -176,11 +176,24 @@
 }
 
 .sidebar-footer {
+  padding: 8px 12px 12px;
+}
+
+/* Status, tools and account share one dock card so the sidebar bottom reads as a single unit. */
+.sidebar-dock {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
-  padding: 10px 12px 12px;
-  border-top: 1px solid var(--rr-border-faint);
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid var(--rr-border-soft);
+  border-radius: var(--rr-radius-l);
+  background: var(--rr-surface);
+  box-shadow: var(--rr-shadow-card);
+  animation: rr-dock-rise var(--rr-duration-slow) var(--rr-ease-out) both;
+}
+
+@keyframes rr-dock-rise {
+  from { opacity: 0; transform: translateY(var(--rr-motion-distance)); }
+  to { opacity: 1; transform: none; }
 }
 
 .sidebar-footer-btn.v-btn {
@@ -192,11 +205,12 @@
 .sidebar-status {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-height: 32px;
-  padding-inline: 6px 0;
-  color: var(--rr-muted);
-  font-size: var(--rr-text-xs);
+  gap: 9px;
+  min-height: 38px;
+  padding-inline: 8px 2px;
+  color: var(--rr-text);
+  font-size: var(--rr-text-sm);
+  font-weight: var(--rr-weight-medium);
 }
 
 .sidebar-status-text {
@@ -206,22 +220,55 @@
   white-space: nowrap;
 }
 
+.sidebar-status-text.is-offline {
+  color: var(--rr-error-text);
+}
+
+.sidebar-status-enter-active { transition: opacity var(--rr-duration-base) var(--rr-ease-out), transform var(--rr-duration-base) var(--rr-ease-out); }
+.sidebar-status-leave-active { transition: opacity var(--rr-duration-fast) linear; }
+.sidebar-status-enter-from { opacity: 0; transform: translateY(4px); }
+.sidebar-status-leave-to { opacity: 0; }
+
 .sidebar-tools {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 3px;
   margin-inline-start: auto;
 }
 
 .sidebar-tools .v-btn {
+  --v-hover-opacity: 0;
+  --sidebar-tool-color: var(--rr-muted);
   width: 28px !important;
   height: 28px !important;
   min-width: 0 !important;
-  color: var(--rr-muted) !important;
+  border: 1px solid var(--rr-border-faint);
+  border-radius: var(--rr-radius-m);
+  color: var(--sidebar-tool-color) !important;
+  transition: background-color var(--rr-duration-fast) var(--rr-ease-out), border-color var(--rr-duration-fast) var(--rr-ease-out), color var(--rr-duration-fast) var(--rr-ease-out), transform var(--rr-duration-fast) var(--rr-ease-out);
 }
 
 .sidebar-tools .v-btn .v-icon {
   font-size: 17px;
+  transition: transform var(--rr-duration-base) var(--rr-ease-out);
+}
+
+.sidebar-tools .v-btn:hover {
+  --sidebar-tool-color: var(--rr-accent-text);
+  border-color: var(--rr-accent-border);
+  background: var(--rr-accent-surface);
+}
+
+.sidebar-tools .v-btn:hover .v-icon {
+  transform: translateY(-1px);
+}
+
+.sidebar-tools .v-btn:active {
+  transform: scale(var(--rr-motion-scale));
+}
+
+.sidebar-tools .v-btn:focus-visible {
+  box-shadow: var(--rr-ring-accent);
 }
 
 .connection-dot {
@@ -229,12 +276,16 @@
   flex: none;
   width: 8px;
   height: 8px;
+  margin-inline-start: 2px;
   border-radius: 50%;
   background: var(--rr-error-text);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--rr-error-text) 16%, transparent);
+  transition: background-color var(--rr-duration-base) var(--rr-ease-out), box-shadow var(--rr-duration-base) var(--rr-ease-out);
 }
 
 .connection-dot.is-online {
   background: var(--rr-success-text);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--rr-success-text) 18%, transparent);
 }
 
 .connection-dot.is-online::after {
@@ -253,12 +304,40 @@
 }
 
 .locale-switcher.v-btn {
-  min-width: 34px !important;
+  min-width: 28px !important;
   height: 28px !important;
-  padding-inline: 6px !important;
+  padding-inline: 0 !important;
   font-size: var(--rr-text-xs) !important;
   font-weight: var(--rr-weight-strong) !important;
   letter-spacing: 0;
+}
+
+.sidebar-dock .rabi-account-dock {
+  margin-inline: 2px;
+  padding-top: 4px;
+  border-top: 1px solid var(--rr-border-faint);
+}
+
+.sidebar-more-menu.v-list {
+  padding: 5px;
+  border: 1px solid var(--rr-border-soft);
+  border-radius: var(--rr-radius-l);
+  box-shadow: var(--rr-shadow-menu);
+}
+
+.sidebar-more-menu .v-list-item {
+  min-height: 36px;
+  padding-inline: 8px;
+  border-radius: var(--rr-radius-m);
+}
+
+.sidebar-more-menu .v-list-item-title {
+  font-size: var(--rr-text-sm);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-dock { animation: none; }
+  .connection-dot.is-online::after { animation: none; }
 }
 
 /* ---------- In-flow page header (not application chrome) ---------- */

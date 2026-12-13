@@ -240,7 +240,10 @@ const sidebarGroups = computed(() => [
   { title: "系统", items: systemNavItems.value, plugins: true }
 ].filter(group => group.items.length || group.plugins));
 const footerNavItems = computed(() => navigationGroups.value.footer.map(item => ({ ...item, title: t(item.title) })));
-const sidebarPrimaryCommands = computed(() => webCommandsInSlot(pluginCatalogStore.commands.value, "sidebar-footer-primary"));
+// Role creation still arrives in the route-control package's original primary slot; the host renders it on the role list page instead of the sidebar footer.
+const roleServicesCommands = computed(() => roleServicesActive.value && activeRoleServicesTab.value === "roles"
+  ? webCommandsInSlot(pluginCatalogStore.commands.value, "sidebar-footer-primary", route.path)
+  : []);
 const sidebarCommands = computed(() => webCommandsInSlot(pluginCatalogStore.commands.value, "sidebar-footer"));
 const managerConnected = computed(() => bootstrapManagerConnected.value);
 const activePageSaveAction = computed(() => pageSaveAction.value);
@@ -644,51 +647,44 @@ async function selectGateway(id: string): Promise<void> {
       </nav>
 
       <div class="sidebar-footer">
-        <v-btn
-          v-for="command in sidebarPrimaryCommands"
-          :key="command.key"
-          block
-          class="sidebar-footer-btn"
-          variant="tonal"
-          :color="command.appearance === 'primary' ? 'secondary' : undefined"
-          :prepend-icon="command.icon"
-          :loading="commandState(command).loading"
-          :disabled="commandState(command).enabled === false"
-          @click="executeCommand(command)"
-        >
-          {{ t(command.label) }}
-        </v-btn>
-        <div class="sidebar-status" role="status">
-          <span class="connection-dot" :class="{ 'is-online': managerConnected }" aria-hidden="true" />
-          <span class="sidebar-status-text">{{ t(managerConnected ? "服务已连接" : "服务未连接") }}</span>
-          <div class="sidebar-tools">
-            <LocaleSwitcher />
-            <v-btn
-              v-for="item in footerNavItems"
-              :key="item.key"
-              :to="item.to"
-              :icon="item.icon"
-              :aria-label="item.title"
-              v-rr-tip="item.title"
-              size="small"
-              variant="text"
-            />
-            <v-btn
-              v-for="command in sidebarCommands"
-              :key="command.key"
-              :icon="command.icon"
-              :aria-label="t(command.label)"
-              v-rr-tip="t(command.label)"
-              :loading="commandState(command).loading"
-              :disabled="commandState(command).enabled === false"
-              size="small"
-              variant="text"
-              @click="executeCommand(command)"
-            />
-            <v-btn icon="mdi-github" aria-label="GitHub" title="GitHub" v-rr-tip="'GitHub'" :href="store.meta.githubUrl" target="_blank" size="small" variant="text" />
+        <div class="sidebar-dock">
+          <div class="sidebar-status" role="status">
+            <span class="connection-dot" :class="{ 'is-online': managerConnected }" aria-hidden="true" />
+            <Transition name="sidebar-status" mode="out-in">
+              <span :key="managerConnected ? 'online' : 'offline'" class="sidebar-status-text" :class="{ 'is-offline': !managerConnected }">{{ t(managerConnected ? "服务已连接" : "服务未连接") }}</span>
+            </Transition>
+            <div class="sidebar-tools">
+              <LocaleSwitcher compact />
+              <v-btn
+                v-for="item in footerNavItems"
+                :key="item.key"
+                :to="item.to"
+                :icon="item.icon"
+                :aria-label="item.title"
+                v-rr-tip="item.title"
+                size="small"
+                variant="text"
+              />
+              <v-btn icon="mdi-github" aria-label="GitHub" title="GitHub" v-rr-tip="'GitHub'" :href="store.meta.githubUrl" target="_blank" size="small" variant="text" />
+              <v-menu v-if="sidebarCommands.length" location="top end" transition="slide-y-reverse-transition" :offset="6">
+                <template #activator="{ props }">
+                  <v-btn v-bind="props" icon="mdi-dots-horizontal" :aria-label="t('更多')" v-rr-tip="t('更多')" size="small" variant="text" />
+                </template>
+                <v-list class="sidebar-more-menu" density="compact">
+                  <v-list-item
+                    v-for="command in sidebarCommands"
+                    :key="command.key"
+                    :prepend-icon="command.icon"
+                    :title="t(command.label)"
+                    :disabled="commandState(command).enabled === false"
+                    @click="executeCommand(command)"
+                  />
+                </v-list>
+              </v-menu>
+            </div>
           </div>
+          <RabiAccountDock />
         </div>
-        <RabiAccountDock />
       </div>
     </v-navigation-drawer>
 
@@ -732,6 +728,30 @@ async function selectGateway(id: string): Promise<void> {
             :disabled="commandState(command).enabled === false"
             :aria-label="t(command.label)"
             v-rr-tip="t(command.label)"
+            @click="executeCommand(command)"
+          />
+        </template>
+        <template v-for="command in roleServicesCommands" :key="command.key">
+          <v-btn
+            class="desktop-action"
+            :color="command.appearance === 'primary' ? 'secondary' : undefined"
+            :prepend-icon="command.icon"
+            :variant="command.appearance === 'primary' ? 'flat' : 'tonal'"
+            :loading="commandState(command).loading"
+            :disabled="commandState(command).enabled === false"
+            @click="executeCommand(command)"
+          >
+            {{ t(command.label) }}
+          </v-btn>
+          <v-btn
+            class="mobile-action"
+            :color="command.appearance === 'primary' ? 'secondary' : undefined"
+            :icon="command.icon"
+            :variant="command.appearance === 'primary' ? 'flat' : 'tonal'"
+            :aria-label="t(command.label)"
+            v-rr-tip="t(command.label)"
+            :loading="commandState(command).loading"
+            :disabled="commandState(command).enabled === false"
             @click="executeCommand(command)"
           />
         </template>

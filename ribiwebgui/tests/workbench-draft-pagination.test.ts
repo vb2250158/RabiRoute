@@ -581,6 +581,34 @@ test("mismatched edition receipts retain the original request and block an alter
   assert.match(m.error.value, /原期次/);
 });
 
+test('resume uses recorded overrides and server selection, retaining the old run on a definite rejection', async t => {
+  const f = fixture(t,'WorkbenchRunPanel',{projectId:'project',canvasId:'canvas',revision:5, dirty:false,
+    initialNodeIds:['later'], upstreamMode:'rerun',variables:[{name:'cutoff',type:'datetime',value:''}]});
+  const m = f.model;
+  m.run.value={id:'prior',state:'completed_with_errors',scoped:true,selected:['render'],attempts:{
+    render:{id:'attempt',nodeId:'render',state:'interrupted'}},snapshot:{variables:[{name:'cutoff',type:'datetime',value:'2027-01-01T12:00:00+08:00'}],graph:{nodes:[]}}};
+  m.variableDraft.value={cutoff:'2027-02-01T12:00:00+08:00'};
+  f.respond(()=>Response.json({message:'busy'},{status:409}));
+  await m.action(()=>m.start(true));
+  assert.deepEqual(f.requests[0]!.body,{id:'new-1',revision:5,independent:false,resumeRunId:'prior',variables:{cutoff:'2027-01-01T12:00:00+08:00'}});
+  assert.equal(m.request.value,undefined); assert.equal(m.run.value.id,'prior');
+  assert.equal(m.variableDraft.value.cutoff,'2027-02-01T12:00:00+08:00');
+  m.run.value.hasUnsettled=true; await m.action(()=>m.start(true));
+  m.run.value.hasUnsettled=false; m.run.value.state='interrupted'; await m.action(()=>m.start(true));
+  m.run.value.state='cancelled'; m.run.value.selected=[]; await m.action(()=>m.start(true));
+  assert.equal(f.requests.length,1);
+});
+
+test('a mutation with an unknown result keeps its exact request even on HTTP 403', async t => {
+  const f = fixture(t,'WorkbenchRunPanel',{projectId:'project',canvasId:'canvas',revision:2, dirty:false});
+  f.respond((_url, method)=>method==='POST'? Response.json({mutation:'unknown'},{status:403}):Response.json({},{status:404}));
+  await f.model.action(()=>f.model.start());
+  assert.equal(f.model.request.value?.id,'new-1');
+  assert.equal(f.requests[1]!.url.pathname,'/api/workbench/v2/runs/new-1');
+  await f.model.action(()=>f.model.start());
+  assert.deepEqual(f.requests[0]!.body,f.requests[2]!.body);
+});
+
 test("canvas list distinguishes waiting, failure and a successful empty response", async t => {
   const f = fixture(t), m = f.model;
   let rejectRead!: (reason: Error) => void;

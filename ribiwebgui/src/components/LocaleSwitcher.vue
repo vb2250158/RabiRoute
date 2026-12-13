@@ -1,20 +1,22 @@
 <script setup lang="ts">
 import { useI18n, localeOptions } from "../i18n/index";
 
+// Compact mode is the sidebar dock: a square button that shows only the current language.
+defineProps<{ compact?: boolean }>();
 const { locale, setLocale } = useI18n();
 
 const options = localeOptions;
 </script>
 
 <template>
-  <v-menu location="bottom end">
+  <v-menu location="top end">
     <template #activator="{ props }">
       <v-btn
         v-bind="props"
         class="locale-switcher"
-        variant="tonal"
-        color="secondary"
-        prepend-icon="mdi-translate"
+        :variant="compact ? 'text' : 'tonal'"
+        :color="compact ? undefined : 'secondary'"
+        :prepend-icon="compact ? undefined : 'mdi-translate'"
         :aria-label="options.find(option => option.locale === locale)?.ariaLabel"
         data-no-i18n
       >

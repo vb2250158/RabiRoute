@@ -347,7 +347,7 @@ onBeforeUnmount(() => {
     <v-menu v-if="account" v-model="menu" location="top start" :offset="8" content-class="rabi-account-popover" :close-on-content-click="false">
       <template #activator="{ props }">
         <v-btn v-bind="props" block variant="text" class="sidebar-footer-btn rabi-account-trigger" :class="{ 'is-open': menu }">
-          <v-avatar size="28" color="secondary" variant="tonal">
+          <v-avatar size="32" color="secondary" variant="tonal" class="rabi-account-avatar">
             <img v-if="avatar" :src="avatar" alt="">
             <template v-else>{{ initial }}</template>
           </v-avatar>
@@ -495,11 +495,13 @@ onBeforeUnmount(() => {
 .rabi-auth-switch { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; column-gap: 2px; margin-top: 10px; color: var(--rr-muted); font-size: 14px; }
 .rabi-auth-switch .v-btn { text-transform: none; color: var(--rr-accent-text); }
 .rabi-account-trigger.v-btn {
-  height: 40px;
+  height: 44px;
   padding-inline: 8px;
-  border-radius: 10px;
+  border-radius: var(--rr-radius-m);
 }
 .rabi-account-trigger.is-open { background: var(--rr-accent-surface); }
+.rabi-account-avatar { transition: box-shadow var(--rr-duration-base) var(--rr-ease-out); }
+.rabi-account-trigger:hover .rabi-account-avatar { box-shadow: var(--rr-ring-accent); }
 .rabi-account-trigger :deep(.v-btn__content) { flex: 1; min-width: 0; gap: 9px; }
 .rabi-account-name,
 .rabi-account-menu-name,
@@ -508,7 +510,7 @@ onBeforeUnmount(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.rabi-account-name { font-size: 13px; font-weight: 600; }
+.rabi-account-name { font-size: var(--rr-text-md); font-weight: var(--rr-weight-strong); }
 .rabi-account-chevron { margin-inline-start: auto; color: var(--rr-muted); transition: transform var(--rr-duration-base) var(--rr-ease-out); }
 .rabi-account-trigger.is-open .rabi-account-chevron { transform: rotate(180deg); }
 :global(.rabi-account-popover.v-overlay__content > .rabi-account-menu.v-list) {

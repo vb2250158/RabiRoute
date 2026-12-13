@@ -2,7 +2,7 @@
 import AutomationParameterHelp from "../components/AutomationParameterHelp.vue";
 import { translateText } from "../../../../../ribiwebgui/src/i18n/index";
 import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { normalizeAllDaySettings, type AllDaySettings } from "@shared/allDayRecording";
 import { normalizeDailyScheduleTimes } from "@shared/dailyScheduleTimes";
 import type { CustomAutomationDeliveryTemplate } from "@shared/roleConfiguration";
@@ -62,6 +62,10 @@ import {
 import { PERSONA_AVATAR_ACCEPT } from "@shared/personaAvatarContract";
 import { copyTextToClipboard } from "../../../../../ribiwebgui/src/clipboard";
 import { personaPreviewBlocks } from "../persona/personaPreview";
+import { createRoleSkillBrowser, type RoleSkillState } from "../../../../../ribiwebgui/src/roleSkillClient";
+import { routesForPersona } from "../persona/personaMessageRoutes";
+import { roleServicesChatPath } from "../../../../../ribiwebgui/src/roleServicesNavigation";
+import { messageEndpointConnection } from "../../../io.rabiroute.manager.message-adapter-control/web/messageEndpointConnection";
 import { routeScopedPersonaDocumentPath } from "../../../../../ribiwebgui/src/routeScopedNavigation";
 import { openXiaomiHomeRecordings, xiaomiHomeSettingsClient, type XiaomiHomeResource } from "../../../../../ribiwebgui/src/xiaomiHomeSettingsClient";
 import {
@@ -105,7 +109,9 @@ watch([() => store.selectedRoleId, () => store.sourceDeviceId], () => {
 }, { flush: "sync" });
 const PersonaMessages = defineAsyncComponent(() => import("../components/PersonaMessages.vue"));
 const speech = useSpeechStore();
-const { isEnglish, t } = useI18n();
+const { isEnglish, locale, t } = useI18n();
+// New overview copy stays local so this page needs no shared catalog edit; the DOM localizer leaves it as rendered.
+const label = (zh: string, en: string, ja: string) => locale.value === "en" ? en : locale.value === "ja" ? ja : zh;
 const ruleDialog = ref(false);
 const automationDialog = ref(false);
 const automationCreationDialog = ref(false);
@@ -265,6 +271,200 @@ const personaMarkdownSummary = computed(() => personaPreviewBlocks(personaMarkdo
 const hasPersona = computed(() => Boolean(gateway.value?.agentRoleId));
 const rules = computed(() => gateway.value ? notificationRulesForGateway(gateway.value) : []);
 const automations = computed(() => gateway.value ? automationRulesForGateway(gateway.value) : []);
+const connectorTypes = new Set(["napcat", "qqbot", "weixin", "wecom", "feishu"]);
+const connectorStateReady = ref(false);
+const personaRoutes = computed(() => routesForPersona(routeStore.gateways, store.selectedRoleId, store.sourceDeviceId));
+const connectorSummary = computed(() => {
+  let total = 0;
+  let connected = 0;
+  for (const route of personaRoutes.value) {
+    const runtime = routeStore.runtimeFor(route.id);
+    for (const type of gatewayAdapterTypes(route)) {
+      if (!connectorTypes.has(type)) continue;
+      const state = messageEndpointConnection(route, runtime, type);
+      if (state === "setup") continue;
+      total += 1;
+      if (state === "connected") connected += 1;
+    }
+  }
+  return { total, connected, attention: total - connected };
+});
+const overviewSkills = reactive<RoleSkillState>({ roleId: "", items: [], detail: null, loading: false, detailLoading: false, error: false, detailError: false });
+const overviewSkillBrowser = createRoleSkillBrowser(overviewSkills, personaService.fetch);
+const overviewShortcuts = ref({ loading: false, error: false, total: 0 });
+let overviewShortcutRequest: AbortController | undefined;
+
+async function loadOverviewShortcuts(roleId: string): Promise<void> {
+  overviewShortcutRequest?.abort();
+  overviewShortcutRequest = undefined;
+  overviewShortcuts.value = { loading: false, error: false, total: 0 };
+  if (!roleId) return;
+  const controller = new AbortController();
+  overviewShortcutRequest = controller;
+  overviewShortcuts.value = { loading: true, error: false, total: 0 };
+  try {
+    const response = await personaService.fetch(`/api/roles/${encodeURIComponent(roleId)}/shortcuts`, { signal: controller.signal });
+    const result = await response.json();
+    if (!response.ok || result.code !== 0 || !Array.isArray(result.data?.items)) throw new Error("Shortcut catalog unavailable");
+    if (!controller.signal.aborted) overviewShortcuts.value = { loading: false, error: false, total: result.data.items.length };
+  } catch {
+    if (!controller.signal.aborted) overviewShortcuts.value = { loading: false, error: true, total: 0 };
+  }
+}
+
+type RoleChatPreviewRow = { id: string; time: number; mine: boolean; name: string; text: string };
+type RoleChatLedgerMessage = { id?: unknown; time?: unknown; direction?: unknown; text?: unknown; attachments?: { name?: unknown }[] };
+type RoleChatHistoryEntry = { id?: unknown; receivedAt?: unknown; kind?: unknown; text?: unknown; sourceLabel?: unknown; sessionTitle?: unknown };
+const roleChatPreview = ref<{ loading: boolean; error: boolean; source: "ledger" | "archive"; rows: RoleChatPreviewRow[] }>({ loading: false, error: false, source: "ledger", rows: [] });
+let roleChatRequest: AbortController | undefined;
+const roleChatLocation = computed(() => ({
+  path: roleServicesChatPath("/overview"),
+  query: {
+    role: store.selectedRoleId,
+    device: store.sourceDeviceId || undefined,
+    tab: roleChatPreview.value.source === "archive" ? "archive" : undefined
+  }
+}));
+
+function chatExcerpt(value: unknown): string {
+  return String(value || "")
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/[*#`>]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+async function loadRoleChatPreview(roleId: string): Promise<void> {
+  roleChatRequest?.abort();
+  roleChatRequest = undefined;
+  roleChatPreview.value = { loading: false, error: false, source: "ledger", rows: [] };
+  if (!roleId) return;
+  const controller = new AbortController();
+  roleChatRequest = controller;
+  roleChatPreview.value = { loading: true, error: false, source: "ledger", rows: [] };
+  const base = `/api/roles/${encodeURIComponent(roleId)}`;
+  const read = async (url: string): Promise<Record<string, unknown>> => {
+    const response = await personaService.fetch(url, { signal: controller.signal });
+    const result = await response.json();
+    if (!response.ok || result.code !== 0) throw new Error("Role chat unavailable");
+    return result.data ?? {};
+  };
+  try {
+    let source: "ledger" | "archive" = "ledger";
+    let rows: RoleChatPreviewRow[] = [];
+    try {
+      const ledger = await read(`${base}/role-chat?limit=3`);
+      const messages = Array.isArray(ledger.messages) ? ledger.messages as RoleChatLedgerMessage[] : [];
+      rows = messages.slice(-3).reverse().map(row => ({
+        id: String(row.id),
+        time: Number(row.time),
+        mine: row.direction === "user",
+        name: "",
+        text: chatExcerpt(row.text) || (row.attachments ?? []).map(attachment => String(attachment.name)).join(" · ")
+      }));
+    } catch {
+      // An older Manager has no role-chat ledger; the recorded history below still applies.
+    }
+    if (controller.signal.aborted) return;
+    if (!rows.length) {
+      const history = await read(`${base}/chat-history?limit=3&summary=true&metadata=recorded`);
+      const entries = Array.isArray(history.entries) ? history.entries as RoleChatHistoryEntry[] : [];
+      source = "archive";
+      rows = entries.slice(0, 3).map(entry => ({
+        id: String(entry.id),
+        time: Date.parse(String(entry.receivedAt)),
+        mine: entry.kind === "user_delivery" || entry.kind === "aiui_user",
+        name: String(entry.sourceLabel || entry.sessionTitle || ""),
+        text: chatExcerpt(entry.text)
+      }));
+    }
+    if (!controller.signal.aborted) roleChatPreview.value = { loading: false, error: false, source, rows };
+  } catch {
+    if (!controller.signal.aborted) roleChatPreview.value = { loading: false, error: true, source: "ledger", rows: [] };
+  }
+}
+
+function chatTimeLabel(time: number): string {
+  const date = new Date(time);
+  if (Number.isNaN(date.getTime())) return "";
+  const now = new Date();
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const clock = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  if (date.toDateString() === now.toDateString()) return clock;
+  if (date.toDateString() === new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1).toDateString()) {
+    return `${label("昨天", "Yesterday", "昨日")} ${clock}`;
+  }
+  return `${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${clock}`;
+}
+
+const personaOverviewStats = computed(() => {
+  const connectors = connectorSummary.value;
+  const connectorsReady = connectorStateReady.value;
+  const voice = voiceProfile.value;
+  const styleReady = Boolean(gateway.value?.languageStyle?.styleSkillUrl);
+  const avatarReady = Boolean(selectedRole.value?.avatarConfigured);
+  const shortcuts = overviewShortcuts.value;
+  const reading = label("读取中…", "Loading…", "読み込み中…");
+  const failed = label("读取失败", "Read failed", "取得失敗");
+  const counted = (value: number, zh: string, en: string, ja: string) => label(`${value} ${zh}`, `${value} ${en}`, `${value} ${ja}`);
+  return [
+    {
+      tab: "messages" as const,
+      icon: "mdi-message-outline",
+      label: t("消息连接器"),
+      value: !connectorsReady ? reading
+        : connectors.total === 0 ? label("未添加", "None added", "未追加")
+        : connectors.attention === 0 ? counted(connectors.total, "个已连接", "connected", "件接続済み")
+        : connectors.connected === 0 ? counted(connectors.total, "个未连接", "not connected", "件未接続")
+        : `${connectors.connected} / ${connectors.total} ${label("已连接", "connected", "接続済み")}`,
+      note: connectorsReady && connectors.attention ? counted(connectors.attention, "个需要处理", "need attention", "件要対応") : "",
+      tone: !connectorsReady || connectors.total === 0 ? "muted" : connectors.attention ? "warn" : "ok"
+    },
+    {
+      tab: "expression" as const,
+      icon: "mdi-account-voice",
+      label: t("表达与语音"),
+      value: !voice ? label("声线未读取", "Voice not read", "声線未取得")
+        : voice.voiceReady ? label("声线已配置", "Voice configured", "声線設定済み")
+        : label("默认声线", "Default voice", "既定の声"),
+      note: styleReady ? label("语言风格已配置", "Language style set", "言語スタイル設定済み") : label("语言风格未配置", "No language style", "言語スタイル未設定"),
+      tone: voice?.voiceReady ? "ok" : "muted"
+    },
+    {
+      tab: "avatar" as const,
+      icon: "mdi-account-box-outline",
+      label: t("虚拟形象"),
+      value: avatarReady ? label("头像已设置", "Avatar set", "アバター設定済み") : label("未设置头像", "No avatar", "アバター未設定"),
+      note: "",
+      tone: avatarReady ? "ok" : "muted"
+    },
+    {
+      tab: "skills" as const,
+      icon: "mdi-book-open-page-variant-outline",
+      label: label("技能", "Skills", "スキル"),
+      value: overviewSkills.loading ? reading : overviewSkills.error ? failed : counted(overviewSkills.items.length, "个技能", "skills", "件のスキル"),
+      note: "",
+      tone: overviewSkills.loading || overviewSkills.error || !overviewSkills.items.length ? "muted" : "ok"
+    },
+    {
+      tab: "shortcuts" as const,
+      icon: "mdi-lightning-bolt-outline",
+      label: label("快捷操作", "Shortcuts", "ショートカット"),
+      value: shortcuts.loading ? reading : shortcuts.error ? failed : counted(shortcuts.total, "个快捷操作", "shortcuts", "件のショートカット"),
+      note: "",
+      tone: shortcuts.loading || shortcuts.error || !shortcuts.total ? "muted" : "ok"
+    },
+    {
+      tab: "automation" as const,
+      icon: "mdi-robot-outline",
+      label: t("自动化"),
+      value: counted(automations.value.length, "条规则", "rules", "件のルール"),
+      note: "",
+      tone: automations.value.length ? "ok" : "muted"
+    }
+  ];
+});
 const activeAutomation = computed(() => automationPreview.value ?? automationEdit.value);
 const automationPrimaryRoutes = computed(() => {
   const sourceIds = activeAutomation.value?.sourceRouteIds;
@@ -1507,6 +1707,13 @@ watch(hasPersona, (enabled) => {
   }
 });
 
+watch(() => gateway.value ? personaReferenceIdentity(gateway.value) : "", () => {
+  const roleId = gateway.value?.agentRoleId || "";
+  void overviewSkillBrowser.load(roleId);
+  void loadOverviewShortcuts(roleId);
+  void loadRoleChatPreview(roleId);
+}, { immediate: true });
+
 watch(
   [() => gateway.value?.agentRoleDeviceId, () => gateway.value?.agentRoleId, () => gateway.value?.agentRoleFile, () => selectedRole.value?.roleContent],
   () => { void loadPersonaMarkdown(); },
@@ -1514,12 +1721,19 @@ watch(
 );
 
 onMounted(async () => {
+  // The summary rows carry no adapter state, so connector status waits for the full runtime rows.
+  void routeStore.ensureRouteConfig()
+    .then(() => routeStore.ensureDiagnostics())
+    .finally(() => { connectorStateReady.value = true; });
   if (!personaService.deviceId) releaseSpeech = await speech.acquire();
   startPersonaEvents();
 });
 
 onBeforeUnmount(() => {
   automationQqRequest?.abort();
+  overviewShortcutRequest?.abort();
+  roleChatRequest?.abort();
+  overviewSkillBrowser.dispose();
   releaseSpeech?.();
   releaseSpeech = null;
   managerEvents?.close();
@@ -1569,70 +1783,122 @@ onBeforeUnmount(() => {
       </div>
       <v-window v-model="activePersonaPageTab" class="persona-page-window" :touch="false">
         <v-window-item value="profile">
-          <div v-if="hasPersona" class="persona-profile-grid">
-            <v-card class="app-card glass-card section-card persona-profile-card">
-              <div class="persona-profile-header">
-                <div class="persona-profile-identity">
-                  <PersonaAvatar :role-id="gateway.agentRoleId || ''" :avatar-url="selectedRole?.avatarUrl" :size="64" rounded="xl" />
-                  <div class="persona-profile-name" data-no-i18n>
+          <div v-if="hasPersona" class="persona-overview">
+            <v-card class="app-card section-card persona-hero-card">
+              <div class="persona-hero-header">
+                <div class="persona-hero-identity">
+                  <PersonaAvatar :role-id="gateway.agentRoleId || ''" :avatar-url="selectedRole?.avatarUrl" :size="88" rounded="xl" />
+                  <div class="persona-hero-name" data-no-i18n>
                     <h2>{{ selectedRoleTitle }}</h2>
                     <p v-if="selectedRoleTitle !== gateway.agentRoleId" class="section-note">{{ gateway.agentRoleId }}</p>
                   </div>
                 </div>
                 <div class="persona-profile-actions">
-                  <v-btn size="small" color="secondary" variant="tonal" prepend-icon="mdi-image-edit-outline" :loading="avatarSaving" @click="chooseAvatar">
+                  <v-btn :to="personaDocumentPath" color="secondary" variant="flat" prepend-icon="mdi-file-document-outline">
+                    查看完整正文
+                  </v-btn>
+                  <v-btn color="secondary" variant="tonal" prepend-icon="mdi-image-edit-outline" :loading="avatarSaving" @click="chooseAvatar">
                     {{ selectedRole?.avatarConfigured ? "更换头像" : "设置头像" }}
                   </v-btn>
-                  <v-btn v-if="selectedRole?.avatarConfigured" size="small" color="error" variant="text" prepend-icon="mdi-image-remove-outline" :disabled="avatarSaving" @click="removeAvatar">移除头像</v-btn>
+                  <v-btn v-if="selectedRole?.avatarConfigured" color="error" variant="text" prepend-icon="mdi-image-remove-outline" :disabled="avatarSaving" @click="removeAvatar">移除头像</v-btn>
                   <input ref="avatarInput" class="d-none" type="file" :accept="PERSONA_AVATAR_ACCEPT" @change="uploadAvatar" />
                 </div>
               </div>
               <v-alert v-if="avatarError" type="error" variant="tonal" density="compact">{{ avatarError }}</v-alert>
-              <PersonaMessages v-if="activePersonaPageTab === 'profile'" primary-only />
-              <details :key="personaReferenceIdentity(gateway)" class="persona-profile-tools">
-                <summary>
-                  <span>{{ t("文件与管理") }}</span>
-                  <v-icon icon="mdi-chevron-down" size="20" aria-hidden="true" />
-                </summary>
-                <dl class="persona-profile-files">
-                  <dt>角色目录</dt>
-                  <dd data-no-i18n>{{ roleDirLabel }}</dd>
-                  <dt>人格文件</dt>
-                  <dd v-if="personaFilePath" data-no-i18n>{{ personaFilePath }}</dd>
-                  <dd v-else>未读取到角色文件</dd>
-                </dl>
-                <div class="persona-profile-actions">
-                  <v-btn size="small" variant="tonal" prepend-icon="mdi-folder-open-outline"
-                    @click="store.openConfigFile('role-folder', '', store.selectedRoleId)">
-                    打开角色目录
-                  </v-btn>
-                  <RoleManagementActions hide-create />
-                </div>
-              </details>
+              <ul class="persona-stat-grid">
+                <li v-for="stat in personaOverviewStats" :key="stat.tab">
+                  <button type="button" class="persona-stat" :class="`is-${stat.tone}`" @click="activePersonaPageTab = stat.tab">
+                    <span class="persona-stat-head">
+                      <v-icon :icon="stat.icon" size="18" aria-hidden="true" />
+                      <span class="persona-stat-label">{{ stat.label }}</span>
+                    </span>
+                    <span class="persona-stat-value">{{ stat.value }}</span>
+                    <span v-if="stat.note" class="persona-stat-note">{{ stat.note }}</span>
+                  </button>
+                </li>
+              </ul>
             </v-card>
 
-            <v-card class="app-card glass-card section-card persona-profile-card">
-              <div class="persona-profile-header">
-                <div>
-                  <h2 class="section-title">人格预览</h2>
-                  <p class="section-note" data-no-i18n>{{ gateway.agentRoleFile || "persona.md" }}</p>
+            <div class="persona-profile-grid">
+              <div class="persona-side-column">
+                <v-card class="app-card glass-card section-card persona-profile-card">
+                  <PersonaMessages v-if="activePersonaPageTab === 'profile'" primary-only />
+                  <details :key="personaReferenceIdentity(gateway)" class="persona-profile-tools">
+                    <summary>
+                      <span>{{ t("文件与管理") }}</span>
+                      <v-icon icon="mdi-chevron-down" size="20" aria-hidden="true" />
+                    </summary>
+                    <dl class="persona-profile-files">
+                      <dt>角色目录</dt>
+                      <dd data-no-i18n>{{ roleDirLabel }}</dd>
+                      <dt>人格文件</dt>
+                      <dd v-if="personaFilePath" data-no-i18n>{{ personaFilePath }}</dd>
+                      <dd v-else>未读取到角色文件</dd>
+                    </dl>
+                    <div class="persona-profile-actions">
+                      <v-btn size="small" variant="tonal" prepend-icon="mdi-folder-open-outline"
+                        @click="store.openConfigFile('role-folder', '', store.selectedRoleId)">
+                        打开角色目录
+                      </v-btn>
+                      <RoleManagementActions hide-create />
+                    </div>
+                  </details>
+                </v-card>
+
+                <v-card class="app-card glass-card section-card persona-profile-card persona-chat-card">
+                  <div class="persona-profile-header">
+                    <h2 class="section-title">聊天记录</h2>
+                    <v-btn :to="roleChatLocation" size="small" color="secondary" variant="tonal" prepend-icon="mdi-message-text-outline">
+                      {{ label("进入聊天", "Open chat", "チャットを開く") }}
+                    </v-btn>
+                  </div>
+                  <div v-if="roleChatPreview.loading" class="persona-summary-loading" role="status">
+                    <v-progress-circular indeterminate color="secondary" size="24" />
+                    <span>{{ t("正在读取聊天记录…") }}</span>
+                  </div>
+                  <v-alert v-else-if="roleChatPreview.error" type="warning" variant="tonal" density="compact">
+                    {{ label("聊天记录读取失败", "Could not read the chat log", "チャット履歴を取得できません") }}
+                  </v-alert>
+                  <p v-else-if="!roleChatPreview.rows.length" class="section-note">{{ t("暂无聊天记录") }}</p>
+                  <ul v-else class="persona-chat-list">
+                    <li v-for="row in roleChatPreview.rows" :key="row.id">
+                      <router-link class="persona-chat-row" :class="{ 'is-mine': row.mine }" :to="roleChatLocation">
+                        <span class="persona-chat-meta">
+                          <b data-no-i18n>{{ row.mine ? label("我", "Me", "私") : (row.name || selectedRoleTitle) }}</b>
+                          <time>{{ chatTimeLabel(row.time) }}</time>
+                        </span>
+                        <span class="persona-chat-text" data-no-i18n>{{ row.text }}</span>
+                      </router-link>
+                    </li>
+                  </ul>
+                </v-card>
+              </div>
+
+              <v-card class="app-card glass-card section-card persona-profile-card persona-preview-card">
+                <div class="persona-profile-header">
+                  <div>
+                    <h2 class="section-title">人格预览</h2>
+                    <p class="section-note" data-no-i18n>{{ gateway.agentRoleFile || "persona.md" }}</p>
+                  </div>
                 </div>
-                <v-btn :to="personaDocumentPath" size="small" color="secondary" variant="tonal" prepend-icon="mdi-file-document-outline">
-                  查看完整正文
-                </v-btn>
-              </div>
-              <v-alert v-if="personaMarkdownError" type="error" variant="tonal">{{ personaMarkdownError }}</v-alert>
-              <div v-else-if="personaMarkdownLoading" class="persona-summary-loading" role="status">
-                <v-progress-circular indeterminate color="secondary" size="24" />
-                <span>正在读取正文摘要…</span>
-              </div>
-              <div v-else-if="personaMarkdownSummary.length" class="persona-profile-preview" data-no-i18n>
-                <component v-for="(block, index) in personaMarkdownSummary" :key="index" :is="block.heading ? 'h3' : 'p'">
-                  {{ block.text }}
-                </component>
-              </div>
-              <v-alert v-else type="info" variant="tonal" density="compact">角色文件为空或尚未刷新。</v-alert>
-            </v-card>
+                <v-alert v-if="personaMarkdownError" type="error" variant="tonal">{{ personaMarkdownError }}</v-alert>
+                <div v-else-if="personaMarkdownLoading" class="persona-summary-loading" role="status">
+                  <v-progress-circular indeterminate color="secondary" size="24" />
+                  <span>正在读取正文摘要…</span>
+                </div>
+                <div v-else-if="personaMarkdownSummary.length" class="persona-profile-preview" data-no-i18n>
+                  <component v-for="(block, index) in personaMarkdownSummary" :key="index" :is="block.heading ? 'h3' : 'p'">
+                    {{ block.text }}
+                  </component>
+                </div>
+                <v-alert v-else type="info" variant="tonal" density="compact">角色文件为空或尚未刷新。</v-alert>
+                <div class="persona-preview-footer">
+                  <v-btn :to="personaDocumentPath" variant="text" color="secondary" size="small" append-icon="mdi-chevron-right">
+                    查看完整正文
+                  </v-btn>
+                </div>
+              </v-card>
+            </div>
           </div>
           <div v-else class="two-column">
             <v-card class="app-card glass-card section-card">
@@ -2577,6 +2843,123 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 
+.persona-overview {
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+  container-type: inline-size;
+}
+
+.persona-hero-card {
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+  background: var(--rr-surface-route);
+}
+
+.persona-hero-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  flex-wrap: wrap;
+}
+
+.persona-hero-identity {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+}
+
+.persona-hero-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.persona-hero-name h2 {
+  color: var(--rr-heading);
+  font-size: var(--rr-text-xl);
+  font-weight: var(--rr-weight-strong);
+  line-height: 1.25;
+}
+
+.persona-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.persona-stat {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  width: 100%;
+  min-height: 76px;
+  padding: 12px 14px;
+  border: 1px solid var(--rr-border);
+  border-radius: var(--rr-radius-m);
+  background: var(--rr-subtle);
+  color: var(--rr-text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: border-color var(--rr-duration-fast) var(--rr-ease-out), background-color var(--rr-duration-fast) var(--rr-ease-out);
+}
+
+.persona-stat:hover {
+  border-color: var(--rr-accent-border);
+  background: var(--rr-accent-surface);
+}
+
+.persona-stat:focus-visible {
+  outline: none;
+  box-shadow: var(--rr-ring-accent);
+}
+
+.persona-stat-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--rr-muted);
+}
+
+.persona-stat-label {
+  font-size: var(--rr-text-xs);
+  font-weight: var(--rr-weight-medium);
+  overflow-wrap: anywhere;
+}
+
+.persona-stat-value {
+  color: var(--rr-heading);
+  font-size: var(--rr-text-md);
+  font-weight: var(--rr-weight-strong);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.persona-stat-note {
+  color: var(--rr-muted);
+  font-size: var(--rr-text-xs);
+  line-height: 1.4;
+}
+
+.persona-stat.is-warn .persona-stat-note {
+  color: var(--rr-warning-text);
+}
+
+@container (max-width: 840px) {
+  .persona-stat-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@container (max-width: 480px) {
+  .persona-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 .persona-profile-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 28rem), 1fr));
@@ -2586,12 +2969,12 @@ onBeforeUnmount(() => {
 
 .persona-profile-card {
   display: grid;
+  align-content: start;
   min-width: 0;
   gap: 16px;
 }
 
 .persona-profile-header,
-.persona-profile-identity,
 .persona-profile-actions {
   display: flex;
   align-items: center;
@@ -2603,20 +2986,73 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
 }
 
-.persona-profile-identity,
-.persona-profile-name {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.persona-profile-name h2 {
-  color: var(--rr-heading);
-  font-size: 1.25rem;
-  line-height: 1.25;
-}
-
 .persona-profile-actions {
   flex-wrap: wrap;
+}
+
+.persona-side-column {
+  display: grid;
+  align-content: start;
+  gap: 18px;
+  min-width: 0;
+}
+
+.persona-chat-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.persona-chat-row {
+  display: grid;
+  gap: 3px;
+  padding: 9px 12px;
+  border: 1px solid var(--rr-border);
+  border-radius: var(--rr-radius-m);
+  background: var(--rr-subtle);
+  color: var(--rr-text);
+  text-decoration: none;
+  transition: border-color var(--rr-duration-fast) var(--rr-ease-out), background-color var(--rr-duration-fast) var(--rr-ease-out);
+}
+
+.persona-chat-row:hover {
+  border-color: var(--rr-accent-border);
+  background: var(--rr-accent-surface);
+}
+
+.persona-chat-row:focus-visible {
+  outline: none;
+  box-shadow: var(--rr-ring-accent);
+}
+
+.persona-chat-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--rr-muted);
+  font-size: var(--rr-text-xs);
+}
+
+.persona-chat-meta b {
+  color: var(--rr-heading);
+  font-weight: var(--rr-weight-strong);
+}
+
+.persona-chat-row.is-mine .persona-chat-meta b {
+  color: var(--rr-accent-text);
+}
+
+.persona-chat-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-size: var(--rr-text-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
 .persona-profile-tools {
@@ -2671,20 +3107,30 @@ onBeforeUnmount(() => {
 .persona-profile-preview {
   display: grid;
   gap: .65rem;
-  max-inline-size: 65ch;
+  max-inline-size: min(100%, 42em);
   color: var(--rr-text);
   font-size: .9375rem;
-  line-height: 1.65;
+  line-height: 1.7;
   overflow-wrap: anywhere;
 }
 
 .persona-profile-preview h3 {
   color: var(--rr-heading);
-  font-size: 1em;
+  font-size: var(--rr-text-md);
+  font-weight: var(--rr-weight-strong);
+  line-height: 1.4;
+}
+
+.persona-profile-preview h3:not(:first-child) {
+  margin-block-start: .5rem;
 }
 
 .persona-profile-preview h3 + p {
   margin-block-start: -.4rem;
+}
+
+.persona-preview-footer {
+  display: flex;
 }
 
 .automation-rule-layout-empty {

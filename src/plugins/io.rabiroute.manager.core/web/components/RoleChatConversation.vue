@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import { useRoute } from "vue-router";
 import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 import { roleMessageHistoryPath } from "../../../../../ribiwebgui/src/roleScopedNavigation";
@@ -13,8 +14,10 @@ const props = defineProps<{ roleId: string; source: string; title: string }>();
 const { t } = useI18n();
 const service = providePersonaService(props.source);
 const archiveLocation = { path: roleMessageHistoryPath(props.roleId), query: props.source ? { source: props.source } : {} };
-const tab = ref<"chat" | "archive">("chat");
-const archiveVisited = ref(false);
+// A link from the role overview can open the recorded history directly.
+const route = useRoute();
+const tab = ref<"chat" | "archive">(route.query.tab === "archive" ? "archive" : "chat");
+const archiveVisited = ref(tab.value === "archive");
 const archiveActive = ref(false);
 const archiveVersion = ref(0);
 const panel = ref<HTMLElement>();
