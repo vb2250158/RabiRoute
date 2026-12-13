@@ -1,6 +1,9 @@
 {
   "type": "claudeCode",
   "capability": "agent.adapter.claude-code@1",
+  "rabiEnhancements": [
+    { "id": "skills", "label": "Skills" }
+  ],
   "agentServices": {
     "usageStatistics": true
   },

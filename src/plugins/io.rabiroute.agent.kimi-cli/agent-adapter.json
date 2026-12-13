@@ -1,6 +1,9 @@
 {
   "type": "kimiCli",
   "capability": "agent.adapter.kimi-cli@1",
+  "rabiEnhancements": [
+    { "id": "skills", "label": "Skills" }
+  ],
   "agentServices": { "listSessions": true, "readMessageHistory": true, "sendMessages": true },
   "manifest": {
     "type": "kimiCli",

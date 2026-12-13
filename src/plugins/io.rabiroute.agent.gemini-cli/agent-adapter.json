@@ -1,6 +1,9 @@
 {
   "type": "geminiCli",
   "capability": "agent.adapter.gemini-cli@1",
+  "rabiEnhancements": [
+    { "id": "skills", "label": "Skills" }
+  ],
   "agentServices": {
     "listSessions": true,
     "readMessageHistory": true,

@@ -9,6 +9,7 @@
     "usageStatistics": true
   },
   "rabiEnhancements": [
+    { "id": "skills", "label": "Skills" },
     { "id": "hook", "label": "Hook" }
   ],
   "manifest": {

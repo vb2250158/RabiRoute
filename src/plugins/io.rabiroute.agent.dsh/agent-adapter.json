@@ -2,6 +2,7 @@
   "type": "dsh",
   "capability": "agent.adapter.dsh@1",
   "rabiEnhancements": [
+    { "id": "skills", "label": "Skills" },
     { "id": "ds-bot", "label": "DS Bot" },
     { "id": "hook", "label": "Hook" },
     { "id": "agent-mode", "label": "Agent 模式" }

@@ -1,6 +1,9 @@
 {
   "type": "opencode",
   "capability": "agent.adapter.opencode@1",
+  "rabiEnhancements": [
+    { "id": "skills", "label": "Skills" }
+  ],
   "agentServices": {
     "usageStatistics": true
   },

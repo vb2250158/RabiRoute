@@ -1,6 +1,9 @@
 {
   "type": "windsurf",
   "capability": "agent.adapter.windsurf@1",
+  "rabiEnhancements": [
+    { "id": "skills", "label": "Skills" }
+  ],
   "manifest": {
     "type": "windsurf",
     "label": "Windsurf",

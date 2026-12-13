@@ -1,6 +1,9 @@
 {
   "type": "warp",
   "capability": "agent.adapter.warp@1",
+  "rabiEnhancements": [
+    { "id": "skills", "label": "Skills" }
+  ],
   "manifest": {
     "type": "warp",
     "label": "Warp",

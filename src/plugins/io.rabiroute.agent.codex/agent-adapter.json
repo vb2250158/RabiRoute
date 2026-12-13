@@ -2,6 +2,7 @@
   "type": "codex",
   "capability": "agent.adapter.codex@1",
   "rabiEnhancements": [
+    { "id": "skills", "label": "Skills" },
     { "id": "hook", "label": "Hook" },
     { "id": "mcp-apps", "label": "MCP Apps" }
   ],

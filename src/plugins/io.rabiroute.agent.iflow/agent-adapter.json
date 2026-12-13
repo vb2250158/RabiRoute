@@ -1,6 +1,9 @@
 {
   "type": "iflow",
   "capability": "agent.adapter.iflow@1",
+  "rabiEnhancements": [
+    { "id": "skills", "label": "Skills" }
+  ],
   "agentServices": { "listSessions": true, "readMessageHistory": true, "sendMessages": true },
   "manifest": {
     "type": "iflow",

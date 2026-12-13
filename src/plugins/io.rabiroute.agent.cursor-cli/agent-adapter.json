@@ -1,6 +1,9 @@
 {
   "type": "cursorCli",
   "capability": "agent.adapter.cursor-cli@1",
+  "rabiEnhancements": [
+    { "id": "skills", "label": "Skills" }
+  ],
   "agentServices": {
     "listSessions": true,
     "readMessageHistory": true,
