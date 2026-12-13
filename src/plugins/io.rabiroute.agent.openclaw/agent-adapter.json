@@ -1,6 +1,9 @@
 {
   "type": "openclaw",
   "capability": "agent.adapter.openclaw@1",
+  "rabiEnhancements": [
+    { "id": "skills", "label": "Skills" }
+  ],
   "agentServices": { "listSessions": true, "readMessageHistory": true, "sendMessages": true },
   "initializationModes": { "gateway": "independent" },
   "manifest": {

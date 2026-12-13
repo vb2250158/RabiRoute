@@ -4,6 +4,8 @@ import type { AgentManagerDescriptor } from "@rabiroute/host-api/manager/agentMa
 import { getOpenClawStatus } from "./openclawManagerApi.js";
 import type { NativeOwnerDelivery } from "@rabiroute/host-api/agentRequests/nativeOwnerDelivery";
 import { createOpenClawThreads } from "../openclawThreads.js";
+import { installSkills, inspectSkills, openclawSkillDirectory } from "./openclawSkillInstallation.js";
+import { autoSyncRabiSkills } from "@rabiroute/host-api/agentAdapters/agentSkillInstallation";
 
 /**
  * Manager-side provider. It owns only read-only OpenClaw discovery plus the
@@ -37,7 +39,9 @@ export function createManager(
         }
         return threads.send({ threadId: delivery.target.sessionId, prompt: delivery.prompt, deliveryId: delivery.deliveryId }, assertAuthorized);
       },
-      status: () => getOpenClawStatus()
+      status: () => getOpenClawStatus(),
+      'skills.sync': payload => installSkills(options.host.packageRoot, Array.isArray(payload?.names) ? payload.names : undefined),
+      'skills.inspect': () => inspectSkills(options.host.packageRoot)
     },
     apiOperations: invoke => [
       ...createAgentScanOperations(
@@ -48,6 +52,10 @@ export function createManager(
         ["agent.adapters.openclaw.get"]
       )
     ],
+    start() {
+      // 安装与升级都会走到这里：把 Rabi 技能自动投影到本端技能目录。失败只记录，不影响适配器可用。
+      if (!options.host.readOnly()) void autoSyncRabiSkills({ type: 'openclaw', packageRoot: options.host.packageRoot, targetRoot: openclawSkillDirectory(), signal });
+    },
     dispose: async () => {
       /* No timers, sockets or child processes survive a scan. */
     }

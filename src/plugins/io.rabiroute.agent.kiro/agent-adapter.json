@@ -1,6 +1,9 @@
 {
   "type": "kiro",
   "capability": "agent.adapter.kiro@1",
+  "rabiEnhancements": [
+    { "id": "skills", "label": "Skills" }
+  ],
   "agentServices": { "listSessions": true, "readMessageHistory": true, "sendMessages": true },
   "manifest": {
     "type": "kiro",

@@ -5,6 +5,8 @@ import { createRooCodeControlOperations } from "../manager/rooCodeControlOperati
 import { getRooCodeStatus, openRooCodeIde } from "../manager/rooCodeControlService.js";
 import type { NativeOwnerDelivery } from "@rabiroute/host-api/agentRequests/nativeOwnerDelivery";
 import { createRooCodeThreads } from "../rooCodeThreads.js";
+import { installSkills, inspectSkills, rooCodeSkillDirectory } from "./rooCodeSkillInstallation.js";
+import { autoSyncRabiSkills } from "@rabiroute/host-api/agentAdapters/agentSkillInstallation";
 
 export function createManager(
   options: AgentManagerImplementationOptions,
@@ -34,7 +36,9 @@ export function createManager(
         return threads.send({ threadId: delivery.target.sessionId, prompt: delivery.prompt, cwd }, assertAuthorized);
       },
       status: async () => await getRooCodeStatus(options.host.rootDir),
-      "open-ide": (payload: unknown) => openRooCodeIde((payload ?? {}) as Readonly<{ executable?: string; workspace?: string }>)
+      "open-ide": (payload: unknown) => openRooCodeIde((payload ?? {}) as Readonly<{ executable?: string; workspace?: string }>),
+      'skills.sync': payload => installSkills(options.host.packageRoot, Array.isArray(payload?.names) ? payload.names : undefined),
+      'skills.inspect': () => inspectSkills(options.host.packageRoot)
     },
     apiOperations: invoke => [
       ...createAgentScanOperations(descriptor.type, {}, invoke),
@@ -43,6 +47,10 @@ export function createManager(
         openRooCodeIde: request => invoke<Record<string, unknown>>("open-ide", request)
       })
     ],
+    start() {
+      // 安装与升级都会走到这里：把 Rabi 技能自动投影到本端技能目录。失败只记录，不影响适配器可用。
+      if (!options.host.readOnly()) void autoSyncRabiSkills({ type: 'rooCode', packageRoot: options.host.packageRoot, targetRoot: rooCodeSkillDirectory(), signal });
+    },
     // This package owns no long-lived child process: each delivery is an independent
     // one-shot `roo` run, so there is nothing to stop when the plugin retires.
     dispose: async () => undefined

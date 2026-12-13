@@ -1,6 +1,9 @@
 {
   "type": "rooCode",
   "capability": "agent.adapter.roo-code@1",
+  "rabiEnhancements": [
+    { "id": "skills", "label": "Skills" }
+  ],
   "agentServices": { "listSessions": true, "readMessageHistory": true, "sendMessages": true },
   "initializationModes": {
     "manager": "independent",

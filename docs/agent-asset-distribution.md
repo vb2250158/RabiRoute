@@ -129,9 +129,18 @@ type AssetTarget = {
 | warp | `~/.warp/skills` | `warpDiscovery.ts:439` | 已接 |
 | windsurf | `<windsurfHome>/skills` | `windsurfDiscovery.ts:314` | 已接 |
 | minimax-code | 无自有目录 | `~/.minimax/AGENTS.md`：读 `~/.codex/skills`、`~/.agents/skills`、`~/.claude/skills` | 共享根覆盖 |
-| goose | 未确认 | 旧文档 404，已迁 goose-docs.ai | 待查 |
-| openhands | 未确认 | 需读 docs.openhands.dev/overview/skills | 待查 |
-| kiro / trae / roo-code / amp / openclaw | 未确认 | 官方有 Skills 文档，目录待逐一核对 | 待查 |
+| kiro | `~/.kiro/skills` | Kiro 文档 Skill scope 表：Global 为 `~/.kiro/skills/`，且同层内优先于 `.agents` | 已接 |
+| openclaw | `~/.openclaw/skills` | OpenClaw 文档：`--global` 安装目标 | 已接 |
+| roo-code | `~/.roo/skills` | Roo Code 文档：Global 为 `~/.roo/skills/`，同层内 `.roo/` 优先于 `.agents/` | 已接 |
+| goose | 无自有原生根 | goose 文档：`~/.agents/skills/` 是推荐标准，`.goose/skills` 仅向后兼容 | 共享根覆盖 |
+| openhands | `.openhands/skills` 为 legacy | OpenHands 文档：User skills 推荐 `~/.agents/skills/` | 共享根覆盖 |
+| amp | `~/.config/amp/skills` | Amp 文档优先级：`~/.config/agents/skills` → `~/.agents/skills` → `~/.config/amp/skills` | 共享根覆盖 |
+| trae | 未确认 | 官方有 Skills 文档，目录待核对 | 待查 |
+
+注意 Kiro 与 Roo Code 的共同点：**原生根在同层内的优先级高于 `.agents`**。这意味着光靠共享根
+不够——如果用户机器上装了同名技能，会盖掉 Rabi 的。这两个必须接原生根。
+
+反过来 goose / openhands / amp 都是「`.agents` 优先或唯一」，共享根就够，不必多投一份。
 
 在 agentskills.io 的 Client Showcase 里**没有**条目、且本机目录也没有 `skills` 子目录的端：
 aider、astrbot、cline、codebuddy、crush、device-agent、doubao-cli、grok-bot、kilo-code、
@@ -151,8 +160,9 @@ manifest 里同步声明，否则功能已经能用、UI 上却是空的。
 ]
 ```
 
-已声明 `skills` 的 13 个端：codex、workbuddy、dsh、gemini-cli、iflow、kimi-cli、
-qwen-code、claude-code、copilot-cli、cursor-cli、opencode、warp、windsurf。
+已声明 `skills` 的 16 个端：codex、workbuddy、dsh、gemini-cli、iflow、kimi-cli、
+qwen-code、claude-code、copilot-cli、cursor-cli、opencode、warp、windsurf、kiro、
+openclaw、roo-code。
 
 两个刻意不标的：
 
