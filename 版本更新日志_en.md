@@ -8,6 +8,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.222 - 2026-12-13
 
+- Relay reuses compressed remote Web GUI assets and lets browsers validate existing copies. Protected assets still require authorization on each request.
 - iOS reads the original message receipt after the matching phone receives a status notification. The online client also checks pending receipts when using an older Relay or waiting for a task submitted before the upgrade.
 - Android refreshes the visible PC chat history for the matching account and device, coalescing multiple changes into a single follow-up read. Manager continues to forward its existing events if an older Relay rejects the history notice or leaves its response open.
 

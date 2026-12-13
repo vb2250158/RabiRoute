@@ -16,7 +16,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from 'node:url';
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
-import { isDeepStrictEqual } from "node:util";
+import { isDeepStrictEqual, promisify } from "node:util";
+import { gunzip, gzip } from "node:zlib";
 import { appendDeviceLogs, deviceLogFacets, readDeviceLogs } from "./rabilink-device-log-store.mjs";
 import { RabiLinkEventHub } from "./rabilink-event-hub.mjs";
 import { RelayProxyRequestQueue } from "./rabilink-proxy-request-queue.mjs";
@@ -5268,13 +5269,7 @@ function remoteWebguiManagerPath(restPath) {
 }
 
 function rewriteRemoteWebguiAssetUrls(text, externalPrefix) {
-  return text
-    .replaceAll('"/assets/', `"${externalPrefix}/assets/`)
-    .replaceAll("'/assets/", `'${externalPrefix}/assets/`)
-    .replaceAll("`/assets/", "`" + externalPrefix + "/assets/")
-    .replaceAll("url(/assets/", `url(${externalPrefix}/assets/`)
-    .replaceAll('url("/assets/', `url("${externalPrefix}/assets/`)
-    .replaceAll("url('/assets/", `url('${externalPrefix}/assets/`);
+  return text.replace(/(["'`]|url\(["']?)\/assets\//g, (_match, prefix) => `${prefix}${externalPrefix}/assets/`);
 }
 
 function remoteWebguiIndexHtml(externalPrefix) {
@@ -5287,7 +5282,100 @@ function remoteWebguiIndexHtml(externalPrefix) {
   return rewriteRemoteWebguiAssetUrls(text, externalPrefix);
 }
 
-function sendRemoteWebguiStatic(req, res, restPath, externalPrefix) {
+const remoteWebguiAssetCache = new Map();
+const remoteWebguiAssetReads = new Map();
+const compressRemoteWebguiAsset = promisify(gzip);
+const decompressRemoteWebguiAsset = promisify(gunzip);
+const remoteWebguiAssetCacheMaxBytes = 8 * 1024 * 1024;
+const remoteWebguiAssetCacheMaxEntries = 32;
+let remoteWebguiAssetCacheBytes = 0;
+let remoteWebguiAssetReadBytes = 0;
+
+async function statRemoteWebguiFile(filename) {
+  if (!filename) return;
+  try {
+    const info = await fs.promises.stat(filename);
+    if (info.isFile()) return info;
+  } catch (error) {
+    if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
+  }
+}
+
+function acceptsRemoteWebguiGzip(value) {
+  const qualities = new Map();
+  for (const entry of String(value ?? "").toLowerCase().split(",")) {
+    const [encoding, ...parameters] = entry.split(";").map(part => part.trim());
+    if (encoding !== "gzip" && encoding !== "*") continue;
+    const weights = parameters.filter(parameter => /^q\s*=/.test(parameter));
+    const weight = weights[0]?.split("=")[1]?.trim();
+    const quality = weights.length === 0 ? 1 : weights.length === 1
+      && /^(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/.test(weight) ? Number(weight) : 0;
+    qualities.set(encoding, Math.min(quality, qualities.get(encoding) ?? 1));
+  }
+  return (qualities.get("gzip") ?? qualities.get("*") ?? 0) > 0;
+}
+
+async function usableRemoteWebguiSidecar(filename, info, original) {
+  const sidecar = await statRemoteWebguiFile(filename);
+  if (!sidecar || sidecar.mtimeMs < info.mtimeMs || sidecar.size >= original.length) return undefined;
+  try {
+    const encoded = await fs.promises.readFile(filename);
+    if (encoded.length !== sidecar.size) return undefined;
+    const decoded = await decompressRemoteWebguiAsset(encoded, { maxOutputLength: original.length });
+    if (decoded.equals(original)) return encoded;
+  } catch {
+    // The optional sidecar may be missing, corrupt or from another build.
+  }
+}
+
+async function readRemoteWebguiAsset(filename, info, externalPrefix, rewriteText, wantsGzip, cacheable, validate) {
+  const load = async (compress) => {
+    const result = (body, encoding) => ({ body, encoding,
+      etag: validate ? `"${createHash("sha256").update(body).digest("hex")}"` : undefined });
+    const original = await fs.promises.readFile(filename);
+    const text = rewriteText ? original.toString("utf8") : undefined;
+    const rewritten = text === undefined ? undefined : rewriteRemoteWebguiAssetUrls(text, externalPrefix);
+    const changed = rewritten !== text;
+    const body = changed ? Buffer.from(rewritten, "utf8") : original;
+    if (!compress || body.length < 16 * 1024 || body.length > remoteWebguiAssetCacheMaxBytes) return result(body);
+    // Unchanged assets can reuse the file already compressed during the Web build.
+    const sidecar = changed ? undefined : await usableRemoteWebguiSidecar(`${filename}.gz`, info, body);
+    const encoded = sidecar ?? await compressRemoteWebguiAsset(body);
+    return encoded.length < body.length ? result(encoded, "gzip") : result(body);
+  };
+  if (!cacheable || info.size > remoteWebguiAssetCacheMaxBytes) return load(false);
+  const key = JSON.stringify([filename, info.dev, info.ino, info.size, info.mtimeMs, info.ctimeMs, externalPrefix, wantsGzip]);
+  const cached = remoteWebguiAssetCache.get(key);
+  if (cached) {
+    remoteWebguiAssetCache.delete(key);
+    remoteWebguiAssetCache.set(key, cached);
+    return cached;
+  }
+  const pending = remoteWebguiAssetReads.get(key);
+  if (pending) return pending;
+  if (remoteWebguiAssetReads.size >= remoteWebguiAssetCacheMaxEntries
+    || remoteWebguiAssetReadBytes + info.size > remoteWebguiAssetCacheMaxBytes) return load(false);
+  remoteWebguiAssetReadBytes += info.size;
+  const read = load(wantsGzip).then(result => {
+    if (result.body.length > remoteWebguiAssetCacheMaxBytes) return result;
+    while (remoteWebguiAssetCache.size >= remoteWebguiAssetCacheMaxEntries
+      || remoteWebguiAssetCacheBytes + result.body.length > remoteWebguiAssetCacheMaxBytes) {
+      const [oldestKey, oldest] = remoteWebguiAssetCache.entries().next().value;
+      remoteWebguiAssetCache.delete(oldestKey);
+      remoteWebguiAssetCacheBytes -= oldest.body.length;
+    }
+    remoteWebguiAssetCache.set(key, result);
+    remoteWebguiAssetCacheBytes += result.body.length;
+    return result;
+  }).finally(() => {
+    remoteWebguiAssetReads.delete(key);
+    remoteWebguiAssetReadBytes -= info.size;
+  });
+  remoteWebguiAssetReads.set(key, read);
+  return read;
+}
+
+async function sendRemoteWebguiStatic(req, res, restPath, externalPrefix) {
   if (restPath === "/" || !path.extname(restPath)) {
     const index = remoteWebguiIndexHtml(externalPrefix);
     if (!index) return sendText(res, 503, "RabiRoute WebGUI build is missing on the RabiLink server.");
@@ -5318,21 +5406,37 @@ function sendRemoteWebguiStatic(req, res, restPath, externalPrefix) {
 
   if (restPath.startsWith("/assets/")) {
     const assetRelativePath = restPath.slice("/assets/".length);
-    const candidatePaths = [
-      safeChildPath(path.join(webguiDistPath, "assets"), assetRelativePath),
-      safeChildPath(webguiAssetPath, assetRelativePath)
-    ].filter(Boolean);
-    const filePath = candidatePaths.find((candidate) => fs.existsSync(candidate) && fs.statSync(candidate).isFile());
-    if (!filePath) return sendText(res, 404, "Remote WebGUI asset was not found.");
+    const packaged = safeChildPath(path.join(webguiDistPath, "assets"), assetRelativePath);
+    const packagedInfo = await statRemoteWebguiFile(packaged);
+    const filePath = packagedInfo ? packaged : safeChildPath(webguiAssetPath, assetRelativePath);
+    const info = packagedInfo ?? await statRemoteWebguiFile(filePath);
+    if (!info) return sendText(res, 404, "Remote WebGUI asset was not found.");
     const contentType = contentTypeForFile(filePath);
-    let body = fs.readFileSync(filePath);
-    if (/text\/javascript|text\/css|application\/json/.test(contentType)) {
-      body = Buffer.from(rewriteRemoteWebguiAssetUrls(body.toString("utf8"), externalPrefix), "utf8");
+    const versioned = Boolean(packagedInfo && /^[^/]+-[A-Za-z0-9_-]{8,}\.[A-Za-z0-9]+$/.test(assetRelativePath));
+    const compressible = versioned && /text\/javascript|text\/css/.test(contentType);
+    const privateCache = versioned && externalPrefix.startsWith("/manage/");
+    const wantsGzip = compressible && acceptsRemoteWebguiGzip(req.headers["accept-encoding"]);
+    const { body, encoding, etag } = await readRemoteWebguiAsset(filePath, info, externalPrefix,
+      /text\/javascript|text\/css|application\/json/.test(contentType), wantsGzip, compressible, privateCache);
+    if (res.destroyed) return true;
+    const vary = privateCache ? ["Cookie", "Authorization", "X-RabiLink-Admin-Auth"] : [];
+    if (compressible) vary.push("Accept-Encoding");
+    const cacheHeaders = {
+      "cache-control": privateCache ? "private, no-cache" : "no-store",
+      ...(etag && { etag }),
+      ...(vary.length && { vary: vary.join(", ") })
+    };
+    if (etag && String(req.headers["if-none-match"] ?? "").split(",")
+      .some(value => value.trim() === "*" || value.trim().replace(/^W\//, "") === etag)) {
+      res.writeHead(304, cacheHeaders);
+      res.end();
+      return true;
     }
     res.writeHead(200, {
+      ...cacheHeaders,
       "content-type": contentType,
-      "cache-control": contentType.startsWith("font/") || contentType.startsWith("image/") ? "public, max-age=3600" : "no-store",
-      "content-length": String(body.byteLength)
+      "content-length": String(body.byteLength),
+      ...(encoding && { "content-encoding": encoding })
     });
     res.end(req.method === "HEAD" ? undefined : body);
     return true;

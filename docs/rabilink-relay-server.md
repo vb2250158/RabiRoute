@@ -117,6 +117,8 @@ Android 使用安装时生成的稳定设备 ID。Manager 从 `GET /api/rabilink
 
 写请求先持久记录 `operationId`，再经同一 WebGUI HTTP 队列分发。`GET /api/rabilink/device/api/operations/{operationId}` 读取传输操作状态，业务结果从原 PC 资源或业务回执核实。相同键异意图会被拒绝，结果不确定的写入须核对原请求。每个应用和绑定的现有账本保留前 2048 条，之后的回执按操作 ID 的哈希分文件原子保存。首次落盘失败时请求不会分发。新版本同时读取两种记录，旧版 Relay 回滚时仍由满载的原账本拒绝新增写入，避免重放只存入新文件的操作。
 
+远程 WebGUI 的带版本 JavaScript 和 CSS 可按浏览器协商返回 gzip，并提供与编码和设备路径对应的 ETag。浏览器请求受保护资源时，Relay 会先核对当前权限，再选择返回资源或 304。缓存超出预算时仍可读取原文件。
+
 ## 手机屏幕状态
 
 支持 `phone-screen-status-events-v1` 的手机使用当前屏幕会话凭证向 Relay 报告状态变化。经 Manager 认证的网页可订阅 `GET /api/device-control/phone-screen/events`，并按原设备 ID 与 GUID 接收 `phone_screen_changed`。断线后沿用最后的 `Last-Event-ID`，Relay 合并补发当前失效通知，网页在 `ready` 或收到通知后读取 `screen.status`。游标只用于刷新状态。截图、授权和输入回执继续由各自接口读取。
