@@ -2,6 +2,11 @@ import SwiftUI
 
 @MainActor
 final class PhoneConnectionModel: ObservableObject {
+    private struct InboxScope: Equatable, Sendable {
+        let address: String
+        let credential: String
+    }
+
     @Published var relayAddress = UserDefaults.standard.string(forKey: "relayAddress") ?? ""
     @Published var token = PhoneCredentialStore.read()
     @Published var deviceName = UserDefaults.standard.string(forKey: "relayPhoneName") ?? "iPhone"
@@ -10,6 +15,7 @@ final class PhoneConnectionModel: ObservableObject {
     @Published private(set) var connecting = false
     @Published private(set) var location: PhoneLocationSettings
     @Published private(set) var inbox = PhoneInbox()
+    @Published private(set) var inboxLoading = false
     @Published private(set) var sendingAnswers: Set<String> = []
     @Published private(set) var inboxError: String?
     @Published private(set) var catalogLoading = false
@@ -27,15 +33,16 @@ final class PhoneConnectionModel: ObservableObject {
     private var reconnectOnForeground = UserDefaults.standard.object(forKey: "relayAutoConnect") as? Bool ?? true
     private var worker: RelayPhoneConnection?
     private var inboxStore: PhoneInboxStore?
+    private var inboxScope: InboxScope?
+    private var inboxLoad: Task<Bool, Never>?
+    private var inboxConversations: [PhoneConversation]? = []
     private var pendingAccount: (address: String, id: String)?
 
     init() {
         location = locationAccess.settings
         locationAccess.onSettingsChanged = { [weak self] value in self?.location = value }
-        if !relayAddress.isEmpty && !token.isEmpty {
-            do { try openInbox(address: relayAddress, credential: token) }
-            catch { inboxError = "无法读取本机消息与待发队列。" }
-        }
+        let scope = enteredInboxScope
+        if !scope.address.isEmpty && !scope.credential.isEmpty { _ = prepareInbox(scope) }
     }
 
     func scenePhaseChanged(_ phase: ScenePhase) {
@@ -131,21 +138,21 @@ final class PhoneConnectionModel: ObservableObject {
     func togglePin(_ key: String) {
         var updated = inbox
         if !updated.pinned.insert(key).inserted { updated.pinned.remove(key) }
-        try? saveInbox(updated)
+        try? saveInbox(updated, workspaceContentChanged: false)
     }
 
     func markRead(_ key: String, through timestamp: Double) {
         guard timestamp > inbox.readTimes[key, default: 0] else { return }
         var updated = inbox
         updated.readTimes[key] = timestamp
-        try? saveInbox(updated)
+        try? saveInbox(updated, workspaceContentChanged: false)
     }
 
     func saveDraft(_ value: String, key: String) {
         guard value.utf16.count <= 16_000, inboxStore != nil, value != inbox.drafts[key, default: ""] else { return }
         var updated = inbox
         updated.drafts[key] = value.isEmpty ? nil : value
-        try? saveInbox(updated)
+        try? saveInbox(updated, workspaceContentChanged: false)
     }
 
     func sendText(_ text: String, workerId: String, route: String, draftKey: String) -> Bool {
@@ -442,19 +449,81 @@ final class PhoneConnectionModel: ObservableObject {
         }
     }
 
-    private func openInbox(address: String, credential: String) throws {
-        let store = try PhoneInboxStore(address: address, credential: credential)
-        guard store.url != inboxStore?.url else { return }
-        inbox = try store.load()
-        inboxStore = store
-        inboxError = nil
-        sendingAnswers.removeAll()
+    private var enteredInboxScope: InboxScope {
+        InboxScope(address: relayAddress.trimmingCharacters(in: .whitespacesAndNewlines),
+                   credential: token.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
-    private func saveInbox(_ updated: PhoneInbox) throws {
+    var canRetryInboxRestore: Bool { inboxError != nil && inboxStore == nil && inboxScope != nil }
+
+    var workspaceConversations: [PhoneConversation] {
+        if let inboxConversations { return inboxConversations }
+        let conversations = PhoneConversation.group(inbox)
+        inboxConversations = conversations
+        return conversations
+    }
+
+    func retryInboxRestore() {
+        guard canRetryInboxRestore, let scope = inboxScope else { return }
+        if reconnectOnForeground && scope == enteredInboxScope { connect() }
+        else { _ = prepareInbox(scope) }
+    }
+
+    private func prepareInbox(_ scope: InboxScope) -> Task<Bool, Never>? {
+        if inboxScope == scope {
+            if inboxStore != nil { return nil }
+            if let inboxLoad { return inboxLoad }
+        } else {
+            inboxLoad?.cancel()
+            inboxScope = scope
+            inboxStore = nil
+            inboxConversations = []
+            inbox = PhoneInbox()
+            sendingAnswers.removeAll()
+        }
+        inboxError = nil
+        inboxLoading = true
+        let opening = Task<Bool, Never> { [weak self] in
+            guard !Task.isCancelled else { return false }
+            defer {
+                if let self, !Task.isCancelled, self.inboxScope == scope {
+                    self.inboxLoad = nil
+                    self.inboxLoading = false
+                }
+            }
+            let reader = Task.detached(priority: .utility) {
+                try Task.checkCancellation()
+                let store = try PhoneInboxStore(address: scope.address, credential: scope.credential)
+                let inbox = try store.load()
+                try Task.checkCancellation()
+                let conversations = PhoneConversation.group(inbox)
+                return (store, inbox, conversations)
+            }
+            do {
+                let (store, inbox, conversations) = try await withTaskCancellationHandler {
+                    try await reader.value
+                } onCancel: { reader.cancel() }
+                guard let self, !Task.isCancelled, self.inboxScope == scope else { return false }
+                self.inboxStore = store
+                self.inboxConversations = conversations
+                self.inbox = inbox
+                return true
+            } catch {
+                if let self, !Task.isCancelled, self.inboxScope == scope {
+                    self.inboxError = "无法读取本机消息与待发队列。"
+                }
+                return false
+            }
+        }
+        inboxLoad = opening
+        return opening
+    }
+
+    private func saveInbox(_ updated: PhoneInbox, workspaceContentChanged: Bool = true) throws {
         do {
             guard let inboxStore else { throw CocoaError(.fileWriteUnknown) }
             try inboxStore.save(updated)
+            if workspaceContentChanged { inboxConversations = nil }
             inbox = updated
             inboxError = nil
         } catch {
@@ -465,27 +534,42 @@ final class PhoneConnectionModel: ObservableObject {
 
     func connect() {
         guard connection == nil else { return }
-        let address = relayAddress.trimmingCharacters(in: .whitespacesAndNewlines)
-        let credential = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        let scope = enteredInboxScope
         let name = String(deviceName.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
         do {
-            _ = try PhoneRelayEndpoint(address: address, token: credential, phoneId: PhoneConnectionIdentity.id, secret: "")
-            try openInbox(address: address, credential: credential)
-            try PhoneCredentialStore.save(credential)
+            _ = try PhoneRelayEndpoint(address: scope.address, token: scope.credential, phoneId: PhoneConnectionIdentity.id, secret: "")
         } catch {
             status = error.localizedDescription
             return
         }
-        UserDefaults.standard.set(address, forKey: "relayAddress")
-        UserDefaults.standard.set(name, forKey: "relayPhoneName")
-        UserDefaults.standard.set(true, forKey: "relayAutoConnect")
-        reconnectOnForeground = true
+        let restoration = prepareInbox(scope)
         let id = UUID()
         connectionId = id
         connecting = true
         status = "正在连接"
         connection = Task { [weak self] in
-            await self?.run(id: id, address: address, token: credential, name: name.isEmpty ? "iPhone" : name)
+            guard let self else { return }
+            defer {
+                if self.connectionId == id {
+                    self.connection = nil
+                    self.connectionId = nil
+                    self.connecting = false
+                    self.connected = false
+                }
+            }
+            let restored = await restoration?.value ?? true
+            guard !Task.isCancelled, self.connectionId == id, self.inboxScope == scope else { return }
+            guard restored, self.inboxStore != nil else {
+                self.status = self.inboxError ?? "无法读取本机消息与待发队列。"
+                return
+            }
+            do { try PhoneCredentialStore.save(scope.credential) }
+            catch { self.status = error.localizedDescription; return }
+            self.reconnectOnForeground = true
+            UserDefaults.standard.set(scope.address, forKey: "relayAddress")
+            UserDefaults.standard.set(name, forKey: "relayPhoneName")
+            UserDefaults.standard.set(true, forKey: "relayAutoConnect")
+            await self.run(id: id, address: scope.address, token: scope.credential, name: name.isEmpty ? "iPhone" : name)
         }
     }
 
@@ -516,9 +600,6 @@ final class PhoneConnectionModel: ObservableObject {
     }
 
     private func run(id: UUID, address: String, token: String, name: String) async {
-        defer {
-            if connectionId == id { connection = nil; connectionId = nil; connecting = false; connected = false }
-        }
         var retryDelay = 1
         while !Task.isCancelled && connectionId == id {
             do {

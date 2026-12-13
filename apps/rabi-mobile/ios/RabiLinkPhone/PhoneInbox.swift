@@ -20,7 +20,7 @@ enum PhoneAttachmentSource: Sendable {
     }
 }
 
-struct PhoneInbox: Codable {
+struct PhoneInbox: Codable, Sendable {
     struct QueuedAnswer: Codable {
         let answer: PhoneQuestionAnswer
         var failure: String? = nil
@@ -97,9 +97,14 @@ struct PhoneInboxStore: Sendable {
 
     func load() throws -> PhoneInbox {
         do {
-            let inbox = try JSONDecoder().decode(PhoneInbox.self, from: Data(contentsOf: url))
+            try Task.checkCancellation()
+            let data = try Data(contentsOf: url)
+            try Task.checkCancellation()
+            let inbox = try JSONDecoder().decode(PhoneInbox.self, from: data)
+            try Task.checkCancellation()
             let staged = (try? FileManager.default.contentsOfDirectory(atPath: stagingDirectory.path)) ?? []
             for id in staged {
+                try Task.checkCancellation()
                 if let item = inbox.outgoing[id], item.eventId != nil || item.terminal {
                     discardStagedAttachment(id)
                 }
