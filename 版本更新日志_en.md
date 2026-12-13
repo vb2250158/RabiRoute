@@ -8,6 +8,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.226 - 2026-12-13
 
+- Add iOS Agent Services using the active connection and PC instance. Closing the page or switching connections clears that page's session credential.
 - Add an Android Agent Services entry that verifies the original connection and PC instance before opening. Repeated taps open one view.
 
 ## 0.15.225 - 2026-12-13

@@ -37,7 +37,19 @@ struct RelayPhoneConnection {
         }
     }
 
-    func run(ready: () -> Void, taskReceiptChanged: (String) -> Void,
+    func openAgentServices(workerId: String, workerGuid: String) async throws -> PhoneAgentWebSession {
+        let request = try endpoint.agentServicesSession(workerId: workerId, workerGuid: workerGuid)
+        let session = Self.makeSession()
+        defer { session.invalidateAndCancel() }
+        let (data, response) = try await session.data(for: request)
+        try PhoneRelayEndpoint.verifyResponse(response)
+        let envelope = try JSONDecoder().decode(PhoneAgentWebSession.Envelope.self, from: data)
+        guard envelope.code == 0, envelope.data.targetDeviceId == workerId, envelope.data.targetDeviceGuid == workerGuid,
+              let origin = request.url else { throw RelayPhoneError.invalidResponse }
+        return try PhoneAgentWebSession(origin: origin, path: envelope.data.path, secret: envelope.data.secret)
+    }
+
+    func run(ready: () -> Void, directoryChanged: () -> Void, taskReceiptChanged: (String) -> Void,
              receiveMessages: (PhoneMessagePage) throws -> Void,
              execute: (PhoneLocationClaim) async -> PhoneReply) async throws {
         let session = Self.makeSession()
@@ -51,6 +63,7 @@ struct RelayPhoneConnection {
         for try await byte in body {
             try Task.checkCancellation()
             guard let event = events.read(byte: byte) else { continue }
+            if event.type == "peer_changed" { directoryChanged() }
             if event.type == PhoneRelayEndpoint.taskReceiptEvent, let taskId = event.taskId { taskReceiptChanged(taskId) }
             if event.type == "ready" || event.type == "outbox_available" {
                 let (bytes, response) = try await session.data(for: endpoint.messages(after: cursor))

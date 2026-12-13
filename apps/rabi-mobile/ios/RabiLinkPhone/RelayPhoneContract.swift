@@ -163,6 +163,12 @@ struct PhoneRelayEndpoint: Sendable {
         authorized(base.appendingPathComponent("api/rabilink/mobile/state"))
     }
 
+    func agentServicesSession(workerId: String, workerGuid: String) throws -> URLRequest {
+        guard base.scheme == "https" || ["localhost", "127.0.0.1", "::1", "[::1]"].contains(base.host ?? ""),
+              base.path.isEmpty || base.path == "/" else { throw RelayPhoneError.invalidAddress }
+        return try post("api/rabilink/mobile/web-session", body: ["targetDeviceId": workerId, "targetDeviceGuid": workerGuid])
+    }
+
     func routes(for worker: PhoneDirectory.Worker) throws -> URLRequest {
         let instance = worker.guid?.isEmpty == false ? (worker.guid ?? worker.id) : worker.id
         guard let segment = instance.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-._~"))) else {
@@ -356,12 +362,51 @@ private struct PhoneTextInput: Encodable {
     let attachments: [PhoneAttachment]?
 }
 
+struct PhoneAgentWebSession {
+    struct Envelope: Decodable {
+        struct Session: Decodable {
+            let path: String
+            let secret: String
+            let targetDeviceId: String
+            let targetDeviceGuid: String
+        }
+        let code: Int
+        let data: Session
+    }
+
+    let url: URL
+    let cookie: HTTPCookie
+
+    init(origin: URL, path: String, secret: String) throws {
+        guard path.range(of: #"\A/mobile-settings/[A-Za-z0-9_-]{22}/\z"#, options: .regularExpression) != nil,
+              secret.range(of: #"\A[A-Za-z0-9_-]{43}\z"#, options: .regularExpression) != nil,
+              var components = URLComponents(url: origin, resolvingAgainstBaseURL: false) else {
+            throw RelayPhoneError.invalidResponse
+        }
+        components.path = path
+        components.query = nil
+        components.fragment = "/roles/agent-sessions?source="
+        guard let url = components.url,
+              let cookie = HTTPCookie.cookies(withResponseHeaderFields: [
+                "Set-Cookie": "__Secure-rabilink_mobile_settings=\(secret); Path=\(path); HttpOnly; Secure; SameSite=Strict"
+              ], for: url).first else { throw RelayPhoneError.invalidResponse }
+        self.url = url
+        self.cookie = cookie
+    }
+
+    func includes(_ destination: URL) -> Bool {
+        destination.scheme == url.scheme && destination.host == url.host && destination.port == url.port &&
+            destination.user == nil && destination.password == nil &&
+            URLComponents(url: destination, resolvingAgainstBaseURL: false)?.percentEncodedPath.hasPrefix(cookie.path) == true
+    }
+}
+
 struct PhoneDirectory: Decodable {
     struct Application: Decodable {
         let id: String
         let ownerAccountId: String
     }
-    struct Worker: Decodable, Sendable {
+    struct Worker: Decodable, Equatable, Sendable {
         let id: String
         let guid: String?
         let name: String?
@@ -388,7 +433,7 @@ struct PhoneAccountApplications: Decodable {
     }
 }
 
-struct PhoneRoute: Codable {
+struct PhoneRoute: Codable, Equatable {
     let id: String
     let name: String?
     let personaDisplayName: String?
@@ -404,7 +449,7 @@ struct PhoneRoute: Codable {
     }
 }
 
-struct PhoneCatalog: Codable {
+struct PhoneCatalog: Codable, Equatable {
     let name: String
     let routes: [PhoneRoute]
 }

@@ -10,6 +10,8 @@ Settings are available while local messages are being restored. The conversation
 
 With a Relay that supports receipt events, the sending status updates when the receipt changes. Reconnecting checks pending messages. To check a message sent before the upgrade, choose **Refresh conversations** in Messages.
 
+Open **Agent Services** in the bottom navigation and select an online PC to view its Agent chats and usage. The cached directory shows PC names first. Opening a PC verifies the current connection and PC instance. After switching connections, return to the directory and select the PC again. This entry needs a RabiLink Relay that verifies both the device ID and GUID.
+
 Use the attachment button next to the composer to choose one file up to 64 MiB. Add an optional caption, then send it. The queue keeps the file with its original conversation, resumes uploading on reconnect, and checks delivery using the original message ID. Incoming files open in the system preview. [Apple file preview API](https://developer.apple.com/documentation/swiftui/view/quicklookpreview(_:))
 
 Open **Recordings** to view clips for the current conversation. The first recording requests microphone access. Stop to save and preview a clip, choose **Add** to attach it to the draft, then send it. Recording runs in the foreground and saves captured audio when the app goes into the background or the system interrupts it. The iOS candidate still requires an Xcode build and device validation. Voice calls, background capture and transcription, health, and Rokid integration remain to be ported.

@@ -104,3 +104,84 @@ struct MobileBundledView: UIViewRepresentable {
         }
     }
 }
+
+@MainActor
+struct PhoneAgentServicesWebView: UIViewRepresentable {
+    let session: PhoneAgentWebSession
+    let failed: (String) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(session: session, failed: failed) }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        let view = WKWebView(frame: .zero, configuration: configuration)
+        view.navigationDelegate = context.coordinator
+        context.coordinator.open(view)
+        return view
+    }
+
+    func updateUIView(_ view: WKWebView, context: Context) {}
+
+    static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
+        coordinator.close(view)
+        view.stopLoading()
+        view.navigationDelegate = nil
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, WKNavigationDelegate {
+        let session: PhoneAgentWebSession
+        let failed: (String) -> Void
+        private var closed = false
+
+        init(session: PhoneAgentWebSession, failed: @escaping (String) -> Void) {
+            self.session = session
+            self.failed = failed
+        }
+
+        func open(_ view: WKWebView) {
+            let store = view.configuration.websiteDataStore.httpCookieStore
+            let cookie = session.cookie
+            store.setCookie(cookie) { [weak self, weak view] in
+                guard let self, !self.closed, let view else {
+                    store.delete(cookie)
+                    return
+                }
+                view.load(URLRequest(url: self.session.url))
+            }
+        }
+
+        func close(_ view: WKWebView) {
+            closed = true
+            view.configuration.websiteDataStore.httpCookieStore.delete(session.cookie)
+        }
+
+        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            let allowed = !closed && action.targetFrame != nil && action.request.url.map(session.includes) == true
+            decisionHandler(allowed ? .allow : .cancel)
+        }
+
+        func webView(_ webView: WKWebView, decidePolicyFor navigation: WKNavigationResponse,
+                     decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+            guard !closed, navigation.response.url.map(session.includes) == true else {
+                decisionHandler(.cancel)
+                return
+            }
+            if navigation.isForMainFrame, let response = navigation.response as? HTTPURLResponse,
+               response.statusCode >= 400 {
+                decisionHandler(.cancel)
+                failed("暂时无法打开 Agent 服务，请检查电脑连接。")
+            } else {
+                decisionHandler(.allow)
+            }
+        }
+
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            if !closed, (error as NSError).code != NSURLErrorCancelled {
+                failed("暂时无法加载 Agent 服务，请检查网络连接。")
+            }
+        }
+    }
+}
