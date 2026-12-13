@@ -7,7 +7,8 @@ import { createNapcatWsEndpointAccess } from "./wsEndpointLease.js";
 import { napcatListenerLocalName } from "@rabiroute/host-api/adapters/platformNativeOperations";
 import { recoverNapcatExternalPorts, napcatExternalPortCandidate } from "./externalPortRecovery.js";
 import { getTimeoutMs } from "@rabiroute/host-api/shared/timeoutSettings";
-import { definitionUsesNapcat as sharedDefinitionUsesNapcat, normalizeNapCatInstances as sharedNormalizeNapCatInstances, autoAssignGatewayPorts as sharedAutoAssignGatewayPorts, validateGatewayPortConflicts as sharedValidateGatewayPortConflicts, validateNapcatRouteCardinality, type GatewayDefinition, type NapCatInstanceDefinition, type LegacyMessageAdapterType as MessageAdapterType } from "@rabiroute/host-api/shared/gatewayConfigModel";
+import { definitionUsesNapcat as sharedDefinitionUsesNapcat, normalizeNapCatInstances as sharedNormalizeNapCatInstances, mergeNapCatInstancesWithPool as sharedMergeNapCatInstancesWithPool, autoAssignGatewayPorts as sharedAutoAssignGatewayPorts, validateGatewayPortConflicts as sharedValidateGatewayPortConflicts, validateNapcatRouteCardinality, type GatewayDefinition, type NapCatInstanceDefinition, type LegacyMessageAdapterType as MessageAdapterType } from "@rabiroute/host-api/shared/gatewayConfigModel";
+import { createNapcatPool } from "../../manager/napcatInstancePool.js";
 import type { GatewayRuntime } from "@rabiroute/host-api/manager/runtimeRegistry";
 import { NapcatLifecycleOwner, validateNapcatBindings, type NapcatBinding } from "../../manager/napcatLifecycleOwner.js";
 import { createNapcatProcessDriver } from "../../manager/napcatProcessDriver.js";
@@ -38,6 +39,51 @@ export function createNapcatManagerOwner(host: NapcatManagerHostPorts, previous?
   const runtimes = { get: (id: string) => host.readRuntimes().find(runtime => runtime.definition.id === id), values: () => host.readRuntimes() };
   const appendLog = (runtime: { definition: GatewayDefinition }, line: string) => host.appendRouteLog(runtime.definition.id, line);
   const readConfig = () => ({ gateways: host.readRoutes() });
+  /**
+   * Manager-wide NapCat account pool. Connection facts (OneBot/WebUI origin,
+   * tokens, launcher, working directory, bound QQ) live here once per account;
+   * a Route stores only its binding. An installation with no pool file keeps
+   * reading its inline instance fields unchanged.
+   */
+  const napcatPool = createNapcatPool(rootDir);
+  /** Merge pool facts into one Route's bindings before any owner reads them. */
+  const withPoolFacts = (definition: GatewayDefinition): GatewayDefinition => {
+    if (!sharedDefinitionUsesNapcat(definition)) return definition;
+    const merged = sharedMergeNapCatInstancesWithPool(definition, napcatPool.read());
+    return { ...definition, napcatInstances: merged };
+  };
+  /**
+   * Adopt inline instance facts into the pool once.
+   *
+   * Existing installations keep connection facts inside `adapterConfig.json`.
+   * Filling the pool with `ensure` (insert-if-absent) makes those accounts
+   * visible pool-side without rewriting the Route, so a later Route save trims
+   * the duplication and nothing depends on a one-shot migration flag.
+   */
+  function migrateInlineInstancesIntoPool(routes: readonly GatewayDefinition[]): void {
+    if (host.readOnly) return;
+    for (const route of routes) {
+      if (route.enabled === false || !sharedDefinitionUsesNapcat(route)) continue;
+      for (const instance of sharedNormalizeNapCatInstances(route)) {
+        try {
+          napcatPool.ensure({
+            id: instance.id,
+            name: instance.name,
+            httpUrl: instance.httpUrl,
+            webuiUrl: instance.webuiUrl,
+            accessToken: instance.accessToken,
+            webuiToken: instance.webuiToken,
+            launchCommand: instance.launchCommand,
+            workingDir: instance.workingDir,
+            botUserId: instance.botUserId == null ? undefined : String(instance.botUserId),
+            botNickname: instance.botNickname
+          });
+        } catch (error) {
+          host.log("napcat_pool_migration_failed", `${route.id}/${instance.id}: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+    }
+  }
   const writeConfig = (config: {gateways: GatewayDefinition[]}, revision: string, operationId: string) => host.writeRoutes(config.gateways, revision, operationId);
   const routeCatalogVersion = () => ({ routeConfigHash: host.routeVersion() });
   const syncRunningGateways = () => host.syncRoutes();
@@ -56,7 +102,34 @@ export function createNapcatManagerOwner(host: NapcatManagerHostPorts, previous?
   });
   async function writeAdapterConfigFile(definition: GatewayDefinition) {
     validateNapcatRouteCardinality(definition);
-    validateNapcatBindings(routeNapcatBindings([...host.readRoutes().filter(item=>item.id!==definition.id),definition]));
+    validateNapcatBindings(routeNapcatBindings([...host.readRoutes().filter(item=>item.id!==definition.id),definition], withPoolFacts));
+    // Mirror connection facts into the Manager-wide pool, then save the Route with
+    // its full instance list. The Route keeps a complete copy on purpose: process
+    // recovery, port repair and older readers all resolve endpoints from it, and a
+    // stripped binding would lose the credentials those paths must preserve. The
+    // pool stays authoritative for reads, so a shared account edits once.
+    if (sharedDefinitionUsesNapcat(definition)) {
+      for (const instance of sharedNormalizeNapCatInstances(definition)) {
+        try {
+          napcatPool.save({
+            id: instance.id,
+            name: instance.name,
+            httpUrl: instance.httpUrl,
+            webuiUrl: instance.webuiUrl,
+            accessToken: instance.accessToken,
+            webuiToken: instance.webuiToken,
+            launchCommand: instance.launchCommand,
+            workingDir: instance.workingDir,
+            botUserId: instance.botUserId == null ? undefined : String(instance.botUserId),
+            botNickname: instance.botNickname
+          });
+        } catch (error) {
+          // A pool write failure must not roll back an otherwise valid Route save;
+          // the Route mirror stays authoritative until the pool can be written.
+          host.log("napcat_pool_write_failed", `${instance.id}: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+    }
     await host.saveRoute(definition);
   }
 function normalizeIgnoredNapcatInstanceIds(raw: unknown): string[] {
@@ -218,14 +291,19 @@ async function removeManagedNapcatInstance(request: NapcatRemoveRequest): Promis
   };
 }
 
-function routeNapcatBindings(definitions: GatewayDefinition[]): NapcatBinding[] {
+function routeNapcatBindings(definitions: GatewayDefinition[], mergePool?: (definition: GatewayDefinition) => GatewayDefinition): NapcatBinding[] {
   return definitions
     .filter(definition => definition.enabled !== false && sharedDefinitionUsesNapcat(definition))
-    .flatMap(definition => sharedNormalizeNapCatInstances(definition).filter(instance => instance.enabled !== false).map(instance => ({
-      gatewayId: definition.id, instanceId: instance.id, botUserId: String(instance.botUserId || "").trim() || undefined,
-      workingDir: instance.workingDir ? path.resolve(rootDir, instance.workingDir) : undefined,
-      httpUrl: instance.httpUrl, webuiUrl: instance.webuiUrl
-    })));
+    .flatMap((raw) => {
+      // Working directory and OneBot origin may live in the pool rather than on
+      // the Route; without the merge a recycled process record loses both.
+      const definition = mergePool ? mergePool(raw) : raw;
+      return sharedNormalizeNapCatInstances(definition).filter(instance => instance.enabled !== false).map(instance => ({
+        gatewayId: definition.id, instanceId: instance.id, botUserId: String(instance.botUserId || "").trim() || undefined,
+        workingDir: instance.workingDir ? path.resolve(rootDir, instance.workingDir) : undefined,
+        httpUrl: instance.httpUrl, webuiUrl: instance.webuiUrl
+      }));
+    });
 }
 
 function napcatManagerCtx(beforeLaunch?: () => void) {
@@ -233,13 +311,16 @@ function napcatManagerCtx(beforeLaunch?: () => void) {
   const context: NapcatManagerContext = {
     rootDir,
     getRuntimes: () => [...runtimes.values()].map(runtime => {
-      const instances = sharedNormalizeNapCatInstances(runtime.definition).map(instance => {
+      // Pool facts come first: a Route binding alone carries no OneBot/WebUI
+      // origin once its account was moved to the Manager-wide pool.
+      const bound = withPoolFacts(runtime.definition);
+      const instances = sharedNormalizeNapCatInstances(bound).map(instance => {
         const descriptor = wsEndpoints.read(runtime.definition.id, instance.id);
         const recovered = napcatProcessOwner().recoveredEndpoints({ gatewayId: runtime.definition.id, instanceId: instance.id });
         return { ...instance, ...(descriptor ? { gatewayPort: descriptor.address.port } : {}),
           ...(recovered ? { httpUrl: recovered.httpUrl, webuiUrl: recovered.webuiUrl } : {}) };
       });
-      return { ...runtime, definition: { ...runtime.definition, napcatInstances: instances,
+      return { ...runtime, definition: { ...bound, napcatInstances: instances,
         gatewayPort: instances.find(instance => instance.enabled !== false)?.gatewayPort ?? runtime.definition.gatewayPort }, process: runtime.running || undefined };
     }),
     normalizeNapCatInstances: sharedNormalizeNapCatInstances,
@@ -512,6 +593,23 @@ async function napcatScanHealthPayload(
   return Object.freeze({
     resources,
     async stopResources() { await resources.processOwner?.shutdown(); },
+    /**
+     * Accounts known to the Manager-wide pool.
+     *
+     * The card uses this to offer accounts that exist before any Route binds
+     * them, which is the point of moving the pool out of Route config.
+     */
+    poolAccounts: () => napcatPool.read().map(instance => ({
+      id: instance.id,
+      name: instance.name,
+      httpUrl: instance.httpUrl,
+      webuiUrl: instance.webuiUrl,
+      workingDir: instance.workingDir,
+      botUserId: instance.botUserId,
+      botNickname: instance.botNickname,
+      // Credentials stay out of this projection.
+      updatedAt: instance.updatedAt
+    })),
     context: napcatManagerCtx, add: addManagedNapcatInstance, remove: removeManagedNapcatInstance, repair: repairAllNapcatInstances,
     scanHealth: napcatScanHealthPayload, scan: () => scanNapcatEndpoint(napcatManagerCtx()),
     configurationKey(routes: readonly GatewayDefinition[]) {
@@ -522,8 +620,17 @@ async function napcatScanHealthPayload(
         accessToken: route.napcatAccessToken, webuiToken: route.napcatWebuiToken
       })).sort((a, b) => a.id.localeCompare(b.id)));
     },
-    validateRoutes(routes: readonly GatewayDefinition[]) { routes.forEach(validateNapcatRouteCardinality); validateNapcatBindings(routeNapcatBindings([...routes])); },
-    async reconcileRoutes(routes: readonly GatewayDefinition[]) { if (!host.readOnly) await napcatProcessOwner().reconcile(routeNapcatBindings([...routes])); }
+    validateRoutes(routes: readonly GatewayDefinition[]) {
+      migrateInlineInstancesIntoPool(routes);
+      routes.forEach(validateNapcatRouteCardinality);
+      validateNapcatBindings(routeNapcatBindings([...routes], withPoolFacts));
+    },
+    async reconcileRoutes(routes: readonly GatewayDefinition[]) {
+      if (!host.readOnly) {
+        migrateInlineInstancesIntoPool(routes);
+        await napcatProcessOwner().reconcile(routeNapcatBindings([...routes], withPoolFacts));
+      }
+    }
   });
 }
 

@@ -48,7 +48,7 @@ WebGUI にサンプルの会話、ペルソナ、端末を読み込んで表示�
 
 ## 対応状況
 
-ソースコードのバージョンは `0.15.227` です。インストーラーのバージョンは[リリースページ](https://github.com/vb2250158/RabiRoute/releases/latest)で確認できます。開発は継続中です。QQ（NapCat / OneBot）から Codex Desktop への配信は検証済みです。その他の Agent や端末の対応状況は[機能一覧](docs/current-capabilities_ja.md)を参照してください。
+ソースコードのバージョンは `0.15.228` です。インストーラーのバージョンは[リリースページ](https://github.com/vb2250158/RabiRoute/releases/latest)で確認できます。開発は継続中です。QQ（NapCat / OneBot）から Codex Desktop への配信は検証済みです。その他の Agent や端末の対応状況は[機能一覧](docs/current-capabilities_ja.md)を参照してください。
 
 [ユーザーガイド](docs/user-guide/README_ja.md) · [ドキュメント一覧](docs/README_ja.md) · [変更履歴（英語）](版本更新日志_en.md)
 
