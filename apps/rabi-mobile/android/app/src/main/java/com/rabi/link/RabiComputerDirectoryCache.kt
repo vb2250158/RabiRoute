@@ -48,7 +48,7 @@ internal object RabiComputerDirectoryCache {
 
     private fun prefs(context: Context) = context.getSharedPreferences("rabi_read_previews", Context.MODE_PRIVATE)
 
-    private fun scope(context: Context, relay: RabiLinkRelayConfig): String {
+    internal fun scope(context: Context, relay: RabiLinkRelayConfig): String {
         val identity = "${RabiLinkRelaySettings.accountId(context)}\u0000${relay.baseUrl}\u0000${relay.token}"
         return MessageDigest.getInstance("SHA-256").digest(identity.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }

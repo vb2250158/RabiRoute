@@ -156,7 +156,13 @@ class MainActivity : Activity() {
             else -> Unit
         }
     }
-    private val refreshComputerCatalog = Runnable { loadRouteTargets(force = true) }
+    private val refreshComputerCatalog = Runnable {
+        when (screen) {
+            Screen.CHAT, Screen.CONVERSATIONS -> loadRouteTargets(force = true)
+            Screen.HISTORY -> pcHistory?.refreshDirectory(invalidated = true)
+            else -> Unit
+        }
+    }
     private val avatarTargets = mutableMapOf<String, MutableList<AvatarTarget>>()
     private data class AvatarDirectory(val relay: RabiLinkRelayConfig, val loadedAt: Long, val workers: List<RabiLinkPc>)
     private val avatarDirectoryLock = Any()
@@ -170,7 +176,7 @@ class MainActivity : Activity() {
                     }
                 }
                 RabiConversationService.ACTION_COMPUTER_DIRECTORY_CHANGED -> {
-                    if (screen == Screen.CONVERSATIONS || screen == Screen.CHAT) {
+                    if (screen == Screen.CONVERSATIONS || screen == Screen.CHAT || screen == Screen.HISTORY) {
                         runtimeHandler.removeCallbacks(refreshComputerCatalog)
                         runtimeHandler.postDelayed(refreshComputerCatalog, 350L)
                     }
@@ -667,7 +673,7 @@ class MainActivity : Activity() {
         activeRouteId = ""
         pendingCallRouteId = ""
         val connection = RabiLinkRelaySettings.load(this)
-        val history = pcHistory?.takeIf { it.connection == connection } ?: run {
+        val history = pcHistory?.takeIf { it.connection == connection }?.also { it.refreshDirectory() } ?: run {
             pcHistory?.close()
             RabiPcHistoryView(this, connection, ::showConversationList) { openRecordingPage("records") }.also { pcHistory = it }
         }
@@ -1832,7 +1838,10 @@ class MainActivity : Activity() {
         registerRuntime()
         if (screen == Screen.CONVERSATIONS || screen == Screen.CHAT) loadRouteTargets()
         if (screen == Screen.CHAT) loadChatAgentActivity(refresh = true)
-        if (screen == Screen.HISTORY) pcHistory?.refreshVisibleLedger()
+        if (screen == Screen.HISTORY) {
+            pcHistory?.refreshVisibleLedger()
+            pcHistory?.refreshDirectory()
+        }
     }
 
     private fun registerRuntime() {

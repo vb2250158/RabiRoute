@@ -8,6 +8,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.225 - 2026-12-13
 
+- Android PC history opens with recent conversation titles cached for the same account and refreshes the device and history lists in the background. Revoked access clears the relevant preview.
 - Android chat reuses the local message index by conversation when the file identity can be verified. Reads reflect restored or replaced ledgers.
 - Update the Japanese overview, documentation indexes, and guides for Web caching, device maps, glasses recording, and iOS delivery receipts.
 - Message batches show the original receipt time and its time zone. QQ history uses the shared chat time format.
