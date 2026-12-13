@@ -6,6 +6,7 @@
     { "id": "skills", "label": "Skills" }
   ],
   "agentServices": {
+    "listSessions": true,
     "usageStatistics": true
   },
   "manifest": {

@@ -3,6 +3,7 @@
   "capability": "agent.adapter.codebuddy@1",
   "agentStateReporting": true,
   "agentServices": {
+    "listSessions": true,
     "usageStatistics": true
   },
   "manifest": {
