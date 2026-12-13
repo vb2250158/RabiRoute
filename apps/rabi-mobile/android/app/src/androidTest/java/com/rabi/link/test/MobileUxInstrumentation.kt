@@ -16,6 +16,7 @@ import java.util.concurrent.TimeUnit
 import com.rabi.link.MainActivity
 import com.rabi.link.RabiAppearanceActivity
 import com.rabi.link.RabiChatStore
+import com.rabi.link.RabiComputerDirectoryCache
 import com.rabi.link.RabiConversationListUi
 import com.rabi.link.RabiLinkRelaySettings
 import com.rabi.link.RabiMobileTheme
@@ -33,6 +34,7 @@ class MobileUxInstrumentation : Instrumentation() {
     private var chatStatusOnly = false
     private var questionsOnly = false
     private var conversationRowOnly = false
+    private var agentDirectoryCacheOnly = false
     private var emulatorFixture = false
     private var chatTheme: String? = null
 
@@ -42,6 +44,7 @@ class MobileUxInstrumentation : Instrumentation() {
         chatStatusOnly = arguments.getString("chatStatusOnly") == "true"
         questionsOnly = arguments.getString("questionsOnly") == "true"
         conversationRowOnly = arguments.getString("conversationRowOnly") == "true"
+        agentDirectoryCacheOnly = arguments.getString("agentDirectoryCacheOnly") == "true"
         emulatorFixture = arguments.getString("emulatorFixture") == "true"
         chatTheme = arguments.getString("chatTheme")
         start()
@@ -67,6 +70,7 @@ class MobileUxInstrumentation : Instrumentation() {
         }
     }
     override fun onStart() {
+        if (agentDirectoryCacheOnly) return runAgentDirectoryCacheOnly()
         if (questionsOnly) return runQuestionsOnly()
         if (chatStatusOnly) return runChatStatusOnly()
         if (chatTimelineOnly) return runChatTimelineOnly()
@@ -125,6 +129,79 @@ class MobileUxInstrumentation : Instrumentation() {
             runOnMainSync { activity?.finish() }
         }
         finish(code,result)
+    }
+
+    private fun runAgentDirectoryCacheOnly() {
+        val result = Bundle()
+        var activity: Activity? = null
+        val code = runCatching {
+            requireFixturePackage()
+            MobileCallInstrumentation.Fixture().use { fixture ->
+                RabiLinkRelaySettings.saveAuthenticated(targetContext, fixture.base, "test-token", "cache-fixture")
+                val relay = RabiLinkRelaySettings.load(targetContext)
+                val cached = RabiLinkPc("fixture-pc", "", "Cached Computer", "", "", true, "", JSONObject())
+                RabiComputerDirectoryCache.save(targetContext, relay, listOf(cached))
+                val release = CountDownLatch(1)
+                fixture.releaseDirectory = release
+                val main = startActivitySync(Intent(targetContext, MainActivity::class.java)
+                    .putExtra("open_settings", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+                activity = main
+                runOnMainSync {
+                    MainActivity::class.java.getDeclaredMethod("showAgentServices").apply { isAccessible = true }.invoke(main)
+                }
+                awaitVisibleText(main, "Cached Computer")
+                runOnMainSync {
+                    check(texts(main).any { it.isShown && it.text == "状态未确认" })
+                    check(texts(main).none { it.isShown && it.text == "正在读取电脑列表…" })
+                }
+                release.countDown()
+                awaitVisibleText(main, "Test Computer")
+                check(RabiComputerDirectoryCache.read(targetContext, relay)?.single()?.name == "Test Computer")
+
+                fixture.directoryName = "Renamed Computer"
+                targetContext.sendBroadcast(Intent("com.rabi.link.computers.DIRECTORY_CHANGED")
+                    .setPackage(targetContext.packageName))
+                awaitVisibleText(main, "Renamed Computer")
+
+                fixture.rejectDirectory = true
+                runOnMainSync { clickAction(main, "刷新电脑列表") }
+                awaitVisibleText(main, "暂时无法更新电脑列表。")
+                awaitVisibleText(main, "Renamed Computer")
+
+                runOnMainSync {
+                    MainActivity::class.java.getDeclaredMethod("showPcHistory", Boolean::class.javaPrimitiveType)
+                        .apply { isAccessible = true }.invoke(main, false)
+                    val history = texts(main).first { it.isShown && it.text == "消息记录" }
+                    check((history.parent as View).performClick())
+                }
+                val deadline = SystemClock.uptimeMillis() + 8_000L
+                var cachedHistoryComputer = false
+                do {
+                    cachedHistoryComputer = uiAutomation.rootInActiveWindow
+                        ?.findAccessibilityNodeInfosByText("Renamed Computer（状态未确认）")?.isNotEmpty() == true
+                    if (!cachedHistoryComputer) SystemClock.sleep(30)
+                } while (!cachedHistoryComputer && SystemClock.uptimeMillis() < deadline)
+                check(cachedHistoryComputer) { "The PC history picker did not render the shared disk cache" }
+                result.putString("agentDirectory", "PASS: cached first, event refresh, disk update, and failure retention")
+                result.putString("pcHistory", "PASS: offline picker reads the shared persisted directory")
+            }
+        }.fold(onSuccess = { Activity.RESULT_OK }, onFailure = {
+            result.putString("error", it.stackTraceToString())
+            Activity.RESULT_CANCELED
+        })
+        runOnMainSync { activity?.finish() }
+        finish(code, result)
+    }
+
+    private fun awaitVisibleText(activity: Activity, label: String) {
+        val deadline = SystemClock.uptimeMillis() + 8_000L
+        do {
+            var visible = false
+            runOnMainSync { visible = texts(activity).any { it.isShown && it.text == label } }
+            if (visible) return
+            SystemClock.sleep(30)
+        } while (SystemClock.uptimeMillis() < deadline)
+        error("Never displayed: $label")
     }
 
     private fun evaluate(activity: Activity, expression: String): String {

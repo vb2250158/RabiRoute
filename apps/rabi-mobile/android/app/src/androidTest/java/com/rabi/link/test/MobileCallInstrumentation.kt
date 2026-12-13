@@ -157,6 +157,9 @@ class MobileCallInstrumentation : Instrumentation() {
         val inputAttempts = CopyOnWriteArrayList<JSONObject>()
         @Volatile var rejectInputs = false
         @Volatile var inputRejectionStatus = "503 Service Unavailable"
+        @Volatile var directoryName = "Test Computer"
+        @Volatile var releaseDirectory: java.util.concurrent.CountDownLatch? = null
+        @Volatile var rejectDirectory = false
         init {
             workers.execute {
                 while (!server.isClosed) try { val client = server.accept(); workers.execute {
@@ -180,7 +183,12 @@ class MobileCallInstrumentation : Instrumentation() {
                         } else {
                             var status = "200 OK"
                             val response = if (path.startsWith("/api/rabilink/mobile/routes")) catalog()
-                            else if (path == "/api/rabilink/mobile/state") """{"code":0,"data":{"workers":[{"id":"fixture-pc","name":"Test Computer","online":true,"capabilities":["webgui"]}]}}"""
+                            else if (path == "/api/rabilink/mobile/state") {
+                                releaseDirectory?.await(8, java.util.concurrent.TimeUnit.SECONDS)
+                                if (rejectDirectory) status = "503 Service Unavailable"
+                                val workers = """[{"id":"fixture-pc","name":${JSONObject.quote(directoryName)},"online":true,"capabilities":["webgui"]}]"""
+                                """{"code":0,"workers":$workers,"data":{"workers":$workers}}"""
+                            }
                             else if (path.startsWith("/api/rabilink/devices/input") || path == "/api/rabilink/devices/question-answer") {
                                 val input = JSONObject(String(body, Charsets.UTF_8)); inputAttempts.add(input)
                                 if (rejectInputs) { status = inputRejectionStatus; """{"code":-1,"message":"fixture rejected input"}""" }

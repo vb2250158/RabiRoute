@@ -107,6 +107,11 @@ class MainActivity : Activity() {
     private var conversationQuery = ""
     private var mobileThread: MobileWorkspaceView? = null
     private var chatRows = emptyMap<String, RabiChatStore.Message>()
+    private class ChatRead(val thread: MobileWorkspaceView, val routeId: String, val scope: Triple<String, String, String>) {
+        var refreshPending = false
+    }
+    private val chatReader = java.util.concurrent.Executors.newSingleThreadExecutor()
+    @Volatile private var chatRead: ChatRead? = null
     private var chatSendHint: View? = null
     private var chatSentRevision = 0
     private var chatLatestId = ""
@@ -142,7 +147,8 @@ class MainActivity : Activity() {
     private var availableRoutes: List<RabiRouteInfo> = emptyList()
     private var routeComputers: Pair<RabiLinkRelayConfig, Map<String, RabiLinkPc>>? = null
     private val chatAgentActivity = RabiChatAgentActivity()
-    private var routeRequest: RabiLinkRelayConfig? = null
+    private data class RouteCatalogRequest(val relay: RabiLinkRelayConfig, val accountId: String)
+    @Volatile private var routeRequest: RouteCatalogRequest? = null
     private var routeRequestAt = 0L
     private var routeRefreshPending = false
     private var routesLoaded = false
@@ -341,7 +347,6 @@ class MainActivity : Activity() {
             }
         }
         val saved = RabiLinkRelaySettings.load(this)
-        if (saved.configured) availableRoutes = RabiRouteMetadataCache.load(this, saved)
         activeRouteId = intentRoute(intent).ifBlank { state?.getString("active_route_id").orEmpty() }
         pendingCallRouteId = state?.getString("pending_call_route_id").orEmpty()
         listScrollY = state?.getInt("conversation_list_scroll_y", 0) ?: 0
@@ -885,6 +890,7 @@ class MainActivity : Activity() {
 
     private fun showConversationList() {
         prepareMessageViews()
+        chatRead = null
         chatAgentActivity.select(null)
         if (screen == Screen.CHAT) currentFocus?.let { focused ->
             getSystemService(android.view.inputmethod.InputMethodManager::class.java)
@@ -922,9 +928,6 @@ class MainActivity : Activity() {
         val scope = Triple(relay.baseUrl, relay.token, RabiLinkRelaySettings.accountId(this))
         if (messageViewScope == scope) return
         if (messageViewScope != null) {
-            availableRoutes = RabiRouteMetadataCache.load(this, relay)
-            routesLoaded = false
-            routeLoadFailed = false
             conversationQuery = ""
             listScrollY = 0
         }
@@ -933,6 +936,7 @@ class MainActivity : Activity() {
     }
 
     private fun releaseMessageViews() {
+        chatRead = null
         mobileWorkspace?.release()
         retainedThread?.second?.release()
         mobileWorkspace = null
@@ -943,6 +947,13 @@ class MainActivity : Activity() {
         workspaceSummaries = null
         workspaceAvatars.clear()
         workspaceAccountAvatar = null
+        availableRoutes = emptyList()
+        routeComputers = null
+        routeRequest = null
+        routeRefreshPending = false
+        routesLoaded = false
+        routeLoadFailed = false
+        routeLoadMessage = ""
     }
 
     private fun handleWorkspaceAction(message: JSONObject) {
@@ -977,10 +988,13 @@ class MainActivity : Activity() {
         showingSettings = false
         activeRouteId = routeId
         chatAgentActivity.select(null)
-        chatRows = emptyMap()
-        chatLatestId = ""
+        chatRead = null
         lastReadChatSignature = ""
-        if (retained == null) chatSentRevision = 0
+        if (retained == null) {
+            chatRows = emptyMap()
+            chatLatestId = ""
+            chatSentRevision = 0
+        }
         chatAvatar = null
         chatHeaderAvatar = null
         avatarTargets.clear()
@@ -1195,17 +1209,32 @@ class MainActivity : Activity() {
     private fun loadRouteTargets(force: Boolean = false) {
         val relay = RabiLinkRelaySettings.load(this)
         if (!relay.configured) return
-        if (routeRequest == relay) {
+        val request = RouteCatalogRequest(relay, RabiLinkRelaySettings.accountId(this))
+        if (routeRequest == request) {
             if (force) routeRefreshPending = true
             return
         }
         val now = android.os.SystemClock.elapsedRealtime()
         if (!force && routesLoaded && now - routeRequestAt < 15_000L) return
-        routeRequest = relay
+        routeRequest = request
         routeRefreshPending = false
         routeRequestAt = now
         val previous = availableRoutes
+        val readPreview = previous.isEmpty() && !routesLoaded
+        fun matchesConnection() = RabiLinkRelaySettings.load(this) == relay &&
+            RabiLinkRelaySettings.accountId(this) == request.accountId
         runAsync({
+            val baseline = if (readPreview) RabiRouteMetadataCache.load(this, relay) else previous
+            if (readPreview && baseline.isNotEmpty()) runOnUiThread {
+                if (isDestroyed || routeRequest !== request || !matchesConnection()) return@runOnUiThread
+                availableRoutes = baseline
+                if (screen == Screen.CONVERSATIONS) renderConversationList()
+                if (screen == Screen.CHAT) {
+                    chatHeaderName?.text = routeTitle(activeRouteId)
+                    chatHeaderStatus?.text = routeStatus(baseline.firstOrNull { it.id == activeRouteId })
+                    renderChat()
+                }
+            }
             val workers = sdk.getMobileState(relay.baseUrl, relay.token).workers
             val online = workers.filter { it.online }
             val pool = java.util.concurrent.Executors.newFixedThreadPool(online.size.coerceIn(1, 4))
@@ -1216,21 +1245,22 @@ class MainActivity : Activity() {
                 requests.mapNotNull { (id, request) -> runCatching { id to request.get() }.getOrNull() }.toMap()
             } finally { pool.shutdown() }
             val catalogUnavailable = online.isNotEmpty() && catalogs.isEmpty()
-            val routes = if (catalogUnavailable) previous else RabiConversationRules.mergeComputerCatalogs(previous, workers, catalogs)
+            val routes = if (catalogUnavailable) baseline else RabiConversationRules.mergeComputerCatalogs(baseline, workers, catalogs)
+            if (!catalogUnavailable && routeRequest === request && matchesConnection()) {
+                RabiRouteMetadataCache.save(applicationContext, relay, routes)
+            }
             Triple(routes, workers.associateBy { it.id }, catalogUnavailable)
         }, { (routes, workers, catalogUnavailable) ->
-            if (routeRequest == relay) routeRequest = null
-            if (isDestroyed || RabiLinkRelaySettings.load(this) != relay) return@runAsync
+            if (routeRequest !== request) return@runAsync
+            routeRequest = null
+            if (isDestroyed || !matchesConnection()) return@runAsync
             routesLoaded = true; routeLoadFailed = catalogUnavailable
             if (catalogUnavailable) routeLoadMessage = "暂时无法更新电脑上的聊天角色，已保留本机数据。"
             routeComputers = relay to workers
             // The PC catalog includes personas without a configured mobile chat route.
             // Listing a persona does not enable or alter its chat configuration.
             availableRoutes = routes
-            if (!catalogUnavailable) {
-                RabiRouteMetadataCache.save(this@MainActivity, relay, routes)
-                syncAiuiChatHistory()
-            }
+            if (!catalogUnavailable) syncAiuiChatHistory()
             if (screen == Screen.CONVERSATIONS) renderConversationList()
             if (screen == Screen.CHAT) {
                 val route = routes.firstOrNull { it.id == activeRouteId }
@@ -1250,12 +1280,14 @@ class MainActivity : Activity() {
                 beginCall(pending)
             }
         }, complete = {
-            if (!isDestroyed && resumed && (screen == Screen.CONVERSATIONS || screen == Screen.CHAT) && routeRefreshPending) {
+            if (!isDestroyed && resumed && routeRequest == null && matchesConnection() &&
+                (screen == Screen.CONVERSATIONS || screen == Screen.CHAT) && routeRefreshPending) {
                 loadRouteTargets(force = true)
             }
         }, error = { error ->
-            if (routeRequest == relay) routeRequest = null
-            if (isDestroyed || RabiLinkRelaySettings.load(this) != relay) return@runAsync
+            if (routeRequest !== request) return@runAsync
+            routeRequest = null
+            if (isDestroyed || !matchesConnection()) return@runAsync
             routesLoaded = true; routeLoadFailed = true
             routeComputers = null
             chatAgentActivity.select(null)
@@ -1429,12 +1461,40 @@ class MainActivity : Activity() {
 
     private fun renderChat() {
         val thread = mobileThread ?: return
-        if (screen != Screen.CHAT) return
+        val scope = messageViewScope ?: return
+        if (screen != Screen.CHAT || isFinishing || isDestroyed || chatReader.isShutdown) return
         val route = availableRoutes.firstOrNull { it.id == activeRouteId }
         val canSend = route?.let(::isRouteChatCapable) ?: !routesLoaded
         chatSendHint?.visibility = if (canSend) View.GONE else View.VISIBLE
+        val pending = chatRead
+        if (pending != null && pending.thread === thread && pending.routeId == activeRouteId && pending.scope == scope) {
+            pending.refreshPending = true
+            return
+        }
+        val request = ChatRead(thread, activeRouteId, scope)
+        chatRead = request
+        chatReader.execute {
+            if (chatRead !== request) return@execute
+            val result = runCatching { RabiChatStore(applicationContext).listForConversation(request.routeId) }
+            runOnUiThread {
+                if (chatRead !== request) return@runOnUiThread
+                chatRead = null
+                if (isDestroyed || isFinishing || screen != Screen.CHAT || mobileThread !== request.thread ||
+                    activeRouteId != request.routeId || messageViewScope != request.scope) return@runOnUiThread
+                val relay = RabiLinkRelaySettings.load(this)
+                if (Triple(relay.baseUrl, relay.token, RabiLinkRelaySettings.accountId(this)) != request.scope) return@runOnUiThread
+                result.onSuccess { renderChatSnapshot(request.thread, it) }.onFailure {
+                    android.util.Log.w("RabiMobile", "Conversation history read failed", it)
+                }
+                if (request.refreshPending) renderChat()
+            }
+        }
+    }
+
+    private fun renderChatSnapshot(thread: MobileWorkspaceView, messages: List<RabiChatStore.Message>) {
+        val route = availableRoutes.firstOrNull { it.id == activeRouteId }
+        val canSend = route?.let(::isRouteChatCapable) ?: !routesLoaded
         val store = RabiChatStore(this)
-        val messages = store.listForConversation(activeRouteId)
         chatRows = messages.associateBy { it.id }
         chatLatestId = messages.lastOrNull()?.id.orEmpty()
         val answers = messages.filter { it.role == "user" }.associateBy { it.clientMessageId }
@@ -1584,7 +1644,6 @@ class MainActivity : Activity() {
     private fun chooseComputer() {
         if(!RabiLinkRelaySettings.load(this).configured) { showSettings(); return }
         RabiComputerPicker.show(this) {
-            availableRoutes = RabiRouteMetadataCache.load(this,RabiLinkRelaySettings.load(this))
             routesLoaded = false
             if(screen == Screen.SETTINGS) showSettings() else showConversationList()
         }
@@ -1979,8 +2038,7 @@ class MainActivity : Activity() {
                 if (RabiLinkRelaySettings.load(this) == relay) runCatching {
                     val uri = FileProvider.getUriForFile(this, "$packageName.files", file)
                     val type = message.contentType.ifBlank { java.net.URLConnection.guessContentTypeFromName(message.fileName).orEmpty() }
-                    startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, type.ifBlank { "application/octet-stream" })
-                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                    openAttachmentUri(uri, type)
                 }.onFailure { toast("没有可打开该文件的应用") }
             }, error = { toast("暂时无法下载附件") })
             return
@@ -1988,9 +2046,15 @@ class MainActivity : Activity() {
         try {
             val uri = if (message.localPath.startsWith("content://")) android.net.Uri.parse(message.localPath)
                 else FileProvider.getUriForFile(this, "$packageName.files", File(message.localPath))
-            startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, message.contentType.ifBlank { "application/octet-stream" })
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+            openAttachmentUri(uri, message.contentType)
         } catch (error: Throwable) { toast("没有可打开该文件的应用：${error.message ?: "未知错误"}") }
+    }
+
+    private fun openAttachmentUri(uri: android.net.Uri, contentType: String) {
+        runCatching {
+            startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, contentType.ifBlank { "application/octet-stream" })
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        }.onFailure { toast("没有可打开该文件的应用") }
     }
 
     private fun buildUi(): View {
@@ -2631,6 +2695,7 @@ class MainActivity : Activity() {
     private fun dp(value: Int) = RabiMobileUi.dp(this, value)
     override fun onDestroy() {
         releaseMessageViews()
+        chatReader.shutdownNow()
         accountProfileEditor?.dismiss()
         personaHome?.dismiss()
         pcHistory?.close()
