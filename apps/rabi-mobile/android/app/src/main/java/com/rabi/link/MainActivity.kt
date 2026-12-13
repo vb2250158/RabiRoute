@@ -820,6 +820,16 @@ class MainActivity : Activity() {
         renderChat()
         loadRouteTargets()
         loadChatAgentActivity()
+        syncSelectedRoleChat()
+    }
+
+    private fun syncSelectedRoleChat() {
+        if (!resumed || screen != Screen.CHAT) return
+        val route = availableRoutes.firstOrNull { it.id == activeRouteId } ?: return
+        val relay = RabiLinkRelaySettings.load(this)
+        val worker = routeComputers?.takeIf { it.first == relay }?.second
+            ?.get(route.rawJson.optString("ownerWorkerId")) ?: return
+        if (worker.online) runAsync({ RoleChatCache.sync(this, relay, worker, route) }, {}, error = {})
     }
 
     private fun showConfigurationAssistant() {
@@ -1029,6 +1039,7 @@ class MainActivity : Activity() {
                 chatHeaderName?.text = routeTitle(activeRouteId)
                 chatHeaderStatus?.text = routeStatus(route)
                 loadChatAgentActivity()
+                syncSelectedRoleChat()
                 if (route != null) chatHeaderAvatar?.let { avatar ->
                     val oldTarget = avatarTargets[route.agentRoleId]?.any { it.image === avatar } == true
                     bindPersonaAvatar(route, avatar, null, register = !oldTarget)
@@ -1837,7 +1848,10 @@ class MainActivity : Activity() {
         }
         registerRuntime()
         if (screen == Screen.CONVERSATIONS || screen == Screen.CHAT) loadRouteTargets()
-        if (screen == Screen.CHAT) loadChatAgentActivity(refresh = true)
+        if (screen == Screen.CHAT) {
+            loadChatAgentActivity(refresh = true)
+            syncSelectedRoleChat()
+        }
         if (screen == Screen.HISTORY) {
             pcHistory?.refreshVisibleLedger()
             pcHistory?.refreshDirectory()
