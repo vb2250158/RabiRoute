@@ -1,3 +1,5 @@
+import { AGENT_EXECUTION_CONTROLS } from "./generatedAgentCapabilities.js";
+
 /**
  * Agent 端对「随请求下发哪些执行选项」的支持表。
  *
@@ -21,15 +23,9 @@ export type AgentExecutionControls = {
 const registered = new Map<string, AgentExecutionControls>();
 
 /**
- * manifest 的编译期快照，只作兜底（纯函数调用、测试场景里 adapter 未启动）。
- * **改这里必须同步改对应 `agent-adapter.json` 的 `executionControls`**，
- * `agentExecutionControls.test.ts` 会比对两者。
+ * 兜底数据不再手写：由 `scripts/generate-agent-capability-defaults.mjs` 从**所有**端的
+ * `agent-adapter.json` 生成，运行时以 adapter 注册的为准。
  */
-const manifestDefaults: Readonly<Record<string, AgentExecutionControls>> = {
-  codex: { modelControls: true, inheritsRouteDefaults: true, selfManagedRuntime: false, connectionFields: [] },
-  dsh: { modelControls: false, inheritsRouteDefaults: false, selfManagedRuntime: false, connectionFields: ["dshBaseUrl"] },
-  deviceAgent: { modelControls: false, inheritsRouteDefaults: false, selfManagedRuntime: true, connectionFields: [] }
-};
 
 const none: AgentExecutionControls = {
   modelControls: false, inheritsRouteDefaults: false, selfManagedRuntime: false, connectionFields: []
@@ -49,17 +45,17 @@ export function registerAgentExecutionControls(type: string, controls: AgentExec
 /** 查询某个端的执行选项能力；未登记返回「全部不接受」。 */
 export function agentExecutionControls(type: string | undefined): AgentExecutionControls {
   if (!type) return none;
-  return registered.get(type.trim()) ?? manifestDefaults[type.trim()] ?? none;
+  return registered.get(type.trim()) ?? AGENT_EXECUTION_CONTROLS[type.trim()] ?? none;
 }
 
 /** 兜底表里的端名，供一致性测试使用。 */
 export function manifestDefaultExecutionTypes(): string[] {
-  return Object.keys(manifestDefaults).sort();
+  return Object.keys(AGENT_EXECUTION_CONTROLS).sort();
 }
 
 /** 兜底表的只读副本，供一致性测试使用。 */
 export function manifestDefaultExecutionControls(type: string): AgentExecutionControls | undefined {
-  return manifestDefaults[type];
+  return AGENT_EXECUTION_CONTROLS[type];
 }
 
 /**

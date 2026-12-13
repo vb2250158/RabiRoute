@@ -1,3 +1,5 @@
+import { AGENT_ADAPTER_LABELS, AGENT_DELIVERY_DEFAULTS } from "./generatedAgentCapabilities.js";
+
 /**
  * Agent 端对「发消息时怎么投递」的支持登记表。
  *
@@ -28,25 +30,16 @@ export type AgentDeliverySupport = {
 const registered = new Map<string, AgentDeliverySupport>();
 
 /**
- * manifest 的编译期快照，只作兜底。
+ * 兜底数据不再手写：由 `scripts/generate-agent-capability-defaults.mjs` 从**所有**端的
+ * `agent-adapter.json` 生成。手写表会漏端、会漂移，也会让人以为要给每个新端在本文件里加一行。
  *
- * 运行时以 adapter 注册的为准；这里存在的原因有两个：一是纯函数调用与测试里没有 adapter
- * 启动，不能因此把「codex 支持 steer」判成不支持；二是这条路径不能依赖插件加载顺序。
- *
- * **改这里必须同步改对应 `agent-adapter.json` 的 `turnDelivery`**，`agentDeliverySupport.test.ts`
- * 会比对两者，不一致就失败。
+ * 运行时以 adapter 注册的为准；生成快照只服务无插件上下文的纯函数与测试。
  */
-const manifestDefaults: Readonly<Record<string, AgentDeliverySupport>> = {
-  codex: { insert: true, queue: true, field: "codexDeliveryMode", label: "Codex" },
-  dsh: { insert: true, queue: true, field: "dshDeliveryMode", label: "DSH" },
-  workbuddy: { insert: true, queue: false, field: "workbuddyDeliveryMode", fallbackMode: "direct", label: "WorkBuddy" },
-  minimaxCode: { insert: true, queue: true, field: "minimaxCodeDeliveryMode", fallbackMode: "queue", label: "MiniMax Code" }
-};
 
 /** 所有被某个端占用的端专属投递字段；供「该字段只属于某端」的校验遍历。 */
 export function agentDeliveryFields(): string[] {
   const fields = new Set<string>();
-  for (const support of [...Object.values(manifestDefaults), ...registered.values()]) {
+  for (const support of [...Object.values(AGENT_DELIVERY_DEFAULTS), ...registered.values()]) {
     if (support.field) fields.add(support.field);
   }
   return [...fields].sort();
@@ -55,22 +48,22 @@ export function agentDeliveryFields(): string[] {
 /** 反查某个端专属字段归谁所有；没有登记时返回 undefined，调用方跳过校验。运行时登记优先。 */
 export function agentDeliveryFieldOwner(field: string): { type: string; label: string } | undefined {
   for (const [type, support] of registered) {
-    if (support.field === field) return { type, label: support.label ?? type };
+    if (support.field === field) return { type, label: support.label ?? AGENT_ADAPTER_LABELS[type] ?? type };
   }
-  for (const [type, support] of Object.entries(manifestDefaults)) {
-    if (support.field === field) return { type, label: support.label ?? type };
+  for (const [type, support] of Object.entries(AGENT_DELIVERY_DEFAULTS)) {
+    if (support.field === field) return { type, label: AGENT_ADAPTER_LABELS[type] ?? type };
   }
   return undefined;
 }
 
 /** 兜底表里的端名，供一致性测试使用。 */
 export function manifestDefaultDeliveryTypes(): string[] {
-  return Object.keys(manifestDefaults).sort();
+  return Object.keys(AGENT_DELIVERY_DEFAULTS).sort();
 }
 
 /** 兜底表的只读副本，供一致性测试使用。 */
 export function manifestDefaultDeliverySupport(type: string): AgentDeliverySupport | undefined {
-  return manifestDefaults[type];
+  return AGENT_DELIVERY_DEFAULTS[type];
 }
 
 /** 由 adapter 启动时调用。重复注册以最后一次为准，便于热重载。 */
@@ -88,7 +81,7 @@ export function registerAgentDeliverySupport(type: string, support: AgentDeliver
 export function agentDeliverySupport(type: string | undefined): AgentDeliverySupport | undefined {
   if (!type) return undefined;
   const key = type.trim();
-  return registered.get(key) ?? manifestDefaults[key];
+  return registered.get(key) ?? AGENT_DELIVERY_DEFAULTS[key];
 }
 
 /** 只读快照，用于诊断与测试；不要用它做业务判定。 */
