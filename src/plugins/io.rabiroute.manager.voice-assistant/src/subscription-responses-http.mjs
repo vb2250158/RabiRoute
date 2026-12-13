@@ -1,5 +1,5 @@
 import { request } from 'node:https';
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import proxyAgent from 'https-proxy-agent';
 const { HttpsProxyAgent } = proxyAgent;
 import { createInterface } from 'node:readline';
@@ -7,50 +7,74 @@ import { createInterface } from 'node:readline';
 function normalizeProxy(value) {
   if (typeof value !== 'string') return undefined;
   const trimmed = value.trim();
-  return /^https?:\/\//i.test(trimmed) ? trimmed : undefined;
+  if (!/^https?:\/\//i.test(trimmed)) return undefined;
+  try { return new URL(trimmed).hostname ? trimmed : undefined; }
+  catch { return undefined; }
 }
 
-function bypassedHost(env) {
-  const list = (env.NO_PROXY || env.no_proxy || '').split(',').map(entry => entry.trim().toLowerCase()).filter(Boolean);
-  return list.some(entry => entry === '*' || entry === 'chatgpt.com' || entry === '.chatgpt.com');
+function bypassedHost(url, env) {
+  const { hostname, port, protocol } = new URL(url);
+  const resolvedPort = port || (protocol === 'https:' ? '443' : '80');
+  const entries = (env.NO_PROXY || env.no_proxy || '').trim().toLowerCase().split(/[,\s]+/);
+  return entries.some(entry => {
+    if (entry === '*') return true;
+    const rule = /^(\[[^\]]+\]|[^:]+)(?::(\d+))?$/.exec(entry);
+    if (!rule || (rule[2] && rule[2] !== resolvedPort)) return false;
+    const host = rule[1].replace(/^\*(?=\.)/, '');
+    return host.startsWith('.') ? hostname === host.slice(1) || hostname.endsWith(host) : hostname === host;
+  });
 }
 
-/** 进程没有继承用户级环境时，只读地补取一次用户级注册表里的代理。 */
+/** A Windows service can miss user environment variables. Keep the fallback bounded and read-only. */
 function registryProxy() {
   if (process.platform !== 'win32') return undefined;
-  try {
-    const output = execFileSync('reg', ['query', 'HKCU\\Environment', '/v', 'HTTPS_PROXY'],
-      { encoding: 'utf8', timeout: 3000, windowsHide: true });
-    return normalizeProxy(/HTTPS_PROXY\s+REG_SZ\s+(\S+)/i.exec(output)?.[1]);
-  } catch {
-    return undefined;
+  return new Promise(resolve => {
+    execFile('reg', ['query', 'HKCU\\Environment', '/v', 'HTTPS_PROXY'],
+      { encoding: 'utf8', timeout: 3000, windowsHide: true, maxBuffer: 16 * 1024 },
+      (error, stdout) => resolve(error ? undefined : /HTTPS_PROXY\s+REG_SZ\s+(\S+)/i.exec(stdout)?.[1]));
+  });
+}
+
+function awaitProxy(pending, signal) {
+  if (!signal) return pending;
+  signal.throwIfAborted();
+  let onAbort;
+  return new Promise((resolve, reject) => {
+    onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+    pending.then(resolve, reject);
+  }).finally(() => signal.removeEventListener('abort', onAbort));
+}
+
+/** Share a short-lived user registry result among quota requests. Process environment is read each time. */
+export function createMachineQuotaProxy({ readUserProxy = registryProxy, now = Date.now } = {}) {
+  let current;
+  let pending;
+  return async (url, { env = process.env, signal } = {}) => {
+    signal?.throwIfAborted();
+    if (bypassedHost(url, env)) return undefined;
+    for (const value of [env.HTTPS_PROXY, env.https_proxy, env.HTTP_PROXY, env.http_proxy]) {
+      const proxy = normalizeProxy(value);
+      if (proxy) return proxy;
+    }
+    if (current && now() < current.expiresAt) return current.proxy;
+    pending ??= Promise.resolve().then(readUserProxy).then(normalizeProxy, () => undefined).then(proxy => {
+      current = { proxy, expiresAt: now() + (proxy ? 30_000 : 5_000) };
+      return proxy;
+    }).finally(() => { pending = undefined; });
+    return awaitProxy(pending, signal);
+  };
+}
+
+const machineQuotaProxy = createMachineQuotaProxy();
+
+export async function withSubscriptionResponse(provider, url, account, signal, consume, body, extraHeaders = {}, { useMachineQuotaProxy = false } = {}) {
+  let proxy = account.proxyUrl;
+  if (!proxy && useMachineQuotaProxy) {
+    proxy = await machineQuotaProxy(url, { signal });
+    signal?.throwIfAborted();
   }
-}
-
-/**
- * 订阅请求的出口代理。
- *
- * 产品自带账号可以带 proxyUrl；从 DSH 导入的账号没有该字段，过去会直连。
- * 需要经代理上网的机器上，直连会被上游拒绝或超时。Node 只有 24 及以上才认
- * NODE_USE_ENV_PROXY，而 Manager 常运行在较旧的运行时；以 Windows 服务方式
- * 启动时还可能拿不到用户级变量。因此这里显式解析：环境变量优先，其次用户级
- * 注册表，保证同一台机器上导入账号和自带账号行为一致。
- */
-export function environmentProxy(env = process.env) {
-  const proxy = normalizeProxy(env.HTTPS_PROXY || env.https_proxy || env.HTTP_PROXY || env.http_proxy) ?? registryProxy();
-  if (!proxy) return undefined;
-  if (bypassedHost(env)) return undefined;
-  return proxy;
-}
-
-function subscriptionAgent(account, env = process.env) {
-  if (account.proxyUrl) return new HttpsProxyAgent(account.proxyUrl);
-  const proxy = environmentProxy(env);
-  return proxy ? new HttpsProxyAgent(proxy) : undefined;
-}
-
-export async function withSubscriptionResponse(provider, url, account, signal, consume, body, extraHeaders = {}) {
-  const agent = subscriptionAgent(account);
+  const agent = proxy ? new HttpsProxyAgent(proxy) : undefined;
   let response;
   try {
     response = await new Promise((resolve, reject) => {

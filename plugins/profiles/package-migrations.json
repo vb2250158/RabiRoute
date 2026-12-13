@@ -324,9 +324,11 @@
         "0.1.34",
         "0.1.35",
         "0.1.36",
-        "0.1.37"
+        "0.1.37",
+        "0.1.38",
+        "0.1.39"
       ],
-      "toVersion": "0.1.38"
+      "toVersion": "0.1.40"
     },
     {
       "packageId": "io.rabiroute.endpoint.rabilink",
@@ -1120,9 +1122,11 @@
         "1.1.89",
         "1.1.90",
         "1.1.91",
-        "1.1.92"
+        "1.1.92",
+        "1.1.93",
+        "1.1.96"
       ],
-      "toVersion": "1.1.93"
+      "toVersion": "1.1.97"
     },
     {
       "packageId": "io.rabiroute.manager.speech",

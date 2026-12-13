@@ -3,9 +3,15 @@ import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
+import { EventEmitter } from "node:events";
+import childProcess from "node:child_process";
+import https from "node:https";
+import { syncBuiltinESMExports } from "node:module";
 import { test } from "node:test";
 import { createModelCallHistory } from "../../io.rabiroute.manager.video/modelCallStore.mjs";
-import { environmentProxy, readSubscriptionText } from "./subscription-responses-http.mjs";
+import { discoverDshCodexModels, readDshCodexQuota } from "./codex-dsh-http.mjs";
+import { refreshSubscriptionAccount } from "./subscription-oauth.mjs";
+import { createMachineQuotaProxy, readSubscriptionText } from "./subscription-responses-http.mjs";
 
 const event = obj => "data: " + JSON.stringify(obj) + "\n\n";
 
@@ -43,17 +49,121 @@ test("records reported usage once on a failed call without changing the error", 
   assert.equal(duplicate, undefined);
 });
 
-test("an imported account without its own proxy still uses the machine proxy", () => {
-  // Older runtimes ignore NODE_USE_ENV_PROXY, so the code reads the settings itself.
-  assert.equal(environmentProxy({ HTTPS_PROXY: "http://127.0.0.1:7897" }), "http://127.0.0.1:7897");
-  assert.equal(environmentProxy({ https_proxy: "http://127.0.0.1:7897" }), "http://127.0.0.1:7897");
-  assert.equal(environmentProxy({ HTTP_PROXY: "http://127.0.0.1:7897" }), "http://127.0.0.1:7897");
-  // A service-started Manager may see no proxy variables at all; the user registry
-  // must still answer, otherwise quota reads silently fail as unavailable.
-  assert.equal(environmentProxy({}), "http://127.0.0.1:7897");
-  // An explicit bypass still wins over both sources.
-  assert.equal(environmentProxy({ NO_PROXY: "*" }), undefined);
-  assert.equal(environmentProxy({ NO_PROXY: "localhost,127.0.0.1" }), "http://127.0.0.1:7897");
-  // Values that are not proxy URLs are never turned into an agent.
-  assert.equal(environmentProxy({ HTTPS_PROXY: "   " }), "http://127.0.0.1:7897");
+const quotaUrl = "https://chatgpt.com/backend-api/wham/usage";
+const fixtureProxy = "http://fixture.invalid:3128";
+
+test("quota respects destination bypass and prefers valid process settings without touching the registry", async () => {
+  let registryReads = 0;
+  const lookup = createMachineQuotaProxy({ readUserProxy: () => { registryReads++; } });
+  assert.equal(await lookup(quotaUrl, { env: { HTTPS_PROXY: fixtureProxy } }), fixtureProxy);
+  assert.equal(await lookup(quotaUrl, { env: { HTTPS_PROXY: "http://", https_proxy: fixtureProxy } }), fixtureProxy);
+  assert.equal(await lookup(quotaUrl, { env: { HTTP_PROXY: fixtureProxy, NO_PROXY: "localhost,127.0.0.1,chatgpt.com:80" } }), fixtureProxy);
+  assert.equal(await lookup(quotaUrl, { env: { HTTPS_PROXY: fixtureProxy, NO_PROXY: "chatgpt.com:443" } }), undefined);
+  assert.equal(await lookup("https://quota.example.test/", { env: { no_proxy: ".example.test" } }), undefined);
+  assert.equal(await lookup("https://[::1]:8443/", { env: { NO_PROXY: "[::1]:8443" } }), undefined);
+  assert.equal(await lookup(quotaUrl, { env: { NO_PROXY: "*" } }), undefined);
+  assert.equal(registryReads, 0);
+});
+
+test("quota shares an asynchronous lookup, then refreshes an expired registry result", async () => {
+  let registryReads = 0;
+  let now = 1_000;
+  let finishFirst;
+  const firstRead = new Promise(resolve => { finishFirst = resolve; });
+  const updated = "https://updated.invalid:3128";
+  const lookup = createMachineQuotaProxy({ now: () => now, readUserProxy: () => ++registryReads === 1 ? firstRead : updated });
+  const first = lookup(quotaUrl, { env: {} });
+  const second = lookup(quotaUrl, { env: {} });
+  assert.equal(registryReads, 0);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(registryReads, 1);
+  finishFirst(fixtureProxy);
+  assert.deepEqual(await Promise.all([first, second]), [fixtureProxy, fixtureProxy]);
+  assert.equal(await lookup(quotaUrl, { env: {} }), fixtureProxy);
+  now += 30_001;
+  assert.equal(await lookup(quotaUrl, { env: {} }), updated);
+  assert.equal(registryReads, 2);
+});
+
+test("canceling one quota waiter leaves the other waiter and fallback cache intact", async () => {
+  const cancellation = new AbortController();
+  let finish;
+  let registryReads = 0;
+  let now = 1_000;
+  const shared = new Promise(resolve => { finish = resolve; });
+  const lookup = createMachineQuotaProxy({ now: () => now, readUserProxy: () => ++registryReads === 1 ? shared : fixtureProxy });
+  const first = lookup(quotaUrl, { env: {}, signal: cancellation.signal });
+  const second = lookup(quotaUrl, { env: {} });
+  cancellation.abort();
+  await assert.rejects(first, { name: "AbortError" });
+  await assert.rejects(() => lookup(quotaUrl, { env: {}, signal: cancellation.signal }), { name: "AbortError" });
+  finish("invalid");
+  assert.equal(await second, undefined);
+  assert.equal(await lookup(quotaUrl, { env: {} }), undefined);
+  assert.equal(registryReads, 1);
+  now += 5_001;
+  assert.equal(await lookup(quotaUrl, { env: {} }), fixtureProxy);
+  assert.equal(registryReads, 2);
+});
+
+test("the default lookup uses bounded asynchronous Windows registry IO", async t => {
+  const calls = [];
+  const query = t.mock.method(childProcess, "execFile", (command, args, options, callback) => {
+    calls.push({ command, args, options });
+    setImmediate(() => callback(null, "    HTTPS_PROXY    REG_SZ    " + fixtureProxy));
+  });
+  syncBuiltinESMExports();
+  t.after(() => { query.mock.restore(); syncBuiltinESMExports(); });
+  const lookup = createMachineQuotaProxy();
+  const result = await lookup(quotaUrl, { env: {} });
+  if (process.platform !== "win32") {
+    assert.equal(result, undefined);
+    assert.deepEqual(calls, []);
+    return;
+  }
+  assert.equal(result, fixtureProxy);
+  assert.deepEqual(calls, [{
+    command: "reg", args: ["query", "HKCU\\Environment", "/v", "HTTPS_PROXY"],
+    options: { encoding: "utf8", timeout: 3000, windowsHide: true, maxBuffer: 16 * 1024 }
+  }]);
+});
+
+test("only the real Codex quota request opts into machine proxy fallback", async t => {
+  const environment = { HTTPS_PROXY: process.env.HTTPS_PROXY, NO_PROXY: process.env.NO_PROXY };
+  process.env.HTTPS_PROXY = fixtureProxy;
+  process.env.NO_PROXY = "unrelated.invalid";
+  const calls = [];
+  const request = t.mock.method(https, "request", (url, options, callback) => {
+    const { pathname } = new URL(url);
+    calls.push({ path: pathname, proxy: options.agent?.proxy?.hostname });
+    const pending = new EventEmitter();
+    pending.end = () => {
+      const data = pathname.endsWith("/models") ? { models: [] }
+        : pathname.endsWith("/oauth/token") ? { access_token: "fixture", expires_in: 3600 }
+        : {};
+      const response = Readable.from([JSON.stringify(data)]);
+      response.statusCode = 200;
+      response.headers = {};
+      callback(response);
+    };
+    return pending;
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    request.mock.restore();
+    syncBuiltinESMExports();
+    for (const [key, value] of Object.entries(environment)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  });
+  await readDshCodexQuota({});
+  await discoverDshCodexModels({});
+  await refreshSubscriptionAccount("codex", { refreshToken: "fixture" });
+  await readDshCodexQuota({ proxyUrl: "http://account.invalid:3128" });
+  assert.deepEqual(calls, [
+    { path: "/backend-api/wham/usage", proxy: "fixture.invalid" },
+    { path: "/backend-api/codex/models", proxy: undefined },
+    { path: "/oauth/token", proxy: undefined },
+    { path: "/backend-api/wham/usage", proxy: "account.invalid" },
+  ]);
 });

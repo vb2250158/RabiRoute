@@ -1,20 +1,20 @@
 import { ReadSettingsError } from "@rabiroute/host-api/shared/readSettingsError";
 import type http from "node:http";
 import { qqReadSettings } from "@rabiroute/host-api/shared/qqReadSettings";
-import { definitionUsesNapcat, normalizeNapCatInstances, type GatewayDefinition } from "@rabiroute/host-api/shared/gatewayConfigModel";
+import { definitionUsesNapcat, type GatewayDefinition, type NapCatInstanceDefinition } from "@rabiroute/host-api/shared/gatewayConfigModel";
 import { getTrustedLanAgentSource, hasLanAgentBodyGuard } from "@rabiroute/host-api/manager/lanAgentBodyAuthority";
 import { assertTrustedLanAgentPrincipal } from "@rabiroute/host-api/manager/lanAgentRequestAccess";
 import { localModelSettingsRequestAllowed } from "@rabiroute/host-api/manager/speechModelSettingsAccess";
 import { hasAuthenticatedConnectionRequest } from "@rabiroute/host-api/manager/connectionRequestAccess";
 import type { ApiOperationDefinition, ApiOperationResult } from "@rabiroute/host-api/manager/apiOperationContract";
+import { QQ_INSTANCE_ID_QUERY, sameEnabledQqInstance, selectEnabledQqInstance } from "./qqConfiguredInstance.js";
 
 const PATH = "/api/agent/qq/diagnostics";
 const METHOD = "GET";
 const queryContract = { type: "object", required: ["routeId"], additionalProperties: false,
-  properties: { routeId: { type: "string", minLength: 1, maxLength: 256 } } } as const;
+  properties: { routeId: { type: "string", minLength: 1, maxLength: 256 }, instanceId: QQ_INSTANCE_ID_QUERY } } as const;
 
 
-type Instance = ReturnType<typeof normalizeNapCatInstances>[number];
 type Status = { napcatInstances?: Record<string, { connected?: unknown; activeConnections?: unknown; lastConnectedAt?: unknown }> };
 export type AgentQqDiagnosticsContext = {
   /** Exact Route lookup only; never scan other Routes for a matching instance. */
@@ -26,7 +26,7 @@ export type AgentQqDiagnosticsContext = {
   probe?: typeof fetch;
 };
 
-function configuredOneBotUrl(instance: Instance): string | undefined {
+function configuredOneBotUrl(instance: NapCatInstanceDefinition): string | undefined {
   try {
     const url = new URL(instance.httpUrl);
     if (!["http:", "https:"].includes(url.protocol)
@@ -94,34 +94,27 @@ export async function handleAgentQqDiagnostics(
   };
   if (!authorized()) return deny(403, "QQ_DIAGNOSTICS_TRUSTED_SOURCE_REQUIRED");
   if (request.headers["content-length"] !== undefined || request.headers["transfer-encoding"] !== undefined) return deny(400, "QQ_DIAGNOSTICS_BODY_NOT_ALLOWED");
-  const fields = [...requestUrl.searchParams.entries()];
-  if (fields.length !== 1 || fields[0]?.[0] !== "routeId" || !fields[0][1] || fields[0][1].length > queryContract.properties.routeId.maxLength) return deny(400, "QQ_DIAGNOSTICS_ROUTE_REQUIRED");
-  const routeId = fields[0][1];
+  const keys = [...requestUrl.searchParams.keys()];
+  const routeId = requestUrl.searchParams.get("routeId") ?? "";
+  const instanceId = requestUrl.searchParams.get("instanceId") ?? undefined;
+  if (!routeId || routeId.length > queryContract.properties.routeId.maxLength
+    || new Set(keys).size !== keys.length || keys.some(key => !Object.hasOwn(queryContract.properties, key))
+    || (instanceId !== undefined && (!instanceId || instanceId.length > QQ_INSTANCE_ID_QUERY.maxLength))) {
+    return deny(400, "QQ_DIAGNOSTICS_ROUTE_REQUIRED");
+  }
   const definition = context.route(routeId);
   if (!definition || definition.id !== routeId || definition.enabled === false || !authorized()) return deny(403, "QQ_DIAGNOSTICS_NOT_AUTHORIZED");
   if (!definitionUsesNapcat(definition)) return deny(409, "QQ_DIAGNOSTICS_NAPCAT_DISABLED");
-  // Do not let the normalizer silently choose the first entry of a legacy multi-instance Route.
-  if (!Array.isArray(definition.napcatInstances) || definition.napcatInstances.length !== 1
-    || definition.napcatInstances[0]?.enabled === false) return deny(409, "QQ_DIAGNOSTICS_INSTANCE_AMBIGUOUS");
-  let instances: ReturnType<typeof normalizeNapCatInstances>;
-  try { instances = normalizeNapCatInstances(definition); }
-  catch { return deny(409, "QQ_DIAGNOSTICS_INSTANCE_AMBIGUOUS"); }
-  if (instances.length !== 1 || instances[0]?.enabled === false) return deny(409, "QQ_DIAGNOSTICS_INSTANCE_AMBIGUOUS");
-  const instance = instances[0]!;
+  const instance = selectEnabledQqInstance(definition, instanceId);
+  if (!instance) return deny(409, instanceId === undefined ? "QQ_DIAGNOSTICS_INSTANCE_AMBIGUOUS" : "QQ_DIAGNOSTICS_INSTANCE_UNAVAILABLE");
   const origin = configuredOneBotUrl(instance);
-  const configuredInstance = { ...definition.napcatInstances[0] };
   if (!origin) return deny(409, "QQ_DIAGNOSTICS_ENDPOINT_UNSAFE");
   if (!context.routeRunning(routeId)) return deny(503, "QQ_DIAGNOSTICS_ROUTE_NOT_RUNNING");
   const currentRouteAllowed = () => {
     if (!authorized()) return false;
     const current = context.route(routeId);
-    const configured = current?.napcatInstances;
     return Boolean(current && current.id === routeId && context.routeRunning(routeId)
-      && current.enabled !== false && definitionUsesNapcat(current)
-      && Array.isArray(configured) && configured.length === 1 && configured[0]?.enabled !== false
-      && configured[0]?.id === configuredInstance.id
-      && configured[0]?.httpUrl === configuredInstance.httpUrl
-      && configured[0]?.accessToken === configuredInstance.accessToken);
+      && current.enabled !== false && definitionUsesNapcat(current) && sameEnabledQqInstance(current, instanceId, instance));
   };
 
   // Recheck authority at the point of the read; a revoked/rebound principal may not probe.
@@ -158,7 +151,7 @@ export function createAgentQqDiagnosticsOperation(context: AgentQqDiagnosticsCon
     properties: { code: { const: -1 }, errorCode: { type: "string" }, message: { type: "string" } }, additionalProperties: false } } as const;
   return {
     contract: {
-      operationId: "agent.qq.diagnostics", contractVersion: "1.0.0", method: METHOD, pathTemplate: PATH,
+      operationId: "agent.qq.diagnostics", contractVersion: "1.1.0", method: METHOD, pathTemplate: PATH,
       aliases: [`agent:GET:${PATH}`],
       description: "Read the selected QQ instance connection state without exposing account identity or credentials.",
       exposure: "public", transport: "http",
@@ -172,7 +165,7 @@ export function createAgentQqDiagnosticsOperation(context: AgentQqDiagnosticsCon
         "400": error, "403": error, "409": error, "503": error },
       effects: { mode: "read", description: "Reads the selected Route status and performs one bounded get_status probe; does not send messages or query account identity." },
       recovery: { strategy: "repeatable-read", description: "Refresh the current contract after a version mismatch; do not change the selected Route to bypass an explicit disable." },
-      validators: [{ id: "agent.qq.diagnostics.source", description: "The existing ingress principal and selected Route/instance are revalidated before and after the upstream read." },
+      validators: [{ id: "agent.qq.diagnostics.source", description: "The ingress principal and selected Route and instance are revalidated before and after reading. Omitting instanceId requires exactly one enabled account; an explicit instanceId must select an enabled account on the same Route." },
         { id: "agent.qq.diagnostics.endpoint", description: "The owner uses the configured enabled HTTP(S) OneBot instance without a loopback-only restriction." }]
     },
     async handler(input) {

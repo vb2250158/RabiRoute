@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -249,4 +250,66 @@ test("status replies above the former 4 KiB probe cap remain reachable", async t
   await value.run();
   assert.equal(value.results[0].status, 200);
   assert.deepEqual(value.results[0].body.data.oneBot, { reachable: true, online: true, good: true });
+});
+
+function addSecondAccount(definition: GatewayDefinition, enabled = true): string {
+  const accessToken = randomUUID();
+  definition.napcatInstances!.push({ id: "second-instance", enabled, gatewayPort: 9003, httpUrl: "http://127.0.0.1:9004",
+    accessToken, botUserId: "20002" });
+  return accessToken;
+}
+
+test("legacy diagnostics uses the only enabled account and forbids guessing across two active accounts", async t => {
+  const single = fixture(t);
+  addSecondAccount(single.definition, false);
+  await single.run();
+  assert.equal(single.results[0].status, 200);
+  assert.equal(single.results[0].body.data.instanceId, "fixture-instance");
+  assert.deepEqual(single.counts(), { probes: 1, statusReads: 1 });
+
+  const ambiguous = fixture(t);
+  addSecondAccount(ambiguous.definition);
+  await ambiguous.run();
+  assert.equal(ambiguous.results[0].body.errorCode, "QQ_DIAGNOSTICS_INSTANCE_AMBIGUOUS");
+  assert.deepEqual(ambiguous.counts(), { probes: 0, statusReads: 0 });
+});
+
+test("the diagnostics operation probes and reads WS state only for the explicit enabled QQ", async t => {
+  for (const remote of [true, false]) {
+    const value = fixture(t, { remote, query: "?routeId=fixture-route&instanceId=second-instance" });
+    const accessToken = addSecondAccount(value.definition);
+    let calls = 0;
+    value.context.probe = async (url, settings) => {
+      calls++;
+      assert.equal(String(url), "http://127.0.0.1:9004/get_status");
+      assert.equal((settings?.headers as Record<string, string>).authorization, `Bearer ${accessToken}`);
+      return success();
+    };
+    const definition = createAgentQqDiagnosticsOperation(value.context);
+    const operation = compileApiOperation(definition);
+    const input = await readApiOperationInput(operation, value.request, new URL(value.request.url!, "http://localhost:8000"), { setHeader() {} } as unknown as http.ServerResponse);
+    const result = await definition.handler(input);
+    validateApiOperationResult(operation, result);
+    assert.deepEqual(result.body, { code: 0, data: { routeId: "fixture-route", instanceId: "second-instance", wsConnected: false,
+      oneBot: { reachable: true, online: true, good: true } } });
+    assert.equal(calls, 1);
+  }
+});
+
+test("disabled and missing explicit QQ accounts do not probe and account replacement suppresses in-flight diagnostics", async t => {
+  for (const id of ["second-instance", "missing"]) {
+    const value = fixture(t, { query: `?routeId=fixture-route&instanceId=${id}` });
+    addSecondAccount(value.definition, false);
+    await value.run();
+    assert.equal(value.results[0].body.errorCode, "QQ_DIAGNOSTICS_INSTANCE_UNAVAILABLE");
+    assert.deepEqual(value.counts(), { probes: 0, statusReads: 0 });
+  }
+  const changed = fixture(t, { query: "?routeId=fixture-route&instanceId=second-instance" });
+  addSecondAccount(changed.definition);
+  changed.context.probe = async () => {
+    changed.definition.napcatInstances![1]!.botUserId = "20003";
+    return success();
+  };
+  await changed.run();
+  assert.deepEqual(changed.results, [{ status: 403, body: { code: -1, errorCode: "QQ_DIAGNOSTICS_NOT_AUTHORIZED" } }]);
 });

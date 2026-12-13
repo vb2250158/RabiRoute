@@ -748,11 +748,11 @@ connect 继续要求先发现设备，使用原 v3 nonce 与双向 HMAC-SHA256 �
 
 
 
-`GET /api/agent/qq/diagnostics?routeId=<精确RouteID>` 接受统一入口认证且仍启用的 Agent principal，或符合现有 socket、Host、Origin 与代理检查的可信本机管理请求；不接受请求体或其它 query。不再以 Route primary、provider 或来源元数据形成远端专属门禁；原凭据、Agent 启用状态、电脑凭据代次与实例启用状态 仍由统一认证检查，异步探针及输出前复验原授权。伪造 Agent 请求头、DSH 会话名或请求参数不授权；撤销请求不回退到本机身份。源码实施与回归不代表运行节点已更新，不得绕过鉴权拒绝。
+`GET /api/agent/qq/diagnostics?routeId=<精确RouteID>[&instanceId=<NapCat实例ID>]` 接受统一入口认证且仍启用的 Agent principal，或符合现有 socket、Host、Origin 与代理检查的可信本机管理请求；拒绝请求体、多余或重复参数。不再以 Route primary、provider 或来源元数据形成远端专属门禁；原凭据、Agent 启用状态、电脑凭据代次与实例启用状态 仍由统一认证检查，异步探针及输出前复验原授权。伪造 Agent 请求头、DSH 会话名或请求参数不授权；撤销请求不回退到本机身份。源码实施与回归不代表运行节点已更新，不得绕过鉴权拒绝。
 
 
 
-授权后要求 Route 已启用、QQ 消息端已启用、恰有一个已启用的配置实例、Gateway 正在运行，并仅向该实例配置的OneBot HTTP(S) origin（含用户配置的局域网或远端地址） 发出短时 `GET /get_status`。请求禁止重定向、不缓存、无 body；不访问 WebUI、其它 Route 或其它 QQ 实例。返回只有 `routeId`、`instanceId`、`wsConnected` 和 `oneBot.reachable/online/good` 布尔值，不含 QQ 号、昵称、URL、token、消息正文、原始错误或路径。WS 值来自对应 Route 的实例运行状态，只有其 `lastConnectedAt` 不早于当前 Gateway 的 `startedAt` 才可为 true；历史状态不能代替当前进程；OneBot 探针失败为 HTTP 503/未知，不解释为 QQ 离线。该诊断**不赋予发送权限**，不回填登录/账号配置，不代表真实 QQ 已验收；实际 QQ 烟测须另有明确授权和当前连接证据，不由源码测试自动授权。
+授权后要求 Route 和 QQ 消息端启用、Gateway 正在运行。只有一个启用实例时可省略 `instanceId`，即使存在其他禁用实例；多个启用实例时必须指定实际启用的实例。探针仅访问所选实例配置的 OneBot HTTP(S) origin（含用户配置的局域网或远端地址） 发出短时 `GET /get_status`。请求禁止重定向、不缓存、无 body；不访问 WebUI、其它 Route 或其它 QQ 实例。返回只有 `routeId`、`instanceId`、`wsConnected` 和 `oneBot.reachable/online/good` 布尔值，不含 QQ 号、昵称、URL、token、消息正文、原始错误或路径。WS 值来自对应 Route 的实例运行状态，只有其 `lastConnectedAt` 不早于当前 Gateway 的 `startedAt` 才可为 true；历史状态不能代替当前进程；OneBot 探针失败为 HTTP 503/未知，不解释为 QQ 离线。该诊断**不赋予发送权限**，不回填登录/账号配置，不代表真实 QQ 已验收；实际 QQ 烟测须另有明确授权和当前连接证据，不由源码测试自动授权。
 
 
 
@@ -760,7 +760,7 @@ connect 继续要求先发现设备，使用原 v3 nonce 与双向 HMAC-SHA256 �
 
 
 
-`GET /api/agent/qq/group-files?routeId=<精确RouteID>&groupId=<精确群号>[&folderId=<文件夹ID>]` 使用与 QQ 诊断相同的可信 Agent／本机管理身份边界，不要求 Route primary 或额外可信来源元数据。未设置 `messageAdapterPolicies.napcat.readableGroupFileIds` 时，本地与已启用远端 Agent 默认可查询该账号能访问的群文件元数据；显式配置数组时仅允许所列群号，`[]` 表示拒绝全部。读取和保存配置均保留“未设置”与空数组的区别，不从目标群或发送文件根目录推导限制。只选精确 Route 下唯一启用的 NapCat 实例，不跨 Route、账号或群回退；拒绝多余/重复参数和请求体。读取前后均复核原连接及当前限制，不泄露凭据、原始上游错误、其它群的元数据；不下载或发送文件。
+`GET /api/agent/qq/group-files?routeId=<精确RouteID>&groupId=<精确群号>[&folderId=<文件夹ID>][&instanceId=<NapCat实例ID>]` 使用与 QQ 诊断相同的可信 Agent／本机管理身份边界，不要求 Route primary 或额外可信来源元数据。未设置 `messageAdapterPolicies.napcat.readableGroupFileIds` 时，本地与已启用远端 Agent 默认可查询该账号能访问的群文件元数据；显式配置数组时仅允许所列群号，`[]` 表示拒绝全部。读取和保存配置均保留“未设置”与空数组的区别，不从目标群或发送文件根目录推导限制。同一 Route 只有一个启用的 NapCat 实例时可省略 `instanceId`，即使存在其他禁用实例；有多个启用实例时必须指定同一 Route 下实际启用的实例 ID。指定的实例不存在或已停用时不会回退。拒绝多余或重复参数和请求体。读取前后均复核原连接及当前限制，不泄露凭据、原始上游错误、其它群的元数据；不下载或发送文件。
 
 
 

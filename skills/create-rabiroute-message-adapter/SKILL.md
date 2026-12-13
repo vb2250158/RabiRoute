@@ -13,7 +13,7 @@ description: 新增、改造或评审 RabiRoute 消息端。核对插件注册�
 
 ## 插件与生命周期
 
-先检查 [现有扩展点](../source-hot-patch-development/SKILL.md#先定扩展点)。在 `src/plugins/<稳定包ID>/` 维护协议、管理操作、卡片、翻译、测试和资源。包的 `rabi.plugin.json` 按实际用途声明 Manager、Gateway、Web 入口和依赖。类型复用 [消息端共享类型](../../src/shared/messageEndpointTypes.ts)。
+先检查 [现有扩展点](../source-hot-patch-development/SKILL.md#先定扩展点)。在 `src/plugins/<稳定包ID>/` 维护协议、管理操作、卡片、翻译、测试和资源。包的 `rabi.plugin.json` 按实际用途声明 Manager、Gateway、Web 入口和依赖。类型复用 [消息端共享类型](https://github.com/vb2250158/RabiRoute/blob/main/src/shared/messageEndpointTypes.ts)。
 
 | 用途 | 接入方式 |
 | --- | --- |
@@ -33,7 +33,7 @@ description: 新增、改造或评审 RabiRoute 消息端。核对插件注册�
 
 Telegram、Discord、Slack、钉钉、Teams、Google Chat、Matrix、Mattermost、Zulip、WhatsApp、LINE、Signal、IRC、邮件和短信这类平台统一走宿主通用路由类型 `endpoint_message`，不要扩展宿主的 `ForwardRouteKind`。平台身份放在消息记录的 `adapterType`，宿主据此做上下文、分组和身份定位。完整文件骨架、`EndpointMessageRecord` 字段表、`sendVariants` 声明和验收清单见 [消息端插件骨架](references/endpoint-package-skeleton.md)；路由设计原因见 [通用消息端路由](../../docs/message-endpoint-generic-route.md)。
 
-现成参考按入站形态选：轮询型看 [telegram](../../src/plugins/io.rabiroute.endpoint.telegram)、长连接型看 [discord](../../src/plugins/io.rabiroute.endpoint.discord) 与 [钉钉](../../src/plugins/io.rabiroute.endpoint.dingtalk)、HTTP 回调型看 [whatsapp](../../src/plugins/io.rabiroute.endpoint.whatsapp) 与 [飞书](../../src/plugins/io.rabiroute.endpoint.feishu)、原始 TCP 型看 [irc](../../src/plugins/io.rabiroute.endpoint.irc) 与 [邮件](../../src/plugins/io.rabiroute.endpoint.email)。
+现成参考按入站形态选：轮询型看 [telegram](https://github.com/vb2250158/RabiRoute/tree/main/src/plugins/io.rabiroute.endpoint.telegram)、长连接型看 [discord](https://github.com/vb2250158/RabiRoute/tree/main/src/plugins/io.rabiroute.endpoint.discord) 与 [钉钉](https://github.com/vb2250158/RabiRoute/tree/main/src/plugins/io.rabiroute.endpoint.dingtalk)、HTTP 回调型看 [whatsapp](https://github.com/vb2250158/RabiRoute/tree/main/src/plugins/io.rabiroute.endpoint.whatsapp) 与 [飞书](../../src/plugins/io.rabiroute.endpoint.feishu)、原始 TCP 型看 [irc](https://github.com/vb2250158/RabiRoute/tree/main/src/plugins/io.rabiroute.endpoint.irc) 与 [邮件](https://github.com/vb2250158/RabiRoute/tree/main/src/plugins/io.rabiroute.endpoint.email)。
 
 ## 账号、授权与实例
 

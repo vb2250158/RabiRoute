@@ -6,23 +6,95 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
-## Unreleased
+## 0.15.225 - 2026-12-13
 
-- NapCat (`io.rabiroute.endpoint.napcat` 0.1.40) moves QQ accounts into a Manager-wide pool at `data/endpoints/napcat/instances.json`. Each account's OneBot/WebUI origins, credentials, launcher, working directory and bound QQ are stored once and authoritatively, so an account can sign in before anyone decides which Route consumes it, independent of Route bindings and personas. Accounts still written inside a Route are adopted into the pool during startup without overwriting entries already edited there.
+- RabiLink Relay can verify the selected device ID and instance GUID when a phone opens a Web session, and rejects a changed target.
+- Add Rabi character reference sheets and turnarounds for the standard and chibi designs.
+- Android catches up on role chat for the original account, computer, and conversation. Progress advances only after a complete page is validated for the active connection.
+- Android keeps the existing route catalog cache when its contents are unchanged, avoiding rewrites when runtime diagnostics change.
+- iOS restores local messages in the background while Settings are available. A failed read can be retried in place while preserving the connection's drafts and outbox.
+- Android PC history opens with recent conversation titles cached for the same account and refreshes the device and history lists in the background. Revoked access clears the relevant preview.
+- Android chat reuses the local message index by conversation when the file identity can be verified. Reads reflect restored or replaced ledgers.
+- Update the Japanese overview, documentation indexes, and guides for Web caching, device maps, glasses recording, and iOS delivery receipts.
+- Message batches show the original receipt time and its time zone. QQ history uses the shared chat time format.
+- Update node enrollment navigation and remove the obsolete message-history timer exception from the architecture check.
 
-- Routes keep a full mirror of each account plus the fields they own (enable, auto-login, WS port), so process records, port recovery and older readers never depend on the pool; reads resolve through the pool, one edited account applies to every Route that binds it, and an account that is currently signed in is never rewritten. A new read-only `GET /api/message/napcat-pool` lists pooled accounts without credentials, and the endpoint card shows that pool summary.
+## 0.15.224 - 2026-12-13
 
-- The WebGUI removes 113 unreferenced documentation-page rules from the global stylesheet, and the shell connection pulse, skeleton shimmer and account panel now read the theme motion tokens.
+- Add regression coverage for Web asset caching, compression fallback, and message-history event isolation. Update the Message Services and Codex Desktop guides.
+- Regression checks cover plugin translations, connected accounts, role message previews, and device video events.
+- Role status prefers the role connection and falls back to the message route for the same source when needed. Web regression checks cover navigation and the model-call history entry.
+- Android Voice Assistant orders background transcripts by time and preserves the reading position. Opening glasses settings during recording hands off the existing connection between the foreground and the recording service, and discards callbacks from retired connections.
+- Regression coverage for Plans and Memory now checks that hidden views pause requests, reopening resumes the first interrupted page, and failed pagination retains visible content.
+- Workbench (`io.rabiroute.manager.video` 0.2.221) shows the saved preview when opening run or node history and refreshes it in the background. Closing history stops reads, refreshing preserves expanded pages, and access denial clears the affected preview.
+- Diagnostics use the shared gateway lifecycle state. Live status overrides stale snapshots while retaining process details and diagnostic records.
 
-- Fixes referenced but undefined style tokens: device link, computer control, role chat, shortcuts, control types and the voice caption overlay now use defined theme tokens (io.rabiroute.manager.core 0.1.175, io.rabiroute.manager.persona 0.1.145, io.rabiroute.manager.voice-assistant 1.1.97).
+## 0.15.223 - 2026-12-13
 
-- Route configuration, Xiaomi Home, Desktop settings and core pages (io.rabiroute.manager.message-adapter-control 0.1.44, io.rabiroute.manager.xiaomi-home 0.1.20, io.rabiroute.manager.desktop 0.1.10, io.rabiroute.manager.core 0.1.176) use the in-app confirmation dialog, shared status badges, empty states and skeletons; dropdowns are searchable; lists gain add and remove transitions; the role card Route line becomes grouped labels with status dots.
+- The local Web GUI can serve verified gzip assets. The original file remains available when a sidecar is corrupted, differs from its source, or the browser does not accept gzip.
 
-- Log Diagnostics, Performance, Agent usage and Speech (io.rabiroute.manager.diagnostics 0.1.25, io.rabiroute.manager.performance 0.1.13, io.rabiroute.manager.agent-usage 0.1.8, io.rabiroute.manager.speech 0.1.22) use shared status badges, empty states, skeletons and the data table; charts draw in when data changes; Speech delete and discard actions use the in-app confirmation dialog.
+## 0.15.222 - 2026-12-13
 
-- Persona (io.rabiroute.manager.persona 0.1.146) identity relations, skills, shortcuts, automation and plan pages use the in-app confirmation dialog, shared status badges, empty states and skeletons; lists gain add and remove transitions; chat history gains a Back to latest entry.
+- Persona (`io.rabiroute.manager.persona` 0.1.145) can read an individual role chat message by its original ID. Android confirms delivery after storing the original message, deduplicates replies by a stable ID, and retains the original transport ID for call binding.
+- Workbench (`io.rabiroute.manager.video` 0.2.220) resolves pending receipts by project, canvas and run ID. An event received during submission triggers a read of the original run once submission finishes. Events from other canvases do not trigger receipt reads.
+- The capability map links to the unified Android source directory.
+- Relay reuses compressed remote Web GUI assets and lets browsers validate existing copies. Protected assets still require authorization on each request.
+- iOS reads the original message receipt after the matching phone receives a status notification. The online client also checks pending receipts when using an older Relay or waiting for a task submitted before the upgrade.
+- Android refreshes the visible PC chat history for the matching account and device, coalescing multiple changes into a single follow-up read. Manager continues to forward its existing events if an older Relay rejects the history notice or leaves its response open.
 
-- The WebGUI stylesheet replaces 45 hard-coded light borders with theme tokens, removes local reduced-motion blocks already covered by the shared fallback and merges two adjacent breakpoints; the data upgrade dialog shows failed items as a summary with collapsed details, and long-form text uses the body color and regular weight; adds an animated number primitive, a style ratchet script and a PR workflow.
+## 0.15.221 - 2026-12-13
+
+- Route Control (`io.rabiroute.manager.route-control` 0.1.33) resumes phone screen notifications for the original device. Relay replays only the latest changed notice, and the web client reads the current status after receiving it.
+- The Web GUI loads the common MDI glyphs first and other font subsets on demand. It uses the original complete font if the upstream font version changes.
+
+## 0.15.220 - 2026-12-13
+
+- RabiLink waits for the local listener before starting its relay worker. Reconnection resumes queued work, and late responses from the prior connection cannot overwrite current status. Device discovery keeps valid entries when individual records are malformed.
+
+## 0.15.219 - 2026-12-13
+
+- Core management (`io.rabiroute.manager.core` 0.1.176) discards stale pointer coordinates after a desktop layout change and uses the original receipt to track held keys. LAN enrollment keeps an already verified identity and shows updates as pending while an older connector is busy.
+- Rabi Agent SDK 0.4.47 restricts desktop coordinate leases to pointer input. Closing an Android virtual display fences new input and waits for the original requests and bridge process to settle, while other virtual displays stay available.
+
+
+## 0.15.218 - 2026-12-13
+
+- A configured primary Agent session can recover after archiving in its original workspace. Concurrent recovery requests share the same reserved session and preserve a newer saved role binding.
+
+
+## 0.15.217 - 2026-12-13
+
+- Message search no longer polls idle indexes. Queries catch up on writes from other processes, and late results from a stopped search owner are discarded after reconnecting.
+- The WebGUI reads the plugin catalog and its modules in parallel on startup. It reuses prefetched modules from the same catalog revision and fetches the current modules after a publication change.
+- Rabi Agent SDK 0.4.46 reads the connection operation directly. If an older Manager rejects the filter, the SDK verifies its identity before reading the general catalog.
+
+
+## 0.15.216 - 2026-12-13
+
+- Phone requests can briefly wait for an in-progress role-context index refresh. The original authorization is checked after the wait, and a timeout remains retryable.
+- Core management (`io.rabiroute.manager.core` 0.1.175) organizes the guides by task in all three languages and adds a Message services entry. The overview follows the Route lifecycle when enabling restart.
+- ADB bridges notify Device Control when the original APK installation settles. The panel checks the same receipt on an event or reconnect (`io.rabiroute.manager.route-control` 0.1.32).
+
+## 0.15.215 - 2026-12-13
+
+- When a Route has several QQ accounts, message pagination cursors stay with the selected account. Switching accounts starts a fresh page.
+- Background Agent session-title refreshes use the published adapter and release their native invocation when finished.
+- Agent deliveries include the local UTC offset. New messages show the previous confirmed delivery from the same source to the same session. Retries keep the stored message.
+- When a local Agent adapter is unavailable, Manager retains the phone message if it can prove the prompt was never sent. Delivery resumes with the original ID and target once the adapter is available.
+
+## 0.15.214 - 2026-12-13
+
+- Bundled skills can sync to each Agent after installation. References to source-only resources link to the project repository, while local links still resolve inside the package.
+
+- NapCat / OneBot (`io.rabiroute.endpoint.napcat` 0.1.40) lets one Route bind several QQ instances, so multiple accounts can stay signed in under the same endpoint policy, logs and Agent. Each instance keeps its own identity, OneBot HTTP origin, RabiRoute WS port, NapCat working directory and login state. Duplicate instance ids are rejected on save, as is two instances sharing one NapCat directory.
+
+- The endpoint card now shows status and sign-in controls per account and adds an "Add QQ" action. Adding an account appends an instance instead of replacing the signed-in one, and a second QQ no longer needs a new Route. Each instance keeps its own enable and auto-login settings, so a disabled account stays configured and can be re-enabled without another sign-in.
+
+- Chat-history reads now require an explicit instance when a Route has several, instead of guessing. Configuration normalization keeps every instance; duplicate ids collapse to one entry rather than failing the whole Route.
+
+- NapCat group files and diagnostics keep accepting older requests for a single enabled QQ account. Requests can specify the instance when several accounts are enabled. For duplicate historical IDs, the previously enabled account stays active.
+
+- Voice Assistant (`io.rabiroute.manager.voice-assistant` 1.1.97) reads the system proxy asynchronously for Codex quota when the account has no proxy of its own. It shares a short cache and checks proxy exclusions against the actual quota URL.
 
 ## 0.15.213 - 2026-12-13
 
@@ -32,27 +104,9 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Agent endpoints sync skills in the background so file I/O stays off the Manager thread. A legacy lock grants ownership only where the recorded file digests verify it, and other local files are preserved.
 
-## 0.15.214 - 2026-12-13
-
-- NapCat / OneBot (`io.rabiroute.endpoint.napcat` 0.1.39) lets one Route bind several QQ instances, so multiple accounts can stay signed in under the same endpoint policy, logs and Agent. Each instance keeps its own identity, OneBot HTTP origin, RabiRoute WS port, NapCat working directory and login state. Duplicate instance ids are rejected on save, as is two instances sharing one NapCat directory.
-
-- The endpoint card now shows status and sign-in controls per account and adds an "Add QQ" action. Adding an account appends an instance instead of replacing the signed-in one, and a second QQ no longer needs a new Route. Each instance keeps its own enable and auto-login settings, so a disabled account stays configured and can be re-enabled without another sign-in.
-
-- Chat-history reads now require an explicit instance when a Route has several, instead of guessing. Configuration normalization keeps every instance; duplicate ids collapse to one entry rather than failing the whole Route.
-
-- Tray theme colors are generated from the RibiWebGUI theme tokens: `node desktop/tray-task-window/scripts/generate-tray-palettes.mjs` rewrites the light and dark palettes and `--check` only verifies. The tray menu border, disabled items, separator and link colors now match the current main-interface tokens instead of being mirrored by hand.
-
-- The desktop assistant and the shared voice panel use the brand teal and a shared alias layer for every state color. The voice state gains listening, thinking, speaking and idle indicators that stay still when the system reduces motion.
-
-- The voice assistant caption window and chart window share one skin, so both follow the caption appearance setting in light and dark.
-
-- RabiLink Mobile (Android 0.3.113-dev and iOS 0.1.2 build 12) gives the voice assistant page a light theme that follows the system, adds enter and leave transitions to the chat and conversation list, and keeps the account and avatar tap targets at least 44 pixels.
-
 ## 0.15.212 - 2026-12-13
 
 - DSH (io.rabiroute.agent.dsh 0.1.35) and WorkBuddy (io.rabiroute.agent.workbuddy 0.1.26) schedule skill sync after publication. Candidate preparation and rollback before publication leave the skill directories unchanged.
-
-- Workbench (`io.rabiroute.manager.video` 0.2.222) fixes saving a web search card after choosing a model with a dotted version such as GPT-6.2-Sol. Reopening the canvas preserves that choice; runs still resolve it against authorized services.
 
 - Workbench (`io.rabiroute.manager.video` 0.2.221) audio cards synthesize upstream text or segmented files locally, reuse valid clips and pass a WAV and measured segment timeline downstream. Workflow audio only loads local models and shows the bound voice. Empty text cards display their configured API, CLI or session mode.
 
@@ -482,6 +536,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 
 ## Unreleased
+
+- NapCat (`io.rabiroute.endpoint.napcat` 0.1.41) moves QQ accounts into a Manager-wide pool at `data/endpoints/napcat/instances.json`. Each account keeps its OneBot/WebUI origins, credentials, launcher, working directory and bound QQ in one authoritative place, so it can sign in before any Route binds it, independent of endpoint bindings and personas. Accounts still written inside a Route are adopted during startup without overwriting entries already edited in the pool.
+
+- Routes keep a full mirror of each account plus the fields they own (enable, auto-login, WS port), so process records, port recovery and older readers never depend on the pool; reads resolve through the pool, one edited account applies to every Route that binds it, and a signed-in account is never rewritten. A new read-only `GET /api/message/napcat-pool` lists pooled accounts without credentials, and the endpoint card shows that summary.
 
 - Workbench 0.2.183 records the network peer address for direct model API calls. Relayed calls remain without a caller IP when the external source has not been verified.
 

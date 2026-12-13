@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import test from "node:test";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -1225,4 +1226,21 @@ test("daily lists survive normalization as one rule and invalid persisted lists 
   if (rules[1].trigger.type === "schedule") assert.deepEqual(rules[1].trigger.schedule.timeOfDays, []);
   if (rules[2].trigger.type === "schedule") assert.equal(Object.hasOwn(rules[2].trigger.schedule, "timeOfDays"), false);
   assert.equal(Object.hasOwn(normalizeScheduleDefinitions([{ id: "changed", type: "interval", intervalSeconds: 60, timeOfDays: ["10:00"] }])![0], "timeOfDays"), false);
+});
+
+test("duplicate legacy NapCat IDs preserve the formerly enabled account and its original ordering", () => {
+  const disabled = { id: "legacy same", enabled: false, gatewayPort: 8791, httpUrl: localUrl(3001) };
+  const accessToken = randomUUID();
+  const enabled = { id: "legacy-same", enabled: true, gatewayPort: 8792, httpUrl: localUrl(3002), accessToken };
+  const duplicate = gateway({ napcatInstances: [disabled, enabled] });
+  const resolved = resolvePrimaryNapCatInstance(duplicate);
+  assert.equal(resolved.instances.length, 1);
+  assert.equal(resolved.primary?.id, "legacy-same");
+  assert.equal(resolved.primary?.gatewayPort, 8792);
+  assert.equal(resolved.primary?.accessToken, accessToken);
+
+  const other = { id: "other-account", enabled: true, gatewayPort: 8793, httpUrl: localUrl(3003) };
+  const ordered = resolvePrimaryNapCatInstance(gateway({ napcatInstances: [disabled, other, enabled] }));
+  assert.deepEqual(ordered.instances.map(row => row.id), ["other-account", "legacy-same"]);
+  assert.equal(ordered.primary?.id, "other-account");
 });

@@ -25,7 +25,7 @@ description: 用于 RabiRoute 功能、修复和界面改动的实装与验收�
 | --- | --- |
 | 兼容插件及其页面 | [单包构建、导入和原实例选版](../../docs/plugin-source-layout.md#版本与构建)，回读运行包哈希和行为。 |
 | Web 壳或随页资源 | [Web 热补丁](../../docs/web-hot-patches.md)，回读根 HTML 和资源 hash。 |
-| Qt 托盘及托盘内桌宠 | [托盘单独换版](../../desktop/tray-task-window/README.md#托盘单独换版)，回读新托盘 PID 和原应用代。 |
+| Qt 托盘及托盘内桌宠 | [托盘单独换版](https://github.com/vb2250158/RabiRoute/blob/main/desktop/tray-task-window/README.md#托盘单独换版)，回读新托盘 PID 和原应用代。 |
 | 共享后端 | [源码热补丁](../source-hot-patch-development/SKILL.md#按边界交付)，按已安装版能力验证兼容性和状态迁移，回读实际 revision。 |
 | RabiLink 中转服务 | [Relay 部署入口](../../docs/rabilink-relay-server.md#启动与接入)，回读服务版本、公网 `/health`、连接目录和受影响的中转链路。 |
 | 远端 Rabi Agent 节点 | [节点签名发布与更新](../../docs/lan-rabi-agent-bootstrap.md#安装与发布)，逐节点以原身份回读活动版本或发布摘要、重连状态及目标能力。 |
@@ -73,7 +73,7 @@ cmd /c "cd /d <repo> && npm run webgui:build"
 
 插件沿[原生与 Web 选包构建](../../docs/web-hot-patches.md#独立插件-web-资源包)生成候选，在当前 Manager 验证导入、选版、运行包哈希和回滚。带 Web 资源的插件使用当前 Web 壳的 runtime manifest。
 
-Android 精简手机包使用[独立 APK 导出入口](../../apps/rabi-mobile-android/README.md#构建)。对应 APK 用 Gradle `versionCode` 标识，通过导出 JSON 核对签名、体积和 SHA-256，再按需要验收目标设备。
+Android 精简手机包使用[独立 APK 导出入口](https://github.com/vb2250158/RabiRoute/blob/main/apps/rabi-mobile-android/README.md#构建)。对应 APK 用 Gradle `versionCode` 标识，通过导出 JSON 核对签名、体积和 SHA-256，再按需要验收目标设备。
 
 ### 仅后端构建
 ```powershell

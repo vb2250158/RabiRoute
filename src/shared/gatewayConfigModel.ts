@@ -1505,17 +1505,22 @@ export function validateNapcatRouteCardinality(definition: GatewayDefinition): v
 
 export function normalizeNapCatInstances(definition: GatewayDefinition): NapCatInstanceDefinition[] {
   const source = Array.isArray(definition.napcatInstances) ? definition.napcatInstances : [];
-  // Keep every declared instance. Identity is `gatewayId + instanceId`, so each
-  // entry owns its own process record, WebSocket lease and login state. Entries
-  // that sanitize to an already-seen id are dropped instead of throwing, so an
-  // older config cannot fail the whole Route on load; validateNapcatRouteCardinality
-  // reports the duplicate at the write boundary.
-  const seen = new Set<string>();
-  const instances: NapCatInstanceDefinition[] = [];
-  for (const item of source) {
+  // Legacy reads keep the first enabled entry for each normalized ID, or the
+  // first disabled entry when none are enabled. Keep the winning entries in
+  // their original order so a disabled duplicate cannot move the old primary.
+  // The write boundary still rejects duplicates instead of silently merging them.
+  const preferred = new Map<string, number>();
+  const ids: string[] = [];
+  for (const [index, item] of source.entries()) {
     const id = sanitizeInstanceId(item.id, "default");
-    if (seen.has(id)) continue;
-    seen.add(id);
+    const previous = preferred.get(id);
+    if (previous === undefined || (source[previous].enabled === false && item.enabled !== false)) preferred.set(id, index);
+    ids.push(id);
+  }
+  const instances: NapCatInstanceDefinition[] = [];
+  for (const [index, item] of source.entries()) {
+    const id = ids[index];
+    if (preferred.get(id) !== index) continue;
     const gatewayPort = Number(item.gatewayPort ?? definition.gatewayPort ?? 0);
     assertValidPort(gatewayPort, `NapCat instance port for ${definition.id}/${id}`, true);
     instances.push({
