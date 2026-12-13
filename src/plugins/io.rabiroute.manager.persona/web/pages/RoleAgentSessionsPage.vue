@@ -52,7 +52,7 @@ watch([tab, usageView], ([active, view], _, onCleanup) => {
         <v-tab id="agent-services-tab-usage" value="usage" aria-controls="agent-services-panel-usage">{{ t('用量统计') }}</v-tab>
         <v-tab id="agent-services-tab-agents" value="agents" aria-controls="agent-services-panel-agents">{{ t('Agent端列表') }}</v-tab>
       </v-tabs>
-      <AgentAdapterCapabilitiesDialog v-if="tab === 'sessions'" />
+      <AgentAdapterCapabilitiesDialog />
     </div>
     <section v-if="tab === 'sessions'" id="agent-services-panel-sessions" class="agent-services-panel" role="tabpanel" aria-labelledby="agent-services-tab-sessions">
       <PersonaAgentSessions v-if="roleId" :role-id="roleId" :active="true" />
