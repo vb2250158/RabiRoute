@@ -6,6 +6,15 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## 0.15.231 - 2026-12-13
+
+- The WebGUI shell gains one elevation and feedback system: cards, menus and toasts share layered shadows and a top highlight, cards show a soft glow that follows the pointer, buttons gain a sheen and press feedback, and status badges pair their tone with an icon. Empty states gain eight theme-aware line illustrations that draw themselves in, notifications become stacked toasts, and icon-only buttons use one `v-rr-tip` tooltip.
+- The desktop assistant and shared voice panel gain a glow and gradient on the voice state: a halo while listening, gradient level bars while speaking, a soft outer glow on the live input and a top highlight on the primary button.
+- RabiLink Mobile (Android 0.3.123-dev) restores the light theme on the voice assistant page, which follows the system light and dark setting.
+- Workbench (`io.rabiroute.manager.video` 0.2.226) uses the main-interface tokens (`--rr-*`) in the canvas, run panel, Agent chat, media bindings, node fields and audio preview, so the light theme no longer forces a dark surface. Canvas and per-run parameters gain date-time pickers; pick a day and time to the second or clear the value, and edits retain the displayed UTC offset. Date-only parameters still select a calendar day.
+- Persona (`io.rabiroute.manager.persona` 0.1.148) unifies the template tags of the unidentified-account list in the identity card; Speech (`io.rabiroute.manager.speech` 0.1.24) keeps the searchable audio picker and the shared badge import.
+- Desktop profile and package migrations target the current plugin versions (Workbench 0.2.226, Persona 0.1.148), so older installations migrate to the new versions.
+
 ## 0.15.230 - 2026-12-13
 
 - Repair the audio-stream picker and status component import in Voice Service (`io.rabiroute.manager.speech` 0.1.24) and the identity card in Persona (`io.rabiroute.manager.persona` 0.1.146) while preserving the searchable picker. Update Desktop plugin migrations to select versions supplied by this installer.
@@ -24,10 +33,6 @@ English | <a href="./版本更新日志.md">简体中文</a>
 ## 0.15.227 - 2026-12-13
 
 - Daily Windows releases build from a pinned commit, verify artifact checksums, and check the remote again before publishing. Existing drafts are preserved.
-
-## Unreleased
-
-- Workbench (`io.rabiroute.manager.video` 0.2.225) adds date-time pickers to canvas and per-run parameters. Pick a day and time to the second, or clear the value. Edits retain the displayed UTC offset. Date-only parameters still select a calendar day.
 
 ## 0.15.226 - 2026-12-13
 

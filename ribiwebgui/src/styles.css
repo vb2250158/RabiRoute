@@ -63,8 +63,15 @@ body {
 .app-card {
   border: 1px solid var(--rr-border-soft) !important;
   border-radius: var(--rr-radius-l) !important;
-  box-shadow: var(--rr-shadow-card) !important;
-  transition: border-color var(--rr-duration-base) var(--rr-ease-out), box-shadow var(--rr-duration-base) var(--rr-ease-out);
+  box-shadow: var(--rr-highlight), var(--rr-shadow-card) !important;
+  transition: border-color var(--rr-duration-base) var(--rr-ease-out), box-shadow var(--rr-duration-base) var(--rr-ease-out), transform var(--rr-duration-base) var(--rr-ease-out);
+}
+
+a.app-card:hover,
+button.app-card:hover,
+.app-card[role="button"]:hover,
+.app-card--interactive:hover {
+  transform: translateY(-1px);
 }
 
 .glass-card {

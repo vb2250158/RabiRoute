@@ -16,7 +16,7 @@
     {
       "id": "manager:video",
       "package": "io.rabiroute.manager.video",
-      "version": "0.2.225",
+      "version": "0.2.226",
       "enabled": true,
       "config": {},
       "grants": [],
@@ -38,7 +38,7 @@
     {
       "id": "manager:persona",
       "package": "io.rabiroute.manager.persona",
-      "version": "0.1.146",
+      "version": "0.1.148",
       "enabled": true,
       "config": {},
       "grants": []

@@ -4,6 +4,8 @@ import "vuetify/styles";
 import "./styles.css";
 import "./themes/reading.css";
 import { loadTimeoutSettings } from "./timeoutSettingsClient";
+import { installCardSpotlight } from "./spotlight";
+import { rrTip } from "./components/ui/tooltip";
 
 import { createPinia } from "pinia";
 import { createApp } from "vue";
@@ -49,10 +51,12 @@ async function bootstrap(): Promise<void> {
   const app = createApp(App)
     .use(createPinia())
     .use(router)
-    .use(vuetify);
+    .use(vuetify)
+    .directive("rr-tip", rrTip);
 
   await router.isReady();
   app.mount("#app");
+  installCardSpotlight();
 
   installDomLocalizer();
   void refreshWebPluginCatalog();

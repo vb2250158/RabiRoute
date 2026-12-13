@@ -313,3 +313,275 @@
   gap: 8px;
   padding: 8px 16px 16px;
 }
+
+/* ---------- Depth, spotlight and feedback ---------- */
+
+/* The pointer spotlight sits above the card surface and below its content, so a card keeps its
+   own elevation while gaining a soft highlight that follows the pointer. */
+.rr-spotlight {
+  position: relative;
+}
+
+.rr-spotlight::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(460px circle at var(--rr-spot-x, 50%) var(--rr-spot-y, 50%), color-mix(in srgb, var(--rr-accent) 13%, transparent), transparent 62%);
+  transition: opacity var(--rr-duration-base) var(--rr-ease-out);
+}
+
+.rr-spotlight:hover::before {
+  opacity: 1;
+}
+
+/* One tooltip for icon-only controls; Vuetify tooltips share the same surface. */
+.rr-tip {
+  position: fixed;
+  z-index: 2400;
+  max-width: 280px;
+  padding: 5px 9px;
+  border-radius: var(--rr-radius-s);
+  background: var(--rr-heading);
+  color: var(--rr-surface);
+  font-size: var(--rr-text-xs);
+  line-height: 1.45;
+  box-shadow: var(--rr-shadow-raised);
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(4px);
+  transition: opacity var(--rr-duration-fast) var(--rr-ease-out), transform var(--rr-duration-fast) var(--rr-ease-out);
+}
+
+.rr-tip--visible {
+  opacity: 1;
+  transform: none;
+}
+
+.v-tooltip > .v-overlay__content {
+  border-radius: var(--rr-radius-s);
+  background: var(--rr-heading);
+  color: var(--rr-surface);
+  font-size: var(--rr-text-xs);
+  box-shadow: var(--rr-shadow-raised);
+}
+
+/* Menus and popovers share the overlay elevation and the glass surface. */
+.v-menu > .v-overlay__content > .v-list,
+.v-menu > .v-overlay__content > .v-card,
+.v-menu > .v-overlay__content > .v-sheet {
+  border: 1px solid var(--rr-border-soft);
+  border-radius: var(--rr-radius-l);
+  background: var(--rr-surface-glass);
+  box-shadow: var(--rr-shadow-overlay);
+  backdrop-filter: blur(var(--rr-blur-overlay));
+}
+
+/* Toasts stack at the bottom right, pause while hovered and keep a countdown bar. */
+.rr-toasts {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 2300;
+  display: grid;
+  justify-items: end;
+  gap: 10px;
+  pointer-events: none;
+}
+
+.rr-toast {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 240px;
+  max-width: min(420px, calc(100vw - 32px));
+  padding: 10px 8px 12px 14px;
+  overflow: hidden;
+  border: 1px solid var(--rr-border-soft);
+  border-radius: var(--rr-radius-l);
+  background: var(--rr-surface-glass);
+  backdrop-filter: blur(var(--rr-blur-overlay));
+  color: var(--rr-text);
+  font-size: var(--rr-text-sm);
+  box-shadow: var(--rr-highlight), var(--rr-shadow-overlay);
+  pointer-events: auto;
+}
+
+.rr-toast__icon {
+  flex: none;
+  font-size: var(--rr-icon-md);
+}
+
+.rr-toast__message {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.rr-toast__close {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: var(--rr-radius-s);
+  background: transparent;
+  color: var(--rr-muted);
+  cursor: pointer;
+  transition: background-color var(--rr-duration-fast) var(--rr-ease-out), color var(--rr-duration-fast) var(--rr-ease-out);
+}
+
+.rr-toast__close:hover {
+  background: color-mix(in srgb, var(--rr-text) 8%, transparent);
+  color: var(--rr-text);
+}
+
+.rr-toast__close:focus-visible {
+  outline: 2px solid var(--rr-accent);
+  outline-offset: 1px;
+}
+
+.rr-toast__close .v-icon {
+  font-size: var(--rr-icon-sm);
+}
+
+.rr-toast__progress {
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  background: var(--rr-accent);
+  transform-origin: left center;
+  animation: rr-toast-progress linear forwards;
+}
+
+.rr-toast--paused .rr-toast__progress {
+  animation-play-state: paused;
+}
+
+.rr-toast--success .rr-toast__icon { color: var(--rr-success-text); }
+.rr-toast--info .rr-toast__icon { color: var(--rr-info-text); }
+.rr-toast--warning .rr-toast__icon { color: var(--rr-warning-text); }
+.rr-toast--error .rr-toast__icon { color: var(--rr-error-text); }
+.rr-toast--progress .rr-toast__icon { color: var(--rr-accent-text); }
+.rr-toast--warning .rr-toast__progress { background: var(--rr-warning-text); }
+.rr-toast--error .rr-toast__progress { background: var(--rr-error-text); }
+
+@keyframes rr-toast-progress {
+  to { transform: scaleX(0); }
+}
+
+.rr-toast-enter-active {
+  transition: opacity var(--rr-duration-base) var(--rr-ease-out), transform var(--rr-duration-base) var(--rr-ease-out);
+}
+
+.rr-toast-leave-active {
+  transition: opacity var(--rr-duration-exit) var(--rr-ease-in), transform var(--rr-duration-exit) var(--rr-ease-in);
+}
+
+.rr-toast-enter-from {
+  opacity: 0;
+  transform: translateY(12px) scale(var(--rr-motion-scale));
+}
+
+.rr-toast-leave-to {
+  opacity: 0;
+  transform: translateY(6px) scale(var(--rr-motion-scale));
+}
+
+.rr-toast-move {
+  transition: transform var(--rr-duration-base) var(--rr-ease-out);
+}
+
+@media (max-width: 720px) {
+  .rr-toasts {
+    right: 12px;
+    left: 12px;
+    bottom: 12px;
+    justify-items: stretch;
+  }
+
+  .rr-toast {
+    max-width: none;
+  }
+}
+
+/* Empty-state illustrations and the success check draw themselves once. */
+.rr-illustration {
+  width: 96px;
+  height: 72px;
+  color: var(--rr-muted-faint);
+}
+
+.rr-illustration--compact {
+  width: 64px;
+  height: 48px;
+}
+
+.rr-illustration__accent {
+  color: var(--rr-accent);
+}
+
+.rr-illustration path {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: rr-draw var(--rr-duration-draw) var(--rr-ease-out) forwards;
+}
+
+@keyframes rr-draw {
+  to { stroke-dashoffset: 0; }
+}
+
+.rr-check {
+  width: 1.25em;
+  height: 1.25em;
+}
+
+.rr-check__ring {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: rr-draw var(--rr-duration-slow) var(--rr-ease-out) forwards;
+}
+
+.rr-check__mark {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: rr-draw var(--rr-duration-base) var(--rr-ease-out) var(--rr-draw-delay) forwards;
+}
+
+/* Buttons: one sheen, one inner highlight and a tactile press. */
+.v-btn {
+  transition-duration: var(--rr-duration-base);
+  transition-timing-function: var(--rr-ease-out);
+}
+
+.v-btn:not(.v-btn--disabled):active {
+  transform: scale(.98);
+}
+
+.v-btn--variant-elevated {
+  background-image: var(--rr-sheen);
+  box-shadow: var(--rr-highlight), var(--rr-shadow-raised);
+}
+
+.v-btn--variant-elevated:hover {
+  box-shadow: var(--rr-highlight), var(--rr-shadow-overlay);
+}
+
+.v-btn--variant-flat:not(.v-btn--disabled) {
+  background-image: var(--rr-sheen);
+}
+
+/* Status badges pair the tone with an icon; running and neutral keep the dot. */
+.rr-badge__icon {
+  flex: none;
+  font-size: 14px;
+}
+
+.rr-badge--small .rr-badge__icon {
+  font-size: 12px;
+}

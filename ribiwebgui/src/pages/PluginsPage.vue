@@ -349,7 +349,7 @@ onBeforeUnmount(() => { live = false; controller?.abort(); });
           </div>
         </li>
       </ul>
-      <RrEmptyState v-if="!visiblePlugins.length" icon="mdi-puzzle-outline" :title="t(query || status !== 'all' ? '没有匹配的插件' : '没有可用的插件记录')" />
+      <RrEmptyState v-if="!visiblePlugins.length" icon="mdi-puzzle-outline" :illustration="query || status !== 'all' ? 'search' : 'inbox'" :title="t(query || status !== 'all' ? '没有匹配的插件' : '没有可用的插件记录')" />
     </template>
     <v-alert v-if="packageNotice" type="success" variant="tonal" class="mt-4" role="status">{{ packageNotice }}</v-alert>
     <v-alert v-if="packageError" type="error" variant="tonal" class="mt-4" role="alert">{{ packageError }}</v-alert>
@@ -370,7 +370,7 @@ onBeforeUnmount(() => { live = false; controller?.abort(); });
           </div>
         </li>
       </ul>
-      <RrEmptyState v-if="!visibleMarket.length && !marketLoading" icon="mdi-storefront-outline" :title="t('没有匹配的插件')" />
+      <RrEmptyState v-if="!visibleMarket.length && !marketLoading" icon="mdi-storefront-outline" illustration="search" :title="t('没有匹配的插件')" />
     </section>
   </div>
 </template>

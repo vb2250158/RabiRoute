@@ -110,7 +110,7 @@ function reportError() {
 <style scoped>
 .artifact-audio-player { display:flex; flex:1; flex-direction:column; gap:7px; min-width:0; width:100%; cursor:default; }
 .artifact-audio-player audio { display:none; }
-.artifact-audio-wave { position:relative; flex:1; min-height:56px; border-radius:6px; overflow:hidden; background:var(--rr-surface-raised,var(--rr-surface)); }
+.artifact-audio-wave { position:relative; flex:1; min-height:56px; border-radius:6px; overflow:hidden; background:var(--rr-surface); }
 .artifact-audio-wave:not(.has-peaks)::before { content:""; position:absolute; inset:50% 6px auto; height:1px; background:linear-gradient(to right,var(--rr-accent) 0 var(--played),var(--rr-border-strong) var(--played) 100%); }
 .artifact-audio-wave:focus-within { outline:1px solid var(--rr-accent); outline-offset:-1px; }
 .artifact-audio-bars { position:absolute; inset:6px; display:flex; gap:1px; align-items:center; }
