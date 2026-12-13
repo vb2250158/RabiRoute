@@ -26,7 +26,7 @@
 | 端点投递先校验后派发：源/目标 owner 证明在标记 dispatching 之前刷新，发送前失败保持 prepared 并返回可重试的 source_verification/target_verification，同一 deliveryId 重试会真正发送；刷新每个端点只访问一次（先目标后源）并复用 60 秒内的 Grok Bot 源证明；Grok Bot HTTP 错误携带状态码与方法名（GROK_BOT_HTTP_FAILED:<status>），429 可重试（修复 Grok Bot 发送 GROK_BOT_HTTP_FAILED；#14） | 合并 `669deead` | 定向测试 119 项通过（端点投递/Grok Bot 客户端/端点工厂/投递授权路由）；完整构建通过 |
 | Codex 工作区过滤先做小写化的盘符/前缀廉价比较，仅可能匹配的行才 realpath；UNC 永不 realpath，realpath 失败或耗时超过 250ms 的盘符（如映射的 SMB/NAS 盘）此后只用字面键；失败与慢结果同样缓存（修复 Manager 主线程在 Z:\ 行上同步 realpath 阻塞超过 21 秒、被 Host 健康检查杀掉） | 见 PR | Codex/agentThreads 测试 154 项通过（含 537 行 Z:\ 与 UNC 行不触发 realpath 的用例）；完整构建通过 |
 
-拖拽验收夹具使用真实 Qt 窗口、显示器与原生窗口坐标，在进程内注入指针轨迹；这不等于人工鼠标操作验收。动作语义、步长计算与接口见[桌宠移动接口](desktop-pet-agent-motion.md)。资源包、人格绑定和运行缓存分别核对；包已导入不代表已启用。
+拖拽验收夹具使用真实 Qt 窗口、显示器与原生窗口坐标，在进程内注入指针轨迹；这不等于人工鼠标操作验收。动作语义、步长计算与接口见[桌宠移动接口](desktop-pet-agent-motion.md)。动画素材、人格绑定和运行缓存分别核对；素材已导入不代表已启用。角色动画由 `desktop-pet/animations/` 与 `desktop-pet/animations.json` 组成的动画素材库承载，旧动作包目录只在合并时读取；这部分为本轮源码改动，未构建、未安装、未重启，安装版验收未记录。
 
 ## 0.3.49 激活超时备忘
 

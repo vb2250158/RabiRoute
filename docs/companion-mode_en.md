@@ -28,26 +28,28 @@ The bound local DSH owner is discovered automatically. If offline, its Home's ex
 
 Foreground players, video page titles and matching foreground video playback metadata classify the scene before the Agent replies. Playback metadata is read-only; background music is not foreground video evidence. Rules live in `packages/rabi-companion/scene-rules.json`; unmatched scenes retain Agent visual classification. Every review returns classification, including empty text when remaining quiet. An uncertain reply preserves existing window evidence. Automatic classifications may return within 180 seconds. Comments default to 90 seconds after transcription preparation, capped by the original classification deadline; late text is discarded without speech.
 
-Packs can map `watch`, `play` and `work` to looping actions through `companionStates`. Watching retains the sofa pose and playing retains the gaming chair pose. Work uses its mapped pose, falling back to a looping thinking action or idle when unavailable. Comments use the bubble. Ordinary random actions, sleep and wandering pause during companionship. Scene changes switch poses; pausing or ending leaves the scene pose, and ending restores ordinary idle behavior.
+The library maps each companion mode with `rules.modes`: `work`, `watch`, `play`, `quiet`, `other` and `uncertain` each declare a looping `idle` pose and may declare that mode's `random` and `click` pools. Watching retains the sofa pose and playing retains the gaming chair pose. Work uses the pose configured for that mode, falling back to a looping thinking action or idle when unavailable. Comments use the bubble. Ordinary random actions, sleep and wandering pause during companionship. Scene changes switch poses; pausing or ending leaves the scene pose, and ending restores ordinary idle behavior.
 
 ## Mode animation sets
 
-Use `modeAnimationSets` when each mode needs its own idle and gestures. The current preset ID takes precedence over activity kind. Adaptive classification can therefore select the `work` set as well.
+Use `rules.modes` when each mode needs its own idle and gestures. The current preset ID takes precedence over activity kind. Adaptive classification can therefore select the `work` set as well.
 
 ```json
-"modeAnimationSets": {
-  "work": {
-    "idleState": "work-idle",
-    "randomIntervalSeconds": {"min": 45, "max": 120},
-    "randomStates": ["work-type", "work-read", "work-stretch"],
-    "clickStates": ["work-nod"]
+"rules": {
+  "modes": {
+    "work": {
+      "idle": "work-idle",
+      "random": {"enabled": true, "unit": "seconds", "min": 45, "max": 120,
+                 "animations": ["work-type", "work-read", "work-stretch"]},
+      "click": ["work-nod"]
+    }
   }
 }
 ```
 
 The set's idle must loop. Random and click actions play once and declare `next` as that set's idle. Clicks prefer the set's click pool; random gestures run only when playback is available. Speech retains the current pose within the set, and dragging or travel restores the current mode after ending. Switching drops old gestures. Companionship pauses sleep, and ending restores ordinary idle, sleep and wandering settings.
 
-Older `companionStates` mappings retain their single looping pose without copying the ordinary random pool. New packs use `modeAnimationSets`, with the old mapping used only when no set matches. In the new pack, declare the set and remove its same-name legacy mapping. Import a new immutable ID and retain the accepted old pack; do not overwrite it.
+When a legacy pack is merged, its `modeAnimationSets` become mode rules with `idle`, `random` and `click`, and its `companionStates` provide a single looping `idle` only when no set matches that mode, without copying the ordinary random pool. The legacy pack directory stays in place, so another role can merge it too; it is neither overwritten nor deleted.
 
 While companionship is enabled, the pet remains visible over fullscreen applications and pauses random wandering. Ending restores its settings. Existing click-through settings are preserved; use the tray to disable click-through before right-clicking. Exactly one enabled local Agent Route is required for menu admission; the management page can explicitly use a selected Route. Manager retains the desktop enable intent in a machine-local recovery checkpoint. After Manager or pet restart, the original Route is revalidated and a fresh activity starts, without reusing frames, replies or speech. Explicit pause, hide, mute or stop clears recovery intent. The optional browser local-video player does not resume automatically.
 

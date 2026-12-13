@@ -2,7 +2,7 @@ English | [简体中文](persona-message-config-upgrade.md)
 
 # Persona message configuration upgrades
 
-Messages, the second tab in Role configuration, manages a persona's message Routes. The separate Route configuration sidebar entry is removed. Create persona replaces Quick setup and opens the persona creation dialog.
+Messages, the second tab in Role configuration, manages a persona's message Routes. The separate Route configuration sidebar entry is removed. Create persona replaces Quick setup and opens the persona creation dialog. The entry now sits at the top right of Role services → Role list.
 
 ## Configuration ownership
 
@@ -14,7 +14,7 @@ Messages, the second tab in Role configuration, manages a persona's message Rout
 
 `agentRoleId` and `agentRoleDeviceId` link Routes to personas. The persona page derives its list from the Route catalog instead of storing another list. Directories, message history, logs and external path references stay in place. A persona can have multiple Routes. Remote personas remain on their source PC; identical IDs on different PCs are distinct.
 
-Authenticated remote personas use the same writable editor as local personas, without another read-only restriction or feature grant. Configuration, avatars, identities, virtual characters, chat history, all-day recording and companion activities use the source PC's full Manager transport. Opening a configuration file also runs on that PC. Source changes use distinct editor identities and caches; failures never redirect to a same-name local persona. Persona creation appears only in the lower sidebar, without a duplicate button at the top of the persona page.
+Authenticated remote personas use the same writable editor as local personas, without another read-only restriction or feature grant. Configuration, avatars, identities, virtual characters, chat history, all-day recording and companion activities use the source PC's full Manager transport. Opening a configuration file also runs on that PC. Source changes use distinct editor identities and caches; failures never redirect to a same-name local persona. Persona creation appears only on the Role services → Role list page, without a duplicate button at the top of the persona page.
 
 Legacy persona rules, context, wake words, language style and Hooks in local Routes move into the referenced local persona. Known rules in `roleMessageConfig.json` / `routes.json` merge into persona configuration before those legacy files are removed. Existing persona values take precedence; rules use the runtime's existing merge-by-ID behavior. Existing runtime Agent-target migration preserves real tasks and recipients. Extension fields are retained. Unrecognized legacy rule fields, invalid JSON, persona settings in unbound Routes or missing referenced personas stop the script before source writes; review the association first.
 

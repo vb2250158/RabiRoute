@@ -27,7 +27,7 @@ Then open the `<managerBaseUrl>` printed by Manager. The operating system assign
 
 ## Step 1: create a role
 
-Select **Create role** at the bottom of the sidebar, enter **Role name**, confirm the stable **Role ID**, and create it. You can also select an existing role at the top. This tutorial uses a local role; confirm that the source PC is this computer before creating it.
+Open **Role services → Role list**, select **Create role** at the top right, enter **Role name**, confirm the stable **Role ID**, and create it. You can also select an existing role at the top. This tutorial uses a local role; confirm that the source PC is this computer before creating it.
 
 In **Role settings**, open the message connectors tab to configure message sources and Agents for the selected role. If the page prompts you to add a message Route, create it there first.
 

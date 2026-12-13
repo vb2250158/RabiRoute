@@ -20,7 +20,7 @@ An HTTP LAN page may not receive secure browser clipboard permission. Copy-link,
 http://<Rabi-PC-LAN-IP>:<current-manager-port>/#/routes/<Route-config-name>/overview?webgui_token=<access-key>
 ```
 
-The main sidebar entries are Role settings and Plans and memory. Their independent persona selector includes every non-archived persona, including those without Routes. Open Role settings → Message connectors to manage that persona's message Routes, endpoints and Agent. Switch between multiple Routes or explicitly assign an unbound Route. Choose **Create role** in the lower sidebar to add a role.
+The main sidebar entries are Role settings and Plans and memory. Their independent persona selector includes every non-archived persona, including those without Routes. Open Role settings → Message connectors to manage that persona's message Routes, endpoints and Agent. Switch between multiple Routes or explicitly assign an unbound Route. Choose **Create role** at the top right of **Role services → Role list** to add a role. The sidebar footer is one status card: connection state, language, User Guide, GitHub and a **More** menu (Open configuration directory) share one row above the Rabi account entry.
 
 Canonical links are `#/roles/<RoleId>/config`, `#/roles/<RoleId>/config?tab=messages`, `#/roles/<RoleId>/document` and `#/roles/<RoleId>/knowledge`. Existing `#/routes/<Route-config-name>/adapters` links open the associated persona's Message connectors tab with the same Route selected. Unbound Routes retain the old editor for assigning a persona, then use the persona entry. Performance, Device Connectivity and Settings remain host-wide. See [configuration upgrades](../persona-message-config-upgrade_en.md) for older data.
 
