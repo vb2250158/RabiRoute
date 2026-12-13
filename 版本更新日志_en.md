@@ -18,6 +18,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Empty states gain eight theme-aware line illustrations that draw themselves in, shown by context on the Plugins page and in data tables; notifications become stacked toasts with an icon and a countdown bar that pauses on hover; icon-only buttons use one tooltip.
 
+- Persona (`io.rabiroute.manager.persona` 0.1.147) and Speech (`io.rabiroute.manager.speech` 0.1.23) fix two mismatched template tags that broke the production build: the unidentified-account list in the identity card gains its transition tag, and the audio-stream dropdown closes its searchable select.
+
 ## 0.15.227 - 2026-12-13
 
 - The desktop assistant and shared voice panel gain a glow and gradient on the voice state: a halo while listening, gradient level bars while speaking, a soft outer glow on the live input and a top highlight on the primary button.

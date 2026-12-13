@@ -1030,7 +1030,7 @@ watch(unidentifiedChannels, channels => {
           </v-tab>
         </v-tabs>
 
-        <div v-if="currentUnidentifiedGroup" class="identity-unrecognized-grid">
+        <TransitionGroup v-if="currentUnidentifiedGroup" name="rr-list" tag="div" class="identity-unrecognized-grid">
           <article v-for="account in currentUnidentifiedGroup.accounts" :key="account.id" class="identity-endpoint-card">
             <div class="identity-endpoint-card-main">
               <div class="min-w-0">

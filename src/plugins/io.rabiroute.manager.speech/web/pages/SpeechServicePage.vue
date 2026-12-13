@@ -595,7 +595,7 @@ onBeforeUnmount(() => {
           <template #item="{ props, item }">
             <v-list-item v-bind="props" :subtitle="item.raw.subtitle" />
           </template>
-        </v-select>
+        </v-autocomplete>
         <v-btn color="secondary" variant="tonal" prepend-icon="mdi-content-copy" :disabled="!audioStream?.enabled" @click="copyAudioStreamToken">复制客户端连接密钥</v-btn>
       </div>
       <v-alert v-if="audioStream?.selectionStorageError || audioStream?.source === 'unavailable'" type="warning" variant="tonal" class="mt-3">
