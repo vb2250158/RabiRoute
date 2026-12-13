@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { fork } from "node:child_process";
@@ -13,6 +14,24 @@ import { recordDataMutationAudit } from "../observability/dataMutationAudit.js";
  * 以及只清理本机制自己写过的文件。
  */
 export const RABI_SKILL_LOCK = ".rabi-skill-lock.json";
+
+/**
+ * Agent Skills 生态的跨客户端共享根：`~/.agents/skills`。
+ *
+ * 这是 agentskills.io 规范里的约定位置（用户级 cross-client interoperability）：
+ * 客户端除了自己的原生目录，还会扫一份 `.agents/skills`，于是别的合规客户端装进去的
+ * 技能对它自动可见。规范点名的实现包括 Codex、Cursor 与 Copilot。
+ *
+ * 因此这个根由 Manager 投一次即可覆盖一批端，不需要把同一份技能往每个端各复制一遍；
+ * 只有不读 `.agents` 的端（warp、windsurf、gemini-cli 等）才需要各自的 `*SkillInstallation`。
+ *
+ * 只能由 Manager 级调用一次。挂到各 adapter 的 `start()` 上会让多个 adapter 互相覆盖同一目录。
+ */
+export function rabiSharedSkillRoot(env: Readonly<Record<string, string | undefined>> = process.env,
+  home: string = os.homedir()): string {
+  const configured = env.AGENTS_HOME?.trim();
+  return path.join(configured ? path.resolve(configured) : path.join(home, ".agents"), "skills");
+}
 
 export type AgentSkillReceipt = Readonly<{
   type: string;

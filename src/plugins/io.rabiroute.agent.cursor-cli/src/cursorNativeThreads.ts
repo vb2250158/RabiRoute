@@ -9,12 +9,12 @@ import type { AgentThreadSummary } from "@rabiroute/host-api/agentThreads";
 import { filterNativeAgentThreads, pageNativeAgentThreadMessages, type AgentOwnedManager } from "@rabiroute/host-api/agentAdapters/managerNativeOperations";
 import { notifyCursorCli } from "./cursorCli.js";
 import { isCursorChatId, normalizeCursorWorkspace } from "./cursorCliDiscovery.js";
+import { resolveCursorConfigRoot } from "./cursorConfigRoot.js";
 
 const require = createRequire(import.meta.url);
 
 function sessionRoot() {
-  return process.env.CURSOR_CONFIG_DIR?.trim() || (process.env.XDG_CONFIG_HOME?.trim()
-    ? path.join(process.env.XDG_CONFIG_HOME.trim(), "cursor") : path.join(os.homedir(), ".cursor"));
+  return resolveCursorConfigRoot();
 }
 
 function directories(directory: string): string[] {

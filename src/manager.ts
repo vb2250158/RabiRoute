@@ -74,6 +74,15 @@ try {
   // Storage adoption runs under the application's exclusive owner before any
   // plugin opens its stores. Explicit settings retain precedence over .env.
   dotenv.config({ path: path.join(managerRuntimeLayout.stateRoot, ".env") });
+  // 跨端共享技能根 `~/.agents/skills`：agentskills.io 约定的用户级互操作位置，Codex / Cursor /
+  // Copilot 等合规客户端都会扫它，所以由 Manager 投一次即可覆盖一批端。只投一次，不能挂到各
+  // adapter 的 start() 上——多个 adapter 会互相覆盖同一目录。失败只记诊断，不阻塞启动。
+  if (process.env.RABIROUTE_MANAGER_READ_ONLY !== "1") {
+    void import("./agentAdapters/agentSkillInstallation.js")
+      .then(({ autoSyncRabiSkills, rabiSharedSkillRoot }) =>
+        autoSyncRabiSkills({ type: "agents", packageRoot: projectRoot, targetRoot: rabiSharedSkillRoot() }))
+      .catch(error => console.error("Shared Agent Skill projection failed to start:", error));
+  }
   const { consumeConfirmedDataUpgrades } = await import("./manager/dataUpgradeOperations.js");
   const { ManagerConfigRepository } = await import("./manager/configRepository.js");
   const startupConfig = new ManagerConfigRepository({ rootDir: managerRuntimeLayout.stateRoot, managerPort: 0 });

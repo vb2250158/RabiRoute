@@ -107,30 +107,37 @@ type AssetTarget = {
 };
 ```
 
-### 4.2 技能目录依据（代码内已确认，可直接接入）
+### 4.2 技能目录与接入状态
 
-| 端 | 技能根 | 依据 |
-| --- | --- | --- |
-| codex | `~/.codex/skills` | 已实现 |
-| workbuddy | `~/.workbuddy/skills` | 已实现 |
-| dsh | `~/.dsh/skills` | 已实现 |
-| gemini-cli | `~/.gemini/skills` | `GEMINI_CLI_OWNED_ENTRIES` |
-| iflow | `<iflow home>/skills` | `IFLOW_OWNED_ENTRIES`（另有 `hooks`） |
-| kimi-cli | `<kimi home>/skills` | `KIMI_CODE_DATA_ENTRIES`（另有 `mcp.json`） |
-| qwen-code | `<qwen home>/skills` | `QWEN_CODE_OWNED_ENTRIES` |
-| warp | `~/.warp/skills` | `warpDiscovery.ts:439` |
-| windsurf | `<windsurfHome>/skills` | `windsurfDiscovery.ts:314` |
-| claude-code | `~/.claude/skills` | 端方约定；`~/.minimax/AGENTS.md` 佐证 |
-| minimax-code | 复用 `~/.codex/skills`、`~/.agents/skills`、`~/.claude/skills` | `~/.minimax/AGENTS.md` |
+`~/.agents/skills` 由 Manager 统一投影（`rabiSharedSkillRoot()` + `manager.ts` 启动序列），
+覆盖所有读 `.agents` 的合规端。下表是**原生目录**的接入状态；标「共享根覆盖」的端不需要
+单独的 `*SkillInstallation`，但保留独立投影也无害（原生根优先级更高、更可控）。
 
-`~/.agents/skills` 当前有 29 个带 lock 的投影，但没有 adapter 认领它——属于历史手工投影，
-需要并入矩阵并指定 owner。
+| 端 | 原生技能根 | 依据 | 状态 |
+| --- | --- | --- | --- |
+| codex | `~/.codex/skills` | 既有实现 | 已接 |
+| workbuddy | `~/.workbuddy/skills` | 既有实现 | 已接 |
+| dsh | `~/.dsh/skills` | 既有实现 | 已接 |
+| gemini-cli | `~/.gemini/skills` | `GEMINI_CLI_OWNED_ENTRIES` | 已接 |
+| iflow | `<iflow home>/skills` | `IFLOW_OWNED_ENTRIES` | 已接 |
+| kimi-cli | `<kimi home>/skills` | `KIMI_CODE_DATA_ENTRIES` | 已接 |
+| qwen-code | `<qwen home>/skills` | `QWEN_CODE_OWNED_ENTRIES` | 已接 |
+| claude-code | `~/.claude/skills` | Claude Code 文档 | 已接 |
+| copilot-cli | `~/.copilot/skills` | GitHub 文档：Personal skills 为 `~/.copilot/skills` 或 `~/.agents/skills` | 已接 |
+| cursor-cli | `~/.cursor/skills` | Cursor 文档：User 层为 `~/.agents/skills` 与 `~/.cursor/skills` | 已接 |
+| opencode | `~/.config/opencode/skills` | OpenCode 文档 Discovery 表 Global 来源 | 已接 |
+| warp | `~/.warp/skills` | `warpDiscovery.ts:439` | 已接 |
+| windsurf | `<windsurfHome>/skills` | `windsurfDiscovery.ts:314` | 已接 |
+| minimax-code | 无自有目录 | `~/.minimax/AGENTS.md`：读 `~/.codex/skills`、`~/.agents/skills`、`~/.claude/skills` | 共享根覆盖 |
+| goose | 未确认 | 旧文档 404，已迁 goose-docs.ai | 待查 |
+| openhands | 未确认 | 需读 docs.openhands.dev/overview/skills | 待查 |
+| kiro / trae / roo-code / amp / openclaw | 未确认 | 官方有 Skills 文档，目录待逐一核对 | 待查 |
 
-其余端（aider、amp、astrbot、cline、copilot-cli、crush、cursor-cli、device-agent、
-doubao-cli、goose、grok-bot、kilo-code、kiro、marvis、openclaw、opencode、openhands、
-qoder、roo-code、trae、zed、voice-assistant）**没有确认的技能目录依据**。
-其中 aider、astrbot、device-agent、voice-assistant 一类本身不存在「全局技能目录」概念，
-不应强行造一个。
+在 agentskills.io 的 Client Showcase 里**没有**条目、且本机目录也没有 `skills` 子目录的端：
+aider、astrbot、cline、codebuddy、crush、device-agent、doubao-cli、grok-bot、kilo-code、
+marvis、qoder、voice-assistant、zed、antigravity、antigravity-cli。
+这些端不应强行造技能目录——它们的载体是 CONVENTIONS.md、插件体系或自研协议。
+
 
 ### 4.3 MCP：不能复用 skill 的形状
 
