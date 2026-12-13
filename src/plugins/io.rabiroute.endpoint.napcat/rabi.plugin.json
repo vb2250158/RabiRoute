@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "io.rabiroute.endpoint.napcat",
-  "version": "0.1.40",
+  "version": "0.1.41",
   "entries": {
     "manager": {
       "execution": "in_process",
@@ -30,3 +30,4 @@
   "description": "连接 QQ 群聊和私聊",
   "icon": "mdi-qqchat"
 }
+

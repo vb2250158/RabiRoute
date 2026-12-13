@@ -1,6 +1,6 @@
 {
   "name": "io.rabiroute.endpoint.napcat",
-  "version": "0.1.40",
+  "version": "0.1.41",
   "type": "module",
   "license": "MIT",
   "files": [
@@ -40,3 +40,4 @@
     "yauzl": "3.4.0"
   }
 }
+
