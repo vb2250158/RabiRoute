@@ -45,6 +45,48 @@ test("the local computer directory returns without querying peer Managers", { ti
   assert.equal(instances.find((item: { local: boolean }) => item.local)?.version, "0.4.34");
 });
 
+test('authenticated node presence is ephemeral in both instance and computer reads', { timeout: 15000 }, async t => {
+  const f = await fixture(t);
+  const agent = { agentId: 'worker-a', provider: 'codex-desktop' };
+  const other = { agentId: 'worker-b', provider: 'dsh' };
+  const send = async (frame: Record<string, unknown>) => {
+    const pong = once(f.socket, 'pong');
+    f.socket.send(JSON.stringify({ type: 'agentCatalog', ...frame }));
+    f.socket.ping();
+    await pong;
+  };
+  const readNode = async (route: 'instances' | 'computers') => {
+    const url = route === 'instances' ? '/api/lan-agent/instances' : '/api/computers?scope=local';
+    const response = await fetch(f.base + url, { headers: f.auth });
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    const rows = route === 'instances' ? body.instances : body.data.computers;
+    const node = rows.find((row: { instanceId: string }) => row.instanceId === f.worker.nodeId);
+    assert.ok(node);
+    return node;
+  };
+  await send({ agents: [{ ...agent, workspace: 'fixture-workspace' }, other] });
+  assert.equal((await readNode('instances')).agentPresence, undefined);
+  const evidence = { version: 1, verified: [agent] };
+  await send({ presenceOnly: true, agentPresence: { version: 1, verified: [
+    { ...agent, sessionId: 'discard', workspace: 'discard' }, { ...other, provider: 'codex-desktop' }
+  ] } });
+  for (const route of ['instances', 'computers'] as const) {
+    const node = await readNode(route);
+    assert.deepEqual(node.agentPresence, evidence);
+    assert.equal(node.agents[0].workspace, 'fixture-workspace');
+    assert.equal(node.agents.length, 2);
+  }
+  // A stored catalog survives credential replacement; its live proof must not.
+  f.authority.enroll(f.authority.issueBootstrapTicket().ticket, f.worker.nodeId, randomBytes(32).toString('base64url'));
+  for (const route of ['instances', 'computers'] as const) {
+    const node = await readNode(route);
+    assert.equal(node.agentPresence, undefined);
+    assert.equal(node.agents[0].agentId, agent.agentId);
+  }
+  assert.deepEqual(f.calls, []);
+});
+
 test("computer handoff returns one exact target under the existing directory authorization", { timeout: 10000 }, async t => {
   const instanceId = "worker #1";
   const ownerDeviceId = "remote-owner";

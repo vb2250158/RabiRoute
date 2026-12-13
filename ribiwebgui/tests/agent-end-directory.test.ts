@@ -36,6 +36,31 @@ test('live node evidence must match a configured ID and provider within the same
   assert.equal(agentEndForBinding(data.instances[0], { instanceId: 'runner', agentId: 'second' }, 'codex')?.agentId, 'second');
 });
 
+test('same node ID under different peer owners cannot lend its proof to cached or disabled copies', async () => {
+  const endpoint = agent('worker-a', 'codex-desktop');
+  const node = computer({ kind: 'node', instanceId: 'runner', agents: [endpoint], enabled: true,
+    agentPresence: { version: 1, verified: [{ agentId: endpoint.agentId, provider: endpoint.provider }] } });
+  const computers = [
+    { ...node, ownerDeviceId: 'live' },
+    { ...node, ownerDeviceId: 'unverified', agentPresence: undefined },
+    { ...node, ownerDeviceId: 'cached', status: 'unknown' },
+    { ...node, ownerDeviceId: 'offline', connected: false, status: 'offline' },
+    { ...node, ownerDeviceId: 'disabled', enabled: false }
+  ];
+  const request = fixture({
+    '/api/computers': { code: 0, data: { computers } }, '/api/lan-agent/instances': { code: 0, instances: [] },
+    '/api/agent-adapters/catalog': catalog([]), '/api/agent-adapters/setup': setup()
+  });
+  const calls: string[] = [];
+  const result = await readAgentEndDirectory((url, init) => { calls.push(String(url)); return request(url, init); }, {});
+  assert.equal(result.instances.length, computers.length);
+  assert.deepEqual(result.instances.flatMap(machine => machine.agents.filter(item => item.bindable)
+    .map(item => agentEndSelectionKey(machine, item))), ['peer:live:runner:worker-a']);
+  const binding = { instanceId: 'runner', ownerDeviceId: 'cached', agentId: 'worker-a' };
+  assert.ok(result.instances.every(machine => !agentEndForBinding(machine, binding, 'codex')));
+  assert.equal(calls.some(path => path.includes('/peer/http/')), false);
+});
+
 test('lists exact node identities and offline computers without duplicating role bindings as host Agent ends', async () => {
   const local = computer({ local: true, instanceId: 'host-local', name: 'Local PC' });
   const peer = computer({ ownerDeviceId: 'peer', instanceId: 'host-peer', agents: [
