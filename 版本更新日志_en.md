@@ -10,6 +10,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - The desktop profile now selects the current versions of the Speech, Performance, Message Connectors, Diagnostics, Agent usage, Desktop and Xiaomi Home plugins, fixing the version mismatch during the build.
 
+- RabiLink Mobile (Android 0.3.121-dev) restores the light theme on the voice assistant page, which follows the system light and dark setting.
+
 ## 0.15.225 - 2026-12-13
 
 - RabiLink Relay can verify the selected device ID and instance GUID when a phone opens a Web session, and rejects a changed target.
