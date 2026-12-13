@@ -18,6 +18,8 @@
 6. Desktop 播放实现：`RabiRoute/desktop/tray-task-window/rabiroute_tray/`。
 7. 已安装资源包或缓存：从当前本地安装及 Manager 运行时 DTO 解析。这是部署副本，不是源资源的权威来源。
 
+当前实现由一个素材库承载角色的全部动画：素材在 `RabiRoute/data/roles/<personaId>/desktop-pet/animations/`，同级的 `desktop-pet/animations.json` 描述每个动作、随机池、任务阶段和陪伴方式。上面的 `packs/<packId>/pet-pack.json` 是旧动作包目录，只在合并进素材库时读取，不修改也不删除。写新素材以 `animations.json` 为准：`animations.<id>.source` 相对素材目录，`rules.daily`、`rules.work`、`rules.modes` 描述怎么播放。
+
 “Rabi 里实装的”意味着先查询角色桌宠绑定，再在 Manager 的运行时资源包索引中匹配该 `packId`。最新的源目录不能证明哪个包正在启用。
 
 角色 README 中的“当前资源包”段落属于可能滞后于部署的维护文档。如果它与 Manager 绑定或运行时 DTO 冲突，应报告不一致，并以 Manager 回答当前状态；不得悄悄改写历史，也不能认定 README 是当前状态的权威来源。
@@ -62,7 +64,7 @@
 - 交互手势与随机待机手势通常单次播放：`loop: false`、`next: "idle"`。
 - 回到静止状态的单次手势，应从已验收的待机基准开始，并回到同一基准结束。
 - 真正的状态过渡可以采用不同的尾帧，但必须是已验收的目标状态基准帧。
-- 新增随机待机动作时，将其状态 ID 向 `idleBehavior.randomStates` 插入一次；保留既有条目及顺序，避免重复，并保留间隔、睡眠阈值和睡眠状态，除非明确要求修改。
+- 新增随机待机动作时，将其状态 ID 向 `rules.daily.random.animations` 插入一次（旧动作包写作 `idleBehavior.randomStates`）；保留既有条目及顺序，避免重复，并保留间隔、睡眠阈值和睡眠状态，除非明确要求修改。
 - 随机待机播放不重新定义点击行为、工作状态映射、唤醒规则或长时间待机后的入睡时机。
 
 手部靠近脸部时，应明确掌心朝向、目标区域、必须保持无遮挡的特征、手指／手腕的一致性、手势峰值、停留与恢复过程。

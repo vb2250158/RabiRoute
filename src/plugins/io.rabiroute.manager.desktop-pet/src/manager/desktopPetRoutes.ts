@@ -10,6 +10,20 @@ import type { ApiOperationResult } from "@rabiroute/host-api/manager/apiOperatio
 import path from "node:path";
 import { copyDesktopPetPackDirectoryAsync, importDesktopPetPack } from "./desktopPetPackImport.js";
 import {
+  desktopPetLibraryExists,
+  importDesktopPetLibrary,
+  migrateDesktopPetLibrary,
+  projectDesktopPetLibraryBinding,
+  readDesktopPetLibraryAsset,
+  readDesktopPetLibraryPack,
+  readDesktopPetLibrarySnapshot,
+  writeDesktopPetLibrary,
+  type DesktopPetLibraryCommit,
+  type DesktopPetLibraryConfig,
+  type DesktopPetLibraryPackSummary,
+  type DesktopPetLibrarySnapshot
+} from "./desktopPetLibrary.js";
+import {
   DEFAULT_DESKTOP_PET_BINDING,
   normalizeDesktopPetBinding,
   type DesktopPetBinding,
@@ -283,6 +297,16 @@ export function listDesktopPetPacks(
 ): DesktopPetPackCatalog {
   const roleId = sanitizeRoleId(roleIdInput);
   if (!roleId) throw new Error("Invalid role id.");
+  const library = readDesktopPetLibraryPack(roleId, roleDir);
+  // A role library replaces the legacy catalog in every scope; it never falls back to old packs.
+  if (library.exists) {
+    const pack = library.pack;
+    return {
+      personaId: roleId,
+      packs: pack && (!options.packId || options.packId === pack.id) ? [pack] : [],
+      diagnostics: library.diagnostics.map(message => ({ packId: "library", message }))
+    };
+  }
   const packs: DesktopPetPackPresentation[] = [];
   const diagnostics: DesktopPetPackCatalog["diagnostics"] = [];
   const seenPackIds = new Set<string>();
@@ -384,6 +408,10 @@ function isTransientAssetReadError(error: unknown): boolean {
 }
 
 
+function libraryPackVersionRank(packId: string): number {
+  const match = /-v(\d+)$/i.exec(packId);
+  return match ? Number(match[1]) : -1;
+}
 export type DesktopPetCatalogReader = (roleId: string, roleDir: string, cacheRoot: string, options: DesktopPetPackCatalogOptions, timeoutMs: number) => Promise<DesktopPetPackCatalog>;
 export type DesktopPetOwnerScope = Readonly<{ roleId: string; roleDir: string }>;
 export type DesktopPetOwnerContext = {
@@ -529,6 +557,7 @@ export class DesktopPetOwner {
     return readAsset(scope.roleDir, scope.roleId, packId, relativePath, this.cacheRoot);
   }
   async cache(scope: DesktopPetOwnerScope, packId: string): Promise<ApiOperationResult> {
+    if (desktopPetLibraryExists(scope.roleDir)) throw Object.assign(new Error("This role uses the animation library, so the legacy pack cache is closed."), { status: 409 });
     packId = safePackId(packId); if (!packId) throw new Error("Invalid role or pack id.");
     const source = await this.queryCatalog(scope.roleId, scope.roleDir, this.cacheRoot, { packId }, 120_000);
     if (!source.packs.some(pack => pack.id === packId)) throw new Error("Desktop pet pack is not available from the shared role source.");
@@ -539,6 +568,7 @@ export class DesktopPetOwner {
     return { status: 201, body: { code: 0, data: { personaId: scope.roleId, pack } } };
   }
   async import(scope: DesktopPetOwnerScope, payload: Buffer, fileName: string, contentType: string, options: { packId?: string; state?: string; name?: string }): Promise<ApiOperationResult> {
+    if (desktopPetLibraryExists(scope.roleDir)) throw Object.assign(new Error("This role uses the animation library; import its animations through the library instead."), { status: 409 });
     if (!payload.length) throw new Error("Desktop pet import is empty.");
     const packId = importDesktopPetPack(scope.roleId, scope.roleDir, fileName, contentType, payload, options);
     await syncImportedPackToRuntimeCache(scope.roleId, scope.roleDir, packId, this.cacheRoot);
@@ -578,6 +608,91 @@ export class DesktopPetOwner {
 
     this.context.publishEvent?.("desktop_pet_catalog_changed", { personaId: scope.roleId, packId: pack.id });
     return { status: 201, body: { code: 0, data: { personaId: scope.roleId, pack } } };
+  }
+  private librarySnapshot(scope: DesktopPetOwnerScope): DesktopPetLibrarySnapshot {
+    return readDesktopPetLibrarySnapshot(scope.roleId, scope.roleDir, () => []);
+  }
+  /** Before migration only legacy packs exist; list them in the read worker instead of the request thread. */
+  private async librarySnapshotFromCatalog(scope: DesktopPetOwnerScope): Promise<DesktopPetLibrarySnapshot> {
+    let catalog: DesktopPetPackCatalog;
+    try {
+      catalog = await this.queryCatalog(scope.roleId, scope.roleDir, this.cacheRoot, { includeSharedSource: true }, 120_000);
+    } catch (error) {
+      throw Object.assign(new Error(error instanceof Error ? error.message : String(error)), { status: 503 });
+    }
+    const packs: DesktopPetLibraryPackSummary[] = catalog.packs
+      .map(pack => ({ id: pack.id, name: pack.name, states: Object.keys(pack.states).length }))
+      .sort((left, right) => naturalCompare(left.id, right.id));
+    return readDesktopPetLibrarySnapshot(scope.roleId, scope.roleDir, () => packs);
+  }
+  /** Project the config into the binding; a failure restores the config so the role keeps resolving its old pack. */
+  private libraryCommit(scope: DesktopPetOwnerScope, commit: DesktopPetLibraryCommit): DesktopPetBinding {
+    let binding: DesktopPetBinding;
+    try {
+      binding = this.applyLibraryBinding(scope, commit.config);
+    } catch (error) {
+      commit.rollback();
+      throw error;
+    }
+    this.publishLibrary(scope);
+    return binding;
+  }
+  private applyLibraryBinding(scope: DesktopPetOwnerScope, config: DesktopPetLibraryConfig): DesktopPetBinding {
+    const settings = this.context.settings!;
+    const latest = settings.read();
+    const projected = projectDesktopPetLibraryBinding(scope.roleId, config, latest.pets[scope.roleId] ?? DEFAULT_DESKTOP_PET_BINDING);
+    return settings.write({ ...latest, pets: { ...latest.pets, [scope.roleId]: projected } }).pets[scope.roleId]!;
+  }
+  private publishLibrary(scope: DesktopPetOwnerScope): void {
+    this.context.publishEvent?.("desktop_settings_changed", { scope: "desktop-pet", personaId: scope.roleId });
+    this.context.publishEvent?.("desktop_pet_catalog_changed", { personaId: scope.roleId, packId: "library" });
+  }
+  private librarySettings(): ApiOperationResult | undefined {
+    return this.context.settings ? undefined : { status: 503, body: { code: -1, message: "Desktop pet settings are unavailable." } };
+  }
+  async libraryRead(scope: DesktopPetOwnerScope): Promise<ApiOperationResult> {
+    const data = desktopPetLibraryExists(scope.roleDir) ? this.librarySnapshot(scope) : await this.librarySnapshotFromCatalog(scope);
+    return { status: 200, headers: { "cache-control": "no-store" }, body: { code: 0, data } };
+  }
+  libraryWrite(scope: DesktopPetOwnerScope, value: unknown): ApiOperationResult {
+    const unavailable = this.librarySettings();
+    if (unavailable) return unavailable;
+    const row = objectValue(value);
+    const binding = this.libraryCommit(scope, writeDesktopPetLibrary(scope.roleId, scope.roleDir, row.revision, row.config));
+    return { status: 200, body: { code: 0, data: { ...this.librarySnapshot(scope), binding } } };
+  }
+  libraryImport(
+    scope: DesktopPetOwnerScope, payload: Buffer, fileName: string, contentType: string, options: { state?: string; name?: string }
+  ): ApiOperationResult {
+    const unavailable = this.librarySettings();
+    if (unavailable) return unavailable;
+    const binding = this.libraryCommit(scope, importDesktopPetLibrary({ roleId: scope.roleId, roleDir: scope.roleDir, fileName, contentType, payload, options }));
+    return { status: 201, body: { code: 0, data: { ...this.librarySnapshot(scope), binding } } };
+  }
+  libraryMigrate(scope: DesktopPetOwnerScope, value: unknown): ApiOperationResult {
+    const unavailable = this.librarySettings();
+    if (unavailable) return unavailable;
+    if (desktopPetLibraryExists(scope.roleDir)) throw Object.assign(new Error("This role already has an animation library."), { status: 409 });
+    const binding = readBinding(this.context.settings!, scope.roleId);
+    const packs = listDesktopPetPacks(scope.roleId, scope.roleDir, this.cacheRoot, { includeSharedSource: true }).packs;
+    const requested = typeof objectValue(value).packId === "string" ? String(objectValue(value).packId).trim() : "";
+    let pack = requested ? packs.find(item => item.id === requested) : undefined;
+    if (requested && !pack) throw new Error("The requested desktop pet pack is not runnable for this role.");
+    if (!pack && binding.packId) pack = packs.find(item => item.id === binding.packId);
+    if (!pack) {
+      const ranked = [...packs].sort((left, right) => libraryPackVersionRank(left.id) - libraryPackVersionRank(right.id) || naturalCompare(left.id, right.id));
+      pack = ranked[ranked.length - 1];
+    }
+    if (!pack) throw new Error("This role has no runnable desktop pet pack to migrate.");
+    const cachedPackDir = path.resolve(this.cacheRoot, scope.roleId, "desktop-pet", "packs", pack.id);
+    const sourcePackDir = path.resolve(scope.roleDir, "desktop-pet", "packs", pack.id);
+    const packDir = fs.existsSync(path.join(cachedPackDir, "pet-pack.json")) ? cachedPackDir : sourcePackDir;
+    if (!fs.existsSync(path.join(packDir, "pet-pack.json"))) throw new Error("The desktop pet pack source is unavailable.");
+    const projected = this.libraryCommit(scope, migrateDesktopPetLibrary({ roleId: scope.roleId, roleDir: scope.roleDir, packDir, pack, binding }));
+    return { status: 201, body: { code: 0, data: { ...this.librarySnapshot(scope), binding: projected } } };
+  }
+  async libraryAsset(scope: DesktopPetOwnerScope, assetPath: string): Promise<ApiOperationResult> {
+    return readDesktopPetLibraryAsset(scope.roleDir, assetPath);
   }
   failure(error: unknown, status = 400, asset = false): ApiOperationResult {
     const transient = asset && isTransientAssetReadError(error);

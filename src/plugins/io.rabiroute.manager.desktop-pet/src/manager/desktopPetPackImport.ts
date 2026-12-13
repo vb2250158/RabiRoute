@@ -195,6 +195,32 @@ function entryPayload(buffer: Buffer, entry: ZipEntry): Buffer {
   return payload;
 }
 
+export type DesktopPetArchiveEntry = {
+  name: string;
+  directory: boolean;
+  /** Decompress only this entry, on demand; the reader never materializes every payload. */
+  read(): Buffer;
+};
+
+/**
+ * Read validated entry metadata for callers that build their own destination tree.
+ * Entry-count, expanded-size, traversal, absolute-path, symlink, encryption, compression-method
+ * and duplicate-name checks stay in one place; each payload decompresses only when the caller
+ * reads it, so one request never holds the whole 256 MiB expansion in memory.
+ */
+export function readDesktopPetArchiveEntries(payload: Buffer): DesktopPetArchiveEntry[] {
+  const entries = zipEntries(payload);
+  const names = new Set<string>();
+  for (const entry of entries) {
+    if (names.has(entry.name)) throw new Error("Desktop pet ZIP contains duplicate entries: " + entry.name);
+    names.add(entry.name);
+  }
+  return entries.map(entry => ({
+    name: entry.name,
+    directory: entry.directory,
+    read: () => (entry.directory ? Buffer.alloc(0) : entryPayload(payload, entry))
+  }));
+}
 function manifestFrom(buffer: Buffer): Record<string, unknown> {
   const value = JSON.parse(buffer.toString("utf8").replace(/^\uFEFF/, ""));
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("pet-pack.json must be an object.");

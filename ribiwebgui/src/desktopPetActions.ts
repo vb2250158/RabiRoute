@@ -30,6 +30,32 @@ const actionLabels: Record<string, string> = {
   "idle-cover-mouth": "捂嘴",
   "idle-look-around": "环顾四周",
   "idle-stretch": "伸懒腰",
+  "idle-ear-listen": "竖耳听",
+  "idle-tail-peek": "尾巴探头",
+  "idle-yawn": "打哈欠",
+  "idle-doze-jolt": "打盹惊醒",
+  "idle-coat-tidy": "整理衣领",
+  "idle-bell-check": "看看铃铛",
+  "idle-paw-wash": "舔爪洗脸",
+  "idle-tiptoe-peek": "踮脚偷看",
+  "idle-hum": "哼歌",
+  "idle-courtesy": "行礼",
+  "idle-shy-grin": "害羞一笑",
+  "idle-sleeve-dust": "掸袖口",
+  "idle-magic-spark": "魔法火花",
+  "idle-cookie": "吃饼干",
+  "idle-paw-hop": "爪爪跳",
+  "idle-paw-heart": "比心",
+  "idle-cat-dance": "猫步舞",
+  "idle-peek-cuffs": "偷看袖口",
+  "idle-joy-stomp": "开心跺脚",
+  "idle-tail-twirl": "转尾巴",
+  "idle-big-cheer": "大声欢呼",
+  "idle-sneeze": "打喷嚏",
+  "idle-heart-glow": "爱心发光",
+  "idle-butterfly-pounce": "扑蝴蝶",
+  "idle-surprise-shimmy": "惊喜扭扭",
+  "idle-curtsy-flourish": "屈膝礼",
 
   "companion-watch": "陪你看视频",
   "companion-play": "陪你玩游戏",
@@ -73,6 +99,7 @@ const defaultClick = ["attention", "idle-wave", "idle-pout", "idle-cover-mouth"]
 const movementActions = new Set(["move", "run", "teleport-out", "teleport-in"]);
 const actionName = (id: string) => Object.hasOwn(actionLabels, id) ? actionLabels[id] : id;
 export const desktopPetModeName = (id: string) => Object.hasOwn(modeNames, id) ? modeNames[id] : id;
+export const desktopPetActionLabel = actionName;
 
 export function desktopPetWorkRows(pack: DesktopPetPackSummary, binding?: DesktopPetBinding) {
   return DESKTOP_PET_WORK_PHASES.map(phase => {
