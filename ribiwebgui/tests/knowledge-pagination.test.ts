@@ -173,6 +173,7 @@ test("knowledge page requests bounded plan pages and progressively renders plans
   const page = fs.readFileSync(path.join(root, "../src/plugins/io.rabiroute.manager.persona/web/pages/RoleKnowledgePage.vue"), "utf8");
   const client = fs.readFileSync(path.join(root, "src", "roleKnowledgeClient.ts"), "utf8");
   const styles = fs.readFileSync(path.join(root, "src", "styles.css"), "utf8");
+  const motion = fs.readFileSync(path.join(root, "src", "motion.css"), "utf8");
   const controlPlaneRoutes = fs.readFileSync(path.join(root, "..", "src", "manager", "controlPlaneRoutes.ts"), "utf8");
 
   assert.match(client, /ROLE_PLAN_PAGE_SIZE = 8/);
@@ -315,6 +316,7 @@ test("knowledge page requests bounded plan pages and progressively renders plans
   assert.match(page, /openPlanAgent\(plan, agentRole\)/);
   assert.match(styles, /knowledge-plan-directory-marquee var\(--directory-marquee-duration\) linear/);
   assert.match(styles, /knowledge-plan-agent-spin \.9s linear infinite/);
-  assert.match(styles, /prefers-reduced-motion: reduce[\s\S]*?knowledge-plan-agent-working-icon[\s\S]*?animation: none/);
+  assert.match(styles, /\.knowledge-plan-agent-working-icon\s*\{[\s\S]*?animation:\s*knowledge-plan-agent-spin/);
+  assert.match(motion, /prefers-reduced-motion: reduce[\s\S]*?animation-duration:\s*\.01ms[\s\S]*?animation-iteration-count:\s*1/);
   assert.match(styles, /\.knowledge-plan-agent-row\s*\{[\s\S]*?min-width:\s*0;/);
 });
