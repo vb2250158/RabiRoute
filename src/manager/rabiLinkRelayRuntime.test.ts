@@ -94,6 +94,52 @@ function openRelayEvents(response: http.ServerResponse, extra = ""): void {
   if (extra) response.write(extra);
 }
 
+for (const condition of ["unsupported", "half-open"] as const) {
+  test(`old Relay ${condition} optional history invalidation does not delay Manager events`, { timeout: 8000 }, async t => {
+    const received: string[] = [];
+    let localSubscriptions = 0;
+    const local = http.createServer((request, response) => {
+      if (request.url === "/api/events") {
+        const extra = ++localSubscriptions === 1
+          ? 'event: persona_chat_history_changed\ndata: {"roleId":"fixture"}\n\nevent: gateway_status\ndata: {"phase":"after"}\n\n'
+          : "";
+        openRelayEvents(response, extra);
+      } else response.writeHead(404).end();
+    });
+    const localPort = await listen(local);
+    t.after(() => close(local));
+    const relay = http.createServer((request, response) => {
+      const route = new URL(request.url || "/", "http://fixture").pathname;
+      if (route === "/api/rabilink/events") { openRelayEvents(response); return; }
+      if (route === "/worker/webgui-requests" || route === "/worker/speech-requests") {
+        response.end('{"requests":[]}'); return;
+      }
+      if (route !== "/worker/webgui-events") { response.writeHead(404).end(); return; }
+      let raw = "";
+      request.on("data", part => { raw += part; });
+      request.on("end", () => {
+        const { eventType } = JSON.parse(raw);
+        received.push(eventType);
+        if (eventType === "persona_chat_history_invalidated") {
+          if (condition === "half-open") { response.writeHead(200).write("{"); return; }
+          response.writeHead(404).end("{}");
+        } else response.end("{}");
+      });
+    });
+    const relayPort = await listen(relay);
+    t.after(() => close(relay));
+    const runtime = new RabiLinkRelayRuntime({ relayWriteAttempts: 1, relayWriteTimeoutMs: 4000 });
+    t.after(() => runtime.stop());
+    await runtime.sync({ enabled: true, url: `http://127.0.0.1:${relayPort}`, token: randomUUID(),
+      deviceId: "fixture-pc", deviceGuid: "fixture-guid", deviceName: "Fixture", claimWaitMs: 0,
+      localWebguiUrl: `http://127.0.0.1:${localPort}`, localSpeechUrl: "" });
+    await waitForRelayRuntime(runtime, "independent primary history and next Manager event",
+      () => ["persona_chat_history_changed", "gateway_status", "persona_chat_history_invalidated"].every(event => received.includes(event)),
+      () => ({ received, localSubscriptions }), 1200);
+    assert.equal(localSubscriptions, 1);
+  });
+}
+
 for (const stalledOwner of ["local response", "Relay receipt"] as const) {
   test(`Relay can retire and reconnect while reading a stalled ${stalledOwner}`, async t => {
     let stalled!: http.ServerResponse;
@@ -691,6 +737,7 @@ test("global Relay runtime forwards media ranges and Manager SSE events without 
       response.write("event: gateway_status\ndata: {\"gatewayId\":\"route-a\",\"running\":true}\n\n");
       response.write("event: route_agent_activity_changed\ndata: {\"routeId\":\"route-a\",\"status\":\"working\"}\n\n");
       response.write("event: route_agent_activity_changed\ndata: {\"routeId\":\"route-a\",\"status\":\"idle\"}\n\n");
+      response.write("event: persona_chat_history_changed\ndata: {\"roleId\":\"private-role\",\"workerId\":\"wrong-worker\"}\n\n");
       return;
     }
     if (request.method === "GET" && request.url === "/api/roles/Rabi/plans/plan-a/attachments/video-a") {
@@ -711,6 +758,7 @@ test("global Relay runtime forwards media ranges and Manager SSE events without 
   let claimCount = 0;
   let eventPostCount = 0;
   const activityEvents: Record<string, unknown>[] = [];
+  const historyEvents = new Map<string, Record<string, unknown>>();
   const relayState: {
     finishedBody?: Record<string, unknown>;
     eventBody?: Record<string, unknown>;
@@ -757,6 +805,7 @@ test("global Relay runtime forwards media ranges and Manager SSE events without 
       request.on("end", () => {
         const event = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
         if (event.eventType === "gateway_status") relayState.eventBody = event;
+        else if (String(event.eventType).startsWith("persona_chat_history_")) historyEvents.set(String(event.eventType), event);
         else activityEvents.push(event);
         response.writeHead(202, { "content-type": "application/json" });
         response.end(JSON.stringify({ ok: true }));
@@ -785,7 +834,7 @@ test("global Relay runtime forwards media ranges and Manager SSE events without 
   await waitForRelayRuntime(
     runtime,
     "the ranged media completion and Manager event forward",
-    () => relayState.finishedBody !== undefined && relayState.eventBody !== undefined && activityEvents.length === 2,
+    () => relayState.finishedBody !== undefined && relayState.eventBody !== undefined && activityEvents.length === 2 && historyEvents.size === 2,
     () => ({
       relayReceiptReceived: relayState.finishedBody !== undefined,
       managerEventReceived: relayState.eventBody !== undefined
@@ -815,7 +864,23 @@ test("global Relay runtime forwards media ranges and Manager SSE events without 
     deviceId: "pc-range",
     deviceGuid: "guid-range"
   })));
-  assert.equal(eventPostCount, 3);
+  assert.deepEqual(historyEvents.get("persona_chat_history_changed"), {
+    streamPath: "/api/events",
+    eventType: "persona_chat_history_changed",
+    data: { roleId: "private-role", workerId: "wrong-worker" },
+    deliveryChannel: "manager",
+    deviceId: "pc-range",
+    deviceGuid: "guid-range"
+  });
+  assert.deepEqual(historyEvents.get("persona_chat_history_invalidated"), {
+    streamPath: "/api/events",
+    eventType: "persona_chat_history_invalidated",
+    data: { workerId: "pc-range", workerGuid: "guid-range" },
+    deliveryChannel: "connection",
+    deviceId: "pc-range",
+    deviceGuid: "guid-range"
+  });
+  assert.equal(eventPostCount, 5);
 });
 
 test("global Relay runtime hot-forwards supported SSE channels without finite-response self-proxy leaks", async (t) => {

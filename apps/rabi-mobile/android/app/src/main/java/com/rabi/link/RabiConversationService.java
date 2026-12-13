@@ -50,8 +50,10 @@ public final class RabiConversationService extends Service {
     static final String ACTION_COMPUTER_DIRECTORY_CHANGED = "com.rabi.link.computers.DIRECTORY_CHANGED";
     static final String ACTION_RELAY_EVENTS_READY = "com.rabi.link.relay.EVENTS_READY";
     static final String ACTION_ROUTE_AGENT_ACTIVITY_CHANGED = "com.rabi.link.conversation.AGENT_ACTIVITY_CHANGED";
+    static final String ACTION_PC_HISTORY_INVALIDATED = "com.rabi.link.history.INVALIDATED";
     static final String EXTRA_ACCOUNT_SCOPE = "accountScope";
     static final String EXTRA_ACTIVITY_WORKER_ID = "workerId";
+    static final String EXTRA_HISTORY_WORKER_GUID = "workerGuid";
     static final String EXTRA_ACTIVITY_ROUTE_ID = "wireRouteId";
     static final String EXTRA_AGENT_ACTIVITY = "agentActivity";
     private static volatile RabiConversationService currentInstance;
@@ -754,6 +756,12 @@ public final class RabiConversationService extends Service {
                         .putExtra(EXTRA_ACTIVITY_WORKER_ID, workerId)
                         .putExtra(EXTRA_ACTIVITY_ROUTE_ID, routeId)
                         .putExtra(EXTRA_AGENT_ACTIVITY, status));
+            }
+            @Override public void onPcHistoryInvalidated(String accountScope, String workerId, String workerGuid) {
+                sendBroadcast(new Intent(ACTION_PC_HISTORY_INVALIDATED).setPackage(getPackageName())
+                        .putExtra(EXTRA_ACCOUNT_SCOPE, accountScope)
+                        .putExtra(EXTRA_ACTIVITY_WORKER_ID, workerId)
+                        .putExtra(EXTRA_HISTORY_WORKER_GUID, workerGuid));
             }
             @Override public void onPersonaAvatarChanged(String roleId, String avatarVersion, String avatarUrl) {
                 String role = roleId == null ? "" : roleId.trim();

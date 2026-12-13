@@ -87,6 +87,7 @@ internal class RabiPcHistoryView(
         timeline = false
         if (channel?.source == Source.CAPTURE) reset(null, read = false)
         render()
+        refreshVisibleLedger()
         return true
     }
 
@@ -212,6 +213,23 @@ internal class RabiPcHistoryView(
     init {
         render()
         refreshDirectory()
+    }
+
+    private fun ledgerVisible() = !closed && !timeline && root.isShown &&
+        root.windowVisibility == View.VISIBLE && !conversationHistory.isReading
+
+    fun refreshVisibleLedger(invalidated: Boolean = false) {
+        if (ledgerVisible() && RabiLinkRelaySettings.load(activity) == connection) {
+            conversationHistory.refreshLedgerCatalog(invalidated)
+        }
+    }
+
+    fun refreshForHistoryInvalidation(event: RabiPcHistory.CatalogInvalidation) {
+        if (!ledgerVisible()) return
+        val relay = RabiLinkRelaySettings.load(activity)
+        if (relay == connection && event.matches(true, AiuiGlassesClient.accountScope(relay), computer)) {
+            conversationHistory.refreshLedgerCatalog(invalidated = true)
+        }
     }
 
     private fun refreshDirectory() {

@@ -81,6 +81,7 @@ public final class RabiGlassPcBackend {
         default void onComputerDirectoryChanged() {}
         default void onRelayEventsReady(String accountScope) {}
         default void onRouteAgentActivityChanged(String accountScope, String workerId, String routeId, String status) {}
+        default void onPcHistoryInvalidated(String accountScope, String workerId, String workerGuid) {}
         void onError(String message);
         /** Local capture cannot be durably accepted. Owner must stop hardware; never emitted for network failures. */
         default void onCaptureBlocked(String reason) { }
@@ -1678,6 +1679,15 @@ public final class RabiGlassPcBackend {
                                         JSONObject data = new JSONObject(eventData.toString());
                                         listener.onRouteAgentActivityChanged(eventScope, data.optString("workerId", ""),
                                                 data.optString("routeId", ""), data.optString("status", ""));
+                                    } catch (org.json.JSONException ignored) { }
+                                }
+                                if ("persona_chat_history_invalidated".equals(event)) {
+                                    try {
+                                        JSONObject data = new JSONObject(eventData.toString());
+                                        Object workerId = data.opt("workerId"), workerGuid = data.opt("workerGuid");
+                                        if (workerId instanceof String && workerGuid instanceof String) {
+                                            listener.onPcHistoryInvalidated(eventScope, (String) workerId, (String) workerGuid);
+                                        }
                                     } catch (org.json.JSONException ignored) { }
                                 }
                             }

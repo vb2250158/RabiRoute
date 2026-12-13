@@ -241,8 +241,10 @@ async function publishWebguiEvent(
   options: Required<Pick<RabiLinkRelayRuntimeOptions, "relayWriteAttempts" | "relayWriteTimeoutMs">>,
   signal: AbortSignal
 ): Promise<void> {
-  const connectionEvent = eventType === "persona_avatar_changed" || eventType === "route_agent_activity_changed";
-  const payload = eventType === "route_agent_activity_changed" ? { ...data, workerId: config.deviceId } : data;
+  const historyInvalidation = eventType === "persona_chat_history_invalidated";
+  const connectionEvent = historyInvalidation || eventType === "persona_avatar_changed" || eventType === "route_agent_activity_changed";
+  const payload = historyInvalidation ? { workerId: config.deviceId, workerGuid: config.deviceGuid }
+    : eventType === "route_agent_activity_changed" ? { ...data, workerId: config.deviceId } : data;
   await relayJsonReliably(config, "/worker/webgui-events", {
     method: "POST",
     headers: relayHeaders(config, true),
@@ -328,27 +330,52 @@ async function forwardLocalWebguiEvents(
   onUnavailable: () => void
 ): Promise<void> {
   let failures = 0;
-  while (!signal.aborted) {
-    try {
-      await consumeLocalWebguiEvents(
-        config,
-        streamPath,
-        signal,
-        async (eventType, data) => {
-          if (eventType === "ready") failures = 0;
-          await onOwnerEvent(eventType, data);
-          if (eventType !== "ready" && !signal.aborted) await publishWebguiEvent(config, streamPath, eventType, data, options, signal);
-        }
-      );
-      if (!signal.aborted) throw new Error("Local Manager event stream closed.");
-    } catch (error) {
-      if (signal.aborted || abortError(error)) return;
-      onUnavailable();
-      failures += 1;
-      await delay(Math.min(options.channelRetryDelayMs * failures, MAX_CHANNEL_RETRY_DELAY_MS), signal);
-      continue;
+  let pendingHistoryInvalidation = false;
+  let historyFlight: Promise<void> | undefined;
+  const enqueueHistoryInvalidation = (): void => {
+    pendingHistoryInvalidation = true;
+    if (historyFlight || signal.aborted) return;
+    const flush = async (): Promise<void> => {
+      while (pendingHistoryInvalidation && !signal.aborted) {
+        pendingHistoryInvalidation = false;
+        // The hint carries no durable change. An unavailable connection channel cannot delay the Manager stream.
+        await publishWebguiEvent(config, streamPath, "persona_chat_history_invalidated", {}, {
+          ...options, relayWriteAttempts: 1
+        }, signal).catch(() => {});
+      }
+    };
+    historyFlight = flush().finally(() => {
+      historyFlight = undefined;
+      if (pendingHistoryInvalidation && !signal.aborted) enqueueHistoryInvalidation();
+    });
+  };
+  try {
+    while (!signal.aborted) {
+      try {
+        await consumeLocalWebguiEvents(
+          config,
+          streamPath,
+          signal,
+          async (eventType, data) => {
+            if (eventType === "ready") failures = 0;
+            await onOwnerEvent(eventType, data);
+            if (eventType === "ready" || signal.aborted) return;
+            await publishWebguiEvent(config, streamPath, eventType, data, options, signal);
+            if (streamPath === "/api/events" && eventType === "persona_chat_history_changed") enqueueHistoryInvalidation();
+          }
+        );
+        if (!signal.aborted) throw new Error("Local Manager event stream closed.");
+      } catch (error) {
+        if (signal.aborted || abortError(error)) return;
+        onUnavailable();
+        failures += 1;
+        await delay(Math.min(options.channelRetryDelayMs * failures, MAX_CHANNEL_RETRY_DELAY_MS), signal);
+        continue;
+      }
+      failures = 0;
     }
-    failures = 0;
+  } finally {
+    await historyFlight;
   }
 }
 

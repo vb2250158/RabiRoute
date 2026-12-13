@@ -177,12 +177,23 @@ class MainActivity : Activity() {
                 }
                 RabiConversationService.ACTION_RELAY_EVENTS_READY -> {
                     val relay = RabiLinkRelaySettings.load(this@MainActivity)
-                    if (screen == Screen.CHAT && relay.configured &&
+                    if ((screen == Screen.CHAT || screen == Screen.HISTORY) && relay.configured &&
                         intent.getStringExtra(RabiConversationService.EXTRA_ACCOUNT_SCOPE) == AiuiGlassesClient.accountScope(relay)) {
-                        loadChatAgentActivity(refresh = true)
+                        when (screen) {
+                            Screen.CHAT -> loadChatAgentActivity(refresh = true)
+                            Screen.HISTORY -> pcHistory?.refreshVisibleLedger(invalidated = true)
+                            else -> Unit
+                        }
                     }
                 }
                 RabiConversationService.ACTION_ROUTE_AGENT_ACTIVITY_CHANGED -> updateChatAgentActivity(intent)
+                RabiConversationService.ACTION_PC_HISTORY_INVALIDATED -> {
+                    if (screen == Screen.HISTORY) pcHistory?.refreshForHistoryInvalidation(RabiPcHistory.CatalogInvalidation(
+                        intent.getStringExtra(RabiConversationService.EXTRA_ACCOUNT_SCOPE).orEmpty(),
+                        intent.getStringExtra(RabiConversationService.EXTRA_ACTIVITY_WORKER_ID).orEmpty(),
+                        intent.getStringExtra(RabiConversationService.EXTRA_HISTORY_WORKER_GUID).orEmpty(),
+                    ))
+                }
                 RabiPersonaAvatarEvents.ACTION_CHANGED ->
                     refreshPersonaAvatar(intent.getStringExtra(RabiPersonaAvatarEvents.EXTRA_ROLE_ID).orEmpty())
                 Intent.ACTION_DATE_CHANGED, Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED ->
@@ -663,6 +674,9 @@ class MainActivity : Activity() {
         if (openList) history.openMessageHistory()
         (history.root.parent as? android.view.ViewGroup)?.removeView(history.root)
         setContentView(history.root)
+        history.root.post {
+            if (screen == Screen.HISTORY && pcHistory === history) history.refreshVisibleLedger()
+        }
     }
 
     private fun showConversationList() {
@@ -1803,6 +1817,7 @@ class MainActivity : Activity() {
         registerRuntime()
         if (screen == Screen.CONVERSATIONS || screen == Screen.CHAT) loadRouteTargets()
         if (screen == Screen.CHAT) loadChatAgentActivity(refresh = true)
+        if (screen == Screen.HISTORY) pcHistory?.refreshVisibleLedger()
     }
 
     private fun registerRuntime() {
@@ -1818,6 +1833,7 @@ class MainActivity : Activity() {
                     addAction(RabiConversationService.ACTION_COMPUTER_DIRECTORY_CHANGED)
                     addAction(RabiConversationService.ACTION_RELAY_EVENTS_READY)
                     addAction(RabiConversationService.ACTION_ROUTE_AGENT_ACTIVITY_CHANGED)
+                    addAction(RabiConversationService.ACTION_PC_HISTORY_INVALIDATED)
                     addAction(Intent.ACTION_DATE_CHANGED)
                     addAction(Intent.ACTION_TIME_CHANGED)
                     addAction(Intent.ACTION_TIMEZONE_CHANGED)

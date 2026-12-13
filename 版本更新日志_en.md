@@ -6,6 +6,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## 0.15.222 - 2026-12-13
+
+- Android refreshes the visible PC chat history for the matching account and device, coalescing multiple changes into a single follow-up read. Manager continues to forward its existing events if an older Relay rejects the history notice or leaves its response open.
+
 ## 0.15.221 - 2026-12-13
 
 - Route Control (`io.rabiroute.manager.route-control` 0.1.33) resumes phone screen notifications for the original device. Relay replays only the latest changed notice, and the web client reads the current status after receiving it.

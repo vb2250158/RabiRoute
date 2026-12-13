@@ -64,6 +64,7 @@ internal class RabiPcConversationHistoryView(
     @Volatile private var detailTicket = 0
     private var relatedTicket = 0
     private var catalogLoading = false
+    private var ledgerRefreshPending = false
     private var messagesLoading = false
     private var relatedLoading = false
     private var catalogError = ""
@@ -171,7 +172,7 @@ internal class RabiPcConversationHistoryView(
     }
 
     fun updateScope(target: RabiLinkPc?, persona: String?, catalog: List<Channel>, notice: String) {
-        val scopeChanged = computer?.id != target?.id || roleId != persona
+        val scopeChanged = computer?.id != target?.id || computer?.guid != target?.guid || roleId != persona
         computer = target
         roleId = persona
         scopeNotice = notice
@@ -189,14 +190,20 @@ internal class RabiPcConversationHistoryView(
         } else renderListState()
     }
 
+    fun refreshLedgerCatalog(invalidated: Boolean = false) {
+        if (roleId == null || !root.isShown || root.windowVisibility != View.VISIBLE || isReading || channel.source != Source.CHAT || isSessions) return
+        if (catalogLoading) {
+            if (invalidated) ledgerRefreshPending = true
+        } else loadCatalog()
+    }
+
     fun back(): Boolean {
         if (parents.isNotEmpty()) {
             choose(parents.removeLast())
             return true
         }
         if (selected == null || wide) return false
-        clearDetail()
-        renderBody()
+        returnToList()
         return true
     }
 
@@ -205,6 +212,7 @@ internal class RabiPcConversationHistoryView(
         parents.clear()
         clearDetail()
         renderBody()
+        refreshLedgerCatalog()
     }
 
     private fun renderTabs() {
@@ -391,6 +399,7 @@ internal class RabiPcConversationHistoryView(
         main.removeCallbacks(searchLater)
         catalogTicket++
         catalogLoading = false
+        ledgerRefreshPending = false
         catalogError = ""
         catalogCursor = null
         query = ""
@@ -453,6 +462,10 @@ internal class RabiPcConversationHistoryView(
                 } else "会话读取失败，点刷新重试"
             }
             renderListState()
+            if (ledgerRefreshPending) {
+                ledgerRefreshPending = false
+                if (result.exceptionOrNull() !is RabiPcHistory.AccessDenied) refreshLedgerCatalog()
+            }
         }
     }
 
