@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { isAgentDeliveryMode, type AgentDeliveryMode } from "../shared/agentDeliveryTarget.js";
+import { agentDeliverySupport, agentDeliveryFields, agentDeliveryFieldOwner } from "../shared/agentDeliverySupport.js";
 import type { AgentThreadRequest, AgentThreadRequestOptions } from "../agentThreads.js";
 import type { CodexDesktopReasoningEffort } from "../agentAdapters/codexContracts.js";
 import type { CodexTurnSandbox } from "../agentAdapters/codexContracts.js";
@@ -90,25 +91,46 @@ export function endpointExecutionOptionsHash(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(normalizeEndpointExecutionOptions(value))).digest("hex");
 }
 
+/**
+ * 把投递方式决议成本次请求要用的端方字段。
+ *
+ * 这里**不认任何具体端名**：谁支持 insert / queue、写哪个字段、未指定时用什么兜底，
+ * 全部由各端在启动时通过 `registerAgentDeliverySupport` 登记（见 shared/agentDeliverySupport.ts）。
+ * 新增一个端支持选择投递方式时，只改它自己的 manifest 与注册，不需要回来改这个函数。
+ */
 export function resolveEndpointDeliveryModes(request: AgentThreadRequest, defaultDeliveryMode?: AgentDeliveryMode) {
   const explicit = request.deliveryMode;
   if (explicit !== undefined && !isAgentDeliveryMode(explicit)) throw new Error("Invalid deliveryMode. Use steer or queue.");
   if (explicit && (request.codexDeliveryMode || request.dshDeliveryMode || request.workbuddyDeliveryMode || request.minimaxCodeDeliveryMode)) {
     throw new Error("Use deliveryMode by itself or use the existing provider-specific mode.");
   }
-  const provider = request.agentAdapter;
-  if (explicit && provider !== "codex" && provider !== "dsh" && provider !== "workbuddy" && provider !== "minimaxCode") {
-    throw new Error("This Agent provider does not support selecting a delivery mode.");
-  }
+  const support = agentDeliverySupport(request.agentAdapter);
+  if (explicit && !support) throw new Error("This Agent provider does not support selecting a delivery mode.");
   const mode = explicit ?? defaultDeliveryMode;
-  const dshDeliveryMode = request.dshDeliveryMode ?? (provider === "dsh" ? mode : undefined);
-  const codexDeliveryMode = request.codexDeliveryMode ?? (provider === "codex" ? mode : undefined);
-  const workbuddyDeliveryMode = request.workbuddyDeliveryMode ?? (provider === "workbuddy" && mode === "steer" ? (explicit ? "steer" : "direct") : undefined);
-  // MiniMax Code can only join a running turn from the desktop process that owns it.
-  // An inherited default therefore becomes queue; only an explicit steer keeps that meaning.
-  const minimaxCodeDeliveryMode = request.minimaxCodeDeliveryMode
-    ?? (provider === "minimaxCode" ? (explicit === "steer" ? "steer" : "queue") : undefined);
-  return { codexDeliveryMode, dshDeliveryMode, workbuddyDeliveryMode, minimaxCodeDeliveryMode };
+  // 端方不支持的方式按「不提要求」处理（保持既有合同：WorkBuddy 收到 queue 时不下发该字段），
+  // 汇报与拒绝由调用方的能力检查负责，这里不改成抛错。
+  const accepts = (value: string | undefined) => {
+    if (value === undefined || !support) return true;
+    if (value === "steer") return support.insert;
+    if (value === "queue") return support.queue;
+    return true; // `direct` 一类端专属值放行，由端自己解释
+  };
+  const fallback = explicit !== undefined
+    ? (accepts(explicit) ? explicit : undefined)
+    : support?.fallbackMode ?? mode;
+  const resolve = (own: string | undefined, field: string) => {
+    // 端专属字段原样透传，好让下游「该字段只属于某端」的校验看得见并报出明确错误；
+    // 只有确实属于本端时才按能力收敛。
+    if (support?.field !== field) return own;
+    const value = own ?? fallback;
+    return accepts(value) ? value : undefined;
+  };
+  return {
+    codexDeliveryMode: resolve(request.codexDeliveryMode, "codexDeliveryMode"),
+    dshDeliveryMode: resolve(request.dshDeliveryMode, "dshDeliveryMode"),
+    workbuddyDeliveryMode: resolve(request.workbuddyDeliveryMode, "workbuddyDeliveryMode"),
+    minimaxCodeDeliveryMode: resolve(request.minimaxCodeDeliveryMode, "minimaxCodeDeliveryMode")
+  };
 }
 
 export function resolveEndpointExecutionOptions(request: AgentThreadRequest, ownerWorkspace: string | undefined,
@@ -138,9 +160,15 @@ export function resolveEndpointExecutionOptions(request: AgentThreadRequest, own
     throw new Error("This endpoint provider cannot apply model, reasoningEffort or sandbox through the prepared delivery contract.");
   }
   if (options.reasoningEffort && !options.model) throw new Error("Reasoning effort requires an explicit or target Route model; owner settings were not changed.");
-  if (request.agentAdapter !== "dsh" && options.dshDeliveryMode !== undefined) throw new Error("dshDeliveryMode is only supported by DSH.");
-  if (request.agentAdapter !== "codex" && options.codexDeliveryMode !== undefined) throw new Error("codexDeliveryMode is only supported by Codex.");
-  if (request.agentAdapter !== "workbuddy" && options.workbuddyDeliveryMode !== undefined) throw new Error("workbuddyDeliveryMode is only supported by WorkBuddy.");
-  if (request.agentAdapter !== "minimaxCode" && options.minimaxCodeDeliveryMode !== undefined) throw new Error("minimaxCodeDeliveryMode is only supported by MiniMax Code.");
+  // 端专属投递字段只允许出现在它自己的端上。字段归属由登记表反查，这里不列举端名，
+  // 新增一个带专属字段的端时只改它自己的 manifest。
+  for (const field of agentDeliveryFields()) {
+    const value = (options as Record<string, unknown>)[field];
+    if (value === undefined) continue;
+    const owner = agentDeliveryFieldOwner(field);
+    if (owner && owner.type !== request.agentAdapter) {
+      throw new Error(`${field} is only supported by ${owner.label}.`);
+    }
+  }
   return options;
 }

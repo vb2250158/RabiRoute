@@ -13,7 +13,7 @@
     "viewSubagents": true,
     "usageStatistics": true
   },
-  "turnDelivery": { "insert": true, "queue": true },
+  "turnDelivery": { "insert": true, "queue": true, "field": "codexDeliveryMode" },
   "manifest": {
     "type": "codex",
     "label": "Codex",

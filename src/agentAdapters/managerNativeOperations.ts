@@ -5,6 +5,7 @@ import type { AgentManagerDescriptor } from "../manager/agentManagerProviders.js
 import type { ApiOperationDefinition } from "../manager/apiOperationContract.js";
 import { readAgentSessionBinding } from "./agentPluginSessionBinding.js";
 import { normalizeComparablePath } from "./managerScanShared.js";
+import { deliverySupportFromManifest, registerAgentDeliverySupport } from "../shared/agentDeliverySupport.js";
 
 export type AgentNativeOperation = (payload: any, invocation?: AgentAdapterInvocation) => unknown | Promise<unknown>;
 export type AgentOperationInvoker = <T = unknown>(operation: string, payload: unknown, invocation?: AgentAdapterInvocation) => Promise<T>;
@@ -81,6 +82,12 @@ export function commonManagerOperations(
   signal: AbortSignal,
   configureFields: Readonly<Record<string, string>> = {}
 ): Record<string, AgentNativeOperation> {
+  // 每个 adapter 创建自己的 manager 时登记一次投递能力：判定处只查登记表，不认识端名。
+  // 不声明 turnDelivery 的端会被登记为「不支持选定投递方式」，与旧行为一致。
+  const deliverySupport = deliverySupportFromManifest(
+    (descriptor.manifest.capabilities as { turnDelivery?: unknown }).turnDelivery);
+  registerAgentDeliverySupport(descriptor.type,
+    deliverySupport ? { ...deliverySupport, label: descriptor.manifest.label } : undefined);
   return {
     ...((descriptor.manifest.capabilities.managedTasks as Record<string, unknown> | undefined)?.deliveryReceiptRecovery === true
       ? {} : { "endpoint.recover": () => undefined }),

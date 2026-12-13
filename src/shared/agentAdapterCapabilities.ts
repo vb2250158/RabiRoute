@@ -51,6 +51,16 @@ export type AgentAdapterCapabilities = {
     readonly followsAgentSetting?: boolean;
     /** 覆盖默认说明的一句话补充，例如「插入仅在拥有该轮的桌面进程内可用」。 */
     readonly note?: string;
+    /**
+     * 内部字段：该端用的请求字段名（如 `codexDeliveryMode`）。缺省走通用 `deliveryMode`。
+     * 由 `registerAgentDeliverySupport` 消费，不属于对外展示的能力描述。
+     */
+    readonly field?: string;
+    /**
+     * 内部字段：未显式指定投递方式时该端自己的兜底值。WorkBuddy 用 `direct`，
+     * MiniMax Code 用 `queue`；缺省沿用调用方传入的默认方式。
+     */
+    readonly fallbackMode?: string;
   };
   /** The original provider implements threads.request; never fall back to another adapter. */
   nativeThreadOperations?: true;

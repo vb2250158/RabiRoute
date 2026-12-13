@@ -8,7 +8,7 @@
     "sendMessages": true,
     "usageStatistics": true
   },
-  "turnDelivery": { "insert": true, "queue": false },
+  "turnDelivery": { "insert": true, "queue": false, "field": "workbuddyDeliveryMode", "fallbackMode": "direct" },
   "rabiEnhancements": [
     { "id": "skills", "label": "Skills" },
     { "id": "hook", "label": "Hook" }

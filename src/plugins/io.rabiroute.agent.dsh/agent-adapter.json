@@ -13,7 +13,7 @@
     "sendMessages": true,
     "usageStatistics": true
   },
-  "turnDelivery": { "insert": true, "queue": true },
+  "turnDelivery": { "insert": true, "queue": true, "field": "dshDeliveryMode" },
   "manifest": {
     "type": "dsh",
     "label": "DeepSeek Harness",

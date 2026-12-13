@@ -5,6 +5,8 @@
   "turnDelivery": {
     "insert": true,
     "queue": true,
+    "field": "minimaxCodeDeliveryMode",
+    "fallbackMode": "queue",
     "note": "插入仅在拥有该轮的桌面进程内可用，其余情况按排队处理"
   },
   "manifest": {
