@@ -1,0 +1,137 @@
+# Agent 资产分发：Skill / MCP / Hook
+
+RabiRoute 是 Agent 端的配置中枢。本文只回答一件事：**装了哪个 Agent 端，Rabi 就把自己
+的 skill、MCP、hook 投到它的全局目录——现在做到哪、怎么补齐、凭什么说目录是对的。**
+
+## 一、现状矩阵
+
+35 个 agent 插件，三项能力的实现数量：
+
+| 能力 | 已实现 | 数量 |
+| --- | --- | --- |
+| Skill | codex、workbuddy、dsh | 3 / 35 |
+| Hook | codex、workbuddy、dsh、antigravity | 4 / 35 |
+| MCP | **无** | 0 / 35 |
+
+判定依据：`GET /api/agent-adapters/skills?adapter=<type>` 返回 `ok:true` 即实现了
+`skills.inspect`；其余端返回 `does not implement skills.inspect`。MCP 在 `src/` 内
+检索 `installMcp` / `mcp.install` / `writeMcp` 均无命中。
+
+## 二、已有机制（不需要重新设计）
+
+skill 侧三层已经完整：
+
+```
+src/agentAdapters/agentSkillInstallation.ts      通用投影器（382 行）
+  resolveRabiSkillSource(packageRoot)  源目录 → skills/<name>/SKILL.md 清单
+  installRabiSkills({type, packageRoot, targetRoot, names})   写文件 + 落 .rabi-skill-lock.json
+  inspectRabiSkills({packageRoot, targetRoot})                present / missing / stale
+  autoSyncRabiSkills({type, packageRoot, targetRoot, signal}) fork 子进程 + 回执 + 审计
+  projectLinks()                       把仓库相对链接投影成本机可用形式
+```
+
+每个端插件只需四件事（以 codex 为样板）：
+
+1. `<type>SkillDirectory()` 返回该端的全局技能目录；
+2. `<type>SkillInstallation.ts` 三行包装；
+3. provider 挂 `'skills.sync'` / `'skills.inspect'`；
+4. `start()` 里 `void autoSyncRabiSkills({...})` —— 安装与升级都会走到这里。
+
+开关：`RABI_AGENT_SKILLS=off` 全局关闭。审计事件：`agent_skills_autosynced`。
+
+hook 侧同一形状：`<type>HookInstallation.ts` + `'hooks.update'` 操作。
+MCP 侧无任何实现，需要新建，不能沿用上述形状（每端配置格式不同）。
+
+## 三、必须先解决的冲突：两套机制抢同一批目录
+
+同一个技能名在同一个目标根里，现在有两种形态在打架：
+
+| 机制 | 形态 | 谁在写 | 改动是否回写真源 |
+| --- | --- | --- | --- |
+| Rabi 投影 | 实体目录 + `.rabi-skill-lock.json` | `installRabiSkills` | 否，下次 sync 覆盖 |
+| agent 私库 | junction → `~\.dsh\private-data\agent\skills\` | `link-agent-assets.ps1` | 是 |
+
+**实测冲突（2026-12-13）**：`~\.workbuddy\skills` 里 13 个技能原本是 junction，
+被 `POST /api/agent-adapters/skills/sync` 就地替换成带 lock 的实体目录。结果是
+`private-data` 里那 13 份同名副本成为死副本——改它不会生效，也不会报错。
+
+`agentSkillInstallation.ts` 的 `realPathWithoutLinks()` 对符号链接直接抛
+`Linked path is not allowed`；`codexSkillInstallation.ts` 的注释也写明 Codex 对
+链接的扫描不可靠。所以**投影目标不能是 junction**，这不是可以两全的事。
+
+结论：**Rabi 投影器是分发权威，junction 只用于投影器不覆盖的技能名与端。**
+同名冲突必须由清单裁决，不能靠谁先跑。
+
+## 四、目标架构
+
+### 4.1 一张能力矩阵
+
+新增 `src/agentAdapters/agentAssetTargets.ts`，把「端 → 目录」的判断集中一处，
+各插件不再各写一份。每个条目带 `evidence` 字段，说明目录是从哪里确认的——
+没有依据的端标 `unsupported`，不写文件。
+
+```ts
+type AssetTarget = {
+  readonly type: string;
+  readonly skills?: { readonly root: string; readonly evidence: string };
+  readonly hooks?:  { readonly root: string; readonly format: string; readonly evidence: string };
+  readonly mcp?:    { readonly root: string; readonly format: "json" | "toml" | "yaml"; readonly evidence: string };
+};
+```
+
+### 4.2 技能目录依据（代码内已确认，可直接接入）
+
+| 端 | 技能根 | 依据 |
+| --- | --- | --- |
+| codex | `~/.codex/skills` | 已实现 |
+| workbuddy | `~/.workbuddy/skills` | 已实现 |
+| dsh | `~/.dsh/skills` | 已实现 |
+| gemini-cli | `~/.gemini/skills` | `GEMINI_CLI_OWNED_ENTRIES` |
+| iflow | `<iflow home>/skills` | `IFLOW_OWNED_ENTRIES`（另有 `hooks`） |
+| kimi-cli | `<kimi home>/skills` | `KIMI_CODE_DATA_ENTRIES`（另有 `mcp.json`） |
+| qwen-code | `<qwen home>/skills` | `QWEN_CODE_OWNED_ENTRIES` |
+| warp | `~/.warp/skills` | `warpDiscovery.ts:439` |
+| windsurf | `<windsurfHome>/skills` | `windsurfDiscovery.ts:314` |
+| claude-code | `~/.claude/skills` | 端方约定；`~/.minimax/AGENTS.md` 佐证 |
+| minimax-code | 复用 `~/.codex/skills`、`~/.agents/skills`、`~/.claude/skills` | `~/.minimax/AGENTS.md` |
+
+`~/.agents/skills` 当前有 29 个带 lock 的投影，但没有 adapter 认领它——属于历史手工投影，
+需要并入矩阵并指定 owner。
+
+其余端（aider、amp、astrbot、cline、copilot-cli、crush、cursor-cli、device-agent、
+doubao-cli、goose、grok-bot、kilo-code、kiro、marvis、openclaw、opencode、openhands、
+qoder、roo-code、trae、zed、voice-assistant）**没有确认的技能目录依据**。
+其中 aider、astrbot、device-agent、voice-assistant 一类本身不存在「全局技能目录」概念，
+不应强行造一个。
+
+### 4.3 MCP：不能复用 skill 的形状
+
+每端 MCP 配置的载体不同，矩阵必须逐端记录 `format`：
+
+| 形态 | 例子 | 风险 |
+| --- | --- | --- |
+| 独立 json | kimi-cli `mcp.json` | 合并需保留用户已有 server |
+| 主配置内嵌 | codex `config.toml` 的 `[mcp_servers]` | 编辑 TOML 会重排用户文件 |
+| yaml | 部分 CLI | 注释丢失 |
+
+硬要求：**只增删自己拥有的条目，保留用户已有内容与注释格式**，并用 idempotency key
+保证重复安装不产生重复项。没有这一层的端宁可不做。
+
+## 五、实施批次
+
+1. **P0 收口**：把 `~/.agents/skills` 的归属确定下来；《SKILL-CONVENTIONS.md》与
+   `agentSkillInstallation` 的表述统一（哪边是真源、junction 在哪些端还成立）。
+2. **P1 技能扩端**：按 4.2 表接入 gemini-cli、iflow、kimi-cli、qwen-code、warp、
+   windsurf、claude-code。每端 = 目录函数 + 三行包装 + 两行注册 + 一行 start，可批量做。
+3. **P2 MCP**：先写 `agentMcpInstallation.ts` 与 kimi-cli（独立 json，风险最低）做样板，
+   再逐个补,格式不同的端单独评审。
+4. **P3 Hook**：按现有 4 端形状补，但各端 hook 机制互不通用，必须逐端读端方文档，
+   不能批量化。
+
+## 六、红线
+
+- 写入前必须 `assertDirectory` 且确认目标在允许根内，禁止 junction / symlink 穿越。
+- 不认识、超出白名单、digest 校验不过的文件，一律不动并保留现场。
+- 安装失败只记录审计，不影响 adapter 可用（`autoSyncRabiSkills` 已如此实现）。
+- 不修改用户级环境变量、注册表、外部应用启动参数。
+- 没有目录依据的端不写文件。**猜错目录比不做更糟**：会在用户机器上留下垃圾目录。
