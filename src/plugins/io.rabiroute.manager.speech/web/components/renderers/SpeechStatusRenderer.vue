@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { statusTone } from "../../speech/statusTone";
-import RrStatusBadge from "../../../../../ribiwebgui/src/components/ui/RrStatusBadge.vue";
+import RrStatusBadge from "../../../../../../ribiwebgui/src/components/ui/RrStatusBadge.vue";
 
 type SpeechStatusContext = Readonly<{
   computerName: string;
