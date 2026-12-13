@@ -30,7 +30,7 @@
     {
       "id": "manager:core",
       "package": "io.rabiroute.manager.core",
-      "version": "0.1.177",
+      "version": "0.1.178",
       "enabled": true,
       "config": {},
       "grants": []
@@ -38,7 +38,7 @@
     {
       "id": "manager:persona",
       "package": "io.rabiroute.manager.persona",
-      "version": "0.1.154",
+      "version": "0.1.158",
       "enabled": true,
       "config": {},
       "grants": []
@@ -63,6 +63,14 @@
       "id": "manager:bilibili-history",
       "package": "io.rabiroute.manager.bilibili-history",
       "version": "0.1.5",
+      "enabled": true,
+      "config": {},
+      "grants": []
+    },
+    {
+      "id": "manager:social-media",
+      "package": "io.rabiroute.manager.social-media",
+      "version": "0.1.9",
       "enabled": true,
       "config": {},
       "grants": []
@@ -218,7 +226,7 @@
     {
       "id": "manager:desktop-pet",
       "package": "io.rabiroute.manager.desktop-pet",
-      "version": "0.1.13",
+      "version": "0.1.14",
       "enabled": true,
       "config": {},
       "grants": []

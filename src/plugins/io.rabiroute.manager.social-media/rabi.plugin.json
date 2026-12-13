@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 2,
+  "id": "io.rabiroute.manager.social-media",
+  "version": "0.1.9",
+  "displayName": "社媒发布与采集",
+  "description": "调用本机 CLI 发布内容到 B站、抖音、小红书等平台，并采集公开内容；不含私信与自动评论",
+  "icon": "mdi-share-variant",
+  "entries": {
+    "manager": {
+      "execution": "in_process",
+      "module": "./manager.mjs"
+    }
+  },
+  "provides": [
+    "manager.social-media@1"
+  ],
+  "requires": [
+    "host.message-endpoints@1",
+    "manager.core@1"
+  ],
+  "optional": [],
+  "permissions": []
+}

@@ -671,9 +671,10 @@
         "0.1.173",
         "0.1.174",
         "0.1.175",
-        "0.1.176"
+        "0.1.176",
+        "0.1.177"
       ],
-      "toVersion": "0.1.177"
+      "toVersion": "0.1.178"
     },
     {
       "packageId": "io.rabiroute.manager.desktop",
@@ -706,9 +707,10 @@
         "0.1.10",
         "0.1.11",
         "0.1.12",
-        "1.0.0"
+        "1.0.0",
+        "0.1.13"
       ],
-      "toVersion": "0.1.13"
+      "toVersion": "0.1.14"
     },
     {
       "packageId": "io.rabiroute.manager.diagnostics",
@@ -994,9 +996,13 @@
         "0.1.150",
         "0.1.151",
         "0.1.152",
-        "0.1.153"
+        "0.1.153",
+        "0.1.154",
+        "0.1.155",
+        "0.1.156",
+        "0.1.157"
       ],
-      "toVersion": "0.1.154"
+      "toVersion": "0.1.158"
     },
     {
       "packageId": "io.rabiroute.manager.plan-feedback-delivery",
