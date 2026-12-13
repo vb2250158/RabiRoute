@@ -8,7 +8,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
-- The desktop profile now selects the current versions of the Speech, Performance, Message Connectors, Diagnostics, Agent usage, Desktop and Xiaomi Home plugins, fixing the version mismatch during the build.
+- The desktop profile now selects the current versions of the Speech, Performance, Message Connectors, Diagnostics, Agent usage, Desktop, Xiaomi Home and Workbench plugins, fixing the version mismatch during the build.
 
 - RabiLink Mobile (Android 0.3.121-dev) restores the light theme on the voice assistant page, which follows the system light and dark setting.
 
