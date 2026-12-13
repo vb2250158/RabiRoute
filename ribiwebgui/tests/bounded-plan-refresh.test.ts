@@ -61,18 +61,25 @@ test("actual visibility callback closes SSE and aborts before returning; visible
   const source = page.slice(page.indexOf("function disconnectManagerEvents"), page.indexOf("function scheduleMemoryClockDeadline"))
     + page.slice(page.indexOf("function handleKnowledgeVisibilityChange"), page.indexOf("function activateKnowledgePage"));
   const controller = new AbortController();
-  let closed = 0; let resumed = 0;
+  let closed = 0; let resumed = 0; let memoryResumed = 0;
+  const memoryController = new AbortController();
   const context = { document: { visibilityState: "hidden" }, planDirectoryMounted: true,
     knowledgePageShouldWork: (s: string) => s === "visible",
+    cancelMemoryListWork: (rememberInterrupted: boolean) => {
+      assert.equal(rememberInterrupted, true);
+      memoryController.abort();
+    },
     cancelPlanListWork: () => controller.abort(), managerEvents: { close: () => closed++ },
     planPageObserver: null, memoryPageObserver: null, planDetailObserver: null,
     memoryClockTimer: 0, window: { clearTimeout }, memoryClock: { value: 0 },
-    connectManagerEvents() {}, scheduleMemoryClockDeadline() {}, schedulePlanCardObserverRefresh() {},
+    connectManagerEvents() {}, resumeMemoryFirstPage: () => memoryResumed++, scheduleMemoryClockDeadline() {}, schedulePlanCardObserverRefresh() {},
     schedulePlanDetailObserverRefresh() {}, scheduleProgressiveSentinelRefresh() {}, planEventRefresh: { idle: () => resumed++ } };
   vm.createContext(context);
   vm.runInContext(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText + "\nhandleKnowledgeVisibilityChange();", context);
-  assert.equal(controller.signal.aborted, true); assert.equal(closed, 1); assert.equal(resumed, 0);
-  context.document.visibilityState = "visible"; vm.runInContext("handleKnowledgeVisibilityChange()", context); assert.equal(resumed, 1);
+  assert.equal(controller.signal.aborted, true); assert.equal(memoryController.signal.aborted, true);
+  assert.equal(closed, 1); assert.equal(resumed, 0); assert.equal(memoryResumed, 0);
+  context.document.visibilityState = "visible"; vm.runInContext("handleKnowledgeVisibilityChange()", context);
+  assert.equal(resumed, 1); assert.equal(memoryResumed, 1);
 });
 
 test("component uses one bounded event page and fences role/filter/abort; client forwards cancellation", () => {

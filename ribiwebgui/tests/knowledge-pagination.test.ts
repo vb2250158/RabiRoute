@@ -224,9 +224,9 @@ test("knowledge page requests bounded plan pages and progressively renders plans
   assert.ok(currentTab >= 0 && currentTab < recentMemoryTab && recentMemoryTab < consolidatedMemoryTab && consolidatedMemoryTab < archivedTab);
   assert.match(page, /value="plans"[^>]*>[\s\S]{0,160}t\("当前计划"\)/);
   assert.match(page, /value="consolidated_memory"[^>]*>[\s\S]{0,160}t\("沉淀记忆"\)/);
-  assert.match(page, /planPageCounts\.archived \+ memoryPageCounts\.archived/);
+  assert.match(page, /\(planModule \? planPageCounts\.archived : 0\) \+ \(memoryModule \? memoryPageCounts\.archived : 0\)/);
   assert.doesNotMatch(page, /<v-btn value="current"/);
-  assert.match(page, /const showsMemoryList = computed\(\(\) => \["recent_memory", "consolidated_memory", "archived"\]/);
+  assert.match(page, /const showsMemoryList = computed\(\(\) => memoryModule\.value && \["recent_memory", "consolidated_memory", "archived"\]\.includes\(activeView\.value\)\)/);
   assert.doesNotMatch(page, /activeView === 'current' \|\| activeView === 'archived'[\s\S]{0,180}knowledge-memory-heading/);
   assert.match(page, /activeView === 'archived'[\s\S]{0,180}t\("已归档记忆"\)/);
   assert.match(page, /t\("记录时间"\)/);
@@ -292,8 +292,8 @@ test("knowledge page requests bounded plan pages and progressively renders plans
   assert.doesNotMatch(page, /watch\(\[planNextCursor, hasMoreMemory\]/);
   assert.match(page, /const memoryNextCursor = ref\(""\)/);
   assert.match(page, /const kind = currentMemoryKind\(\)/);
-  assert.match(page, /const query = normalizedQuery\.value;[\s\S]*?loadRoleMemoryPage\(selectedRoleId, kind, "", 24, query\)/);
-  assert.match(page, /loadRoleMemoryPage\(selectedRoleId, kind, cursor, limit, normalizedQuery\.value\)/);
+  assert.match(page, /const query = normalizedQuery\.value;[\s\S]*?loadRoleMemoryPage\(selectedRoleId, kind, "", 24, query, controller\.signal\)/);
+  assert.match(page, /loadRoleMemoryPage\(selectedRoleId, kind, cursor, limit, normalizedQuery\.value, controller\.signal\)/);
   assert.doesNotMatch(page, /loadRoleMemory\(selectedRoleId\)/);
   assert.match(page, /knowledgePageShouldWork\(document\.visibilityState, planDirectoryMounted\)/);
   assert.match(page, /document\.addEventListener\("visibilitychange", handleKnowledgeVisibilityChange\)/);
