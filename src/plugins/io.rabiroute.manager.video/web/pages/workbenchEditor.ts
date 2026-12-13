@@ -21,7 +21,7 @@ export type MediaLink = { from: string; to: string; parameter?: string };
 export type WorkflowInputLink = MediaLink & { sourceTitle: string; artifactKeys: string[] };
 export type CanvasVariable = { name: string; type: "string" | "number" | "boolean" | "date" | "datetime"; value: string | number | boolean; utcOffset?: string };
 export type WorkbenchCanvas = { mediaLinks?: MediaLink[]; outputs?: CanvasOutput[]; version:number; id:string; name:string; revision:number; workspaceBindingKey:string; variables:unknown[]; graph:FlowGraph; view?: { scale:number; x:number; y:number }; [key:string]:unknown };
-export type WorkbenchDefinition = { capabilities:Record<string,WorkbenchCapability>; edgeConditions:string[]; nodeStates:Record<string,{label:string; terminal?:boolean}>; runStates?:Record<string,{label:string}>; [key:string]:unknown };
+export type WorkbenchDefinition = { capabilities:Record<string,WorkbenchCapability>; edgeConditions:string[]; nodeStates:Record<string,{label:string; terminal?:boolean}>; runStates?:Record<string,{label:string; terminal?:boolean}>; [key:string]:unknown };
 export function nodeConfigFields(definition: WorkbenchDefinition | undefined, kind: string): ConfigField[] {
   const defined = definition?.capabilities?.[kind]?.fields;
   return Array.isArray(defined) && defined.length ? defined : (configFields[kind] ?? []);

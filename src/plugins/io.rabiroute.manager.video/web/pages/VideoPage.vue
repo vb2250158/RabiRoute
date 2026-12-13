@@ -1667,7 +1667,7 @@ onActivated(() => { nodeClockVisible.value = true; });
 onDeactivated(() => { nodeClockVisible.value = false; });
 const runIsLive = computed(() => {
   const state = currentNodeActivity.value?.state;
-  return !!state && !workspaceDefinition.value?.runStates[state]?.terminal;
+  return !!state && !workspaceDefinition.value?.runStates?.[state]?.terminal;
 });
 watch(() => nodeClockVisible.value && (runIsLive.value || Object.entries(nodeRunStates.value ?? {}).some(([id, state]) =>
   isRunClockLive(state) && !!currentNodeActivity.value?.attemptTimes?.[id]?.startedAt)), (running, _previous, onCleanup) => {
