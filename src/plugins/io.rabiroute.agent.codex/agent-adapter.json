@@ -1,6 +1,7 @@
 {
   "type": "codex",
   "capability": "agent.adapter.codex@1",
+  "agentStateReporting": true,
   "rabiEnhancements": [
     { "id": "skills", "label": "Skills" },
     { "id": "hook", "label": "Hook" },

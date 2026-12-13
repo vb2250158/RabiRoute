@@ -1,6 +1,7 @@
 {
   "type": "goose",
   "capability": "agent.adapter.goose@1",
+  "agentStateReporting": true,
   "agentServices": {
     "listSessions": true,
     "readMessageHistory": true,

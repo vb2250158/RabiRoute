@@ -1,6 +1,7 @@
 {
   "type": "warp",
   "capability": "agent.adapter.warp@1",
+  "agentStateReporting": true,
   "agentServices": { "listSessions": true, "readMessageHistory": true, "viewSubagents": true },
   "rabiEnhancements": [
     { "id": "skills", "label": "Skills" }

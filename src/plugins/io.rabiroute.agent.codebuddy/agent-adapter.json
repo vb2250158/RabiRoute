@@ -1,6 +1,7 @@
 {
   "type": "codebuddy",
   "capability": "agent.adapter.codebuddy@1",
+  "agentStateReporting": true,
   "agentServices": {
     "usageStatistics": true
   },

@@ -1,6 +1,7 @@
 {
   "type": "windsurf",
   "capability": "agent.adapter.windsurf@1",
+  "agentStateReporting": true,
   "agentServices": { "listSessions": true, "readMessageHistory": true },
   "rabiEnhancements": [
     { "id": "skills", "label": "Skills" }

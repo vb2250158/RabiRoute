@@ -1,6 +1,7 @@
 {
   "type": "trae",
   "capability": "agent.adapter.trae@1",
+  "agentStateReporting": true,
   "agentServices": { "listSessions": true, "readMessageHistory": true, "sendMessages": true },
   "initializationModes": {
     "manager": "independent",

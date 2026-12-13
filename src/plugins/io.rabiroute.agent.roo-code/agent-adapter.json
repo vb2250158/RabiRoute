@@ -1,6 +1,7 @@
 {
   "type": "rooCode",
   "capability": "agent.adapter.roo-code@1",
+  "agentStateReporting": true,
   "rabiEnhancements": [
     { "id": "skills", "label": "Skills" }
   ],

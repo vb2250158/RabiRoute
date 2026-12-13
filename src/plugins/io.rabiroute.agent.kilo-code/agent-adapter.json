@@ -1,6 +1,7 @@
 {
   "type": "kiloCode",
   "capability": "agent.adapter.kilo-code@1",
+  "agentStateReporting": true,
   "agentServices": { "listSessions": true, "readMessageHistory": true, "sendMessages": true },
   "initializationModes": {
     "manager": "independent",

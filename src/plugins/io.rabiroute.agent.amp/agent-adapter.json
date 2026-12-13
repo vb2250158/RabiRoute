@@ -1,6 +1,7 @@
 {
   "type": "amp",
   "capability": "agent.adapter.amp@1",
+  "agentStateReporting": true,
   "agentServices": {
     "listSessions": true,
     "readMessageHistory": true,

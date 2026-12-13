@@ -1,6 +1,7 @@
 {
   "type": "openclaw",
   "capability": "agent.adapter.openclaw@1",
+  "agentStateReporting": true,
   "rabiEnhancements": [
     { "id": "skills", "label": "Skills" }
   ],

@@ -1,6 +1,7 @@
 {
   "type": "marvis",
   "capability": "agent.adapter.marvis@1",
+  "agentStateReporting": true,
   "manifest": {
     "type": "marvis",
     "label": "Marvis",

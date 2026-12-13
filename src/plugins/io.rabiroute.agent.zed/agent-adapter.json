@@ -1,6 +1,7 @@
 {
   "type": "zed",
   "capability": "agent.adapter.zed@1",
+  "agentStateReporting": true,
   "agentServices": { "listSessions": true, "readMessageHistory": true, "viewSubagents": true },
   "manifest": {
     "type": "zed",

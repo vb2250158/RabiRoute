@@ -1,6 +1,7 @@
 {
   "type": "qoder",
   "capability": "agent.adapter.qoder@1",
+  "agentStateReporting": true,
   "agentServices": { "listSessions": true, "readMessageHistory": true, "sendMessages": true, "viewSubagents": true },
   "manifest": {
     "type": "qoder",

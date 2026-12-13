@@ -1,6 +1,7 @@
 {
   "type": "copilotCli",
   "capability": "agent.adapter.copilot-cli@1",
+  "agentStateReporting": true,
   "rabiEnhancements": [
     { "id": "skills", "label": "Skills" }
   ],

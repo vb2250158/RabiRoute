@@ -1,6 +1,7 @@
 {
   "type": "openhands",
   "capability": "agent.adapter.openhands@1",
+  "agentStateReporting": true,
   "agentServices": {
     "listSessions": true,
     "readMessageHistory": true,

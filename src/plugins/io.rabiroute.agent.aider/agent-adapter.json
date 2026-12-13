@@ -1,6 +1,7 @@
 {
   "type": "aider",
   "capability": "agent.adapter.aider@1",
+  "agentStateReporting": true,
   "initializationModes": {
     "manager": "independent",
     "gateway": "independent"

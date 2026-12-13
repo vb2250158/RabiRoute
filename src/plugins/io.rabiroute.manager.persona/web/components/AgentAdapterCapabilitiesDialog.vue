@@ -11,6 +11,8 @@ const loading = ref(false);
 const failed = ref(false);
 const partial = ref(false);
 const usageEnabled = ref(false);
+/** 「Agent 运行状态」插件是否启用：端上报了也要有人汇总才看得见。 */
+const stateControlEnabled = ref(false);
 const expandedAdapter = ref<string | null>(null);
 
 const columns = [
@@ -18,6 +20,7 @@ const columns = [
   { feature: "readMessageHistory", label: "消息历史" },
   { feature: "sendMessages", label: "发送消息" },
   { feature: "viewSubagents", label: "查看子 Agent" },
+  { feature: "viewRunningState", label: "运行状态" },
   { feature: "usageStatistics", label: "用量统计" },
 ] as const;
 type Feature = (typeof columns)[number]["feature"];
@@ -32,11 +35,13 @@ type PublishedManifest = AgentAdapterManifest & {
       readonly note?: string;
     };
   };
+  /** 顶层声明：该端会上报运行时状态，供「Agent 运行状态」插件汇总。 */
+  agentStateReporting?: boolean;
 };
 type Enhancement = { id: string; label: string };
 type AdapterRow = { key: string; manifest: PublishedManifest; enhancements: Enhancement[] };
-/** 单元格三态：✓ 完全支持 / ○ 部分支持 / — 未接入。 */
-type CellStatus = { kind: "full" | "partial" | "none"; icon: string; label: string; title: string };
+/** 单元格三态：✓ 完全支持 / ○ 部分支持 / — 未接入。`text` 是单元格里可见的短词。 */
+type CellStatus = { kind: "full" | "partial" | "none"; icon: string; text: string; label: string; title: string };
 const inlineEnhancementLimit = 3;
 const adapters = shallowRef<AdapterRow[]>([]);
 
@@ -48,30 +53,44 @@ const adapters = shallowRef<AdapterRow[]>([]);
  * tooltip 里说明，避免把「部分支持」画成「完全支持」。
  */
 function statusOf(adapter: AdapterRow, feature: Feature): CellStatus {
+  // 「运行状态」不在 agentServices 里：它是端的上报能力 + 系统侧插件是否启用的合取。
+  if (feature === "viewRunningState") {
+    if (adapter.manifest.agentStateReporting !== true) {
+      return { kind: "none", icon: "—", text: "", label: t("不上报运行状态"), title: t("该端不向 Manager 上报运行状态") };
+    }
+    if (!stateControlEnabled.value) {
+      return { kind: "partial", icon: "○", text: t("待启用"), label: t("需启用 Agent 运行状态"),
+        title: t("该端会上报状态，但「Agent 运行状态」插件未启用，界面拿不到") };
+    }
+    return { kind: "full", icon: "✓", text: t("实时"), label: t("可查看运行状态"), title: t("可查看运行状态") };
+  }
+
   const services = adapter.manifest.capabilities.agentServices;
   const supported = services?.[feature] === true && (feature !== "usageStatistics" || usageEnabled.value);
-  if (!supported) return { kind: "none", icon: "—", label: t("未接入"), title: t("未接入") };
-  if (feature !== "sendMessages") return { kind: "full", icon: "✓", label: t("已接入"), title: t("已接入") };
+  if (!supported) return { kind: "none", icon: "—", text: "", label: t("未接入"), title: t("未接入") };
+  if (feature !== "sendMessages") return { kind: "full", icon: "✓", text: "", label: t("已接入"), title: t("已接入") };
 
   const delivery = adapter.manifest.capabilities.turnDelivery;
   const insert = delivery?.insert === true;
   const queue = delivery?.queue === true;
-  const follows = delivery?.followsAgentSetting === true;
+  const note = delivery?.note?.trim();
   const modes = insert && queue ? `${t("插入消息")} · ${t("排队消息")}`
     : insert ? t("插入消息")
       : queue ? t("排队消息") : "";
-  const note = delivery?.note?.trim();
 
   if (!insert && !queue) {
     // 端方不提供发送方式选择：不是「不支持发消息」，所以不打钩也不画破折号。
-    const reason = follows || !delivery ? t("跟随 Agent 编辑器设置") : t("该端不提供投递方式选择");
-    return { kind: "partial", icon: "○", label: reason, title: note ? `${reason}（${note}）` : reason };
+    const reason = t("跟随 Agent 编辑器设置");
+    return { kind: "partial", icon: "○", text: t("跟随设置"), label: reason,
+      title: note ? `${reason}（${note}）` : reason };
   }
   if (insert && queue) {
-    return { kind: "full", icon: "✓", label: `${t("完全支持")} · ${modes}`, title: note ? `${modes}（${note}）` : modes };
+    return { kind: "full", icon: "✓", text: t("插入 · 排队"), label: `${t("完全支持")} · ${modes}`,
+      title: note ? `${modes}（${note}）` : modes };
   }
+  const short = insert ? t("仅插入") : t("仅排队");
   const summary = `${t("部分支持")} · ${modes}`;
-  return { kind: "partial", icon: "○", label: summary, title: note ? `${summary}（${note}）` : summary };
+  return { kind: "partial", icon: "○", text: short, label: summary, title: note ? `${summary}（${note}）` : summary };
 }
 
 function enhancementsFrom(value: unknown): Enhancement[] {
@@ -122,6 +141,8 @@ watch([open, reload], async ([visible], _, onCleanup) => {
     adapters.value = adapterRows(catalog);
     usageEnabled.value = catalog.plugins.some(plugin => plugin.status === "active"
       && plugin.manifest.capabilities.includes("manager.agent-usage@1"));
+    stateControlEnabled.value = catalog.plugins.some(plugin => plugin.status === "active"
+      && plugin.manifest.capabilities.includes("manager.agent-state-control@1"));
     partial.value = catalog.partial === true;
   } catch {
     if (current) failed.value = true;
@@ -134,7 +155,7 @@ watch([open, reload], async ([visible], _, onCleanup) => {
 <template>
   <v-dialog v-model="open" :persistent="expandedAdapter !== null" no-click-animation max-width="1120" aria-labelledby="agent-capabilities-title">
     <template #activator="{ props: activator }">
-      <v-btn v-bind="activator" color="primary" variant="tonal" size="small" class="agent-capabilities-trigger">
+      <v-btn v-bind="activator" variant="text" rounded="pill" size="small" class="agent-capabilities-trigger" prepend-icon="mdi-format-list-checks">
         {{ t('Agent 能力支持列表') }}
       </v-btn>
     </template>
@@ -144,7 +165,7 @@ watch([open, reload], async ([visible], _, onCleanup) => {
         <v-btn icon="mdi-close" variant="text" size="small" :aria-label="t('关闭')" @click="open = false" />
       </div>
       <v-card-subtitle class="agent-capabilities-caption">
-        {{ t('已启用适配器在「Agent 服务」中的功能。✓ 完全支持，○ 部分支持（悬停看说明），— 未接入。会话需连接 Agent，用量需有采集记录。') }}
+        {{ t('已启用适配器在「Agent 服务」中的功能。✓ 完全支持，○ 部分支持（悬停看说明），— 未接入。运行状态需端上报且「Agent 运行状态」插件启用，用量需有采集记录。') }}
       </v-card-subtitle>
       <v-card-text class="agent-capabilities-content">
         <v-progress-linear v-if="loading" indeterminate color="primary" :aria-label="t('正在读取 Agent 能力')" />
@@ -177,7 +198,10 @@ watch([open, reload], async ([visible], _, onCleanup) => {
                     :class="`is-${statusOf(adapter, column.feature).kind}`"
                     :title="statusOf(adapter, column.feature).title"
                   >
-                    <span aria-hidden="true">{{ statusOf(adapter, column.feature).icon }}</span>
+                    <span class="agent-capabilities-status-icon" aria-hidden="true">{{ statusOf(adapter, column.feature).icon }}</span>
+                    <span v-if="statusOf(adapter, column.feature).text" class="agent-capabilities-status-text">
+                      {{ statusOf(adapter, column.feature).text }}
+                    </span>
                     <span class="agent-capabilities-status-label">{{ statusOf(adapter, column.feature).label }}</span>
                   </span>
                 </td>
@@ -235,7 +259,21 @@ watch([open, reload], async ([visible], _, onCleanup) => {
 </template>
 
 <style scoped>
-.agent-capabilities-trigger { flex: none; }
+/* A quiet outlined pill: a secondary action that only takes the accent when it is used. */
+.agent-capabilities-trigger {
+  flex: none;
+  border: 1px solid var(--rr-border);
+  font-weight: 500;
+  letter-spacing: 0;
+  color: rgba(var(--v-theme-on-surface), .72);
+  transition: border-color var(--rr-duration-fast) var(--rr-ease-out), background-color var(--rr-duration-fast) var(--rr-ease-out), color var(--rr-duration-fast) var(--rr-ease-out);
+}
+.agent-capabilities-trigger:hover,
+.agent-capabilities-trigger:focus-visible {
+  border-color: var(--rr-accent-border);
+  background: var(--rr-accent-surface);
+  color: var(--rr-accent-text);
+}
 .agent-capabilities-heading {
   display: flex;
   align-items: center;
@@ -288,10 +326,13 @@ watch([open, reload], async ([visible], _, onCleanup) => {
 }
 .agent-capabilities-status {
   display: inline-flex;
-  align-items: center;
-  gap: 4px;
+  align-items: baseline;
+  gap: 3px;
   cursor: help;
+  white-space: nowrap;
 }
+.agent-capabilities-status-icon { font-size: 14px; line-height: 1; }
+.agent-capabilities-status-text { font-size: 11.5px; }
 .agent-capabilities-status.is-full { color: rgb(var(--v-theme-success)); }
 .agent-capabilities-status.is-partial { color: rgb(var(--v-theme-warning)); }
 .agent-capabilities-status.is-none { color: rgb(var(--v-theme-on-surface-variant)); opacity: .6; }

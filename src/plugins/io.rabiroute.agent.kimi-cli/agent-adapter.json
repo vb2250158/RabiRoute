@@ -1,6 +1,7 @@
 {
   "type": "kimiCli",
   "capability": "agent.adapter.kimi-cli@1",
+  "agentStateReporting": true,
   "rabiEnhancements": [
     { "id": "skills", "label": "Skills" }
   ],
