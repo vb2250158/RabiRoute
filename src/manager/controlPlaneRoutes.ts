@@ -10880,12 +10880,6 @@ createManagerEventOperationDefinition
   };
 
   activeGatewayDiagnosticsSnapshotService().requestRefresh({ force: true });
-  void syncActiveRabiLinkRelay().catch(error => {
-    managerOperationalLog.record("warn", "rabilink_relay_startup_failed", {
-      result: "Manager control plane stays live",
-      error: managerOperationalError(error, rootDir)
-    });
-  });
   messageEndpointManagers.ready();
   if (!managerReadOnly) reconcileActiveSpeech();
 
@@ -10938,6 +10932,13 @@ createManagerEventOperationDefinition
     result: `host=${managerHost}; port=${managerPort}; readOnly=${managerReadOnly}`
   });
   managerListenerReady = true;
+  // Join a Relay owner already published while the listener was becoming ready.
+  void syncActiveRabiLinkRelay().catch(error => {
+    managerOperationalLog.record("warn", "rabilink_relay_startup_failed", {
+      result: "Manager control plane stays live",
+      error: managerOperationalError(error, rootDir)
+    });
+  });
   if (managerHostIdentity) {
     console.log(managerReadyLine({
       protocolVersion: 1,

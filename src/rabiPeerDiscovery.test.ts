@@ -78,3 +78,23 @@ test("capability directory keeps the connected local ASR computer", async t => {
   const peers = await discoverRabiPeers({ url: `http://127.0.0.1:${port}`, token: "fixture", deviceId: "local-pc", deviceGuid: "local-guid" });
   assert.deepEqual(peers.filter(peer => peer.capabilities.includes("asr")).map(peer => peer.id), ["local-pc", "remote-pc"]);
 });
+
+test("discovery preserves valid peers around a malformed record and rejects a malformed directory", async t => {
+  const healthy = { id: "healthy", name: "Healthy", online: true, deviceKind: "pc", capabilities: ["asr"], peerUrls: [] };
+  let payload: unknown = { peers: [healthy, null, { id: 42, online: true }, { id: "bad-online", online: "true" },
+    { id: "partial", online: true, capabilities: [null, "tasks"], peerUrls: false }, { ...healthy, id: "last" }] };
+  const server = http.createServer((_req, res) => { res.end(JSON.stringify(payload)); });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const { port } = server.address() as { port: number };
+  const relay = { url: `http://127.0.0.1:${port}`, token: "fixture", deviceId: "self", deviceGuid: "self-guid" };
+  const peers = await discoverRabiPeers(relay);
+  assert.deepEqual(peers.map(peer => peer.id), ["healthy", "partial", "last"]);
+  assert.deepEqual(peers[0].capabilities, ["asr"]);
+  assert.deepEqual(peers[1].capabilities, ["tasks"]);
+  assert.deepEqual(peers[1].peerUrls, []);
+  payload = { peers: [] };
+  assert.deepEqual(await discoverRabiPeers(relay), []);
+  payload = null;
+  await assert.rejects(discoverRabiPeers(relay), /device discovery failed/);
+});

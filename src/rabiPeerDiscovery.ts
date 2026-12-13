@@ -32,11 +32,20 @@ export async function discoverRabiPeers(relay: { url: string; token: string; dev
   const response = await fetch(`${relay.url.replace(/\/+$/, "")}/api/rabilink/peers?${params}`, {
     headers: { "x-rabilink-token": relay.token }, redirect: "error", signal: AbortSignal.timeout(getTimeoutMs("backend.rabiPeerDiscovery.discoverRabiPeers.AbortSignal.timeout.request", 5_000))
   });
-  const body = await response.json() as { peers?: DiscoveredRabiPeer[] };
-  if (!response.ok || !Array.isArray(body.peers)) throw new Error("RabiLink device discovery failed.");
-  return body.peers.map(peer => {
+  const body = await response.json() as { peers?: unknown } | null;
+  if (!response.ok || !Array.isArray(body?.peers)) throw new Error("RabiLink device discovery failed.");
+  const peers: DiscoveredRabiPeer[] = [];
+  const strings = (value: unknown): string[] => Array.isArray(value) ? value.filter(item => typeof item === "string") : [];
+  for (const row of body.peers) {
+    if (!row || typeof row !== "object" || Array.isArray(row)) continue;
+    const peer = row as Record<string, unknown>;
+    if (typeof peer.id !== "string" || !peer.id.trim() || typeof peer.online !== "boolean") continue;
     const deviceKind = peerDeviceKind(peer.deviceKind);
-    const legacyIds = Array.isArray(peer.legacyIds) ? peer.legacyIds.filter(id => typeof id === "string" && /^legacy-[a-f0-9]{32}$/.test(id)) : undefined;
-    return { ...peer, legacyIds, deviceKind, rabiPcVersion: deviceKind === "pc" ? rabiPcVersionFromCapabilities(peer.capabilities) : null };
-  });
+    const capabilities = strings(peer.capabilities);
+    const legacyIds = Array.isArray(peer.legacyIds) ? strings(peer.legacyIds).filter(id => /^legacy-[a-f0-9]{32}$/.test(id)) : undefined;
+    peers.push({ id: peer.id, guid: typeof peer.guid === "string" ? peer.guid : undefined,
+      name: typeof peer.name === "string" ? peer.name : peer.id, online: peer.online, deviceKind, capabilities,
+      peerUrls: strings(peer.peerUrls), legacyIds, rabiPcVersion: deviceKind === "pc" ? rabiPcVersionFromCapabilities(capabilities) : null });
+  }
+  return peers;
 }

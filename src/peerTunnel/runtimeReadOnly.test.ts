@@ -4,7 +4,7 @@ import type http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { PeerTunnelRuntime } from "./runtime.js";
+import { PeerRequestNotDispatchedError, PeerTunnelRuntime } from "./runtime.js";
 import { createPeerProxyHttpOperations } from "./apiProxyHttpOperations.js";
 import { createPeerControlOperations } from "./apiControlOperations.js";
 import { isTunnelPublicKey, loadTunnelIdentity } from "./security.js";
@@ -25,6 +25,35 @@ function options(dataDir: string, readOnly = true) {
     services: () => ({}), onStatus: () => {}
   };
 }
+
+test("a peer request can time out during discovery without cancelling other callers", async t => {
+  let enterDiscovery!: () => void;
+  let finishDiscovery!: (peers: []) => void;
+  const discoveryStarted = new Promise<void>(resolve => { enterDiscovery = resolve; });
+  const discovery = new Promise<[]>(resolve => { finishDiscovery = resolve; });
+  const runtime = new PeerTunnelRuntime({
+    ...options(fixture(t), false),
+    accountRelay: () => ({ url: "https://relay.example.test", token: "test-account-token", accountId: "test-account" }),
+    discover: () => { enterDiscovery(); return discovery; }
+  });
+  t.after(async () => { finishDiscovery([]); await runtime.stop(); });
+  const controller = new AbortController();
+  const cancelled = runtime.fetchWithTransport("peer", "manager", "/meta", { signal: controller.signal });
+  const unsent = runtime.fetchWithTransport("peer", "manager", "/api/agent/prepared-deliveries", { method: "POST", signal: controller.signal });
+  const verifiedUnsent = assert.rejects(unsent, error => error instanceof PeerRequestNotDispatchedError && error.stage === "directory");
+  await discoveryStarted;
+  const shared = runtime.directory();
+  const reason = new Error("request deadline");
+  controller.abort(reason);
+  const observed = await Promise.race([
+    cancelled.then(() => "unexpected success", error => error),
+    new Promise(resolve => setTimeout(resolve, 100, "still waiting for discovery"))
+  ]);
+  assert.equal(observed, reason);
+  await verifiedUnsent;
+  finishDiscovery([]);
+  assert.deepEqual((await shared).peers, []);
+});
 
 function request(runtime: PeerTunnelRuntime, action: string, method = "GET") {
   return new Promise<{ status: number; body: unknown }>(resolve => {

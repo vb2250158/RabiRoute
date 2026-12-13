@@ -6,6 +6,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## 0.15.220 - 2026-12-13
+
+- RabiLink waits for the local listener before starting its relay worker. Reconnection resumes queued work, and late responses from the prior connection cannot overwrite current status. Device discovery keeps valid entries when individual records are malformed.
+
 ## 0.15.219 - 2026-12-13
 
 - Core management (`io.rabiroute.manager.core` 0.1.176) discards stale pointer coordinates after a desktop layout change and uses the original receipt to track held keys. LAN enrollment keeps an already verified identity and shows updates as pending while an older connector is busy.
