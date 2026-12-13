@@ -6,6 +6,11 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## Unreleased
+
+- Workbench (`io.rabiroute.manager.video` 0.2.229): the canvas shows runtime feedback directly. Cards distinguish queued, running, waiting, succeeded, failed, reused, blocked and interrupted states; failed, blocked, interrupted and stopped cards show the reason; running cards show the latest output line and a real progress bar; the toolbar shows the latest run's finished count, failures, waits, suspected stalls and elapsed time. A running node is only marked as suspected stalled after 10 minutes without new output (30 minutes for Agent nodes); waiting for a person, confirmation or an Agent, and queueing, are normal. A node reports progress by printing `RABI-PROGRESS {"current":3,"total":8,"unit":"segments"}` on stdout or stderr. The run progress endpoint now returns a real `updatedAt`.
+- Workbench (`io.rabiroute.manager.video` 0.2.227): the run panel shows the original scope, successes and reused results. Filter to issues and jump to the affected card. Resume preserves the original parameters and scope and cannot queue while the original execution is unsettled. Recorded file digests are no longer presented as live verification.
+
 ## 0.15.233 - 2026-12-13
 
 - Align the Codex adapter contract check: role sections and message-endpoint settings no longer start an Agent scan, and entering Route settings uses the shared scan entry so message-only configuration does not rescan.

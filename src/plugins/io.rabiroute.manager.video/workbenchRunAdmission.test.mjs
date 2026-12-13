@@ -121,6 +121,33 @@ test("original durable uncertain execution blocks direct and triggered ancestor 
   assert.ok(other.run.resources.includes("test-production:2099-10-02"));
 });
 
+test("a terminal receipt cannot queue a resume until its original execution is proven retired", async t => {
+  const f = await fixture(t);
+  const { projectId, canvasId, id } = f.old;
+  const canvas = await f.save(projectId, canvasId, [waiting("old", shared), waiting("later")]);
+  const request = { id: randomUUID(), revision: canvas.revision, independent: false, resumeRunId: id };
+  const resume = () => f.current.start(projectId, canvasId, request);
+  await assert.rejects(resume(), orphan);
+  await assert.rejects(f.current.read(request.id), missing);
+  assert.deepEqual(f.current.queuedRuns(), []);
+  const original = await f.current.read(id);
+  assert.equal(original.state, "completed_with_errors");
+  assert.equal(original.hasUnsettled, true);
+  assert.deepEqual(JSON.parse(await fs.readFile(f.current.file(id), "utf8")), f.old);
+
+  f.current.runtime.queryWorkbenchProcessRetirement = async identity => ({
+    ...identity, kind: "host_generation_job_empty", hostOperationId: "retired", stoppedAt: new Date().toISOString(),
+  });
+  const accepted = await resume();
+  await f.current.flights.get(accepted.id);
+  assert.equal((await f.current.read(accepted.id)).state, "waiting_human");
+  assert.deepEqual(accepted.selected, ["old"]);
+  const settled = await f.current.read(id);
+  assert.equal(settled.attempts.old.state, "interrupted");
+  assert.equal(settled.hasUnsettled, false);
+  assert.equal(Object.hasOwn(await f.current.readRecord(id), "hasUnsettled"), false);
+});
+
 test("child start shares the admission gate; exact original retirement can remove the obstruction", async t => {
   const f = await fixture(t, () => {}); // Crash before run state could say uncertain; original running lease is durable.
   const p = f.fresh.id, c = f.fresh.defaultCanvasId;

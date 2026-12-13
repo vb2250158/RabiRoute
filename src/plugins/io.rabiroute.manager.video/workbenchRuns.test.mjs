@@ -7,12 +7,12 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { validateHeaderValue } from "node:http";
 import { VideoProjects } from "./projects.mjs";
-import { WorkbenchRuns } from "./workbenchRuns.mjs";
+import { WorkbenchRuns, parseProgressMarker } from "./workbenchRuns.mjs";
 import { scopedDependencies } from "./workbenchScheduler.mjs";
 import { createWorkbenchAutomation } from "./workbenchAutomation.mjs";
 import { createRoleAutomationScheduler } from "../io.rabiroute.endpoint.heartbeat/src/manager/roleAutomationScheduler.ts";
 
-async function fixture(t) {
+async function fixture(t, publish = () => {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "workbench-run-"));t.after(()=>fs.rm(root,{recursive:true,force:true}));
   const output=path.join(root,"output");await fs.mkdir(output);
   const binding={roots:{runtime:root,output,materials:output},tools:{node:{executable:process.execPath}}};
@@ -25,7 +25,7 @@ async function fixture(t) {
     }};
   const projects=new VideoProjects(runtime),project=await projects.createProjectV2({id:randomUUID()}),canvas=await projects.readCanvas(project.id,project.defaultCanvasId);
   canvas.workspaceBindingKey="test";
-  const owner=new WorkbenchRuns(runtime,projects,{jobs:new Map()},()=>{});t.after(()=>owner.close());
+  const owner=new WorkbenchRuns(runtime,projects,{jobs:new Map()},publish);t.after(()=>owner.close());
   const command=(id,text=id)=>({id,kind:"command",config:{toolKey:"node",argv:["-e",`require('fs').writeFileSync(${JSON.stringify(path.join(output,`${id}.txt`))},${JSON.stringify(text)})`]},requirements:[{key:"result",root:"output",path:`${id}.txt`,type:"file",freshness:"produced",required:true}]});
   const edge=(from,to,condition="success")=>({id:randomUUID(),from,to,fromPort:"control",toPort:"control",condition});
   async function start(nodes,edges=[],options={},access,groups=[]) {
@@ -43,6 +43,46 @@ function deferred() {
   const promise=new Promise(done=>{resolve=done;});
   return{promise,resolve};
 }
+
+test("reported progress and live output reach the canvas while the node is still running", { timeout: 20000 }, async t => {
+  const events = [];
+  const f = await fixture(t, (name, data) => { if (name === "workbench.changed") events.push(data); });
+  const file = path.join(f.output, "render.txt");
+  const node = { id: "render", kind: "command", config: { toolKey: "node", argv: ["-e",
+    `console.log('RABI-PROGRESS {"current":3,"total":8,"unit":"帧","label":"渲染"}');console.log('frame 3 done');setTimeout(()=>require('node:fs').writeFileSync(${JSON.stringify(file)},'done'),1500);`,
+  ] }, requirements: [{ key: "result", root: "output", path: "render.txt", type: "file", freshness: "produced", required: true }] };
+  const record = await f.start([node]);
+  let live;
+  for (let attempt = 0; attempt < 80 && !live; attempt++) {
+    await new Promise(resolve => setTimeout(resolve, 100));
+    const view = await f.owner.canvasActivity(f.project.id, f.canvas.id);
+    if (view.activity?.attemptProgress?.render) live = view.activity;
+  }
+  await f.owner.flights.get(record.id);
+  assert.ok(live, "progress reached the canvas before the node finished");
+  assert.equal(live.state, "running");
+  assert.equal(live.attemptProgress.render.current, 3);
+  assert.equal(live.attemptProgress.render.total, 8);
+  assert.equal(live.attemptOutputs.render.text, "frame 3 done");
+  assert.ok(events.some(event => event.attemptStates?.render === "running" && event.attemptProgress?.render?.current === 3));
+  const run = await f.owner.read(record.id);
+  assert.equal(run.attempts.render.state, "succeeded", run.attempts.render.reason);
+  assert.equal(run.attempts.render.progress.current, 3);
+  assert.equal(run.attempts.render.lastOutput.stream, "status");
+  assert.ok(Date.parse(run.attempts.render.lastActivityAt) >= Date.parse(run.attempts.render.startedAt));
+  const progress = await f.owner.progress(record.id);
+  assert.equal(typeof progress.updatedAt, "string");
+  const log = await f.owner.logs(record.id, 0, 200);
+  // The start line echoes the command itself; only the node's own output must not carry the marker.
+  assert.ok(!log.entries.some(row => row.stream !== "status" && row.text.includes("RABI-PROGRESS")), "the marker is not ordinary output");
+});
+
+test("only a well-formed progress marker counts as progress", () => {
+  assert.deepEqual(parseProgressMarker('RABI-PROGRESS {"current":2,"total":5,"unit":"段"}'), { current: 2, total: 5, unit: "段" });
+  assert.deepEqual(parseProgressMarker('  RABI-PROGRESS {"current":0}  '), { current: 0 });
+  for (const line of ["RABI-PROGRESS", "RABI-PROGRESS {bad", 'RABI-PROGRESS {"current":-1}', 'RABI-PROGRESS {"current":"3"}', "RABI-PROGRESS [1,2]", 'progress {"current":1}', 'RABI-PROGRESS {"current":1} trailing'])
+    assert.equal(parseProgressMarker(line), undefined, line);
+});
 test("command auto collection registers changed files, displays them and passes them as scoped input", async t => {
   const f = await fixture(t);
   const directory = path.join(f.output, "generated");
@@ -482,10 +522,14 @@ test("canvas activity restores a running node and its last verified artifact", a
     await f.owner.writes.get(current.id);
     const result = await f.owner.canvasActivity(f.project.id, f.canvas.id);
     const running = (await f.owner.read(current.id)).attempts.report;
-    assert.deepEqual(result.activity, {
-      runId: current.id, state: "running", canvasRevision: current.canvasRevision,
-      attemptStates: { report: "running" }, attemptTimes: { report: { startedAt: running.startedAt } },
-    });
+    const { createdAt, updatedAt, attemptOutputs, attemptProgress, attemptReasons, attemptReused, attemptTimes, ...activity } = result.activity;
+    assert.deepEqual(activity, { runId: current.id, state: "running", canvasRevision: current.canvasRevision, attemptStates: { report: "running" } });
+    assert.equal(attemptTimes.report.startedAt, running.startedAt);
+    assert.ok(Date.parse(attemptTimes.report.lastActivityAt) >= Date.parse(running.startedAt));
+    assert.equal(typeof createdAt, "string");
+    assert.equal(typeof updatedAt, "string");
+    assert.equal(attemptOutputs.report.text, running.lastOutput.text);
+    assert.deepEqual({ attemptProgress, attemptReasons, attemptReused }, { attemptProgress: {}, attemptReasons: {}, attemptReused: {} });
     assert.deepEqual(result.artifacts.report, [{
       runId:earlier.id, artifactId:produced.artifactId, key:"result", path:"report.txt"
     }]);
@@ -532,10 +576,11 @@ test("parallel scoped attempts expose individual start and finish times through 
     ]);
     const reasons = Object.fromEntries(Object.entries(read.attempts).map(([nodeId, attempt]) => [nodeId, attempt.reason]));
     assert.deepEqual(running.attemptStates, { first: "running", second: "running" }, JSON.stringify(reasons));
-    assert.deepEqual(running.attemptTimes, {
-      first: { startedAt: read.attempts.first.startedAt },
-      second: { startedAt: read.attempts.second.startedAt },
+    assert.deepEqual(Object.fromEntries(Object.entries(running.attemptTimes).map(([nodeId, time]) => [nodeId, time.startedAt])), {
+      first: read.attempts.first.startedAt,
+      second: read.attempts.second.startedAt,
     });
+    for (const nodeId of ["first", "second"]) assert.ok(Date.parse(running.attemptTimes[nodeId].lastActivityAt) >= Date.parse(running.attemptTimes[nodeId].startedAt));
     launching.get("first").resolve({ exitCode: 0 });
     await firstFinished.promise;
     const middle = changes.at(-1);
@@ -560,10 +605,12 @@ test("parallel scoped attempts expose individual start and finish times through 
   assert.deepEqual(finalProgress.runningGroups, []);
   assert.deepEqual(finalProgress.nodeStateCounts, { succeeded: 1, failed: 1 });
   assert.deepEqual(finished.attemptStates, { first: "succeeded", second: "failed" });
-  for (const nodeId of ["first", "second"]) assert.deepEqual(finished.attemptTimes[nodeId], {
-    startedAt: receipt.attempts[nodeId].startedAt, finishedAt: receipt.attempts[nodeId].finishedAt,
+  const times = row => Object.fromEntries(Object.entries(row).map(([nodeId, time]) => [nodeId, { startedAt: time.startedAt, finishedAt: time.finishedAt }]));
+  assert.deepEqual(times(finished.attemptTimes), {
+    first: { startedAt: receipt.attempts.first.startedAt, finishedAt: receipt.attempts.first.finishedAt },
+    second: { startedAt: receipt.attempts.second.startedAt, finishedAt: receipt.attempts.second.finishedAt },
   });
-  assert.deepEqual(changes.at(-1).attemptTimes, finished.attemptTimes);
+  assert.deepEqual(times(changes.at(-1).attemptTimes), times(finished.attemptTimes));
 });
 test("artifact edits persist to the verified file and pass through scoped inputs", async t => {
   const f = await fixture(t);
@@ -2151,6 +2198,39 @@ test('plain resume preserves the old boundary even on receipts that had scoped=f
     assert.equal(resumed.attempts.later, undefined);
     await assert.rejects(fs.stat(path.join(f.output,'later.txt')), {code:'ENOENT'});
   }
+});
+
+test('unsettled list items block new resumes behind a queue but not accepted receipt replay', async t => {
+  const f = await fixture(t);
+  const source = { id: 'source', kind: 'agent', config: { textOutput: true, text: '[{"id":"one"}]' } };
+  const list = { id: 'list', kind: 'generate', config: { command: { model: 'test', prompt: '${listKey}' },
+    itemList: { source: { producerNodeId: 'source' }, keyField: 'id' } } };
+  let calls = 0;
+  f.owner.media.submit = async () => { calls++; throw Object.assign(new Error('rejected'), { status: 400 }); };
+  const original = await f.run([source, list, { id: 'hold', kind: 'human', config: {} }], [], { nodeIds: ['source', 'list'] });
+  assert.equal(original.state, 'completed_with_errors');
+  assert.equal(original.hasUnsettled, false);
+  const start = body => f.owner.start(f.project.id, f.canvas.id, body);
+  const request = { id: randomUUID(), revision: original.canvasRevision, independent: false, resumeRunId: original.id };
+  const hold = await start({ id: randomUUID(), revision: request.revision, nodeId: 'hold' });
+  await f.owner.flights.get(hold.id);
+  assert.equal((await start(request)).state, 'queued');
+
+  // A list item may need reconciliation even when the parent status looks terminal.
+  const prior = await f.owner.readRecord(original.id);
+  Object.assign(prior.itemAttempts.list[0], { state: 'interrupted', uncertain: true });
+  await f.owner.persist(prior);
+  assert.equal((await f.owner.read(original.id)).hasUnsettled, true);
+  const replay = await start(request);
+  assert.equal(replay.id, request.id);
+  assert.equal(replay.state, 'queued');
+  await assert.rejects(start({ ...request, independent: true }), { status: 409, message: /不同参数/ });
+  const next = { ...request, id: randomUUID() };
+  await assert.rejects(start(next), { status: 409, message: /原执行.*未确认/ });
+  await assert.rejects(f.owner.read(next.id), { status: 404 });
+  assert.deepEqual(f.owner.queuedRuns().map(run => run.id), [request.id]);
+  assert.equal(calls, 1);
+  await f.owner.cancel(request.id);
 });
 
 test('resuming a bounded run keeps its mandatory gate and ignores newly added nodes', async t => {

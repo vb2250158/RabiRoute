@@ -37,6 +37,7 @@ import { cachedWorkbenchChatModels, loadWorkbenchAgentCatalog, readWorkbenchChat
 import { scopedRunNodeIds, wirePath, connectGraph, linkedText, connectWorkflowInput, workflowArtifactKeys, workflowArtifactPath, workflowInputLinks, workflowArtifactLink, workflowRunArtifacts, initialFlowNodeConfig, isCliNode, producesWorkbenchText, workbenchRunDuration, resolveEdgeKind as resolveDropEdgeKind, type CanvasCover, type CanvasPreview, type Point, type FlowNode, type TextPreview, type WorkbenchCanvas, type WorkbenchDefinition, type WorkbenchRunActivity, type WorkbenchArtifactReference, type WorkbenchRunReceipt, type WorkbenchInstance } from "./workbenchEditor";
 import { cardBadges, mergedInputs, artifactKindIcons, artifactKind, emptyTextCard, type MergedInput } from "./workbenchCardView";
 import { artifactPreviewChoices, previewFor, previewText, readFullArtifactText, selectedArtifactPreview, type ArtifactPreviewChoice, type PreviewArtifact } from "./workbenchArtifactPreview";
+import { describeRunReason, stalledAttempts, summarizeActivity } from "./workbenchRunRecord";
 /** `@click` here feeds the action wrapper, which expects a promise. */
 async function removeMergedInputAction(row: MergedInput, target: string) { await removeMergedInput(row, target); }
 import { copiedNodeTitle, createCanvasClipboard, parseCanvasClipboard, pasteLayouts, type CanvasClipboard, type CanvasClipboardEntry } from "./canvasClipboard";
@@ -1664,8 +1665,12 @@ const nodeClockVisible = ref(true);
 const isRunClockLive = (state: string) => state === "running" || state === "cancelling";
 onActivated(() => { nodeClockVisible.value = true; });
 onDeactivated(() => { nodeClockVisible.value = false; });
-watch(() => nodeClockVisible.value && Object.entries(nodeRunStates.value ?? {}).some(([id, state]) =>
-  isRunClockLive(state) && !!currentNodeActivity.value?.attemptTimes?.[id]?.startedAt), (running, _previous, onCleanup) => {
+const runIsLive = computed(() => {
+  const state = currentNodeActivity.value?.state;
+  return !!state && !workspaceDefinition.value?.runStates[state]?.terminal;
+});
+watch(() => nodeClockVisible.value && (runIsLive.value || Object.entries(nodeRunStates.value ?? {}).some(([id, state]) =>
+  isRunClockLive(state) && !!currentNodeActivity.value?.attemptTimes?.[id]?.startedAt)), (running, _previous, onCleanup) => {
   if (!running) return;
   nodeRunClock.value = Date.now();
   // event-driven-allow: local display clock; advances an elapsed-time label only, no business state.
@@ -1677,12 +1682,44 @@ const nodeRunBadges = computed(() => Object.fromEntries(Object.entries(nodeRunSt
   const live = isRunClockLive(state);
   const duration = workbenchRunDuration(currentNodeActivity.value?.attemptTimes?.[id], live, live ? nodeRunClock.value : 0);
   const outcome = state === "succeeded" || state === "failed";
+  const reused = state === "succeeded" && currentNodeActivity.value?.attemptReused?.[id] === true;
   return [id, {
-    text: outcome ? duration : live ? duration ?? label : label,
-    description: duration ? `${label}，耗时 ${duration}` : label,
+    text: outcome ? (reused ? `复用 ${duration ?? ""}`.trim() : duration) : live ? duration ?? label : label,
+    description: `${reused ? "复用已核验结果" : label}${duration ? `，耗时 ${duration}` : ""}`,
     live,
   }];
 })));
+/** Running with no new output for a long time is only suspected; waiting for a person or an Agent is normal. */
+const stalledNodes = computed(() => stalledAttempts(currentNodeActivity.value, id => flowNodesById.value.get(id)?.kind, nodeRunClock.value));
+const runOverview = computed(() => currentNodeActivity.value
+  ? summarizeActivity(currentNodeActivity.value, workspaceDefinition.value?.nodeStates, workspaceDefinition.value?.runStates, Object.keys(stalledNodes.value).length) : undefined);
+const runElapsed = computed(() => {
+  const createdAt = currentNodeActivity.value?.createdAt;
+  return createdAt ? workbenchRunDuration({ startedAt: createdAt }, runIsLive.value, nodeRunClock.value) : undefined;
+});
+const nodeRunOutputs = computed(() => Object.fromEntries(Object.entries(currentNodeActivity.value?.attemptOutputs ?? {}).filter(([id, row]) =>
+  (nodeRunStates.value?.[id] === "running" || nodeRunStates.value?.[id]?.startsWith("waiting_") === true) && row.text.trim()).map(([id, row]) => [id, row.text])));
+const nodeRunReasons = computed(() => Object.fromEntries(Object.entries(currentNodeActivity.value?.attemptReasons ?? {}).filter(([id]) =>
+  ["failed", "blocked", "interrupted", "cancelled"].includes(nodeRunStates.value?.[id] ?? "")).map(([id, reason]) => [id, describeRunReason(reason)])));
+function nodeRunProgress(id: string) {
+  const state = nodeRunStates.value?.[id];
+  if (!state || workspaceDefinition.value?.nodeStates[state]?.terminal) return undefined;
+  const progress = currentNodeActivity.value?.attemptProgress?.[id];
+  if (!progress) return undefined;
+  const percent = progress.total ? Math.min(100, Math.round(progress.current / progress.total * 100)) : undefined;
+  const text = `${progress.label ? `${progress.label} ` : ""}${progress.current}${progress.total ? `/${progress.total}` : ""}${progress.unit ? ` ${progress.unit}` : ""}`;
+  return { ...progress, percent, text };
+}
+/** The preview already carries the same wording for a command result; show the reason line only when it does not. */
+function showRunReason(id: string) {
+  const reason = nodeRunReasons.value[id];
+  if (!reason) return false;
+  const preview = cardPreviews.value.get(id);
+  return !(preview?.mode === "text" && typeof preview.text === "string" && preview.text.includes(reason));
+}
+function nodeRunDetail(id: string) {
+  return !!nodeRunProgress(id) || !!nodeRunOutputs.value[id] || showRunReason(id) || !!stalledNodes.value[id];
+}
 const mediaListSettings = ref("");
 const selectedWorkflowNode = computed(() => selectedIds.value.length === 1 ? flowNodesById.value.get(selectedIds.value[0]!) ??
   (mediaListSettings.value === selectedIds.value[0] ? workspaceGraph.value?.graph.nodes.find(node => node.id === mediaListSettings.value) : undefined) : undefined);
@@ -2982,10 +3019,11 @@ function selectWire(wire: { id: string; kind: PortKind; from: string; to: string
   if (wire.kind === "step" && !busy.value) openWorkflowPanel("settings", wire.id);
   else selectNodeForPanel(wire.to);
 }
-/** A log line belongs to a node: select it, center it, and keep the run panel reachable. */
+/** Reveal the selected card instead of centering it behind the modal. The run URL is retained. */
 async function focusRunNode(nodeId: string) {
   const displayId = displayIdByNode.value.get(nodeId);
   if (!displayId) return;
+  if (workflowPanel.value === 'run') closeWorkflowPanel();
   selectedIds.value = [displayId];
   canvas.center(displayId);
 }
@@ -3111,7 +3149,12 @@ const cardPreviews = computed(() => {
     if (artifact && artifact.mode !== "none") continue;
     if (node.config.textOutput === true && nodeText(node) && !artifact) continue;
     const cli = cliResultFor(node.id);
-    if (cli?.result) {
+    const state = nodeRunStates.value?.[node.id];
+    // An earlier run's success must not sit under this run's failed badge.
+    const stale = !!cli && !!state && state !== "succeeded" && currentNodeActivity.value?.runId !== cli.runId;
+    if (stale && nodeRunReasons.value[node.id]) {
+      rows.set(node.id, { mode:"text", ...previewText(`最近一次运行 · ${workspaceDefinition.value?.nodeStates[state!]?.label || state}`) });
+    } else if (cli?.result) {
       const recent = cli.result.error || cli.result.output || cli.result.lines.at(-1)?.text || cliResultBody(cli.result);
       rows.set(node.id, { mode:"text", ...previewText(`${cliResultHeading(cli.result)}\n${recent}`) });
     } else if (cli) {
@@ -4276,6 +4319,16 @@ onBeforeUnmount(() => { disposed = true; nodeHistoryRead?.abort(); mediaService.
         <v-btn variant="text" size="small" :disabled="busy" @click="openWorkflowPanel('settings')">画布设置</v-btn>
         <v-btn v-if="workspaceGraph" variant="text" size="small" :disabled="busy" @click="openOutputs">对外产物</v-btn>
         <v-btn v-if="selectedIds.length" variant="tonal" size="small" :disabled="busy" @click="runCanvasSelection()">{{ selectedIds.length === 1 ? '运行此节点' : '运行所选节点' }}</v-btn>
+        <button v-if="runOverview" type="button" class="canvas-run-overview" :class="{ live: runOverview.live, bad: runOverview.failed || runOverview.stalled }"
+          :aria-label="`最近一次运行：${runOverview.label}，已完成 ${runOverview.finished}/${runOverview.total}`" @click="openWorkflowPanel('run')">
+          <span class="canvas-run-overview-state">{{ runOverview.label }}</span>
+          <span>{{ runOverview.finished }}/{{ runOverview.total }}</span>
+          <span v-if="runOverview.failed">失败 {{ runOverview.failed }}</span>
+          <span v-if="runOverview.waiting">等待 {{ runOverview.waiting }}</span>
+          <span v-if="runOverview.stalled">疑似卡住 {{ runOverview.stalled }}</span>
+          <span v-if="runElapsed">{{ runElapsed }}</span>
+          <span class="canvas-run-overview-track" aria-hidden="true"><span :style="{ width: `${runOverview.total ? Math.round(runOverview.finished / runOverview.total * 100) : 0}%` }" /></span>
+        </button>
         <v-btn v-if="flowNodes.length || workspaceGraph?.graph.nodes.some(node => node.kind === 'generate')" variant="text" size="small" :disabled="busy" @click="openWorkflowPanel('run')">运行<span v-if="queuedCanvasRuns"> · {{ queuedCanvasRuns }} 项排队</span></v-btn>
         <v-btn variant="text" size="small" prepend-icon="mdi-cube-outline" @click="openCliCatalog">模型服务</v-btn>
       </div>
@@ -4480,6 +4533,7 @@ onBeforeUnmount(() => { disposed = true; nodeHistoryRead?.abort(); mediaService.
         <div class="canvas-card-frame" data-canvas-card-body>
           <span v-if="node.kind !== 'resource' && workflowWire?.pointer !== undefined && workflowWire.from !== node.id" class="canvas-input-hit-area" data-card-port="in" :data-card-id="node.id" aria-hidden="true" />
           <div class="workflow-card-body canvas-text-card" :data-audio-preview="cardPreviews.get(node.id)?.mode === 'audio' || undefined"
+            :data-run-state="nodeRunStates?.[node.id]"
             :class="{ 'workflow-card-succeeded': nodeRunStates?.[node.id] === 'succeeded', 'workflow-card-failed': nodeRunStates?.[node.id] === 'failed' }"
             tabindex="0" @keydown.enter.self.prevent="!busy && openNodeEditor(node)" @dblclick.stop="!busy && openNodeEditor(node)"
             @mouseenter="showNodeTip(node, $event)" @mousemove="moveNodeTip($event)" @mouseleave="hideNodeTip">
@@ -4491,6 +4545,16 @@ onBeforeUnmount(() => { disposed = true; nodeHistoryRead?.abort(); mediaService.
               :aria-label="nodeRunBadges[node.id]?.description">
               {{ nodeRunBadges[node.id]?.text }}
             </span>
+            <div v-if="nodeRunDetail(node.id)" class="node-run-detail">
+              <div v-if="nodeRunProgress(node.id)" class="node-run-progress" role="progressbar"
+                :aria-label="`${node.title || '节点'} 进度`" :aria-valuenow="nodeRunProgress(node.id)!.current" :aria-valuemin="0" :aria-valuemax="nodeRunProgress(node.id)!.total ?? 100">
+                <span class="node-run-progress-bar" :style="{ width: `${nodeRunProgress(node.id)!.percent ?? 0}%` }" />
+                <span class="node-run-progress-text">{{ nodeRunProgress(node.id)!.text }}</span>
+              </div>
+              <p v-if="nodeRunOutputs[node.id]" class="node-run-line" :title="nodeRunOutputs[node.id]">{{ nodeRunOutputs[node.id] }}</p>
+              <p v-if="showRunReason(node.id)" class="node-run-reason" :title="nodeRunReasons[node.id]">{{ nodeRunReasons[node.id] }}</p>
+              <p v-if="stalledNodes[node.id]" class="node-run-stall">已 {{ stalledNodes[node.id] }} 分钟无新输出</p>
+            </div>
             <WorkbenchInstanceRows v-if="currentNodeActivity && (currentNodeActivity.itemLists?.[node.id] || instanceRows.get(node.id)?.some(row => row.maxRounds))"
               :rows="instanceRows.get(node.id) ?? []" :run-id="currentNodeActivity.runId" :list="!!currentNodeActivity.itemLists?.[node.id]"
               :expanded="currentNodeActivity.itemLists?.[node.id]?.expanded" :reason="currentNodeActivity.itemLists?.[node.id]?.reason"
@@ -5054,6 +5118,24 @@ onBeforeUnmount(() => { disposed = true; nodeHistoryRead?.abort(); mediaService.
 .workflow-card-succeeded .node-run-badge { background:var(--rr-success-surface); color:var(--rr-success-text); }
 .workflow-card-failed .node-run-badge { background:var(--rr-error-surface); color:var(--rr-error-text); }
 .node-run-badge.node-run-badge-dot { width:7px; height:7px; top:12px; right:13px; padding:0; background:currentColor; }
+.node-run-badge:is([data-run-state="waiting_human"],[data-run-state="waiting_approval"],[data-run-state="waiting_agent"]) { background:var(--rr-warning-surface); color:var(--rr-warning-text); }
+.node-run-badge:is([data-run-state="blocked"],[data-run-state="interrupted"]) { background:var(--rr-error-surface); color:var(--rr-error-text); }
+.node-run-badge:is([data-run-state="cancelling"],[data-run-state="cancelled"],[data-run-state="skipped"]) { background:var(--rr-surface); color:var(--rr-muted); }
+.workflow-card-body[data-run-state^="waiting_"] { outline:1px dashed var(--rr-warning-text); outline-offset:-1px; }
+.workflow-card-body:is([data-run-state="blocked"],[data-run-state="interrupted"]) { outline:1px solid var(--rr-error-text); outline-offset:-1px; }
+.node-run-detail { position:absolute; left:10px; right:10px; bottom:8px; z-index:1; display:grid; gap:3px; pointer-events:none; }
+.node-run-detail p { margin:0; padding:2px 6px; border-radius:6px; background:color-mix(in srgb, var(--rr-surface) 90%, transparent); font-size:11px; line-height:1.4; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.node-run-detail .node-run-reason { color:var(--rr-error-text); white-space:normal; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; }
+.node-run-detail .node-run-stall { color:var(--rr-warning-text); font-weight:600; }
+.node-run-progress { position:relative; height:16px; border-radius:8px; background:color-mix(in srgb, var(--rr-surface) 90%, transparent); overflow:hidden; }
+.node-run-progress-bar { position:absolute; inset-block:0; left:0; background:var(--rr-info-surface); }
+.node-run-progress-text { position:relative; display:block; padding-inline:6px; font-size:10px; line-height:16px; color:var(--rr-info-text); font-variant-numeric:tabular-nums; }
+.canvas-run-overview { position:relative; display:inline-flex; align-items:center; gap:8px; height:30px; padding:0 12px; border:1px solid var(--rr-border-strong); border-radius:15px; background:var(--rr-surface); color:var(--rr-text); font-size:12px; font-variant-numeric:tabular-nums; cursor:pointer; overflow:hidden; }
+.canvas-run-overview.live { border-color:var(--rr-info-text); }
+.canvas-run-overview.bad { border-color:var(--rr-error-text); }
+.canvas-run-overview-state { font-weight:600; color:var(--rr-heading); }
+.canvas-run-overview-track { position:absolute; left:0; right:0; bottom:0; height:2px; }
+.canvas-run-overview-track span { display:block; height:100%; background:var(--rr-accent); }
 /* P0-4：停用是状态，不是类型。虚线边框 + 降透明度 + 标题划线，运行时由 run 跳过。 */
 .workflow-card-disabled { opacity:.62; outline:1px dashed var(--rr-border-strong); outline-offset:-1px; }
 .workflow-card-disabled .canvas-drag-handle { text-decoration:line-through; }

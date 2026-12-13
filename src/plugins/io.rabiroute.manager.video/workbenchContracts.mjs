@@ -23,9 +23,12 @@ const summary = object({ id: string, name: string, revision: integer, updatedAt:
   editorPath: { type: "string", description: "Direct canvas editor path. Resolve against the same Manager origin used for this request." } });
 const attempt = object({ id: string, nodeId: string, instanceKey: string, index: integer, title: string, state: { enum: Object.keys(definition.nodeStates) },
   startedAt: string, finishedAt: string, artifacts: array(opaque), receipt: opaque, error: string, approval: opaque, confirmation: opaque,
-  textResultFile: object({sha256: string, bytes: integer}) });
+  textResultFile: object({sha256: string, bytes: integer}),
+  lastActivityAt: string, lastOutput: object({ at: string, stream: string, text: string }),
+  progress: object({ current: { type: "number" }, total: { type: "number" }, unit: string, label: string, at: string }) });
 const independentDate = { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$", description: "Hong Kong date of the private runtime copy. canvasId still identifies its source canvas." };
-const run = object({ id: string, projectId: string, canvasId: string, projectRevision: integer, canvasRevision: integer, machineId: string, generation: string, state: { enum: Object.keys(definition.runStates) }, createdAt: string, updatedAt: string, snapshot: canvas, attempts: { type: "object", additionalProperties: attempt }, instances: array(attempt), sequence: integer, concurrency: integer, resumedFromRunId: string, independentDate });
+const run = object({ id: string, projectId: string, canvasId: string, projectRevision: integer, canvasRevision: integer, machineId: string, generation: string, state: { enum: Object.keys(definition.runStates) }, createdAt: string, updatedAt: string, snapshot: canvas, attempts: { type: "object", additionalProperties: attempt }, instances: array(attempt), sequence: integer, concurrency: integer, resumedFromRunId: string, independentDate,
+  hasUnsettled: { type: "boolean", readOnly: true, description: "Run detail only. A pending original execution blocks resume even if the run state is terminal." } });
 const issues = array(object({ id: string, scope: string, code: string }));
 const revision = object({ revision: integer });
 const artifactText = object({ text: string, revision: { type: "string", pattern: "^[a-f0-9]{64}$" } });

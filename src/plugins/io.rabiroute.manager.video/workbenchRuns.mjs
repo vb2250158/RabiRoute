@@ -29,6 +29,23 @@ import { archiveGeneratedTextVersions, editableArtifactExtensions, generatedVers
 
 const hash = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const artifactEditByteLimit = TEXT_LIMIT_CHARS * 4 + 3;
+const lastOutputChars = 160;
+const progressMarker = /^\s*RABI-PROGRESS\s+(\{.*\})\s*$/;
+/** A node reports real progress by printing one RABI-PROGRESS JSON line; everything else stays ordinary output. */
+export function parseProgressMarker(line) {
+  const match = progressMarker.exec(line);
+  if (!match) return undefined;
+  let data;
+  try { data = JSON.parse(match[1]); } catch { return undefined; }
+  if (!data || typeof data !== "object" || Array.isArray(data)) return undefined;
+  const { current, total, unit, label } = data;
+  if (typeof current !== "number" || !Number.isFinite(current) || current < 0) return undefined;
+  const progress = { current };
+  if (typeof total === "number" && Number.isFinite(total) && total > 0) progress.total = total;
+  if (typeof unit === "string" && unit.trim()) progress.unit = unit.trim().slice(0, 12);
+  if (typeof label === "string" && label.trim()) progress.label = label.trim().slice(0, 24);
+  return progress;
+}
 const terminalRuns = new Set(Object.entries(definition.runStates).filter(([,row])=>row.terminal).map(([state])=>state));
 const cliResultLineLimit = 18;
 const cliResultLineChars = 360;
@@ -42,10 +59,13 @@ function verifiedOutputArtifacts(attempt, artifactKey) {
 }
 function runAttemptActivity(run) {
   const attempts = Object.entries(run.attempts);
+  const live = attempts.filter(([, attempt]) => !definition.nodeStates[attempt.state]?.terminal);
   return {
     runId: run.id,
     state: run.state,
     canvasRevision: run.canvasRevision,
+    ...(typeof run.createdAt === "string" ? { createdAt: run.createdAt } : {}),
+    ...(typeof run.updatedAt === "string" ? { updatedAt: run.updatedAt } : {}),
     ...(run.itemAttempts || run.roundHistory ? {
       instances: instanceRecords(run).filter(row => row.instanceKey !== undefined).map(instanceSummary),
       itemLists: Object.fromEntries(run.snapshot.graph.nodes.filter(node => node.config.itemList && Object.hasOwn(run.attempts, node.id)).map(node =>
@@ -53,8 +73,15 @@ function runAttemptActivity(run) {
     } : {}),
     attemptStates: Object.fromEntries(attempts.map(([nodeId, attempt]) => [nodeId, attempt.state])),
     attemptTimes: Object.fromEntries(attempts.flatMap(([nodeId, attempt]) => typeof attempt.startedAt === "string"
-      ? [[nodeId, { startedAt: attempt.startedAt, ...(typeof attempt.finishedAt === "string" ? { finishedAt: attempt.finishedAt } : {}) }]]
+      ? [[nodeId, { startedAt: attempt.startedAt, ...(typeof attempt.finishedAt === "string" ? { finishedAt: attempt.finishedAt } : {}),
+        ...(typeof attempt.lastActivityAt === "string" ? { lastActivityAt: attempt.lastActivityAt } : {}) }]]
       : [])),
+    // Only unfinished nodes need live detail; finished ones keep their persisted record.
+    attemptOutputs: Object.fromEntries(live.filter(([, attempt]) => attempt.lastOutput).map(([nodeId, attempt]) => [nodeId, attempt.lastOutput])),
+    attemptProgress: Object.fromEntries(attempts.filter(([, attempt]) => attempt.progress).map(([nodeId, attempt]) => [nodeId, attempt.progress])),
+    attemptReasons: Object.fromEntries(attempts.filter(([, attempt]) => attempt.state !== "succeeded" && typeof attempt.reason === "string" && attempt.reason)
+      .map(([nodeId, attempt]) => [nodeId, attempt.reason.slice(0, 240)])),
+    attemptReused: Object.fromEntries(attempts.filter(([, attempt]) => attempt.reusedFromAttemptId).map(([nodeId]) => [nodeId, true])),
   };
 }
 const timestamp = () => new Date().toISOString();
@@ -161,6 +188,7 @@ export class WorkbenchRuns {
     this.runtime = runtime; this.projects = projects; this.media = media; this.publish = publish; this.modelServices = modelServices;
     this.root = runtime.workbenchRuntimeRoot; this.runs = new Map(); this.flights = new Map(); this.repump = new Set(); this.writes=new Map(); this.logWrites=new Map(); this.mediaWaiters=new Map(); this.processes = new Map(); this.releases = new Map(); this.serial = Promise.resolve(); this.closing = false;
     this.schedulerWake = new Map();
+    this.attemptStates = new WeakMap(); this.liveActivity = new Map();
     this.textVersions = this.root ? new WorkbenchTextVersions(this.root) : undefined;
     this.recordIssues=[]; this.agentEventStream=undefined; this.agentEventFlight=undefined;
     this.directStarts = new Map();
@@ -355,6 +383,14 @@ export class WorkbenchRuns {
     const previous = this.writes.get(run.id) ?? Promise.resolve();
     const operation = previous.catch(() => {}).then(async () => {
       await this.admission.load();
+      // A state change is activity even when the node prints nothing.
+      const now = timestamp();
+      run.updatedAt = now;
+      for (const attempt of Object.values(run.attempts)) {
+        if (this.attemptStates.get(attempt) === attempt.state) continue;
+        this.attemptStates.set(attempt, attempt.state);
+        attempt.lastActivityAt = now;
+      }
       // Index the exact snapshot that committed, not the live run other nodes can change during I/O.
       const record = structuredClone(run);
       await this.atomic(this.file(run.id), record);
@@ -503,6 +539,7 @@ export class WorkbenchRuns {
     this.projects.id(id);let run=this.runs.get(id);
     if(!run){const raw=await fs.readFile(this.file(id),"utf8").catch(missing);if(!raw)throw new VideoError("运行记录不存在。",404);try{run=JSON.parse(raw);}catch{throw new VideoError("原运行记录损坏；已保留文件和执行锁，请恢复原证据。",409);}}
     if(!run || run.id!==id || !Array.isArray(run.snapshot?.graph?.nodes) || !run.binding?.roots || !run.attempts || typeof run.attempts!=="object")throw new VideoError("原运行记录损坏；已保留文件和执行锁，请恢复原证据。",409);
+    for (const attempt of Object.values(run.attempts)) if (!this.attemptStates.has(attempt)) this.attemptStates.set(attempt, attempt.state);
     return run;
   }
   async read(id) {
@@ -511,6 +548,7 @@ export class WorkbenchRuns {
     const completed=[...this.runs.values()].filter(row=>terminalRuns.has(row.state));
     for(const row of completed.slice(0,Math.max(0,completed.length-32)))if(row.id!==id)this.runs.delete(row.id);
     const view=structuredClone(run),titles=new Map(run.snapshot.graph.nodes.map(node=>[node.id,node.title||node.id]));
+    view.hasUnsettled = this.admission.hasUnsettled(id);
     for(const attempt of Object.values(view.attempts))attempt.title=titles.get(attempt.nodeId)||attempt.nodeId;
     if (run.itemAttempts || run.roundHistory) view.instances = instanceRecords(view);
     return view;
@@ -1147,6 +1185,10 @@ export class WorkbenchRuns {
         try {
           access?.beforeMutation();
           if (this.closing || this.runtime.readOnly) throw new VideoError("运行拥有者不可用或只读。", 423);
+          // Reservation can settle the original execution, but an unresolved source
+          // is not ordinary contention: a resume must never wait in the queue for it.
+          if (previous && this.admission.hasUnsettled(previous.id))
+            throw new VideoError("原执行尚未确认结束，请在原运行中核对执行证据后再续跑。", 409);
           await this.persist(run);
           keepRuntimeCanvas = Boolean(runtimeCanvas);
           this.runs.set(run.id, run);
@@ -1605,7 +1647,8 @@ export class WorkbenchRuns {
           try {
             if (run.cancelRequested || this.closing) controller.abort();
             receipt = await executeSpeechStep(this.runtime, run, node, attempt, controller.signal,
-              artifact => this.artifactLocation(run, artifact));
+              artifact => this.artifactLocation(run, artifact),
+              progress => { attempt.progress = { ...progress, at: timestamp() }; this.noteActivity(run, attempt); });
           } finally { this.modelRequests.delete(attempt.id); }
         }
         else if (node.kind === "generate") {
@@ -1920,6 +1963,14 @@ export class WorkbenchRuns {
       }
       buffers.set(stream, pending);
       for (const line of lines) {
+        const progress = parseProgressMarker(line);
+        if (progress) {
+          if (progress.label) progress.label = redact(progress.label);
+          if (progress.unit) progress.unit = redact(progress.unit);
+          attempt.progress = { ...progress, at: timestamp() };
+          this.noteActivity(run, attempt);
+          continue;
+        }
         // CLI drivers emit one JSON event per line. Those are parsed into the task
         // result, but an unparsed line still belongs in the run log: when a driver
         // exits early the log is the only place that shows why.
@@ -2697,7 +2748,26 @@ export class WorkbenchRuns {
     if(!run.cancelRequested && Object.values(run.attempts).some(attempt=>attempt.state==="waiting_agent"||attempt.state==="running"&&attempt.dispatchStarted))this.pump(run, undefined, true);
     return this.read(id);
   }
+  /** Live output only changes what the canvas displays. It is published at most once a second;
+   *  the next persist writes the same fields into the run record. */
+  noteActivity(run, attempt, entry) {
+    const at = timestamp();
+    attempt.lastActivityAt = at;
+    if (entry && typeof entry.text === "string") attempt.lastOutput = { at, stream: entry.stream, text: entry.text.slice(0, lastOutputChars) };
+    const live = this.liveActivity.get(run.id) ?? { at: 0, timer: undefined };
+    this.liveActivity.set(run.id, live);
+    if (live.timer) return;
+    live.timer = setTimeout(() => {
+      live.timer = undefined; live.at = Date.now();
+      if (this.closing || this.runs.get(run.id) !== run) return;
+      this.publish("workbench.changed", { state: run.state, projectId: run.projectId, canvasId: run.canvasId,
+        ...(run.independentDate ? { independentDate: run.independentDate } : {}), ...(run.queuedAt ? { queuedAt: run.queuedAt } : {}), ...runAttemptActivity(run) });
+    }, Math.max(0, 1000 - (Date.now() - live.at)));
+    live.timer.unref?.();
+  }
   log(run, entry) {
+    const attempt = entry.attemptId ? Object.values(run.attempts).find(row => row.id === entry.attemptId) : undefined;
+    if (attempt) this.noteActivity(run, attempt, entry);
     const previous=this.logWrites.get(run.id)||Promise.resolve();
     const next=previous.then(async()=>{const row={sequence:++run.sequence,at:timestamp(),...entry};await fs.appendFile(path.join(this.root,"runs",`${run.id}.jsonl`),JSON.stringify(row)+"\n");});
     this.logWrites.set(run.id,next);return next.finally(()=>{if(this.logWrites.get(run.id)===next)this.logWrites.delete(run.id);});

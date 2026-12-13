@@ -279,12 +279,13 @@ async function pruneCache(cache) {
  * inserted silence, not any silence already in the provider response. A rejected track
  * yields no artifact, but verified individual segments remain reusable on retry.
  */
-export async function synthesizeTrack({ prompt, model, voice, speed, signal, synthesize, cacheDir, cacheScope }) {
+export async function synthesizeTrack({ prompt, model, voice, speed, signal, synthesize, cacheDir, cacheScope, onSegment }) {
   signal?.throwIfAborted();
   const plan = parsePrompt(prompt);
   const cache = await openCache(cacheDir, cacheScope);
   const segments = [], parts = [];
-  let frames = plan.leading, cacheHits = 0;
+  let frames = plan.leading, cacheHits = 0, completed = 0;
+  onSegment?.({ current: 0, total: plan.segments.length, unit: '段', label: '配音' });
   try {
     for (const { id, input, after } of plan.segments) {
       signal?.throwIfAborted();
@@ -308,6 +309,7 @@ export async function synthesizeTrack({ prompt, model, voice, speed, signal, syn
       parts.push({ pcm, offset: frames });
       segments.push({ id, start: start / RATE, end: (speechEnd + after) / RATE, speechStart: frames / RATE, speechEnd: speechEnd / RATE });
       frames = speechEnd + after;
+      onSegment?.({ current: ++completed, total: plan.segments.length, unit: '段', label: '配音' });
     }
   } finally {
     if (cache) await pruneCache(cache).catch(() => {});

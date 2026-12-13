@@ -44,6 +44,13 @@ export type WorkbenchRunActivity = {
   canvasId: string;
   attemptStates: Record<string, string>;
   attemptTimes?: Record<string, WorkbenchAttemptTime>;
+  createdAt?: string;
+  updatedAt?: string;
+  /** Latest output line of each unfinished node. */
+  attemptOutputs?: Record<string, { at: string; stream: string; text: string }>;
+  attemptProgress?: Record<string, WorkbenchAttemptProgress>;
+  attemptReasons?: Record<string, string>;
+  attemptReused?: Record<string, true>;
   canvasRevision?: number;
   state?: string;
   instances?: WorkbenchInstance[];
@@ -62,7 +69,8 @@ export type WorkbenchInstance = {
   maxRounds?: number;
   repairFeedback?: {round: number; error: string};
 };
-export type WorkbenchAttemptTime = { startedAt: string; finishedAt?: string };
+export type WorkbenchAttemptTime = { startedAt: string; finishedAt?: string; lastActivityAt?: string };
+export type WorkbenchAttemptProgress = { current: number; total?: number; unit?: string; label?: string; at?: string };
 
 export function workbenchRunDuration(time: WorkbenchAttemptTime | undefined, live: boolean, now: number) {
   if (!time) return;

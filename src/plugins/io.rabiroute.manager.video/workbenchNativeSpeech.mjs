@@ -72,7 +72,7 @@ async function publish(root, files, attemptId, guard) {
   }
 }
 
-export async function executeSpeechStep(runtime, run, node, attempt, signal, locate) {
+export async function executeSpeechStep(runtime, run, node, attempt, signal, locate, onProgress) {
   const speech = runtime.workbenchSpeech;
   if (!run.modelServicesAllowed || !speech) throw new Error('本机语音服务不可用。');
   validateSpeechStep(node);
@@ -90,7 +90,7 @@ export async function executeSpeechStep(runtime, run, node, attempt, signal, loc
     const selected = models.find(m => m.id === rawId && m.capability === 'tts' && m.installed && m.enabled && m.available);
     if (!selected) throw new Error('所选本机语音模型未就绪，不自动换模型。');
     const scope = sha(JSON.stringify([run.projectId, run.canvasId, node.id, run.binding.roots.output]));
-    const track = await synthesizeTrack({prompt, model:rawId, voice, speed, signal,
+    const track = await synthesizeTrack({prompt, model:rawId, voice, speed, signal, onSegment: onProgress,
       // Share one bounded eviction pool across editions; the key still isolates every output scope.
       cacheDir:path.join(runtime.workbenchRuntimeRoot, 'speech-cache'),
       cacheScope:sha(JSON.stringify([scope, language, instructions, selected.model, selected.request, node.config.voiceRevision ?? ''])),

@@ -5,15 +5,15 @@ import {managerEventSource,managerResourceUrl} from "../../../../../ribiwebgui/s
 import {previewAccessDenied} from "../../../../../ribiwebgui/src/readPreviewCache";
 import {LIST_LIMIT, mergePage, type CanvasVariable, type TextPreview, type WorkbenchInstance, type WorkbenchRunActivity} from "./workbenchEditor";
 import {readWorkbenchPreview, writeWorkbenchPreview} from "./workbenchReadPreviews";
-import {graphDiff, runThreadBindings, verifyArtifactHashes} from "./workbenchRunRecord";
+import {compareRunParameters, describeRunReason, graphDiff, runThreadBindings, summarizeRun} from "./workbenchRunRecord";
 import WorkbenchInstanceRows from "./WorkbenchInstanceRows.vue";
 import WorkbenchRunOutputs from "./WorkbenchRunOutputs.vue";
 import WorkbenchDateTime from "./WorkbenchDateTime.vue";
 import { splitDateTime } from "../../workbenchGraph.mjs";
-const props=defineProps<{projectId:string;canvasId:string;revision:number;dirty:boolean;variables?:CanvasVariable[];initialNodeIds?:string[];nodeId?:string;upstreamMode?:"reuse"|"auto"|"rerun";runLabel?:string;canRun?:boolean;hideRunButton?:boolean;saveBeforeRun?:()=>Promise<number>;saveResult?:(result:TextPreview,startedFrom:{text?:string}|undefined)=>Promise<void>;states?:Record<string,{label:string;terminal?:boolean}>;runStates?:Record<string,{label:string}>}>();
+const props=defineProps<{projectId:string;canvasId:string;revision:number;dirty:boolean;variables?:CanvasVariable[];canvasNodes?:ReadonlyMap<string,{title?:string}>;initialNodeIds?:string[];nodeId?:string;upstreamMode?:"reuse"|"auto"|"rerun";runLabel?:string;canRun?:boolean;hideRunButton?:boolean;saveBeforeRun?:()=>Promise<number>;saveResult?:(result:TextPreview,startedFrom:{text?:string}|undefined)=>Promise<void>;states?:Record<string,{label:string;terminal?:boolean}>;runStates?:Record<string,{label:string}>}>();
 const emit=defineEmits<{edition:[canvasId:string,runId:string];runSelected:[runId:string];focusNode:[nodeId:string];runActivity:[activity:WorkbenchRunActivity];runError:[message:string];prerequisitesRerun:[nodeId:string]}>();
-type Attempt={id:string;nodeId:string;title?:string;state:string;startedAt?:string;finishedAt?:string;reason?:string;outputText?:string;receipt?:{agentReply?:string};reusedFromAttemptId?:string;approval?:{required:boolean;requestedAt?:string};confirmation?:{mode?:string;identity:string;confirmedAt:string;basis?:unknown[]};artifacts?:{artifactId:string;key:string;bytes:number}[]};
-type Run={id:string;canvasRevision?:number;instances?:WorkbenchInstance[];projectId:string;canvasId:string;state:string;independentDate?:string;scoped?:boolean;selected?:string[];reason?:string;attempts:Record<string,Attempt>;snapshot?:{outputs?:unknown[];graph:{nodes:{id:string;title?:string;config:{text?:string;instructions?:string;target?:{agentAdapter?:string;threadId?:string;instanceBinding?:unknown}};enabled?:boolean;inputs?:unknown[];requirements?:unknown[];layout?:unknown;kind?:string;approval?:boolean}[];edges?:unknown[];groups?:unknown[]}};resumedFromRunId?:string};
+type Attempt={id:string;nodeId:string;title?:string;state:string;startedAt?:string;finishedAt?:string;lastActivityAt?:string;lastOutput?:{at:string;stream:string;text:string};progress?:{current:number;total?:number;unit?:string;label?:string;at?:string};reason?:string;outputText?:string;receipt?:{agentReply?:string};reusedFromAttemptId?:string;approval?:{required:boolean;requestedAt?:string};confirmation?:{mode?:string;identity:string;confirmedAt:string;basis?:unknown[]};uncertain?:boolean;artifacts?:{artifactId:string;key:string;bytes:number;sha256?:string}[]};
+type Run={id:string;canvasRevision?:number;instances?:WorkbenchInstance[];projectId:string;canvasId:string;state:string;createdAt?:string;updatedAt?:string;hasUnsettled?:boolean;independentDate?:string;scoped?:boolean;selected?:string[];reason?:string;attempts:Record<string,Attempt>;snapshot?:{variables?:CanvasVariable[];outputs?:unknown[];graph:{nodes:{id:string;title?:string;config:{text?:string;instructions?:string;target?:{agentAdapter?:string;threadId?:string;instanceBinding?:unknown}};enabled?:boolean;inputs?:unknown[];requirements?:unknown[];layout?:unknown;kind?:string;approval?:boolean}[];edges?:unknown[];groups?:unknown[]}};resumedFromRunId?:string};
 type Request={id:string;revision:number;independent?:boolean;variables?:Record<string,CanvasVariable["value"]>;concurrency?:number;resumeRunId?:string;nodeIds?:string[];nodeId?:string;upstreamMode?:"reuse"|"auto"|"rerun"};
 type EditionRequest={id:string;date:string;label?:string;concurrency?:number};
 type EditionResult={trigger:{id:string;projectId:string;templateId:string;canvasId:string;date:string;runId:string;phase:string};run:Run};
@@ -41,8 +41,15 @@ watch(run, result => {
   const attempts = Object.entries(result.attempts);
   const attemptStates = Object.fromEntries(attempts.map(([id, attempt]) => [id, attempt.state]));
   const attemptTimes = Object.fromEntries(attempts.flatMap(([id, attempt]) => typeof attempt.startedAt === "string"
-    ? [[id, { startedAt: attempt.startedAt, finishedAt: attempt.finishedAt }] as const] : []));
-  emit("runActivity", { runId:result.id, projectId:result.projectId, canvasId:result.canvasId, attemptStates, attemptTimes, ...(result.instances ? { instances: result.instances.filter(row => row.instanceKey !== undefined), canvasRevision: result.canvasRevision, state: result.state } : {}) });
+    ? [[id, { startedAt: attempt.startedAt, finishedAt: attempt.finishedAt, ...(attempt.lastActivityAt ? { lastActivityAt: attempt.lastActivityAt } : {}) }] as const] : []));
+  const live = attempts.filter(([, attempt]) => !props.states?.[attempt.state]?.terminal);
+  emit("runActivity", { runId:result.id, projectId:result.projectId, canvasId:result.canvasId, attemptStates, attemptTimes,
+    ...(result.createdAt ? { createdAt: result.createdAt } : {}), ...(result.updatedAt ? { updatedAt: result.updatedAt } : {}),
+    attemptOutputs: Object.fromEntries(live.filter(([, attempt]) => attempt.lastOutput).map(([id, attempt]) => [id, attempt.lastOutput!])),
+    attemptProgress: Object.fromEntries(attempts.filter(([, attempt]) => attempt.progress).map(([id, attempt]) => [id, attempt.progress!])),
+    attemptReasons: Object.fromEntries(attempts.filter(([, attempt]) => attempt.state !== "succeeded" && attempt.reason).map(([id, attempt]) => [id, attempt.reason!.slice(0, 240)])),
+    attemptReused: Object.fromEntries(attempts.filter(([, attempt]) => attempt.reusedFromAttemptId).map(([id]) => [id, true as const])),
+    ...(result.instances ? { instances: result.instances.filter(row => row.instanceKey !== undefined) } : {}), canvasRevision: result.canvasRevision, state: result.state });
 });
 const instanceGroups = computed(() => {
   const groups = new Map<string, WorkbenchInstance[]>();
@@ -55,10 +62,11 @@ const instanceGroups = computed(() => {
 });
 const entries=ref<{sequence:number;stream:string;text:string;nodeId?:string;kind?:string}[]>([]);
 /** §7.2: filter by status, jump to the node a line belongs to, and land on the first error. */
-const logFilter=ref<"all"|"failed"|"warn">("all");
+const logFilter=ref<"all"|"failed"|"warn"|"stderr">("all");
 const logRows=computed(() => entries.value.filter(row => logFilter.value === "all"
-  || (logFilter.value === "failed" ? /^✗/.test(row.text) || row.kind === "error" || row.stream === "stderr"
-  : /^⏸/.test(row.text) || row.kind === "approval" || /warn/i.test(row.stream))));
+  || (logFilter.value === "failed" ? /^✗/.test(row.text) || row.kind === "error"
+    : logFilter.value === 'stderr' ? row.stream === 'stderr'
+    : /^⏸/.test(row.text) || row.kind === "approval" || /warn/i.test(row.stream))));
 const logScroll=ref<HTMLElement>();
 /** Land on the first failure whenever the rows change, so a long run does not hide it. */
 async function revealFirstError() {
@@ -76,7 +84,7 @@ const historyOpen = ref(false), historyPreview = ref(false), historyLoading = re
 const historyKey = () => ["workbench", "run-history", props.projectId, props.canvasId];
 let historyExpanded = false, historyRefreshPending = false;
 const logsLoading=ref(false),logsAtEnd=ref(false),runStateLabel=computed(()=>run.value?(props.runStates?.[run.value.state]?.label||run.value.state):"");
-const nodeAttempt = computed(() => props.nodeId ? run.value?.attempts[props.nodeId] : undefined);
+const nodeAttempt = computed(() => !request.value && props.nodeId ? run.value?.attempts[props.nodeId] : undefined);
 const failedNodeStates = new Set(["failed","blocked","interrupted"]);
 const nodeFailureReason = computed(() => {
   const attempt = nodeAttempt.value;
@@ -157,8 +165,18 @@ let refreshAgain = false;
 let pendingReceiptEventId: string | undefined;
 let historyFlight: { controller: AbortController; promise: Promise<void> } | undefined;
 const belongs=(result:Run)=>{if(result.projectId!==props.projectId||result.canvasId!==props.canvasId)throw new Error("运行不属于当前画布。");return result;};
-class ApiError extends Error { constructor(message:string,readonly status:number){super(message);} }
-async function api<T>(url:string,method="GET",body?:unknown,signal?:AbortSignal):Promise<T>{const response=await fetch(url,{method,headers:{"content-type":"application/json"},signal:signal ?? (method==="GET" ? AbortSignal.timeout(10000) : undefined),...(body===undefined?{}:{body:JSON.stringify(body)})});const result=await response.json();if(!response.ok)throw new ApiError(result.message||"运行请求失败。",response.status);return result;}
+class ApiError extends Error {
+  constructor(message:string, readonly status:number, readonly uncertain:boolean) { super(message); }
+}
+async function api<T>(url:string, method="GET", body?:unknown, signal?:AbortSignal):Promise<T> {
+  const response = await fetch(url, {method, headers:{"content-type":"application/json"},
+    signal: signal ?? AbortSignal.timeout(method === "GET" ? 10000 : 30000),
+    ...(body === undefined ? {} : {body:JSON.stringify(body)})});
+  const result = await response.json();
+  if (!response.ok) throw new ApiError(result.message || "运行请求失败。", response.status,
+    result.uncertain === true || result.mutation === "unknown" || result.mutationOutcome === "unknown");
+  return result;
+}
 async function action(fn:()=>Promise<unknown>, notify=true) {
   if(busy.value||disposed)return;
   const token=++actionEpoch;
@@ -196,7 +214,9 @@ function acceptRequest(original: Request) {
 }
 function recordAccepted(result: Run, id: string) {
   if (result.id !== id) throw new Error("运行回执与原请求不符。");
-  run.value=belongs(result);
+  belongs(result);
+  if (result.id !== run.value?.id) { clearLogs(); outputPending.value=false; }
+  run.value=result;
   const original=request.value;
   if (original?.id !== id) return;
   error.value="";
@@ -351,8 +371,32 @@ async function loadHistory(next = false) {
   return promise;
 }
 async function openRun(id:string){if(request.value)throw new Error('请先核对未决运行请求。');invalidate();const token=epoch,result=await api<Run>(`/api/workbench/v2/runs/${id}`);if(disposed||token!==epoch)return;run.value=belongs(result);clearLogs();rememberRun(result);await refresh();}
+const overview = computed(() => run.value && summarizeRun(run.value));
+const parameters = computed(() => compareRunParameters(props.variables ?? [], run.value?.snapshot?.variables, variableValue));
+const resumeProblem = computed(() => {
+  const source = run.value;
+  if (!source || source.independentDate || !terminal.has(source.state) || overview.value?.needsCheck) return '请先核对原执行。';
+  if (!overview.value?.hasScope) return '原记录缺少执行范围，无法续跑。';
+  if (props.canvasNodes && source.selected?.some(id => !props.canvasNodes!.has(id))) return '原范围内有节点已移除，请重新选择节点。';
+  if (parameters.value.incompatible.length) return `参数已增删或类型已变，请检查后新建运行：${parameters.value.incompatible.join('、')}`;
+  return '';
+});
+const problem = computed(() => overview.value?.problem);
+const problemReason = computed(() => {
+  const text = problem.value?.reason;
+  if (text === 'original_execution_liveness_unknown') return overview.value?.needsCheck
+    ? '尚未确认原执行是否结束。' : '原执行已结束，节点未完成。';
+  return describeRunReason(text);
+});
+const newScope = computed(() => props.initialNodeIds?.map(id => props.canvasNodes?.get(id)?.title || id).join('、') || '整张画布');
+const onlyIssues = ref(false);
+watch(() => run.value?.id, () => { onlyIssues.value = false; });
+const results = computed(() => onlyIssues.value && overview.value?.issues.length ? overview.value.issues : Object.values(run.value?.attempts ?? {}));
+const canLocate = (id:string) => !props.canvasNodes || props.canvasNodes.has(id);
 async function start(resume=false, independent=false){
   if(editionRequest.value)throw new Error("请先恢复原期次请求。");
+  const sourceId = resume ? run.value?.id : undefined;
+  if (resume && (resumeProblem.value || request.value || independent || props.nodeId)) throw new Error(resumeProblem.value || '请先核对原运行请求。');
   try {
     if(!request.value){
       submission.value="preparing";
@@ -362,9 +406,11 @@ async function start(resume=false, independent=false){
         timer=setTimeout(() => reject(new Error("画布还在保存，运行尚未提交。请稍后重试。")), 15000);
       })]).finally(() => clearTimeout(timer)) : props.revision;
       if(disposed)return;
-      const nodeIds = resume ? (run.value?.scoped ? run.value.selected : undefined) : props.initialNodeIds;
+      if (resume && (sourceId !== run.value?.id || resumeProblem.value)) throw new Error(resumeProblem.value || '运行记录已切换，请核对后再续跑。');
+      // A plain resume inherits both selection and gate policy on the server. Do not turn it into a new selection.
+      const nodeIds = resume ? undefined : props.initialNodeIds;
       const upstreamMode = resume ? undefined : props.upstreamMode;
-      const variables = Object.fromEntries((props.variables ?? []).filter(row => {
+      const variables = resume ? parameters.value.overrides : Object.fromEntries((props.variables ?? []).filter(row => {
         const value = variableValue(row);
         if (row.type === "number" && typeof value !== "number" || typeof value === "number" && !Number.isFinite(value) || row.type === "date" && value === "")
           throw new Error(`请填写有效的参数值：${row.name}`);
@@ -374,7 +420,8 @@ async function start(resume=false, independent=false){
     }
     const original=request.value!;
     if (props.nodeId) submittedNodeRunId=original.id;
-    invalidate();const token=epoch;run.value=undefined;clearLogs();outputPending.value=false;
+    // Leave the original result and its logs intact until the replacement is actually accepted.
+    invalidate();const token=epoch;
     submission.value="submitting";
     try {
       const result=await api<Run>(`/api/workbench/v2/projects/${props.projectId}/canvases/${props.canvasId}/runs`,"POST",original,AbortSignal.timeout(30000));
@@ -382,7 +429,7 @@ async function start(resume=false, independent=false){
       recordAccepted(result,original.id);
     } catch(cause) {
       if(disposed||token!==epoch)return;
-      if(cause instanceof ApiError && [400,401,403,404,408,409,422,423].includes(cause.status)){
+      if(cause instanceof ApiError && !cause.uncertain && [400,401,403,404,408,409,422,423].includes(cause.status)){
         keepRequest(undefined);
         throw cause;
       }
@@ -414,17 +461,18 @@ function instructions(id:string){return run.value?.snapshot?.graph.nodes.find(no
 const threadBindings=computed(() => runThreadBindings(run.value?.snapshot?.graph as any));
 /** §9-4: what changed between this run's graph and the run it resumed from. */
 const previousRun=ref<Run>();
-watch(() => run.value?.resumedFromRunId, async id => {
+watch(() => run.value?.resumedFromRunId, async (id, _, onCleanup) => {
   previousRun.value = undefined;
   if (!id) return;
-  try { previousRun.value = await api<Run>(`/api/workbench/v2/runs/${encodeURIComponent(id)}`); } catch { previousRun.value = undefined; }
+  const read = new AbortController();
+  onCleanup(() => read.abort());
+  try {
+    const source = await api<Run>(`/api/workbench/v2/runs/${encodeURIComponent(id)}`, 'GET', undefined,
+      AbortSignal.any([read.signal, AbortSignal.timeout(10000)]));
+    if (!read.signal.aborted && source.id === id) previousRun.value = belongs(source);
+  } catch { /* A missing comparison does not invalidate the current run. */ }
 }, { immediate: true });
 const graphChanges=computed(() => previousRun.value ? graphDiff(previousRun.value.snapshot?.graph as any, run.value?.snapshot?.graph as any) : []);
-/** §9-5: compare recorded artifact hashes with what the receipt still claims. */
-const artifactAudit=computed(() => {
-  const recorded = Object.values(run.value?.attempts ?? {}).flatMap(attempt => (attempt.artifacts ?? []) as unknown as {path:string;sha256?:string}[]);
-  return verifyArtifactHashes(recorded, recorded.filter(row => typeof row.sha256 === "string"));
-});
 async function refreshPrevious(id:string){
   const token=epoch,result=await api<Run>(`/api/workbench/v2/runs/${id}`);
   if(disposed||token!==epoch)return;
@@ -483,6 +531,47 @@ onBeforeUnmount(()=>{disposed=true;epoch++;stopHistoryRead();actionEpoch++;contr
       <span role="status">{{ submissionLabel }}</span>
       <progress class="run-submit-progress" :aria-label="submissionLabel"/>
     </div>
+    <section v-if="run && overview && !request" class="run-overview pa-3 mb-4 rounded-lg border" aria-label="运行概览">
+      <div class="run-toolbar" role="status">
+        <strong class="text-body-2 font-weight-bold">{{ runStateLabel }}</strong>
+        <span v-if="overview.total" class="text-body-2">成功 {{ overview.succeeded }} / {{ overview.total }}</span>
+        <span v-if="overview.reused" class="text-caption">其中复用 {{ overview.reused }}</span>
+        <span v-if="overview.skipped" class="text-caption">跳过 {{ overview.skipped }}</span>
+        <span v-if="overview.stopped" class="text-caption">已停止 {{ overview.stopped }}</span>
+        <span v-if="run.independentDate" class="text-caption">独立运行 · {{ run.independentDate }}</span>
+        <v-btn v-if="overview.issues.length" size="small" variant="tonal" color="error" class="ms-auto" :aria-pressed="onlyIssues" @click="onlyIssues = !onlyIssues">{{ onlyIssues ? '显示全部节点' : `只看异常 · ${overview.issues.length}` }}</v-btn>
+      </div>
+      <progress v-if="overview.total" class="run-submit-progress my-2" :value="overview.succeeded" :max="overview.total" aria-label="成功节点数" />
+      <div v-if="problem" class="run-problem run-toolbar my-2">
+        <div class="flex-1-1-0 text-break">
+          <strong class="text-error text-body-2 font-weight-bold">{{ problem.title || problem.nodeId }} · {{ attemptLabel(problem) }}</strong>
+          <p v-if="problemReason" class="text-body-2 text-break">{{ problemReason }}</p>
+        </div>
+        <v-btn v-if="canLocate(problem.nodeId)" variant="tonal" size="small" @click="emit('focusNode', problem.nodeId)">定位节点</v-btn>
+      </div>
+      <p v-if="overview.active.length" class="text-body-2 text-break">{{ overview.active.slice(0,3).map(row => `${row.title || row.nodeId} · ${attemptLabel(row)}`).join('，') }}{{ overview.active.length > 3 ? ` 等 ${overview.active.length} 项` : '' }}</p>
+      <div v-if="overview.hasScope" class="run-scope text-caption text-break">
+        <span v-if="overview.scope.length <= 8">本次范围：{{ overview.scope.join('、') }}</span>
+        <details v-else><summary>本次范围 · {{ overview.total }} 个节点</summary>{{ overview.scope.join('、') }}</details>
+        <p v-if="overview.outside.length">未包含：{{ overview.outside.slice(0, 4).join('、') }}{{ overview.outside.length > 4 ? ` 等 ${overview.outside.length} 项` : '' }}</p>
+      </div>
+      <p v-if="overview.needsCheck" class="text-body-2 mt-2">原执行尚未确认结束，请先核对，不要重复提交。</p>
+      <template v-else-if="terminal.has(run.state) && !run.independentDate">
+        <p v-if="resumeProblem" class="text-body-2 mt-2">{{ resumeProblem }}</p>
+        <template v-else>
+          <p class="text-caption mt-1">续跑沿用原参数，重新检查结果后复用。{{ run.canvasRevision !== revision ? '画布已修改，将使用当前版本。' : '' }}</p>
+          <p v-if="parameters.changed.length" class="text-caption text-break">与下方新运行参数不同：{{ parameters.changed.join('、') }}</p>
+        </template>
+      </template>
+      <div class="run-toolbar mt-2">
+        <v-btn v-if="overview.needsCheck" :disabled="busy" color="primary" @click="action(reconcile)">核对原执行</v-btn>
+        <v-btn v-else-if="!resumeProblem" :disabled="busy || dirty || !!editionRequest" color="primary" :variant="problem ? 'flat' : 'tonal'" @click="action(()=>start(true))">按原范围续跑</v-btn>
+        <v-btn :disabled="busy" variant="text" @click="action(refresh)">查询原运行</v-btn>
+        <v-btn v-if="!terminal.has(run.state) && run.state !== 'cancelling'" :disabled="busy" color="error" variant="text" @click="action(cancel)">{{ run.state === 'queued' ? '取消排队' : '停止' }}</v-btn>
+      </div>
+    </section>
+    <details v-show="!request && !editionRequest" :open="!run || !!initialNodeIds?.length" class="mb-3">
+      <summary class="text-body-2 font-weight-medium text-break mb-2">新建运行 · {{ newScope }}</summary>
     <fieldset v-if="variables?.length" class="run-variables" :disabled="busy || !!request || !!editionRequest">
       <legend>本次运行参数</legend>
       <label v-for="row in variables" :key="row.name">
@@ -496,33 +585,28 @@ onBeforeUnmount(()=>{disposed=true;epoch++;stopHistoryRead();actionEpoch++;contr
       </label>
     </fieldset>
     <div class="run-toolbar">
-      <v-btn v-if="editionRequest" :disabled="busy || !!request" variant="tonal" @click="action(triggerEdition)">恢复 {{ editionRequest.date }} 的原期次请求</v-btn>
-      <v-btn v-if="request" :disabled="busy" color="primary" @click="action(()=>start())">恢复原运行请求</v-btn>
-      <template v-else>
-        <v-btn :disabled="busy || dirty || !!editionRequest" color="primary" @click="action(()=>start())">直接运行</v-btn>
-        <v-btn :disabled="busy || dirty || !!editionRequest" variant="tonal" @click="action(()=>start(false, true))">独立运行</v-btn>
+      <v-btn :disabled="busy || dirty || !!editionRequest || !!request" color="primary" @click="action(()=>start())">直接运行</v-btn>
+      <v-btn :disabled="busy || dirty || !!editionRequest || !!request" variant="tonal" @click="action(()=>start(false, true))">独立运行</v-btn>
+    </div>
+    </details>
+    <div v-if="request || editionRequest" class="run-toolbar">
+      <v-btn v-if="editionRequest && !request" :disabled="busy" variant="tonal" @click="action(triggerEdition)">恢复 {{ editionRequest.date }} 的原期次请求</v-btn>
+      <template v-if="request">
+        <v-btn :disabled="busy" variant="tonal" @click="action(checkPending)">查询原运行</v-btn>
+        <v-btn :disabled="busy" variant="text" @click="action(()=>start())">恢复原运行请求</v-btn>
       </template>
     </div>
-    <div v-if="run || request" class="run-toolbar log-controls">
-      <div v-if="run" class="run-heading">
-        <small>{{ run.independentDate ? '独立运行 · ' + run.independentDate : '直接运行' }}</small>
-        <strong :class="run.state">{{ runStateLabel }}</strong>
-      </div>
-      <v-btn v-if="run && !run.independentDate && terminal.has(run.state)" :disabled="busy || dirty || !!request" variant="tonal" @click="action(()=>start(true))">续跑</v-btn>
-      <v-btn :disabled="busy" variant="text" @click="action(request ? checkPending : refresh)">查询原运行</v-btn>
-      <v-btn v-if="run?.state === 'interrupted' || run?.state === 'cancelling'" :disabled="busy" variant="text" @click="action(reconcile)">核对原执行</v-btn>
-      <v-btn v-if="run && !terminal.has(run.state)" :disabled="busy" color="error" variant="text" @click="action(cancel)">{{ run.state === 'queued' ? '取消排队' : '停止' }}</v-btn>
-    </div>
-    <v-alert v-if="error" type="error" variant="tonal">{{error}}</v-alert><p v-if="request && !submissionLabel && !error" class="pending-request">提交结果待确认。</p><p v-if="run?.reason" class="run-reason">{{run.reason}}</p>
+    <v-alert v-if="error" type="error" variant="tonal">{{error}}</v-alert><p v-if="request && !submissionLabel && !error" class="pending-request">提交结果待确认。</p><p v-if="!request && run?.reason && run.reason !== problem?.reason" class="run-reason">{{run.reason}}</p>
+    <template v-if="!request">
     <WorkbenchRunOutputs v-if="run?.snapshot?.outputs?.length" :key="run.id" :run-id="run.id" />
-    <div v-if="run" class="run-results"><article v-for="attempt in run.attempts" :key="attempt.id"><div class="attempt-main"><i class="status-dot" :class="attempt.state"/><span>{{attempt.title||attempt.nodeId}}</span><strong :class="attempt.state">{{attemptLabel(attempt)}}</strong><small v-if="attempt.reusedFromAttemptId">复用已核验产物</small><small v-if="confirmationNote(attempt)" class="attempt-confirmation">{{confirmationNote(attempt)}}</small><a v-for="artifact in attempt.artifacts" :key="artifact.artifactId" :href="managerResourceUrl('/api/video/v2/runs/'+encodeURIComponent(run.id)+'/artifacts?artifact='+encodeURIComponent(artifact.artifactId))" target="_blank" rel="noopener">{{artifact.key}} · {{artifact.bytes}} B ↗</a><v-btn v-if="waitingApproval(attempt)" :disabled="!identity.trim()||busy" size="small" color="primary" @click="action(()=>complete(attempt))">确认并继续</v-btn><template v-else-if="waitingHuman(attempt)"><v-btn :disabled="!identity.trim()||busy" size="small" color="primary" @click="action(()=>complete(attempt))">标记完成并继续</v-btn><v-btn :disabled="!identity.trim()||!evidenceReady||busy" size="small" variant="tonal" @click="action(()=>complete(attempt,true))">提交检查</v-btn></template></div><details v-if="attempt.outputText"><summary>查看输出文本</summary><p class="run-reason">{{attempt.outputText}}</p></details><p v-if="instructions(attempt.nodeId)" class="run-reason">{{instructions(attempt.nodeId)}}</p><small v-if="attempt.reason" class="attempt-reason">{{attempt.approval?.required&&waitingStates.has(attempt.state)?'此节点需人工确认后才继续':attempt.reason}}</small></article></div>
+    <div v-if="run" class="run-results"><article v-for="attempt in results" :key="attempt.id"><div class="attempt-main"><i class="status-dot" :class="attempt.state"/><button type="button" class="text-body-2 text-break text-start" :disabled="!canLocate(attempt.nodeId)" :title="canLocate(attempt.nodeId) ? '在画布定位此节点' : '此节点已移除'" @click="emit('focusNode',attempt.nodeId)">{{attempt.title||attempt.nodeId}}</button><strong :class="attempt.state">{{attemptLabel(attempt)}}</strong><small v-if="attempt.reusedFromAttemptId">复用已核验产物</small><small v-if="confirmationNote(attempt)" class="attempt-confirmation">{{confirmationNote(attempt)}}</small><a v-for="artifact in attempt.artifacts" :key="artifact.artifactId" :href="managerResourceUrl('/api/video/v2/runs/'+encodeURIComponent(run.id)+'/artifacts?artifact='+encodeURIComponent(artifact.artifactId))" target="_blank" rel="noopener">{{artifact.key}} · {{artifact.bytes}} B ↗</a><v-btn v-if="waitingApproval(attempt)" :disabled="!identity.trim()||busy" size="small" color="primary" @click="action(()=>complete(attempt))">确认并继续</v-btn><template v-else-if="waitingHuman(attempt)"><v-btn :disabled="!identity.trim()||busy" size="small" color="primary" @click="action(()=>complete(attempt))">标记完成并继续</v-btn><v-btn :disabled="!identity.trim()||!evidenceReady||busy" size="small" variant="tonal" @click="action(()=>complete(attempt,true))">提交检查</v-btn></template></div><details v-if="attempt.outputText"><summary>查看输出文本</summary><p class="run-reason">{{attempt.outputText}}</p></details><p v-if="instructions(attempt.nodeId)" class="run-reason">{{instructions(attempt.nodeId)}}</p><small v-if="attempt.reason" class="attempt-reason">{{attempt.approval?.required&&waitingStates.has(attempt.state)?'此节点需人工确认后才继续':attempt.reason}}</small></article></div>
     <div v-for="[nodeId, rows] in instanceGroups" :key="nodeId" class="record-block">
       <strong>{{ run?.attempts[nodeId]?.title || nodeId }}</strong>
       <WorkbenchInstanceRows :run-id="run!.id" :rows="rows" :list="run?.snapshot?.graph.nodes.find(node => node.id === nodeId)?.kind === 'generate'" :labels="states"/>
     </div>
     <div v-if="run&&pendingHumans.length" class="human-evidence"><v-text-field v-model="identity" label="确认人" hide-details/><v-textarea v-if="pendingHumans.some(attempt=>attempt.approval?.required!==true)" v-model="evidence" label="检查证据（JSON，选填）" rows="3" hide-details/></div>
-    <div v-if="entries.length" class="log-filters" role="group" aria-label="日志筛选">
-      <button v-for="option in [{id:'all',label:'全部'},{id:'failed',label:'失败'},{id:'warn',label:'警告'}]" :key="option.id"
+    <div v-if="entries.length" class="log-filters flex-wrap" role="group" aria-label="日志筛选">
+      <button v-for="option in [{id:'all',label:'全部'},{id:'failed',label:'失败'},{id:'warn',label:'警告'},{id:'stderr',label:'诊断'}]" :key="option.id"
         type="button" :class="{active:logFilter===option.id}" :aria-pressed="logFilter===option.id" @click="logFilter=option.id as any">{{ option.label }}</button>
       <small>{{ logRows.length }} / {{ entries.length }} 条</small>
     </div>
@@ -539,7 +623,7 @@ onBeforeUnmount(()=>{disposed=true;epoch++;stopHistoryRead();actionEpoch++;contr
       <div class="record-grid">
         <div><small>画布修订</small><strong>{{ run.snapshot ? (run as any).canvasRevision ?? "—" : "未冻结" }}</strong></div>
         <div><small>续跑自</small><strong>{{ run.resumedFromRunId || "—" }}</strong></div>
-        <div><small>产物校验</small><strong :class="artifactAudit.ok ? 'ok' : 'bad'">{{ artifactAudit.ok ? `全部一致（${artifactAudit.checks.length}）` : `存在不一致（${artifactAudit.checks.filter(c=>c.state!=='ok').length}）` }}</strong></div>
+        <div v-if="overview"><small>原记录中的文件</small><strong>{{ overview.files }} 项 · {{ overview.digests }} 项有指纹</strong></div>
       </div>
       <div v-if="threadBindings.length" class="record-block">
         <small>使用的会话</small>
@@ -551,11 +635,8 @@ onBeforeUnmount(()=>{disposed=true;epoch++;stopHistoryRead();actionEpoch++;contr
         <ul><li v-for="row in graphChanges" :key="row.id"><b>{{ row.change === 'added' ? '新增' : row.change === 'removed' ? '删除' : '修改' }}</b><span>{{ row.title || row.id }}</span><em v-if="row.fields">（{{ row.fields.join('、') }}）</em></li></ul>
       </div>
       <div v-else-if="previousRun" class="record-block"><small>与上一版的差异</small><p class="record-empty">两张图没有节点级差异。</p></div>
-      <div v-if="!artifactAudit.ok" class="record-block">
-        <small>不一致的产物</small>
-        <ul><li v-for="row in artifactAudit.checks.filter(c=>c.state!=='ok')" :key="row.path"><b>{{ row.state }}</b><span>{{ row.path }}</span></li></ul>
-      </div>
     </details>
+    </template>
     <details class="run-history" @toggle="toggleHistory">
       <summary>运行历史</summary>
       <div v-for="row in history" :key="row.id"><button :disabled="historyPreview || busy || !!request" @click="action(()=>openRun(row.id))"><span>{{new Date(row.createdAt).toLocaleString()}}</span><strong>{{row.independentDate ? '独立运行 · ' : ''}}{{runStates?.[row.state]?.label||row.state}}</strong><small>画布修订 {{row.canvasRevision}}</small></button></div>
