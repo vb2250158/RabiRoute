@@ -433,6 +433,58 @@ const endpointPickerGroups = computed(() => {
 });
 const openEndpoint = computed(() => endpointCards.value.find(card => card.type === openEndpointType.value)
   ?? endpointCatalog.value.find(item => item.type === openEndpointType.value));
+
+/**
+ * Instances of the opened type, resolved from the shared instance directory so
+ * the dialog answers "who is this type currently using" across every Route.
+ * Each row also states whether a role already linked it, because instances stay
+ * independent until a role adds the link.
+ */
+const openEndpointInstances = computed(() => {
+  const type = openEndpointType.value;
+  if (!type) return [];
+  type InstanceRow = { key: string; instanceName: string; routeName: string; account: string; roleName: string; status: ConnectorTileStatus };
+  const rows: InstanceRow[] = [];
+  for (const route of store.gateways) {
+    const adapters = store.gatewayAdapterTypes(route);
+    if (!adapters.includes(type as MessageEndpointType)) continue;
+    const routeName = route.name || route.configName || route.id;
+    const roleName = route.agentRoleId && !route.agentRoleDeviceId ? route.agentRoleId : "";
+    const health = messageAdapterScan.value.napcatHealth[route.id]?.instances ?? {};
+    if (type === "napcat") {
+      const accounts = Object.entries(health);
+      if (!accounts.length) {
+        rows.push({ key: `${route.id}:legacy`, instanceName: routeName, routeName, account: "", roleName, status: "switch" });
+        continue;
+      }
+      for (const [instanceId, entry] of accounts) {
+        rows.push({
+          key: `${route.id}:${instanceId}`,
+          instanceName: entry.instanceName || instanceId,
+          routeName,
+          account: entry.loginInfo?.nickname || entry.loginInfo?.userId || "",
+          roleName,
+          status: entry.enabled === false ? "switch" : entry.ok === true ? "switch"
+            : entry.scanState === "timeout" ? "failed" : entry.scanState === "error" ? "failed"
+            : entry.needsUserAction ? "login" : "offline"
+        });
+      }
+      continue;
+    }
+    const scan = messageAdapterScan.value.adapters[type];
+    rows.push({
+      key: `${route.id}:${type}`,
+      instanceName: routeName,
+      routeName,
+      account: "",
+      roleName,
+      status: scan?.scan?.state === "error" ? "failed"
+        : scan?.health?.state === "needs_login" ? "login"
+        : scan?.health?.state === "unconfigured" ? "setup" : "switch"
+    });
+  }
+  return rows.sort((left, right) => left.routeName.localeCompare(right.routeName) || left.instanceName.localeCompare(right.instanceName));
+});
 // These login flows require the route and its runtime instance before they can start.
 const endpointNeedsRouteForLogin = computed(() => addingEndpoint.value === "weixin" || addingEndpoint.value === "napcat");
 const endpointSetupReady = computed(() => addingEndpoint.value !== "qqbot" || Boolean(gateway.value?.qqbotAccountId));
@@ -866,6 +918,9 @@ function openMessageEndpointDetails(type: MessageAdapterType): void {
   closeEndpoint();
   openEndpointType.value = type;
   endpointLoginRequested.value = false;
+  // The dialog reports every instance of this type, so refresh the shared
+  // observation instead of relying on a scan taken for the previous Route.
+  void runMessageAdapterScan();
 }
 
 function openChannelCheckAgentDetails(type: AgentAdapterType): void {
@@ -2010,6 +2065,27 @@ if (!primaryOnly.value) {
               <v-progress-linear v-if="endpointPreparing" indeterminate color="primary" />
               <p v-if="endpointDialogError" role="alert" class="text-error text-body-2 mt-2">{{ endpointDialogError }}</p>
               <p v-if="pendingXiaomiActivation" role="status" class="section-note">连接验证通过后会自动开启米家。</p>
+              <div v-if="!addingEndpoint && openEndpointInstances.length" class="endpoint-instance-status" role="list"
+                :aria-label="translateText('该类型的全部实例')">
+                <p class="section-note mb-2">{{ translateText('该类型的全部实例') }}</p>
+                <div v-for="row in openEndpointInstances" :key="row.key" class="endpoint-instance-row" role="listitem">
+                  <div class="endpoint-instance-identity">
+                    <strong>{{ row.instanceName }}</strong>
+                    <span class="endpoint-instance-route">{{ row.routeName }}</span>
+                  </div>
+                  <div class="endpoint-instance-state">
+                    <span v-if="row.account" class="endpoint-instance-account">{{ row.account }}</span>
+                    <span v-if="row.status === 'switch'" class="text-caption text-medium-emphasis">{{ translateText('可用') }}</span>
+                    <ConnectorTileStatusControl v-else :status="row.status" :name="row.instanceName" disabled />
+                    <v-chip v-if="row.roleName" size="x-small" variant="tonal" color="secondary">
+                      {{ translateText('已关联') }} · {{ row.roleName }}
+                    </v-chip>
+                    <v-chip v-else size="x-small" variant="text" color="secondary">
+                      {{ translateText('独立存在') }}
+                    </v-chip>
+                  </div>
+                </div>
+              </div>
               <AutomationEndpointSettings v-if="endpointSettingsOpen && endpointDraft" :gateway="endpointDraft" :endpoint="openEndpoint.type" expanded @speech-changed="endpointSpeechChanged = true" />
               <MessageEndpointCardHost v-if="!endpointSettingsOpen && !endpointPreparing && (!endpointNeedsRouteForLogin || endpointLoginRequested)"
                 :renderers="settingsRenderersForMessageEndpoint(openEndpoint.type)"
@@ -2654,6 +2730,24 @@ if (!primaryOnly.value) {
 </template>
 
 <style scoped>
+.endpoint-instance-status { margin-block: 8px 12px; padding-block-start: 8px; border-block-start: 1px solid var(--rr-border); }
+.endpoint-instance-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-block: 6px;
+}
+.endpoint-instance-row + .endpoint-instance-row { border-block-start: 1px dashed var(--rr-border); }
+.endpoint-instance-identity { display: flex; flex-direction: column; min-width: 0; }
+.endpoint-instance-identity strong { font-size: .875rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.endpoint-instance-route { color: var(--rr-text-muted, rgba(var(--v-theme-on-surface), .62)); font-size: .75rem; }
+.endpoint-instance-state { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.endpoint-instance-account { font-size: .75rem; color: var(--rr-text-muted, rgba(var(--v-theme-on-surface), .62)); }
+@media (max-width: 540px) {
+  .endpoint-instance-row { flex-direction: column; align-items: flex-start; }
+  .endpoint-instance-state { justify-content: flex-start; }
+}
 .message-endpoint-grid.message-service-endpoint-grid { grid-template-columns: minmax(0, 1fr); }
 .endpoint-picker-dialog { max-height: min(680px, calc(100dvh - 48px)); }
 .endpoint-picker-dialog .v-text-field { flex: 0 0 auto; }

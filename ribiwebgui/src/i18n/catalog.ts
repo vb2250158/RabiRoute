@@ -303,6 +303,7 @@ export const englishCatalog: Record<string, string> = {
   "跨电脑连接": "Cross-computer connection",
   "服务已连接": "Service connected",
   "服务未连接": "Service disconnected",
+  "更多": "More",
   "本机实例": "Local instance",
   "实例标识": "Instance identifier",
 

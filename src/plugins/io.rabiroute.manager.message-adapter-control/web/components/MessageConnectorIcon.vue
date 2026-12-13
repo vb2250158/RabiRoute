@@ -1,21 +1,23 @@
 <script setup lang="ts">
 import { computed } from "vue";
 
+/** Reuse the shared official endpoint artwork alongside the connector cards. */
 const props = withDefaults(defineProps<{ endpoint: string; fallback: string; size?: number }>(), { size: 34 });
 
-const qqArtwork = new URL("../assets/connector-icons/qqbot.jpg", import.meta.url).href;
+const brandUrls = import.meta.glob<string>("../../../../ribiwebgui/src/messageEndpoints/brands/*.svg", {
+  eager: true, query: "?url", import: "default"
+});
 
-const icons: Readonly<Record<string, string>> = {
-  napcat: qqArtwork,
-  qqbot: qqArtwork,
-  weixin: new URL("../assets/connector-icons/weixin.jpg", import.meta.url).href,
-  wecom: new URL("../assets/connector-icons/wecom.jpg", import.meta.url).href,
-  feishu: new URL("../assets/connector-icons/feishu.jpg", import.meta.url).href,
-  rabilink: new URL("../../../../../assets/rabiroute-icon.png", import.meta.url).href,
-  xiaomiHome: new URL("../assets/connector-icons/xiaomi-home.jpg", import.meta.url).href
-};
+const sources = computed<Record<string, string>>(() => {
+  const map: Record<string, string> = {};
+  for (const [path, url] of Object.entries(brandUrls)) {
+    const name = path.split("/").pop()?.replace(/\.svg$/, "");
+    if (name) map[name] = url;
+  }
+  return map;
+});
 
-const artwork = computed(() => icons[props.endpoint]);
+const artwork = computed(() => sources.value[props.endpoint]);
 </script>
 
 <template>

@@ -5,7 +5,18 @@ import { NapcatState } from "@shared/napcatStateContract";
 export type EndpointConnection = "setup" | "disconnected" | "connected" | "issue";
 export type ConnectorTileStatus = "loading" | "unchecked" | "starting" | "stopping" | "connecting" | "recovering" | "waiting" | "setup" | "login" | "offline" | "failed" | "switch";
 type NapcatRuntimeInstance = { routeId?: string; id: string; botUserId?: string; connected?: boolean; online?: boolean };
-export type NapcatHealth = { enabled: boolean; ok: boolean; state?: NapcatState; scanState?: string };
+export type NapcatHealth = {
+  enabled: boolean;
+  ok: boolean;
+  state?: NapcatState;
+  scanState?: string;
+  /** Display name of the instance that owns this observation. */
+  instanceName?: string;
+  message?: string;
+  needsUserAction?: boolean;
+  loginInfo?: { userId?: string; nickname?: string; online?: boolean; source?: string };
+  http?: { ok?: boolean; online?: boolean; nickname?: string };
+};
 
 function liveConnection(connected: boolean | undefined, knownAccount: boolean): EndpointConnection {
   if (connected === true) return "connected";

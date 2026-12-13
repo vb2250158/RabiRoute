@@ -27,9 +27,12 @@ const roleRoutes = computed(() => routes.value.filter(item => !item.messageServi
 const selected = computed(() => roleRoutes.value.length === 1 ? roleRoutes.value[0] : undefined);
 const linkOpen = ref(false), linkChoice = ref(''), linkError = ref('');
 const canManageEndpoints = computed(() => !props.primaryOnly && !roles.sourceDeviceId && Boolean(roles.selectedRoleId));
+// Creating an instance belongs to Message services; a role only links one that
+// already exists, so both directions stay independent.
+const canCreateInMessageServices = computed(() => canManageEndpoints.value && endpointEditor.value?.available !== false);
 const linkOptions = computed(() => store.gateways
   .filter(item => store.isSavedGateway(item.id) && !item.agentRoleId && !item.agentRoleDeviceId && store.gatewayAdapterTypes(item).length)
-  .map(item => ({ title: item.name || item.configName || item.id, value: item.id })));
+  .map(item => ({ title: item.name || item.configName || item.id, value: item.id, subtitle: store.gatewayAdapterTypes(item).join(" · ") })));
 const linked = computed(() => routes.value.filter(item => item.messageServiceConnection && store.isSavedGateway(item.id)));
 function openLink(routeId = '') {
   linkChoice.value = routeId;
@@ -63,7 +66,6 @@ onScopeDispose(() => store.discardEmptyRoleConnections());
       :connection-id="selected.id" :role-section="primaryOnly ? 'primary' : 'messages'" :message-endpoint="endpoint"
       :external-message-endpoint-creation="canManageEndpoints" embedded>
       <template v-if="canManageEndpoints" #message-endpoint-actions>
-        <v-btn variant="tonal" size="small" prepend-icon="mdi-plus" :disabled="!endpointEditor?.available" @click="endpointEditor?.openAdd()">{{ t('添加消息端') }}</v-btn>
         <v-btn variant="tonal" size="small" prepend-icon="mdi-link-plus" @click="openLink()">{{ t('关联消息端') }}</v-btn>
       </template>
       <template v-if="linked.length" #message-endpoint-links>
@@ -78,9 +80,12 @@ onScopeDispose(() => store.discardEmptyRoleConnections());
     <template v-if="canManageEndpoints">
       <MessageEndpointEditor :key="roles.selectedRoleId" ref="endpointEditor" @saved="openLink" />
       <div v-if="!selected || !routeConfigPage" class="px-4 pb-4 d-flex flex-wrap ga-2">
-        <v-btn variant="tonal" size="small" prepend-icon="mdi-plus" :disabled="!endpointEditor?.available" @click="endpointEditor?.openAdd()">{{ t('添加消息端') }}</v-btn>
         <v-btn variant="tonal" size="small" prepend-icon="mdi-link-plus" @click="openLink()">{{ t('关联消息端') }}</v-btn>
         <v-chip v-for="item in linked" :key="item.id">{{ item.name || item.configName || item.id }}</v-chip>
+      </div>
+      <div v-if="canCreateInMessageServices" class="px-4 pb-2">
+        <p class="text-caption text-medium-emphasis mb-0">{{ t('新的消息端在「消息服务」中添加，添加后回到这里关联角色。') }}</p>
+        <v-btn variant="text" size="small" prepend-icon="mdi-open-in-new" :to="{ path: '/message-services' }">{{ t('前往消息服务') }}</v-btn>
       </div>
       <v-dialog v-model="linkOpen" max-width="520" :aria-label="t('关联消息端')" :persistent="store.saving">
         <v-card :title="t('关联消息端')">

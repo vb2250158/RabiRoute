@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { useI18n } from "../i18n/index";
+import MessageEndpointIcon from "./MessageEndpointIcon.vue";
 import type { MessageEndpointCatalogEntry } from "./messageEndpointCatalog";
 
 const props = withDefaults(defineProps<{
@@ -91,9 +92,7 @@ function choose(item: PickerChoice) {
             <v-list-item v-for="item in activeGroup.choices" :key="item.type" :title="t(item.title)" :subtitle="t(item.note)"
               :active="item.type === selected" @click="choose(item)">
               <template #prepend>
-                <v-avatar :size="26" rounded="lg" color="surface-variant" aria-hidden="true">
-                  <v-icon :icon="item.icon" :size="16" />
-                </v-avatar>
+                <MessageEndpointIcon :endpoint="item.type" :fallback="item.icon" :size="28" class="me-3" />
               </template>
             </v-list-item>
           </div>
