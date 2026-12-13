@@ -30,6 +30,14 @@
   --rr-motion-scale: .96;
   --rr-duration-pulse: 2.8s;
   --rr-duration-shimmer: 1.4s;
+  --rr-duration-draw: 600ms;
+  --rr-draw-delay: 160ms;
+  --rr-icon-sm: 16px;
+  --rr-icon-md: 20px;
+  --rr-icon-lg: 24px;
+  /* Pointer spotlight origin; the spotlight module updates these on the hovered card. */
+  --rr-spot-x: 50%;
+  --rr-spot-y: 50%;
 
   --rr-sidebar-width: 264px;
 

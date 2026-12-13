@@ -39,6 +39,12 @@ html[data-rabiroute-theme="dark"] {
   --rr-surface-route: linear-gradient(135deg, rgba(27, 58, 64, .94), rgba(25, 36, 46, .96));
   --rr-shadow-card: 0 12px 28px rgba(0, 0, 0, .28);
   --rr-shadow-menu: 0 18px 45px rgba(0, 0, 0, .42);
+  --rr-shadow-raised: 0 2px 4px color-mix(in srgb, var(--rr-page-canvas) 35%, transparent), 0 16px 34px color-mix(in srgb, var(--rr-page-canvas) 55%, transparent);
+  --rr-shadow-overlay: 0 4px 10px color-mix(in srgb, var(--rr-page-canvas) 45%, transparent), 0 30px 80px color-mix(in srgb, var(--rr-page-canvas) 75%, transparent);
+  --rr-highlight: inset 0 1px 0 color-mix(in srgb, var(--rr-heading) 7%, transparent);
+  --rr-ring-accent: 0 0 0 3px color-mix(in srgb, var(--rr-accent) 30%, transparent);
+  --rr-blur-overlay: 16px;
+  --rr-sheen: linear-gradient(180deg, color-mix(in srgb, var(--rr-heading) 16%, transparent), transparent 60%);
   --rr-switch-track: #526779;
   --rr-switch-track-active: rgb(var(--v-theme-success));
   --rr-switch-thumb: #e9f2f7;

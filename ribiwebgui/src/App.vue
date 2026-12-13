@@ -4,6 +4,8 @@ import { userFacingError } from "./userFacingError";
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import DataUpgradeDialog from "./components/DataUpgradeDialog.vue";
 import RrConfirmDialog from "./components/ui/RrConfirmDialog.vue";
+import RrToastHost from "./components/ui/RrToastHost.vue";
+import { dismissToast, notify } from "./components/ui/toast";
 import { confirmDialog } from "./components/ui/confirmDialog";
 import { createDataUpgradeController, type DataUpgradeView } from "./dataUpgradeClient";
 import { DATA_UPGRADE_STATUS_EVENT, type DataUpgradeStatus } from "../../src/shared/dataUpgradeContract";
@@ -153,21 +155,17 @@ function ensurePageDiagnostics(force = false): Promise<void> {
 
 const drawerPreferences = readDrawerPreferences();
 const drawer = ref(route.path === "/docs" ? drawerPreferences.docs : drawerPreferences.default);
-const toastStyles = {
-  success: { icon: "mdi-check-circle-outline", timeout: 2200 },
-  info: { icon: "mdi-information-outline", timeout: 2200 },
-  warning: { icon: "mdi-alert-outline", timeout: 6000 },
-  error: { icon: "mdi-alert-circle-outline", timeout: 6000 },
-  progress: { icon: "mdi-progress-clock", timeout: -1 }
-};
-type ToastKind = keyof typeof toastStyles;
-const snackbar = ref<{ message: string; kind: ToastKind }>();
-const snackbarKey = ref(0);
+type ToastKind = "success" | "info" | "warning" | "error" | "progress";
+let progressToastId = 0;
 function showToast(message: string, kind: ToastKind = "success"): void {
-  snackbar.value = { message, kind };
-  snackbarKey.value++;
+  if (kind === "progress") {
+    progressToastId = notify(message, "progress");
+    return;
+  }
+  dismissToast(progressToastId);
+  progressToastId = 0;
+  notify(message, kind);
 }
-const snackbarStyle = computed(() => toastStyles[snackbar.value?.kind ?? "info"]);
 const routeSaveInProgress = computed(() => store.saving && (store.saveState === "saving" || store.saveState === "confirming"));
 watch([() => store.saveState, () => store.saveMessage, routeSaveInProgress], ([state, message, inProgress], _, onCleanup) => {
   if (inProgress && message) {
@@ -175,7 +173,8 @@ watch([() => store.saveState, () => store.saveMessage, routeSaveInProgress], ([s
     onCleanup(() => window.clearTimeout(timer));
     return;
   }
-  if (snackbar.value?.kind === "progress") snackbar.value = undefined;
+  dismissToast(progressToastId);
+  progressToastId = 0;
   if (!message) return;
   if (state === "saved") showToast(message, "info");
   if (state === "confirming") showToast(message, "warning");
@@ -666,7 +665,7 @@ async function selectGateway(id: string): Promise<void> {
               :to="item.to"
               :icon="item.icon"
               :aria-label="item.title"
-              :title="item.title"
+              v-rr-tip="item.title"
               size="small"
               variant="text"
             />
@@ -675,14 +674,14 @@ async function selectGateway(id: string): Promise<void> {
               :key="command.key"
               :icon="command.icon"
               :aria-label="t(command.label)"
-              :title="t(command.label)"
+              v-rr-tip="t(command.label)"
               :loading="commandState(command).loading"
               :disabled="commandState(command).enabled === false"
               size="small"
               variant="text"
               @click="executeCommand(command)"
             />
-            <v-btn icon="mdi-github" aria-label="GitHub" title="GitHub" :href="store.meta.githubUrl" target="_blank" size="small" variant="text" />
+            <v-btn icon="mdi-github" aria-label="GitHub" title="GitHub" v-rr-tip="'GitHub'" :href="store.meta.githubUrl" target="_blank" size="small" variant="text" />
           </div>
         </div>
         <RabiAccountDock />
@@ -693,7 +692,7 @@ async function selectGateway(id: string): Promise<void> {
       :class="{ 'navigation-collapsed': !drawer, 'is-embedded': embeddedPlanView, 'has-role-services-tabs': showRoleServicesTabs }">
     <div v-if="!embeddedPlanView" ref="pageHeader">
     <header class="page-bar">
-      <v-btn icon="mdi-menu" variant="text" :aria-label="t('导航')" :aria-expanded="drawer" @click="drawer = !drawer" />
+      <v-btn icon="mdi-menu" variant="text" :aria-label="t('导航')" v-rr-tip="t('导航')" :aria-expanded="drawer" @click="drawer = !drawer" />
       <div class="page-bar-heading">
         <div v-if="pageContext" class="page-bar-context" data-no-i18n>{{ pageContext }}</div>
         <Transition name="page-bar-title" mode="out-in">
@@ -705,9 +704,9 @@ async function selectGateway(id: string): Promise<void> {
         <v-btn v-if="pageSaveFailure" variant="text" color="error" prepend-icon="mdi-alert-circle-outline"
           :title="pageSaveFailure.failure.value" @click="pageSaveFailure.flush()">{{ t('保存失败，重试') }}</v-btn>
         <v-btn v-if="store.saveState === 'conflict' && pageNeedsRouteConfig" variant="text" color="error"
-          icon="mdi-file-refresh-outline" :aria-label="t('重新加载当前路线')" :title="t('重新加载当前路线')"
+          icon="mdi-file-refresh-outline" :aria-label="t('重新加载当前路线')" v-rr-tip="t('重新加载当前路线')"
           @click="reloadConflictingRoute" />
-        <v-btn icon="mdi-refresh" variant="text" :loading="store.loading" aria-label="刷新状态" :title="t('刷新状态')" @click="refresh" />
+        <v-btn icon="mdi-refresh" variant="text" :loading="store.loading" aria-label="刷新状态" v-rr-tip="t('刷新状态')" @click="refresh" />
         <template v-for="command in pageCommands" :key="command.key">
           <v-btn
             class="desktop-action"
@@ -728,6 +727,7 @@ async function selectGateway(id: string): Promise<void> {
             :loading="commandState(command).loading"
             :disabled="commandState(command).enabled === false"
             :aria-label="t(command.label)"
+            v-rr-tip="t(command.label)"
             @click="executeCommand(command)"
           />
         </template>
@@ -780,12 +780,6 @@ async function selectGateway(id: string): Promise<void> {
     <DataUpgradeDialog :view="dataUpgradeView" @close="dataUpgradeController.close" @confirm="dataUpgradeController.confirm" />
     <RrConfirmDialog />
     <RoleManagementActions ref="roleCreation" create-only />
-    <v-snackbar :key="snackbarKey" class="app-toast" :model-value="!!snackbar" :timeout="snackbarStyle.timeout" location="bottom right" @update:model-value="value => { if (!value) snackbar = undefined }">
-      <v-icon :icon="snackbarStyle.icon" size="18" />
-      <span>{{ t(snackbar?.message || "") }}</span>
-      <template #actions>
-        <v-btn icon="mdi-close" size="small" variant="text" :aria-label="t('关闭')" @click="snackbar = undefined" />
-      </template>
-    </v-snackbar>
+    <RrToastHost />
   </v-app>
 </template>

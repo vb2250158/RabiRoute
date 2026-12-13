@@ -14,6 +14,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Workbench (`io.rabiroute.manager.video` 0.2.222) uses the main-interface theme tokens in the canvas, run panel, Agent chat, media bindings, node fields and audio preview, so the light theme no longer forces a dark surface.
 
+- The WebGUI gains one elevation, spotlight and feedback system: cards, menus and toasts share layered shadows and a top highlight, cards show a soft glow that follows the pointer, buttons gain a sheen and press feedback, and status badges pair their tone with an icon.
+
+- Empty states gain eight theme-aware line illustrations that draw themselves in, shown by context on the Plugins page and in data tables; notifications become stacked toasts with an icon and a countdown bar that pauses on hover; icon-only buttons use one tooltip.
+
 ## 0.15.225 - 2026-12-13
 
 - RabiLink Relay can verify the selected device ID and instance GUID when a phone opens a Web session, and rejects a changed target.
