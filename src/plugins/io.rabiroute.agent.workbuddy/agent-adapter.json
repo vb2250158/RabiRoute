@@ -8,6 +8,7 @@
     "sendMessages": true,
     "usageStatistics": true
   },
+  "turnDelivery": { "insert": true, "queue": false },
   "rabiEnhancements": [
     { "id": "skills", "label": "Skills" },
     { "id": "hook", "label": "Hook" }

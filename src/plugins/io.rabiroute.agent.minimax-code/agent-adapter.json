@@ -2,6 +2,11 @@
   "type": "minimaxCode",
   "capability": "agent.adapter.minimax-code@1",
   "agentServices": { "listSessions": true, "readMessageHistory": true, "sendMessages": true },
+  "turnDelivery": {
+    "insert": true,
+    "queue": true,
+    "note": "插入仅在拥有该轮的桌面进程内可用，其余情况按排队处理"
+  },
   "manifest": {
     "type": "minimaxCode",
     "label": "MiniMax Code",

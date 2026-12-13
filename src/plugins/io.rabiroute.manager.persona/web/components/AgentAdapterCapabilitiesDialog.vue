@@ -25,12 +25,54 @@ type PublishedManifest = AgentAdapterManifest & {
   capabilities: {
     agentServices?: Partial<Record<Feature, true>>;
     rabiEnhancements?: unknown;
+    turnDelivery?: {
+      readonly insert?: boolean;
+      readonly queue?: boolean;
+      readonly followsAgentSetting?: boolean;
+      readonly note?: string;
+    };
   };
 };
 type Enhancement = { id: string; label: string };
 type AdapterRow = { key: string; manifest: PublishedManifest; enhancements: Enhancement[] };
+/** 单元格三态：✓ 完全支持 / ○ 部分支持 / — 未接入。 */
+type CellStatus = { kind: "full" | "partial" | "none"; icon: string; label: string; title: string };
 const inlineEnhancementLimit = 3;
 const adapters = shallowRef<AdapterRow[]>([]);
+
+/**
+ * 单元格状态的唯一判定处。
+ *
+ * 「发送消息」不能只看布尔：能不能**指定**插入还是排队，各端差得很远。只有 insert 与 queue
+ * 都为真才打钩；能选但只支持其中一种、或端方由自己的编辑器设置决定，都显示圆圈并在
+ * tooltip 里说明，避免把「部分支持」画成「完全支持」。
+ */
+function statusOf(adapter: AdapterRow, feature: Feature): CellStatus {
+  const services = adapter.manifest.capabilities.agentServices;
+  const supported = services?.[feature] === true && (feature !== "usageStatistics" || usageEnabled.value);
+  if (!supported) return { kind: "none", icon: "—", label: t("未接入"), title: t("未接入") };
+  if (feature !== "sendMessages") return { kind: "full", icon: "✓", label: t("已接入"), title: t("已接入") };
+
+  const delivery = adapter.manifest.capabilities.turnDelivery;
+  const insert = delivery?.insert === true;
+  const queue = delivery?.queue === true;
+  const follows = delivery?.followsAgentSetting === true;
+  const modes = insert && queue ? `${t("插入消息")} · ${t("排队消息")}`
+    : insert ? t("插入消息")
+      : queue ? t("排队消息") : "";
+  const note = delivery?.note?.trim();
+
+  if (!insert && !queue) {
+    // 端方不提供发送方式选择：不是「不支持发消息」，所以不打钩也不画破折号。
+    const reason = follows || !delivery ? t("跟随 Agent 编辑器设置") : t("该端不提供投递方式选择");
+    return { kind: "partial", icon: "○", label: reason, title: note ? `${reason}（${note}）` : reason };
+  }
+  if (insert && queue) {
+    return { kind: "full", icon: "✓", label: `${t("完全支持")} · ${modes}`, title: note ? `${modes}（${note}）` : modes };
+  }
+  const summary = `${t("部分支持")} · ${modes}`;
+  return { kind: "partial", icon: "○", label: summary, title: note ? `${summary}（${note}）` : summary };
+}
 
 function enhancementsFrom(value: unknown): Enhancement[] {
   const enhancements = new Map<string, Enhancement>();
@@ -102,7 +144,7 @@ watch([open, reload], async ([visible], _, onCleanup) => {
         <v-btn icon="mdi-close" variant="text" size="small" :aria-label="t('关闭')" @click="open = false" />
       </div>
       <v-card-subtitle class="agent-capabilities-caption">
-        {{ t('已启用适配器在「Agent 服务」中的功能。✓ 已接入，— 未接入。会话需连接 Agent，用量需有采集记录。') }}
+        {{ t('已启用适配器在「Agent 服务」中的功能。✓ 完全支持，○ 部分支持（悬停看说明），— 未接入。会话需连接 Agent，用量需有采集记录。') }}
       </v-card-subtitle>
       <v-card-text class="agent-capabilities-content">
         <v-progress-linear v-if="loading" indeterminate color="primary" :aria-label="t('正在读取 Agent 能力')" />
@@ -130,14 +172,14 @@ watch([open, reload], async ([visible], _, onCleanup) => {
                   </span>
                 </th>
                 <td v-for="column in columns" :key="column.feature">
-                  <template v-if="adapter.manifest.capabilities.agentServices?.[column.feature] === true && (column.feature !== 'usageStatistics' || usageEnabled)">
-                    <span class="agent-capabilities-supported" aria-hidden="true">✓</span>
-                    <span class="agent-capabilities-status-label">{{ t('已接入') }}</span>
-                  </template>
-                  <template v-else>
-                    <span aria-hidden="true">—</span>
-                    <span class="agent-capabilities-status-label">{{ t('未接入') }}</span>
-                  </template>
+                  <span
+                    class="agent-capabilities-status"
+                    :class="`is-${statusOf(adapter, column.feature).kind}`"
+                    :title="statusOf(adapter, column.feature).title"
+                  >
+                    <span aria-hidden="true">{{ statusOf(adapter, column.feature).icon }}</span>
+                    <span class="agent-capabilities-status-label">{{ statusOf(adapter, column.feature).label }}</span>
+                  </span>
                 </td>
                 <td class="agent-enhancements-cell">
                   <div v-if="adapter.enhancements.length" class="agent-enhancements-inline">
@@ -244,7 +286,15 @@ watch([open, reload], async ([visible], _, onCleanup) => {
   gap: 8px;
   vertical-align: middle;
 }
-.agent-capabilities-supported { color: rgb(var(--v-theme-success)); }
+.agent-capabilities-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: help;
+}
+.agent-capabilities-status.is-full { color: rgb(var(--v-theme-success)); }
+.agent-capabilities-status.is-partial { color: rgb(var(--v-theme-warning)); }
+.agent-capabilities-status.is-none { color: rgb(var(--v-theme-on-surface-variant)); opacity: .6; }
 .agent-capabilities-status-label {
   position: absolute;
   width: 1px;

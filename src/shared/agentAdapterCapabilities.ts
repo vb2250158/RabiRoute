@@ -35,6 +35,23 @@ export type ManagedTaskAgentFeature =
 export type AgentAdapterCapabilities = {
   /** Agent 会话/服务公开的是原 owner 已接好的功能。 */
   agentServices?: Partial<Record<"listSessions" | "readMessageHistory" | "sendMessages" | "viewSubagents" | "usageStatistics", true>>;
+  /**
+   * 发消息时该端对投递方式的支持范围。`steer` = 插入到正在跑的这一轮，`queue` = 排队等这一轮结束。
+   *
+   * 只在**端方确实提供所选方式**时填真值；端方不提供选择的端不要填这一项——UI 会据此显示
+   * 「跟随 Agent 编辑器设置」而不是打钩。声明的是真实能力，不是期望能力：
+   * 只有 insert 与 queue 都为真才算完全支持。
+   */
+  turnDelivery?: {
+    /** 插入消息（steer）：把消息插进正在生成的那一轮。 */
+    readonly insert?: boolean;
+    /** 排队消息（queue）：等当前这一轮结束后再发送。 */
+    readonly queue?: boolean;
+    /** 端方由自己的编辑器设置决定投递方式，Rabi 无法指定。 */
+    readonly followsAgentSetting?: boolean;
+    /** 覆盖默认说明的一句话补充，例如「插入仅在拥有该轮的桌面进程内可用」。 */
+    readonly note?: string;
+  };
   /** The original provider implements threads.request; never fall back to another adapter. */
   nativeThreadOperations?: true;
   /** The provider implements threads.list, threads.read and threads.send under the shared thread API. */
