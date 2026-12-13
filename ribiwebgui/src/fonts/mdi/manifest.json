@@ -1,0 +1,66 @@
+{
+  "upstreamVersion": "7.4.47",
+  "upstreamCssSha256": "cd66a937a12b4368031fb980d57346803260c6cfa5e737bbad526aed2c5cda0e",
+  "upstreamWoff2Sha256": "662fefa8f2f8a95c18588d21774789c107c64e771cbe65a69af46291c4311afc",
+  "tools": {
+    "fonttools": "4.61.0",
+    "brotli": "1.2.0"
+  },
+  "glyphs": 7447,
+  "parts": [
+    {
+      "name": "mdi-common.woff2",
+      "glyphs": 90,
+      "bytes": 5524,
+      "sha256": "d604aae8ddee0704171583d10cc8365aebf7e71c9cc8cea1188564d9c16b7896"
+    },
+    {
+      "name": "mdi-1.woff2",
+      "glyphs": 920,
+      "bytes": 43824,
+      "sha256": "3d2ce83fd9a07990efd1ff4cfec6b2d1fd04f9f5568680cb7f86b8c3bff22681"
+    },
+    {
+      "name": "mdi-2.woff2",
+      "glyphs": 920,
+      "bytes": 49996,
+      "sha256": "4c549c286096d4c005e6634b6dce1c1724346794080fc94d5e95ab5e3d33818c"
+    },
+    {
+      "name": "mdi-3.woff2",
+      "glyphs": 920,
+      "bytes": 50104,
+      "sha256": "0c2d7dc982f5a6d7ba15f7393c2112a82dd2e1668fa4b17837018f89dd514a2a"
+    },
+    {
+      "name": "mdi-4.woff2",
+      "glyphs": 920,
+      "bytes": 49800,
+      "sha256": "7a42a2d6ebc0b49a6d5775f11da9c20edd9239823a4c69edab89b5c926d4409a"
+    },
+    {
+      "name": "mdi-5.woff2",
+      "glyphs": 920,
+      "bytes": 53740,
+      "sha256": "44174b33eb58875883e4e97bd36dd4b7d729be8e711dbcbf9f02502f34587339"
+    },
+    {
+      "name": "mdi-6.woff2",
+      "glyphs": 920,
+      "bytes": 51488,
+      "sha256": "d0660b6b5d15f3367b8654634c2a860e2199d7cb44a561015fa31338dad8a5bd"
+    },
+    {
+      "name": "mdi-7.woff2",
+      "glyphs": 920,
+      "bytes": 53912,
+      "sha256": "ce0966f531918360da8ba29656a1f47e8d7e5d3e2c2c030adfbef585fb695974"
+    },
+    {
+      "name": "mdi-8.woff2",
+      "glyphs": 917,
+      "bytes": 49872,
+      "sha256": "1d1ed4ab6db85e8b99278434e1eece822cac72fac345468134163ac69f62810a"
+    }
+  ]
+}

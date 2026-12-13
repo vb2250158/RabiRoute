@@ -20,7 +20,7 @@ import { isDeepStrictEqual } from "node:util";
 import { appendDeviceLogs, deviceLogFacets, readDeviceLogs } from "./rabilink-device-log-store.mjs";
 import { RabiLinkEventHub } from "./rabilink-event-hub.mjs";
 import { RelayProxyRequestQueue } from "./rabilink-proxy-request-queue.mjs";
-import { createPhoneFilesRelay, phoneFilesCapability, phoneFilesPath, createPhoneLocationRelay, phoneLocationCapability, phoneLocationPath, createPhoneScreenRelay, phoneScreenCapability, phoneScreenPath, phoneScreenConsentCapability, phoneInputCapability, phoneAppsCapability } from "./rabilink-phone-files.mjs";
+import { createPhoneFilesRelay, phoneFilesCapability, phoneFilesPath, createPhoneLocationRelay, phoneLocationCapability, phoneLocationPath, createPhoneScreenRelay, phoneScreenCapability, phoneScreenPath, phoneScreenConsentCapability, phoneScreenStatusCapability, phoneInputCapability, phoneAppsCapability } from "./rabilink-phone-files.mjs";
 
 const port = Number(process.env.PORT || process.env.RABILINK_RELAY_PORT || 0);
 const host = process.env.HOST || process.env.RABILINK_RELAY_HOST || "0.0.0.0";
@@ -3254,10 +3254,10 @@ function handleRelayEventStream(req, url, res, body = {}) {
   const closePhoneLocation = canRegisterPhoneChannels && advertised.includes(phoneLocationCapability)
     ? phoneLocation.connect(appId, deviceId, phoneTokenHash, phoneSecret) : undefined;
   const closePhoneScreen = canRegisterPhoneChannels && advertised.includes(phoneScreenCapability)
-    ? phoneScreen.connect(appId, deviceId, phoneTokenHash, phoneSecret) : undefined;
+    ? phoneScreen.connect(appId, deviceId, phoneTokenHash, phoneSecret, advertised.includes(phoneScreenStatusCapability)) : undefined;
   const capabilities = advertised.filter(capability => capability !== phoneFilesCapability &&
     (capability !== legacyFilesCapability || closePhoneFiles) && (capability !== phoneLocationCapability || closePhoneLocation) &&
-    (![phoneScreenCapability, phoneScreenConsentCapability, phoneInputCapability, phoneAppsCapability].includes(capability) || closePhoneScreen));
+    (![phoneScreenCapability, phoneScreenConsentCapability, phoneScreenStatusCapability, phoneInputCapability, phoneAppsCapability].includes(capability) || closePhoneScreen));
   if (closePhoneFiles) capabilities.push(phoneFilesCapability);
   const peerUrls = url.searchParams.has("peerUrls") ? normalizeWorkerPeerUrls(url.searchParams.get("peerUrls")) : null;
   if (deviceId || deviceGuid) {
@@ -3265,6 +3265,7 @@ function handleRelayEventStream(req, url, res, body = {}) {
     recordWorkerSeen(appId, deviceId || deviceName || deviceGuid, deviceName || deviceId || deviceGuid, deviceGuid, capabilities, peerUrls, deviceKind, routeTaskSubscriber);
   }
   if (canRegisterPhoneChannels && declaredPhoneChannels) res.setHeader("x-rabilink-phone-channels", "declared");
+  if (closePhoneScreen && capabilities.includes(phoneScreenStatusCapability)) res.setHeader("x-rabilink-phone-screen-status-events", "enabled");
   const subscription = relayEventHub.subscribe(res, { appId, deviceId, deviceGuid, deviceKind });
   let closed = false;
   const close = () => {

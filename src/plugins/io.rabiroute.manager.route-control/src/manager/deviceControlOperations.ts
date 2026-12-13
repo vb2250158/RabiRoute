@@ -199,6 +199,8 @@ export function createDeviceControlOperations(computer: DeviceComputerPort, owne
   const screenStatusResult = { type: "object", required: ["state"], properties: {
     state: { enum: ["sharing", "consent-required"] },
     layoutRevision: identity,
+    windowRevision: { type: "integer", minimum: 0 },
+    inputReady: { type: "boolean" },
     activity: { type: "object", required: ["observations"], properties: {
       observations: { type: "array", items: { type: "object", required: ["id", "label"],
         properties: { id: identity, label: identity } } },
@@ -279,6 +281,33 @@ export function createDeviceControlOperations(computer: DeviceComputerPort, owne
         sourceErrors.push(...displays.value.sourceErrors);
       } else if (displays.status === "rejected") sourceErrors.push({ source: "android-display", message: "Unable to read Android display bridges." });
       return success({ targets, sourceErrors, localComputerId });
+    }
+  }, {
+    contract: {
+      operationId: "manager.device-control.phone-screen.events", contractVersion: "1.0.0", exposure: "public", transport: "sse",
+      method: "GET", pathTemplate: "/api/device-control/phone-screen/events",
+      description: "Observe screen status invalidations for one authorized RabiLink phone.",
+      request: { path: empty, query: { type: "object", additionalProperties: false, required: ["deviceId", "guid"],
+        properties: { deviceId: identity, guid: { type: "string", maxLength: 256 } } },
+        headers: { type: "object", properties: { "last-event-id": { type: "string", pattern: "^[A-Za-z0-9_-]{1,80}$" } } },
+        body: { kind: "none" } },
+      responses: { "200": { mediaType: "text/event-stream; charset=utf-8", stream: { framing: "sse-json", maxFrameBytes: 512,
+        frameSchema: { type: "object", additionalProperties: false, properties: {
+          event: { enum: ["ready", "phone_screen_changed"] }, id: { type: "string", pattern: "^[A-Za-z0-9_-]{1,80}$" },
+          data: empty, comment: { const: "keepalive" }
+        } }, completion: "Disconnect or credential change ends this stream.",
+        cancellation: "Close the authorized Relay connection." } }, default: json },
+      effects: { mode: "read", description: "Listen for phone screen invalidations without reading screenshot content." },
+      recovery: { strategy: "reconnect-and-read", description: "Reconnect with the last event ID and read the current screen status." },
+      validators: []
+    },
+    async handler(input) {
+      if (!hasAuthenticatedConnectionRequest(input.request)) return unavailable(401, "DEVICE_CONTROL_AUTH_REQUIRED", "Use an authenticated Rabi connection.");
+      const lifecycle = owner.assertLifecycle(input.request);
+      if (lifecycle) return lifecycle;
+      const lastEventId = input.request.headers["last-event-id"];
+      return owner.phoneScreenEvents(String(input.query.deviceId), String(input.query.guid), input.signal,
+        typeof lastEventId === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(lastEventId) ? lastEventId : undefined);
     }
   }, {
     contract: {

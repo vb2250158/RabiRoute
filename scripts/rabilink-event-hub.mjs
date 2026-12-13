@@ -36,6 +36,7 @@ export class RabiLinkEventHub {
       deviceGuid: clean(identity?.deviceGuid),
       deviceKind: clean(identity?.deviceKind),
       channel: clean(identity?.channel),
+      isCurrent: identity?.isCurrent,
       closed: false,
       keepAlive: null
     };
@@ -49,16 +50,17 @@ export class RabiLinkEventHub {
     response.write("retry: 3000\n\n");
     // event-driven-allow: SSE protocol keepalive; no business state is queried.
     subscriber.keepAlive = setInterval(() => {
+      if (subscriber.isCurrent && !subscriber.isCurrent()) subscriber.close();
       if (!subscriber.closed) response.write(`: keepalive ${Date.now()}\n\n`);
     }, this.keepAliveMs);
     subscriber.keepAlive.unref?.();
     this.subscribers.add(subscriber);
 
-    const emit = (type, data = {}) => {
+    const emit = (type, data = {}, id = String(this.nextEventId++)) => {
       if (subscriber.closed) return;
-      response.write(eventFrame(type, data, String(this.nextEventId++)));
+      response.write(eventFrame(type, data, id));
     };
-    emit("ready", { time: new Date().toISOString() });
+    emit("ready", { time: new Date().toISOString() }, identity?.readyId);
 
     const close = () => {
       if (subscriber.closed) return;
@@ -129,7 +131,8 @@ export class RabiLinkEventHub {
     };
     for (const subscriber of this.subscribers) {
       if (!matches(subscriber, event)) continue;
-      if (!subscriber.closed) subscriber.response.write(eventFrame(type, payload, String(this.nextEventId++)));
+      if (subscriber.isCurrent && !subscriber.isCurrent()) { subscriber.close(); continue; }
+      if (!subscriber.closed) subscriber.response.write(eventFrame(type, payload, event.id ?? String(this.nextEventId++)));
     }
     for (const waiter of [...this.waiters]) {
       if (waiter.type !== clean(type) || !matches(waiter, event)) continue;

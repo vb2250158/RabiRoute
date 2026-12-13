@@ -522,6 +522,15 @@ test("unified device control keeps the selected owner, action, and receipt ident
       pointer: { requestId: "original-request", label: "操作会话", kind: "swipe", x: .3, y: .5, startX: .2, startY: .5, remainingMs: 350 }
     } };
   const upstream = await server(t, async (request, response) => {
+    if (request.url === `/api/rabilink/mobile/screen/events?targetId=${phoneId}&targetGuid=`) {
+      assert.equal(request.headers.accept, "text/event-stream");
+      assert.equal(request.headers["last-event-id"], "before");
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.write("event: ready\ndata: {}\n\n");
+      response.write("event: peer_changed\ndata: {\"secret\":\"private fixture\"}\n\n");
+      response.end("id: after\nevent: phone_screen_changed\ndata: {\"snapshot\":\"private fixture\"}\n\n");
+      return;
+    }
     if (request.method === "GET") {
       send(response, { code: 0, ok: true, appId: "fixture", peers: [{ id: phoneId, guid: "", name: "Phone",
         deviceKind: "phone", online: true, capabilities: ["phone-location-v1", "phone-screen-v1"] }] });
@@ -628,6 +637,12 @@ test("unified device control keeps the selected owner, action, and receipt ident
   const phoneStatus = await post({ target: data.targets[2].target, action: "screen.status" });
   assert.equal(phoneStatus.status, 200);
   assert.deepEqual((await phoneStatus.json()).data, status);
+  const phoneEvents = await fetch(`${base}/api/device-control/phone-screen/events?deviceId=${phoneId}&guid=`, {
+    headers: { "last-event-id": "before" },
+    signal: AbortSignal.timeout(5000)
+  });
+  assert.equal(phoneEvents.status, 200);
+  assert.equal(await phoneEvents.text(), "event: ready\ndata: {}\n\nid: after\nevent: phone_screen_changed\ndata: {}\n\n");
   const consentGuide = await post({ target: data.targets[2].target, action: "screen.consent.request" });
   assert.equal(consentGuide.status, 200);
   assert.deepEqual((await consentGuide.json()).data, { state: "notification-posted" });

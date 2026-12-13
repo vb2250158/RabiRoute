@@ -5,6 +5,7 @@ import path from "node:path";
 import http from "node:http";
 import test from "node:test";
 import { createRabiControlOperations } from "./rabiApiOperations.js";
+import { createDeviceControlOperations } from "./deviceControlOperations.js";
 import { createRabiApiOwner, type RabiApiContext } from "./rabiApi.js";
 import { RabiGlobalConfigStore } from "../../../../manager/globalConfig.js";
 import { ManagerPluginRouteRegistry } from "../../../../manager/managerPluginRouteRegistry.js";
@@ -265,4 +266,41 @@ test("timeout ETags reject a different Manager identity even with identical save
   const result = replacement.updateTimeouts({ overrides: { "agent.catalog": 4567 } }, () => {}, tag);
   assert.equal(result.status, 412);
   assert.deepEqual(f.globalConfig.read().timeoutOverrides, {});
+});
+
+
+test("authenticated phone screen SSE preserves the original cursor, target and sanitized invalidation", async t => {
+  const f = await fixture(t);
+  const calls: { path: string; credential: string | string[] | undefined; after: string | string[] | undefined }[] = [];
+  const relay = http.createServer((request, response) => {
+    calls.push({ path: request.url!, credential: request.headers["x-rabilink-token"], after: request.headers["last-event-id"] });
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    response.write("id: 17\nevent: ready\ndata: {\"private\":true}\n\n");
+    response.end("id: latest-device-revision\r\nevent: phone_screen_changed\r\ndata: {\"deviceSecret\":true}\r\n\r\n");
+  });
+  await new Promise<void>(resolve => relay.listen(0, "127.0.0.1", resolve));
+  t.after(() => { relay.closeAllConnections(); return new Promise<void>(resolve => relay.close(() => resolve())); });
+  const relayUrl = `http://127.0.0.1:${(relay.address() as import("node:net").AddressInfo).port}`;
+  const owner = createRabiApiOwner({ ...f.context, hostAccountRelay: () => ({
+    ...f.context.globalConfig.read().rabiLinkRelay, enabled: true, url: relayUrl, token: "fixture-screen-credential"
+  }) });
+  const location = f.definitions.find(entry => entry.contract.operationId === "manager.route-control.link-home.device.location.execute")!;
+  const events = createDeviceControlOperations({ operation: location, list: async () => ({ computers: [], sourceErrors: [] }),
+    invoke: async () => assert.fail("Unexpected device mutation") }, owner, location)
+    .find(entry => entry.contract.operationId === "manager.device-control.phone-screen.events")!;
+  const registration = f.registry.registerOperations("screen-status-fixture", [events]);
+  t.after(() => registration.dispose());
+  const url = "/api/device-control/phone-screen/events?deviceId=fixture-phone&guid=origin-guid";
+  assert.equal((await f.request(url, "GET", undefined, { authorization: "Bearer unauthorized" })).status, 401);
+  assert.equal((await f.request(url, "GET", undefined, {
+    "x-rabiroute-expected-application-generation-id": "previous-generation",
+    "x-rabiroute-expected-manager-instance-id": "manager-control"
+  })).status, 409);
+  assert.equal(calls.length, 0);
+  const response = await f.request(url, "GET", undefined, { "last-event-id": "previous-device-revision" });
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-type")!, /^text\/event-stream/);
+  assert.equal(await response.text(), "event: ready\ndata: {}\n\nid: latest-device-revision\nevent: phone_screen_changed\ndata: {}\n\n");
+  assert.deepEqual(calls, [{ path: "/api/rabilink/mobile/screen/events?targetId=fixture-phone&targetGuid=origin-guid",
+    credential: "fixture-screen-credential", after: "previous-device-revision" }]);
 });

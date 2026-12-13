@@ -1612,7 +1612,7 @@ public final class RabiGlassPcBackend {
                     String name = phone && !model.isEmpty() ? model : eventDeviceId;
                     URL url = new URL(eventBase + "/api/rabilink/events?deviceId=" + encode(eventDeviceId)
                             + "&deviceKind=" + encode(deviceKind) + "&deviceName=" + encode(name)
-                            + (phone ? "&capabilities=phone-file-control-v1,phone-location-v1,phone-screen-v1,phone-screen-consent-v1"
+                            + (phone ? "&capabilities=phone-file-control-v1,phone-location-v1,phone-screen-v1,phone-screen-consent-v1,phone-screen-status-events-v1"
                                 + (com.rabi.link.phonecontrol.PhoneInputAccess.supported(context) ? ",phone-input-v1,phone-apps-v1" : "") : "")
                             + "&after=" + encode(cursor));
                     connection = (HttpURLConnection) url.openConnection();
@@ -1659,6 +1659,12 @@ public final class RabiGlassPcBackend {
                             }
                             if (!fileSession.isEmpty() && ("ready".equals(event) || "phone_screen_available".equals(event))) {
                                 phoneScreen.available(eventBase, eventToken, eventDeviceId, fileSession,
+                                        () -> running && connection == eventConnection && !eventReconnectRequested.get()
+                                                && eventBase.equals(baseUrl) && eventToken.equals(token));
+                            }
+                            if (!fileSession.isEmpty() && "ready".equals(event) &&
+                                    "enabled".equals(connection.getHeaderField("x-rabilink-phone-screen-status-events"))) {
+                                phoneScreen.screenStatusReady(eventBase, eventToken, eventDeviceId, fileSession,
                                         () -> running && connection == eventConnection && !eventReconnectRequested.get()
                                                 && eventBase.equals(baseUrl) && eventToken.equals(token));
                             }

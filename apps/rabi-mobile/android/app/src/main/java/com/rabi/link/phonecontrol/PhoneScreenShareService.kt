@@ -92,6 +92,7 @@ class PhoneScreenShareService : Service() {
             val bounds = getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
             applySize(bounds.width(), bounds.height())
             active = this
+            PhoneScreenAccess.statusChanged()
         } catch (error: RuntimeException) {
             Log.w("RabiPhoneScreen", "Unable to start the granted screen share", error)
             release(); stopSelf(startId)
@@ -146,6 +147,7 @@ class PhoneScreenShareService : Service() {
                 current.surface = next.surface
             }
         } finally { previous?.close() }
+        if (active === this) PhoneScreenAccess.statusChanged()
     }
 
     private fun onFrame(source: ImageReader) = synchronized(frameLock) {
@@ -187,11 +189,18 @@ class PhoneScreenShareService : Service() {
     internal fun feedbackSettled() = synchronized(frameLock) { frameLock.notifyAll() }
 
     internal fun publishTouchFeedback(feedback: PhoneTouchFeedback) {
-        if (active === this) pointerSnapshot = PointerSnapshot(epoch, feedback)
+        if (active === this) {
+            pointerSnapshot = PointerSnapshot(epoch, feedback)
+            PhoneScreenAccess.statusChanged()
+        }
     }
 
     internal fun clearTouchFeedback(requestId: String?) {
-        if (requestId == null || pointerSnapshot?.feedback?.requestId == requestId) pointerSnapshot = null
+        val current = pointerSnapshot ?: return
+        if (requestId == null || current.feedback.requestId == requestId) {
+            pointerSnapshot = null
+            PhoneScreenAccess.statusChanged()
+        }
     }
 
     internal fun status(): JSONObject = synchronized(frameLock) {
@@ -212,7 +221,8 @@ class PhoneScreenShareService : Service() {
                 .put("startX", feedback.action.x / width).put("startY", feedback.action.y / height)
                 .put("x", x / width).put("y", y / height))
         }
-        JSONObject().put("state", "sharing").put("layoutRevision", epoch).put("activity", activity)
+        JSONObject().put("state", "sharing").put("layoutRevision", epoch)
+            .put("windowRevision", PhoneInputAccess.windowRevision()).put("activity", activity)
     }
 
     internal fun remember(frameId: String, frame: Snapshot, maxWidth: Int, digest: ByteArray, contentDigest: ByteArray, width: Int, height: Int): Boolean = synchronized(frameLock) {
@@ -279,6 +289,7 @@ class PhoneScreenShareService : Service() {
 
     private fun refreshNotice() {
         noticeSnapshot = NoticeSnapshot(observations.toList(), inputNotice)
+        PhoneScreenAccess.statusChanged()
         val names = observations.values.distinct()
         val input = inputNotice
         val title = when {
@@ -319,7 +330,10 @@ class PhoneScreenShareService : Service() {
             frameLock.notifyAll()
             owned
         }
-        if (released) PhoneInputAccess.stopCurrent()
+        if (released) {
+            PhoneInputAccess.stopCurrent()
+            PhoneScreenAccess.statusChanged()
+        }
         main.removeCallbacksAndMessages(null)
         observations.clear()
         inputNotice = null

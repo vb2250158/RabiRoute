@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
@@ -31,11 +32,11 @@ async function waitForHealth(baseUrl, child) {
   throw new Error("relay did not become healthy");
 }
 
-async function createApp(baseUrl) {
+async function createApp(baseUrl, username = "mobile-worker-test") {
   const account = await fetch(`${baseUrl}/manage/api/accounts`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ username: "mobile-worker-test", password: "strong-test-password" })
+    body: JSON.stringify({ username, password: randomUUID() })
   });
   assert.equal(account.status, 200);
   const cookie = String(account.headers.get("set-cookie") || "").split(";")[0];
@@ -85,7 +86,7 @@ test("phone screen and location connect independently of files and input", async
   const noSessionPhone = "rabi-phone-nosession";
   for (const [id, capabilities, session] of [
     [readPhone, "phone-location-v1,phone-screen-v1", secret],
-    [androidPhone, "phone-file-control-v1,phone-location-v1,phone-screen-v1,phone-screen-consent-v1,phone-input-v1,phone-apps-v1", "2".repeat(64)],
+    [androidPhone, "phone-file-control-v1,phone-location-v1,phone-screen-v1,phone-screen-consent-v1,phone-screen-status-events-v1,phone-input-v1,phone-apps-v1", "2".repeat(64)],
     [legacyPhone, "", "3".repeat(64)],
     [noSessionPhone, "phone-location-v1,phone-screen-v1", ""]
   ]) {
@@ -120,6 +121,78 @@ test("phone screen and location connect independently of files and input", async
   await unsupported("screen", { action: "input.perform" }, "PHONE_INPUT_UNAVAILABLE");
   await unsupported("screen", { action: "screen.consent.request" }, "PHONE_SCREEN_CONSENT_GUIDE_UNAVAILABLE");
   assert.equal((await post("screen/claim", { phoneId: readPhone }, "2".repeat(64))).status, 403);
+  const screenEvents = (targetId, { targetGuid = "", credential = token, after } = {}) => fetch(`${baseUrl}/api/rabilink/mobile/screen/events?${new URLSearchParams({ targetId, targetGuid })}`, {
+    headers: { "x-rabilink-token": credential, ...(after ? { "last-event-id": after } : {}) }, signal: AbortSignal.timeout(5000)
+  });
+  const otherAccount = await createApp(baseUrl, "another-mobile-worker-test");
+  assert.equal((await screenEvents(readPhone)).status, 404);
+  assert.equal((await screenEvents(androidPhone, { targetGuid: "wrong-guid" })).status, 404);
+  assert.equal((await screenEvents(androidPhone, { credential: otherAccount.token })).status, 404);
+  assert.equal((await post("screen/change", { phoneId: readPhone }, secret)).status, 404);
+  function screenReader(response) {
+    assert.equal(response.status, 200);
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    return { close: () => reader.cancel(), async next() {
+      for (;;) {
+        const boundary = buffer.indexOf("\n\n");
+        if (boundary >= 0) {
+          const frame = buffer.slice(0, boundary);
+          buffer = buffer.slice(boundary + 2);
+          const event = frame.match(/^event: (.+)$/m)?.[1];
+          if (event) return { event, id: frame.match(/^id: (.+)$/m)?.[1], data: JSON.parse(frame.match(/^data: (.+)$/m)[1]) };
+        } else {
+          const next = await reader.read();
+          assert.equal(next.done, false);
+          buffer += decoder.decode(next.value, { stream: true });
+        }
+      }
+    } };
+  }
+  const screen = screenReader(await screenEvents(androidPhone));
+  try {
+    const ready = await screen.next();
+    assert.equal(ready.event, "ready");
+    assert.equal(ready.id, undefined, "ready must not overwrite the browser resume cursor");
+    assert.equal((await post("screen/change", { phoneId: androidPhone }, secret)).status, 403);
+    assert.equal((await post("screen/change", { phoneId: androidPhone, label: "private" }, "2".repeat(64))).status, 200);
+    const change = await screen.next();
+    assert.equal(change.event, "phone_screen_changed");
+    assert.match(change.id, /^[a-f0-9-]{36}$/);
+    assert.deepEqual(Object.keys(change.data).sort(), ["time", "type"]);
+    const lastEventId = change.id;
+    const browser = screenReader(await screenEvents(androidPhone, { after: lastEventId }));
+    assert.equal((await browser.next()).id, undefined);
+    try {
+      assert.equal((await post("screen/change", { phoneId: androidPhone }, "2".repeat(64))).status, 200);
+      const live = await screen.next();
+      assert.notEqual(live.id, lastEventId);
+      assert.equal((await browser.next()).id, live.id, "parallel readers see one stable ID, with no duplicate replay");
+    } finally { await browser.close(); }
+    // Both invalidations occur while the browser is disconnected. Only the latest is needed to reread status.
+    assert.equal((await post("screen/change", { phoneId: androidPhone }, "2".repeat(64))).status, 200);
+    await screen.next();
+    assert.equal((await post("screen/change", { phoneId: androidPhone }, "2".repeat(64))).status, 200);
+    const latest = await screen.next();
+    const resumed = screenReader(await screenEvents(androidPhone, { after: lastEventId }));
+    try {
+      assert.equal((await resumed.next()).event, "ready");
+      assert.equal((await resumed.next()).id, latest.id);
+      assert.equal((await screenEvents(androidPhone, { credential: otherAccount.token, after: lastEventId })).status, 404);
+      assert.equal((await post("screen/change", { phoneId: androidPhone }, "2".repeat(64))).status, 200);
+      const next = await screen.next();
+      assert.equal((await resumed.next()).id, next.id, "no historical screen states are replayed");
+    } finally { await resumed.close(); }
+    const nextSecret = "4".repeat(64);
+    const reconnected = await subscribe(baseUrl, token, { deviceId: androidPhone, deviceKind: "phone",
+      capabilities: "phone-screen-v1,phone-screen-consent-v1,phone-screen-status-events-v1,phone-input-v1" }, nextSecret);
+    subscriptions.push(reconnected);
+    assert.equal((await screen.next()).event, "phone_screen_changed");
+    assert.equal((await post("screen/change", { phoneId: androidPhone }, "2".repeat(64))).status, 403);
+    assert.equal((await post("screen/change", { phoneId: androidPhone }, nextSecret)).status, 200);
+    assert.equal((await screen.next()).event, "phone_screen_changed");
+  } finally { await screen.close(); }
 
   const position = { state: "ok", precision: "approximate", latitude: 0, longitude: 0, coordinateSystem: "WGS84",
     observedAt: "2026-11-28T00:00:00Z", provider: "core-location", accuracyMeters: 1500 };
@@ -128,7 +201,7 @@ test("phone screen and location connect independently of files and input", async
   for (const [channel, action, data, phoneId, session] of [
     ["location", "location.read", position, readPhone, secret],
     ["screen", "screen.capture", capture, readPhone, secret],
-    ["screen", "screen.consent.request", { state: "notification-posted" }, androidPhone, "2".repeat(64)]
+    ["screen", "screen.consent.request", { state: "notification-posted" }, androidPhone, "4".repeat(64)]
   ]) {
     const pending = post(channel, { action, targetId: phoneId, targetGuid: "" });
     let claim;
