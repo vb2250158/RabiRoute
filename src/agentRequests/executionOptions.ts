@@ -17,6 +17,8 @@ export type EndpointExecutionOptions = {
   dshDeliveryMode?: "queue" | "steer";
   codexDeliveryMode?: AgentDeliveryMode;
   workbuddyDeliveryMode?: "steer" | "direct";
+  /** MiniMax Code keeps its own session context; queue is the only reachable busy-session behavior. */
+  minimaxCodeDeliveryMode?: AgentDeliveryMode;
   /** Local DSH owner address captured when the delivery is prepared. */
   dshBaseUrl?: string;
   grokBotDelivery?: AgentThreadRequest["grokBotDelivery"];
@@ -33,7 +35,7 @@ function boundedText(value: unknown, name: string, max: number): string {
 export function normalizeEndpointExecutionOptions(value: unknown): EndpointExecutionOptions {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Endpoint execution options are required.");
   const input = value as Record<string, unknown>;
-  const fields = ["cwd", "model", "reasoningEffort", "sandbox", "dshDeliveryMode", "codexDeliveryMode", "workbuddyDeliveryMode", "dshBaseUrl", "grokBotDelivery", "localImages"];
+  const fields = ["cwd", "model", "reasoningEffort", "sandbox", "dshDeliveryMode", "codexDeliveryMode", "workbuddyDeliveryMode", "minimaxCodeDeliveryMode", "dshBaseUrl", "grokBotDelivery", "localImages"];
   if (Object.keys(input).some(key => !fields.includes(key))) throw new Error("Unsupported endpoint execution option.");
   const result: EndpointExecutionOptions = input.cwd === undefined ? {} : { cwd: boundedText(input.cwd, "cwd", 32_768) };
   if (input.model !== undefined) result.model = boundedText(input.model, "model", 500);
@@ -58,6 +60,10 @@ export function normalizeEndpointExecutionOptions(value: unknown): EndpointExecu
   if (input.workbuddyDeliveryMode !== undefined) {
     if (input.workbuddyDeliveryMode !== "steer" && input.workbuddyDeliveryMode !== "direct") throw new Error("Invalid endpoint execution workbuddyDeliveryMode.");
     result.workbuddyDeliveryMode = input.workbuddyDeliveryMode;
+  }
+  if (input.minimaxCodeDeliveryMode !== undefined) {
+    if (!isAgentDeliveryMode(input.minimaxCodeDeliveryMode)) throw new Error("Invalid endpoint execution minimaxCodeDeliveryMode.");
+    result.minimaxCodeDeliveryMode = input.minimaxCodeDeliveryMode;
   }
   if (input.dshBaseUrl !== undefined) {
     const baseUrl = boundedText(input.dshBaseUrl, "dshBaseUrl", 2048).replace(/\/+$/, "");
@@ -87,23 +93,27 @@ export function endpointExecutionOptionsHash(value: unknown): string {
 export function resolveEndpointDeliveryModes(request: AgentThreadRequest, defaultDeliveryMode?: AgentDeliveryMode) {
   const explicit = request.deliveryMode;
   if (explicit !== undefined && !isAgentDeliveryMode(explicit)) throw new Error("Invalid deliveryMode. Use steer or queue.");
-  if (explicit && (request.codexDeliveryMode || request.dshDeliveryMode || request.workbuddyDeliveryMode)) {
+  if (explicit && (request.codexDeliveryMode || request.dshDeliveryMode || request.workbuddyDeliveryMode || request.minimaxCodeDeliveryMode)) {
     throw new Error("Use deliveryMode by itself or use the existing provider-specific mode.");
   }
   const provider = request.agentAdapter;
-  if (explicit && provider !== "codex" && provider !== "dsh" && provider !== "workbuddy") {
+  if (explicit && provider !== "codex" && provider !== "dsh" && provider !== "workbuddy" && provider !== "minimaxCode") {
     throw new Error("This Agent provider does not support selecting a delivery mode.");
   }
   const mode = explicit ?? defaultDeliveryMode;
   const dshDeliveryMode = request.dshDeliveryMode ?? (provider === "dsh" ? mode : undefined);
   const codexDeliveryMode = request.codexDeliveryMode ?? (provider === "codex" ? mode : undefined);
   const workbuddyDeliveryMode = request.workbuddyDeliveryMode ?? (provider === "workbuddy" && mode === "steer" ? (explicit ? "steer" : "direct") : undefined);
-  return { codexDeliveryMode, dshDeliveryMode, workbuddyDeliveryMode };
+  // MiniMax Code can only join a running turn from the desktop process that owns it.
+  // An inherited default therefore becomes queue; only an explicit steer keeps that meaning.
+  const minimaxCodeDeliveryMode = request.minimaxCodeDeliveryMode
+    ?? (provider === "minimaxCode" ? (explicit === "steer" ? "steer" : "queue") : undefined);
+  return { codexDeliveryMode, dshDeliveryMode, workbuddyDeliveryMode, minimaxCodeDeliveryMode };
 }
 
 export function resolveEndpointExecutionOptions(request: AgentThreadRequest, ownerWorkspace: string | undefined,
   defaults: AgentThreadRequestOptions["codexDefaults"], defaultDeliveryMode?: AgentDeliveryMode): EndpointExecutionOptions {
-  const { codexDeliveryMode, dshDeliveryMode, workbuddyDeliveryMode } = resolveEndpointDeliveryModes(request, defaultDeliveryMode);
+  const { codexDeliveryMode, dshDeliveryMode, workbuddyDeliveryMode, minimaxCodeDeliveryMode } = resolveEndpointDeliveryModes(request, defaultDeliveryMode);
   if (request.agentAdapter === "deviceAgent") {
     if (request.cwd !== undefined || request.model !== undefined || request.reasoningEffort !== undefined || request.sandbox !== undefined || request.dshDeliveryMode !== undefined || request.codexDeliveryMode !== undefined || request.workbuddyDeliveryMode !== undefined) {
       throw new Error("Device endpoint uses its own runtime and cannot apply PC execution options.");
@@ -121,6 +131,7 @@ export function resolveEndpointExecutionOptions(request: AgentThreadRequest, own
     ...(dshDeliveryMode !== undefined ? { dshDeliveryMode } : {}),
     ...(codexDeliveryMode !== undefined ? { codexDeliveryMode } : {}),
     ...(workbuddyDeliveryMode !== undefined ? { workbuddyDeliveryMode } : {}),
+    ...(minimaxCodeDeliveryMode !== undefined ? { minimaxCodeDeliveryMode } : {}),
     ...(request.agentAdapter === "dsh" && request.dshBaseUrl?.trim() ? { dshBaseUrl: request.dshBaseUrl } : {}) });
   if (usesOwnerDirectory && !options.cwd) throw new Error("This PC endpoint requires its actual owner execution directory.");
   if (request.agentAdapter !== "codex" && (options.model !== undefined || options.reasoningEffort !== undefined || options.sandbox !== undefined)) {
@@ -130,5 +141,6 @@ export function resolveEndpointExecutionOptions(request: AgentThreadRequest, own
   if (request.agentAdapter !== "dsh" && options.dshDeliveryMode !== undefined) throw new Error("dshDeliveryMode is only supported by DSH.");
   if (request.agentAdapter !== "codex" && options.codexDeliveryMode !== undefined) throw new Error("codexDeliveryMode is only supported by Codex.");
   if (request.agentAdapter !== "workbuddy" && options.workbuddyDeliveryMode !== undefined) throw new Error("workbuddyDeliveryMode is only supported by WorkBuddy.");
+  if (request.agentAdapter !== "minimaxCode" && options.minimaxCodeDeliveryMode !== undefined) throw new Error("minimaxCodeDeliveryMode is only supported by MiniMax Code.");
   return options;
 }

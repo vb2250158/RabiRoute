@@ -47,6 +47,21 @@ test("identity execution options reject missing sender and invalid delivery mode
 });
 
 
+test("MiniMax Code queues a busy session and keeps an explicit steer distinguishable", () => {
+  const input = { agentAdapter: "minimaxCode", cwd: "C:/plan" } as const;
+  // Only the desktop process that owns the session can steer a running turn,
+  // so an inherited default becomes queue and an explicit steer stays steer.
+  assert.equal(resolveEndpointExecutionOptions(input, undefined, undefined, "steer").minimaxCodeDeliveryMode, "queue");
+  assert.equal(resolveEndpointExecutionOptions(input, undefined, undefined, "queue").minimaxCodeDeliveryMode, "queue");
+  assert.equal(resolveEndpointExecutionOptions({ ...input, deliveryMode: "queue" }, undefined, undefined, "steer").minimaxCodeDeliveryMode, "queue");
+  assert.equal(resolveEndpointExecutionOptions({ ...input, deliveryMode: "steer" }, undefined, undefined, "queue").minimaxCodeDeliveryMode, "steer");
+  assert.equal(resolveEndpointExecutionOptions({ ...input, minimaxCodeDeliveryMode: "steer" }, undefined, undefined, "queue").minimaxCodeDeliveryMode, "steer");
+  assert.throws(() => resolveEndpointExecutionOptions({ agentAdapter: "dsh", cwd: "C:/plan", minimaxCodeDeliveryMode: "steer" }, undefined, undefined),
+    /only supported by MiniMax Code/);
+  assert.throws(() => normalizeEndpointExecutionOptions({ minimaxCodeDeliveryMode: "invalid" }), /Invalid endpoint/);
+  assert.notEqual(endpointExecutionOptionsHash({ minimaxCodeDeliveryMode: "queue" }), endpointExecutionOptionsHash({ minimaxCodeDeliveryMode: "steer" }));
+});
+
 test("generic Agent delivery overrides the saved default and preserves provider overrides", () => {
   const resolve = (agentAdapter: "codex" | "dsh" | "workbuddy", defaultMode: "steer" | "queue", deliveryMode?: "steer" | "queue") =>
     resolveEndpointExecutionOptions({ agentAdapter, deliveryMode, cwd: "C:/plan" }, undefined, undefined, defaultMode);

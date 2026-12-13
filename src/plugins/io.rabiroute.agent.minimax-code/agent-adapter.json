@@ -14,7 +14,10 @@
       "name": "MiniMax Code",
       "required": true
     },
-    "capabilities": {}
+    "capabilities": {
+      "sessionOperations": { "workspace": "none" },
+      "managedTasks": { "agentThreads": true }
+    }
   },
   "sessionBinding": {
     "sessionId": "minimaxCodeSessionId",

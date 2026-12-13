@@ -118,6 +118,7 @@ export type AgentThreadRequest = {
   deliveryMode?: import("./shared/agentDeliveryTarget.js").AgentDeliveryMode;
   codexDeliveryMode?: "queue" | "steer";
   workbuddyDeliveryMode?: "steer" | "direct";
+  minimaxCodeDeliveryMode?: "queue" | "steer";
   messageSource?: RabiMessageSource;
   contextBlocks?: string[];
   controlBlocks?: string[];
@@ -1008,6 +1009,9 @@ async function executeAgentThreadRequest(
   }
   if (request.codexDeliveryMode !== undefined && (action !== "send" || request.agentAdapter !== "codex" || !options.endpointDelivery)) {
     throw new Error("Codex delivery mode requires the original desktop endpoint.");
+  }
+  if (request.minimaxCodeDeliveryMode !== undefined && (action !== "send" || request.agentAdapter !== "minimaxCode" || !options.endpointDelivery)) {
+    throw new Error("MiniMax Code delivery mode requires the original local endpoint.");
   }
   if (request.workbuddyDeliveryMode !== undefined && (action !== "send" || !options.endpointDelivery)) {
     throw agentThreadUnsupported("action", "WorkBuddy 引导使用受跟踪的 Agent 会话发送入口。");

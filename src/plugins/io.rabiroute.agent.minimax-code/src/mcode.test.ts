@@ -76,3 +76,45 @@ test("MiniMax Code discovery and turns keep the full session ID and send the pro
     await rmdir(workspace);
   }
 });
+
+test("a busy MiniMax Code session stays unsent so the delivery keeps its queue behavior", async () => {
+  const workspace = await mkdtemp(path.join(os.tmpdir(), "rabi-mcode-busy-"));
+  const file = path.join(workspace, "mcode.mjs");
+  const prompt = "排队烟测";
+  try {
+    await writeFile(file, `
+      import { createInterface } from "node:readline";
+      const [, , command] = process.argv;
+      if (command === "acp") {
+        for await (const line of createInterface({ input: process.stdin })) {
+          const { id, method } = JSON.parse(line);
+          const result = method === "initialize"
+            ? { protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { list: {} } } }
+            : { sessions: [{ sessionId: "busy-session", title: "Busy task", cwd: ${JSON.stringify(workspace)} }] };
+          process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n");
+        }
+      } else {
+        for await (const chunk of process.stdin) void chunk;
+        console.log(JSON.stringify({ schemaVersion: 1, type: "exec.result", status: "failed",
+          sessionId: "busy-session", turnId: "busy-turn",
+          error: { category: "runtime", code: "local_session_busy", message: "Session already has an active Turn." } }));
+      }
+    `, "utf8");
+    const launch = findMcode({ RABI_MINIMAX_CODE_BIN: file });
+    assert.ok(launch);
+    await assert.rejects(runMcodeTurn(launch, { sessionId: "busy-session", workspace, prompt }),
+      { code: "AGENT_DELIVERY_TARGET_BUSY", sessionId: "busy-session" });
+    const operations = createMcodeSessionOperations(new AbortController().signal, () => false, () => launch);
+    await assert.rejects(async () => operations["threads.send"]({ threadId: "busy-session", prompt }),
+      { code: "DELIVERY_NOT_SENT" });
+    const queued = { target: { sessionId: "busy-session" }, prompt, executionOptions: { cwd: workspace, minimaxCodeDeliveryMode: "queue" } };
+    await assert.rejects(async () => operations["endpoint.execute"]({}, { nativeArgs: [queued, {}, () => { }] }),
+      { code: "DELIVERY_NOT_SENT" });
+    const steered = { target: { sessionId: "busy-session" }, prompt, executionOptions: { cwd: workspace, minimaxCodeDeliveryMode: "steer" } };
+    await assert.rejects(async () => operations["endpoint.execute"]({}, { nativeArgs: [steered, {}, () => { }] }),
+      { code: "AGENT_DELIVERY_STEER_UNSUPPORTED" });
+  } finally {
+    await unlink(file).catch(() => {});
+    await rmdir(workspace);
+  }
+});

@@ -412,7 +412,14 @@ export const installedAgentAdapterManifests = [
       "name": "MiniMax Code",
       "required": true
     },
-    "capabilities": {}
+    "capabilities": {
+      "sessionOperations": {
+        "workspace": "none"
+      },
+      "managedTasks": {
+        "agentThreads": true
+      }
+    }
   },
   {
     "type": "openclaw",

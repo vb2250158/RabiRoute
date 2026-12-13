@@ -12,6 +12,20 @@ export const label = "MiniMax Code";
 export const installUrl = "https://github.com/MiniMax-AI/minimax-code/blob/main/docs/installation.md";
 export type Launch = { command: string; args: string[]; path: string };
 
+/**
+ * The owner refused the message because the session already runs a turn.
+ * The runtime rejected it before any prompt frame was created, so nothing was sent.
+ */
+export class McodeTargetBusyError extends Error {
+  readonly code = "AGENT_DELIVERY_TARGET_BUSY";
+  readonly sessionId: string;
+  constructor(sessionId: string, message: string) {
+    super(message);
+    this.name = "McodeTargetBusyError";
+    this.sessionId = sessionId;
+  }
+}
+
 function loginRequired() {
   return Object.assign(new Error("MiniMax Code 需要登录。请运行 mcode login，登录后刷新会话。"),
     { code: "MINIMAX_CODE_LOGIN_REQUIRED" });
@@ -255,12 +269,17 @@ export async function runMcodeTurn(launch: Launch, turn: Turn): Promise<{ sessio
     }
     let result;
     try { result = JSON.parse(stdout); } catch { /* No native completion was returned. */ }
-    if (!oversized && result?.schemaVersion === 1 && result.type === "exec.result"
-      && result.sessionId === turn.sessionId && typeof result.turnId === "string" && result.turnId) {
-      if (result.status === "succeeded" && exitCode === 0) return { sessionId: result.sessionId, turnId: result.turnId };
-      if (result.status === "blocked") throw new Error("MiniMax Code 会话正在等待操作。请在原会话处理提示。");
-      if (typeof result.status === "string" && result.status !== "succeeded") {
-        throw new Error("MiniMax Code 本轮未完成。请在原会话查看状态和诊断。");
+    if (!oversized && result?.schemaVersion === 1 && result.type === "exec.result" && result.sessionId === turn.sessionId) {
+      // The owner refused the message before creating a turn, so no prompt frame crossed the boundary.
+      if (result.status === "failed" && result.error?.code === "local_session_busy") {
+        throw new McodeTargetBusyError(turn.sessionId, "MiniMax Code 会话正在运行，本轮结束后才能投递。");
+      }
+      if (typeof result.turnId === "string" && result.turnId) {
+        if (result.status === "succeeded" && exitCode === 0) return { sessionId: result.sessionId, turnId: result.turnId };
+        if (result.status === "blocked") throw new Error("MiniMax Code 会话正在等待操作。请在原会话处理提示。");
+        if (typeof result.status === "string" && result.status !== "succeeded") {
+          throw new Error("MiniMax Code 本轮未完成。请在原会话查看状态和诊断。");
+        }
       }
     }
     throw Object.assign(new Error(ioFailed

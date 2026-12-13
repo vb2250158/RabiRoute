@@ -1555,9 +1555,10 @@
     {
       "packageId": "io.rabiroute.agent.minimax-code",
       "fromVersions": [
-        "0.1.7"
+        "0.1.7",
+        "0.1.8"
       ],
-      "toVersion": "0.1.8"
+      "toVersion": "0.1.9"
     },
     {
       "packageId": "io.rabiroute.agent.openclaw",

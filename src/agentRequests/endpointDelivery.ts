@@ -68,7 +68,7 @@ export type EndpointDeliveryOptions = {
   resolveExecutionOptions: (request: AgentThreadRequest, target: AgentRequestParty, declaredSourceType?: RabiMessageSource["type"]) => EndpointExecutionOptions;
   storeWebChatAttachments?: (attachments: ReturnType<typeof decodeWebChatAttachments>) => Promise<string>;
   /** Captured from the original HTTP body before Manager defaults; never read as a body authority object. */
-  callerExecutionOptions?: Pick<AgentThreadRequest, "cwd" | "model" | "reasoningEffort" | "sandbox" | "deliveryMode" | "dshDeliveryMode" | "codexDeliveryMode" | "workbuddyDeliveryMode">;
+  callerExecutionOptions?: Pick<AgentThreadRequest, "cwd" | "model" | "reasoningEffort" | "sandbox" | "deliveryMode" | "dshDeliveryMode" | "codexDeliveryMode" | "workbuddyDeliveryMode" | "minimaxCodeDeliveryMode">;
   /** Original request-lifetime fence; background recovery has no HTTP request. */
   assertRequestCurrent?: () => void;
   authorize: (endpoint: AgentRequestEndpoint, role?: "source" | "target") => void;
@@ -175,6 +175,7 @@ function requestInputHash(request: AgentThreadRequest, source: AgentRequestParty
     // Unspecified defaults belong to the original frozen delivery, not the retry's current Route configuration.
     execution: { cwd: explicit.cwd, model: explicit.model, reasoningEffort: explicit.reasoningEffort, sandbox: explicit.sandbox, deliveryMode: explicit.deliveryMode, dshDeliveryMode: explicit.dshDeliveryMode,
       codexDeliveryMode: explicit.codexDeliveryMode, workbuddyDeliveryMode: explicit.workbuddyDeliveryMode,
+      minimaxCodeDeliveryMode: explicit.minimaxCodeDeliveryMode,
       dshBaseUrl: request.dshBaseUrl?.trim().replace(/\/+$/, "") || undefined,
       ...(request.grokBotDelivery === undefined ? {} : { grokBotDelivery: request.grokBotDelivery }) }
   })).digest("hex");
@@ -276,7 +277,7 @@ function matchesLegacyReply(request: AgentThreadRequest, delivery: PreparedEndpo
     || request.messageProcessing?.requirementId !== preparation.messageProcessingRequirementId || request.messageProcessing?.planId !== preparation.planId) return false;
   const explicit = options.callerExecutionOptions ?? request;
   const execution = { ...delivery.executionOptions };
-  for (const key of ["cwd", "model", "reasoningEffort", "sandbox", "dshDeliveryMode", "codexDeliveryMode", "workbuddyDeliveryMode", "grokBotDelivery"] as const) {
+  for (const key of ["cwd", "model", "reasoningEffort", "sandbox", "dshDeliveryMode", "codexDeliveryMode", "workbuddyDeliveryMode", "minimaxCodeDeliveryMode", "grokBotDelivery"] as const) {
     const value = key === "grokBotDelivery" ? request.grokBotDelivery : explicit[key];
     if (value !== undefined) Object.assign(execution, { [key]: value });
   }
