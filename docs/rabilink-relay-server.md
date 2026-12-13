@@ -127,6 +127,8 @@ Rokid/Lingzhu 外部入口 `/rokid/rabilink/input` 和 `/api/rabilink/devices/in
 
 Android 角色文字聊天继续按原 `eventId` 读取 `GET /rokid/rabilink/tasks/{eventId}`。Relay 入队保留发送中，PC 写入收信记录后上报 `host_received`，主人格接收回执才产生 `delivered`。两者通过可选的 `chatDeliveryStatus` 返回。Relay 保留任务期间，同一手机、目标和 `clientMessageId` 重复提交相同正文返回原任务。
 
+iOS 发送和建立事件流时携带同一份本机回执凭证 `x-rabilink-task-receipt-key`。Relay 在任务回执变化或过期后，向同一应用、原手机和凭证匹配的连接发送 `mobile_task_receipt_changed`，事件携带 `taskId`。手机收到事件后沿原入口读取回执，重连或手动刷新时立即补查。连接持续在线且仍有已受理的待确认任务时，每 30 秒补查一次原回执，兼容旧 Relay、升级前已提交的任务和丢失的事件。
+
 PC 可在原任务回执中报告 `desktop_unavailable`、`agent_unavailable`、`route_unavailable` 或 `delivery_unconfirmed`。Manager 已保存原投递回执时，支持 `chatReceiptRecovery=1` 的 worker 可以在任务有效期内定期核对。Relay 保存其不透明编号，只在同一任务被领取时交回支持该协议的 worker。手机在收到 Agent 接收回执后更新为已送达。
 
 手机聊天是内置入口。在消息连接器为已启用的路线配置主控 Agent 后，从手机选中该路线发送文字即可。PC 直接投递给该主控 Agent，沿用原手机回复通道。RabiLink 消息端卡片用于配置独立回调和全天记录。

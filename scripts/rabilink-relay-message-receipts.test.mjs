@@ -31,6 +31,31 @@ async function waitForHealth(baseUrl, child) {
   throw new Error("relay did not become healthy");
 }
 
+async function readEventsUntil(response, type) {
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  const events = [];
+  let buffer = "";
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) throw new Error(`SSE closed before ${type}`);
+      buffer += decoder.decode(value, { stream: true });
+      let boundary;
+      while ((boundary = buffer.indexOf("\n\n")) >= 0) {
+        const lines = buffer.slice(0, boundary).split("\n");
+        buffer = buffer.slice(boundary + 2);
+        const event = lines.find((line) => line.startsWith("event: "))?.slice(7);
+        const data = lines.find((line) => line.startsWith("data: "))?.slice(6);
+        if (event && data) events.push({ event, data: JSON.parse(data) });
+        if (event === type) return events;
+      }
+    }
+  } finally {
+    await reader.cancel();
+  }
+}
+
 test("portable devices persist idempotent delivered and played receipts for their targeted message", async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "rabilink-relay-message-receipts-"));
   const port = await freePort();
@@ -122,8 +147,38 @@ test("portable devices persist idempotent delivered and played receipts for thei
       body: JSON.stringify(body)
     });
     const chat = { type: "rabilink.message", deliveryMode: "direct", sourceDeviceKind: "phone",
-      sourceDeviceId: "phone-one", clientMessageId: "mobile-status-1", routeProfileId: "test-route", text: "Status check" };
-    const submitted = await post("/api/rabilink/devices/input", chat);
+      sourceDeviceId: registeredPhoneId, clientMessageId: "mobile-status-1", routeProfileId: "test-route", text: "Status check" };
+    const receiptKey = "a".repeat(64);
+    const separateApp = await fetch(`${baseUrl}/manage/api/apps`, {
+      method: "POST", headers: { "content-type": "application/json", cookie },
+      body: JSON.stringify({ name: "Separate receipt application" })
+    });
+    assert.equal(separateApp.status, 200);
+    const otherAppToken = (await separateApp.json()).app.token;
+    const otherWorker = { deviceId: "pc-other-receipts", deviceGuid: "guid-other-receipts" };
+    assert.equal((await fetch(`${baseUrl}/worker/tasks?taskFormat=opaque-v1&deviceId=${otherWorker.deviceId}&deviceGuid=${otherWorker.deviceGuid}&waitMs=0`, {
+      headers: { "x-rabilink-token": otherAppToken }
+    })).status, 200);
+    const subscribe = (deviceId, key, credential = token) => fetch(`${baseUrl}/api/rabilink/events?deviceId=${deviceId}&deviceKind=phone`, {
+      headers: { "x-rabilink-token": credential, ...(key && { "x-rabilink-task-receipt-key": key }) }, signal: AbortSignal.timeout(10000)
+    });
+    const [ownerStream, wrongKeyStream, wrongDeviceStream, wrongAppStream, legacyStream] = await Promise.all([
+      subscribe(registeredPhoneId, receiptKey),
+      subscribe(registeredPhoneId, "b".repeat(64)),
+      subscribe("rabi-phone-other", receiptKey),
+      subscribe(registeredPhoneId, receiptKey, otherAppToken),
+      subscribe(registeredPhoneId, "")
+    ]);
+    const endEvent = "mobile_receipt_test_barrier";
+    const streamResults = Promise.all([ownerStream, wrongKeyStream, wrongDeviceStream, wrongAppStream, legacyStream]
+      .map((stream) => readEventsUntil(stream, endEvent)));
+    void streamResults.catch(() => {});
+    const submit = (body) => fetch(`${baseUrl}/api/rabilink/devices/input`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-rabilink-token": token, "x-rabilink-task-receipt-key": receiptKey },
+      body: JSON.stringify(body)
+    });
+    const submitted = await submit(chat);
     assert.equal(submitted.status, 202);
     const { eventId } = await submitted.json();
     assert.equal((await (await post("/api/rabilink/devices/input", chat)).json()).eventId, eventId);
@@ -149,6 +204,38 @@ test("portable devices persist idempotent delivered and played receipts for thei
     const deliveredChat = await readTask();
     assert.equal(deliveredChat.status, "done");
     assert.equal(deliveredChat.chatDeliveryStatus, "delivered");
+    const expiration = await submit({ ...chat, clientMessageId: "mobile-status-expired" });
+    assert.equal(expiration.status, 202);
+    const expirationId = (await expiration.json()).eventId;
+    const runtimeStatePath = path.join(directory, "runtime-state.json");
+    const privateState = JSON.parse(fs.readFileSync(runtimeStatePath, "utf8"));
+    privateState.tasks.find((task) => task.id === expirationId).expiresAt = Date.now() - 1;
+    fs.writeFileSync(runtimeStatePath, JSON.stringify(privateState));
+    assert.equal((await fetch(`${baseUrl}/health`)).status, 200);
+    const expired = await (await fetch(`${baseUrl}/rokid/rabilink/tasks/${expirationId}`, {
+      headers: { "x-rabilink-token": token }
+    })).json();
+    assert.equal(expired.status, "failed");
+    assert.match(expired.text, /Task expired/);
+    const afterExpiration = JSON.parse(fs.readFileSync(runtimeStatePath, "utf8"));
+    assert.equal(afterExpiration.tasks.find((task) => task.id === expirationId).status, "expired");
+    assert.equal((await post("/worker/webgui-events", {
+      ...identity, streamPath: "/api/events", eventType: endEvent, deliveryChannel: "connection", data: {}
+    })).status, 202);
+    const separateBarrier = await fetch(`${baseUrl}/worker/webgui-events`, {
+      method: "POST", headers: { "content-type": "application/json", "x-rabilink-token": otherAppToken },
+      body: JSON.stringify({ ...otherWorker, streamPath: "/api/events", eventType: endEvent, deliveryChannel: "connection", data: {} })
+    });
+    assert.equal(separateBarrier.status, 202);
+    const [ownerEvents, wrongKeyEvents, wrongDeviceEvents, wrongAppEvents, legacyEvents] = await streamResults;
+    const receiptHints = (events) => events.filter(({ event }) => event === "mobile_task_receipt_changed")
+      .map(({ data }) => data);
+    assert.deepEqual(receiptHints(ownerEvents).map(({ taskId }) => taskId), [eventId, eventId, expirationId]);
+    assert.ok(receiptHints(ownerEvents).every((data) => Object.keys(data).sort().join(",") === "taskId,time,type"));
+    assert.deepEqual(receiptHints(wrongKeyEvents), []);
+    assert.deepEqual(receiptHints(wrongDeviceEvents), []);
+    assert.deepEqual(receiptHints(wrongAppEvents), []);
+    assert.deepEqual(receiptHints(legacyEvents), []);
 
     const unconfirmed = await (await post("/api/rabilink/devices/input", { ...chat, clientMessageId: "mobile-status-2" })).json();
     await fetch(`${baseUrl}/worker/tasks?taskFormat=opaque-v1&deviceId=pc-receipts&deviceGuid=guid-receipts&waitMs=0`, {

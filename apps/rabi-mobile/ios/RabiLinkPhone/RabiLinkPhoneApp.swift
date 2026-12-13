@@ -19,6 +19,8 @@ final class PhoneConnectionModel: ObservableObject {
     private let locationAccess = PhoneLocationAccess()
     private var connection: Task<Void, Never>?
     private var outgoingTask: Task<Void, Never>?
+    private var outgoingWakeIDs: Set<String> = []
+    private var outgoingReceiptFallback: Task<Void, Never>?
     private var downloadTask: Task<Void, Never>?
     private var catalogTask: Task<Void, Never>?
     private var connectionId: UUID?
@@ -192,28 +194,71 @@ final class PhoneConnectionModel: ObservableObject {
         updated.outgoing[item.id] = item
         if updated.drafts[draftKey] == submittedDraft { updated.drafts.removeValue(forKey: draftKey) }
         try saveInbox(updated)
+        outgoingWakeIDs.insert(item.id)
         startOutgoingTask()
     }
 
+    func refreshOutgoingReceipts() {
+        outgoingWakeIDs.formUnion(inbox.outgoing.values.filter { !$0.terminal }.map(\.id))
+        startOutgoingTask()
+    }
+
+    private func receiveOutgoingReceipt(_ taskId: String) {
+        guard let item = inbox.outgoing.values.first(where: { !$0.terminal && $0.eventId == taskId }) else { return }
+        outgoingWakeIDs.insert(item.id)
+        startOutgoingTask()
+    }
+
+    private func scheduleOutgoingReceiptFallback() {
+        guard connected, let connectionId, inbox.outgoing.values.contains(where: { !$0.terminal && $0.eventId != nil }) else {
+            outgoingReceiptFallback?.cancel()
+            outgoingReceiptFallback = nil
+            return
+        }
+        guard outgoingReceiptFallback == nil else { return }
+        outgoingReceiptFallback = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(30)) } catch { return }
+            guard let self, !Task.isCancelled, self.connected, self.connectionId == connectionId else { return }
+            self.outgoingReceiptFallback = nil
+            // Older Relay versions and tasks admitted before receipt events need a read of the original receipt.
+            self.outgoingWakeIDs.formUnion(self.inbox.outgoing.values.filter { !$0.terminal && $0.eventId != nil }.map(\.id))
+            self.startOutgoingTask()
+        }
+    }
+
     private func startOutgoingTask() {
-        guard outgoingTask == nil, connected, let worker, let connectionId,
-              inbox.outgoing.values.contains(where: { !$0.terminal }) else { return }
+        guard outgoingTask == nil, connected, let worker, let connectionId, !outgoingWakeIDs.isEmpty else { return }
         outgoingTask = Task { [weak self] in
             guard let self else { return }
             defer {
                 if self.connectionId == connectionId {
                     self.outgoingTask = nil
-                    if Task.isCancelled { self.startOutgoingTask() }
+                    self.scheduleOutgoingReceiptFallback()
+                    self.startOutgoingTask()
                 }
             }
+            var transportRetries: Set<String> = []
             while !Task.isCancelled && self.connected && self.connectionId == connectionId {
-                let pending = self.inbox.outgoing.values.filter { !$0.terminal }.sorted { $0.createdAt < $1.createdAt }
-                if pending.isEmpty { return }
+                let wakeIDs = self.outgoingWakeIDs
+                self.outgoingWakeIDs.removeAll()
+                if wakeIDs.isEmpty {
+                    if transportRetries.isEmpty { return }
+                    do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                    self.outgoingWakeIDs.formUnion(transportRetries)
+                    transportRetries.removeAll()
+                    continue
+                }
+                let pending = wakeIDs.compactMap { self.inbox.outgoing[$0] }.filter { !$0.terminal }
+                    .sorted { $0.createdAt < $1.createdAt }
                 for item in pending {
                     guard !Task.isCancelled, self.connectionId == connectionId else { return }
-                    await self.updateOutgoing(item, with: worker, connectionId: connectionId)
+                    if await self.updateOutgoing(item, with: worker, connectionId: connectionId) {
+                        transportRetries.insert(item.id)
+                    } else {
+                        transportRetries.remove(item.id)
+                    }
                 }
-                do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                self.scheduleOutgoingReceiptFallback()
             }
         }
     }
@@ -267,8 +312,9 @@ final class PhoneConnectionModel: ObservableObject {
     }
 
     private func updateOutgoing(_ original: PhoneOutgoingMessage, with worker: RelayPhoneConnection,
-                                connectionId: UUID) async {
+                                connectionId: UUID) async -> Bool {
         var item = original
+        var retryTransport = false
         do {
             if let eventId = item.eventId {
                 let receipt = try await worker.messageReceipt(eventId)
@@ -295,7 +341,7 @@ final class PhoneConnectionModel: ObservableObject {
                         throw RelayPhoneError.attachmentUnavailable
                     }
                     let uploaded = try await worker.upload(attachment, from: source)
-                    guard !Task.isCancelled, self.connectionId == connectionId, inboxStore?.url == store.url else { return }
+                    guard !Task.isCancelled, self.connectionId == connectionId, inboxStore?.url == store.url else { return false }
                     var staged = item
                     staged.uploadedAttachment = uploaded
                     var updated = inbox
@@ -308,7 +354,7 @@ final class PhoneConnectionModel: ObservableObject {
                 item.state = "sending"
             }
         } catch {
-            guard !Task.isCancelled, self.connectionId == connectionId else { return }
+            guard !Task.isCancelled, self.connectionId == connectionId else { return false }
             switch error {
             case RelayPhoneError.requestRejected(404) where item.eventId != nil:
                 item.state = "unconfirmed"
@@ -324,19 +370,27 @@ final class PhoneConnectionModel: ObservableObject {
                 item.failure = error.localizedDescription
                 item.terminal = true
             default:
+                retryTransport = true
                 if item.eventId == nil { item.state = "waiting_connection" }
             }
         }
-        guard !Task.isCancelled, self.connectionId == connectionId,
-              item.state != original.state || item.terminal != original.terminal || item.eventId != original.eventId else { return }
+        guard !Task.isCancelled, self.connectionId == connectionId else { return false }
+        guard item.state != original.state || item.terminal != original.terminal || item.eventId != original.eventId else {
+            return retryTransport
+        }
         var updated = inbox
         updated.outgoing[item.id] = item
         do {
             try saveInbox(updated)
+            if original.eventId == nil && item.eventId != nil && !item.terminal {
+                // The first read also covers receipt events that arrived before the submit response.
+                outgoingWakeIDs.insert(item.id)
+            }
             if item.localAttachment != nil && (item.eventId != nil || item.terminal) {
                 inboxStore?.discardStagedAttachment(item.id)
             }
-        } catch { return }
+        } catch { return true }
+        return retryTransport
     }
 
     func answer(_ question: PhoneMessage, text: String, optionId: String, skipped: Bool) -> Bool {
@@ -447,6 +501,9 @@ final class PhoneConnectionModel: ObservableObject {
         connection = nil
         outgoingTask?.cancel()
         outgoingTask = nil
+        outgoingWakeIDs.removeAll()
+        outgoingReceiptFallback?.cancel()
+        outgoingReceiptFallback = nil
         downloadTask?.cancel()
         downloadTask = nil
         catalogTask?.cancel()
@@ -466,7 +523,8 @@ final class PhoneConnectionModel: ObservableObject {
         while !Task.isCancelled && connectionId == id {
             do {
                 let endpoint = try PhoneRelayEndpoint(address: address, token: token, phoneId: PhoneConnectionIdentity.id,
-                                                       secret: PhoneConnectionIdentity.secret())
+                                                       secret: PhoneConnectionIdentity.secret(),
+                                                       taskReceiptKey: (try? PhoneCredentialStore.taskReceiptKey()) ?? "")
                 let worker = RelayPhoneConnection(endpoint: endpoint, deviceName: name)
                 self.worker = worker
                 try await worker.run(ready: {
@@ -475,9 +533,12 @@ final class PhoneConnectionModel: ObservableObject {
                     self.connecting = false
                     self.connected = true
                     self.status = "已连接"
-                    self.startOutgoingTask()
+                    self.refreshOutgoingReceipts()
                     self.startDownloadTask()
                     self.reloadCatalogs()
+                }, taskReceiptChanged: { taskId in
+                    guard self.connectionId == id else { return }
+                    self.receiveOutgoingReceipt(taskId)
                 }, receiveMessages: { page in
                     guard self.connectionId == id else { return }
                     try self.receiveMessages(page)
@@ -488,6 +549,8 @@ final class PhoneConnectionModel: ObservableObject {
                 guard !Task.isCancelled, connectionId == id else { return }
                 connected = false
                 outgoingTask?.cancel()
+                outgoingReceiptFallback?.cancel()
+                outgoingReceiptFallback = nil
                 downloadTask?.cancel()
                 catalogTask?.cancel()
                 switch error {

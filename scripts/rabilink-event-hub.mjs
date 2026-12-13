@@ -15,6 +15,7 @@ function matches(subscriber, event) {
   if (event.targetDeviceId
     && ![subscriber.deviceId, subscriber.deviceGuid].filter(Boolean).includes(event.targetDeviceId)) return false;
   if (event.deviceKind && subscriber.deviceKind && event.deviceKind !== subscriber.deviceKind) return false;
+  if (event.receiptOwner && event.receiptOwner !== subscriber.receiptOwner) return false;
   const eventChannel = clean(event.channel);
   if ((eventChannel || subscriber.channel) && eventChannel !== subscriber.channel) return false;
   return true;
@@ -35,6 +36,7 @@ export class RabiLinkEventHub {
       deviceId: clean(identity?.deviceId),
       deviceGuid: clean(identity?.deviceGuid),
       deviceKind: clean(identity?.deviceKind),
+      receiptOwner: clean(identity?.receiptOwner),
       channel: clean(identity?.channel),
       isCurrent: identity?.isCurrent,
       closed: false,

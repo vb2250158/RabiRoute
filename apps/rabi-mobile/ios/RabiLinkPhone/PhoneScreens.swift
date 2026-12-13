@@ -144,7 +144,9 @@ struct PhoneHomeScreen: View {
             if let value = event["id"] as? String {
                 menuConversation = conversations.first(where: { $0.id.workspaceId == value })?.id
             }
-        case "reload": model.reloadCatalogs()
+        case "reload":
+            model.reloadCatalogs()
+            model.refreshOutgoingReceipts()
         case "settings": path.append(.connection)
         case "appearance": path.append(.appearance)
         case "location": path.append(.location)

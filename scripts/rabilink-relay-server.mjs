@@ -112,6 +112,8 @@ let nextOutboxMessageSeq = 1;
 let outboxCursorGeneration = "";
 let outboxCursorHighWater = 0;
 const relayEventHub = new RabiLinkEventHub();
+const mobileTaskReceiptEvent = "mobile_task_receipt_changed";
+const mobileReceiptDeadlines = new Map();
 const phoneFiles = createPhoneFilesRelay({ events: relayEventHub, sendJson, selectPhone, callerIsCurrent: phoneFilesCallerIsCurrent });
 const phoneLocation = createPhoneLocationRelay({ events: relayEventHub, sendJson, selectPhone, callerIsCurrent: phoneFilesCallerIsCurrent });
 const phoneScreen = createPhoneScreenRelay({ events: relayEventHub, sendJson, selectPhone, callerIsCurrent: phoneFilesCallerIsCurrent });
@@ -152,6 +154,7 @@ recoverInterruptedFileReplacement(runtimeStatePath);
 recoverInterruptedFileReplacement(outboxCursorStatePath);
 loadRelayRuntimeState();
 for (const task of tasks.values()) {
+  scheduleMobileReceiptExpiry(task);
   if (task.status === "leased" && task.chatReceiptId && task.expiresAt > Date.now()) {
     scheduleLeaseAvailability("task_available", task.appId, task.targetDeviceId, task.leaseUntil, { taskId: task.id });
   }
@@ -1880,12 +1883,49 @@ function isTrackedMobileChat(raw, pathname) {
     && !raw.clientMessageId.startsWith("rabi-call-v1.");
 }
 
+function mobileReceiptOwner(req) {
+  const key = req.headers["x-rabilink-task-receipt-key"];
+  return typeof key === "string" && /^[a-f0-9]{64}$/.test(key) ? sha256(key) : "";
+}
+
+function clearMobileReceiptExpiry(taskId) {
+  clearTimeout(mobileReceiptDeadlines.get(taskId));
+  mobileReceiptDeadlines.delete(taskId);
+}
+
+function scheduleMobileReceiptExpiry(task) {
+  if (!task.mobileReceiptOwner || isTerminalTask(task)) return;
+  clearMobileReceiptExpiry(task.id);
+  const timer = setTimeout(() => {
+    mobileReceiptDeadlines.delete(task.id);
+    cleanupTasks();
+    const current = tasks.get(task.id);
+    if (current) scheduleMobileReceiptExpiry(current);
+  }, Math.min(2_147_000_000, Math.max(0, task.expiresAt - Date.now()) + 10));
+  timer.unref();
+  mobileReceiptDeadlines.set(task.id, timer);
+}
+
+function notifyMobileTaskReceipt(task) {
+  if (!task.mobileReceiptOwner) return;
+  if (isTerminalTask(task)) clearMobileReceiptExpiry(task.id);
+  relayEventHub.publish(mobileTaskReceiptEvent, {
+    appId: task.appId,
+    targetDeviceId: task.raw.sourceDeviceId,
+    deviceKind: "phone",
+    receiptOwner: task.mobileReceiptOwner,
+    data: { taskId: task.id }
+  });
+}
+
 function createTask(raw, req, auth = { app: null }, targetDeviceId = auth.app?.targetDeviceId || "", question) {
   if (!question) loadRelayRuntimeState();
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw Object.assign(new Error('Transport input must be a JSON object.'), { statusCode: 400 });
   const now = Date.now();
   const ingressPath = new URL(req.url || '/', 'http://transport.invalid').pathname;
   const trackedChat = isTrackedMobileChat(raw, ingressPath);
+  const receiptOwner = trackedChat && auth.app?.id && !auth.deviceBinding && !auth.pcCredential
+    && /^rabi-phone-[a-z0-9]{1,89}$/.test(raw.sourceDeviceId) ? mobileReceiptOwner(req) : "";
   const stableId = trackedChat ? `rabilink-relay-chat-${sha256(JSON.stringify([
     auth.app?.id, auth.deviceBinding?.id, targetDeviceId, raw.sourceDeviceId, raw.clientMessageId
   ]))}` : undefined;
@@ -1908,6 +1948,7 @@ function createTask(raw, req, auth = { app: null }, targetDeviceId = auth.app?.t
     appId: auth.app?.id || "",
     appName: auth.app?.name || "",
     targetDeviceId,
+    ...(receiptOwner && { mobileReceiptOwner: receiptOwner }),
     source: {
       userAgent: String(req.headers["user-agent"] || ""),
       ip: String(req.socket.remoteAddress || ""),
@@ -1931,6 +1972,7 @@ function createTask(raw, req, auth = { app: null }, targetDeviceId = auth.app?.t
     delete question.answer;
     throw error;
   }
+  scheduleMobileReceiptExpiry(task);
   writeEvent("task_created", taskForResponse(task));
   writeAccountLogForApp(auth.app, "task_created", {
     title: "收到 RabiLink 消息",
@@ -2455,12 +2497,14 @@ function cleanupTasks() {
   loadRelayRuntimeState();
   const now = Date.now();
   let changed = false;
+  const expiredReceipts = [];
   for (const [id, task] of tasks.entries()) {
     if (!isTerminalTask(task) && task.expiresAt <= now) {
       task.status = "expired";
       task.updatedAt = now;
       task.error = "Task expired before RabiLink worker returned a result.";
       changed = true;
+      if (task.mobileReceiptOwner) expiredReceipts.push(task);
       finishWaiters(task);
       writeEvent("task_expired", taskForResponse(task));
       const app = readAppStore().apps.find((item) => item.id === task.appId);
@@ -2482,6 +2526,7 @@ function cleanupTasks() {
   changed = cleanupOutboxMessages(now) || changed;
   cleanupWebguiRequests(now);
   if (changed) saveRelayRuntimeState();
+  for (const task of expiredReceipts) notifyMobileTaskReceipt(task);
 }
 
 function cleanupOutboxMessages(now = Date.now()) {
@@ -2928,19 +2973,23 @@ function isTerminalTask(task) {
 
 function finishTask(taskId, body) {
   const task = findTaskOrThrow(taskId);
+  if (task.mobileReceiptOwner && isTerminalTask(task)) return task;
   const ok = body?.ok !== false && body?.status !== "failed";
   const replyText = stringValue(body?.replyText || body?.text || body?.answer || body?.content || body?.message);
   if (ok && replyText) {
     appendTaskMessages(taskId, { text: replyText, final: true, raw: body }, { finish: true, final: true });
   }
+  const previous = { ...task };
   task.status = ok ? "done" : "failed";
   task.updatedAt = Date.now();
   task.leaseUntil = 0;
   task.replyText = replyText;
   task.replyRaw = body;
   task.error = ok ? "" : stringValue(body?.error || body?.reason || "RabiLink worker reported failure.");
-  saveRelayRuntimeState();
+  try { saveRelayRuntimeState({ requireWrite: Boolean(task.mobileReceiptOwner) }); }
+  catch (error) { tasks.set(task.id, previous); throw error; }
   finishWaiters(task);
+  notifyMobileTaskReceipt(task);
   writeEvent(ok ? "task_done" : "task_failed", taskForResponse(task));
   const app = readAppStore().apps.find((item) => item.id === task.appId);
   writeAccountLogForApp(app, ok ? "task_done" : "task_failed", {
@@ -3266,7 +3315,10 @@ function handleRelayEventStream(req, url, res, body = {}) {
   }
   if (canRegisterPhoneChannels && declaredPhoneChannels) res.setHeader("x-rabilink-phone-channels", "declared");
   if (closePhoneScreen && capabilities.includes(phoneScreenStatusCapability)) res.setHeader("x-rabilink-phone-screen-status-events", "enabled");
-  const subscription = relayEventHub.subscribe(res, { appId, deviceId, deviceGuid, deviceKind });
+  const subscription = relayEventHub.subscribe(res, {
+    appId, deviceId, deviceGuid, deviceKind,
+    receiptOwner: isPhone ? mobileReceiptOwner(req) : ""
+  });
   let closed = false;
   const close = () => {
     if (closed) return;
@@ -3847,6 +3899,9 @@ function handleWorkerWebguiEvent(req, url, res, body) {
   if (!eventType || eventType === "ready") {
     return sendJson(res, 400, { code: -1, ok: false, message: "A non-ready WebGUI event type is required." });
   }
+  if (eventType === mobileTaskReceiptEvent) {
+    return sendJson(res, 400, { code: -1, ok: false, message: "That event type belongs to Relay task receipts." });
+  }
   const data = body?.data && typeof body.data === "object" && !Array.isArray(body.data) ? body.data : {};
   if (body?.deliveryChannel === 'connection') {
     // The publishing PC chooses an opaque transport channel; Relay does not interpret business event types.
@@ -3952,6 +4007,8 @@ function handleTaskFinish(req, url, res, body) {
     task.leaseUntil = Math.min(task.expiresAt, Date.now() + receiptCheckDelay);
     try { saveRelayRuntimeState({ requireWrite: true }); }
     catch (error) { tasks.set(task.id, previous); throw error; }
+    scheduleMobileReceiptExpiry(task);
+    if (!previous.chatReceiptId) notifyMobileTaskReceipt(task);
     scheduleLeaseAvailability("task_available", task.appId, task.targetDeviceId, task.leaseUntil, { taskId });
     return sendJson(res, 200, { code: 0, ok: true, status: "waiting_for_receipt" });
   }
@@ -3972,6 +4029,7 @@ function handleTaskFinish(req, url, res, body) {
   try { saveRelayRuntimeState({ requireWrite: trackedChat }); }
   catch (error) { tasks.set(task.id, previous); throw error; }
   finishWaiters(task);
+  notifyMobileTaskReceipt(task);
   writeEvent(task.status === "done" ? "task_finished" : "task_failed", taskForResponse(task));
   sendJson(res, 200, {
     code: task.status === "done" ? 0 : -1,
@@ -3996,6 +4054,7 @@ function handleTaskHostReceived(req, url, res, body) {
     task.chatDeliveryStatus = "host_received";
     try { saveRelayRuntimeState({ requireWrite: true }); }
     catch (error) { delete task.chatDeliveryStatus; throw error; }
+    notifyMobileTaskReceipt(task);
   }
   sendJson(res, 200, { code: 0, ok: true, chatDeliveryStatus: task.chatDeliveryStatus });
 }
