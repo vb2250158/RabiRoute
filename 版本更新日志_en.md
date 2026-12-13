@@ -6,6 +6,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## Unreleased
+
+- The desktop profile now selects the current versions of the Speech, Performance, Message Connectors, Diagnostics, Agent usage, Desktop and Xiaomi Home plugins, fixing the version mismatch during the build.
+
 ## 0.15.225 - 2026-12-13
 
 - RabiLink Relay can verify the selected device ID and instance GUID when a phone opens a Web session, and rejects a changed target.
