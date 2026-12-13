@@ -138,6 +138,32 @@ aider、astrbot、cline、codebuddy、crush、device-agent、doubao-cli、grok-b
 marvis、qoder、voice-assistant、zed、antigravity、antigravity-cli。
 这些端不应强行造技能目录——它们的载体是 CONVENTIONS.md、插件体系或自研协议。
 
+### 4.3 WebGUI 的声明（`rabiEnhancements`）
+
+「Agent 能力支持列表」弹窗里「Rabi 直接增强」一列，读的是每个端 `agent-adapter.json`
+的 `rabiEnhancements` 数组，**不会**从 `skills.inspect` 反推。所以接入投影之后必须在
+manifest 里同步声明，否则功能已经能用、UI 上却是空的。
+
+```json
+"rabiEnhancements": [
+  { "id": "skills", "label": "Skills" },
+  { "id": "hook", "label": "Hook" }
+]
+```
+
+已声明 `skills` 的 13 个端：codex、workbuddy、dsh、gemini-cli、iflow、kimi-cli、
+qwen-code、claude-code、copilot-cli、cursor-cli、opencode、warp、windsurf。
+
+两个刻意不标的：
+
+- `antigravity`：只有 hook 投影，没有技能投影。
+- `minimax-code`：没有自己的技能目录，能读到技能靠复用 `~/.codex/skills` 与共享根。
+  标成「Rabi 直接增强」会让人误以为有原生接入。
+
+新增一个端时，**这四处要一起改**，漏一处就是静默不一致：
+`xxxSkillInstallation.ts` → provider 注册 → `start()` 里的 autoSync → `agent-adapter.json` 的 `rabiEnhancements`。
+
+
 
 ### 4.3 MCP：不能复用 skill 的形状
 
