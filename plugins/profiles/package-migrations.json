@@ -4,9 +4,10 @@
     {
       "packageId": "io.rabiroute.manager.agent-usage",
       "fromVersions": [
-        "0.1.6"
+        "0.1.6",
+        "0.1.7"
       ],
-      "toVersion": "0.1.7"
+      "toVersion": "0.1.8"
     },
     {
       "packageId": "io.rabiroute.agent.antigravity",
@@ -326,9 +327,10 @@
         "0.1.36",
         "0.1.37",
         "0.1.38",
-        "0.1.39"
+        "0.1.39",
+        "0.1.40"
       ],
-      "toVersion": "0.1.40"
+      "toVersion": "0.1.41"
     },
     {
       "packageId": "io.rabiroute.endpoint.rabilink",
@@ -666,9 +668,10 @@
         "0.1.5",
         "0.1.6",
         "0.1.8",
-        "1.0.0"
+        "1.0.0",
+        "0.1.9"
       ],
-      "toVersion": "0.1.9"
+      "toVersion": "0.1.10"
     },
     {
       "packageId": "io.rabiroute.manager.desktop-pet",
@@ -708,9 +711,10 @@
         "0.1.20",
         "0.1.21",
         "0.1.22",
-        "0.1.23"
+        "0.1.23",
+        "0.1.24"
       ],
-      "toVersion": "0.1.24"
+      "toVersion": "0.1.25"
     },
     {
       "packageId": "io.rabiroute.manager.gateway-runtime",
@@ -780,9 +784,10 @@
         "0.1.39",
         "0.1.40",
         "0.1.41",
-        "0.1.42"
+        "0.1.42",
+        "0.1.43"
       ],
-      "toVersion": "0.1.43"
+      "toVersion": "0.1.44"
     },
     {
       "packageId": "io.rabiroute.manager.message-processing-automation",
@@ -821,9 +826,10 @@
         "0.1.9",
         "0.1.10",
         "1.0.0",
-        "0.1.11"
+        "0.1.11",
+        "0.1.12"
       ],
-      "toVersion": "0.1.12"
+      "toVersion": "0.1.13"
     },
     {
       "packageId": "io.rabiroute.manager.persona",
@@ -956,9 +962,10 @@
         "0.1.141",
         "0.1.142",
         "0.1.143",
-        "0.1.144"
+        "0.1.144",
+        "0.1.145"
       ],
-      "toVersion": "0.1.145"
+      "toVersion": "0.1.147"
     },
     {
       "packageId": "io.rabiroute.manager.plan-feedback-delivery",
@@ -1129,9 +1136,10 @@
         "1.1.91",
         "1.1.92",
         "1.1.93",
-        "1.1.96"
+        "1.1.96",
+        "1.1.97"
       ],
-      "toVersion": "1.1.97"
+      "toVersion": "1.1.102"
     },
     {
       "packageId": "io.rabiroute.manager.speech",
@@ -1155,9 +1163,10 @@
         "0.1.18",
         "1.0.0",
         "0.1.19",
-        "0.1.20"
+        "0.1.20",
+        "0.1.21"
       ],
-      "toVersion": "0.1.21"
+      "toVersion": "0.1.24"
     },
     {
       "packageId": "io.rabiroute.manager.video",
@@ -1361,9 +1370,10 @@
         "0.2.217",
         "0.2.218",
         "0.2.219",
-        "0.2.220"
+        "0.2.220",
+        "0.2.221"
       ],
-      "toVersion": "0.2.221"
+      "toVersion": "0.2.222"
     },
     {
       "packageId": "io.rabiroute.manager.wearable-companion",
@@ -1397,9 +1407,10 @@
         "0.1.16",
         "1.0.0",
         "0.1.17",
-        "0.1.18"
+        "0.1.18",
+        "0.1.19"
       ],
-      "toVersion": "0.1.19"
+      "toVersion": "0.1.20"
     },
     {
       "packageId": "io.rabiroute.manager.yeyu-gamer",

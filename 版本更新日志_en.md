@@ -22,6 +22,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Speech (`io.rabiroute.manager.speech` 0.1.24) fixes the relative path the status renderer uses for the shared badge, so the plugin web package bundles again.
 
+- The package migration list now targets each plugin's current version (Agent usage, Desktop, Diagnostics, Message Connectors, Performance, Persona, Voice assistant, Speech, Workbench, Xiaomi Home and NapCat), so older installations migrate to the new versions.
+
 ## 0.15.227 - 2026-12-13
 
 - The desktop assistant and shared voice panel gain a glow and gradient on the voice state: a halo while listening, gradient level bars while speaking, a soft outer glow on the live input and a top highlight on the primary button.
