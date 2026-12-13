@@ -19,7 +19,6 @@ const columns = [
   { feature: "listSessions", label: "会话列表" },
   { feature: "readMessageHistory", label: "消息历史" },
   { feature: "sendMessages", label: "发送消息" },
-  { feature: "viewSubagents", label: "查看子 Agent" },
   { feature: "viewRunningState", label: "运行状态" },
   { feature: "usageStatistics", label: "用量统计" },
 ] as const;
@@ -120,7 +119,12 @@ function adapterRows(catalog: WebPluginCatalog) {
     const owner = active.get(instanceId);
     if (!owner || owner.pluginId !== pluginId || !owner.manifest.capabilities.includes(capability)) continue;
     const key = `${instanceId}:${type}`;
-    rows.set(key, { key, manifest, enhancements: enhancementsFrom(manifest.capabilities.rabiEnhancements) });
+    const enhancements = enhancementsFrom(manifest.capabilities.rabiEnhancements);
+    // 「查看子 Agent」不是必需能力，不单独占一列：支持它的端在增强列里出一个标签即可。
+    if (manifest.capabilities.agentServices?.viewSubagents === true) {
+      enhancements.push({ id: "subagents", label: "子 Agent" });
+    }
+    rows.set(key, { key, manifest, enhancements });
   }
   return [...rows.values()].sort((a, b) => a.manifest.label.localeCompare(b.manifest.label));
 }
