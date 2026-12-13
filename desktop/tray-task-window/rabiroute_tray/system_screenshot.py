@@ -1908,14 +1908,55 @@ class ScreenshotCaptureOverlay(QWidget):
         self._selection = QRect(selection)
         self._update_selection_region(previous)
 
+    def _floating_control_bounds(self) -> QRect:
+        """Return the window area where floating controls stay fully visible.
+
+        The capture overlay spans the virtual desktop, so its own rectangle also
+        covers the taskbar and every monitor. Anchor against the available area
+        of the screen that owns the selection instead: the window edge can sit
+        outside the visible desktop on mixed-DPI layouts, which used to send the
+        toolbar under the taskbar or off-screen.
+        """
+        window = self.rect()
+        if window.isEmpty():
+            return window
+        anchor = self._selection.center() if not self._selection.isEmpty() else window.center()
+        screen = (
+            QApplication.screenAt(self.mapToGlobal(anchor))
+            or QApplication.screenAt(self.mapToGlobal(window.center()))
+            or self.screen()
+            or QApplication.primaryScreen()
+        )
+        if screen is None:
+            return window
+        available = screen.availableGeometry()
+        if available.isEmpty():
+            return window
+        local = QRect(
+            self.mapFromGlobal(available.topLeft()),
+            self.mapFromGlobal(available.bottomRight()),
+        ).normalized().intersected(window)
+        return local if not local.isEmpty() else window
+
+    @staticmethod
+    def _clamp_floating_axis(anchor: int, size: int, bounds_start: int, bounds_end: int, padding: int) -> int:
+        """Keep one floating axis inside bounds, letting it hug the edge if it cannot fit."""
+        latest = max(bounds_start, bounds_end - size + 1 - padding)
+        return min(max(anchor, bounds_start + padding), latest)
+
     def _position_text_properties_bar(self) -> None:
         if self._selection.isEmpty() or not self._text_properties_bar.isVisible() or not self._toolbar.isVisible():
             return
         self._text_properties_bar.adjustSize()
-        x = max(8, min(self._toolbar.x(), self.width() - self._text_properties_bar.width() - 8))
+        bounds = self._floating_control_bounds()
+        padding = 8
+        width = self._text_properties_bar.width()
+        height = self._text_properties_bar.height()
+        x = self._clamp_floating_axis(self._toolbar.x(), width, bounds.left(), bounds.right(), padding)
         below = self._toolbar.y() + self._toolbar.height() + 4
-        y = below if below + self._text_properties_bar.height() <= self.height() - 8 else self._toolbar.y() - self._text_properties_bar.height() - 4
-        y = max(8, min(y, self.height() - self._text_properties_bar.height() - 8))
+        above = self._toolbar.y() - height - 4
+        y = below if below + height <= bounds.bottom() + 1 - padding else above
+        y = self._clamp_floating_axis(y, height, bounds.top(), bounds.bottom(), padding)
         self._text_properties_bar.move(x, y)
         self._text_properties_bar.raise_()
 
@@ -1923,11 +1964,16 @@ class ScreenshotCaptureOverlay(QWidget):
         if self._selection.isEmpty():
             return
         self._toolbar.adjustSize()
-        selection_right_x = self._selection.right() - self._toolbar.width() + 1
-        x = max(8, min(selection_right_x, self.width() - self._toolbar.width() - 8))
-        below = self._selection.bottom() + 10
-        y = below if below + self._toolbar.height() <= self.height() - 8 else self._selection.top() - self._toolbar.height() - 10
-        y = max(8, min(y, self.height() - self._toolbar.height() - 8))
+        bounds = self._floating_control_bounds()
+        padding = 8
+        gap = 10
+        width = self._toolbar.width()
+        height = self._toolbar.height()
+        x = self._clamp_floating_axis(self._selection.right() + 1 - width, width, bounds.left(), bounds.right(), padding)
+        below = self._selection.bottom() + gap
+        above = self._selection.top() - height - gap
+        y = below if below + height <= bounds.bottom() + 1 - padding else above
+        y = self._clamp_floating_axis(y, height, bounds.top(), bounds.bottom(), padding)
         self._toolbar.move(x, y)
         self._toolbar.show()
         self._toolbar.raise_()
@@ -2211,6 +2257,12 @@ class ScreenshotCaptureOverlay(QWidget):
             self._capture_layout = ScreenCaptureLayout(QRect(self.geometry()), layout.image_size, (), layout.native_geometry)
         self._invalidate_render_cache()
         super().resizeEvent(event)
+        # The Windows host applies the native desktop rectangle after the Qt
+        # geometry request, and a later DPI change can resize the overlay while
+        # the toolbar is already visible. Re-anchor the floating controls to the
+        # new visible area instead of leaving them at the previous screen edge.
+        if self._toolbar.isVisible() and not self._selection.isEmpty():
+            self._position_toolbar()
 
     def _source_rect(self, selection: QRect) -> QRect:
         if self.width() <= 0 or self.height() <= 0:

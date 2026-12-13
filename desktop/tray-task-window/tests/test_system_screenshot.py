@@ -57,13 +57,17 @@ def _plugin_hotkey(command_id: str, handler_id: str, binding: str) -> DesktopPlu
 
 
 class _FakeScreen:
-    def __init__(self, geometry: QRect, device_pixel_ratio: float, name: str = "") -> None:
+    def __init__(self, geometry: QRect, device_pixel_ratio: float, name: str = "", available: QRect | None = None) -> None:
         self._geometry = geometry
         self._device_pixel_ratio = device_pixel_ratio
         self._name = name
+        self._available = QRect(available if available is not None else geometry)
 
     def geometry(self) -> QRect:
         return QRect(self._geometry)
+
+    def availableGeometry(self) -> QRect:
+        return QRect(self._available)
 
     def devicePixelRatio(self) -> float:
         return self._device_pixel_ratio
@@ -971,20 +975,105 @@ class SystemScreenshotTest(unittest.TestCase):
     def test_screenshot_toolbar_is_right_aligned_to_the_selection(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "screen.png"
-            image = QImage(900, 300, QImage.Format.Format_ARGB32)
+            image = QImage(760, 300, QImage.Format.Format_ARGB32)
             image.fill(Qt.GlobalColor.white)
             self.assertTrue(image.save(str(path), "PNG"))
-            overlay = ScreenshotCaptureOverlay(ScreenshotHistory((path,)), QRect(0, 0, 900, 300))
+            overlay = ScreenshotCaptureOverlay(ScreenshotHistory((path,)), QRect(0, 0, 760, 300))
             overlay.show()
             QApplication.processEvents()
 
-            overlay._selection = QRect(120, 60, 700, 120)
+            overlay._selection = QRect(100, 60, 600, 120)
             overlay._complete_selection()
 
             self.assertEqual(
                 overlay._toolbar.x() + overlay._toolbar.width(),
                 overlay._selection.right() + 1,
             )
+            overlay.close()
+
+    def test_screenshot_toolbar_avoids_the_taskbar_area(self) -> None:
+        # 800x800 screen with a 48px taskbar: the available area stops at 752.
+        screen = _FakeScreen(QRect(0, 0, 800, 800), 1.0, "Main", QRect(0, 0, 800, 752))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "screen.png"
+            image = QImage(800, 800, QImage.Format.Format_ARGB32)
+            image.fill(Qt.GlobalColor.white)
+            self.assertTrue(image.save(str(path), "PNG"))
+            overlay = ScreenshotCaptureOverlay(ScreenshotHistory((path,)), QRect(0, 0, 800, 800))
+            overlay.show()
+            QApplication.processEvents()
+
+            with patch("rabiroute_tray.system_screenshot.QApplication.screenAt", return_value=screen):
+                overlay._selection = QRect(100, 691, 300, 40)
+                overlay._complete_selection()
+                toolbar = overlay._toolbar.geometry()
+
+            self.assertTrue(QRect(0, 0, 800, 752).contains(toolbar))
+            self.assertLessEqual(toolbar.bottom(), 752 - 8)
+            overlay.close()
+
+    def test_screenshot_toolbar_uses_the_screen_that_owns_the_selection(self) -> None:
+        left = _FakeScreen(QRect(0, 0, 800, 800), 1.0, "Left")
+        right = _FakeScreen(QRect(800, 0, 800, 800), 1.0, "Right", QRect(800, 0, 800, 700))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "screen.png"
+            image = QImage(1600, 800, QImage.Format.Format_ARGB32)
+            image.fill(Qt.GlobalColor.white)
+            self.assertTrue(image.save(str(path), "PNG"))
+            overlay = ScreenshotCaptureOverlay(ScreenshotHistory((path,)), QRect(0, 0, 1600, 800))
+            overlay.show()
+            QApplication.processEvents()
+
+            with patch(
+                "rabiroute_tray.system_screenshot.QApplication.screenAt",
+                side_effect=lambda point: right if point.x() >= 800 else left,
+            ):
+                overlay._selection = QRect(1200, 640, 200, 120)
+                overlay._complete_selection()
+                toolbar = overlay._toolbar.geometry()
+
+            self.assertTrue(QRect(800, 0, 800, 700).contains(toolbar))
+            overlay.close()
+
+    def test_screenshot_toolbar_keeps_its_origin_visible_on_a_tiny_overlay(self) -> None:
+        screen = _FakeScreen(QRect(0, 0, 800, 800), 1.0, "Main")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "screen.png"
+            image = QImage(300, 200, QImage.Format.Format_ARGB32)
+            image.fill(Qt.GlobalColor.white)
+            self.assertTrue(image.save(str(path), "PNG"))
+            overlay = ScreenshotCaptureOverlay(ScreenshotHistory((path,)), QRect(0, 0, 300, 200))
+            overlay.show()
+            QApplication.processEvents()
+
+            with patch("rabiroute_tray.system_screenshot.QApplication.screenAt", return_value=screen):
+                overlay._selection = QRect(0, 0, 300, 200)
+                overlay._complete_selection()
+                toolbar = overlay._toolbar.geometry()
+
+            self.assertGreaterEqual(toolbar.x(), 0)
+            self.assertGreaterEqual(toolbar.y(), 0)
+            overlay.close()
+
+    def test_resize_reanchors_a_visible_toolbar(self) -> None:
+        screen = _FakeScreen(QRect(0, 0, 800, 800), 1.0, "Main")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "screen.png"
+            image = QImage(800, 800, QImage.Format.Format_ARGB32)
+            image.fill(Qt.GlobalColor.white)
+            self.assertTrue(image.save(str(path), "PNG"))
+            overlay = ScreenshotCaptureOverlay(ScreenshotHistory((path,)), QRect(0, 0, 800, 800))
+            overlay.show()
+            QApplication.processEvents()
+
+            with patch("rabiroute_tray.system_screenshot.QApplication.screenAt", return_value=screen):
+                overlay._selection = QRect(100, 100, 400, 100)
+                overlay._complete_selection()
+                overlay.resize(600, 400)
+                QApplication.processEvents()
+                toolbar = overlay._toolbar.geometry()
+
+            self.assertTrue(overlay.rect().contains(toolbar))
             overlay.close()
 
     def test_text_annotation_commits_the_editor_value(self) -> None:

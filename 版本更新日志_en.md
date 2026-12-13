@@ -6,6 +6,15 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## Unreleased
+
+- The desktop screenshot toolbar now anchors to the available area of the screen that owns the selection: near the bottom edge it moves above the selection instead of the taskbar or off-screen, and it re-anchors when the overlay resizes or monitor scaling changes. The text properties bar follows the same bounds.
+- Agent Services adds a searchable Agent directory grouped by computer. Opening settings automatically checks endpoints that support scanning. Adding an Agent to a role only binds an existing endpoint; disabling or removing the binding leaves endpoint settings unchanged. Message Adapter Control updates to `io.rabiroute.manager.message-adapter-control` 0.1.45.
+
+- Persona (`io.rabiroute.manager.persona` 0.1.149) opens Add message input in a centered dialog grouped by purpose with search. Choosing a type continues the existing connection setup and role association.
+
+- Voice Assistant (`io.rabiroute.manager.voice-assistant` 1.1.103) uses the same machine proxy settings for Codex search and text generation as for quota checks when an account has no proxy. Search now waits for the full answer before returning the summary, citations and usage.
+
 ## 0.15.231 - 2026-12-13
 
 - The WebGUI shell gains one elevation and feedback system: cards, menus and toasts share layered shadows and a top highlight, cards show a soft glow that follows the pointer, buttons gain a sheen and press feedback, and status badges pair their tone with an icon. Empty states gain eight theme-aware line illustrations that draw themselves in, notifications become stacked toasts, and icon-only buttons use one `v-rr-tip` tooltip.
