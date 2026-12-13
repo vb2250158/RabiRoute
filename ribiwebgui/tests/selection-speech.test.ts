@@ -40,6 +40,30 @@ test("selection speech settings normalize the host preference payload", () => {
   });
 });
 
+test("selection speech settings keep per-model TTS parameters", () => {
+  assert.deepEqual(
+    normalizeSelectionSpeechSettings({
+      enabled: true, readAloudEnabled: true, advanced: true, model: "local-tts/onnx-vits",
+      voice: " speaker:0 ", speed: 1.15, language: "ja", instructions: " 语气轻一点 ", emotion: "平静"
+    }),
+    {
+      enabled: true,
+      readAloudEnabled: true,
+      advanced: true,
+      model: "local-tts/onnx-vits",
+      voice: "speaker:0",
+      speed: 1.15,
+      language: "ja",
+      instructions: "语气轻一点",
+      emotion: "平静"
+    }
+  );
+  const clamped = normalizeSelectionSpeechSettings({ speed: 9, voice: "   " });
+  assert.equal(clamped.speed, 4);
+  assert.equal(clamped.voice, undefined);
+  assert.equal(clamped.language, undefined);
+});
+
 test("selection speech uses the default model until advanced selection is enabled", () => {
   const models = [ttsModel("tts/first"), ttsModel("tts/default", true), ttsModel("tts/offline", false, false)];
   assert.equal(resolveSelectionSpeechModel({ enabled: true, readAloudEnabled: true, advanced: false, model: "tts/first" }, models), "tts/default");
@@ -49,20 +73,26 @@ test("selection speech uses the default model until advanced selection is enable
 
 test("WebGUI stores trusted system selection settings through Manager and does not inspect browser selections", () => {
   const page = fs.readFileSync(new URL("../../src/plugins/io.rabiroute.manager.core/web/pages/SettingsPage.vue", import.meta.url), "utf8");
+  const selection = fs.readFileSync(new URL("../../src/plugins/io.rabiroute.manager.core/web/components/SelectionSpeechSettings.vue", import.meta.url), "utf8");
   const renderer = fs.readFileSync(new URL("../../src/plugins/io.rabiroute.manager.desktop/web/components/renderers/DesktopSettingsRenderer.vue", import.meta.url), "utf8");
   const app = fs.readFileSync(new URL("../src/App.vue", import.meta.url), "utf8");
   const client = fs.readFileSync(new URL("../../src/plugins/io.rabiroute.manager.speech/web/speech/speechControlClient.ts", import.meta.url), "utf8");
   const routes = fs.readFileSync(new URL("../../src/plugins/io.rabiroute.manager.speech/src/manager/speechApiOperations.ts", import.meta.url), "utf8");
   assert.match(page, /TrustedWebRendererHost/);
+  assert.match(page, /SelectionSpeechSettings/);
+  assert.match(page, /settings-nav/);
   assert.doesNotMatch(page, /selectionSpeechEnabled|selectionSpeechAdvanced|selectionSpeechModel/);
-  assert.match(renderer, /开启滑词菜单/);
-  assert.match(renderer, /label="开启滑词菜单"/);
-  assert.match(renderer, /small-title">滑词朗读/);
-  assert.match(renderer, /label="滑词朗读"/);
-  assert.match(renderer, /label="高级选项"[\s\S]{0,280}:disabled="[^"]*selectionReadAloudEnabled/);
-  assert.match(renderer, /v-if="selectionReadAloudEnabled && selectionSpeechAdvanced"[\s\S]+label="滑词朗读模型"/);
-  assert.match(renderer, /selectionReaderSettings\(\)/);
-  assert.match(renderer, /updateSelectionReaderSettings/);
+  assert.doesNotMatch(renderer, /开启滑词菜单/);
+  assert.doesNotMatch(renderer, /selectionReaderSettings/);
+  assert.match(selection, /translateText\('开启滑词菜单'\)/);
+  assert.match(selection, /translateText\('滑词朗读'\)/);
+  assert.match(selection, /v-model="selectionSpeechAdvanced"[\s\S]{0,240}selectionSpeechLoaded/);
+  assert.match(selection, /v-if="selectionSpeechAdvanced"[\s\S]+translateText\('滑词朗读模型'\)/);
+  assert.match(selection, /selectionReaderSettings\(\)/);
+  assert.match(selection, /updateSelectionReaderSettings/);
+  assert.match(selection, /ttsCapabilities/);
+  assert.match(selection, /ttsSystemVoices/);
+  assert.match(selection, /音色模型/);
   assert.doesNotMatch(app, /selectionchange|window\.getSelection|readSelectedText|deliverSelectedText/);
   assert.match(client, /\/api\/speech\/selection-reader\/settings/);
   assert.match(routes, /id: "selection-reader\.read", method: "GET", path: "\/selection-reader\/settings"/);

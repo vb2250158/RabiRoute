@@ -391,13 +391,13 @@ async function syncRolePage(): Promise<void> {
     if (savedSelection?.roleId) {
       const savedSource = savedSelection.sourceDeviceId;
       lastSavedRoleSelection = JSON.stringify(savedSelection);
-      await router.replace({ path: rolePathForSelection(route.path, savedSelection.roleId), query: savedSource ? { source: savedSource } : {} });
+      await router.replace({ path: rolePathForSelection(route.path, savedSelection.roleId), query: { ...agentServiceQuery(), ...(savedSource ? { source: savedSource } : {}) } });
       return;
     }
     roles.sourceDeviceId = source;
     const first = await findFirstAvailableRole(source);
     if (version !== roleNavigationVersion) return;
-    if (first) await router.replace({ path: rolePathForSelection(route.path, first.roleId), query: source ? { source } : {} });
+    if (first) await router.replace({ path: rolePathForSelection(route.path, first.roleId), query: { ...agentServiceQuery(), ...(source ? { source } : {}) } });
     else await roles.select("", source);
     return;
   }
@@ -410,9 +410,13 @@ watch([() => route.path, () => route.query.source], () => {
   void syncRolePage().catch(error => { roles.error = userFacingError(error); });
   if (!showRoleSwitcher.value && !roles.selectedRoleId) void restoreSidebarRole();
 }, { immediate: true });
+function agentServiceQuery() {
+  if (!route.path.endsWith('/agent-sessions')) return {};
+  return { tab: route.query.tab, agent: route.query.agent };
+}
 function selectRole(id: string, source = roles.sourceDeviceId): void {
   if (!id || (id === roles.selectedRoleId && source === roles.sourceDeviceId)) return;
-  void router.push({ path: rolePathForSelection(route.path, id), query: { ...(source ? { source } : {}), ...(route.query.tab === "messages" ? { tab: "messages" } : {}) } });
+  void router.push({ path: rolePathForSelection(route.path, id), query: { ...(source ? { source } : {}), ...agentServiceQuery(), ...(route.query.tab === "messages" ? { tab: "messages" } : {}) } });
 }
 const releaseRoleGuard = router.beforeEach(async to => {
   if (!roles.dirty || !isRolePage(to.path)) return true;

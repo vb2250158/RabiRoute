@@ -3,8 +3,6 @@ import { translateText } from "../../../../../../ribiwebgui/src/i18n/index";
 import { confirmDialog } from "../../../../../../ribiwebgui/src/components/ui/confirmDialog";
 import { browserUuid } from "../../../../../../ribiwebgui/src/browserUuid";
 import { userFacingError } from "../../../../../../ribiwebgui/src/userFacingError";
-import ComputerModelPicker from "../../../../../../ribiwebgui/src/components/ComputerModelPicker.vue";
-import PeerServerSelect from "../../../../../../ribiwebgui/src/components/PeerServerSelect.vue";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { DesktopTheme } from "@shared/desktopSettingsContract";
 import {
@@ -17,13 +15,10 @@ import {
   type InterfaceThemeBase,
   type InterfaceThemeColorKey
 } from "@shared/interfaceThemeContract";
-import { resolveSelectionSpeechModel, type SelectionSpeechSettings } from "@shared/selectionSpeechContract";
-import type { SpeechModel } from "@shared/speechControlContract";
 import { desktopSettingsClient } from "../../../../../../ribiwebgui/src/desktopSettingsClient";
 import { publishInterfaceTheme } from "../../../../../../ribiwebgui/src/interfaceTheme";
 import { registerPageSaveAction } from "../../../../../../ribiwebgui/src/pageSaveAction";
 import { pluginCatalogStore } from "../../../../../../ribiwebgui/src/pluginCatalogStore";
-import { speechControlClient } from "../../../../io.rabiroute.manager.speech/web/speech/speechControlClient";
 import {
   replaceCustomWebThemeResources,
   resolveWebThemeResource,
@@ -48,22 +43,11 @@ const customThemeDraft = ref<CustomInterfaceTheme | null>(null);
 const customThemeBaseline = ref("");
 const customThemeColorErrors = ref<Partial<Record<InterfaceThemeColorKey, string>>>({});
 const customThemeOpenColorGroups = ref<number[]>([0, 1]);
-const selectionSpeechEnabled = ref(false);
-const selectionReadAloudEnabled = ref(true);
-const selectionSpeechAdvanced = ref(false);
-const selectionSpeechModel = ref("");
-const selectionSpeechDevice = ref<string>();
-const speechDefaultDevice = ref("");
-const selectionSpeechLabel = ref("");
-const previewSpeechModels = new Map<string, SpeechModel[]>();
-const selectionSpeechLoaded = ref(false);
-const selectionSpeechError = ref("");
 const loaded = ref(false);
 const hydrating = ref(true);
 const saving = ref(false);
 const desktopDirty = ref(false);
-const selectionSpeechDirty = ref(false);
-const dirty = computed(() => desktopDirty.value || selectionSpeechDirty.value);
+const dirty = desktopDirty;
 const error = ref("");
 const themeOptions = computed(() => pluginCatalogStore.themes.value.options);
 const selectedCustomTheme = computed(() => customThemes.value.find(item => item.id === desktopTheme.value));
@@ -105,7 +89,7 @@ const customThemePreviewButtonStyle = computed(() => {
   if (!accent) return {};
   return { background: accent, color: readableInterfaceThemeForeground(accent) };
 });
-const ready = computed(() => loaded.value && (!selectionSpeechDirty.value || selectionSpeechLoaded.value));
+const ready = computed(() => loaded.value);
 let unregisterSaveAction: (() => void) | undefined;
 
 async function loadDesktopSettings(): Promise<void> {
@@ -127,51 +111,12 @@ async function loadDesktopSettings(): Promise<void> {
   }
 }
 
-async function loadSelectionSpeechSettings(): Promise<void> {
-  try {
-    const settings = await speechControlClient.selectionReaderSettings();
-    selectionSpeechEnabled.value = settings.enabled;
-    selectionReadAloudEnabled.value = settings.readAloudEnabled;
-    selectionSpeechAdvanced.value = settings.advanced;
-    selectionSpeechModel.value = settings.model;
-    selectionSpeechDevice.value = settings.computeDeviceId;
-    selectionSpeechLabel.value = "";
-    try {
-      const { models } = await speechControlClient.models({ computeDeviceId: settings.computeDeviceId });
-      if (selectionSpeechAdvanced.value && (settings.computeDeviceId === undefined || !settings.model)) {
-        selectionSpeechModel.value = resolveSelectionSpeechModel(settings, models);
-      }
-      selectionSpeechLabel.value = models.find(model => model.id === selectionSpeechModel.value)?.name || "";
-      selectionSpeechError.value = "";
-    } finally {
-      selectionSpeechLoaded.value = true;
-    }
-  } catch (cause) {
-    selectionSpeechError.value = userFacingError(cause);
-  }
-}
-
-async function loadSelectionSpeechModels(deviceId: string, signal: AbortSignal) {
-  const { models } = await speechControlClient.models({ computeDeviceId: deviceId, signal });
-  const voices = models.filter(model => model.capability === "tts" && model.available);
-  if (!signal.aborted) previewSpeechModels.set(deviceId, voices);
-  return voices.map(model => ({ value: model.id, title: model.name, subtitle: model.id }));
-}
-
-function chooseSelectionSpeechModel(deviceId: string, model: string) {
-  selectionSpeechDevice.value = deviceId;
-  selectionSpeechModel.value = model;
-  selectionSpeechLabel.value = previewSpeechModels.get(deviceId)?.find(item => item.id === model)?.name || "";
-  selectionSpeechError.value = "";
-}
-
 async function load(): Promise<void> {
   hydrating.value = true;
   try {
-    await Promise.all([loadDesktopSettings(), loadSelectionSpeechSettings()]);
+    await loadDesktopSettings();
     await nextTick();
     desktopDirty.value = false;
-    selectionSpeechDirty.value = false;
   } finally {
     hydrating.value = false;
   }
@@ -181,10 +126,7 @@ const desktopChanges = computed(() => JSON.stringify([
   desktopScreenshotEnabled.value, desktopScreenshotShortcut.value, desktopScreenshotClipboardShortcut.value,
   desktopScreenshotAutoCopy.value, desktopAutostart.value, desktopTheme.value
 ]));
-const selectionChanges = computed(() => JSON.stringify([
-  selectionSpeechEnabled.value, selectionReadAloudEnabled.value, selectionSpeechAdvanced.value, selectionSpeechModel.value, selectionSpeechDevice.value
-]));
-const settingsChanges = computed(() => desktopChanges.value + selectionChanges.value);
+const settingsChanges = desktopChanges;
 
 async function saveDesktopSettings(): Promise<void> {
   const submitted = desktopChanges.value;
@@ -343,47 +285,12 @@ async function saveCustomTheme(): Promise<void> {
   }
 }
 
-async function saveSelectionSpeechSettings(): Promise<void> {
-  const submitted = selectionChanges.value;
-  const settings: SelectionSpeechSettings = {
-    enabled: selectionSpeechEnabled.value,
-    readAloudEnabled: selectionReadAloudEnabled.value,
-    advanced: selectionSpeechAdvanced.value,
-    model: selectionSpeechModel.value,
-    computeDeviceId: selectionSpeechDevice.value
-  };
-  try {
-    const saved = await speechControlClient.updateSelectionReaderSettings(settings);
-    if (selectionChanges.value === submitted) {
-      hydrating.value = true;
-      try {
-        selectionSpeechEnabled.value = saved.enabled;
-        selectionReadAloudEnabled.value = saved.readAloudEnabled;
-        selectionSpeechAdvanced.value = saved.advanced;
-        selectionSpeechModel.value = saved.model;
-        selectionSpeechDevice.value = saved.computeDeviceId;
-        await nextTick();
-        selectionSpeechDirty.value = false;
-      } finally { hydrating.value = false; }
-    }
-    selectionSpeechError.value = "";
-  } catch (cause) {
-    selectionSpeechError.value = userFacingError(cause);
-    throw cause;
-  }
-}
-
 async function save(): Promise<void> {
   if (!ready.value || saving.value) throw new Error("桌面设置尚未加载完成。");
-  const tasks = [
-    ...(desktopDirty.value ? [saveDesktopSettings] : []),
-    ...(selectionSpeechDirty.value ? [saveSelectionSpeechSettings] : [])
-  ];
+  if (!desktopDirty.value) return;
   saving.value = true;
   try {
-    const results = await Promise.allSettled(tasks.map(task => task()));
-    const failures = results.filter(result => result.status === "rejected").map(result => userFacingError(result.reason));
-    if (failures.length) throw new Error(failures.join("；"));
+    await saveDesktopSettings();
   } finally {
     saving.value = false;
   }
@@ -432,9 +339,6 @@ watch(desktopChanges, () => {
 watch(desktopTheme, theme => {
   if (!hydrating.value && loaded.value) publishInterfaceTheme(theme);
 });
-watch(selectionChanges, () => {
-  if (!hydrating.value && selectionSpeechLoaded.value) selectionSpeechDirty.value = true;
-});
 
 watch(themeOptions, options => {
   if (!loaded.value || options.some(option => option.themeId === desktopTheme.value)) return;
@@ -461,7 +365,7 @@ onBeforeUnmount(() => {
     <div class="section-title-row">
       <div>
         <div class="section-title">RabiRoute 桌面功能</div>
-        <div class="section-note">RabiRoute 在 Windows 中提供截图、系统划词、主题和登录启动设置。</div>
+        <div class="section-note">RabiRoute 在 Windows 中提供界面主题、系统截图和登录启动设置；划词与朗读在“划词与朗读”分类中配置。</div>
       </div>
     </div>
     <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3">{{ error }}</v-alert>
@@ -603,32 +507,6 @@ onBeforeUnmount(() => {
       @keydown="captureShortcut($event, 'clipboard')"
       @blur="desktopScreenshotClipboardShortcutCapturing = false; normalizeScreenshotClipboardShortcut()"
     />
-    <v-divider class="my-4" />
-    <div class="section-title-row compact-row mb-2">
-      <div>
-        <div class="section-title small-title">滑词菜单</div>
-        <div class="section-note">划选文字后显示“朗读”和“投递至”；划选本身不执行动作。</div>
-      </div>
-      <v-switch v-model="selectionSpeechEnabled" label="开启滑词菜单" color="success" density="compact" inset hide-details :disabled="!selectionSpeechLoaded" />
-    </div>
-    <v-alert v-if="selectionSpeechError" type="error" variant="tonal" density="compact" class="mb-3">{{ selectionSpeechError }}</v-alert>
-    <template v-if="selectionSpeechEnabled">
-      <div class="section-title-row compact-row mb-2">
-        <div>
-          <div class="section-title small-title">滑词朗读</div>
-          <div class="section-note">点击“朗读”才会播放；关闭后悬浮条只保留“投递至”。</div>
-        </div>
-        <v-switch v-model="selectionReadAloudEnabled" label="滑词朗读" color="success" density="compact" inset hide-details :disabled="!selectionSpeechLoaded" />
-      </div>
-      <v-switch v-model="selectionSpeechAdvanced" label="高级选项" color="primary" density="compact" hide-details :disabled="!selectionSpeechLoaded || !selectionReadAloudEnabled" />
-      <PeerServerSelect v-if="selectionReadAloudEnabled && selectionSpeechAdvanced" persist-selection
-        v-slot="computers" @changed="speechDefaultDevice = $event">
-        <ComputerModelPicker class="mt-3" label="滑词朗读模型"
-          :model-id="selectionSpeechModel" :model-label="selectionSpeechLabel || selectionSpeechModel"
-          :device-id="selectionSpeechDevice ?? speechDefaultDevice" :computers="computers"
-          :disabled="!selectionSpeechLoaded || saving" :load-models="loadSelectionSpeechModels" :choose="chooseSelectionSpeechModel" />
-      </PeerServerSelect>
-    </template>
     <v-divider class="my-4" />
     <div class="section-title-row compact-row">
       <div>

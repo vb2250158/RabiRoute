@@ -27,7 +27,7 @@ const normal: readonly Normal[] = [
   { id: "events", method: "GET", path: "/events", sse: true },
   { id: "status", method: "GET", path: "/status", error: 500 },
   { id: "selection-reader.read", method: "GET", path: "/selection-reader/settings" },
-  { id: "selection-reader.write", method: "PUT", path: "/selection-reader/settings", fields: ["enabled", "readAloudEnabled", "advanced", "model", "computeDeviceId"], error: 500 },
+  { id: "selection-reader.write", method: "PUT", path: "/selection-reader/settings", fields: ["enabled", "readAloudEnabled", "advanced", "model", "computeDeviceId", "voice", "speed", "language", "instructions", "emotion"], error: 500 },
   { id: "models", method: "GET", path: "/models", query: ["computeDeviceId"] },
   { id: "personas", method: "GET", path: "/personas" },
   { id: "speakers.list", method: "GET", path: "/speakers", query: ["sessionId"] },

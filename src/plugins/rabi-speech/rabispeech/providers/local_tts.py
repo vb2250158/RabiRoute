@@ -158,7 +158,14 @@ class LocalTtsProvider:
                     voice["x-catalog-status"] = "unavailable"
             else:
                 voice["x-catalog-status"] = "unavailable"
-            return {"voice": voice}
+            return {
+                "voice": voice,
+                "language": {
+                    "type": "string",
+                    "enum": ["zh", "ja", "en"],
+                    "description": "Text language for the fixed-speaker frontend; omit to auto-detect.",
+                },
+            }
         return {
             "voice": {"type": "string", "description": "Rabi persona id backed by data/roles/<RoleId>/voice/."},
             "instructions": {"type": ["string", "null"], "description": "Optional local style/emotion instruction when supported."},

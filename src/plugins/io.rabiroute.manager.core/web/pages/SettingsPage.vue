@@ -7,6 +7,7 @@ const currentSettingsRoute = useRoute();
 const settingsRoleStore = useRoleStore();
 import TimeoutSettings from "../components/TimeoutSettings.vue";
 import ResourceCacheSettings from "../components/ResourceCacheSettings.vue";
+import SelectionSpeechSettings from "../components/SelectionSpeechSettings.vue";
 import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useGatewayStore } from "../../../../../ribiwebgui/src/stores/gatewayStore";
@@ -27,10 +28,12 @@ import {
 
 const store = useGatewayStore();
 const settingsTabs = [
-  { value: "desktop", label: "桌面与聊天" },
-  { value: "storage", label: "存储与目录" },
-  { value: "lan", label: "局域网访问" },
-  { value: "timeouts", label: "超时设置" }
+  { value: "desktop", label: "桌面与外观", note: "主题、截图、登录启动", icon: "mdi-monitor-dashboard" },
+  { value: "selection", label: "划词与朗读", note: "滑词菜单与 TTS 模型参数", icon: "mdi-format-color-highlight" },
+  { value: "chat", label: "聊天与输入", note: "发送与换行快捷键", icon: "mdi-keyboard-outline" },
+  { value: "storage", label: "存储与目录", note: "缓存与数据目录", icon: "mdi-folder-cog-outline" },
+  { value: "lan", label: "局域网访问", note: "手机与其它电脑接入", icon: "mdi-lan-connect" },
+  { value: "timeouts", label: "超时设置", note: "请求与等待时限", icon: "mdi-timer-sand" }
 ] as const;
 const tabPreviewKey = ["settings", "tab"];
 const savedTab = readPersistentPreview(tabPreviewKey);
@@ -261,166 +264,190 @@ onBeforeUnmount(() => { stopDirectorySave(); stopLanSave(); });
 
 <template>
   <ArchivedRoles v-if="currentSettingsRoute.path === '/settings/archived-roles'" />
-  <div v-else class="page-shell">
+  <div v-else class="page-shell settings-page">
     <header class="page-header settings-heading">
-      <h1 class="page-title">{{ translateText('设置') }}</h1>
+      <div>
+        <h1 class="page-title">{{ translateText('设置') }}</h1>
+        <div class="page-subtitle">{{ translateText('按功能分类管理桌面、朗读、存储与网络设置。') }}</div>
+      </div>
+      <div class="page-actions">
+        <v-btn :to="{ path: '/settings/archived-roles', query: settingsRoleStore.sourceDeviceId ? { source: settingsRoleStore.sourceDeviceId } : {} }"
+          prepend-icon="mdi-archive-outline" variant="tonal" size="small">
+          {{ translateText('已归档角色') }}
+        </v-btn>
+      </div>
     </header>
-    <div class="settings-toolbar">
-      <v-tabs v-model="activeSettingsTab" color="primary" show-arrows class="settings-tabs"
-        :aria-label="translateText('设置分类')">
-        <v-tab v-for="tab in settingsTabs" :id="`settings-tab-${tab.value}`" :key="tab.value"
-          :value="tab.value" :aria-controls="`settings-panel-${tab.value}`">
-          {{ translateText(tab.label) }}
-        </v-tab>
-      </v-tabs>
-      <v-btn :to="{ path: '/settings/archived-roles', query: settingsRoleStore.sourceDeviceId ? { source: settingsRoleStore.sourceDeviceId } : {} }"
-        prepend-icon="mdi-archive-outline" variant="tonal" size="small">
-        {{ translateText('已归档角色') }}
-      </v-btn>
+
+    <div class="settings-layout">
+      <nav class="settings-nav" :aria-label="translateText('设置分类')">
+        <button v-for="tab in settingsTabs" :key="tab.value" :id="`settings-tab-${tab.value}`" type="button" class="settings-nav-item"
+          :class="{ active: activeSettingsTab === tab.value }"
+          :aria-current="activeSettingsTab === tab.value ? 'page' : undefined"
+          @click="activeSettingsTab = tab.value">
+          <v-icon :icon="tab.icon" size="20" />
+          <span class="settings-nav-copy">
+            <strong>{{ translateText(tab.label) }}</strong>
+            <small>{{ translateText(tab.note) }}</small>
+          </span>
+        </button>
+      </nav>
+
+      <div class="settings-content">
+        <section v-show="activeSettingsTab === 'desktop'" id="settings-panel-desktop" role="tabpanel"
+          aria-labelledby="settings-tab-desktop" class="rr-panel-enter">
+          <TrustedWebRendererHost :renderers="settingsRenderers" />
+        </section>
+
+        <section v-show="activeSettingsTab === 'selection'" id="settings-panel-selection" role="tabpanel"
+          aria-labelledby="settings-tab-selection" class="rr-panel-enter">
+          <SelectionSpeechSettings />
+        </section>
+
+        <section v-show="activeSettingsTab === 'chat'" id="settings-panel-chat" role="tabpanel"
+          aria-labelledby="settings-tab-chat" class="rr-panel-enter">
+          <v-card class="app-card glass-card section-card">
+            <div class="section-title-row">
+              <div>
+                <div class="section-title">{{ translateText('聊天快捷键') }}</div>
+                <div class="section-note">{{ translateText('适用于 Agent 会话。修改后立即生效，保存在当前浏览器。') }}</div>
+              </div>
+            </div>
+            <v-alert v-if="chatShortcutError" type="error" variant="tonal" density="compact" class="mb-3">{{ translateText('无法保存聊天快捷键。') }}</v-alert>
+            <div class="form-grid">
+              <v-autocomplete :model-value="chatShortcuts.send" :items="chatComposerKeys.filter(key => key !== chatShortcuts.newline)" :label="translateText('发送快捷键')" density="compact" hide-details @update:model-value="updateChatShortcut('send', $event)" />
+              <v-autocomplete :model-value="chatShortcuts.newline" :items="chatComposerKeys.filter(key => key !== chatShortcuts.send)" :label="translateText('换行快捷键')" density="compact" hide-details @update:model-value="updateChatShortcut('newline', $event)" />
+            </div>
+          </v-card>
+        </section>
+
+        <section v-show="activeSettingsTab === 'storage'" id="settings-panel-storage" role="tabpanel"
+          aria-labelledby="settings-tab-storage" class="rr-panel-enter">
+          <div class="settings-stack">
+            <ResourceCacheSettings />
+            <v-card class="app-card glass-card section-card">
+              <div class="section-title-row">
+                <div>
+                  <div class="section-title">{{ translateText('目录配置') }}</div>
+                  <div class="section-note">{{ translateText('全局目录设置，影响所有路由。修改后重启 Manager 生效。') }}</div>
+                </div>
+              </div>
+              <v-alert v-if="dirError" type="error" variant="tonal" density="compact" class="mb-3">{{ dirError }}</v-alert>
+              <div class="form-grid">
+                <v-text-field v-model="routeDir" :disabled="!directoriesLoaded" @blur="requestedDirectories = readDirectories()" :label="translateText('路由数据目录')" placeholder="data/route" density="compact" hide-details />
+                <v-text-field v-model="rolesDir" :disabled="!directoriesLoaded" @blur="requestedDirectories = readDirectories()" :label="translateText('角色目录')" placeholder="data/roles" density="compact" hide-details />
+              </div>
+            </v-card>
+          </div>
+        </section>
+
+        <section v-show="activeSettingsTab === 'lan'" id="settings-panel-lan" role="tabpanel"
+          aria-labelledby="settings-tab-lan" class="rr-panel-enter">
+          <v-card class="app-card glass-card section-card">
+            <div class="section-title-row compact-row mb-2">
+              <div>
+                <div class="section-title">{{ translateText('局域网访问 WebGUI') }}</div>
+                <div class="section-note">{{ translateText('让同一局域网中的手机或电脑直接访问这台 Rabi PC；访问密钥由 Manager 统一校验。') }}</div>
+              </div>
+              <v-switch
+                :model-value="requestedLan ?? webguiLanAccess.enabled"
+                :label="translateText('允许局域网访问')"
+                color="success"
+                density="compact"
+                inset
+                hide-details
+                :loading="webguiLanSaving"
+                :disabled="webguiLanSaving || !lanReady"
+                @update:model-value="toggleWebguiLanAccess"
+              />
+            </div>
+            <v-alert v-if="webguiLanError" type="error" variant="tonal" density="compact" class="mb-3">{{ webguiLanError }}</v-alert>
+            <v-alert v-if="webguiLanNotice" type="success" variant="tonal" density="compact" class="mb-3">{{ webguiLanNotice }}</v-alert>
+            <v-alert
+              :type="webguiLanAccess.restartRequired ? 'warning' : webguiLanAccess.listeningOnLan ? 'success' : 'info'"
+              variant="tonal"
+              density="compact"
+              class="mb-3"
+            >
+              {{ webguiLanStatusText }}
+            </v-alert>
+            <v-alert v-if="!webguiLanAccess.canManage" type="info" variant="tonal" density="compact" class="mb-3">
+              {{ translateText('开关和密钥只能在运行 Manager 的 Rabi PC 本机管理。') }}
+            </v-alert>
+            <div class="form-grid">
+              <v-text-field
+                :model-value="webguiLanAccess.token"
+                :label="translateText('WebGUI 局域网访问密钥')"
+                :placeholder="webguiLanAccess.tokenConfigured ? translateText('已配置；仅本机显示明文') : translateText('点击生成访问密钥')"
+                type="password"
+                density="compact"
+                readonly
+                hide-details
+              />
+              <v-text-field
+                :model-value="selectedRouteOverviewLanUrl"
+                :label="store.selectedGateway ? `${translateText('当前 Route 控制台链接')} · ${configNameFor(store.selectedGateway)}` : translateText('局域网访问链接')"
+                :placeholder="translateText('启用并生成密钥后显示')"
+                density="compact"
+                readonly
+                hide-details
+              />
+              <v-text-field
+                :model-value="selectedRouteKnowledgeLanUrl"
+                :label="store.selectedGateway ? `${translateText('当前 Route 知识库链接')} · ${configNameFor(store.selectedGateway)}` : translateText('当前 Route 知识库链接')"
+                :placeholder="translateText('请先选择 Route')"
+                density="compact"
+                readonly
+                hide-details
+              />
+            </div>
+            <div class="hero-actions mt-3">
+              <v-btn
+                prepend-icon="mdi-key-plus"
+                variant="tonal"
+                color="primary"
+                :loading="webguiLanSaving"
+                :disabled="!webguiLanAccess.canManage"
+                @click="regenerateWebguiLanToken"
+              >
+                {{ webguiLanAccess.tokenConfigured ? translateText("轮换访问密钥") : translateText("生成访问密钥") }}
+              </v-btn>
+              <v-btn
+                prepend-icon="mdi-link-variant"
+                variant="tonal"
+                :disabled="!selectedRouteOverviewLanUrl || !webguiLanAccess.token"
+                @click="copyWebguiLanText(selectedRouteOverviewLanUrl, translateText('已复制局域网访问链接'))"
+              >
+                {{ translateText("复制访问链接") }}
+              </v-btn>
+              <v-btn
+                prepend-icon="mdi-content-copy"
+                variant="text"
+                :disabled="!webguiLanAccess.token"
+                @click="copyWebguiLanText(webguiLanAccess.token, translateText('已复制 WebGUI 访问密钥'))"
+              >
+                {{ translateText("复制密钥") }}
+              </v-btn>
+              <v-btn
+                prepend-icon="mdi-notebook-check-outline"
+                variant="tonal"
+                :disabled="!selectedRouteKnowledgeLanUrl || !webguiLanAccess.token"
+                @click="copyWebguiLanText(selectedRouteKnowledgeLanUrl, translateText('已复制当前 Route 知识库链接'))"
+              >
+                {{ translateText("复制 Route 知识库链接") }}
+              </v-btn>
+            </div>
+            <div class="section-note mt-3">
+              {{ translateText('其他设备必须使用这台 Rabi PC 的局域网 IP，不能使用 127.0.0.1。若重启后仍无法连接，请确认 RabiRouteHost.exe 正在运行，并按 Host READY 当前发布的动态 Manager 地址检查 Windows 防火墙。') }}
+            </div>
+          </v-card>
+        </section>
+
+        <section v-show="activeSettingsTab === 'timeouts'" id="settings-panel-timeouts" role="tabpanel"
+          aria-labelledby="settings-tab-timeouts" class="rr-panel-enter">
+          <TimeoutSettings />
+        </section>
+      </div>
     </div>
-
-    <section v-show="activeSettingsTab === 'desktop'" id="settings-panel-desktop" role="tabpanel"
-      aria-labelledby="settings-tab-desktop" class="rr-panel-enter" :class="{ 'two-column': settingsRenderers.length }">
-      <TrustedWebRendererHost :renderers="settingsRenderers" />
-      <v-card class="app-card glass-card section-card">
-        <div class="section-title-row">
-          <div>
-            <div class="section-title">{{ translateText('聊天快捷键') }}</div>
-            <div class="section-note">{{ translateText('适用于 Agent 会话。修改后立即生效，保存在当前浏览器。') }}</div>
-          </div>
-        </div>
-        <v-alert v-if="chatShortcutError" type="error" variant="tonal" density="compact" class="mb-3">{{ translateText('无法保存聊天快捷键。') }}</v-alert>
-        <div class="form-grid">
-          <v-autocomplete :model-value="chatShortcuts.send" :items="chatComposerKeys.filter(key => key !== chatShortcuts.newline)" :label="translateText('发送快捷键')" density="compact" hide-details @update:model-value="updateChatShortcut('send', $event)" />
-          <v-autocomplete :model-value="chatShortcuts.newline" :items="chatComposerKeys.filter(key => key !== chatShortcuts.send)" :label="translateText('换行快捷键')" density="compact" hide-details @update:model-value="updateChatShortcut('newline', $event)" />
-        </div>
-      </v-card>
-    </section>
-
-    <section v-show="activeSettingsTab === 'storage'" id="settings-panel-storage" role="tabpanel"
-      aria-labelledby="settings-tab-storage" class="two-column rr-panel-enter">
-      <ResourceCacheSettings />
-      <v-card class="app-card glass-card section-card">
-        <div class="section-title-row">
-          <div>
-            <div class="section-title">目录配置</div>
-            <div class="section-note">全局目录设置，影响所有路由。修改后重启 Manager 生效。</div>
-          </div>
-        </div>
-        <v-alert v-if="dirError" type="error" variant="tonal" density="compact" class="mb-3">{{ dirError }}</v-alert>
-        <div class="form-grid">
-          <v-text-field v-model="routeDir" :disabled="!directoriesLoaded" @blur="requestedDirectories = readDirectories()" label="路由数据目录" placeholder="data/route" density="compact" hide-details />
-          <v-text-field v-model="rolesDir" :disabled="!directoriesLoaded" @blur="requestedDirectories = readDirectories()" label="角色目录" placeholder="data/roles" density="compact" hide-details />
-        </div>
-      </v-card>
-    </section>
-
-    <section v-show="activeSettingsTab === 'lan'" id="settings-panel-lan" role="tabpanel"
-      aria-labelledby="settings-tab-lan" class="rr-panel-enter">
-      <v-card class="app-card glass-card section-card">
-        <div class="section-title-row compact-row mb-2">
-          <div>
-            <div class="section-title">局域网访问 WebGUI</div>
-            <div class="section-note">让同一局域网中的手机或电脑直接访问这台 Rabi PC；访问密钥由 Manager 统一校验。</div>
-          </div>
-          <v-switch
-            :model-value="requestedLan ?? webguiLanAccess.enabled"
-            label="允许局域网访问"
-            color="success"
-            density="compact"
-            inset
-            hide-details
-            :loading="webguiLanSaving"
-            :disabled="webguiLanSaving || !lanReady"
-            @update:model-value="toggleWebguiLanAccess"
-          />
-        </div>
-        <v-alert v-if="webguiLanError" type="error" variant="tonal" density="compact" class="mb-3">{{ webguiLanError }}</v-alert>
-        <v-alert v-if="webguiLanNotice" type="success" variant="tonal" density="compact" class="mb-3">{{ webguiLanNotice }}</v-alert>
-        <v-alert
-          :type="webguiLanAccess.restartRequired ? 'warning' : webguiLanAccess.listeningOnLan ? 'success' : 'info'"
-          variant="tonal"
-          density="compact"
-          class="mb-3"
-        >
-          {{ webguiLanStatusText }}
-        </v-alert>
-        <v-alert v-if="!webguiLanAccess.canManage" type="info" variant="tonal" density="compact" class="mb-3">
-          开关和密钥只能在运行 Manager 的 Rabi PC 本机管理。
-        </v-alert>
-        <div class="form-grid">
-          <v-text-field
-            :model-value="webguiLanAccess.token"
-            label="WebGUI 局域网访问密钥"
-            :placeholder="webguiLanAccess.tokenConfigured ? '已配置；仅本机显示明文' : '点击生成访问密钥'"
-            type="password"
-            density="compact"
-            readonly
-            hide-details
-          />
-          <v-text-field
-            :model-value="selectedRouteOverviewLanUrl"
-            :label="store.selectedGateway ? `当前 Route 控制台链接 · ${configNameFor(store.selectedGateway)}` : '局域网访问链接'"
-            placeholder="启用并生成密钥后显示"
-            density="compact"
-            readonly
-            hide-details
-          />
-          <v-text-field
-            :model-value="selectedRouteKnowledgeLanUrl"
-            :label="store.selectedGateway ? `当前 Route 知识库链接 · ${configNameFor(store.selectedGateway)}` : '当前 Route 知识库链接'"
-            placeholder="请先选择 Route"
-            density="compact"
-            readonly
-            hide-details
-          />
-        </div>
-        <div class="hero-actions mt-3">
-          <v-btn
-            prepend-icon="mdi-key-plus"
-            variant="tonal"
-            color="primary"
-            :loading="webguiLanSaving"
-            :disabled="!webguiLanAccess.canManage"
-            @click="regenerateWebguiLanToken"
-          >
-            {{ webguiLanAccess.tokenConfigured ? "轮换访问密钥" : "生成访问密钥" }}
-          </v-btn>
-          <v-btn
-            prepend-icon="mdi-link-variant"
-            variant="tonal"
-            :disabled="!selectedRouteOverviewLanUrl || !webguiLanAccess.token"
-            @click="copyWebguiLanText(selectedRouteOverviewLanUrl, '已复制局域网访问链接')"
-          >
-            复制访问链接
-          </v-btn>
-          <v-btn
-            prepend-icon="mdi-content-copy"
-            variant="text"
-            :disabled="!webguiLanAccess.token"
-            @click="copyWebguiLanText(webguiLanAccess.token, '已复制 WebGUI 访问密钥')"
-          >
-            复制密钥
-          </v-btn>
-          <v-btn
-            prepend-icon="mdi-notebook-check-outline"
-            variant="tonal"
-            :disabled="!selectedRouteKnowledgeLanUrl || !webguiLanAccess.token"
-            @click="copyWebguiLanText(selectedRouteKnowledgeLanUrl, '已复制当前 Route 知识库链接')"
-          >
-            复制 Route 知识库链接
-          </v-btn>
-        </div>
-        <div class="section-note mt-3">
-          其他设备必须使用这台 Rabi PC 的局域网 IP，不能使用 127.0.0.1。若重启后仍无法连接，请确认 RabiRouteHost.exe 正在运行，并按 Host READY 当前发布的动态 Manager 地址检查 Windows 防火墙。
-        </div>
-      </v-card>
-    </section>
-
-    <section v-show="activeSettingsTab === 'timeouts'" id="settings-panel-timeouts" role="tabpanel"
-      aria-labelledby="settings-tab-timeouts" class="rr-panel-enter">
-      <TimeoutSettings />
-    </section>
   </div>
 </template>
 
@@ -429,39 +456,113 @@ onBeforeUnmount(() => { stopDirectorySave(); stopLanSave(); });
   display: none;
 }
 
-.settings-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 16px;
-  border-bottom: 1px solid var(--rr-border);
-}
-
-.settings-tabs {
-  flex: 1 1 30rem;
+.settings-layout {
+  display: grid;
+  grid-template-columns: minmax(200px, 236px) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
   min-width: 0;
 }
 
-.settings-toolbar > .v-btn {
-  margin-block: 4px;
+.settings-nav {
+  position: sticky;
+  top: 12px;
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  border: 1px solid var(--rr-border-soft);
+  border-radius: var(--rr-card-radius, 10px);
+  padding: 6px;
+  background: var(--rr-surface);
 }
 
-@media (max-width: 600px) {
-  .settings-tabs {
-    flex-basis: 100%;
-    height: auto;
+.settings-nav-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: transparent;
+  color: var(--rr-text);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--rr-duration-fast, .15s) var(--rr-ease-out, ease), color var(--rr-duration-fast, .15s) var(--rr-ease-out, ease);
+}
+
+.settings-nav-item :deep(.v-icon) {
+  margin-top: 1px;
+  color: var(--rr-muted);
+}
+
+.settings-nav-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.settings-nav-copy strong {
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.settings-nav-copy small {
+  color: var(--rr-muted-soft);
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.settings-nav-item:hover {
+  background: var(--rr-subtle);
+}
+
+.settings-nav-item.active {
+  background: var(--rr-accent-surface);
+  color: var(--rr-heading);
+  box-shadow: inset 2px 0 0 var(--rr-accent);
+}
+
+.settings-nav-item.active :deep(.v-icon) {
+  color: var(--rr-accent-text);
+}
+
+.settings-nav-item:focus-visible {
+  outline: 2px solid var(--rr-accent);
+  outline-offset: 1px;
+}
+
+.settings-content {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.settings-stack {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+@media (max-width: 860px) {
+  .settings-layout {
+    grid-template-columns: 1fr;
+    gap: 14px;
   }
 
-  .settings-tabs :deep(.v-slide-group__content) {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .settings-nav {
+    position: static;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(150px, 1fr);
+    overflow-x: auto;
+    padding: 6px;
   }
 
-  .settings-tabs :deep(.v-tab) {
-    min-width: 0;
-    padding-inline: 8px;
-    letter-spacing: normal;
-    font-size: var(--rr-text-sm);
+  .settings-nav-copy small {
+    display: none;
   }
 }
 </style>

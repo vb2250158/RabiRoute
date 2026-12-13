@@ -1098,6 +1098,16 @@ export const englishCatalog: Record<string, string> = {
   "实时消息": "Live messages",
 
   "添加消息端": "Add message input",
+  "搜索消息端": "Search message inputs",
+  "没有匹配的消息端": "No matching message inputs",
+  "正在读取消息端…": "Loading message inputs…",
+  "用途": "Category",
+  "聊天平台": "Chat platforms",
+  "连接群聊、私聊和协作平台": "Connect group chats, direct messages and collaboration platforms",
+  "团队协作": "Team collaboration",
+  "连接团队协作与办公平台": "Connect team collaboration and office platforms",
+  "设备与自定义接入": "Devices and custom integrations",
+  "连接手机、设备及自定义系统": "Connect phones, devices and custom systems",
 
   "已验证": "Verified",
   "导航": "Navigation",

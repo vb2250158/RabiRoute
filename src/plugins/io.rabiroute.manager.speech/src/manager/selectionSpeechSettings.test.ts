@@ -28,6 +28,22 @@ test("selection speech settings are host-scoped and fail closed by default", () 
     assert.equal(settings.computeDeviceId, computeDeviceId);
     assert.deepEqual(store.read(), settings);
   }
+  const tuned = store.write({
+    enabled: true, advanced: true, model: "local-tts/onnx-vits",
+    voice: "speaker:0", speed: 1.15, language: "ja", instructions: "语气轻一点", emotion: "平静"
+  });
+  assert.deepEqual(tuned, {
+    enabled: true,
+    readAloudEnabled: true,
+    advanced: true,
+    model: "local-tts/onnx-vits",
+    voice: "speaker:0",
+    speed: 1.15,
+    language: "ja",
+    instructions: "语气轻一点",
+    emotion: "平静"
+  });
+  assert.deepEqual(store.read(), tuned);
 });
 
 test("selection speech settings ignore malformed persisted data", () => {

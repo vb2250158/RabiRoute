@@ -7,6 +7,7 @@ export function ttsCapabilities(model?:SpeechModel) {
  // Current local worker adapters consume different subsets of the shared schema.
  // Keep these compatibility limits until the provider publishes precise per-model schemas.
  const localAdapters:Record<string,{speed:boolean;language:boolean;instructions:boolean;emotion:boolean}>={
+  "local-tts/onnx-vits":{speed:false,language:true,instructions:false,emotion:false},
   "local-tts/indextts2":{speed:false,language:false,instructions:true,emotion:true},
   "local-tts/qwen3-tts-0.6b-base":{speed:false,language:true,instructions:false,emotion:false},
   "local-tts/qwen3-tts-1.7b-base":{speed:false,language:true,instructions:false,emotion:false},
