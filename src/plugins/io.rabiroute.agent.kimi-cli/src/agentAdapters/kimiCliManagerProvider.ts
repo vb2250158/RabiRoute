@@ -6,6 +6,8 @@ import { createAcpSessionOperations } from '@rabiroute/host-api/agentAdapters/ma
 import type { AgentManagerImplementationOptions } from '@rabiroute/host-api/manager/agentManagerHostPorts';
 import type { AgentManagerDescriptor } from '@rabiroute/host-api/manager/agentManagerProviders';
 import { resolveKimiLaunch } from '../kimiCliContract.js';
+import { installSkills, inspectSkills, kimiCliSkillDirectory } from './kimiCliSkillInstallation.js';
+import { autoSyncRabiSkills } from '@rabiroute/host-api/agentAdapters/agentSkillInstallation';
 export function createManager(options: AgentManagerImplementationOptions, descriptor: AgentManagerDescriptor, signal: AbortSignal): AgentOwnedManager {
   const service = new KimiControlService();
   let stopping: Promise<void> | undefined;
@@ -26,11 +28,18 @@ export function createManager(options: AgentManagerImplementationOptions, descri
       } }, signal),
       ...commonManagerOperations(options, descriptor, signal, {
         model: 'kimiModel'
-      }), 'status': () => getKimiCliStatus(), 'install': () => service.install()
+      }), 'status': () => getKimiCliStatus(), 'install': () => service.install(),
+      'skills.sync': payload => installSkills(options.host.packageRoot, Array.isArray(payload?.names) ? payload.names : undefined),
+      'skills.inspect': () => inspectSkills(options.host.packageRoot)
     },
     apiOperations: invoke => [...createAgentScanOperations(descriptor.type, {}, invoke), ...createKimiControlOperations({
         installKimiCli: () => invoke('install', {}), getKimiCliStatus: () => invoke('status', {})
-      })], dispose: async () => {
+      })],
+    start() {
+      // 安装与升级都会走到这里：把 Rabi 技能自动投影到本端技能目录。失败只记录，不影响适配器可用。
+      if (!options.host.readOnly()) void autoSyncRabiSkills({ type: 'kimiCli', packageRoot: options.host.packageRoot, targetRoot: kimiCliSkillDirectory(), signal });
+    },
+    dispose: async () => {
       signal.removeEventListener("abort", abort);
       await stop();
     }
