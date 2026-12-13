@@ -200,6 +200,7 @@ public final class RabiConversationService extends Service {
     private boolean captureTransition;
     private volatile long captureGeneration;
     private volatile long glassesGeneration;
+    private volatile long glassesCaptureGeneration;
     private boolean glassesAudioStarted;
     private boolean glassesConnected;
     private long lastGlassRetryAt;
@@ -1473,19 +1474,19 @@ public final class RabiConversationService extends Service {
 
     private boolean acceptsGlassCallback(long generation) {
         AllDayRecordingSettings s = AllDayRecordingSettings.load(this);
-        return generation == captureGeneration && generation == glassesGeneration
+        return generation == glassesGeneration && glassesCaptureGeneration == captureGeneration
                 && !shutdownComplete && s.running && "audio".equals(s.mode);
     }
 
     private void startGlassesBackend() {
-        if (glassBridge != null || glassController != null) return;
+        if (foregroundGlassesSession != null || glassBridge != null || glassController != null) return;
         if (checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) != android.content.pm.PackageManager.PERMISSION_GRANTED
                 || checkSelfPermission(android.Manifest.permission.BLUETOOTH_SCAN) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             updateRuntime("glasses", "附近设备权限未授予 · 使用手机");
             return;
         }
-        final long callbackGeneration = captureGeneration;
-        glassesGeneration = callbackGeneration;
+        glassesCaptureGeneration = captureGeneration;
+        final long callbackGeneration = ++glassesGeneration;
         android.content.SharedPreferences values = getSharedPreferences("rokid_probe", MODE_PRIVATE);
         String token = values.getString("rokid_token", "");
         if (token == null || token.trim().isEmpty()) {
@@ -1581,7 +1582,7 @@ public final class RabiConversationService extends Service {
     }
 
     private void stopGlassesBackend() {
-        glassesGeneration = -1;
+        ++glassesGeneration;
         glassesConnected = false;
         automaticSource.disconnected();
         glassesAudioStarted = false;

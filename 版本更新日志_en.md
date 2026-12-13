@@ -8,6 +8,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.224 - 2026-12-13
 
+- Android Voice Assistant orders background transcripts by time and preserves the reading position. Opening glasses settings during recording hands off the existing connection between the foreground and the recording service, and discards callbacks from retired connections.
 - Regression coverage for Plans and Memory now checks that hidden views pause requests, reopening resumes the first interrupted page, and failed pagination retains visible content.
 - Workbench (`io.rabiroute.manager.video` 0.2.221) shows the saved preview when opening run or node history and refreshes it in the background. Closing history stops reads, refreshing preserves expanded pages, and access denial clears the affected preview.
 - Diagnostics use the shared gateway lifecycle state. Live status overrides stale snapshots while retaining process details and diagnostic records.

@@ -13,6 +13,7 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.rabi.link.R
+import com.rabi.link.RabiConversationService
 import com.rabi.link.RabiMobileUi
 import com.rokid.cxr.link.utils.GlassInfo
 
@@ -22,6 +23,8 @@ class RokidGlassesActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
     private val authorization = RokidAuthorizationFlow()
     private var controller: RokidCxrController? = null
+    private val sessionOwner = Any()
+    private var activityStarted = false
     private var connectionAttempt = 0
     private var stage = Stage.IDLE
     private lateinit var status: TextView
@@ -53,8 +56,22 @@ class RokidGlassesActivity : Activity() {
                 addView(action)
             })
         })
+        show(Stage.IDLE, "在乐奇 App 配对眼镜后，连接 Rabi。", "连接眼镜", ::requestConnection)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        activityStarted = true
         if (hasBluetoothPermission() && token.isNotBlank()) connect()
-        else show(Stage.IDLE, "在乐奇 App 配对眼镜后，连接 Rabi。", "连接眼镜", ::requestConnection)
+    }
+
+    override fun onStop() {
+        activityStarted = false
+        if (controller != null) {
+            closeConnection()
+            show(Stage.IDLE, "连接后可打开眼镜界面。", "连接眼镜", ::requestConnection)
+        }
+        super.onStop()
     }
 
     private fun dp(value: Int) = RabiMobileUi.dp(this, value)
@@ -104,9 +121,8 @@ class RokidGlassesActivity : Activity() {
     }
 
     private fun connect() {
+        if (!activityStarted || isFinishing || stage != Stage.IDLE || controller != null) return
         val attempt = ++connectionAttempt
-        controller?.disconnect()
-        controller = null
         waitFor(Stage.CONNECTING, "正在连接眼镜…")
         val listener = object : RokidCxrController.Listener {
             private fun current(block: () -> Unit) {
@@ -144,6 +160,10 @@ class RokidGlassesActivity : Activity() {
             override fun onAudioPcm(data: ByteArray?, offset: Int, length: Int) {}
         }
         perform("无法连接眼镜。请检查乐奇 App、配对和授权。") {
+            if (!RabiConversationService.acquireGlassesAppSession(sessionOwner)) {
+                retry("另一个眼镜页面正在连接，请返回后重试。")
+                return
+            }
             val link = RokidCxrController(this, listener)
             controller = link
             if (!link.connectGlassAppSession(token)) retry("无法连接眼镜。请检查乐奇 App、配对和授权。")
@@ -190,7 +210,23 @@ class RokidGlassesActivity : Activity() {
         main.postDelayed(timeout, timeoutMs)
     }
 
-    private fun retry(message: String) = show(Stage.IDLE, message, "重试", ::requestConnection)
+    private fun retry(message: String) {
+        closeConnection()
+        show(Stage.IDLE, message, "重试", ::requestConnection)
+    }
+
+    private fun closeConnection() {
+        connectionAttempt++
+        val link = controller
+        controller = null
+        try {
+            link?.disconnect()
+        } catch (error: RuntimeException) {
+            Log.w(TAG, "Disconnect failed", error)
+        } finally {
+            RabiConversationService.releaseGlassesAppSession(sessionOwner)
+        }
+    }
 
     private fun show(next: Stage, message: String, button: String? = null, click: (() -> Unit)? = null) {
         main.removeCallbacks(timeout)
@@ -202,9 +238,9 @@ class RokidGlassesActivity : Activity() {
     }
 
     override fun onDestroy() {
-        connectionAttempt++
+        activityStarted = false
         main.removeCallbacksAndMessages(null)
-        controller?.disconnect()
+        closeConnection()
         super.onDestroy()
     }
 

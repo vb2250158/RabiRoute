@@ -1,6 +1,7 @@
 import { createAiuiAssistantRuntime } from './sdk/aiui-runtime.js';
 import { createVoiceIdleTimer, createVoiceInteraction } from './sdk/voice-interaction.js';
 import { snapshotRecentSpeech } from './sdk/speech-observation.js';
+import { transcriptTimeline } from './sdk/chat-time.js';
 import { createPhoneCapture } from './capture.js';
 import { createStreamingRecognition, matchWakeWord, newRequestId } from './asr-stream.js';
 import { createLocalWakeRecognition } from './wake-stream.js';
@@ -394,24 +395,35 @@ function syncBackground() {
   backgroundTimer = setInterval(refreshBackground, 2000);
 }
 
-const transcriptTime = new Intl.DateTimeFormat(undefined, {hour:'2-digit',minute:'2-digit'});
+const backgroundSheet = ui.backgroundRows.closest('.background-sheet');
 window.mobileBackgroundTranscripts = rows => {
   if (!visible || !enabled || !ui.backgroundDock.open || !Array.isArray(rows)) return;
-  const signature = JSON.stringify(rows);
+  const now = new Date();
+  const signature = now.toDateString() + JSON.stringify(rows);
   if (signature === displayedBackground) return;
   displayedBackground = signature;
-  ui.backgroundRows.replaceChildren(...rows.map(row => {
+  const followsLatest = backgroundSheet.scrollHeight - backgroundSheet.scrollTop - backgroundSheet.clientHeight < 40;
+  const timeline = transcriptTimeline(rows, row => row.time / 1000, now, document.documentElement.lang);
+  ui.backgroundRows.replaceChildren(...timeline.map(({entry, divider}) => {
     const line = document.createElement('li');
-    const time = document.createElement('time');
+    if (divider) {
+      const time = document.createElement('time');
+      time.dateTime = divider.dateTime;
+      time.textContent = divider.label;
+      line.append(time);
+    }
     const text = document.createElement('span');
-    time.textContent = transcriptTime.format(row.time);
-    text.textContent = row.text;
-    line.append(time, text);
+    text.textContent = entry.text;
+    line.append(text);
     return line;
   }));
   ui.backgroundEmpty.hidden = rows.length > 0;
+  if (followsLatest) backgroundSheet.scrollTop = backgroundSheet.scrollHeight;
 };
-ui.backgroundDock.addEventListener('toggle', refreshBackground);
+ui.backgroundDock.addEventListener('toggle', () => {
+  if (ui.backgroundDock.open) backgroundSheet.scrollTop = backgroundSheet.scrollHeight;
+  refreshBackground();
+});
 
 function renderConversationControls() {
   ui.composer.hidden = !running || capabilities.mobileTextSubmit !== true;
