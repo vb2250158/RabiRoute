@@ -8,6 +8,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.230 - 2026-12-13
 
+- NapCat (`io.rabiroute.endpoint.napcat` 0.1.42) lists every account bound to the connection and highlights the account used to open settings. Guided sign-in remains focused on the selected account.
 - Repair the audio-stream picker and status component import in Voice Service (`io.rabiroute.manager.speech` 0.1.24) and the identity card in Persona (`io.rabiroute.manager.persona` 0.1.146) while preserving the searchable picker. Update Desktop plugin migrations to select versions supplied by this installer.
 - Include the updated desktop theme and plugin styles, and select the seven corresponding plugin releases in the Desktop profile.
 - The Voice Assistant catalog can list all models from OpenAI-compatible providers and use the machine’s existing OpenCode login for its model catalog.
