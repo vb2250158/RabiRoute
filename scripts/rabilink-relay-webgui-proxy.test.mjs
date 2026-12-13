@@ -568,17 +568,23 @@ test("remote WebGUI proxies authenticated media ranges and isolated hot SSE chan
 test("mobile settings reuse the app connection with a private session for one computer", () =>
   withProxyFixture(async ({ baseUrl, cookie, token, workerQuery, workerHeaders, dataDirectory, remotePrefix }) => {
     const issueUrl = `${baseUrl}/api/rabilink/mobile/web-session`;
-    const issue = (targetDeviceId, headers = workerHeaders, url = issueUrl) => fetch(url, {
+    const issue = (targetDeviceId, headers = workerHeaders, url = issueUrl, targetDeviceGuid) => fetch(url, {
       method: 'POST', headers: { 'content-type': 'application/json', ...headers },
-      body: JSON.stringify({ targetDeviceId })
+      body: JSON.stringify({ targetDeviceId, targetDeviceGuid })
     });
     assert.equal((await issue('pc-proxy', {}, `${issueUrl}?token=${encodeURIComponent(token)}`)).status, 401);
     assert.equal((await issue('pc-proxy', { cookie })).status, 401);
     assert.equal((await issue('other-app-pc')).status, 404);
-    const open = await issue('pc-proxy');
+    const changed = await issue('pc-proxy', workerHeaders, issueUrl, 'old-worker');
+    assert.equal(changed.status, 409);
+    assert.deepEqual(await changed.json(), { code: 'API_CONNECTION_TARGET_CHANGED' });
+    assert.equal((await issue('guid-proxy', workerHeaders, issueUrl, 'guid-proxy')).status, 409);
+    const open = await issue('pc-proxy', workerHeaders, issueUrl, 'guid-proxy');
     assert.equal(open.status, 200);
     assert.equal(open.headers.get('cache-control'), 'no-store');
     const { data: session } = await open.json();
+    assert.equal(session.targetDeviceId, 'pc-proxy');
+    assert.equal(session.targetDeviceGuid, 'guid-proxy');
     const scopedUrl = baseUrl + session.path;
     const scopedHeaders = { cookie: `__Secure-rabilink_mobile_settings=${session.secret}` };
     const otherSession = (await (await issue('pc-proxy')).json()).data;

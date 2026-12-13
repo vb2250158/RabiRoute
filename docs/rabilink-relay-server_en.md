@@ -69,6 +69,8 @@ Android Messages reads the signed-in profile from `GET /api/rabilink/mobile/acco
 
 The application owner must be a same-application PC advertising Manager service. Changing the default destination does not change this fixed owner. Resetting the same device binding's credential preserves its owner; a different owner requires a new binding. Missing explicit assignments fail closed instead of guessing from an old tasks-only destination. Assignments describe connection and data ownership, never persona-derived public API permissions.
 
+The phone opens a PC Web session with the current application credential through `POST /api/rabilink/mobile/web-session`. When the request sends both `targetDeviceId` and `targetDeviceGuid` from the directory, Relay verifies both and returns `409 API_CONNECTION_TARGET_CHANGED` if the target has changed. A successful response includes both fields for the client to verify before using the session. Existing clients that send only the device ID retain their original contract.
+
 ## Phone file operations
 
 Android uses a stable per-install device ID. Manager requests `GET /api/rabilink/peers?includePortable=phone` for connected phones and uses the existing device alias editor. Phone control clients advertise `phone-file-control-v1`. File operations are on by default. The user grants Android's all-files access in system settings. This gives direct access to primary shared storage, including `Download`, `Documents`, and `DCIM`. Android protects app-private storage and directories such as `Android/data` and `Android/obb`.

@@ -8,6 +8,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.225 - 2026-12-13
 
+- RabiLink Relay can verify the selected device ID and instance GUID when a phone opens a Web session, and rejects a changed target.
 - Add Rabi character reference sheets and turnarounds for the standard and chibi designs.
 - Android catches up on role chat for the original account, computer, and conversation. Progress advances only after a complete page is validated for the active connection.
 - Android keeps the existing route catalog cache when its contents are unchanged, avoiding rewrites when runtime diagnostics change.

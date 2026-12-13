@@ -5878,8 +5878,15 @@ async function issueMobileSettingsSession(req, url, res) {
   if (typeof body?.targetDeviceId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(body.targetDeviceId)) {
     return sendJson(res, 400, { code: 'API_TARGET_INVALID' });
   }
+  const expectedGuid = body.targetDeviceGuid;
+  if (expectedGuid !== undefined && (typeof expectedGuid !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(expectedGuid))) {
+    return sendJson(res, 400, { code: 'API_TARGET_INVALID' });
+  }
   const worker = mobileWorkerTarget(auth.app, new URL('http://request.invalid'), body);
   if (!worker.guid) return sendJson(res, 409, { code: 'API_CONNECTION_TARGET_REQUIRED' });
+  if (expectedGuid !== undefined && (worker.id !== body.targetDeviceId || worker.guid !== expectedGuid)) {
+    return sendJson(res, 409, { code: 'API_CONNECTION_TARGET_CHANGED' });
+  }
   const now = Date.now();
   for (const [id, session] of mobileSettingsSessions) {
     if (session.expiresAt <= now) mobileSettingsSessions.delete(id);
@@ -5895,7 +5902,8 @@ async function issueMobileSettingsSession(req, url, res) {
     targetDeviceId: worker.id, targetDeviceGuid: worker.guid, secretHash: sha256(secret), expiresAt: now + mobileSettingsSessionMs
   });
   const sessionPath = `/mobile-settings/${id}/`;
-  return sendJson(res, 200, { code: 0, data: { path: sessionPath, secret } }, { 'cache-control': 'no-store' });
+  const target = expectedGuid === undefined ? {} : { targetDeviceId: worker.id, targetDeviceGuid: worker.guid };
+  return sendJson(res, 200, { code: 0, data: { path: sessionPath, secret, ...target } }, { 'cache-control': 'no-store' });
 }
 
 function currentMobileSettingsTarget(session, store) {

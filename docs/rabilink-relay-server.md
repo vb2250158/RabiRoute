@@ -69,6 +69,8 @@ Android 消息页通过 `GET /api/rabilink/mobile/account` 读取登录账号的
 
 应用 owner 必须是同应用、具 Manager 服务广告的 PC，登记后不可通过默认目标改变。设备同一 binding 的固定 owner 在凭据重置后保留，换 owner 需新 binding。没有明确登记时失败关闭，不从旧 tasks-only 默认目标猜业务归属。目录只表示连接和数据归属，不解析角色，更不按绑定限制公共 API 权限。
 
+手机通过 `POST /api/rabilink/mobile/web-session` 使用当前应用凭据打开某台电脑的 Web 会话。传入目录中的 `targetDeviceId` 和 `targetDeviceGuid` 时，中转会核对两者，目标变化时返回 `409 API_CONNECTION_TARGET_CHANGED`。成功回执包含这两个字段，客户端核对后再使用会话。既有只传设备 ID 的客户端继续使用原合同。
+
 ## 手机文件操作
 
 Android 使用安装时生成的稳定设备 ID。Manager 从 `GET /api/rabilink/peers?includePortable=phone` 读取已连接手机，用原设备别名入口保存名称。支持手机控制的客户端公布 `phone-file-control-v1`。文件操作默认启用，Android 的「所有文件访问权限」由手机用户在系统设置授予。可访问主共享存储里的现有文件，如 `Download`、`Documents` 和 `DCIM`。应用私有目录和受保护的 `Android/data`、`Android/obb` 由 Android 隔离。
