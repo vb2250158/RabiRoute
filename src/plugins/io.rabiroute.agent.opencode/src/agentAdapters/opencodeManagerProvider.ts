@@ -3,6 +3,7 @@ import type { AgentManagerImplementationOptions } from "@rabiroute/host-api/mana
 import type { AgentManagerDescriptor } from "@rabiroute/host-api/manager/agentManagerProviders";
 import { installSkills, inspectSkills, opencodeSkillDirectory } from "./opencodeSkillInstallation.js";
 import { autoSyncRabiSkills } from "@rabiroute/host-api/agentAdapters/agentSkillInstallation";
+import { createOpencodeNativeThreads } from "../opencodeNativeThreads.js";
 
 /**
  * opencode owns its own CLI, storage and model turns. RabiRoute only publishes
@@ -13,9 +14,11 @@ export function createManager(
   descriptor: AgentManagerDescriptor,
   _signal: AbortSignal
 ): AgentOwnedManager {
+  const threads = createOpencodeNativeThreads();
   return {
     operations: {
       ...commonManagerOperations(options, descriptor, _signal),
+      ...threads,
       'skills.sync': payload => installSkills(options.host.packageRoot, Array.isArray(payload?.names) ? payload.names : undefined),
       'skills.inspect': () => inspectSkills(options.host.packageRoot)
     },

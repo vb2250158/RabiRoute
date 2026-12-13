@@ -6,6 +6,9 @@
     { "id": "skills", "label": "Skills" }
   ],
   "agentServices": {
+    "listSessions": true,
+    "readMessageHistory": true,
+    "viewSubagents": true,
     "usageStatistics": true
   },
   "manifest": {
