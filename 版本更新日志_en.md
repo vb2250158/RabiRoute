@@ -6,6 +6,11 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## 0.15.225 - 2026-12-13
+
+- Message batches show the original receipt time and its time zone. QQ history uses the shared chat time format.
+- Update node enrollment navigation and remove the obsolete message-history timer exception from the architecture check.
+
 ## 0.15.224 - 2026-12-13
 
 - Add regression coverage for Web asset caching, compression fallback, and message-history event isolation. Update the Message Services and Codex Desktop guides.

@@ -48,7 +48,7 @@ Rabi Agent 是远端电脑客户端。Windows 提供托盘和状态窗口，macO
 
 Codex Desktop IPC 自动按显式 `CODEX_DESKTOP_IPC_PATH`、`$CODEX_HOME/ipc/ipc.sock`（未配置时为 `~/.codex/ipc/ipc.sock`）、旧版临时目录中的 `codex-ipc/ipc-<uid>.sock` 顺序连接。保留旧路径以兼容尚未迁移的 Desktop；以后移除旧版 Desktop 支持时一并删除。连接失败不修改环境、不创建 socket 别名，也不启动或重启 Desktop。
 
-接入弹窗先选择 **Mac（macOS）**，再复制对应提示词；Windows 和 Linux 使用各自的选项。安装时不再关联当前智能体，不设置默认任务。Mac 使用与 CPU 架构匹配的 Node.js 22.13+，安装在 `~/Library/Application Support/RabiAgent`，由当前用户 LaunchAgent 启动；没有 Windows 托盘。
+接入弹窗先选择 **Mac（macOS）**，再复制对应提示词；Windows 和 Linux 使用各自的选项。安装时无需关联当前 Agent，不设置默认任务。Mac 使用与 CPU 架构匹配的 Node.js 22.13+，安装在 `~/Library/Application Support/RabiAgent`，由当前用户 LaunchAgent 启动；没有 Windows 托盘。
 
 连接器 0.2.4 增加 Zsh/Bash/sh 交互终端，列表仅返回该电脑实际存在的 shell。安装使用 `npm install --omit=dev --include=optional`；终端依赖固定版本 node-pty，原生编译可能需要 Xcode Command Line Tools。文件互传和明确类型/会话 ID 的 Agent 投递复用通用接口。窗口列表、截图及 CMD/PowerShell 当前仍是 Windows 能力。
 
@@ -62,7 +62,7 @@ Mac 原生终端与 Desktop IPC 仍需在线真机验收。`401 LAN_AGENT_CREDEN
 
 ## 远端终端（0.2.2，实验实现）
 
-在主机 WebGUI 的 **RabiLink → 远端智能体** 展开在线电脑，点击 **远端终端**。Windows 默认支持 **CMD** 和 **PowerShell**，无需额外功能开关。
+在主机 WebGUI 的 **互联设置 → 节点管理** 展开在线电脑，点击 **远端终端**。Windows 默认支持 **CMD** 和 **PowerShell**，无需额外功能开关。
 
 1. 选择终端类型，可填写远端已有的绝对工作目录，点击 **新增终端**。
 2. 在终端中直接输入，支持中文、粘贴、Ctrl+C 和窗口尺寸变化；目录和环境在同一会话中保留。
@@ -117,9 +117,9 @@ Windows 为每个实例显示一个托盘图标。悬停可核对主机，暂停
 
 ## 首次接入
 
-1. 在主机 WebGUI 的 **远端 Agent** 页面选择目标系统，再复制接入提示词。只安装电脑客户端，需要 Node.js 22.13+，不要求 Codex/DSH 已启动；安装工具不绑定自己的当前任务。
+1. 在主机 WebGUI 的 **互联设置 → 节点管理** 选择目标系统，再复制接入提示词。只安装电脑客户端，需要 Node.js 22.13+，不要求 Codex/DSH 已启动；安装工具不绑定自己的当前任务。
 2. 提示词使用默认 30 分钟有效的一次性票据下载已签名程序，并由 `--bootstrap` 兑换独立 `nodeCredential`。凭据存入当前用户私有配置；Manager 只保存密钥 hash 与授权，登录启动项不含凭据。票据不是共享 WebGUI Token，成功兑换后不可重用。
-3. 连接器自动核对原节点身份；`/api/lan-agent/self` 仅供诊断，`connected=false` 不等于凭据失效，不要求 Agent 手动核验或重绑。新接入的 **是否启用Agent** 默认勾选，启用后按本机 Agent 的方式使用，无需另开 API 或 skills 授权。需要消息投递时，在路由的消息适配器选择 **远端Agent(<IP地址>)** 中的准确 Agent 并保存。
+3. 连接器自动核对原节点身份；`/api/lan-agent/self` 仅供诊断，`connected=false` 不等于凭据失效，不要求 Agent 手动核验或重绑。新接入的节点默认启用，启用后按本机 Agent 的方式使用，无需另开 API 或 skills 授权。需要消息投递时，打开「角色配置 → 消息连接器」，点击「添加 Agent」，选择远端电脑和目标 Agent，绑定会话后保存。
 
 首次只安装客户端时，不设置 `RABI_AGENT_TYPE`、Codex 任务或 DSH 会话变量；`--bootstrap` 保存 `agents: []`，正常启动、登录自启和重连均不要求 Agent 任务。已有配置保留原 Agent 与节点身份。后续调用无需登记 Agent；普通已鉴权 Agent 可通过相同接口读取计划、记忆与 Skill，不以主控身份为条件。
 

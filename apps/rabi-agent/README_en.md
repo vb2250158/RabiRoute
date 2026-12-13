@@ -62,7 +62,7 @@ Native Mac terminals and Desktop IPC still require online-device acceptance. `40
 
 ## Remote terminals (0.2.2, experimental)
 
-In the host WebGUI, expand an online computer under **RabiLink → Remote Agents** and choose **Remote terminal**. Windows supports **CMD** and **PowerShell** by default, without another feature switch.
+In the host WebGUI, expand an online computer under **Connectivity Settings → Node management** and choose **Remote terminal**. Windows supports **CMD** and **PowerShell** by default, without another feature switch.
 
 1. Choose a shell, optionally enter an existing absolute directory on the remote computer, and create a terminal.
 2. Type directly into the terminal. Chinese text, paste, Ctrl+C and resizing are supported; directory and environment persist within the session.
@@ -117,9 +117,9 @@ Default tools cover knowledge search, plan lists/details/status catalogs, memory
 
 ## First connection
 
-1. Choose the target operating system under **Remote Agent** in the host WebGUI, then copy its setup prompt. Install only the computer client with Node.js 22.13+; no running Codex/DSH host or binding to the installing Agent's current task is required.
+1. Choose the target operating system under **Connectivity Settings → Node management** in the host WebGUI, then copy its setup prompt. Install only the computer client with Node.js 22.13+; no running Codex/DSH host or binding to the installing Agent's current task is required.
 2. The prompt uses a single-use ticket, valid for 30 minutes by default, to download the signed connector. `--bootstrap` exchanges it for an independent `nodeCredential`. The credential stays in current-user private configuration; Manager stores only the secret hash and grants. Login startup entries contain no credentials. The ticket is not a shared WebGUI Token and cannot be reused after a successful exchange.
-3. The connector automatically verifies the enrolled node identity. `/api/lan-agent/self` is diagnostic only; `connected=false` does not invalidate credentials or require manual verification or rebinding. **Enable Agent** (Chinese label: **是否启用Agent**) is checked by default for new enrollments. Enabled remote Agents are used in the same way as local Agents, without a separate API or skills grant. For message delivery, select the exact Agent under **RemoteAgent(<IP address>)** in the Route's message adapter and save.
+3. The connector automatically verifies the enrolled node identity. `/api/lan-agent/self` is diagnostic only; `connected=false` does not invalidate credentials or require manual verification or rebinding. Newly connected nodes are enabled by default. Enabled remote Agents are used in the same way as local Agents, without a separate API or skills grant. For message delivery, open **Role settings → Message connectors**, choose **Add Agent**, select the remote computer and Agent, then bind the session and save.
 
 For a first computer-only installation, omit `RABI_AGENT_TYPE`, Codex task and DSH session variables. `--bootstrap` saves `agents: []`; normal startup, login startup and reconnection require no Agent task. Existing configurations retain their original Agent and node identities. Later calls need no Agent registration; ordinary authenticated Agents use the same plan, memory and skill APIs without a controlling-Agent role.
 
