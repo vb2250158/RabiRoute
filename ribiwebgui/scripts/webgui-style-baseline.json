@@ -116,6 +116,15 @@
       900
     ]
   },
+  "ribiwebgui/src/messageEndpoints/MessageEndpointPicker.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      540,
+      760
+    ]
+  },
   "ribiwebgui/src/pages/LanAgentsPage.vue": {
     "colors": 0,
     "durations": 0,
@@ -211,6 +220,14 @@
       720
     ]
   },
+  "src/plugins/io.rabiroute.manager.core/web/components/SelectionSpeechSettings.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      760
+    ]
+  },
   "src/plugins/io.rabiroute.manager.core/web/computer/AndroidAdbPanel.vue": {
     "colors": 0,
     "durations": 0,
@@ -298,10 +315,10 @@
   },
   "src/plugins/io.rabiroute.manager.core/web/pages/SettingsPage.vue": {
     "colors": 0,
-    "durations": 0,
+    "durations": 1,
     "important": 0,
     "breakpoints": [
-      600
+      860
     ]
   },
   "src/plugins/io.rabiroute.manager.desktop/web/components/renderers/DesktopSettingsRenderer.vue": {
@@ -372,6 +389,14 @@
       620,
       900,
       1250
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.persona/web/components/AgentEndDirectory.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      430
     ]
   },
   "src/plugins/io.rabiroute.manager.persona/web/components/AutomationDeviceAgentPicker.vue": {
@@ -635,13 +660,7 @@
     ]
   },
   "src/plugins/io.rabiroute.manager.video/web/pages/WorkbenchAgentChat.vue": {
-    "colors": 12,
-    "durations": 0,
-    "important": 0,
-    "breakpoints": []
-  },
-  "src/plugins/io.rabiroute.manager.video/web/pages/WorkbenchAudioPreview.vue": {
-    "colors": 0,
+    "colors": 1,
     "durations": 0,
     "important": 0,
     "breakpoints": []
@@ -654,15 +673,9 @@
       650
     ]
   },
-  "src/plugins/io.rabiroute.manager.video/web/pages/WorkbenchNodeFields.vue": {
-    "colors": 5,
-    "durations": 0,
-    "important": 0,
-    "breakpoints": []
-  },
   "src/plugins/io.rabiroute.manager.video/web/pages/WorkbenchPanel.vue": {
-    "colors": 13,
-    "durations": 1,
+    "colors": 0,
+    "durations": 0,
     "important": 0,
     "breakpoints": [
       600,
@@ -670,7 +683,7 @@
     ]
   },
   "src/plugins/io.rabiroute.manager.video/web/pages/WorkbenchRunPanel.vue": {
-    "colors": 48,
+    "colors": 0,
     "durations": 0,
     "important": 0,
     "breakpoints": [
