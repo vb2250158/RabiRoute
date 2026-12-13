@@ -46,7 +46,7 @@
     {
       "id": "manager:speech",
       "package": "io.rabiroute.manager.speech",
-      "version": "0.1.22",
+      "version": "0.1.21",
       "enabled": true,
       "config": {},
       "grants": []
@@ -54,7 +54,7 @@
     {
       "id": "manager:performance",
       "package": "io.rabiroute.manager.performance",
-      "version": "0.1.13",
+      "version": "0.1.12",
       "enabled": true,
       "config": {},
       "grants": []
@@ -154,7 +154,7 @@
     {
       "id": "manager:message-adapter-control",
       "package": "io.rabiroute.manager.message-adapter-control",
-      "version": "0.1.44",
+      "version": "0.1.43",
       "enabled": true,
       "config": {},
       "grants": []
@@ -194,7 +194,7 @@
     {
       "id": "manager:diagnostics",
       "package": "io.rabiroute.manager.diagnostics",
-      "version": "0.1.25",
+      "version": "0.1.24",
       "enabled": true,
       "config": {},
       "grants": []
@@ -202,7 +202,7 @@
     {
       "id": "manager:agent-usage",
       "package": "io.rabiroute.manager.agent-usage",
-      "version": "0.1.8",
+      "version": "0.1.7",
       "enabled": true,
       "config": {},
       "grants": []
@@ -210,7 +210,7 @@
     {
       "id": "manager:desktop",
       "package": "io.rabiroute.manager.desktop",
-      "version": "0.1.10",
+      "version": "0.1.9",
       "enabled": true,
       "config": {},
       "grants": []
@@ -237,7 +237,7 @@
     {
       "id": "manager:xiaomi-home",
       "package": "io.rabiroute.manager.xiaomi-home",
-      "version": "0.1.20",
+      "version": "0.1.19",
       "enabled": true,
       "config": {
         "baseUrl": "http://127.0.0.1:8123",

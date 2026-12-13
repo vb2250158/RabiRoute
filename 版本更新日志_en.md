@@ -6,11 +6,14 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## 0.15.229 - 2026-12-13
+
+- Align seven Desktop profile pins with the plugin versions supplied by the source tree so the Windows package can build. The NapCat account pool remains on 0.1.41.
+
 ## 0.15.228 - 2026-12-13
 
 - NapCat (`io.rabiroute.endpoint.napcat` 0.1.41) moves QQ accounts into a Manager-wide pool at `data/endpoints/napcat/instances.json`. Each account keeps its OneBot/WebUI origins, credentials, launcher, working directory and bound QQ in one authoritative place, so it can sign in before any Route binds it, independent of endpoint bindings and personas. Accounts still written inside a Route are adopted during startup without overwriting entries already edited in the pool.
 - Routes keep a full mirror of each account plus the fields they own (enable, auto-login, WS port), so process records, port recovery and older readers never depend on the pool; reads resolve through the pool, one edited account applies to every Route that binds it, and a signed-in account is never rewritten. A new read-only `GET /api/message/napcat-pool` lists pooled accounts without credentials, and the endpoint card shows that summary.
-- The Desktop profile selects the current versions of Voice, Performance, Message Connectors, Diagnostics, Usage, Desktop and Xiaomi Home so package versions agree during the build.
 
 ## 0.15.227 - 2026-12-13
 
