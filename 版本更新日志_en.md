@@ -8,6 +8,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.225 - 2026-12-13
 
+- Update the Japanese overview, documentation indexes, and guides for Web caching, device maps, glasses recording, and iOS delivery receipts.
 - Message batches show the original receipt time and its time zone. QQ history uses the shared chat time format.
 - Update node enrollment navigation and remove the obsolete message-history timer exception from the architecture check.
 

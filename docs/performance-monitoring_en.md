@@ -29,6 +29,16 @@ Performance monitoring shows the last charts and summary for the selected time r
 
 In Model Services, the Antigravity CLI catalog shows its cached models first. Existing rows remain available during refresh and after a temporary failure. If access is revoked, the browser discards that catalog preview.
 
+Model services save display catalogs by source. Reopening the browser or returning to a computer shows the saved catalog first. Remote CLI and Antigravity results render as each arrives, so slower sources leave existing rows available. Node management shows the last known instance and agent names first. Connection state and configuration controls appear with the live directory. On the Plugins page, installed rows update as soon as the installed catalog arrives, while the package catalog loads independently.
+
+Page entry, manual refresh, and applicable change events trigger reads. Temporary failures preserve the corresponding catalog. Access denial or a missing resource clears that source's preview. Browser previews have size and retention limits. Access-token sessions keep read previews in the current tab session.
+
+Remote desktop stops frame requests and video reception when its tab is hidden. On return, the last image stays visible while the browser checks the session and requests a current frame. Input resumes once an active session has a current frame. Control status follows change events from the target computer. Reconnect if the browser connection lease expires.
+
+Remote desktop samples frame rate, bitrate, and link statistics when a video frame is presented, at most once per second. Sampling stops when presentation stops.
+
+The Manager that owns an Android display bridge emits changes for its display activity, observations, and closure. The browser refreshes the original bridge and display. Observation expiry triggers a single update at its deadline.
+
 ## Capture a CPU profile on demand
 
 Run `node scripts/resolve-manager.mjs` to discover the current Manager and verify the returned instance with `/meta`, then use its existing connection.
