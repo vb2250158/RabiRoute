@@ -2,7 +2,9 @@
 import {computed,nextTick,onBeforeUnmount,onMounted,ref,watch} from "vue";
 import {browserUuid} from "../../../../../ribiwebgui/src/browserUuid";
 import {managerEventSource,managerResourceUrl} from "../../../../../ribiwebgui/src/managerApi";
-import {mergePage, type CanvasVariable, type TextPreview, type WorkbenchInstance, type WorkbenchRunActivity} from "./workbenchEditor";
+import {previewAccessDenied} from "../../../../../ribiwebgui/src/readPreviewCache";
+import {LIST_LIMIT, mergePage, type CanvasVariable, type TextPreview, type WorkbenchInstance, type WorkbenchRunActivity} from "./workbenchEditor";
+import {readWorkbenchPreview, writeWorkbenchPreview} from "./workbenchReadPreviews";
 import {graphDiff, runThreadBindings, verifyArtifactHashes} from "./workbenchRunRecord";
 import WorkbenchInstanceRows from "./WorkbenchInstanceRows.vue";
 import WorkbenchRunOutputs from "./WorkbenchRunOutputs.vue";
@@ -65,7 +67,12 @@ async function revealFirstError() {
   if (failed) box.scrollTop = Math.max(0, failed.offsetTop - box.offsetTop - 12);
 }
 watch([() => entries.value.length, logFilter], revealFirstError, { flush: "post" });
-const history=ref<{id:string;state:string;createdAt:string;canvasRevision:number;independentDate?:string}[]>([]),historyCursor=ref<string|null>(null);
+type HistoryRun = { id: string; state: string; createdAt: string; canvasRevision: number; independentDate?: string };
+const history = ref<HistoryRun[]>([]);
+const historyCursor = ref<string | null>(null);
+const historyOpen = ref(false), historyPreview = ref(false), historyLoading = ref(false), historyError = ref("");
+const historyKey = () => ["workbench", "run-history", props.projectId, props.canvasId];
+let historyExpanded = false, historyRefreshPending = false;
 const logsLoading=ref(false),logsAtEnd=ref(false),runStateLabel=computed(()=>run.value?(props.runStates?.[run.value.state]?.label||run.value.state):"");
 const nodeAttempt = computed(() => props.nodeId ? run.value?.attempts[props.nodeId] : undefined);
 const failedNodeStates = new Set(["failed","blocked","interrupted"]);
@@ -142,10 +149,11 @@ async function publishResult(){
 }
 const editionKey='workbench-trigger:'+props.projectId+':'+props.canvasId;
 const editionRequest=ref<EditionRequest>();
-let after=0,events:EventSource|undefined,disposed=false,epoch=0,historyEpoch=0,actionEpoch=0;
+let after=0,events:EventSource|undefined,disposed=false,epoch=0,actionEpoch=0;
 let refreshFlight:Promise<void>|undefined,refreshKey="",controller:AbortController|undefined;
 let refreshAgain = false;
-let historyFlight:{key:string;promise:Promise<void>}|undefined;
+let pendingReceiptEventId: string | undefined;
+let historyFlight: { controller: AbortController; promise: Promise<void> } | undefined;
 const belongs=(result:Run)=>{if(result.projectId!==props.projectId||result.canvasId!==props.canvasId)throw new Error("运行不属于当前画布。");return result;};
 class ApiError extends Error { constructor(message:string,readonly status:number){super(message);} }
 async function api<T>(url:string,method="GET",body?:unknown,signal?:AbortSignal):Promise<T>{const response=await fetch(url,{method,headers:{"content-type":"application/json"},signal:signal ?? (method==="GET" ? AbortSignal.timeout(10000) : undefined),...(body===undefined?{}:{body:JSON.stringify(body)})});const result=await response.json();if(!response.ok)throw new ApiError(result.message||"运行请求失败。",response.status);return result;}
@@ -160,7 +168,14 @@ async function action(fn:()=>Promise<unknown>, notify=true) {
       error.value=cause instanceof Error?cause.message:String(cause);
       if(props.nodeId && notify) emit("runError", error.value);
     }
-  } finally { if(!disposed&&token===actionEpoch)busy.value=false; }
+  } finally {
+    if (!disposed && token === actionEpoch) {
+      busy.value = false;
+      const receiptEventId = pendingReceiptEventId;
+      pendingReceiptEventId = undefined;
+      if (receiptEventId && request.value?.id === receiptEventId) refreshInBackground();
+    }
+  }
 }
 function invalidate(){epoch++;controller?.abort();refreshAgain=false;refreshFlight=undefined;refreshKey="";logsLoading.value=false;}
 function clearLogs(){entries.value=[];after=0;logsAtEnd.value=false;}
@@ -249,10 +264,89 @@ watch([request, busy], ([original, active], _, onCleanup) => {
   onCleanup(() => { cancelled = true; clearTimeout(timer); });
 });
 async function restartLogs(){invalidate();clearLogs();await refresh();}
-async function loadHistory(next=false){
-  const cursor=next?historyCursor.value:null,key=cursor||"first";if(next&&!cursor)return;if(historyFlight?.key===key)return historyFlight.promise;
-  const token=++historyEpoch,query=new URLSearchParams({limit:'20'});if(cursor)query.set('cursor',cursor);
-  const flight=(async()=>{const result=await api<{runs:typeof history.value;nextCursor:string|null}>(`/api/workbench/v2/projects/${props.projectId}/canvases/${props.canvasId}/runs?${query}`);if(disposed||token!==historyEpoch)return;history.value=next?mergePage(history.value,result.runs).rows:result.runs;historyCursor.value=result.nextCursor;})();historyFlight={key,promise:flight};try{await flight;}finally{if(token===historyEpoch)historyFlight=undefined;}
+function historySummaries(rows: readonly HistoryRun[]) {
+  return rows.filter(row => row && typeof row.id === "string" && typeof row.state === "string" &&
+    typeof row.createdAt === "string" && Number.isSafeInteger(row.canvasRevision))
+    .map(({id, state, createdAt, canvasRevision, independentDate}) => ({id, state, createdAt, canvasRevision,
+      ...(typeof independentDate === "string" ? {independentDate} : {})}));
+}
+function stopHistoryRead() {
+  historyFlight?.controller.abort();
+  historyFlight = undefined;
+  historyRefreshPending = false;
+  historyLoading.value = false;
+}
+function toggleHistory(event: Event) {
+  historyOpen.value = (event.currentTarget as HTMLDetailsElement).open;
+  if (!historyOpen.value) { stopHistoryRead(); return; }
+  void loadHistory();
+}
+watch([() => props.projectId, () => props.canvasId, () => props.nodeId], ([,,node]) => {
+  stopHistoryRead();
+  history.value = [];
+  historyCursor.value = null;
+  historyPreview.value = historyExpanded = false;
+  historyError.value = "";
+  if (node) historyOpen.value = false;
+  if (historyOpen.value) void loadHistory();
+}, {flush: "sync"});
+function refreshHistory() {
+  if (!historyOpen.value || disposed) return;
+  if (historyFlight) { historyRefreshPending = true; return; }
+  void loadHistory();
+}
+function ownsHistoryRead(controller: AbortController) { return historyFlight?.controller === controller; }
+async function loadHistory(next = false) {
+  if (!historyOpen.value || disposed || (next && !historyCursor.value)) return;
+  if (historyFlight) return historyFlight.promise;
+  const key = historyKey();
+  if (!next && !history.value.length) {
+    const preview = readWorkbenchPreview<HistoryRun[]>(key);
+    history.value = Array.isArray(preview) ? historySummaries(preview) : [];
+    historyPreview.value = history.value.length > 0;
+  }
+  const query = new URLSearchParams({limit: "20"});
+  if (next && historyCursor.value) query.set("cursor", historyCursor.value);
+  const controller = new AbortController();
+  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]);
+  historyLoading.value = true;
+  historyError.value = "";
+  const promise = (async () => {
+    try {
+      const result = await api<{runs:HistoryRun[];nextCursor:string|null}>(`/api/workbench/v2/projects/${encodeURIComponent(props.projectId)}/canvases/${encodeURIComponent(props.canvasId)}/runs?${query}`, "GET", undefined, signal);
+      if (signal.aborted || !ownsHistoryRead(controller)) return;
+      const previous = historyPreview.value ? [] : history.value;
+      if (next) history.value = mergePage(previous, result.runs).rows;
+      else if (historyExpanded) {
+        const firstPage = new Set(result.runs.map(row => row.id));
+        history.value = [...result.runs, ...previous.filter(row => !firstPage.has(row.id))].slice(0, LIST_LIMIT);
+      } else history.value = result.runs;
+      if (!historyExpanded || next) historyCursor.value = result.nextCursor;
+      if (next) historyExpanded = true;
+      historyPreview.value = false;
+      if (!next) writeWorkbenchPreview(key, historySummaries(result.runs));
+    } catch (cause) {
+      if (controller.signal.aborted || !ownsHistoryRead(controller)) return;
+      if (cause instanceof ApiError && previewAccessDenied(cause.status)) {
+        history.value = [];
+        historyCursor.value = null;
+        historyPreview.value = historyExpanded = false;
+        historyRefreshPending = false;
+        writeWorkbenchPreview(key, undefined);
+      }
+      historyError.value = cause instanceof Error ? cause.message : "运行历史读取失败。";
+    } finally {
+      if (ownsHistoryRead(controller)) {
+        historyFlight = undefined;
+        historyLoading.value = false;
+        const refresh = historyRefreshPending;
+        historyRefreshPending = false;
+        if (refresh) refreshHistory();
+      }
+    }
+  })();
+  historyFlight = {controller, promise};
+  return promise;
 }
 async function openRun(id:string){if(request.value)throw new Error('请先核对未决运行请求。');invalidate();const token=epoch,result=await api<Run>(`/api/workbench/v2/runs/${id}`);if(disposed||token!==epoch)return;run.value=belongs(result);clearLogs();rememberRun(result);await refresh();}
 async function start(resume=false, independent=false){
@@ -337,7 +431,6 @@ async function refreshPrevious(id:string){
 }
 onMounted(()=>{
   try{const pending=sessionStorage.getItem(pendingKey);if(pending){const parsed=JSON.parse(pending);if(typeof parsed.id==="string"&&Number.isSafeInteger(parsed.revision))request.value=parsed;}const pendingEdition=sessionStorage.getItem(editionKey);if(pendingEdition){const parsed=JSON.parse(pendingEdition);if(typeof parsed.id==="string"&&typeof parsed.date==="string")editionRequest.value=parsed;}}catch{}
-  if (!props.nodeId) void loadHistory().catch(cause => { if (!disposed) error.value = String(cause); });
   void action(async()=>{
     if(disposed)return;
     const id=request.value?.id||(!props.nodeId && new URL(location.href).searchParams.get('run'))||sessionStorage.getItem(lastRunKey);
@@ -354,14 +447,22 @@ onMounted(()=>{
     try {
       const payload = JSON.parse((event as MessageEvent).data);
       const value = payload.data?.instanceId ? payload.data : payload;
-      if (value.name === "workbench.changed" && value.data?.runId === (run.value?.id || (!busy.value ? request.value?.id : undefined))) refreshInBackground(true);
+      const changed = value.data;
+      if (value.name !== "workbench.changed" || changed?.projectId !== props.projectId || changed.canvasId !== props.canvasId) return;
+      if (historyOpen.value && (!value.instanceId || value.instanceId === "manager:video") &&
+          (historyPreview.value || !history.value.some(row => row.id === changed.runId && row.state === changed.state))) refreshHistory();
+      const id = request.value?.id ?? run.value?.id;
+      if (!id || changed.runId !== id) return;
+      if (busy.value && request.value?.id === id) pendingReceiptEventId = id;
+      else refreshInBackground(true);
     } catch { error.value = "运行事件读取失败，请查询原运行。"; }
   });
   events.onopen = () => {
     if ((request.value && !busy.value) || (run.value && !terminal.has(run.value.state))) refreshInBackground();
+    refreshHistory();
   };
 });
-onBeforeUnmount(()=>{disposed=true;epoch++;historyEpoch++;actionEpoch++;controller?.abort();events?.close();});
+onBeforeUnmount(()=>{disposed=true;epoch++;stopHistoryRead();actionEpoch++;controller?.abort();events?.close();});
 </script>
 <template>
   <section v-if="nodeId" class="node-run-controls">
@@ -451,7 +552,13 @@ onBeforeUnmount(()=>{disposed=true;epoch++;historyEpoch++;actionEpoch++;controll
         <ul><li v-for="row in artifactAudit.checks.filter(c=>c.state!=='ok')" :key="row.path"><b>{{ row.state }}</b><span>{{ row.path }}</span></li></ul>
       </div>
     </details>
-    <details class="run-history"><summary @click="action(()=>loadHistory())">运行历史</summary><div v-for="row in history" :key="row.id"><button :disabled="busy||!!request" @click="action(()=>openRun(row.id))"><span>{{new Date(row.createdAt).toLocaleString()}}</span><strong>{{row.independentDate ? '独立运行 · ' : ''}}{{runStates?.[row.state]?.label||row.state}}</strong><small>画布修订 {{row.canvasRevision}}</small></button></div><v-btn v-if="historyCursor" :disabled="busy" size="small" @click="action(()=>loadHistory(true))">下一页</v-btn></details>
+    <details class="run-history" @toggle="toggleHistory">
+      <summary>运行历史</summary>
+      <div v-for="row in history" :key="row.id"><button :disabled="historyPreview || busy || !!request" @click="action(()=>openRun(row.id))"><span>{{new Date(row.createdAt).toLocaleString()}}</span><strong>{{row.independentDate ? '独立运行 · ' : ''}}{{runStates?.[row.state]?.label||row.state}}</strong><small>画布修订 {{row.canvasRevision}}</small></button></div>
+      <p v-if="historyLoading && !history.length" role="status">正在读取运行历史…</p>
+      <p v-if="historyError" role="status">{{ historyError }} <v-btn :disabled="historyLoading" size="small" @click="loadHistory()">重试</v-btn></p>
+      <v-btn v-if="historyCursor" :disabled="historyLoading" size="small" @click="loadHistory(true)">下一页</v-btn>
+    </details>
   </section>
 </template>
 <style scoped>

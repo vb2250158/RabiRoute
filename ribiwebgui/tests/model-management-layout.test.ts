@@ -104,4 +104,8 @@ test("call history has a deep link and loads separately from the catalog", () =>
   assert.match(source, /<ModelCallHistory v-if="callsOpen" id="model-calls-panel" role="tabpanel"/);
   assert.match(source, /const remoteKind = computed\(\(\) => \{\s*if \(!deviceId\.value \|\| settings\.value \|\| apiManagement\.value \|\| callsOpen\.value\) return ""/);
   assert.match(source, /return capability\.value === "llm" && addOpen\.value \? "llm" : ""/);
+  const watchStart = source.indexOf("watch([deviceId, remoteKind,");
+  const skipCatalog = source.indexOf("if (!kind) return;", watchStart);
+  const fetchCatalog = source.indexOf("await readPeerModelCatalogScope(device, signal)", watchStart);
+  assert.ok(watchStart >= 0 && skipCatalog > watchStart && fetchCatalog > skipCatalog);
 });

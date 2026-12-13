@@ -6,28 +6,17 @@
 
 # RabiRoute ドキュメント
 
-[コントローラおよびリモート コンピュータ クライアント](remote-computer-client_en.md):端末、ファイル転送、ウィンドウクエリおよびスクリーンショットを使用して、ホストから複数のコンピュータを操作する。
-
-[接続と API アクセス](connection-access_en.md):一度認証し、提供された API を使用します。
-
-このディレクトリには、現在のガイド、実験的統合、設計、研究、および過去の引き継ぎが含まれる。ファイルの存在は、その機能が完全であることを意味するものではありません。依存する前にステータスを確認してください。
-
 ## ここから始めましょう
 
-- [デスクトップペットコンパニオンモード](companion-mode_en.md) — **実験的**。ペットのコンテキスト メニューから開始して、適応、見守る、遊ぶ、仕事、または静かな仲間を選択します。
+| 目的 | 入口 |
+| --- | --- |
+| 初めて使う | [インストールと起動](getting-started_ja.md) · [初回配信](user-guide/first-route_ja.md) |
+| 日常操作とトラブル対応 | [ユーザーガイド](user-guide/README_ja.md) · [画面とステータス](user-guide/interface-and-status_ja.md) · [ログと診断](user-guide/operations-and-troubleshooting_ja.md) |
+| 接続と履歴 | [メッセージサービスと QQ の履歴](user-guide/message-services_ja.md) · [Agent とセッション](user-guide/agents-and-sessions_ja.md) |
+| 端末の操作と設定 | [PC の操作](user-guide/computer-control_ja.md) · [スマートホーム](user-guide/home-devices_ja.md) · [テーマ](user-guide/interface-theme_ja.md) |
+| 開発・保守 | [API リファレンス（英語）](api-reference_en.md) · [ソース構成（英語）](project-function-map_en.md) · [ホストとプラグイン（英語）](host-plugin-boundaries_en.md) |
 
-- [デバイスを検査し、アクションをテストする](user-guide/home-devices_ja.md) −デバイスカード、機能および状態を検査し、次にアドバタイズされたアクションをテストする。
-- [ワークスペースプランのクエリ](workspace-plan-query_en.md) -ホストセッションおよびワークスペースを範囲とするページ分割された検索。
-
-- [ペルソナの終日録画](persona-all-day-recording_en.md) — **新しい実装**。コンピュータと選択した電話イベントを日付ごとに確認し、明示的なキャプチャ ソース、一時停止状態、カバレッジ ギャップを確認します。
-
-- [RibiWebGUI ユーザーガイド](user-guide/README_ja.md) — **現在のガイド**。初めて使用するときにここから開始して、実際の配信を完了し、ステータスを読み取り、ルールを変更し、一般的な障害から回復します。
-- [はじめに](getting-started_ja.md) — **現在のガイド**。 RabiRoute をインストールし、Manager を起動し、コンソールが開くことを確認します。
-- [インターフェースとステータス](user-guide/interface-and-status_ja.md) — **現在のガイド**。現在のルート、マネージャー接続、保存されていない変更、実行時の状態、設定ページのスクリーンショット、選択されたテキスト メニュー、ログインの起動を理解します。
-- [インターフェーステーマ](user-guide/interface-theme_ja.md) — **現在のガイド**。 WebGUI と Windows トレイの共有のライト、ダーク、フォローシステム、および境界付きカスタム テーマ。
-- [ランタイム、ログ、トラブルシューティング](user-guide/operations-and-troubleshooting_ja.md) — **現在のガイド**。メッセージが到着しない場合は、診断の概要から始めて、破損箇所を特定します。
-- [安全性、応答、およびデータ](user-guide/safety-and-data_ja.md) — **現在のガイド**。外部からの返信や診断の共有を有効にする前に、権限とプライバシーを確​​認してください。
-- [現在の能力と成熟度](current-capabilities_ja.md) — **現在の事実**。何が検証済みで、実際のアカウント、ネットワーク、またはデバイスの受け入れ実行がまだ必要なものを確認してください。
+各機能の検証範囲は[対応状況](current-capabilities_ja.md)を参照してください。
 
 ## ローカルでのインストール、構成、およびリカバリ
 

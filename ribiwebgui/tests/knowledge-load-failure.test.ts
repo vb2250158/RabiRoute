@@ -13,7 +13,7 @@ test("failed first page cannot show successful empty state or start background r
   assert.match(page, /v-if="planListReady && !planError && !planPageError && !loading/);
   assert.match(page, /knowledgeListWarning \? 'warning' : 'success'/);
   assert.doesNotMatch(page, /class="knowledge-metrics"/);
-  assert.match(page, /<v-tab value="plans"[^>]*>[\s\S]*?knowledgeCountsReady \|\| planListReady \? planPageCounts.plans : '—'/);
+  assert.match(page, /<v-tab\b[^>]*\bvalue="plans"[^>]*>[^\n]*knowledgeCountsReady \|\| planListReady \? planPageCounts\.plans : '—'/);
   const pageGuard = page.slice(page.indexOf("function canLoadMorePlans"), page.indexOf("async function loadMorePlans"));
   assert.match(pageGuard, /planListReady\.value[\s\S]*?!planEventRefresh\.running[\s\S]*?!planError\.value && !planPageError\.value/);
   assert.match(page, /async function loadMorePlans[^\n]*\{\s*if \(!canLoadMorePlans\(\)\) return;/);

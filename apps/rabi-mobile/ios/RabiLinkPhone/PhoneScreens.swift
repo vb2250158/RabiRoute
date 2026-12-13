@@ -99,7 +99,7 @@ struct PhoneHomeScreen: View {
         }
     }
 
-    private var conversations: [PhoneConversation] { PhoneConversation.group(model.inbox) }
+    private var conversations: [PhoneConversation] { model.workspaceConversations }
 
     private var workspaceState: [String: Any] {
         [
@@ -107,10 +107,10 @@ struct PhoneHomeScreen: View {
             "scrollY": scrollY,
             "palette": PhoneTheme.webPalette(for: colorScheme),
             "status": [
-                "title": model.inboxError ?? (model.catalogLoading ? "正在更新会话" : "暂无会话"),
+                "title": model.inboxError ?? (model.inboxLoading ? "正在恢复本机消息" : model.catalogLoading ? "正在更新会话" : "暂无会话"),
                 "detail": model.status,
-                "action": model.connected ? "reload" : "settings",
-                "actionLabel": model.connected ? "重新加载" : "打开设置",
+                "action": model.canRetryInboxRestore ? "reloadLocalInbox" : model.connected ? "reload" : "settings",
+                "actionLabel": model.canRetryInboxRestore ? "重新读取本机消息" : model.connected ? "重新加载" : "打开设置",
             ],
             "shortcuts": [
                 ["action": "settings", "label": model.status],
@@ -126,7 +126,7 @@ struct PhoneHomeScreen: View {
                 return [
                     "id": workspaceId, "title": conversation.title, "source": conversation.computer,
                     "preview": conversation.preview, "pinned": model.inbox.pinned.contains(workspaceId),
-                    "unread": conversation.messages.filter { ($0.createdAt ?? 0) > model.inbox.readTimes[workspaceId, default: 0] }.count,
+                    "unread": conversation.unreadCount(after: model.inbox.readTimes[workspaceId, default: 0]),
                     "actions": true, "time": conversation.latestTime,
                 ]
             },
@@ -144,7 +144,10 @@ struct PhoneHomeScreen: View {
             if let value = event["id"] as? String {
                 menuConversation = conversations.first(where: { $0.id.workspaceId == value })?.id
             }
-        case "reload": model.reloadCatalogs()
+        case "reload":
+            model.reloadCatalogs()
+            model.refreshOutgoingReceipts()
+        case "reloadLocalInbox": model.retryInboxRestore()
         case "settings": path.append(.connection)
         case "appearance": path.append(.appearance)
         case "location": path.append(.location)
@@ -275,8 +278,8 @@ struct PhoneHomeScreen: View {
     }
 }
 
-private struct PhoneConversation: Identifiable {
-    struct ID: Hashable {
+struct PhoneConversation: Identifiable, Sendable {
+    struct ID: Hashable, Sendable {
         let worker: String
         let route: String
         var workspaceId: String { "\(worker.utf8.count):\(worker)\(route)" }
@@ -309,6 +312,17 @@ private struct PhoneConversation: Identifiable {
 
     var computer: String { catalog?.name ?? id.worker }
     var latestTime: Double { max(messages.last?.createdAt ?? 0, Double(outgoing.last?.createdAt ?? 0)) }
+    func unreadCount(after timestamp: Double) -> Int {
+        var first = 0
+        var last = messages.count
+        while first < last {
+            let middle = first + (last - first) / 2
+            if (messages[middle].createdAt ?? 0) <= timestamp { first = middle + 1 }
+            else { last = middle }
+        }
+        return messages.count - first
+    }
+
     var preview: String {
         if let last = outgoing.last, Double(last.createdAt) >= (messages.last?.createdAt ?? 0) { return last.text }
         return messages.last?.text ?? "还没有消息"

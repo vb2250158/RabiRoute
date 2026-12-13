@@ -14,6 +14,7 @@ export type WebPluginCatalogPlugin = Readonly<{
   status: "waiting_dependency" | "initializing" | "activating" | "active" | "failed" | "inactive";
   manifest: Readonly<{
     id: string;
+    version?: string;
     hosts: readonly WebPluginHost[];
     capabilities: readonly string[];
   }>;
@@ -115,6 +116,7 @@ function parsePlugin(value: unknown, index: number): WebPluginCatalogPlugin {
     status: status as WebPluginCatalogPlugin["status"],
     manifest: {
       id: controlledSymbol(value.manifest.id, `plugin[${index}] manifest.id`),
+      ...(typeof value.manifest.version === "string" ? { version: value.manifest.version } : {}),
       hosts: parseHosts(value.manifest.hosts, `plugin[${index}] manifest.hosts`),
       capabilities: parseCapabilities(value.manifest.capabilities, `plugin[${index}] manifest.capabilities`)
     }

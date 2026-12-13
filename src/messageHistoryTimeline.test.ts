@@ -6,6 +6,7 @@ import http from 'node:http';
 import test from 'node:test';
 import { refreshMessageHistoryIndex, searchMessageHistoryIndexResult } from './messageHistorySearchIndex.js';
 import { createPersonaHistoryOperations } from './plugins/io.rabiroute.manager.persona/src/manager/personaHistoryOperations.js';
+import { createMessageServiceOperations } from './plugins/io.rabiroute.manager.persona/src/manager/messageServiceHistory.js';
 import { ManagerPluginRouteRegistry } from './manager/managerPluginRouteRegistry.js';
 import type { MessageContextRecord, RecentMessageContextQuery } from './messageContextStore.js';
 import { nativeHttpTestFetch as fetch } from './manager/nativeHttpTestClient.js';
@@ -21,6 +22,46 @@ function fixture(t: test.TestContext, rows: MessageContextRecord[]) {
   return { root, directory, current, index, read: (query: RecentMessageContextQuery) => searchMessageHistoryIndexResult(directory, query, index) };
 }
 const row = (n: number, adapter = 'napcat', text = `消息 😀 ${n}`): MessageContextRecord => ({ schemaVersion: 1, id: `id-${n}`, sequence: 0, time: 1000 + n, direction: n % 2 ? 'inbound' : 'outbound', adapter, conversationKey: 'room', text });
+
+test('message service directory and both history views keep two accounts of the same Route apart', async t => {
+  const first = { gatewayId: 'local-endpoint', adapter: 'napcat', instanceId: 'first', name: 'First', acceptsLegacyInstance: false };
+  const second = { ...first, instanceId: 'second', name: 'Second' };
+  const records = fixture(t, [
+    { ...row(1, 'napcat', 'first account'), gatewayId: first.gatewayId, instanceId: first.instanceId },
+    ...Array.from({ length: 105 }, (_, n) => ({ ...row(n + 20, 'napcat', 'second account'), gatewayId: second.gatewayId,
+      instanceId: second.instanceId, conversationKey: `other-room-${n}` })),
+    { ...row(2, 'napcat', 'second account, same conversation key'), gatewayId: second.gatewayId, instanceId: second.instanceId },
+    { ...row(3, 'napcat', 'unrelated Route'), gatewayId: 'other-endpoint', instanceId: first.instanceId },
+    { ...row(4, 'napcat', 'ambiguous legacy record'), gatewayId: first.gatewayId }
+  ]);
+  const registry = new ManagerPluginRouteRegistry();
+  const registration = registry.registerOperations('message-service-test', createMessageServiceOperations({
+    instances: () => [first, second],
+    sources: () => [{ directory: records.directory, ownsRoute: false }],
+    queryHistory: async (_directory, query) => records.read(query)
+  }));
+  const server = http.createServer((request, reply) => {
+    if (!registry.handle(request, new URL(request.url!, 'http://localhost'), reply)) reply.writeHead(404).end();
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => { await registration.dispose(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); });
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/api/message-services`;
+  const directory = await (await fetch(`${base}/instances`)).json();
+  assert.deepEqual(directory.data.instances.map((instance: { instanceId: string }) => instance.instanceId), ['first', 'second']);
+  const scope = `${first.gatewayId}&adapter=napcat&instanceId=`;
+  const catalog = await (await fetch(`${base}/conversations?gatewayId=${scope}first`)).json();
+  assert.deepEqual(catalog.data.conversations.map((item: { preview: string }) => item.preview), ['first account']);
+  assert.equal(catalog.data.nextConversationCursor, null);
+  for (const [instance, expected] of [['first', 'first account'], ['second', 'second account, same conversation key']]) {
+    const response = await fetch(`${base}/messages?gatewayId=${scope}${instance}&conversationKey=room`);
+    assert.equal(response.status, 200);
+    assert.deepEqual((await response.json()).data.entries.map((item: MessageContextRecord) => item.text), [expected]);
+  }
+  assert.equal((await fetch(`${base}/conversations?gatewayId=${scope}missing`)).status, 404);
+  const otherCatalog = await (await fetch(`${base}/conversations?gatewayId=${scope}second`)).json();
+  assert.ok(otherCatalog.data.nextConversationCursor);
+  assert.equal((await fetch(`${base}/conversations?gatewayId=${scope}first&cursor=${otherCatalog.data.nextConversationCursor}`)).status, 409);
+});
 
 test('conversation catalog covers system, timer, speech and future plugins without crossing adapters',t=>{
   const adapters=['system','heartbeat','speech','future-plugin'];
@@ -54,6 +95,36 @@ test('channel budgets preserve a large unconsumed row; cursors bind filters and 
   assert.throws(() => f.read({ ...query, page: { cursor: 'invalid' } }), /CURSOR_INVALID/);
   fs.writeFileSync(f.current, JSON.stringify(row(900)) + '\n'); refreshMessageHistoryIndex(f.directory, f.index);
   assert.throws(() => f.read({ ...query, page: { cursor: first.page!.nextCursor! } }), /CURSOR_EXPIRED/);
+});
+
+test('physical message page cursors stay with the selected account', t => {
+  const gatewayId = 'qq-route';
+  const f = fixture(t, [
+    { ...row(1), gatewayId, instanceId: 'first' },
+    { ...row(2), gatewayId, instanceId: 'second' },
+    { ...row(3), gatewayId, instanceId: 'first' },
+    { ...row(4), gatewayId, instanceId: 'second' }
+  ]);
+  const firstScope = { gatewayId, instanceId: 'first', routeOwned: false, allowLegacyInstance: false };
+  const query = { adapter: 'napcat', conversationKey: 'room', limit: 1, includeArchives: true, endpointScope: firstScope, page: {} };
+  const first = f.read(query);
+  assert.deepEqual(first.entries.map(item => item.id), ['id-3']);
+  const cursor = first.page?.nextCursor;
+  assert.ok(cursor);
+
+  const secondScope = { ...firstScope, instanceId: 'second' };
+  assert.deepEqual(f.read({ ...query, endpointScope: secondScope }).entries.map(item => item.id), ['id-4']);
+  assert.throws(() => f.read({ ...query, endpointScope: secondScope, page: { cursor } }), { statusCode: 409 });
+  assert.throws(() => f.read({ ...query, endpointScope: undefined, page: { cursor } }), { statusCode: 409 });
+
+  const sameScope = { allowLegacyInstance: false, routeOwned: false, instanceId: 'first', gatewayId };
+  const older = f.read({ ...query, endpointScope: sameScope, page: { cursor } });
+  assert.deepEqual(older.entries.map(item => item.id), ['id-1']);
+  if (older.page?.nextCursor) {
+    const end = f.read({ ...query, page: { cursor: older.page.nextCursor } });
+    assert.deepEqual(end.entries, []);
+    assert.equal(end.page?.nextCursor, null);
+  }
 });
 
 test('channel catalog discovers older adapters without projecting message bodies', t => {

@@ -4,7 +4,7 @@ import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { Socket, type AddressInfo } from "node:net";
+import { Socket } from "node:net";
 import test, { type TestContext } from "node:test";
 import type { RabiApiContext } from "../plugins/io.rabiroute.manager.route-control/src/manager/rabiApi.js";
 import { createRabiControlOperations } from "../plugins/io.rabiroute.manager.route-control/src/manager/rabiApiOperations.js";
@@ -14,6 +14,7 @@ import type { LanAgentRegistry } from "./lanAgentRegistry.js";
 import { ManagerPluginRouteRegistry } from "./managerPluginRouteRegistry.js";
 import { markAuthenticatedConnectionRequest } from "./connectionRequestAccess.js";
 import { readRabiLinkHome, RabiLinkHomeError } from "./rabiLinkHome.js";
+import { listen } from "./rabiLinkTestServer.js";
 import type { RabiLinkRelayGlobalConfig } from "./globalConfig.js";
 import { createUnifiedSearchOperation } from "./unifiedSearchOperations.js";
 import { createApiDiscoveryOperations } from "../plugins/io.rabiroute.manager.agent-communication/src/manager/apiDiscoveryRoutes.js";
@@ -26,7 +27,8 @@ test("route-control installs link home from the same executable operation defini
   const plugin = fs.readFileSync(new URL("../plugins/io.rabiroute.manager.route-control/manager.mjs", import.meta.url), "utf8");
   assert.match(plugin, /host\.manager\.route-control@2/);
   assert.match(plugin, /await shared\.prepareModules\(hostModules\)/);
-  assert.match(plugin, /createImplementation\(shared\)\.createOwnedRuntime\(shared, context\.lifecycle\.signal\)/);
+  assert.match(plugin, /createImplementation\(shared\)\.createOwnedRuntime\(shared, context\.lifecycle\.signal, bridgeId =>/);
+  assert.match(plugin, /http\.publishManagerEvent\("plugin_event", \{[\s\S]*?"android\.adb\.install\.changed"/);
   assert.match(plugin, /await runtime\.managerPluginRoutes\.registerOperationsAsync\(context\.identity\.instanceId, runtime\.createRabiControlOperations\(\), context\.lifecycle\.signal\)/);
   const owned = fs.readFileSync(new URL("../plugins/io.rabiroute.manager.route-control/hostRuntime.mjs", import.meta.url), "utf8");
   assert.match(owned, /createRabiControlOperations:\s*\(\) => createRabiControlOperations\(/);
@@ -53,9 +55,9 @@ test("Android browser control sources are scoped to the tab token", () => {
 
 async function server(t: TestContext, handler: http.RequestListener): Promise<string> {
   const instance = http.createServer(handler);
-  await new Promise<void>(resolve => instance.listen(0, "127.0.0.1", resolve));
+  const port = await listen(instance);
   t.after(() => { instance.closeAllConnections(); instance.close(); });
-  return `http://127.0.0.1:${(instance.address() as AddressInfo).port}`;
+  return `http://127.0.0.1:${port}`;
 }
 function config(url: string): RabiLinkRelayGlobalConfig {
   return { enabled: true, url, token: "test-only-app-token", deviceId: "test-device", claimWaitMs: 1000, replyIdleTimeoutMs: 1000, speechServiceUrl: "" };
@@ -520,6 +522,15 @@ test("unified device control keeps the selected owner, action, and receipt ident
       pointer: { requestId: "original-request", label: "操作会话", kind: "swipe", x: .3, y: .5, startX: .2, startY: .5, remainingMs: 350 }
     } };
   const upstream = await server(t, async (request, response) => {
+    if (request.url === `/api/rabilink/mobile/screen/events?targetId=${phoneId}&targetGuid=`) {
+      assert.equal(request.headers.accept, "text/event-stream");
+      assert.equal(request.headers["last-event-id"], "before");
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.write("event: ready\ndata: {}\n\n");
+      response.write("event: peer_changed\ndata: {\"secret\":\"private fixture\"}\n\n");
+      response.end("id: after\nevent: phone_screen_changed\ndata: {\"snapshot\":\"private fixture\"}\n\n");
+      return;
+    }
     if (request.method === "GET") {
       send(response, { code: 0, ok: true, appId: "fixture", peers: [{ id: phoneId, guid: "", name: "Phone",
         deviceKind: "phone", online: true, capabilities: ["phone-location-v1", "phone-screen-v1"] }] });
@@ -626,6 +637,12 @@ test("unified device control keeps the selected owner, action, and receipt ident
   const phoneStatus = await post({ target: data.targets[2].target, action: "screen.status" });
   assert.equal(phoneStatus.status, 200);
   assert.deepEqual((await phoneStatus.json()).data, status);
+  const phoneEvents = await fetch(`${base}/api/device-control/phone-screen/events?deviceId=${phoneId}&guid=`, {
+    headers: { "last-event-id": "before" },
+    signal: AbortSignal.timeout(5000)
+  });
+  assert.equal(phoneEvents.status, 200);
+  assert.equal(await phoneEvents.text(), "event: ready\ndata: {}\n\nid: after\nevent: phone_screen_changed\ndata: {}\n\n");
   const consentGuide = await post({ target: data.targets[2].target, action: "screen.consent.request" });
   assert.equal(consentGuide.status, 200);
   assert.deepEqual((await consentGuide.json()).data, { state: "notification-posted" });

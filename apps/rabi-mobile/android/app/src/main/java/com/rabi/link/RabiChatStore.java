@@ -9,6 +9,8 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -23,6 +25,7 @@ public final class RabiChatStore {
     public static final String EXTRA_CONVERSATION_ID = "conversation_id";
     public static final String EXTRA_LIST_STATE_ONLY = "list_state_only";
     private static final Object LOCK = new Object();
+    private static LedgerSnapshot ledgerSnapshot;
 
     public static final class Message {
         public final String id, role, kind, text, fileName, contentType, routeProfileId, localPath;
@@ -31,7 +34,9 @@ public final class RabiChatStore {
         public final JSONArray questionOptions;
         public final boolean questionAnswered;
         public final long createdAt;
-        Message(JSONObject value) {
+        Message(JSONObject value) { this(value, false); }
+
+        private Message(JSONObject value, boolean detachOptions) {
             id = value.optString("id"); role = value.optString("role");
             kind = value.optString("kind", "text"); text = value.optString("text");
             fileName = value.optString("fileName"); contentType = value.optString("contentType");
@@ -40,9 +45,55 @@ public final class RabiChatStore {
             deliveryState = value.optString("deliveryState"); failure = value.optString("failure");
             playbackState = value.optString("playbackState"); playbackFailure = value.optString("playbackFailure");
             questionId = value.optString("questionId");
-            questionOptions = value.optJSONArray("questionOptions");
+            JSONArray options = value.optJSONArray("questionOptions");
+            questionOptions = detachOptions && options != null ? copyOptions(options) : options;
             questionAnswered = value.optBoolean("questionAnswered");
             createdAt = value.optLong("createdAt");
+        }
+
+        private static JSONArray copyOptions(JSONArray options) {
+            try { return new JSONArray(options.toString()); }
+            catch (Exception error) { throw new IllegalStateException("Cannot copy question options", error); }
+        }
+    }
+
+    private static final class IndexedMessage {
+        private final Message message;
+        private final JSONObject question;
+
+        IndexedMessage(JSONObject row) {
+            message = new Message(row);
+            question = message.questionOptions == null ? null : row;
+        }
+
+        Message forReader() {
+            return question == null ? message : new Message(question, true);
+        }
+    }
+
+    /** One private, bounded ledger version. Callers never receive its mutable JSON. */
+    private static final class LedgerSnapshot {
+        private final File file;
+        private final BasicFileAttributes version;
+        private final List<IndexedMessage> messages = new ArrayList<>();
+        private final Map<String, List<IndexedMessage>> conversations = new LinkedHashMap<>();
+
+        LedgerSnapshot(File file, BasicFileAttributes version, JSONArray rows) {
+            this.file = file;
+            this.version = version;
+            for (int index = 0; index < rows.length(); index++) {
+                JSONObject row = rows.optJSONObject(index);
+                if (row == null) break;
+                IndexedMessage entry = new IndexedMessage(row);
+                messages.add(entry);
+                conversations.computeIfAbsent(normalizedId(entry.message.routeProfileId), key -> new ArrayList<>()).add(entry);
+            }
+        }
+
+        boolean matches(File file, BasicFileAttributes current) {
+            return this.file.equals(file) && version != null && current != null
+                    && version.size() == current.size() && version.lastModifiedTime().equals(current.lastModifiedTime())
+                    && version.fileKey() != null && version.fileKey().equals(current.fileKey());
         }
     }
 
@@ -185,10 +236,40 @@ public final class RabiChatStore {
                 values.put(value);
                 if (values.length() > 1000) changedConversation = null;
                 while (values.length() > 1000) values.remove(0);
-                write(chatFile, values.toString());
+                writeLedger(values);
             } catch (Exception error) { throw new IllegalStateException(error); }
         }
         notifyChanged(changedConversation, false);
+    }
+
+    public void mergeRoleChatCache(String conversationId, JSONArray page) {
+        if (page.length() == 0) return;
+        boolean changed = false;
+        synchronized (LOCK) {
+            try {
+                JSONArray values = readArray(chatFile);
+                Set<String> known = new java.util.HashSet<>();
+                for (int i = 0; i < values.length(); i++) {
+                    JSONObject value = values.getJSONObject(i);
+                    if (conversationId.equals(value.optString("routeProfileId"))) known.add(value.optString("id"));
+                }
+                for (int i = 0; i < page.length(); i++) {
+                    JSONObject value = page.getJSONObject(i);
+                    if (!known.add(value.getString("id"))) continue;
+                    values.put(value.put("routeProfileId", conversationId));
+                    changed = true;
+                }
+                if (changed) {
+                    List<JSONObject> ordered = new ArrayList<>();
+                    for (int i = 0; i < values.length(); i++) ordered.add(values.getJSONObject(i));
+                    ordered.sort(java.util.Comparator.comparingLong(value -> value.optLong("createdAt")));
+                    JSONArray retained = new JSONArray();
+                    for (int i = Math.max(0, ordered.size() - 1000); i < ordered.size(); i++) retained.put(ordered.get(i));
+                    writeLedger(retained);
+                }
+            } catch (Exception error) { throw new IllegalStateException(error); }
+        }
+        if (changed) notifyChanged(conversationId, false);
     }
 
     public void updateDelivery(String clientMessageId, String deliveryState, String failure) {
@@ -208,7 +289,7 @@ public final class RabiChatStore {
                         affected.add(normalizedId(value.optString("routeProfileId")));
                     }
                 }
-                if (!affected.isEmpty()) write(chatFile, values.toString());
+                if (!affected.isEmpty()) writeLedger(values);
             } catch (Exception error) { throw new IllegalStateException(error); }
         }
         if (!affected.isEmpty()) notifyChanged(affected.size() == 1 ? affected.iterator().next() : null, false);
@@ -245,7 +326,7 @@ public final class RabiChatStore {
                         break;
                     }
                 }
-                if (changedConversation != null) write(chatFile, values.toString());
+                if (changedConversation != null) writeLedger(values);
             } catch (Exception error) { throw new IllegalStateException(error); }
         }
         if (changedConversation != null) notifyChanged(changedConversation, false);
@@ -254,25 +335,49 @@ public final class RabiChatStore {
 
     public List<Message> list() {
         synchronized (LOCK) {
-            List<Message> result = new ArrayList<>();
-            try {
-                JSONArray values = readArray(chatFile);
-                for (int i = 0; i < values.length(); i++) result.add(new Message(values.getJSONObject(i)));
-            } catch (Exception ignored) { }
-            return result;
+            return readerMessages(readLedger().messages);
         }
     }
 
     public List<Message> listForConversation(String conversationId) {
-        String target = clean(conversationId);
-        List<Message> result = new ArrayList<>();
-        for (Message message : list()) if (target.equals(normalizedId(message.routeProfileId))) result.add(message);
-        return result;
+        synchronized (LOCK) {
+            return readerMessages(readLedger().conversations.get(clean(conversationId)));
+        }
     }
 
     public Set<String> conversationIds() {
-        Set<String> result = new LinkedHashSet<>();
-        for (Message message : list()) result.add(normalizedId(message.routeProfileId));
+        synchronized (LOCK) {
+            return new LinkedHashSet<>(readLedger().conversations.keySet());
+        }
+    }
+
+    private LedgerSnapshot readLedger() {
+        File file = chatFile.getBaseFile();
+        // Open before checking the snapshot so AtomicFile can restore the last committed file.
+        try (FileInputStream input = chatFile.openRead()) {
+            BasicFileAttributes version = ledgerVersion(file);
+            if (ledgerSnapshot != null && ledgerSnapshot.matches(file, version)) return ledgerSnapshot;
+            ledgerSnapshot = new LedgerSnapshot(file, version, new JSONArray(readText(input)));
+            return ledgerSnapshot;
+        } catch (Exception ignored) {
+            return new LedgerSnapshot(file, null, new JSONArray());
+        }
+    }
+
+    private static BasicFileAttributes ledgerVersion(File file) {
+        try { return Files.readAttributes(file.toPath(), BasicFileAttributes.class); }
+        catch (java.io.IOException | SecurityException ignored) { return null; }
+    }
+
+    private void writeLedger(JSONArray rows) throws Exception {
+        if (ledgerSnapshot != null && ledgerSnapshot.file.equals(chatFile.getBaseFile())) ledgerSnapshot = null;
+        write(chatFile, rows.toString());
+    }
+
+    private static List<Message> readerMessages(List<IndexedMessage> rows) {
+        if (rows == null) return new ArrayList<>();
+        List<Message> result = new ArrayList<>(rows.size());
+        for (IndexedMessage row : rows) result.add(row.forReader());
         return result;
     }
 
@@ -368,7 +473,13 @@ public final class RabiChatStore {
     }
 
     private static String readText(AtomicFile file) throws Exception {
-        try (FileInputStream input = file.openRead(); ByteArrayOutputStreamCompat output = new ByteArrayOutputStreamCompat()) {
+        try (FileInputStream input = file.openRead()) {
+            return readText(input);
+        }
+    }
+
+    private static String readText(FileInputStream input) throws Exception {
+        try (ByteArrayOutputStreamCompat output = new ByteArrayOutputStreamCompat()) {
             byte[] buffer = new byte[8192]; int count;
             while ((count = input.read(buffer)) >= 0) output.write(buffer, 0, count);
             return new String(output.toByteArray(), StandardCharsets.UTF_8);

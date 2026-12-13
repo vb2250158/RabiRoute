@@ -12,6 +12,16 @@ Status: source-connected; isolated fault tests and installed-runtime acceptance 
 
 Business Hooks or plugins choose when to send, content, target and reply policy. Rabi durably accepts explicit delivery intents, transmits in the background, recovers, and stores acceptance evidence. `responsePolicy=none` does not weaken the reliability of a submitted delivery.
 
+## Queueing a message to a bound remote session
+
+From the local host, send `POST /api/agent/threads` with `action=send`, the full session ID, the remote `instanceBinding`, a stable `deliveryId`, and queue mode. The Manager saves the original request and binding before verifying the remote instance and session. A `202` response with `acceptance=manager-durable` and `status=queued` means the local Manager owns subsequent delivery, including while the peer is offline.
+
+Look up the returned delivery ID in **Delivery records**, or query `GET /api/agent/deliveries/caller/:callerDeliveryId` from the original source. Diagnostic records identify the instance or session lookup and include the peer HTTP status and request ID when available. The sender retries proven pre-dispatch connection failures with the same ID and backoff. After dispatch, it checks the original receipt and retries only with durable proof that no prompt frame was sent. A Manager restart resumes this accepted queue.
+
+A remote Codex session may remain readable while its Desktop connection is unavailable. When the peer reports `unavailable`, a queued send records `PEER_TARGET_CODEX_OWNER_UNAVAILABLE` and stays pending until the Desktop connection recovers.
+
+Steering, formal replies, and message-processing handoffs keep their existing contracts. Query unreserved historical requests by their original IDs. Upgrading does not enqueue saved drafts.
+
 ## Viewing records
 
 Open **Delivery records** (`/deliveries`) in the WebGUI sidebar. The default owner is the current host; select an original computer to inspect its client queue. Filter by status, search IDs, page through records, and open details for targets, attempt counts, errors and receipts.
@@ -81,6 +91,8 @@ The same intentId and content returns its original record; changed content or ta
 Dispatching records reconcile original evidence. Only positive transport-owner proof that no prompt frame was sent permits returning to prepared. The proof must be persisted first and bound to the original target, prompt and execution-option hashes, Manager dispatch attempt and remote transport attempt. Old proof cannot reset a newer attempt. A lost proof response is recovered by querying the original durable proof after reconnection. Timeout, disconnection or a missing receipt is not such proof. Committed returns the original receipt; cancellation cannot retract already accepted content.
 
 LAN taskResult is persisted by the client before sending with eventId. Manager durably records original node, task and full-result hash before resultAck. Lost ACKs, reconnection and Manager restart do not apply the same result twice. A local completed display does not remove unsent result responsibility. All unfinished tasks remain; completed details may be compacted while minimal result and idempotency evidence remains.
+
+When a local Agent plugin is unavailable, Manager records that it sent no prompt before calling the adapter. The retained phone message keeps its original delivery ID and target when delivery resumes.
 
 The real Desktop can provide positive receipt recovery through exact deliveryId and promptHash in owner records. Its durable native idempotent acceptance contract has not been established. The entire crash window after Desktop acceptance but before adapter receipt persistence is not proven closed. Preserve awaiting-confirmation status when evidence is missing instead of claiming delivery or blindly executing twice.
 

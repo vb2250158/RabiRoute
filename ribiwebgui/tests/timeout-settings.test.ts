@@ -41,7 +41,7 @@ test("invalid input and changed same-key values never issue a PATCH", async () =
   await assert.rejects(saveTimeoutSettings({}, { value: NaN }, fetcher), /整数/); assert.equal(count, 0);
   await assert.rejects(saveTimeoutSettings({ value: 100 }, { value: 200 }, fetcher), /其他页面/); assert.equal(count, 1);
 });
-test("settings deadline includes response body and route mutations retain caller cancellation", async () => {
+test("settings deadline includes response body and route mutations retain caller cancellation", async t => {
   const server = createServer((_request, reply) => { reply.writeHead(200, { "content-type": "application/json" }); reply.flushHeaders(); reply.write('{"code":'); });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const address = server.address() as { port: number };
@@ -52,8 +52,15 @@ test("settings deadline includes response body and route mutations retain caller
     const controller = new AbortController(); controller.abort(new Error("caller canceled"));
     await assert.rejects(boundedRouteCatalogMutationFetch("/example", { signal: controller.signal }, { fetchImpl: fetcher }), /caller canceled/);
     configureTimeouts({ "webgui.gateway.mutation": 100 });
+    const deadline = new AbortController();
+    t.mock.method(AbortSignal, "timeout", (ms: number) => {
+      assert.equal(ms, 100);
+      return deadline.signal;
+    });
     const reply = await boundedRouteCatalogMutationFetch("/example", {}, { fetchImpl: fetcher });
-    await assert.rejects(reply.json(), /abort|timeout/i);
+    const body = reply.json();
+    deadline.abort(new DOMException("Fixture deadline reached", "TimeoutError"));
+    await assert.rejects(body, /abort|timeout|deadline/i);
   } finally { configureTimeouts({}); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); }
 });
 

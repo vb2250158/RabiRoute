@@ -31,6 +31,8 @@ import java.util.concurrent.Executors
 internal class RabiPcConversationHistoryView(
     private val activity: Activity,
     private val client: RabiPcHistory,
+    private val previewStore: RabiPcHistoryPreview,
+    private val retryScope: () -> Unit,
     private val readingChanged: (Boolean) -> Unit,
 ) : AutoCloseable {
     val root = column()
@@ -47,6 +49,9 @@ internal class RabiPcConversationHistoryView(
     private val sidePanel get() = activity.resources.configuration.screenWidthDp >= 900
     private var computer: RabiLinkPc? = null
     private var roleId: String? = null
+    private var role: RabiPcHistory.Persona? = null
+    var preview: RabiPcHistoryPreview.Snapshot? = null
+        private set
     private var scopeNotice = ""
     private var available = RabiPcHistory.historyChannels(emptyList())
     private var channel = available.first()
@@ -64,6 +69,8 @@ internal class RabiPcConversationHistoryView(
     @Volatile private var detailTicket = 0
     private var relatedTicket = 0
     private var catalogLoading = false
+    private var catalogRefreshPending = false
+    private var ledgerRefreshPending = false
     private var messagesLoading = false
     private var relatedLoading = false
     private var catalogError = ""
@@ -85,7 +92,8 @@ internal class RabiPcConversationHistoryView(
     private val hasRelated get() = isSessions || channel.id == "agent"
     val isReading get() = !wide && selected != null
 
-    private data class CatalogRow(val title: String, val group: String? = null, val conversation: Conversation? = null)
+    private data class CatalogRow(val title: String, val group: String? = null, val conversation: Conversation? = null,
+                                  val preview: RabiPcHistoryPreview.Row? = null)
     private var visible = emptyList<CatalogRow>()
     private val catalogAdapter = adapter(
         { visible.size },
@@ -117,6 +125,10 @@ internal class RabiPcConversationHistoryView(
                 })
                 if (!wide) view.addView(RabiMobileUi.icon(activity, R.drawable.ic_ui_chevron, RabiMobileUi.muted),
                     LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginStart = dp(5) })
+            }
+            item.preview?.let {
+                val time = stamp(it.time)
+                if (time.isNotBlank()) labels.addView(text(time, 12f).apply { setTextColor(RabiMobileUi.muted) })
             }
             view
         },
@@ -170,11 +182,41 @@ internal class RabiPcConversationHistoryView(
         renderBody()
     }
 
-    fun updateScope(target: RabiLinkPc?, persona: String?, catalog: List<Channel>, notice: String) {
-        val scopeChanged = computer?.id != target?.id || roleId != persona
+    fun restorePreview(snapshot: RabiPcHistoryPreview.Snapshot?) {
+        preview = snapshot
+        renderListState()
+    }
+
+    fun discardPreview(target: RabiLinkPc? = null, persona: String? = null) {
+        previewStore.clear(target, persona)
+        if (preview?.let { (target == null || it.matches(target)) && (persona == null || it.roleId == persona) } == true) {
+            restorePreview(null)
+        }
+    }
+
+    fun refreshCatalog() {
+        if (roleId == null || !root.isShown || isReading) return
+        if (catalogLoading) catalogRefreshPending = true else loadCatalog()
+    }
+
+    fun refreshLedgerCatalog(invalidated: Boolean = false) {
+        if (roleId == null || !root.isShown || root.windowVisibility != View.VISIBLE || isReading || channel.source != Source.CHAT || isSessions) return
+        if (catalogLoading) {
+            if (invalidated) ledgerRefreshPending = true
+        } else loadCatalog()
+    }
+
+    fun refreshNonLedgerCatalog() {
+        if (channel.source != Source.CHAT || isSessions) refreshCatalog()
+    }
+
+    fun updateScope(target: RabiLinkPc?, persona: RabiPcHistory.Persona?, catalog: List<Channel>, notice: String) {
+        val scopeChanged = computer?.id != target?.id || computer?.guid != target?.guid || roleId != persona?.id
         computer = target
-        roleId = persona
+        role = persona
+        roleId = persona?.id
         scopeNotice = notice
+        preview = preview?.takeIf { (target == null || it.matches(target)) && (persona == null || it.roleId == persona.id) }
         val next = RabiPcHistory.historyChannels(catalog)
         if (next != available) {
             available = next
@@ -195,8 +237,8 @@ internal class RabiPcConversationHistoryView(
             return true
         }
         if (selected == null || wide) return false
-        clearDetail()
-        renderBody()
+        returnToList()
+        refreshNonLedgerCatalog()
         return true
     }
 
@@ -205,6 +247,7 @@ internal class RabiPcConversationHistoryView(
         parents.clear()
         clearDetail()
         renderBody()
+        refreshLedgerCatalog()
     }
 
     private fun renderTabs() {
@@ -334,7 +377,9 @@ internal class RabiPcConversationHistoryView(
                 })
             }
             addView(search, LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginStart = dp(10) })
-            addView(RabiMobileUi.iconAction(activity, R.drawable.ic_ui_refresh, "刷新会话") { loadCatalog() }, fixed())
+            addView(RabiMobileUi.iconAction(activity, R.drawable.ic_ui_refresh, "刷新会话") {
+                if (roleId == null) retryScope() else refreshCatalog()
+            }, fixed())
         })
         listStatus = notice().also { addView(it) }
         list = ListView(activity).apply {
@@ -392,6 +437,8 @@ internal class RabiPcConversationHistoryView(
         catalogTicket++
         catalogLoading = false
         catalogError = ""
+        catalogRefreshPending = false
+        ledgerRefreshPending = false
         catalogCursor = null
         query = ""
         conversations = emptyList()
@@ -426,6 +473,7 @@ internal class RabiPcConversationHistoryView(
     private fun loadCatalog(more: Boolean = false) {
         val target = computer ?: return
         val role = roleId ?: return
+        val activeRole = this.role ?: return
         if (more && (catalogCursor == null || catalogLoading)) return
         val token = ++catalogTicket
         val source = channel
@@ -441,9 +489,14 @@ internal class RabiPcConversationHistoryView(
                 conversations = ((if (more) conversations else emptyList()) + page.rows).distinctBy { it.key }
                 catalogCursor = page.cursor?.takeIf { it != cursor }
                 if (page.partial) catalogError = "部分会话暂不可用"
+                if (!more && search.isEmpty() && source == available.first() && !page.partial) {
+                    preview = null
+                    previewStore.save(target, activeRole, page.rows)
+                }
                 if (wide && selected == null) conversations.firstOrNull()?.let(::choose)
             }.onFailure {
                 catalogError = if (it is RabiPcHistory.AccessDenied) {
+                    discardPreview(target, role)
                     conversations = emptyList()
                     catalogCursor = null
                     parents.clear()
@@ -453,6 +506,12 @@ internal class RabiPcConversationHistoryView(
                 } else "会话读取失败，点刷新重试"
             }
             renderListState()
+            val refreshCatalog = catalogRefreshPending
+            val refreshLedger = ledgerRefreshPending
+            catalogRefreshPending = false
+            ledgerRefreshPending = false
+            if (refreshCatalog) loadCatalog()
+            else if (refreshLedger && result.exceptionOrNull() !is RabiPcHistory.AccessDenied) refreshLedgerCatalog()
         }
     }
 
@@ -522,17 +581,24 @@ internal class RabiPcConversationHistoryView(
     }
 
     private fun renderListState() {
+        val cachedRows = preview?.rows.orEmpty().takeIf {
+            query.isBlank() && channel == available.first() && conversations.isEmpty()
+        }.orEmpty()
         val matching = conversations.filter {
             query.isBlank() || it.title.contains(query, true) || it.subtitle.contains(query, true) || it.preview.contains(query, true)
         }
-        visible = if (isSessions) matching.groupBy { it.subtitle }.flatMap { (project, rows) ->
+        visible = if (cachedRows.isNotEmpty()) cachedRows.map { CatalogRow(it.title, preview = it) }
+        else if (isSessions) matching.groupBy { it.subtitle }.flatMap { (project, rows) ->
             val name = project.replace('\\', '/').trimEnd('/').substringAfterLast('/').ifBlank { "其他会话" }
             listOf(CatalogRow((if (project in collapsed) "▸ " else "▾ ") + name, group = project)) +
                 if (project in collapsed) emptyList() else rows.map { CatalogRow(it.title, conversation = it) }
         } else matching.map { CatalogRow(it.title, conversation = it) }
         catalogAdapter.notifyDataSetChanged()
         showNotice(listStatus, when {
+            cachedRows.isNotEmpty() && (catalogError.isNotBlank() || scopeNotice.isNotBlank()) -> "上次会话 · ${catalogError.ifBlank { scopeNotice }}"
+            cachedRows.isNotEmpty() -> "已显示上次的会话，连接后可打开"
             scopeNotice.isNotBlank() -> scopeNotice
+            roleId == null -> ""
             catalogLoading && visible.isEmpty() -> "正在读取会话…"
             catalogError.isNotBlank() -> catalogError
             visible.isEmpty() -> "暂无会话"

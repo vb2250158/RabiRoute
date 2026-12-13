@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { setImmediate as yieldToIo } from "node:timers/promises";
+import { withoutAgentManagerInvocation } from "../agentAdapters/managerInvocation.js";
 import type { AgentAdapterType } from "../agentAdapters/types.js";
 import type { AgentThreadSummary } from "../agentThreads.js";
 import { renameFileWithRetry } from "../shared/filePersistence.js";
@@ -72,7 +73,10 @@ export class LocalAgentSessionTitles {
     if (cached) cached.checkedAt = Date.now();
     const timeout = new AbortController();
     const signal = AbortSignal.any([timeout.signal, this.abort.signal]);
-    const readInBackground = yieldToIo(undefined, { signal }).then(() => read(signal));
+    const readInBackground = withoutAgentManagerInvocation(async () => {
+      await yieldToIo(undefined, { signal });
+      return read(signal);
+    });
     const task = within(readInBackground, this.options.refreshMs ?? 10_000, () => timeout.abort())
       .then(async summary => {
         if (signal.aborted || summary?.id !== sessionId) return undefined;

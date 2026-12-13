@@ -32,9 +32,11 @@ type Snapshot = { sources: Source[]; guards: Record<string, string>; legacy: boo
 export type MessageHistorySearchTarget = { guards: Record<string, string>; currentEpoch?: string;
   owner?: MessageHistoryOwnerTarget; observedStamp?: string; observedAt?: number; observedCatalogStamp?: string; observedCatalogAt?: number };
 export type MessageHistorySearchProbe = { ready: true; result: MessageHistorySearchResult }
-  | { ready: false; reason: string; target?: MessageHistorySearchTarget; diagnostic?: string; elapsedMs?: number };
+  | { ready: false; reason: string; target?: MessageHistorySearchTarget; diagnostic?: string;
+      externalTarget?: MessageHistorySearchTarget; elapsedMs?: number };
 class MessageHistoryIndexLag extends Error {
-  constructor(readonly target: MessageHistorySearchTarget, readonly diagnostic = "source_checkpoint") { super("MESSAGE_HISTORY_INDEX_LAGGING"); }
+  constructor(readonly target: MessageHistorySearchTarget, readonly diagnostic = "source_checkpoint",
+    readonly externalTarget?: MessageHistorySearchTarget) { super("MESSAGE_HISTORY_INDEX_LAGGING"); }
 }
 type SearchRow = { rowid: number; recordKey: string; seq: number; time: number; id: string; sourceOrder: number; position: number; chars: number };
 export type MessageHistoryIndexRefreshResult = { records: number; filesRead: number; walBytes: number; sourceFiles: number;
@@ -352,7 +354,13 @@ export function searchMessageHistoryIndexResult(directory: string, query: Recent
       }
       if (pending) {
         const stale = guards[currentFile] === target.observedStamp && currentGuards(guards);
-        throw new MessageHistoryIndexLag(target, stale ? "owner_target_stale" : pending);
+        const catalogFile = messageContextArchiveIndexPath(directory);
+        const sameObservation = stale && Object.entries(target.guards).every(([file, stamp]) => {
+          const observed = file === currentFile ? target.observedStamp : file === catalogFile ? target.observedCatalogStamp : stamp;
+          return (guards[file] ?? "missing") === observed;
+        });
+        throw new MessageHistoryIndexLag(target, stale ? "owner_target_stale" : pending,
+          sameObservation ? { guards, currentEpoch: epoch } : undefined);
       }
     }
     const sourceRows = db.prepare("SELECT file,fingerprint FROM sources").all();
@@ -603,7 +611,8 @@ export function probeMessageHistoryIndex(directory: string, query: RecentMessage
   const began = performance.now();
   try { return { ready: true, result: searchMessageHistoryIndexResult(directory, query, indexPath, options) }; }
   catch (error) {
-    if (error instanceof MessageHistoryIndexLag) return { ready: false, reason: error.message, target: error.target, diagnostic: error.diagnostic, elapsedMs: performance.now() - began };
+    if (error instanceof MessageHistoryIndexLag) return { ready: false, reason: error.message, target: error.target, diagnostic: error.diagnostic,
+      ...(error.externalTarget ? { externalTarget: error.externalTarget } : {}), elapsedMs: performance.now() - began };
     if (error instanceof Error && error.message.startsWith("MESSAGE_HISTORY_INDEX_NOT_READY")) return { ready: false, reason: "MESSAGE_HISTORY_INDEX_NOT_READY", target: options.target, elapsedMs: performance.now() - began };
     throw error;
   }

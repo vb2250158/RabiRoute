@@ -1042,6 +1042,69 @@ export function createRabiApiOwner(ctx: RabiApiContext, phoneModel?: (deviceId: 
       return { status: 502, body: { code: -1, errorCode: prefix + "_TRANSPORT_UNCONFIRMED" }, headers };
     }
   };
+  const phoneScreenEvents = async (deviceId: string, guid: string, signal?: AbortSignal, lastEventId?: string): Promise<ApiOperationResult> => {
+    const { relay } = homeConfig();
+    const fail = (status: number, errorCode: string): ApiOperationResult => ({ status, body: { code: -1, errorCode } });
+    if (!relay.enabled || !relay.url.trim() || !relay.token.trim()) return fail(503, "RABILINK_HOME_NOT_CONFIGURED");
+    const controller = new AbortController();
+    const upstreamSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+    const openingDeadline = setTimeout(() => controller.abort(), 10_000);
+    const assertCurrent = () => {
+      const current = homeConfig().relay;
+      if (!current.enabled || current.url !== relay.url || current.token !== relay.token) controller.abort();
+      upstreamSignal.throwIfAborted();
+    };
+    try {
+      const base = new URL(relay.url);
+      if (!["http:", "https:"].includes(base.protocol) || base.username || base.password || base.search || base.hash) throw new Error("Invalid Relay URL");
+      const endpoint = new URL(base.href.replace(/\/+$/, "") + "/api/rabilink/mobile/screen/events");
+      endpoint.search = new URLSearchParams({ targetId: deviceId, targetGuid: guid }).toString();
+      const response = await fetch(endpoint, { redirect: "error", signal: upstreamSignal,
+        headers: { "x-rabilink-token": relay.token, accept: "text/event-stream",
+          ...(lastEventId ? { "last-event-id": lastEventId } : {}) } });
+      assertCurrent();
+      if (!response.ok || !response.body || !response.headers.get("content-type")?.startsWith("text/event-stream")) {
+        await response.body?.cancel();
+        return fail(response.ok ? 502 : response.status, "PHONE_SCREEN_EVENTS_UNAVAILABLE");
+      }
+      const reader = response.body.getReader();
+      return { status: 200, headers: { "cache-control": "no-store", "x-accel-buffering": "no" }, stream: {
+        signal: upstreamSignal,
+        cancel: async () => { controller.abort(); await reader.cancel().catch(() => undefined); },
+        frames: (async function* () {
+          const decoder = new TextDecoder();
+          let buffer = "";
+          try {
+            for (;;) {
+              const next = await reader.read();
+              assertCurrent();
+              if (next.done) return;
+              buffer += decoder.decode(next.value, { stream: true });
+              let boundary: RegExpExecArray | null;
+              while ((boundary = /\r?\n\r?\n/.exec(buffer))) {
+                assertCurrent();
+                const frame = buffer.slice(0, boundary.index);
+                buffer = buffer.slice(boundary.index + boundary[0].length);
+                if (frame.length > 1024) throw new Error("Phone screen event frame too large.");
+                const lines = frame.split(/\r?\n/);
+                const event = lines.find(line => line.startsWith("event: "))?.slice(7);
+                if (event === "ready") yield { event, data: {} };
+                else if (event === "phone_screen_changed") {
+                  const id = lines.find(line => line.startsWith("id: "))?.slice(4);
+                  yield { event, data: {}, ...(id && /^[A-Za-z0-9_-]{1,80}$/.test(id) ? { id } : {}) };
+                } else if (frame.startsWith(":")) yield { comment: "keepalive" };
+              }
+              if (buffer.length > 1024) throw new Error("Phone screen event frame too large.");
+            }
+          } finally { await reader.cancel().catch(() => undefined); }
+        })()
+      } };
+    } catch {
+      controller.abort();
+      signal?.throwIfAborted();
+      return fail(502, "PHONE_SCREEN_EVENTS_UNAVAILABLE");
+    } finally { clearTimeout(openingDeadline); }
+  };
   return Object.freeze({
     assertLifecycle(request: http.IncomingMessage): ApiOperationResult | undefined {
       const expectedGeneration = String(request.headers["x-rabiroute-expected-application-generation-id"] || "").trim();
@@ -1119,6 +1182,7 @@ export function createRabiApiOwner(ctx: RabiApiContext, phoneModel?: (deviceId: 
       phoneOperation("location", deviceId, input, signal),
     phoneScreen: (deviceId: string, input: Record<string, unknown>, signal?: AbortSignal) =>
       phoneOperation("screen", deviceId, input, signal),
+    phoneScreenEvents,
     updateDeviceLabels(deviceId: string, body: DeviceLabels & { guid: string; expectedRevision: string }, assertCurrent: () => void, signal?: AbortSignal): Promise<ApiOperationResult> {
       return homeResponse(async () => {
         const { scope, legacyScope, devices } = await homeDirectory(signal);

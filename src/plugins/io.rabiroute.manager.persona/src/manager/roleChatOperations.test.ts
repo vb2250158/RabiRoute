@@ -55,6 +55,13 @@ test("two clients see the same committed role chat, including attachment-only se
   assert.equal(receipt.delivery, "delivered");
   const secondClient = (await (await fetch(url + "?after=0")).json()).data;
   assert.deepEqual(secondClient.messages, [receipt.row]);
+  const exact = await fetch(url + "?id=web-fixture");
+  assert.equal(exact.status, 200);
+  assert.deepEqual((await exact.json()).data, { messages: [receipt.row], hasMore: false });
+  assert.equal((await fetch(url + "?id=web-missing")).status, 404);
+  assert.equal((await fetch(url + "?id=web-fixture&after=0")).status, 400);
+  assert.equal((await fetch(url + "?id=web-fixture&id=web-other")).status, 400);
+  assert.equal((await fetch(base + "/api/roles/Other/role-chat?id=web-fixture")).status, 404);
   assert.equal(await (await fetch(base + receipt.row.attachments[0].url)).text(), payload);
   assert.equal((await send()).status, 200);
   assert.equal(sends, 1);

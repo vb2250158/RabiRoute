@@ -24,6 +24,7 @@ import {
 } from "./pluginRenderers";
 import { registerTrustedWebCommand, type TrustedWebCommandRegistration } from "./pluginCommands";
 import { registerPluginTranslations, type PluginTranslationCatalogs } from "./i18n/translationRegistry";
+import type { WebPluginCatalogRevision } from "./pluginCatalogClient";
 
 type WebPluginModuleInstanceDescriptor = Readonly<{
   instanceId: string;
@@ -38,6 +39,8 @@ type WebPluginModuleDescriptor = Readonly<{
   resourceMode?: "package";
   instances: readonly WebPluginModuleInstanceDescriptor[];
 }>;
+
+type WebModuleCatalogSnapshot = Readonly<{ generation: string; revision: WebPluginCatalogRevision }>;
 
 type WebPluginInstanceRegistrationApi = Readonly<{
   instanceId: string;
@@ -146,13 +149,13 @@ export function sameWebPluginModuleInstances(
   return leftIds.size === right.length && right.every(instance => leftIds.has(instance.instanceId));
 }
 
-async function list(signal: AbortSignal): Promise<{ modules: readonly WebPluginModuleDescriptor[]; invalidIds: ReadonlySet<string>; unidentified: boolean; failures: unknown[] }> {
+async function list(signal: AbortSignal): Promise<{ modules: readonly WebPluginModuleDescriptor[]; invalidIds: ReadonlySet<string>; unidentified: boolean; failures: unknown[]; snapshot?: WebModuleCatalogSnapshot }> {
   const response = await fetch(`/api/plugins/modules${webReleaseQuery()}`, {
     cache: "no-store",
     signal: AbortSignal.any([signal, AbortSignal.timeout(getTimeoutMs("webgui.plugins.read", 15000))])
   });
   if (!response.ok) throw new Error(`Unable to load Web plugin modules: ${response.status}.`);
-  const body = await response.json() as { code?: unknown; data?: { modules?: unknown } };
+  const body = await response.json() as { code?: unknown; data?: { modules?: unknown; catalogSnapshot?: WebModuleCatalogSnapshot } };
   if (body.code !== 0 || !Array.isArray(body.data?.modules)) {
     throw new Error("Web plugin module catalog is invalid.");
   }
@@ -169,9 +172,19 @@ async function list(signal: AbortSignal): Promise<{ modules: readonly WebPluginM
     }
     modules.set(id, candidate);
   }
-  return { modules: [...modules.values()].sort((left, right) => left.id.localeCompare(right.id)), invalidIds, unidentified, failures };
-
+  const candidateSnapshot = body.data.catalogSnapshot;
+  const snapshot = typeof candidateSnapshot?.generation === "string" && candidateSnapshot.generation
+    && Number.isSafeInteger(candidateSnapshot.revision?.plugins) && Number.isSafeInteger(candidateSnapshot.revision?.contributions)
+    && candidateSnapshot.revision.plugins >= 0 && candidateSnapshot.revision.contributions >= 0 ? candidateSnapshot : undefined;
+  return { modules: [...modules.values()].sort((left, right) => left.id.localeCompare(right.id)), invalidIds, unidentified, failures, snapshot };
 }
+
+export async function prefetchWebPluginModuleCatalog(signal: AbortSignal) {
+  const epoch = metadataEpoch;
+  return { epoch, catalog: await list(signal) };
+}
+
+type PrefetchedModuleCatalog = Awaited<ReturnType<typeof prefetchWebPluginModuleCatalog>>;
 
 function instanceRegistrationApi(
   descriptor: WebPluginModuleDescriptor,
@@ -421,12 +434,16 @@ function startModuleWork(id: string, slot: ModuleSlot): Promise<void> {
   return work;
 }
 
-async function syncIntent(epoch: number): Promise<{ work: Promise<void>[]; failures: unknown[] }> {
+async function syncIntent(epoch: number, prefetched?: PrefetchedModuleCatalog): Promise<{ work: Promise<void>[]; failures: unknown[] }> {
   if (epoch !== metadataEpoch) throw new Error('Web module catalog intent was revoked.');
-  const reading = new AbortController(); catalogRead = reading;
   let catalog: Awaited<ReturnType<typeof list>>;
-  try { catalog = await list(reading.signal); }
-  finally { if (catalogRead === reading) catalogRead = undefined; }
+  if (prefetched?.epoch === epoch) {
+    catalog = prefetched.catalog;
+  } else {
+    const reading = new AbortController(); catalogRead = reading;
+    try { catalog = await list(reading.signal); }
+    finally { if (catalogRead === reading) catalogRead = undefined; }
+  }
   if (epoch !== metadataEpoch) throw new Error('Web module catalog intent was revoked.');
   const desired = new Map(catalog.modules.map(item => [item.id, item]));
   const work: Promise<void>[] = [];
@@ -483,9 +500,9 @@ export function webPluginModulesPending(): boolean {
     && (!slot.owner?.ready || slot.owner.lifetime.signal.aborted || !sameDescriptor(slot.owner.descriptor, slot.desired)));
 }
 
-export async function refreshWebPluginModules(options: Readonly<{ initialization?: "await" | "background" }> = {}): Promise<void> {
+export async function refreshWebPluginModules(options: Readonly<{ initialization?: "await" | "background"; prefetched?: PrefetchedModuleCatalog }> = {}): Promise<void> {
   const epoch = metadataEpoch;
-  const intent = syncQueue.then(() => syncIntent(epoch));
+  const intent = syncQueue.then(() => syncIntent(epoch, options.prefetched));
   syncQueue = intent.then(() => {}, () => {});
   const scheduled = await intent;
   const failures = [...scheduled.failures];

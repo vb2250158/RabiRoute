@@ -35,9 +35,7 @@ In **Role settings**, open the message connectors tab to configure message sourc
 
 Configure scheduled tasks directly under **Automation → Scheduled tasks**. No message connector or QQ login is required. Add a message connector only when a chat platform should trigger the role.
 
-![Earlier interface showing message inputs and Codex parameters](../../assets/screenshots/webgui-adapters-en.png)
-
-The screenshot illustrates the input and Agent parameters. The current entry is **Role settings → Message connectors**.
+Verify the Codex task with a delivery test before connecting a real QQ account. Use **Message services** to verify QQ sign-in and browse groups or direct messages. [Message services and QQ history](message-services_en.md)
 
 ## Step 3: bind a Codex task and save
 
@@ -61,9 +59,6 @@ Confirm the success result and open the same Desktop task to verify receipt of t
 
 The delivery test verifies the current Route-to-Agent path. For scheduled operation, configure and save a rule under **Role settings → Automation → Message rules**. In **Log Diagnostics**, manually trigger an existing `heartbeat` or `manual_trigger` rule, then verify receipt in the original Desktop task.
 
-![Earlier log-diagnostics interface](../../assets/screenshots/webgui-diagnostics-en.png)
-
-This screenshot uses a stopped sample without a real task binding. Use your current Route's actual state. If no rule is listed, configure one first; passing the delivery test does not establish that a scheduled rule has run.
 
 ## Verify success
 

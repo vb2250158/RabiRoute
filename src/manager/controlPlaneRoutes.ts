@@ -400,6 +400,9 @@ import type { AgentAdapterCatalogWorkerTask } from "./agentAdapterCatalogWorker.
 import { invokeAgentManagerOperation, resolvePublishedAgentManagerProviders, resolvePublishedAgentManagerProvider, loadInstalledAgentManagerDescriptors,
   createPublishedAgentServiceEndpointBridge, createPublishedAgentDeviceEndpointBridge, type AgentManagerDescriptor } from "./agentManagerProviders.js";
 import { mergeAgentSessionDescriptors, readAgentSessionBinding } from "../agentAdapters/agentPluginSessionBinding.js";
+import { invokeScopedAgentManagerOperation, scopedAgentManagerCapabilities, withAgentManagerInvocation } from "../agentAdapters/managerInvocation.js";
+import { recoverConfiguredAgentSession, type ConfiguredSessionRecoveryResult } from "../agentAdapters/configuredSessionRecovery.js";
+import { createCodexThreadWithReservation } from "../codexThreadCreationReservations.js";
 import type { AgentAdapterInvocation } from "@rabiroute/plugin-sdk";
 
 import { MessageAdapterScanProviderRegistry } from "../shared/messageAdapterScanRegistry.js";
@@ -917,19 +920,63 @@ const primarySessionRecoveries = new Map<string, Promise<AgentSessionDestination
 
 function recoverConfiguredPrimarySession(routeId: string, authorize: () => void): Promise<AgentSessionDestination | undefined> {
   const existing = primarySessionRecoveries.get(routeId);
-  if (existing) return existing;
+  if (existing) return existing.then(result => { authorize(); return result; });
   const recovery = Promise.resolve().then(async () => {
     authorize();
     const definition = readConfig().gateways.find(item => item.id === routeId);
     if (!definition?.enabled || definition.agentRoleDeviceId || routePrimaryDsBot(definition)) return undefined;
     const target = resolvePrimaryAgentTarget(definition);
-    if (!target || target.binding || (target.provider !== "codex" && target.provider !== "dsh")) return undefined;
+    if (!target || target.binding) return undefined;
     const agentAdapter = target.provider;
-    const fields = configuredLocalAgentSessionFields(definition, agentAdapter);
+    const descriptor = currentAgentSessionDescriptors().get(agentAdapter);
+    const bindingField = descriptor?.sessionBinding.sessionId;
+    const fields = readAgentSessionBinding(descriptor, definition);
     const sessionName = fields.sessionName?.trim();
     const workspace = fields.workspace?.trim();
-    if (!sessionName || !workspace) return undefined;
+    if (!bindingField || !sessionName || !workspace) return undefined;
     const revision = routeCatalogVersion().routeConfigHash;
+    const roleId = roleIdForDefinition(definition);
+    const binding = { sessionId: fields.sessionId?.trim() || "", workspace, title: sessionName,
+      ...(roleId ? { developerInstructions: `本会话由 RabiRoute 为角色 ${JSON.stringify(roleId)} 初始化。收到第一条消息时，先读取随消息提供的角色文件和要求优先读取的角色资料，再处理消息。` } : {}),
+      ...(definition.dshBaseUrl && agentAdapter === "dsh" ? { baseUrl: definition.dshBaseUrl } : {}),
+      ...(definition.dshAgentPreset && agentAdapter === "dsh" ? { agentPreset: definition.dshAgentPreset } : {}) };
+    const assertCurrent = () => {
+      authorize();
+      const currentRevision = routeCatalogVersion().routeConfigHash;
+      if (currentRevision !== revision && JSON.stringify(routeCatalogConfig.gateways.find(item => item.id === routeId)) !== JSON.stringify(definition)) {
+        throw new Error("Route configuration changed during Agent session recovery.");
+      }
+      return currentRevision;
+    };
+    const leaseOptions = agentThreadRequestOptions({ action: "read", agentAdapter }, { requestAuthority: assertCurrent });
+    const nativeRecovery = await withAgentManagerInvocation(leaseOptions, () =>
+      binding.sessionId && scopedAgentManagerCapabilities(agentAdapter).managedTasks?.configuredSessionRecovery === true
+        ? recoverConfiguredAgentSession(JSON.stringify([rabiGlobalConfig.read().rabiGuid, routeId, target.id]), binding,
+          (operation, payload) => {
+            if (operation === "binding.lookup") {
+              return invokeScopedAgentManagerOperation<ConfiguredSessionRecoveryResult>(agentAdapter, operation, payload);
+            }
+            leaseOptions.assertNewAgentTask?.();
+            const reserveCreation = (callbacks: Pick<Parameters<typeof createCodexThreadWithReservation>[0], "create" | "recoverCreated">) => {
+              assertCurrent();
+              return createCodexThreadWithReservation({ ...callbacks, rootDir, title: sessionName, workspace,
+                replacementForThreadId: binding.sessionId, callerIntent: { key: `route-recovery:${payload.reservationId}`,
+                  hash: createHash("sha256").update(JSON.stringify([routeId, target.id, binding])).digest("hex") } });
+            };
+            return invokeScopedAgentManagerOperation<ConfiguredSessionRecoveryResult>(agentAdapter, operation, payload,
+              agentAdapter === "codex" ? { nativeArgs: [reserveCreation] } : undefined);
+          }, assertCurrent)
+        : undefined);
+    if (nativeRecovery) {
+      const sessionId = nativeRecovery.sessionId;
+      const nextBaseUrl = agentAdapter === "dsh" && nativeRecovery.baseUrl;
+      if (sessionId !== binding.sessionId || (nextBaseUrl && nextBaseUrl !== binding.baseUrl)) {
+        await writeGatewayConfig(routeId, { ...definition, [bindingField]: sessionId,
+          ...(nextBaseUrl ? { dshBaseUrl: nextBaseUrl } : {}) }, assertCurrent(), `primary-session:${randomUUID()}`);
+      }
+      return { kind: "session" as const, agentAdapter, agentTargetId: target.id, sessionId, sessionName, workspace };
+    }
+    if (agentAdapter !== "codex" && agentAdapter !== "dsh") return undefined;
     const request: AgentThreadRequest = {
       action: "resolve", agentAdapter, agentTargetId: target.id,
       title: sessionName, threadId: fields.sessionId, cwd: workspace, createIfMissing: true,
@@ -947,7 +994,7 @@ function recoverConfiguredPrimarySession(routeId: string, authorize: () => void)
     if (!sessionId) throw new Error("Primary Agent did not return its session ID.");
     authorize();
     if (sessionId !== fields.sessionId) {
-      const replacement = { ...definition, ...(agentAdapter === "codex" ? { codexThreadId: sessionId } : { dshSessionId: sessionId }) };
+      const replacement = { ...definition, [bindingField]: sessionId };
       await writeGatewayConfig(routeId, replacement, revision, `primary-session:${randomUUID()}`);
     }
     return { kind: "session" as const, agentAdapter, agentTargetId: target.id, sessionId, sessionName, workspace };
@@ -7891,9 +7938,10 @@ async function resolveSendManagedPlanAttachment<T>(
 
 const roleKnowledgeCatalogRefreshes = new Map<string, Promise<void>>();
 
-function requestRoleKnowledgeCatalogRefresh(roleDir: string): void {
+function requestRoleKnowledgeCatalogRefresh(roleDir: string): Promise<void> {
   const key = path.resolve(roleDir);
-  if (roleKnowledgeCatalogRefreshes.has(key)) return;
+  const current = roleKnowledgeCatalogRefreshes.get(key);
+  if (current) return current;
   const refresh = managerCatalogWorkerPool.queryRoleKnowledgeCatalogSnapshot(roleDir, { timeoutMs: getTimeoutMs("backend.manager.controlPlaneRoutes.requestRoleKnowledgeCatalogRefresh.managerCatalogWorkerPool.queryRoleKnowledgeCatalogSnapshot.timeoutMs", 300_000) })
     .then(() => undefined)
     .catch((error) => {
@@ -7906,6 +7954,7 @@ function requestRoleKnowledgeCatalogRefresh(roleDir: string): void {
       if (roleKnowledgeCatalogRefreshes.get(key) === refresh) roleKnowledgeCatalogRefreshes.delete(key);
     });
   roleKnowledgeCatalogRefreshes.set(key, refresh);
+  return refresh;
 }
 
 function recalledKnowledgeForMessage(source: RegisterMessageGroupRequirementInput["source"]): KnowledgeRecallMatch[] {
@@ -8910,7 +8959,8 @@ export async function startManager(options: StartManagerOptions = {}): Promise<v
     await lanAgentRegistry.stopLocalComputer();
   });
   managerRuntimeOwner.register("computer_source_lifecycle",()=>lanAgentRegistry.stopComputerSourceLifecycle());
-  const androidDisplays = managerReadOnly ? undefined : new AndroidDisplayControl(process.env.RABI_ANDROID_DISPLAY_BRIDGES);
+  const androidDisplays = managerReadOnly ? undefined : new AndroidDisplayControl(process.env.RABI_ANDROID_DISPLAY_BRIDGES,
+    target => publishManagerEvent("android_display_changed", target));
   if (androidDisplays) managerRuntimeOwner.register("android_displays", () => androidDisplays.stop());
   const computerPlanLog = managerOperationalLog.bind("computer.control", "warn");
   const computerPlanPending = new Set<Promise<unknown>>();
@@ -10209,6 +10259,7 @@ createPluginCatalogOperations: () => createPluginCatalogOperations({
           }
         },
         webModules: {
+          catalogSnapshot: () => webPluginModules.catalogSnapshot(),
           list: async (webRelease, invocation) => {
             invocation?.assertCurrent(); const value = await managerWebPatches.modules(webPluginModules.list(), webRelease);
             invocation?.assertCurrent(); return value;
@@ -10829,12 +10880,6 @@ createManagerEventOperationDefinition
   };
 
   activeGatewayDiagnosticsSnapshotService().requestRefresh({ force: true });
-  void syncActiveRabiLinkRelay().catch(error => {
-    managerOperationalLog.record("warn", "rabilink_relay_startup_failed", {
-      result: "Manager control plane stays live",
-      error: managerOperationalError(error, rootDir)
-    });
-  });
   messageEndpointManagers.ready();
   if (!managerReadOnly) reconcileActiveSpeech();
 
@@ -10887,6 +10932,13 @@ createManagerEventOperationDefinition
     result: `host=${managerHost}; port=${managerPort}; readOnly=${managerReadOnly}`
   });
   managerListenerReady = true;
+  // Join a Relay owner already published while the listener was becoming ready.
+  void syncActiveRabiLinkRelay().catch(error => {
+    managerOperationalLog.record("warn", "rabilink_relay_startup_failed", {
+      result: "Manager control plane stays live",
+      error: managerOperationalError(error, rootDir)
+    });
+  });
   if (managerHostIdentity) {
     console.log(managerReadyLine({
       protocolVersion: 1,

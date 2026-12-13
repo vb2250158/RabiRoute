@@ -10,7 +10,7 @@ English | <a href="./agents-and-sessions.md">简体中文</a> | <a href="./agent
 
 Messages run from oldest to newest, with new messages at the bottom. A thin scrollbar stays inside the message pane. Loading earlier messages preserves the reading position, while the conversation list and details remain independently accessible.
 
-Open a persona's **Message History** and select **Agent sessions**. Switch between configured Agents using the second-level tabs, then choose a session or task. Search, refresh and load more sessions from the list. The conversation shows user inputs and final replies.
+Open **Agent services** in the sidebar. Choose an Agent and its connection instance, then select an existing session. Search, refresh, or load more from the list. The conversation shows the inputs and replies available from that Agent.
 
 Use the composer at the bottom to send a WebChat message directly to the selected session. For local Agents, choose files with the paperclip or paste files into the composer. Select **Send** or press Ctrl+Enter (Command+Enter on macOS). If delivery is unconfirmed, check the original receipt from the composer.
 

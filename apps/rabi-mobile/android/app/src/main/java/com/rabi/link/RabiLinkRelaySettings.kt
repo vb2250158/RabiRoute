@@ -79,7 +79,7 @@ object RabiLinkRelaySettings {
         return true
     }
 
-    fun clearSignIn(context: Context) {
+    @Synchronized fun clearSignIn(context: Context) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().remove(KEY_ACCOUNT_ID).apply()
     }
 
@@ -92,7 +92,7 @@ object RabiLinkRelaySettings {
             .apply()
     }
 
-    fun confirmExisting(context: Context, connection: RabiLinkRelayConfig, accountId: String) {
+    @Synchronized fun confirmExisting(context: Context, connection: RabiLinkRelayConfig, accountId: String) {
         check(load(context) == connection && accountId.isNotBlank()) { "旧连接已变化，请重新登录" }
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putString(KEY_ACCOUNT_ID, accountId).apply()
     }
@@ -115,7 +115,7 @@ object RabiLinkRelaySettings {
         saveConnection(context, baseUrl, token, accountId)
     }
 
-    private fun saveConnection(context: Context, baseUrl: String, token: String, accountId: String) {
+    @Synchronized private fun saveConnection(context: Context, baseUrl: String, token: String, accountId: String) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_BASE_URL, baseUrl.trim().trimEnd('/'))

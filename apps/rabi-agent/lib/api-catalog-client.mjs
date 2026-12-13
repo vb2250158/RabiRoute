@@ -58,7 +58,9 @@ function freeze(value) {
 }
 
 /** A rebuildable contract cache, never an authorization allowlist or business-state owner. */
-export function createApiCatalogClient({ request, openWebSocket, requestExternal, openExternalWebSocket, onVerifiedCatalog, cachedDelivery, resolveOperation, onInvalidate }) {
+export function createApiCatalogClient({ request, openWebSocket, requestExternal, openExternalWebSocket, onVerifiedCatalog, cachedDelivery, resolveOperation, onInvalidate, discoveryOperationId }) {
+  const generalDiscoveryPath = "/api/agent/help";
+  const discoveryPath = discoveryOperationId ? `${generalDiscoveryPath}?operationId=${encodeURIComponent(discoveryOperationId)}` : generalDiscoveryPath;
   let cached;
   let etag;
   let epoch = 0;
@@ -73,9 +75,21 @@ export function createApiCatalogClient({ request, openWebSocket, requestExternal
     if (loading) { await loading; return refresh({ signal }); }
     const observed = epoch;
     const read = async () => {
-      const receipt = await request("GET", "/api/agent/help", { headers: etag ? { "if-none-match": etag } : {}, signal, replaySafe: false });
+      let receipt = await request("GET", discoveryPath, { headers: etag ? { "if-none-match": etag } : {}, signal, replaySafe: false });
+      const originalIdentity = receipt.identity;
+      const legacyDiscovery = discoveryOperationId && (receipt.statusCode === 400 || receipt.statusCode === 404)
+        && originalIdentity?.applicationGenerationId && originalIdentity.managerInstanceId && !receipt.noReplay
+        && !receipt.uncertain && !receipt.identityChanged && !receipt.identityUnconfirmed && !signal?.aborted;
+      if (legacyDiscovery) {
+        receipt = await request("GET", generalDiscoveryPath, { headers: {}, signal, replaySafe: false });
+        if (receipt.identityUnconfirmed || receipt.identity?.applicationGenerationId !== originalIdentity.applicationGenerationId
+          || receipt.identity?.managerInstanceId !== originalIdentity.managerInstanceId) {
+          invalidate();
+          throw new Error("API discovery fallback belongs to a different or unconfirmed Manager identity.");
+        }
+      }
       if (receipt.statusCode === 304) {
-        if (!cached || observed !== epoch || receipt.identityChanged || receipt.uncertain
+        if (legacyDiscovery || !cached || observed !== epoch || receipt.identityChanged || receipt.uncertain
           || receipt.identity && (receipt.identity.applicationGenerationId !== cached.applicationGenerationId
             || receipt.identity.managerInstanceId !== cached.managerInstanceId)) {
           invalidate(); throw new Error("API catalog conditional read belongs to an expired Manager identity.");
@@ -86,7 +100,7 @@ export function createApiCatalogClient({ request, openWebSocket, requestExternal
       await onVerifiedCatalog?.(catalog, receipt.identity);
       if (observed !== epoch) throw new Error("API discovery changed while being read; refresh before preparing a call.");
       cached = catalog;
-      etag = receipt.headers?.etag;
+      etag = legacyDiscovery ? undefined : receipt.headers?.etag;
       return cached;
     };
     const pending = read();

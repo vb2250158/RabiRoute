@@ -88,6 +88,8 @@ export type RabiDeliveryEnvelope = {
   escapeMessageContentHeaders?: boolean;
   /** The time this envelope is rendered for delivery. Tests and replays may provide a stable value. */
   sentAt?: string;
+  /** UTC instant from the last confirmed delivery of this source to this destination. */
+  previousDeliveryAt?: string;
   /** Transport identity for a delivery without an Agent reply contract. */
   deliveryId?: string;
 };
@@ -125,11 +127,29 @@ function sourceContextLines(source: RabiMessageSourceContext): Array<string | un
 }
 
 export function formatRabiDeliveryTime(date = new Date()): string {
-  return date.toLocaleString("zh-CN", { hour12: false });
+  if (!Number.isFinite(date.getTime())) return RABI_MESSAGE_UNKNOWN;
+  const offsetMinutes = -date.getTimezoneOffset();
+  const local = new Date(date.getTime() + offsetMinutes * 60_000).toISOString().slice(0, 19).replace("T", " ");
+  const hours = Math.floor(Math.abs(offsetMinutes) / 60);
+  const minutes = Math.abs(offsetMinutes) % 60;
+  const offset = offsetMinutes === 0 ? "" : `${offsetMinutes < 0 ? "-" : "+"}${hours}${minutes ? `:${String(minutes).padStart(2, "0")}` : ""}`;
+  return `${local}（UTC${offset}）`;
 }
 
-function deliverySentAt(value: unknown): string {
-  return optionalSourceText(value, "delivery.sentAt", 100) ?? formatRabiDeliveryTime();
+function deliverySentAt(value: unknown, renderedAt?: Date): string {
+  return optionalSourceText(value, "delivery.sentAt", 100)
+    ?? formatRabiDeliveryTime(renderedAt);
+}
+
+function formatDeliveryElapsedTime(elapsedMs: number): string {
+  const seconds = Math.floor(elapsedMs / 1000);
+  const units = [
+    { amount: Math.floor(seconds / 86_400), label: "天" },
+    { amount: Math.floor(seconds / 3600) % 24, label: "小时" },
+    { amount: Math.floor(seconds / 60) % 60, label: "分" },
+    { amount: seconds % 60, label: "秒" }
+  ];
+  return units.filter(unit => unit.amount > 0).map(unit => `${unit.amount}${unit.label}`).join("") || "不到1秒";
 }
 
 type SystemSourceLocale = "zh-CN" | "en" | "ja";
@@ -282,8 +302,15 @@ export function renderPeerRouteSourceContext(sourceDeviceId: string): string {
 
 export function renderRabiDelivery(envelope: RabiDeliveryEnvelope, systemSourcePresentation?: SystemSourcePresentation): string {
   const messageSource = normalizeRabiMessageSource(envelope.messageSource);
-  const sentAt = deliverySentAt(envelope.sentAt);
+  const renderedAt = new Date();
+  const sentAt = deliverySentAt(envelope.sentAt, renderedAt);
   const sourceLines = rabiMessageSourceLines(messageSource, sentAt, systemSourcePresentation, envelope.compactMessageSource);
+  const previousDeliveryTime = Date.parse(envelope.previousDeliveryAt ?? "");
+  if (Number.isFinite(previousDeliveryTime)) {
+    const elapsedMs = renderedAt.getTime() - previousDeliveryTime;
+    const elapsed = elapsedMs >= 0 ? ` | 过去了 ${formatDeliveryElapsedTime(elapsedMs)}` : "";
+    sourceLines.push(`- 上次投递时间：${formatRabiDeliveryTime(new Date(previousDeliveryTime))}${elapsed}`);
+  }
   // Legacy replies without a semantic hash must reproduce their saved prompt exactly.
   if (systemSourcePresentation === "legacy" && (messageSource.type === "agent" || messageSource.type === "agent_hook" || messageSource.type === "plan")) {
     const agent = agentIdentityForMessageSource(messageSource);

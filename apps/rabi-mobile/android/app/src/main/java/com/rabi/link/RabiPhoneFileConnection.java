@@ -16,12 +16,15 @@ import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 
 /** Consumes requests scoped to one capability on the authenticated phone connection. */
 public final class RabiPhoneFileConnection implements AutoCloseable {
     private static final int MAX_RESPONSE = 256 * 1024;
-    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor();
     private final Context context;
     private final com.rabi.link.location.PhoneLocationAccess location;
     private final com.rabi.link.phonecontrol.PhoneScreenAccess screen;
@@ -30,6 +33,25 @@ public final class RabiPhoneFileConnection implements AutoCloseable {
     private final ExecutorService phoneInputs;
     private final String path;
     private final String errorPrefix;
+    private static final class ScreenStatusConnection {
+        final String base;
+        final String token;
+        final String phoneId;
+        final String session;
+        final BooleanSupplier connected;
+
+        ScreenStatusConnection(String base, String token, String phoneId, String session, BooleanSupplier connected) {
+            this.base = base;
+            this.token = token;
+            this.phoneId = phoneId;
+            this.session = session;
+            this.connected = connected;
+        }
+    }
+    private final Runnable screenStatusListener = this::queueScreenStatusChange;
+    private final AtomicBoolean screenStatusQueued = new AtomicBoolean();
+    private final AtomicBoolean screenStatusChanged = new AtomicBoolean();
+    private volatile ScreenStatusConnection screenStatusConnection;
 
     public RabiPhoneFileConnection(Context context) {
         this(context, "files", "PHONE_FILES");
@@ -53,6 +75,7 @@ public final class RabiPhoneFileConnection implements AutoCloseable {
         this.phoneInputs = input == null ? null : Executors.newFixedThreadPool(2);
         this.path = "/api/rabilink/mobile/" + channel;
         this.errorPrefix = errorPrefix;
+        if (screen != null) com.rabi.link.phonecontrol.PhoneScreenAccess.addStatusListener(screenStatusListener);
     }
 
     public static String newSession() {
@@ -74,6 +97,36 @@ public final class RabiPhoneFileConnection implements AutoCloseable {
             });
         } catch (java.util.concurrent.RejectedExecutionException ignored) {
             // Service closed during event dispatch.
+        }
+    }
+
+    public void screenStatusReady(String base, String token, String phoneId, String session, BooleanSupplier connected) {
+        if (screen == null || worker.isShutdown()) return;
+        screenStatusConnection = new ScreenStatusConnection(base, token, phoneId, session, connected);
+        queueScreenStatusChange();
+    }
+
+    private void queueScreenStatusChange() {
+        if (screenStatusConnection == null || worker.isShutdown()) return;
+        screenStatusChanged.set(true);
+        if (!screenStatusQueued.compareAndSet(false, true)) return;
+        try {
+            worker.schedule(() -> {
+                try {
+                    screenStatusChanged.set(false);
+                    ScreenStatusConnection current = screenStatusConnection;
+                    if (current != null && current.connected.getAsBoolean()) {
+                        post(current.base, current.token, current.session, "change", new JSONObject().put("phoneId", current.phoneId));
+                    }
+                } catch (Exception ignored) {
+                    // The next actual change or connection re-establishes the view from the phone.
+                } finally {
+                    screenStatusQueued.set(false);
+                    if (screenStatusChanged.get()) queueScreenStatusChange();
+                }
+            }, 50, TimeUnit.MILLISECONDS);
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {
+            screenStatusQueued.set(false);
         }
     }
 
@@ -188,6 +241,8 @@ public final class RabiPhoneFileConnection implements AutoCloseable {
 
     @Override
     public void close() {
+        if (screen != null) com.rabi.link.phonecontrol.PhoneScreenAccess.removeStatusListener(screenStatusListener);
+        screenStatusConnection = null;
         worker.shutdownNow();
         if (screenWaiters != null) screenWaiters.shutdownNow();
         if (phoneInputs != null) phoneInputs.shutdownNow();

@@ -420,10 +420,6 @@ class RabiRecordingHubActivity : Activity() {
         }
     }
     private fun openGlasses() {
-        if (settings().running) {
-            toast("请先暂停本机采集，再连接眼镜")
-            return
-        }
         startActivity(Intent(this, RokidGlassesActivity::class.java))
     }
 

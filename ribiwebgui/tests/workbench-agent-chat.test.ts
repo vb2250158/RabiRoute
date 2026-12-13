@@ -28,11 +28,12 @@ const historyPage = {
 
 const requests: { url: string; body: any }[] = [];
 let reply: (url: string, body: any) => unknown = () => historyPage;
+let responseStatus = 200;
 globalThis.fetch = (async (input: any, init: any) => {
   const url = typeof input === "string" ? input : String(input);
   const body = init?.body ? JSON.parse(init.body) : undefined;
   requests.push({ url, body });
-  return { ok: true, status: 200, json: async () => structuredClone(reply(url, body)) };
+  return { ok: responseStatus < 400, status: responseStatus, json: async () => structuredClone(await reply(url, body)) };
 }) as typeof fetch;
 
 function fixture(t: TestContext, props: Record<string, unknown>) {
@@ -66,6 +67,64 @@ test("an Agent session opens on its real conversation", async t => {
   const read = requests.slice(before).find(row => row.body?.action === "read");
   assert.equal(read?.body.threadId, "thread-1");
   assert.equal(read?.body.agentAdapter, "dsh");
+});
+
+test("reopened chat shows its cached page and applies the next run event without a polling loop", async t => {
+  const records = new Map<string, string>();
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "window", { configurable: true, value: {
+    __RABI_MANAGER_API_BASE__: "/manager/workbench-test",
+    sessionStorage: {
+      getItem: (key: string) => records.get(key),
+      setItem: (key: string, value: string) => records.set(key, value),
+      removeItem: (key: string) => records.delete(key),
+    },
+  } });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, "window", previous);
+    else Reflect.deleteProperty(globalThis, "window");
+    reply = () => historyPage;
+    responseStatus = 200;
+  });
+  const first = fixture(t, { selection: session });
+  await first.flush();
+  assert.equal(first.model.messages.value.length, 2);
+
+  let finishRead!: (value: unknown) => void;
+  reply = () => new Promise(resolve => { finishRead = resolve; });
+  const reopened = fixture(t, { selection: session, refreshKey: "run-1:succeeded", submitAsRun: true });
+  assert.equal(reopened.model.messages.value.length, 2);
+  await reopened.flush();
+  finishRead({ code: -1, message: "暂时离线" });
+  await reopened.flush();
+  assert.equal(reopened.model.messages.value.length, 2);
+
+  const newer = structuredClone(historyPage);
+  newer.data.history.records[1]!.event.data.message!.content[0]!.text = "更新后的回复";
+  reply = () => newer;
+  reopened.props.refreshKey = "run-2:succeeded";
+  await reopened.flush();
+  assert.equal(reopened.model.messages.value.at(-1).text, "更新后的回复");
+
+  responseStatus = 403;
+  reply = () => ({ code: -1, message: "禁止访问" });
+  reopened.props.refreshKey = "run-3:succeeded";
+  await reopened.flush();
+  assert.equal(reopened.model.messages.value.length, 0);
+  assert.ok(![...records.values()].some(value => value.includes("更新后的回复")));
+});
+
+test("a Workbench session groups confirmed history without absorbing a local pending row", async t => {
+  const f = fixture(t, { selection: session });
+  await f.flush();
+  f.model.messages.value = [
+    { id: 'first', role: 'user', text: 'First', time: '2026-11-25T10:00:00Z' },
+    { id: 'second', role: 'user', text: 'Second', time: '2026-11-25T10:02:00Z' },
+    { id: 'pending', role: 'user', text: 'Pending' },
+    { id: 'third', role: 'user', text: 'Third', time: '2026-11-25T10:03:00Z' },
+  ];
+  assert.deepEqual([...f.model.grouping.value.joinsNext], ['first']);
+  assert.deepEqual([...f.model.grouping.value.joinsPrevious], ['second']);
 });
 
 test("a CLI node explains that it has no session conversation", async t => {

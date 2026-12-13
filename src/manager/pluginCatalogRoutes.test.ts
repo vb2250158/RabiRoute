@@ -53,7 +53,7 @@ export async function activate(context) {
   return { root, packageRoot, packageDirectory, profilePath };
 }
 
-async function startCatalogServer() {
+async function startCatalogServer(duringModuleList?: (runtime: GenerationRuntime) => Promise<void>) {
   const fixture = await createFixture();
   const catalog = new PluginPackageCatalog([fixture.packageRoot], {
     trustedInProcessRoots: [fixture.packageRoot]
@@ -89,7 +89,11 @@ async function startCatalogServer() {
       runtime,
       renderCatalog: async (input, host) => ({ revision: 0, contract: {}, value: renderPluginCatalog(input, host) }),
       reconciliation: { diagnostics: () => [], reconcile },
-      webModules: { list: () => modules.list(), read: (id, rev, relativePath) => modules.read(id, rev, relativePath) }
+      webModules: { catalogSnapshot: () => modules.catalogSnapshot(), list: async () => {
+        const listed = modules.list();
+        await duringModuleList?.(runtime);
+        return listed;
+      }, read: (id, rev, relativePath) => modules.read(id, rev, relativePath) }
     }));
   const server = http.createServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
@@ -176,7 +180,9 @@ test("Plugin module API serves immutable revision content", async () => {
   const app = await startCatalogServer();
   try {
     const modulesResponse = await fetch(`${app.baseUrl}/api/plugins/modules`);
-    const modulesBody = await modulesResponse.json() as { data: { modules: Array<{ id: string; rev: string; entryPath: string }> } };
+    const modulesBody = await modulesResponse.json() as { data: { catalogSnapshot?: unknown; modules: Array<{ id: string; rev: string; entryPath: string }> } };
+    const catalog = await (await fetch(`${app.baseUrl}/api/plugins/catalog?host=web`)).json() as { data: { generation: string; revision: unknown } };
+    assert.deepEqual(modulesBody.data.catalogSnapshot, { generation: catalog.data.generation, revision: catalog.data.revision });
     const [module] = modulesBody.data.modules;
     assert.ok(module);
     const response = await fetch(`${app.baseUrl}/api/plugins/modules/${encodeURIComponent(module.id)}/${module.rev}/${module.entryPath}`);
@@ -184,6 +190,33 @@ test("Plugin module API serves immutable revision content", async () => {
     assert.equal(response.headers.get("cache-control"), "public, max-age=31536000, immutable");
     assert.match(await response.text(), /catalog/);
     assert.equal((await fetch(`${app.baseUrl}/api/plugins/modules/${encodeURIComponent(module.id)}/${"b".repeat(64)}/${module.entryPath}`)).status, 404);
+  } finally {
+    await app.close();
+  }
+});
+
+test("Plugin module API does not stamp a list that crossed a publication", async () => {
+  const app = await startCatalogServer(async runtime => { await runtime.switch([]); });
+  try {
+    const response = await fetch(`${app.baseUrl}/api/plugins/modules`);
+    assert.equal(response.status, 200);
+    const body = await response.json() as { data: { catalogSnapshot?: unknown; modules: unknown[] } };
+    assert.equal(body.data.modules.length, 1);
+    assert.equal(body.data.catalogSnapshot, undefined);
+  } finally {
+    await app.close();
+  }
+});
+
+test("Plugin module API keeps a stale registry distinct from the current catalog", async () => {
+  const app = await startCatalogServer();
+  try {
+    await app.runtime.switch([]);
+    const response = await fetch(`${app.baseUrl}/api/plugins/modules`);
+    assert.equal(response.status, 200);
+    const body = await response.json() as { data: { catalogSnapshot?: unknown; modules: unknown[] } };
+    assert.equal(body.data.modules.length, 1);
+    assert.equal(body.data.catalogSnapshot, undefined);
   } finally {
     await app.close();
   }

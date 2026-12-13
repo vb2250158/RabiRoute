@@ -16,11 +16,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from 'node:url';
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
-import { isDeepStrictEqual } from "node:util";
+import { isDeepStrictEqual, promisify } from "node:util";
+import { gunzip, gzip } from "node:zlib";
 import { appendDeviceLogs, deviceLogFacets, readDeviceLogs } from "./rabilink-device-log-store.mjs";
 import { RabiLinkEventHub } from "./rabilink-event-hub.mjs";
 import { RelayProxyRequestQueue } from "./rabilink-proxy-request-queue.mjs";
-import { createPhoneFilesRelay, phoneFilesCapability, phoneFilesPath, createPhoneLocationRelay, phoneLocationCapability, phoneLocationPath, createPhoneScreenRelay, phoneScreenCapability, phoneScreenPath, phoneScreenConsentCapability, phoneInputCapability, phoneAppsCapability } from "./rabilink-phone-files.mjs";
+import { createPhoneFilesRelay, phoneFilesCapability, phoneFilesPath, createPhoneLocationRelay, phoneLocationCapability, phoneLocationPath, createPhoneScreenRelay, phoneScreenCapability, phoneScreenPath, phoneScreenConsentCapability, phoneScreenStatusCapability, phoneInputCapability, phoneAppsCapability } from "./rabilink-phone-files.mjs";
 
 const port = Number(process.env.PORT || process.env.RABILINK_RELAY_PORT || 0);
 const host = process.env.HOST || process.env.RABILINK_RELAY_HOST || "0.0.0.0";
@@ -112,6 +113,8 @@ let nextOutboxMessageSeq = 1;
 let outboxCursorGeneration = "";
 let outboxCursorHighWater = 0;
 const relayEventHub = new RabiLinkEventHub();
+const mobileTaskReceiptEvent = "mobile_task_receipt_changed";
+const mobileReceiptDeadlines = new Map();
 const phoneFiles = createPhoneFilesRelay({ events: relayEventHub, sendJson, selectPhone, callerIsCurrent: phoneFilesCallerIsCurrent });
 const phoneLocation = createPhoneLocationRelay({ events: relayEventHub, sendJson, selectPhone, callerIsCurrent: phoneFilesCallerIsCurrent });
 const phoneScreen = createPhoneScreenRelay({ events: relayEventHub, sendJson, selectPhone, callerIsCurrent: phoneFilesCallerIsCurrent });
@@ -152,6 +155,7 @@ recoverInterruptedFileReplacement(runtimeStatePath);
 recoverInterruptedFileReplacement(outboxCursorStatePath);
 loadRelayRuntimeState();
 for (const task of tasks.values()) {
+  scheduleMobileReceiptExpiry(task);
   if (task.status === "leased" && task.chatReceiptId && task.expiresAt > Date.now()) {
     scheduleLeaseAvailability("task_available", task.appId, task.targetDeviceId, task.leaseUntil, { taskId: task.id });
   }
@@ -1880,12 +1884,49 @@ function isTrackedMobileChat(raw, pathname) {
     && !raw.clientMessageId.startsWith("rabi-call-v1.");
 }
 
+function mobileReceiptOwner(req) {
+  const key = req.headers["x-rabilink-task-receipt-key"];
+  return typeof key === "string" && /^[a-f0-9]{64}$/.test(key) ? sha256(key) : "";
+}
+
+function clearMobileReceiptExpiry(taskId) {
+  clearTimeout(mobileReceiptDeadlines.get(taskId));
+  mobileReceiptDeadlines.delete(taskId);
+}
+
+function scheduleMobileReceiptExpiry(task) {
+  if (!task.mobileReceiptOwner || isTerminalTask(task)) return;
+  clearMobileReceiptExpiry(task.id);
+  const timer = setTimeout(() => {
+    mobileReceiptDeadlines.delete(task.id);
+    cleanupTasks();
+    const current = tasks.get(task.id);
+    if (current) scheduleMobileReceiptExpiry(current);
+  }, Math.min(2_147_000_000, Math.max(0, task.expiresAt - Date.now()) + 10));
+  timer.unref();
+  mobileReceiptDeadlines.set(task.id, timer);
+}
+
+function notifyMobileTaskReceipt(task) {
+  if (!task.mobileReceiptOwner) return;
+  if (isTerminalTask(task)) clearMobileReceiptExpiry(task.id);
+  relayEventHub.publish(mobileTaskReceiptEvent, {
+    appId: task.appId,
+    targetDeviceId: task.raw.sourceDeviceId,
+    deviceKind: "phone",
+    receiptOwner: task.mobileReceiptOwner,
+    data: { taskId: task.id }
+  });
+}
+
 function createTask(raw, req, auth = { app: null }, targetDeviceId = auth.app?.targetDeviceId || "", question) {
   if (!question) loadRelayRuntimeState();
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw Object.assign(new Error('Transport input must be a JSON object.'), { statusCode: 400 });
   const now = Date.now();
   const ingressPath = new URL(req.url || '/', 'http://transport.invalid').pathname;
   const trackedChat = isTrackedMobileChat(raw, ingressPath);
+  const receiptOwner = trackedChat && auth.app?.id && !auth.deviceBinding && !auth.pcCredential
+    && /^rabi-phone-[a-z0-9]{1,89}$/.test(raw.sourceDeviceId) ? mobileReceiptOwner(req) : "";
   const stableId = trackedChat ? `rabilink-relay-chat-${sha256(JSON.stringify([
     auth.app?.id, auth.deviceBinding?.id, targetDeviceId, raw.sourceDeviceId, raw.clientMessageId
   ]))}` : undefined;
@@ -1908,6 +1949,7 @@ function createTask(raw, req, auth = { app: null }, targetDeviceId = auth.app?.t
     appId: auth.app?.id || "",
     appName: auth.app?.name || "",
     targetDeviceId,
+    ...(receiptOwner && { mobileReceiptOwner: receiptOwner }),
     source: {
       userAgent: String(req.headers["user-agent"] || ""),
       ip: String(req.socket.remoteAddress || ""),
@@ -1931,6 +1973,7 @@ function createTask(raw, req, auth = { app: null }, targetDeviceId = auth.app?.t
     delete question.answer;
     throw error;
   }
+  scheduleMobileReceiptExpiry(task);
   writeEvent("task_created", taskForResponse(task));
   writeAccountLogForApp(auth.app, "task_created", {
     title: "收到 RabiLink 消息",
@@ -2455,12 +2498,14 @@ function cleanupTasks() {
   loadRelayRuntimeState();
   const now = Date.now();
   let changed = false;
+  const expiredReceipts = [];
   for (const [id, task] of tasks.entries()) {
     if (!isTerminalTask(task) && task.expiresAt <= now) {
       task.status = "expired";
       task.updatedAt = now;
       task.error = "Task expired before RabiLink worker returned a result.";
       changed = true;
+      if (task.mobileReceiptOwner) expiredReceipts.push(task);
       finishWaiters(task);
       writeEvent("task_expired", taskForResponse(task));
       const app = readAppStore().apps.find((item) => item.id === task.appId);
@@ -2482,6 +2527,7 @@ function cleanupTasks() {
   changed = cleanupOutboxMessages(now) || changed;
   cleanupWebguiRequests(now);
   if (changed) saveRelayRuntimeState();
+  for (const task of expiredReceipts) notifyMobileTaskReceipt(task);
 }
 
 function cleanupOutboxMessages(now = Date.now()) {
@@ -2928,19 +2974,23 @@ function isTerminalTask(task) {
 
 function finishTask(taskId, body) {
   const task = findTaskOrThrow(taskId);
+  if (task.mobileReceiptOwner && isTerminalTask(task)) return task;
   const ok = body?.ok !== false && body?.status !== "failed";
   const replyText = stringValue(body?.replyText || body?.text || body?.answer || body?.content || body?.message);
   if (ok && replyText) {
     appendTaskMessages(taskId, { text: replyText, final: true, raw: body }, { finish: true, final: true });
   }
+  const previous = { ...task };
   task.status = ok ? "done" : "failed";
   task.updatedAt = Date.now();
   task.leaseUntil = 0;
   task.replyText = replyText;
   task.replyRaw = body;
   task.error = ok ? "" : stringValue(body?.error || body?.reason || "RabiLink worker reported failure.");
-  saveRelayRuntimeState();
+  try { saveRelayRuntimeState({ requireWrite: Boolean(task.mobileReceiptOwner) }); }
+  catch (error) { tasks.set(task.id, previous); throw error; }
   finishWaiters(task);
+  notifyMobileTaskReceipt(task);
   writeEvent(ok ? "task_done" : "task_failed", taskForResponse(task));
   const app = readAppStore().apps.find((item) => item.id === task.appId);
   writeAccountLogForApp(app, ok ? "task_done" : "task_failed", {
@@ -3254,10 +3304,10 @@ function handleRelayEventStream(req, url, res, body = {}) {
   const closePhoneLocation = canRegisterPhoneChannels && advertised.includes(phoneLocationCapability)
     ? phoneLocation.connect(appId, deviceId, phoneTokenHash, phoneSecret) : undefined;
   const closePhoneScreen = canRegisterPhoneChannels && advertised.includes(phoneScreenCapability)
-    ? phoneScreen.connect(appId, deviceId, phoneTokenHash, phoneSecret) : undefined;
+    ? phoneScreen.connect(appId, deviceId, phoneTokenHash, phoneSecret, advertised.includes(phoneScreenStatusCapability)) : undefined;
   const capabilities = advertised.filter(capability => capability !== phoneFilesCapability &&
     (capability !== legacyFilesCapability || closePhoneFiles) && (capability !== phoneLocationCapability || closePhoneLocation) &&
-    (![phoneScreenCapability, phoneScreenConsentCapability, phoneInputCapability, phoneAppsCapability].includes(capability) || closePhoneScreen));
+    (![phoneScreenCapability, phoneScreenConsentCapability, phoneScreenStatusCapability, phoneInputCapability, phoneAppsCapability].includes(capability) || closePhoneScreen));
   if (closePhoneFiles) capabilities.push(phoneFilesCapability);
   const peerUrls = url.searchParams.has("peerUrls") ? normalizeWorkerPeerUrls(url.searchParams.get("peerUrls")) : null;
   if (deviceId || deviceGuid) {
@@ -3265,7 +3315,11 @@ function handleRelayEventStream(req, url, res, body = {}) {
     recordWorkerSeen(appId, deviceId || deviceName || deviceGuid, deviceName || deviceId || deviceGuid, deviceGuid, capabilities, peerUrls, deviceKind, routeTaskSubscriber);
   }
   if (canRegisterPhoneChannels && declaredPhoneChannels) res.setHeader("x-rabilink-phone-channels", "declared");
-  const subscription = relayEventHub.subscribe(res, { appId, deviceId, deviceGuid, deviceKind });
+  if (closePhoneScreen && capabilities.includes(phoneScreenStatusCapability)) res.setHeader("x-rabilink-phone-screen-status-events", "enabled");
+  const subscription = relayEventHub.subscribe(res, {
+    appId, deviceId, deviceGuid, deviceKind,
+    receiptOwner: isPhone ? mobileReceiptOwner(req) : ""
+  });
   let closed = false;
   const close = () => {
     if (closed) return;
@@ -3846,6 +3900,9 @@ function handleWorkerWebguiEvent(req, url, res, body) {
   if (!eventType || eventType === "ready") {
     return sendJson(res, 400, { code: -1, ok: false, message: "A non-ready WebGUI event type is required." });
   }
+  if (eventType === mobileTaskReceiptEvent) {
+    return sendJson(res, 400, { code: -1, ok: false, message: "That event type belongs to Relay task receipts." });
+  }
   const data = body?.data && typeof body.data === "object" && !Array.isArray(body.data) ? body.data : {};
   if (body?.deliveryChannel === 'connection') {
     // The publishing PC chooses an opaque transport channel; Relay does not interpret business event types.
@@ -3951,6 +4008,8 @@ function handleTaskFinish(req, url, res, body) {
     task.leaseUntil = Math.min(task.expiresAt, Date.now() + receiptCheckDelay);
     try { saveRelayRuntimeState({ requireWrite: true }); }
     catch (error) { tasks.set(task.id, previous); throw error; }
+    scheduleMobileReceiptExpiry(task);
+    if (!previous.chatReceiptId) notifyMobileTaskReceipt(task);
     scheduleLeaseAvailability("task_available", task.appId, task.targetDeviceId, task.leaseUntil, { taskId });
     return sendJson(res, 200, { code: 0, ok: true, status: "waiting_for_receipt" });
   }
@@ -3971,6 +4030,7 @@ function handleTaskFinish(req, url, res, body) {
   try { saveRelayRuntimeState({ requireWrite: trackedChat }); }
   catch (error) { tasks.set(task.id, previous); throw error; }
   finishWaiters(task);
+  notifyMobileTaskReceipt(task);
   writeEvent(task.status === "done" ? "task_finished" : "task_failed", taskForResponse(task));
   sendJson(res, 200, {
     code: task.status === "done" ? 0 : -1,
@@ -3995,6 +4055,7 @@ function handleTaskHostReceived(req, url, res, body) {
     task.chatDeliveryStatus = "host_received";
     try { saveRelayRuntimeState({ requireWrite: true }); }
     catch (error) { delete task.chatDeliveryStatus; throw error; }
+    notifyMobileTaskReceipt(task);
   }
   sendJson(res, 200, { code: 0, ok: true, chatDeliveryStatus: task.chatDeliveryStatus });
 }
@@ -5208,13 +5269,7 @@ function remoteWebguiManagerPath(restPath) {
 }
 
 function rewriteRemoteWebguiAssetUrls(text, externalPrefix) {
-  return text
-    .replaceAll('"/assets/', `"${externalPrefix}/assets/`)
-    .replaceAll("'/assets/", `'${externalPrefix}/assets/`)
-    .replaceAll("`/assets/", "`" + externalPrefix + "/assets/")
-    .replaceAll("url(/assets/", `url(${externalPrefix}/assets/`)
-    .replaceAll('url("/assets/', `url("${externalPrefix}/assets/`)
-    .replaceAll("url('/assets/", `url('${externalPrefix}/assets/`);
+  return text.replace(/(["'`]|url\(["']?)\/assets\//g, (_match, prefix) => `${prefix}${externalPrefix}/assets/`);
 }
 
 function remoteWebguiIndexHtml(externalPrefix) {
@@ -5227,7 +5282,100 @@ function remoteWebguiIndexHtml(externalPrefix) {
   return rewriteRemoteWebguiAssetUrls(text, externalPrefix);
 }
 
-function sendRemoteWebguiStatic(req, res, restPath, externalPrefix) {
+const remoteWebguiAssetCache = new Map();
+const remoteWebguiAssetReads = new Map();
+const compressRemoteWebguiAsset = promisify(gzip);
+const decompressRemoteWebguiAsset = promisify(gunzip);
+const remoteWebguiAssetCacheMaxBytes = 8 * 1024 * 1024;
+const remoteWebguiAssetCacheMaxEntries = 32;
+let remoteWebguiAssetCacheBytes = 0;
+let remoteWebguiAssetReadBytes = 0;
+
+async function statRemoteWebguiFile(filename) {
+  if (!filename) return;
+  try {
+    const info = await fs.promises.stat(filename);
+    if (info.isFile()) return info;
+  } catch (error) {
+    if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
+  }
+}
+
+function acceptsRemoteWebguiGzip(value) {
+  const qualities = new Map();
+  for (const entry of String(value ?? "").toLowerCase().split(",")) {
+    const [encoding, ...parameters] = entry.split(";").map(part => part.trim());
+    if (encoding !== "gzip" && encoding !== "*") continue;
+    const weights = parameters.filter(parameter => /^q\s*=/.test(parameter));
+    const weight = weights[0]?.split("=")[1]?.trim();
+    const quality = weights.length === 0 ? 1 : weights.length === 1
+      && /^(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/.test(weight) ? Number(weight) : 0;
+    qualities.set(encoding, Math.min(quality, qualities.get(encoding) ?? 1));
+  }
+  return (qualities.get("gzip") ?? qualities.get("*") ?? 0) > 0;
+}
+
+async function usableRemoteWebguiSidecar(filename, info, original) {
+  const sidecar = await statRemoteWebguiFile(filename);
+  if (!sidecar || sidecar.mtimeMs < info.mtimeMs || sidecar.size >= original.length) return undefined;
+  try {
+    const encoded = await fs.promises.readFile(filename);
+    if (encoded.length !== sidecar.size) return undefined;
+    const decoded = await decompressRemoteWebguiAsset(encoded, { maxOutputLength: original.length });
+    if (decoded.equals(original)) return encoded;
+  } catch {
+    // The optional sidecar may be missing, corrupt or from another build.
+  }
+}
+
+async function readRemoteWebguiAsset(filename, info, externalPrefix, rewriteText, wantsGzip, cacheable, validate) {
+  const load = async (compress) => {
+    const result = (body, encoding) => ({ body, encoding,
+      etag: validate ? `"${createHash("sha256").update(body).digest("hex")}"` : undefined });
+    const original = await fs.promises.readFile(filename);
+    const text = rewriteText ? original.toString("utf8") : undefined;
+    const rewritten = text === undefined ? undefined : rewriteRemoteWebguiAssetUrls(text, externalPrefix);
+    const changed = rewritten !== text;
+    const body = changed ? Buffer.from(rewritten, "utf8") : original;
+    if (!compress || body.length < 16 * 1024 || body.length > remoteWebguiAssetCacheMaxBytes) return result(body);
+    // Unchanged assets can reuse the file already compressed during the Web build.
+    const sidecar = changed ? undefined : await usableRemoteWebguiSidecar(`${filename}.gz`, info, body);
+    const encoded = sidecar ?? await compressRemoteWebguiAsset(body);
+    return encoded.length < body.length ? result(encoded, "gzip") : result(body);
+  };
+  if (!cacheable || info.size > remoteWebguiAssetCacheMaxBytes) return load(false);
+  const key = JSON.stringify([filename, info.dev, info.ino, info.size, info.mtimeMs, info.ctimeMs, externalPrefix, wantsGzip]);
+  const cached = remoteWebguiAssetCache.get(key);
+  if (cached) {
+    remoteWebguiAssetCache.delete(key);
+    remoteWebguiAssetCache.set(key, cached);
+    return cached;
+  }
+  const pending = remoteWebguiAssetReads.get(key);
+  if (pending) return pending;
+  if (remoteWebguiAssetReads.size >= remoteWebguiAssetCacheMaxEntries
+    || remoteWebguiAssetReadBytes + info.size > remoteWebguiAssetCacheMaxBytes) return load(false);
+  remoteWebguiAssetReadBytes += info.size;
+  const read = load(wantsGzip).then(result => {
+    if (result.body.length > remoteWebguiAssetCacheMaxBytes) return result;
+    while (remoteWebguiAssetCache.size >= remoteWebguiAssetCacheMaxEntries
+      || remoteWebguiAssetCacheBytes + result.body.length > remoteWebguiAssetCacheMaxBytes) {
+      const [oldestKey, oldest] = remoteWebguiAssetCache.entries().next().value;
+      remoteWebguiAssetCache.delete(oldestKey);
+      remoteWebguiAssetCacheBytes -= oldest.body.length;
+    }
+    remoteWebguiAssetCache.set(key, result);
+    remoteWebguiAssetCacheBytes += result.body.length;
+    return result;
+  }).finally(() => {
+    remoteWebguiAssetReads.delete(key);
+    remoteWebguiAssetReadBytes -= info.size;
+  });
+  remoteWebguiAssetReads.set(key, read);
+  return read;
+}
+
+async function sendRemoteWebguiStatic(req, res, restPath, externalPrefix) {
   if (restPath === "/" || !path.extname(restPath)) {
     const index = remoteWebguiIndexHtml(externalPrefix);
     if (!index) return sendText(res, 503, "RabiRoute WebGUI build is missing on the RabiLink server.");
@@ -5258,21 +5406,37 @@ function sendRemoteWebguiStatic(req, res, restPath, externalPrefix) {
 
   if (restPath.startsWith("/assets/")) {
     const assetRelativePath = restPath.slice("/assets/".length);
-    const candidatePaths = [
-      safeChildPath(path.join(webguiDistPath, "assets"), assetRelativePath),
-      safeChildPath(webguiAssetPath, assetRelativePath)
-    ].filter(Boolean);
-    const filePath = candidatePaths.find((candidate) => fs.existsSync(candidate) && fs.statSync(candidate).isFile());
-    if (!filePath) return sendText(res, 404, "Remote WebGUI asset was not found.");
+    const packaged = safeChildPath(path.join(webguiDistPath, "assets"), assetRelativePath);
+    const packagedInfo = await statRemoteWebguiFile(packaged);
+    const filePath = packagedInfo ? packaged : safeChildPath(webguiAssetPath, assetRelativePath);
+    const info = packagedInfo ?? await statRemoteWebguiFile(filePath);
+    if (!info) return sendText(res, 404, "Remote WebGUI asset was not found.");
     const contentType = contentTypeForFile(filePath);
-    let body = fs.readFileSync(filePath);
-    if (/text\/javascript|text\/css|application\/json/.test(contentType)) {
-      body = Buffer.from(rewriteRemoteWebguiAssetUrls(body.toString("utf8"), externalPrefix), "utf8");
+    const versioned = Boolean(packagedInfo && /^[^/]+-[A-Za-z0-9_-]{8,}\.[A-Za-z0-9]+$/.test(assetRelativePath));
+    const compressible = versioned && /text\/javascript|text\/css/.test(contentType);
+    const privateCache = versioned && externalPrefix.startsWith("/manage/");
+    const wantsGzip = compressible && acceptsRemoteWebguiGzip(req.headers["accept-encoding"]);
+    const { body, encoding, etag } = await readRemoteWebguiAsset(filePath, info, externalPrefix,
+      /text\/javascript|text\/css|application\/json/.test(contentType), wantsGzip, compressible, privateCache);
+    if (res.destroyed) return true;
+    const vary = privateCache ? ["Cookie", "Authorization", "X-RabiLink-Admin-Auth"] : [];
+    if (compressible) vary.push("Accept-Encoding");
+    const cacheHeaders = {
+      "cache-control": privateCache ? "private, no-cache" : "no-store",
+      ...(etag && { etag }),
+      ...(vary.length && { vary: vary.join(", ") })
+    };
+    if (etag && String(req.headers["if-none-match"] ?? "").split(",")
+      .some(value => value.trim() === "*" || value.trim().replace(/^W\//, "") === etag)) {
+      res.writeHead(304, cacheHeaders);
+      res.end();
+      return true;
     }
     res.writeHead(200, {
+      ...cacheHeaders,
       "content-type": contentType,
-      "cache-control": contentType.startsWith("font/") || contentType.startsWith("image/") ? "public, max-age=3600" : "no-store",
-      "content-length": String(body.byteLength)
+      "content-length": String(body.byteLength),
+      ...(encoding && { "content-encoding": encoding })
     });
     res.end(req.method === "HEAD" ? undefined : body);
     return true;
@@ -5714,8 +5878,15 @@ async function issueMobileSettingsSession(req, url, res) {
   if (typeof body?.targetDeviceId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(body.targetDeviceId)) {
     return sendJson(res, 400, { code: 'API_TARGET_INVALID' });
   }
+  const expectedGuid = body.targetDeviceGuid;
+  if (expectedGuid !== undefined && (typeof expectedGuid !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(expectedGuid))) {
+    return sendJson(res, 400, { code: 'API_TARGET_INVALID' });
+  }
   const worker = mobileWorkerTarget(auth.app, new URL('http://request.invalid'), body);
   if (!worker.guid) return sendJson(res, 409, { code: 'API_CONNECTION_TARGET_REQUIRED' });
+  if (expectedGuid !== undefined && (worker.id !== body.targetDeviceId || worker.guid !== expectedGuid)) {
+    return sendJson(res, 409, { code: 'API_CONNECTION_TARGET_CHANGED' });
+  }
   const now = Date.now();
   for (const [id, session] of mobileSettingsSessions) {
     if (session.expiresAt <= now) mobileSettingsSessions.delete(id);
@@ -5731,7 +5902,8 @@ async function issueMobileSettingsSession(req, url, res) {
     targetDeviceId: worker.id, targetDeviceGuid: worker.guid, secretHash: sha256(secret), expiresAt: now + mobileSettingsSessionMs
   });
   const sessionPath = `/mobile-settings/${id}/`;
-  return sendJson(res, 200, { code: 0, data: { path: sessionPath, secret } }, { 'cache-control': 'no-store' });
+  const target = expectedGuid === undefined ? {} : { targetDeviceId: worker.id, targetDeviceGuid: worker.guid };
+  return sendJson(res, 200, { code: 0, data: { path: sessionPath, secret, ...target } }, { 'cache-control': 'no-store' });
 }
 
 function currentMobileSettingsTarget(session, store) {

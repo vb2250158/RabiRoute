@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { once } from "node:events";
 import { finished } from "node:stream/promises";
+import { gunzipSync, gzipSync } from "node:zlib";
 import test from "node:test";
 import { NativeWebguiStaticOwner } from "./nativeWebguiStaticOwner.js";
 import { createWebguiStaticOperations } from "./webguiStaticOperations.js";
@@ -17,7 +18,7 @@ import { apiCatalogOpenApi } from "./apiOperationCatalog.js";
 import { observeManagerHttpAbort } from "./managerHttpAbort.js";
 import { guardRequestBodyDeadline } from "./agentUploadDeadline.js";
 
-async function fixture(t: test.TestContext, patch = false, linkedRoot = false, script = "export const ready=true;", entryLifecycle = false, onSlowFs?: import("../shared/fsAwaitDiagnostics.js").SlowFsReporter) {
+async function fixture(t: test.TestContext, patch = false, linkedRoot = false, script = "export const ready=true;", entryLifecycle = false, onSlowFs?: import("../shared/fsAwaitDiagnostics.js").SlowFsReporter, precompressed = false) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "webgui-static-owner-"));
   t.after(async () => {
     assert.equal(path.dirname(path.resolve(root)), path.resolve(os.tmpdir()));
@@ -31,6 +32,7 @@ async function fixture(t: test.TestContext, patch = false, linkedRoot = false, s
   await fs.writeFile(path.join(dist, "index.html"), '<!doctype html><html><head><link href="./assets/main-abcdefgh.css"></head><body><script src="/assets/main-abcdefgh.js"></script>首页</body></html>');
   await fs.writeFile(path.join(dist, "assets/main-abcdefgh.css"), "body{color:red}");
   await fs.writeFile(path.join(dist, "assets/main-abcdefgh.js"), script);
+  if (precompressed) await fs.writeFile(path.join(dist, "assets/main-abcdefgh.js.gz"), gzipSync(script));
   await fs.writeFile(path.join(dist, "assets/shared.svg"), "dist svg");
   await fs.writeFile(path.join(root, "assets/shared.svg"), "package svg");
   await fs.writeFile(path.join(root, "docs/guide.md"), "# Guide\n中文说明");
@@ -92,10 +94,13 @@ async function fixture(t: test.TestContext, patch = false, linkedRoot = false, s
     assert.equal(owner.activeFileCount(), 0);
   });
   async function request(resource: string, method = "GET", headers: Record<string, string> = {}) {
-    return await new Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }>((resolve, reject) => {
+    return await new Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string; bytes: Buffer }>((resolve, reject) => {
       const outgoing = http.request({ host: "127.0.0.1", port, path: resource, method, headers }, incoming => {
         const chunks: Buffer[] = []; incoming.on("data", bytes => chunks.push(bytes));
-        incoming.on("end", () => resolve({ status: incoming.statusCode!, headers: incoming.headers, body: Buffer.concat(chunks).toString() }));
+        incoming.on("end", () => {
+          const bytes = Buffer.concat(chunks);
+          resolve({ status: incoming.statusCode!, headers: incoming.headers, body: bytes.toString(), bytes });
+        });
         incoming.on("error", reject);
       }); outgoing.on("error", reject); outgoing.end();
     });
@@ -140,6 +145,44 @@ for (const pinned of [false, true]) test(`complete large WebGUI resources reach 
   assert.equal(response.body, expected);
   await f.registration.dispose();
   assert.equal(f.owner.activeFileCount(), 0);
+});
+
+for (const pinned of [false, true]) test(`precompressed WebGUI resources negotiate gzip (${pinned ? "pinned" : "distribution"})`, async t => {
+  const source = "/* fixed asset */".repeat(20_000);
+  const f = await fixture(t, pinned, false, source, false, undefined, true);
+  const revision = f.patches.status().active!;
+  const base = pinned ? `/_rabiroute/web/${revision}/web/assets/` : "/assets/";
+  const resource = `${base}main-abcdefgh.js`;
+  const encoded = await f.request(resource, "GET", { "accept-encoding": "br, gzip;q=0.8" });
+  assert.equal(encoded.status, 200);
+  assert.equal(encoded.headers["content-encoding"], "gzip");
+  assert.equal(encoded.headers["content-type"], "text/javascript; charset=utf-8");
+  assert.equal(encoded.headers["cache-control"], "public, max-age=31536000, immutable");
+  assert.equal(encoded.headers.vary, "Accept-Encoding");
+  assert.equal(gunzipSync(encoded.bytes).toString(), source);
+  assert.ok(encoded.bytes.length < source.length);
+  const head = await f.request(resource, "HEAD", { "accept-encoding": "gzip" });
+  assert.equal(head.headers["content-encoding"], "gzip");
+  assert.equal(head.bytes.length, 0);
+  const identity = await f.request(resource, "GET", { "accept-encoding": "gzip;q=0, *;q=1" });
+  assert.equal(identity.body, source);
+  assert.equal(identity.headers["content-encoding"], undefined);
+  assert.equal(identity.headers.vary, "Accept-Encoding");
+  const legacy = await f.request(`${base}main-abcdefgh.css`, "GET", { "accept-encoding": "gzip" });
+  assert.equal(legacy.body, "body{color:red}");
+  assert.equal(legacy.headers["content-encoding"], undefined);
+  if (pinned) {
+    const sidecar = path.join(f.patches.candidates, revision, "web/assets/main-abcdefgh.js.gz");
+    const corrupt = Buffer.from(encoded.bytes);
+    corrupt[corrupt.length - 1] ^= 1;
+    await fs.writeFile(sidecar, corrupt);
+    const fallback = await f.request(resource, "GET", { "accept-encoding": "gzip" });
+    assert.equal(fallback.status, 200);
+    assert.equal(fallback.headers["content-encoding"], undefined);
+    assert.equal(fallback.body, source);
+    await fs.writeFile(path.join(f.patches.candidates, revision, "web/assets/main-abcdefgh.js"), "tampered");
+    assert.equal((await f.request(resource, "GET", { "accept-encoding": "gzip" })).status, 404);
+  }
 });
 
 test("native collection contracts compile without per-hash entries", async t => {

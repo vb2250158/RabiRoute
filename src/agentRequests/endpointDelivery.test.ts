@@ -41,6 +41,56 @@ test("owner directory failure stays prepared and retries the same frozen request
   assert.equal(f.store.listEndpointDeliveryMetadata()[0]!.state, "committed");
 });
 
+test("a phone delivery keeps its durable no-frame proof across provider publication and sends only once", async t => {
+  const f = fixture(), root = fs.mkdtempSync(path.join(os.tmpdir(), "endpoint-owner-publication-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const transport = new EndpointTransportReceipts(root);
+  const target = { ...party("b"), endpoint: { ...endpoint("b"), kind: "local" as const,
+    instanceId: undefined, nodeId: undefined, agentId: "local:dsh" } };
+  const request = { ...f.request, responsePolicy: "none" as const, cwd: root,
+    deliveryId: "automation-" + "d".repeat(64), messageSource: { type: "message_adapter" as const,
+      messageAdapter: "rabilink", conversationType: "private", conversationId: "fixture-phone",
+      messageId: "rabilink-relay-chat-" + "d".repeat(64), senderName: "fixture" } };
+  let published = false;
+  let sent = 0;
+  const invokeAgentOperation: AgentManagerOperationInvoker = async <T>(type: string, operation: string) => {
+    assert.equal(type, target.endpoint.provider);
+    assert.equal(operation, "endpoint.execute");
+    sent++;
+    return { threadId: target.threadId, action: "started", transport: "fixture" } as T;
+  };
+  const options: EndpointDeliveryOptions = { ...f.options, resolveTarget: () => target, resolveSource: () => ({
+    threadId: "", agentType: "agent", connection: { kind: "connection", managerInstanceId: "manager", transport: "local", id: "gateway" }
+  }), dispatch: async (delivery, guard) => {
+    const scope = published ? { invokeAgentOperation } : { getProviders: () => [] };
+    const receipt = await withAgentManagerInvocation(scope, () => executePreparedEndpointDelivery(delivery, {
+      endpoint: delivery.target, assertAuthorized: guard, readReceipt: value => transport.readReceipt(value),
+      writeReceipt: (value, receipt) => transport.writeReceipt(value, receipt),
+      readNotSent: value => transport.readNotSentProof(value), writeNotSent: (value, proof) => transport.writeNotSent(value, proof),
+      beginAttempt: value => transport.beginAttempt(value),
+      send: (value, assertAuthorized) => executeEndpointOnOwner(value, {}, assertAuthorized)
+    }));
+    assert.ok(receipt);
+    return receipt;
+  } };
+  const failed = await executeEndpointAgentDelivery(request, options);
+  assert.equal(failed.statusCode, 503);
+  const [original] = f.store.listEndpointDeliveryMetadata();
+  assert.ok(original);
+  assert.equal(original.state, "prepared");
+  assert.equal(sent, 0);
+  const reservation = await f.store.readEndpointDelivery(original.deliveryId);
+  assert.ok(reservation);
+  const proof = await transport.readNotSentProof(reservation);
+  assert.equal(proof?.kind, "no-prompt-frame");
+  published = true;
+  const recovery = new EndpointDeliveryRecovery(options, { mobileChatOnly: true });
+  await recovery.onEvent(original.target);
+  assert.equal((await executeEndpointAgentDelivery(request, options)).statusCode, 200);
+  assert.equal(f.store.getEndpointDelivery(original.deliveryId)?.state, "committed");
+  assert.equal(sent, 1);
+});
+
 test("local screenshot attachments retain their hashes and receipt across store restoration while remote sources are rejected", async t => {
   const f = fixture(), directory = fs.mkdtempSync(path.join(os.tmpdir(), "local-delivery-images-"));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
@@ -378,6 +428,51 @@ function fixture() {
     messageSource: { type: "agent" as const, agentAdapter: "dsh" as const, sessionName: "source", sessionId: party("a").threadId } };
   return { persistence, store, options, request, receipts, dispatched: () => dispatched };
 }
+
+test("new envelopes show the previous confirmed delivery from this source to this target", async t => {
+  const f = fixture();
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-11T02:25:49Z") });
+  let now = new Date("2026-12-11T02:25:49Z");
+  const store = new AgentRequestStore(f.persistence, () => now);
+  const options = { ...f.options, store };
+  const send = (deliveryId: string, source = "a", target = "b", overrides: Partial<EndpointDeliveryOptions> = {}) =>
+    executeEndpointAgentDelivery({ ...f.request, deliveryId, sourceThreadId: party(source).threadId, threadId: party(target).threadId,
+      messageSource: { ...f.request.messageSource, sessionId: party(source).threadId } },
+    { ...options, resolveSource: () => party(source), resolveTarget: () => party(target), ...overrides });
+  const promptFor = async (id: string, owner = store) =>
+    (await owner.readEndpointDelivery(sourceScopedAgentDeliveryId(endpoint("a"), id)))!.prompt;
+
+  assert.equal((await send("first")).statusCode, 200);
+  const firstPrompt = await promptFor("first");
+  assert.match(firstPrompt, /- 投递时间：\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}（UTC[^）]*）/);
+  assert.doesNotMatch(firstPrompt, /上次投递时间/);
+
+  now = new Date("2026-12-11T02:26:00Z");
+  await send("different-source", "c");
+  await send("different-target", "a", "d");
+  const unconfirmed = await send("unconfirmed", "a", "b", { dispatch: async () => { throw new Error("Receipt unavailable"); } });
+  assert.equal(unconfirmed.statusCode, 202);
+  assert.doesNotMatch(await promptFor("different-target"), /上次投递时间/);
+  const otherSourceId = sourceScopedAgentDeliveryId(endpoint("c"), "different-source");
+  assert.doesNotMatch((await store.readEndpointDelivery(otherSourceId))!.prompt, /上次投递时间/);
+
+  const reopened = new AgentRequestStore(f.persistence, () => now);
+  assert.equal(reopened.previousEndpointDeliveryAt(endpoint("a"), endpoint("b")), "2026-12-11T02:25:49.000Z");
+  t.mock.timers.setTime(Date.parse("2026-12-11T02:31:21Z"));
+  now = new Date();
+  assert.equal((await send("second-confirmed", "a", "b", { store: reopened })).statusCode, 200);
+  const secondPrompt = await promptFor("second-confirmed", reopened);
+  assert.match(secondPrompt, /- 投递时间：[^\n]+\n- 上次投递时间：[^\n]*:\d{2}:49（UTC[^）]*） \| 过去了 5分32秒\n/);
+  t.mock.timers.tick(60_000);
+  await send("second-confirmed", "a", "b", { store: reopened });
+  assert.equal(await promptFor("second-confirmed", reopened), secondPrompt);
+  await send("first", "a", "b", { store: reopened });
+  assert.equal(await promptFor("first", reopened), firstPrompt);
+  assert.equal(reopened.previousEndpointDeliveryAt(endpoint("a"), endpoint("b")), now.toISOString());
+  const afterManagerRestart = (id: string) => ({ ...endpoint(id), managerInstanceId: "replacement-manager", authorizationIncarnation: "replacement-incarnation" });
+  assert.equal(reopened.previousEndpointDeliveryAt(afterManagerRestart("a"), afterManagerRestart("b")), now.toISOString());
+  assert.equal(reopened.previousEndpointDeliveryAt({ ...endpoint("a"), ownerDeviceId: "another-device" }, endpoint("b")), undefined);
+});
 
 test('WebChat uploads keep exact bytes, original target and an idempotent connection receipt', async t => {
   const { storeWebChatAttachments } = await import('../manager/agentWebChatAttachments.js');

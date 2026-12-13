@@ -59,6 +59,158 @@ function versionAtLeast(required) {
   return different === -1 || have[different] > need[different];
 }
 
+async function recoverMacMigration(configPath, nodeId, readOnline, confirmVersion) {
+  const root = path.dirname(configPath);
+  const names = await fs.readdir(root);
+  const pending = [];
+  for (const name of names) {
+    const prefix = /^launcher-migration-([a-f0-9]{12})\.json$/.exec(name)?.[1];
+    if (!prefix) continue;
+    const filename = path.join(root, name);
+    const record = await readConfig(filename);
+    if (record?.nodeId === nodeId && ["prepared", "restoring", "old-owner-reconnect-unconfirmed"].includes(record.state)) {
+      if (!sha256.test(record.digest) || !record.digest.startsWith(prefix) || !version.test(record.originalVersion)) {
+        throw new Error("The interrupted macOS migration record is invalid; its files have been retained.");
+      }
+      pending.push({ filename, prefix, record });
+    }
+  }
+  if (pending.length === 0) return null;
+  if (pending.length !== 1) throw new Error("More than one interrupted macOS migration needs review; its files have been retained.");
+  const { filename, prefix, record } = pending[0];
+  const files = ["rabi-agent-launcher.mjs", "hook-client.mjs", "current-release.json"];
+  const label = "com.rabiroute.agent";
+  const plist = path.join(os.homedir(), "Library", "LaunchAgents", `${label}.plist`);
+  const plistValue = async key => (await run("/usr/bin/plutil", ["-extract", key, "raw", "-o", "-", plist], { timeout: 10000 })).stdout.trim();
+  const [actualLabel, executable, launcher, flag, configuration] = await Promise.all([
+    plistValue("Label"), ...[0, 1, 2, 3].map(index => plistValue(`ProgramArguments.${index}`))
+  ]);
+  if (actualLabel !== label || !path.isAbsolute(executable) || path.basename(executable) !== "node" ||
+    launcher !== path.join(root, files[0]) || flag !== "--config" || configuration !== configPath) {
+    throw new Error("The macOS LaunchAgent does not belong to the selected node configuration.");
+  }
+  await fs.access(executable, fs.constants.X_OK);
+
+  const backupNames = record.backup ? [record.backup] : names.filter(name => name.startsWith(".launcher-backup-"));
+  const backups = [];
+  for (const name of backupNames) {
+    if (!/^\.launcher-backup-[A-Za-z0-9]+$/.test(name)) continue;
+    const backup = path.join(root, name);
+    if (!(await fs.lstat(backup).catch(noFile))?.isDirectory() || await fs.realpath(backup) !== backup) continue;
+    const pointer = await readConfig(path.join(backup, files[2]));
+    if (typeof pointer?.entrypoint !== "string") continue;
+    const entrypoint = pointer.entrypoint;
+    const installed = path.dirname(entrypoint);
+    const releaseDirectory = path.basename(installed);
+    const digest = releaseDirectory.slice(record.originalVersion.length + 1);
+    if (path.dirname(installed) !== path.join(root, "releases") || !releaseDirectory.startsWith(record.originalVersion + "-") ||
+      !sha256.test(digest) || (pointer.digest !== undefined && pointer.digest !== digest) ||
+      path.basename(entrypoint) !== "rabi-agent.mjs" || await fs.realpath(entrypoint).catch(noFile) !== entrypoint) continue;
+    const receipt = await readConfig(path.join(installed, "release-identity.json"));
+    if (receipt?.version !== record.originalVersion || receipt.digest !== digest) continue;
+    const contents = await Promise.all(files.map(async name => {
+      const source = path.join(backup, name);
+      const stat = await fs.lstat(source);
+      if (!stat.isFile() || stat.nlink !== 1 || stat.uid !== process.getuid() || (stat.mode & 0o022) !== 0) {
+        throw new Error("A macOS rollback backup file is not owned by the current user or has unsafe permissions.");
+      }
+      return fs.readFile(source);
+    }));
+    backups.push({ name, contents, digest });
+  }
+  const backup = backups[0];
+  if (!backup || backups.some(candidate => candidate.contents.some((bytes, index) => !bytes.equals(backup.contents[index])))) {
+    throw new Error("A unique verified macOS rollback backup could not be resolved; its files have been retained.");
+  }
+
+  const atomicWrite = async (destination, contents) => {
+    const temporary = destination + "." + randomUUID() + ".tmp";
+    await fs.writeFile(temporary, contents, { flag: "wx", mode: 0o600 });
+    try { await fs.rename(temporary, destination); }
+    finally { await fs.unlink(temporary).catch(noFile); }
+  };
+  const report = state => atomicWrite(filename, JSON.stringify({ ...record, backup: backup.name, state }) + "\n");
+  const domain = `gui/${process.getuid()}`;
+  const launchctl = args => run("/bin/launchctl", args, { timeout: 10000 });
+  const registration = async service => {
+    try { return (await launchctl(["print", service])).stdout; }
+    catch (error) {
+      if (/Could not find (?:specified )?service|No such process/i.test(error.stderr || "")) return null;
+      throw error;
+    }
+  };
+  const idleRegistration = async (service, ownsRegistration) => {
+    const details = await registration(service);
+    if (details === null) return false;
+    if (!ownsRegistration(details)) throw new Error("The loaded macOS job does not match this node: " + service);
+    if (!/^\s*state\s*=\s*not running\s*$/m.test(details) || /^\s*pid\s*=\s*[1-9]\d*\s*$/m.test(details)) {
+      throw new Error("The macOS job is still running or its idle state is unconfirmed. Its files have been retained: " + service);
+    }
+    return true;
+  };
+  const stop = async (service, ownsRegistration) => {
+    if (!await idleRegistration(service, ownsRegistration)) return;
+    try { await launchctl(["bootout", service]); }
+    catch (error) { if (await registration(service) !== null) throw error; }
+    const deadline = Date.now() + 10000;
+    while (await registration(service) !== null) {
+      if (Date.now() >= deadline) throw new Error("macOS did not unload " + service + "; the rollback backup has been retained.");
+      await delay(250);
+    }
+  };
+  const lockPath = path.join(root, ".enrollment-rollback.lock");
+  const lock = await fs.open(lockPath, "wx", 0o600).catch(error => {
+    if (error.code === "EEXIST") throw new Error("Another macOS rollback owns the enrollment lock; check the prior attempt before retrying.");
+    throw error;
+  });
+  try {
+    await lock.writeFile(JSON.stringify({ pid: process.pid, nodeId }) + "\n");
+    if (await readOnline()) return null;
+    if (JSON.stringify(await readConfig(filename)) !== JSON.stringify(record)) {
+      throw new Error("The original macOS migration record changed during recovery; rerun setup to check its new state.");
+    }
+    const ownsMigration = details => details.includes(configPath) && details.includes(record.digest);
+    const ownsLauncher = details => details.includes(launcher) && details.includes(configPath);
+    const jobs = [
+      ...["", ".file", ".verified"].map(suffix => [`${domain}/${label}.migrate.${prefix}${suffix}`, ownsMigration]),
+      [`${domain}/${label}`, ownsLauncher]
+    ];
+    const workerRunning = async () => {
+      const { stdout } = await run("/bin/ps", ["-axo", "pid=,command="], { timeout: 10000 });
+      return stdout.split("\n").some(line => line.includes(root) && /rabi-agent(?:-launcher)?\.mjs/.test(line));
+    };
+    if (await workerRunning()) throw new Error("The prior Rabi Agent worker is still running; the rollback backup has been retained.");
+    for (const [service, ownsRegistration] of jobs) await idleRegistration(service, ownsRegistration);
+    for (const [service, ownsRegistration] of jobs) await stop(service, ownsRegistration);
+    const exitDeadline = Date.now() + 10000;
+    while (await workerRunning()) {
+      if (Date.now() >= exitDeadline) throw new Error("The prior Rabi Agent worker is still running; the rollback backup has been retained.");
+      await delay(250);
+    }
+    await report("restoring");
+    for (const [index, name] of files.entries()) await atomicWrite(path.join(root, name), backup.contents[index]);
+    await launchctl(["bootstrap", domain, plist]);
+    const deadline = Date.now() + 45000;
+    while (Date.now() < deadline) {
+      const connected = await confirmVersion(record.originalVersion).catch(error => {
+        if (error.status === 429 || error.status >= 500 || error.name === "TimeoutError" ||
+          error instanceof TypeError && error.cause?.code) return false;
+        throw error;
+      });
+      if (connected) {
+        await report("restored-and-reconnected");
+        return { version: record.originalVersion, digest: backup.digest };
+      }
+      await delay(800);
+    }
+    await report("old-owner-reconnect-unconfirmed");
+    throw new Error("The original macOS connector has been restored, but Manager did not confirm its reconnection.");
+  } finally {
+    await lock.close();
+    await fs.unlink(lockPath);
+  }
+}
+
 function verifyManifest(release, pin) {
   if (!release || !version.test(release.version) || release.platform !== "node" || !Array.isArray(release.files)) throw new Error("Invalid connector release.");
   if (!versionAtLeast(release.minNodeVersion)) throw new Error("Install Node.js " + release.minNodeVersion + " or newer and run setup again.");
@@ -127,10 +279,10 @@ async function stageRelease(release, hash, configPath, request) {
   return entrypoint;
 }
 
-export async function connect({ managerUrl, managerGuid, publicKeySha256, ticket }) {
+export async function connect({ managerUrl, managerGuid, publicKeySha256, ticket }, { recoverExistingMac = false } = {}) {
   if (!["win32", "darwin", "linux"].includes(process.platform) || !versionAtLeast("22.13.0")) throw new Error("Node setup requires Windows, macOS or Linux and Node.js 22.13+.");
   const origin = new URL(managerUrl).origin;
-  if (!/^https?:\/\//.test(origin) || origin !== managerUrl || !id.test(managerGuid) || !sha256.test(publicKeySha256) || !ticket) {
+  if (!/^https?:\/\//.test(origin) || origin !== managerUrl || !id.test(managerGuid) || !sha256.test(publicKeySha256) || (!ticket && !recoverExistingMac)) {
     throw new Error("Invalid node invitation. Copy a new one from RabiRoute.");
   }
   const request = async (route, token) => {
@@ -184,6 +336,25 @@ export async function connect({ managerUrl, managerGuid, publicKeySha256, ticket
     try { existing = await self(previous); }
     catch (error) { if (![401, 403].includes(error.status)) throw error; }
   }
+  const originalMac = process.platform === "darwin" && existing && configPath === path.join(dataRoot(), "config.json");
+  const readExistingNode = async () => {
+    const { nodes } = await (await request("/api/lan-agent/nodes", previous.nodeCredential)).json();
+    return nodes.find(node => node.nodeId === previous.nodeId);
+  };
+  if (originalMac && !existing.connected) {
+    const readOnline = async () => (await self(previous)).connected;
+    const recovered = await recoverMacMigration(configPath, previous.nodeId, readOnline, async expectedVersion => {
+      if (!await readOnline()) return false;
+      const node = await readExistingNode();
+      return node?.connected && node.version === expectedVersion;
+    });
+    if (recovered) return { action: "recovered", nodeId: previous.nodeId, connected: true, ...recovered, update: "pending" };
+  }
+  if (recoverExistingMac) {
+    const node = originalMac ? await readExistingNode() : null;
+    if (node?.connected) return { action: "reused", nodeId: previous.nodeId, connected: true, version: node.version };
+    throw new Error("No recoverable interrupted migration was found for the original authenticated macOS node.");
+  }
   const originalStatus = await status();
   const pointer = await readConfig(pointerPath);
   const recovery = await readConfig(configPath + ".enrollment.json");
@@ -234,10 +405,15 @@ export async function connect({ managerUrl, managerGuid, publicKeySha256, ticket
       if (connected) {
         const current = await readConfig(pointerPath);
         const live = await status();
-        if (live?.running && !live.busy && current?.digest === hash && live.details?.split("\n").includes("版本：" + release.version)) {
+        const runningVersion = live?.running && typeof live.details === "string"
+          ? live.details.match(/^版本：(\d+\.\d+\.\d+)\r?$/m)?.[1] : undefined;
+        if (live?.running && current?.digest === hash && runningVersion === release.version) {
           return { action: updateRequested ? "updated" : action, nodeId: config.nodeId, connected, version: release.version, digest: hash };
         }
-        if (live?.running && previous?.autoUpdate === false) return { action, nodeId: config.nodeId, connected, update: "disabled" };
+        if (existing) {
+          const update = previous.autoUpdate === false ? "disabled" : !live?.running || live.busy ? "pending" : undefined;
+          if (update) return { action, nodeId: config.nodeId, connected, ...(runningVersion ? { version: runningVersion } : {}), update };
+        }
         if (live?.running && !live.busy && !updateRequested) { await command("check-update"); updateRequested = true; }
       }
     }
@@ -250,11 +426,23 @@ export async function connect({ managerUrl, managerGuid, publicKeySha256, ticket
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-  if (process.argv.length !== 3 || process.argv[2] !== "--invitation-stdin") {
-    throw new Error("Usage: node node-enrollment.mjs --invitation-stdin (send invitation JSON on stdin)");
+  if (process.argv.length === 3 && process.argv[2] === "--recover-existing-mac") {
+    if (process.platform !== "darwin") throw new Error("Existing Mac node recovery must run on that Mac.");
+    const config = await readConfig(path.join(dataRoot(), "config.json"));
+    if (!config?.managerUrl || !config.managerGuid || !config.releasePublicKeySha256 || !config.nodeCredential) {
+      throw new Error("The original macOS node configuration and its pinned Manager identity are required.");
+    }
+    const { managerGuid, releasePublicKeySha256: publicKeySha256 } = config;
+    const url = new URL(config.managerUrl);
+    if (url.username || url.password || url.pathname !== "/" || url.search || url.hash) throw new Error("Invalid original Manager origin.");
+    console.log(JSON.stringify(await connect({ managerUrl: url.origin, managerGuid, publicKeySha256 }, { recoverExistingMac: true })));
+  } else {
+    if (process.argv.length !== 3 || process.argv[2] !== "--invitation-stdin") {
+      throw new Error("Usage: node node-enrollment.mjs --invitation-stdin (enroll) or --recover-existing-mac (restore the original Mac node)");
+    }
+    let invitation;
+    try { invitation = JSON.parse(readFileSync(0, "utf8")); }
+    catch { throw new Error("Read a valid enrollment invitation JSON object from stdin."); }
+    console.log(JSON.stringify(await connect(invitation ?? {})));
   }
-  let invitation;
-  try { invitation = JSON.parse(readFileSync(0, "utf8")); }
-  catch { throw new Error("Read a valid enrollment invitation JSON object from stdin."); }
-  console.log(JSON.stringify(await connect(invitation ?? {})));
 }

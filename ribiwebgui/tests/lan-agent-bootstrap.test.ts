@@ -19,14 +19,17 @@ const input = {
   installerSha256
 };
 
-test("the prompt provides the installer, integrity hash and stdin parameters without inline code", () => {
+test("the prompt explains remote access and provides verified setup through the online check", () => {
   const prompt = buildLanAgentBootstrapPrompt(input, true);
+  assert.match(prompt, /后台连接器.*远程终端/);
   assert.match(prompt, /node node-enrollment\.mjs --invitation-stdin/);
   assert.ok(prompt.includes(input.installerUrl));
   assert.ok(prompt.includes(installerSha256));
   assert.match(prompt, /"managerUrl":"http:\/\/192\.0\.2\.20:1234"/);
   assert.match(prompt, /"managerGuid":"fixture-host"/);
   assert.match(prompt, /"ticket":"fixture-ticket"/);
+  assert.match(prompt, /已有节点优先沿用原登记和有效凭据.*该节点提供的签名版本.*connected: true.*nodeId 和安装器确认的运行版本/);
+  assert.match(prompt, /生成接入脚本.*node rabi-node-enroll\.mjs/);
   assert.doesNotMatch(prompt, /```|await import|--bootstrap|LaunchAgent|WebGUI|current-release|--config/);
   const legacyPrompt = buildLanAgentBootstrapPrompt(input, false);
   assert.match(legacyPrompt, /connect 函数/);
@@ -55,18 +58,25 @@ test("the enrollment dialog offers separate copy and download buttons", () => {
   assert.match(source, /<v-btn [^>]+@click="prepareEnrollment\('script'\)"[^>]*>生成接入脚本<\/v-btn>/);
 });
 
-function page(fetcher: typeof fetch, clipboard: (value: string) => Promise<void>) {
+function page(fetcher: typeof fetch, clipboard: (value: string) => Promise<void>, previews = new Map<string, unknown>()) {
   const source = fs.readFileSync(new URL("../src/pages/LanAgentsPage.vue", import.meta.url), "utf8");
   const script = source.match(/<script setup lang="ts">([\s\S]*?)<\/script>/)![1].replace(/^import .*;\r?\n/gm, "");
-  const code = ts.transpileModule(script + "\nreturn { prepareEnrollment, connectionToken, releasePublicKeySha256, managerGuid, managerUrl, addressOverride, completedEnrollment, issuingTicket, enrollmentError };",
+  const code = ts.transpileModule(script + "\nreturn { refresh, loading, instances, displayedInstances, hasLiveInstances, nodes, tasks, hosts, hostError, invalidRows, incompleteCatalog, prepareEnrollment, requestUpdate, error, connectionToken, releasePublicKeySha256, managerGuid, managerUrl, addressOverride, completedEnrollment, issuingTicket, enrollmentError, manualCopy };",
     { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText;
   const downloads: Array<{ filename: string; blob: Blob }> = [];
   const state = vm.runInNewContext(`(function() { ${code} })()`, {
     computed: (read: () => unknown) => ({ get value() { return read(); } }),
     ref: (value: unknown) => ({ value }), watch: () => {}, onMounted: () => {}, onBeforeUnmount: () => {},
-    useRoute: () => ({ query: {} }), useRouter: () => ({}), useGatewayStore: () => ({}), peerManagerPath, useI18n,
+    useRoute: () => ({ query: {} }), useRouter: () => ({}), useGatewayStore: () => ({ meta: {} }), peerManagerPath, useI18n,
     window: { location: { origin: "http://localhost:1234", href: "http://localhost:1234/#/rabilink" } }, URL,
-    Blob, setTimeout: (callback: () => void) => callback(),
+    Blob, AbortController, AbortSignal, getTimeoutMs: (_key: string, fallback: number) => fallback,
+    readPersistentPreview: (key: string[]) => previews.get(JSON.stringify(key)),
+    writePersistentPreview: (key: string[], value: unknown) => {
+      if (value === undefined) previews.delete(JSON.stringify(key));
+      else previews.set(JSON.stringify(key), value);
+    },
+    previewAccessDenied: (status: number) => [401, 403, 404].includes(status),
+    managerAccessToken: () => "fixture-admin-secret", setTimeout: (callback: () => void) => callback(),
     document: { createElement: () => ({ href: "", download: "", click() {
       downloads.push({ filename: this.download, blob: resolveObjectURL(this.href)! });
     } }) },
@@ -81,6 +91,191 @@ function page(fetcher: typeof fetch, clipboard: (value: string) => Promise<void>
 }
 
 const ticketResponse = () => new Response(JSON.stringify({ code: 0, data: { ticket: input.token, expiresAt: Date.now() + 30 * 60_000 } }));
+
+test("node updates dispatch only for the currently eligible node and use its server selection once", async () => {
+  const requests: Array<{ url: string; init?: RequestInit }> = [];
+  let reply!: (response: Response) => void;
+  const pending = new Promise<Response>(resolve => { reply = resolve; });
+  const f = page(async (url, init) => {
+    requests.push({ url: String(url), init });
+    return pending;
+  }, async () => {});
+  f.nodes.value = [
+    { nodeId: "offline", connected: false },
+    { nodeId: "invalid", connected: true, releaseSelectionIssue: "invalid_selection" },
+    { nodeId: "node:original", connected: true }
+  ];
+  await Promise.all([f.requestUpdate("unknown"), f.requestUpdate("offline"), f.requestUpdate("invalid")]);
+  assert.equal(requests.length, 0);
+  const update = f.requestUpdate("node:original");
+  await f.requestUpdate("node:original");
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].url, "/api/lan-agent/nodes/node%3Aoriginal/update");
+  assert.equal(requests[0].init?.method, "POST");
+  assert.equal(requests[0].init?.body, "{}");
+  assert.equal(new Headers(requests[0].init?.headers).get("x-rabiroute-webgui-token"), "fixture-admin-secret");
+  reply(Response.json({ code: -1, message: "Fixture update selection changed." }, { status: 409 }));
+  await update;
+  assert.match(f.error.value, /selection changed/);
+  assert.equal(requests.length, 1);
+});
+
+test("node instance preview survives a reopen and is removed when access is revoked", async () => {
+  const previews = new Map<string, unknown>();
+  let instanceStatus = 200;
+  const fetcher: typeof fetch = async url => {
+    if (url === "/api/lan-agent/instances") {
+      return Response.json({ code: instanceStatus === 200 ? 0 : -1, instances: [{
+        instanceId: "fixture-node", name: "Fixture computer", local: false, connected: true,
+        agents: [{ agentId: "fixture-agent", name: "Fixture agent", provider: "codex", enabled: true, workspace: "C:/private", sessionId: "private-id" }],
+      }] }, { status: instanceStatus });
+    }
+    if (url === "/api/lan-agent/nodes") return Response.json({ code: 0, nodes: [], tasks: [] });
+    if (url === "/api/rabilink/peer/servers") return Response.json({ peers: [] });
+    return Response.json({ code: 0, data: {} });
+  };
+  await page(fetcher, async () => {}, previews).refresh();
+  const reopened = page(fetcher, async () => {}, previews);
+  assert.equal(reopened.displayedInstances.value[0]?.name, "Fixture computer");
+  assert.equal(reopened.displayedInstances.value[0]?.agents[0]?.workspace, undefined);
+  assert.equal(reopened.displayedInstances.value[0]?.agents[0]?.sessionId, undefined);
+  assert.equal(reopened.hasLiveInstances.value, false);
+  instanceStatus = 503;
+  await reopened.refresh();
+  assert.equal(reopened.displayedInstances.value.length, 1);
+  instanceStatus = 403;
+  await reopened.refresh();
+  assert.equal(reopened.displayedInstances.value.length, 0);
+  assert.equal(previews.size, 0);
+});
+
+test("the node list and enrollment finish loading while the peer directory is pending", async () => {
+  let finishPeers!: (response: Response) => void;
+  const peers = new Promise<Response>(resolve => { finishPeers = resolve; });
+  const json = (body: unknown) => Response.json(body);
+  const state = page(async url => {
+    switch (url) {
+      case "/api/webgui-access": return json({ code: 0, data: { enabled: true, listeningOnLan: true, urls: [{ url: input.managerUrl }] } });
+      case "/api/lan-agent/instances": return json({ code: 0, instances: [{ instanceId: "fixture-mac", connected: true, local: false, agents: [] }] });
+      case "/api/lan-agent/nodes": return json({ code: 0, nodes: [{ nodeId: "fixture-mac", connected: true }], releasePublicKeySha256: publicKeySha256 });
+      case "/api/rabilink/peer/servers": return peers;
+      case "/meta": return json({ rabiGuid: input.managerGuid });
+      default: return assert.fail(`Unexpected request: ${String(url)}`);
+    }
+  }, async () => {});
+  const refresh = state.refresh();
+  try {
+    const completed = await Promise.race([refresh.then(() => true), new Promise(resolve => setTimeout(() => resolve(false), 200))]);
+    assert.equal(completed, true);
+    assert.equal(state.loading.value, false);
+    assert.equal(state.instances.value[0]?.instanceId, "fixture-mac");
+    assert.equal(state.nodes.value[0]?.nodeId, "fixture-mac");
+    assert.equal(state.managerGuid.value, input.managerGuid);
+    assert.equal(state.releasePublicKeySha256.value, publicKeySha256);
+  } finally {
+    finishPeers(json({ peers: [{ deviceId: "fixture-peer", online: true }] }));
+    await refresh;
+  }
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(state.hosts.value[0]?.deviceId, "fixture-peer");
+});
+
+test("copy starts during initial loading and shares only the required host reads", async () => {
+  let finishInstances!: (response: Response) => void;
+  const instances = new Promise<Response>(resolve => { finishInstances = resolve; });
+  const reads: string[] = [];
+  let copied = "";
+  const state = page(async (url, init) => {
+    reads.push(String(url));
+    switch (url) {
+      case "/api/webgui-access": return Response.json({ code: 0, data: { enabled: true, listeningOnLan: true, urls: [{ url: input.managerUrl }] } });
+      case "/api/lan-agent/instances": return instances;
+      case "/api/lan-agent/nodes": return Response.json({ code: 0, nodes: [], releasePublicKeySha256: publicKeySha256 });
+      case "/api/rabilink/peer/servers": return Response.json({ peers: [] });
+      case "/meta": return Response.json({ rabiGuid: input.managerGuid });
+      case "/api/lan-agent/enrollments":
+        assert.equal(init?.method, "POST");
+        return ticketResponse();
+      default: return assert.fail(`Unexpected request: ${String(url)}`);
+    }
+  }, async value => { copied = value; });
+  state.managerGuid.value = "";
+  state.managerUrl.value = "";
+  state.releasePublicKeySha256.value = "";
+  const refresh = state.refresh();
+  try {
+    await state.prepareEnrollment("copy");
+    assert.equal(state.loading.value, true);
+    assert.equal(state.completedEnrollment.value, "copy");
+    assert.ok(copied.includes(input.token));
+    for (const route of ["/api/webgui-access", "/api/lan-agent/nodes", "/meta", "/api/lan-agent/enrollments"]) {
+      assert.equal(reads.filter(call => call === route).length, 1, route);
+    }
+  } finally {
+    finishInstances(Response.json({ code: 0, instances: [] }));
+    await refresh;
+  }
+});
+
+test("authenticated catalog reads finish while access settings are unavailable", async () => {
+  let rejectAccess!: (reason: Error) => void;
+  const access = new Promise<Response>((_resolve, reject) => { rejectAccess = reject; });
+  const state = page(async (url, init) => {
+    if (url === "/api/webgui-access") return access;
+    assert.equal((init?.headers as Record<string, string>)["x-rabiroute-webgui-token"], "fixture-admin-secret");
+    switch (url) {
+      case "/api/lan-agent/instances": return Response.json({ code: 0, instances: [{ instanceId: "fixture", connected: true, local: false, agents: [] }] });
+      case "/api/lan-agent/nodes": return Response.json({ code: 0, nodes: [{ nodeId: "fixture", connected: true }], tasks: [], releasePublicKeySha256: publicKeySha256 });
+      case "/api/rabilink/peer/servers": return Response.json({ peers: [] });
+      case "/meta": return Response.json({ rabiGuid: input.managerGuid });
+      default: return assert.fail(`Unexpected request: ${String(url)}`);
+    }
+  }, async () => {});
+  const refresh = state.refresh();
+  try {
+    const completed = await Promise.race([refresh.then(() => true), new Promise(resolve => setTimeout(() => resolve(false), 300))]);
+    assert.equal(completed, true);
+    assert.equal(state.instances.value[0]?.connected, true);
+    assert.equal(state.nodes.value[0]?.connected, true);
+    assert.equal(state.loading.value, false);
+  } finally {
+    rejectAccess(new Error("Access settings unavailable"));
+    await refresh;
+  }
+});
+
+test("bad rows do not erase neighboring nodes, nested agents, tasks, or a previous valid list", async () => {
+  let badEnvelope = false;
+  const first = { instanceId: "healthy-a", local: false, connected: true, agents: [null, { agentId: "agent-a", provider: "codex", enabled: true, name: "A" }] };
+  const last = { instanceId: "healthy-b", local: false, connected: false, agents: null };
+  const state = page(async url => {
+    switch (url) {
+      case "/api/webgui-access": return Response.json({ code: 0, data: {} });
+      case "/api/lan-agent/instances": return Response.json({ code: 0, instances: badEnvelope ? {} : [first, null, { instanceId: "broken", local: false, connected: "false" }, last] });
+      case "/api/lan-agent/nodes": return Response.json({ code: 0, nodes: badEnvelope ? {} : [{ nodeId: "healthy-a", connected: true }, null, { nodeId: "healthy-b", connected: false }], tasks: [{ taskId: "work-a", nodeId: "healthy-a", status: "running" }, null, { taskId: "work-b", nodeId: "healthy-b", status: "completed" }], releasePublicKeySha256: publicKeySha256 });
+      case "/api/rabilink/peer/servers": return Response.json({ peers: [{ deviceId: "peer-a", online: true }, null, { deviceId: "peer-b", online: false }] });
+      case "/meta": return Response.json({ rabiGuid: input.managerGuid });
+      default: return assert.fail(`Unexpected request: ${String(url)}`);
+    }
+  }, async () => {});
+  const ids = (rows: unknown[], key: string) => Array.from(rows, row => (row as Record<string, unknown> | null)?.[key]);
+  await state.refresh();
+  assert.deepEqual(ids(state.instances.value, "instanceId"), ["healthy-a", "healthy-b"]);
+  assert.deepEqual(ids(state.instances.value[0].agents, "agentId"), ["agent-a"]);
+  assert.equal(state.instances.value[1].agents.length, 0);
+  assert.deepEqual(ids(state.nodes.value, "nodeId"), ["healthy-a", "healthy-b"]);
+  assert.deepEqual(ids(state.tasks.value, "taskId"), ["work-a", "work-b"]);
+  assert.deepEqual(ids(state.hosts.value, "deviceId"), ["peer-a", "peer-b"]);
+  assert.equal(state.invalidRows.value, 6);
+  assert.equal(state.incompleteCatalog.value, false);
+  assert.equal(state.releasePublicKeySha256.value, publicKeySha256);
+  badEnvelope = true;
+  await state.refresh();
+  assert.deepEqual(ids(state.instances.value, "instanceId"), ["healthy-a", "healthy-b"]);
+  assert.deepEqual(ids(state.nodes.value, "nodeId"), ["healthy-a", "healthy-b"]);
+  assert.deepEqual(ids(state.tasks.value, "taskId"), ["work-a", "work-b"]);
+  assert.equal(state.incompleteCatalog.value, true);
+});
 
 test("copying uses the chosen reachable address, without passing the browser credential to the installer", async () => {
   let copied = "";
@@ -127,8 +322,9 @@ test("copy guards concurrent clicks and reports clipboard failure inside the dia
   const pending = new Promise<void>(resolve => { release = resolve; });
   const issuing = new Promise<void>(resolve => { requested = resolve; });
   let requests = 0;
+  let attempts = 0;
   const state = page(async () => { requests++; requested(); await pending; return ticketResponse(); },
-    async () => { throw new Error("fixture clipboard unavailable"); });
+    async () => { if (++attempts === 1) throw new Error("fixture clipboard unavailable"); });
   const first = state.prepareEnrollment("copy");
   await issuing;
   await state.prepareEnrollment("script");
@@ -139,6 +335,11 @@ test("copy guards concurrent clicks and reports clipboard failure inside the dia
   assert.equal(state.completedEnrollment.value, undefined);
   assert.equal(state.issuingTicket.value, undefined);
   assert.match(state.enrollmentError.value, /clipboard unavailable/);
+  assert.ok(state.manualCopy.value.prompt.includes(input.token));
+  await state.prepareEnrollment("copy");
+  assert.equal(requests, 1);
+  assert.equal(state.completedEnrollment.value, "copy");
+  assert.equal(state.manualCopy.value, undefined);
 });
 
 test("generating an enrollment script downloads the new ticket with no browser credential", async () => {

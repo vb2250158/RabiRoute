@@ -16,7 +16,7 @@ export function guideSection(key: string, locale: AppLocale): string {
     ja: ["はじめに", "日常の操作", "運用と安全", "ヘルプ"]
   }[locale];
   if (key === "README" || key === "first-route") return labels[0];
-  if (["interface-and-status", "routes-and-adapters", "home-devices", "speech-api", "agents-and-sessions", "personas-and-rules", "persona-skills", "knowledge-bridge-settings", "interface-theme"].includes(key)) return labels[1];
+  if (["interface-and-status", "message-services", "routes-and-adapters", "home-devices", "speech-api", "agents-and-sessions", "personas-and-rules", "persona-skills", "knowledge-bridge-settings", "interface-theme"].includes(key)) return labels[1];
   if (["instance-identity", "operations-and-troubleshooting", "safety-and-data"].includes(key)) return labels[2];
   return labels[3];
 }

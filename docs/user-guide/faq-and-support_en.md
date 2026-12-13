@@ -56,7 +56,7 @@ The sidebar brand area displays the running version. You can also inspect the ro
 4. Check separately for a message record, AgentPacket, and Outbox result.
 5. Remove identities, tokens, cookies, private chat, and private absolute paths.
 
-![An example Log diagnostics screenshot without accounts, tokens, or private messages](../../assets/screenshots/webgui-diagnostics-en.png)
+For a support report, note the page, connection instance, time, destination task, and delivery ID. Redact account IDs, tokens, and private messages from logs and images.
 
 Check your own screenshot before sharing it. Crop or cover real Route names, accounts, task names, absolute paths, and message text if they appear.
 

@@ -4,7 +4,7 @@ import { computed, createSSRApp, reactive, ref, type ComputedRef, type Ref, type
 import { renderToString } from "@vue/server-renderer";
 import { parse, compileTemplate } from "@vue/compiler-sfc";
 import ts from "typescript";
-import type { WebPluginCatalogStatus } from "../src/pluginContributions";
+import { activeWebPlugins, type WebPluginCatalogStatus } from "../src/pluginContributions";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { refreshWebPluginCatalog, refreshWebPluginModulesSafely, webPluginPageLoading } from "../src/pluginModuleBootstrap";
@@ -38,14 +38,87 @@ test("the shell joins concurrent plugin reads and reads once more after a burst 
   let release!: () => void;
   const first = new Promise<void>(resolve => { release = resolve; });
   const refresh = t.mock.method(pluginCatalogStore, "refresh", () => refresh.mock.callCount() === 1 ? first : Promise.resolve());
+  const signals: Array<AbortSignal | null | undefined> = [];
+  t.mock.method(globalThis, "fetch", async (_input: RequestInfo | URL, init?: RequestInit) => {
+    signals.push(init?.signal);
+    return Response.json({code:0,data:{modules:[]}});
+  });
   const initial = refreshWebPluginCatalog();
   assert.equal(initial, refreshWebPluginCatalog());
   assert.equal(initial, refreshWebPluginCatalog(true));
   assert.equal(initial, refreshWebPluginCatalog(true));
   assert.equal(refresh.mock.callCount(), 1);
+  assert.equal(signals[0]?.aborted, true);
   release();
   await initial;
   assert.equal(refresh.mock.callCount(), 2);
+});
+
+test("cold startup reads both plugin catalogs while keeping the module snapshot gated", async t => {
+  let allowCatalog!: (response: Response) => void;
+  const blockedCatalog = new Promise<Response>(resolve => { allowCatalog = resolve; });
+  let observeModules!: () => void;
+  const moduleRead = new Promise<void>(resolve => { observeModules = resolve; });
+  let reads = 0;
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url === "/api/plugins/catalog?host=web") return blockedCatalog;
+    assert.match(url, /^\/api\/plugins\/modules/);
+    reads++;
+    observeModules();
+    return Response.json({ code: 0, data: { modules: [], catalogSnapshot: { generation: "fixture",
+      revision: { plugins: 1, contributions: 1 } } } });
+  });
+
+  const boot = refreshWebPluginCatalog();
+  try {
+    await moduleRead;
+    assert.equal(pluginCatalogStore.status.value, "loading");
+    assert.equal(pluginCatalogStore.currentCatalog(), null);
+  } finally {
+    allowCatalog(Response.json({ code: 0, data: { schemaVersion: 2, host: "web", generation: "fixture",
+      revision: { plugins: 1, contributions: 1 }, plugins: [], contributions: [] } }));
+    await boot;
+  }
+  assert.equal(pluginCatalogStore.status.value, "ready");
+  assert.equal(reads, 1);
+});
+
+test("cold bootstrap discards a prefetched module after a same-instance publication", async () => {
+  const modulePath = new URL("../src/pluginModuleBootstrap.ts", import.meta.url);
+  const source = ts.createSourceFile("pluginModuleBootstrap.ts", fs.readFileSync(modulePath, "utf8"), ts.ScriptTarget.Latest, true);
+  const initial = source.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === "refreshInitialCatalog");
+  assert.ok(initial);
+  const script = ts.transpileModule(initial.getText(source), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const instantiate = new Function("pluginCatalogStore", "prefetchWebPluginModuleCatalog", "activeWebPlugins",
+    "refreshWebPluginModulesSafely", "refreshWebPluginModules", "catalogChangedDuringRead",
+    `let initialModuleRead; ${script}; return refreshInitialCatalog;`);
+  const owner = { instanceId: "manager:fixture", pluginId: "io.test.fixture", status: "active",
+    manifest: { id: "io.test.fixture", version: "1.0.1", hosts: ["web"], capabilities: [] } };
+  const catalog = { generation: "current", revision: { plugins: 6, contributions: 8 }, plugins: [owner], contributions: [] };
+  const active = { pluginId: owner.pluginId, version: owner.manifest.version, instances: [{ instanceId: owner.instanceId }] };
+  const cases = [
+    { name: "same snapshot", snapshot: { generation: catalog.generation, revision: catalog.revision }, module: active, reuse: true },
+    { name: "new revision for the same instance and version", snapshot: { generation: catalog.generation, revision: { plugins: 5, contributions: 7 } }, module: active, reuse: false },
+    { name: "older registered package", snapshot: { generation: catalog.generation, revision: catalog.revision }, module: { ...active, version: "1.0.0" }, reuse: false },
+    { name: "older Manager response without a snapshot", snapshot: undefined, module: active, reuse: false }
+  ];
+  for (const item of cases) {
+    const prefetched = { epoch: 0, catalog: { snapshot: item.snapshot, modules: [item.module] } };
+    const reads: unknown[] = [];
+    const refresh = instantiate({ status: { value: "ready" }, currentCatalog: () => catalog, refresh: async () => {} },
+      async () => prefetched, activeWebPlugins, (action: () => Promise<void>) => action(),
+      async (options: { prefetched?: unknown }) => { reads.push(options.prefetched); }, false);
+    await refresh();
+    assert.deepEqual(reads, [item.reuse ? prefetched : undefined], item.name);
+  }
+  const timeout = new Error("module request timed out");
+  let fallbackReads = 0;
+  const refresh = instantiate({ status: { value: "ready" }, currentCatalog: () => catalog, refresh: async () => {} },
+    async () => { throw timeout; }, activeWebPlugins, (action: () => Promise<void>) => action(),
+    async () => { fallbackReads++; }, false);
+  await assert.rejects(refresh(), error => error === timeout);
+  assert.equal(fallbackReads, 0);
 });
 
 function actualRecovery(status: Ref<WebPluginCatalogStatus>) {
@@ -67,8 +140,10 @@ function actualRecovery(status: Ref<WebPluginCatalogStatus>) {
   const appFile=new URL("../src/App.vue",import.meta.url),appSetup=parse(fs.readFileSync(appFile,"utf8")).descriptor.scriptSetup!;
   const appSource=ts.createSourceFile("app.ts",appSetup.content,ts.ScriptTarget.Latest,true,ts.ScriptKind.TS);
   const title=appSource.statements.find((node):node is ts.VariableStatement=>ts.isVariableStatement(node)&&node.declarationList.declarations.some(declaration=>declaration.name.getText(appSource)==="pageTitle"));assert.ok(title);
-  const pageTitle=new Function("computed","t","route","pluginCatalogStore","PLUGIN_RECOVERY_ROUTE_NAME","webPluginPageLoading",compile(title.getText(appSource))+";return pageTitle;")(
-    computed,(text:string)=>text,route,catalog,"plugin-recovery",webPluginPageLoading
+  const pageTitle=new Function("computed","t","route","pluginCatalogStore","PLUGIN_RECOVERY_ROUTE_NAME","webPluginPageLoading",
+    "showRoleServicesTabs","activePluginRouteId","roleServicesTabs","showDiagnosticsHistoryTabs",compile(title.getText(appSource))+";return pageTitle;")(
+    computed,(text:string)=>text,route,catalog,"plugin-recovery",webPluginPageLoading,
+    ref(false),ref(""),[{routeId:"route.roles"}],ref(false)
   ) as ComputedRef<string>;
   return {state,route,moved,pageTitle,html:async()=>{const app=createSSRApp({setup:()=>state,render});app.config.warnHandler=()=>{};return renderToString(app);}};
 }

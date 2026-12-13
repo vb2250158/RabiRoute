@@ -14,9 +14,10 @@ function check(t, file, text) {
   const target = path.join(root, file); fs.mkdirSync(path.dirname(target), { recursive: true }); fs.writeFileSync(target, text);
   return spawnSync(process.execPath, [checker], { cwd: root, encoding: "utf8" });
 }
-test("the source-integrity exception is confined to its documented owner", t => {
-  const allowed = check(t, "src/manager/messageHistorySearchService.ts", marker + "setInterval(reconcileKnownSources, 60000);");
-  assert.equal(allowed.status, 0); assert.match(allowed.stdout, /Shared\/NAS files/);
+test("the retired source-integrity marker no longer permits a periodic timer", t => {
+  const retired = check(t, "src/manager/messageHistorySearchService.ts", marker + "setInterval(reconcileKnownSources, 60000);");
+  assert.equal(retired.status, 1);
+  assert.match(retired.stderr, /Periodic timers require a documented protocol-keepalive exception/);
   const otherOwner = check(t, "src/otherBusiness.ts", marker + "setInterval(pollBusiness, 5000);");
   assert.equal(otherOwner.status, 1);
   const unmarked = check(t, "src/manager/messageHistorySearchService.ts", "setInterval(pollBusiness, 5000);");

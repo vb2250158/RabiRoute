@@ -34,6 +34,10 @@
 4. 同名解析、归档替换和创建是可选能力。仅在用户选择的绑定方式明确允许时，按该端的目录与消歧规则查找或创建。支持自动创建时，把解析、创建预留、实际 ID 持久化和首投做成可恢复流程；首投失败继续使用已创建的 ID，读取或浏览动作不创建会话。
 5. 无会话概念的端锁定有意义的服务实例、设备或命令配置，并明确新任务还是同一目标。仅提供打开或复制操作的端按手动交接展示。
 
+本机主控投递调用活动适配器声明的 `managedTasks.configuredSessionRecovery`。适配器通过 `binding.lookup` 核对原会话，并在已配置的本机 owner 未就绪时使用原生启动入口。只有原生接口确认归档或删除后，宿主才用稳定预留 ID 调用 `binding.recover`。适配器确认同一 owner 下的新会话已初始化后，宿主按原配置修订更新绑定，再走原投递入口。连接失败、授权失败、工作区不符和结果未知保留原绑定。同一消息已有投递记录时先核对原回执。
+
+手机直聊在短暂等待角色知识索引后即可使用已配置的角色和原消息继续投递。索引仍在预热时，本次暂不附带可选的知识召回结果。角色、设备和授权校验始终按原路由执行。
+
 ### 回执与权限
 
 区分已启动、已提交、完成、明确拒绝和结果未知。只有原生回执、实际目标历史或进程退出合同能支持某个阶段时，才报告该阶段。未知结果保留原投递 ID 和内容身份，通过已声明的恢复入口核对；静默重发会把一次投递变成多次。异步端按实际能力报告编号、状态和终态，手动交接只报告手动动作。
@@ -42,7 +46,9 @@
 
 ## 能力、发现与界面
 
-WorkBuddy 和 Google Antigravity 在各自的 `agent-adapter.json` 中用 `rabiEnhancements` 声明 Hook。Manager 随本端的活动 `agent-adapter` 注册发布 `manifest.capabilities.rabiEnhancements`。支持情况按声明查询，安装状态和实际触发分别按本端操作及运行事件核对。
+各 Agent 端在自己的 `agent-adapter.json` 用 `rabiEnhancements` 声明 Rabi 专属集成。条目使用稳定的 `id` 和显示用的 `label`，由 Manager 入口通过 `GET /api/plugins/catalog?host=web` 发布到本端 `agent-adapter` 注册记录的 `manifest.capabilities.rabiEnhancements`。弹窗按声明顺序显示前三个标签，更多标签可点「…」查看。标签翻译归本端 Web 模块维护。
+
+WorkBuddy 和 Google Antigravity 用此字段声明 Hook 支持。安装状态和实际触发分别按本端操作及运行事件核对。
 
 Agent 服务能力表读取 `GET /api/plugins/catalog?host=web` 中已启用适配器的 `agent-adapter` 注册记录。各适配器在自己的 `agent-adapter.json` 声明 `agentServices`，由其 Manager 入口随原 provider 发布到 `manifest.capabilities.agentServices`。键为 `listSessions`、`readMessageHistory`、`sendMessages`、`viewSubagents`、`usageStatistics`。仅把已接入 Agent 服务页面的功能设为 `true`。用量统计还依赖用量模块及实际采集记录。操作仍沿 [统一 Agent API](unified-agent-api.md) 路由到各自的原生拥有者。
 

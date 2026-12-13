@@ -18,6 +18,7 @@ import {
 } from "./messageAgentPool.js";
 import type { MessageAgentDeliveryRouting, MessageAgentPoolState } from "./messageAgentPool.js";
 import type { PendingMessageGroup } from "./messageGrouping.js";
+import { formatRabiDeliveryTime } from "./shared/rabiMessage.js";
 
 test("a Route binding change drains the old writer before reusing the pool state", async () => {
   const owner = createMessageAgentPoolOwner<{ binding: string }>();
@@ -339,13 +340,15 @@ test("Message Agent pool creates a Desktop task and sends the first group with L
 
   const imagePath = path.join(root, "message.png");
   fs.writeFileSync(imagePath, Buffer.from([1, 2, 3]));
-  const worker = await deliver(pool, group("g1"), "[消息组 g1]\n你好", { imagePaths: [imagePath] });
+  const createdAt = Date.parse("2026-08-04T05:57:20Z");
+  const worker = await deliver(pool, group("g1", { createdAt }), "[消息组 g1]\n你好", { imagePaths: [imagePath] });
   const resolveCall = calls.find((call) => call.action === "resolve");
   const sendCall = calls.find((call) => call.action === "send");
   assert.equal(worker.threadName, "星海建造师 策划 程序 协助处理消息");
   assert.equal(resolveCall?.lookupMode, "state_db");
   assert.equal(sendCall?.model, "gpt-5.6-luna");
   assert.equal(sendCall?.reasoningEffort, "medium");
+  assert.equal(sendCall?.sentAt, formatRabiDeliveryTime(new Date(createdAt)));
   assert.deepEqual(sendCall?.messageSource, {
     type: "message_adapter",
     messageAdapter: "napcat",

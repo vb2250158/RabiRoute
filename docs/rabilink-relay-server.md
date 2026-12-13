@@ -10,6 +10,8 @@ Relay 负责连接、鉴权和通用中转。RabiPC 负责角色、Skill、聊�
 
 Android 与 PC 的通用加密 Peer Tunnel 按 LAN → P2P → Relay 连接同一目标。Relay 提供同应用设备发现、连接信令及中继，PC 服务拥有实际接口和业务状态。角色默认来源 PC、设备配置 owner PC 与默认消息目标可以不同；调用者显式冻结本次目标。
 
+事件流断开时，Manager 暂停领取新的 WebGUI 和语音请求，等待 Relay 重连并重新发送 `ready`。已领取的请求沿原编号处理。更换连接凭据或设备身份时，Manager 先结束旧连接，再以新身份订阅。旧版 Relay 可继续使用原事件流接口和心跳。
+
 支持账号隧道的 Rabi 主机端会在同一服务器、同一账号内自动发现彼此，按 LAN、WebRTC、Relay 的顺序建立加密会话。SSE 和 WebSocket 走同一隧道。Relay 核验两台主机各自的设备凭据，隧道再用各自的公钥确认对端。登出、重签或事件连接失效会关闭受影响的隧道。旧版主机可沿用原连接，接收新版账号端通过有限 HTTP 或语音队列发来的请求。
 
 AIUI 宿主只提供 `wx.request` 时，使用既有 buffered HTTP Relay 通道。其实际能力是 HTTP Relay 降级，不能把 Android 的 LAN/P2P 能力当成 AIUI 已验收能力。两种通道最终调用同一公共 Manager API。
@@ -67,6 +69,8 @@ Android 消息页通过 `GET /api/rabilink/mobile/account` 读取登录账号的
 
 应用 owner 必须是同应用、具 Manager 服务广告的 PC，登记后不可通过默认目标改变。设备同一 binding 的固定 owner 在凭据重置后保留，换 owner 需新 binding。没有明确登记时失败关闭，不从旧 tasks-only 默认目标猜业务归属。目录只表示连接和数据归属，不解析角色，更不按绑定限制公共 API 权限。
 
+手机通过 `POST /api/rabilink/mobile/web-session` 使用当前应用凭据打开某台电脑的 Web 会话。传入目录中的 `targetDeviceId` 和 `targetDeviceGuid` 时，中转会核对两者，目标变化时返回 `409 API_CONNECTION_TARGET_CHANGED`。成功回执包含这两个字段，客户端核对后再使用会话。既有只传设备 ID 的客户端继续使用原合同。
+
 ## 手机文件操作
 
 Android 使用安装时生成的稳定设备 ID。Manager 从 `GET /api/rabilink/peers?includePortable=phone` 读取已连接手机，用原设备别名入口保存名称。支持手机控制的客户端公布 `phone-file-control-v1`。文件操作默认启用，Android 的「所有文件访问权限」由手机用户在系统设置授予。可访问主共享存储里的现有文件，如 `Download`、`Documents` 和 `DCIM`。应用私有目录和受保护的 `Android/data`、`Android/obb` 由 Android 隔离。
@@ -115,11 +119,21 @@ Android 使用安装时生成的稳定设备 ID。Manager 从 `GET /api/rabilink
 
 写请求先持久记录 `operationId`，再经同一 WebGUI HTTP 队列分发。`GET /api/rabilink/device/api/operations/{operationId}` 读取传输操作状态，业务结果从原 PC 资源或业务回执核实。相同键异意图会被拒绝，结果不确定的写入须核对原请求。每个应用和绑定的现有账本保留前 2048 条，之后的回执按操作 ID 的哈希分文件原子保存。首次落盘失败时请求不会分发。新版本同时读取两种记录，旧版 Relay 回滚时仍由满载的原账本拒绝新增写入，避免重放只存入新文件的操作。
 
+远程 WebGUI 的带版本 JavaScript 和 CSS 可按浏览器协商返回 gzip，并提供与编码和设备路径对应的 ETag。浏览器请求受保护资源时，Relay 会先核对当前权限，再选择返回资源或 304。缓存超出预算时仍可读取原文件。
+
+## 手机屏幕状态
+
+支持 `phone-screen-status-events-v1` 的手机使用当前屏幕会话凭证向 Relay 报告状态变化。经 Manager 认证的网页可订阅 `GET /api/device-control/phone-screen/events`，并按原设备 ID 与 GUID 接收 `phone_screen_changed`。断线后沿用最后的 `Last-Event-ID`，Relay 合并补发当前失效通知，网页在 `ready` 或收到通知后读取 `screen.status`。游标只用于刷新状态。截图、授权和输入回执继续由各自接口读取。
+
 ## 任务、下行和服务中转
+
+手机收到角色聊天通知后，按原记录 ID 查询 `GET /api/roles/{roleId}/role-chat?id=...`。只有读到并保存该条原记录后，手机才确认投递。如果原记录尚不可读，手机沿原投递保留待确认状态。角色回复用稳定记录 ID 合并，通话和平台回执仍沿原输运 ID。
 
 Rokid/Lingzhu 外部入口 `/rokid/rabilink/input` 和 `/api/rabilink/devices/input` 接受原正文，创建带原 ID、租约、目标和身份的任务信封。不支持当前领取格式的请求返回 426。PC 解释文本别名、健康指标、processingPolicy、routeProfileId 和 record-first，随后调用既有消息和健康处理模块。
 
 Android 角色文字聊天继续按原 `eventId` 读取 `GET /rokid/rabilink/tasks/{eventId}`。Relay 入队保留发送中，PC 写入收信记录后上报 `host_received`，主人格接收回执才产生 `delivered`。两者通过可选的 `chatDeliveryStatus` 返回。Relay 保留任务期间，同一手机、目标和 `clientMessageId` 重复提交相同正文返回原任务。
+
+iOS 发送和建立事件流时携带同一份本机回执凭证 `x-rabilink-task-receipt-key`。Relay 在任务回执变化或过期后，向同一应用、原手机和凭证匹配的连接发送 `mobile_task_receipt_changed`，事件携带 `taskId`。手机收到事件后沿原入口读取回执，重连或手动刷新时立即补查。连接持续在线且仍有已受理的待确认任务时，每 30 秒补查一次原回执，兼容旧 Relay、升级前已提交的任务和丢失的事件。
 
 PC 可在原任务回执中报告 `desktop_unavailable`、`agent_unavailable`、`route_unavailable` 或 `delivery_unconfirmed`。Manager 已保存原投递回执时，支持 `chatReceiptRecovery=1` 的 worker 可以在任务有效期内定期核对。Relay 保存其不透明编号，只在同一任务被领取时交回支持该协议的 worker。手机在收到 Agent 接收回执后更新为已送达。
 

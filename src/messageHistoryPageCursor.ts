@@ -3,9 +3,14 @@ import type { RecentMessageContextQuery } from './messageContextStore.js';
 
 type Position = { sourceOrder: number; position: number; rowid: number };
 export function historyPageScope(query: RecentMessageContextQuery, generation: string, layout: string, epoch: string): string {
-  return createHash('sha256').update(JSON.stringify([generation, layout, epoch, query.adapter, query.channel, query.kind,
+  const scope: unknown[] = [generation, layout, epoch, query.adapter, query.channel, query.kind,
     query.sender, query.target, query.conversationKey, query.query, query.queryMatch, query.includeArchives, query.from, query.to,
-    query.afterSequence, query.beforeSequence, query.excludedMessageIds])).digest('hex');
+    query.afterSequence, query.beforeSequence, query.excludedMessageIds];
+  if (query.endpointScope) {
+    const { gatewayId, instanceId, routeOwned, allowLegacyInstance } = query.endpointScope;
+    scope.push([gatewayId, instanceId, routeOwned, allowLegacyInstance]);
+  }
+  return createHash('sha256').update(JSON.stringify(scope)).digest('hex');
 }
 export function historyPageCursor(scope: string, position: Position): string {
   return Buffer.from(JSON.stringify({ scope, ...position })).toString('base64url');

@@ -34,6 +34,10 @@ Register providers through the SDK and declare workers and Web renderers where a
 4. Resolving by name, replacing archived sessions, and creating sessions are optional. When the chosen binding mode permits one of these actions, use the provider's workspace and disambiguation rules. Automatic creation must make resolution, reservation, persistence of the native ID, and first delivery recoverable. Reuse a created ID if first delivery fails. Reading or browsing cannot create sessions.
 5. Providers without sessions bind an appropriate service instance, device, or command configuration. State whether execution starts new work or addresses an existing target. Represent open and copy actions as a manual handoff.
 
+For the configured local primary Agent, the active adapter declares `managedTasks.configuredSessionRecovery`. Its `binding.lookup` verifies the original session and can start the configured owner through the native launcher. After the native owner confirms deletion or archival, the host calls `binding.recover` with a stable reservation ID. Once the adapter confirms an initialized session under the same owner, the host updates the route under its original revision and uses the existing delivery path. Connection, authorization, workspace and uncertain-result failures preserve the original binding. Existing message records are reconciled using their original receipts.
+
+Mobile direct chat waits briefly for the persona knowledge index, then can deliver the original message using the configured persona. Optional recall is deferred while the index warms. Persona, device and authorization checks still follow the original route.
+
 ### Receipts and permissions
 
 Distinguish launched, accepted, completed, rejected, and uncertain outcomes. Report a stage only when supported by the native receipt, target history, or process-exit contract. Preserve the original delivery ID and content identity when an outcome is uncertain. Use the declared recovery surface to check it. Replaying an unknown delivery can duplicate it. Report async identifiers and terminal status where supported. Manual handoff reports only the manual action.
@@ -42,7 +46,9 @@ Preserve both the RabiRoute and native authorization boundaries. Each owner prot
 
 ## Capabilities, discovery, and UI
 
-WorkBuddy and Google Antigravity declare Hook support in `agent-adapter.json` under `rabiEnhancements`. The Manager publishes it as `manifest.capabilities.rabiEnhancements` on each adapter’s active registration. Use the declaration to check support. Verify installation and actual invocation through the adapter’s operations and runtime events.
+Agent adapters declare Rabi-specific integrations in `agent-adapter.json` under `rabiEnhancements`. Each entry has a stable `id` and a display `label`. The Manager entry publishes them as `manifest.capabilities.rabiEnhancements` on its own `agent-adapter` registration in `GET /api/plugins/catalog?host=web`. The dialog shows the first three tags in declaration order. Select the ellipsis to see any remaining tags. The adapter's Web module owns label translations.
+
+WorkBuddy and Google Antigravity use this field to declare Hook support. Verify installation and invocation through the adapter operations and runtime events.
 
 The Agent Services capability table reads active `agent-adapter` registrations from `GET /api/plugins/catalog?host=web`. Each adapter declares `agentServices` in its own `agent-adapter.json` and publishes it with its Manager provider as `manifest.capabilities.agentServices`. The keys are `listSessions`, `readMessageHistory`, `sendMessages`, `viewSubagents`, and `usageStatistics`. Set a key to `true` when the feature is integrated into Agent Services. Usage additionally requires the usage module and collected records. Feature requests still reach their native owners through the [unified Agent API](unified-agent-api_en.md).
 

@@ -52,9 +52,15 @@ test("unconfirmed original retirement preserves its owner and cleans only candid
 });
 test("retired worker events cannot mutate the replacement owner", async () => {
   const {slot,clients}=fixture();const events=[];slot.on("tracking",event=>events.push(event));
+  const layouts = [];
+  slot.on("desktop-layout-changed", event => layouts.push(event.desktopLayoutEpoch));
   clients[0].eventSink("tracking","before");const candidate=await slot.prepare("new");await slot.activate(candidate,0);
   clients[0].eventSink("tracking","late");clients[1].eventSink("tracking","after");
-  assert.deepEqual(events,["before","after"]);await slot.close();
+  clients[0].eventSink("desktop-layout-changed",{ desktopLayoutEpoch: 10 });
+  clients[1].eventSink("desktop-layout-changed",{ desktopLayoutEpoch: 1 });
+  assert.deepEqual(events,["before","after"]);
+  assert.deepEqual(layouts,[1]);
+  await slot.close();
 });
 test("shutdown joins active and unselected candidate original close promises", async () => {
   const {slot,clients}=fixture();await slot.prepare("new");const barrier=deferred();clients[1].barrier=barrier.promise;

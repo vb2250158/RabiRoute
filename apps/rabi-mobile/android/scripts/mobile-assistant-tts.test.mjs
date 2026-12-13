@@ -15,7 +15,11 @@ async function open(state, selectedModels = {}, initiallyEnabled = true) {
   const capturePolicies = [];
   const handlers = new Map();
   const nodes = Object.fromEntries(Array.from(markup.matchAll(/\bid="([^"]+)"/g), ([, id]) => [id, {
-    id, value: '', textContent: '', hidden: false, appendChild: node => node,
+    id, value: '', textContent: '', hidden: false, dataset: {}, appendChild: node => node,
+    setAttribute() {},
+    closest: () => null,
+    append() {},
+    replaceChildren() {},
     addEventListener(type, callback) { handlers.set(id+':'+type, callback); },
   }]));
   let player;
@@ -24,6 +28,8 @@ async function open(state, selectedModels = {}, initiallyEnabled = true) {
   let capture;
   const context = {
     window,
+    setInterval: () => 1,
+    clearInterval() {},
     document: { querySelectorAll: () => Object.values(nodes), createElement: () => ({}) },
     newRequestId: () => `test-${++uuid}`,
     Blob,
@@ -95,10 +101,11 @@ test('the main switch arms wake, manual and spoken starts return to standby, and
   fixture.setEnabled(true);
   assert.deepEqual(fixture.capturePolicies, ['wake']);
   assert.equal(fixture.wake().kind, 'streaming');
-  assert.equal(fixture.nodes.start.textContent, '结束实时语音');
+  assert.equal(fixture.nodes.voiceLobby.hidden, true);
+  assert.equal(fixture.nodes.voiceActions.hidden, false);
+  fixture.click('endVoice');
   fixture.click('start');
-  fixture.click('start');
-  fixture.click('start');
+  fixture.click('endVoice');
   assert.deepEqual(fixture.capturePolicies, ['wake', 'wake', 'streaming', 'wake']);
   fixture.callActive(true);
   assert.equal(fixture.nodes.start.disabled, true);

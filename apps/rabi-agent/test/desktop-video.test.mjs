@@ -88,10 +88,11 @@ test("single-display resizing stays on D3D11 first with the CPU fallback preserv
 });
 function pacerFixture() {
   let tick = 0, timer;
-  const sent = [];
+  const sent = [], sentFrames = [];
   const pacer = desktopRtpPacer({kbps:500, now:() => tick, send:async packet => {
     sent.push({seq:packet.readUInt16BE(2), ts:packet.readUInt32BE(4), at:tick});
-  }, fail:assert.fail, schedule(fn, wait) { timer = {fn, wait}; return timer; }, cancel() { timer = undefined; }});
+  }, onFrameSent: () => sentFrames.push(sent.at(-1).ts),
+  fail:assert.fail, schedule(fn, wait) { timer = {fn, wait}; return timer; }, cancel() { timer = undefined; }});
   const packet = (seq, ts, marker, payload) => {
     const bytes = Buffer.alloc(1000);
     bytes[0] = 0x80; bytes[1] = marker ? 0xe0 : 0x60;
@@ -107,10 +108,10 @@ function pacerFixture() {
       await new Promise(resolve => setImmediate(resolve));
     }
   }
-  return {pacer, packet, sent, flush};
+  return {pacer, packet, sent, sentFrames, flush};
 }
 test("complete H.264 frames are paced, damaged access units and their dependents stay off the wire", async () => {
-  const {pacer,packet,sent,flush} = pacerFixture();
+  const {pacer,packet,sent,sentFrames,flush} = pacerFixture();
   assert.equal(packet(65530,0,false,[0x67]), undefined); // SPS alone isn't a ready picture.
   assert.equal(packet(65531,0,true,[0x61]), undefined);
   assert.equal(packet(65532,1,false,[28,0x85]), undefined); // First IDR fragment.
@@ -124,10 +125,12 @@ test("complete H.264 frames are paced, damaged access units and their dependents
   assert.deepEqual(sent.map(p=>p.seq),[65532,65533,65534,65535]);
   assert.ok(sent[2].at > sent[0].at);
   assert.equal(pacer.stats.inputGaps,1);
+  assert.deepEqual(sentFrames,[1,4]);
   pacer.requestKeyframe(); packet(4,5,true,[0x61]); packet(5,6,true,[0x65]); await flush();
   assert.deepEqual(sent.at(-1),{seq:0,ts:6,at:sent.at(-1).at});
   assert.equal(pacer.stats.sentFrames,3); assert.equal(pacer.stats.pli,1);
   pacer.close(); packet(6,7,true,[0x65]); await flush(); assert.equal(sent.length,5);
+  assert.deepEqual(sentFrames,[1,4,6]);
 });
 test("a blocked encoder burst cannot accumulate stale delta pictures ahead of a new keyframe", async () => {
   const {pacer,packet,sent,flush} = pacerFixture();
@@ -227,15 +230,170 @@ test("fragmented MP4 supports change-driven encoding with a constant-rate hardwa
   assert.ok(args[0].some(value => value.includes("mpdecimate")));
 });
 
+test("native layout events retire only the media bound to the original session and old epoch", async () => {
+  let epoch = 1, enumeratedEpoch = 1, nativeCaptures = 0;
+  const native = new EventEmitter();
+  native.request = async (action, body) => {
+    if (action === "displays.list") {
+      assert.equal(body.desktopLayoutEpoch, true);
+      return { layoutRevision: "same-hash", desktopLayoutEpoch: enumeratedEpoch, displays: [{ nativeBounds: bounds }] };
+    }
+    if (action === "screen.capture") {
+      nativeCaptures++;
+      return { width: 1280, height: 720, rawBounds: bounds, desktopLayoutEpoch: epoch, data: "preview",
+        source: { kind: "desktop", layoutRevision: "same-hash" } };
+    }
+    return { state: "active" };
+  };
+  const producers = [];
+  const control = new ComputerControlService({ native,
+    startVideo: async (_offer, _geometry, signal) => { producers.push(signal); return { sdp: "answer" }; },
+    startMp4: async (_geometry, _fps, signal) => { producers.push(signal); return { read: async () => Buffer.from("media") }; },
+  });
+  const context = { sourceId: "webgui:one" };
+  control.session = { state: "active", source: { id: context.sourceId }, controlSessionId: "one", webLiveInput: true };
+  const capture = { action: "screen.capture", controlSessionId: "one", desktopVideoOffer: offer };
+  await control.capture(capture, context);
+
+  native.emit("desktop-layout-changed", { controlSessionId: "retired", desktopLayoutEpoch: 9 });
+  native.emit("desktop-layout-changed", { controlSessionId: "one", desktopLayoutEpoch: 1 });
+  assert.equal(producers[0].aborted, false);
+  native.emit("desktop-layout-changed", { controlSessionId: "one", desktopLayoutEpoch: 2 });
+  assert.equal(producers[0].aborted, true);
+  assert.equal(nativeCaptures, 1);
+
+  assert.equal((await control.capture(capture, context)).desktopVideoAnswer, undefined);
+  assert.equal(producers.length, 1, "a delayed capture from before an event cannot open another encoder");
+  epoch = 2;
+  assert.equal((await control.capture(capture, context)).desktopVideoAnswer, undefined);
+  assert.equal(producers.length, 1, "enumeration must confirm the same native epoch as the capture");
+
+  enumeratedEpoch = 2;
+  const opened = await control.capture({ action: "screen.capture", controlSessionId: "one", desktopStream: {
+    action: "open", streamId: "a43e6ff6-84d5-4afa-9d11-07076ce073bf", fps: 60,
+  } }, context);
+  assert.equal(opened.state, "streaming");
+  native.emit("desktop-layout-changed", { controlSessionId: "one", desktopLayoutEpoch: 1 });
+  assert.equal(producers[1].aborted, false);
+  native.emit("desktop-layout-changed", { controlSessionId: "one", desktopLayoutEpoch: 3 });
+  assert.equal(producers[1].aborted, true);
+  assert.equal(nativeCaptures, 4);
+  control.nativeEnded({ controlSessionId: "one" });
+});
+
+test("sent WebRTC frames renew only the original authorized desktop lease without requiring another snapshot", async () => {
+  const pulses = [], activity = [];
+  let now = 0, allowed = true, connected = true;
+  const native = { request: async (action, body, options) => {
+    options?.beforeSend?.();
+    if (action === "control.activity") { activity.push(body.controlSessionId); return { state: "active" }; }
+    if (action === "control.begin") return { state: "active", webLiveInput: true };
+    if (action === "displays.list") return { layoutRevision: "a", displays: [{ nativeBounds: bounds }] };
+    if (action === "screen.capture") return { width: 1280, height: 720, rawBounds: bounds, data: "preview",
+      source: { kind: "desktop", layoutRevision: "a", frameId: "view" } };
+    return {};
+  } };
+  const control = new ComputerControlService({ native, now: () => now,
+    startVideo: async (_offer, _geometry, signal, frameSent) => { pulses.push({ frameSent, signal }); return { sdp: "answer" }; } });
+  const captureRequest = new AbortController();
+  const context = {
+    sourceId: "webgui:one",
+    getSettings: () => allowed ? undefined : { features: { observation: false } },
+    guard() { if (!connected) throw new Error("connection closed"); },
+  };
+  const begun = await control.execute({ action: "control.begin", requestId: "open-original" }, context);
+  const id = begun.controlSessionId;
+  const capture = { action: "screen.capture", controlSessionId: id, desktopVideoOffer: offer };
+  await control.capture(capture, { ...context, signal: captureRequest.signal });
+  assert.deepEqual(activity.splice(0), [id]);
+  captureRequest.abort();
+
+  const originalLease = control.session.browserLease;
+  const originalEncoderDeadline = control.desktopVideo.timer;
+  now = 1200;
+  pulses[0].frameSent();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(activity.splice(0), [id]);
+  assert.notEqual(control.session.browserLease, originalLease);
+  assert.notEqual(control.desktopVideo.timer, originalEncoderDeadline);
+
+  const sampledLease = control.session.browserLease;
+  now = 1500;
+  pulses[0].frameSent();
+  assert.equal(control.session.browserLease, sampledLease);
+  assert.deepEqual(activity, []);
+
+  await control.capture(capture, context);
+  assert.equal(pulses[0].signal.aborted, true);
+  activity.length = 0;
+  now = 3000;
+  const replacementLease = control.session.browserLease;
+  pulses[0].frameSent();
+  assert.equal(control.session.browserLease, replacementLease);
+  assert.deepEqual(activity, []);
+  allowed = false;
+  pulses[1].frameSent();
+  assert.equal(pulses[1].signal.aborted, true);
+  assert.equal(control.session.browserLease, replacementLease);
+
+  allowed = true;
+  await control.capture(capture, context);
+  connected = false;
+  pulses[2].frameSent();
+  assert.equal(pulses[2].signal.aborted, true);
+  control.nativeEnded({ controlSessionId: id });
+  assert.equal(control.session.state, "ended");
+});
+
+test("negotiated native coordinate sources keep the preview contract and release the original media grant", async () => {
+  const events = [];
+  let supportsPin = false;
+  const native = { child: {}, request: async (action, body = {}, options) => {
+    options?.beforeSend?.();
+    events.push({ action, body });
+    if (action === "capabilities") return supportsPin ? { desktopCoordinateSourceVersion: 1 } : {};
+    if (action === "displays.list") return { layoutRevision: "a", desktopLayoutEpoch: 2, displays: [{ nativeBounds: bounds }] };
+    if (action === "screen.capture") return { width: 1280, height: 720, rawBounds: bounds, data: "preview", desktopLayoutEpoch: 2,
+      source: { kind: "desktop", layoutRevision: "a", frameId: "frame", imageItemId: "image" } };
+    if (action === "desktop.source.bind") return { state: "bound", source: { ...body.source, desktopCoordinateId: body.desktopCoordinateId } };
+    return { state: "active" };
+  } };
+  const control = new ComputerControlService({ native, startVideo: async () => ({ sdp: "answer" }) });
+  const context = { sourceId: "webgui:one", instanceId: "node-a" };
+  control.session = { state: "active", source: { id: context.sourceId }, controlSessionId: "one", webLiveInput: true };
+  const capture = { action: "screen.capture", controlSessionId: "one", desktopVideoOffer: offer };
+  const legacy = await control.capture(capture, context);
+  assert.equal(legacy.desktopVideoAnswer.sdp, "answer");
+  assert.equal(legacy.desktopVideoInputSource, undefined);
+  assert.ok(!events.some(event => event.action === "desktop.source.bind"));
+
+  supportsPin = true;
+  const negotiated = await control.capture(capture, context);
+  const grant = negotiated.desktopVideoInputSource;
+  assert.equal(control.controlStatus("one").desktopVideoInputEpoch, 2);
+  assert.equal(negotiated.source.desktopCoordinateId, undefined);
+  assert.equal(grant.frameId, negotiated.source.frameId);
+  assert.equal(grant.imageItemId, negotiated.source.imageItemId);
+  assert.deepEqual(events.find(event => event.action === "desktop.source.bind").body, {
+    controlSessionId: "one", desktopCoordinateId: grant.desktopCoordinateId, desktopLayoutEpoch: 2,
+    source: negotiated.source, instanceId: "node-a",
+  });
+  control.nativeEnded({ controlSessionId: "one" });
+  assert.equal(control.controlStatus("one").desktopVideoInputEpoch, undefined);
+  assert.deepEqual(events.at(-1), { action: "desktop.source.release",
+    body: { controlSessionId: "one", desktopCoordinateId: grant.desktopCoordinateId } });
+});
+
 test("desktop MP4 chunks use one encoder and replay only the last sequence to the live owner", async () => {
-  let layout = "a", encoders = 0, reads = 0, stop, release;
+  let layout = "a", encoders = 0, reads = 0, now = 0, stop, release;
   const native = { request: async (action, payload) => {
+    if (action === "control.activity") return { state: "active" };
     if (action === "displays.list") return { layoutRevision: layout, displays: [{ nativeBounds: bounds }] };
     if (action !== "screen.capture") return {};
     return { width: 1280, height: 720, rawBounds: bounds, data: payload.desktopVideoMetadataOnly ? "" : "preview",
       source: { kind: "desktop", layoutRevision: layout, frameId: "view" } };
   } };
-  const control = new ComputerControlService({ native, startMp4: async (geometry, fps, signal) => {
+  const control = new ComputerControlService({ native, now: () => now, startMp4: async (geometry, fps, signal) => {
     assert.equal(geometry.singleDisplay, true); assert.equal(fps, 60);
     encoders++; stop = signal;
     return { read: async () => { reads++; return new Promise(resolve => { release = resolve; }); } };
@@ -256,7 +414,11 @@ test("desktop MP4 chunks use one encoder and replay only the last sequence to th
   const received = await first;
   assert.equal(received.data, Buffer.from("ftyp").toString("base64"));
   assert.deepEqual(await retry, received);
+  const lastMediaLease = control.session.browserLease;
+  assert.ok(lastMediaLease);
+  now += 1100;
   assert.deepEqual(await command("read", { sequence: 0 }), received);
+  assert.equal(control.session.browserLease, lastMediaLease);
   assert.equal(reads, 1);
   await assert.rejects(command("read", { sequence: 0 }, other), { code: "COMPUTER_DESKTOP_STREAM_OWNER_REQUIRED" });
   await assert.rejects(command("close", {}, other), { code: "COMPUTER_DESKTOP_STREAM_OWNER_REQUIRED" });
@@ -267,4 +429,5 @@ test("desktop MP4 chunks use one encoder and replay only the last sequence to th
   assert.equal(stop.aborted, true);
   await assert.rejects(command("read", { sequence: 1 }), { code: "COMPUTER_DESKTOP_STREAM_NOT_OPEN" });
   await command("close");
+  control.nativeEnded({ controlSessionId: "one" });
 });

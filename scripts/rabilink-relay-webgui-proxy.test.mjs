@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { gzipSync } from "node:zlib";
 
 async function freePort() {
   return await new Promise((resolve, reject) => {
@@ -47,16 +48,17 @@ async function readUntil(reader, expected, timeoutMs = 2000) {
     text += decoder.decode(result.value, { stream: true });
   }
   assert.match(text, new RegExp(expected));
+  return text;
 }
 
 async function withProxyFixture(run, { prepare } = {}) {
   const fixturePassword = "Proxy-test-" + randomBytes(24).toString("base64url");
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "rabilink-relay-webgui-proxy-"));
   const dataDirectory = path.join(directory, "data");
-  prepare?.(dataDirectory);
   const webguiDirectory = path.join(directory, "webgui");
   fs.mkdirSync(webguiDirectory, { recursive: true });
   fs.writeFileSync(path.join(webguiDirectory, "index.html"), "<!doctype html><html><head></head><body>WebGUI</body></html>");
+  prepare?.(dataDirectory, webguiDirectory);
 
   const port = await freePort();
   const baseUrl = `http://127.0.0.1:${port}`;
@@ -110,6 +112,129 @@ async function withProxyFixture(run, { prepare } = {}) {
   }
   assert.equal(stderr.includes("SyntaxError"), false, stderr);
 }
+
+const rewrittenAsset = "route-static-abcdef12.js";
+const unchangedAsset = "plain-static-abcdef12.css";
+const unchangedAssetText = ".example{display:flex}\n".repeat(1200);
+const assetText = 'const icon = "/assets/icon.svg";\n' + "// Script content\n".repeat(1200);
+
+function prepareStaticAssets(_dataDir, webguiDirectory) {
+  const assets = path.join(webguiDirectory, "assets");
+  fs.mkdirSync(assets);
+  fs.writeFileSync(path.join(assets, rewrittenAsset), assetText);
+  const asset = path.join(assets, unchangedAsset);
+  fs.writeFileSync(asset, unchangedAssetText);
+  fs.writeFileSync(asset + ".gz", gzipSync("stale sidecar unrelated to the published CSS"));
+  const later = new Date(Date.now() + 10_000);
+  fs.utimesSync(asset + ".gz", later, later);
+}
+
+test("remote static assets revalidate per credential, prefix and content encoding", () =>
+  withProxyFixture(async ({ cookie, remotePrefix }) => {
+    const url = remotePrefix + "/assets/" + rewrittenAsset;
+    const prefix = new URL(remotePrefix).pathname;
+    const request = (acceptEncoding, extra = {}, method = "GET") =>
+      fetch(url, { method, headers: { cookie, "accept-encoding": acceptEncoding, ...extra } });
+    const identity = await request("gzip;q=0, *;q=1");
+    assert.equal(identity.status, 200);
+    assert.equal(identity.headers.get("content-encoding"), null);
+    assert.match(identity.headers.get("cache-control"), /private, no-cache/);
+    assert.match(identity.headers.get("vary"), /Cookie/i);
+    assert.match(identity.headers.get("vary"), /Authorization/i);
+    assert.match(identity.headers.get("vary"), /Accept-Encoding/i);
+    const identityTag = identity.headers.get("etag");
+    assert.match(identityTag, /^"[a-f0-9]{64}"$/);
+    const identityText = await identity.text();
+    assert.equal(identityText, assetText.replace("/assets/", prefix + "/assets/"));
+
+    const zipped = await request("GZIP;q=1");
+    assert.equal(zipped.status, 200);
+    assert.equal(zipped.headers.get("content-encoding"), "gzip");
+    const zippedTag = zipped.headers.get("etag");
+    assert.notEqual(zippedTag, identityTag);
+    assert.equal(zippedTag, `"${createHash("sha256").update(gzipSync(identityText)).digest("hex")}"`);
+    assert.equal(await zipped.text(), identityText);
+    const fromIdentity = await request("gzip", { "if-none-match": identityTag });
+    assert.equal(fromIdentity.status, 200);
+    await fromIdentity.arrayBuffer();
+    const gone = await request("gzip", { "if-none-match": `"wrong", W/${zippedTag}` });
+    assert.equal(gone.status, 304);
+    assert.equal(gone.headers.get("etag"), zippedTag);
+    assert.equal(gone.headers.get("vary"), zipped.headers.get("vary"));
+    assert.equal(await gone.text(), "");
+
+    const head = await request("gzip", {}, "HEAD");
+    assert.equal(head.status, 200);
+    assert.equal(head.headers.get("etag"), zippedTag);
+    assert.equal(head.headers.get("content-length"), zipped.headers.get("content-length"));
+    assert.equal(await head.text(), "");
+    const unauthorized = await fetch(url, { redirect: "manual", headers: { "if-none-match": zippedTag } });
+    assert.equal(unauthorized.status, 302);
+    const wrongAccount = await fetch(url.replace("/proxy-test/", "/other-account/"), {
+      redirect: "manual", headers: { cookie, "if-none-match": zippedTag }
+    });
+    assert.equal(wrongAccount.status, 302);
+
+    const alias = remotePrefix.replace("guid-proxy", "pc-proxy");
+    const aliasResponse = await fetch(alias + "/assets/" + rewrittenAsset, {
+      headers: { cookie, "accept-encoding": "identity", "if-none-match": identityTag }
+    });
+    assert.equal(aliasResponse.status, 200);
+    assert.notEqual(aliasResponse.headers.get("etag"), identityTag);
+    assert.equal(await aliasResponse.text(), assetText.replace("/assets/", new URL(alias).pathname + "/assets/"));
+  }, { prepare: prepareStaticAssets }));
+
+test("a newer mismatched gzip sidecar cannot replace the published WebGUI asset", () =>
+  withProxyFixture(async ({ cookie, remotePrefix }) => {
+    const response = await fetch(remotePrefix + "/assets/" + unchangedAsset,
+      { headers: { cookie, "accept-encoding": "gzip" } });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("content-encoding"), "gzip");
+    assert.equal(await response.text(), unchangedAssetText);
+  }, { prepare: prepareStaticAssets }));
+
+test("history invalidation follows each authenticated connection's app scope", () =>
+  withProxyFixture(async ({ baseUrl, cookie, workerHeaders }) => {
+    const otherApp = await fetch(`${baseUrl}/manage/api/apps`, {
+      method: "POST", headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({ name: "Other history app" })
+    });
+    assert.equal(otherApp.status, 200);
+    const otherHeaders = { "x-rabilink-token": (await otherApp.json()).app.token };
+    const newWorker = await fetch(`${baseUrl}/worker/webgui-requests?deviceId=pc-other&deviceGuid=guid-other&capabilities=webgui&waitMs=0`, { headers: otherHeaders });
+    assert.equal(newWorker.status, 200);
+    await newWorker.json();
+    const controller = new AbortController();
+    const connect = headers => fetch(`${baseUrl}/api/rabilink/events`, { headers, signal: controller.signal });
+    try {
+      const [first, second] = await Promise.all([connect(workerHeaders), connect(otherHeaders)]);
+      assert.equal(first.status, 200);
+      assert.equal(second.status, 200);
+      const reader = first.body.getReader();
+      const otherReader = second.body.getReader();
+      await Promise.all([readUntil(reader, "event: ready"), readUntil(otherReader, "event: ready")]);
+      const publish = (headers, workerId, workerGuid) => fetch(`${baseUrl}/worker/webgui-events`, {
+        method: "POST", headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ deviceId: workerId, deviceGuid: workerGuid, streamPath: "/api/events",
+          deliveryChannel: "connection", eventType: "persona_chat_history_invalidated", data: { workerId, workerGuid } })
+      });
+      assert.equal((await publish(otherHeaders, "pc-proxy", "guid-proxy")).status, 403);
+      assert.equal((await publish(workerHeaders, "pc-proxy", "guid-proxy")).status, 202);
+      assert.equal((await publish(otherHeaders, "pc-other", "guid-other")).status, 202);
+      const [firstText, secondText] = await Promise.all([
+        readUntil(reader, '"workerGuid":"guid-proxy"'), readUntil(otherReader, '"workerGuid":"guid-other"')
+      ]);
+      const frame = firstText.match(/event: persona_chat_history_invalidated\ndata: ([^\n]+)/);
+      assert.ok(frame);
+      const { type, time, ...owner } = JSON.parse(frame[1]);
+      assert.equal(type, "persona_chat_history_invalidated");
+      assert.ok(Number.isFinite(Date.parse(time)));
+      assert.deepEqual(owner, { workerId: "pc-proxy", workerGuid: "guid-proxy" });
+      assert.doesNotMatch(secondText, /guid-proxy/);
+    } finally {
+      controller.abort();
+    }
+  }));
 
 test("rotating the app credential closes an open mobile settings stream immediately", () =>
   withProxyFixture(async ({ baseUrl, cookie, appId, workerHeaders }) => {
@@ -443,17 +568,23 @@ test("remote WebGUI proxies authenticated media ranges and isolated hot SSE chan
 test("mobile settings reuse the app connection with a private session for one computer", () =>
   withProxyFixture(async ({ baseUrl, cookie, token, workerQuery, workerHeaders, dataDirectory, remotePrefix }) => {
     const issueUrl = `${baseUrl}/api/rabilink/mobile/web-session`;
-    const issue = (targetDeviceId, headers = workerHeaders, url = issueUrl) => fetch(url, {
+    const issue = (targetDeviceId, headers = workerHeaders, url = issueUrl, targetDeviceGuid) => fetch(url, {
       method: 'POST', headers: { 'content-type': 'application/json', ...headers },
-      body: JSON.stringify({ targetDeviceId })
+      body: JSON.stringify({ targetDeviceId, targetDeviceGuid })
     });
     assert.equal((await issue('pc-proxy', {}, `${issueUrl}?token=${encodeURIComponent(token)}`)).status, 401);
     assert.equal((await issue('pc-proxy', { cookie })).status, 401);
     assert.equal((await issue('other-app-pc')).status, 404);
-    const open = await issue('pc-proxy');
+    const changed = await issue('pc-proxy', workerHeaders, issueUrl, 'old-worker');
+    assert.equal(changed.status, 409);
+    assert.deepEqual(await changed.json(), { code: 'API_CONNECTION_TARGET_CHANGED' });
+    assert.equal((await issue('guid-proxy', workerHeaders, issueUrl, 'guid-proxy')).status, 409);
+    const open = await issue('pc-proxy', workerHeaders, issueUrl, 'guid-proxy');
     assert.equal(open.status, 200);
     assert.equal(open.headers.get('cache-control'), 'no-store');
     const { data: session } = await open.json();
+    assert.equal(session.targetDeviceId, 'pc-proxy');
+    assert.equal(session.targetDeviceGuid, 'guid-proxy');
     const scopedUrl = baseUrl + session.path;
     const scopedHeaders = { cookie: `__Secure-rabilink_mobile_settings=${session.secret}` };
     const otherSession = (await (await issue('pc-proxy')).json()).data;

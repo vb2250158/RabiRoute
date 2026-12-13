@@ -24,7 +24,8 @@ class PhoneScreenAccess {
         guard.run()
         val owner = PhoneScreenShareService.current()
         if (action == "screen.status") return (owner?.status() ?: JSONObject().put("state", "consent-required")
-            .put("activity", JSONObject().put("observations", org.json.JSONArray()))).also { guard.run() }
+            .put("activity", JSONObject().put("observations", org.json.JSONArray())))
+            .put("inputReady", PhoneInputAccess.ready()).also { guard.run() }
         val label = input.optString("observerLabel").filterNot(Char::isISOControl).trim().take(120).ifEmpty { "Rabi" }
         return when (action) {
             "screen.capture" -> {
@@ -129,7 +130,14 @@ class PhoneScreenAccess {
     }
 
     private fun state(value: String) = JSONObject().put("state", value)
-    private companion object { const val INPUT_SETTLE_MS = 80L }
+    companion object {
+        private const val INPUT_SETTLE_MS = 80L
+        private val listeners = java.util.concurrent.CopyOnWriteArraySet<Runnable>()
+
+        @JvmStatic fun addStatusListener(listener: Runnable) { listeners.add(listener) }
+        @JvmStatic fun removeStatusListener(listener: Runnable) { listeners.remove(listener) }
+        internal fun statusChanged() { listeners.forEach(Runnable::run) }
+    }
 
     private inline fun <T> withImage(frame: PhoneScreenShareService.Snapshot, width: Int, read: (Bitmap) -> T): T {
         val original = frame.bitmap
@@ -154,6 +162,7 @@ class PhoneScreenAccess {
         val bounds = JSONObject().put("x", 0).put("y", 0).put("width", frame.nativeWidth).put("height", frame.nativeHeight)
         val source = JSONObject().put("kind", "desktop").put("coordinateSpace", "capture").put("scope", "virtual")
             .put("captureMethod", "android-media-projection").put("bounds", bounds).put("layoutRevision", frame.epoch)
+            .put("windowRevision", frame.windowRevision)
             .put("width", output.width).put("height", output.height).put("frameId", frameId).put("instanceId", instanceId)
             .put("capturedAt", frame.capturedAt)
         return JSONObject().put("mimeType", "image/png").put("width", output.width).put("height", output.height)

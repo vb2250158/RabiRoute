@@ -28,12 +28,14 @@ enum RelayPhoneError: LocalizedError {
 
 struct PhoneRelayEndpoint: Sendable {
     static let locationEvent = "phone_location_available"
+    static let taskReceiptEvent = "mobile_task_receipt_changed"
     private let base: URL
     private let token: String
     private let phoneId: String
     private let secret: String
+    private let taskReceiptKey: String
 
-    init(address: String, token: String, phoneId: String, secret: String) throws {
+    init(address: String, token: String, phoneId: String, secret: String, taskReceiptKey: String = "") throws {
         self.base = try Self.relayURL(address)
         let credential = token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !credential.isEmpty, credential.rangeOfCharacter(from: .controlCharacters) == nil else {
@@ -42,6 +44,7 @@ struct PhoneRelayEndpoint: Sendable {
         self.token = credential
         self.phoneId = phoneId
         self.secret = secret
+        self.taskReceiptKey = taskReceiptKey
     }
 
     private static func relayURL(_ address: String) throws -> URL {
@@ -81,6 +84,7 @@ struct PhoneRelayEndpoint: Sendable {
         ]
         var request = authorized(url.url!)
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        if !taskReceiptKey.isEmpty { request.setValue(taskReceiptKey, forHTTPHeaderField: "x-rabilink-task-receipt-key") }
         return request
     }
 
@@ -144,6 +148,7 @@ struct PhoneRelayEndpoint: Sendable {
         ))
         request.setValue(item.worker, forHTTPHeaderField: "x-rabilink-portable-target")
         request.setValue(item.worker, forHTTPHeaderField: "x-rabilink-expected-worker-id")
+        if !taskReceiptKey.isEmpty { request.setValue(taskReceiptKey, forHTTPHeaderField: "x-rabilink-task-receipt-key") }
         return request
     }
 
@@ -459,11 +464,18 @@ private struct PhoneDeliveryReceipt: Encodable {
 
 /// Only complete event blocks wake the channel. Other phone events do not trigger location reads.
 struct PhoneRelayEvents {
+    struct Frame {
+        let type: String
+        let taskId: String?
+    }
+
+    private struct TaskReceiptPayload: Decodable { let taskId: String }
     private var event: String?
+    private var taskId: String?
     private var bytes: [UInt8] = []
     private var skippedLine = false
 
-    mutating func read(byte: UInt8) -> String? {
+    mutating func read(byte: UInt8) -> Frame? {
         guard byte == 10 else {
             if bytes.count < 512 { bytes.append(byte) }
             else { skippedLine = true }
@@ -475,13 +487,15 @@ struct PhoneRelayEvents {
         return read(line: String(decoding: bytes, as: UTF8.self))
     }
 
-    private mutating func read(line: String) -> String? {
+    private mutating func read(line: String) -> Frame? {
         if line.isEmpty {
-            defer { event = nil }
-            return event
+            defer { event = nil; taskId = nil }
+            return event.map { Frame(type: $0, taskId: taskId) }
         }
         if line.hasPrefix("event:") {
             event = line.dropFirst("event:".count).trimmingCharacters(in: .whitespaces)
+        } else if event == PhoneRelayEndpoint.taskReceiptEvent, line.hasPrefix("data:") {
+            taskId = (try? JSONDecoder().decode(TaskReceiptPayload.self, from: Data(line.dropFirst("data:".count).utf8)))?.taskId
         }
         return nil
     }

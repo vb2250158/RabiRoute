@@ -156,7 +156,13 @@ class MainActivity : Activity() {
             else -> Unit
         }
     }
-    private val refreshComputerCatalog = Runnable { loadRouteTargets(force = true) }
+    private val refreshComputerCatalog = Runnable {
+        when (screen) {
+            Screen.CHAT, Screen.CONVERSATIONS -> loadRouteTargets(force = true)
+            Screen.HISTORY -> pcHistory?.refreshDirectory(invalidated = true)
+            else -> Unit
+        }
+    }
     private val avatarTargets = mutableMapOf<String, MutableList<AvatarTarget>>()
     private data class AvatarDirectory(val relay: RabiLinkRelayConfig, val loadedAt: Long, val workers: List<RabiLinkPc>)
     private val avatarDirectoryLock = Any()
@@ -170,19 +176,30 @@ class MainActivity : Activity() {
                     }
                 }
                 RabiConversationService.ACTION_COMPUTER_DIRECTORY_CHANGED -> {
-                    if (screen == Screen.CONVERSATIONS || screen == Screen.CHAT) {
+                    if (screen == Screen.CONVERSATIONS || screen == Screen.CHAT || screen == Screen.HISTORY) {
                         runtimeHandler.removeCallbacks(refreshComputerCatalog)
                         runtimeHandler.postDelayed(refreshComputerCatalog, 350L)
                     }
                 }
                 RabiConversationService.ACTION_RELAY_EVENTS_READY -> {
                     val relay = RabiLinkRelaySettings.load(this@MainActivity)
-                    if (screen == Screen.CHAT && relay.configured &&
+                    if ((screen == Screen.CHAT || screen == Screen.HISTORY) && relay.configured &&
                         intent.getStringExtra(RabiConversationService.EXTRA_ACCOUNT_SCOPE) == AiuiGlassesClient.accountScope(relay)) {
-                        loadChatAgentActivity(refresh = true)
+                        when (screen) {
+                            Screen.CHAT -> loadChatAgentActivity(refresh = true)
+                            Screen.HISTORY -> pcHistory?.refreshVisibleLedger(invalidated = true)
+                            else -> Unit
+                        }
                     }
                 }
                 RabiConversationService.ACTION_ROUTE_AGENT_ACTIVITY_CHANGED -> updateChatAgentActivity(intent)
+                RabiConversationService.ACTION_PC_HISTORY_INVALIDATED -> {
+                    if (screen == Screen.HISTORY) pcHistory?.refreshForHistoryInvalidation(RabiPcHistory.CatalogInvalidation(
+                        intent.getStringExtra(RabiConversationService.EXTRA_ACCOUNT_SCOPE).orEmpty(),
+                        intent.getStringExtra(RabiConversationService.EXTRA_ACTIVITY_WORKER_ID).orEmpty(),
+                        intent.getStringExtra(RabiConversationService.EXTRA_HISTORY_WORKER_GUID).orEmpty(),
+                    ))
+                }
                 RabiPersonaAvatarEvents.ACTION_CHANGED ->
                     refreshPersonaAvatar(intent.getStringExtra(RabiPersonaAvatarEvents.EXTRA_ROLE_ID).orEmpty())
                 Intent.ACTION_DATE_CHANGED, Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED ->
@@ -656,13 +673,16 @@ class MainActivity : Activity() {
         activeRouteId = ""
         pendingCallRouteId = ""
         val connection = RabiLinkRelaySettings.load(this)
-        val history = pcHistory?.takeIf { it.connection == connection } ?: run {
+        val history = pcHistory?.takeIf { it.connection == connection }?.also { it.refreshDirectory() } ?: run {
             pcHistory?.close()
             RabiPcHistoryView(this, connection, ::showConversationList) { openRecordingPage("records") }.also { pcHistory = it }
         }
         if (openList) history.openMessageHistory()
         (history.root.parent as? android.view.ViewGroup)?.removeView(history.root)
         setContentView(history.root)
+        history.root.post {
+            if (screen == Screen.HISTORY && pcHistory === history) history.refreshVisibleLedger()
+        }
     }
 
     private fun showConversationList() {
@@ -800,6 +820,16 @@ class MainActivity : Activity() {
         renderChat()
         loadRouteTargets()
         loadChatAgentActivity()
+        syncSelectedRoleChat()
+    }
+
+    private fun syncSelectedRoleChat() {
+        if (!resumed || screen != Screen.CHAT) return
+        val route = availableRoutes.firstOrNull { it.id == activeRouteId } ?: return
+        val relay = RabiLinkRelaySettings.load(this)
+        val worker = routeComputers?.takeIf { it.first == relay }?.second
+            ?.get(route.rawJson.optString("ownerWorkerId")) ?: return
+        if (worker.online) runAsync({ RoleChatCache.sync(this, relay, worker, route) }, {}, error = {})
     }
 
     private fun showConfigurationAssistant() {
@@ -1009,6 +1039,7 @@ class MainActivity : Activity() {
                 chatHeaderName?.text = routeTitle(activeRouteId)
                 chatHeaderStatus?.text = routeStatus(route)
                 loadChatAgentActivity()
+                syncSelectedRoleChat()
                 if (route != null) chatHeaderAvatar?.let { avatar ->
                     val oldTarget = avatarTargets[route.agentRoleId]?.any { it.image === avatar } == true
                     bindPersonaAvatar(route, avatar, null, register = !oldTarget)
@@ -1741,6 +1772,21 @@ class MainActivity : Activity() {
     }
 
     private fun openAttachment(message: RabiChatStore.Message) {
+        if (RoleChatCache.isRemoteAttachment(message.localPath)) {
+            val relay = RabiLinkRelaySettings.load(this)
+            val route = availableRoutes.firstOrNull { it.id == message.routeProfileId }
+            val worker = routeComputers?.takeIf { it.first == relay }?.second?.get(route?.rawJson?.optString("ownerWorkerId"))
+                ?: return toast("角色所在电脑暂时无法连接")
+            runAsync({ RoleChatCache.download(this, relay, worker, message.localPath, message.fileName) }, { file ->
+                if (RabiLinkRelaySettings.load(this) == relay) runCatching {
+                    val uri = FileProvider.getUriForFile(this, "$packageName.files", file)
+                    val type = message.contentType.ifBlank { java.net.URLConnection.guessContentTypeFromName(message.fileName).orEmpty() }
+                    startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, type.ifBlank { "application/octet-stream" })
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                }.onFailure { toast("没有可打开该文件的应用") }
+            }, error = { toast("暂时无法下载附件") })
+            return
+        }
         try {
             val uri = if (message.localPath.startsWith("content://")) android.net.Uri.parse(message.localPath)
                 else FileProvider.getUriForFile(this, "$packageName.files", File(message.localPath))
@@ -1802,7 +1848,14 @@ class MainActivity : Activity() {
         }
         registerRuntime()
         if (screen == Screen.CONVERSATIONS || screen == Screen.CHAT) loadRouteTargets()
-        if (screen == Screen.CHAT) loadChatAgentActivity(refresh = true)
+        if (screen == Screen.CHAT) {
+            loadChatAgentActivity(refresh = true)
+            syncSelectedRoleChat()
+        }
+        if (screen == Screen.HISTORY) {
+            pcHistory?.refreshVisibleLedger()
+            pcHistory?.refreshDirectory()
+        }
     }
 
     private fun registerRuntime() {
@@ -1818,6 +1871,7 @@ class MainActivity : Activity() {
                     addAction(RabiConversationService.ACTION_COMPUTER_DIRECTORY_CHANGED)
                     addAction(RabiConversationService.ACTION_RELAY_EVENTS_READY)
                     addAction(RabiConversationService.ACTION_ROUTE_AGENT_ACTIVITY_CHANGED)
+                    addAction(RabiConversationService.ACTION_PC_HISTORY_INVALIDATED)
                     addAction(Intent.ACTION_DATE_CHANGED)
                     addAction(Intent.ACTION_TIME_CHANGED)
                     addAction(Intent.ACTION_TIMEZONE_CHANGED)

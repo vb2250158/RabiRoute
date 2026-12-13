@@ -50,8 +50,10 @@ public final class RabiConversationService extends Service {
     static final String ACTION_COMPUTER_DIRECTORY_CHANGED = "com.rabi.link.computers.DIRECTORY_CHANGED";
     static final String ACTION_RELAY_EVENTS_READY = "com.rabi.link.relay.EVENTS_READY";
     static final String ACTION_ROUTE_AGENT_ACTIVITY_CHANGED = "com.rabi.link.conversation.AGENT_ACTIVITY_CHANGED";
+    static final String ACTION_PC_HISTORY_INVALIDATED = "com.rabi.link.history.INVALIDATED";
     static final String EXTRA_ACCOUNT_SCOPE = "accountScope";
     static final String EXTRA_ACTIVITY_WORKER_ID = "workerId";
+    static final String EXTRA_HISTORY_WORKER_GUID = "workerGuid";
     static final String EXTRA_ACTIVITY_ROUTE_ID = "wireRouteId";
     static final String EXTRA_AGENT_ACTIVITY = "agentActivity";
     private static volatile RabiConversationService currentInstance;
@@ -198,6 +200,7 @@ public final class RabiConversationService extends Service {
     private boolean captureTransition;
     private volatile long captureGeneration;
     private volatile long glassesGeneration;
+    private volatile long glassesCaptureGeneration;
     private boolean glassesAudioStarted;
     private boolean glassesConnected;
     private long lastGlassRetryAt;
@@ -659,12 +662,24 @@ public final class RabiConversationService extends Service {
                 showAgentMessage(messageId, routeProfileId, text);
                 return new RabiGlassPcBackend.ReplyDeliveryResult(true, false, false, RabiGlassPcBackend.SOURCE_PHONE, "");
             }
+            @Override public boolean onRoleChatNotice(String workerId, String routeId, String messageId) {
+                if (workerId.isEmpty() || routeId.isEmpty()) return false;
+                return RoleChatCache.INSTANCE.syncNotice(RabiConversationService.this,
+                        RabiLinkRelaySettings.load(RabiConversationService.this), workerId, routeId, messageId,
+                        (id, conversation, text) -> {
+                            showAgentMessage(id, conversation, text);
+                            return kotlin.Unit.INSTANCE;
+                        });
+            }
             @Override public RabiGlassPcBackend.ReplyDeliveryResult onReply(String messageId, String routeProfileId, String text, byte[] pcm, org.json.JSONArray attachments) {
+                return onReply(messageId, messageId, routeProfileId, text, pcm, attachments);
+            }
+            @Override public RabiGlassPcBackend.ReplyDeliveryResult onReply(String transportId, String messageId, String routeProfileId, String text, byte[] pcm, org.json.JSONArray attachments) {
                 String ttsPath = persistTtsMessage(text, routeProfileId, pcm);
                 if ((text != null && !text.trim().isEmpty()) || (pcm != null && pcm.length > 0)) {
                     chatStore.append(messageId, "assistant", pcm != null && pcm.length > 0 ? "tts" : "text", text,
                             pcm != null && pcm.length > 0 ? "Agent-TTS.wav" : "", pcm != null && pcm.length > 0 ? "audio/wav" : "text/plain", routeProfileId, ttsPath);
-                    if (pcm != null && pcm.length > 0 && !ttsPath.isEmpty()) chatStore.updatePlayback(messageId, "ready", "");
+                    if (pcm != null && pcm.length > 0 && !ttsPath.isEmpty()) chatStore.attachReplyAudio(messageId, ttsPath);
                 }
                 for (int index = 0; attachments != null && index < attachments.length(); index++) {
                     org.json.JSONObject item = attachments.optJSONObject(index); if (item == null) continue;
@@ -676,7 +691,7 @@ public final class RabiConversationService extends Service {
                         ? "Agent 发来了 " + (attachments == null ? 0 : attachments.length()) + " 个附件"
                         : text;
                 updateRuntime("reply", replySummary); showAgentMessage(messageId, routeProfileId, replySummary);
-                String replyCall = getSharedPreferences("rabi_glass_phone_backend", MODE_PRIVATE).getString("replyCall:" + messageId, "");
+                String replyCall = getSharedPreferences("rabi_glass_phone_backend", MODE_PRIVATE).getString("replyCall:" + transportId, "");
                 RabiVoiceCallSession call = voiceCall;
                 boolean liveReply = call != null && call.acceptsReply(replyCall, routeProfileId);
                 if (!liveReply && com.rabi.link.modules.rokid.RabiGlassTextOutput.enabled(RabiConversationService.this)
@@ -706,11 +721,14 @@ public final class RabiConversationService extends Service {
                 return playReplyAudio(messageId, pcm, "", voiceCall, false);
             }
             @Override public void onReplyAudioFailed(String messageId, String failure) {
+                onReplyAudioFailed(messageId, messageId, failure);
+            }
+            @Override public void onReplyAudioFailed(String transportId, String messageId, String failure) {
                 String detail = friendlyError(failure);
                 chatStore.updatePlayback(messageId, "failed", detail);
                 updateRuntime("ttsPlayback", "回复已收取 · 语音合成失败 · " + detail);
                 RabiVoiceCallSession call = voiceCall;
-                String callId = getSharedPreferences("rabi_glass_phone_backend", MODE_PRIVATE).getString("replyCall:" + messageId, "");
+                String callId = getSharedPreferences("rabi_glass_phone_backend", MODE_PRIVATE).getString("replyCall:" + transportId, "");
                 if (call != null && call.acceptsReply(callId, call.routeId)) callStatus("error", "回复已收取 · " + detail);
             }
             private RabiGlassPcBackend.ReplyDeliveryResult playReplyAudio(String messageId, byte[] pcm, String replyCall,
@@ -754,6 +772,12 @@ public final class RabiConversationService extends Service {
                         .putExtra(EXTRA_ACTIVITY_WORKER_ID, workerId)
                         .putExtra(EXTRA_ACTIVITY_ROUTE_ID, routeId)
                         .putExtra(EXTRA_AGENT_ACTIVITY, status));
+            }
+            @Override public void onPcHistoryInvalidated(String accountScope, String workerId, String workerGuid) {
+                sendBroadcast(new Intent(ACTION_PC_HISTORY_INVALIDATED).setPackage(getPackageName())
+                        .putExtra(EXTRA_ACCOUNT_SCOPE, accountScope)
+                        .putExtra(EXTRA_ACTIVITY_WORKER_ID, workerId)
+                        .putExtra(EXTRA_HISTORY_WORKER_GUID, workerGuid));
             }
             @Override public void onPersonaAvatarChanged(String roleId, String avatarVersion, String avatarUrl) {
                 String role = roleId == null ? "" : roleId.trim();
@@ -1450,19 +1474,19 @@ public final class RabiConversationService extends Service {
 
     private boolean acceptsGlassCallback(long generation) {
         AllDayRecordingSettings s = AllDayRecordingSettings.load(this);
-        return generation == captureGeneration && generation == glassesGeneration
+        return generation == glassesGeneration && glassesCaptureGeneration == captureGeneration
                 && !shutdownComplete && s.running && "audio".equals(s.mode);
     }
 
     private void startGlassesBackend() {
-        if (glassBridge != null || glassController != null) return;
+        if (foregroundGlassesSession != null || glassBridge != null || glassController != null) return;
         if (checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) != android.content.pm.PackageManager.PERMISSION_GRANTED
                 || checkSelfPermission(android.Manifest.permission.BLUETOOTH_SCAN) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             updateRuntime("glasses", "附近设备权限未授予 · 使用手机");
             return;
         }
-        final long callbackGeneration = captureGeneration;
-        glassesGeneration = callbackGeneration;
+        glassesCaptureGeneration = captureGeneration;
+        final long callbackGeneration = ++glassesGeneration;
         android.content.SharedPreferences values = getSharedPreferences("rokid_probe", MODE_PRIVATE);
         String token = values.getString("rokid_token", "");
         if (token == null || token.trim().isEmpty()) {
@@ -1558,7 +1582,7 @@ public final class RabiConversationService extends Service {
     }
 
     private void stopGlassesBackend() {
-        glassesGeneration = -1;
+        ++glassesGeneration;
         glassesConnected = false;
         automaticSource.disconnected();
         glassesAudioStarted = false;

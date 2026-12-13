@@ -19,6 +19,7 @@ export type ApiCatalogClient = Readonly<{
   watch(options?: { signal?: AbortSignal; timeoutMs?: number }): Promise<ManagerReceipt>;
 }>;
 export function createApiCatalogClient(options: {
+  discoveryOperationId?: string;
   request(method: string, target: string, options?: ManagerRequestOptions): Promise<ManagerReceipt>;
   openWebSocket?(target: string, options: ManagerWebSocketOptions, contract: Record<string, unknown>, catalog: Record<string, unknown>): Promise<ManagerWebSocketSession>;
   requestExternal?(method: string, target: string, options: ManagerOperationOptions, entry: ApiCatalogEntry, catalog: Record<string, unknown>): Promise<ManagerReceipt>;

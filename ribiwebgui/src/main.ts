@@ -1,4 +1,5 @@
 import "@mdi/font/css/materialdesignicons.css";
+import "./fonts/mdi/mdi-subsets.css";
 import "vuetify/styles";
 import "./styles.css";
 import "./themes/reading.css";

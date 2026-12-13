@@ -18,6 +18,7 @@ function fixture(t: TestContext, name = "WorkbenchPanel", props: Record<string, 
   assert.deepEqual(template.errors, []);
   const requests: { url: URL; method: string; body: any }[] = [];
   const blobs: Blob[] = [], cleanup: (() => void)[] = [], mounted: (() => void)[] = [],emitted:{name:string;value:unknown}[]=[],storage=new Map<string,string>();
+  const managerEvents = Object.assign(new EventTarget(), { close() {} });
   let respond: (url: URL, method: string, body: any) => any = () => ({});
   let uuid = 0;
   const canvas = { positions: vue.ref({}), viewport: vue.ref(), transform: vue.ref({}), grid: vue.ref({}), scale:vue.ref(1),offset:vue.ref({x:0,y:0}),selectedIds:vue.ref([]),world:(point:any)=>point,fit() {}, add(id: string) { canvas.positions.value[id] = { x: 10, y: 20 }; } };
@@ -42,7 +43,7 @@ function fixture(t: TestContext, name = "WorkbenchPanel", props: Record<string, 
       if (dependency === "vue") return { ...vue, onMounted: (fn: () => void) => mounted.push(fn), onBeforeUnmount: (fn: () => void) => cleanup.push(fn) };
       if (dependency.endsWith("browserUuid")) return { browserUuid: () => `new-${++uuid}` };
       if (dependency === "./useVideoCanvas") return { useVideoCanvas: () => canvas };
-      if (dependency.endsWith("managerApi")) return { managerEventSource: () => ({ addEventListener() {}, close() {} }) };
+      if (dependency.endsWith("managerApi")) return { managerEventSource: () => managerEvents };
       if (dependency === "./workbenchReadPreviews" && previews) return {
         ...require(dependency),
         readWorkbenchPreview: (key: string[]) => previews.get(JSON.stringify(key)),
@@ -56,7 +57,7 @@ function fixture(t: TestContext, name = "WorkbenchPanel", props: Record<string, 
   const reactiveProps=vue.reactive(props),model = scope.run(() => module.exports.default.setup(reactiveProps, { expose() {}, emit(name:string,value:unknown) {emitted.push({name,value});} }));
   if (model.positions) canvas.positions = model.positions;
   const dispose=()=>{cleanup.splice(0).forEach(fn=>fn());scope.stop();};t.after(dispose);
-  return { model, canvas, requests, blobs, descriptor,storage,emitted,props:reactiveProps,dispose,mount: () => mounted.splice(0).forEach(fn => fn()), flush:()=>vue.nextTick(),respond(fn: typeof respond) { respond = fn; } };
+  return { model, canvas, requests, blobs, descriptor,storage,emitted,props:reactiveProps,dispose,managerEvents, mount: () => mounted.splice(0).forEach(fn => fn()), flush:()=>vue.nextTick(),respond(fn: typeof respond) { respond = fn; } };
 }
 
 test("canvas settings load the live graph while project metadata is still pending", async t => {
@@ -230,7 +231,7 @@ test("save completion preserves newer edits and Run waits for the complete saved
   assert.equal(run.model.error.value, "");
 });
 
-test("canvas and run-history pagination append unique rows and replace on a new search", async t => {
+test("canvas searches replace results while run-history refresh retains expanded pages", async t => {
   const f = fixture(t), m = f.model;
   f.respond(url => url.searchParams.has("cursor") ? { canvases: [{ id: "one", name: "updated" }, { id: "two" }], nextCursor: null } : { canvases: [{ id: "zero" }, { id: "one" }], nextCursor: "next" });
   await m.list(); await m.list(true);
@@ -241,9 +242,70 @@ test("canvas and run-history pagination append unique rows and replace on a new 
   await m.action(() => m.list()); assert.equal(m.rows.value.length, 2); assert.match(m.listError.value, /list unavailable/);
   const r = fixture(t, "WorkbenchRunPanel", { projectId: "project", canvasId: "canvas", revision: 3, dirty: false });
   r.respond(url => url.searchParams.has("cursor") ? { runs: [{ id: "one" }, { id: "two" }], nextCursor: null } : { runs: [{ id: "zero" }, { id: "one" }], nextCursor: "next" });
+  r.model.historyOpen.value = true;
   await r.model.loadHistory(); await r.model.loadHistory(true);
   assert.deepEqual(Array.from(r.model.history.value, (row: any) => row.id), ["zero", "one", "two"]);
-  await r.model.loadHistory(); assert.equal(r.model.history.value.length, 2);
+  r.respond(() => ({ runs: [{ id: "new" }, { id: "zero" }], nextCursor: "new-first-cursor" }));
+  await r.model.loadHistory();
+  assert.deepEqual(Array.from(r.model.history.value, (row: any) => row.id), ["new", "zero", "one", "two"]);
+  assert.equal(r.model.historyCursor.value, null);
+});
+
+test("closed run history does not read and its own cached page survives a failed refresh until denied", async t => {
+  const key = JSON.stringify(["workbench", "run-history", "project", "canvas"]);
+  const neighbor = JSON.stringify(["workbench", "run-history", "project", "neighbor"]);
+  const row = { id: "cached", state: "running", createdAt: "2026-11-17T00:00:00Z", canvasRevision: 3 };
+  const fresh = { ...row, id: "fresh" };
+  const previews = new Map<string, unknown>([[key, [row]], [neighbor, [fresh]]]);
+  const f = fixture(t, "WorkbenchRunPanel", { projectId: "project", canvasId: "canvas", revision: 3, dirty: false }, previews);
+  const notify = (canvasId: string) => f.managerEvents.dispatchEvent(new MessageEvent("plugin_event", {
+    data: JSON.stringify({ name: "workbench.changed", data: { projectId: "project", canvasId, runId: "fresh" } })
+  }));
+  f.mount();
+  notify("canvas");
+  await f.flush();
+  assert.equal(f.requests.length, 0);
+
+  const response = Promise.withResolvers();
+  f.respond(() => response.promise);
+  f.model.toggleHistory({currentTarget: {open: true}});
+  assert.equal(f.model.history.value[0]?.id, "cached");
+  assert.equal(f.model.busy.value, false);
+  response.resolve(new Response(JSON.stringify({ message: "offline" }), { status: 503 }));
+  await f.model.loadHistory();
+  assert.equal(f.model.history.value[0]?.id, "cached");
+
+  f.respond(() => ({ runs: [{ ...fresh, internal: "discard" }], nextCursor: "next" }));
+  notify("neighbor");
+  assert.equal(f.requests.length, 1);
+  notify("canvas");
+  await f.model.loadHistory();
+  assert.equal(f.model.history.value[0]?.id, "fresh");
+  assert.equal(JSON.stringify(previews.get(key)), JSON.stringify([fresh]));
+
+  f.respond(() => new Response(JSON.stringify({ message: "denied" }), { status: 403 }));
+  await f.model.loadHistory();
+  assert.equal(f.model.history.value.length, 0);
+  assert.equal(f.model.historyCursor.value, null);
+  assert.equal(previews.get(key), undefined);
+  assert.deepEqual(previews.get(neighbor), [fresh]);
+});
+
+test("closing history revokes the old read before reopening the same canvas", async t => {
+  const f = fixture(t, "WorkbenchRunPanel", { projectId: "project", canvasId: "canvas", revision: 3, dirty: false });
+  const m = f.model, held = Promise.withResolvers();
+  f.respond(() => held.promise);
+  m.toggleHistory({ currentTarget: { open: true } });
+  const stale = m.loadHistory();
+  m.toggleHistory({ currentTarget: { open: false } });
+  f.respond(() => ({ runs: [{ id: "current" }], nextCursor: "current-cursor" }));
+  m.toggleHistory({ currentTarget: { open: true } });
+  await m.loadHistory();
+  held.resolve({ runs: [{ id: "stale" }], nextCursor: "stale-cursor" });
+  await stale;
+  assert.deepEqual(Array.from(m.history.value, (row: { id: string }) => row.id), ["current"]);
+  assert.equal(m.historyCursor.value, "current-cursor");
+  assert.equal(f.requests.length, 2);
 });
 
 test("logs continue from the original cursor, stay bounded and can restart for another run", async t => {

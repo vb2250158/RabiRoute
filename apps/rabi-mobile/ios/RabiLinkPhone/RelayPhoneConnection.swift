@@ -37,7 +37,8 @@ struct RelayPhoneConnection {
         }
     }
 
-    func run(ready: () -> Void, receiveMessages: (PhoneMessagePage) throws -> Void,
+    func run(ready: () -> Void, taskReceiptChanged: (String) -> Void,
+             receiveMessages: (PhoneMessagePage) throws -> Void,
              execute: (PhoneLocationClaim) async -> PhoneReply) async throws {
         let session = Self.makeSession()
         defer { session.invalidateAndCancel() }
@@ -49,8 +50,9 @@ struct RelayPhoneConnection {
         var cursor = ""
         for try await byte in body {
             try Task.checkCancellation()
-            let event = events.read(byte: byte)
-            if event == "ready" || event == "outbox_available" {
+            guard let event = events.read(byte: byte) else { continue }
+            if event.type == PhoneRelayEndpoint.taskReceiptEvent, let taskId = event.taskId { taskReceiptChanged(taskId) }
+            if event.type == "ready" || event.type == "outbox_available" {
                 let (bytes, response) = try await session.data(for: endpoint.messages(after: cursor))
                 try PhoneRelayEndpoint.verifyResponse(response)
                 let page = try JSONDecoder().decode(PhoneMessagePage.self, from: bytes)
@@ -59,7 +61,7 @@ struct RelayPhoneConnection {
                 try receiveMessages(page)
                 cursor = page.nextCursor
             }
-            if event == "ready" || event == PhoneRelayEndpoint.locationEvent {
+            if event.type == "ready" || event.type == PhoneRelayEndpoint.locationEvent {
                 try await drain(session: session, execute: execute)
             }
         }
@@ -202,14 +204,33 @@ enum PhoneConnectionIdentity {
 }
 
 enum PhoneCredentialStore {
-    private static let tokenQuery: [String: Any] = [
-        kSecClass as String: kSecClassGenericPassword,
-        kSecAttrService as String: Bundle.main.bundleIdentifier ?? "com.rabiroute.ios.phone",
-        kSecAttrAccount as String: "relay-application-token"
-    ]
+    private static let tokenAccount = "relay-application-token"
+    private static let taskReceiptAccount = "relay-task-receipt-key"
 
     static func read() -> String {
-        var query = tokenQuery
+        read(account: tokenAccount)
+    }
+
+    static func save(_ token: String) throws {
+        try save(token, account: tokenAccount)
+    }
+
+    static func taskReceiptKey() throws -> String {
+        let existing = read(account: taskReceiptAccount)
+        if !existing.isEmpty { return existing }
+        let key = try PhoneConnectionIdentity.secret()
+        try save(key, account: taskReceiptAccount)
+        return key
+    }
+
+    private static func keychainQuery(account: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: Bundle.main.bundleIdentifier ?? "com.rabiroute.ios.phone",
+         kSecAttrAccount as String: account]
+    }
+
+    private static func read(account: String) -> String {
+        var query = keychainQuery(account: account)
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var value: CFTypeRef?
@@ -217,12 +238,13 @@ enum PhoneCredentialStore {
         return String(data: data, encoding: .utf8) ?? ""
     }
 
-    static func save(_ token: String) throws {
-        let fields = [kSecValueData as String: Data(token.utf8)]
-        let update = SecItemUpdate(tokenQuery as CFDictionary, fields as CFDictionary)
+    private static func save(_ value: String, account: String) throws {
+        let fields = [kSecValueData as String: Data(value.utf8)]
+        let key = keychainQuery(account: account)
+        let update = SecItemUpdate(key as CFDictionary, fields as CFDictionary)
         if update == errSecSuccess { return }
         guard update == errSecItemNotFound else { throw RelayPhoneError.credentialStorage }
-        var request = tokenQuery
+        var request = key
         request[kSecValueData as String] = fields[kSecValueData as String]
         request[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         guard SecItemAdd(request as CFDictionary, nil) == errSecSuccess else { throw RelayPhoneError.credentialStorage }

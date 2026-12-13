@@ -1308,8 +1308,10 @@ class RabiAgentRuntime {
         for (const key of endpointKeys) this.config[key] = connectionConfig[key];
         this.config.timeoutOverridesCache = connectionConfig.timeoutOverridesCache;
       }
-      const client = createManagerClient({ config: connectionConfig, configPath: fs.existsSync(this.configPath) ? this.configPath : undefined });
-      await client.openOperation("manager.lan-agent.connect", { signal: controller.signal,
+      const operation = "manager.lan-agent.connect";
+      const client = createManagerClient({ config: connectionConfig, configPath: fs.existsSync(this.configPath) ? this.configPath : undefined,
+        discoveryOperationId: operation });
+      await client.openOperation(operation, { signal: controller.signal,
         onOpen: channel => {
           socket = channel;
           if (this.stopped || this.connectionPaused || controller.signal.aborted) { channel.close(); return; }

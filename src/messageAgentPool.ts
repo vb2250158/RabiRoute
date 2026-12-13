@@ -10,7 +10,7 @@ import { parseAgentAdapterType, type AgentAdapterType } from "./agentAdapters/ty
 import { proactiveCommunicationPolicyLines } from "./shared/agentCommunicationPolicy.js";
 import { codexThreadTitleMaxLength, normalizeCodexThreadTitle } from "./shared/codexThreadTitle.js";
 import type { CodexReasoningEffort } from "./shared/gatewayConfigModel.js";
-import type { RabiMessageSource } from "./shared/rabiMessage.js";
+import { formatRabiDeliveryTime, type RabiMessageSource } from "./shared/rabiMessage.js";
 import type { PendingMessageGroup } from "./messageGrouping.js";
 import { executeDurableDelivery } from "./manager/durableDeliveryIdempotency.js";
 import {
@@ -713,7 +713,7 @@ export class MessageAgentPool {
   ): Promise<MessageAgentWorker> {
     if (!routing?.messageSource) throw new Error("Message Agent delivery requires messageSource.");
     const messageSource = routing.messageSource;
-    const sentAt = new Date(group.createdAt).toLocaleString("zh-CN", { hour12: false });
+    const sentAt = formatRabiDeliveryTime(new Date(group.createdAt));
     const allocation = await this.withAllocationLock(async () => {
       await this.ensureSourceThreadName();
       await this.ensureWorkerTitles();

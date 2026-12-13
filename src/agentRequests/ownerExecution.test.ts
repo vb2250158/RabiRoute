@@ -35,9 +35,21 @@ test("owner directory checks existence rather than configured workspace membersh
   assert.throws(() => assertEndpointOwnerDirectory(path.join(directory, "missing")), /existing absolute/);
   const delivery = { target: { provider: "unimplemented" }, executionOptions: { cwd: directory } } as PreparedEndpointDelivery;
   let checks = 0;
-  await assert.rejects(executeEndpointOnOwner(delivery, { allowedWorkspaces: [] }, () => { checks++; }), error => (error as { code?: string }).code === "AGENT_ADAPTER_UNAVAILABLE");
+  await assert.rejects(executeEndpointOnOwner(delivery, { allowedWorkspaces: [] }, () => { checks++; }), { code: "DELIVERY_NOT_SENT" });
   assert.equal(checks, 1);
-  await assert.rejects(executeEndpointOnOwner(delivery, { allowedWorkspaces: [path.join(directory, "different")] }, () => {}), error => (error as { code?: string }).code === "AGENT_ADAPTER_UNAVAILABLE");
+  await assert.rejects(executeEndpointOnOwner(delivery, { allowedWorkspaces: [path.join(directory, "different")] }, () => {}), { code: "DELIVERY_NOT_SENT" });
+});
+
+test("an unpublished native provider proves no dispatch, while an adapter error preserves the original uncertainty", async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "owner-availability-"));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const delivery = { target: { kind: "local", provider: "codex" }, executionOptions: { cwd: directory } } as PreparedEndpointDelivery;
+  await assert.rejects(withAgentManagerInvocation({ getProviders: () => [] },
+    () => executeEndpointOnOwner(delivery, {}, () => {})), { code: "DELIVERY_NOT_SENT" });
+  const fromAdapter = Object.assign(new Error("Adapter lost its owner after dispatch"), { code: "AGENT_ADAPTER_UNAVAILABLE" });
+  await assert.rejects(executeEndpointOnOwner(delivery, {
+    invokeAgentOperation: async () => { throw fromAdapter; }
+  }, () => {}), error => error === fromAdapter);
 });
 
 test("owner directory failure before native dispatch is positively not sent", async () => {

@@ -99,8 +99,12 @@ const bitrate = computed(() => {
 const actualFps = computed(() => videoPlaying.value ? videoLink.value.presentedFps : frameStats.value?.fps);
 const frameTime = computed(() => videoLink.value.processingMs ?? videoLink.value.decodeMs);
 let lastStatsAt = 0;
-const interactive = computed(() => phase.value === "connected" && !paused.value && !closing.value && !awaitingVisibleFrame.value
+const inputAvailable = computed(() => phase.value === "connected" && !paused.value && !closing.value);
+const awaitingPointerLayout = ref(false);
+const interactive = computed(() => inputAvailable.value && !awaitingVisibleFrame.value
   && !!visibleFrame.value && (!visibleFrame.value.metadataOnly || videoPlaying.value));
+const keyboardInteractive = computed(() => interactive.value
+  || (liveInput.value && inputAvailable.value && awaitingPointerLayout.value));
 const fullscreen = ref(false);
 const recordingExit = ref(false);
 const keyboardCapture = ref<"idle" | "requesting" | "active" | "unavailable">("idle");
@@ -192,6 +196,7 @@ function markVisible() {
   if (frame.value && desktop.value?.getAttribute("src") === frame.value.url) {
     visibleFrame.value = frame.value;
     awaitingVisibleFrame.value = false;
+    awaitingPointerLayout.value = false;
   }
 }
 
@@ -216,12 +221,15 @@ function resetFrameStats() {
   captureTransport.value = [];
 }
 
-function closeVideo(retryDelay = 0) {
+function closeVideo(retryDelay = 0, preserveKeyboard = false) {
   clearTimeout(videoFrameDeadline);
   videoFrameDeadline = undefined;
   const hadLiveCoordinates = videoInput?.confirmed === true;
   videoInput = undefined;
-  if (hadLiveCoordinates) awaitingVisibleFrame.value = true;
+  if (hadLiveCoordinates) {
+    awaitingVisibleFrame.value = true;
+    awaitingPointerLayout.value = preserveKeyboard;
+  } else if (!preserveKeyboard) awaitingPointerLayout.value = false;
   linkSample = undefined;
   lastLinkSampleAt = -Infinity;
   receiver?.close();
@@ -236,12 +244,12 @@ function closeVideo(retryDelay = 0) {
   videoLayout = undefined;
   videoMetadataSupported = false;
   retryVideoAt = performance.now() + retryDelay;
-  if (hadLiveCoordinates || visibleFrame.value?.metadataOnly) discardInput();
+  if (hadLiveCoordinates || visibleFrame.value?.metadataOnly) discardInput(preserveKeyboard);
 }
 
 function restartVideo() {
   const wasEventDriven = videoInput?.confirmed === true;
-  closeVideo();
+  closeVideo(0, true);
   if (wasEventDriven) scheduleFrameRefresh(0);
 }
 
@@ -474,13 +482,14 @@ async function refresh() {
       if (display !== displayId.value) { scheduleFrameRefresh(0); return; }
     } else if ((receiver || mp4Receiver) && (videoLayout !== nextFrame.source.layoutRevision ||
       nextFrame.width !== frame.value?.width || nextFrame.height !== frame.value?.height)) {
-      discardInput();
-      closeVideo();
+      discardInput(true);
+      closeVideo(0, true);
     }
     // An unchanged image does not emit another load event, but still has a fresh native source.
     if (visibleFrame.value?.url === nextFrame.url) {
       visibleFrame.value = nextFrame;
       awaitingVisibleFrame.value = false;
+      awaitingPointerLayout.value = false;
     }
     frame.value = nextFrame;
     captureTransport.value = transportLabels;
@@ -579,7 +588,8 @@ function selectDisplay(value: string) {
   displayId.value = value;
 }
 
-function discardInput() {
+function discardInput(pointerOnly = false) {
+  if (!pointerOnly) awaitingPointerLayout.value = false;
   cancelHover();
   const button = pressTimer === undefined ? gesture?.button : undefined;
   clearTimeout(pressTimer);
@@ -587,10 +597,10 @@ function discardInput() {
   gesture = undefined;
   clearTimeout(holdTimer);
   holdTimer = undefined;
-  const cleanup = inputs.flatMap(item => item.cleanup ? [item] : item.releaseAfterMove
-    ? [{ actions: [item.releaseAfterMove], cleanup: true }] : []);
-  const keys = Array.from(heldKeys.values()).reverse();
-  heldKeys.clear();
+  const cleanup = inputs.flatMap(item => item.cleanup || (pointerOnly && isKeyboardBatch(item.actions))
+    ? [item] : item.releaseAfterMove ? [{ actions: [item.releaseAfterMove], cleanup: true }] : []);
+  const keys = pointerOnly ? [] : Array.from(heldKeys.values()).reverse();
+  if (!pointerOnly) heldKeys.clear();
   inputs.length = 0;
   if (!stop.signal.aborted && liveInput.value) {
     inputs.push(...cleanup);
@@ -599,6 +609,8 @@ function discardInput() {
     void send();
   }
 }
+
+function discardInputOnBlur() { discardInput(); }
 
 function releaseControl(id: string) {
   if (pendingSessionRelease?.id === id) return pendingSessionRelease.result;
@@ -675,10 +687,16 @@ function point(event: Pick<MouseEvent, "clientX" | "clientY">, current: Frame): 
   };
 }
 
+function isKeyboardBatch(actions: Command[]) {
+  return actions.every(({ type }) => type === "key" || type === "keyDown" || type === "keyUp" || type === "text" || type === "wait");
+}
+
 function queue(actions: Command[], current = visibleFrame.value, move = false) {
-  if (!interactive.value || !current) return;
+  const keyboard = liveInput.value && isKeyboardBatch(actions);
+  if (keyboard ? !keyboardInteractive.value : !interactive.value || !current) return;
   flushPress();
-  const next = { actions, source: videoInput?.confirmed && videoPlaying.value ? videoInput.source : current.source, move };
+  const source = keyboard ? undefined : videoInput?.confirmed && videoPlaying.value ? videoInput.source : current?.source;
+  const next = { actions, source, move };
   if (move && inputs.at(-1)?.move) inputs[inputs.length - 1] = next;
   else inputs.push(next);
   void send();
@@ -700,8 +718,10 @@ async function send() {
   if (sending) return;
   sending = true;
   let releaseOnFailure: Command | undefined;
+  let layoutRetainedKeyboard = false;
   try {
-    while (!stop.signal.aborted && inputs.length && (interactive.value || inputs[0]?.cleanup)) {
+    while (!stop.signal.aborted && inputs.length && (interactive.value || inputs[0].cleanup
+      || (keyboardInteractive.value && isKeyboardBatch(inputs[0].actions)))) {
       const { source, actions, releaseAfterMove } = inputs.shift()!;
       releaseOnFailure = releaseAfterMove;
       // Consecutive clicks on the same captured frame can share one native batch.
@@ -729,19 +749,23 @@ async function send() {
         }
         throw error;
       }) : await call(input, signal);
-      if (result.state !== "injected" && result.state !== "completed") throw new Error(String(result.reason || result.state));
+      if (result.state !== "injected" && result.state !== "completed") {
+        layoutRetainedKeyboard = result.errorCode === "COMPUTER_DESKTOP_LAYOUT_CHANGED" && result.releaseState === "held";
+        throw new Error(String(result.reason || result.state));
+      }
       releaseOnFailure = undefined;
       inputIssue.value = "";
     }
   } catch (error) {
-    if (releaseOnFailure) inputs.unshift({ actions: [releaseOnFailure], cleanup: true });
-    discardInput();
+    if (releaseOnFailure && !layoutRetainedKeyboard) inputs.unshift({ actions: [releaseOnFailure], cleanup: true });
+    discardInput(layoutRetainedKeyboard);
     if (!stop.signal.aborted) inputIssue.value = errorCode(error) === "COMPUTER_CONTROL_BUSY" ? t("设备正处理另一条键鼠操作，请稍后再试")
       : connectionInterrupted(error) ? t("本次键鼠操作未确认") : error instanceof Error ? error.message : String(error);
   } finally {
     sending = false;
     updateHoldTimer();
-    if (!stop.signal.aborted && inputs[0]?.cleanup) void send();
+    if (!stop.signal.aborted && inputs[0]
+      && (inputs[0].cleanup || (keyboardInteractive.value && isKeyboardBatch(inputs[0].actions)))) void send();
   }
 }
 
@@ -768,7 +792,9 @@ function pointerDown(event: PointerEvent) {
 function updateHoldTimer() {
   clearTimeout(holdTimer);
   holdTimer = undefined;
-  if (!liveInput.value || sending || !interactive.value || (!gesture && !heldKeys.size)) return;
+  const holdingPointer = Boolean(gesture && interactive.value);
+  const holdingKeys = Boolean(heldKeys.size && keyboardInteractive.value);
+  if (!liveInput.value || sending || (!holdingPointer && !holdingKeys)) return;
   holdTimer = setTimeout(() => {
     holdTimer = undefined;
     // Real input already renews the hold. A keepalive must never replace a queued move.
@@ -787,7 +813,7 @@ function movePointer(clientX: number, clientY: number, force = false) {
   const current = visibleFrame.value;
   if (!current || !gesture || !liveInput.value) return;
   if (current.source.layoutRevision !== gesture.frame.source.layoutRevision) {
-    discardInput();
+    discardInput(true);
     return;
   }
   gesture.clientX = clientX;
@@ -900,7 +926,7 @@ const physicalKeys: Record<string, string> = {
   Backslash: "OEM5", Semicolon: "OEM1", Quote: "OEM7", Comma: "OEM_COMMA", Period: "OEM_PERIOD", Slash: "OEM2"
 };
 function keyDown(event: KeyboardEvent) {
-  if (!interactive.value || event.isComposing) return;
+  if (!keyboardInteractive.value || event.isComposing) return;
   const modifiers = [event.ctrlKey && "Ctrl", event.altKey && "Alt", event.shiftKey && "Shift", event.metaKey && "Win"].filter(Boolean);
   const shortcut = event.ctrlKey || event.altKey || event.metaKey;
   const named = namedKeys[event.key] ?? (/^F(?:[1-9]|1\d|2[0-4])$/.test(event.key) ? event.key : "");
@@ -940,7 +966,7 @@ function keyUp(event: KeyboardEvent) {
 }
 
 function paste() {
-  if (!interactive.value || !pasteText.value) return;
+  if (!keyboardInteractive.value || !pasteText.value) return;
   queue([{ type: "text", text: pasteText.value.replace(/\r\n?/g, "\n") }]);
   pasteText.value = "";
   pasteOpen.value = false;
@@ -1045,7 +1071,7 @@ function visibilityChanged() {
 }
 onMounted(() => {
   window.addEventListener("pagehide", pageHide);
-  window.addEventListener("blur", discardInput);
+  window.addEventListener("blur", discardInputOnBlur);
   window.addEventListener("keydown", exitKeyDown, true);
   document.addEventListener("visibilitychange", visibilityChanged);
   document.addEventListener("fullscreenchange", fullscreenChanged);
@@ -1053,7 +1079,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   window.removeEventListener("pagehide", pageHide);
-  window.removeEventListener("blur", discardInput);
+  window.removeEventListener("blur", discardInputOnBlur);
   window.removeEventListener("keydown", exitKeyDown, true);
   document.removeEventListener("visibilitychange", visibilityChanged);
   document.removeEventListener("fullscreenchange", fullscreenChanged);
@@ -1135,7 +1161,7 @@ onBeforeUnmount(() => {
           tabindex="0" draggable="false" @load="markVisible" @focus="focused = true"
           @blur="focused = false; discardInput()" @contextmenu.prevent @keydown="keyDown" @keyup="keyUp"
           @pointerdown="pointerDown" @pointermove="pointerMove" @pointerup="pointerUp"
-          @pointercancel="discardInput" @lostpointercapture="gesture && discardInput()" @wheel="scroll" />
+          @pointercancel="discardInput(true)" @lostpointercapture="gesture && discardInput(true)" @wheel="scroll" />
         <div v-else class="remote-desktop-message">
           <v-progress-circular v-if="phase === 'connecting' || phase === 'reconnecting'" indeterminate color="primary" />
           <span>{{ statusLabel }}</span>

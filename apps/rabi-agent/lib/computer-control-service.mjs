@@ -17,8 +17,9 @@ const clone = value => structuredClone(value);
 const hasCaptureSelector = input => [input, input.source, input.captureSpec].some(value =>
   value?.scope !== undefined || value?.displayId !== undefined || value?.region !== undefined);
 const desktopVideoGeometry = (spec, capture) => JSON.stringify([
-  spec.scope, spec.displayId, capture.source?.layoutRevision, capture.rawBounds, capture.width, capture.height
+  spec.scope, spec.displayId, capture.source?.layoutRevision, capture.desktopLayoutEpoch, capture.rawBounds, capture.width, capture.height
 ]);
+const desktopMediaActivityIntervalMs = 1000;
 const recovery = action => /\.(?:status|end|cancel|clear|stop|close)$/.test(action);
 const batchInputMode = input => input.inputMode ?? (input.action === "input.perform" ? "shared" : undefined);
 const detachedActions = new Set(["input.background", "input.gamepad", "windows.activate"]);
@@ -86,6 +87,7 @@ export class ComputerControlService {
       this.notifyItem(this, [value]);
     });
     native.on?.("control-ended", event => this.nativeEnded(event));
+    native.on?.("desktop-layout-changed", event => this.desktopLayoutChanged(event));
     native.on?.("tracking", event => { const item = this.trackers.get(event.trackingId); if (item) {
       Object.assign(item, event); const layer = this.layers.get(item.layerId);
       if (layer?.trackingId === event.trackingId && layer.state === "visible") { if (event.source) layer.source = clone(event.source); if (event.objects) layer.objects = clone(event.objects); }
@@ -106,6 +108,7 @@ export class ComputerControlService {
     });
     native.on?.("retired", () => {
       this.closeDesktopVideo();
+      this.desktopLayoutChange = undefined;
       this.agentPresentations.clear();
       this.activity = undefined; this.notifyItem(this, [null]);
       for (const layer of [...this.activeLayers.values()]) { clearTimeout(layer.timer); layer.state = "cleared"; delete layer.objects; this.notifyLayer(layer); }
@@ -113,6 +116,7 @@ export class ComputerControlService {
     });
     native.on?.("closed", () => {
       this.closeDesktopVideo();
+      this.desktopLayoutChange = undefined;
       if (this.activity) { this.activity = { ...this.activity, phase: "failed", returnState: undefined, observerLabel: undefined, activities: undefined, windowPointers: undefined }; this.notifyItem(this, [this.activity]); }
       if (this.session?.state === "active") { this.session.state = "uncertain"; this.session.reason = "native-helper-closed"; }
       for (const requestId of this.inflight.keys()) { const item = this.receipts.get(requestId); if (item && ["running", "submitted"].includes(item.state)) { item.state = "uncertain"; item.uncertain = true; void this.save(item).catch(() => {}); this.notifyItem(item, [item.state, Boolean(item.cancelled)]); } }
@@ -277,7 +281,10 @@ export class ComputerControlService {
     if (!session) return { state: "absent", ...(id ? { controlSessionId: id } : {}), ...activity };
     const { lastActivityMono, context, settingsSnapshot, agentPresentationId, browserLease, ...value } = session;
     const settings = settingsSnapshot;
-    return { ...clone(value), ...activity, remainingMs: session.state !== "active" || !settings || !settings.control.idleExitEnabled ? null : Math.max(0, settings.control.idleTimeoutSeconds * 1000 - (this.now() - lastActivityMono)) };
+    const video = this.desktopVideo;
+    const desktopVideoInputEpoch = video?.owner === session && video.ready && video.inputSource ? video.layoutEpoch : undefined;
+    return { ...clone(value), ...activity, ...(desktopVideoInputEpoch === undefined ? {} : { desktopVideoInputEpoch }),
+      remainingMs: session.state !== "active" || !settings || !settings.control.idleExitEnabled ? null : Math.max(0, settings.control.idleTimeoutSeconds * 1000 - (this.now() - lastActivityMono)) };
   }
   ownedSession(id, context) {
     const item = this.session;
@@ -482,11 +489,12 @@ export class ComputerControlService {
       if (desktopVideoOffer && input.controlSessionId === owner.controlSessionId && validDesktopOffer(desktopVideoOffer)
         && source?.kind === "desktop" && rawBounds && ["virtual", "display"].includes(normalized.scope)) {
         const abort = new AbortController();
-        this.desktopVideo = { key, abort };
+        const stream = { key, abort, owner, layoutEpoch: result.desktopLayoutEpoch };
+        this.desktopVideo = stream;
         this.renewDesktopVideo();
         try {
-          const displays = await this.native.request("displays.list", {});
-          if (displays.layoutRevision !== source.layoutRevision) throw new Error("Desktop layout changed.");
+          const displays = await this.native.request("displays.list", { desktopLayoutEpoch: true });
+          this.assertDesktopMediaLayout(owner, result, displays);
           const single = displays.displays?.length === 1 && displays.displays[0].nativeBounds;
           const singleDisplay = !!single && ["x", "y", "width", "height"].every(field => single[field] === rawBounds[field]);
           let inputChannelBound = false;
@@ -498,17 +506,23 @@ export class ComputerControlService {
               throw fault("COMPUTER_SOURCE_CLOSED", "The original desktop input stream has ended.");
             }
           };
-          const answer = await this.startVideo(desktopVideoOffer, { bounds: rawBounds, width, height, singleDisplay }, abort.signal, undefined, channel => {
+          const mediaSent = () => this.noteDesktopMedia(stream, owner, context);
+          const answer = await this.startVideo(desktopVideoOffer, { bounds: rawBounds, width, height, singleDisplay }, abort.signal, mediaSent, channel => {
             if (!owner.webInputChannel || inputChannelBound) { channel.close(); return; }
             inputChannelBound = bindDesktopInputChannel(channel, owner.controlSessionId, abort.signal,
               command => this.execute(command, { ...context, guard: inputGuard, signal: abort.signal, desktopInputPeer: true }));
           });
+          const inputSource = await this.bindDesktopMediaSource(stream, result, context);
           this.check(action, context);
           this.ownedSession(owner.controlSessionId, context);
           abort.signal.throwIfAborted();
-          this.desktopVideo.ready = true;
+          stream.ready = true;
           result.desktopVideoAnswer = answer;
           result.desktopVideoMetadataSupported = true;
+          if (inputSource) {
+            stream.inputSource = inputSource;
+            result.desktopVideoInputSource = inputSource;
+          }
         } catch {
           if (this.desktopVideo?.abort === abort) this.closeDesktopVideo();
           this.check(action, context);
@@ -541,7 +555,8 @@ export class ComputerControlService {
     }
     if (action === "open" && !matches) {
       this.closeDesktopVideo();
-      const video = { abort: new AbortController(), ready: false, stream: { id: streamId, controlSessionId, sequence: 0 } };
+      const owner = this.ownedSession(controlSessionId, context);
+      const video = { abort: new AbortController(), owner, ready: false, stream: { id: streamId, controlSessionId, sequence: 0 } };
       this.desktopVideo = video;
       this.renewDesktopVideo();
       video.stream.open = (async () => {
@@ -549,16 +564,19 @@ export class ComputerControlService {
           const capture = await readCapture(true);
           const { width, height, source, rawBounds } = capture;
           if (source?.kind !== "desktop" || !rawBounds) throw fault("COMPUTER_DESKTOP_STREAM_UNAVAILABLE", "No desktop capture source is available.");
-          const displays = await this.native.request("displays.list", {});
-          if (displays.layoutRevision !== source.layoutRevision) throw fault("COMPUTER_DESKTOP_STREAM_UNAVAILABLE", "Desktop layout changed.");
+          const displays = await this.native.request("displays.list", { desktopLayoutEpoch: true });
+          this.assertDesktopMediaLayout(owner, capture, displays);
+          video.layoutEpoch = capture.desktopLayoutEpoch;
           context.guard?.(); this.ownedSession(controlSessionId, context); video.abort.signal.throwIfAborted();
           const single = displays.displays?.length === 1 && displays.displays[0].nativeBounds;
           const singleDisplay = !!single && ["x", "y", "width", "height"].every(field => single[field] === rawBounds[field]);
           video.stream.reader = await this.startMp4({ bounds: rawBounds, width, height, singleDisplay }, command.fps, video.abort.signal);
+          const inputSource = await this.bindDesktopMediaSource(video, capture, context);
           context.guard?.(); this.ownedSession(controlSessionId, context); video.abort.signal.throwIfAborted();
           video.key = desktopVideoGeometry(spec, capture);
           video.ready = true;
-          return { state: "streaming", streamId, mimeType: "video/mp4", source, width, height };
+          return { state: "streaming", streamId, mimeType: "video/mp4",
+            source: inputSource ? { ...source, desktopVideoInputSource: inputSource } : source, width, height };
         } catch (error) {
           if (this.desktopVideo === video) this.closeDesktopVideo();
           throw error;
@@ -569,8 +587,7 @@ export class ComputerControlService {
     if (!matches) throw fault("COMPUTER_DESKTOP_STREAM_NOT_OPEN", "The original desktop stream has ended.");
     const stream = current.stream;
     const opened = await stream.open;
-    context.guard?.(); this.ownedSession(controlSessionId, context); current.abort.signal.throwIfAborted();
-    this.renewDesktopVideo();
+    context.guard?.(); const owner = this.ownedSession(controlSessionId, context); current.abort.signal.throwIfAborted();
     if (action === "open") return opened;
     const { sequence } = command;
     if (stream.last?.sequence === sequence) return stream.last;
@@ -591,7 +608,87 @@ export class ComputerControlService {
     })();
     const result = await stream.pending;
     context.guard?.(); this.ownedSession(controlSessionId, context); current.abort.signal.throwIfAborted();
+    if (result.data) this.noteDesktopMedia(current, owner, context);
+    current.abort.signal.throwIfAborted();
     return result;
+  }
+  async bindDesktopMediaSource(video, capture, context) {
+    if (!Number.isSafeInteger(capture.desktopLayoutEpoch)) return;
+    const signal = video.abort.signal;
+    const owner = video.owner;
+    const verify = () => {
+      this.check("screen.capture", context);
+      this.check("input.execute", context);
+      context.desktopInputGuard?.();
+      signal.throwIfAborted();
+      if (this.desktopVideo !== video || this.ownedSession(owner.controlSessionId, context) !== owner) {
+        throw fault("COMPUTER_SOURCE_CLOSED", "The original desktop stream has ended.");
+      }
+    };
+    try {
+      verify();
+      const capabilities = this.native.capabilities ?? await this.native.request("capabilities", {}, { signal, beforeSend: verify });
+      if (capabilities?.desktopCoordinateSourceVersion !== 1) return;
+      verify();
+      const id = video.coordinateId = randomUUID();
+      const bound = await this.native.request("desktop.source.bind", {
+        controlSessionId: owner.controlSessionId, desktopCoordinateId: id, desktopLayoutEpoch: capture.desktopLayoutEpoch,
+        source: capture.source, instanceId: this.target(context),
+      }, { signal, beforeSend: verify });
+      verify();
+      if (bound?.state === "bound" && bound.source?.desktopCoordinateId === id) return bound.source;
+    } catch {
+      // The legacy screenshot coordinate path is available until negotiation succeeds.
+    }
+  }
+  assertDesktopMediaLayout(owner, capture, displays) {
+    const epoch = capture.desktopLayoutEpoch;
+    const change = this.desktopLayoutChange;
+    if (displays.layoutRevision !== capture.source?.layoutRevision || displays.desktopLayoutEpoch !== epoch ||
+        (change?.owner === owner && change.epoch > epoch)) {
+      throw fault("COMPUTER_DESKTOP_STREAM_UNAVAILABLE", "Desktop layout changed.");
+    }
+  }
+  desktopLayoutChanged(event) {
+    const owner = this.session, epoch = event?.desktopLayoutEpoch;
+    if (!owner?.webLiveInput || owner.state !== "active" || event?.controlSessionId !== owner.controlSessionId ||
+        !Number.isSafeInteger(epoch) || epoch < 0) return;
+    const change = this.desktopLayoutChange;
+    if (change?.owner === owner && change.epoch >= epoch) return;
+    this.desktopLayoutChange = { owner, epoch };
+    if (this.desktopVideo?.owner === owner && this.desktopVideo.layoutEpoch < epoch) this.closeDesktopVideo();
+    this.notifyItem(this.desktopLayoutChange, [epoch]);
+  }
+  noteDesktopMedia(video, owner, originalContext) {
+    const current = () => this.desktopVideo === video && this.session === owner && owner.state === "active" && !video.abort.signal.aborted;
+    if (!video.ready || !current()) return;
+    const now = this.now();
+    if (now - (video.lastMediaActivityAt ?? -Infinity) < desktopMediaActivityIntervalMs) return;
+    const signal = video.abort.signal;
+    // A negotiated producer outlives the capture request, while the original
+    // connection, owner and current policy remain required.
+    const context = { ...originalContext, signal };
+    const verify = () => {
+      this.check("screen.capture", context);
+      this.check("input.execute", context);
+      context.desktopInputGuard?.();
+      if (!current()) throw fault("COMPUTER_SOURCE_CLOSED", "The original desktop stream has ended.");
+      this.ownedSession(owner.controlSessionId, context);
+    };
+    const close = () => { if (this.desktopVideo === video) this.closeDesktopVideo(); };
+    try { verify(); }
+    catch { close(); return; }
+    video.lastMediaActivityAt = now;
+    this.renewDesktopVideo();
+    this.renewWebDesktop(owner);
+    // Compatibility snapshots already touch the same native lease. Renew it
+    // here only when a stream has no recent capture or input activity.
+    if (video.nativeActivity || now - (owner.lastActivityMono ?? -Infinity) < desktopMediaActivityIntervalMs) return;
+    video.nativeActivity = this.native.request("control.activity", { controlSessionId: owner.controlSessionId },
+      { signal, beforeSend: verify }).then(result => {
+        if (result?.state !== "active") close();
+        else if (current()) this.touch(owner);
+      }, close).finally(() => { video.nativeActivity = undefined; });
   }
   renewDesktopVideo() {
     const video = this.desktopVideo;
@@ -603,10 +700,16 @@ export class ComputerControlService {
     video.timer.unref();
   }
   closeDesktopVideo() {
-    if (!this.desktopVideo) return;
-    clearTimeout(this.desktopVideo.timer);
-    this.desktopVideo.abort.abort();
+    const video = this.desktopVideo;
+    if (!video) return;
     this.desktopVideo = undefined;
+    clearTimeout(video.timer);
+    video.abort.abort();
+    if (video.coordinateId && this.native.child) {
+      void this.native.request("desktop.source.release", {
+        controlSessionId: video.owner.controlSessionId, desktopCoordinateId: video.coordinateId,
+      }).catch(() => { /* Native session end and layout changes also release the original grant. */ });
+    }
   }
   async waitForScreen(input, context) {
     this.check("screen.wait", context);

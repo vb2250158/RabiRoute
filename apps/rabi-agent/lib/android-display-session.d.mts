@@ -1,4 +1,4 @@
-export type AndroidDisplayOptions = { serial: string; serverPath: string; adb?: string; ffmpeg?: string; width?: number; height?: number; dpi?: number; signal?: AbortSignal };
+export type AndroidDisplayOptions = { serial: string; serverPath: string; adb?: string; ffmpeg?: string; width?: number; height?: number; dpi?: number; signal?: AbortSignal; onClose?: () => void };
 export type AndroidDisplayGeometry = Readonly<{ id: number; width: number; height: number; layoutRevision: string }>;
 export type AndroidDisplayFrame = { sequence: number; width: number; height: number; data: Buffer; capturedAt: string; display: AndroidDisplayGeometry };
 export type AndroidDisplayTouch = { type: "tap"; x: number; y: number } | { type: "swipe"; x: number; y: number; endX: number; endY: number; durationMs: number };

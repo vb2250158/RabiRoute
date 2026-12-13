@@ -34,16 +34,20 @@ object RabiRouteMetadataCache {
         return if (rawIdExists) RabiConversationRules.scopedRouteId(workerId, wireRouteId) else wireRouteId
     }
 
-    fun load(context: Context, relay: RabiLinkRelayConfig): List<RabiRouteInfo> {
+    @Synchronized fun load(context: Context, relay: RabiLinkRelayConfig): List<RabiRouteInfo> {
         if (!relay.configured) return emptyList()
         val file = AtomicFile(cacheFile(context, relay))
         return runCatching { decode(read(file)) }.getOrDefault(emptyList())
     }
 
-    fun save(context: Context, relay: RabiLinkRelayConfig, routes: List<RabiRouteInfo>) {
+    @Synchronized fun save(context: Context, relay: RabiLinkRelayConfig, routes: List<RabiRouteInfo>) {
         if (!relay.configured) return
         val file = AtomicFile(cacheFile(context, relay))
-        runCatching { write(file, encode(routes)) }
+        runCatching {
+            val proposed = encode(routes)
+            val previous = runCatching { read(file) }.getOrNull()
+            if (proposed != previous) write(file, proposed)
+        }
     }
 
     internal fun encode(routes: List<RabiRouteInfo>): String = JSONArray().apply {

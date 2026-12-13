@@ -3,12 +3,38 @@ import vue from "@vitejs/plugin-vue";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { readFileSync, realpathSync } from "node:fs";
-import { defineConfig } from "vite";
+import { createRequire } from "node:module";
+import { gzipSync } from "node:zlib";
+import { defineConfig, normalizePath, type Plugin } from "vite";
 import { webRuntimeVitePlugin } from "../scripts/lib/plugin-web-runtime.mjs";
 import { webAssetDigestVitePlugin } from "../plugins/contracts/plugin-sdk/web-builder.mjs";
 import { discoverManagerBaseUrl } from "../scripts/lib/discover-manager-url.mjs";
 
 const root = realpathSync.native(fileURLToPath(new URL(".", import.meta.url)));
+const require = createRequire(import.meta.url);
+
+function mdiFontSubsets(): Plugin {
+  const upstreamCss = require.resolve("@mdi/font/css/materialdesignicons.css");
+  const upstreamFont = path.resolve(path.dirname(upstreamCss), "../fonts/materialdesignicons-webfont.woff2");
+  const subsets = path.join(root, "src/fonts/mdi");
+  const manifest = JSON.parse(readFileSync(path.join(subsets, "manifest.json"), "utf8"));
+  const sha256 = (filename: string) => createHash("sha256").update(readFileSync(filename)).digest("hex");
+  const matchesUpstream = sha256(upstreamCss) === manifest.upstreamCssSha256 &&
+    sha256(upstreamFont) === manifest.upstreamWoff2Sha256;
+  const officialId = normalizePath(upstreamCss);
+  const subsetId = normalizePath(path.join(subsets, "mdi-subsets.css"));
+
+  return {
+    name: "rabi-mdi-font-subsets",
+    enforce: "pre",
+    transform(source, id) {
+      const filename = normalizePath(id.split("?", 1)[0]);
+      if (filename === officialId && matchesUpstream) return source.replace(/@font-face\s*\{[^}]*\}/, "");
+      if (filename === subsetId && !matchesUpstream) return "";
+    }
+  };
+}
+
 const managerProxyPaths = [
   "/gateways",
   "/network-options",
@@ -30,7 +56,19 @@ export default defineConfig(({ command }) => {
 
   return {
     root,
-    plugins: [vue(), webRuntimeVitePlugin(path.resolve(root, "..")), webAssetDigestVitePlugin(), {
+    plugins: [vue(), mdiFontSubsets(), webRuntimeVitePlugin(path.resolve(root, "..")), webAssetDigestVitePlugin(), {
+      name: "rabi-precompress-web-assets",
+      generateBundle: { order: "post", handler(_options, bundle) {
+        for (const [fileName, asset] of Object.entries(bundle)) {
+          if (!/^assets\/[^/]+-[A-Za-z0-9_-]{8,}\.(?:js|css)$/.test(fileName)) continue;
+          const content = asset.type === "chunk" ? asset.code : asset.source;
+          const source = typeof content === "string" ? Buffer.from(content) : content;
+          if (source.length < 16 * 1024) continue;
+          const compressed = gzipSync(source, { level: 6 });
+          if (compressed.length < source.length) this.emitFile({ type: "asset", fileName: `${fileName}.gz`, source: compressed });
+        }
+      } }
+    }, {
       // Retained Core versions still use the shell descriptor. New packages use their own immutable asset.
       name: "rabi-legacy-node-enrollment-installer",
       generateBundle() {

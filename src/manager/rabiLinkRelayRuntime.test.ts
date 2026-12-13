@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import http from "node:http";
 import test from "node:test";
+import { once } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
 import { RabiLinkRelayRuntime } from "./rabiLinkRelayRuntime.js";
+import { isFetchBlockedPort, listen } from "./rabiLinkTestServer.js";
 import { createHash } from 'node:crypto';
 import { validateInternalManagerHop } from '../shared/internalManagerHop.js';
 import { COMPUTER_WEBGUI_HEADER } from '../shared/peerTunnelContract.js';
@@ -54,45 +58,6 @@ for (const behavior of ['success', 'disconnect', 'body-stall'] as const) {
   });
 }
 
-const FETCH_BLOCKED_PORTS = new Set([
-  0, 1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87, 95,
-  101, 102, 103, 104, 109, 110, 111, 113, 115, 117, 119, 123, 135, 137, 139, 143, 161, 179,
-  389, 427, 465, 512, 513, 514, 515, 526, 530, 531, 532, 540, 548, 554, 556, 563, 587, 601,
-  636, 989, 990, 993, 995, 1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566,
-  6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080
-]);
-const MAX_FETCH_SAFE_LISTEN_ATTEMPTS = 16;
-
-function isFetchBlockedPort(port: number): boolean {
-  return FETCH_BLOCKED_PORTS.has(port);
-}
-
-function listenOnce(server: http.Server): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const onError = (error: Error): void => reject(error);
-    server.once("error", onError);
-    server.listen(0, "127.0.0.1", () => {
-      server.off("error", onError);
-      const address = server.address();
-      if (!address || typeof address === "string") return reject(new Error("Missing test server port."));
-      resolve(address.port);
-    });
-  });
-}
-
-async function listen(server: http.Server): Promise<number> {
-  const blockedPorts: number[] = [];
-  for (let attempt = 1; attempt <= MAX_FETCH_SAFE_LISTEN_ATTEMPTS; attempt += 1) {
-    const port = await listenOnce(server);
-    if (!isFetchBlockedPort(port)) return port;
-    blockedPorts.push(port);
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-  }
-  throw new Error(
-    `Unable to allocate a Fetch-safe test server port after ${MAX_FETCH_SAFE_LISTEN_ATTEMPTS} attempts; `
-      + `blockedPorts=${JSON.stringify(blockedPorts)}`
-  );
-}
 
 function close(server: http.Server): Promise<void> {
   server.closeAllConnections();
@@ -128,6 +93,250 @@ function openRelayEvents(response: http.ServerResponse, extra = ""): void {
   response.write("event: ready\ndata: {}\n\n");
   if (extra) response.write(extra);
 }
+
+for (const condition of ["unsupported", "half-open"] as const) {
+  test(`old Relay ${condition} optional history invalidation does not delay Manager events`, { timeout: 8000 }, async t => {
+    const received: string[] = [];
+    let localSubscriptions = 0;
+    const local = http.createServer((request, response) => {
+      if (request.url === "/api/events") {
+        const extra = ++localSubscriptions === 1
+          ? 'event: persona_chat_history_changed\ndata: {"roleId":"fixture"}\n\nevent: gateway_status\ndata: {"phase":"after"}\n\n'
+          : "";
+        openRelayEvents(response, extra);
+      } else response.writeHead(404).end();
+    });
+    const localPort = await listen(local);
+    t.after(() => close(local));
+    const relay = http.createServer((request, response) => {
+      const route = new URL(request.url || "/", "http://fixture").pathname;
+      if (route === "/api/rabilink/events") { openRelayEvents(response); return; }
+      if (route === "/worker/webgui-requests" || route === "/worker/speech-requests") {
+        response.end('{"requests":[]}'); return;
+      }
+      if (route !== "/worker/webgui-events") { response.writeHead(404).end(); return; }
+      let raw = "";
+      request.on("data", part => { raw += part; });
+      request.on("end", () => {
+        const { eventType } = JSON.parse(raw);
+        received.push(eventType);
+        if (eventType === "persona_chat_history_invalidated") {
+          if (condition === "half-open") { response.writeHead(200).write("{"); return; }
+          response.writeHead(404).end("{}");
+        } else response.end("{}");
+      });
+    });
+    const relayPort = await listen(relay);
+    t.after(() => close(relay));
+    const runtime = new RabiLinkRelayRuntime({ relayWriteAttempts: 1, relayWriteTimeoutMs: 4000 });
+    t.after(() => runtime.stop());
+    await runtime.sync({ enabled: true, url: `http://127.0.0.1:${relayPort}`, token: randomUUID(),
+      deviceId: "fixture-pc", deviceGuid: "fixture-guid", deviceName: "Fixture", claimWaitMs: 0,
+      localWebguiUrl: `http://127.0.0.1:${localPort}`, localSpeechUrl: "" });
+    await waitForRelayRuntime(runtime, "independent primary history and next Manager event",
+      () => ["persona_chat_history_changed", "gateway_status", "persona_chat_history_invalidated"].every(event => received.includes(event)),
+      () => ({ received, localSubscriptions }), 1200);
+    assert.equal(localSubscriptions, 1);
+  });
+}
+
+for (const stalledOwner of ["local response", "Relay receipt"] as const) {
+  test(`Relay can retire and reconnect while reading a stalled ${stalledOwner}`, async t => {
+    let stalled!: http.ServerResponse;
+    let wroteHeaders!: () => void;
+    const partialResponse = new Promise<void>(resolve => { wroteHeaders = resolve; });
+    const stall = (response: http.ServerResponse) => {
+      stalled = response;
+      response.writeHead(200, { "content-type": "application/json" });
+      response.write("{");
+      wroteHeaders();
+    };
+    let claimed = false;
+    const local = http.createServer((request, response) => {
+      if (stalledOwner === "local response" && request.url === "/fixture") stall(response);
+      else response.end("{}");
+    });
+    const localPort = await listen(local);
+    t.after(() => close(local));
+    const relay = http.createServer((request, response) => {
+      const path = new URL(request.url || "/", "http://fixture").pathname;
+      if (path === "/api/rabilink/events") { openRelayEvents(response); return; }
+      if (path === "/worker/webgui-requests") {
+        response.end(JSON.stringify({ requests: claimed ? [] : [{ id: "fixture", method: "GET", path: "/fixture" }] }));
+        claimed = true;
+        return;
+      }
+      if (path === "/worker/webgui-requests/fixture/response") {
+        request.resume();
+        request.once("end", () => stall(response));
+        return;
+      }
+      if (path === "/worker/speech-requests") { response.end('{"requests":[]}'); return; }
+      response.writeHead(404).end();
+    });
+    const relayPort = await listen(relay);
+    t.after(() => close(relay));
+    const runtime = new RabiLinkRelayRuntime({ localRequestTimeoutMs: 10_000, relayWriteTimeoutMs: 10_000 });
+    const config = { enabled: true, url: `http://127.0.0.1:${relayPort}`, token: "fixture", deviceId: "pc", deviceGuid: "guid",
+      deviceName: "Fixture", claimWaitMs: 0, localWebguiUrl: `http://127.0.0.1:${localPort}`, localSpeechUrl: "" };
+    t.after(() => runtime.stop());
+    await runtime.sync(config);
+    await partialResponse;
+    // Let undici consume the headers and enter the body read before retirement.
+    await delay(50);
+    const transportClosed = once(stalled, "close");
+    const retired = runtime.stop();
+    try {
+      assert.equal(await Promise.race([retired.then(() => true), delay(1000, false, { ref: false })]), true);
+      await transportClosed;
+    } finally {
+      stalled.destroy();
+      await retired;
+    }
+    await runtime.sync(config);
+    await waitForRelayRuntime(runtime, "reconnect after retiring partial response", () => runtime.status().state === "online", () => runtime.status());
+  });
+}
+
+test("Relay reconnects on stream loss and ignores late drain success until the next ready event", { timeout: 10_000 }, async t => {
+  let oldStream: http.ServerResponse;
+  let oldClaim: http.ServerResponse;
+  let claims = 0;
+  let accepts = 0;
+  let sawClaim!: () => void;
+  let sawDisconnect!: () => void;
+  let sawReconnect!: () => void;
+  let sawSecondClaim!: () => void;
+  const claiming = new Promise<void>(resolve => { sawClaim = resolve; });
+  const disconnected = new Promise<void>(resolve => { sawDisconnect = resolve; });
+  const reconnected = new Promise<void>(resolve => { sawReconnect = resolve; });
+  const secondClaim = new Promise<void>(resolve => { sawSecondClaim = resolve; });
+  const statuses: { state: string; streams: number }[] = [];
+  const relay = http.createServer((request, response) => {
+    const path = new URL(request.url || "/", "http://fixture").pathname;
+    if (path === "/api/rabilink/events") {
+      if (++accepts === 1) oldStream = response;
+      openRelayEvents(response);
+      return;
+    }
+    if (path === "/worker/webgui-requests" && ++claims === 1) {
+      oldClaim = response;
+      sawClaim();
+      return;
+    }
+    if (path === "/worker/webgui-requests" || path === "/worker/speech-requests") {
+      if (path === "/worker/webgui-requests") sawSecondClaim();
+      response.end('{"requests":[]}');
+      return;
+    }
+    response.writeHead(404).end();
+  });
+  const relayPort = await listen(relay);
+  t.after(() => close(relay));
+  const runtime = new RabiLinkRelayRuntime({ onStatus: status => {
+    statuses.push({ state: status.state, streams: accepts });
+    if (status.state === "error") sawDisconnect();
+    if (status.state === "online" && accepts === 2) sawReconnect();
+  } });
+  t.after(() => runtime.stop());
+  const url = `http://127.0.0.1:${relayPort}`;
+  await runtime.sync({ enabled: true, url, token: "fixture", deviceId: "pc", deviceGuid: "guid",
+    deviceName: "Fixture", claimWaitMs: 0, localWebguiUrl: url, localSpeechUrl: "" });
+  await claiming;
+  oldStream!.end();
+  await disconnected;
+  oldClaim!.end('{"requests":[]}');
+  await Promise.all([reconnected, secondClaim]);
+  const lossIndex = statuses.findIndex(status => status.state === "error");
+  assert.ok(statuses.slice(lossIndex + 1).every(status => status.state !== "online" || status.streams === 2));
+  assert.equal(claims, 2);
+});
+
+test("an older Relay reconnect wakes the next drain while the previous empty claim is still settling", { timeout: 10_000 }, async t => {
+  let stream: http.ServerResponse;
+  let previousClaim: http.ServerResponse;
+  let streams = 0, claims = 0;
+  let startClaim!: () => void, secondReady!: () => void, nextClaim!: () => void;
+  const claiming = new Promise<void>(resolve => { startClaim = resolve; });
+  const reconnected = new Promise<void>(resolve => { secondReady = resolve; });
+  const draining = new Promise<void>(resolve => { nextClaim = resolve; });
+  const relay = http.createServer((request, response) => {
+    const path = new URL(request.url || "/", "http://fixture").pathname;
+    if (path === "/api/rabilink/events") {
+      if (++streams === 1) stream = response;
+      openRelayEvents(response, ": heartbeat\n\n");
+    } else if (path === "/worker/webgui-requests") {
+      if (++claims === 1) {
+        previousClaim = response;
+        startClaim();
+      } else {
+        response.end('{"requests":[]}');
+        nextClaim();
+      }
+    } else if (path === "/worker/speech-requests") response.end('{"requests":[]}');
+    else response.writeHead(404).end();
+  });
+  const relayPort = await listen(relay);
+  t.after(() => close(relay));
+  const runtime = new RabiLinkRelayRuntime({
+    onStatus: status => { if (status.state === "online" && streams > 1) secondReady(); }
+  });
+  t.after(() => runtime.stop());
+  const url = `http://127.0.0.1:${relayPort}`;
+  await runtime.sync({ enabled: true, url, token: randomUUID(), deviceId: "legacy", deviceGuid: "legacy-guid",
+    deviceName: "Fixture", claimWaitMs: 0, localWebguiUrl: url, localSpeechUrl: "" });
+  await claiming;
+  stream!.end();
+  await reconnected;
+  previousClaim!.end('{"requests":[]}');
+  assert.equal(await Promise.race([draining.then(() => true), delay(1000, false, { ref: false })]), true);
+  assert.equal(claims, 2);
+});
+
+test("a Relay identity change retires the old claim before subscribing under the new device and token", { timeout: 10_000 }, async t => {
+  const oldToken = randomUUID(), newToken = randomUUID();
+  const observations: { token: string | undefined; deviceId: string | null; guid: string | null }[] = [];
+  let claimStarted!: () => void, oldClaimClosed!: () => void, newClaim!: () => void;
+  const claiming = new Promise<void>(resolve => { claimStarted = resolve; });
+  const retired = new Promise<void>(resolve => { oldClaimClosed = resolve; });
+  const claimingAfter = new Promise<void>(resolve => { newClaim = resolve; });
+  const relay = http.createServer((request, response) => {
+    const path = new URL(request.url || "/", "http://fixture");
+    if (path.pathname === "/api/rabilink/events" || path.pathname === "/worker/webgui-requests") {
+      const token = request.headers["x-rabilink-token"];
+      observations.push({ token: typeof token === "string" ? token : undefined,
+        deviceId: path.searchParams.get("deviceId"), guid: path.searchParams.get("deviceGuid") });
+      if (path.pathname === "/api/rabilink/events") { openRelayEvents(response); return; }
+      if (token === oldToken) {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.write("{");
+        response.once("close", oldClaimClosed);
+        claimStarted();
+        return;
+      }
+      response.end('{"requests":[]}');
+      newClaim();
+    } else if (path.pathname === "/worker/speech-requests") response.end('{"requests":[]}');
+    else response.writeHead(404).end();
+  });
+  const relayPort = await listen(relay);
+  t.after(() => close(relay));
+  const runtime = new RabiLinkRelayRuntime({ relayWriteTimeoutMs: 9000 });
+  t.after(() => runtime.stop());
+  const url = `http://127.0.0.1:${relayPort}`;
+  const config = { enabled: true, url, token: oldToken, deviceId: "old-device", deviceGuid: "old-guid",
+    deviceName: "Fixture", claimWaitMs: 0, localWebguiUrl: url, localSpeechUrl: "" };
+  await runtime.sync(config);
+  await claiming;
+  await runtime.sync({ ...config, token: newToken, deviceId: "new-device", deviceGuid: "new-guid" });
+  await Promise.all([retired, claimingAfter]);
+  assert.deepEqual(observations, [
+    { token: oldToken, deviceId: "old-device", guid: "old-guid" },
+    { token: oldToken, deviceId: "old-device", guid: "old-guid" },
+    { token: newToken, deviceId: "new-device", guid: "new-guid" },
+    { token: newToken, deviceId: "new-device", guid: "new-guid" }
+  ]);
+});
 
 test("test HTTP server helper excludes WHATWG Fetch blocked ports", async () => {
   assert.equal(isFetchBlockedPort(0), true);
@@ -528,6 +737,7 @@ test("global Relay runtime forwards media ranges and Manager SSE events without 
       response.write("event: gateway_status\ndata: {\"gatewayId\":\"route-a\",\"running\":true}\n\n");
       response.write("event: route_agent_activity_changed\ndata: {\"routeId\":\"route-a\",\"status\":\"working\"}\n\n");
       response.write("event: route_agent_activity_changed\ndata: {\"routeId\":\"route-a\",\"status\":\"idle\"}\n\n");
+      response.write("event: persona_chat_history_changed\ndata: {\"roleId\":\"private-role\",\"workerId\":\"wrong-worker\"}\n\n");
       return;
     }
     if (request.method === "GET" && request.url === "/api/roles/Rabi/plans/plan-a/attachments/video-a") {
@@ -548,6 +758,7 @@ test("global Relay runtime forwards media ranges and Manager SSE events without 
   let claimCount = 0;
   let eventPostCount = 0;
   const activityEvents: Record<string, unknown>[] = [];
+  const historyEvents = new Map<string, Record<string, unknown>>();
   const relayState: {
     finishedBody?: Record<string, unknown>;
     eventBody?: Record<string, unknown>;
@@ -594,6 +805,7 @@ test("global Relay runtime forwards media ranges and Manager SSE events without 
       request.on("end", () => {
         const event = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
         if (event.eventType === "gateway_status") relayState.eventBody = event;
+        else if (String(event.eventType).startsWith("persona_chat_history_")) historyEvents.set(String(event.eventType), event);
         else activityEvents.push(event);
         response.writeHead(202, { "content-type": "application/json" });
         response.end(JSON.stringify({ ok: true }));
@@ -622,7 +834,7 @@ test("global Relay runtime forwards media ranges and Manager SSE events without 
   await waitForRelayRuntime(
     runtime,
     "the ranged media completion and Manager event forward",
-    () => relayState.finishedBody !== undefined && relayState.eventBody !== undefined && activityEvents.length === 2,
+    () => relayState.finishedBody !== undefined && relayState.eventBody !== undefined && activityEvents.length === 2 && historyEvents.size === 2,
     () => ({
       relayReceiptReceived: relayState.finishedBody !== undefined,
       managerEventReceived: relayState.eventBody !== undefined
@@ -652,7 +864,23 @@ test("global Relay runtime forwards media ranges and Manager SSE events without 
     deviceId: "pc-range",
     deviceGuid: "guid-range"
   })));
-  assert.equal(eventPostCount, 3);
+  assert.deepEqual(historyEvents.get("persona_chat_history_changed"), {
+    streamPath: "/api/events",
+    eventType: "persona_chat_history_changed",
+    data: { roleId: "private-role", workerId: "wrong-worker" },
+    deliveryChannel: "manager",
+    deviceId: "pc-range",
+    deviceGuid: "guid-range"
+  });
+  assert.deepEqual(historyEvents.get("persona_chat_history_invalidated"), {
+    streamPath: "/api/events",
+    eventType: "persona_chat_history_invalidated",
+    data: { workerId: "pc-range", workerGuid: "guid-range" },
+    deliveryChannel: "connection",
+    deviceId: "pc-range",
+    deviceGuid: "guid-range"
+  });
+  assert.equal(eventPostCount, 5);
 });
 
 test("global Relay runtime hot-forwards supported SSE channels without finite-response self-proxy leaks", async (t) => {

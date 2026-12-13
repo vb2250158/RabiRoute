@@ -5,14 +5,35 @@ import test from "node:test";
 import type { AddressInfo } from "node:net";
 import {
   GatewayDiagnosticsSnapshotService,
+  memoryOnlyGatewayRuntimeStatus,
   type GatewayDiagnosticsWorkerResult
 } from "./gatewayDiagnosticsSnapshot.js";
+import { gatewayRuntimeState, RuntimeRegistry } from "./runtimeRegistry.js";
 
 const initialSnapshot: GatewayDiagnosticsWorkerResult = {
   diagnostics: [{ id: "route-a", marker: "cached-diagnostics" }],
   summary: [{ id: "route-a", marker: "cached-summary" }],
   refreshedAt: "2026-09-01T08:00:00.000Z"
 };
+
+test("the Gateway lifecycle event exposes only process state and overrides stale diagnostic lifecycle fields", () => {
+  const runtime = new RuntimeRegistry().set({ id: "route-a", name: "Route A", enabled: true, gatewayPort: 8790 }, {
+    readiness: "stopping", startedAt: "2026-09-01T07:00:00.000Z", log: ["diagnostics stay on the diagnostics endpoint"]
+  });
+  const state = gatewayRuntimeState(runtime);
+  assert.deepEqual(state, {
+    id: "route-a", lifecycleState: "stopping", running: false, pid: null,
+    startedAt: "2026-09-01T07:00:00.000Z", stoppedAt: null
+  });
+
+  const withDiagnostics = memoryOnlyGatewayRuntimeStatus(process.cwd(), runtime, {
+    lifecycleState: "ready", running: true, pid: 99, marker: "previous diagnostics"
+  });
+  assert.equal(withDiagnostics.lifecycleState, state.lifecycleState);
+  assert.equal(withDiagnostics.running, state.running);
+  assert.equal(withDiagnostics.pid, state.pid);
+  assert.equal(withDiagnostics.marker, "previous diagnostics");
+});
 
 test("a stuck diagnostics worker cannot delay the real Manager health HTTP response", async () => {
   let worker: Worker | undefined;

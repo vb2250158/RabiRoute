@@ -6,42 +6,24 @@ English | <a href="./README.md">简体中文</a> | <a href="./README_ja.md">日�
 
 # RabiRoute Documentation
 
-Start with the user guide for everyday operation, use the API reference for integrations, and find architecture, builds, and migration records in the maintainer section. Experimental and historical material keeps its own status.
-
-- [Computer control](user-guide/computer-control_en.md): flat computer directory, visible feature settings, input, capture and static/dynamic annotations.
-- [Visual computer operation](computer-control-visual-workflow_en.md) covers display and region capture, image delivery, batch return and operation feedback.
-- [Phone control and location access proposal](mobile-device-control_en.md) covers the shared API, Android and iPhone executors, and the existing Amap integration.
-
-- [Host and plugin boundaries](host-plugin-boundaries_en.md)
-- [Workbench canvases](workbench-canvas_en.md): check the running version, configure and run canvases, and migrate legacy projects.
-
-- [Agent call history](agent-call-history_en.md) — diagnostics tabs, request and response payloads, MCP / CLI correlation and capture coverage.
-
 ## Start here
 
-- [RibiWebGUI user guide](user-guide/README_en.md): find setup, operation, and troubleshooting instructions by task.
-- [Getting started](getting-started_en.md): install the application, start it, and open the console.
-- [Ask an Agent to install and set up the first connection](../INSTALL_en.md). It checks prerequisites and guides you through the connection you choose. [First-install prompt](agent-install-prompt_en.md)
-- [Complete the first Route](user-guide/first-route_en.md): perform a real delivery and confirm that the target task receives it.
-- [Interface and status](user-guide/interface-and-status_en.md): understand connections, runtime status, and unsaved changes.
-- [Review message history](message-history_en.md): inspect incoming/outgoing task messages, task contacts and endpoint histories.
-- [Operations, logs, and troubleshooting](user-guide/operations-and-troubleshooting_en.md): locate the break when a message does not arrive.
-- [Safety, replies, and data](user-guide/safety-and-data_en.md): understand reply permissions and diagnostic-data privacy.
-- [Current capabilities and maturity](current-capabilities_en.md): check verified, experimental, and pending scope.
+| Reader | Entry points |
+| --- | --- |
+| New users | [Install and launch](getting-started_en.md) · [First delivery](user-guide/first-route_en.md) · [Agent-assisted installation](../INSTALL_en.md) |
+| Existing users | [WebGUI user guide](user-guide/README_en.md) · [Interface and status](user-guide/interface-and-status_en.md) · [Replies and data](user-guide/safety-and-data_en.md) |
+| Integration developers | [API reference and OpenAPI](api-reference_en.md) · [HTTP, CLI, and MCP](unified-agent-api_en.md) · [Plugin source layout](plugin-source-layout_en.md) |
+| Maintainers | [Architecture](architecture_en.md) · [Source map](project-function-map_en.md) · [Host and plugin boundaries](host-plugin-boundaries_en.md) |
 
 ## Find a task
 
-| What you want to do | Start here |
-| --- | --- |
-| Connect QQ, Weixin, WeCom, or Feishu | [Communication and message inputs](user-guide/routes-and-adapters_en.md) |
-| Inspect home devices, state, and actions | [Smart devices](user-guide/home-devices_en.md) |
-| Start an Agent voice call from a phone | [Mobile calls](mobile-voice-call_en.md) |
-| Save and export phone location tracks | [Phone location recording](mobile-location-recording_en.md) |
-| Review computer and phone events by date | [Role all-day recording](persona-all-day-recording_en.md) (new implementation; check capture sources and coverage gaps) |
-| Enable watch, play, or work companionship | [Desktop-pet companion mode](companion-mode_en.md) (experimental) |
-| Use terminals, files, and screens on other PCs | [Controller and remote computer clients](remote-computer-client_en.md) |
-| Change light, dark, and desktop themes | [Interface theme](user-guide/interface-theme_en.md) |
-| Inspect and enable message inputs or other plugins | [Manage plugins](user-guide/plugins_en.md) |
+- [Connect QQ and open group chats, direct messages, or forwarded conversations](user-guide/message-services_en.md).
+- [Configure role rules](user-guide/personas-and-rules_en.md), [continue an existing Agent session](user-guide/agents-and-sessions_en.md), and [trace a delivery](user-guide/operations-and-troubleshooting_en.md).
+- [Connect another computer](user-guide/computer-control_en.md), [use visual controls](computer-control-visual-workflow_en.md), or [look up phone controls](mobile-device-control_en.md).
+- [Use mobile calls](mobile-voice-call_en.md), [record locations](mobile-location-recording_en.md), [browse all-day records](persona-all-day-recording_en.md), or [connect home devices](user-guide/home-devices_en.md).
+- [Use Workbench](workbench-canvas_en.md), [invoke models](model-service-api_en.md), [switch themes](user-guide/interface-theme_en.md), or [set up the desktop companion](companion-mode_en.md).
+
+The [capability matrix](current-capabilities_en.md) lists platform verification. [Agent call history](agent-call-history_en.md) describes recorded request and response data.
 
 ## Local installation, configuration, and recovery
 
@@ -107,7 +89,6 @@ Start with the user guide for everyday operation, use the API reference for inte
 
 - [Development candidate verification](developer-candidate-admission_en.md): frozen inputs, reusable candidate evidence and admission at existing publication owners.
 
-- [Development validation paths and timing](development-validation_en.md): candidate paths, isolated pilot results, and installed acceptance boundaries.
 
 - [Reliable Agent delivery](reliable-agent-delivery_en.md): durable acceptance, reconnect recovery, original receipts, and delivery-record queries.
 

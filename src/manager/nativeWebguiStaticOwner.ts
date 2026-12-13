@@ -6,6 +6,8 @@ import path from "node:path";
 import { PassThrough, Readable, Transform } from "node:stream";
 import { finished, pipeline } from "node:stream/promises";
 import { StringDecoder } from "node:string_decoder";
+import { promisify } from "node:util";
+import { gunzip } from "node:zlib";
 import type { ApiHttpProxyInput } from "./apiOperationContract.js";
 import { WEB_PATCH_HASH, WEB_PATCH_PREFIX, webPatchPath, type WebPatchManifest } from "./webPatchCatalog.js";
 import type { WebPatchService } from "./webPatchService.js";
@@ -18,7 +20,32 @@ const webTypes: Readonly<Record<string, string>> = {
 const patchTypes = { ...webTypes, ".md": "text/plain; charset=utf-8", ".svg": "image/svg+xml", ".ico": "image/x-icon" };
 const missingBuild = "RabiRoute WebGUI build is missing. Run `npm run webgui:build` or `npm run build`.";
 const immutable = "public, max-age=31536000, immutable";
+const compressibleAsset = /^(?:web\/)?assets\/[^/]+-[A-Za-z0-9_-]{8,}\.(?:js|css)$/;
+const gzipVerificationBudget = 8 * 1024 * 1024;
+const maximumGzipVerifications = 32;
+const decompressGzip = promisify(gunzip);
 type OpenFile = { handle: FileHandle; root: string; realRoot: string; filename: string; rootStat: Stats; stat: Stats };
+
+function gzipAsset(filename: string, input: ApiHttpProxyInput): string | undefined {
+  if (!compressibleAsset.test(filename)) return undefined;
+  const encodings = String(input.request.headers["accept-encoding"] ?? "").toLowerCase().split(",")
+    .map(encoding => encoding.split(";").map(part => part.trim()));
+  const explicit = encodings.filter(parts => parts[0] === "gzip");
+  const matches = explicit.length ? explicit : encodings.filter(parts => parts[0] === "*");
+  return matches.length && matches.every(([, ...parameters]) => {
+    const weights = parameters.filter(parameter => /^q\s*=/.test(parameter));
+    if (!weights.length) return true;
+    const weight = weights[0]!.split("=")[1]?.trim() ?? "";
+    return weights.length === 1 && /^(?:0\.\d{1,3}|1(?:\.0{0,3})?)$/.test(weight) && Number(weight) > 0;
+  }) ? `${filename}.gz` : undefined;
+}
+
+function compressionHeaders(filename: string, file: OpenFile): Record<string, string> {
+  if (!compressibleAsset.test(filename)) return {};
+  return file.filename.endsWith(".gz")
+    ? { vary: "Accept-Encoding", "content-encoding": "gzip" }
+    : { vary: "Accept-Encoding" };
+}
 
 function within(root: string, filename: string): boolean {
   const relative = path.relative(root, filename);
@@ -56,6 +83,8 @@ function documentRewrite(revision: string): Transform {
 /** Filesystem owner for the existing package/dist and immutable Web release resources. */
 export class NativeWebguiStaticOwner {
   private activeFiles = 0;
+  private gzipVerificationBytes = 0;
+  private readonly verifiedGzip = new Set<string>();
   constructor(private readonly options: {
     packageRoot: string; webuiDistPath: string; onSlowFs?: SlowFsReporter;
     patches: Pick<WebPatchService, "candidates" | "status" | "staticManifest">;
@@ -101,6 +130,61 @@ export class NativeWebguiStaticOwner {
 
   private async close(file: OpenFile, trace?: FsAwaitDiagnostics): Promise<void> {
     try { await traceFsAwait(trace, "file.close", file.handle.close()); } finally { this.activeFiles--; }
+  }
+
+  private async readGzipVerificationFile(file: OpenFile, input: ApiHttpProxyInput, trace?: FsAwaitDiagnostics): Promise<Buffer> {
+    const bytes = Buffer.alloc(file.stat.size);
+    let offset = 0;
+    while (offset < bytes.length) {
+      input.assertCurrent();
+      const { bytesRead } = await traceFsAwait(trace, "gzip.verify.read", file.handle.read(bytes, offset, bytes.length - offset, offset));
+      if (!bytesRead) throw new Error("Static resource changed while reading.");
+      offset += bytesRead;
+    }
+    await this.assertFile(file, input, trace);
+    return bytes;
+  }
+
+  private async verifyDistributionGzip(original: OpenFile, variant: OpenFile, input: ApiHttpProxyInput, trace?: FsAwaitDiagnostics): Promise<boolean> {
+    if (original.realRoot !== variant.realRoot || !sameRoot(original.rootStat, variant.rootStat)
+      || variant.stat.size >= original.stat.size) return false;
+    const fingerprint = ({ filename, stat }: OpenFile) => [filename, stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs];
+    const key = JSON.stringify([original.realRoot, original.rootStat.dev, original.rootStat.ino, fingerprint(original), fingerprint(variant)]);
+    if (this.verifiedGzip.has(key)) return true;
+    // Bound identity, compressed and decoded bytes during optional validation.
+    const bytes = original.stat.size * 2 + variant.stat.size;
+    if (this.gzipVerificationBytes + bytes > gzipVerificationBudget) return false;
+    this.gzipVerificationBytes += bytes;
+    try {
+      const encoded = await this.readGzipVerificationFile(variant, input, trace);
+      const plain = await this.readGzipVerificationFile(original, input, trace);
+      const decoded = await traceFsAwait(trace, "gzip.variant.decode", decompressGzip(encoded, { maxOutputLength: plain.length }));
+      await this.assertFile(variant, input, trace);
+      await this.assertFile(original, input, trace);
+      if (!decoded.equals(plain)) return false;
+      if (this.verifiedGzip.size >= maximumGzipVerifications) this.verifiedGzip.delete(this.verifiedGzip.values().next().value!);
+      this.verifiedGzip.add(key);
+      return true;
+    } finally {
+      this.gzipVerificationBytes -= bytes;
+    }
+  }
+
+  private async distributionFile(root: string, filename: string, compressed: string | undefined, input: ApiHttpProxyInput, trace?: FsAwaitDiagnostics): Promise<OpenFile | undefined> {
+    const original = await this.open(root, filename, input, trace);
+    if (!original || !compressed) return original;
+    let variant: OpenFile | undefined;
+    let selected: OpenFile | undefined = original;
+    try {
+      variant = await this.open(root, compressed, input, trace);
+      if (variant && await this.verifyDistributionGzip(original, variant, input, trace)) selected = variant;
+    } catch {
+      try { input.assertCurrent(); } catch (error) { selected = undefined; throw error; }
+    } finally {
+      if (selected !== original) await this.close(original, trace);
+      if (variant && selected !== variant) await this.close(variant, trace);
+    }
+    return selected;
   }
 
   private async verify(file: OpenFile, expected: { size: number; sha256: string }, input: ApiHttpProxyInput, trace?: FsAwaitDiagnostics): Promise<void> {
@@ -170,21 +254,29 @@ export class NativeWebguiStaticOwner {
     return manifest;
   }
 
-  private async patchFile(revision: string, filename: string, input: ApiHttpProxyInput, trace?: FsAwaitDiagnostics): Promise<OpenFile> {
+  private async patchFile(revision: string, filename: string, input: ApiHttpProxyInput, trace?: FsAwaitDiagnostics, compressed?: string): Promise<OpenFile> {
     webPatchPath(filename);
     const root = path.join(this.options.patches.candidates, revision);
     const realRoot = await traceFsAwait(trace, "root.realpath", fs.realpath(root)); input.assertCurrent();
     const rootStat = await traceFsAwait(trace, "root.stat", fs.stat(realRoot)); input.assertCurrent();
     const manifest = await this.manifest(revision, input, trace);
-    const record = manifest.files.find(file => file.path === filename);
-    if (!record) throw new Error("Web patch asset was not found.");
-    const file = await this.open(root, filename, input, trace);
-    if (!file) throw new Error("Web patch asset was not found.");
-    try {
-      if (file.realRoot !== realRoot || !sameRoot(file.rootStat, rootStat)) throw new Error("Static resource root changed.");
-      await this.verify(file, record, input, trace); return file;
+    const original = manifest.files.find(file => file.path === filename);
+    if (!original) throw new Error("Web patch asset was not found.");
+    const variant = compressed ? manifest.files.find(file => file.path === compressed) : undefined;
+    const openVerified = async (record: typeof original): Promise<OpenFile> => {
+      const file = await this.open(root, record.path, input, trace);
+      if (!file) throw new Error("Web patch asset was not found.");
+      try {
+        if (file.realRoot !== realRoot || !sameRoot(file.rootStat, rootStat)) throw new Error("Static resource root changed.");
+        await this.verify(file, record, input, trace); return file;
+      }
+      catch (error) { await this.close(file, trace); throw error; }
+    };
+    if (variant && variant.size < original.size) {
+      try { return await openVerified(variant); }
+      catch { input.assertCurrent(); }
     }
-    catch (error) { await this.close(file, trace); throw error; }
+    return openVerified(original);
   }
 
   async patch(input: ApiHttpProxyInput): Promise<void> {
@@ -199,9 +291,9 @@ export class NativeWebguiStaticOwner {
     let filename: string;
     try { filename = decodeURIComponent(match[2]!); } catch { this.json(input, 400, { code: -1 }); return; }
     try {
-      const file = await this.patchFile(match[1]!, filename, input, trace);
+      const file = await this.patchFile(match[1]!, filename, input, trace, gzipAsset(filename, input));
       await this.sendFile(file, input, { "content-type": patchTypes[path.extname(filename) as keyof typeof patchTypes] ?? "application/octet-stream",
-        "cache-control": immutable, "x-content-type-options": "nosniff", "x-rabiroute-web-revision": match[1]! }, undefined, trace);
+        "cache-control": immutable, "x-content-type-options": "nosniff", "x-rabiroute-web-revision": match[1]!, ...compressionHeaders(filename, file) }, undefined, trace);
     } catch (error) {
       input.assertCurrent(); if (input.response.headersSent) throw error;
       this.json(input, 404, { code: -1, message: "Web patch asset is unavailable or failed integrity verification." });
@@ -251,14 +343,18 @@ export class NativeWebguiStaticOwner {
     const index = await this.open(root, "index.html", input, trace);
     if (index) {
       await this.close(index, trace);
-      const file = await this.open(root, relative, input, trace) ?? (!path.extname(relative) ? await this.open(root, "index.html", input, trace) : undefined);
+      const assetPath = relative.split(path.sep).join("/");
+      const file = await this.distributionFile(root, relative, gzipAsset(assetPath, input), input, trace)
+        ?? (!path.extname(relative) ? await this.open(root, "index.html", input, trace) : undefined);
       if (file) {
         if (file.realRoot !== index.realRoot || !sameRoot(file.rootStat, index.rootStat)) {
           await this.close(file, trace); throw new Error("Static resource root changed.");
         }
         const indexFile = path.resolve(file.filename) === path.resolve(root, "index.html");
-        const cache = indexFile ? "no-store" : /-[A-Za-z0-9_-]{8,}\.[A-Za-z0-9]+$/.test(path.basename(file.filename)) ? immutable : "no-cache";
-        await this.sendFile(file, input, { "content-type": webTypes[path.extname(file.filename).toLowerCase()] ?? "application/octet-stream", "cache-control": cache }, undefined, trace); return;
+        const filename = file.filename.endsWith(".gz") && compressibleAsset.test(assetPath) ? relative : file.filename;
+        const cache = indexFile ? "no-store" : /-[A-Za-z0-9_-]{8,}\.[A-Za-z0-9]+$/.test(path.basename(filename)) ? immutable : "no-cache";
+        await this.sendFile(file, input, { "content-type": webTypes[path.extname(filename).toLowerCase()] ?? "application/octet-stream",
+          "cache-control": cache, ...compressionHeaders(assetPath, file) }, undefined, trace); return;
       }
     }
     this.send(input, 503, missingBuild, { "content-type": "text/plain; charset=utf-8" });

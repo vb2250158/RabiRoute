@@ -2,16 +2,58 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createPinia, setActivePinia } from "pinia";
 
+test("role status prefers the role runtime and retains same-source message routes as a fallback", async () => {
+  Object.defineProperty(globalThis, "window", {
+    value: Object.assign(new EventTarget(), { location: { pathname: "/", hash: "" }, navigator: { language: "zh-CN" } }),
+    configurable: true
+  });
+  const { useGatewayStore } = await import("../src/stores/gatewayStore");
+  const { useRoleStore } = await import("../src/stores/roleStore");
+  setActivePinia(createPinia());
+  const routes = useGatewayStore();
+  const roles = useRoleStore();
+  const gateway = { configName: "fixture", enabled: true, agentRoleId: "Example" };
+  const gateways = [
+    { ...gateway, id: "message", messageServiceConnection: true },
+    { ...gateway, id: "remote", agentRoleDeviceId: "other-device" },
+    { ...gateway, id: "role" }
+  ];
+  const original = globalThis.fetch;
+  globalThis.fetch = async input => {
+    const path = new URL(String(input), "http://fixture").pathname;
+    if (path === "/meta") return Response.json({ applicationGenerationId: "fixture", managerInstanceId: "fixture" });
+    if (path === "/network-options") return Response.json({ code: 0, data: {} });
+    assert.equal(path, "/gateways");
+    return Response.json({ code: 0, data: { config: { gateways }, manager: gateways.map(({ id }) => ({ id })) } });
+  };
+  try {
+    await routes.load();
+    roles.selectedRoleId = "Example";
+    assert.equal(roles.selectedRuntime.id, "role");
+    routes.gateways.splice(routes.gateways.findIndex(row => row.id === "role"), 1);
+    assert.equal(roles.selectedRuntime.id, "message");
+    roles.sourceDeviceId = "other-device";
+    assert.equal(roles.selectedRuntime.id, "remote");
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
 test("a Manager change detected while saving a route refreshes the selected role avatar", async () => {
-  const preview = new Map<string, string>();
+  const makeStorage = () => {
+    const values = new Map<string, string>();
+    return {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+      removeItem: (key: string) => values.delete(key)
+    };
+  };
   Object.defineProperty(globalThis, "window", {
     value: Object.assign(new EventTarget(), {
       location: { pathname: "/", hash: "" },
       navigator: { language: "zh-CN" },
-      sessionStorage: {
-        getItem: (key: string) => preview.get(key) ?? null,
-        setItem: (key: string, value: string) => preview.set(key, value)
-      }
+      sessionStorage: makeStorage(),
+      localStorage: makeStorage()
     }),
     configurable: true
   });
@@ -54,6 +96,7 @@ test("a Manager change detected while saving a route refreshes the selected role
     routes.gateways[0]!.primaryAgentAdapter = "codex";
     await routes.save("example");
     assert.equal(roles.catalog[0]?.avatarUrl, "/api/roles/Example/avatar?v=old");
+    assert.equal(roles.catalogFor().cached, true);
     assert.equal(catalogReads, 2);
     releaseCatalog(example("current"));
     await roles.ensureCatalog();

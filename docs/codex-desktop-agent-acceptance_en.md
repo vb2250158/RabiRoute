@@ -47,11 +47,13 @@ When the running Windows Store edition of Codex Desktop lacks a direct connectio
 
 RabiRoute confirms that the Desktop process starts and verifies the repaired connection. If launch or verification fails, RabiRoute uses the normal Windows app entry to restore the Codex window and reports that the repair failed.
 
+Before launching Desktop for a repair, RabiRoute saves the approved revision and launch ID. If Manager stops after Desktop starts, the next delivery verifies the Windows app, process, and connection against that record before activating the revision. For an unloaded chat, the adapter opens it, waits for a Desktop event, and verifies the chat owner before sending.
+
 On the computer running Codex Desktop, open the WebGUI through a loopback address or that computer's LAN IP to confirm the repair. The repair uses the current Windows user's permissions and installs into that user's directory.
 
 When you click Send in the local tray's screenshot composer, RabiRoute checks the Codex connection. If repair is needed, it installs the patch, restarts Codex Desktop, verifies the connection, and submits the same draft and attachments. Restarting interrupts active Codex turns. If repair fails, the composer keeps the draft.
 
-The repair preserves the Store package. The override applies to this Desktop process tree. Desktop's existing stdio client and RabiRoute's authenticated local connection share the App Server launched by Desktop. Steering checks the original conversation and active turn. A new turn can use an explicit model and reasoning effort. Queue mode continues to follow the delivery setting.
+The repair preserves the Store package. The override applies to this Desktop process tree. Desktop's existing stdio client and RabiRoute's authenticated local connection share the App Server launched by Desktop. Steering checks the original conversation and active turn. Queued messages can use the verified repair connection and start the next turn after the original conversation becomes idle, with the requested model, reasoning effort, and attachments. If the connection closes while waiting, delivery can resume under the original delivery ID.
 
 ## Correct path
 

@@ -23,6 +23,7 @@ import com.rabi.link.RabiPcHistory.Channel
 import com.rabi.link.RabiPcHistory.Event
 import com.rabi.link.RabiPcHistory.Source
 import com.rabi.link.recording.RecordingTimeRuler
+import com.rabiroute.sdk.RabiHttpException
 import com.rabiroute.sdk.RabiLinkPc
 import java.text.DateFormat
 import java.time.Instant
@@ -39,8 +40,9 @@ internal class RabiPcHistoryView(
 ) : AutoCloseable {
     val root = column().apply { setBackgroundColor(RabiMobileUi.background) }
     private val client = RabiPcHistory(activity, connection)
+    private val previewStore = RabiPcHistoryPreview(activity, connection)
     private var header: View? = null
-    private val conversationHistory = RabiPcConversationHistoryView(activity, client) { reading ->
+    private val conversationHistory = RabiPcConversationHistoryView(activity, client, previewStore, ::refreshScope) { reading ->
         if (!timeline) header?.visibility = if (reading) View.GONE else View.VISIBLE
     }
     private val worker = Executors.newFixedThreadPool(3)
@@ -56,7 +58,14 @@ internal class RabiPcHistoryView(
     private val lanes = mutableMapOf<Source, Lane>()
     private var computer: RabiLinkPc? = null
     private var computers = emptyList<RabiLinkPc>()
+    private var cachedComputers = emptyList<RabiComputerDirectoryCache.Computer>()
+    private var readingDirectoryCache = connection.configured
+    private var directoryLoading = false
+    private var directoryLoaded = false
+    private var directoryRefreshPending = false
+    private var updateScopeChoices: (() -> Unit)? = null
     private var persona: RabiPcHistory.Persona? = null
+    private var personasLoading = false
     private var personas = emptyList<RabiPcHistory.Persona>()
     private var channels = emptyList<Channel>()
     private var channel: Channel? = null
@@ -87,6 +96,8 @@ internal class RabiPcHistoryView(
         timeline = false
         if (channel?.source == Source.CAPTURE) reset(null, read = false)
         render()
+        refreshVisibleLedger()
+        conversationHistory.refreshNonLedgerCatalog()
         return true
     }
 
@@ -211,32 +222,114 @@ internal class RabiPcHistoryView(
 
     init {
         render()
-        refreshDirectory()
+        if (connection.configured) {
+            submit({ RabiComputerDirectoryCache.read(activity, connection).orEmpty() to previewStore.read() }) { result ->
+                if (RabiLinkRelaySettings.load(activity) != connection) return@submit
+                val snapshot = result.getOrNull()
+                cachedComputers = snapshot?.first.orEmpty()
+                conversationHistory.restorePreview(snapshot?.second)
+                readingDirectoryCache = false
+                renderRows()
+                refreshDirectory()
+                updateScopeChoices?.invoke()
+            }
+        } else refreshDirectory()
     }
 
-    private fun refreshDirectory() {
+    private fun ledgerVisible() = !closed && !timeline && root.isShown &&
+        root.windowVisibility == View.VISIBLE && !conversationHistory.isReading
+
+    fun refreshVisibleLedger(invalidated: Boolean = false) {
+        if (ledgerVisible() && RabiLinkRelaySettings.load(activity) == connection) {
+            conversationHistory.refreshLedgerCatalog(invalidated)
+        }
+    }
+
+    fun refreshForHistoryInvalidation(event: RabiPcHistory.CatalogInvalidation) {
+        if (!ledgerVisible()) return
+        val relay = RabiLinkRelaySettings.load(activity)
+        if (relay == connection && event.matches(true, AiuiGlassesClient.accountScope(relay), computer)) {
+            conversationHistory.refreshLedgerCatalog(invalidated = true)
+        }
+    }
+
+    fun refreshDirectory(invalidated: Boolean = false) {
         if (!connection.configured) {
             opening = "请先在设置连接电脑"
             renderRows()
             return
         }
-        val ticket = ++scopeRequest
-        opening = "正在读取已连接电脑…"
-        renderRows()
+        if (readingDirectoryCache) return
+        if (directoryLoading) {
+            if (invalidated) directoryRefreshPending = true
+            return
+        }
+        directoryLoading = true
+        if (computer == null && cachedComputers.isEmpty() && conversationHistory.preview == null && !directoryLoaded) {
+            opening = "正在读取已连接电脑…"
+            renderRows()
+        }
         submit(client::directory) { result ->
-            if (ticket != scopeRequest) return@submit
+            directoryLoading = false
+            if (RabiLinkRelaySettings.load(activity) != connection) return@submit
             result.onSuccess { directory ->
+                directoryLoaded = true
                 computers = directory.workers
-                val preferred = computers.firstOrNull { it.id == computer?.id && it.online }
+                cachedComputers = computers.map { RabiComputerDirectoryCache.Computer(it.id, it.name) }
+                RabiComputerDirectoryCache.save(activity, connection, computers)
+                val current = computer?.let { active -> computers.firstOrNull { it.id == active.id && it.guid == active.guid } }
+                val restored = conversationHistory.preview?.let { preview ->
+                    computers.firstOrNull(preview::matches).also { if (it == null) conversationHistory.discardPreview() }
+                }
+                val preferred = current ?: restored
                     ?: computers.firstOrNull { it.id == directory.selectedTargetDeviceId && it.online }
                     ?: computers.firstOrNull { it.online }
-                if (preferred != null) loadPersonas(preferred)
-                else {
+                if (preferred != null) {
+                    if (current == null || (persona == null && preferred.online && !personasLoading)) {
+                        loadPersonas(preferred)
+                    } else {
+                        computer = preferred
+                        renderRows()
+                        if (preferred.online && !timeline) conversationHistory.refreshCatalog()
+                    }
+                } else {
+                    if (computer != null) clearScope()
                     opening = "当前没有在线电脑"
                     renderRows()
                 }
-            }.onFailure { opening = "电脑列表读取失败，点刷新重试"; renderRows() }
+            }.onFailure { failure ->
+                directoryLoaded = false
+                computers = emptyList()
+                if (failure is RabiHttpException && failure.statusCode in setOf(401, 403)) {
+                    conversationHistory.discardPreview()
+                    RabiComputerDirectoryCache.clear(activity, connection)
+                    cachedComputers = emptyList()
+                    clearScope()
+                }
+                opening = "电脑列表读取失败，点刷新重试"
+                renderRows()
+            }
+            updateScopeChoices?.invoke()
+            if (directoryRefreshPending) {
+                directoryRefreshPending = false
+                refreshDirectory()
+            }
         }
+    }
+
+    private fun refreshScope() {
+        val target = computer
+        if (target != null && target.online && persona == null && !personasLoading) loadPersonas(target) else refreshDirectory()
+    }
+
+    private fun clearScope() {
+        scopeRequest++
+        personasLoading = false
+        computer = null
+        persona = null
+        personas = emptyList()
+        channels = emptyList()
+        reset(null, read = false)
     }
 
     private fun loadPersonas(target: RabiLinkPc) {
@@ -245,22 +338,38 @@ internal class RabiPcHistoryView(
         persona = null
         personas = emptyList()
         channels = emptyList()
-        opening = if (target.online) "正在读取角色…" else "这台电脑离线"
+        opening = when {
+            !target.online -> "这台电脑离线"
+            conversationHistory.preview?.matches(target) == true -> ""
+            else -> "正在读取角色…"
+        }
+        personasLoading = target.online
         reset(null, read = false)
         if (!target.online) return
         submit({ client.personas(target) }) { result ->
             if (ticket != scopeRequest) return@submit
+            personasLoading = false
             result.onSuccess {
                 personas = it
+                val restoredRole = conversationHistory.preview?.takeIf { snapshot -> snapshot.matches(target) }?.let { snapshot ->
+                    it.firstOrNull { role -> role.id == snapshot.roleId }.also { role ->
+                        if (role == null) conversationHistory.discardPreview()
+                    }
+                }
                 if (it.isEmpty()) { opening = "这台电脑暂无角色"; renderRows() }
-                else selectPersona(it.first())
-            }.onFailure { opening = "角色读取失败，点刷新重试"; renderRows() }
+                else selectPersona(restoredRole ?: it.first())
+            }.onFailure {
+                if (it is RabiPcHistory.AccessDenied) conversationHistory.discardPreview(target)
+                opening = "角色读取失败，点刷新重试"
+                renderRows()
+            }
         }
     }
 
     private fun selectPersona(role: RabiPcHistory.Persona) {
         val target = computer ?: return
         val ticket = ++scopeRequest
+        personasLoading = false
         val sameRole = persona?.id == role.id
         persona = role
         opening = ""
@@ -317,11 +426,15 @@ internal class RabiPcHistoryView(
     }
 
     private fun renderRows() {
-        val scope = listOfNotNull(persona?.name, computer?.name).filter(String::isNotBlank).joinToString(" · ")
+        val preview = conversationHistory.preview?.takeIf { cached ->
+            !timeline && (computer?.let(cached::matches) ?: true) && (persona?.id?.let { it == cached.roleId } ?: true)
+        }
+        val scope = listOfNotNull(persona?.name ?: preview?.roleName, computer?.name ?: preview?.computerName)
+            .filter(String::isNotBlank).joinToString(" · ")
         scopeLabel.text = scope.ifBlank { "选择电脑和角色" }
         scopeAction.contentDescription = if (scope.isBlank()) "选择电脑和角色" else "选择电脑和角色，$scope"
         if (!timeline) {
-            conversationHistory.updateScope(computer, persona?.id, channels, opening)
+            conversationHistory.updateScope(computer, persona, channels, opening)
             return
         }
         val activeLanes = sources().mapNotNull(lanes::get)
@@ -439,11 +552,12 @@ internal class RabiPcHistoryView(
     }
 
     private fun chooseScope() {
-        if (computers.isEmpty()) { refreshDirectory(); return }
-        val directory = computers
-        var target = computer ?: directory.firstOrNull { it.online } ?: directory.first()
-        var roles = if (target.id == computer?.id) personas else emptyList()
-        var visibleComputers = directory
+        if (!connection.configured) return
+        var target = computers.firstOrNull { it.id == computer?.id }
+            ?: computers.firstOrNull { it.online } ?: computers.firstOrNull()
+        var targetId = target?.id ?: computer?.id ?: cachedComputers.firstOrNull()?.id
+        var roles = if (target != null && target.id == computer?.id) personas else emptyList()
+        var visibleComputers = emptyList<RabiComputerDirectoryCache.Computer>()
         var visibleRoles = roles
         var ticket = 0
         var message = ""
@@ -467,6 +581,7 @@ internal class RabiPcHistoryView(
             }, if (stacked) LinearLayout.LayoutParams(-1, -2) else LinearLayout.LayoutParams(0, -2, 3f))
         }
         val dialog = AlertDialog.Builder(activity).setTitle("选择电脑和角色").setNegativeButton("取消", null)
+            .setNeutralButton("刷新电脑列表", null)
             .setView(column().apply {
                 setPadding(dp(16), 0, dp(16), 0)
                 addView(search, LinearLayout.LayoutParams(-1, dp(46)).apply { bottomMargin = dp(10) })
@@ -474,13 +589,18 @@ internal class RabiPcHistoryView(
             }).create()
         fun updateChoices() {
             val query = search.text.toString().trim()
-            visibleComputers = directory.filter { it.id == target.id || it.name.contains(query, true) }
-            visibleRoles = roles.filter { it.name.contains(query, true) || target.name.contains(query, true) }
+            val live = computers.associateBy { it.id }
+            visibleComputers = cachedComputers.filter { it.id == targetId || it.name.contains(query, true) }
+            visibleRoles = roles.filter { it.name.contains(query, true) || target?.name?.contains(query, true) == true }
             computerList.adapter = ArrayAdapter(activity, android.R.layout.simple_list_item_single_choice,
-                visibleComputers.map { it.name.ifBlank { it.id } + if (it.online) "" else "（离线）" })
-            visibleComputers.indexOfFirst { it.id == target.id }.takeIf { it >= 0 }?.let { computerList.setItemChecked(it, true) }
+                visibleComputers.map { row -> row.name.ifBlank { row.id } + when (live[row.id]?.online) {
+                    true -> ""
+                    false -> "（离线）"
+                    null -> "（状态未确认）"
+                } })
+            visibleComputers.indexOfFirst { it.id == targetId }.takeIf { it >= 0 }?.let { computerList.setItemChecked(it, true) }
             roleList.adapter = ArrayAdapter(activity, android.R.layout.simple_list_item_single_choice, visibleRoles.map { it.name })
-            visibleRoles.indexOfFirst { target.id == computer?.id && it.id == persona?.id }.takeIf { it >= 0 }?.let { roleList.setItemChecked(it, true) }
+            visibleRoles.indexOfFirst { targetId == computer?.id && it.id == persona?.id }.takeIf { it >= 0 }?.let { roleList.setItemChecked(it, true) }
             state.text = message.ifBlank { if (visibleRoles.isEmpty()) "暂无匹配角色" else "" }
             state.visibility = if (state.text.isBlank()) View.GONE else View.VISIBLE
         }
@@ -488,9 +608,15 @@ internal class RabiPcHistoryView(
             val requested = target
             val request = ++ticket
             roles = emptyList()
-            message = if (requested.online) "正在读取角色…" else "这台电脑离线"
+            message = when {
+                requested == null && (readingDirectoryCache || directoryLoading) -> "正在更新电脑状态…"
+                requested == null && !directoryLoaded -> "电脑状态未确认，点电脑名称重试"
+                requested == null -> "暂无已连接的电脑"
+                requested.online -> "正在读取角色…"
+                else -> "这台电脑离线"
+            }
             updateChoices()
-            if (!requested.online) return
+            if (requested?.online != true) return
             submit({ client.personas(requested) }) {
                 if (!dialog.isShowing || request != ticket) return@submit
                 roles = it.getOrDefault(emptyList())
@@ -504,19 +630,36 @@ internal class RabiPcHistoryView(
             override fun afterTextChanged(s: Editable?) = Unit
         })
         computerList.setOnItemClickListener { _, _, position, _ ->
-            target = visibleComputers[position]
+            targetId = visibleComputers[position].id
+            target = computers.firstOrNull { it.id == targetId }
+            if (target == null) refreshDirectory()
             readRoles()
         }
         roleList.setOnItemClickListener { _, _, position, _ ->
+            val selectedComputer = target ?: return@setOnItemClickListener
             val choice = visibleRoles[position]
-            if (computer?.id != target.id) persona = null
-            computer = target
+            if (computer?.id != selectedComputer.id) persona = null
+            computer = selectedComputer
             personas = roles
             dialog.dismiss()
             selectPersona(choice)
         }
+        updateScopeChoices = {
+            val refreshed = computers.firstOrNull { it.id == targetId }
+                ?: computers.firstOrNull { it.online } ?: computers.firstOrNull()
+            val changed = target?.id != refreshed?.id || target?.online != refreshed?.online
+            target = refreshed
+            targetId = refreshed?.id ?: targetId
+            if (changed || target == null) readRoles() else updateChoices()
+        }
+        dialog.setOnDismissListener { updateScopeChoices = null }
         dialog.show()
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+            refreshDirectory()
+            if (target == null) readRoles()
+        }
         dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
+        if (!directoryLoaded) refreshDirectory()
         if (roles.isEmpty()) readRoles() else updateChoices()
     }
 

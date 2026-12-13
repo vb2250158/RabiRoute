@@ -18,7 +18,7 @@ function evaluate(source: string, exposed: string, context: Record<string, unkno
   const code = ts.transpileModule(script + `\nreturn { ${exposed} };`, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText;
   return vm.runInNewContext(`(function() { ${code} })()`, {
     ref: (value: unknown) => ({ value }), computed: (read: () => unknown) => ({ get value() { return read(); } }), onMounted: () => {}, onBeforeUnmount: () => {}, watch: () => {},
-    peerManagerPath, agentInstanceDisplayName, AbortController,
+    peerManagerPath, agentInstanceDisplayName, AbortController, AbortSignal,
     managerAccessToken: () => "fixture-fallback", userFacingError: String, ...context
   });
 }
@@ -47,7 +47,10 @@ function settings(responses: Reply[], local = false, agentId = "agent-fixture") 
 function page(responses: Reply[], deviceId = "") {
   const transport = requests(responses);
   const state = evaluate(pageSource, "instances, error, connectionToken, refresh, prepareEnrollment, enrollmentError", {
-    ...transport, window: { location: { origin: "https://manager.test", hostname: "manager.test" } }, useGatewayStore: () => ({ gateways: [] }),
+    ...transport, window: { location: { origin: "https://manager.test", hostname: "manager.test" } }, useGatewayStore: () => ({ gateways: [], meta: {} }),
+    readPersistentPreview: () => undefined, writePersistentPreview: () => {},
+    previewAccessDenied: (status: number) => [401, 403, 404].includes(status),
+    getTimeoutMs: (_key: string, fallback: number) => fallback,
     useRoute: () => ({ query: { deviceId } }), useRouter: () => ({ replace: () => {} }), useI18n
   });
   state.connectionToken.value = "fixture-admin";

@@ -325,16 +325,24 @@ class PhoneInputAccess(context: Context) {
             true
         } catch (_: PackageManager.NameNotFoundException) { false }
 
-        internal fun attach(driver: PhoneTouchDriver) = synchronized(lock) { driverInstance = driver; visibleWindow.incrementAndGet(); Unit }
-        internal fun detach(driver: PhoneTouchDriver) = synchronized(lock) {
-            if (driverInstance === driver) {
+        internal fun attach(driver: PhoneTouchDriver) {
+            synchronized(lock) { driverInstance = driver; visibleWindow.incrementAndGet() }
+            PhoneScreenAccess.statusChanged()
+        }
+        internal fun detach(driver: PhoneTouchDriver) {
+            synchronized(lock) {
+                if (driverInstance !== driver) return
                 driverInstance = null
                 active?.cancelled = true
                 pendingCaptures.values.forEach { it.cancelled = true }
                 visibleWindow.incrementAndGet()
             }
+            PhoneScreenAccess.statusChanged()
         }
-        internal fun windowChanged() { visibleWindow.incrementAndGet() }
+        internal fun windowChanged() {
+            visibleWindow.incrementAndGet()
+            if (PhoneScreenShareService.current() != null) PhoneScreenAccess.statusChanged()
+        }
         internal fun windowRevision(): Long = visibleWindow.get()
         internal fun ready() = driverInstance != null
         internal fun suspendFeedback() = driverInstance?.suspendFeedback()
@@ -361,6 +369,7 @@ class PhoneInputAccess(context: Context) {
                 pendingCaptures[id]?.cancelled = true
             }
             driverInstance?.clearFeedback(id)
+            PhoneScreenAccess.statusChanged()
         }
         internal fun stopCurrent() {
             synchronized(lock) {

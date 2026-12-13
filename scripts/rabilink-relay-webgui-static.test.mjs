@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { gzipSync } from "node:zlib";
 
 async function freePort() {
   return await new Promise((resolve, reject) => {
@@ -31,13 +33,21 @@ async function waitForHealth(baseUrl, child) {
   throw new Error("relay did not become healthy");
 }
 
-test("remote WebGUI serves bundled reports below the authenticated PC prefix", async () => {
+test("remote WebGUI serves authenticated reports and caches versioned assets per PC", async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "rabilink-relay-webgui-static-"));
   const dataDirectory = path.join(directory, "data");
   const webguiDirectory = path.join(directory, "webgui");
   fs.mkdirSync(path.join(webguiDirectory, "reports"), { recursive: true });
+  fs.mkdirSync(path.join(webguiDirectory, "assets"));
   fs.writeFileSync(path.join(webguiDirectory, "index.html"), "<!doctype html><html><head></head><body>WebGUI</body></html>");
   fs.writeFileSync(path.join(webguiDirectory, "reports", "sample.html"), "<!doctype html><title>Speech report</title>");
+  const source = `const logo = '/assets/logo.svg';\n${"/* original fixture bytes */\n".repeat(1200)}`;
+  const css = ".fixture { line-height: 1.25; color: currentColor; }\n".repeat(700);
+  fs.writeFileSync(path.join(webguiDirectory, "assets", "app-abcdefgh.js"), source);
+  fs.writeFileSync(path.join(webguiDirectory, "assets", "app-abcdefgh.css"), css);
+  const compressedCss = gzipSync(css, { level: 1 });
+  fs.writeFileSync(path.join(webguiDirectory, "assets", "app-abcdefgh.css.gz"), compressedCss);
+  fs.writeFileSync(path.join(webguiDirectory, "assets", "status.js"), "const state = 'before';");
 
   const port = await freePort();
   const baseUrl = `http://127.0.0.1:${port}`;
@@ -73,15 +83,60 @@ test("remote WebGUI serves bundled reports below the authenticated PC prefix", a
     assert.equal(appResponse.status, 200);
     const token = (await appResponse.json()).app.token;
 
-    const workerResponse = await fetch(`${baseUrl}/worker/tasks?deviceId=pc-docs&deviceGuid=guid-docs&deviceName=Docs%20PC&waitMs=0`, {
+    const workerResponse = await fetch(`${baseUrl}/worker/webgui-requests?deviceId=pc-docs&deviceGuid=guid-docs&deviceName=Docs%20PC&capabilities=webgui&waitMs=0`, {
       headers: { "x-rabilink-token": token }
     });
     assert.equal(workerResponse.status, 200);
+    const secondWorker = await fetch(`${baseUrl}/worker/webgui-requests?deviceId=pc-other&deviceGuid=guid-other&deviceName=Other%20PC&capabilities=webgui&waitMs=0`, {
+      headers: { "x-rabilink-token": token }
+    });
+    assert.equal(secondWorker.status, 200);
 
     const remotePrefix = `${baseUrl}/manage/docs-test/guid-docs`;
     const indexResponse = await fetch(`${remotePrefix}/`, { headers: { cookie } });
     assert.equal(indexResponse.status, 200);
+    assert.equal(indexResponse.headers.get("cache-control"), "no-store");
     assert.match(await indexResponse.text(), /<base href="\/manage\/docs-test\/guid-docs\/">/);
+
+    const asset = `${remotePrefix}/assets/app-abcdefgh.js`;
+    const gzipHeaders = { cookie, "accept-encoding": "gzip" };
+    const requests = await Promise.all([fetch(asset, { headers: gzipHeaders }), fetch(asset, { headers: gzipHeaders })]);
+    for (const response of requests) {
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get("cache-control"), "private, no-cache");
+      assert.equal(response.headers.get("content-encoding"), "gzip");
+      assert.equal(response.headers.get("vary"), "Cookie, Authorization, X-RabiLink-Admin-Auth, Accept-Encoding");
+      assert.equal(await response.text(), source.replace("/assets/logo.svg", "/manage/docs-test/guid-docs/assets/logo.svg"));
+    }
+    const otherAsset = await fetch(`${baseUrl}/manage/docs-test/guid-other/assets/app-abcdefgh.js`, { headers: gzipHeaders });
+    assert.equal(otherAsset.status, 200);
+    assert.equal(await otherAsset.text(), source.replace("/assets/logo.svg", "/manage/docs-test/guid-other/assets/logo.svg"));
+    const rawAsset = await fetch(asset, { headers: { cookie, "accept-encoding": "gzip;q=0, identity" } });
+    assert.equal(rawAsset.headers.get("content-encoding"), null);
+    assert.match(await rawAsset.text(), /\/manage\/docs-test\/guid-docs\/assets\/logo\.svg/);
+    const fontStyle = await fetch(`${remotePrefix}/assets/app-abcdefgh.css`, { headers: gzipHeaders });
+    assert.equal(fontStyle.headers.get("content-encoding"), "gzip");
+    assert.equal(Number(fontStyle.headers.get("content-length")), compressedCss.length);
+    assert.equal(await fontStyle.text(), css);
+    const assetHead = await fetch(asset, { method: "HEAD", headers: gzipHeaders });
+    assert.equal(assetHead.headers.get("content-encoding"), "gzip");
+    assert.equal(await assetHead.text(), "");
+    const anonymousAsset = await fetch(asset, { redirect: "manual" });
+    assert.equal(anonymousAsset.status, 302);
+    const otherAccount = await fetch(`${baseUrl}/manage/api/accounts`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ username: "other-test", password: randomUUID() })
+    });
+    assert.equal(otherAccount.status, 200);
+    const otherCookie = otherAccount.headers.get("set-cookie").split(";")[0];
+    assert.equal((await fetch(asset, { method: "HEAD", headers: { cookie: otherCookie } })).status, 403);
+    const mutablePath = `${remotePrefix}/assets/status.js`;
+    const mutable = await fetch(mutablePath, { headers: gzipHeaders });
+    assert.equal(mutable.headers.get("cache-control"), "no-store");
+    assert.equal(await mutable.text(), "const state = 'before';");
+    fs.writeFileSync(path.join(webguiDirectory, "assets", "status.js"), "const state = 'after';");
+    assert.equal(await (await fetch(mutablePath, { headers: gzipHeaders })).text(), "const state = 'after';");
 
     const reportResponse = await fetch(`${remotePrefix}/reports/sample.html`, { headers: { cookie } });
     assert.equal(reportResponse.status, 200);

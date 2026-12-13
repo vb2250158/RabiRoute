@@ -15,16 +15,17 @@ const desktopSettingsRendererSource = fs.readFileSync(new URL("../../src/plugins
 
 test("sidebar renders only catalog navigation backed by activated pages", () => {
   const primaryIndex = appSource.indexOf("const navItems = computed");
-  const utilityIndex = appSource.indexOf("const utilityNavItems = computed");
-  const footerIndex = appSource.indexOf("const footerNavItems = computed");
+  const sidebarGroups = appSource.match(/const sidebarGroups = computed\(\(\) => \[([\s\S]*?)\]\.filter\(/)?.[1] ?? "";
   const sidebarRenderIndex = appSource.indexOf("v-for=\"group in sidebarGroups\"");
   const footerRenderIndex = appSource.indexOf("v-for=\"item in footerNavItems\"");
   const configDirectoryIndex = appSource.indexOf("v-for=\"command in sidebarCommands\"");
 
   assert.ok(primaryIndex >= 0);
-  assert.ok(utilityIndex > primaryIndex);
-  assert.ok(footerIndex > utilityIndex);
-  assert.ok(sidebarRenderIndex > footerIndex);
+  assert.deepEqual([...sidebarGroups.matchAll(/items: (\w+)\.value/g)].map(match => match[1]), [
+    "navItems", "interconnectionNavItems", "systemNavItems"
+  ]);
+  assert.match(appSource, /const footerNavItems = computed\(\(\) => navigationGroups\.value\.footer/);
+  assert.ok(sidebarRenderIndex >= 0);
   assert.ok(footerRenderIndex > sidebarRenderIndex);
   assert.ok(configDirectoryIndex > footerRenderIndex);
   assert.match(mainSource, /void refreshWebPluginCatalog\(\)/);

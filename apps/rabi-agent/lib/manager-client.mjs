@@ -233,7 +233,7 @@ async function boundedResponse(response) {
 }
 
 /** Transport only: Manager owns authorization, business state and mutation receipts. */
-function buildManagerClient({ managerUrl, credential, agentType, sessionId, config, configPath, endpointSession, discover, localHost = false, fetchImpl = fetch, timeoutMs = 30_000, uploadTimeoutMs = 30 * 60_000, downloadTimeoutMs = 120_000, callHistory }, networkTransport = false) {
+function buildManagerClient({ managerUrl, credential, agentType, sessionId, config, configPath, endpointSession, discover, localHost = false, fetchImpl = fetch, timeoutMs = 30_000, uploadTimeoutMs = 30 * 60_000, downloadTimeoutMs = 120_000, callHistory, discoveryOperationId }, networkTransport = false) {
   let callRecorder;
   if (!config && configPath) config = JSON.parse(readFileSync(configPath, "utf8"));
   const timeouts = createTimeoutSettings(config?.timeoutOverridesCache ?? config?.timeoutOverrides);
@@ -805,8 +805,9 @@ function buildManagerClient({ managerUrl, credential, agentType, sessionId, conf
     const { body, bodyText, bodyBytes, bodyStream, ...rest } = options;
     return { request, options: copyOperationEffect(options, { ...rest, bodyBytes: bytes }) };
   }
-  const catalog = createApiCatalogClient({ request: publicRequest, openWebSocket, requestExternal, openExternalWebSocket,
-    onVerifiedCatalog: (snapshot, identity) => rememberDeliveryDescriptor(configPath, snapshot, identity, session?.config?.managerGuid || config?.managerGuid),
+  const catalog = createApiCatalogClient({ request: publicRequest, openWebSocket, requestExternal, openExternalWebSocket, discoveryOperationId,
+    onVerifiedCatalog: discoveryOperationId ? undefined :
+      (snapshot, identity) => rememberDeliveryDescriptor(configPath, snapshot, identity, session?.config?.managerGuid || config?.managerGuid),
     cachedDelivery: networkTransport ? undefined : async (operationId, options) => {
       const snapshot = readDeliveryDescriptor(configPath, operationId);
       if (!snapshot) return undefined;

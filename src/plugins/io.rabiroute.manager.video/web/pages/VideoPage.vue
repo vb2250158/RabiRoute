@@ -1105,14 +1105,18 @@ type NodeTextVersion = {
   id: string; file?: string; key?: string; revision: string; at: string;
   source: "generated" | "edited"; available: boolean; preview?: boolean;
 };
+type NodeHistorySummary = Pick<NodeTextVersion, "id" | "file" | "at" | "source">;
 const nodeHistory = shallowRef<NodeTextVersion[]>([]);
+const nodeHistorySummaries = shallowRef<NodeHistorySummary[]>([]);
 const nodeHistoryCursor = ref<string>();
 const nodeHistoryLoading = ref(false);
 const nodeHistoryLoadingMore = ref(false);
 const nodeHistoryError = ref("");
 const nodeHistoryPending = ref<string>();
 const nodeHistoryPreview = shallowRef<{ id: string; name: string; text: string }>();
-const nodeHistoryRows = computed(() => nodeHistory.value.map(version => ({ ...version, createdAt: version.at })));
+const nodeHistoryRows = computed(() => nodeHistory.value.length
+  ? nodeHistory.value.map(version => ({ ...version, createdAt: version.at }))
+  : nodeHistorySummaries.value.map(summary => ({ ...summary, createdAt: summary.at, available: false, preview: true })));
 const nodeHistoryCurrent = computed(() => {
   const artifact = nodeEditorArtifact.value;
   return nodeHistory.value.find(version => version.available && (artifact
@@ -1120,6 +1124,9 @@ const nodeHistoryCurrent = computed(() => {
     : version.id === nodeEditorVersionId.value))?.id;
 });
 let nodeHistoryRead: AbortController | undefined;
+let nodeHistoryExpanded = false, nodeHistoryRefreshPending = false;
+const nodeHistoryRunEvents = new Set<string>();
+const nodeHistoryKey = () => ["workbench", "node-history-summary", projectId.value, mediaCanvasId.value, nodeEditorId.value];
 let nodeEditorBase: WorkbenchCanvas | undefined;
 function closeNodeEditor() {
   nodeEditorRead?.abort();
@@ -1130,6 +1137,9 @@ function closeNodeEditor() {
   nodeHistoryRead?.abort();
   nodeHistoryRead = undefined;
   nodeHistory.value = [];
+  nodeHistorySummaries.value = [];
+  nodeHistoryExpanded = nodeHistoryRefreshPending = false;
+  nodeHistoryRunEvents.clear();
   nodeHistoryCursor.value = undefined;
   nodeHistoryPending.value = undefined;
   nodeHistoryPreview.value = undefined;
@@ -1145,8 +1155,28 @@ function nodeHistoryRoute(query: URLSearchParams) {
   query.set("node", nodeEditorId.value);
   return `/v2/projects/${encodeURIComponent(projectId.value)}/canvases/${encodeURIComponent(mediaCanvasId.value)}/text-versions?${query}`;
 }
+function displayNodeHistory(rows: readonly NodeHistorySummary[]) {
+  return rows.filter(row => row && typeof row.id === "string" && typeof row.at === "string" &&
+    (row.source === "generated" || row.source === "edited"))
+    .map(({ id, file, at, source }) => ({ id, ...(typeof file === "string" && { file: file.split(/[\\/]/).at(-1) }), at, source }));
+}
+function refreshOpenNodeHistory(runEvent?: string) {
+  if (disposed || !nodeEditorId.value || document.visibilityState === "hidden") return;
+  if (runEvent !== undefined) {
+    if (nodeHistoryRunEvents.has(runEvent)) return;
+    nodeHistoryRunEvents.add(runEvent);
+    if (nodeHistoryRunEvents.size > 64) nodeHistoryRunEvents.delete(nodeHistoryRunEvents.values().next().value!);
+  }
+  if (nodeHistoryRead) { nodeHistoryRefreshPending = true; return; }
+  void loadNodeHistory();
+}
 async function loadNodeHistory(more = false) {
-  if (!nodeEditorId.value || nodeHistoryRead || (more && !nodeHistoryCursor.value)) return;
+  if (disposed || !nodeEditorId.value || nodeHistoryRead || (more && !nodeHistoryCursor.value)) return;
+  const key = nodeHistoryKey();
+  if (!more && !nodeHistory.value.length) {
+    const summaries = readWorkbenchPreview<NodeHistorySummary[]>(key);
+    nodeHistorySummaries.value = Array.isArray(summaries) ? displayNodeHistory(summaries) : [];
+  }
   const query = new URLSearchParams();
   if (more && nodeHistoryCursor.value) query.set("cursor", nodeHistoryCursor.value);
   const controller = new AbortController();
@@ -1157,17 +1187,35 @@ async function loadNodeHistory(more = false) {
   try {
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]);
     const page = await request<{ versions: NodeTextVersion[]; nextCursor?: string }>(nodeHistoryRoute(query), { signal });
-    if (signal.aborted || nodeHistoryRead !== controller) return;
-    nodeHistory.value = more
-      ? [...new Map([...nodeHistory.value, ...page.versions].map(version => [version.id, version])).values()]
-      : page.versions;
-    nodeHistoryCursor.value = page.nextCursor;
+    if (disposed || signal.aborted || nodeHistoryRead !== controller) return;
+    if (more) {
+      nodeHistory.value = [...new Map([...nodeHistory.value, ...page.versions].map(version => [version.id, version])).values()];
+    } else if (nodeHistoryExpanded) {
+      const firstPage = new Set(page.versions.map(version => version.id));
+      nodeHistory.value = [...page.versions, ...nodeHistory.value.filter(version => !firstPage.has(version.id))];
+    } else nodeHistory.value = page.versions;
+    if (!nodeHistoryExpanded || more) nodeHistoryCursor.value = page.nextCursor;
+    if (more) nodeHistoryExpanded = true;
+    else writeWorkbenchPreview(key, displayNodeHistory(page.versions));
+    nodeHistorySummaries.value = [];
   } catch (error) {
-    if (!controller.signal.aborted) nodeHistoryError.value = error instanceof Error ? error.message : "版本历史读取失败。";
+    if (!controller.signal.aborted && nodeHistoryRead === controller) {
+      if (previewAccessDenied((error as { status?: number } | null)?.status)) {
+        nodeHistory.value = [];
+        nodeHistorySummaries.value = [];
+        nodeHistoryCursor.value = undefined;
+        nodeHistoryExpanded = nodeHistoryRefreshPending = false;
+        writeWorkbenchPreview(key, undefined);
+      }
+      nodeHistoryError.value = error instanceof Error ? error.message : "版本历史读取失败。";
+    }
   } finally {
     if (nodeHistoryRead === controller) {
       nodeHistoryRead = undefined;
       nodeHistoryLoading.value = nodeHistoryLoadingMore.value = false;
+      const refresh = nodeHistoryRefreshPending;
+      nodeHistoryRefreshPending = false;
+      if (refresh) refreshOpenNodeHistory();
     }
   }
 }
@@ -3935,12 +3983,19 @@ onMounted(() => {
           delete updated[value.data.artifactId];
           previewTexts.value = updated;
           refreshCanvasActivity();
+          if (nodeEditorTabs.value.some(tab => tab.artifact?.id === value.data.artifactId)) refreshOpenNodeHistory();
         }
         return;
       }
       if (value.name === "workbench.changed") {
         if (value.data?.projectId === projectId.value && value.data?.canvasId === mediaCanvasId.value && typeof value.data.runId === "string" && value.data.attemptStates) {
           applyRunActivity(value.data);
+          const node = nodeEditorId.value;
+          const state = value.data.attemptStates[node];
+          const finishedAt = value.data.attemptTimes?.[node]?.finishedAt;
+          if (typeof finishedAt === "string" && finishedAt && ["succeeded", "failed", "cancelled", "skipped"].includes(state)) {
+            refreshOpenNodeHistory(JSON.stringify([value.data.runId, node, state, finishedAt]));
+          }
         }
         return;
       }
@@ -3966,7 +4021,7 @@ onMounted(() => {
     queueCanvasRefresh();
   };
 });
-onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusController?.abort(); canvasRefresh?.abort(); activityRead?.abort(); events?.close(); computeEvents?.close(); for (const url of generatedAudio.keys()) URL.revokeObjectURL(url); generatedAudio.clear(); });
+onBeforeUnmount(() => { disposed = true; nodeHistoryRead?.abort(); mediaService.invalidate(); statusController?.abort(); canvasRefresh?.abort(); activityRead?.abort(); events?.close(); computeEvents?.close(); for (const url of generatedAudio.keys()) URL.revokeObjectURL(url); generatedAudio.clear(); });
 </script>
 
 <template>

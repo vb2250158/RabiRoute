@@ -61,9 +61,10 @@ export function createRoleChatOperations(owner: Owner): ApiOperationDefinition[]
       contract: {
         operationId: "manager.role-chat." + id, contractVersion: "1.0.0",
         method, pathTemplate: "/api/roles/:roleId/role-chat" + suffix, exposure: "public", transport: "http",
-        description: "Role-owned chat " + id,
+        description: id === "list" ? "Read role-owned chat pages or use id to read one original message." : "Role-owned chat " + id,
         request: { path: { ...object, required: suffix.endsWith(":attachmentId") ? ["roleId", "attachmentId"] : ["roleId"],
-          properties: { roleId: { type: "string" }, ...(suffix.endsWith(":attachmentId") && { attachmentId: { type: "string" } }) } }, query: object, headers: object, body },
+          properties: { roleId: { type: "string" }, ...(suffix.endsWith(":attachmentId") && { attachmentId: { type: "string" } }) } },
+          query: id === "list" ? { ...object, properties: { id: { type: "string" } } } : object, headers: object, body },
         responses: { "200": output, "400": json, "403": json, "404": json, "409": json, "413": json, "503": json },
         effects: { mode: method === "GET" ? "read" : "role-chat", description: "Use the selected role directory and its original authorization." },
         recovery: { strategy: method === "GET" ? "repeatable-read" : "stable-message-id", description: "A repeated message ID returns its committed chat row without redispatching an Agent turn." },
@@ -78,6 +79,17 @@ export function createRoleChatOperations(owner: Owner): ApiOperationDefinition[]
   };
   return [
     operation("list", "GET", "", none, async ({ url, signal }, directory, _roleId, assertCurrent) => {
+      const id = url.searchParams.get("id");
+      if (id !== null) {
+        if (!token.test(id) || url.searchParams.getAll("id").length !== 1 || url.searchParams.has("after")
+          || url.searchParams.has("before") || url.searchParams.has("summary")) {
+          return { status: 400, body: { code: -1, message: "Invalid exact message lookup." } };
+        }
+        const row = findRoleChatMessage(directory, id);
+        assertCurrent();
+        if (!row) return { status: 404, body: { code: -1, message: "Role chat message not found." } };
+        return { status: 200, headers: { "cache-control": "no-store" }, body: { code: 0, data: { messages: [row], hasMore: false } } };
+      }
       const cursor = (key: string) => {
         const raw = url.searchParams.get(key);
         if (raw === null) return undefined;

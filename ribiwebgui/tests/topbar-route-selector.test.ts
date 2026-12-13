@@ -29,7 +29,7 @@ test("the sidebar owns the role switcher and the scoped Route selector", () => {
   const app = fs.readFileSync(path.join(root, "src/App.vue"), "utf8");
   const shell = fs.readFileSync(path.join(root, "src/shell.css"), "utf8");
   const sidebar = app.slice(app.indexOf("<v-navigation-drawer"), app.indexOf("</v-navigation-drawer>"));
-  const topbar = app.slice(app.indexOf("<header class=\"page-bar\""), app.indexOf("</header>"));
+  const topbar = app.match(/<header class="page-bar">([\s\S]*?)<\/header>/)?.[1] ?? "";
   assert.doesNotMatch(app, /<v-app-bar\b/);
   assert.equal((app.match(/<v-(?:select|autocomplete)\b/g) || []).length, 1);
   assert.doesNotMatch(topbar, /<v-select|<v-autocomplete|RoleSourcePicker/);
@@ -44,6 +44,9 @@ test("the sidebar owns the role switcher and the scoped Route selector", () => {
   assert.match(sidebar, /:model-value="store.selectedGatewayId"/);
   assert.match(sidebar, /:items="routeOptions"/);
   assert.match(app, /const title = String\(gateway.routeName \|\| gateway.name \|\| gateway.id\)/);
+  const routeOptions = app.match(/const routeOptions = computed\(\(\) => store\.gateways\.map[\s\S]*?\n\}\)\);/)?.[0];
+  assert.ok(routeOptions);
+  assert.doesNotMatch(routeOptions, /store\.runtimeFor\(/);
   assert.match(sidebar, /@update:model-value="value => selectGateway\(String\(value \|\| ''\)\)"/);
   assert.match(shell, /\.sidebar-context \.context-route-picker\s*\{[^}]*width: 100%/);
   assert.doesNotMatch(shell, /(?:^|\n)\.route-picker\s*\{/);

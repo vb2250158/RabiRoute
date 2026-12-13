@@ -5,6 +5,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import http from "node:http";
+import net from "node:net";
+import { setTimeout as delay } from "node:timers/promises";
 import { GenerationRuntime } from "../plugin-kernel/generationRuntime.js";
 import type { PluginCandidate } from "../plugin-kernel/types.js";
 import { createPeerRuntimeOwner } from "./pluginRuntime.js";
@@ -15,6 +17,7 @@ import { serveTunnel, proxyTunnel } from "./http.js";
 import { PeerConnections } from "./connections.js";
 import { TunnelRtc } from "./rtc.js";
 import { canonicalManagerPluginFixture } from "../manager/canonicalManagerPlugin.fixture.js";
+import { PeerLanServer } from "../manager/peerLanServer.js";
 
 function gate() {
   let release!: () => void;
@@ -23,13 +26,18 @@ function gate() {
 
 test("one Manager keeps old Peer on failed candidate and publishes replacement before old drain", async t => {
   const oldDrain = gate();
+  const oldTunnelClosed = gate();
+  const lanUpgraded = gate();
+  let lanSocket: net.Socket | undefined;
+  const peerLan = new PeerLanServer({ host: "127.0.0.1", peerHandler: () => false,
+    peerUpgrade: (_request, socket) => { lanSocket = socket as net.Socket; lanUpgraded.release(); return true; } });
   let active: number | undefined, created = 0, failing = false, failPublication = false, sharedStops = 0, publications = 0, initialSync: unknown;
   const peers: { id: number; stopped: boolean; closed: boolean; publish(): void; stopAccepting(): void; stop(): Promise<void>; operations: []; httpOperations: []; upgradeOperation: {} }[] = [];
   const host = {
     managerListenerReady: true,
     syncActiveRabiLinkRelay: async () => {},
     syncRabiLinkRelayRuntime: async () => {},
-    peerLanServer: { stop: async () => { sharedStops++; } },
+    peerLanServer: { stop: async () => { sharedStops++; await peerLan.stop(); } },
     rabiLinkRelayRuntime: { stop: async () => { sharedStops++; } },
     rabiLinkAccountRuntime: { stop: async () => { sharedStops++; } },
     createDirectVideoReceiver: () => ({ stop: async () => {} }),
@@ -45,7 +53,11 @@ test("one Manager keeps old Peer on failed candidate and publishes replacement b
           rollback: () => { if (active === id) active = previous; },
           unpublish: () => { if (active === id) active = undefined; },
           stopAccepting: () => { peer.stopped = true; },
-          stop: async () => { peer.closed = true; }
+          stop: async () => {
+            if (id === 1) oldTunnelClosed.release();
+            if (id === 5) lanSocket?.destroy();
+            peer.closed = true;
+          }
         })
       };
       peers.push(peer); return peer;
@@ -57,7 +69,10 @@ test("one Manager keeps old Peer on failed candidate and publishes replacement b
         return { stopAccepting() {}, dispose: async () => { if (id === 1) await oldDrain.promise; } };
       },
       registerUpgrades: () => ({ stopAccepting() {}, dispose: async () => {} }),
-      registerHttpProxies: () => ({ dispose: async () => {} })
+      registerHttpProxies: () => {
+        const id = created;
+        return { dispose: async () => { if (id === 1) await oldTunnelClosed.promise; } };
+      }
     }
   };
   const fixture = await canonicalManagerPluginFixture("rabilink-relay", host);
@@ -67,7 +82,7 @@ test("one Manager keeps old Peer on failed candidate and publishes replacement b
       { capability: "manager.core@1", value: {} }, { capability: "manager.persona@1", value: {} }],
     executor: { prepare: async () => plugin }
   });
-  t.after(() => { oldDrain.release(); return kernel.dispose(); });
+  t.after(() => { oldDrain.release(); oldTunnelClosed.release(); return kernel.dispose(); });
   const candidate = (revision: string): PluginCandidate => ({ instanceId: "fixture:peer", revision, config: {},
     manifest: fixture.manifest,
     entry: { execution: "in_process", path: fixture.entry }
@@ -90,11 +105,25 @@ test("one Manager keeps old Peer on failed candidate and publishes replacement b
   const publishedPeer = () => active;
   for (let turn = 0; publishedPeer() !== 4 && turn < 30; turn++) await new Promise<void>(resolve => setImmediate(resolve));
   assert.equal(active, 4); assert.equal(peers[0].closed, false); assert.equal(sharedStops, 0);
-  oldDrain.release(); await replacement;
+  oldDrain.release();
+  assert.equal(await Promise.race([replacement.then(() => true), delay(1200, false, { ref: false })]), true,
+    "the old tunnel must close before joining proxy requests that use it");
   assert.equal(peers[0].closed, true); assert.equal(active, 4); assert.equal(sharedStops, 0);
   await kernel.switch([candidate("one")]); // Fresh candidate for an explicit rollback.
   assert.equal(active, 5); assert.equal(publications, 4); assert.equal(sharedStops, 0);
-  await kernel.dispose(); assert.equal(active, undefined); assert.equal(sharedStops, 3);
+  await peerLan.start();
+  const client = net.connect(peerLan.boundAddress()!.port, "127.0.0.1");
+  client.write("GET /fixture HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n");
+  await lanUpgraded.promise;
+  const retiring = kernel.dispose();
+  try {
+    assert.equal(await Promise.race([retiring.then(() => true), delay(1200, false, { ref: false })]), true,
+      "the native Peer owner must close the upgraded socket that the shared LAN listener is draining");
+  } finally {
+    client.destroy(); lanSocket?.destroy();
+    await retiring;
+  }
+  assert.equal(active, undefined); assert.equal(sharedStops, 3);
 });
 
 test("session retirement joins accepted writes and native producer cleanup", async () => {

@@ -3,8 +3,12 @@ import { definePlugin } from "@rabiroute/plugin-sdk";
 export const activate = definePlugin({
     async activate(context) {
         const shared = context.services.require("host.manager.route-control@2");
+        const http = context.services.require("host.manager.http@1");
         await shared.prepareModules(hostModules);
-        const runtime = createImplementation(shared).createOwnedRuntime(shared, context.lifecycle.signal);
+        const runtime = createImplementation(shared).createOwnedRuntime(shared, context.lifecycle.signal, bridgeId =>
+            http.publishManagerEvent("plugin_event", {
+                instanceId: context.identity.instanceId, name: "android.adb.install.changed", data: { bridgeId }
+            }));
         context.services.provide("manager.route-control@1", Object.freeze({ instanceId: context.identity.instanceId }));
         for (const contribution of [
             {

@@ -6,6 +6,10 @@ This project targets iOS 16 or later. The tab bar opens Messages and Settings. M
 
 Android and iOS bundle the same conversation list, chat thread, time grouping, and Agent questions. iOS stores the token in Keychain and scopes drafts, messages, answers, and the outgoing queue to the active connection. Text sends retain the original computer, route, and message ID and check the original receipt. [Shared UI](../shared/resources/web/) · [Relay interface](../../../docs/rabilink-relay-server.md)
 
+Settings are available while local messages are being restored. The conversation list appears after the phone finishes reading its copy, including when offline. If the read fails, choose **Read local messages again**. Switching connections loads the messages and outgoing queue for the selected connection.
+
+With a Relay that supports receipt events, the sending status updates when the receipt changes. Reconnecting checks pending messages. To check a message sent before the upgrade, choose **Refresh conversations** in Messages.
+
 Use the attachment button next to the composer to choose one file up to 64 MiB. Add an optional caption, then send it. The queue keeps the file with its original conversation, resumes uploading on reconnect, and checks delivery using the original message ID. Incoming files open in the system preview. [Apple file preview API](https://developer.apple.com/documentation/swiftui/view/quicklookpreview(_:))
 
 Open **Recordings** to view clips for the current conversation. The first recording requests microphone access. Stop to save and preview a clip, choose **Add** to attach it to the draft, then send it. Recording runs in the foreground and saves captured audio when the app goes into the background or the system interrupts it. The iOS candidate still requires an Xcode build and device validation. Voice calls, background capture and transcription, health, and Rokid integration remain to be ported.

@@ -10,6 +10,8 @@ This is experimental. Local fixtures, builds, installed runtime, public deployme
 
 Android and PC use the generic encrypted Peer Tunnel in LAN → P2P → Relay order to reach the same target. Relay provides same-application discovery, connection signaling and forwarding; PC services own endpoints and state. Persona source, device profile owner and default message target may differ. Callers freeze the target for each operation.
 
+If the Relay event stream disconnects, Manager pauses new WebGUI and speech claims until Relay reconnects and sends `ready` again. Already-claimed requests retain their original IDs. A credential or device identity change retires the old connection before Manager subscribes with the new identity. Older Relay versions continue to use the existing event-stream endpoint and heartbeat.
+
 Hosts with account tunneling discover each other on the same server and account, then establish an encrypted session over LAN, WebRTC or Relay, in that order. SSE and WebSocket use the same tunnel. Relay checks each device credential, and the tunnel verifies each host's own key. Sign-out, credential rotation and loss of the event connection close affected tunnels. Older hosts retain their existing connection and can receive finite HTTP and speech requests from account hosts.
 
 An AIUI host limited to `wx.request` uses the existing buffered HTTP Relay fallback. Its capability is HTTP Relay, not verified AIUI LAN/P2P. Both transports reach the same public Manager APIs.
@@ -67,6 +69,8 @@ Android Messages reads the signed-in profile from `GET /api/rabilink/mobile/acco
 
 The application owner must be a same-application PC advertising Manager service. Changing the default destination does not change this fixed owner. Resetting the same device binding's credential preserves its owner; a different owner requires a new binding. Missing explicit assignments fail closed instead of guessing from an old tasks-only destination. Assignments describe connection and data ownership, never persona-derived public API permissions.
 
+The phone opens a PC Web session with the current application credential through `POST /api/rabilink/mobile/web-session`. When the request sends both `targetDeviceId` and `targetDeviceGuid` from the directory, Relay verifies both and returns `409 API_CONNECTION_TARGET_CHANGED` if the target has changed. A successful response includes both fields for the client to verify before using the session. Existing clients that send only the device ID retain their original contract.
+
 ## Phone file operations
 
 Android uses a stable per-install device ID. Manager requests `GET /api/rabilink/peers?includePortable=phone` for connected phones and uses the existing device alias editor. Phone control clients advertise `phone-file-control-v1`. File operations are on by default. The user grants Android's all-files access in system settings. This gives direct access to primary shared storage, including `Download`, `Documents`, and `DCIM`. Android protects app-private storage and directories such as `Android/data` and `Android/obb`.
@@ -115,11 +119,21 @@ Requests and responses preserve new business headers such as `x-token-count` and
 
 Writes durably record `operationId` before dispatch through the existing WebGUI HTTP queue. `GET /api/rabilink/device/api/operations/{operationId}` returns transport state. Read the original PC resource or business receipt to verify the operation. Different intent under the same key is rejected, and uncertain writes require readback of the original request. The existing ledger retains the first 2,048 receipts for each application and binding. Later receipts are committed atomically to files keyed by the operation ID hash. Failed initial persistence prevents dispatch. New Relay versions read both forms. After a rollback, the full legacy ledger blocks new writes and prevents replay of operations stored only in the newer files.
 
+Versioned JavaScript and CSS for the remote Web GUI can use gzip when the browser accepts it. ETags are specific to the encoding and device path. Relay checks authorization before returning either a protected resource or a 304. The original file remains available when the cache reaches its budget.
+
+## Phone screen status
+
+Phones that support `phone-screen-status-events-v1` report changes to Relay using their current screen session credential. Authenticated web clients subscribe through Manager at `GET /api/device-control/phone-screen/events` and receive `phone_screen_changed` for the selected device ID and GUID. On reconnect, clients send the previous `Last-Event-ID`. Relay coalesces missed changes into one current invalidation, and clients read `screen.status` on either `ready` or an invalidation. The cursor only refreshes status. Screenshots, consent and input receipts remain available through their own operations.
+
 ## Tasks, output and service forwarding
+
+After receiving a role chat notice, the phone reads the original entry with `GET /api/roles/{roleId}/role-chat?id=...`. It confirms delivery after reading and saving that exact entry. If the entry is unavailable, the original delivery remains pending. The local chat uses the stable record ID to deduplicate replies. Voice calls and transport receipts retain the original delivery ID.
 
 The Rokid/Lingzhu endpoints `/rokid/rabilink/input` and `/api/rabilink/devices/input` preserve raw bodies and task IDs, leases, destinations and verified identities. Unsupported claim formats return 426. PCs interpret text aliases, health metrics, processingPolicy, routeProfileId and record-first before invoking the existing message and health handlers.
 
 Android persona text chats read the original `eventId` at `GET /rokid/rabilink/tasks/{eventId}`. Relay admission leaves the message in Sending. The PC reports `host_received` after recording the message, and `delivered` requires acceptance by the configured Primary Agent. The optional `chatDeliveryStatus` carries this evidence. While Relay retains the task, retrying the same payload from the same phone and destination with the original `clientMessageId` returns its existing task.
+
+iOS sends its installation's `x-rabilink-task-receipt-key` with both the original message and event stream. When a receipt changes or the task expires, Relay sends `mobile_task_receipt_changed` with the `taskId` to matching connections for the application, phone, and key. The phone then reads the original receipt and checks again immediately on reconnect or manual refresh. While connected, it also checks existing accepted tasks awaiting a receipt every 30 seconds to cover older Relays, tasks accepted before the update, and missed events.
 
 The PC can report `desktop_unavailable`, `agent_unavailable`, `route_unavailable`, or `delivery_unconfirmed` on the original task. When the Manager has stored the original receipt, workers that claim with `chatReceiptRecovery=1` can check it until the task expires. Relay retains the opaque receipt ID and returns it only to a compatible worker claiming that task. The phone shows Delivered once the Agent's acceptance is confirmed.
 

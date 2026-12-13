@@ -86,7 +86,10 @@ export function createPluginCatalogOperations(context: PluginCatalogApiContext, 
     define("reconciliation.read", "GET", "/api/plugins/reconciliation", status),
     define("reconciliation.run", "POST", "/api/plugins/reconciliation", status),
     define("modules.list", "GET", "/api/plugins/modules", { type: "object", required: ["schemaVersion", "modules"], properties: {
-      schemaVersion: { const: 1 }, modules: { type: "array", items: module }
+      schemaVersion: { const: 1 }, modules: { type: "array", items: module },
+      catalogSnapshot: { type: "object", required: ["generation", "revision"], properties: {
+        generation: catalog.properties.generation, revision: catalog.properties.revision
+      } }
     } }),
     define("modules.read", "GET", "/api/plugins/modules/:id/:rev/:relativePath", undefined, true)
   ];

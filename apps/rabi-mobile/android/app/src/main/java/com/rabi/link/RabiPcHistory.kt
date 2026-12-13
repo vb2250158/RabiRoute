@@ -28,6 +28,11 @@ internal class RabiPcHistory(
     data class Page(val events: List<Event>, val cursor: String?, val indexPending: Boolean = false, val pendingTail: Boolean = false)
     data class Conversation(val key: String, val title: String, val subtitle: String, val preview: String, val time: Long)
     data class ConversationPage(val rows: List<Conversation>, val cursor: String?, val partial: Boolean = false)
+    data class CatalogInvalidation(val accountScope: String, val workerId: String, val workerGuid: String) {
+        fun matches(visible: Boolean, expectedAccount: String, owner: RabiLinkPc?) =
+            visible && accountScope.isNotBlank() && accountScope == expectedAccount &&
+                workerId.isNotBlank() && workerGuid.isNotBlank() && owner?.id == workerId && owner.guid == workerGuid
+    }
     class AccessDenied : IllegalStateException("当前账号无法读取这台电脑的记录")
 
     private val sdk = RabiRouteSdk()

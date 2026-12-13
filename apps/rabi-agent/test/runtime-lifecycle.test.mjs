@@ -11,6 +11,7 @@ import { WebSocketServer } from "ws";
 import { withoutSessionBindings } from "../lib/instance-agents.mjs";
 import { __test } from "../rabi-agent.mjs";
 import { DeliveryOwner } from "../lib/delivery-owner.mjs";
+import { createApiCatalogClient } from "../lib/api-catalog-client.mjs";
 import { collectReleaseAssetPaths, readReleaseAsset } from "../lib/release-assets.mjs";
 
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -50,6 +51,7 @@ function connectionCatalog(identity) {
   return { code: 0, data: { schemaVersion: "2", ...identity, pluginGenerationId: "fixture-plugins", catalogRevision: 1, catalogDigest: "sha256:" + "c".repeat(64), nextCursor: "",
     operations: [{ id: contract.operationId, contractDigest: "sha256:" + "d".repeat(64), contract }] } };
 }
+const connectionHelp = "/api/agent/help?operationId=manager.lan-agent.connect";
 function attachNativeChannel(ws, events) {
   ws.on("connection", (socket, request) => {
     assert.equal(request.url, connectionPath); assert.equal(request.headers["x-rabiroute-api-contract"], "sha256:" + "d".repeat(64));
@@ -361,7 +363,7 @@ test("production candidate over ephemeral WebSocket sends updated only after poi
   const server = http.createServer((req, res) => {
     res.setHeader("content-type", "application/json");
     if (req.url === "/.well-known/rabiroute-manager") res.end(JSON.stringify({ code: 0, data: { ...identity, protocolVersion: 1 } }));
-    else if (req.url === "/api/agent/help") res.end(JSON.stringify(connectionCatalog(identity)));
+    else if (req.url === connectionHelp) res.end(JSON.stringify(connectionCatalog(identity)));
     else if (req.url === "/api/lan-agent/self") res.end(JSON.stringify({ code: 0, data: { ...identity, nodeId: "fixture-node" } }));
     else if (req.url === "/meta") res.end(JSON.stringify(meta));
     else { res.statusCode = 404; res.end('{}'); }
@@ -422,7 +424,7 @@ async function productionCandidateFixture() {
   const server = http.createServer((req, res) => {
     requests.push(req.url); res.setHeader("content-type", "application/json");
     if (req.url === "/.well-known/rabiroute-manager") res.end(JSON.stringify({ code: 0, data: { ...identity, protocolVersion: 1 } }));
-    else if (req.url === "/api/agent/help") res.end(JSON.stringify(connectionCatalog(identity)));
+    else if (req.url === connectionHelp) res.end(JSON.stringify(connectionCatalog(identity)));
     else if (req.url === "/api/lan-agent/self") res.end(JSON.stringify({ code: 0, data: { ...identity, nodeId: f.config.nodeId } }));
     else if (req.url === "/meta") res.end(JSON.stringify({ ...identity, rabiGuid: identity.guid, health: { live: true, requiredReady: true, state: "healthy" } }));
     else { res.statusCode = 404; res.end('{}'); }
@@ -556,8 +558,8 @@ test("startup rendering escapes Windows expansion, plist XML and desktop Exec ar
 });
 
 
-async function temporaryManagerReconnectFixture(t, { supervised = false } = {}) {
-  const f = fixture(), events = [], sockets = [], handshakes = [];
+async function temporaryManagerReconnectFixture(t, { supervised = false, legacyDiscovery = false } = {}) {
+  const f = fixture(), events = [], sockets = [], handshakes = [], discoveryRequests = [];
   f.runtime.connected = false;
   let identity = { guid: "fixture-guid", applicationGenerationId: "fixture-generation-one", managerInstanceId: "fixture-manager-one" };
   let rejectUpgrade = false, rejectedUpgrades = 0;
@@ -567,7 +569,14 @@ async function temporaryManagerReconnectFixture(t, { supervised = false } = {}) 
     if (request.url === "/.well-known/rabiroute-manager") response.end(JSON.stringify({ code: 0, data: { ...identity, protocolVersion: 1 } }));
     else if (request.url === "/meta") response.end(JSON.stringify({ ...identity, rabiGuid: identity.guid, health: { live: true, requiredReady: true, state: "healthy" } }));
     else if (request.url === "/api/lan-agent/self") response.end(JSON.stringify({ code: 0, data: { ...identity, nodeId: "fixture-node" } }));
-    else if (request.url === "/api/agent/help") response.end(JSON.stringify(connectionCatalog(identity)));
+    else if (request.url === connectionHelp || request.url === "/api/agent/help") {
+      discoveryRequests.push(request.url);
+      if ((request.url === "/api/agent/help") === legacyDiscovery) response.end(JSON.stringify(connectionCatalog(identity)));
+      else {
+        response.statusCode = legacyDiscovery ? 404 : 500;
+        response.end(JSON.stringify({ code: -1 }));
+      }
+    }
     else { response.statusCode = 404; response.end("{}"); }
   });
   const ws = new WebSocketServer({ server, verifyClient: (_info, done) => {
@@ -622,11 +631,42 @@ async function temporaryManagerReconnectFixture(t, { supervised = false } = {}) 
     const requestId = randomUUID(); sockets.at(-1).send(JSON.stringify({ type: "manageAgent", requestId, operation: "terminal", params })); return requestId;
   };
   const responseFor = async requestId => { await waitFor(() => events.some(item => item.type === "managementResult" && item.requestId === requestId)); return events.find(item => item.type === "managementResult" && item.requestId === requestId); };
-  return { ...f, events, sockets, handshakes, sendRequest, responseFor, command, rpc: async params => {
+  return { ...f, events, sockets, handshakes, discoveryRequests, sendRequest, responseFor, command, rpc: async params => {
     const reply = await responseFor(sendRequest(params)); assert.equal(reply.error, undefined, JSON.stringify(reply)); return reply.result;
   }, nextGeneration() { identity = { ...identity, applicationGenerationId: "fixture-generation-two", managerInstanceId: "fixture-manager-two" }; },
     rejectOneUpgrade() { rejectUpgrade = true; }, rejectedUpgrades: () => rejectedUpgrades };
 }
+
+test("SDK connects to a legacy Manager that rejects filtered discovery without losing its identity", async t => {
+  const legacy = await temporaryManagerReconnectFixture(t, { legacyDiscovery: true });
+  assert.deepEqual(legacy.discoveryRequests, [connectionHelp, "/api/agent/help"]);
+  assert.deepEqual(legacy.handshakes, [{ generation: "fixture-generation-one", instance: "fixture-manager-one" }]);
+});
+
+test("filtered SDK discovery refuses authorization failures and an identity change on fallback", async () => {
+  const identity = { applicationGenerationId: "fixture-generation", managerInstanceId: "fixture-manager" };
+  for (const rejection of [{ statusCode: 401 }, { statusCode: 403 }, { statusCode: 404, identityChanged: true },
+    { statusCode: 404, identityUnconfirmed: true }, { statusCode: 404, uncertain: true }, { statusCode: 404, noReplay: true }]) {
+    const calls = [];
+    const client = createApiCatalogClient({ discoveryOperationId: "manager.lan-agent.connect",
+      request: async (_method, target) => {
+        calls.push(target);
+        return { ok: false, identity, body: '{"code":-1}', ...rejection };
+      } });
+    await assert.rejects(client.refresh(), /not confirmed/);
+    assert.deepEqual(calls, [connectionHelp]);
+  }
+  const otherIdentity = { ...identity, managerInstanceId: "other-fixture-manager" };
+  const calls = [];
+  const client = createApiCatalogClient({ discoveryOperationId: "manager.lan-agent.connect",
+    request: async (_method, target) => {
+      calls.push(target);
+      return target === connectionHelp ? { statusCode: 400, ok: false, body: '{"code":-1}', identity }
+        : { statusCode: 200, ok: true, identity: otherIdentity, body: JSON.stringify(connectionCatalog(otherIdentity)) };
+    } });
+  await assert.rejects(client.refresh(), /different or unconfirmed Manager identity/);
+  assert.deepEqual(calls, [connectionHelp, "/api/agent/help"]);
+});
 
 test("Manager reconnect preserves the real native terminal, ID and input receipts until explicit stop", { skip: process.platform !== "win32", timeout: 90000 }, async t => {
   const f = await temporaryManagerReconnectFixture(t), runtime = f.runtime;

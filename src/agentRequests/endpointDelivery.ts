@@ -257,13 +257,14 @@ function resolvedMessageSource(request: AgentThreadRequest, source: AgentRequest
 
 function renderEndpointPrompt(request: AgentThreadRequest, source: AgentRequestParty, preparation: AgentCommunicationPreparation,
   executionOptions: EndpointExecutionOptions, verifiedMessageSource?: RabiMessageAdapterSource,
-  sentAt?: string, replyParameters = renderAgentReplyParameters(preparation), legacySystemSource?: "legacy"): string {
+  presentation: { sentAt?: string; previousDeliveryAt?: string; replyParameters?: string; legacySystemSource?: "legacy" } = {}): string {
+  const { sentAt, previousDeliveryAt, replyParameters = renderAgentReplyParameters(preparation), legacySystemSource } = presentation;
   const content = preparation.inReplyToRequestId ? renderAgentResponseContent(request.prompt || "", preparation.result || "", preparation.nextAction || "") : request.prompt;
   if (typeof content !== "string" || !content.trim() || content.length > 200_000) throw new Error("Endpoint delivery requires a non-empty bounded prompt.");
   const messageSource = verifiedMessageSource ?? resolvedMessageSource(request, source, legacySystemSource ? undefined : preparation.deliveryId);
   return preparation.target.endpoint!.kind === "service" && preparation.target.endpoint!.provider === "grokBot" && executionOptions.grokBotDelivery
     ? content
-    : renderRabiDelivery({ messageSource, messageContent: content, sentAt,
+    : renderRabiDelivery({ messageSource, messageContent: content, sentAt, previousDeliveryAt,
       contextBlocks: request.contextBlocks, controlBlocks: [...(request.controlBlocks ?? []), replyParameters] }, legacySystemSource);
 }
 
@@ -287,7 +288,7 @@ function matchesLegacyReply(request: AgentThreadRequest, delivery: PreparedEndpo
   if (!direct && (!sentAt || footerAt < 0)) return false;
   // Preserve the original machine-generated footer and timestamp, including historical template versions.
   let prompt = renderEndpointPrompt(request, preparation.source, { ...preparation, result: request.result, nextAction: request.nextAction },
-    delivery.executionOptions, undefined, sentAt, footerAt < 0 ? "" : frozen.slice(footerAt), "legacy");
+    delivery.executionOptions, undefined, { sentAt, replyParameters: footerAt < 0 ? "" : frozen.slice(footerAt), legacySystemSource: "legacy" });
   // Old frozen snapshots must still be compared byte-for-byte using their original envelope.
   if (frozen.startsWith("[消息源]\n") && prompt.startsWith("## 消息源\n")) {
     const boundary = prompt.indexOf("\n\n## 消息内容\n");
@@ -464,7 +465,9 @@ export async function executeEndpointAgentDelivery(request: AgentThreadRequest, 
     try {
       const attachmentBlock = webChatAttachments?.length ? await options.storeWebChatAttachments!(webChatAttachments) : undefined;
       const message = attachmentBlock ? { ...request, contextBlocks: [...(request.contextBlocks ?? []), attachmentBlock] } : request;
-      const prompt = renderEndpointPrompt(message, source, preparation, executionOptions, originalMobileSource);
+      const prompt = renderEndpointPrompt(message, source, preparation, executionOptions, originalMobileSource, {
+        previousDeliveryAt: options.store.previousEndpointDeliveryAt(sourceEndpoint, targetEndpoint)
+      });
       delivery = { deliveryId: preparation.deliveryId, generation: randomUUID(), source: sourceEndpoint,
         target: targetEndpoint, prompt, promptHash: agentDeliveryPromptHash(prompt), executionOptions, executionOptionsHash, preparation, state: "prepared",
         ...(recoverMobileChat && { recoverMobileChat: true as const }),
