@@ -30,7 +30,9 @@ test.after(() => disposeCore());
 test("built-in pages are installed through the trusted registration API", () => {
   const overview = webPageRenderer("route.overview");
   assert.equal(overview.rendererId, "builtin.web-page.overview.v1");
-  assert.deepEqual(overview.paths.map(entry => entry.path), ["/overview", "/routes/:id/overview"]);
+  assert.deepEqual(overview.paths.map(entry => entry.path), [
+    "/overview", "/routes/:id/overview", "/overview/chat", "/routes/:id/overview/chat"
+  ]);
   assert.equal(webPageAllowsNavigation("route.overview", "route-primary", "mdi-view-dashboard-outline"), false);
   assert.equal(webPageAllowsNavigation("route.overview", "utility", "mdi-view-dashboard-outline"), true);
   assert.deepEqual(webPageDataRequirements("route.overview"), []);

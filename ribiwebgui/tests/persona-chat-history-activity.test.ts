@@ -101,7 +101,7 @@ test("history page reads once on first event connection and refreshes after reco
   const module = {exports:{} as any};
   vm.runInNewContext(code, {module,exports:module.exports,require:(name:string)=>
     name==='vue'?{...vue,onMounted:(fn:()=>void)=>mounted.push(fn),onBeforeUnmount(){}}:
-    name==='vue-router'?{useRoute:()=>({params:{roleId:'role-a'},query:{}})}:
+    name==='vue-router'?{useRoute:()=>({path:'/roles/role-a/message-history',params:{roleId:'role-a'},query:{}})}:
     name.endsWith('.vue')?{}:
     name.endsWith('personaServiceClient')?{providePersonaService:()=>({events:()=>({addEventListener:(event:string,fn:()=>void)=>handlers.set(event,fn)})})}:
     name.endsWith('i18n/index')?{useI18n:()=>({t:(s:string)=>s})}:require(name)});

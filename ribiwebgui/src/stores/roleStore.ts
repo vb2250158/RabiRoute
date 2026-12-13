@@ -63,7 +63,9 @@ export const useRoleStore = defineStore("roles", () => {
   const selectedGateway = computed(() => draft.value);
   const gateways = computed(() => draft.value ? [draft.value] : []);
   const selectedRuntime = computed<RuntimeStatus>(() => {
-    const linked = routes.gateways.find(route => route.agentRoleId === selectedRoleId.value && (route.agentRoleDeviceId || "") === sourceDeviceId.value);
+    const matchesRole = (route: GatewayDefinition) => route.agentRoleId === selectedRoleId.value && (route.agentRoleDeviceId || "") === sourceDeviceId.value;
+    const linked = routes.gateways.find(route => !route.messageServiceConnection && matchesRole(route))
+      ?? routes.gateways.find(matchesRole);
     const runtime = linked ? routes.runtimeFor(linked.id) : {} as RuntimeStatus;
     return { ...runtime, roleInfo: {
       rolesDir: detail.value?.roleDir || "", selectedRolePath: detail.value?.rolePath || "",
