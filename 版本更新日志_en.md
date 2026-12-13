@@ -8,6 +8,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.225 - 2026-12-13
 
+- Android keeps the existing route catalog cache when its contents are unchanged, avoiding rewrites when runtime diagnostics change.
 - iOS restores local messages in the background while Settings are available. A failed read can be retried in place while preserving the connection's drafts and outbox.
 - Android PC history opens with recent conversation titles cached for the same account and refreshes the device and history lists in the background. Revoked access clears the relevant preview.
 - Android chat reuses the local message index by conversation when the file identity can be verified. Reads reflect restored or replaced ledgers.

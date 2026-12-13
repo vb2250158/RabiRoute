@@ -29,6 +29,8 @@ class RabiRouteMetadataCacheTest {
         assertEquals(false, encoded.contains("private-thread"))
         assertEquals(false, encoded.contains("private-weixin-account"))
         assertEquals(false, encoded.contains("private-diagnostic"))
+        raw.put("runtimeStatus", JSONObject().put("lastError", "different-live-diagnostic"))
+        assertEquals(encoded, RabiRouteMetadataCache.encode(listOf(route)))
         assertEquals(true, encoded.contains("\"chatAvailable\":false"))
         assertEquals(true, encoded.contains("\"summary\":\"未登录\""))
         assertEquals("伊莉娅", RabiRouteMetadataCache.decode(encoded).single().personaDisplayName)
