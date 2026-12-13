@@ -5,7 +5,7 @@
     { "id": "skills", "label": "Skills" },
     { "id": "ds-bot", "label": "DS Bot" },
     { "id": "hook", "label": "Hook" },
-    { "id": "agent-mode", "label": "Agent 模式" }
+    { "id": "agent-preset", "label": "Agent 预设" }
   ],
   "agentServices": {
     "listSessions": true,
