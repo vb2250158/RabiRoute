@@ -62,6 +62,20 @@ export type AgentAdapterCapabilities = {
      */
     readonly fallbackMode?: string;
   };
+  /**
+   * 该端能随请求接受哪些执行选项。不声明等价于「全部不接受」。
+   * 由 `registerAgentExecutionControls` 消费，判定处据此决定 model/sandbox 能不能下发。
+   */
+  executionControls?: {
+    /** 允许应用 model / reasoningEffort / sandbox。 */
+    readonly modelControls?: boolean;
+    /** 未显式指定时继承 Route 保存的默认 model 与 reasoningEffort。 */
+    readonly inheritsRouteDefaults?: boolean;
+    /** 自管运行时：任何 PC 执行选项都拒绝。 */
+    readonly selfManagedRuntime?: boolean;
+    /** 可随请求下发的端专属连接字段名，例如 DSH 的 `dshBaseUrl`。 */
+    readonly connectionFields?: readonly string[];
+  };
   /** The original provider implements threads.request; never fall back to another adapter. */
   nativeThreadOperations?: true;
   /** The provider implements threads.list, threads.read and threads.send under the shared thread API. */

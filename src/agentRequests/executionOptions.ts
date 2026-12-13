@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { isAgentDeliveryMode, type AgentDeliveryMode } from "../shared/agentDeliveryTarget.js";
 import { agentDeliverySupport, agentDeliveryFields, agentDeliveryFieldOwner } from "../shared/agentDeliverySupport.js";
+import { agentExecutionControls } from "../shared/agentExecutionControls.js";
 import type { AgentThreadRequest, AgentThreadRequestOptions } from "../agentThreads.js";
 import type { CodexDesktopReasoningEffort } from "../agentAdapters/codexContracts.js";
 import type { CodexTurnSandbox } from "../agentAdapters/codexContracts.js";
@@ -136,15 +137,20 @@ export function resolveEndpointDeliveryModes(request: AgentThreadRequest, defaul
 export function resolveEndpointExecutionOptions(request: AgentThreadRequest, ownerWorkspace: string | undefined,
   defaults: AgentThreadRequestOptions["codexDefaults"], defaultDeliveryMode?: AgentDeliveryMode): EndpointExecutionOptions {
   const { codexDeliveryMode, dshDeliveryMode, workbuddyDeliveryMode, minimaxCodeDeliveryMode } = resolveEndpointDeliveryModes(request, defaultDeliveryMode);
-  if (request.agentAdapter === "deviceAgent") {
-    if (request.cwd !== undefined || request.model !== undefined || request.reasoningEffort !== undefined || request.sandbox !== undefined || request.dshDeliveryMode !== undefined || request.codexDeliveryMode !== undefined || request.workbuddyDeliveryMode !== undefined) {
+  // 执行选项能力同样查表，不认端名：自管运行时拒绝一切，modelControls 才允许 model/sandbox。
+  const controls = agentExecutionControls(request.agentAdapter);
+  if (controls.selfManagedRuntime) {
+    if (request.cwd !== undefined || request.model !== undefined || request.reasoningEffort !== undefined
+      || request.sandbox !== undefined
+      || agentDeliveryFields().some(field => (request as Record<string, unknown>)[field] !== undefined)) {
       throw new Error("Device endpoint uses its own runtime and cannot apply PC execution options.");
     }
     return {};
   }
   const explicitModel = request.model !== undefined;
-  const model = explicitModel ? request.model : request.agentAdapter === "codex" ? defaults?.model : undefined;
-  const reasoningEffort = request.reasoningEffort ?? (!explicitModel && request.agentAdapter === "codex" ? defaults?.reasoningEffort : undefined);
+  const model = explicitModel ? request.model : controls.inheritsRouteDefaults ? defaults?.model : undefined;
+  const reasoningEffort = request.reasoningEffort
+    ?? (!explicitModel && controls.inheritsRouteDefaults ? defaults?.reasoningEffort : undefined);
   const usesOwnerDirectory = agentSessionUsesOwnerDirectory(request.agentAdapter);
   const options = normalizeEndpointExecutionOptions({ cwd: request.cwd ?? (usesOwnerDirectory ? ownerWorkspace : undefined),
     ...(request.imagePaths?.length ? { localImages: snapshotLocalDeliveryImages(request.imagePaths) } : {}),
@@ -154,9 +160,9 @@ export function resolveEndpointExecutionOptions(request: AgentThreadRequest, own
     ...(codexDeliveryMode !== undefined ? { codexDeliveryMode } : {}),
     ...(workbuddyDeliveryMode !== undefined ? { workbuddyDeliveryMode } : {}),
     ...(minimaxCodeDeliveryMode !== undefined ? { minimaxCodeDeliveryMode } : {}),
-    ...(request.agentAdapter === "dsh" && request.dshBaseUrl?.trim() ? { dshBaseUrl: request.dshBaseUrl } : {}) });
+    ...(controls.connectionFields.includes("dshBaseUrl") && request.dshBaseUrl?.trim() ? { dshBaseUrl: request.dshBaseUrl } : {}) });
   if (usesOwnerDirectory && !options.cwd) throw new Error("This PC endpoint requires its actual owner execution directory.");
-  if (request.agentAdapter !== "codex" && (options.model !== undefined || options.reasoningEffort !== undefined || options.sandbox !== undefined)) {
+  if (!controls.modelControls && (options.model !== undefined || options.reasoningEffort !== undefined || options.sandbox !== undefined)) {
     throw new Error("This endpoint provider cannot apply model, reasoningEffort or sandbox through the prepared delivery contract.");
   }
   if (options.reasoningEffort && !options.model) throw new Error("Reasoning effort requires an explicit or target Route model; owner settings were not changed.");

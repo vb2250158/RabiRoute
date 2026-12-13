@@ -6,6 +6,7 @@
     "listSessions": true,
     "sendMessages": true
   },
+  "executionControls": { "selfManagedRuntime": true },
   "manifest": {
     "type": "deviceAgent",
     "label": "设备 Agent（实验）",

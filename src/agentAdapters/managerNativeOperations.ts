@@ -6,6 +6,7 @@ import type { ApiOperationDefinition } from "../manager/apiOperationContract.js"
 import { readAgentSessionBinding } from "./agentPluginSessionBinding.js";
 import { normalizeComparablePath } from "./managerScanShared.js";
 import { deliverySupportFromManifest, registerAgentDeliverySupport } from "../shared/agentDeliverySupport.js";
+import { executionControlsFromManifest, registerAgentExecutionControls } from "../shared/agentExecutionControls.js";
 
 export type AgentNativeOperation = (payload: any, invocation?: AgentAdapterInvocation) => unknown | Promise<unknown>;
 export type AgentOperationInvoker = <T = unknown>(operation: string, payload: unknown, invocation?: AgentAdapterInvocation) => Promise<T>;
@@ -88,6 +89,9 @@ export function commonManagerOperations(
     (descriptor.manifest.capabilities as { turnDelivery?: unknown }).turnDelivery);
   registerAgentDeliverySupport(descriptor.type,
     deliverySupport ? { ...deliverySupport, label: descriptor.manifest.label } : undefined);
+  // 同一处把执行选项能力也登记掉：model/sandbox、端专属连接字段、自管运行时都由 manifest 声明。
+  registerAgentExecutionControls(descriptor.type,
+    executionControlsFromManifest((descriptor.manifest.capabilities as { executionControls?: unknown }).executionControls));
   return {
     ...((descriptor.manifest.capabilities.managedTasks as Record<string, unknown> | undefined)?.deliveryReceiptRecovery === true
       ? {} : { "endpoint.recover": () => undefined }),

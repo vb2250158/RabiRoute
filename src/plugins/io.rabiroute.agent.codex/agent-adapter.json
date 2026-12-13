@@ -14,6 +14,7 @@
     "usageStatistics": true
   },
   "turnDelivery": { "insert": true, "queue": true, "field": "codexDeliveryMode" },
+  "executionControls": { "modelControls": true, "inheritsRouteDefaults": true },
   "manifest": {
     "type": "codex",
     "label": "Codex",
