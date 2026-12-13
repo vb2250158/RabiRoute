@@ -8,6 +8,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.230 - 2026-12-13
 
+- Repair the audio-stream picker in Voice Service (`io.rabiroute.manager.speech` 0.1.23) and the identity card in Persona (`io.rabiroute.manager.persona` 0.1.146) while preserving the searchable picker. Update Desktop plugin migrations to select versions supplied by this installer.
 - Include the updated desktop theme and plugin styles, and select the seven corresponding plugin releases in the Desktop profile.
 - The Voice Assistant catalog can list all models from OpenAI-compatible providers and use the machine’s existing OpenCode login for its model catalog.
 

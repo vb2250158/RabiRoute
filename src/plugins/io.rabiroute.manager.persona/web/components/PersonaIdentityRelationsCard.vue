@@ -1054,7 +1054,7 @@ watch(unidentifiedChannels, channels => {
               >{{ participantName(link.participantId) }} · {{ statusLabel(link.status) }}</v-chip>
             </div>
           </article>
-        </TransitionGroup>
+        </div>
         <slot
           v-if="activeUnidentifiedChannel === 'voice'"
           name="voice-endpoint"
