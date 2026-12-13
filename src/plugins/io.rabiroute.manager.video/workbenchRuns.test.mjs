@@ -162,6 +162,70 @@ test("web search selects each node's service and rejects a service outside the s
   assert.equal(run.snapshot.graph.nodes.find(node => node.id === "specific").config.searchServiceId, "search-subscription");
 });
 
+test("a media save echoed during search admission cannot invalidate a run, but real edits still conflict", async t => {
+  const f = await fixture(t);
+  const {projects,project,canvas,owner} = f;
+  const audio = { id: randomUUID(), kind: 'audio', title: 'Speech', text: 'original' };
+  await projects.saveMediaEditor(project.id, canvas.id, {revision:canvas.revision, value:{version:1, items:[audio], drafts:[], active:'', selected:[], positions:{[audio.id]:{x:0,y:0}}}});
+  const read = () => projects.readCanvas(project.id,canvas.id);
+  const graph = await read();
+  graph.graph.nodes.push({id:'search',kind:'web-search',config:{query:'Saved query'}});
+  const saved = await projects.saveCanvas(project.id,canvas.id,graph);
+  let calls = 0, change = false;
+  owner.modelServices = {
+    async selectSearch() {
+      const body = await projects.readMediaEditor(project.id,canvas.id);
+      if (change) body.value.items[0].text = 'new recording';
+      await projects.saveMediaEditor(project.id,canvas.id,body);
+      return {id:'service',kind:'llm',model:'test'};
+    },
+    async search() { calls++; return {sources:[{title:'Source',url:'https://example.org/'}]}; },
+  };
+  const start = () => owner.start(project.id,canvas.id,{id:randomUUID(),revision:saved.revision,nodeId:'search',upstreamMode:'auto',independent:false}, {assert(){},beforeMutation(){},modelServicesAllowed:true});
+  const ok = await start();
+  await owner.flights.get(ok.id);
+  assert.equal((await owner.read(ok.id)).state,'succeeded');
+  assert.equal((await read()).revision,saved.revision);
+  change = true;
+  await assert.rejects(start(), {status:409,message:'画布已更新，请重读后运行。'});
+  assert.equal((await read()).revision,saved.revision+1);
+  assert.equal(calls,1);
+});
+
+test("web search saves and reopens a dotted pool ID from the picker without falling back to automatic", async t => {
+  const f = await fixture(t);
+  const pool = {id:"codex-search-gpt-6.2-sol", name:"Codex · GPT-6.2-Sol", provider:"codex-subscription", kind:"llm", model:"gpt-6.2-sol"};
+  const seen = [];
+  f.owner.modelServices = {
+    async listSearch(allowed = () => true) { return allowed("search", "api:" + pool.id) ? [pool] : []; },
+    async selectSearch() { assert.fail("An explicit pool must not use automatic selection"); },
+    async search({selection}) { seen.push(selection.id); return {sources:[{title:"Source", url:"https://example.org/"}]}; },
+  };
+  const access = {assert(){}, beforeMutation(){}, modelServicesAllowed:true};
+  const {services} = await f.owner.listSearchServices(access);
+  const {project, canvas, projects} = f;
+  const node = {id:"search", kind:"web-search", config:{query:"Search"}};
+  const base = await projects.saveCanvas(project.id, canvas.id, {...canvas, graph:{nodes:[node], edges:[], groups:[]}});
+  const edited = structuredClone(base);
+  edited.graph.nodes[0].config.searchServiceId = services[0].id;
+  await projects.saveCanvas(project.id, canvas.id, {base, edited}, access, true);
+  const saved = await projects.readCanvas(project.id, canvas.id);
+  assert.equal(saved.graph.nodes[0].config.searchServiceId, pool.id);
+  const run = await f.run(saved.graph.nodes, [], {}, access);
+  assert.equal(run.state, "succeeded");
+  await assert.rejects(f.start(saved.graph.nodes, [], {}, {...access, modelSharing:() => false}), {status:409});
+  assert.deepEqual(seen, [pool.id]);
+});
+
+test("web search rejects malformed service IDs before persisting the canvas", async t => {
+  const {projects, project, canvas} = await fixture(t);
+  for (const searchServiceId of ["", ".", "a..b", ".hidden", "a.", "../a", "a b", "a/b", "a".repeat(127) + ".b", 1]) {
+    const node = {id:"search", kind:"web-search", config:{query:"Search", searchServiceId}};
+    await assert.rejects(projects.saveCanvas(project.id, canvas.id, {...canvas, graph:{nodes:[node], edges:[], groups:[]}}), /联网搜索的服务编号无效/);
+  }
+  assert.equal((await projects.readCanvas(project.id, canvas.id)).revision, canvas.revision);
+});
+
 test("a search node saved with a Codex account ID uses the authorized model pool", async t => {
   const f = await fixture(t);
   const pool = {id:"codex-search-gpt-6-luna", name:"Codex · Luna", provider:"codex-subscription", kind:"llm", model:"gpt-6-luna"};
@@ -2073,6 +2137,34 @@ test('event retry reuses one dated canvas and the accepted original run',async t
 test('until boundary executes its complete dependency closure and excludes later side effects',async t=>{
  const f=await fixture(t),run=await f.run([f.command('a'),f.command('b'),f.command('later')],[f.edge('a','b'),f.edge('b','later')],{untilNodeId:'b'});
  assert.equal(run.state,'succeeded');assert.deepEqual(run.selected,['b','a']);assert.equal(run.attempts.later,undefined);await assert.rejects(fs.stat(path.join(f.output,'later.txt')),error=>error.code==='ENOENT');
+});
+
+test('plain resume preserves the old boundary even on receipts that had scoped=false', async t => {
+  const f = await fixture(t);
+  const nodes = [f.command('prepare'), f.command('render'), f.command('later')];
+  const edges = [f.edge('prepare', 'render'), f.edge('render', 'later')];
+  for (const options of [{untilNodeId:'render'}, {nodeId:'render', upstreamMode:'rerun'}]) {
+    const first = await f.run(nodes, edges, options);
+    assert.deepEqual(first.selected, ['render','prepare']);
+    const resumed = await f.run(nodes, edges, {resumeRunId:first.id, independent:false});
+    assert.deepEqual(resumed.selected, first.selected);
+    assert.equal(resumed.attempts.later, undefined);
+    await assert.rejects(fs.stat(path.join(f.output,'later.txt')), {code:'ENOENT'});
+  }
+});
+
+test('resuming a bounded run keeps its mandatory gate and ignores newly added nodes', async t => {
+  const f = await fixture(t);
+  const gate = {id:'verify',kind:'command',gate:true,config:{toolKey:'node',argv:['-e','process.exit(1)']}};
+  const nodes = [gate, f.command('render')];
+  const edges = [f.edge('verify', 'render', 'completed')];
+  const first = await f.run(nodes, edges, {untilNodeId:'render'});
+  assert.equal(first.attempts.render.reason, 'gate_failed');
+  const resumed = await f.run([...nodes, f.command('added')], edges, {resumeRunId:first.id});
+  assert.equal(resumed.attempts.render.reason, 'gate_failed');
+  assert.equal(resumed.attempts.added, undefined);
+  assert.equal(resumed.scoped, first.scoped);
+  assert.equal(resumed.state, 'failed');
 });
 
 test('trusted check document overrides reach the command and preserve unrelated configuration',async t=>{

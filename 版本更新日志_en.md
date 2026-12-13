@@ -25,6 +25,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Daily Windows releases build from a pinned commit, verify artifact checksums, and check the remote again before publishing. Existing drafts are preserved.
 
+## Unreleased
+
+- Workbench (`io.rabiroute.manager.video` 0.2.225) adds date-time pickers to canvas and per-run parameters. Pick a day and time to the second, or clear the value. Edits retain the displayed UTC offset. Date-only parameters still select a calendar day.
+
 ## 0.15.226 - 2026-12-13
 
 - Android reads the route and chat caches in the background, retains the visible conversation when returning, and discards stale reads after the connection changes.

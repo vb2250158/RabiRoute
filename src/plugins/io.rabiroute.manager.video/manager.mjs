@@ -13,7 +13,8 @@ export const activate = definePlugin({ async activate(context) {
   context.lifecycle.signal.throwIfAborted();
   const modelServices = context.services.optional("manager.model-services.text@1");
   const relay = context.services.optional("manager.rabilink-relay@1");
-  const runtime = Object.freeze({ ...host.createRuntime(context.identity), stageModelInput: relay?.stageModelInput });
+  const runtime = Object.freeze({ ...host.createRuntime(context.identity), stageModelInput: relay?.stageModelInput,
+    workbenchSpeech: context.services.optional("manager.speech@1") });
   const lifecycle = createVideoPluginLifecycle({ identity: context.identity, signal: context.lifecycle.signal, http, host, api, runtime, catalog, modelServices, inference: context.services.optional("manager.model-services.inference@1"), videoModels: context.services.optional("manager.model-services.video@1") });
   context.effects.adopt(lifecycle.publication.retire, "prepared video native owner");
   context.services.provide("manager.video@1", Object.freeze({ instanceId: context.identity.instanceId }));

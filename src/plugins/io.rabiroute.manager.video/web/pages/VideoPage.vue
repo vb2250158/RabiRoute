@@ -8,7 +8,9 @@ import { autodlVideoModels, sharedAutodlVideoModels, autodlCommand } from './aut
 import { readApiModelCatalog, readSharedApiModels } from '../../../../../ribiwebgui/src/components/apiModelCatalog';
 import { cachedLocalCliProviders, localCliCatalogRoute, localCliImageOptions, readLocalCliProviders, readPeerCliProviders } from "../../../../../ribiwebgui/src/localCliCatalog";
 import { wireBend } from "../../workbenchThumbnail.mjs";
-import { projectAttachmentType, projectResourceRefs } from "../../workbenchGraph.mjs";
+import { isSpeechStep, projectAttachmentType, projectResourceRefs, validateSpeechStep } from "../../workbenchGraph.mjs";
+import { detachSpeechStep, joinSpeechStep, looksLikeSpeechScript, requireLocalSpeechModel, speechArtifact, speechCardSettings, type AudioCardSettings } from "./workbenchSpeechStep";
+import WorkbenchRunPanel from "./WorkbenchRunPanel.vue";
 import { attachmentMention, replaceLegacyParameterMentions } from "../../workbenchAttachmentReferences.mjs";
 import TtsModelParameters from "../../../../../ribiwebgui/src/components/TtsModelParameters.vue";
 import {normalizeTtsParameters,ttsCommandSettings,type TtsParameters} from "../../../io.rabiroute.manager.speech/web/speech/ttsParameters";
@@ -33,7 +35,7 @@ import WorkbenchRunningWater from "./WorkbenchRunningWater.vue";
 import WorkbenchNodeHistory from "./WorkbenchNodeHistory.vue";
 import { cachedWorkbenchChatModels, loadWorkbenchAgentCatalog, readWorkbenchChatModels } from "./workbenchAgentCatalog";
 import { scopedRunNodeIds, wirePath, connectGraph, linkedText, connectWorkflowInput, workflowArtifactKeys, workflowArtifactPath, workflowInputLinks, workflowArtifactLink, workflowRunArtifacts, initialFlowNodeConfig, isCliNode, producesWorkbenchText, workbenchRunDuration, resolveEdgeKind as resolveDropEdgeKind, type CanvasCover, type CanvasPreview, type Point, type FlowNode, type TextPreview, type WorkbenchCanvas, type WorkbenchDefinition, type WorkbenchRunActivity, type WorkbenchArtifactReference, type WorkbenchRunReceipt, type WorkbenchInstance } from "./workbenchEditor";
-import { cardBadges, mergedInputs, artifactKindIcons, artifactKind, type MergedInput } from "./workbenchCardView";
+import { cardBadges, mergedInputs, artifactKindIcons, artifactKind, emptyTextCard, type MergedInput } from "./workbenchCardView";
 import { artifactPreviewChoices, previewFor, previewText, readFullArtifactText, selectedArtifactPreview, type ArtifactPreviewChoice, type PreviewArtifact } from "./workbenchArtifactPreview";
 /** `@click` here feeds the action wrapper, which expects a promise. */
 async function removeMergedInputAction(row: MergedInput, target: string) { await removeMergedInput(row, target); }
@@ -304,7 +306,7 @@ function endMinimap(event: PointerEvent) {
 }
 const { viewport, scale, handMode, canPan, dragging, canUndo, canRedo, transform: canvasTransform, grid: canvasGrid } = canvas;
 type CanvasKind = "video" | "image" | "audio" | "text";
-type CanvasItem = { id: string; kind: CanvasKind; title: string; jobId?: string; asset?: Asset; text: string; imageModel?: string; imageSize?: string; imageTier?: string; imageKey?: string; imageBody?: string; imageComputeDeviceId?: string; audioMode?: "generate" | "reference"; audioModel?: string; audioParameters?: TtsParameters; audioSettingsOpen?: boolean; audioVoiceMode?: "default" | "custom"; audioVoice?: string; audioSpeed?: number; audioUrl?: string; audioError?: string; audioBusy?: boolean };
+type CanvasItem = AudioCardSettings & { id: string; kind: CanvasKind; title: string; jobId?: string; asset?: Asset; text: string; imageModel?: string; imageSize?: string; imageTier?: string; imageKey?: string; imageBody?: string; imageComputeDeviceId?: string; audioSettingsOpen?: boolean; audioVoiceMode?: "default" | "custom"; audioUrl?: string; audioError?: string; audioBusy?: boolean };
 const canvasItems = ref<CanvasItem[]>([{ id: "draft-1", kind: "video", title: "视频 1", text: "" }]);
 const displayedMediaItems = computed(() => canvasItems.value.filter(item => !deletingIds.value.has(item.id)));
 const activeVideoId = ref("draft-1");
@@ -314,7 +316,7 @@ const storedMediaSelection = ref(["draft-1"]);
 watch(selectedIds, ids => {
   const visible = new Set(canvasItems.value.map(item => item.id));
   const media = ids.filter(id => visible.has(id));
-  if (!ids.length || media.length) storedMediaSelection.value = media;
+  if ((!ids.length || media.length) && !sameCanvasValue(storedMediaSelection.value, media)) storedMediaSelection.value = media;
 });
 canvas.add("draft-1");
 const activeVideo = computed(() => canvasItems.value.find(item => item.id === activeVideoId.value));
@@ -380,7 +382,7 @@ function appendCardText(item: CanvasItem) {
   canvas.center(activeVideoId.value);
 }
 function selectCard(item: CanvasItem, initialVideoModel?: string) {
-  if (item.kind === "audio" && !audioModels.value.length) void loadAudioModels();
+  if (item.kind === "audio") void loadAudioModels(item);
   openPopover.value = "";
   selectedCanvasId.value = item.id;
   selectedIds.value = [item.id];
@@ -633,44 +635,67 @@ function insertAudioText(item: CanvasItem, text: string) {
 const generatedAudio = new Map<string, Blob>();
 let audioCatalogFlight: Promise<void> | undefined;
 let audioCatalogAt = 0;
-function loadAudioModels() {
+let audioCatalogDevice: string | undefined;
+let audioCatalogLocalOnly = false;
+const localSpeechComputer = { options:[{title:"本机",value:"",detail:"本机配音",props:{disabled:false}}],loading:false,error:"",menuChanged(){} };
+function audioDevice(item: CanvasItem) {
+  return mediaStep(item) ? "" : serviceDeviceId.value;
+}
+function loadAudioModels(item: CanvasItem) {
+  const deviceId = audioDevice(item), localOnly = !!mediaStep(item);
+  if (audioCatalogDevice !== deviceId || audioCatalogLocalOnly !== localOnly) {
+    audioCatalogFlight = undefined;
+    audioCatalogDevice = deviceId;
+    audioCatalogLocalOnly = localOnly;
+    audioCatalogAt = 0;
+    audioModels.value = [];
+    audioCatalogError.value = "";
+  }
   if (audioCatalogFlight) return audioCatalogFlight;
   if (Date.now() - audioCatalogAt < 30_000) return Promise.resolve();
-  const revision = mediaService.selectionRevision();
   const signal = AbortSignal.timeout(10000);
-  const flight = readAudioModels(speechControlClient, serviceDeviceId.value, signal).then(models => {
-    if (disposed || revision !== mediaService.selectionRevision()) return;
+  const flight = readAudioModels(deviceId, signal, localOnly).then(models => {
+    if (disposed || flight !== audioCatalogFlight) return;
     audioModels.value = models.filter(row => row.capability === "tts");
     audioCatalogAt = Date.now();
     audioCatalogError.value = "";
   }).catch(cause => {
-    if (!disposed && revision === mediaService.selectionRevision() && !(cause instanceof MediaServiceChangedError)) {
+    if (!disposed && flight === audioCatalogFlight && !(cause instanceof MediaServiceChangedError)) {
       audioCatalogError.value = "所选电脑的 TTS 服务未就绪，请启用后刷新。";
     }
   }).finally(() => { if (audioCatalogFlight === flight) audioCatalogFlight = undefined; });
   audioCatalogFlight = flight;
   return flight;
 }
-async function readAudioModels(speech: typeof speechControlClient, deviceId: string, signal: AbortSignal) {
-  const pending = speech.models({ signal });
+async function readAudioModels(deviceId: string, signal: AbortSignal, localOnly = false) {
+  if (localOnly && deviceId) throw new Error("工作流音频仅支持本机模型。");
+  // A workflow card remains on this Manager even while other cards use peer compute.
+  const speech = createSpeechControlClient(async (input, init) => {
+    const response = await fetch(input, init);
+    if (previewAccessDenied(response.status)) {
+      throw Object.assign(new Error("无法读取这台电脑的音频模型。"), { status: response.status });
+    }
+    return response;
+  });
+  const pending = speech.models({ computeDeviceId: deviceId, signal });
+  // A workflow cannot use registered or peer models. Slow unrelated catalogs must not block it.
+  if (localOnly) return (await pending).models.filter(row => row.capability === 'tts' && row.id.startsWith('local-tts/'));
   const [native, registered] = await Promise.allSettled([pending, readRegisteredSpeechModels(signal, deviceId)]);
   signal.throwIfAborted();
   if (native.status === "rejected" && registered.status === "rejected") throw native.reason;
   return [...(native.status === "fulfilled" ? native.value.models : []), ...(registered.status === "fulfilled" ? registered.value : [])];
 }
-function selectedAudioModel(item:CanvasItem){return audioModels.value.find(row=>row.id===item.audioModel) || (!item.audioModel ? audioModels.value.find(row=>row.available) : undefined);}
+function selectedAudioModel(item: CanvasItem) {
+  if (audioCatalogDevice !== undefined && audioCatalogDevice !== audioDevice(item)) return;
+  return audioModels.value.find(row => row.id === item.audioModel) ??
+    (!item.audioModel && !mediaStep(item) ? audioModels.value.find(row => row.available) : undefined);
+}
 async function loadModelOptions(kind: MediaNodeKind, deviceId: string, signal: AbortSignal, defaultSelection = false) {
   const preview = createMediaServiceClient(() => deviceId);
   if (kind === "audio") {
-    const speech = createSpeechControlClient(async (input, init) => {
-      const response = await preview.fetchManager(String(input), init);
-      if (previewAccessDenied(response.status)) {
-        throw Object.assign(new Error("无法读取这台电脑的音频模型。"), { status: response.status });
-      }
-      return response;
-    });
-    const models = !defaultSelection && deviceId === serviceDeviceId.value && Date.now() - audioCatalogAt < 30_000
-      ? audioModels.value : await readAudioModels(speech, deviceId, signal);
+    const localOnly = !defaultSelection && !!openSpeechStep.value;
+    const models = !defaultSelection && deviceId === audioCatalogDevice && localOnly === audioCatalogLocalOnly && Date.now() - audioCatalogAt < 30_000
+      ? audioModels.value : await readAudioModels(deviceId, signal, localOnly);
     return models.filter(row => row.capability === "tts").map(row => ({
       value: row.id, title: row.name, service: "RabiSpeech",
       subtitle: `${row.note || row.family} · ${row.available ? "可用" : "未就绪"}`
@@ -701,13 +726,20 @@ async function loadModelOptions(kind: MediaNodeKind, deviceId: string, signal: A
   })), ...cliOptions];
 }
 async function chooseMediaModel(target: CanvasItem | undefined, deviceId: string, id: string) {
-  if (!(await selectModelService(deviceId))) return false;
+  const step = target?.kind === "audio" ? mediaStep(target) : undefined;
+  if (step) {
+    if (deviceId || !id.startsWith("local-tts/")) throw new Error("工作流音频仅支持本机本地模型。要使用其他服务，请先解除工作流。");
+  } else if (!(await selectModelService(deviceId))) return false;
   if (!target) model.value = id;
   else if (target.kind === "image") target.imageModel = id;
   else {
-    if (!audioModels.value.length) await loadAudioModels();
+    await loadAudioModels(target);
+    if (disposed || deviceId !== audioDevice(target) || mediaStep(target)?.id !== step?.id || !canvasItems.value.includes(target)) return false;
+    const selected = audioModels.value.find(row => row.id === id);
+    if (step) requireLocalSpeechModel(deviceId, selected);
     target.audioModel = id;
-    target.audioParameters = normalizeTtsParameters(audioModels.value.find(row => row.id === id));
+    target.audioComputeDeviceId = deviceId;
+    target.audioParameters = normalizeTtsParameters(selected);
     target.audioVoice = undefined;
     target.audioSpeed = undefined;
     target.audioError = "";
@@ -715,10 +747,33 @@ async function chooseMediaModel(target: CanvasItem | undefined, deviceId: string
   return true;
 }
 function audioParameterValues(item:CanvasItem){return normalizeTtsParameters(selectedAudioModel(item),item.audioParameters || {voice:item.audioVoice,speed:item.audioSpeed});}
-function audioSource(item: CanvasItem) { return item.audioUrl || (item.asset ? managerResourceUrl(`/api/video/assets/${item.asset.id}`) : undefined); }
+function updateAudioParameters(item: CanvasItem, values: TtsParameters) {
+  const step = mediaStep(item);
+  if (step) {
+    try {
+      const settings = speechCardSettings({ ...item, audioParameters: values }, audioDevice(item), selectedAudioModel(item));
+      validateSpeechStep({ ...step, config: { ...step.config, command: { ...step.config.command, ...settings.command } } });
+      Object.assign(item, settings.draft);
+    } catch (cause) { notice.value = cause instanceof Error ? cause.message : "请重新选择本机语音模型。"; }
+    return;
+  }
+  item.audioParameters = values;
+}
+function audioSource(item: CanvasItem) {
+  const step = mediaStep(item);
+  if (!step) return item.audioUrl || (item.asset ? managerResourceUrl(`/api/video/assets/${item.asset.id}`) : undefined);
+  const activity = speechActivity.value ?? currentNodeActivity.value;
+  const artifact = speechArtifact(canvasArtifacts.value[step.id] ?? [], activity?.runId, activity?.attemptStates[step.id]);
+  return artifact && managerResourceUrl(artifact.href);
+}
 async function generateAudioCard(item: CanvasItem) {
+  if (mediaStep(item) || item.audioBusy || busy.value) return;
   const text = mediaPrompt(item.id, item.text);
-  if (item.audioBusy || !text.trim()) return;
+  if (!text.trim()) return;
+  if (looksLikeSpeechScript(text)) {
+    item.audioError = "分段脚本请加入工作流后运行，手动合成只朗读纯文本。";
+    return;
+  }
   const selectionRevision = mediaService.selectionRevision();
   item.audioBusy = true; item.audioError = "";
   try {
@@ -757,6 +812,10 @@ const assetTarget = ref<CanvasItem>();
 function pickCanvasAsset(item: CanvasItem) {
   const input = assetPicker.value;
   if (!input || busy.value || uploading.value || item.kind === "text") return;
+  if (item.kind === "audio" && mediaStep(item)) {
+    notice.value = "请先解除音频工作流，再上传参考音频。";
+    return;
+  }
   assetTarget.value = item;
   selectCard(item);
   input.accept = { video: "video/mp4", image: "image/png", audio: ".wav,audio/wav" }[item.kind];
@@ -1385,10 +1444,12 @@ const selectedEdgeId = ref("");
 // The kind is decided when the drop lands, so the user never picks a port.
 type PortKind = "step" | "content" | "input";
 const workflowWire = ref<{ from: string; point: Point; pointer?: number }>();
-const pendingInput = ref<{ from: string; to: string; keys: string[] }>();
+const pendingInput = ref<{ from: string; to: string; keys: string[]; allowText?: boolean }>();
 const workspaceGraph = ref<WorkbenchCanvas>();
 const workspaceDefinition = ref<WorkbenchDefinition>();
 const canvasActivity = ref<WorkbenchRunActivity>();
+// The canvas preview follows actual workflow activity, not the run selected in a separate inspector.
+const speechActivity = shallowRef<WorkbenchRunActivity>();
 const canvasArtifacts = shallowRef<Record<string, PreviewArtifact[]>>({});
 type CliResultRef = { runId: string; attemptId: string };
 type TextResultRef = CliResultRef & { versionId?: string };
@@ -1427,8 +1488,10 @@ function refreshCanvasActivity() {
       canvasCliResultRefs.value = result.cliResults ?? {};
       canvasTextResultRefs.value = result.textResults ?? {};
       queuedCanvasRuns.value = result.queuedRuns ?? 0;
-      if (activityRevision === revision && result.activity && (!focusedRunId.value || focusedRunId.value === result.activity.runId)) {
-        canvasActivity.value = { projectId:project, canvasId, ...result.activity };
+      if (activityRevision === revision && result.activity) {
+        const activity = { projectId:project, canvasId, ...result.activity };
+        speechActivity.value = activity;
+        if (!focusedRunId.value || focusedRunId.value === activity.runId) canvasActivity.value = activity;
       }
     })
     .catch(() => { /* Preserve the last successful activity and artifact projection during reconnect. */ })
@@ -1442,9 +1505,12 @@ function applyRunActivity(activity: WorkbenchRunActivity, fromPanel = false) {
   if (activity.projectId !== projectId.value || activity.canvasId !== mediaCanvasId.value) return;
   const previous = canvasActivity.value;
   const focused = focusedRunId.value;
+  if ((!fromPanel || focused === activity.runId) && Object.keys(activity.attemptStates).some(id => speechStepsById.value.has(id))) {
+    speechActivity.value = activity;
+  }
   const newResults = Object.entries(activity.attemptStates).some(([id, state]) => {
     if (previous?.runId === activity.runId && previous.attemptStates[id] === state) return false;
-    const node = flowNodesById.value.get(id);
+    const node = flowNodesById.value.get(id) ?? speechStepsById.value.get(id);
     return Boolean(state === "succeeded" && (node?.requirements?.length || node?.kind === "asset" || node?.config.textOutput === true) ||
       isCliNode(node) && workspaceDefinition.value?.nodeStates[state]?.terminal && !["skipped", "blocked"].includes(state));
   });
@@ -1498,7 +1564,11 @@ const activeCanvasRunId = computed(() => focusedRunId.value || (canvasActivity.v
 const flowNodes = computed(() => workspaceGraph.value?.graph.nodes.filter(node => !node.config.legacyCardId) ?? []);
 const visibleFlowNodes = computed(() => flowNodes.value.filter(node => !deletingIds.value.has(node.id) && canvas.visibleCardIds.value.has(node.id)));
 const flowNodesById = computed(() => new Map(flowNodes.value.map(node => [node.id, node])));
-const inputLinksByTarget = computed(() => workflowInputLinks(flowNodes.value));
+const mediaStepsByCard = computed(() => new Map((workspaceGraph.value?.graph.nodes ?? [])
+  .filter(node => node.kind === "generate" && node.config.legacyCardId)
+  .map(node => [String(node.config.legacyCardId), node])));
+const speechStepsById = computed(() => new Map([...mediaStepsByCard.value.values()].filter(isSpeechStep).map(node => [node.id, node])));
+const inputLinksByTarget = computed(() => workflowInputLinks([...flowNodes.value, ...speechStepsById.value.values()]));
 /** §5.3: material links and text links are one list, keyed by the upstream node. */
 const mergedInputsByTarget = computed(() => {
   const byTarget = new Map<string, ReturnType<typeof mergedInputs>>();
@@ -1694,12 +1764,31 @@ function portPosition(id: string, direction: "in" | "out") {
 }
 /** What a drop from `from` onto `to` should create, judged from the source's own results. */
 function workflowNodeForCard(id: string) {
-  return flowNodesById.value.get(id) ?? workspaceGraph.value?.graph.nodes.find(node=>node.kind==="generate" && node.config.legacyCardId===id);
+  return flowNodesById.value.get(id) ?? mediaStepsByCard.value.get(id);
 }
 function mediaStep(item: CanvasItem) {
-  return workspaceGraph.value?.graph.nodes.find(node=>node.config.legacyCardId===item.id && node.kind==="generate");
+  return mediaStepsByCard.value.get(item.id);
 }
+const speechSupported = computed(() => !!workspaceDefinition.value?.capabilities.generate?.executionModes?.speech);
+const openSpeechStep = computed(() => {
+  const node = mediaStepsByCard.value.get(openPanelId.value);
+  return isSpeechStep(node) ? node : undefined;
+});
+watch([openPanelId, () => openSpeechStep.value?.id, serviceDeviceId], ([id]) => {
+  const card = canvasItems.value.find(row => row.id === id && row.kind === "audio");
+  if (card) void loadAudioModels(card);
+});
 async function configureMediaStep(item: CanvasItem) {
+  if (item.kind === "audio") {
+    if (!speechSupported.value) throw new Error("当前工作台版本不支持音频工作流，请更新工作台插件。");
+    if (!workspaceGraph.value?.workspaceBindingKey?.trim()) throw new Error("请先在「画布设置」中填写带输出目录的执行目录绑定。");
+    if (item.audioBusy || item.audioMode === "reference" || item.asset) throw new Error("参考音频不能作为合成步骤，请另建音频生成卡。");
+    const settings = speechCardSettings(item, audioDevice(item), selectedAudioModel(item));
+    Object.assign(item, settings.draft, { audioError: "" });
+    pendingDraft = true;
+    await commitWorkflow(current => joinSpeechStep(current, item.id, item.text, settings.command));
+    return;
+  }
   if (item.kind !== "video" && item.kind !== "image") return;
   const command = item.kind === "image" ? imageCommand(item) : videoCommand();
   if (!command.model || ('prompt' in command && !command.prompt.trim())) throw new Error("请先选择模型并填写生成要求。");
@@ -1725,10 +1814,11 @@ const flowLinks = computed(() => {
   const graph = workspaceGraph.value;
   if (!graph) return [];
   return [
-    ...graph.graph.edges.map(edge => ({ ...edge, kind: "step" as const })),
+    ...graph.graph.edges.map(edge => ({ ...edge, kind: "step" as const,
+      from: displayIdByNode.value.get(edge.from) ?? edge.from, to: displayIdByNode.value.get(edge.to) ?? edge.to })),
     ...(graph.mediaLinks ?? []).map(link => ({ ...link, id: JSON.stringify([link.from, link.to]), kind: "content" as const, condition: "" })),
     ...Array.from(inputLinksByTarget.value.values()).flatMap(rows => rows.map(link => ({
-      ...link,
+      ...link, from: displayIdByNode.value.get(link.from) ?? link.from, to: displayIdByNode.value.get(link.to) ?? link.to,
       id: JSON.stringify(["input", link.from, link.to]),
       kind: "input" as const,
       condition: ""
@@ -1938,27 +2028,36 @@ function previewPromptAttachment(item: { key: string; name: string; parameterNam
     : workflowAttachments.value.find(file => file.key === item.key);
   if (attachment) void panelAttachmentPreview.value?.open(attachment);
 }
+function materialTiles(from: string, keys: readonly string[]): WorkflowPanelAttachment[] {
+  const available = nodeArtifactsFor(from);
+  return keys.map(artifactKey => {
+    const artifact = available.find(item => item.key === artifactKey);
+    const file = workflowArtifactPath(flowNodesById.value.get(from) ?? speechStepsById.value.get(from), artifactKey);
+    const name = artifact?.name ?? file?.split(/[\\/]/).at(-1) ?? artifactKey;
+    const preview = previewFor(artifact, managerResourceUrl);
+    return {
+      key: JSON.stringify([from, artifactKey]), name, material: { from, artifactKey },
+      kind: preview.mode === "none" ? "file" : preview.mode,
+      ...(preview.mode === "text" ? { textUrl: preview.url } : preview.mode !== "none" ? { url: preview.url } : {}),
+    };
+  });
+}
+const speechInputs = computed(() => (inputLinksByTarget.value.get(openSpeechStep.value?.id ?? "") ?? [])
+  .flatMap(link => materialTiles(link.from, link.artifactKeys)));
+async function removeSpeechInput(key: string) {
+  const input = speechInputs.value.find(item => item.key === key)?.material;
+  if (input && openSpeechStep.value) await removeWorkflowInput(input.from, openSpeechStep.value.id, input.artifactKey);
+}
 const workflowAttachments = computed<WorkflowPanelAttachment[]>(() => {
   const sources = new Map(linkedTextTiles(parameterNodeId.value).map(item => [item.key, item]));
   const linked = (mergedInputsByTarget.value.get(parameterNodeId.value) ?? []).flatMap<WorkflowPanelAttachment>(row => {
     const text = sources.get(row.from);
     const media = canvasItems.value.find(item => item.id === row.from);
-    if (media) {
+    if (media && !row.artifactKeys.length) {
       const url = media.kind === "image" ? imageSource(media) : media.kind === "audio" ? audioSource(media) : media.kind === "video" ? canvasVideoUrl(media) : undefined;
       return [{ key: row.from, name: row.title, kind: media.kind, url, text: media.kind === "text" ? media.text : undefined }];
     }
-    const available = nodeArtifactsFor(row.from);
-    const materials = row.artifactKeys.map<WorkflowPanelAttachment>(artifactKey => {
-      const artifact = available.find(item => item.key === artifactKey);
-      const file = workflowArtifactPath(flowNodesById.value.get(row.from), artifactKey);
-      const name = artifact?.name ?? file?.split(/[\\/]/).at(-1) ?? artifactKey;
-      const preview = previewFor(artifact, managerResourceUrl);
-      return {
-        key: JSON.stringify([row.from, artifactKey]), name, material: { from: row.from, artifactKey },
-        kind: preview.mode === "none" ? "file" : preview.mode,
-        ...(preview.mode === "text" ? { textUrl: preview.url } : preview.mode !== "none" ? { url: preview.url } : {}),
-      };
-    });
+    const materials = materialTiles(row.from, row.artifactKeys);
     return text ? [...materials, text] : materials;
   });
   return [...linked, ...savedPanelAttachments.value.map(file => {
@@ -2179,9 +2278,14 @@ async function openProject(id: string, route?: CanvasRoute) {
     selectedIds.value = [];
     canvas.positions.value = { ...flowPositions.value, ...Object.fromEntries(unloadedMediaCards.value.map(card => [card.id, card.layout])) };
     await nextTick();
-    if (flowNodes.value.length > 6) { canvas.zoom(1); canvas.center(flowNodes.value[0]!.id); }
-    else if (flowNodes.value.length) canvas.fit();
-    else if (unloadedMediaCards.value.length) canvas.center(unloadedMediaCards.value[0]!.id);
+    // The editor arrives in the background and must not move a viewport the user
+    // has already touched. Restore the saved centre now, before the first autosave.
+    savedCanvasView = "";
+    if (!applyArchivedCanvasView()) {
+      if (flowNodes.value.length > 6) { canvas.zoom(1); canvas.center(flowNodes.value[0]!.id); }
+      else if (flowNodes.value.length) canvas.fit();
+      else if (unloadedMediaCards.value.length) canvas.center(unloadedMediaCards.value[0]!.id);
+    }
   } else {
     await restoreCanvasDraft({ revision: savedCanvas.revision, title: savedCanvas.name, value: null });
   }
@@ -2382,7 +2486,10 @@ function applyWorkflowRecord(saved: WorkbenchCanvas, previousPositions: Readonly
       canvas.positions.value[node.id] = node.layout ?? { x: 0, y: 0 };
     }
   }
-  selectedIds.value = selectedIds.value.filter(id => workflowIds.has(id) || canvasItems.value.some(item => item.id === id));
+  // Keep the original selection on a save echo. Replacing an unchanged array used to
+  // retrigger media autosave and, in turn, another canvas-saved event.
+  const kept = selectedIds.value.filter(id => workflowIds.has(id) || canvasItems.value.some(item => item.id === id));
+  if (kept.length !== selectedIds.value.length) selectedIds.value = kept;
 }
 function activeWorkflowLayouts() {
   const group = groupGesture.value;
@@ -2802,20 +2909,32 @@ async function connectPort(target: string, forced?: PortKind) {
   const kind = forced ?? resolveEdgeKind(wire.from, target);
   cancelPort();
   if (!kind) return;
-  if (kind === "content") {
-    if (canvasItems.value.length) pendingDraft = true;
-    await commitWorkflow(current => ({ ...current, mediaLinks: [...(current.mediaLinks ?? []), { from: wire.from, to: target }] }));
-    return;
+  const source = workflowNodeForCard(wire.from), destination = workflowNodeForCard(target);
+  const speech = isSpeechStep(destination);
+  if (speech && kind !== "step" && (destination?.inputs?.length || contentRefs.value.get(target)?.length)) {
+    throw new Error("音频工作流只接受一路配音稿，请先移除已有附件。");
   }
-  if (kind === "input") {
-    const keys = workflowArtifactKeys(flowNodesById.value.get(wire.from), nodeArtifactsFor(wire.from));
-    if (!keys.length) return;
-    selectNodeForPanel(target);
-    const input = { from: wire.from, to: target, keys };
-    if (keys.length === 1) await linkWorkflowInput(input, keys[0]!);
-    else pendingInput.value = input;
-    return;
+  if (kind === "input" || speech && kind === "content") {
+    const from = source?.id ?? wire.from;
+    const artifacts = nodeArtifactsFor(from);
+    const keys = workflowArtifactKeys(source, artifacts).filter(key => {
+      if (!speech) return true;
+      const path = workflowArtifactPath(source, key) ?? artifacts.find(row => row.key === key)?.path;
+      return path && /\.(?:json|txt)$/i.test(path);
+    });
+    if (keys.length) {
+      selectNodeForPanel(target);
+      const input = { from, to: destination?.id ?? target, keys, allowText: kind === "content" };
+      if (keys.length === 1 && !input.allowText) await linkWorkflowInput(input, keys[0]!);
+      else pendingInput.value = input;
+      return;
+    }
+    if (kind === "input") {
+      if (speech) throw new Error("请连接配音稿的 TXT 或 JSON 文件。");
+      return;
+    }
   }
+  if (kind === "content") return linkContent(wire.from, target);
   const definition = workspaceDefinition.value;
   if (!definition) return;
   await commitWorkflow(current => {
@@ -2823,14 +2942,25 @@ async function connectPort(target: string, forced?: PortKind) {
     return { ...current, graph: { ...current.graph, edges: [...current.graph.edges, edge] } };
   });
 }
-async function confirmPendingInput(key: string) {
+async function linkContent(from: string, to: string) {
+  if (canvasItems.value.length) pendingDraft = true;
+  await commitWorkflow(current => ({ ...current, mediaLinks: [...(current.mediaLinks ?? []), { from, to }] }));
+  pendingInput.value = undefined;
+}
+async function confirmPendingInput(key?: string) {
   const input = pendingInput.value;
-  if (input) await linkWorkflowInput(input, key);
+  if (!input) return;
+  if (key !== undefined) await linkWorkflowInput(input, key);
+  else if (input.allowText) await linkContent(input.from, displayIdByNode.value.get(input.to) ?? input.to);
 }
 async function linkWorkflowInput(input: { from: string; to: string }, artifactKey: string) {
   const definition = workspaceDefinition.value;
   if (!definition) return;
   const artifacts = nodeArtifactsFor(input.from);
+  const speech = speechStepsById.value.get(input.to);
+  if (speech && canvasItems.value.find(item => item.id === speech.config.legacyCardId)?.text.trim()) {
+    throw new Error("使用上游配音稿文件时，请先清空音频卡中的合成文字。");
+  }
   await commitWorkflow(current => ({ ...current, graph: connectWorkflowInput(current.graph, definition, input.from, input.to, artifactKey, artifacts) }));
   pendingInput.value = undefined;
 }
@@ -3612,7 +3742,7 @@ function runCanvasSelection(groupId?: string) {
   const nodes = workspaceGraph.value?.graph.nodes ?? [];
   const nodeIds = scopedRunNodeIds(nodes, ids);
   if (!nodeIds.length) {
-    showCanvasRunError("所选范围没有可运行节点。图片或视频生成卡可先加入工作流。");
+    showCanvasRunError("所选范围没有可运行节点。图片、视频或音频生成卡可先加入工作流。");
     return;
   }
   initialRunNodeIds.value = nodeIds;
@@ -3744,7 +3874,7 @@ function scheduleMediaDraft() {
   clearTimeout(draftSaveTimer);
   draftSaveTimer = setTimeout(saveCanvasDraft, 350);
 }
-watch(() => [captureDraft(), canvasItems.value, canvasItems.value.map(item => canvas.positions.value[item.id]), activeVideoId.value, storedMediaSelection.value, serviceDeviceId.value, canvas.changingLayout.value], scheduleMediaDraft, { deep: true, flush: "post" });
+watch(() => [activeVideoId.value ? captureDraft() : null, canvasItems.value, canvasItems.value.map(item => canvas.positions.value[item.id]), activeVideoId.value, storedMediaSelection.value, serviceDeviceId.value, canvas.changingLayout.value], scheduleMediaDraft, { deep: true, flush: "post" });
 watch(projectTitle, title => {
   if (title !== workspaceGraph.value?.name) scheduleMediaDraft();
 }, { flush: "post" });
@@ -3855,7 +3985,8 @@ let connectedDeviceId: string | undefined;
 function connectModelService() {
   if (connectedDeviceId === serviceDeviceId.value) {
     if (statusError.value) void refresh();
-    if (canvasItems.value.some(item => item.kind === "audio" && item.id === selectedCanvasId.value)) void loadAudioModels();
+    const selectedAudio = canvasItems.value.find(item => item.kind === "audio" && item.id === selectedCanvasId.value);
+    if (selectedAudio) void loadAudioModels(selectedAudio);
     return;
   }
   connectedDeviceId = serviceDeviceId.value;
@@ -3886,7 +4017,8 @@ function connectModelService() {
   audioCatalogAt = 0;
   audioModels.value = []; audioCatalogError.value = "";
   void refresh();
-  if (canvasItems.value.some(item => item.kind === "audio" && item.id === selectedCanvasId.value)) void loadAudioModels();
+  const selectedAudio = canvasItems.value.find(item => item.kind === "audio" && item.id === selectedCanvasId.value);
+  if (selectedAudio) void loadAudioModels(selectedAudio);
 }
 watch(() => canvasItems.value.some(item => item.kind === "image" && hasCliImageModel(item)), hasSelection => {
   if (hasSelection) void loadCliImageModels();
@@ -3950,6 +4082,7 @@ watch([projectId, mediaCanvasId], () => {
   activityRead?.abort();
   activityRead = undefined;
   activityQueued = false;
+  speechActivity.value = undefined;
   canvasArtifacts.value = {};
   failedArtifactPreviews.value = new Set();
   canvasCliResultRefs.value = {};
@@ -4226,6 +4359,11 @@ onBeforeUnmount(() => { disposed = true; nodeHistoryRead?.abort(); mediaService.
           <div v-else-if="item.kind==='text'" class="canvas-text-card" tabindex="0" @dblclick.stop="editMediaText(item)" @keydown.enter.self.prevent="editMediaText(item)"><p class="node-text-preview">{{ mediaPrompt(item.id, item.text) || '双击编辑文本' }}</p></div>
           <div v-else class="canvas-media-card" tabindex="0" @dblclick.stop="pickCanvasAsset(item)" @keydown.enter.self.prevent="pickCanvasAsset(item)">
             <img v-if="item.kind==='image' && imageSource(item)" draggable="false" :src="imageSource(item)" :alt="item.title" />
+            <div v-else-if="item.kind==='audio' && mediaStep(item)" class="canvas-card-empty" @dblclick.stop="openMediaPanel(item)">
+              <WorkbenchRunningWater v-if="nodeProcessing(mediaStep(item)!.id)" />
+              <span role="status">本机配音 · {{ nodeRunBadges[mediaStep(item)!.id]?.description || '已加入工作流' }}</span>
+              <audio v-if="audioSource(item)" :key="audioSource(item)" :src="audioSource(item)" controls preload="metadata" :aria-label="`试听${item.title}`" @pointerdown.stop @dblclick.stop @error="showCanvasRunError('无法读取这次运行的音频，请查看运行记录。')" />
+            </div>
             <div v-else-if="item.kind==='audio' && audioSource(item)" class="canvas-card-empty"><v-icon icon="mdi-music-note-outline" size="32" /><audio :src="audioSource(item)" controls preload="metadata" :aria-label="`播放${item.title}`" @pointerdown.stop /></div>
             <div v-else class="canvas-card-empty"><v-icon :icon="item.kind==='image' ? 'mdi-image-outline' : 'mdi-music-note-outline'" size="32" /><span>双击上传{{ item.kind==='audio' ? '音频' : '图片' }}</span></div>
           </div>
@@ -4264,22 +4402,53 @@ onBeforeUnmount(() => { disposed = true; nodeHistoryRead?.abort(); mediaService.
             </template>
             <template v-if="item.kind==='audio'">
 
-              <div v-if="item.audioMode!=='reference'" class="audio-text-tools"><v-menu v-for="group in audioInsertGroups" :key="group.id" :model-value="openPopover===`audio-${group.id}-${item.id}`" @update:model-value="updatePopover(`audio-${group.id}-${item.id}`,$event)" location="bottom start" offset="6"><template #activator="{props}"><button v-bind="props" class="media-picker audio-text-picker" :aria-label="group.label" :disabled="item.audioBusy">{{ group.label }}<v-icon icon="mdi-chevron-down" size="14" /></button></template><div class="media-model-menu audio-insert-menu" role="menu" :aria-label="`${group.label}选项`"><button v-for="option in group.items" :key="option.label" role="menuitem" @click="insertAudioText(item,option.text)"><span><strong>{{ option.label }}</strong><small>{{ option.detail }}</small></span></button></div></v-menu></div>
-              <AudioPromptEditor v-if="item.audioMode!=='reference'" :ref="el=>{if(el)audioEditors.set(item.id,el as InstanceType<typeof AudioPromptEditor>);else audioEditors.delete(item.id);}" v-model="item.text" :label="`${item.title}合成文字`" :disabled="item.audioBusy" />
-
-              <div class="image-generation-controls audio-toolbar panel-toolbar"><v-menu :model-value="openPopover===`audio-mode-${item.id}`" @update:model-value="updatePopover(`audio-mode-${item.id}`,$event)" location="top start" offset="8"><template #activator="{props}"><button v-bind="props" class="media-picker" aria-label="音频功能" :disabled="item.audioBusy"><v-icon icon="mdi-music-note-outline" size="15" />{{ item.audioMode==='reference' ? '音频参考' : '音频生成' }}<v-icon icon="mdi-chevron-down" size="16" /></button></template><div class="media-model-menu" role="menu" aria-label="音频功能选项"><button role="menuitemradio" :aria-checked="item.audioMode!=='reference'" @click="item.audioMode='generate'"><span><strong>音频生成</strong><small>将文字合成为语音</small></span></button><button role="menuitemradio" :aria-checked="item.audioMode==='reference'" @click="item.audioMode='reference'"><span><strong>音频参考</strong><small>上传、试听并用于视频生成</small></span></button></div></v-menu>
+              <div v-if="openSpeechStep && pendingInput?.to === openSpeechStep.id" class="canvas-reference-chips" role="group" aria-label="选择配音稿">
+                <button v-if="pendingInput.allowText" type="button" @click="action(() => confirmPendingInput())">使用文本正文</button>
+                <button v-for="key in pendingInput.keys" :key="key" type="button" @click="action(() => confirmPendingInput(key))">{{ key }}</button>
+                <button type="button" @click="pendingInput = undefined">取消</button>
+              </div>
+              <template v-if="openSpeechStep && speechInputs.length">
+                <CanvasAttachments :items="speechInputs" :disabled="busy" @remove="key => action(() => removeSpeechInput(key))" />
+                <p class="panel-feedback">配音稿来自 {{ speechInputs[0]?.name }}。移除附件后可直接输入台词。</p>
+              </template>
+              <template v-else-if="item.audioMode !== 'reference'">
+              <div class="audio-text-tools"><v-menu v-for="group in audioInsertGroups" :key="group.id" :model-value="openPopover===`audio-${group.id}-${item.id}`" @update:model-value="updatePopover(`audio-${group.id}-${item.id}`,$event)" location="bottom start" offset="6"><template #activator="{props}"><button v-bind="props" class="media-picker audio-text-picker" :aria-label="group.label" :disabled="item.audioBusy">{{ group.label }}<v-icon icon="mdi-chevron-down" size="14" /></button></template><div class="media-model-menu audio-insert-menu" role="menu" :aria-label="`${group.label}选项`"><button v-for="option in group.items" :key="option.label" role="menuitem" @click="insertAudioText(item,option.text)"><span><strong>{{ option.label }}</strong><small>{{ option.detail }}</small></span></button></div></v-menu></div>
+              <AudioPromptEditor :ref="el=>{if(el)audioEditors.set(item.id,el as InstanceType<typeof AudioPromptEditor>);else audioEditors.delete(item.id);}" v-model="item.text" :label="`${item.title}合成文字`" :disabled="item.audioBusy" />
+              </template>
+              <div class="image-generation-controls audio-toolbar panel-toolbar"><v-menu v-if="!openSpeechStep" :model-value="openPopover===`audio-mode-${item.id}`" @update:model-value="updatePopover(`audio-mode-${item.id}`,$event)" location="top start" offset="8"><template #activator="{props}"><button v-bind="props" class="media-picker" aria-label="音频功能" :disabled="item.audioBusy"><v-icon icon="mdi-music-note-outline" size="15" />{{ item.audioMode==='reference' ? '音频参考' : '音频生成' }}<v-icon icon="mdi-chevron-down" size="16" /></button></template><div class="media-model-menu" role="menu" aria-label="音频功能选项"><button role="menuitemradio" :aria-checked="item.audioMode!=='reference'" @click="item.audioMode='generate'"><span><strong>音频生成</strong><small>将文字合成为语音</small></span></button><button role="menuitemradio" :aria-checked="item.audioMode==='reference'" @click="item.audioMode='reference'"><span><strong>音频参考</strong><small>上传、试听并用于视频生成</small></span></button></div></v-menu>
                 <ComputerModelPicker v-if="item.audioMode !== 'reference'" compact label="选择音频模型"
                   :open="openPopover===`audio-model-${item.id}`" @update:open="updatePopover(`audio-model-${item.id}`,$event)"
-                  :device-id="serviceDeviceId" :computers="computers" :model-id="selectedAudioModel(item)?.id"
-                  :model-label="selectedAudioModel(item)?.name" :disabled="serviceBusy"
+                  :device-id="audioDevice(item)" :computers="openSpeechStep ? localSpeechComputer : computers" :model-id="selectedAudioModel(item)?.id"
+                  :model-label="selectedAudioModel(item)?.name || item.audioModel" :disabled="serviceBusy"
                   :load-models="(device, signal) => loadModelOptions('audio', device, signal)"
                   :choose="(device, id) => chooseMediaModel(item, device, id)" />
-                <button v-if="item.audioMode!=='reference' && !selectedAudioModel(item)?.apiServiceId" class="media-picker" :class="{active:item.audioSettingsOpen}" aria-label="音频参数设置" :aria-expanded="!!item.audioSettingsOpen" :aria-controls="`audio-settings-${item.id}`" @click="item.audioSettingsOpen=!item.audioSettingsOpen;openPopover='';if(item.audioSettingsOpen)loadAudioModels()">参数设置<v-icon :icon="item.audioSettingsOpen ? 'mdi-chevron-up' : 'mdi-chevron-down'" size="16" /></button>
+                <button v-if="item.audioMode!=='reference' && !selectedAudioModel(item)?.apiServiceId" class="media-picker" :class="{active:item.audioSettingsOpen}" aria-label="音频参数设置" :aria-expanded="!!item.audioSettingsOpen" :aria-controls="`audio-settings-${item.id}`" @click="item.audioSettingsOpen=!item.audioSettingsOpen;openPopover='';if(item.audioSettingsOpen)loadAudioModels(item)">参数设置<v-icon :icon="item.audioSettingsOpen ? 'mdi-chevron-up' : 'mdi-chevron-down'" size="16" /></button>
                 <a v-if="audioSource(item)" class="media-picker" :href="audioSource(item)" :download="`${item.title}.wav`" aria-label="下载音频"><v-icon icon="mdi-download" size="16" /></a>
-                <button v-if="audioSource(item)" type="button" class="media-picker" :disabled="!activeVideo || busy || uploading || item.audioBusy" @click="action(()=>useAudioReference(item))">用作视频参考</button>
-                <v-btn v-if="item.audioMode!=='reference'" class="generate-button panel-send" variant="flat" size="small" icon="mdi-send-variant-outline" aria-label="生成音频" :loading="item.audioBusy" :disabled="item.audioBusy || !mediaPrompt(item.id, item.text).trim() || !audioModels.some(row=>row.available && row.id===(item.audioModel || audioModels.find(row=>row.available)?.id))" @click="generateAudioCard(item)" />
+                <template v-if="openSpeechStep && workspaceGraph">
+                  <button type="button" class="workflow-action" aria-label="解除工作流" title="解除工作流" :disabled="busy || nodeProcessing(openSpeechStep.id)" @click="action(() => commitWorkflow(current => detachSpeechStep(current, item.id)))">
+                    <v-icon icon="mdi-link-variant-off" size="16" /><span>解除工作流</span>
+                  </button>
+                  <WorkbenchRunPanel :key="`${projectId}:${mediaCanvasId}:${openSpeechStep.id}`" run-label="运行节点"
+                    :project-id="projectId" :canvas-id="mediaCanvasId" :node-id="openSpeechStep.id" :upstream-mode="upstreamMode(openSpeechStep.id)"
+                    :revision="workspaceGraph.revision" :dirty="busy" :save-before-run="prepareNodeRun" :can-run="!busy && speechSupported && openSpeechStep.enabled !== false && !nodeProcessing(openSpeechStep.id)"
+                    :states="workspaceDefinition?.nodeStates" :run-states="workspaceDefinition?.runStates"
+                    @run-selected="focusedRunId = $event" @run-activity="applyPanelRunActivity" @run-error="showCanvasRunError" @prerequisites-rerun="id => rememberUpstreamReset(id, false)" />
+                </template>
+                <template v-else>
+                  <button v-if="audioSource(item)" type="button" class="media-picker" :disabled="!activeVideo || busy || uploading || item.audioBusy" @click="action(()=>useAudioReference(item))">用作视频参考</button>
+                  <button v-if="item.audioMode !== 'reference' && !item.asset && speechSupported" type="button" class="workflow-action" aria-label="加入工作流" title="加入工作流" :disabled="busy || uploading || item.audioBusy" @click="action(() => configureMediaStep(item))">
+                    <v-icon icon="mdi-source-branch" size="16" /><span>加入工作流</span>
+                  </button>
+                  <v-btn v-if="item.audioMode!=='reference'" class="generate-button panel-send" variant="flat" size="small" icon="mdi-send-variant-outline" aria-label="生成音频" :loading="item.audioBusy" :disabled="busy || item.audioBusy || !mediaPrompt(item.id, item.text).trim() || !selectedAudioModel(item)?.available" @click="generateAudioCard(item)" />
+                </template>
               </div>
-              <TtsModelParameters v-if="item.audioSettingsOpen && item.audioMode!=='reference' && !selectedAudioModel(item)?.apiServiceId" :id="`audio-settings-${item.id}`" class="audio-settings-panel" :model="selectedAudioModel(item)" :model-value="audioParameterValues(item)" @update:model-value="item.audioParameters=$event" :disabled="item.audioBusy" />
+              <template v-if="item.audioSettingsOpen && item.audioMode!=='reference' && !selectedAudioModel(item)?.apiServiceId">
+                <p v-if="openSpeechStep && !selectedAudioModel(item)" class="panel-feedback" role="status">{{ audioCatalogError ? '未能读取已绑定的本机模型。' : '正在读取本机模型…' }}</p>
+                <template v-else>
+                  <p v-if="openSpeechStep && item.audioParameters?.voice && item.audioParameters.voice !== 'default'" class="panel-feedback">绑定声线：{{ item.audioParameters.voice }} · 角色预设优先于卡片参数</p>
+                  <TtsModelParameters :id="`audio-settings-${item.id}`" class="audio-settings-panel" :model="selectedAudioModel(item)" :model-value="audioParameterValues(item)" @update:model-value="updateAudioParameters(item, $event)" :disabled="item.audioBusy" />
+                </template>
+              </template>
               <div class="panel-feedback" role="status">
                 <p v-if="item.audioError || (item.audioMode !== 'reference' && audioCatalogError)">{{ item.audioError || audioCatalogError }}</p>
                 <p v-else-if="item.audioMode !== 'reference' && selectedAudioModel(item) && !selectedAudioModel(item)?.available">所选模型尚未就绪，可先配置参数。</p>
@@ -4328,7 +4497,7 @@ onBeforeUnmount(() => { disposed = true; nodeHistoryRead?.abort(); mediaService.
               :waits="itemWaits.get(node.id)" :retryable="canRetryInstance" :busy="retryingInstance" :labels="workspaceDefinition?.nodeStates"
               @retry="row => action(() => retryItem(row))" @recheck="action(() => editRepairDraft(node.id))"/>
             <button v-if="recheckNode === node.id" type="button" class="canvas-card-action" @pointerdown.stop @click.stop="action(() => recheckRepairDraft(node.id))">重验草案</button>
-          <p v-else-if="producesWorkbenchText(node) && ((textPreviews[node.id] && !hasExplicitOutputSelection(node.id)) || !cardPreviews.has(node.id))" class="node-text-preview" :class="{muted:!nodeText(node).trim()}" :style="{ fontSize: `${textSize(node.id)}px` }">{{ nodeText(node) || (node.kind === 'web-search' ? node.config.query || '填写搜索词，或连接上游文本' : '双击编辑文本，或让 Agent 生成') }}</p>
+          <p v-else-if="producesWorkbenchText(node) && ((textPreviews[node.id] && !hasExplicitOutputSelection(node.id)) || !cardPreviews.has(node.id))" class="node-text-preview" :class="{muted:!nodeText(node).trim()}" :style="{ fontSize: `${textSize(node.id)}px` }">{{ nodeText(node) || emptyTextCard(node) }}</p>
             <p v-else-if="node.kind === 'resource' && !cardPreviews.has(node.id)" class="node-text-preview" :class="{muted:!node.config.paths?.length}">{{ node.config.paths?.join('\n') || '双击填写项目资源路径' }}</p>
             <template v-else>
               <template v-if="cardPreviews.get(node.id)">
@@ -4970,6 +5139,11 @@ summary { cursor:pointer; }
 .workspace-heading :deep(.v-btn) { font-size:12px; letter-spacing:0; }
 .canvas-parameters,.canvas-resources { position:absolute; z-index:9; top:14px; display:flex; flex-direction:column; width:392px; max-width:calc(50% - 20px); cursor:default; overflow:auto; overscroll-behavior:contain; }
 .canvas-parameters { left:16px; max-height:min(480px, max(110px, calc(50% - 68px))); }
+.canvas-parameters:has(.date-time-field) { max-height:min(480px, max(160px, 57%)); }
+@media (max-width: 720px) {
+  .canvas-parameters:has(.date-time-field) { max-width:calc(100% - 20px); z-index:10; }
+  .canvas-resources:focus-within { z-index:11; }
+}
 .canvas-resources { right:16px; max-height:min(60%, 480px); }
 .canvas-parameters:not(:has(.variable-toggle[aria-expanded="true"])),.canvas-resources:not(:has(.project-resources[open])) { width:148px; }
 .parameter-attachment-picker { display:grid; gap:10px; padding:12px 16px 14px; min-width:0; }

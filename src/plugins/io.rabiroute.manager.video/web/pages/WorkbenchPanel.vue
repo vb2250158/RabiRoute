@@ -12,7 +12,8 @@ import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
 import WorkbenchItemListSettings from "./WorkbenchItemListSettings.vue";
 import WorkbenchRunPanel from "./WorkbenchRunPanel.vue";
 import SettingsHelp from "../../../../../ribiwebgui/src/components/SettingsHelp.vue";
-import { collectsCommandArtifacts } from "../../workbenchGraph.mjs";
+import { collectsCommandArtifacts, splitDateTime } from "../../workbenchGraph.mjs";
+import WorkbenchDateTime from "./WorkbenchDateTime.vue";
 import WorkbenchMediaBindings from './WorkbenchMediaBindings.vue';
 import WorkbenchNodeFields from "./WorkbenchNodeFields.vue";
 import WorkbenchCanvasList from "./WorkbenchCanvasList.vue";
@@ -62,6 +63,7 @@ const variableTypes = [
   { title: "数字", value: "number", props: { prependIcon: "mdi-pound" }, initial: () => 0 },
   { title: "开关", value: "boolean", props: { prependIcon: "mdi-toggle-switch-outline" }, initial: () => false },
   { title: "日期", value: "date", props: { prependIcon: "mdi-calendar-outline" }, initial: () => new Date().toLocaleDateString("sv-SE") },
+  { title: "日期时间", value: "datetime", props: { prependIcon: "mdi-calendar-clock-outline" }, initial: () => "" },
 ] as const;
 const variableError=ref("");
 const variableList=computed<CanvasVariable[]>(()=>{
@@ -100,13 +102,31 @@ function renameVariable(row: CanvasVariable, event: Event) {
 function changeVariableType(row: CanvasVariable, type: VariableType) {
   const option = variableTypes.find(entry => entry.value === type);
   if (!option || type === row.type) return;
-  writeVariables(variableList.value.map(variable => variable === row ? { ...row, type, value: option.initial() } : variable));
+  const next: CanvasVariable = { ...row, type, value: option.initial() };
+  if (type === 'datetime') {
+    const parts = splitDateTime(row.value);
+    if (row.type === 'string' && row.value && !parts) {
+      variableError.value = `${row.name} 不是带时区的日期时间。请先清空或填入带时区的日期时间。`;
+      return;
+    }
+    next.utcOffset = parts?.offset ?? 'Z';
+    if (parts) next.value = row.value;
+    else if (row.type === 'date') next.value = `${row.value}T00:00:00Z`;
+  } else if (row.type === 'datetime') {
+    delete next.utcOffset;
+    if (type === 'string') next.value = row.value;
+    if (type === 'date' && row.value) next.value = String(row.value).slice(0, 10);
+  }
+  writeVariables(variableList.value.map(variable => variable === row ? next : variable));
+}
+function setVariableValue(row: CanvasVariable, value: CanvasVariable['value']) {
+  writeVariables(variableList.value.map(variable => variable === row ? { ...row, value } : variable));
 }
 function changeVariableValue(row: CanvasVariable, event: Event) {
   const input = event.target as HTMLInputElement;
   const value = row.type === "boolean" ? input.checked : row.type === "number" ? input.valueAsNumber : input.value;
   if ((typeof value === "number" && !Number.isFinite(value)) || (row.type === "date" && !value)) return;
-  writeVariables(variableList.value.map(variable => variable === row ? { ...row, value } : variable));
+  setVariableValue(row, value);
 }
 const positions = ref<Record<string, Point>>({});
 const base=computed(()=>`/api/workbench/v2/projects/${encodeURIComponent(props.projectId)}`);
@@ -830,6 +850,8 @@ onBeforeUnmount(()=>{
           </v-autocomplete>
           <input v-if="row.type === 'boolean'" class="variable-value" type="checkbox" :checked="row.value === true" :aria-label="`${row.name} 参数值`"
             @change="changeVariableValue(row, $event)" />
+          <WorkbenchDateTime v-else-if="row.type === 'datetime'" class="variable-value" :name="row.name"
+            :value="String(row.value)" :utc-offset="row.utcOffset" @change="setVariableValue(row, $event)" />
           <input v-else class="variable-value" :type="row.type === 'number' ? 'number' : row.type === 'date' ? 'date' : 'text'" :value="row.value"
             :step="row.type === 'number' ? 'any' : undefined" :aria-label="`${row.name} 参数值`" @input="changeVariableValue(row, $event)"
             @blur="($event.target as HTMLInputElement).value ||= String(row.value)" />
@@ -1087,7 +1109,13 @@ onBeforeUnmount(()=>{
 .variable-error { margin-top: 6px; color: var(--rr-error-text); font-size: 12px; }
 .variable-empty { margin-top: 8px; }
 .variable-rows { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
-.variable-rows { --variable-type-width: 96px; }
+.variable-rows { --variable-type-width: 98px; grid-template-columns: minmax(0, 1fr); }
+.variable-rows .variable-type :deep(.v-field__append-inner) { padding-inline-start: 0; }
+.variable-rows .variable-type :deep(.v-autocomplete__selection) { margin-inline-end: 0; }
+.variable-rows .variable-type :deep(.v-field__prepend-inner) { padding-inline-end: 3px; }
+.variable-rows li:has(.date-time-field) { grid-template-columns: minmax(0, 1fr) minmax(124px, .85fr) auto; row-gap: 4px; }
+.variable-rows .date-time-field { grid-column: 1 / -1; grid-row: 2; }
+.variable-rows li:has(.date-time-field) .drop-variable { grid-column: 3; grid-row: 1; }
 .variable-rows li { display: grid; grid-template-columns: minmax(0, 1fr) var(--variable-type-width) minmax(0, 1.15fr) auto; align-items: center; gap: 6px; }
 .variable-rows input { min-width: 0; padding: 5px 7px; font-size: 12px; }
 .variable-rows input[type=checkbox] { justify-self: start; margin-inline-start: 6px; }

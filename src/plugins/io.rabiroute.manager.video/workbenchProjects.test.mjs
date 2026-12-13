@@ -213,6 +213,23 @@ test("revision thumbnail serves only card geometry without loading the canvas bo
   assert.deepEqual(preview.thumbnail.nodes, [{ id: "one", x: 90, y: 150, width: 420, height: 140, enabled: true }]);
   assert.equal(Object.hasOwn(preview, "graph"), false);
 });
+test('datetime parameters retain wall time, offset, fractional precision and explicit empty defaults', async t => {
+  const { store, id, project } = await fixture(t);
+  const canvas = await store.readCanvas(id, project.defaultCanvasId);
+  const variables = ['', '2028-02-29T00:00:00+08:00', '2030-01-01T23:59:59.123456Z', '2025-11-02T01:30-04:00']
+    .map((value, index) => ({name: `at${index}`, type: 'datetime', utcOffset: '+08:00', value}));
+  await store.saveCanvas(id, canvas.id, {...canvas, variables});
+  const saved = await store.readCanvas(id, canvas.id);
+  assert.deepEqual(saved.variables, variables);
+  assert.equal(expandVariables('${at0}|${at1}|${at2}|${at3}', saved.variables), variables.map(v => v.value).join('|'));
+  const check = row => validateCanvas({...canvas, variables: [{name:'at', type:'datetime', ...row}]}, store.definition);
+  for (const value of ['2026-02-29T00:00:00Z', '2026-02-28', '2026-04-01T24:00:00Z', '2026-01-02T01:02:03',
+    '2026-04-01T00:01:60+08:00', '2026-04-01T00:00:00+08:60', '0000-01-01T00:00Z', null, 0]) {
+    assert.throws(() => check({value}), /at/);
+  }
+  assert.throws(() => check({value: '', utcOffset: '+25:00'}), /at/);
+  assert.doesNotThrow(() => check({value:'2028-02-29T04:05:06+05:45'}));
+});
 test("graph owner rejects cycles, unsupported ports, missing references and invalid variable values", async t => {
   const { store, id, project } = await fixture(t), canvas = await store.readCanvas(id, project.defaultCanvasId), definition = store.definition;
   const nodes = ["a", "b"].map(id => ({ id, kind: "command", config: {} }));

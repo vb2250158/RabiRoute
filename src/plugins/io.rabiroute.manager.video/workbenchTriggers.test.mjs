@@ -216,6 +216,20 @@ test("a durable run with the derived ID is not a receipt for a new trigger", asy
   assert.deepEqual(await f.owner.read(run.id), before);
 });
 
+test('datetime overrides preserve the offset in a run without changing the template or the authoritative date', async t => {
+  const f = await fixture(t);
+  const template = await f.saveNodes(f.templateId, [node('end')]);
+  const field = {name: 'startAt', type: 'datetime', utcOffset: '+08:00', value: ''};
+  await f.projects.saveCanvas(f.project.id, f.templateId, {...template, variables: [field]});
+  const body = {...f.newTrigger('end'), variables: {startAt: '2099-11-16T23:58:05+08:00'}};
+  const reply = await f.trigger(body);
+  await f.owner.flights.get(reply.run.id);
+  const expected = {name: 'date', type: 'date', value: date};
+  assert.deepEqual((await f.readTrigger(body)).run.snapshot.variables, [{...field, value: body.variables.startAt}, expected]);
+  assert.deepEqual((await f.readEdition()).variables, [field, expected]);
+  assert.deepEqual((await f.projects.readCanvas(f.project.id, f.templateId)).variables, [field]);
+});
+
 test("trigger overrides freeze into the run without changing template or edition defaults", async t => {
   const f = await fixture(t);
   const template = await f.saveNodes(f.templateId, [node("end")]);

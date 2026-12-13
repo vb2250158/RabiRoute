@@ -76,6 +76,9 @@
     },
     "generate": {
       "label": "生成", "icon": "mdi-creation", "group": "pipeline", "executable": true, "ports": { "in": ["control"], "out": ["control"] },
+      "executionModes": {
+        "speech": { "label": "音频生成", "description": "本机音频卡可加入工作流。将上游纯文本、停顿或分段 JSON 合成为音轨并交付实测分段时间轴；不播放。需绑定输出目录。", "configExample": {"mediaKind":"audio","command":{"model":"speech:tts:local-tts/onnx-vits","prompt":"","voice":"default","speed":1}}, "outputs": {"audio":".wav","timing":".json"} }
+      },
       "fields": [
         { "path": "command.model", "label": "模型" },
         { "path": "command.prompt", "label": "生成提示词", "type": "textarea" },
@@ -97,7 +100,7 @@
     }
   },
   "edgeConditions": ["success", "completed", "failure"],
-  "variableTypes": ["string", "number", "boolean", "date"],
+  "variableTypes": ["string", "number", "boolean", "date", "datetime"],
   "freshness": ["produced", "validated", "reused"],
   "templates": [],
   "runStates": {

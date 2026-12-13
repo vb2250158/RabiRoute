@@ -7,7 +7,10 @@ type WorkflowNode = {
 export const AGENT_REPLY_ARTIFACT_KEY: 'agent-final-reply';
 export const AGENT_REPLY_FILENAME: '最终回复.md';
 
+export function splitDateTime(value: unknown): { local: string; fraction: string; offset: string } | undefined;
 export function isCliNode(node?: WorkflowNode): boolean;
+export function isSpeechStep(node?: WorkflowNode): boolean;
+export function validateSpeechStep(node: WorkflowNode): void;
 export function projectResourceRefs(node?: WorkflowNode): { key: string; root: "workbenchProject"; path: string }[];
 export function collectsCommandArtifacts(node?: WorkflowNode): boolean;
 export function projectAttachmentType(path: string): { kind: "text" | "image" | "audio" | "video"; mime: string } | undefined;

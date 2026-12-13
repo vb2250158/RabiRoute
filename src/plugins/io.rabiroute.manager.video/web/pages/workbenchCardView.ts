@@ -2,6 +2,14 @@
 // and the two input sources can be reasoned about without a browser.
 import type { FlowNode } from "./workbenchEditor";
 
+/** The empty card describes its configured execution mode, never an invented result. */
+export function emptyTextCard(node: FlowNode): string {
+  if (node.kind === "web-search") return node.config.query || "填写搜索词，或连接上游文本";
+  if (node.config.apiModelId) return "文本 · API 模式";
+  if (node.config.cli) return "文本 · CLI 模式";
+  return node.config.agentBindingKey || node.config.target ? "文本 · Agent 会话" : "双击编辑文本";
+}
+
 export type ArtifactKind = "text" | "image" | "video" | "audio" | "other";
 
 const extensions: Record<string, ArtifactKind> = {

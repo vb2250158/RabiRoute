@@ -57,7 +57,7 @@ projects/<projectId>/
   .canvas-index/
 ```
 
-Each canvas has its own revision and CAS. Editing another canvas does not update the project revision. When workflow edits and media drafts contend for a revision, the page reads the latest version and retries safe saves in the background. Competing changes to a media draft stay visible locally with a save status next to the toolbar. A committed canvas stays saved if updating its derived summary or thumbnail fails. A pending marker lets the service read the committed version, and maintainers can rebuild the index.
+Each canvas has its own revision and CAS. Reopening a canvas with a media draft restores its saved viewport first. A save notification does not create a new revision for an unchanged media draft. If a real edit changes the revision during run submission, reload and review the changes. Editing another canvas does not update the project revision. When workflow edits and media drafts contend for a revision, the page reads the latest version and retries safe saves in the background. Competing changes to a media draft stay visible locally with a save status next to the toolbar. A committed canvas stays saved if updating its derived summary or thumbnail fails. A pending marker lets the service read the committed version, and maintainers can rebuild the index.
 
 You and an Agent can edit the same canvas at the same time. Each write through the same Manager sends a save event as soon as the canvas is committed. Other nodes and connections keep updating while you drag a node. Your drag and unfinished input stay local. Independent workflow edits merge. Different changes to the same field show a conflict and keep the local draft. Media drafts follow their existing save rules.
 
@@ -121,6 +121,12 @@ Legacy notes open as editable text nodes. Use Agent for rehearsals. Existing ass
 
 ## Editing and execution
 
+### Run an audio card as a workflow step
+
+On a canvas with a bound output directory, choose audio generation, a local model and a voice, then add the card to the workflow. Connect one text source or a single upstream TXT/JSON artifact. A file input cannot be mixed with card text. Reference cards stay manual. Workflow audio only loads local models. It does not start playback or switch to a remote computer or cloud fallback. Settings show the bound voice; the speech service applies the role preset during synthesis.
+
+Plain text accepts `<#0.5#>`, `<#1#>` and `<#2#>` pauses. For structured narration use `{"segments":[{"id":"a","text":"…","pauseAfterMs":150}]}` with unique IDs. Only `text` is spoken. The step publishes a mono 48 kHz WAV (`audio`) and a timeline in seconds (`timing`). `speechStart` through `speechEnd` measure the clip, not individual words; `end` includes the following pause. Connect just `timing` to a text step and pass `audio` separately to media commands. Reordering segments or changing pauses within the same output scope can reuse valid clips while rebuilding the timeline.
+
 Use control edges, variables and groups to organize the workflow. When a canvas contains media, the media editor shares its revision and stores its draft as a referenced material.
 
 Drag a card's bottom-right handle to resize its preview, or focus the handle and use the arrow keys. The canvas saves the size and updates its connections and minimap. Click an output icon at the lower right of a card to choose which file to preview and download. Double-click a text, resource, or CLI card to open the content window. Click a filename in the title bar to switch files. The window displays text and images and plays video and audio. CLI cards also have an execution result tab.
@@ -165,7 +171,9 @@ When you reopen the same Agent session, Workbench shows the chat history cached 
 
 In Task settings, open Inputs and outputs to choose whether to include the final reply. Auto is the default and saves the reply as a Markdown artifact when the turn produced no artifacts. Exclude keeps only the turn's artifacts. Include saves the reply alongside them. The reply remains in the conversation in all three modes.
 
-The Canvas Parameters panel floats in the upper-left corner. Expand it to add, remove, or edit text, number, toggle, and date parameters. Sub-canvas nodes can override these values. Structured fields such as command arguments still accept `${parameterName}`.
+The Canvas Parameters panel floats in the upper-left corner. Expand it to add, remove, or edit text, number, toggle, date, and date-time parameters. Sub-canvas nodes can override these values. Structured fields such as command arguments still accept `${parameterName}`.
+
+Date selects a calendar day. Date and time also lets you pick hours, minutes and seconds. Edits retain the displayed UTC offset instead of converting to the browser’s time zone. Run parameters only override the current run; clearing a date-time sends an empty string. The API accepts an empty `datetime` or an ISO timestamp with `Z` or an offset, such as `2026-01-02T17:30:15+08:00`. The optional `utcOffset` sets the offset for a blank picker; the fallback is UTC.
 
 In a text node, type `@` in the task prompt to search canvas parameters and attached files. Use the arrow keys to highlight a suggestion, then press Enter or Tab to select it. Selecting a canvas parameter also attaches it. A mention uses the value for the current run or the canvas default when there is no override. Use the **+** button above the prompt to add project files or multiple parameters. Adding parameters there converts matching `${parameterName}` placeholders to `@parameterName`.
 
@@ -201,7 +209,7 @@ Drag an output port to another node’s input to connect them; cycles and invali
 
 Requirements declare key, root, relative path, type=file, required, minCount and freshness. Only single-level filename wildcards are supported. Every required declaration must pass. Produced artifacts are compared with stable pre-execution hashes; old files, empty directories and missing required results fail. Identical rewrites need attempt-specific write evidence. Validation-only commands bind validated receipts to input hashes.
 
-Runs freeze graphs, variables, resolved templates, bindings and external input hashes. Resume creates a new run and rechecks configuration, inputs and artifact hashes. A changed predecessor invalidates affected descendants. Cancellation waits for confirmed process exit; an unconfirmed stop remains pending after three seconds. Recovery retains resource locks when original execution liveness is unknown.
+Runs freeze graphs, variables, resolved templates, bindings and external input hashes. Resume creates a new run and rechecks configuration, inputs and artifact hashes. A changed predecessor invalidates affected descendants. Unless a different range is specified, Resume keeps the original nodes and mandatory checks. For example, a run that stopped at rendering will not proceed to publication on resume. If an original node was deleted, review the selection. Run overrides do not change canvas defaults; check them again when reopening the panel. Cancellation waits for confirmed process exit; an unconfirmed stop remains pending after three seconds. Recovery retains resource locks when original execution liveness is unknown.
 
 Use `/api/workbench/v2/projects` for projects and canvases and `/api/workbench/v2/runs` for execution records. Agents discover `manager.workbench.*` operations and use the existing authenticated Manager connection. Legacy `/api/video/v2/...` and `manager.video.workbench.*` calls still use the same canvases and run records. Logs use incremental sequence cursors. An audio declaration with `previewExistingAudio` allows auditioning the file in the bound output directory when an earlier run has no verification record for it.
 

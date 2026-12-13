@@ -1,6 +1,6 @@
 // Persist only the references needed by this selection. Resolve selected producers
 // from their actual attempts when the dependent node becomes runnable.
-import { producesWorkbenchText, TEXT_LIMIT_CHARS, AGENT_REPLY_ARTIFACT_KEY, includesAgentReplyArtifact, projectResourceRefs, matchesCollectedArtifact } from "./workbenchGraph.mjs";
+import { isSpeechStep, producesWorkbenchText, TEXT_LIMIT_CHARS, AGENT_REPLY_ARTIFACT_KEY, includesAgentReplyArtifact, projectResourceRefs, matchesCollectedArtifact } from "./workbenchGraph.mjs";
 export async function prepareScopedInputs(owner, run, canvas, access, history = new Map()) {
   const selected = new Set(run.selected);
   const nodes = new Map(run.snapshot.graph.nodes.map(node => [node.id, node]));
@@ -67,7 +67,8 @@ export async function prepareScopedInputs(owner, run, canvas, access, history = 
     if (!sources.length && !externalArtifacts.length && !externalList) continue;
     scoped[target.id] = { sources, externalArtifacts, ...(externalList ? { externalList } : {}) };
     if (target.kind === 'generate' && !target.config.itemList && typeof target.config.command?.prompt === 'string') {
-      scoped[target.id].prompt = drafts.get(id)?.prompt ?? cards.get(id)?.text ?? target.config.command.prompt;
+      scoped[target.id].prompt = isSpeechStep(target) ? target.config.command.prompt
+        : drafts.get(id)?.prompt ?? cards.get(id)?.text ?? target.config.command.prompt;
     }
   }
   if (externalIds.size) {

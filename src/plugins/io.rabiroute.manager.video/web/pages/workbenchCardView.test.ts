@@ -1,9 +1,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { artifactBadge, artifactKind, cardBadges, mergedInputs, artifactKindIcons } from "./workbenchCardView";
+import { artifactBadge, artifactKind, cardBadges, mergedInputs, artifactKindIcons, emptyTextCard } from "./workbenchCardView";
 import type { FlowNode } from "./workbenchEditor";
 
 const node = (extra: Partial<FlowNode> = {}): FlowNode => ({ id: "n", kind: "command", config: {}, ...extra });
+
+test("empty text cards describe their actual mode without suggesting another executor", () => {
+  const text = (config: FlowNode['config']) => emptyTextCard(node({kind: 'agent', config: {textOutput:true, ...config}}));
+  assert.equal(text({apiModelId:'local-api'}), '文本 · API 模式');
+  assert.equal(text({cli:{provider:'local'}}), '文本 · CLI 模式');
+  assert.equal(text({agentBindingKey:'bound'}), '文本 · Agent 会话');
+  assert.equal(text({}), '双击编辑文本');
+  assert.equal(emptyTextCard(node({kind:'web-search',config:{query:'q'}})), 'q');
+});
 
 test("the artifact extension picks the same icon as the creation menu", () => {
   assert.equal(artifactKind("reports/warnings.md"), "text");

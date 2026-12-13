@@ -19,7 +19,7 @@ export type FlowGroup = { id:string; name?:string; nodeIds:string[]; kind?:strin
 export type FlowGraph = { nodes:FlowNode[]; edges:FlowEdge[]; groups:FlowGroup[] };
 export type MediaLink = { from: string; to: string; parameter?: string };
 export type WorkflowInputLink = MediaLink & { sourceTitle: string; artifactKeys: string[] };
-export type CanvasVariable = { name: string; type: "string" | "number" | "boolean" | "date"; value: string | number | boolean };
+export type CanvasVariable = { name: string; type: "string" | "number" | "boolean" | "date" | "datetime"; value: string | number | boolean; utcOffset?: string };
 export type WorkbenchCanvas = { mediaLinks?: MediaLink[]; outputs?: CanvasOutput[]; version:number; id:string; name:string; revision:number; workspaceBindingKey:string; variables:unknown[]; graph:FlowGraph; view?: { scale:number; x:number; y:number }; [key:string]:unknown };
 export type WorkbenchDefinition = { capabilities:Record<string,WorkbenchCapability>; edgeConditions:string[]; nodeStates:Record<string,{label:string; terminal?:boolean}>; runStates?:Record<string,{label:string}>; [key:string]:unknown };
 export function nodeConfigFields(definition: WorkbenchDefinition | undefined, kind: string): ConfigField[] {
@@ -244,7 +244,7 @@ export function groupBounds(group:FlowGroup,positions:Record<string,Point>) {
 export function mergePage<T extends {id:string}>(current:T[],incoming:T[],limit=LIST_LIMIT){const all=[...new Map([...current,...incoming].map(row=>[row.id,row])).values()];return {rows:all.slice(-limit),removed:Math.max(0,all.length-limit)};}
 export function visibleList(length:number,scrollTop:number,height:number,rowHeight=80){const offset=Math.max(0,Math.min(scrollTop,Math.max(0,length*rowHeight-height))),start=Math.max(0,Math.floor(offset/rowHeight)-3),end=Math.min(length,Math.ceil((offset+height)/rowHeight)+3);return {start,end,top:start*rowHeight,bottom:Math.max(0,(length-end)*rowHeight)};}
 export type ConfigField={path:string;label:string;type?:"number"|"boolean"|"lines"|"textarea"|"select";options?:string[]};
-export type WorkbenchCapability = { label:string; ports:{in:string[];out:string[]}; icon?:string; group?:string; executable?:boolean; fields?:ConfigField[] };
+export type WorkbenchCapability = { label:string; ports:{in:string[];out:string[]}; icon?:string; group?:string; executable?:boolean; fields?:ConfigField[]; executionModes?: Record<string, { label: string }> };
 const roots=["canvas","materials","output","runtime"];
 // 兜底字段表：节点定义里声明了 fields 就以定义为准，新增参数不必再改前端。
 export const configFields:Record<string,ConfigField[]>={

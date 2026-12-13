@@ -3,7 +3,7 @@ import rawFs from "node:fs/promises";
 import { randomUUID, createHash } from "node:crypto";
 import { checkedFs } from "./requestAccess.mjs";
 import { VideoError } from "./service.mjs";
-import { validateCanvas, cloneGraph, remapCanvasOutputs, relativeMaterialPath, externalDependencies, workbenchPreviewMime } from "./workbenchGraph.mjs";
+import { validateCanvas, cloneGraph, remapCanvasOutputs, relativeMaterialPath, externalDependencies, workbenchPreviewMime, isSpeechStep, producesWorkbenchText } from "./workbenchGraph.mjs";
 import { openMedia } from "./media.mjs";
 import { importWorkbench,exportLinear } from "./workbenchImport.mjs";
 import {projectRules} from "./contracts.mjs";
@@ -675,6 +675,9 @@ export class WorkbenchProjects {
   async readMediaEditor(projectId, canvasId, access, revision) {
     const canvas = await this.readCanvas(projectId, canvasId, access);
     if (revision !== undefined && revision !== canvas.revision) throw new VideoError("画布已更新，请重读后运行。", 409);
+    return this.projectMediaEditor(projectId, canvasId, canvas, access);
+  }
+  async projectMediaEditor(projectId, canvasId, canvas, access) {
     let value = canvas.mediaEditor ? await this.json(await this.material(projectId, canvasId, canvas.mediaEditor.path, access), access) : null;
     if (value) {
       const cards = new Map(canvas.graph.nodes.filter(node => node.config.legacyCardId).map(node => [node.config.legacyCardId, node]));
@@ -695,7 +698,14 @@ export class WorkbenchProjects {
       const videos = value.items.filter(item => item?.kind === "video");
       if (videos.length ? !videos.some(item => item.id === value.active) : value.active !== "") throw new VideoError("媒体草稿无效。");
       if(value.items.length>projectRules.maxItems||value.items.some(item=>!item||typeof item.id!=="string"||!projectRules.kinds.includes(item.kind))||new Set(value.items.map(item=>item.id)).size!==value.items.length)throw new VideoError("媒体卡片无效。");
-      if(typeof body.title==="string"&&body.title.trim())canvas.name=body.title.trim().slice(0,200);
+      const title = typeof body.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 200) : canvas.name;
+      // An older tab may echo the projection on every canvas-saved event. Compare
+      // under the original revision lock, before creating an immutable material.
+      if (canvas.mediaEditor && title === canvas.name) {
+        const current = await this.projectMediaEditor(projectId, canvasId, canvas, access);
+        if (sameCanvasValue(current.value, value)) return { revision: canvas.revision };
+      }
+      canvas.name = title;
       const previous = new Map(canvas.graph.nodes.filter(node => node.config.legacyCardId).map(node => [node.config.legacyCardId, node]));
       const other = canvas.graph.nodes.filter(node => !node.config.legacyCardId);
       const upgradedNotes = new Map(other.filter(node=>node.config.noteSourceId).map(node=>[node.config.noteSourceId,node]));
@@ -709,10 +719,25 @@ export class WorkbenchProjects {
       });
       const media = value.items.map(item => ({ ...(previous.get(item.id) || {}), id: previous.get(item.id)?.id || item.id, kind: previous.get(item.id)?.kind === "generate" ? "generate" : "asset", title: item.title || item.kind,
         config: { ...(previous.get(item.id)?.config || {}), mediaKind: item.kind, legacyCardId: item.id, assetId: item.asset?.id }, layout: value.positions?.[item.id] || { x: 0, y: 0 } }));
+      for (const [index, node] of media.entries()) {
+        const item = value.items[index];
+        if (isSpeechStep(previous.get(item.id)) && !isSpeechStep(node)) throw new VideoError('请先将音频移出工作流，再切换媒体类型。', 409);
+        if (!isSpeechStep(node)) continue;
+        const params = item.audioParameters ?? {};
+        if (item.audioMode === 'reference' || item.asset || (item.audioComputeDeviceId ?? value.modelComputeDeviceId ?? value.serviceDeviceId)) {
+          throw new VideoError('请先将音频移出工作流，再切换为参考或远程生成。', 409);
+        }
+        const emotion = params.emotion && params.emotion !== '无' ? `整段语音以${params.emotion}为整体情绪基调。` : '';
+        node.config.command = {
+          ...node.config.command, model: `speech:tts:${item.audioModel}`, prompt: item.text ?? '',
+          voice: params.voice?.trim() || item.audioVoice || 'default', speed: params.speed ?? item.audioSpeed ?? 1,
+          language: params.language || null, instructions: (emotion + (params.instructions || '')).slice(0, 2000) || null,
+        };
+      }
       canvas.graph.nodes = [...other, ...media];
       if (canvas.mediaLinks) {
         const ids = new Set(value.items.map(item => item.id));
-        for (const node of other) if (node.kind === "agent") ids.add(node.id);
+        for (const node of other) if (producesWorkbenchText(node) || node.kind === 'agent') ids.add(node.id);
         canvas.mediaLinks = canvas.mediaLinks.filter(link => ids.has(link.from) && ids.has(link.to));
       }
       // A media-only edit cannot silently remove workflow data dependencies.

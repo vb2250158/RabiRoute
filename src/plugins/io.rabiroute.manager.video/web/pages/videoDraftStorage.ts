@@ -92,6 +92,8 @@ function projectRetainedCards<T extends MediaDraft>(base: T | null, edited: T): 
 }
 
 export async function saveCanvasMediaDraft<T extends MediaDraft>(projectId: string, canvasId: string, base: DraftRecord<T>, value: T, title: string) {
+  // A canvas-saved event can replay the current media projection. It is not a new edit.
+  if (title === base.title && await sameDraftValue(base.value, value)) return { record: base, recovered: false };
   const edited = { ...base, value, title };
   return retryCanvasRevision(base, () => readDraft<T>(projectId, canvasId), async current => {
     if (current !== base) {

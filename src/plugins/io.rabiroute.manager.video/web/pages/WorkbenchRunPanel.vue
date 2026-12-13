@@ -8,6 +8,8 @@ import {readWorkbenchPreview, writeWorkbenchPreview} from "./workbenchReadPrevie
 import {graphDiff, runThreadBindings, verifyArtifactHashes} from "./workbenchRunRecord";
 import WorkbenchInstanceRows from "./WorkbenchInstanceRows.vue";
 import WorkbenchRunOutputs from "./WorkbenchRunOutputs.vue";
+import WorkbenchDateTime from "./WorkbenchDateTime.vue";
+import { splitDateTime } from "../../workbenchGraph.mjs";
 const props=defineProps<{projectId:string;canvasId:string;revision:number;dirty:boolean;variables?:CanvasVariable[];initialNodeIds?:string[];nodeId?:string;upstreamMode?:"reuse"|"auto"|"rerun";runLabel?:string;canRun?:boolean;hideRunButton?:boolean;saveBeforeRun?:()=>Promise<number>;saveResult?:(result:TextPreview,startedFrom:{text?:string}|undefined)=>Promise<void>;states?:Record<string,{label:string;terminal?:boolean}>;runStates?:Record<string,{label:string}>}>();
 const emit=defineEmits<{edition:[canvasId:string,runId:string];runSelected:[runId:string];focusNode:[nodeId:string];runActivity:[activity:WorkbenchRunActivity];runError:[message:string];prerequisitesRerun:[nodeId:string]}>();
 type Attempt={id:string;nodeId:string;title?:string;state:string;startedAt?:string;finishedAt?:string;reason?:string;outputText?:string;receipt?:{agentReply?:string};reusedFromAttemptId?:string;approval?:{required:boolean;requestedAt?:string};confirmation?:{mode?:string;identity:string;confirmedAt:string;basis?:unknown[]};artifacts?:{artifactId:string;key:string;bytes:number}[]};
@@ -486,6 +488,8 @@ onBeforeUnmount(()=>{disposed=true;epoch++;stopHistoryRead();actionEpoch++;contr
       <label v-for="row in variables" :key="row.name">
         <span>{{ row.name }}</span>
         <input v-if="row.type === 'boolean'" type="checkbox" :checked="variableValue(row) === true" @change="setVariable(row, $event)"/>
+        <WorkbenchDateTime v-else-if="row.type === 'datetime'" :name="row.name" :value="String(variableValue(row))"
+          :utc-offset="splitDateTime(row.value)?.offset ?? row.utcOffset" @change="variableDraft[row.name] = $event" />
         <textarea v-else-if="row.type === 'string'" rows="1" :value="variableInputValue(row)" @input="setVariable(row, $event)"/>
         <input v-else :type="row.type" :value="variableInputValue(row)"
           :step="row.type === 'number' ? 'any' : undefined" @input="setVariable(row, $event)"/>
@@ -563,6 +567,7 @@ onBeforeUnmount(()=>{disposed=true;epoch++;stopHistoryRead();actionEpoch++;contr
 </template>
 <style scoped>
 .run-variables { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr)); gap:12px; border:0; padding:0; margin:0 0 16px; min-inline-size:0; }
+.run-variables:has(.date-time-field) { grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr)); }
 .run-variables legend { color:var(--rr-text); font-size:14px; font-weight:600; margin-bottom:8px; }
 .run-variables label { display:flex; flex-direction:column; gap:5px; font-size:12px; min-width:0; color:var(--rr-text); overflow-wrap:anywhere; }
 .run-variables input:not([type="checkbox"]), .run-variables textarea { width:100%; min-width:0; padding:7px 10px; color:var(--rr-text); background:var(--rr-surface); border:1px solid var(--rr-border); border-radius:6px; font:inherit; }

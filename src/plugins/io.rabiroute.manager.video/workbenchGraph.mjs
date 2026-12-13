@@ -14,6 +14,32 @@ const cliProviderId = new RegExp(cliProviderIdPattern);
 export function isCliNode(node) {
   return Boolean(node?.kind === "command" || (node?.kind === "agent" && node.config?.cli && !node.config.manualContent));
 }
+export function isSpeechStep(node) {
+  return node?.kind === 'generate' && node.config?.mediaKind === 'audio';
+}
+
+// Only explicitly enabled native cards can run. A reference recording remains an asset.
+export function validateSpeechStep(node) {
+  const {command, jobId, deviceId, itemList, assetId} = node.config;
+  if (jobId || deviceId || itemList || assetId || !object(command) || typeof command.model !== 'string' ||
+      Object.keys(command).some(key => !['model','voice','speed','language','instructions','prompt','inputFormat'].includes(key)) ||
+      (command.inputFormat != null && !['segments','text'].includes(command.inputFormat)) ||
+      !/^speech:tts:local-tts\/[\w.-]{1,100}$/.test(command.model) || typeof command.prompt !== 'string' ||
+      typeof command.voice !== 'string' || !command.voice.trim() || command.voice.length > 200 || /[:/\\\x00-\x1f]/.test(command.voice) ||
+      !Number.isFinite(command.speed) || command.speed < .25 || command.speed > 4 ||
+      command.language != null && (typeof command.language !== 'string' || command.language.length > 32) ||
+      command.instructions != null && (typeof command.instructions !== 'string' || command.instructions.length > 2000))
+    fail('请为音频步骤选择本机语音模型、有效声线和语速。');
+  const files = node.requirements;
+  if (!Array.isArray(files) || files.length !== 2) fail('音频步骤需要声明音轨和时间轴。');
+  for (const [key, ext] of [['audio','.wav'], ['timing','.json']]) {
+    const file = files.find(row => row?.key === key);
+    if (!file || (file.root ?? 'output') !== 'output' || file.freshness !== 'produced' || file.required === false ||
+        (file.type ?? 'file') !== 'file' || !relativeMaterialPath(file.path).toLowerCase().endsWith(ext) || /[*?<>"|]/.test(file.path))
+      fail(`音频步骤的 ${key} 必须是输出目录内的 ${ext} 文件。`);
+  }
+}
+
 export function producesWorkbenchText(node) {
   return node?.kind === "web-search" || (node?.kind === "agent" && node.config?.textOutput === true);
 }
@@ -131,10 +157,13 @@ export function validateGraph(graph, definition) {
       if (commandArtifactDirectory !== undefined && commandArtifactDirectory !== "") relativeMaterialPath(commandArtifactDirectory);
       if (collectsCommandArtifacts(node) && commandArtifactRoot === "project" && !commandArtifactDirectory) fail("请选择项目中的产物子目录。");
     }
+    if (isSpeechStep(node)) validateSpeechStep(node);
     if (node.kind === "web-search" && (typeof node.config.query !== "string" || node.config.query.length > 2000))
       fail("搜索词须为最多 2,000 字符的文本。");
-    if (node.config.searchServiceId !== undefined &&
-      (node.kind !== "web-search" || typeof node.config.searchServiceId !== "string" || !/^[\w-]{1,128}$/.test(node.config.searchServiceId)))
+    // Search pools keep the model's version dots in their ID (e.g. codex-search-gpt-6.2-sol).
+    const { searchServiceId } = node.config;
+    if (searchServiceId !== undefined &&
+      (node.kind !== "web-search" || typeof searchServiceId !== "string" || searchServiceId.length > 128 || !/^[\w-]+(?:\.[\w-]+)*$/.test(searchServiceId)))
       fail("联网搜索的服务编号无效。");
     const list = node.config.itemList;
     if (list !== undefined) {
@@ -205,6 +234,8 @@ export function validateGraph(graph, definition) {
       relativeMaterialPath(requirement.path);
       if (requirement.minCount !== undefined && (!Number.isSafeInteger(requirement.minCount) || requirement.minCount < 1)) fail("产物最少数量无效。");
     }
+    if (isSpeechStep(node) && node.inputs?.length && (node.inputs.length !== 1 || !node.inputs[0]?.producerNodeId || node.config.command.prompt.trim()))
+      fail('音频步骤请使用单个上游文本文件，或改用卡片中的文字。');
     const parameters = new Set();
     for (const input of node.inputs || []) {
       if (!object(input)) fail("数据输入无效。");
@@ -319,6 +350,8 @@ function validateMediaLinks(value) {
     const mediaToText = object(link) && ["image","video","audio"].includes(cards.get(link.from)) && cards.get(link.to) === "text";
     if (!object(link) || (link.parameter === undefined && !mediaToText && cards.get(link.from) !== "text") || link.from === link.to || !cards.has(link.to)) fail("内容连线需要有效的素材来源和目标。");
     if (byCard.get(link.to)?.kind === "web-search" && cards.get(link.from) !== "text") fail("联网搜索只接受文本输入。");
+    if (isSpeechStep(byCard.get(link.to)) && (cards.get(link.from) !== 'text' || dependencies.get(link.to)?.size || byCard.get(link.to).inputs?.length))
+      fail('音频步骤只接受一路上游文本。');
     const inputs = dependencies.get(link.to);
     if (link.parameter === undefined && inputs.has(link.from)) fail("已经连接了这份内容。");
     inputs.add(link.from);
@@ -330,6 +363,18 @@ function validateMediaLinks(value) {
     for (const inputs of dependencies.values()) for (const id of ready) inputs.delete(id);
   }
 }
+function isCalendarDate(value) {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) &&
+    new Date(value).toISOString().slice(0, 10) === value;
+}
+const utcOffsetPattern = /^(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/;
+// The native picker edits wall time. Never convert a stored timestamp to the viewer's time zone.
+export function splitDateTime(value) {
+  if (typeof value !== 'string') return;
+  const parts = /^(\d{4}-\d{2}-\d{2})T((?:[01]\d|2[0-3]):[0-5]\d)(?::([0-5]\d)(\.\d{1,9})?)?(Z|[+-]\d\d:\d\d)$/.exec(value);
+  if (!parts || parts[1].startsWith('0000') || !isCalendarDate(parts[1]) || !utcOffsetPattern.test(parts[5])) return;
+  return { local: `${parts[1]}T${parts[2]}:${parts[3] ?? '00'}`, fraction: parts[4] ?? '', offset: parts[5] };
+}
 export function validateCanvas(value, definition) {
   if (!object(value) || value.version !== 2 || typeof value.name !== "string" || !value.name.trim() || value.name.length > 200) fail("画布名称或版本无效。");
   if (!Array.isArray(value.variables)) fail("画布变量无效。");
@@ -337,8 +382,11 @@ export function validateCanvas(value, definition) {
   for (const row of value.variables) {
     if (!object(row) || !canvasParameterNamePattern.test(row.name) || names.has(row.name) || !definition.variableTypes.includes(row.type)) fail("变量名称或类型无效。");
     names.add(row.name);
-    if (row.type === "date" ? typeof row.value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(row.value) || !Number.isFinite(Date.parse(row.value)) || new Date(row.value).toISOString().slice(0, 10) !== row.value
-      : typeof row.value !== row.type || row.type === "number" && !Number.isFinite(row.value)) fail(`变量 ${row.name} 的值无效。`);
+    if (row.type === 'datetime') {
+      if (row.utcOffset !== undefined && (typeof row.utcOffset !== 'string' || !utcOffsetPattern.test(row.utcOffset))) fail(`变量 ${row.name} 的时区偏移无效。`);
+      if (row.value !== '' && !splitDateTime(row.value)) fail(`变量 ${row.name} 需要带时区的日期时间，例如 2026-01-01T12:00:00+08:00，或留空。`);
+    } else if (row.type === 'date' ? !isCalendarDate(row.value)
+      : typeof row.value !== row.type || row.type === 'number' && !Number.isFinite(row.value)) fail(`变量 ${row.name} 的值无效。`);
   }
   const validated = validateGraph(value.graph, definition);
   if (value.outputs !== undefined) {

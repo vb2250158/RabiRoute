@@ -1,4 +1,5 @@
 import { prepareScopedInputs, resolveScopedContent } from "./workbenchScopedInputs.mjs";
+import { executeSpeechStep } from "./workbenchNativeSpeech.mjs";
 import { resolveAttachmentMentions } from "./workbenchAttachmentReferences.mjs";
 import fs from "node:fs/promises";
 import { prepareLinearRunEvidence } from "./workbenchRunEvidence.mjs";
@@ -13,7 +14,7 @@ import { isHostedVideo, hostedCommand } from "./hostedVideo.mjs";
 import { VideoError, isCliImageModel } from "./service.mjs";
 import { validateCanvas, validateHostedVideoNodes, relativeMaterialPath, projectResourceRefs, projectAttachmentType, expandVariables,resolveTemplates,resolveLinkedText, TEXT_LIMIT_CHARS, isCliNode, producesWorkbenchText,
   AGENT_REPLY_ARTIFACT_KEY, AGENT_REPLY_FILENAME, includesAgentReplyArtifact, supportsAgentReplyArtifact,
-  collectsCommandArtifacts, matchesCollectedArtifact, workbenchPreviewMime } from "./workbenchGraph.mjs";
+  collectsCommandArtifacts, matchesCollectedArtifact, workbenchPreviewMime, isSpeechStep, validateSpeechStep } from "./workbenchGraph.mjs";
 import { collectCommandFiles, fingerprint, fingerprintHandle, inspectRequirements, mergeCommandArtifacts, snapshotCommandFiles, validateArtifacts, ownedFile } from "./workbenchArtifacts.mjs";
 import definition from "./workbench-definition.json" with {type:"json"};
 import {openMedia} from "./media.mjs";
@@ -776,18 +777,21 @@ export class WorkbenchRuns {
       const selected = new Set(snapshot.graph.nodes.filter(node => !node.config.legacyCardId || node.kind === "generate").map(node => node.id));
       const previous = body.resumeRunId ? await this.read(body.resumeRunId) : undefined;
       if (body.resumeRunId && (!previous || previous.projectId !== projectId || previous.canvasId !== canvasId || !terminalRuns.has(previous.state))) throw new VideoError("原运行仍未结束或不属于此画布。", 409);
-      const nodeIds = body.nodeIds === undefined && previous?.scoped && !body.nodeId && !body.untilNodeId
-        ? previous.selected : body.nodeIds;
+      // Older receipts for 'until' and single-target reruns have scoped=false. A
+      // plain resume must not pick up later side effects or newly added nodes.
+      const inheritSelection = previous && body.nodeIds === undefined && !body.nodeId && !body.untilNodeId;
+      const nodeIds = inheritSelection ? previous.selected : body.nodeIds;
       const singleTarget = !body.mode && !body.untilNodeId && !previous
         ? body.nodeId ?? (body.upstreamMode !== undefined && Array.isArray(nodeIds) && nodeIds.length === 1 ? nodeIds[0] : undefined)
         : undefined;
       if (body.upstreamMode !== undefined && (!singleTarget || !["reuse", "auto", "rerun"].includes(body.upstreamMode)))
         throw new VideoError("前置复用方式仅适用于新建的单节点运行。", 400);
       const autoPrerequisites = singleTarget && body.upstreamMode === "auto";
-      const explicitSelection = nodeIds !== undefined;
       const targetOnly = Boolean(singleTarget && body.upstreamMode !== "rerun");
-      const scoped = explicitSelection || targetOnly;
-      if (explicitSelection) {
+      // Inheriting an execution boundary is not a new multi-selection. Preserve
+      // the original gate policy, including mandatory gates on completed edges.
+      const scoped = inheritSelection ? previous.scoped === true : nodeIds !== undefined || targetOnly;
+      if (inheritSelection || nodeIds !== undefined) {
         if (!Array.isArray(nodeIds) || !nodeIds.length || body.nodeId || body.untilNodeId || body.mode)
           throw new VideoError("请选择本次要运行的节点。", 400);
         for (const id of nodeIds) if (!selected.has(id)) throw new VideoError("选区含有无效的执行节点。", 400);
@@ -933,6 +937,14 @@ export class WorkbenchRuns {
           node.config.manualContent = true;
       }
       const modelServicesAllowed = access?.modelServicesAllowed === true || inheritedModelAccess;
+      const speechNodes = selectedNodes.filter(node => node.enabled !== false && isSpeechStep(node));
+      if (speechNodes.length) {
+        if (!modelServicesAllowed || access?.modelSharing || internal?.searchServiceIds)
+          throw new VideoError('工作流音频生成只对本机模型调用开放。', 403);
+        if (!binding.roots.output) throw new VideoError('音频步骤需要工作区输出目录。', 409);
+        if (!this.runtime.workbenchSpeech) throw new VideoError('工作台未连接本机语音服务。', 503);
+        for (const node of speechNodes) validateSpeechStep(node);
+      }
       const hostedNodes = snapshot.graph.nodes.filter(node => selected.has(node.id) && node.enabled !== false && node.kind === "generate" && isHostedVideo(node.config.command?.model));
       for (const node of selectedNodes.filter(node => node.enabled !== false && node.config.itemList)) {
         const model = node.config.command.model;
@@ -992,7 +1004,7 @@ export class WorkbenchRuns {
           };
         }
       }
-      const useLiveContent = scoped || searchNodes.length > 0;
+      const useLiveContent = scoped || searchNodes.length > 0 || speechNodes.length > 0;
       if (!useLiveContent && agents.some(node => receivesContent.has(node.id))) {
         const { value } = await this.projects.readMediaEditor(projectId, canvasId, access, canvas.revision);
         const results = canvas.graph.nodes.filter(producesWorkbenchText)
@@ -1587,6 +1599,15 @@ export class WorkbenchRuns {
         else if (node.kind === "web-search") receipt = await this.webSearch(run, node, attempt);
         else if (node.kind === "agent" && node.config.cli) receipt = await this.cliAgent(run, node, attempt);
         else if (node.kind === "agent" && node.config.apiModelId) receipt = await this.apiModelText(run, node, attempt);
+        else if (isSpeechStep(node)) {
+          const controller = new AbortController();
+          this.modelRequests.set(attempt.id, controller);
+          try {
+            if (run.cancelRequested || this.closing) controller.abort();
+            receipt = await executeSpeechStep(this.runtime, run, node, attempt, controller.signal,
+              artifact => this.artifactLocation(run, artifact));
+          } finally { this.modelRequests.delete(attempt.id); }
+        }
         else if (node.kind === "generate") {
           receipt = await this.executeGeneration(run, node, attempt);
           if (!receipt) continue;
@@ -2631,7 +2652,7 @@ export class WorkbenchRuns {
             stopped = true;
             attempt.completionConfirmed = true;
           }
-        } else if (node.kind === "generate") {
+        } else if (node.kind === "generate" && !isSpeechStep(node)) {
           const jobId = attempt.jobId ?? this.media.submissionReceipt?.(attempt.id)?.id;
           const job = this.media.jobs.get(jobId);
           stopped = Boolean(job && this.media.catalog?.states[job.status]?.terminal);
@@ -2642,7 +2663,7 @@ export class WorkbenchRuns {
         } else if (node.kind === "command" || node.kind === "agent" && node.config.cli && !node.config.manualContent) {
           stopped = await this.reconcileCancelledProcess(run, node, attempt);
         } else if (previousOwnerRetired && run.machineId === this.runtime.machineId
-          && (["asset", "resource", "web-search", "canvas"].includes(node.kind) || node.kind === "agent")) {
+          && (["asset", "resource", "web-search", "canvas"].includes(node.kind) || node.kind === "agent" || isSpeechStep(node))) {
           // These nodes cannot publish a Workbench result after their owner retires. A child has its own run and fence.
           stopped = true;
           attempt.cancellationEvidence = { kind: "workbench_owner_retired" };
@@ -2711,6 +2732,8 @@ export class WorkbenchRuns {
     const title = node.title || node.id;
     if (attempt.state !== "succeeded") return `✗ ${title} ${attempt.state}${attempt.reason ? `：${attempt.reason}` : ""}`;
     const names = (attempt.artifacts ?? []).map(artifact => artifact.path?.split("/").at(-1) || artifact.key).filter(Boolean);
+    if (isSpeechStep(node) && attempt.receipt?.segmentCount != null)
+      return `✓ ${title} ${attempt.receipt.durationSeconds} 秒，复用 ${attempt.receipt.cacheHits}/${attempt.receipt.segmentCount} 段 → ${names.join('、')}`;
     return names.length ? `✓ ${title} 生成完成 → ${names.join("、")}` : `✓ ${title} 完成`;
   }
   /** §6.2: the first line states the scope, before any node runs. */

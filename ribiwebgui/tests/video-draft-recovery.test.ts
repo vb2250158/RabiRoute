@@ -5,6 +5,20 @@ import { retryCanvasRevision, saveCanvasMediaDraft } from "../../src/plugins/io.
 const base = { revision: 3, title: "Canvas", value: { items: [{ id: "a", text: "before" }] } };
 const edited = { items: [{ id: "a", text: "local edit" }] };
 
+test("a media projection replay after a canvas event is not an edit, but a rename is", async t => {
+  const writes: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_url, init?: RequestInit) => {
+    writes.push(JSON.parse(String(init?.body)).title);
+    return Response.json({ revision: base.revision + writes.length });
+  });
+  const saved = await saveCanvasMediaDraft("project", "canvas", base, structuredClone(base.value), base.title);
+  assert.equal(saved.record.revision, base.revision);
+  assert.deepEqual(writes, []);
+  const renamed = await saveCanvasMediaDraft("project", "canvas", base, structuredClone(base.value), "Renamed");
+  assert.equal(renamed.record.revision, base.revision + 1);
+  assert.deepEqual(writes, ["Renamed"]);
+});
+
 test("a graph-only revision change retries media save against the current revision", async t => {
   const attempts: number[] = [];
   t.mock.method(globalThis, "fetch", async (_url, init?: RequestInit) => {
