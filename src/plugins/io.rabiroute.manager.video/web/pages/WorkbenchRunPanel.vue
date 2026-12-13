@@ -145,6 +145,7 @@ const editionRequest=ref<EditionRequest>();
 let after=0,events:EventSource|undefined,disposed=false,epoch=0,historyEpoch=0,actionEpoch=0;
 let refreshFlight:Promise<void>|undefined,refreshKey="",controller:AbortController|undefined;
 let refreshAgain = false;
+let pendingReceiptEventId: string | undefined;
 let historyFlight:{key:string;promise:Promise<void>}|undefined;
 const belongs=(result:Run)=>{if(result.projectId!==props.projectId||result.canvasId!==props.canvasId)throw new Error("运行不属于当前画布。");return result;};
 class ApiError extends Error { constructor(message:string,readonly status:number){super(message);} }
@@ -160,7 +161,14 @@ async function action(fn:()=>Promise<unknown>, notify=true) {
       error.value=cause instanceof Error?cause.message:String(cause);
       if(props.nodeId && notify) emit("runError", error.value);
     }
-  } finally { if(!disposed&&token===actionEpoch)busy.value=false; }
+  } finally {
+    if (!disposed && token === actionEpoch) {
+      busy.value = false;
+      const receiptEventId = pendingReceiptEventId;
+      pendingReceiptEventId = undefined;
+      if (receiptEventId && request.value?.id === receiptEventId) refreshInBackground();
+    }
+  }
 }
 function invalidate(){epoch++;controller?.abort();refreshAgain=false;refreshFlight=undefined;refreshKey="";logsLoading.value=false;}
 function clearLogs(){entries.value=[];after=0;logsAtEnd.value=false;}
@@ -354,7 +362,12 @@ onMounted(()=>{
     try {
       const payload = JSON.parse((event as MessageEvent).data);
       const value = payload.data?.instanceId ? payload.data : payload;
-      if (value.name === "workbench.changed" && value.data?.runId === (run.value?.id || (!busy.value ? request.value?.id : undefined))) refreshInBackground(true);
+      const changed = value.data;
+      if (value.name !== "workbench.changed" || changed?.projectId !== props.projectId || changed.canvasId !== props.canvasId) return;
+      const id = request.value?.id ?? run.value?.id;
+      if (!id || changed.runId !== id) return;
+      if (busy.value && request.value?.id === id) pendingReceiptEventId = id;
+      else refreshInBackground(true);
     } catch { error.value = "运行事件读取失败，请查询原运行。"; }
   });
   events.onopen = () => {

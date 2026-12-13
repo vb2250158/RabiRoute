@@ -18,6 +18,7 @@ const instances = [
 const responses: Record<string, unknown> = {
   "/api/video/v2/cli": { providers: [{ id: "codex", label: "Codex CLI", installUrl: "https://example.test", installed: true, ready: true, models: [{ id: "gpt-5", label: "GPT-5" }] }] },
   "/api/webgui-access": { data: { token: "fixture-token" } },
+  "/api/lan-agent/instances/other-pc/agents/codex-1/threads": { code: 0, result: { data: { threads: [] } } },
   "/api/lan-agent/instances": { code: 0, instances },
   "/api/device-agents": { code: 0, data: null },
   "/meta": { rabiLinkRelay: { deviceId: "this-device" } },
@@ -48,13 +49,28 @@ function fixture(t: TestContext, props: Record<string, unknown>) {
     module, exports: module.exports, structuredClone, URL, URLSearchParams, AbortController, AbortSignal, setTimeout, clearTimeout,
     require: (dependency: string) => dependency === "vue"
       ? { ...vue, onMounted() {}, onBeforeUnmount: (fn: () => void) => cleanup.push(fn) }
-      : dependency.includes("workbenchAgentCatalog") ? catalog : require(dependency),
+      : dependency.includes("workbenchAgentCatalog") ? catalog
+      : dependency.endsWith(".vue") ? { default: { name: dependency.split("/").at(-1) } } : require(dependency),
   });
   const scope = vue.effectScope();
   const reactiveProps = vue.reactive(props);
   const model = scope.run(() => module.exports.default.setup(reactiveProps, { expose() {}, emit(name: string, value: unknown) { emitted.push({ name, value }); } }));
+  const templateModule = { exports: {} as any };
+  vm.runInNewContext(transformSync(template.code, { format: "cjs" }).code, {
+    module: templateModule, exports: templateModule.exports,
+    require: () => ({ ...vue, resolveComponent: (name: string) => ({ name }) }),
+  });
+  const setup = vue.proxyRefs(model);
+  const menu = () => templateModule.exports.render({}, [], reactiveProps, setup, {}, {});
+  const nodes = (value: any): any[] => Array.isArray(value) ? value.flatMap(nodes)
+    : value && typeof value === "object" ? [value, ...(Array.isArray(value.children) ? nodes(value.children) : [])] : [];
+  function click(slot: "sources" | "choices", title: string) {
+    const item = nodes(menu().children[slot]()).find(node => node.props?.title === title);
+    assert.ok(item, `The ${slot} column contains ${title}`);
+    item.props.onClick();
+  }
   t.after(() => { cleanup.forEach(fn => fn()); scope.stop(); });
-  return { model, emitted, descriptor, props: reactiveProps, flush: () => vue.nextTick() };
+  return { model, emitted, menu, click, props: reactiveProps, flush: () => vue.nextTick(), open: () => menu().props["onUpdate:open"](true) };
 }
 
 test("CLI, this computer and other computers render as separate groups", async t => {
@@ -62,26 +78,31 @@ test("CLI, this computer and other computers render as separate groups", async t
   const f = fixture(t, {});
   const groups = plain(Array.from(f.model.groups.value, (group: any) => [group.label, group.entries.map((entry: any) => entry.label)]));
   assert.deepEqual(groups, [["本机 CLI", ["Codex CLI"]], ["本机已接入 Agent", ["DSH 主会话"]], ["其他电脑", ["Codex 会话"]]]);
-  assert.match(f.descriptor.template!.content, /<optgroup v-for="group in groups"/);
-  assert.match(f.descriptor.template!.content, /group\.label/);
+  assert.equal(typeof f.menu().children.sources, "function");
+  assert.equal(typeof f.menu().children.choices, "function");
+  const rows = f.menu().children.sources().flatMap((fragment: any) => fragment.children ?? []);
+  assert.ok(rows.length, "The menu renders its grouped sources");
 });
 
-test("choosing an installed CLI emits the CLI target and lists its models", async t => {
+test("browsing an installed CLI offers its models before committing the chosen target", async t => {
   await catalog.loadWorkbenchAgentCatalog(true);
   const f = fixture(t, {});
-  f.model.chooseEntry("cli:codex");
-  assert.deepEqual(plain(f.emitted.at(-1)?.value), { kind: "cli", provider: "codex" });
-  f.props.modelValue = { kind: "cli", provider: "codex" };
+  f.open();
+  f.click("sources", "Codex CLI");
   await f.flush();
-  assert.deepEqual(plain(Array.from(f.model.cliModels.value, (model: any) => model.id)), ["gpt-5"]);
-  f.model.chooseModel("gpt-5");
+  assert.equal(f.emitted.length, 0);
+  assert.deepEqual(plain(Array.from(f.model.models.value, (model: any) => model.id)), ["", "gpt-5"]);
+  f.click("choices", "GPT-5");
   assert.deepEqual(plain(f.emitted.at(-1)?.value), { kind: "cli", provider: "codex", model: "gpt-5" });
 });
 
 test("choosing a remote Agent binds its default session to the exact computer", async t => {
   await catalog.loadWorkbenchAgentCatalog(true);
   const f = fixture(t, {});
-  f.model.chooseEntry("session:device-2:other-pc:codex-1");
+  f.open();
+  f.click("sources", "Codex 会话");
+  assert.equal(f.emitted.length, 0);
+  f.click("choices", "默认会话");
   assert.deepEqual(plain(f.emitted.at(-1)?.value), {
     kind: "session", provider: "codex", threadId: "native-thread",
     instanceBinding: { instanceId: "other-pc", agentId: "codex-1", ownerDeviceId: "device-2" }, deviceName: "书房电脑", agentName: "Codex 会话",
@@ -91,30 +112,41 @@ test("choosing a remote Agent binds its default session to the exact computer", 
 test("an Agent without a default session waits for an explicit session choice", async t => {
   await catalog.loadWorkbenchAgentCatalog(true);
   const f = fixture(t, {});
-  f.model.chooseEntry("session:local:this-pc:dsh-1");
-  assert.equal(f.emitted.at(-1)?.value, undefined);
+  f.open();
+  f.click("sources", "DSH 主会话");
+  assert.equal(f.emitted.length, 0);
+  assert.deepEqual(plain(f.model.sessions.value), []);
 });
 
 test("a saved target missing from the catalogue stays visible instead of silently clearing", async t => {
   await catalog.loadWorkbenchAgentCatalog(true);
   const saved = { kind: "session" as const, provider: "dsh", threadId: "gone", agentName: "旧会话", instanceBinding: { instanceId: "old-pc", agentId: "dsh-9" } };
   const f = fixture(t, { modelValue: saved });
-  assert.equal(f.model.missingSelection.value, true);
-  assert.equal(f.model.missingLabel.value, "旧会话 · gone");
-  const content = f.descriptor.template!.content;
-  assert.match(content, /（未在目录中）/);
+  assert.equal(f.model.selected.value, undefined);
+  assert.equal(f.menu().props.title, "旧会话");
+  assert.equal(f.emitted.length, 0);
+  assert.deepEqual(plain(f.props.modelValue), saved);
 });
 
-test("an explicit session choice carries its workspace onto the node target", async t => {
+test("an explicit session choice shows its source workspace and keeps the project cwd default", async t => {
   await catalog.loadWorkbenchAgentCatalog(true);
   const saved = { kind: "session" as const, provider: "dsh", threadId: "t1", agentName: "DSH 主会话", instanceBinding: { instanceId: "this-pc", agentId: "dsh-1" } };
   const f = fixture(t, { modelValue: saved });
+  const requestsBefore = requests.length;
   await f.flush();
-  await f.model.readSessions();
-  f.model.chooseSession("t2");
+  assert.equal(requests.length, requestsBefore, "A closed chooser does not query native sessions");
+  f.open();
+  await f.flush();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(requests.slice(requestsBefore).filter(row => row.url === "/api/agent/threads").length, 1);
+  assert.equal(f.model.sessions.value.find((row: any) => row.id === "t2")?.workspace, "D:/work/two");
+  f.click("choices", "会话二");
   assert.deepEqual(plain(f.emitted.at(-1)?.value), {
     kind: "session", provider: "dsh", threadId: "t2",
-    instanceBinding: { instanceId: "this-pc", agentId: "dsh-1" }, cwd: "D:/work/two", agentName: "DSH 主会话",
+    instanceBinding: { instanceId: "this-pc", agentId: "dsh-1" }, agentName: "DSH 主会话",
   });
+  const chosen = plain(f.emitted.at(-1)?.value);
+  const { target } = catalog.applyAgentSelection({ target: { ...chosen, agentAdapter: "dsh", cwd: "D:/manual" } }, chosen);
+  assert.equal(target.cwd, "D:/manual", "Choosing the same target preserves an explicitly set cwd");
 });
 

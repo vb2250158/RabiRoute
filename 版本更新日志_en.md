@@ -8,6 +8,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.222 - 2026-12-13
 
+- Workbench (`io.rabiroute.manager.video` 0.2.220) resolves pending receipts by project, canvas and run ID. An event received during submission triggers a read of the original run once submission finishes. Events from other canvases do not trigger receipt reads.
 - The capability map links to the unified Android source directory.
 - Relay reuses compressed remote Web GUI assets and lets browsers validate existing copies. Protected assets still require authorization on each request.
 - iOS reads the original message receipt after the matching phone receives a status notification. The online client also checks pending receipts when using an older Relay or waiting for a task submitted before the upgrade.
