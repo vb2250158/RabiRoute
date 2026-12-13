@@ -6,6 +6,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## 0.15.233 - 2026-12-13
+
+- Align the Codex adapter contract check: role sections and message-endpoint settings no longer start an Agent scan, and entering Route settings uses the shared scan entry so message-only configuration does not rescan.
+
 ## 0.15.232 - 2026-12-13
 
 - Settings (`io.rabiroute.manager.core` 0.1.177) now uses a left-hand feature list with the matching panel on the right: desktop and appearance, selection and read-aloud, chat and input, storage and directories, LAN access, and timeouts. The desktop plugin (`io.rabiroute.manager.desktop` 0.1.11) moves its selection settings out of the desktop card into the dedicated category together with the read-aloud model. The style baseline registers the new Settings, selection reader and Agent directory components.
