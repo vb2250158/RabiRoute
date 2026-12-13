@@ -10,13 +10,14 @@ import { napcatLoginErrorMessage } from "../../src/plugins/io.rabiroute.endpoint
 
 async function settle() { await new Promise(resolve => setImmediate(resolve)); await vue.nextTick(); }
 
-function panel(loginRequested: boolean, read?: (init: RequestInit) => Promise<unknown>) {
+function panel(loginRequested: boolean, read?: (init: RequestInit) => Promise<unknown>,
+  options: { instances?: Array<Record<string, unknown>>; instanceId?: string } = {}) {
   const file = new URL("../../src/plugins/io.rabiroute.endpoint.napcat/web/messageEndpoints/NapcatEndpointCard.vue", import.meta.url);
   const code = transformSync(compileScript(parse(fs.readFileSync(file, "utf8")).descriptor,
     { id: "napcat-panel-test" }).content, { loader: "ts", format: "cjs" }).code;
   const store = vue.reactive({ loading: false, dirty: false,
     selectedGateway: { id: "fixture", enabled: true, messageAdapters: ["napcat"],
-      napcatInstances: [{ id: "account", enabled: true, botUserId: "10000" }] },
+      napcatInstances: options.instances ?? [{ id: "account", enabled: true, botUserId: "10000" }] },
     selectedRuntime: {} });
   const requests: string[] = [];
   const timers: number[] = [];
@@ -52,7 +53,8 @@ function panel(loginRequested: boolean, read?: (init: RequestInit) => Promise<un
     }
   });
   const scope = vue.effectScope();
-  const props = vue.reactive({ context: { routeId: "fixture", active: true, loginRequested } });
+  const props = vue.reactive({ context: { routeId: "fixture", active: true, loginRequested,
+    ...(options.instanceId ? { instanceId: options.instanceId } : {}) } });
   let model: any;
   try { model = scope.run(() => module.exports.default.setup(props, { expose() {} })); }
   catch (error) { scope.stop(); throw error; }
@@ -205,5 +207,41 @@ test("a new-device QR queries the original attempt only when requested and disca
     const count = actions.length;
     await f.model.checkNapcatNewDevice(instance);
     assert.equal(actions.length, count, "a submitted login with an uncertain result must not replay");
+  } finally { f.dispose(); }
+});
+
+test("connection settings list every bound account even when opened from one", async () => {
+  const instances = [
+    { id: "first", enabled: true, botUserId: "10000", gatewayPort: 8791, httpUrl: "http://127.0.0.1:3001" },
+    { id: "second", enabled: true, botUserId: "20000", gatewayPort: 8792, httpUrl: "http://127.0.0.1:3002" }
+  ];
+  // Opened from the second account: the dialog must still list its sibling, and
+  // mark the one the user came in from.
+  const f = panel(false, undefined, { instances, instanceId: "second" });
+  try {
+    await settle();
+    assert.deepEqual(f.model.napcatCardInstances().map((item: { id: string }) => item.id), ["first", "second"]);
+    assert.equal(f.model.napcatFocusedInstanceId(), "second");
+  } finally { f.dispose(); }
+});
+
+test("a guided sign-in narrows the card to the account being signed in", async () => {
+  const instances = [
+    { id: "first", enabled: true, botUserId: "10000", gatewayPort: 8791, httpUrl: "http://127.0.0.1:3001" },
+    { id: "second", enabled: true, botUserId: "20000", gatewayPort: 8792, httpUrl: "http://127.0.0.1:3002" }
+  ];
+  const f = panel(true, undefined, { instances, instanceId: "first" });
+  try {
+    await settle();
+    assert.deepEqual(f.model.napcatCardInstances().map((item: { id: string }) => item.id), ["first"]);
+  } finally { f.dispose(); }
+});
+
+test("a sign-in target that is not bound keeps every account visible", async () => {
+  const instances = [{ id: "only", enabled: true, botUserId: "10000", gatewayPort: 8791, httpUrl: "http://127.0.0.1:3001" }];
+  const f = panel(true, undefined, { instances, instanceId: "missing" });
+  try {
+    await settle();
+    assert.deepEqual(f.model.napcatCardInstances().map((item: { id: string }) => item.id), ["only"]);
   } finally { f.dispose(); }
 });

@@ -13,6 +13,10 @@ import { managerEventSource } from "../../../../../ribiwebgui/src/managerApi";
 import { previewAccessDenied } from "../../../../../ribiwebgui/src/readPreviewCache";
 import { napcatLoginErrorMessage } from "../napcatLoginPresentation";
 
+// Declared first so helpers above the template can read the caller's context
+// without depending on declaration order.
+const endpointProps = defineProps<{ context?: import("../../../../../ribiwebgui/src/messageEndpoints/messageEndpointCardContext").MessageEndpointCardContext }>();
+
 const store = useGatewayStore();
 
 const route = useRoute();
@@ -674,6 +678,26 @@ function napcatAccountRows(): NapCatAccountRow[] {
 
 function napcatAccountInstances(): NapCatInstance[] {
   return ensureNapcatInstances();
+}
+
+/**
+ * Instances this card lists.
+ *
+ * The connection settings dialog shows every account bound to the endpoint, so
+ * opening it from one account must not hide its siblings. Only a guided sign-in
+ * (`loginRequested`) narrows the card to the one account the user is signing in.
+ */
+function napcatCardInstances(): NapCatInstance[] {
+  const instances = napcatAccountInstances();
+  const focused = napcatFocusedInstanceId();
+  if (!focused || !loginRequested.value) return instances;
+  const narrowed = instances.filter(item => item.id === focused);
+  return narrowed.length > 0 ? narrowed : instances;
+}
+
+/** The account the caller navigated in from, if any. */
+function napcatFocusedInstanceId(): string {
+  return String(endpointProps.context?.instanceId || "");
 }
 
 const addingNapcatInstance = ref(false);
@@ -1673,7 +1697,6 @@ function napcatHealthPayload(instance?: NapCatInstance): Record<string, unknown>
   };
 }
 
-const endpointProps = defineProps<{ context?: import("../../../../../ribiwebgui/src/messageEndpoints/messageEndpointCardContext").MessageEndpointCardContext }>();
 const context = computed(() => endpointProps.context);
 const loginRequested = computed(() => context.value?.loginRequested === true);
 const panelActive = computed(() => context.value?.active !== false &&
@@ -1864,10 +1887,13 @@ watch([() => context.value?.routeId, () => gateway.value?.id, () => napcatAccoun
                       </div>
                       <div class="napcat-account-grid">
                         <div
-                          v-for="instance in napcatAccountInstances().filter(item => !endpointProps.context?.instanceId || item.id === endpointProps.context.instanceId)"
+                          v-for="instance in napcatCardInstances()"
                           :key="instance.id"
                           class="napcat-account-card"
-                          :class="{ disabled: instance.enabled === false }"
+                          :class="{
+                            disabled: instance.enabled === false,
+                            focused: napcatFocusedInstanceId() === instance.id
+                          }"
                         >
                           <div v-if="!loginRequested" class="napcat-account-head">
                             <div>
