@@ -18,6 +18,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Empty states gain eight theme-aware line illustrations that draw themselves in, shown by context on the Plugins page and in data tables; notifications become stacked toasts with an icon and a countdown bar that pauses on hover; icon-only buttons use one tooltip.
 
+## 0.15.226 - 2026-12-13
+
+- Add an Android Agent Services entry that verifies the original connection and PC instance before opening. Repeated taps open one view.
+
 ## 0.15.225 - 2026-12-13
 
 - RabiLink Relay can verify the selected device ID and instance GUID when a phone opens a Web session, and rejects a changed target.
