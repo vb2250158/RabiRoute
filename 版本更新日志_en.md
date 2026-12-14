@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.238 - 2026-12-14
 
+- QQ startup and background recovery now preserve incomplete connection files before repairing the bound account. Recovery resumes after disk space becomes available. `io.rabiroute.endpoint.napcat` 0.1.46
+
 - Identify message endpoints by their brand icons. Bilibili Inbox receives new direct messages, likes, replies and mentions. Bilibili Live receives danmaku, gifts, likes and stream state. The creator API supports authorized video submission, draft queries and statistics.
 
 - io.rabiroute.agent.codex 0.1.68 uses the recency index, io.rabiroute.agent.antigravity 0.1.17 reads its local database directly, and io.rabiroute.agent.dsh 0.1.40 reuses validated credentials on active connections to reduce stalls during session updates.

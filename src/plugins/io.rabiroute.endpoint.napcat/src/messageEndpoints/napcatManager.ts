@@ -969,13 +969,12 @@ async function* napcatWebuiConfigCandidatesUnchecked(ctx: NapcatManagerContext, 
   if (process.env.NAPCAT_CONFIG_DIR) {
     addNapcatWebuiConfigCandidate(candidates, path.join(process.env.NAPCAT_CONFIG_DIR, "webui.json"));
   }
-  yield* candidates;
-
   const instances = new Set<NapCatInstanceDefinition>();
   for (const instance of preferredInstances) {
     instances.add(instance);
     yield* napcatWebuiConfigCandidatesForInstance(ctx, instance);
   }
+  yield* candidates;
 
   for (const runtime of ctx.getRuntimes()) {
     for (const instance of napcatInstancesFor(ctx, runtime)) {
@@ -1888,40 +1887,119 @@ function onebotConfigMatches(config: NormalizedNapcatOneBotNetworkConfig | null,
   return hasHttp && hasWs;
 }
 
-// Legacy writes could truncate the file before failing on a full disk. Only
-// recover empty content, leaving invalid nonempty JSON available for repair.
-function readAccountNetwork(onebotPath: string, original: string | undefined): NapcatOneBotNetworkConfig {
-  const text = original?.replace(/^\uFEFF/, "").trim();
-  if (text) return JSON.parse(text) as NapcatOneBotNetworkConfig;
-  const account = /^onebot11_(\d+)\.json$/.exec(path.basename(onebotPath))?.[1];
-  if (!account) return {};
-  const peer = path.join(path.dirname(onebotPath), "napcat_protocol_" + account + ".json");
-  if (!fs.existsSync(peer)) return {};
-  if (!fs.lstatSync(peer).isFile()) throw new Error("Invalid NapCat account configuration.");
-  const protocol = fs.readFileSync(peer, "utf8").replace(/^\uFEFF/, "").trim();
-  if (!protocol) return {};
-  const paired = JSON.parse(protocol) as NapcatOneBotNetworkConfig;
-  return { network: paired.network ?? {} };
+function configBytes(filename: string): Buffer | undefined {
+  try {
+    if (!fs.lstatSync(filename).isFile()) throw new Error("NapCat configuration cannot be a redirected file.");
+    return fs.readFileSync(filename);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
 }
 
-function writeRabiRouteOneBotConfig(
-  onebotPath: string,
-  httpPort: number,
-  wsUrl: string,
-  accessToken?: string
-): { changed: boolean; config: NormalizedNapcatOneBotNetworkConfig } {
-  const original = fs.existsSync(onebotPath) ? fs.readFileSync(onebotPath, "utf8") : undefined;
-  const parsed = readAccountNetwork(onebotPath, original);
-  const result = rabiRouteOneBotConfig(parsed, httpPort, wsUrl, accessToken);
-  const config = { ...parsed, network: { ...parsed.network, ...result.config.network } };
-  const changed = result.changed || !original?.trim();
-  if (changed) atomicWriteFileSync(onebotPath, JSON.stringify(config, null, 2));
-  recordDataMutationAudit({
-    group: "napcat", event: "napcat_onebot_config_written", owner: "napcat-manager", action: "configure-onebot",
-    target: { type: "napcat-config", id: path.basename(onebotPath) }, dataSource: { kind: "file", id: "napcat/config/onebot.json" },
-    outcome: changed ? "committed" : "no_change"
-  });
-  return { changed, config };
+function sameBytes(a: Buffer | undefined, b: Buffer | undefined): boolean {
+  return a === undefined ? b === undefined : !!b && a.equals(b);
+}
+
+type AccountDocument = NapcatOneBotNetworkConfig & Record<string, unknown>;
+
+// An interrupted legacy write may leave a prefix, a partial UTF-8 sequence or
+// a JSON scalar. Preserve its exact bytes before replacing it. An I/O error
+// (including ENOSPC while saving the original) must propagate to the guardian.
+function readAccountDocument(filename: string, allowRepair: boolean) {
+  const bytes = configBytes(filename);
+  const text = bytes?.toString("utf8").replace(/^\uFEFF/, "").trim();
+  let value: AccountDocument | undefined;
+  if (text) {
+    try {
+      const parsed = JSON.parse(text);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)
+        || ("network" in parsed && (!parsed.network || typeof parsed.network !== "object" || Array.isArray(parsed.network)))) {
+        throw new SyntaxError("Invalid NapCat account document.");
+      }
+      value = parsed;
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      if (!allowRepair) throw new SyntaxError("Unconfirmed NapCat configuration ownership.");
+    }
+  }
+  return { filename, bytes, value };
+}
+
+function preserveDamagedDocument(doc: ReturnType<typeof readAccountDocument>): void {
+  if (doc.value || !doc.bytes?.length) return;
+  const hash = createHash("sha256").update(doc.bytes).digest("hex");
+  const archive = doc.filename + "." + hash + ".damaged";
+  if (!configBytes(archive)) atomicWriteFileSync(archive, doc.bytes, { mode: 0o600 });
+  if (!sameBytes(configBytes(archive), doc.bytes)) throw new Error("NapCat configuration backup verification failed.");
+}
+
+// Use only the selected instance's directory for writes. Search results from
+// another local installation are never evidence that this account owns it.
+function accountConfigOwned(instance: NapCatInstanceDefinition | undefined, configPath: string, userId: string): boolean {
+  if (!/^\d+$/.test(userId)) throw new Error("Invalid NapCat account identity.");
+  if (!instance?.workingDir?.trim()) return false;
+  const dir = path.resolve(instance.workingDir);
+  const configDir = path.dirname(configPath);
+  const relative = path.relative(fs.realpathSync(dir), fs.realpathSync(configDir));
+  if (relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative)
+    || fs.lstatSync(configPath).isSymbolicLink()) throw new Error("NapCat configuration is outside the bound instance.");
+  return String(instance.botUserId || "").trim() === userId;
+}
+
+function writeAccountNetwork(instance: NapCatInstanceDefinition | undefined, configPath: string, userId: string,
+  httpPort: number, wsUrl: string, accessToken?: string, assertCurrent?: () => void) {
+  assertCurrent?.();
+  const owned = accountConfigOwned(instance, configPath, userId);
+  const webui = configBytes(configPath);
+  const one = readAccountDocument(onebotConfigPathForWebuiConfig(configPath, userId)!, owned);
+  const peer = readAccountDocument(napcatProtocolConfigPathForWebuiConfig(configPath, userId)!, owned);
+  const priorProtocol = JSON.stringify(peer.value);
+  const original = { ...one.value, network: one.value?.network ?? peer.value?.network ?? {} };
+  const result = rabiRouteOneBotConfig(original, httpPort, wsUrl, accessToken);
+  const config = { ...original, network: { ...original.network, ...result.config.network } };
+  const protocol = {
+    ...peer.value, enable: true,
+    network: { ...peer.value?.network, httpServers: config.network.httpServers,
+      websocketServers: config.network.websocketServers, websocketClients: config.network.websocketClients }
+  };
+  const changed = result.changed || !one.value?.network;
+  const protocolChanged = priorProtocol !== JSON.stringify(protocol);
+  // Inspect both files before modifying either. A later retry can complete a
+  // partial pair using the already committed file, without restarting QQ.
+  const check = () => {
+    assertCurrent?.();
+    if (!sameBytes(webui, configBytes(configPath)) || (owned && !accountConfigOwned(instance, configPath, userId))) throw new Error("NapCat account changed during repair.");
+    for (const doc of [one, peer]) {
+      if (!sameBytes(doc.bytes, configBytes(doc.filename))) throw new Error("NapCat configuration changed during repair.");
+    }
+  };
+  if (changed || protocolChanged) {
+    check();
+    preserveDamagedDocument(one);
+    preserveDamagedDocument(peer);
+  }
+  const commit = (doc: typeof one, next: object) => {
+    check();
+    const bytes = Buffer.from(JSON.stringify(next, null, 2));
+    atomicWriteFileSync(doc.filename, bytes, { mode: 0o600 });
+    doc.bytes = bytes;
+    check();
+  };
+  if (changed) commit(one, config);
+  if (protocolChanged) commit(peer, protocol);
+  for (const [doc, action, event, written] of [
+    [one, "configure-onebot", "napcat_onebot_config_written", changed],
+    [peer, "configure-protocol", "napcat_protocol_config_written", protocolChanged]
+  ] as const) {
+    recordDataMutationAudit({
+      group: "napcat", event, owner: "napcat-manager", action,
+      target: { type: "napcat-config", id: path.basename(doc.filename) },
+      dataSource: { kind: "file", id: action === "configure-onebot" ? "napcat/config/onebot.json" : "napcat/config/protocol.json" },
+      outcome: written ? "committed" : "no_change"
+    });
+  }
+  return { config, changed, protocolChanged };
 }
 
 function rabiRouteOneBotConfig(parsed: NapcatOneBotNetworkConfig, httpPort: number, wsUrl: string, accessToken?: string) {
@@ -1952,40 +2030,6 @@ function rabiRouteOneBotConfig(parsed: NapcatOneBotNetworkConfig, httpPort: numb
   return { changed: changedHttp || changedWs, config };
 }
 
-function writeRabiRouteNapcatProtocolConfig(
-  protocolPath: string | null,
-  config: NormalizedNapcatOneBotNetworkConfig
-): boolean {
-  if (!protocolPath) return false;
-  let parsed: Record<string, unknown> = {};
-  if (fs.existsSync(protocolPath)) {
-    const text = fs.readFileSync(protocolPath, "utf8").replace(/^\uFEFF/, "").trim();
-    if (text) parsed = JSON.parse(text) as Record<string, unknown>;
-  }
-  const next = {
-    ...parsed,
-    enable: true,
-    network: {
-      ...(parsed.network && typeof parsed.network === "object" ? parsed.network : {}),
-      httpServers: config.network.httpServers,
-      websocketServers: config.network.websocketServers,
-      websocketClients: config.network.websocketClients
-    }
-  };
-  const changed = JSON.stringify(parsed) !== JSON.stringify(next);
-  if (changed) atomicWriteFileSync(protocolPath, JSON.stringify(next, null, 2));
-  recordDataMutationAudit({
-    group: "napcat",
-    event: "napcat_protocol_config_written",
-    owner: "napcat-manager",
-    action: "configure-protocol",
-    target: { type: "napcat-config", id: path.basename(protocolPath) },
-    dataSource: { kind: "file", id: "napcat/config/protocol.json" },
-    outcome: changed ? "committed" : "no_change"
-  });
-  return changed;
-}
-
 export function prepareOneBotConfigForLaunch(
   instance: NapCatInstanceDefinition,
   tokenInfo: NapcatWebuiTokenInfo | null,
@@ -1994,15 +2038,8 @@ export function prepareOneBotConfigForLaunch(
   const botUserId = String(instance.botUserId || "").trim();
   const httpPort = portFromUrl(instance.httpUrl);
   const wsUrl = Number(instance.gatewayPort || 0) > 0 ? `ws://127.0.0.1:${instance.gatewayPort}` : "";
-  const onebotPath = onebotConfigPathForWebuiConfig(tokenInfo?.configPath, botUserId);
-  if (!botUserId || !httpPort || !wsUrl || !onebotPath) return [];
-  assertCurrent?.();
-  const { config } = writeRabiRouteOneBotConfig(onebotPath, httpPort, wsUrl, instance.accessToken);
-  assertCurrent?.();
-  writeRabiRouteNapcatProtocolConfig(
-    napcatProtocolConfigPathForWebuiConfig(tokenInfo?.configPath, botUserId),
-    config
-  );
+  if (!botUserId || !httpPort || !wsUrl || !tokenInfo?.configPath) return [];
+  writeAccountNetwork(instance, tokenInfo.configPath, botUserId, httpPort, wsUrl, instance.accessToken, assertCurrent);
   return [`已预写 QQ ${botUserId} 的 OneBot 配置：HTTP ${httpPort}，WS ${wsUrl}。`];
 }
 
@@ -2029,22 +2066,26 @@ export function prepareNapcatExternalPortCandidate(instance: NapCatInstanceDefin
   // The managed template is retained for first login; per-account configuration is retained for quick login.
   const paths = [path.join(realConfig, `onebot11_rabiroute_${instance.id}.json`),
     ...(instance.botUserId ? [path.join(realConfig, `onebot11_${instance.botUserId}.json`)] : [])];
-  const writes: Array<{ filename: string; before: string | undefined; after: string }> = [{ filename, before: original, after: JSON.stringify({ ...webui, port }, null, 2) }];
+  const writes: Array<{ filename: string; before: Buffer | undefined; after: string }> = [{ filename, before: Buffer.from(original), after: JSON.stringify({ ...webui, port }, null, 2) }];
   for (const configPath of paths) {
     if (fs.existsSync(configPath) && fs.lstatSync(configPath).isSymbolicLink()) throw new Error("NapCat OneBot configuration cannot be a redirected file.");
-    const before = fs.existsSync(configPath) ? fs.readFileSync(configPath, "utf8") : undefined;
-    const parsed = readAccountNetwork(configPath, before);
+    const document = readAccountDocument(configPath, true);
+    const before = document.bytes;
+    const paired = !document.value && instance.botUserId && configPath === paths[1]
+      ? readAccountDocument(napcatProtocolConfigPathForWebuiConfig(filename, instance.botUserId)!, true) : undefined;
+    const parsed = document.value ?? { network: paired?.value?.network ?? {} };
+    assertCurrent();
+    preserveDamagedDocument(document);
     const existing = normalizeOneBotNetworkConfig(parsed).network.httpServers.find(value => value.name === "RabiRoute HTTP");
     if (existing && String(existing.token || "") !== String(instance.accessToken || "")) throw new Error("Original OneBot credential is unconfirmed; port recovery stopped.");
     const { config } = rabiRouteOneBotConfig(parsed, portFromUrl(instance.httpUrl), wsUrl, instance.accessToken);
-    writes.push({ filename: configPath, before, after: JSON.stringify(config, null, 2) });
+    writes.push({ filename: configPath, before, after: JSON.stringify({ ...parsed, network: { ...parsed.network, ...config.network } }, null, 2) });
   }
   const applied: typeof writes = [];
   try {
     for (const write of writes) {
       assertCurrent();
-      const current = fs.existsSync(write.filename) ? fs.readFileSync(write.filename, "utf8") : undefined;
-      if (current !== write.before) throw new Error("NapCat configuration changed during port recovery.");
+      if (!sameBytes(configBytes(write.filename), write.before)) throw new Error("NapCat configuration changed during port recovery.");
       atomicWriteFileSync(write.filename, write.after); applied.push(write);
     }
     recordDataMutationAudit({ group: "napcat", event: "napcat_external_ports_candidate_written",
@@ -2337,13 +2378,9 @@ async function configureNapcatOneBotBound(ctx: NapcatManagerContext, request: Na
   }
 
   const wsUrl = `ws://127.0.0.1:${gatewayPort}`;
-  ctx.assertWsEndpointCurrent?.();
-  const { changed, config } = writeRabiRouteOneBotConfig(onebotPath, httpPort, wsUrl, request.accessToken);
-  ctx.assertWsEndpointCurrent?.();
-  const protocolChanged = writeRabiRouteNapcatProtocolConfig(
-    napcatProtocolConfigPathForWebuiConfig(tokenInfo.configPath, webuiLoginInfo.userId),
-    config
-  );
+  const selected = preferredInstances.find(item => item.id === request.instanceId) ?? (preferredInstances.length === 1 ? preferredInstances[0] : undefined);
+  const { changed, config, protocolChanged } = writeAccountNetwork(selected, tokenInfo.configPath, webuiLoginUserId,
+    httpPort, wsUrl, request.accessToken, ctx.assertWsEndpointCurrent);
   const steps = [
     `已写入当前 QQ 的 OneBot 配置文件：HTTP ${httpPort}，WS ${wsUrl}。`
   ];

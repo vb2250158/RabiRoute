@@ -26,7 +26,7 @@ test("prelaunch restores a truncated account from its own protocol and preserves
   const peer = path.join(dir, "napcat_protocol_10001.json");
   const sibling = path.join(dir, "napcat_protocol_10002.json");
   t.after(() => {
-    for (const entry of [file, peer, sibling]) if (fs.existsSync(entry)) fs.unlinkSync(entry);
+    for (const entry of fs.readdirSync(dir)) fs.unlinkSync(path.join(dir, entry));
     fs.rmdirSync(dir);
   });
   const binding = { id: "test", name: "QQ", enabled: true, gatewayPort: 8777, botUserId: "10001", httpUrl: "http://127.0.0.1:3001" };
@@ -41,11 +41,115 @@ test("prelaunch restores a truncated account from its own protocol and preserves
   assert.equal(network.websocketServers[0].name, "mine");
   fs.writeFileSync(peer, " ");
   start();
+  assert.equal(fs.readdirSync(dir).filter(name => name.endsWith(".damaged")).length, 1);
   assert.equal(JSON.parse(fs.readFileSync(peer, "utf8")).network.websocketServers[0].name, "mine");
   fs.writeFileSync(file, "{");
   assert.throws(start, SyntaxError);
   assert.equal(fs.readFileSync(file, "utf8"), "{");
   assert.equal(fs.readFileSync(sibling, "utf8"), "{}");
+});
+
+function interruptedAccount(t: test.TestContext) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "napcat-interrupted-"));
+  const file = path.join(dir, "onebot11_10001.json");
+  const protocol = path.join(dir, "napcat_protocol_10001.json");
+  const webui = path.join(dir, "webui.json");
+  const sibling = path.join(dir, "onebot11_10002.json");
+  const instance = { id: "test", name: "QQ", enabled: true, workingDir: dir, gatewayPort: 8777,
+    botUserId: "10001", httpUrl: "http://127.0.0.1:3001" };
+  const prepare = (guard?: () => void) => prepareOneBotConfigForLaunch(instance, { found: true, configPath: webui }, guard);
+  const archives = () => fs.readdirSync(dir).filter(name => name.endsWith(".damaged")).map(name => fs.readFileSync(path.join(dir, name)));
+  t.after(() => {
+    for (const entry of fs.readdirSync(dir)) fs.unlinkSync(path.join(dir, entry));
+    fs.rmdirSync(dir);
+  });
+  fs.writeFileSync(webui, "{}");
+  fs.writeFileSync(file, Buffer.from([123, 34, 0xe6, 0x9c]));
+  fs.writeFileSync(protocol, JSON.stringify({ network: { websocketServers: [{ name: "mine" }] } }));
+  fs.writeFileSync(sibling, "unchanged");
+  return { file, protocol, sibling, instance, webui, prepare, archives };
+}
+
+test("bound repair preserves partial UTF-8 exactly and is idempotent across launches", t => {
+  const f = interruptedAccount(t);
+  const damaged = fs.readFileSync(f.file);
+  f.prepare();
+  assert.deepEqual(f.archives(), [damaged]);
+  const network = JSON.parse(fs.readFileSync(f.file, "utf8")).network;
+  assert.equal(network.websocketServers[0].name, "mine");
+  assert.equal(network.websocketClients[0].url, "ws://127.0.0.1:8777");
+  assert.equal(JSON.parse(fs.readFileSync(f.protocol, "utf8")).network.httpServers[0].port, 3001);
+  const first = fs.statSync(f.file).ino;
+  f.prepare();
+  assert.equal(fs.statSync(f.file).ino, first);
+  assert.equal(f.archives().length, 1);
+  assert.equal(fs.readFileSync(f.sibling, "utf8"), "unchanged");
+});
+
+test("two damaged documents regenerate only the bound account's settings", t => {
+  const f = interruptedAccount(t);
+  fs.writeFileSync(f.protocol, "null");
+  f.prepare();
+  assert.equal(f.archives().length, 2);
+  assert.equal(JSON.parse(fs.readFileSync(f.protocol, "utf8")).network.httpServers[0].port, 3001);
+  assert.equal(fs.readFileSync(f.sibling, "utf8"), "unchanged");
+});
+
+test("disk full leaves the originals in place and the next attempt repairs without user action", t => {
+  const f = interruptedAccount(t);
+  const original = fs.readFileSync(f.file);
+  const before = fs.readFileSync(f.protocol);
+  const open = fs.openSync;
+  const stub = t.mock.method(fs, "openSync", (name: string, flags: string, mode?: number) => {
+    if (String(name).includes(".damaged.") && flags === "wx") throw Object.assign(new Error("full"), { code: "ENOSPC" });
+    return open(name, flags, mode);
+  });
+  try { assert.throws(() => f.prepare(), { code: "ENOSPC" }); }
+  finally { stub.mock.restore(); }
+  assert.deepEqual(fs.readFileSync(f.file), original);
+  assert.deepEqual(fs.readFileSync(f.protocol), before);
+  f.prepare();
+  assert.deepEqual(f.archives(), [original]);
+  assert.equal(JSON.parse(fs.readFileSync(f.file, "utf8")).network.httpServers[0].port, 3001);
+});
+
+test("an account change, a foreign directory or a concurrent writer fences repair", t => {
+  const f = interruptedAccount(t);
+  const original = fs.readFileSync(f.file);
+  let calls = 0;
+  assert.throws(() => f.prepare(() => { if (++calls === 2) f.instance.botUserId = "10002"; }), /account changed/);
+  f.instance.botUserId = "10001";
+  const other = interruptedAccount(t);
+  const root = f.instance.workingDir;
+  f.instance.workingDir = other.instance.workingDir;
+  assert.throws(() => f.prepare(), /outside/);
+  f.instance.workingDir = root;
+  assert.deepEqual(fs.readFileSync(f.file), original);
+  calls = 0;
+  assert.throws(() => f.prepare(() => { if (++calls === 3) fs.writeFileSync(f.file, '{"other":true}'); }), /configuration changed/);
+  assert.equal(fs.readFileSync(f.file, "utf8"), '{"other":true}');
+  assert.equal(fs.readFileSync(f.sibling, "utf8"), "unchanged");
+});
+
+test("a failed second write resumes from the committed account and keeps the original archive", t => {
+  const f = interruptedAccount(t);
+  const damaged = fs.readFileSync(f.file);
+  const peer = fs.readFileSync(f.protocol);
+  const open = fs.openSync;
+  const stub = t.mock.method(fs, "openSync", (name: string, flags: string, mode?: number) => {
+    if (String(name).includes(".napcat_protocol_10001.json.") && flags === "wx") {
+      throw Object.assign(new Error("full"), { code: "ENOSPC" });
+    }
+    return open(name, flags, mode);
+  });
+  try { assert.throws(() => f.prepare(), { code: "ENOSPC" }); }
+  finally { stub.mock.restore(); }
+  const committed = fs.readFileSync(f.file);
+  assert.deepEqual(fs.readFileSync(f.protocol), peer);
+  f.prepare();
+  assert.deepEqual(fs.readFileSync(f.file), committed);
+  assert.deepEqual(f.archives(), [damaged]);
+  assert.equal(JSON.parse(fs.readFileSync(f.protocol, "utf8")).network.httpServers[0].port, 3001);
 });
 
 async function listen(server: http.Server): Promise<number> {
@@ -1201,10 +1305,13 @@ test("guardian repairs logged-in QQ transport through ensure-ready and never log
     const observation = await observeNapcatGuardianInstance(ctx, request);
     assert.equal(observation.state, NapcatState.OnebotNotReady);
     assert.equal(observation.needsUserAction, false);
+    const damaged = path.join(configDir, "onebot11_10000.json");
+    fs.writeFileSync(damaged, '{"network":');
     const [result, concurrent] = await Promise.all([
       relaunchNapcatGuardianInstance(ctx, request), relaunchNapcatGuardianInstance(ctx, request)
     ]);
     assert.equal(result.ok, true, JSON.stringify({ result, calls }));
+    assert.equal(JSON.parse(fs.readFileSync(damaged, "utf8")).network.httpServers[0].port, port);
     assert.equal(concurrent.ok, true);
     assert.equal(calls.filter(url => url === "/api/OB11Config/SetConfig").length, 1);
     assert.equal(result.state, NapcatState.Ready);
