@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { useI18n } from "../i18n/index";
+import PickerSections, { pickerDialogSize } from "../components/PickerSections.vue";
 import MessageEndpointIcon from "./MessageEndpointIcon.vue";
 import type { MessageEndpointCatalogEntry } from "./messageEndpointCatalog";
 
@@ -22,7 +23,7 @@ type PickerGroup = { key: string; title: string; note: string; order: number; ch
 
 const { t } = useI18n();
 const query = ref("");
-const groupKey = ref("");
+
 const searchField = ref<{ focus: () => void }>();
 
 const groups = computed<PickerGroup[]>(() => {
@@ -49,21 +50,15 @@ function matches(...fields: Array<string | undefined>) {
 const visibleGroups = computed<PickerGroup[]>(() => {
   if (!keyword.value) return groups.value;
   return groups.value.flatMap(group => {
-    if (matches(group.title, group.note)) return [group];
-    const choices = group.choices.filter(item => matches(item.title, item.note, item.type));
+    if (matches(group.title, group.note, t(group.title), t(group.note))) return [group];
+    const choices = group.choices.filter(item => matches(item.title, item.note, item.type, t(item.title), t(item.note)));
     return choices.length ? [{ ...group, choices }] : [];
   });
 });
 
-const activeGroup = computed(() => visibleGroups.value.find(group => group.key === groupKey.value) ?? visibleGroups.value[0]);
-const activeKey = computed(() => activeGroup.value?.key ?? "");
-
-watch(() => props.modelValue, open => {
-  if (!open) return;
-  query.value = "";
-  groupKey.value = groups.value.find(group => group.choices.some(item => item.type === props.selected))?.key
-    ?? groups.value[0]?.key ?? "";
-});
+const selectedGroup = computed(() => groups.value.find(group => group.choices.some(item => item.type === props.selected))?.key);
+const sections = computed(() => visibleGroups.value.map(group => ({ ...group, title: t(group.title) })));
+watch(() => props.modelValue, open => { if (open) query.value = ""; });
 
 function choose(item: PickerChoice) {
   emit("choose", item.type);
@@ -71,7 +66,7 @@ function choose(item: PickerChoice) {
 </script>
 
 <template>
-  <v-dialog :model-value="modelValue" max-width="960" :aria-label="title || t('添加消息端')"
+  <v-dialog :model-value="modelValue" v-bind="pickerDialogSize" :aria-label="title || t('添加消息端')"
     @update:model-value="value => emit('update:modelValue', value)" @after-enter="searchField?.focus()">
     <v-card class="endpoint-picker-dialog" @keydown.esc.stop.prevent="emit('update:modelValue', false)">
       <v-card-title class="d-flex align-center justify-space-between">
@@ -80,61 +75,25 @@ function choose(item: PickerChoice) {
       </v-card-title>
       <v-text-field ref="searchField" v-model="query" autofocus prepend-inner-icon="mdi-magnify"
         :label="t('搜索消息端')" density="compact" variant="outlined" hide-details class="ma-3" />
-      <div class="endpoint-picker-columns">
-        <v-list v-if="visibleGroups.length" :aria-label="t('用途')" density="compact">
-          <v-list-subheader>{{ t('用途') }}</v-list-subheader>
-          <v-list-item v-for="group in visibleGroups" :key="group.key" :title="t(group.title)" :subtitle="t(group.note)"
-            :active="activeKey === group.key" append-icon="mdi-chevron-right" @click="groupKey = group.key" />
-        </v-list>
-        <v-list v-if="activeGroup" :key="activeGroup.key" :aria-label="t('消息端')" density="compact">
-          <v-list-subheader>{{ t(activeGroup.title) }}</v-list-subheader>
-          <div class="endpoint-picker-options">
-            <v-list-item v-for="item in activeGroup.choices" :key="item.type" :title="t(item.title)" :subtitle="t(item.note)"
-              :active="item.type === selected" @click="choose(item)">
-              <template #prepend>
-                <MessageEndpointIcon :endpoint="item.type" :fallback="item.icon" :size="28" class="me-3" />
-              </template>
-            </v-list-item>
-          </div>
-        </v-list>
-        <div v-else class="endpoint-picker-empty">
-          <p role="status" class="text-body-2 text-medium-emphasis ma-4">{{ loading ? t('正在读取消息端…') : t('没有匹配的消息端') }}</p>
-        </div>
-      </div>
+      <PickerSections :groups="sections" :query="query" :initial-key="selectedGroup"
+        :navigation-label="t('用途')" :results-label="t('消息端')">
+        <template #default="{ group }">
+          <v-list-item v-for="item in group.choices" :key="item.type" :title="t(item.title)" :subtitle="t(item.note)"
+            :active="item.type === selected" @click="choose(item)">
+            <template #prepend>
+              <MessageEndpointIcon :endpoint="item.type" :fallback="item.icon" :size="28" class="me-3" />
+            </template>
+          </v-list-item>
+        </template>
+        <template #empty>
+          <p class="text-body-2 text-medium-emphasis">{{ loading ? t('正在读取消息端…') : t('没有匹配的消息端') }}</p>
+        </template>
+      </PickerSections>
     </v-card>
   </v-dialog>
 </template>
 
 <style scoped>
-.endpoint-picker-dialog {
-  width: 100%;
-  height: min(680px, calc(100dvh - 48px));
-  display: flex;
-  flex-direction: column;
-}
+.endpoint-picker-dialog { height: 100%; display: flex; flex-direction: column; }
 .endpoint-picker-dialog .v-text-field { flex: 0 0 auto; }
-.endpoint-picker-columns {
-  flex: 1 1 auto;
-  min-height: 0;
-  display: grid;
-  grid-template-columns: minmax(160px, 24%) minmax(0, 1fr);
-}
-.endpoint-picker-columns > * { min-height: 0; overflow-y: auto; }
-.endpoint-picker-columns > :last-child { border-inline-start: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
-.endpoint-picker-options {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 4px 8px;
-  padding-inline: 8px;
-}
-.endpoint-picker-options :deep(.v-list-item) { min-height: 48px; }
-.endpoint-picker-empty { display: flex; align-items: center; justify-content: center; }
-@media (max-width: 760px) {
-  .endpoint-picker-options { grid-template-columns: minmax(0, 1fr); }
-}
-@media (max-width: 540px) {
-  .endpoint-picker-columns { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, max-content) minmax(0, 1fr); }
-  .endpoint-picker-columns > :first-child { max-height: min(144px, 24dvh); }
-  .endpoint-picker-columns > :last-child { border-inline-start: 0; border-block-start: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
-}
 </style>

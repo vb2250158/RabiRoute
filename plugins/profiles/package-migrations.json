@@ -859,9 +859,10 @@
         "0.1.47",
         "0.1.48",
         "0.1.49",
-        "0.1.50"
+        "0.1.50",
+        "0.1.51"
       ],
-      "toVersion": "0.1.51"
+      "toVersion": "0.1.52"
     },
     {
       "packageId": "io.rabiroute.manager.message-processing-automation",
@@ -1062,9 +1063,10 @@
         "0.1.167",
         "0.1.168",
         "0.1.169",
-        "0.1.170"
+        "0.1.170",
+        "0.1.171"
       ],
-      "toVersion": "0.1.171"
+      "toVersion": "0.1.172"
     },
     {
       "packageId": "io.rabiroute.manager.plan-feedback-delivery",

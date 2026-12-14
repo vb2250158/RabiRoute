@@ -57,6 +57,7 @@ import AgentAdapterCardHost from "../../../../../ribiwebgui/src/agentAdapters/Ag
 import { configuredAgentRows, agentLocationLabel } from "../../../../../ribiwebgui/src/agentAdapters/agentAdapterCatalog";
 import type { AgentAdapterCardContext } from "../../../../../ribiwebgui/src/agentAdapters/agentAdapterCardContext";
 import AutomationEndpointSettings from "../../../io.rabiroute.manager.persona/web/components/AutomationEndpointSettings.vue";
+import PickerSections, { pickerDialogSize } from "../../../../../ribiwebgui/src/components/PickerSections.vue";
 import AutomationDeviceAgentPicker from "../../../io.rabiroute.manager.persona/web/components/AutomationDeviceAgentPicker.vue";
 import MessageEndpointCardHost from "../../../../../ribiwebgui/src/messageEndpoints/MessageEndpointCardHost.vue";
 import { messageEndpointCatalog, messageEndpointGroups } from "../../../../../ribiwebgui/src/messageEndpoints/messageEndpointCatalog";
@@ -429,7 +430,7 @@ const endpointPickerGroups = computed(() => {
   return messageEndpointGroups(availableEndpoints.value.filter(item =>
     [item.type, translateText(item.title), translateText(item.group.title)]
       .some(value => value.toLocaleLowerCase().includes(query))
-  ), []);
+  ), []).map(group => ({ ...group, key: group.title, title: translateText(group.title) }));
 });
 const openEndpoint = computed(() => endpointCards.value.find(card => card.type === openEndpointType.value)
   ?? endpointCatalog.value.find(item => item.type === openEndpointType.value));
@@ -1998,7 +1999,7 @@ if (!primaryOnly.value) {
           <div v-if="$slots['message-endpoint-actions']" class="d-flex flex-wrap ga-2">
             <slot name="message-endpoint-actions" />
           </div>
-          <v-dialog v-if="!externalMessageEndpointCreation" v-model="endpointPickerOpen" max-width="960" :aria-label="translateText('添加消息端')"
+          <v-dialog v-if="!externalMessageEndpointCreation" v-model="endpointPickerOpen" v-bind="pickerDialogSize" :aria-label="translateText('添加消息端')"
             @after-enter="endpointPickerSearch?.focus()" @after-leave="applyPendingEndpoint">
             <template #activator="{ props: dialogProps }">
               <v-btn v-bind="dialogProps" variant="tonal" size="small" prepend-icon="mdi-plus"
@@ -2012,20 +2013,18 @@ if (!primaryOnly.value) {
               </v-card-title>
               <v-text-field ref="endpointPickerSearch" v-model="endpointPickerQuery" autofocus prepend-inner-icon="mdi-magnify"
                 :label="translateText('搜索消息端')" density="compact" variant="outlined" hide-details class="ma-3" />
-              <v-card-text class="endpoint-picker-results">
-                <v-list v-if="endpointPickerGroups.length" class="pa-0">
-                  <template v-for="group in endpointPickerGroups" :key="group.title">
-                    <v-list-subheader>{{ translateText(group.title) }}</v-list-subheader>
-                    <TransitionGroup name="rr-list" tag="div" class="endpoint-picker-options">
-                      <v-list-item v-for="item in group.choices" :key="item.type" :title="translateText(item.title)"
-                        :disabled="store.saving" @click="chooseEndpoint(item.type)">
-                        <template #prepend><MessageConnectorIcon :endpoint="item.type" :fallback="item.icon" :size="28" class="me-3" /></template>
-                      </v-list-item>
-                    </TransitionGroup>
-                  </template>
-                </v-list>
-                <p v-else role="status" class="text-body-2 text-medium-emphasis">{{ translateText('没有匹配的消息端') }}</p>
-              </v-card-text>
+              <PickerSections :groups="endpointPickerGroups" :query="endpointPickerQuery"
+                :navigation-label="translateText('用途')" :results-label="translateText('消息端')">
+                <template #default="{ group }">
+                  <v-list-item v-for="item in group.choices" :key="item.type" :title="translateText(item.title)"
+                    :subtitle="translateText(item.note)" :disabled="store.saving" @click="chooseEndpoint(item.type)">
+                    <template #prepend><MessageConnectorIcon :endpoint="item.type" :fallback="item.icon" :size="28" class="me-3" /></template>
+                  </v-list-item>
+                </template>
+                <template #empty>
+                  <p class="text-body-2 text-medium-emphasis">{{ translateText('没有匹配的消息端') }}</p>
+                </template>
+              </PickerSections>
             </v-card>
           </v-dialog>
         </div>
@@ -2749,20 +2748,8 @@ if (!primaryOnly.value) {
   .endpoint-instance-state { justify-content: flex-start; }
 }
 .message-endpoint-grid.message-service-endpoint-grid { grid-template-columns: minmax(0, 1fr); }
-.endpoint-picker-dialog { max-height: min(680px, calc(100dvh - 48px)); }
+.endpoint-picker-dialog { height: 100%; display: flex; flex-direction: column; }
 .endpoint-picker-dialog .v-text-field { flex: 0 0 auto; }
-.endpoint-picker-dialog .endpoint-picker-results { overflow-y: auto; padding: 0 12px 12px; }
-.endpoint-picker-options {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 4px 8px;
-}
-@media (max-width: 760px) {
-  .endpoint-picker-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-@media (max-width: 540px) {
-  .endpoint-picker-options { grid-template-columns: minmax(0, 1fr); }
-}
 .primary-agent-profile {
   padding-block-start: 16px;
   border-block-start: 1px solid var(--rr-border);

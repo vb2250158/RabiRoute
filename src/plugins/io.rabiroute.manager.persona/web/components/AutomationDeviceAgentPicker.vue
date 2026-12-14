@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, resolveComponent } from "vue";
+import PickerSections, { pickerDialogSize } from "../../../../../ribiwebgui/src/components/PickerSections.vue";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 
 const props = defineProps<{
@@ -34,6 +35,18 @@ const visibleDevices = computed(() => props.devices.filter(item => matchesTitle(
 const activeDevice = computed(() => visibleDevices.value.find(item => item.value === device.value) ?? visibleDevices.value[0]);
 const visibleAgents = computed(() => props.agents.filter(agent => agent.device === activeDevice.value?.value
   && (matchesTitle(activeDevice.value) || matchesAgent(agent))));
+const sections = computed(() => {
+  const byDevice = new Map(props.devices.map(item => [item.value, {
+    key: item.value, title: item.title, subtitle: item.subtitle, matchAll: matchesTitle(item),
+    choices: [] as Array<typeof props.agents[number]>
+  }]));
+  for (const agent of props.agents) {
+    const group = byDevice.get(agent.device);
+    if (group && (group.matchAll || matchesAgent(agent))) group.choices.push(agent);
+  }
+  return [...byDevice.values()].filter(group => group.choices.length);
+});
+
 function toggle(value: boolean) {
   open.value = value;
   if (value) {
@@ -59,7 +72,7 @@ function applyPendingAgent() {
 <template>
   <component :is="dialogTitle ? dialog : menu" :model-value="open"
     v-bind="dialogTitle
-      ? { maxWidth: 960, 'aria-label': dialogTitle }
+      ? { ...pickerDialogSize, 'aria-label': dialogTitle }
       : { closeOnContentClick: false, location: $slots.activator ? 'bottom end' : 'bottom start', offset: 4 }"
     @update:model-value="toggle" @after-enter="searchField?.focus()" @after-leave="applyPendingAgent">
     <template #activator="{ props: menuProps }">
@@ -76,7 +89,20 @@ function applyPendingAgent() {
       </v-card-title>
       <v-text-field ref="searchField" v-model="query" autofocus prepend-inner-icon="mdi-magnify" :label="t('搜索设备或 Agent 端')"
         density="compact" variant="outlined" hide-details class="ma-3" />
-      <div class="agent-picker-columns">
+      <PickerSections v-if="dialogTitle" :groups="sections" :query="query" :initial-key="selected?.device"
+        :navigation-label="deviceLabel ?? t('接收设备')" :results-label="t('Agent 端')">
+        <template #default="{ group }">
+          <v-list-item v-for="agent in group.choices" :key="agent.id" :title="agent.title" :subtitle="agent.subtitle"
+            :active="agent.id === modelValue" @click="choose(agent.id)">
+            <template v-if="$slots['agent-prepend']" #prepend><slot name="agent-prepend" :agent="agent" /></template>
+          </v-list-item>
+        </template>
+        <template #empty>
+          <v-progress-circular v-if="loading" indeterminate />
+          <p v-else class="text-body-2 text-medium-emphasis">{{ t('没有匹配的 Agent 端') }}</p>
+        </template>
+      </PickerSections>
+      <div v-else class="agent-picker-columns">
         <v-list :aria-label="deviceLabel ?? t('接收设备')" density="compact">
           <v-list-subheader>{{ deviceLabel ?? t('接收设备') }}</v-list-subheader>
           <v-list-item v-for="item in visibleDevices" :key="item.value" :title="item.title" :subtitle="item.subtitle"
@@ -107,38 +133,12 @@ function applyPendingAgent() {
 .agent-picker-columns > * { max-height: min(320px, 32vh); overflow-y: auto; }
 .agent-picker-columns > :last-child { border-inline-start: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
 .agent-picker-options { display: contents; }
-.agent-picker-dialog {
-  width: 100%;
-  height: min(680px, calc(100dvh - 48px));
-  display: flex;
-  flex-direction: column;
-}
+.agent-picker-dialog { width: 100%; height: 100%; display: flex; flex-direction: column; }
 .agent-picker-dialog .v-text-field { flex: 0 0 auto; }
-.agent-picker-dialog .agent-picker-columns {
-  flex: 1 1 auto;
-  min-height: 0;
-  grid-template-columns: minmax(160px, 24%) minmax(0, 1fr);
-}
-.agent-picker-dialog .agent-picker-columns > * { max-height: none; min-height: 0; }
-.agent-picker-dialog .agent-picker-options {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 4px 8px;
-  padding-inline: 8px;
-}
-.agent-picker-dialog .agent-picker-options :deep(.v-list-item) { min-height: 48px; }
 .agent-picker-dialog .agent-picker-footer { max-height: 28%; overflow: auto; }
-@media (max-width: 760px) {
-  .agent-picker-dialog .agent-picker-options { grid-template-columns: minmax(0, 1fr); }
-}
 @media (max-width: 540px) {
   .agent-picker-columns { grid-template-columns: minmax(0, 1fr); }
   .agent-picker-columns > * { max-height: min(184px, 24vh); }
   .agent-picker-columns > :last-child { border-inline-start: 0; border-block-start: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
-  .agent-picker-dialog .agent-picker-columns {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, max-content) minmax(0, 1fr);
-  }
-  .agent-picker-dialog .agent-picker-columns > :first-child { max-height: min(144px, 24dvh); }
 }
 </style>

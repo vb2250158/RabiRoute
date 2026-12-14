@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.238 - 2026-12-14
 
+- The larger Add message endpoint and Add Agent dialogs keep their size while you search. Select a category or device to jump to its section, or scroll the full list to update the navigation highlight.
+
 - The always-on-top Agent window now shows icons without circular backgrounds. Completed tasks stay for 180 seconds by default. Set the duration in seconds under Settings → Desktop features, or use 0 to keep them until cleared. Fixed a spinner overflow after extended system uptime. io.rabiroute.manager.desktop 0.1.13
 
 - QQ startup and background recovery now preserve incomplete connection files before repairing the bound account. Recovery resumes after disk space becomes available. `io.rabiroute.endpoint.napcat` 0.1.46

@@ -51,6 +51,8 @@ Accept accounts, networks, and hardware in their own environments; see [current 
 
 ## Add a message adapter
 
+The message picker groups endpoints by purpose. The Agent picker groups Agents by device. Select a name on the left to jump to that section, scroll the list to browse all groups, or search across groups at the top. On narrow screens, swipe through the navigation bar above the list.
+
 For QQ and other chat platforms, start with **Message services → Add message input**. Complete the connection, save it, then confirm the Route, primary Agent, and rules under the relevant role’s message connectors.
 
 Each adapter shows maturity, connection state, dependency checks, and its own settings. Stabilize one source before adding another.
