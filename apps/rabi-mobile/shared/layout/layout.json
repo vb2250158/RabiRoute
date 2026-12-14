@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "note": "Single source of truth for RabiLink mobile layout. generate-layout.mjs derives Android, iOS and CSS values from this file; layout-tokens.test.mjs fails when any consumer drifts. Sizes are dp/px; text sizes are sp/px.",
+  "radius": {
+    "chip": 6,
+    "control": 10,
+    "field": 14,
+    "card": 16,
+    "pill": 999
+  },
+  "space": {
+    "tight": 4,
+    "compact": 6,
+    "snug": 8,
+    "base": 12,
+    "comfortable": 16,
+    "loose": 20
+  },
+  "text": {
+    "caption": 12,
+    "label": 13,
+    "body": 15,
+    "title": 17,
+    "heading": 20,
+    "display": 24
+  },
+  "target": {
+    "min": 44,
+    "comfortable": 48
+  },
+  "row": {
+    "avatar": 40,
+    "height": 64,
+    "gap": 12
+  },
+  "rule": {
+    "minTextSize": 12,
+    "note": "No surface may render text below this size; the shared list previously shipped 10px source tags."
+  }
+}

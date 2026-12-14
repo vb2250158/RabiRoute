@@ -129,7 +129,7 @@ object RabiMobileUi {
         (value * context.resources.displayMetrics.density + 0.5f).toInt()
 
     @JvmStatic
-    fun panel(context: Context, color: Int, stroke: Int = border, radius: Int = 12): GradientDrawable =
+    fun panel(context: Context, color: Int, stroke: Int = border, radius: Int = RabiLayoutTokens.CONTROL_RADIUS.toInt()): GradientDrawable =
         GradientDrawable().apply {
             setColor(color)
             setStroke(dp(context, 1), stroke)
@@ -141,7 +141,7 @@ object RabiMobileUi {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         setPadding(dp(context, 16), dp(context, 14), dp(context, 16), dp(context, 14))
-        background = panel(context, accentSurface, accentBorder, 14)
+        background = panel(context, accentSurface, accentBorder, RabiLayoutTokens.FIELD_RADIUS.toInt())
         addView(ImageView(context).apply {
             setImageResource(R.drawable.rabiroute_icon)
             scaleType = ImageView.ScaleType.CENTER_CROP
@@ -150,7 +150,7 @@ object RabiMobileUi {
         addView(LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(context, 14), 0, 0, 0)
-            addView(title(context, title, 22f))
+            addView(title(context, title, RabiLayoutTokens.HEADING_TEXT))
             addView(note(context, body).apply { setPadding(0, dp(context, 4), 0, 0) })
         }, LinearLayout.LayoutParams(0, -2, 1f))
     }
@@ -159,12 +159,12 @@ object RabiMobileUi {
     fun card(context: Context): LinearLayout = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(context, 16), dp(context, 15), dp(context, 16), dp(context, 15))
-        background = panel(context, surface, border, 16)
+        background = panel(context, surface, border, RabiLayoutTokens.CARD_RADIUS.toInt())
         elevation = 0f
     }
 
     @JvmStatic
-    fun title(context: Context, value: String, size: Float = 17f): TextView = TextView(context).apply {
+    fun title(context: Context, value: String, size: Float = RabiLayoutTokens.TITLE_TEXT): TextView = TextView(context).apply {
         text = value
         textSize = size
         typeface = Typeface.DEFAULT_BOLD
@@ -174,7 +174,7 @@ object RabiMobileUi {
     @JvmStatic
     fun note(context: Context, value: String): TextView = TextView(context).apply {
         text = value
-        textSize = 13f
+        textSize = RabiLayoutTokens.LABEL_TEXT
         setTextColor(muted)
         setLineSpacing(0f, 1.16f)
         setPadding(0, dp(context, 6), 0, dp(context, 10))
@@ -183,7 +183,7 @@ object RabiMobileUi {
     @JvmStatic
     fun label(context: Context, value: String): TextView = TextView(context).apply {
         text = value
-        textSize = 12f
+        textSize = RabiLayoutTokens.CAPTION_TEXT
         typeface = Typeface.DEFAULT_BOLD
         setTextColor(primary)
         setPadding(0, dp(context, 7), 0, dp(context, 5))
@@ -192,7 +192,7 @@ object RabiMobileUi {
     @JvmStatic
     fun input(context: Context, hintText: String): EditText = EditText(context).apply {
         hint = hintText
-        textSize = 15f
+        textSize = RabiLayoutTokens.BODY_TEXT
         setTextColor(RabiMobileUi.text)
         setHintTextColor(muted)
         setSingleLine(true)
@@ -200,26 +200,26 @@ object RabiMobileUi {
         minimumHeight = dp(context, 52)
         gravity = Gravity.CENTER_VERTICAL
         setPadding(dp(context, 14), 0, dp(context, 14), 0)
-        background = panel(context, inputSurface, borderStrong, 10)
+        background = panel(context, inputSurface, borderStrong, RabiLayoutTokens.CONTROL_RADIUS.toInt())
     }
 
     @JvmStatic
     fun spinner(context: Context, value: Spinner): Spinner = value.apply {
         minimumHeight = dp(context, 52)
         setPadding(dp(context, 10), 0, dp(context, 10), 0)
-        background = panel(context, inputSurface, borderStrong, 10)
+        background = panel(context, inputSurface, borderStrong, RabiLayoutTokens.CONTROL_RADIUS.toInt())
     }
 
     @JvmStatic
     fun primary(context: Context, value: String, action: () -> Unit): Button = Button(context).apply {
         text = value
         isAllCaps = false
-        textSize = 15f
+        textSize = RabiLayoutTokens.BODY_TEXT
         typeface = Typeface.DEFAULT_BOLD
         minHeight = dp(context, 52)
         setTextColor(onAccent)
         stateListAnimator = RabiMotion.press(this)
-        background = RippleDrawable(ColorStateList.valueOf(accentBorder), panel(context, secondary, secondary, 14), null)
+        background = RippleDrawable(ColorStateList.valueOf(accentBorder), panel(context, secondary, secondary, RabiLayoutTokens.FIELD_RADIUS.toInt()), null)
         setOnClickListener { action() }
     }
 
@@ -227,11 +227,11 @@ object RabiMobileUi {
     fun secondary(context: Context, value: String, action: () -> Unit): Button = Button(context).apply {
         text = value
         isAllCaps = false
-        textSize = 15f
+        textSize = RabiLayoutTokens.BODY_TEXT
         minHeight = dp(context, 52)
         setTextColor(primary)
         stateListAnimator = RabiMotion.press(this)
-        background = RippleDrawable(ColorStateList.valueOf(accentBorder), panel(context, surface, border, 14), null)
+        background = RippleDrawable(ColorStateList.valueOf(accentBorder), panel(context, surface, border, RabiLayoutTokens.FIELD_RADIUS.toInt()), null)
         setOnClickListener { action() }
     }
 
@@ -240,13 +240,13 @@ object RabiMobileUi {
     fun compactAction(context: Context, value: String, action: () -> Unit): Button = Button(context).apply {
         text = value
         isAllCaps = false
-        textSize = 14f
+        textSize = RabiLayoutTokens.LABEL_TEXT
         minHeight = dp(context, 48)
         minimumHeight = dp(context, 48)
         setPadding(dp(context, 12), 0, dp(context, 12), 0)
         setTextColor(primary)
         stateListAnimator = RabiMotion.press(this)
-        background = RippleDrawable(ColorStateList.valueOf(accentBorder), panel(context, Color.TRANSPARENT, Color.TRANSPARENT, 12), null)
+        background = RippleDrawable(ColorStateList.valueOf(accentBorder), panel(context, Color.TRANSPARENT, Color.TRANSPARENT, RabiLayoutTokens.BASE_SPACE.toInt()), null)
         setOnClickListener { action() }
     }
 
@@ -274,7 +274,7 @@ object RabiMobileUi {
         setCompoundDrawables(leading, null, null, null)
         compoundDrawablePadding = dp(context, 8)
         setPadding(dp(context, 12), dp(context, 4), dp(context, 12), dp(context, 4))
-        textSize = 14f
+        textSize = RabiLayoutTokens.LABEL_TEXT
     }
 
     fun actionRow(context: Context, resource: Int, title: String, chevron: Boolean = true, grouped: Boolean = false, action: () -> Unit): LinearLayout = LinearLayout(context).apply {
@@ -282,7 +282,7 @@ object RabiMobileUi {
         minimumHeight = dp(context, 64); isFocusable = true
         setPadding(dp(context, 16), dp(context, 8), dp(context, 16), dp(context, 8))
         stateListAnimator = RabiMotion.press(this)
-        background = RippleDrawable(ColorStateList.valueOf(accentBorder), panel(context, if (grouped) Color.TRANSPARENT else surface, Color.TRANSPARENT, if (grouped) 0 else 16), null)
+        background = RippleDrawable(ColorStateList.valueOf(accentBorder), panel(context, if (grouped) Color.TRANSPARENT else surface, Color.TRANSPARENT, if (grouped) 0 else RabiLayoutTokens.CARD_RADIUS.toInt()), null)
         contentDescription = title
         accessibilityDelegate = object : View.AccessibilityDelegate() {
             override fun onInitializeAccessibilityNodeInfo(host: View, info: android.view.accessibility.AccessibilityNodeInfo) {
@@ -292,7 +292,7 @@ object RabiMobileUi {
         }
         addView(icon(context, resource, secondary), LinearLayout.LayoutParams(dp(context, 24), dp(context, 24)).apply { marginEnd = dp(context, 16) })
         addView(TextView(context).apply {
-            text = title; textSize = 16f; setTextColor(RabiMobileUi.text)
+            text = title; textSize = RabiLayoutTokens.BODY_TEXT; setTextColor(RabiMobileUi.text)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }, LinearLayout.LayoutParams(0, -2, 1f))
         if (chevron) addView(icon(context, R.drawable.ic_ui_chevron, muted), LinearLayout.LayoutParams(dp(context, 20), dp(context, 20)))
@@ -337,20 +337,20 @@ object RabiMobileUi {
         setImageResource(R.drawable.ic_persona_avatar_placeholder)
         scaleType = ImageView.ScaleType.CENTER_CROP
         contentDescription = RabiAvatarLoadRules.placeholderContentDescription(label)
-        background = panel(context, accentSurface, accentBorder, 14)
+        background = panel(context, accentSurface, accentBorder, RabiLayoutTokens.FIELD_RADIUS.toInt())
         setPadding(dp(context, 3), dp(context, 3), dp(context, 3), dp(context, 3))
     }
 
     @JvmStatic
     fun unreadBadge(context: Context, count: Int): TextView = TextView(context).apply {
         text = if (count > 99) "99+" else count.coerceAtLeast(1).toString()
-        textSize = 11f
+        textSize = RabiLayoutTokens.CAPTION_TEXT
         typeface = Typeface.DEFAULT_BOLD
         gravity = Gravity.CENTER
         minWidth = dp(context, 24)
         setPadding(dp(context, 6), 0, dp(context, 6), 0)
         setTextColor(onAccent)
-        background = panel(context, secondary, secondary, 12)
+        background = panel(context, secondary, secondary, RabiLayoutTokens.CONTROL_RADIUS.toInt())
         contentDescription = "$count 条未读消息"
     }
 
@@ -358,7 +358,7 @@ object RabiMobileUi {
     fun styleSwitch(context: Context, value: Switch): Switch = value.apply {
         minHeight = dp(context, 48)
         setTextColor(RabiMobileUi.text)
-        textSize = 14f
+        textSize = RabiLayoutTokens.LABEL_TEXT
         thumbTintList = ColorStateList(
             arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
             intArrayOf(surface, surface),
@@ -372,7 +372,7 @@ object RabiMobileUi {
     @JvmStatic
     fun guidance(context: Context, value: RabiSetupGuidance): TextView = TextView(context).apply {
         text = value.displayText()
-        textSize = 13f
+        textSize = RabiLayoutTokens.LABEL_TEXT
         setLineSpacing(0f, 1.16f)
         setTextColor(
             when (value.tone) {
@@ -389,7 +389,7 @@ object RabiMobileUi {
             RabiGuidanceTone.INFO -> accentSurface to accentBorder
         }
         setPadding(dp(context, 14), dp(context, 12), dp(context, 14), dp(context, 12))
-        background = panel(context, colors.first, colors.second, 10)
+        background = panel(context, colors.first, colors.second, RabiLayoutTokens.CONTROL_RADIUS.toInt())
     }
 
     /** Java-friendly styling hooks for legacy probe Activities. */
@@ -412,21 +412,21 @@ object RabiMobileUi {
     fun styleCard(context: Context, value: LinearLayout): LinearLayout = value.apply {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(context, 16), dp(context, 15), dp(context, 16), dp(context, 15))
-        background = panel(context, surface, border, 12)
+        background = panel(context, surface, border, RabiLayoutTokens.BASE_SPACE.toInt())
         elevation = dp(context, 2).toFloat()
     }
 
     @JvmStatic
     @JvmOverloads
     fun styleInput(context: Context, value: EditText, multiline: Boolean = false): EditText = value.apply {
-        textSize = 15f
+        textSize = RabiLayoutTokens.BODY_TEXT
         setTextColor(RabiMobileUi.text)
         setHintTextColor(muted)
         minHeight = dp(context, 52)
         gravity = if (multiline) Gravity.TOP else Gravity.CENTER_VERTICAL
         minimumHeight = dp(context, 52)
         setPadding(dp(context, 14), if (multiline) dp(context, 12) else 0, dp(context, 14), if (multiline) dp(context, 12) else 0)
-        background = panel(context, inputSurface, borderStrong, 10)
+        background = panel(context, inputSurface, borderStrong, RabiLayoutTokens.CONTROL_RADIUS.toInt())
     }
 
     @JvmStatic
@@ -437,7 +437,7 @@ object RabiMobileUi {
         tone: RabiGuidanceTone = RabiGuidanceTone.INFO,
     ): TextView = TextView(context).apply {
         text = value
-        textSize = 12.5f
+        textSize = RabiLayoutTokens.CAPTION_TEXT
         setLineSpacing(0f, 1.12f)
         setPadding(dp(context, 2), dp(context, 5), dp(context, 2), dp(context, 7))
         setTextColor(fieldToneColor(tone))
@@ -451,7 +451,7 @@ object RabiMobileUi {
         tone: RabiGuidanceTone,
     ): TextView = value.apply {
         this.text = text
-        textSize = 12.5f
+        textSize = RabiLayoutTokens.CAPTION_TEXT
         setLineSpacing(0f, 1.12f)
         setPadding(dp(context, 2), dp(context, 5), dp(context, 2), dp(context, 7))
         setTextColor(fieldToneColor(tone))
@@ -469,7 +469,7 @@ object RabiMobileUi {
             RabiGuidanceTone.ERROR -> RabiMobileTheme.color("error-border")
             RabiGuidanceTone.INFO -> borderStrong
         }
-        background = panel(context, inputSurface, stroke, 10)
+        background = panel(context, inputSurface, stroke, RabiLayoutTokens.CONTROL_RADIUS.toInt())
     }
 
     private fun fieldToneColor(tone: RabiGuidanceTone): Int = when (tone) {
@@ -482,20 +482,20 @@ object RabiMobileUi {
     @JvmStatic
     fun stylePrimaryButton(context: Context, value: Button): Button = value.apply {
         isAllCaps = false
-        textSize = 15f
+        textSize = RabiLayoutTokens.BODY_TEXT
         typeface = Typeface.DEFAULT_BOLD
         minHeight = dp(context, 52)
         setTextColor(onAccent)
-        background = panel(context, secondary, secondary, 10)
+        background = panel(context, secondary, secondary, RabiLayoutTokens.CONTROL_RADIUS.toInt())
     }
 
     @JvmStatic
     fun styleSecondaryButton(context: Context, value: Button): Button = value.apply {
         isAllCaps = false
-        textSize = 15f
+        textSize = RabiLayoutTokens.BODY_TEXT
         minHeight = dp(context, 52)
         setTextColor(primary)
-        background = panel(context, accentSurface, accentBorder, 10)
+        background = panel(context, accentSurface, accentBorder, RabiLayoutTokens.CONTROL_RADIUS.toInt())
     }
 
     @JvmStatic
@@ -507,7 +507,7 @@ object RabiMobileUi {
 
     @JvmStatic
     fun styleNoteText(context: Context, value: TextView): TextView = value.apply {
-        textSize = 13f
+        textSize = RabiLayoutTokens.LABEL_TEXT
         setTextColor(muted)
         setLineSpacing(0f, 1.16f)
     }

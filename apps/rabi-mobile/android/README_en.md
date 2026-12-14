@@ -84,6 +84,8 @@ During Android builds, `scripts/generate-mobile-theme.mjs` generates colors from
 
 During Android builds, `../shared/motion/generate-motion.mjs` generates motion values from `../shared/motion/motion.json` into `app/build/generated/mobileMotion/`. Do not edit generated files. The native shell reads `RabiMotionTokens` through `RabiMotion`; with the system "remove animations" setting on, every translation and scale stops. Haptics appear only on confirmation-class actions and follow the system touch feedback setting.
 
+During Android builds, `../shared/layout/generate-layout.mjs` generates layout values from `../shared/layout/layout.json` into `app/build/generated/mobileLayout/`. Do not edit generated files. `RabiMobileUi` reads radii, text sizes and spacing from `RabiLayoutTokens` instead of per-call literals.
+
 Recording and device cards use 8dp gaps between controls; skin previews have a 12dp gap before the selection button. Shared bottom navigation includes outer padding and gaps between destinations, highlights only the current page in teal, and keeps touch targets at least 48dp tall.
 
 ## Current product route (2026-07-20)

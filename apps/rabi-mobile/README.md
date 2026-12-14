@@ -43,4 +43,13 @@ Android 0.3.102-dev 在旧版握手拒绝连接时，会用已有登录通过中
 - 系统「移除动画」开启时，位移与缩放全部停用，只保留透明度。
 - 语音助手波形只做缩放变换，不再逐帧改高度。
 
+## 布局
+
+三端共用 [`shared/layout/layout.json`](shared/layout/layout.json) 的布局契约，Android 构建时生成 `RabiLayoutTokens`，Web 表面读取同名 CSS 变量。任一端出现契约外的圆角、间距，或渲染低于 12px 的文字时，`node --test apps/rabi-mobile/shared/layout/layout-tokens.test.mjs` 失败。
+
+- 账号区收进单个 48px 行。原先两行 44px 按钮堆叠把顶栏撑到 88px，首屏因此少显示约半行会话。
+- 会话行内头像、两行文字和时间列共用一条中心线，间距固定为 12px 与 14px。
+- 任何表面都不再渲染低于 12px 的文字。会话来源标签从 10px 提到 12px。
+- 圆角与间距统一引用契约，不再逐处写字面量。
+
 共用时间规则用 `node --test apps/rabi-mobile/shared/tests/chat-timeline.test.mjs` 验证。双端构建、Android 覆盖安装、功能对照和 iOS 真机验收通过后，切换仓库入口并撤掉旧项目路径。

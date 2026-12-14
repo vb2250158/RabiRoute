@@ -34,6 +34,37 @@ enum PhoneMotion {
     }
 }
 
+/// Shared layout contract. Values mirror shared/layout/layout.json; layout-tokens.test.mjs fails on drift.
+enum PhoneLayout {
+    static let chipRadius: CGFloat = 6
+    static let controlRadius: CGFloat = 10
+    static let fieldRadius: CGFloat = 14
+    static let cardRadius: CGFloat = 16
+
+    static let tightSpace: CGFloat = 4
+    static let compactSpace: CGFloat = 6
+    static let snugSpace: CGFloat = 8
+    static let baseSpace: CGFloat = 12
+    static let comfortableSpace: CGFloat = 16
+    static let looseSpace: CGFloat = 20
+
+    static let captionText: CGFloat = 12
+    static let labelText: CGFloat = 13
+    static let bodyText: CGFloat = 15
+    static let titleText: CGFloat = 17
+    static let headingText: CGFloat = 20
+
+    static let minTarget: CGFloat = 44
+    static let comfortableTarget: CGFloat = 48
+
+    static let rowAvatar: CGFloat = 40
+    static let rowHeight: CGFloat = 64
+    static let rowGap: CGFloat = 12
+
+    /// No surface may render text below this size.
+    static let minTextSize: CGFloat = 12
+}
+
 private enum PhoneAppearance: String, CaseIterable, Identifiable {
     case system, light, dark
 
@@ -292,10 +323,10 @@ struct PhoneHomeScreen: View {
                 Text("这是一条聊天消息。\n拖动滑条试试看。")
                     .font(.system(size: CGFloat(size)))
                     .lineSpacing(CGFloat(size) * 0.3)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
+                    .padding(.horizontal, PhoneLayout.baseSpace)
+                    .padding(.vertical, PhoneLayout.snugSpace)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(PhoneTheme.canvas, in: RoundedRectangle(cornerRadius: 12))
+                    .background(PhoneTheme.canvas, in: RoundedRectangle(cornerRadius: PhoneLayout.baseSpace))
             }
             .listRowBackground(PhoneTheme.surface)
             Picker("皮肤与外观", selection: $appearance) {

@@ -110,7 +110,10 @@ test('the native shells read the contract instead of hardcoding motion values', 
     assert.fail(`Android shell hardcodes a ${match[1]} scale`);
   }
   // iOS: the only literals allowed are the generated token declarations themselves.
-  const declarations = swift.slice(0, swift.indexOf('private enum PhoneAppearance'));
+  // Scan the motion enum only; the layout contract declared beside it owns its own literals.
+  const start = swift.indexOf('enum PhoneMotion');
+  const declarations = swift.slice(start, swift.indexOf('enum PhoneLayout'));
+  assert.ok(start >= 0 && declarations.length > 0, 'iOS must declare the shared motion contract');
   for (const match of declarations.matchAll(/(?:Double|CGFloat)\s*=\s*([\d.]+)/g)) {
     const value = Number(match[1]);
     const known = [...Object.values(tokens.duration).map(item => item / 1000), ...Object.values(tokens.distance), ...Object.values(tokens.scale)];

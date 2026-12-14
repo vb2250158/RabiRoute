@@ -6,6 +6,11 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+
+## 0.15.237 - 2026-12-14
+
+- RabiLink mobile now has a layout contract (Android 0.3.126-dev, iOS 0.1.7 build 16). All three surfaces share the radii, spacing, text sizes and touch targets in `apps/rabi-mobile/shared/layout/layout.json`, and the tests fail when any surface uses a value outside that contract or renders text below 12px. The account block fits one 48px row; two stacked 44px buttons used to push the title bar to 88px, hiding about half a conversation row above the fold. The avatar, the two text lines and the time column in a conversation row share one centre line. Conversation source tags moved from 10px to 12px, and no surface renders text below 12px. The Android shell reads radii, text sizes and spacing from `RabiLayoutTokens` instead of per-call literals.
+
 ## 0.15.236 - 2026-12-14
 
 - RabiLink mobile now has a motion system (Android 0.3.125-dev, iOS 0.1.6 build 15). Android, iOS and the shared web surfaces all read the durations, easing, distances, scales and haptic tiers in `apps/rabi-mobile/shared/motion/motion.json`, and the tests fail when any surface uses a value outside that contract. Screen changes, list rows, chat bubbles, delivery states, the chat tool panel and the "new messages" pill all transition directionally, and delivery states step through instead of being replaced. A pending first read of the conversation list shows a skeleton, and reading the computer list uses inline progress. Sending, delivery, computer switches and tab changes use three haptic tiers. With the system "remove animations" setting on, every translation and scale stops. The voice assistant waveform only scales instead of changing height per frame, and icon stroke width is unified at 1.8.

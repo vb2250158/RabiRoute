@@ -92,6 +92,8 @@ com.rabi.link
 
 动效值在 Android 构建时由 `../shared/motion/generate-motion.mjs` 从 `../shared/motion/motion.json` 生成，产物位于 `app/build/generated/mobileMotion/`，不要手改。原生壳通过 `RabiMotion` 读取 `RabiMotionTokens`，系统「移除动画」开启时停用位移与缩放；触觉只在确认类动作出现，并跟随系统的触摸反馈开关。
 
+布局值在 Android 构建时由 `../shared/layout/generate-layout.mjs` 从 `../shared/layout/layout.json` 生成，产物位于 `app/build/generated/mobileLayout/`，不要手改。`RabiMobileUi` 的圆角、字号与间距读取 `RabiLayoutTokens`，不再逐处写字面量。
+
 记录与设备卡片内的操作间隔为 8dp，皮肤预览与选择按钮间隔为 12dp。底部导航统一保留外侧留白与选项间距，仅当前页面显示青色底，触摸区域不小于 48dp。
 
 ## 当前产品主线（2026-07-20）

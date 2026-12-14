@@ -43,4 +43,13 @@ All three surfaces share the contract in [`shared/motion/motion.json`](shared/mo
 - With the system "remove animations" setting on, every translation and scale stops and only opacity remains.
 - The voice assistant waveform only scales; it no longer changes height per frame.
 
+## Layout
+
+All three surfaces share the contract in [`shared/layout/layout.json`](shared/layout/layout.json). The Android build generates `RabiLayoutTokens` and the web surfaces read the same values as CSS variables. `node --test apps/rabi-mobile/shared/layout/layout-tokens.test.mjs` fails when any surface uses a radius or spacing outside the contract, or renders text below 12px.
+
+- The account block fits one 48px row. Two stacked 44px buttons used to push the title bar to 88px, hiding about half a conversation row above the fold.
+- The avatar, the two text lines and the time column in a conversation row share one centre line, with fixed 12px and 14px gaps.
+- No surface renders text below 12px. Conversation source tags moved from 10px to 12px.
+- Radii and spacing come from the contract instead of per-call literals.
+
 Run `node --test apps/rabi-mobile/shared/tests/chat-timeline.test.mjs` to verify the shared time grouping. Switch repository entry points and retire the old project paths after both builds, an Android upgrade installation, feature verification, and iOS device acceptance pass.
