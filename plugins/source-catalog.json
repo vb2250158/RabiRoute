@@ -549,6 +549,13 @@
       "versionFile": "rabi.plugin.json"
     },
     {
+      "sourceId": "io.rabiroute.manager.login-browser",
+      "directory": "src/plugins/io.rabiroute.manager.login-browser",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.manager.login-browser",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
       "sourceId": "io.rabiroute.manager.memory-consolidation",
       "directory": "src/plugins/io.rabiroute.manager.memory-consolidation",
       "ecosystem": "rabiroute",
@@ -630,13 +637,6 @@
       "directory": "src/plugins/io.rabiroute.manager.social-media",
       "ecosystem": "rabiroute",
       "publicationName": "io.rabiroute.manager.social-media",
-      "versionFile": "rabi.plugin.json"
-    },
-    {
-      "sourceId": "io.rabiroute.manager.login-browser",
-      "directory": "src/plugins/io.rabiroute.manager.login-browser",
-      "ecosystem": "rabiroute",
-      "publicationName": "io.rabiroute.manager.login-browser",
       "versionFile": "rabi.plugin.json"
     },
     {
