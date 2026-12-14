@@ -1,6 +1,6 @@
 import type { ApiOperationDefinition } from "@rabiroute/host-api/manager/apiOperationContract";
 import { createCredentialStore, credentialInput, verifyIdentity } from "./credentials.js";
-const endpointType = "bilibili-inbox";
+const endpointType = "bilibili";
 
 type AuthManager = Readonly<{
   access(request: unknown, url: unknown): boolean;
@@ -13,7 +13,7 @@ const object = { type: "object", additionalProperties: false } as const;
 const secret = { type: "string", minLength: 1, maxLength: 4096 } as const;
 const response = { mediaType: "application/json", schema: { type: "object", additionalProperties: true } } as const;
 const fields = { uid: { type:"string", pattern:"^[1-9][0-9]{0,15}$" }, sessdata: secret };
-const authPath = "/api/message/bilibili-inbox/routes/:routeId/authorization";
+const authPath = "/api/message/bilibili/routes/:routeId/authorization";
 
 export function createBilibiliInboxAuthorizationOperations(
   manager: AuthManager, lifetime: AbortSignal
@@ -22,7 +22,7 @@ export function createBilibiliInboxAuthorizationOperations(
     ["DELETE", "delete", "移除本机 B 站消息授权"]] as const;
   return methods.map(([method, action, title]) => ({
     contract: {
-      operationId: `manager.bilibili-inbox.authorization.${action}`, contractVersion: "1.0.0",
+      operationId: `manager.bilibili.authorization.${action}`, contractVersion: "1.0.0",
       method, pathTemplate: authPath, exposure: "public", transport: "http", description: title,
       request: { path: { ...object, properties: { routeId: { type: "string", minLength: 1 } }, required: ["routeId"] },
         query: object, headers: { type: "object", additionalProperties: true },
@@ -32,7 +32,7 @@ export function createBilibiliInboxAuthorizationOperations(
       responses: { "200": response, default: response },
       effects: { mode: action === "read" ? "read-only" : "credential-management", description: title },
       recovery: { strategy: "read-current-state", description: "重新读取同一 Route 的授权状态。" },
-      validators: [{ id: "bilibili-inbox-route", description: "核对调用权限、Route 绑定和消息访问。" }]
+      validators: [{ id: "bilibili-route", description: "核对调用权限、Route 绑定和消息访问。" }]
     },
     discovery: { title, summary: title, tags: ["哔哩哔哩消息", "授权"], provider: endpointType },
     async handler(input) {

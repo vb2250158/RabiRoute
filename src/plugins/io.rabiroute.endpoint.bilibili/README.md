@@ -1,8 +1,20 @@
 [English](README_en.md)
 
-# 哔哩哔哩直播
+# 哔哩哔哩
 
-在「消息服务 → 添加消息端 → 社媒平台」选「哔哩哔哩直播」，即可关联角色。它读取已授权直播间的文本弹幕、点赞、礼物与开播／下播事件。账号私信由独立消息端接入。点赞是直播间互动事件。
+在「消息服务 → 添加消息端 → 社媒平台」添加一次「哔哩哔哩」，再关联角色。同一张账号卡上可以按需设置私信与互动、直播弹幕和视频投稿。
+
+## 私信与互动
+
+通过本机或 HTTPS 页面打开「私信与互动」，填写本人 UID 和登录会话的 SESSDATA，验证并保存，再关联角色。只填写该值，整段 Cookie、密码或令牌都不要发到聊天中。登录会话可代表账号访问网站，请只在可信本机使用。凭据按 Route 在本地加密保存，移除本机授权会停止后续同步。若需让会话失效，请到 B 站退出登录。
+
+实验性只读接入使用 B 站网页消息中心的登录会话。网页接口可能变更。默认每分钟同步授权后的新私信、收到的赞、回复和 @ 通知，不标已读、不代发、不回填历史。赞按平台聚合卡片显示，无法还原全部点赞人的时间。分页未完成时保留进度；投递结果不明时保留去重记录。
+
+[私信协议参考](https://github.com/xrr2016/bilibili-API-collect-backup/blob/master/docs/message/private_msg.md) · [互动参考](https://github.com/pskdje/bilibili-API-collect/blob/main/docs/message/msg.md)
+
+## 直播弹幕
+
+仅接收私信时，直播设置两项留空。启用直播可接收弹幕、礼物、点赞与开播下播通知。两项同时使用时会核对主播 UID 与私信账号，无法确认一致时暂停新接入的一项。
 
 1. 在 [直播开放平台](https://open-live.bilibili.com/) 取得可用项目 ID、Access Key 和 Access Secret。按平台要求为应用开通需要的直播事件。
 2. 在 [主播侧](https://play-live.bilibili.com/) 获取该直播间的主播身份码。用本机私有启动环境保存 `RABIROUTE_BILIBILI_LIVE_MY_ROOM_ACCESS_KEY`、`RABIROUTE_BILIBILI_LIVE_MY_ROOM_ACCESS_SECRET` 和 `RABIROUTE_BILIBILI_LIVE_MY_ROOM_ANCHOR_CODE`。消息端填项目 ID 和引用 `MY_ROOM`。
@@ -12,3 +24,11 @@
 消息记录保留房间、平台消息 ID 和应用范围内的发送人标识。直播状态通知在平台省略消息 ID 时使用事件类型与时间区分。这个消息端支持接收。平台授权与真实账号验收仍需在实际直播间完成。
 
 [项目生命周期](https://open-live.bilibili.com/document/eba8e2e1-847d-e908-2e5c-7a1ec7d9266f) · [长连协议](https://open.bilibili.com/doc/4/5cac94fe-57f9-06db-7515-523d81c44f85) · [直播事件](https://openhome.bilibili.com/doc/4/c7b549c9-d5d6-0331-b510-465ed4107e01)
+
+## 视频投稿
+
+先配置[投稿账号和专用目录](../io.rabiroute.manager.bilibili/README.md)。在「视频投稿」保存账号引用，核对投稿昵称和 Open ID。Open ID 与私信 UID 属于不同标识，需确认是同一个账号。输入相对文件路径，检查文件并上传，再选分区、填写标题、标签和版权信息。确认后提交审核，保留稿件 ID。结果未确认时先查稿件，避免重复投稿。
+
+## 旧版配置
+
+原有直播配置继续使用。若使用旧版 bilibili-inbox，请先停用旧接收，再在同一条路由上改选 bilibili，保留原数据目录及账号，复用加密授权和接收进度。核对接收后再停用旧插件。

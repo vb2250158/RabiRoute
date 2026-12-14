@@ -17,6 +17,8 @@ const MAX_WAITING = 128;
 const MAX_SEEN = 4096;
 
 type Dependencies = {
+  writeStatus?: (status: Record<string, unknown>) => void;
+  checkRoom?: (roomId: string, signal: AbortSignal) => Promise<void>;
   settings?: () => BilibiliLiveSettings | undefined;
   client?: BilibiliLiveClient;
   socket?: (url: string) => WebSocket;
@@ -138,7 +140,7 @@ export function createBilibiliLiveAdapter(dependencies: Dependencies = {}): Mess
         try { appendAdapterLogToDir("bilibili", { event, level: "error", message }, dataDir); }
         catch { console.error("Could not write Bilibili Live diagnostics."); }
       };
-      const writeStatus = statusWriter(dataDir, logFailure);
+      const writeStatus = dependencies.writeStatus ?? statusWriter(dataDir, logFailure);
       if (!settings) {
         writeStatus({ status: "error", connected: false, authenticated: false,
           message: "请填写 B 站直播项目 ID，并配置对应的本机凭据与主播身份码。" });
@@ -206,6 +208,8 @@ export function createBilibiliLiveAdapter(dependencies: Dependencies = {}): Mess
           // Keep the start call owned through retirement. An acknowledged start needs one end call.
           session = await client.start();
           roomId = session.roomId;
+          if (owner.signal.aborted) return;
+          await dependencies.checkRoom?.(roomId, owner.signal);
           if (owner.signal.aborted) return;
           const currentSession = session;
           pulse = (async () => {

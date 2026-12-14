@@ -17,6 +17,6 @@
 2. 调用 `manager.bilibili.video.categories.read` 获取可填的子分区 ID。通过 `manager.bilibili.video.submit` 提交 `uploadRef`、标题 `title`、分区 `category`、标签数组 `tags`、创作类型 `copyright`（1 原创或 2 转载）。转载填 `repostSource`。本机上传引用绑定账号和当前运行实例，有效期 30 分钟。提交进入 B 站审核并返回 `resourceId`。
 3. 用 `manager.bilibili.video.list` 分页查找稿件，用 `manager.bilibili.video.read` 查看单稿件的审核与发布状态，并用 `manager.bilibili.video.statistics.read` 获取播放、弹幕、评论、收藏、投币、分享和点赞数据。投稿结果待确认时先检查原稿件，避免重复投稿。
 
-视频接口见 [开放平台上传预处理](https://open.bilibili.com/doc/4/0c532c6a-e6fb-0aff-8021-905ae2409095)、[官方分片上传](https://open.bilibili.com/doc/4/733a520a-c50f-7bb4-17cb-35338ba20500)和[接口目录](https://3810220770.github.io/bili-open-mcp-bilibili-mcp-server/endpoints.html)。视频上传与投稿的验证使用隔离夹具，真实账号联调需要平台授权。私信和直播弹幕属于各自的消息端。
+视频接口见 [开放平台上传预处理](https://open.bilibili.com/doc/4/0c532c6a-e6fb-0aff-8021-905ae2409095)、[官方分片上传](https://open.bilibili.com/doc/4/733a520a-c50f-7bb4-17cb-35338ba20500)和[接口目录](https://3810220770.github.io/bili-open-mcp-bilibili-mcp-server/endpoints.html)。视频上传与投稿的验证使用隔离夹具，真实账号联调需要平台授权。「哔哩哔哩」消息端统一提供私信、直播弹幕和视频投稿。可用 `manager.bilibili.video.inspect` 核对专用目录中的文件大小和 SHA-256。
 
 [账号资料](https://open.bilibili.com/doc/4/feb66f99-7d87-c206-00e7-d84164cd701c) · [文章提交](https://open.bilibili.com/doc/4/b14b77b6-8889-8c8b-2e83-17c5a4c550fb) · [签名合同](https://open.bilibili.com/doc/4/8673959e-f7bb-56e6-6e68-d225f971b81b)

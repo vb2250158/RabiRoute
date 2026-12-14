@@ -1,6 +1,6 @@
 {
-  "source": "src/plugins/io.rabiroute.endpoint.bilibili/src/liveAdapter.ts",
-  "factory": "createBilibiliLiveAdapter",
+  "source": "src/plugins/io.rabiroute.endpoint.bilibili/src/adapter.ts",
+  "factory": "createBilibiliAdapter",
   "packageId": "io.rabiroute.endpoint.bilibili",
   "ownedPrefixes": [
     "src/plugins/io.rabiroute.endpoint.bilibili/"

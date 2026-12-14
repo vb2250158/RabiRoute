@@ -17,7 +17,7 @@ Video upload, submission, and draft lookup require `ARC_BASE`. Video statistics 
 2. Get the supported subcategory IDs with `manager.bilibili.video.categories.read`. Submit the returned `uploadRef`, `title`, `category`, `tags`, and `copyright` (1 for original or 2 for repost) with `manager.bilibili.video.submit`. Supply `repostSource` for a repost. The upload reference is scoped to the account and the current runtime for 30 minutes. Submission enters review and returns a native `resourceId`.
 3. Find drafts with `manager.bilibili.video.list` and check individual review and publication status with `manager.bilibili.video.read`. Use `manager.bilibili.video.statistics.read` to get plays, danmaku, comments, favorites, coins, shares, and likes. For an uncertain submission, check the original request ID and the matching draft before retrying.
 
-Video transport is tested against isolated fixtures. Live acceptance requires an approved account. Account DMs and live chat belong to distinct message endpoints.
+Video transport is tested against isolated fixtures. Live acceptance requires an approved account. The Bilibili message endpoint provides inbox, live chat and video submission. Use `manager.bilibili.video.inspect` for the size and SHA-256 of a file in the designated directory.
 
 [Upload initialization](https://open.bilibili.com/doc/4/0c532c6a-e6fb-0aff-8021-905ae2409095) · [Part uploads](https://open.bilibili.com/doc/4/733a520a-c50f-7bb4-17cb-35338ba20500) · [Video endpoint directory](https://3810220770.github.io/bili-open-mcp-bilibili-mcp-server/endpoints.html)
 

@@ -1,0 +1,15 @@
+{
+  "exports": [
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.bilibili/src/egress.ts",
+      "name": "createBilibiliInboxAuthorizationOperations"
+    }
+  ],
+  "ownedSources": [
+    "src/plugins/io.rabiroute.endpoint.bilibili/src/egress.ts"
+  ],
+  "packageId": "io.rabiroute.endpoint.bilibili",
+  "ownedPrefixes": [
+    "src/plugins/io.rabiroute.endpoint.bilibili/"
+  ]
+}

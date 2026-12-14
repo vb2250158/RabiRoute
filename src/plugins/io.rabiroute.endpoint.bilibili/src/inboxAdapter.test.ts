@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createInboxReader } from "./adapter.js";
+import { createInboxReader } from "./inboxAdapter.js";
 import { credentialInput, verifyIdentity } from "./credentials.js";
 
 test("Bilibili verifies login ownership before accepting a session", async () => {
@@ -33,6 +33,8 @@ test("Inbox keeps a partial cursor and avoids replay across activation and autho
     },
     forward:async (kind, record) => {
       assert.equal(kind,"endpoint_message");
+      assert.equal((record as {adapterType:string}).adapterType,"bilibili");
+      assert.match((record as {conversationId:string}).conversationId,/^bilibili-inbox:10:/);
       calls.push(String((record as {messageId:string}).messageId));
     }
   });

@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { finished } from "node:stream/promises";
-import { MAX_VIDEO_BYTES, PART_BYTES, SMALL_VIDEO_BYTES, stageBilibiliVideo } from "./videoFile.mjs";
+import { MAX_VIDEO_BYTES, PART_BYTES, SMALL_VIDEO_BYTES, inspectBilibiliVideo, stageBilibiliVideo } from "./videoFile.mjs";
 
 const maxConcurrent = 2;
 const maxReceipts = 128;
@@ -69,6 +69,21 @@ export function createBilibiliVideoOperations({ env, now = Date.now, call, opera
     } finally {
       body.destroy();
       await settled;
+    }
+  }
+
+  async function inspect(input) {
+    const accountRef = input.path.accountRef;
+    if (!credentialFor(accountRef)) return credentialMissing();
+    if (uploading >= maxConcurrent) return fail(409, "The Bilibili video queue is full.");
+    uploading++;
+    try {
+      const directory = env["RABIROUTE_BILIBILI_" + accountRef + "_VIDEO_DIR"];
+      return ok(await inspectBilibiliVideo(directory, input.body?.relativePath, input.signal));
+    } catch {
+      return fail(input.signal?.aborted ? 408 : 400, "Cannot verify this file in the selected account's video directory.");
+    } finally {
+      uploading--;
     }
   }
 
@@ -216,6 +231,10 @@ export function createBilibiliVideoOperations({ env, now = Date.now, call, opera
   }
 
   return [
+    operation("video.inspect", "POST", "/video-inspection", "Check the size and SHA-256 of a local video without sending it to Bilibili.",
+      object({ bytes: { ...nat, maximum: MAX_VIDEO_BYTES }, sha256: text }), inspect,
+      reqBody(object({ relativePath: { ...text, minLength: 1, maxLength: 800 } })),
+      { readOnly: true, deadlineMs: 120000, effect: "Read only a regular MP4 or FLV in this account's approved video directory." }),
     operation("video.upload", "POST", "/video-uploads", "Upload an approved local MP4 or FLV for Bilibili (ARC_BASE), without creating a public post.",
       object({ uploadRef: text, bytes: { ...nat, maximum: MAX_VIDEO_BYTES }, expiresAt: text, requestId: text },
         ["uploadRef", "bytes", "expiresAt"]), upload, reqBody(object({

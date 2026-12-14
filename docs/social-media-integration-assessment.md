@@ -12,7 +12,7 @@
 
 | 平台 | 私信 | 评论 | 发布 | 采集 |
 | --- | --- | --- | --- | --- |
-| B站 | [哔哩哔哩消息](../src/plugins/io.rabiroute.endpoint.bilibili-inbox/README.md) 接收新私信，实验性网页接口只读 | 收到的赞、回复和 @。另有[直播消息端](../src/plugins/io.rabiroute.endpoint.bilibili/README.md)接收弹幕、礼物、点赞和开播下播 | [开放平台](../src/plugins/io.rabiroute.manager.bilibili/README.md)授权专栏投稿、视频上传和投稿 | 账号资料、分区、稿件列表、审核详情和统计 |
+| B站 | [哔哩哔哩](../src/plugins/io.rabiroute.endpoint.bilibili/README.md) 接收新私信，实验性网页接口只读 | 收到的赞、回复和 @。同一消息端可接收弹幕、礼物、点赞和开播下播 | [开放平台](../src/plugins/io.rabiroute.manager.bilibili/README.md)授权专栏投稿、视频上传和投稿 | 账号资料、分区、稿件列表、审核详情和统计 |
 | 抖音 | 审核通过的企业号，`enterprise.im` | `video.comment` 需申请 | 开放平台提供视频发布 | 公开链接采集与已授权数据是独立链路 |
 | 小红书 | 小程序客服有消息接收与回复接口，普通专业号私信待核实 | 待核实公开接口 | 当前发布工具提供视频与图文 | 待落实正式数据来源 |
 | 微博 | 粉丝服务平台提供开放消息接口，回调合同和开通条件待实测 | 官方 CLI 读取收到的公开评论 | 当前发布工具提供视频 | 官方 CLI 读取当前账号发表的微博 |

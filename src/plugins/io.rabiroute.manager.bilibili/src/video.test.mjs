@@ -96,6 +96,10 @@ test("isolated HTTP registers upload, submission, draft and statistics and uses 
     const base = `http://127.0.0.1:${server.address().port}/api/bilibili/accounts/`;
     const scope = base + accountRef;
     const post = (url, body) => fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const inspection = await post(scope + "/video-inspection", { relativePath: "accepted.mp4" });
+    assert.deepEqual(await inspection.json(), { code: 0, bytes: clip.length, sha256: digest(clip) });
+    assert.equal((await post(scope + "/video-inspection", { relativePath: "../accepted.mp4" })).status, 400);
+    assert.equal((await post(scope + "/video-uploads", { relativePath: "accepted.mp4", sha256: "0".repeat(64) })).status, 400);
     const upload = await post(scope + "/video-uploads", { relativePath: "accepted.mp4", sha256: digest(clip) });
     assert.equal(upload.status, 200);
     const uploaded = await upload.json();

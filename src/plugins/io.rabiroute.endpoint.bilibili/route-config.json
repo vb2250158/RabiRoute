@@ -2,7 +2,9 @@
   "endpointType": "bilibili",
   "routeKeys": [
     "bilibiliLiveAppId",
-    "bilibiliLiveCredentialRef"
+    "bilibiliLiveCredentialRef",
+    "bilibiliInboxInterval",
+    "bilibiliCreatorRef"
   ],
   "runtimeFields": {
     "bilibiliLiveAppId": {
@@ -16,6 +18,21 @@
     "bilibiliLiveCredentialRef": {
       "paths": [
         "bilibiliLiveCredentialRef"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "bilibiliInboxInterval": {
+      "paths": [
+        "bilibiliInboxInterval"
+      ],
+      "default": 60,
+      "format": "number"
+    },
+    "bilibiliCreatorRef": {
+      "paths": [
+        "bilibiliCreatorRef"
       ],
       "default": "",
       "trim": true,

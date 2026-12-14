@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.238 - 2026-12-14
 
+- One Bilibili endpoint now handles inbox activity and live chat. Verify the creator account, check the video, upload it and confirm submission on the same card.
+
 - The Add Agent dialog shows what each Agent does below its name. Search by description or instance alias.
 
 - Hook details separate automatic context from user settings at each stage. Open the current role’s agent rules directly from the guide.

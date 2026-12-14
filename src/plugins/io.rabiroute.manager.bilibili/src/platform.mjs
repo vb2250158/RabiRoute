@@ -111,7 +111,7 @@ export function createBilibiliOperations({ env = process.env, request = globalTh
   }
 
   function operation(id, method, suffix, description, result, handler, requestBody = { kind: "none" }, options = {}) {
-    const write = requestBody.kind === "json";
+    const write = requestBody.kind === "json" && !options.readOnly;
     return {
       contract: {
         operationId: "manager.bilibili." + id, contractVersion: "1.0.0", exposure: "public", transport: "http",

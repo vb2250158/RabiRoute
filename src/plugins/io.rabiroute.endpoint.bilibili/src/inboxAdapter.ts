@@ -6,13 +6,14 @@ import { forwardMessageWithCompletion } from "@rabiroute/host-api/forwarding";
 import type { EndpointMessageRecord } from "@rabiroute/host-api/history";
 import { atomicWriteFileSync } from "@rabiroute/host-api/shared/filePersistence";
 import { createCredentialStore, verifyIdentity } from "./credentials.js";
+import { RoomIdentityError } from "./roomIdentity.js";
 import { pollInbox, type InboxEvent } from "./feed.js";
 
-const type = "bilibili-inbox";
+const type = "bilibili";
 const labels = { dm: "私信", like: "收到的赞", reply: "回复", at: "提到了我" };
 
 export function recordFor(uid: string, event: InboxEvent): EndpointMessageRecord {
-  const channel = [type, uid, event.kind, event.senderId].join(":");
+  const channel = ["bilibili-inbox", uid, event.kind, event.senderId].join(":");
   return {
     adapterType: type, endpointType: type, instanceId: uid, botUserId: uid,
     messageId: [uid, event.kind, event.id].join(":"), conversationId: channel, chatId: channel,
@@ -25,6 +26,7 @@ export function recordFor(uid: string, event: InboxEvent): EndpointMessageRecord
 
 type Dependencies = {
   dataDir?: string; credentials?: Pick<ReturnType<typeof createCredentialStore>, "resolve" | "summary">;
+  checkOwner?: (uid: string, signal: AbortSignal) => Promise<void>;
   poll?: typeof pollInbox; verify?: typeof verifyIdentity; forward?: typeof forwardMessageWithCompletion;
   writeStatus?: (status: Record<string,unknown>) => void;
 };
@@ -34,7 +36,7 @@ function readJson(file: string) {
   catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
 }
 
-function publishStatus(dir: string, update: Record<string, unknown>) {
+export function publishStatus(dir: string, update: Record<string, unknown>) {
   const file = path.join(dir, "gateway-status.json");
   const status = readJson(file) ?? {};
   const gatewayGenerationId = process.env.RABIROUTE_GATEWAY_GENERATION_ID || "";
@@ -62,6 +64,8 @@ export function createInboxReader(deps: Dependencies = {}) {
       const latest = store.summary();
       if (latest?.endpointAccountId !== endpointAccountId || latest.verifiedAt !== verifiedAt) throw new Error("授权已变更");
     };
+    await deps.checkOwner?.(uid, signal);
+    current();
     const last = readJson(file);
     const same = last?.account === endpointAccountId && last.uid === uid;
     const since = same ? last.since : Date.parse(verifiedAt);
@@ -114,10 +118,10 @@ export function createBilibiliInboxAdapter(deps: Dependencies = {}): MessageAdap
     let running: Promise<void> | undefined;
     let failures = 0;
     function tick() {
-      running = read(lifetime.signal).then(() => { failures = 0; }).catch(() => {
+      running = read(lifetime.signal).then(() => { failures = 0; }).catch(error => {
         if (lifetime.signal.aborted) return;
         failures = Math.min(4, failures + 1);
-        write({ status: "error", authenticated: false, connected: false, message: "B 站同步失败，检查授权与连接后自动重试。" });
+        write({ status: "error", authenticated: false, connected: false, message: error instanceof RoomIdentityError ? error.message : "B 站同步失败，检查授权与连接后自动重试。" });
       }).finally(() => {
         if (!lifetime.signal.aborted) timer = setTimeout(tick, delay * 2 ** failures);
       });
