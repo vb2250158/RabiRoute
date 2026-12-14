@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.238 - 2026-12-14
 
+- The social account check now tells a missing login apart from an expired session: the first asks you to sign in once, the second asks you to sign in again, instead of returning a bare `invalid`. `io.rabiroute.manager.social-media` 0.1.12
+
 - Social publishing is now one manager: 15 platforms including X share a single capability catalog, sign-in entry and submission path instead of a private copy per platform. `io.rabiroute.manager.social-media` 0.1.11
 
 - New browser sign-in subsystem `io.rabiroute.manager.login-browser` 0.1.1 lets Rabi own the scan window's lifetime: start, wait, detect success and release. A new platform only declares a login recipe.
