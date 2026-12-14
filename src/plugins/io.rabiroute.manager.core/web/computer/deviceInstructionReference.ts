@@ -27,6 +27,7 @@ export const instructionPurpose: Record<string, string> = {
   'annotation.track.status': '查看某次跟踪的当前状态。',
   'annotation.track.stop': '结束指定的跟踪任务。',
   'recording.start': '在选定设备上开始录屏。',
+  'recording.export': '选取已完成的录像片段，按时间轴添加字幕、局部放大、高亮和鼠标点击提示，导出 MP4、WebP 或 GIF。用新录像 ID 查询进度。',
   'recording.pause': '暂时停止当前录像采集。',
   'recording.resume': '继续采集已经暂停的录像。',
   'recording.stop': '结束录像采集并取得最终状态。',
@@ -58,6 +59,10 @@ export const instructionPurpose: Record<string, string> = {
 };
 
 const commonParameters: Record<string, string> = {
+  sourceRecordingId: '已完成的原录像 ID。可以用 recording.status 查询文件列表。',
+  fileIndex: '原录像 files 数组中的序号，从 0 开始。每次导出一段画面。',
+  fromMs: '从所选片段开头算起的毫秒数。',
+  timeline: '按成片时间填写字幕、聚焦、高亮和鼠标提示。时间用毫秒，位置和尺寸用原画面的比例（0 到 1）。',
   source: '沿用上一次截图返回的完整来源。窗口、区域和布局标识需与原图一致。',
   waitMs: '最长等待时间，单位为毫秒。',
   condition: 'changed 等待画面变化。matches-reference 等待画面和参考图一致。',
@@ -85,6 +90,16 @@ const commonParameters: Record<string, string> = {
 };
 
 export function instructionParameterDescription(item: Instruction, name: string) {
+  if (item.action === 'recording.export') {
+    const descriptions: Record<string, string> = {
+      recordingId: '新成片的唯一编号。修改导出设置后，请换一个新编号。',
+      durationMs: '截取原片的时长，单位为毫秒。留空则截取到片段结束。',
+      speed: '播放倍速。调整倍速后，请按成片时长设置时间轴。',
+      fps: '每秒帧数。动图最多 900 帧，视频最多 18000 帧。',
+      permanent: '开启后永久保存成片，关闭时按设备的缓存设置清理。',
+    };
+    if (descriptions[name]) return descriptions[name];
+  }
   if (name === 'text' && item.action !== 'screen.ocr') return undefined;
   return commonParameters[name];
 }
@@ -103,6 +118,11 @@ const position: ReturnField[] = [
 ];
 
 export const instructionReturns: Record<string, ReturnField[]> = {
+  'recording.export': [
+    ['recordingId', 'string', '成片的录像 ID。用 recording.status 查进度，recording.stop 取消。'],
+    ['state', 'string', 'clipping 表示正在导出，completed 表示成片可读。'],
+    ['files', 'array', '导出成功后返回文件路径、格式和大小。'],
+  ],
   'screen.capture': screenshot,
   'screen.capture.background': screenshot.filter(([name]) => name !== 'source'),
   'screen.wait': [
@@ -143,5 +163,6 @@ export function instructionType(shape: InstructionShape): string {
 
 export function instructionConstraints(shape: InstructionShape) {
   const values = shape.enum ?? (shape.const !== undefined ? [shape.const] : []);
-  return { values, defaultValue: shape.default, min: shape.minimum ?? shape.minItems, max: shape.maximum ?? shape.maxItems ?? shape.maxLength };
+  const maximum = shape.maximum === Number.MAX_SAFE_INTEGER ? undefined : shape.maximum;
+  return { values, defaultValue: shape.default, min: shape.minimum ?? shape.minItems, max: maximum ?? shape.maxItems ?? shape.maxLength };
 }

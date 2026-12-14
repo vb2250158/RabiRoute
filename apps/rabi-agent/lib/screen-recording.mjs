@@ -6,14 +6,14 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { promisify } from "node:util";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { DEFAULT_COMPUTER_SETTINGS } from "./computer-control-contract.mjs";
 import { packagedWindowsRecorder } from "./desktop-video-runtime.mjs";
 import { RecordingStorage, recordingMovieName, recordingIdPattern as idPattern, recordingIsTerminal as isTerminal } from "./screen-recording-storage.mjs";
 
 const exec = promisify(execFile);
 const actions = new Set(["recording.start", "recording.status", "recording.pause", "recording.resume", "recording.stop",
-  "recording.save", "recording.clip", "recording.cache.status"]);
+  "recording.save", "recording.clip", "recording.export", "recording.cache.status"]);
 const lossless = ["-an", "-c:v", "ffv1", "-level", "3", "-pix_fmt", "bgr0"];
 
 export function defaultRecorderExecutable() {
@@ -196,6 +196,7 @@ export class ScreenRecording {
       pauses: job.pauses, windows: job.windows, permanent: job.permanent === true, ...(job.groupReplay && { groupReplay: true }),
       ...(job.finishedAt ? { finishedAt: job.finishedAt, expiresAt: this.storage.expiresAt(job) } : {}),
       ...(job.sourceRecordingId ? { sourceRecordingId: job.sourceRecordingId } : {}),
+      ...(job.exportDigest ? { exportDigest: job.exportDigest } : {}),
       files: job.files.slice(), ...(job.error ? { error: job.error } : {}) };
   }
 
@@ -221,7 +222,7 @@ export class ScreenRecording {
         this.scheduleCleanup();
         return permanent;
       }
-      if (input.action === "recording.clip") return this.clip(input, id, guard);
+      if (input.action === "recording.clip" || input.action === "recording.export") return this.clip(input, id, guard);
       if (input.action === "recording.start") {
         if (job) return recorded;
         const saved = await this.saved(id);
@@ -316,12 +317,29 @@ export class ScreenRecording {
   }
 
   async clip(input, id, guard) {
+    const exporting = input.action === "recording.export";
+    const exportDigest = exporting && createHash("sha256").update(JSON.stringify([
+      input.sourceRecordingId, input.fileIndex, input.fromMs, input.durationMs, input.speed, input.fps,
+      input.maxWidth, input.format, input.permanent, input.timeline?.map(cue => Object.entries(cue).sort())
+    ])).digest("hex");
     const original = await this.saved(id);
+    if (exporting && original) {
+      if (original.exportDigest !== exportDigest) throw new Error("Use a fresh output recordingId.");
+      const running = this.jobs.get(id);
+      return running && !isTerminal(running) ? this.view(running) : original;
+    }
     if (original) return this.jobs.has(id) ? this.view(this.jobs.get(id)) : original;
     if (this.activeCount) throw new Error("Wait for the active recording or clip to finish.");
     const source = await this.saved(input.sourceRecordingId?.toLowerCase());
-    const { startAt, endAt } = input;
     if (!source?.files?.length || !isTerminal(source)) throw new Error("A completed source recording is required.");
+    if (exporting) {
+      const { planDemo, renderDemo } = await import("./recording-demo.mjs");
+      const plan = planDemo(input, source, this.storage.policy());
+      const from = plan.file.startedAt + plan.fromMs;
+      const until = from + plan.outputMs;
+      return this.startClip(input, id, guard, source, from, until, [{ file: plan.file, from, until }], { plan, renderDemo, exportDigest });
+    }
+    const { startAt, endAt } = input;
     if (!Number.isSafeInteger(startAt) || !Number.isSafeInteger(endAt) || startAt >= endAt) throw new Error("Select a valid recording time range.");
     if (endAt - startAt > this.storage.policy().maxDurationMinutes * 60_000) throw new Error("The requested clip exceeds the device maximum duration.");
     const ranges = source.files.flatMap(file => {
@@ -330,33 +348,41 @@ export class ScreenRecording {
       return until > from ? [{ file, from, until }] : [];
     });
     if (!ranges.length) throw new Error("The selected range contains no saved video.");
+    return this.startClip(input, id, guard, source, startAt, endAt, ranges);
+  }
+
+  async startClip(input, id, guard, source, startAt, endAt, ranges, demo) {
     const directory = path.join(this.root, id);
     guard?.();
     await fs.mkdir(directory);
     const job = { id, directory, sourceRecordingId: source.recordingId, startAt, endAt, fps: source.fps, maxWidth: source.maxWidth, pauses: [], windows: source.windows,
       permanent: input.permanent === true, state: "clipping", abort: new AbortController(), files: [], tracks: [] };
+    if (demo) Object.assign(job, { fps: demo.plan.fps, maxWidth: demo.plan.maxWidth, exportDigest: demo.exportDigest });
     await this.register(job, guard);
-    job.work = this.runClip(job, source, ranges);
+    job.work = this.runClip(job, source, ranges, demo);
     void job.work.then(result => this.serialize(() => this.finishClip(job, result))).catch(() => {});
     return this.view(job);
   }
 
-  async runClip(job, source, ranges) {
+  async runClip(job, source, ranges, demo) {
     try {
       for (const [i, { file, from, until }] of ranges.entries()) {
         job.abort.signal.throwIfAborted();
         const name = path.basename(file.path);
         if (!recordingMovieName.test(name)) throw new Error("Invalid source video filename.");
         const input = path.join(this.root, source.recordingId, name);
-        const output = path.join(job.directory, "segment-" + (i + 1) + "-track-1.mkv");
+        if (!(await fs.lstat(input)).isFile()) throw new Error("Source must be a regular recording file.");
+        const output = path.join(job.directory, "segment-" + (i + 1) + "-track-1." + (demo?.plan.format ?? "mkv"));
         const available = await this.storage.availableBytes(this.view(job), 1, false);
         try {
-          await exec(this.executable, ["-hide_banner", "-loglevel", "error", "-n", "-ss", String((from - file.startedAt) / 1000),
+          let mimeType = "video/x-matroska";
+          if (demo) mimeType = await demo.renderDemo(this.executable, input, output, demo.plan, available, job.abort.signal);
+          else await exec(this.executable, ["-hide_banner", "-loglevel", "error", "-n", "-ss", String((from - file.startedAt) / 1000),
             "-i", input, "-t", String((until - from) / 1000), "-fs", String(available), ...lossless, output],
           { windowsHide: true, signal: job.abort.signal });
           const stat = await fs.stat(output);
           if (!stat.size || stat.size >= available) throw new Error("Clip exceeds the available recording capacity.");
-          job.files.push({ path: output, size: stat.size, window: file.window, mimeType: "video/x-matroska", startedAt: from, endedAt: until });
+          job.files.push({ path: output, size: stat.size, window: file.window, mimeType, startedAt: from, endedAt: until });
         } catch (error) {
           await fs.unlink(output).catch(() => {});
           throw error;

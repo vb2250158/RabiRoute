@@ -19,6 +19,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - The Xiaohongshu message endpoint card now includes the browser sign-in panel and saves the local credential after login. `io.rabiroute.endpoint.xiaohongshu-miniapp` 0.1.2
 
+- io.rabiroute.manager.core 0.1.185 / Rabi Agent 0.4.52 · Use `recording.export` to turn a window or desktop recording into an MP4, WebP or GIF. Select a range and add playback speed changes, captions, zoom, highlights and click cues. Requires a compatible Host and Windows node.
+
 - One Bilibili endpoint now handles inbox activity and live chat. Verify the creator account, check the video, upload it and confirm submission on the same card.
 
 - The Add Agent dialog shows what each Agent does below its name. Search by description or instance alias.

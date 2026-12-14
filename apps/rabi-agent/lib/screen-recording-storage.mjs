@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 
 export const recordingIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
-export const recordingMovieName = /^segment-[1-9]\d*-track-[1-9]\d*\.(?:mkv|mp4)$/;
+export const recordingMovieName = /^segment-[1-9]\d*-track-[1-9]\d*\.(?:mkv|mp4|gif|webp)$/;
 const dayMs = 86_400_000;
 const gib = 1024 ** 3;
 const inventoryReadConcurrency = 8;

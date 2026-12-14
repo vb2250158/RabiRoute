@@ -61,6 +61,7 @@ const names: Record<string, string> = {
   'input.gamepad.status': '查询手柄状态', 'input.gamepad.close': '断开虚拟手柄',
   'annotation.show': '显示标注', 'annotation.update': '更新标注', 'annotation.status': '查询标注', 'annotation.clear': '清除标注',
   'annotation.track.start': '开始跟踪', 'annotation.track.status': '查询跟踪', 'annotation.track.stop': '停止跟踪',
+  'recording.export': '导出演示视频或动图',
   'recording.start': '开始录屏', 'recording.pause': '暂停录屏', 'recording.resume': '继续录屏', 'recording.stop': '停止录屏',
   'recording.status': '查询录像状态', 'recording.save': '保存录像', 'recording.clip': '截取录像片段', 'recording.cache.status': '查询录像缓存',
   'file.list': '列出文件', 'file.stat': '查询文件信息', 'file.read': '读取文件', 'file.mkdir': '创建目录', 'file.rename': '重命名文件',
@@ -150,6 +151,7 @@ export function instructionAvailability(item: Instruction, target?: InstructionT
       : item.action === 'input.background' ? 'backgroundInput'
       : item.action === 'screen.capture.background' ? 'backgroundCapture'
       : item.action === 'windows.activate' ? 'windowActivation'
+      : item.action === 'recording.export' ? 'recordingExport'
       : item.action.startsWith('annotation.track.') ? 'tracking'
       : item.action.startsWith('input.gamepad') ? 'gamepad'
       : ({ screen: 'screenshots', displays: 'screenshots', windows: 'windows', input: 'input', control: 'input', annotation: 'annotation', recording: 'screenRecording', file: 'files', upload: 'files' } as Record<string, string>)[prefix];

@@ -76,7 +76,7 @@ export class ComputerService {
     if (process.platform === "darwin" && this.native.available) return ["files", "screenshots", "input", COMPUTER_IMAGE_VIEW_CAPABILITY];
     return ["files", ...(process.platform === "win32" && this.native.available ? ["windows", "screenshots", "input", "annotation",
       ...((this.native.capabilities ? this.native.capabilities.windowInspectionVersion === 1 : this.native.status().release?.version === "builtin") ? ["windowInspection"] : []),
-      "backgroundInput", "backgroundCapture", "windowClientPreview", "windowActivation", "gamepad", "screenRecording", COMPUTER_IMAGE_VIEW_CAPABILITY, COMPUTER_CAPTURE_AFTER_WAIT_CAPABILITY,
+      "backgroundInput", "backgroundCapture", "windowClientPreview", "windowActivation", "gamepad", "screenRecording", "recordingExport", COMPUTER_IMAGE_VIEW_CAPABILITY, COMPUTER_CAPTURE_AFTER_WAIT_CAPABILITY,
       ...((this.native.capabilities ? this.native.capabilities.trackingAvailable : this.native.status().release?.version === "builtin" && fs.existsSync(new URL("../dist/native/RabiAgent.Computer.Tracking.dll", import.meta.url))) ? ["tracking"] : [])] : [])];
   }
   async desktopReleaseStatus() { try { await this.native.ready(); } catch { /* Status reports the original desktop-local failure. */ } return this.native.status(); }

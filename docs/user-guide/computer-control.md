@@ -79,6 +79,32 @@ Windows 节点先返回截图，再尝试播放 H.264 视频。视频工具栏�
 
 观察、输入和应用效果分别报告。`captureAfter` 缺省关闭；输入后的截图失败不会把已经注入的输入改写为未执行。取消保留已经执行的前缀，不重放整个批次。关闭预览不等于结束 Agent 的后台工作。
 
+## 把窗口录像导出演示
+
+在支持 `recording.export` 的 Windows 端，用 `recording.start` 录制浏览器或应用窗口。结束后在「设备控制 → 操控指令列表 → 录屏」选择「导出演示视频或动图」。用原录像 ID 填写 `sourceRecordingId`，每份成片使用新的 `recordingId`。同一设备的 `recording.status` 返回文件列表，`fileIndex` 从 0 开始，每次处理一个文件。原录像保持不变。
+
+下面是三秒演示的动作参数。Agent 通过 `manager.device-control.execute` 调用时还要传入目标、身份和操作意图。
+
+```json
+{
+  "action": "recording.export",
+  "sourceRecordingId": "11111111-1111-4111-8111-111111111111",
+  "recordingId": "22222222-2222-4222-8222-222222222222",
+  "format": "webp",
+  "durationMs": 3000,
+  "timeline": [
+    { "type": "caption", "text": "Save", "atMs": 0, "durationMs": 2600 },
+    { "type": "focus", "x": 0.65, "y": 0.5, "zoom": 1.5, "atMs": 200, "durationMs": 2500 },
+    { "type": "cursor", "fromX": 0.4, "fromY": 0.7, "x": 0.65, "y": 0.5, "click": true, "atMs": 500, "durationMs": 1200 },
+    { "type": "highlight", "x": 0.55, "y": 0.45, "width": 0.2, "height": 0.1, "atMs": 600, "durationMs": 1600 }
+  ]
+}
+```
+
+用 `fromMs` 和 `durationMs` 选择原片范围，`speed` 调整至 0.25～4 倍速。时间轴用成片毫秒，位置和尺寸用原画面的比例，左上角为原点。聚焦会平滑放大再还原。鼠标轨迹和点击提示按输入坐标绘制。字幕、聚焦、鼠标各自的同类时间段不能重叠。
+
+用新 ID 调用 `recording.status`，完成后通过 `file.read` 取回文件。可用 `recording.stop` 取消，`recording.save` 永久保存。输出为无声 MP4、循环 WebP 或 GIF。动图最多 900 帧，视频最多 18000 帧。FFmpeg 需要对应编码器，标注与字幕使用 libass。
+
 ## 屏幕标注
 
 从画面绘制矩形、椭圆、箭头、路径、纯文字或高亮，静态标注默认显示 10 秒，可自定义或保留至清除。标注独立于鼠标键盘控制；清除标注、停止跟踪、退出控制分别执行。

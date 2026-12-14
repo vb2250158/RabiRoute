@@ -161,6 +161,13 @@ export const COMPUTER_SETTINGS_DEFINITION = freeze({
         "recording"
       ]
     },
+    "recording.export": {
+      "capability": "recordingExport",
+      "feature": "observation",
+      "settingsPaths": [
+        "recording"
+      ]
+    },
     "recording.pause": {
       "capability": "screenRecording",
       "feature": "observation"
@@ -858,4 +865,4 @@ export const COMPUTER_SETTINGS_DEFINITION = freeze({
   },
   "schemaVersion": 1
 });
-export const COMPUTER_SETTINGS_DEFINITION_DIGEST = "018bd64e5d5d19c2ddc6c7416beb3c18811e4da0306c92881b8d56f26ffe388f";
+export const COMPUTER_SETTINGS_DEFINITION_DIGEST = "d837dcca5c5736d0aeed6ce679f8146fd7a5d0f04eb2bd7d3a0212c33438d23a";
