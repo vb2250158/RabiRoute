@@ -29,8 +29,20 @@ async function pageText(cdp) {
 }
 
 async function loggedIn(cdp, spec) {
-  const result = await cdp.send("Runtime.evaluate", { returnByValue: true, expression: spec.probe });
-  return result?.result?.value === true;
+  // httpOnly session cookies are invisible to document.cookie, which is what this used to check:
+  // a real sign-in would then never be detected. Ask CDP for the cookie jar instead.
+  const result = await cdp.send("Network.getAllCookies");
+  const cookies = Array.isArray(result?.cookies) ? result.cookies : [];
+  const now = Date.now();
+  const present = new Set();
+  for (const cookie of cookies) {
+    const host = String(cookie?.domain ?? "").replace(/^\./, "");
+    if (host !== spec.cookieDomain && !host.endsWith("." + spec.cookieDomain)) continue;
+    // A cookie with an expiry already in the past is not a session.
+    if (typeof cookie.expires === "number" && cookie.expires > 0 && cookie.expires * 1000 <= now) continue;
+    present.add(cookie.name);
+  }
+  return spec.requires.every(name => present.has(name));
 }
 
 async function goto(cdp, url) {
@@ -57,7 +69,6 @@ export const loginRecipes = Object.freeze({
     url: "https://www.xiaohongshu.com/explore",
     cookieDomain: "xiaohongshu.com",
     requires: ["web_session"],
-    probe: "Boolean(document.cookie.includes('web_session='))",
     /** The explore page opens the login dialog itself: QR on one tab, phone code on the other. */
     methods: ["qr", "sms"],
     loginSelector: null,
@@ -77,7 +88,6 @@ export const loginRecipes = Object.freeze({
     url: "https://creator.douyin.com/",
     cookieDomain: "douyin.com",
     requires: ["sessionid"],
-    probe: "Boolean(document.cookie.includes('sessionid='))",
     /**
      * The consumer site hides its login dialog behind internal router state, while the creator
      * platform renders a dedicated sign-in card with QR, phone-code and password tabs.
@@ -106,7 +116,6 @@ export const loginRecipes = Object.freeze({
     url: "https://x.com/i/flow/login",
     cookieDomain: "x.com",
     requires: ["auth_token"],
-    probe: "Boolean(document.cookie.includes('auth_token='))",
     methods: ["sms", "password"],
     qrSupported: false,
     loginSelector: null,
