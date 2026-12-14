@@ -1,12 +1,13 @@
 {
   "name": "io.rabiroute.manager.social-media",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "type": "module",
   "license": "MIT",
   "files": [
     "rabi.plugin.json",
     "*.mjs",
     "src",
+    "web",
     "README.md",
     "README_en.md"
   ],
@@ -15,7 +16,8 @@
   },
   "rabi": {
     "manifest": "rabi.plugin.json",
-    "sourceLayout": 1
+    "sourceLayout": 1,
+    "webSource": "web/entry.ts"
   },
   "devDependencies": {
     "@rabiroute/plugin-sdk": "^1.1.0",

@@ -1,6 +1,8 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import path from "node:path";
 import {
-  buildPublishArgs, locateSocialMediaCli, PUBLISH_KINDS, SOCIAL_PLATFORMS, SOCIAL_PLATFORM_IDS, supportsKind
+  buildCheckArgs, buildLoginArgs, buildPublishArgs, locateSocialMediaCli,
+  PUBLISH_KINDS, SOCIAL_PLATFORMS, SOCIAL_PLATFORM_IDS, supportsKind, isBrowserPlatform
 } from "./socialPlatforms.mjs";
 import {
   COLLECT_PLATFORMS, COLLECT_PLATFORM_IDS, collectPlatformSummary, collectUrlAllowed,
@@ -8,6 +10,9 @@ import {
 } from "./socialCollect.mjs";
 import { readYoutubePublicData } from "./youtubeData.mjs";
 import { readTiktokDisplayData } from "./tiktokData.mjs";
+import { createBilibiliInventory, hasBilibiliCredential } from "./bilibiliInventory.mjs";
+import { createLoginBridge } from "./sauLogin.mjs";
+import { createBilibiliSubmission } from "./bilibiliSubmission.mjs";
 
 const MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
 const PRIVATE_MESSAGE_ENDPOINTS = new Map([
@@ -45,8 +50,11 @@ const PLATFORM_CATALOG = new Map([
  */
 export function createSocialMediaOperations(options = {}) {
   const timeoutMs = options.timeoutMs ?? 180_000;
-  const run = options.run ?? ((command, args) => new Promise(resolve => {
-    execFile(command, args, { windowsHide: true, timeout: timeoutMs, maxBuffer: MAX_OUTPUT_BYTES, encoding: "utf8" },
+  // Signing in waits on a human scanning a QR code, so it needs its own budget.
+  const loginTimeoutMs = options.loginTimeoutMs ?? 300_000;
+  const run = options.run ?? ((command, args, runOptions = {}) => new Promise(resolve => {
+    execFile(command, args, { windowsHide: runOptions.headed !== true,
+      timeout: runOptions.timeoutMs ?? timeoutMs, maxBuffer: MAX_OUTPUT_BYTES, encoding: "utf8" },
       (error, stdout, stderr) => resolve({
         ok: !error,
         killed: error?.killed === true,
@@ -63,6 +71,59 @@ export function createSocialMediaOperations(options = {}) {
     return { baseUrl: record.collectBaseUrl ?? record.baseUrl ?? "", apiKey: record.collectApiKey ?? record.apiKey ?? "" };
   };
   const fetchImpl = options.fetch ?? globalThis.fetch;
+  /**
+   * Bilibili inventory runs the SDK's own interpreter with a stdin payload, so it stays read-only
+   * and the credential never appears in an argv. The module supplies its own bounded runner; a
+   * second copy here would have to keep the same timeout and cleanup rules in step.
+   */
+  const readBilibiliInventory = options.bilibiliInventory ?? createBilibiliInventory({
+    env: options.env, dataRoot: options.dataRoot ?? process.cwd()
+  });
+  // X has no CLI account file: its session belongs to the login-browser store, reached through
+  // the optional service. Absent that plugin, X reports "not configured" instead of failing.
+  const browserAccounts = options.browserAccounts;
+  const readBrowserAccount = browserAccounts
+    ? platform => browserAccounts.summary?.(platform) : undefined;
+  const located = locate();
+  // `sau.exe` lives in `<component>/.venv/Scripts/`; its source tree, cookies and interpreter
+  // are siblings of that venv. One resolution keeps all three in step with the located CLI.
+  const sauRoot = located.path ? path.resolve(located.path, "..", "..", "..") : "";
+  const loginSessions = options.loginSessions ?? createLoginBridge({
+    env: options.env,
+    python: options.loginPython ?? (sauRoot && process.platform === "win32"
+      ? path.join(sauRoot, ".venv", "Scripts", "python.exe")
+      : sauRoot ? path.join(sauRoot, ".venv", "bin", "python") : ""),
+    cookiesDir: options.cookiesDir ?? (sauRoot ? path.join(sauRoot, "src", "cookies") : ""),
+    sessionLifetimeMs: loginTimeoutMs,
+    startProcess: (file, args, input) => {
+      const child = spawn(file, args, { windowsHide: false, stdio: ["pipe", "pipe", "pipe"] });
+      child.stdin?.end(input);
+      return child;
+    }
+  });
+  /**
+   * Submission needs the same interpreter and the same stdin channel as the inventory read, so it
+   * shares the module's bounded runner instead of duplicating a second timeout policy.
+   */
+  const submitBilibili = options.bilibiliSubmission ?? createBilibiliSubmission({
+    env: options.env, dataRoot: options.dataRoot ?? process.cwd(),
+    runScript: (file, args, input) => new Promise(resolve => {
+      const child = spawn(file, args, { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+      let stdout = "", stderr = "", settled = false, timer;
+      const settle = result => { if (settled) return; settled = true; clearTimeout(timer); resolve(result); };
+      // A real upload can take many minutes; the timeout only bounds a hung process.
+      timer = setTimeout(() => { try { child.kill("SIGKILL"); } catch { /* gone */ }
+        settle({ ok: false, stdout, stderr: stderr + "\n上传超时。" }); }, 30 * 60_000);
+      timer.unref?.();
+      child.stdout.setEncoding("utf8");
+      child.stderr.setEncoding("utf8");
+      child.stdout.on("data", chunk => { if (stdout.length < MAX_OUTPUT_BYTES) stdout += chunk; });
+      child.stderr.on("data", chunk => { if (stderr.length < 8000) stderr += chunk; });
+      child.on("error", error => settle({ ok: false, stdout, stderr: String(error?.message ?? error) }));
+      child.on("close", code => settle({ ok: code === 0, stdout, stderr }));
+      child.stdin.end(input);
+    })
+  });
   const youtubeKey = () => String((options.env ?? process.env).RABIROUTE_YOUTUBE_DATA_API_KEY ?? "").trim();
   const tiktokAccessToken = () => String((options.env ?? process.env).RABIROUTE_TIKTOK_DISPLAY_ACCESS_TOKEN ?? "").trim();
 
@@ -163,18 +224,34 @@ export function createSocialMediaOperations(options = {}) {
       { "200": json(object({ code: { const: 0 }, platform: string, command: string, output: string })) },
       async input => {
         const body = input?.body ?? {};
+        const platform = String(body.platform ?? "");
         // The contract's empty-body sentinel must never reach the CLI.
-        if (!String(body.platform ?? "").trim()) return { code: -1, error: "请求未指定平台。" };
+        if (!platform.trim()) return { code: -1, error: "请求未指定平台。" };
+        // X is browser-driven: its text/media go to the compose page, never to a CLI that has
+        // no X subcommand. This keeps one publish entry for every platform.
+        if (isBrowserPlatform(platform)) {
+          if (!browserAccounts?.postX) {
+            return { code: -1, error: "X 浏览器发布能力尚未加载，请确认浏览器登录插件已启用。" };
+          }
+          const media = Array.isArray(body.images) && body.images.length ? body.images
+            : (body.file ? [body.file] : []);
+          const text = String(body.note ?? body.desc ?? body.contentFile ?? body.title ?? "").trim();
+          const posted = await browserAccounts.postX({ text, media });
+          return posted.posted
+            ? { code: 0, platform, command: "x post", output: String(posted.text ?? "").slice(0, 200) }
+            : { code: -1, platform, command: "x post", output: "",
+                error: String(posted.error ?? "X 发布未完成。") };
+        }
         const built = buildPublishArgs(body);
         if (built.error) return { code: -1, error: built.error };
         const located = locate();
         if (!located.path) return { code: -1, error: "未找到 social-auto-upload CLI，请先在仓库根目录安装。" };
         const result = await run(located.path, built.args);
         const output = [result.stdout, result.stderr].filter(Boolean).join("\n").trim();
-        if (result.ok) return { code: 0, platform: String(body.platform), command: built.command, output };
+        if (result.ok) return { code: 0, platform, command: built.command, output };
         return {
           code: -1,
-          platform: String(body.platform),
+          platform,
           command: built.command,
           output,
           error: result.killed
@@ -192,7 +269,13 @@ export function createSocialMediaOperations(options = {}) {
             platform: string, kind: string, account: string, title: string,
             file: string, images: { type: "array", items: string }, contentFile: string,
             desc: string, note: string, digest: string, cover: string, source: string, theme: string,
-            videoMark: string, tags: { type: "array", items: string }, schedule: string
+            tid: string, thumbnail: string, bgm: string, headed: bool, headless: bool,
+            // Platform-specific fields; each is accepted only where the CLI documents it.
+            thumbnailLandscape: string, thumbnailPortrait: string, shortTitle: string, category: string,
+            draft: bool, collection: string, videoMark: string, originality: string, playlist: string,
+            visibility: string, sourceUrl: string, author: string, noBroadcast: bool,
+            declaration: string, coverIndices: { type: "array", items: integer },
+            tags: { type: "array", items: string }, schedule: string
           }, ["platform", "kind", "account", "title"]),
           // `emptyValue` itself must satisfy the schema, so it carries an explicit
           // refusal sentinel that the handler rejects instead of an empty object.
@@ -201,6 +284,137 @@ export function createSocialMediaOperations(options = {}) {
           maxBytes: 64 * 1024
         }
       }),
+    definition("login", "POST", "login",
+      "Start the platform's browser sign-in as a session. The QR code and result are read back through login/status, so a multi-minute scan never holds an HTTP request open.",
+      { "200": json(object({ code: { const: 0 }, platform: string, sessionId: string, state: string,
+        qrcode: { type: ["object", "null"] }, message: string, accountFile: string,
+        command: string, output: string, error: string })) },
+      async input => {
+        const body = input?.body ?? {};
+        const platform = String(body.platform ?? "");
+        const account = String(body.account ?? "");
+        // X has no CLI and no `sau` login: its sign-in is the browser login host owned by
+        // login-browser, so the unified login entry routes there instead of falling back.
+        if (isBrowserPlatform(platform)) {
+          if (!browserAccounts?.startLogin) {
+            return { code: -1, platform, command: "x login", output: "", error: "X 浏览器登录能力尚未加载。" };
+          }
+          const started = browserAccounts.startLogin(platform, account);
+          return { code: 0, platform, sessionId: `${platform}:${account}`, state: started.state?.state ?? "starting",
+            qrcode: null, message: started.state?.hint ?? "", accountFile: "", command: "x login",
+            output: "", error: "" };
+        }
+        const built = buildLoginArgs(body);
+        if (built.error) return { code: -1, error: built.error };
+        // Long sign-in runs as a session: a synchronous call would hit the 30-second HTTP
+        // budget before the user has time to scan the QR.
+        const session = loginSessions.start({ platform, account,
+          headless: body.headless === true });
+        if (session.started) {
+          return { code: 0, platform, sessionId: session.sessionId, state: session.state,
+            qrcode: session.qrcode, message: session.message, accountFile: session.accountFile,
+            command: built.command, output: "", error: "" };
+        }
+        // Platforms without a bridge (Bilibili's biliup terminal login) keep the CLI path.
+        if (session.error && !/biliup|没有可驱动/.test(session.error)) {
+          return { code: -1, platform, command: built.command, output: "",
+            error: session.error };
+        }
+        const located = locate();
+        if (!located.path) return { code: -1, error: "未找到 social-auto-upload CLI。" };
+        const result = await run(located.path, built.args, { headed: body.headless !== true, timeoutMs: loginTimeoutMs });
+        const output = [result.stdout, result.stderr].filter(Boolean).join("\n").trim();
+        if (result.ok) return { code: 0, platform, command: built.command, output, error: "" };
+        return { code: -1, platform, command: built.command, output,
+          error: result.killed ? "登录等待超时；登录窗口已关闭，未保存登录态。" : "登录未完成，见 output。" };
+      },
+      {
+        write: true,
+        effects: "Start the platform's own browser sign-in so the user can scan or type credentials; Rabi stores no platform password.",
+        recovery: "Read the session with login/status; re-run the check operation after it reports ready.",
+        body: { kind: "json", schema: object({ platform: string, account: string, headless: bool,
+          debug: bool, timeout: integer }, ["platform", "account"]), allowAnyContentType: true, maxBytes: 8 * 1024 }
+      }),
+    definition("login.status.read", "GET", "login/status",
+      "Read one browser sign-in session: its state, QR code and saved account file.",
+      { "200": json(object({ code: { const: 0 }, platform: string, account: string, state: string,
+        qrcode: { type: ["object", "null"] }, message: string, accountFile: string })) },
+      input => {
+        const query = input?.query ?? {};
+        const sessionId = String(query.sessionId ?? "");
+        // A browser-platform session id is `platform:account`; its state lives in login-browser.
+        const [prefix, ...rest] = sessionId.split(":");
+        if (isBrowserPlatform(prefix) && browserAccounts?.loginState) {
+          const state = browserAccounts.loginState(prefix, rest.join(":"));
+          if (!state) return { code: -1, error: "登录会话已结束，请重新开始。" };
+          return { code: 0, platform: prefix, account: rest.join(":"), state: state.state ?? "waiting",
+            qrcode: null, message: state.message ?? state.hint ?? "", accountFile: "" };
+        }
+        const status = loginSessions.status(sessionId);
+        if (!status) return { code: -1, error: "登录会话已结束，请重新开始。" };
+        return { code: 0, platform: status.platform, account: status.account, state: status.state,
+          qrcode: status.qrcode, message: status.message, accountFile: status.accountFile };
+      },
+      { query: object({ sessionId: { type: "string", minLength: 1, maxLength: 200 } }, ["sessionId"]) }),
+    definition("login.cancel", "DELETE", "login/cancel",
+      "Stop a browser sign-in session and release its browser.",
+      { "200": json(object({ code: { const: 0 }, cancelled: bool })) },
+      async input => {
+        const query = input?.query ?? {};
+        const sessionId = String(query.sessionId ?? "");
+        const [prefix, ...rest] = sessionId.split(":");
+        if (isBrowserPlatform(prefix) && browserAccounts?.cancelLogin) {
+          return { code: 0, cancelled: await browserAccounts.cancelLogin(prefix, rest.join(":")) };
+        }
+        return { code: 0, cancelled: loginSessions.cancel(sessionId) };
+      },
+      { query: object({ sessionId: { type: "string", minLength: 1, maxLength: 200 } }, ["sessionId"]) }),
+    definition("check", "GET", "check",
+      "Report whether the saved login session for one platform and account is still valid.",
+      { "200": json(object({ code: { const: 0 }, platform: string, account: string, valid: bool, output: string })) },
+      async input => {
+        const query = input?.query ?? {};
+        const platform = String(query.platform ?? "");
+        const account = String(query.account ?? "");
+        // Bilibili is the one platform whose submissions do not go through `sau`'s biliup
+        // session: they read the SDK credential, so `check` must ask the same place. Otherwise
+        // a working account would report `invalid` forever.
+        if (platform === "bilibili") {
+          const root = options.dataRoot ?? process.cwd();
+          if (!hasBilibiliCredential(root, options.env ?? process.env)) {
+            return { code: 0, platform, account, valid: false, output: "没有本机 B 站查重/投稿凭据。" };
+          }
+          const inventory = await readBilibiliInventory({ status: "all", size: 1 });
+          if (!inventory.available) {
+            return { code: 0, platform, account, valid: false, output: String(inventory.reason ?? "B 站凭据校验失败。") };
+          }
+          const matches = !account || inventory.account === account || inventory.accountId === account;
+          return { code: 0, platform, account, valid: matches,
+            output: matches ? `账号 ${inventory.account} 凭据有效。` : `当前凭据属于 ${inventory.account}，与 ${account} 不符。` };
+        }
+        // X keeps its session in the login-browser store (there is no message endpoint or CLI
+        // account file for it), so `check` reports that stored session instead of running sau.
+        if (isBrowserPlatform(platform)) {
+          const saved = readBrowserAccount ? await readBrowserAccount(platform) : undefined;
+          if (!saved) {
+            return { code: 0, platform, account, valid: false,
+              output: "X 尚未登录，请先在社媒页完成一次浏览器登录。" };
+          }
+          return { code: 0, platform, account, valid: true,
+            output: `X 已保存本机登录态（${saved.savedAt ?? "已保存"}）。` };
+        }
+        const built = buildCheckArgs(query);
+        if (built.error) return { code: -1, error: built.error };
+        const located = locate();
+        if (!located.path) return { code: -1, error: "未找到 social-auto-upload CLI。" };
+        const result = await run(located.path, built.args);
+        const output = [result.stdout, result.stderr].filter(Boolean).join("\n").trim();
+        // The CLI signals validity through its exit code and a `valid`/`invalid` word.
+        const valid = result.ok && /\bvalid\b/.test(output) && !/\binvalid\b/.test(output);
+        return { code: 0, platform: String(query.platform ?? ""), account: String(query.account ?? ""),
+          valid, output };
+      },
+      { query: object({ platform: string, account: string }, ["platform", "account"]) }),
     definition("platforms.read", "GET", "platforms",
       "List the publication kinds documented by the installed integration for each supported platform.",
       { "200": json(object({ code: { const: 0 }, platforms: { type: "array", items: object({ id: string, kinds: { type: "array", items: string } }) } })) },
@@ -237,7 +451,11 @@ export function createSocialMediaOperations(options = {}) {
           if (kinds.length) publishOperations.push("manager.social-media.publish");
           if (id === "bilibili") publishOperations.push("manager.bilibili.article.submit");
           return {
-            id, title, publishing: { kinds: [...new Set([...kinds, ...officialKinds])], toolAvailable: kinds.length > 0 && toolAvailable, officialKinds, operationIds: publishOperations },
+            id, title, publishing: { kinds: [...new Set([...kinds, ...officialKinds])],
+              // X publishes through a browser, not the CLI: "toolAvailable" would read as
+              // "cannot publish" when the browser login plugin is what it actually needs.
+              toolAvailable: kinds.length > 0 && (isBrowserPlatform(id) ? Boolean(browserAccounts?.postX) : toolAvailable),
+              officialKinds, operationIds: publishOperations },
             publicData: { methods, configured: configuredMethods.length > 0, configuredMethods, operationIds: methods.flatMap(method => DATA_OPERATIONS.get(id + ":" + method) ?? DATA_OPERATIONS.get(method) ?? []) },
             interactionOperationIds: id === "douyin" ? ["manager.douyin.video-comments.reply"] : [],
             privateMessages: { endpointType, routes: routes.length, authenticatedRoutes }
@@ -326,6 +544,87 @@ export function createSocialMediaOperations(options = {}) {
         if (!read.ok) return { code: -1, error: read.error };
         return { code: 0, taskId: read.taskId, state: read.state, pending: read.pending === true, data: read.data ?? null };
       },
-      { path: object({ taskId: string }) })
+      { path: object({ taskId: string }) }),
+    /**
+     * Before publishing, the caller must be able to prove an edition is not already submitted.
+     * The publishing CLI has no listing command, so this reads the creator centre instead.
+     */
+    definition("bilibili.inventory.read", "GET", "bilibili/inventory",
+      "List this account's own Bilibili archives so a caller can check whether one edition already exists. Read-only.",
+      { "200": json(object({ code: { const: 0 }, available: bool, status: string, page: integer, total: integer,
+        pages: integer, scanned: integer, exhaustive: bool, matches: integer,
+        account: string, accountId: string, drafts: { type: ["integer", "null"] },
+        counts: { type: ["object", "null"] },
+        duplicate: { type: ["boolean", "null"] },
+        archives: { type: "array", items: object({ aid: { type: ["integer", "null"] }, bvid: string, title: string,
+          status: string, createdAt: string, publishedAt: string, durationSeconds: integer }) },
+        // Only present when the read could not be trusted; a successful read omits them.
+        reason: { type: "string" }, hint: { type: "string" } },
+        ["code", "available", "status", "page", "total", "pages", "scanned", "exhaustive", "matches",
+          "account", "accountId", "drafts", "counts", "archives"])) },
+      async input => {
+        const query = input?.query ?? {};
+        const inventory = await readBilibiliInventory({
+          status: query.status, page: Number(query.page) || 1, size: Number(query.size) || 30,
+          keyword: query.keyword, exhaustive: query.exhaustive === true || query.exhaustive === "true"
+        });
+        if (!inventory.available) {
+          // Same shape as a successful read so a caller can always destructure it; `available:false`
+          // plus `reason` is the only difference, and it must never read as "no duplicates".
+          return { code: 0, available: false, status: "", page: 1, total: 0, pages: 0, scanned: 0,
+            exhaustive: false, matches: 0, duplicate: null, account: "", accountId: "", drafts: null,
+            counts: null, archives: [], reason: String(inventory.reason ?? "查重不可用"),
+            hint: String(inventory.hint ?? "") };
+        }
+        return { code: 0, ...inventory,
+          reason: "", hint: "" };
+      },
+      // Query-string values arrive as text, so these are declared as strings with a numeric
+      // pattern rather than `integer`: an `integer` here rejects every real `size=30` call.
+      { query: object({ status: string, keyword: string,
+        page: { type: "string", pattern: "^[1-9][0-9]{0,5}$" },
+        size: { type: "string", pattern: "^[1-9][0-9]{0,2}$" },
+        exhaustive: { type: "string", pattern: "^(?:true|false)$" } }, []) }),
+    /**
+     * The publishing CLI cannot express the fields this project requires for Bilibili (two-ratio
+     * cover, AI declaration, originality/source, no-reprint), so this submits through the SDK
+     * instead. It is a real, irreversible account action; an unknown outcome is reported, never
+     * retried here.
+     */
+    definition("bilibili.video.submit", "POST", "bilibili/videos",
+      "Submit one video to Bilibili with the full field set the platform requires. Real, irreversible action.",
+      { "200": json(object({ code: { const: 0 }, submitted: bool, uncertain: bool, bvid: string,
+        aid: { type: ["integer", "null"] }, title: string, tags: { type: "array", items: string },
+        error: string, detail: string, hint: string })) },
+      async input => {
+        const body = input?.body ?? {};
+        const result = await submitBilibili({
+          file: body.file, title: body.title, desc: body.desc, tid: body.tid, tags: body.tags,
+          cover: body.cover, cover43: body.cover43, original: body.original, source: body.source,
+          noReprint: body.noReprint, neutralMark: body.neutralMark, delayTime: body.delayTime
+        });
+        if (result.submitted) {
+          return { code: 0, submitted: true, uncertain: false, bvid: result.bvid, aid: result.aid ?? null,
+            title: result.title ?? "", tags: result.tags ?? [], error: "", detail: "", hint: "" };
+        }
+        return { code: -1, submitted: false, uncertain: result.uncertain === true, bvid: "", aid: null,
+          title: "", tags: [], error: String(result.error ?? "投稿未完成。"),
+          detail: String(result.detail ?? "").slice(-600), hint: String(result.hint ?? "") };
+      },
+      {
+        write: true,
+        effects: "Upload one local video to Bilibili and submit it for review under the saved account.",
+        recovery: "A timeout or uncertain result may have created a draft: read bilibili/inventory before retrying.",
+        body: {
+          kind: "json", maxBytes: 64 * 1024,
+          schema: object({
+            file: string, title: string, desc: string, tid: integer, cover: string, cover43: string,
+            tags: { type: "array", items: string }, original: bool, source: string,
+            noReprint: bool, neutralMark: string, delayTime: integer
+          }, ["file", "title", "tid", "cover", "tags"]),
+          emptyValue: { file: "", title: "", tid: 0, cover: "", tags: [] },
+          allowAnyContentType: true
+        }
+      })
   ];
 }

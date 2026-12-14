@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 2,
+  "id": "io.rabiroute.manager.login-browser",
+  "version": "0.1.1",
+  "entries": {
+    "manager": {
+      "execution": "in_process",
+      "module": "./manager.mjs"
+    }
+  },
+  "provides": [
+    "manager.login-browser@1"
+  ],
+  "requires": [
+    "host.message-endpoints@1"
+  ],
+  "optional": [],
+  "permissions": [],
+  "displayName": "浏览器扫码登录",
+  "description": "由 Rabi 统一驱动本机 Chrome/Edge 完成需要风控环境的平台扫码登录，自动检测成功并释放浏览器",
+  "icon": "mdi-qrcode-scan"
+}

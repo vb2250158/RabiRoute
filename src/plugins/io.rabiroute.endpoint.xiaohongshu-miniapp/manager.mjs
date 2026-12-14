@@ -3,10 +3,11 @@ import { createImplementation, hostModules } from "./egress-runtime.mjs";
 
 const type = "xiaohongshu-miniapp";
 const label = "小红书小程序客服";
+
 export const activate = definePlugin({ async activate(context) {
   const host = context.services.require("host.message-endpoints@1");
   await host.prepareModules(hostModules);
-  const { createXiaohongshuMiniappEgress, xiaohongshuMiniappTextVariant } = createImplementation(host);
+  const { createXiaohongshuMiniappEgress, xiaohongshuMiniappTextVariant, createAccountOperations } = createImplementation(host);
   const { dispose, ...operations } = createXiaohongshuMiniappEgress(undefined, ({ gatewayId, routeId }) => {
     const route = host.routeSnapshots(type).find(snapshot => snapshot.definition.id === gatewayId)?.definition;
     if (!route || route.enabled === false) return "";
@@ -51,4 +52,11 @@ export const activate = definePlugin({ async activate(context) {
       icon: "mdi-book-open-variant", slot: type, hosts: ["web"], order: 30
     }
   });
+  context.effects.add(async () => {
+    const registration = await host.manager.routes.registerOperationsAsync(
+      context.identity.instanceId,
+      createAccountOperations({ endpointType: type, platform: "xiaohongshu", manager: host.manager }),
+      context.lifecycle.signal);
+    return () => registration.dispose();
+  }, "小红书账号凭据 operations");
 } }).activate;

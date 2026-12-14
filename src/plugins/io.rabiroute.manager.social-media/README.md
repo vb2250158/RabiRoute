@@ -28,27 +28,104 @@
 | 虎扑 | ✓ | | |
 | 雪球 | | | ✓ |
 | YouTube | ✓ | | |
-| Facebook | ✓ | ✓ | |
-| Facebook Page | ✓ | ✓ | |
+| X | | ✓ | |
+
+平台清单与每种形态都按 `sau <平台> --help` 实测子命令核对，不按上游宣传声明。`facebook`、`facebook-page`、`instagram` 帮助里有平台名但没有任何上传子命令，因此不列入可发布平台——声明它们只会产生调用即失败的入口。
 
 TikTok 由仓库自带的 Chrome 上传器完成，没有 `sau` 子命令，因此不在本插件范围内。
 
+**X 没有 `sau` 子命令**，它由本插件的浏览器投稿页驱动：登录态存在登录插件自己的加密存储里，投稿时在 X 的 compose 页面填入文字和媒体。因此 X 的 `account` 不是 `sau` 的账号名。
+
 ## 安装
 
-本插件不打包该 CLI。在 `social-auto-upload` 仓库根目录执行一次：
+本插件不打包该 CLI。Rabi 把一个独立解释器放在组件目录（`%LOCALAPPDATA%\RabiRoute\components\sau`），不改动系统 Python：
 
 ```powershell
-uv pip install -e .
-# 视频发布还需要浏览器内核
-$env:PLAYWRIGHT_DOWNLOAD_HOST="https://npmmirror.com/mirrors/playwright"
-patchright install chromium
+# 源码与独立虚拟环境
+git clone --depth 1 https://github.com/dreammis/social-auto-upload.git `
+  "$env:LOCALAPPDATA\RabiRoute\components\sau\src"
+py -3.12 -m venv "$env:LOCALAPPDATA\RabiRoute\components\sau\.venv"
+uv pip install -e "$env:LOCALAPPDATA\RabiRoute\components\sau\src" `
+  --python "$env:LOCALAPPDATA\RabiRoute\components\sau\.venv\Scripts\python.exe"
 ```
 
-每个平台首次使用前要先登录并保存会话：
+该 CLI 必须用 Python `>=3.10,<3.13`。`uv pip install --system` 会挑中系统里恰好可用的解释器（本机曾选中一个没有写权限的 3.13），所以始终显式指定虚拟环境。
 
-```powershell
-sau bilibili login --account my-account
+`conf.py` 的 `BASE_DIR` 决定登录态存到哪。组件安装要在源码根写入一份，指向组件目录本身；否则登录态落在临时克隆或安装根，重启或升级后账号全部失效：
+
+```python
+from pathlib import Path
+BASE_DIR = Path(__file__).parent.resolve()
 ```
+
+每个平台首次使用前要先登录并保存会话。统一入口是 `POST /api/social-media/login`（参数 `platform`、`account`）：
+
+- 8 个 `sau` 平台（抖音、小红书、快手、视频号、微博、百家号、支付宝、虎扑）以异步会话运行，二维码通过 `GET /api/social-media/login/status?sessionId=` 读取，不用一个 HTTP 请求等到扫码结束。
+- **X** 走共享的浏览器登录宿主（`manager.login-browser@1`），没有二维码：`x.com/i/flow/login` 只提供手机号、Google、Apple 或邮箱+密码，卡片会如实提示在弹窗里完成登录。
+- **哔哩哔哩** 的 `login` 由 `biliup` 接管，只接受 `--account`，需要本地交互终端；它的查重与投稿走下面的 SDK 通道，不依赖 `sau` 登录。
+
+用 `sau <平台> check --account <账号>` 验证 `sau` 平台的会话；`GET /api/social-media/check?platform=&account=` 是统一入口，对 B站 与 X 分别读它们自己的凭据来源。会话失效或超时由 Rabi 自动释放浏览器。
+
+## 投稿前查重（仅哔哩哔哩）
+
+发布 CLI 没有列稿命令，所以“这一期是不是已经投过”要单独查。本插件提供只读的
+`bilibili/inventory`：它用 `bilibili-api-python` 读当前账号创作中心的稿件列表，只读、不外发。
+
+- 凭据：`<数据目录>/bilibili-inventory/credential.json`，字段 `sessdata`、`bili_jct`、`dedeuserid`。
+  也可用 `RABIROUTE_BILIBILI_INVENTORY_CREDENTIAL` 指向别处。
+- 解释器：优先 Rabi 自己的 `components\bilibili-inventory\.venv`，其次 `RABIROUTE_BILIBILI_PYTHON`
+  指定的路径。该 SDK 还需要一个 HTTP 客户端（`curl_cffi`），缺了会明确报错而不是返回空列表。
+- 数据目录：默认 `%LOCALAPPDATA%\RabiRoute\data`，可用环境变量 `RABIROUTE_DATA_ROOT` 或插件配置
+  `inventoryDataRoot` 覆盖。插件上下文不提供数据目录，也不回退到工作目录——那里是安装根。
+
+**查重必须给它足够的窗口。** 只取第一页很少几条就可能漏掉本期稿件并回答“没投过”。带 `keyword`
+时一律按 SDK 允许的最大页宽查询，并遍历到账号最后一条；`available:false` 表示凭据、解释器或
+分页一致性无法确认，此时**不能**把结果当成“没有重复”。
+
+## B 站投稿（不经 `sau`）
+
+B 站是唯一一个字段表达力不足的平台：`sau` 转发给 `biliup`，只接受标题、简介、标签和一张封面。
+本项目要求的双比例封面、AI 合成声明、原创/来源互斥和禁止转载，那条链路都表达不了。
+
+因此 B 站投稿走 `POST /api/social-media/bilibili/videos`，由 `bilibili-api-python` 的
+`VideoUploader` 直接提交：
+
+| 字段 | 说明 |
+| --- | --- |
+| `file`、`title`、`desc`、`tid`、`tags` | 必填；标题 ≤ 80 字，至少一个标签 |
+| `cover` | 必填，主封面 |
+| `cover43` | 4:3 首页封面（`sau` 无此字段） |
+| `original`、`source` | 原创与转载互斥；转载必须给来源，原创不得带来源 |
+| `noReprint` | 禁止转载，默认开 |
+| `neutralMark` | 创作者声明，AI 合成内容写 `含AI生成内容` |
+| `delayTime` | 定时发布 Unix 秒，需 ≥2 小时且 ≤15 天 |
+
+投稿**不可撤销**。超时、进程异常或返回没有可用 BV 号时一律回 `uncertain: true` 并提示去创作中心
+核对；该接口不会重试，因为稿件可能已经生成。投前应先查 `bilibili/inventory`。
+
+其余 13 个平台仍走 `publish`（`sau`）。
+
+## 各平台独有的字段
+
+`publish` 只接受该平台该形态**真实存在**的字段。传了它表达不了的字段会明确报错，而不是静默丢弃——
+丢掉一个 AI 声明或一张竖版封面会改变实际发布内容，属于合规问题。
+
+| 平台 | 独有能力 |
+| --- | --- |
+| 微信视频号 | `thumbnailLandscape` / `thumbnailPortrait` 双比例封面、`shortTitle`、`category`、`draft` 存草稿、`collection` |
+| 知乎 | `--originality` **必填**；`videoMark`（AI/虚构/营销/转载/个人观点）；标题 5–50 字 |
+| 大鱼号 | `category`、`source`（AI 声明等）、`thumbnail` **三项必填**；`sourceUrl`；标题 5–60 字 |
+| 雪球 | `declaration` **必填**（`本文包含AI生成内容`）；`visibility` 公开/私人 |
+| 微信公众号 | `originality`、`noBroadcast` 不群发、`author`、`digest` |
+| YouTube | `visibility` 三档、`playlist` |
+| 微博 | 标题 ≤ 30 字；`collection` |
+| 小红书 | 标题 ≤ 20 字 |
+| 虎扑 | 标题 4–40 字 |
+
+上述规则全部取自各平台 `sau <平台> upload-<形态> --help` 的实际签名，并用真实 CLI 的参数解析器验证过
+（错误只会是“文件不存在”，不会是“unrecognized arguments”）。
+
+
 
 ## 风险
 
@@ -65,6 +142,10 @@ sau bilibili login --account my-account
 | GET | `/api/social-media/platforms` | 列出平台与类型 |
 | GET | `/api/social-media/capabilities` | 查看各平台发布类型、数据入口、消息端和本机连接状态 |
 | POST | `/api/social-media/publish` | 发布一条内容，真实外发 |
+| POST | `/api/social-media/login` | 打开平台自己的登录页面并保存会话，由 Rabi 管浏览器生命周期 |
+| GET | `/api/social-media/check?platform=&account=` | 查询某账号的会话是否仍有效 |
+| GET | `/api/social-media/bilibili/inventory` | 只读列出本账号 B 站稿件，用于投稿前查重 |
+| POST | `/api/social-media/bilibili/videos` | 提交一条视频稿件（完整字段：双封面、AI 声明、原创/来源、禁转、定时） |
 | GET | `/api/social-media/youtube/video/:id` | 读取公开视频与可用统计 |
 | GET | `/api/social-media/youtube/channel/:id` | 读取公开频道与可用统计 |
 | GET | `/api/social-media/youtube/video/:id/comments` | 分页读取公开发布的视频评论 |

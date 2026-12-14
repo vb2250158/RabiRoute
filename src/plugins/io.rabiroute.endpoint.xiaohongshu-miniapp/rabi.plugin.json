@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "io.rabiroute.endpoint.xiaohongshu-miniapp",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "displayName": "小红书小程序客服",
   "description": "通过小红书小程序开放平台接收和回复客服消息",
   "icon": "mdi-book-open-variant",

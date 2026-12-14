@@ -7,10 +7,15 @@
     {
       "source": "src/plugins/io.rabiroute.endpoint.xiaohongshu-miniapp/src/egress.ts",
       "name": "xiaohongshuMiniappTextVariant"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.xiaohongshu-miniapp/src/account.ts",
+      "name": "createAccountOperations"
     }
   ],
   "ownedSources": [
-    "src/plugins/io.rabiroute.endpoint.xiaohongshu-miniapp/src/egress.ts"
+    "src/plugins/io.rabiroute.endpoint.xiaohongshu-miniapp/src/egress.ts",
+    "src/plugins/io.rabiroute.endpoint.xiaohongshu-miniapp/src/account.ts"
   ],
   "packageId": "io.rabiroute.endpoint.xiaohongshu-miniapp",
   "ownedPrefixes": [

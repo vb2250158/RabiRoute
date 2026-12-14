@@ -1,0 +1,262 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from "vue";
+import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
+
+/**
+ * One page for every platform the publishing tool actually serves.
+ *
+ * The Manager owns the CLI, the saved login session and the browser lifetime; this page only
+ * shows capability facts, starts sign-in, checks a session and submits one item. Nothing here
+ * claims a platform feature the CLI does not implement.
+ */
+type Platform = { id: string; title: string; notes: string; risk: string; kinds: string[] };
+type Capability = { id: string; title: string; publishing: { kinds: string[]; toolAvailable: boolean } };
+type LoginState = { state: string; qrCodeDataUrl?: string; scanned?: boolean; hint?: string; message?: string;
+  methods?: string[]; cookies?: Record<string, string> };
+
+const { t } = useI18n();
+const loading = ref(true);
+const error = ref("");
+const installed = ref(false);
+const toolSource = ref("");
+const platforms = ref<Platform[]>([]);
+const capabilities = ref<Capability[]>([]);
+
+const selected = ref("");
+const account = ref("");
+const checkResult = ref<{ valid: boolean; output: string }>();
+const checking = ref(false);
+const loginView = ref<LoginState>();
+const loggingIn = ref(false);
+
+const publish = ref({ kind: "video", title: "", file: "", desc: "", tid: "", images: "", contentFile: "", tags: "" });
+const publishing = ref(false);
+const publishResult = ref<{ ok: boolean; text: string }>();
+
+const current = computed(() => platforms.value.find(item => item.id === selected.value));
+const kinds = computed(() => capabilities.value.find(item => item.id === selected.value)?.publishing.kinds
+  ?? current.value?.kinds ?? []);
+let stopStream: (() => void) | undefined;
+
+async function request(path: string, init?: RequestInit) {
+  const response = await fetch(path, { redirect: "error", ...init });
+  const body = await response.json().catch(() => null);
+  if (!response.ok || body?.code !== 0) throw new Error(body?.error || t("请求未完成。"));
+  return body;
+}
+
+async function load() {
+  loading.value = true;
+  error.value = "";
+  try {
+    const status = await request("/api/social-media/status");
+    installed.value = status.installed;
+    toolSource.value = status.toolSource;
+    platforms.value = status.platforms;
+    const caps = await request("/api/social-media/capabilities");
+    capabilities.value = caps.platforms;
+    if (!selected.value && platforms.value.length) selected.value = platforms.value[0].id;
+  } catch (problem) {
+    error.value = problem instanceof Error ? problem.message : t("无法读取社媒发布能力。");
+  } finally { loading.value = false; }
+}
+
+function closeStream() { stopStream?.(); stopStream = undefined; }
+
+/** The QR image field differs by platform; one normalised view lets the card render it. */
+function qrImage(view: Record<string, any> | undefined) {
+  const dataUrl = String(view?.qrcode?.image_data_url ?? view?.qrcode?.qrcode_data_url ??
+    view?.qrcode?.qr_code ?? "");
+  return dataUrl.startsWith("data:image/") ? dataUrl : "";
+}
+
+/**
+ * A sign-in session is started once and then polled; a scan can take minutes, so no request
+ * stays open waiting for it. The Manager owns the browser and ends the session on its own.
+ */
+let pollTimer: ReturnType<typeof setTimeout> | undefined;
+function stopPolling() { if (pollTimer) { clearTimeout(pollTimer); pollTimer = undefined; } }
+
+async function pollLogin(sessionId: string, signal: AbortSignal) {
+  const query = "?sessionId=" + encodeURIComponent(sessionId);
+  while (!signal.aborted) {
+    let status: Record<string, any>;
+    try {
+      status = await request("/api/social-media/login/status" + query);
+    } catch (problem) {
+      if (!signal.aborted) {
+        error.value = problem instanceof Error ? problem.message : t("登录状态读取失败。");
+        loginView.value = undefined;
+      }
+      return;
+    }
+    loginView.value = {
+      state: status.state ?? "waiting",
+      qrCodeDataUrl: qrImage(status),
+      hint: status.message || "",
+      message: status.message || ""
+    };
+    if (status.state === "ready" || status.state === "failed") return;
+    await new Promise<void>(resolve => {
+      pollTimer = setTimeout(resolve, 1500);
+      signal.addEventListener("abort", () => resolve(), { once: true });
+    });
+  }
+}
+
+async function startLogin() {
+  if (!selected.value || loggingIn.value) return;
+  stopPolling();
+  closeStream();
+  const control = new AbortController();
+  stopStream = () => { stopPolling(); control.abort(); };
+  loggingIn.value = true;
+  error.value = "";
+  loginView.value = { state: "starting" };
+  try {
+    if (!account.value.trim()) { error.value = t("请先填写该平台的账号别名。"); loggingIn.value = false; return; }
+    const body = await request("/api/social-media/login", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ platform: selected.value, account: account.value.trim() }), signal: control.signal });
+    loggingIn.value = false;
+    if (body.code !== 0) { error.value = body.error || t("无法开始登录。"); loginView.value = undefined; return; }
+    const session = body.data ?? body;
+    loginView.value = { state: session.state ?? "waiting", qrCodeDataUrl: qrImage(session),
+      hint: session.message || "" };
+    await pollLogin(session.sessionId ?? `${selected.value}:${account.value.trim()}`, control.signal);
+  } catch (problem) {
+    if (!control.signal.aborted) {
+      error.value = problem instanceof Error ? problem.message : t("无法开始登录。");
+      loginView.value = undefined;
+    }
+  } finally { if (!control.signal.aborted) loggingIn.value = false; }
+}
+
+async function checkSession() {
+  if (!account.value.trim()) { error.value = t("请先填写该平台的账号别名。"); return; }
+  checking.value = true;
+  error.value = "";
+  try {
+    const result = await request("/api/social-media/check?platform=" + encodeURIComponent(selected.value)
+      + "&account=" + encodeURIComponent(account.value.trim()));
+    checkResult.value = { valid: result.valid, output: result.output };
+  } catch (problem) {
+    error.value = problem instanceof Error ? problem.message : t("登录态检查失败。");
+  } finally { checking.value = false; }
+}
+
+async function submit() {
+  if (!selected.value || publishing.value) return;
+  publishing.value = true;
+  error.value = "";
+  publishResult.value = undefined;
+  try {
+    const body: Record<string, unknown> = {
+      platform: selected.value, kind: publish.value.kind, account: account.value.trim(), title: publish.value.title
+    };
+    for (const key of ["file", "desc", "tid", "contentFile"] as const) {
+      if (publish.value[key].trim()) body[key] = publish.value[key].trim();
+    }
+    const images = publish.value.images.split("\n").map(item => item.trim()).filter(Boolean);
+    if (images.length) body.images = images;
+    const tags = publish.value.tags.split(",").map(item => item.trim()).filter(Boolean);
+    if (tags.length) body.tags = tags;
+    const result = await request("/api/social-media/publish", { method: "POST",
+      headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    publishResult.value = { ok: true, text: result.output || t("已提交。") };
+  } catch (problem) {
+    const message = problem instanceof Error ? problem.message : t("投稿未完成。");
+    publishResult.value = { ok: false, text: message };
+  } finally { publishing.value = false; }
+}
+
+onMounted(load);
+</script>
+
+<template>
+  <div class="social-publish">
+    <header class="head">
+      <div>
+        <h1>{{ t("社媒投稿") }}</h1>
+        <p class="text-body-2 text-medium-emphasis">
+          {{ installed ? t("发布工具已安装，登录态与浏览器由 Rabi 管理。")
+            : t("发布工具未安装，先安装后才能投稿。") }}
+        </p>
+      </div>
+      <v-btn variant="text" :loading="loading" @click="load">{{ t("刷新") }}</v-btn>
+    </header>
+
+    <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3">{{ error }}</v-alert>
+    <v-alert v-if="!installed && !loading" type="warning" variant="tonal" density="compact" class="mb-3">
+      {{ t("未找到发布工具。安装后刷新本页即可投稿。") }}
+    </v-alert>
+
+    <div class="grid">
+      <v-select v-model="selected" :items="platforms.map(p => ({ title: p.title, value: p.id }))"
+        :label="t('平台')" density="compact" hide-details :loading="loading" />
+
+      <v-text-field v-model="account" :label="t('账号别名')" density="compact" hide-details
+        :hint="t('该工具按账号别名保存登录态。')" persistent-hint />
+
+      <div class="actions">
+        <v-btn color="primary" variant="tonal" :loading="loggingIn" :disabled="!installed"
+          @click="startLogin">{{ t("打开登录窗口") }}</v-btn>
+        <v-btn variant="tonal" :loading="checking" :disabled="!installed" @click="checkSession">{{ t("检查登录态") }}</v-btn>
+      </div>
+    </div>
+
+    <div v-if="current" class="facts text-body-2">
+      <span>{{ t("支持") }}：{{ kinds.join(" / ") || t("无") }}</span>
+      <span>{{ t("风险") }}：{{ current.risk }}</span>
+      <span>{{ current.notes }}</span>
+    </div>
+
+    <div v-if="loginView && (loginView.state === 'starting' || loginView.state === 'waiting')" class="login">
+      <img v-if="loginView.qrCodeDataUrl" :src="loginView.qrCodeDataUrl" :alt="t('登录二维码')" width="196" height="196" />
+      <p role="status">{{ loginView.scanned ? t("已扫码，请在手机上确认。") : (loginView.hint || t("请在弹出的窗口中完成登录。")) }}</p>
+    </div>
+    <v-alert v-else-if="loginView?.state === 'ready'" type="success" variant="tonal" density="compact" class="mb-3">
+      {{ t("登录成功，凭据已保存到本机。") }}
+    </v-alert>
+    <v-alert v-else-if="loginView?.state === 'failed'" type="warning" variant="tonal" density="compact" class="mb-3">
+      {{ loginView.message }}
+    </v-alert>
+
+    <v-alert v-if="checkResult" :type="checkResult.valid ? 'success' : 'warning'" variant="tonal" density="compact" class="mb-3">
+      {{ checkResult.valid ? t("登录态有效。") : t("登录态无效或已过期。") }}
+      <div v-if="checkResult.output" class="text-caption">{{ checkResult.output }}</div>
+    </v-alert>
+
+    <v-divider class="my-4" />
+
+    <h2 class="text-subtitle-1 mb-2">{{ t("投稿一个作品") }}</h2>
+    <div class="form">
+      <v-select v-model="publish.kind" :items="kinds" :label="t('形态')" density="compact" hide-details />
+      <v-text-field v-model="publish.title" :label="t('标题')" density="compact" hide-details />
+      <v-text-field v-model="publish.file" :label="t('视频文件路径')" density="compact" hide-details
+        :disabled="publish.kind !== 'video'" />
+      <v-text-field v-model="publish.images" :label="t('图片路径（每行一个）')" density="compact" hide-details
+        :disabled="publish.kind !== 'note'" />
+      <v-text-field v-model="publish.contentFile" :label="t('文章内容文件')" density="compact" hide-details
+        :disabled="publish.kind !== 'article'" />
+      <v-text-field v-model="publish.desc" :label="t('简介（B站必填）')" density="compact" hide-details />
+      <v-text-field v-model="publish.tid" :label="t('分区 ID（B站必填）')" density="compact" hide-details />
+      <v-text-field v-model="publish.tags" :label="t('标签（逗号分隔）')" density="compact" hide-details />
+      <v-btn color="primary" :loading="publishing" :disabled="!installed" @click="submit">{{ t("提交投稿") }}</v-btn>
+    </div>
+    <v-alert v-if="publishResult" :type="publishResult.ok ? 'success' : 'error'" variant="tonal" density="compact" class="mt-3">
+      {{ publishResult.text }}
+    </v-alert>
+  </div>
+</template>
+
+<style scoped>
+.social-publish { max-width: 940px; margin: 0 auto; padding: 16px; }
+.head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; align-items: start; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.facts { display: flex; flex-wrap: wrap; gap: 12px; margin: 12px 0; color: rgba(var(--v-theme-on-surface), 0.7); }
+.login { display: grid; justify-items: center; gap: 8px; margin: 12px 0; }
+.login img { border-radius: 8px; background: #fff; }
+.form { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; align-items: start; }
+</style>

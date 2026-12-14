@@ -28,10 +28,13 @@ This plugin provides video, image post, and article publishing and public data r
 | Hupu | ✓ | | |
 | Xueqiu | | | ✓ |
 | YouTube | ✓ | | |
-| Facebook | ✓ | ✓ | |
-| Facebook Page | ✓ | ✓ | |
+| X | | ✓ | |
+
+The platform list and every publication kind were verified against the real `sau <platform> --help` subcommands, not upstream marketing. `facebook`, `facebook-page`, and `instagram` have platform names in the CLI help but no upload subcommand at all, so they are not listed as publishable — declaring them only produces entries that fail on call.
 
 TikTok uses the repository's own Chrome uploader and has no `sau` subcommand, so it is out of scope here.
+
+**X has no `sau` subcommand.** It is driven by this Manager's browser compose page: the session lives in the login plugin's encrypted store, and posting fills text and media into X's compose page. X's `account` is therefore not a `sau` account name.
 
 ## Install
 
@@ -44,11 +47,13 @@ $env:PLAYWRIGHT_DOWNLOAD_HOST="https://npmmirror.com/mirrors/playwright"
 patchright install chromium
 ```
 
-Log in and save a session before the first use of each platform:
+Log in and save a session before the first use of each platform. The single entry is `POST /api/social-media/login` with `platform` and `account`:
 
-```powershell
-sau bilibili login --account my-account
-```
+- The eight `sau` platforms (Douyin, Xiaohongshu, Kuaishou, WeChat Channels, Weibo, Baijiahao, Alipay, Hupu) run as an asynchronous session: read the QR code through `GET /api/social-media/login/status?sessionId=` instead of holding one HTTP request open for the whole scan.
+- **X** uses the shared browser login host (`manager.login-browser@1`) and has no QR code: `x.com/i/flow/login` offers only phone, Google, Apple, or email + password, and the card says so instead of pretending a QR exists.
+- **Bilibili** login is owned by `biliup`, which accepts only `--account` and needs a local interactive terminal. Its duplicate check and submission use the SDK path below, so they do not depend on a `sau` login.
+
+Verify `sau` sessions with `sau <platform> check --account <account>`; `GET /api/social-media/check?platform=&account=` is the unified entry and reads Bilibili's and X's own credential sources. Rabi releases the browser automatically when a session expires or times out.
 
 ## Risk
 
@@ -65,6 +70,12 @@ sau bilibili login --account my-account
 | GET | `/api/social-media/platforms` | List platforms and kinds |
 | GET | `/api/social-media/capabilities` | Report each platform's publishing types, data methods, message endpoint, and local state |
 | POST | `/api/social-media/publish` | Publish one item for real |
+| POST | `/api/social-media/login` | Start the platform's own browser sign-in; Rabi owns the browser lifetime |
+| GET | `/api/social-media/login/status?sessionId=` | Read one sign-in session: its state, QR code and saved account file |
+| DELETE | `/api/social-media/login/cancel?sessionId=` | Stop a sign-in session and release its browser |
+| GET | `/api/social-media/check?platform=&account=` | Report whether a saved session is still valid |
+| GET | `/api/social-media/bilibili/inventory` | Read this account's Bilibili submissions for duplicate checks |
+| POST | `/api/social-media/bilibili/videos` | Submit one Bilibili video with the full field set (two covers, AI declaration, originality/source, no-reprint, schedule) |
 | GET | `/api/social-media/youtube/video/:id` | Read a public video and available statistics |
 | GET | `/api/social-media/youtube/channel/:id` | Read a public channel and available statistics |
 | GET | `/api/social-media/youtube/video/:id/comments` | Page through published comments on a public video |

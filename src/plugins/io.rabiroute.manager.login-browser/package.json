@@ -1,0 +1,19 @@
+{
+  "name": "io.rabiroute.manager.login-browser",
+  "version": "0.1.1",
+  "type": "module",
+  "license": "MIT",
+  "private": true,
+  "files": [
+    "rabi.plugin.json",
+    "*.mjs",
+    "README.md"
+  ],
+  "peerDependencies": {
+    "@rabiroute/plugin-sdk": "^1.1.0"
+  },
+  "rabi": {
+    "manifest": "rabi.plugin.json",
+    "sourceLayout": 1
+  }
+}

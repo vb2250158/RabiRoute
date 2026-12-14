@@ -9,6 +9,16 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.238 - 2026-12-14
 
+- Social publishing is now one manager: 15 platforms including X share a single capability catalog, sign-in entry and submission path instead of a private copy per platform. `io.rabiroute.manager.social-media` 0.1.11
+
+- New browser sign-in subsystem `io.rabiroute.manager.login-browser` 0.1.1 lets Rabi own the scan window's lifetime: start, wait, detect success and release. A new platform only declares a login recipe.
+
+- X submission now has a browser driver: text and media are filled into the compose page, and the session lives in the login subsystem's encrypted store. X sign-in is visible in the unified entry and does not pretend to offer a QR code.
+
+- Bilibili duplicate checks and full-field submission are complete: two-ratio covers, AI declaration, originality/source exclusivity, no-reprint and scheduling; a read-only duplicate check runs before publishing. `io.rabiroute.endpoint.bilibili` 0.1.3
+
+- The Xiaohongshu message endpoint card now includes the browser sign-in panel and saves the local credential after login. `io.rabiroute.endpoint.xiaohongshu-miniapp` 0.1.2
+
 - One Bilibili endpoint now handles inbox activity and live chat. Verify the creator account, check the video, upload it and confirm submission on the same card.
 
 - The Add Agent dialog shows what each Agent does below its name. Search by description or instance alias.

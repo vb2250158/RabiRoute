@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildPublishArgs, locateSocialMediaCli, supportsKind, SOCIAL_PLATFORM_IDS } from "./socialPlatforms.mjs";
+import { allowedFields, buildCheckArgs, buildLoginArgs, buildPublishArgs, locateSocialMediaCli, supportsKind, SOCIAL_PLATFORM_IDS } from "./socialPlatforms.mjs";
 import { createSocialMediaOperations } from "./socialMediaOperations.mjs";
 
 test("only documented platforms and kinds are accepted", () => {
@@ -17,11 +17,122 @@ test("only documented platforms and kinds are accepted", () => {
 
 test("publish argv matches the upstream CLI contract", () => {
   const video = buildPublishArgs({ platform: "douyin", kind: "video", account: "creator", title: "标题", file: "a.mp4", tags: ["x", "y"] });
-  assert.deepEqual(video.args, ["douyin", "upload-video", "--account", "creator", "--title", "标题", "--file", "a.mp4", "--tags", "x", "y"]);
+  // The CLI documents `--tags` as one comma-separated value, not repeated positionals.
+  assert.deepEqual(video.args, ["douyin", "upload-video", "--account", "creator", "--title", "标题", "--file", "a.mp4", "--tags", "x,y"]);
+  // `--images` is variadic, so it has to come before single-value flags.
   const note = buildPublishArgs({ platform: "xiaohongshu", kind: "note", account: "creator", title: "图文", images: ["1.png"] });
-  assert.deepEqual(note.args, ["xiaohongshu", "upload-note", "--account", "creator", "--title", "图文", "--images", "1.png"]);
+  assert.deepEqual(note.args, ["xiaohongshu", "upload-note", "--account", "creator", "--images", "1.png", "--title", "图文"]);
   const article = buildPublishArgs({ platform: "wechat", kind: "article", account: "creator", title: "文", contentFile: "a.md" });
   assert.deepEqual(article.args, ["wechat", "upload-article", "--account", "creator", "--title", "文", "--content-file", "a.md"]);
+});
+
+test("platform-specific requirements are enforced before the CLI starts", () => {
+  // Bilibili documents --desc and a numeric --tid as required on upload-video.
+  assert.match(buildPublishArgs({ platform: "bilibili", kind: "video", account: "c", title: "t", file: "a.mp4" }).error, /--desc/);
+  assert.match(buildPublishArgs({ platform: "bilibili", kind: "video", account: "c", title: "t", file: "a.mp4", desc: "d", tid: "abc" }).error, /数字/);
+  assert.equal(buildPublishArgs({ platform: "bilibili", kind: "video", account: "c", title: "t", file: "a.mp4", desc: "d", tid: "231" }).error, undefined);
+  // Title limits come from each platform's own documented constraint.
+  assert.match(buildPublishArgs({ platform: "weibo", kind: "video", account: "c", title: "x".repeat(31), file: "a.mp4" }).error, /30/);
+  assert.match(buildPublishArgs({ platform: "hupu", kind: "video", account: "c", title: "abc", file: "a.mp4" }).error, /4/);
+  assert.match(buildPublishArgs({ platform: "zhihu", kind: "video", account: "c", title: "abc", file: "a.mp4" }).error, /5/);
+});
+
+test("declaration fields reach the platforms that document them", () => {
+  // Zhihu carries the AI mark, and `--originality` is required by the subcommand itself.
+  assert.match(buildPublishArgs({ platform: "zhihu", kind: "video", account: "c", title: "早报测试标题",
+    file: "a.mp4", videoMark: "含 AI 生成内容" }).error, /--originality/);
+  const zhihu = buildPublishArgs({ platform: "zhihu", kind: "video", account: "c", title: "早报测试标题",
+    file: "a.mp4", videoMark: "含 AI 生成内容", originality: "original" });
+  assert.deepEqual(zhihu.args.slice(-4), ["--video-mark", "含 AI 生成内容", "--originality", "original"]);
+  // Dayu names the same fact with --source, and requires category, source and cover.
+  assert.match(buildPublishArgs({ platform: "dayu", kind: "video", account: "c", title: "早报测试内容",
+    file: "a.mp4" }).error, /--category/);
+  const dayu = buildPublishArgs({ platform: "dayu", kind: "video", account: "c", title: "早报测试内容",
+    file: "a.mp4", category: "科技", source: "AI生成", thumbnail: "c.jpg", sourceUrl: "https://example.test" });
+  assert.ok(dayu.args.includes("--source"));
+  assert.equal(dayu.args[dayu.args.indexOf("--source") + 1], "AI生成");
+  assert.equal(dayu.args[dayu.args.indexOf("--source-url") + 1], "https://example.test");
+  // Xueqiu's article declaration is required and uses its own wording.
+  assert.match(buildPublishArgs({ platform: "xueqiu", kind: "article", account: "c", title: "t",
+    contentFile: "a.md" }).error, /--declaration/);
+  const xueqiu = buildPublishArgs({ platform: "xueqiu", kind: "article", account: "c", title: "t",
+    contentFile: "a.md", declaration: "本文包含AI生成内容" });
+  assert.deepEqual(xueqiu.args.slice(-2), ["--declaration", "本文包含AI生成内容"]);
+  // WeChat can suppress the broadcast, which matters for a reprint.
+  const wechat = buildPublishArgs({ platform: "wechat", kind: "article", account: "c", title: "t",
+    contentFile: "a.md", originality: "original", noBroadcast: true });
+  assert.ok(wechat.args.includes("--no-broadcast"));
+});
+
+test("the Channels uploader accepts two covers, unlike the Bilibili CLI path", () => {
+  const tencent = buildPublishArgs({ platform: "tencent", kind: "video", account: "c", title: "t",
+    file: "a.mp4", thumbnailLandscape: "l.jpg", thumbnailPortrait: "p.jpg" });
+  assert.deepEqual(tencent.args.slice(-4),
+    ["--thumbnail-landscape", "l.jpg", "--thumbnail-portrait", "p.jpg"]);
+});
+
+test("collection is offered by the platforms that document it, and refused elsewhere", () => {
+  // Kuaishou, Baijiahao and Alipay append to a collection; Weibo does too, Hupu does not.
+  for (const platform of ["kuaishou", "baijiahao", "alipay", "weibo"]) {
+    const built = buildPublishArgs({ platform, kind: "video", account: "c", title: "标题内容",
+      file: "a.mp4", collection: "早报合集" });
+    assert.equal(built.error, undefined, `${platform} accepts --collection`);
+    assert.equal(built.args[built.args.indexOf("--collection") + 1], "早报合集");
+  }
+  assert.match(buildPublishArgs({ platform: "hupu", kind: "video", account: "c", title: "标题内容",
+    file: "a.mp4", collection: "x" }).error, /不支持：collection/);
+  // Baijiahao and Alipay document no --schedule: passing one must fail rather than be dropped.
+  for (const platform of ["baijiahao", "alipay"]) {
+    assert.match(buildPublishArgs({ platform, kind: "video", account: "c", title: "标题内容",
+      file: "a.mp4", schedule: "2026-12-20 10:00" }).error, /不支持：schedule/);
+  }
+});
+
+test("a field the platform cannot express is refused, never silently dropped", () => {
+  // Dropping an AI declaration or a second cover changes what gets published.
+  assert.match(buildPublishArgs({ platform: "weibo", kind: "video", account: "c", title: "t",
+    file: "a.mp4", videoMark: "含 AI 生成内容" }).error, /不支持：videoMark/);
+  assert.match(buildPublishArgs({ platform: "bilibili", kind: "video", account: "c", title: "t",
+    file: "a.mp4", desc: "d", tid: 231, thumbnailPortrait: "p.jpg" }).error, /不支持：thumbnailPortrait/);
+  assert.match(buildPublishArgs({ platform: "xiaohongshu", kind: "video", account: "c", title: "t",
+    file: "a.mp4", visibility: "unlisted" }).error, /不支持：visibility/);
+  // YouTube does document --visibility, so the same field is accepted there.
+  assert.equal(buildPublishArgs({ platform: "youtube", kind: "video", account: "c", title: "t",
+    file: "a.mp4", visibility: "unlisted" }).error, undefined);
+});
+
+test("the declared capability and the field matrix never disagree", () => {
+  // A platform/kind pair either publishes with a real field list, or is refused outright.
+  // A leaked field list would suggest a combination the CLI rejects.
+  for (const platform of SOCIAL_PLATFORM_IDS) {
+    for (const kind of ["video", "note", "article"]) {
+      const supported = supportsKind(platform, kind);
+      const fields = allowedFields(platform, kind);
+      if (supported) assert.ok(fields && fields.length, `${platform} ${kind} must list its fields`);
+      else assert.equal(fields, null, `${platform} ${kind} must not list fields it cannot express`);
+    }
+  }
+});
+
+test("login and check argv match the upstream CLI contract", () => {
+  // Sign-in is headed by default so the user can scan the QR the platform renders.
+  assert.deepEqual(buildLoginArgs({ platform: "douyin", account: "main" }).args,
+    ["douyin", "login", "--account", "main", "--headed"]);
+  assert.deepEqual(buildLoginArgs({ platform: "douyin", account: "main", headless: true }).args,
+    ["douyin", "login", "--account", "main", "--headless"]);
+  // Zhihu's family takes a wait timeout and has no visibility flag.
+  assert.deepEqual(buildLoginArgs({ platform: "zhihu", account: "main", timeout: 180 }).args,
+    ["zhihu", "login", "--account", "main", "--timeout", "180"]);
+  assert.match(buildLoginArgs({ platform: "zhihu", account: "main", headless: true }).error, /可见窗口/);
+  // Bilibili is the biliup family: only --account. Passing --headed is an unrecognized argument.
+  assert.deepEqual(buildLoginArgs({ platform: "bilibili", account: "main" }).args,
+    ["bilibili", "login", "--account", "main"]);
+  assert.match(buildLoginArgs({ platform: "bilibili", account: "main", headless: true }).error, /biliup/);
+  assert.match(buildLoginArgs({ platform: "douyin" }).error, /account/);
+  // `check` always needs the account: the CLI refuses to run without it.
+  assert.deepEqual(buildCheckArgs({ platform: "bilibili", account: "main" }).args,
+    ["bilibili", "check", "--account", "main"]);
+  assert.match(buildCheckArgs({ platform: "bilibili" }).error, /account/);
 });
 
 test("mandatory inputs are refused before any account action", () => {
@@ -39,11 +150,12 @@ test("publish runs the external CLI with the built argv", async () => {
     run: async (command, args) => { captured = { command, args }; return { ok: true, killed: false, stdout: "done", stderr: "" }; }
   });
   const publish = operations.find(item => item.contract.operationId === "manager.social-media.publish");
-  const result = await publish.handler({ body: { platform: "bilibili", kind: "video", account: "creator", title: "t", file: "a.mp4" } });
+  const result = await publish.handler({ body: { platform: "bilibili", kind: "video", account: "creator", title: "t", file: "a.mp4", desc: "d", tid: "231" } });
   assert.equal(result.status, 200);
   assert.equal(result.body.code, 0);
   assert.equal(captured.command, "/fake/sau");
-  assert.deepEqual(captured.args, ["bilibili", "upload-video", "--account", "creator", "--title", "t", "--file", "a.mp4"]);
+  assert.deepEqual(captured.args,
+    ["bilibili", "upload-video", "--account", "creator", "--title", "t", "--file", "a.mp4", "--desc", "d", "--tid", "231"]);
 });
 
 test("a missing CLI is refused instead of attempted", async () => {
@@ -204,4 +316,46 @@ test("TikTok display lookup keeps the authorized account, string video IDs, and 
   assert.match((await read("video", { path: { id: "1234" } })).body.error, /不在已授权账号/);
   assert.match((await read("list", { query: { cursor: "-1" } })).body.error, /游标无效/);
   assert.equal(requests.length, 4);
+});
+
+test("X login uses the browser login host instead of falling back to the CLI", async () => {
+  let started = null, cancelled = null;
+  const operations = createSocialMediaOperations({
+    locate: () => ({ path: "/fake/sau", source: "test" }),
+    run: async () => assert.fail("X must not be handed to the CLI"),
+    browserAccounts: {
+      summary: () => undefined,
+      postX: async () => ({ posted: false, uncertain: false, error: "not logged in" }),
+      startLogin: (platform, account) => { started = { platform, account };
+        return { started: true, state: { state: "waiting", hint: "请在浏览器里完成 X 登录" } }; },
+      loginState: (platform, account) => ({ state: "waiting", hint: "请在弹出的窗口中完成 X 登录" }),
+      cancelLogin: async (platform, account) => { cancelled = { platform, account }; return true; }
+    }
+  });
+  const login = operations.find(item => item.contract.operationId === "manager.social-media.login");
+  const status = operations.find(item => item.contract.operationId === "manager.social-media.login.status.read");
+  const cancel = operations.find(item => item.contract.operationId === "manager.social-media.login.cancel");
+  const startedBody = await login.handler({ body: { platform: "x", account: "main" } });
+  assert.equal(startedBody.body.code, 0);
+  assert.equal(startedBody.body.sessionId, "x:main");
+  assert.deepEqual(started, { platform: "x", account: "main" });
+  assert.equal(startedBody.body.state, "waiting");
+  const statusBody = await status.handler({ query: { sessionId: "x:main" } });
+  assert.equal(statusBody.body.code, 0);
+  assert.equal(statusBody.body.state, "waiting");
+  assert.match(statusBody.body.message, /X/);
+  const cancelBody = await cancel.handler({ query: { sessionId: "x:main" } });
+  assert.equal(cancelBody.body.cancelled, true);
+  assert.deepEqual(cancelled, { platform: "x", account: "main" });
+});
+
+test("X login without the browser login plugin refuses instead of attempting the CLI", async () => {
+  const operations = createSocialMediaOperations({
+    locate: () => ({ path: "/fake/sau", source: "test" }),
+    run: async () => assert.fail("must not run the CLI for X")
+  });
+  const login = operations.find(item => item.contract.operationId === "manager.social-media.login");
+  const result = await login.handler({ body: { platform: "x", account: "main" } });
+  assert.equal(result.body.code, -1);
+  assert.match(result.body.error, /浏览器登录能力/);
 });
