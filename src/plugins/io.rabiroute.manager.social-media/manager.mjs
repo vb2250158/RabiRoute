@@ -36,18 +36,22 @@ export const activate = definePlugin({ async activate(context) {
   const loginBrowser = context.services.optional("manager.login-browser@1");
   const dataRoot = resolveInventoryRoot(context.config);
   context.effects.add(async () => {
-    const operations = await host.manager.routes.registerOperationsAsync(
-      context.identity.instanceId, createSocialMediaOperations({
-        config: context.config, dataRoot, routeSnapshots: type => host.routeSnapshots(type),
-        browserAccounts: loginBrowser
-          ? { summary: platform => loginBrowser.accountSummary?.(platform),
-              postX: input => loginBrowser.postX?.(input),
-              startLogin: (platform, account) => loginBrowser.startLogin?.(platform, account),
-              loginState: (platform, account) => loginBrowser.loginState?.(platform, account),
-              cancelLogin: (platform, account) => loginBrowser.cancelLogin?.(platform, account) }
-          : undefined
-      }), context.lifecycle.signal
-    );
-    return () => operations.dispose();
+    const operations = createSocialMediaOperations({
+      config: context.config, dataRoot, routeSnapshots: type => host.routeSnapshots(type),
+      browserAccounts: loginBrowser
+        ? { summary: platform => loginBrowser.accountSummary?.(platform),
+            postX: input => loginBrowser.postX?.(input),
+            startLogin: (platform, account) => loginBrowser.startLogin?.(platform, account),
+            loginState: (platform, account) => loginBrowser.loginState?.(platform, account),
+            cancelLogin: (platform, account) => loginBrowser.cancelLogin?.(platform, account) }
+        : undefined
+    });
+    const registered = await host.manager.routes.registerOperationsAsync(
+      context.identity.instanceId, operations, context.lifecycle.signal);
+    return () => {
+      // Sign-in sessions hold child processes; retiring this generation must release them.
+      operations.shutdown?.();
+      registered.dispose();
+    };
   }, "register social-media operations");
 } }).activate;

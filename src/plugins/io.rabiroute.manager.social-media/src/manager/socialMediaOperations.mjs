@@ -194,7 +194,7 @@ export function createSocialMediaOperations(options = {}) {
     };
   }
 
-  return [
+  const operations = [
     definition("status.read", "GET", "status",
       "Report whether the social-media CLI is installed and which platforms and publication kinds it documents.",
       { "200": json(object({
@@ -647,4 +647,10 @@ export function createSocialMediaOperations(options = {}) {
         }
       })
   ];
+  /**
+   * A sign-in session owns a child process, so it must not outlive the plugin generation that
+   * started it. The manager calls this when the generation is retired.
+   */
+  operations.shutdown = () => loginSessions.shutdown();
+  return operations;
 }

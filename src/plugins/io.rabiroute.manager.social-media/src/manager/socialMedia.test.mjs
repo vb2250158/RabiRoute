@@ -397,3 +397,17 @@ test("Bilibili's publishing entry names the operation that actually works", asyn
   const douyin = (await capabilities.handler({})).body.platforms.find(item => item.id === "douyin");
   assert.ok(douyin.publishing.operationIds.includes("manager.social-media.publish"));
 });
+
+test("operations expose a shutdown that releases sign-in sessions", async () => {
+  let shut = 0;
+  const operations = createSocialMediaOperations({
+    loginSessions: {
+      start: () => ({ started: false, error: "no setup" }),
+      status: () => undefined, cancel: () => false, shutdown: () => { shut++; }
+    }
+  });
+  // A sign-in session owns a child process; the plugin generation must be able to release it.
+  assert.equal(typeof operations.shutdown, "function");
+  operations.shutdown();
+  assert.equal(shut, 1);
+});
