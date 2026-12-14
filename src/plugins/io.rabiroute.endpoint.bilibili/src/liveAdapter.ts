@@ -88,6 +88,7 @@ function useLiveSocket(options: {
             lastReply = Date.now();
             tick();
             if (finished) break;
+            // event-driven-allow: transport heartbeat keepalive; sends the protocol heartbeat packet only.
             heartbeat = setInterval(tick, options.heartbeatMs);
             options.authenticated();
           } else if (authorized && packet.operation === op.heartbeatReply) {
