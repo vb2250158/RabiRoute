@@ -7,10 +7,10 @@
 ## 配置
 
 1. 在卡片填写公众号 AppID 和回调端口。端口为 0 时，监听就绪后显示实际端口。
-2. 通过主机受保护的环境设置为 RabiRoute 进程提供下列变量。将变量名中的 `WX0123456789ABCDEF` 换为大写 AppID。Route 与 Web 页面仅保存或显示公开 AppID 和回调设置。
-   - `RABI_WECHAT_OA_WX0123456789ABCDEF_TOKEN`，与微信公众平台配置的 Token 一致。
-   - `RABI_WECHAT_OA_WX0123456789ABCDEF_AES_KEY`，微信公众号后台的 43 位 EncodingAESKey。
-   - `RABI_WECHAT_OA_WX0123456789ABCDEF_APP_SECRET`，用于获取客服接口令牌。
+2. 通过主机受保护的环境设置为 RabiRoute 进程提供下列变量。将变量名中的 `<APP_ID>` 换为大写 AppID。Route 与 Web 页面仅保存或显示公开 AppID 和回调设置。
+   - `RABI_WECHAT_OA_<APP_ID>_TOKEN`，与微信公众平台配置的 Token 一致。
+   - `RABI_WECHAT_OA_<APP_ID>_AES_KEY`，微信公众号后台的 43 位 EncodingAESKey。
+   - `RABI_WECHAT_OA_<APP_ID>_APP_SECRET`，用于获取客服接口令牌。
 3. 保存并启用消息端，然后将已配置的 HTTPS 反向代理转发到卡片展示的本机回调地址。公众号后台选择安全模式，保存回调并确认页面显示「已验证」。回调验证确认收件配置；客服接口权限、IP 白名单和用户的可回复窗口仍由微信检验。
 4. 从授权的测试用户向公众号发送消息，再在 Rabi 消息记录里核对来源和原会话。在微信端核对回复结果。
 

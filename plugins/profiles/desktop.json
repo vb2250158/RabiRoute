@@ -649,7 +649,7 @@
     {
       "id": "endpoint:wechat-official-account",
       "package": "io.rabiroute.endpoint.wechat-official-account",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "enabled": true,
       "config": {},
       "grants": []

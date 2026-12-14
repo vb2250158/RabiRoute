@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "io.rabiroute.endpoint.wechat-official-account",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "displayName": "微信公众号",
   "description": "通过微信公众平台接收用户消息并发送客服回复",
   "icon": "mdi-wechat",

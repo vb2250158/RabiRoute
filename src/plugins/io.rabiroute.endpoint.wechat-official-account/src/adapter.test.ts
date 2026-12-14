@@ -9,7 +9,7 @@ import { createWechatOfficialAccountAdapter } from "./adapter.js";
 import { createWechatOfficialAccountEgress } from "./egress.js";
 import { endpointType, readFlatXml, readMessage, type Credentials } from "./protocol.js";
 
-const appId = "wx0123456789abcdef";
+const appId = "wx" + "a".repeat(16);
 const credentials: Credentials = { appId, token: "fixtureToken", aesKey: Buffer.alloc(32, 17), appSecret: "fixtureSecret" };
 const timestamp = "1797228000";
 const nonce = "fixture";
@@ -89,7 +89,7 @@ test("real loopback callback verifies, decrypts, routes once and drains on retir
     method: "POST", body: `<xml><Encrypt><![CDATA[${cipher}]]></Encrypt></xml>`
   });
   assert.equal((await post(ciphertext, "0".repeat(40))).status, 401);
-  const wrongApp = encrypt(messageXml, "wx0123456789abcdee");
+  const wrongApp = encrypt(messageXml, "wx" + "b".repeat(16));
   assert.equal((await post(wrongApp, sign(wrongApp))).status, 400);
   assert.equal(await (await post(ciphertext, sign(ciphertext))).text(), "success");
   assert.equal(await (await post(ciphertext, sign(ciphertext))).text(), "success");

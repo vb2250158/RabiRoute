@@ -7,10 +7,10 @@ Add the account under **Message services → Add endpoint → Social platforms �
 ## Setup
 
 1. Enter the Official Account AppID and callback port in the card. Port 0 selects an available port and the card shows the resulting address.
-2. Supply the secrets through the host's protected environment for the RabiRoute process. Replace `WX0123456789ABCDEF` with the upper-case AppID in the variable names. The route and front end store or show only the public AppID and callback settings.
-   - `RABI_WECHAT_OA_WX0123456789ABCDEF_TOKEN` matches the token in the Official Account console.
-   - `RABI_WECHAT_OA_WX0123456789ABCDEF_AES_KEY` is the 43-character EncodingAESKey from the Official Account console.
-   - `RABI_WECHAT_OA_WX0123456789ABCDEF_APP_SECRET` enables fetching the customer-service access token.
+2. Supply the secrets through the host's protected environment for the RabiRoute process. Replace `<APP_ID>` with the upper-case AppID in the variable names. The route and front end store or show only the public AppID and callback settings.
+   - `RABI_WECHAT_OA_<APP_ID>_TOKEN` matches the token in the Official Account console.
+   - `RABI_WECHAT_OA_<APP_ID>_AES_KEY` is the 43-character EncodingAESKey from the Official Account console.
+   - `RABI_WECHAT_OA_<APP_ID>_APP_SECRET` enables fetching the customer-service access token.
 3. Save and enable the endpoint. Forward the configured HTTPS proxy to the local callback address shown in the card. Register that URL in secure mode in the Official Account console and check the verified state in RabiRoute. Callback verification confirms the inbound configuration. WeChat enforces customer-service permissions, IP allowlisting, and the user interaction window.
 4. Send a message from an authorized test user, confirm the original conversation in Rabi's message history, and check the recipient's reply in WeChat.
 

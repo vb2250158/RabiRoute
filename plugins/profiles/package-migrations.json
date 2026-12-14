@@ -2,6 +2,13 @@
   "schemaVersion": 1,
   "packages": [
     {
+      "packageId": "io.rabiroute.endpoint.wechat-official-account",
+      "fromVersions": [
+        "0.1.1"
+      ],
+      "toVersion": "0.1.2"
+    },
+    {
       "packageId": "io.rabiroute.manager.social-media",
       "fromVersions": [
         "0.1.9"
