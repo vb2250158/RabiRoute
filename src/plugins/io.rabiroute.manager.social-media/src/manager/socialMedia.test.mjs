@@ -384,3 +384,16 @@ test("an unauthenticated account is told it has no session, and an expired one i
     assert.match(String(stale.body.output), /已失效/);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+test("Bilibili's publishing entry names the operation that actually works", async () => {
+  const operations = createSocialMediaOperations({ locate: () => ({ path: "/fake/sau", source: "test" }) });
+  const capabilities = operations.find(item => item.contract.operationId === "manager.social-media.capabilities.read");
+  const bilibili = (await capabilities.handler({})).body.platforms.find(item => item.id === "bilibili");
+  // `sau bilibili` needs the biliup binary; the SDK submission is the path that carries the full
+  // field set. Advertising the CLI entry here would send callers at a command that fails.
+  assert.ok(bilibili.publishing.operationIds.includes("manager.social-media.bilibili.video.submit"));
+  assert.equal(bilibili.publishing.operationIds.includes("manager.social-media.publish"), false);
+  // Another platform still advertises the CLI publish entry.
+  const douyin = (await capabilities.handler({})).body.platforms.find(item => item.id === "douyin");
+  assert.ok(douyin.publishing.operationIds.includes("manager.social-media.publish"));
+});

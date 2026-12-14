@@ -461,8 +461,15 @@ export function createSocialMediaOperations(options = {}) {
           if (id === "tiktok") addMethods(["profile", "video", "videos"], tiktokConfigured);
           const officialKinds = id === "bilibili" ? ["article"] : [];
           const publishOperations = [];
-          if (kinds.length) publishOperations.push("manager.social-media.publish");
-          if (id === "bilibili") publishOperations.push("manager.bilibili.article.submit");
+          // Bilibili video does not go through the CLI: `sau bilibili` needs the biliup binary,
+          // and the full field set (two covers, AI declaration, originality) is only expressible
+          // through the SDK submission. The capability catalog must name the operation that
+          // actually works, not the CLI one that would fail.
+          if (kinds.length && id !== "bilibili") publishOperations.push("manager.social-media.publish");
+          if (id === "bilibili") {
+            publishOperations.push("manager.social-media.bilibili.video.submit");
+            publishOperations.push("manager.bilibili.article.submit");
+          }
           return {
             id, title, publishing: { kinds: [...new Set([...kinds, ...officialKinds])],
               // X publishes through a browser, not the CLI: "toolAvailable" would read as
