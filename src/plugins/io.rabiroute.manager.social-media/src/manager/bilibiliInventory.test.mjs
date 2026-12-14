@@ -84,7 +84,7 @@ test("an unverifiable walk is a failure, never an empty archive list", async () 
   try {
     // The Python side reports a shifted page as an error; the module must surface it.
     const inventory = createBilibiliInventory({
-      env: { RABIROUTE_BILIBILI_PYTHON: "python" }, dataRoot: root,
+      env: { RABIROUTE_BILIBILI_PYTHON: process.execPath }, dataRoot: root,
       runScript: async () => ({ ok: true, stderr: "", stdout: JSON.stringify({ error: "稿件分页在查询过程中发生变化，请重新只读对账" }) })
     });
     const result = await inventory({ status: "all", keyword: "11.13" });
@@ -147,7 +147,7 @@ test("a matching account is valid and a different one is not", async () => {
 
 test("the keyword selects one edition and reports duplicate: true", async () => {
   const inventory = createBilibiliInventory({
-    env: { RABIROUTE_BILIBILI_PYTHON: "python" }, dataRoot: "fixture",
+    env: { RABIROUTE_BILIBILI_PYTHON: process.execPath }, dataRoot: "fixture",
     runScript: async () => ({ ok: true, stderr: "", stdout: JSON.stringify({
       page: { pn: 1, ps: 20, count: 54 },
       rows: [
@@ -167,7 +167,7 @@ test("the keyword selects one edition and reports duplicate: true", async () => 
     sessdata: "example-sessdata", bili_jct: "example-bili-jct-0123456789", dedeuserid: "2557971" }));
   try {
     const withFixture = createBilibiliInventory({
-      env: { RABIROUTE_BILIBILI_PYTHON: "python" }, dataRoot: root,
+      env: { RABIROUTE_BILIBILI_PYTHON: process.execPath }, dataRoot: root,
       runScript: async () => ({ ok: true, stderr: "", stdout: JSON.stringify({
         page: { pn: 1, ps: 20, count: 54 },
         rows: [

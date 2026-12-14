@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.238 - 2026-12-14
 
+- Upgrades now carry existing unpinned selections forward to Social Media 0.1.11, Bilibili 0.1.3 and Xiaohongshu Mini Program 0.1.2. Explicit version pins stay in place.
+
 - Social publishing is now one manager: 15 platforms including X share a single capability catalog, sign-in entry and submission path instead of a private copy per platform. `io.rabiroute.manager.social-media` 0.1.11
 
 - New browser sign-in subsystem `io.rabiroute.manager.login-browser` 0.1.1 lets Rabi own the scan window's lifetime: start, wait, detect success and release. A new platform only declares a login recipe.
