@@ -5,6 +5,11 @@
  */
 export const routeFlowTranslations = {
   en: {
+    "添加消息端": "Add message endpoint",
+    "消息入口": "Inputs",
+    "查看消息入口": "View message inputs",
+    "搜索消息入口": "Search inputs",
+    "未找到匹配的入口": "No matching inputs",
     "消息路线": "Message routes",
     "路由已停用": "Route disabled",
     "暂无路由": "No route configured",
@@ -17,6 +22,11 @@ export const routeFlowTranslations = {
     "远端 Agent": "Remote Agent"
   },
   ja: {
+    "添加消息端": "メッセージ端末を追加",
+    "消息入口": "入力元",
+    "查看消息入口": "入力元を表示",
+    "搜索消息入口": "入力元を検索",
+    "未找到匹配的入口": "一致する入力元がありません",
     "消息路线": "メッセージルート",
     "路由已停用": "ルート無効",
     "暂无路由": "ルート未設定",

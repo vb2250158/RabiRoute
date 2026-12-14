@@ -30,7 +30,7 @@
     {
       "id": "manager:core",
       "package": "io.rabiroute.manager.core",
-      "version": "0.1.180",
+      "version": "0.1.182",
       "enabled": true,
       "config": {},
       "grants": []
@@ -178,7 +178,7 @@
     {
       "id": "manager:message-adapter-control",
       "package": "io.rabiroute.manager.message-adapter-control",
-      "version": "0.1.49",
+      "version": "0.1.50",
       "enabled": true,
       "config": {},
       "grants": []

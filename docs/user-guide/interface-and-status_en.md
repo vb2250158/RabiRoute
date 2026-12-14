@@ -56,6 +56,8 @@ Replace the final page with `overview` or another WebGUI route when needed. This
 
 Open **Connected services → Role services**. The Roles tab opens by default. Select Voice assistant to switch tabs. Existing `#/overview` and `#/voice-assistant` links open their respective tabs. Workbench is also under Connected services.
 
+The middle row of each role card shows its message inputs and the Agent that handles them. A single input appears by name. With multiple inputs, the card shows icons and a total. Click the list icon to search all inputs and see paused inputs and automation names. The list is read-only. For a local Route without inputs, click **Add message endpoint** to open its settings. Click the chat preview at the bottom to open the conversation.
+
 ## Message services
 
 Open **Message services** to browse conversations by platform and connection. Use **Logs & diagnostics** to see whether an Agent received a message. [Message services and QQ history](message-services_en.md)

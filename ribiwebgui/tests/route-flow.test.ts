@@ -136,3 +136,14 @@ test("the role list draws Route lines from configuration only", () => {
   assert.match(motionSource, /@media \(prefers-reduced-motion: reduce\)[\s\S]*?animation-duration: \.01ms !important[\s\S]*?transition-duration: \.01ms !important/);
   assert.doesNotMatch(overviewSource, /route-flow-travel/);
 });
+
+test("role cards keep message inputs compact and expose a read-only list", () => {
+  const summary = fs.readFileSync(new URL("../../src/plugins/io.rabiroute.manager.core/web/components/RouteInputSummary.vue", import.meta.url), "utf8");
+  assert.doesNotMatch(overviewSource, /grid-auto-rows:\s*1fr/);
+  assert.match(overviewSource, /v-else-if="gateway"[\s\S]*?routeScopedAdaptersPath\(store.configNameFor\(gateway\)\)/);
+  assert.match(summary, /entries\.slice\(0, 3\)/);
+  assert.match(summary, /v-for="item in matches"/);
+  assert.match(summary, /mdi-format-list-bulleted/);
+  assert.doesNotMatch(summary, /mdi-chevron-down|v-select|v-autocomplete/);
+  assert.match(summary, /<span v-if="entries.length === 1 && !entries\[0\].names/);
+});

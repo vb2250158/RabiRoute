@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.237 - 2026-12-14
 
+- io.rabiroute.manager.core 0.1.182, io.rabiroute.manager.message-adapter-control 0.1.50 · Role cards show message inputs and the Agent in one row. Multiple inputs show icons and a total. Click the list icon to search and inspect all inputs. A single input shows its name. Local Routes without inputs link to endpoint setup. Chat previews stay on one line.
+
 - Android 0.3.130-dev keeps the voice assistant connected while enabled and shows the last known state on return. Background transcription uses the selected recognition PC and model, retries after disconnects and distinguishes missing setup, offline PCs, service failures and unavailable models. The phone streams a recording in one request and falls back to the speech relay for legacy connections. Encrypted relay transfers pause for slow readers and resume as they catch up.
 
 - Web Agent sessions, workbench chats, role chat, endpoint history and mobile conversations use grouped bubbles, avatars, names and Markdown. Available images, GIFs and files appear inline. Metadata-only attachments keep their names. Role chat keeps its header and composer visible and bounds connection notices. Updated `io.rabiroute.manager.core` 0.1.180, `io.rabiroute.manager.persona` 0.1.163 and `io.rabiroute.manager.video` 0.2.230.

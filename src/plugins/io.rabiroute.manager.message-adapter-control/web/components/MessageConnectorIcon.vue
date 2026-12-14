@@ -4,7 +4,7 @@ import { computed } from "vue";
 /** Reuse the shared official endpoint artwork alongside the connector cards. */
 const props = withDefaults(defineProps<{ endpoint: string; fallback: string; size?: number }>(), { size: 34 });
 
-const brandUrls = import.meta.glob<string>("../../../../ribiwebgui/src/messageEndpoints/brands/*.svg", {
+const brandUrls = import.meta.glob<string>("../../../../../ribiwebgui/src/messageEndpoints/brands/*.svg", {
   eager: true, query: "?url", import: "default"
 });
 
