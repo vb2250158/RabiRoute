@@ -7,6 +7,11 @@ import { setTimeout as delay } from "node:timers/promises";
 import { stopChildProcessTree } from "@rabiroute/host-api/runtime/windowsProcessTree";
 import type { NativeThreadMessageEntry } from "@rabiroute/host-api/agentAdapters/managerNativeOperations";
 
+export function miniMaxSkillsDirectory(env = process.env, home = os.homedir()) {
+  const dataDir = env.MINIMAX_DATA_DIR?.trim() || env.MAVIS_DATA_DIR?.trim() || path.join(home, ".minimax");
+  return path.resolve(dataDir, "skills");
+}
+
 export const agentType = "minimaxCode";
 export const label = "MiniMax Code";
 export const installUrl = "https://github.com/MiniMax-AI/minimax-code/blob/main/docs/installation.md";

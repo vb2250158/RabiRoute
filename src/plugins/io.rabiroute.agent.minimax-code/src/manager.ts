@@ -1,12 +1,19 @@
 import { commonManagerOperations, createAgentScanOperations, type AgentOwnedManager } from "@rabiroute/host-api/agentAdapters/managerNativeOperations";
 import type { AgentManagerImplementationOptions } from "@rabiroute/host-api/manager/agentManagerHostPorts";
 import type { AgentManagerDescriptor } from "@rabiroute/host-api/manager/agentManagerProviders";
-import { agentType, findMcode, findMiniMaxDesktop } from "./mcode.js";
+import { inspectRabiSkills, installRabiSkills } from "@rabiroute/host-api/agentAdapters/agentSkillInstallation";
+import { agentType, miniMaxSkillsDirectory, findMcode, findMiniMaxDesktop } from "./mcode.js";
 import { createMcodeSessionOperations } from "./sessions.js";
 
 export function createManager(options: AgentManagerImplementationOptions, descriptor: AgentManagerDescriptor, signal: AbortSignal): AgentOwnedManager {
+  const skills = () => ({ packageRoot: options.host.packageRoot, targetRoot: miniMaxSkillsDirectory() });
   return {
     operations: {
+      "skills.inspect": () => inspectRabiSkills(skills()),
+      "skills.sync": payload => {
+        if (options.host.readOnly()) throw new Error("Skill installation requires write access.");
+        return installRabiSkills({ ...skills(), type: agentType, names: Array.isArray(payload?.names) ? payload.names : undefined });
+      },
       "setup.inspect": () => ({ installed: !!(findMiniMaxDesktop() || findMcode()) }),
       ...commonManagerOperations(options, descriptor, signal),
       ...createMcodeSessionOperations(signal, () => options.host.readOnly())

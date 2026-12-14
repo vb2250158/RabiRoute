@@ -9,6 +9,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.237 - 2026-12-14
 
+- io.rabiroute.manager.persona 0.1.166 · The capability filter reuses the installation cache. Previous skill states stay visible during refresh, with installation available only after verification.
+
+- io.rabiroute.agent.minimax-code 0.1.11 · Check, install and update MiniMax Code skills from the Agent directory.
+
 - Voice Assistant 1.1.105 The Web assistant shows recent transcripts on return, distinguishes configuration, PC, model and service problems, and restores background capture using the selected PC and model while enabled.
 
 - io.rabiroute.agent.opencode 0.1.5, io.rabiroute.agent.minimax-code 0.1.10, io.rabiroute.agent.workbuddy 0.1.30, io.rabiroute.agent.codex 0.1.64, io.rabiroute.agent.antigravity 0.1.16, io.rabiroute.manager.agent-adapter-catalog 0.1.15, io.rabiroute.manager.persona 0.1.164 · The Agent directory opens from cache and refreshes in the background. Install or update Hooks and Skills directly. It detects MiniMax Code Desktop and npm installations. Filter capabilities to installed local agents and see reporting, delivery and integration support. Setup distinguishes unavailable checks, missing configuration and script mismatches. WorkBuddy Hook updates preserve unrelated commands in shared groups.

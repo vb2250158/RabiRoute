@@ -3,8 +3,15 @@ import { mkdir, mkdtemp, unlink, writeFile, rmdir } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { findMiniMaxDesktop, findMcode, listMcodeSessions, runMcodeTurn } from "./mcode.js";
+import { miniMaxSkillsDirectory, findMiniMaxDesktop, findMcode, listMcodeSessions, runMcodeTurn } from "./mcode.js";
 import { createMcodeSessionOperations } from "./sessions.js";
+
+test("MiniMax skills use the configured user data directory, never the built-in directory", () => {
+  const home = path.resolve("user");
+  assert.equal(miniMaxSkillsDirectory({}, home), path.join(home, ".minimax", "skills"));
+  assert.equal(miniMaxSkillsDirectory({ MINIMAX_DATA_DIR: " custom ", MAVIS_DATA_DIR: "legacy" }), path.resolve("custom", "skills"));
+  assert.equal(miniMaxSkillsDirectory({ MAVIS_DATA_DIR: "legacy" }), path.resolve("legacy", "skills"));
+});
 
 test("MiniMax Code discovery and turns keep the full session ID and send the prompt on stdin", async () => {
   const workspace = await mkdtemp(path.join(os.tmpdir(), "rabi-mcode-test-"));

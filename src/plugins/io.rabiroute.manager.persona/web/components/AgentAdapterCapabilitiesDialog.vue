@@ -5,6 +5,7 @@ import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 import { pluginCatalogClient, type WebPluginCatalog } from "../../../../../ribiwebgui/src/pluginCatalogClient";
 import { readAgentEndSetup } from "../../../../../ribiwebgui/src/agentAdapters/agentEndSetup";
 import { managerAccessToken } from "../../../../../ribiwebgui/src/managerApi";
+import { loadDirectory, localPreview } from "../agentEndPreview";
 import { publishedDisplay } from "../agentDisplay";
 import AgentAvatar from "../../../../../ribiwebgui/src/components/AgentAvatar.vue";
 
@@ -147,16 +148,27 @@ watch([open, reload], async ([visible], _, onCleanup) => {
   let current = true;
   const controller = new AbortController();
   onCleanup(() => { current = false; controller.abort(); });
-  installed.value = undefined;
+  const previous = localPreview(loadDirectory());
+  installed.value = previous ? new Set(previous.agents.map(agent => agent.provider)) : undefined;
   installedOnly.value = false;
   setupUnavailable.value = false;
   const token = managerAccessToken();
-  void readAgentEndSetup(fetch, "", token ? { "x-rabiroute-webgui-token": token } : {}, controller.signal)
-    .then(result => {
-      if (!current) return;
-      if (result.status === "ready" && result.hasPresence) installed.value = result.installed;
-      else setupUnavailable.value = true;
-    }).catch(() => { /* Closing cancels only the optional local filter. */ });
+  const headers: Record<string, string> = token ? { "x-rabiroute-webgui-token": token } : {};
+  void (async () => {
+    const cached = await readAgentEndSetup(fetch, "", headers, controller.signal, true);
+    if (!current) return;
+    if (cached.status === "ready" && cached.hasPresence && cached.installed.size) installed.value = cached.installed;
+    // The directory already refreshes the local snapshot. Only scan on a cold or standalone view.
+    const result = cached.status === "denied" || (previous && cached.status === "ready" && cached.installed.size)
+      ? cached : await readAgentEndSetup(fetch, "", headers, controller.signal);
+    if (!current) return;
+    if (result.status === "ready" && result.hasPresence) installed.value = result.installed;
+    else if (result.status === "denied" || !installed.value) {
+      installed.value = undefined;
+      installedOnly.value = false;
+      setupUnavailable.value = true;
+    }
+  })().catch(() => { /* Closing cancels only the optional local filter. */ });
   loading.value = true;
   failed.value = false;
   try {

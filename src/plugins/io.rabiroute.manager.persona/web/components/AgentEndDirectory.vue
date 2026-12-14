@@ -9,7 +9,7 @@ import { agentSetupKinds, agentSetupLabel, installAgentEndSetup, installableAgen
 import { inspectSkills, installIntegration, type SkillStatus } from "../agentEndActions";
 import { publishedDisplay } from "../agentDisplay";
 import { pluginCatalogClient } from "../../../../../ribiwebgui/src/pluginCatalogClient";
-import { loadDirectory, saveDirectory, mergeDirectory, previewRows, type DisplayMachine } from "../agentEndPreview";
+import { localPreview, loadDirectory, saveDirectory, mergeDirectory, previewRows, type DisplayMachine } from "../agentEndPreview";
 import { applyLocalSetupReadback } from "../agentEndReadback";
 import { type AgentDirectoryDiagnostic } from "../../../../../ribiwebgui/src/connectedAgentInstances";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
@@ -40,6 +40,7 @@ const setupKindLabels = { hooks: "Hook", mcp: "MCP", quota: "额度统计" } as 
 let setupRequest: AbortController | undefined;
 let setupHeaders: Record<string, string> = {};
 const installing = ref("");
+const previousSkills = shallowRef(localPreview(instances.value)?.skillPreview);
 const skillStates = ref(new Map<string, SkillStatus>());
 const installKind = ref("");
 const skillLabels = { ready: "已安装", missing: "未安装", stale: "待更新", failed: "检查失败", unsupported: "未提供检查" };
@@ -65,6 +66,7 @@ async function checkSkills(host: AgentEndMachine, signal: AbortSignal) {
       if (!signal.aborted) skillStates.value.set(provider, status);
     }
   }));
+  if (!signal.aborted) saveDirectory(instances.value, skillStates.value);
 }
 const installNotice = ref<{ key: string; label: string }>();
 
@@ -96,7 +98,7 @@ const machineRows = computed(() => instances.value.map(instance => ({
     const writable = local && !instance.preview && !error.value && instance.status === "online" && source?.status === "ready" && source.installed.has(provider);
     const skills = local && !instance.preview ? skillStates.value.get(provider) : undefined;
     return {
-      skills, hookAction: writable && (setup?.hooks?.state === "missing" ? "安装 Hook" : setup?.hooks?.reason === "script_mismatch" ? "更新 Hook" : undefined),
+      skills: skills ?? (local ? previousSkills.value?.[provider] : undefined), hookAction: writable && (setup?.hooks?.state === "missing" ? "安装 Hook" : setup?.hooks?.reason === "script_mismatch" ? "更新 Hook" : undefined),
       skillAction: writable && (skills === "missing" ? "安装 Skill" : skills === "stale" ? "更新 Skill" : undefined),
       instance, agent, key, providerType: provider, name: agent.name || definition?.title || agent.provider,
       provider: definition?.title || agent.provider,
@@ -167,6 +169,7 @@ async function installMissing(row: NonNullable<typeof selected.value>, action: "
       const state = await inspectSkills(fetch, row.providerType, setupHeaders, request.signal);
       if (request.signal.aborted) return;
       skillStates.value.set(row.providerType, state);
+      saveDirectory(instances.value, skillStates.value);
       installNotice.value = { key: row.key, label: state === "ready" ? "Skill 已安装" : "安装结果未确认，请检查状态后再操作" };
       return;
     }
@@ -184,7 +187,7 @@ async function installMissing(row: NonNullable<typeof selected.value>, action: "
       return;
     }
     const status = checked.status === "ready" ? checked.agents.get(row.providerType) : undefined;
-    saveDirectory(instances.value);
+    saveDirectory(instances.value, skillStates.value);
     const targets = action === "hooks" ? ["hooks" as const] : row.installable;
     const complete = targets.every(kind => status?.[kind]?.state === "ready");
     const needsAction = targets.some(kind => status?.[kind]?.state === "approval_required" || status?.[kind]?.state === "restart_required");
@@ -205,6 +208,7 @@ async function refresh() {
   setupRequest = checks;
   installNotice.value = undefined;
   unconfirmedSetup.value = false;
+  previousSkills.value = localPreview(loadDirectory())?.skillPreview;
   instances.value = previewRows(instances.value);
   skillStates.value = new Map();
   diagnostics.value = [];
@@ -238,7 +242,7 @@ async function refresh() {
       instances.value = mergeDirectory(instances.value, rows, partial);
       const local = instances.value.find(row => !row.preview && row.kind === "host" && row.local && row.setup?.status === "ready");
       if (local) {
-        if (!partial || !skillsStarted) saveDirectory(instances.value);
+        if (!partial || !skillsStarted) saveDirectory(instances.value, new Map([...Object.entries(previousSkills.value ?? {}), ...skillStates.value]));
         if (!skillsStarted) {
           skillsStarted = true;
           skillStates.value = new Map();

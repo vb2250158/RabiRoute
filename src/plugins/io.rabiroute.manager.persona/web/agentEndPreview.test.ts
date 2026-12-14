@@ -15,10 +15,11 @@ test("preview excludes sensitive fields, is read-only, survives a timeout and cl
   const old = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: () => value, setItem: (_: string, data: string) => value = data, removeItem: () => value = "" } });
   t.after(() => { if (old) Object.defineProperty(globalThis, "localStorage", old); else Reflect.deleteProperty(globalThis, "localStorage"); });
-  saveDirectory([host]);
+  saveDirectory([host], new Map([["test", "stale"], ["unrelated", "ready"]]));
   assert.doesNotMatch(value, /private|canInstall/);
   const preview = loadDirectory();
   assert.equal(preview[0].preview, true);
+  assert.deepEqual(preview[0].skillPreview, { test: "stale" });
   assert.equal(preview[0].agents[0].bindable, false);
   const lost = { ...host, agents: [], setup: { status: "timeout" as const } };
   assert.equal(mergeDirectory(preview, [lost], false)[0].agents.length, 1);

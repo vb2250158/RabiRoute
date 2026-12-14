@@ -38,7 +38,7 @@
     {
       "id": "manager:persona",
       "package": "io.rabiroute.manager.persona",
-      "version": "0.1.164",
+      "version": "0.1.166",
       "enabled": true,
       "config": {},
       "grants": []
@@ -569,7 +569,7 @@
     {
       "id": "agent:minimax-code",
       "package": "io.rabiroute.agent.minimax-code",
-      "version": "0.1.10",
+      "version": "0.1.11",
       "enabled": true,
       "config": {},
       "grants": []

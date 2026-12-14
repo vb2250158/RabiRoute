@@ -1,12 +1,24 @@
 import { agentEndMachineKey, type AgentEndMachine } from "../../../../ribiwebgui/src/agentAdapters/agentEndDirectory";
 import { agentSetupKinds, type AgentEndSetupStatus } from "../../../../ribiwebgui/src/agentAdapters/agentEndSetup";
 
-export type DisplayMachine = AgentEndMachine & { preview?: boolean };
+import type { SkillStatus } from "./agentEndActions";
+
+export type DisplayMachine = AgentEndMachine & { preview?: boolean; skillPreview?: Record<string, SkillStatus> };
+
+export function localPreview(rows: DisplayMachine[]) {
+  return rows.find(row => row.local && !row.ownerDeviceId && row.kind === "host" && row.setup?.status === "ready");
+}
 
 // Only keep display fields. No connection details, route projections, workspace or write flags.
 export function previewRows(rows: DisplayMachine[]): DisplayMachine[] {
-  return rows.map(({ instanceId, ownerDeviceId, name, hostname, local, status, kind, agents, setup }) => ({
+  return rows.map(({ instanceId, ownerDeviceId, name, hostname, local, status, kind, agents, setup, skillPreview }) => ({
     instanceId, ownerDeviceId, name, hostname, local, status, kind, connected: false, preview: true,
+    ...(local && !ownerDeviceId && kind === "host" && skillPreview ? {
+      skillPreview: Object.fromEntries(agents.flatMap(({ provider }) => {
+        const state = skillPreview[provider];
+        return state === "ready" || state === "missing" || state === "stale" ? [[provider, state]] : [];
+      }))
+    } : {}),
     agents: agents.map(({ provider, name, agentId }) => ({ provider, name, agentId, enabled: false, bindable: false })),
     setup: setup?.status !== "ready" ? setup : {
       status: "ready", hasPresence: true, installed: new Set<string>(),
@@ -37,10 +49,12 @@ export function mergeDirectory(previous: DisplayMachine[], incoming: AgentEndMac
 }
 
 const key = "rabi.agent-ends.v1";
-export function saveDirectory(rows: DisplayMachine[]) {
+export function saveDirectory(rows: DisplayMachine[], skills?: ReadonlyMap<string, SkillStatus>) {
   try {
     if (!rows.length) { localStorage.removeItem(key); return; }
-    localStorage.setItem(key, JSON.stringify(previewRows(rows), (_, value) =>
+    const host = localPreview(rows);
+    const snapshot = skills && host ? rows.map(row => row === host ? { ...row, skillPreview: Object.fromEntries(skills) } : row) : rows;
+    localStorage.setItem(key, JSON.stringify(previewRows(snapshot), (_, value) =>
       value instanceof Map ? [...value] : value instanceof Set ? undefined : value));
   } catch { /* Storage disabled or full. The Manager still owns its independent file. */ }
 }

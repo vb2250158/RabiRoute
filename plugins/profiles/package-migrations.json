@@ -1039,9 +1039,11 @@
         "0.1.160",
         "0.1.161",
         "0.1.162",
-        "0.1.163"
+        "0.1.163",
+        "0.1.164",
+        "0.1.165"
       ],
-      "toVersion": "0.1.164"
+      "toVersion": "0.1.166"
     },
     {
       "packageId": "io.rabiroute.manager.plan-feedback-delivery",
@@ -1626,9 +1628,10 @@
       "fromVersions": [
         "0.1.7",
         "0.1.8",
-        "0.1.9"
+        "0.1.9",
+        "0.1.10"
       ],
-      "toVersion": "0.1.10"
+      "toVersion": "0.1.11"
     },
     {
       "packageId": "io.rabiroute.agent.openclaw",
