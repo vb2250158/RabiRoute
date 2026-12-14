@@ -1,6 +1,10 @@
 <script setup lang="ts">
+import ChatRow from '../../../../../ribiwebgui/src/components/ChatRow.vue';
+import ChatContent from '../../../../../ribiwebgui/src/components/ChatContent.vue';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useRoute } from "vue-router";
+import PersonaAvatar from "../../../../../ribiwebgui/src/components/PersonaAvatar.vue";
+import { groupAdjacentMessages, sameMessageGroupTime } from "../../../../../ribiwebgui/src/historyConversationPresentation";
 import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 import { roleMessageHistoryPath } from "../../../../../ribiwebgui/src/roleScopedNavigation";
@@ -10,7 +14,7 @@ import type { RoleChatRow } from "../../../../roleChatLedger";
 import { formatRoleChatTime } from "./roleChatPreview";
 import RrSkeleton from "../../../../../ribiwebgui/src/components/ui/RrSkeleton.vue";
 
-const props = defineProps<{ roleId: string; source: string; title: string }>();
+const props = defineProps<{ roleId: string; source: string; title: string; avatarUrl?: string }>();
 const { t } = useI18n();
 const service = providePersonaService(props.source);
 const archiveLocation = { path: roleMessageHistoryPath(props.roleId), query: props.source ? { source: props.source } : {} };
@@ -24,6 +28,8 @@ const panel = ref<HTMLElement>();
 let archiveStream: EventSource | undefined;
 const path = `/api/roles/${encodeURIComponent(props.roleId)}/role-chat`;
 const messages = shallowRef<RoleChatRow[]>([]);
+const grouping = computed(() => groupAdjacentMessages(messages.value, row => row.id, (a, b) =>
+  a.direction === b.direction && sameMessageGroupTime(a.time / 1000, b.time / 1000)));
 const viewport = ref<HTMLDivElement>();
 const filePicker = ref<HTMLInputElement>();
 const draft = ref("");
@@ -264,18 +270,18 @@ onBeforeUnmount(() => {
           {{ loadError }}
           <v-btn variant="text" @click="sync">{{ t("重试") }}</v-btn>
         </v-alert>
-        <div v-for="message in messages" :key="message.id" class="role-chat-message" :class="{ 'is-mine': message.direction === 'user' }">
-          <time>{{ formatRoleChatTime(new Date(message.time).toISOString(), new Date(), t("昨天")) }}</time>
-          <div class="role-chat-bubble">
-            <div v-if="message.text" class="role-chat-text" data-no-i18n>{{ message.text }}</div>
-            <div v-for="(attachment, index) in message.attachments" :key="index">
-              <a v-if="attachment.url" :href="service.resource(attachment.url)" :download="attachment.name">
-                <v-icon size="16" icon="mdi-paperclip" /> {{ attachment.name }}
-              </a>
-              <span v-else>{{ attachment.name }}</span>
-            </div>
-          </div>
-        </div>
+        <ChatRow v-for="message in messages" :key="message.id" :entry-id="message.id"
+          :mine="message.direction === 'user'" :self="message.direction === 'user'"
+          :name="message.direction === 'assistant' ? title : undefined"
+          :time="formatRoleChatTime(new Date(message.time).toISOString(), new Date(), t('昨天'))"
+          :previous="grouping.joinsPrevious.has(message.id)" :next="grouping.joinsNext.has(message.id)">
+          <template v-if="message.direction === 'assistant'" #avatar>
+            <PersonaAvatar :role-id="title || roleId" :avatar-url="avatarUrl" :size="36" />
+          </template>
+          <ChatContent :text="message.text" :attachments="message.attachments.map(file => ({
+            ...file, url: file.url?.startsWith('/api/') ? service.resource(file.url) : file.url
+          }))" />
+        </ChatRow>
       </div>
       <form class="role-chat-composer" @submit.prevent="send">
         <v-alert v-if="sendError" density="compact" type="warning" variant="tonal">{{ sendError }}</v-alert>
@@ -306,12 +312,7 @@ onBeforeUnmount(() => {
 .role-chat-current { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-height: 0; }
 .role-chat-archive { min-height: 0; overflow-y: auto; }
 .role-chat-original-link { display: flex; justify-content: flex-end; padding: 4px 12px; }
-.role-chat-messages { display: flex; flex-direction: column; gap: 12px; min-height: 0; overflow: auto; padding: 16px; }
-.role-chat-message { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
-.role-chat-message.is-mine { align-items: flex-end; }
-.role-chat-message time { font-size: 12px; color: var(--rr-muted); }
-.role-chat-bubble { max-width: min(560px, 90%); padding: 8px 12px; border: 1px solid var(--rr-border); border-radius: 10px; background: var(--rr-surface); }
-.is-mine .role-chat-bubble { background: rgba(var(--v-theme-primary), 0.11); }
-.role-chat-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.role-chat-messages { min-height:0; overflow:auto; padding:16px; }
+.role-chat, .role-chat-current { grid-template-columns:minmax(0,1fr); }
 .role-chat-composer { display: grid; gap: 8px; border-top: 1px solid var(--rr-border); padding: 12px; }
 </style>

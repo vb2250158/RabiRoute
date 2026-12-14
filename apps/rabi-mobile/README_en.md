@@ -4,6 +4,10 @@
 
 This directory is the unified RabiLink mobile project candidate. Android and iOS bundle the same conversation list, settings entry points, chat thread, and question controls from `shared/`. Native hosts own app startup, credentials, local persistence, media, and platform permissions.
 
+Messages from the same sender less than five minutes apart share a portrait and name. A new local day, a different sender or failed delivery starts a new group. Image attachments request a preview when visible. Tap the filename to open originals over 4 MiB. External image links open in the system browser.
+
+Web and mobile share `ribiwebgui/src/chatMarkdown.ts`. After updating the parser or Marked, run `node ribiwebgui/scripts/build-chat-markdown.mjs` at the repository root. Add `--check` to verify the bundled script.
+
 | Directory | Purpose |
 | --- | --- |
 | [`shared/`](shared/resources/web/) | Shared conversations, search, message composer, time grouping, delivery labels, and Agent questions. |

@@ -1539,7 +1539,8 @@ class MainActivity : Activity() {
                 else if (message.text.isBlank()) row.put("attachment", JSONObject().put("label", "语音暂不可播放"))
             } else if (message.fileName.isNotBlank() || message.localPath.isNotBlank()) {
                 row.put("attachment", JSONObject().put("label", message.fileName.ifBlank { "打开附件" })
-                    .put("action", if (message.localPath.isNotBlank()) "attachment" else ""))
+                    .put("action", if (message.localPath.isNotBlank()) "attachment" else "")
+                    .put("preview", message.localPath.isNotBlank() && imageType(message) != null))
             }
             rows.put(row)
         }
@@ -1590,6 +1591,7 @@ class MainActivity : Activity() {
             "read" -> if (id == chatLatestId) markConversationRead()
             "profile" -> openAccountProfile()
             "delivery" -> message?.let(::showMessageDeliveryHelp)
+            "preview" -> message?.let(::previewChatImage)
             "attachment" -> message?.takeIf { it.localPath.isNotBlank() && it.kind != "tts" }?.let(::openAttachment)
             "play" -> if (message?.kind == "tts" && message.localPath.isNotBlank()) {
                 RabiConversationService.replayTts(this, message.id, message.localPath)
@@ -2038,6 +2040,49 @@ class MainActivity : Activity() {
         "played" -> "重播语音"
         "failed" -> "播放失败 · 重试"
         else -> "播放语音"
+    }
+
+    private fun imageType(message: RabiChatStore.Message): String? =
+        listOf(message.contentType, java.net.URLConnection.guessContentTypeFromName(message.fileName))
+            .firstOrNull { it in setOf("image/jpeg", "image/png", "image/gif", "image/webp", "image/avif") }
+
+    // Only an attachment in the current conversation can supply preview bytes to the WebView.
+    private fun previewChatImage(message: RabiChatStore.Message) {
+        val thread = mobileThread ?: return
+        val type = imageType(message) ?: return
+        val scope = messageViewScope ?: return
+        val relay = RabiLinkRelaySettings.load(this)
+        val route = availableRoutes.firstOrNull { it.id == message.routeProfileId }
+        val worker = routeComputers?.takeIf { it.first == relay }?.second?.get(route?.rawJson?.optString("ownerWorkerId"))
+        runAsync({
+            val path = message.localPath
+            val uri = if (path.startsWith("content://")) android.net.Uri.parse(path) else {
+                val file = if (RoleChatCache.isRemoteAttachment(path))
+                    RoleChatCache.download(this, relay, requireNotNull(worker), path, message.fileName)
+                else File(path)
+                FileProvider.getUriForFile(this, "$packageName.files", file)
+            }
+            val limit = 4 * 1024 * 1024
+            val bytes = requireNotNull(contentResolver.openInputStream(uri)).use { input ->
+                val output = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(16 * 1024)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    require(output.size() + count <= limit)
+                    output.write(buffer, 0, count)
+                }
+                output.toByteArray()
+            }
+            require(bytes.isNotEmpty())
+            android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+        }, { data ->
+            if (thread === mobileThread && scope == messageViewScope && chatRows[message.id]?.localPath == message.localPath &&
+                relay == RabiLinkRelaySettings.load(this)) {
+                val id = JSONObject.quote(message.id)
+                thread.evaluateJavascript("window.previewChatImage($id,'data:$type;base64,$data')", null)
+            }
+        }, error = { /* Keep the original attachment button available. */ })
     }
 
     private fun openAttachment(message: RabiChatStore.Message) {

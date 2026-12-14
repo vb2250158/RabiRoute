@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { translateText } from "./i18n/index";
 import { userFacingError } from "./userFacingError";
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { computed, provide, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import DataUpgradeDialog from "./components/DataUpgradeDialog.vue";
 import RrConfirmDialog from "./components/ui/RrConfirmDialog.vue";
 import RrToastHost from "./components/ui/RrToastHost.vue";
@@ -56,6 +56,7 @@ import {
 } from "./pluginCommands";
 
 const store = useGatewayStore();
+provide("rr-chat-profile", reactive({ name: "", avatar: "" }));
 const route = useRoute();
 const router = useRouter();
 const roles = useRoleStore();

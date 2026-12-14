@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ChatRow from '../../../../../ribiwebgui/src/components/ChatRow.vue';
+import ChatContent from '../../../../../ribiwebgui/src/components/ChatContent.vue';
 import LoadOlderHistory from './LoadOlderHistory.vue';
 import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, ref, watch, type VNodeRef } from "vue";
@@ -6,12 +8,10 @@ import ChatMessageBody from './ChatMessageBody.vue';
 import { qqTimeBreak, qqMessageTime } from '../../../../../ribiwebgui/src/qqChatLayout';
 import { groupAdjacentMessages, taskHistoryJoins, taskHistoryOutgoing } from '../../../../../ribiwebgui/src/historyConversationPresentation';
 import { historyMessageAgentProvider } from '../../../../../ribiwebgui/src/agentAdapters/agentAvatarPresentation';
-import AgentAvatar from '../../../../../ribiwebgui/src/components/AgentAvatar.vue';
 import type { PersonaChatHistoryPage, PersonaChatReply } from "@shared/personaChatHistory";
 import type { ChatHistoryCategory } from '@shared/personaHistoryChannels';
 import { mergeChatHistoryBatch, readChatHistoryAddition, retainChatHistoryWindow } from "../../../../../ribiwebgui/src/personaChatHistoryUpdates";
 import { waitForChatHistoryFrame, chatHistoryScroller, chatHistoryViewport } from "../../../../../ribiwebgui/src/personaChatHistoryLayout";
-import { renderMarkdownPreview } from "../../../../../ribiwebgui/src/markdownPreview";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 import { usePersonaService } from "../persona/personaServiceClient";
 const fetch = usePersonaService().fetch;
@@ -24,7 +24,7 @@ const detailsEntry = ref<PersonaChatReply>();
 const messageTime = (entry:PersonaChatReply) => new Date(entry.receivedAt).getTime()/1000;
 const timeBreaks = computed(() => new Set(displayedEntries.value.filter((entry,index) => qqTimeBreak(messageTime(entry), index ? messageTime(displayedEntries.value[index-1]!) : undefined)).map(entry=>entry.id)));
 const senderName = (entry:PersonaChatReply) => entry.kind==='user_delivery' || entry.kind==='aiui_user'
-  ? entry.sourceLabel || t('来自用户') : entry.sessionTitle || entry.sourceTaskOwner?.provider || 'Agent';
+  ? entry.sourceLabel || t('用户') : entry.sourceTaskOwner?.agentId || entry.sourceTaskOwner?.provider || entry.sessionTitle || 'Agent';
 const nextCursor = ref<number | null>(null);
 const newerCursor = ref<number | null>(null);
 const invalidRecords = ref(0);
@@ -273,13 +273,13 @@ onActivated(()=>{if(entries.value.length&&props.active)void load();});
       <template #default="{ item: entry, itemRef }: { item: PersonaChatReply; itemRef?: VNodeRef }">
       <div :ref="itemRef" class="chat-history-item" :class="{'joins-previous':grouping.joinsPrevious.has(entry.id),'joins-next':grouping.joinsNext.has(entry.id)}">
       <div v-if="conversation&&timeBreaks.has(entry.id)" class="history-time-divider" :title="entry.receivedAt">{{qqMessageTime(messageTime(entry),undefined,locale)}}</div>
-      <div :class="{'conversation-message-row':conversation,'conversation-row-outgoing':conversation&&taskHistoryOutgoing(entry,taskKey)}">
-      <AgentAvatar v-if="conversation&&!grouping.joinsPrevious.has(entry.id)" :size="36" :provider="historyMessageAgentProvider(entry)" :kind="entry.kind==='user_delivery'||entry.kind==='aiui_user'?'user':'agent'" />
-      <span v-else-if="conversation" class="conversation-avatar-spacer" aria-hidden="true" />
-      <div class="conversation-message-stack" :class="{'conversation-stack-active':conversation}">
-      <div v-if="conversation&&!grouping.joinsPrevious.has(entry.id)" class="conversation-sender" :title="senderName(entry)" data-no-i18n>{{senderName(entry)}}<v-icon v-if="entry.deliveryStatus==='unconfirmed'" size="12" class="ml-1" :title="t('记录时尚未确认送达')">mdi-clock-outline</v-icon></div>
-      <div :class="{'conversation-bubble-line':conversation}">
-      <article :key="entry.id" :data-entry-id="entry.id" class="chat-reply" :class="{'conversation-outgoing':conversation&&taskHistoryOutgoing(entry,taskKey),'chat-reply--fresh':freshEntryIds.has(entry.id)}" @animationend="clearFreshEntry">
+      <ChatRow :mine="taskHistoryOutgoing(entry, taskKey)" :provider="historyMessageAgentProvider(entry)"
+        :self="(entry.kind==='user_delivery'||entry.kind==='aiui_user') && !entry.sourceLabel"
+        :name="senderName(entry)" :entry-id="entry.id" :bubble-class="freshEntryIds.has(entry.id) ? 'chat-reply chat-reply--fresh' : 'chat-reply'"
+        :previous="grouping.joinsPrevious.has(entry.id)" :next="grouping.joinsNext.has(entry.id)" @animationend="clearFreshEntry">
+        <template #meta>
+          <v-icon v-if="entry.deliveryStatus==='unconfirmed'" size="12" :title="t('记录时尚未确认送达')">mdi-clock-outline</v-icon>
+        </template>
         <template v-if="!conversation"><div class="text-caption text-medium-emphasis mb-2">
           <time :datetime="entry.receivedAt">{{ new Date(entry.receivedAt).toLocaleString() }}</time>
           <div class="chat-task-row mt-1" :class="{'conversation-task-row':conversation}">
@@ -314,11 +314,11 @@ onActivated(()=>{if(entries.value.length&&props.active)void load();});
         </div>
 </template>
         <ChatMessageBody :expanded="expandedBodies.has(entry.id)" :truncated="entry.textTruncated" :loading="bodyLoading===entry.id" @toggle="expandedBodies.has(entry.id)?collapseBody(entry.id):expandBody(entry)">
-          <div class="chat-reply-text" data-no-i18n v-html="renderMarkdownPreview(bodyCache.get(entry.id) ?? entry.text)" />
+          <ChatContent :text="bodyCache.get(entry.id) ?? entry.text" />
         </ChatMessageBody>
-      </article>
-      <v-btn v-if="conversation" class="conversation-message-details" icon="mdi-dots-horizontal" size="x-small" variant="text" :aria-label="t('消息详情')" :title="t('消息详情')" @click="detailsEntry=entry" />
-      </div></div></div></div>
+      <template #actions><v-btn v-if="conversation" class="chat-actions" icon="mdi-dots-horizontal" size="x-small" variant="text" :aria-label="t('消息详情')" :title="t('消息详情')" @click="detailsEntry=entry" />
+      </template>
+      </ChatRow></div>
       </template>
       </v-virtual-scroll>
     </div>
@@ -363,53 +363,22 @@ onActivated(()=>{if(entries.value.length&&props.active)void load();});
 <style scoped>
 .chat-history-list { overflow-anchor: none; }
 .chat-history-latest { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); z-index: 6; }
-.chat-reply--fresh { animation: rr-rise-in var(--rr-duration-base) var(--rr-ease-out) backwards; }
+:deep(.chat-reply--fresh) { animation: rr-rise-in var(--rr-duration-base) var(--rr-ease-out) backwards; }
 @keyframes rr-rise-in {
   from { opacity: 0; transform: translateY(var(--rr-motion-distance)); }
 }
 .conversation-surface{border:0!important;border-radius:0!important;background:transparent!important;box-shadow:none!important;backdrop-filter:none!important;padding:0 18px 20px!important;overflow:visible!important;}
 .conversation-header{position:sticky;top:0;z-index:4;min-height:58px;background:rgb(var(--v-theme-background));padding:8px 0;border-bottom:1px solid rgba(var(--v-theme-on-surface),.08);}
-.conversation-surface .chat-reply{width:fit-content;max-width:88%;border:0;border-radius:10px;background:rgba(var(--v-theme-on-surface),.075);padding:10px 13px;}
-.conversation-surface .conversation-outgoing{margin-left:auto;background:rgba(var(--v-theme-secondary),.14);}
-.conversation-message-row{display:flex;align-items:flex-start;gap:10px;min-width:0;}
-.conversation-message-row.conversation-row-outgoing{flex-direction:row-reverse;}
 
 .conversation-surface .chat-task-row{display:block;}
 .conversation-surface .chat-task-source,.conversation-surface .chat-task-target{flex:initial;text-align:left;}
 .conversation-surface .chat-task-node{display:inline;margin-left:6px;}
-.conversation-surface .chat-history-item{padding-bottom:22px;}
-.conversation-surface .chat-history-item.joins-next{padding-bottom:3px;}
-.conversation-avatar-spacer{flex:0 0 36px;}
-.joins-previous .chat-reply:not(.conversation-outgoing){border-start-start-radius:3px;}
-.joins-next .chat-reply:not(.conversation-outgoing){border-end-start-radius:3px;}
-.joins-previous .conversation-outgoing{border-start-end-radius:3px;}
-.joins-next .conversation-outgoing{border-end-end-radius:3px;}
 .conversation-message-meta{display:flex;align-items:baseline;gap:12px;justify-content:space-between;}
 .conversation-message-meta>span{min-width:0;overflow-wrap:anywhere;}
 .conversation-message-meta>time{flex-shrink:0;}
 .conversation-surface details{font-size:11px;opacity:.7;}
-@media(max-width:760px){.conversation-surface{padding:0 10px 12px!important;}.conversation-surface .chat-reply{max-width:95%;}}
-.chat-reply-summary { white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 8; -webkit-box-orient: vertical; overflow: hidden; }
-.chat-history-item { padding-bottom: 16px; }
-.chat-reply { padding: 16px; border: 1px solid rgba(var(--v-theme-on-surface), .12); border-radius: 12px; min-width: 0; }
-.chat-reply-text { overflow-wrap: anywhere; line-height: 1.65; }
-.chat-reply-text :deep(> :first-child) { margin-top: 0; }
-.chat-reply-text :deep(> :last-child) { margin-bottom: 0; }
-.chat-reply-text :deep(p) { margin: .75em 0; }
-.chat-reply-text :deep(h1), .chat-reply-text :deep(h2), .chat-reply-text :deep(h3),
-.chat-reply-text :deep(h4), .chat-reply-text :deep(h5), .chat-reply-text :deep(h6) { margin: 1.2em 0 .5em; line-height: 1.35; }
-.chat-reply-text :deep(h1) { font-size: 1.45em; }
-.chat-reply-text :deep(h2) { font-size: 1.3em; }
-.chat-reply-text :deep(h3) { font-size: 1.15em; }
-.chat-reply-text :deep(ul), .chat-reply-text :deep(ol) { padding-left: 1.5em; margin: .6em 0; }
-.chat-reply-text :deep(li + li) { margin-top: .3em; }
-.chat-reply-text :deep(code) { padding: .12em .35em; border-radius: 4px; background: rgba(var(--v-theme-on-surface), .07); font-size: .9em; }
-.chat-reply-text :deep(pre) { overflow-x: auto; padding: 12px 16px; margin: .8em 0; border-radius: 8px; background: rgba(var(--v-theme-on-surface), .05); }
-.chat-reply-text :deep(pre code) { padding: 0; background: none; overflow-wrap: normal; }
-.chat-reply-text :deep(blockquote) { border-left: 3px solid rgba(var(--v-theme-secondary), .5); padding-left: 1em; margin: .8em 0; color: rgba(var(--v-theme-on-surface), .75); }
-.chat-reply-text :deep(table) { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: .8em 0; }
-.chat-reply-text :deep(th), .chat-reply-text :deep(td) { border: 1px solid rgba(var(--v-theme-on-surface), .15); padding: 8px 12px; text-align: left; }
-.chat-reply-text :deep(a) { color: rgb(var(--v-theme-secondary)); text-underline-offset: 3px; }
+@media(max-width:760px){.conversation-surface{padding:0 10px 12px!important;}}
+.chat-history-item { min-width:0; }
 details { overflow-wrap: anywhere; }
 summary { cursor: pointer; }
 .chat-task-link { color: rgb(var(--v-theme-secondary)); text-underline-offset: 3px; overflow-wrap: anywhere; }
@@ -421,16 +390,5 @@ summary { cursor: pointer; }
 </style>
 
 <style scoped>
-.conversation-message-stack{min-width:0;}
-.conversation-stack-active{max-width:min(82%,780px);}
-.conversation-sender{font-size:12px;color:rgba(var(--v-theme-on-surface),.6);line-height:18px;margin-bottom:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.conversation-row-outgoing .conversation-sender{text-align:right;}
-.conversation-bubble-line{display:flex;align-items:center;gap:3px;}
-.conversation-row-outgoing .conversation-bubble-line{flex-direction:row-reverse;}
-.conversation-bubble-line>.chat-reply{max-width:100%;margin:0;}
-.conversation-message-details{flex:none;opacity:0;}
-.conversation-message-row:hover .conversation-message-details,.conversation-message-row:focus-within .conversation-message-details{opacity:1;}
-.history-time-divider{text-align:center;font-size:12px;color:rgba(var(--v-theme-on-surface),.45);margin:8px 0 20px;}
-@media(hover:none){.conversation-message-details{opacity:1;}}
-@media(max-width:760px){.conversation-stack-active{max-width:calc(100% - 46px);}}
+.history-time-divider{text-align:center;font-size:12px;color:var(--rr-muted);margin:8px 0 20px;}
 </style>

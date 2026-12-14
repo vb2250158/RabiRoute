@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ChatRow from '../../../../../ribiwebgui/src/components/ChatRow.vue';
+import ChatContent from '../../../../../ribiwebgui/src/components/ChatContent.vue';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
 import { groupAdjacentMessages, sameMessageGroupTime } from "../../../../../ribiwebgui/src/historyConversationPresentation";
@@ -194,10 +196,10 @@ onBeforeUnmount(() => { disposed = true; flight++; controller?.abort(); });
     <template v-else-if="!isSession">
       <div ref="history" class="messages" role="log">
         <p v-if="!localMessages.length" class="hint">还没有对话。加入第一条后，运行时会按节点设置把这段上下文带上。</p>
-        <article v-for="(message, index) in localMessages" :key="index" :class="message.role">
-          <span class="role">{{ message.role === 'assistant' ? 'Agent' : '我' }}</span>
-          <p>{{ message.text }}</p>
-        </article>
+        <ChatRow v-for="(message, index) in localMessages" :key="index" :self="message.role==='user'" :mine="message.role==='user'"
+          :previous="localMessages[index-1]?.role===message.role" :next="localMessages[index+1]?.role===message.role">
+          <ChatContent :text="message.text" />
+        </ChatRow>
       </div>
       <div class="composer">
         <textarea v-model="draft" rows="2" placeholder="继续对 Agent 说…" aria-label="加入节点对话的内容" @keydown.ctrl.enter.prevent="appendLocal"/>
@@ -210,12 +212,12 @@ onBeforeUnmount(() => { disposed = true; flight++; controller?.abort(); });
       <div ref="history" class="messages" role="log">
         <p v-if="loading && !readOnce" class="hint" role="status">正在读取会话…</p>
         <p v-else-if="readOnce && !messages.length && !error" class="hint">这个会话还没有可读取的消息。</p>
-        <article v-for="message in messages" :key="message.id"
-          :class="[message.role, {'joins-previous':grouping.joinsPrevious.has(message.id),'joins-next':grouping.joinsNext.has(message.id)}]">
-          <span v-if="!grouping.joinsPrevious.has(message.id)" class="role">{{ message.role === 'user' ? '我' : (sessionSelection?.agentName || 'Agent') }}</span>
-          <p>{{ message.text }}</p>
-          <time v-if="message.time">{{ new Date(message.time).toLocaleString() }}</time>
-        </article>
+        <ChatRow v-for="message in messages" :key="message.id" :mine="message.role==='user'" :self="message.role==='user'"
+          :name="message.role==='assistant' ? sessionSelection?.agentName : undefined" :provider="sessionSelection?.provider"
+          :previous="grouping.joinsPrevious.has(message.id)" :next="grouping.joinsNext.has(message.id)"
+          :time="message.time ? new Date(message.time).toLocaleString() : undefined">
+          <ChatContent :text="message.text" :attachments="message.attachments" />
+        </ChatRow>
         <button v-if="cursor" class="older" type="button" :disabled="loading" @click="load(true)">读取更早的消息</button>
       </div>
       <div class="composer">
@@ -235,17 +237,7 @@ header button { margin-left:auto; border:1px solid var(--rr-border); background:
 .hint { margin:0; color:var(--rr-muted); font-size:11px; line-height:1.7; }
 .hint.error { color:var(--rr-error-text); }
 .hint.ok { color:var(--rr-accent); }
-.messages { max-height:min(48vh, 520px); overflow:auto; overscroll-behavior:contain; display:grid; gap:8px; padding:4px 0; }
-article { display:grid; gap:4px; padding:8px 10px; border-radius:8px; background:var(--rr-surface); }
-article.user { justify-self:end; max-width:90%; background:var(--rr-input); border:1px solid var(--rr-border); }
-article.joins-next { margin-block-end:-5px; }
-article.joins-previous:not(.user) { border-start-start-radius:3px; }
-article.joins-next:not(.user) { border-end-start-radius:3px; }
-article.user.joins-previous { border-start-end-radius:3px; }
-article.user.joins-next { border-end-end-radius:3px; }
-article .role { font-size:10px; letter-spacing:1px; color:var(--rr-muted); }
-article p { margin:0; font-size:13px; line-height:1.65; white-space:pre-wrap; overflow-wrap:anywhere; }
-article time { font-size:10px; color:var(--rr-muted); }
+.messages { max-height:min(48vh, 520px); overflow:auto; overscroll-behavior:contain; padding:4px 0; }
 .older { justify-self:center; border:0; background:transparent; color:var(--rr-accent); font-size:11px; }
 .composer { display:grid; gap:8px; }
 textarea { width:100%; padding:9px 10px; background:var(--wb-input,#192630); border:1px solid var(--rr-border); border-radius:6px; color:inherit; font:inherit; font-size:13px; resize:vertical; }

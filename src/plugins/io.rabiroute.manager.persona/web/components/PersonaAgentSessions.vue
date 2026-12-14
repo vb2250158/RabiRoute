@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ChatRow from '../../../../../ribiwebgui/src/components/ChatRow.vue';
+import ChatContent from '../../../../../ribiwebgui/src/components/ChatContent.vue';
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch, type VNodeRef } from 'vue';
 import { createAgentSessionClient, agentSessionProject, agentSessionMembersAvailable, agentNodeLabel, agentSessionRunning, publishedSessionManifests, type AgentNode, type PersonaSessionAgent, type PersonaAgentTask } from '../persona/agentSessionClient';
 import { readAgentSessionOverview, readAgentSessionSelection, writeAgentSessionOverview, writeAgentSessionSelection, type SessionSelection } from '../persona/agentSessionCache';
@@ -650,14 +652,16 @@ onBeforeUnmount(() => {
               </button>
               <Transition name="rr-rise"><div v-if="expanded.has(message.id)" class="session-instruction-body markdown-preview" data-no-i18n v-html="renderInstructionMarkdown(message.text)" /></Transition>
             </div>
-            <article v-else class="session-message" :class="{ 'session-user': message.role === 'user', 'joins-previous': grouping.joinsPrevious.has(message.id), 'joins-next': grouping.joinsNext.has(message.id) }" :style="{ '--message-index': Math.min(index, 10) }" :data-message-role="message.role" :data-entry-id="message.id">
-              <AgentAvatar v-if="!grouping.joinsPrevious.has(message.id)" :provider="agent?.provider" :kind="message.role === 'user' ? 'user' : 'agent'" :size="40" />
-              <span v-else class="session-avatar-spacer" aria-hidden="true" />
-              <div class="session-message-content">
-                <div v-if="!grouping.joinsPrevious.has(message.id)" class="session-sender">{{ message.role === 'user' ? t('用户') : t('最终回复') }}<time v-if="message.time" :datetime="message.time">{{ new Date(message.time).toLocaleString(locale) }}</time></div>
-                <div class="session-bubble" :title="grouping.joinsPrevious.has(message.id) ? new Date(message.time).toLocaleString(locale) : undefined"><ChatMessageBody :expanded="expanded.has(message.id)" @toggle="toggle(message.id)"><div class="markdown-preview" data-no-i18n v-html="renderMarkdownPreview(message.text)" /></ChatMessageBody></div>
-              </div>
-            </article>
+            <ChatRow v-else class="session-message" :style="{ '--message-index': Math.min(index, 10) }"
+              :data-message-role="message.role" :data-entry-id="message.id"
+              :mine="message.role === 'user'" :self="message.role === 'user'"
+              :name="message.role === 'assistant' ? agent?.label || agent?.provider : undefined"
+              :provider="agent?.provider" :time="message.time ? new Date(message.time).toLocaleTimeString(locale, {hour:'2-digit',minute:'2-digit'}) : undefined"
+              :previous="grouping.joinsPrevious.has(message.id)" :next="grouping.joinsNext.has(message.id)">
+              <ChatMessageBody :expanded="expanded.has(message.id)" @toggle="toggle(message.id)">
+                <ChatContent :text="message.text" :attachments="message.attachments" />
+              </ChatMessageBody>
+            </ChatRow>
           </template>
           <p v-if="selectedEntry?.live && !loadingHistory && !messages.length && !historyError" class="text-center text-body-2 text-medium-emphasis pa-8">{{ t('这段会话还没有可显示的正文。') }}</p>
         </div>
@@ -710,24 +714,11 @@ onBeforeUnmount(() => {
 @keyframes session-float{from{transform:translateY(-3px);}to{transform:translateY(3px);}}
 .session-messages{padding:0 16px 8px;min-width:0;}
 /* Messages rise in sequence when a session opens; later ones share the last step. */
-.session-message{display:flex;gap:12px;margin-bottom:24px;min-width:0;animation:session-rise var(--rr-duration-base) var(--rr-ease-out) both;animation-delay:calc(var(--message-index,0) * var(--rr-stagger));}
+.session-message{animation:session-rise var(--rr-duration-base) var(--rr-ease-out) both;animation-delay:calc(var(--message-index,0) * var(--rr-stagger));}
 @keyframes session-rise{from{opacity:0;transform:translateY(var(--rr-motion-distance));}}
 .session-day{display:flex;align-items:center;gap:12px;margin:4px 0 20px;font-size:11px;color:rgba(var(--v-theme-on-surface),.5);}
 .session-day::before,.session-day::after{content:'';flex:1;height:1px;background:var(--rr-border-faint);}
 .session-day>span{flex:none;}
-.session-message-content{min-width:0;max-width:92%;}
-.session-sender{display:flex;align-items:center;gap:10px;margin-bottom:6px;font-size:12px;font-weight:600;color:rgba(var(--v-theme-on-surface),.78);}
-.session-sender time{font-size:11px;font-weight:400;color:rgba(var(--v-theme-on-surface),.5);}
-.session-bubble{padding:12px 16px;border:1px solid var(--rr-border-faint);border-radius:4px 16px 16px 16px;background:rgba(var(--v-theme-on-surface),.045);overflow-wrap:anywhere;transition:border-color var(--rr-duration-fast) var(--rr-ease-out);}
-.session-bubble:hover{border-color:var(--rr-border);}
-.session-user{flex-direction:row-reverse;}
-.session-user .session-sender{justify-content:flex-end;}
-.session-user .session-bubble{border-radius:16px 4px 16px 16px;border-color:transparent;background:color-mix(in srgb, rgb(var(--v-theme-secondary)) 13%, transparent);}
-.session-avatar-spacer{flex:0 0 40px;}
-.session-message.joins-next{margin-bottom:3px;}
-.session-message.joins-next:not(.session-user) .session-bubble{border-end-start-radius:3px;}
-.session-user.joins-next .session-bubble{border-end-end-radius:3px;}
-.session-bubble .markdown-preview{max-inline-size:900px;}
 .markdown-preview{font-size:.9375rem;line-height:1.5;}
 .markdown-preview :deep(> * + *){margin-block-start:.75rem;}
 .markdown-preview :deep(h1),.markdown-preview :deep(h2),.markdown-preview :deep(h3),
@@ -748,5 +739,5 @@ onBeforeUnmount(() => {
 .session-instruction-toggle.is-open .v-icon{transform:rotate(180deg);}
 .session-instruction-toggle>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .session-instruction-body{width:100%;min-width:0;padding:12px 16px;background:rgba(var(--v-theme-on-surface),.045);border-radius:8px;overflow-wrap:anywhere;overflow-x:auto;}
-@media(max-width:760px){.session-messages{padding:0 4px;}.session-message-content{max-width:calc(100% - 52px);}.session-sender{flex-wrap:wrap;gap:4px 10px;}}
+@media(max-width:760px){.session-messages{padding:0 4px;}}
 </style>

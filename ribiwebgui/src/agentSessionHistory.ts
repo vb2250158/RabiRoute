@@ -1,10 +1,38 @@
 import { agentMessageText, agentMessageTime as timestamp, codexInstructionHeading, codexVisibleMessage } from '@shared/agentSessionMessages';
 
+import { webAddress, chatImageData, type ChatAttachment } from './chatMarkdown';
+
+function mediaAddress(value: unknown) {
+  return typeof value === 'string' && (webAddress(value) || chatImageData(value)) ? value : undefined;
+}
+
+function visibleParts(content: unknown, files?: unknown) {
+  const attachments: ChatAttachment[] = [];
+  const text: unknown[] = [];
+  for (const part of Array.isArray(content) ? content : []) {
+    const item = object(part);
+    if (!['input_image','image','image_url','input_file','file'].includes(item.type)) { text.push(part); continue; }
+    const image = item.type.includes('image');
+    const source = object(item.source);
+    const url = item.image_url?.url ?? item.image_url ?? item.file_url ?? item.url ?? source.url ??
+      (image && source.type === 'base64' ? 'data:' + source.media_type + ';base64,' + source.data : undefined);
+    attachments.push({ kind: image ? 'image' : 'file', name: item.filename || item.name, url: mediaAddress(url) });
+  }
+  if (Array.isArray(files)) for (const file of files) {
+    const item = object(file);
+    const url = typeof file === 'string' ? file : item.url;
+    attachments.push({ kind: item.kind || (typeof file === 'string' ? 'image' : 'file'), name: item.name || item.filename,
+      mimeType: item.mimeType, url: mediaAddress(url) });
+  }
+  return { text: agentMessageText(Array.isArray(content) ? text : content), ...(attachments.length ? { attachments } : {}) };
+}
+
 export type AgentSessionMessage = {
   id: string;
   role: 'user' | 'assistant';
   text: string;
   time: string;
+  attachments?: ChatAttachment[];
   instructionHeading?: string;
 };
 export type AgentHistoryEvent = AgentSessionMessage & {
@@ -25,9 +53,11 @@ export function agentHistoryEvents(provider: string, page: JsonRecord): AgentHis
       const row = object(entry), record = object(row.record);
       const sequence = Number(row.sequence);
       const visible = codexVisibleMessage(record);
-      if (!visible || !visible.text.trim() || !Number.isSafeInteger(sequence)) return [];
-      const {role,text} = visible;
-      return [{ id: `codex:${sequence}`, role, text, sequence, stream: record.type, time: timestamp(record.timestamp) }];
+      if (!visible || !Number.isSafeInteger(sequence)) return [];
+      const payload = object(record.payload);
+      const body = visibleParts(record.type === 'response_item' ? payload.content : visible.text, payload.images ?? payload.attachments);
+      if (!body.text.trim() && !body.attachments) return [];
+      return [{ id: `codex:${sequence}`, role:visible.role, ...body, sequence, stream: record.type, time: timestamp(record.timestamp) }];
     });
   }
   if (provider !== 'dsh') {
@@ -35,9 +65,9 @@ export function agentHistoryEvents(provider: string, page: JsonRecord): AgentHis
     return entries.flatMap(entry => {
       const row = object(entry), record = object(row.record), sequence = Number(row.sequence);
       if (!Number.isSafeInteger(sequence) || record.type !== 'message' || !['user','assistant'].includes(record.role)) return [];
-      const text = agentMessageText(record.content);
-      if (!text.trim()) return [];
-      return [{ id: `${provider}:${sequence}`, role: record.role, text, sequence, time: timestamp(record.timestamp) }];
+      const body = visibleParts(record.content, record.attachments);
+      if (!body.text.trim() && !body.attachments) return [];
+      return [{ id: `${provider}:${sequence}`, role: record.role, ...body, sequence, time: timestamp(record.timestamp) }];
     });
   }
   if (provider === 'dsh') {
@@ -51,9 +81,9 @@ export function agentHistoryEvents(provider: string, page: JsonRecord): AgentHis
       if (!user && event.type !== 'assistant/message') return [];
       const message = user ? data : object(data.message);
       if (user && object(message.source).kind !== 'user') return [];
-      const text = agentMessageText(message.content);
-      if (user && !text.trim() || data.interrupted) return [];
-      return [{ id: `dsh:${sequence}`, role: user ? 'user' : 'assistant', text, time, sequence,
+      const body = visibleParts(message.content, message.attachments);
+      if ((user && !body.text.trim() && !body.attachments) || data.interrupted) return [];
+      return [{ id: `dsh:${sequence}`, role: user ? 'user' : 'assistant', ...body, time, sequence,
         ...(!user ? { turn: data.turn } : {}) }];
     });
   }
@@ -73,12 +103,15 @@ export function agentHistoryMessages(provider: string, events: readonly AgentHis
   let previousEvent: AgentHistoryEvent | undefined;
   for (const event of ordered) {
     if (event.boundary || provider === 'dsh' && event.role === 'assistant' && finalByTurn.get(event.turn) !== event.id) continue;
-    if (!event.text.trim()) continue;
+    if (!event.text.trim() && !event.attachments) continue;
     const previous = messages.at(-1);
     // Codex records the same user/final message in both its event and response streams.
-    if (provider === 'codex' && previousEvent?.stream !== event.stream && previous?.role === event.role && previous.text === event.text) continue;
+    if (provider === 'codex' && previousEvent?.stream !== event.stream && previous?.role === event.role && previous.text === event.text) {
+      if (event.attachments && !previous.attachments) previous.attachments = event.attachments;
+      continue;
+    }
     const instructionHeading = provider === 'codex' && event.role === 'user' ? codexInstructionHeading(event.text) : undefined;
-    messages.push({ id: event.id, role: event.role, text: event.text, time: event.time, ...(instructionHeading ? { instructionHeading } : {}) });
+    messages.push({ id: event.id, role: event.role, text: event.text, time: event.time, ...(event.attachments ? { attachments: event.attachments } : {}), ...(instructionHeading ? { instructionHeading } : {}) });
     previousEvent = event;
   }
   return messages;

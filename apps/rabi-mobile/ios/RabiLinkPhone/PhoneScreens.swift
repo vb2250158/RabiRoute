@@ -508,6 +508,8 @@ private struct PhoneConversationScreen: View {
     @State private var questionDrafts: [String: String] = [:]
     @State private var deliveryHelp: String?
     @State private var previewURL: URL?
+    @State private var previews: [String: String] = [:]
+    @State private var pendingPreviews: [String: Task<Void, Never>] = [:]
     @State private var openingAttachment: Task<Void, Never>?
     @State private var choosingAttachment = false
     @State private var attachmentContentTypes: [UTType] = [.data]
@@ -541,6 +543,9 @@ private struct PhoneConversationScreen: View {
                 }
             }
             .onDisappear {
+                for task in pendingPreviews.values { task.cancel() }
+                pendingPreviews.removeAll()
+                previews.removeAll()
                 openingAttachment?.cancel()
                 openingAttachment = nil
             }
@@ -571,7 +576,8 @@ private struct PhoneConversationScreen: View {
                 let entryId = attachmentId(message, attachment)
                 entries.append((message.createdAt ?? 0, entryId, [
                     "id": entryId, "role": "assistant", "time": message.createdAt ?? 0,
-                    "attachment": ["label": attachment.fileName, "action": "attachment"],
+                    "attachment": ["label": attachment.fileName, "action": "attachment",
+                                   "preview": imageMime(attachment.fileName) != nil, "image": previews[entryId] ?? ""] as [String: Any],
                 ]))
             }
         }
@@ -647,6 +653,24 @@ private struct PhoneConversationScreen: View {
         case "delivery":
             guard let item = model.inbox.outgoing[messageId], item.worker == id.worker, item.route == id.route else { return false }
             deliveryHelp = item.failure ?? "请检查会话所属电脑和 Agent 的连接。"
+        case "preview":
+            guard pendingPreviews[messageId] == nil, previews[messageId] == nil,
+                  let attachment = conversation.messages.lazy.compactMap({ message in
+                      message.downloadable.first { attachmentId(message, $0) == messageId }
+                  }).first, let mime = imageMime(attachment.fileName) else { return true }
+            pendingPreviews[messageId] = Task { @MainActor in
+                defer { pendingPreviews[messageId] = nil }
+                guard let url = try? await model.openAttachment(attachment), !Task.isCancelled else { return }
+                let encoded = await Task.detached { () -> String? in
+                    guard let file = try? FileHandle(forReadingFrom: url) else { return nil }
+                    defer { try? file.close() }
+                    let limit = 4 * 1024 * 1024
+                    guard let data = try? file.read(upToCount: limit + 1), data.count <= limit else { return nil }
+                    return data.base64EncodedString()
+                }.value
+                guard let encoded, !Task.isCancelled else { return }
+                previews[messageId] = "data:" + mime + ";base64," + encoded
+            }
         case "attachment":
             guard openingAttachment == nil, let attachment = conversation.messages.lazy.compactMap({ message in
                 message.downloadable.first { attachmentId(message, $0) == messageId }
@@ -675,6 +699,12 @@ private struct PhoneConversationScreen: View {
         default: break
         }
         return true
+    }
+
+    private func imageMime(_ name: String) -> String? {
+        let ext = (name as NSString).pathExtension.lowercased()
+        guard ["jpeg", "jpg", "gif", "webp", "avif", "png"].contains(ext) else { return nil }
+        return "image/" + (ext == "jpg" ? "jpeg" : ext)
     }
 
     private func attachmentId(_ message: PhoneMessage, _ attachment: PhoneAttachment) -> String {

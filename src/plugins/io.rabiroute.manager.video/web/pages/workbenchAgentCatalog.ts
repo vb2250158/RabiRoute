@@ -353,7 +353,7 @@ async function postRemote(entry: WorkbenchAgentEntry, payload: Record<string, un
 }
 
 /** Native conversation of the exact bound session; the owning provider decides the page shape. */
-export type WorkbenchAgentMessage = { id: string; role: "user" | "assistant"; text: string; time?: string };
+export type WorkbenchAgentMessage = { attachments?: import("../../../../../ribiwebgui/src/agentSessionHistory").AgentSessionMessage["attachments"]; id: string; role: "user" | "assistant"; text: string; time?: string };
 
 function routeTarget(selection: Extract<WorkbenchAgentSelection, { kind: "session" }>) {
   return {
@@ -380,7 +380,7 @@ export async function loadWorkbenchAgentHistory(
   const events = agentHistoryEvents(selection.provider, page);
   return {
     messages: agentHistoryMessages(selection.provider, events).map(message => ({
-      id: message.id, role: message.role, text: message.text, ...(message.time ? { time: message.time } : {}),
+      id: message.id, role: message.role, text: message.text, ...(message.attachments ? { attachments: message.attachments } : {}), ...(message.time ? { time: message.time } : {}),
     })),
     cursor: agentHistoryNextCursor(selection.provider, page),
   };

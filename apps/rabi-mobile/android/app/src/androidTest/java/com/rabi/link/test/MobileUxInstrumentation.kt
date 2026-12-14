@@ -37,6 +37,7 @@ class MobileUxInstrumentation : Instrumentation() {
     private var agentDirectoryCacheOnly = false
     private var emulatorFixture = false
     private var chatTheme: String? = null
+    private var webTimeoutSeconds = 3L
 
     override fun onCreate(arguments: Bundle) {
         super.onCreate(arguments)
@@ -47,6 +48,7 @@ class MobileUxInstrumentation : Instrumentation() {
         agentDirectoryCacheOnly = arguments.getString("agentDirectoryCacheOnly") == "true"
         emulatorFixture = arguments.getString("emulatorFixture") == "true"
         chatTheme = arguments.getString("chatTheme")
+        webTimeoutSeconds = arguments.getString("webTimeoutSeconds")?.toLongOrNull()?.coerceIn(3L, 30L) ?: 3L
         start()
     }
     private fun views(view: View): List<View> = listOf(view) +
@@ -211,7 +213,7 @@ class MobileUxInstrumentation : Instrumentation() {
             val web = views(activity.window.decorView).filterIsInstance<WebView>().first()
             web.evaluateJavascript(expression) { response -> answer = response; complete.countDown() }
         }
-        check(complete.await(3, TimeUnit.SECONDS)) { "Timed out reading the bundled mobile UI" }
+        check(complete.await(webTimeoutSeconds, TimeUnit.SECONDS)) { "Timed out reading the bundled mobile UI" }
         return answer
     }
 
@@ -540,8 +542,8 @@ class MobileUxInstrumentation : Instrumentation() {
         fun at(day: LocalDate, hour: Int, minute: Int) = day.atTime(hour, minute).atZone(zone).toInstant().toEpochMilli()
         val historicalDay = today.minusDays(2)
         val historicalStart = at(historicalDay, 15, 20)
-        val historicalDate = if (historicalDay.year == today.year) "${historicalDay.monthValue}月${historicalDay.dayOfMonth}日"
-            else "${historicalDay.year}年${historicalDay.monthValue}月${historicalDay.dayOfMonth}日"
+        val pattern = if (historicalDay.year == today.year) "MM/dd" else "yyyy/MM/dd"
+        val historicalDate = historicalDay.format(java.time.format.DateTimeFormatter.ofPattern(pattern, java.util.Locale.ROOT))
         val lastYearDay = today.withDayOfYear(1).minusDays(2)
         val lastYearStart = at(lastYearDay, 14, 5)
         val start = at(today, 15, 20)
@@ -568,6 +570,7 @@ class MobileUxInstrumentation : Instrumentation() {
             val text = if (index == 0) "开头先留一点空镜。\n第二句旁白出来时，再换到近景。" else "补充第 ${index + 1} 条分镜笔记。"
             add(text, pause + (index + 2) * minute)
         }
+        add("**检查图片** ![示例](data:image/gif;base64,R0lGODlhAQABAIAAAP8AAAAA/yH/C05FVFNDQVBFMi4wAwEAAAAh+QQACgAAACwAAAAAAQABAAACAkQBACH5BAAKAAAALAAAAAABAAEAAAICTAEAOw==)", pause + 17 * minute)
         val captions = listOf("这是语音回复的正文。", "这段已经播过了。", "这段播放失败了。", "这段等待播放。", "")
         for ((index, playback) in listOf("ready", "played", "failed", "queued", "").withIndex()) {
             val id = "$runId-voice-$index"
@@ -598,21 +601,24 @@ class MobileUxInstrumentation : Instrumentation() {
                 const expected = [
                     "播放语音", "重播语音", "播放失败 · 重试", "等待播放…", "语音暂不可播放", "主机已接收", "送达待确认", "发送失败", "发送中"
                 ];
-                if (has("Agent-TTS.wav") || has("已送达") || !expected.every(has)) return false;
-                if (!Array.from(document.querySelectorAll(".separator")).some(node => node.textContent === "昨天 17:35")) return false;
-                if (!Array.from(document.querySelectorAll(".separator")).some(node => node.textContent.startsWith("$historicalDate "))) return false;
+                if (has("Agent-TTS.wav") || has("已送达") || !expected.every(has)) return "missing status " + expected.filter(x=>!has(x)).join(",");
+                if (!Array.from(document.querySelectorAll(".separator")).some(node => node.textContent === "昨天 17:35")) return "dates " + [...document.querySelectorAll(".separator")].map(n=>n.textContent);
+                if (!Array.from(document.querySelectorAll(".separator")).some(node => node.textContent.startsWith("$historicalDate "))) return "layout step 3";
+                if (!document.querySelector(".content strong") || !document.querySelector(".content img[alt='示例']")) return ["media",typeof RabiChat, rows.length, [...document.querySelectorAll(".content")].find(n => n.textContent.includes("检查图片"))?.innerHTML.slice(0,250)];
+                if (row("先看开头的三个镜头。").querySelector(".sender") || !row("我把分镜排好了。").querySelector(".sender")) return "sender";
                 const first = corners("我把分镜排好了。");
                 const mid = corners("先看开头的三个镜头。");
                 const last = corners("第三镜的停顿可以再留半秒。");
-                if (first[0] !== "14px" || first[3] !== "3px" || mid[0] !== mid[3] || last[0] !== "3px" || last[3] !== "14px") return false;
-                if (bubble("第三镜的停顿可以再留半秒。").backgroundColor === bubble("好，我来改第三镜。").backgroundColor) return false;
-                if (new Set(corners("我再发一次附件。")).size !== 1 || new Set(corners("先把文字发给你。")).size !== 1) return false;
-                if (!row("开头先留一点空镜。\n第二句旁白出来时，再换到近景。") || viewport.scrollHeight <= viewport.clientHeight + 48) return false;
+                if (first[0] !== "14px" || first[3] !== "3px" || mid[0] !== mid[3] || last[0] !== "3px" || last[3] !== "14px") return [first,mid,last];
+                if (bubble("第三镜的停顿可以再留半秒。").backgroundColor === bubble("好，我来改第三镜。").backgroundColor) return "layout step 5";
+                if (new Set(corners("我再发一次附件。")).size !== 1 || new Set(corners("先把文字发给你。")).size !== 1) return "layout step 6";
+                if (!row("开头先留一点空镜。\n第二句旁白出来时，再换到近景。") || viewport.scrollHeight <= viewport.clientHeight + 48) return [viewport.scrollHeight,viewport.clientHeight,rows.length];
                 viewport.scrollTop = 0;
                 return true;
             })()
         """.trimIndent()
-        check(webCheck(main, layoutChecks)) { "Shared thread layout did not match the seeded conversation" }
+        val layoutResult = evaluate(main, "try { " + layoutChecks + " } catch(err) { String(err) }")
+        check(layoutResult == "true") { "Shared thread layout did not match the seeded conversation: $layoutResult" }
         val deliveredId = "$runId-我补一张参考图。"
         store.updateDelivery(deliveredId, "delivered", "")
         check(store.listForConversation("$route-$runId").single { it.id == deliveredId }.deliveryState == "delivered")

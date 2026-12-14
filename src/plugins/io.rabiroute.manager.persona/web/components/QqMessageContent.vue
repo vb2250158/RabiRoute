@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ChatContent from '../../../../../ribiwebgui/src/components/ChatContent.vue';
 import {defineAsyncComponent,computed,nextTick,onBeforeUnmount,ref,watch} from 'vue';
 import type {MessageContextAttachment} from '../../../../messageContextStore';
 import {qqDisplayParts,qqPartsPreview,qqMessageUrl,qqMediaMime,type QqMessagePart,type QqSelection,type QqHistoryMessage} from '../../../../../ribiwebgui/src/qqMessagePresentation';
@@ -95,7 +96,7 @@ onBeforeUnmount(clear);
 <template>
   <div ref="root" class="qq-message-content" data-no-i18n>
     <template v-for="(part,index) in parts" :key="index">
-      <span v-if="part.kind==='text'">{{ part.text }}</span>
+      <ChatContent v-if="part.kind==='text'" :text="part.text" inline />
       <span v-else-if="part.kind==='mention'" class="qq-mention">@{{ part.target==='all'?t('全体成员'):names?.[part.target]||part.target }}</span>
       <button v-else-if="part.kind==='reply'" :disabled="!canReadQuote(part.id)" class="qq-quote" :aria-label="t('查看引用消息')" @click="openQuote(part.id)"><strong>{{ quotes.has(part.id)?quoteName(quotes.get(part.id)!):t('引用消息') }}</strong><span>{{ quotes.has(part.id)?quoteText(quotes.get(part.id)!):!canReadQuote(part.id)?t('原消息暂不可用'):errors.get(`quote:${part.id}`)?t('原消息暂不可用，点击重试'):t('正在读取引用消息…') }}</span></button>
       <button v-else-if="part.kind==='forward'" class="qq-forward-card" :disabled="!active||readable===false||!forwardUrlFor(part.index)" :aria-label="t('查看合并转发')" @click="openForward(part.index)">

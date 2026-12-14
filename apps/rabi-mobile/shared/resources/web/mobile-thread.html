@@ -40,20 +40,33 @@
       display: flex; align-items: flex-start; gap: var(--avatar-gap); margin-block-start: var(--layout-space-base);
     }
     .row.mine { flex-direction: row-reverse; }
-    .row.joined { margin-block-start: 2px; }
+    .row.joined { margin-block-start: 3px; }
     .avatar { flex: 0 0 var(--avatar-size); height: var(--avatar-size); border-radius: 50%; display: grid; place-items: center; overflow: hidden; color: var(--accent); background: var(--input); font-size: var(--layout-text-label); }
     button.avatar { position: relative; min-height: var(--avatar-size); border: 0; padding: 0; }
     button.avatar::before { content: ''; position: absolute; inset: -5px; }
     .avatar img { width: 100%; height: 100%; object-fit: cover; }
     .row.joined .avatar { visibility: hidden; height: 0; }
-    .group { min-width: 0; max-width: min(calc(100% - 2 * (var(--avatar-size) + var(--avatar-gap))), 44rem); }
+    .group { min-width: 0; max-width: min(calc(100% - var(--avatar-size) - var(--avatar-gap) - 8px), 44rem); }
     .bubble { border-radius: 14px; color: var(--text); background: var(--incoming, var(--surface)); padding: 9px 11px; overflow-wrap: anywhere; }
     .mine .bubble { background: var(--outgoing, var(--input)); }
     .joined .bubble { border-start-start-radius: 3px; }
     .joins-next .bubble { border-end-start-radius: 3px; }
     .mine.joined .bubble { border-start-start-radius: 14px; border-start-end-radius: 3px; }
     .mine.joins-next .bubble { border-end-start-radius: 14px; border-end-end-radius: 3px; }
-    .content { white-space: pre-wrap; font-size: var(--chat-font-size, 1.0625rem); line-height: 1.5; }
+    .sender { font-size:var(--layout-text-label); font-weight:600; margin-bottom:4px; overflow-wrap:anywhere; }
+    .mine .sender { text-align:right; }
+    .content > * { margin:0; }
+    .content > * + * { margin-top:.65em; }
+    .content :is(ul,ol) { padding-inline-start:1.5em; }
+    .content :is(h1,h2,h3,h4,h5,h6) { font-size:1.12em; line-height:1.45; }
+    .content h1 { font-size:1.3em; }
+    .content pre, .content table { display:block; max-width:100%; overflow-x:auto; border-collapse:collapse; }
+    .content pre, .content :not(pre)>code { padding:.2em .35em; border-radius:var(--layout-radius-chip); background:var(--input); font-size:.92em; }
+    .content :is(td,th) { border:1px solid var(--border); padding:.3em .6em; }
+    .content blockquote { border-inline-start:3px solid var(--border); padding-inline-start:.8em; color:var(--muted); }
+    .bubble img { display:block; max-width:100%; max-height:40vh; border-radius:8px; object-fit:contain; }
+    .bubble .file { display:block; max-width:100%; overflow-wrap:anywhere; padding:6px; background:var(--input); color:var(--accent); border-radius:8px; margin-top:4px; }
+    .content { font-size: var(--chat-font-size, 1.0625rem); line-height: 1.5; }
     .content a { color: var(--accent); }
     .separator, .status, .kind { color: var(--muted); font-size: var(--layout-text-caption); }
     .separator { text-align: center; margin-block: 14px 6px; }
@@ -146,8 +159,20 @@
       </button>
     </div>
   </form>
+  <script src="chat-markdown.js"></script>
   <script src="mobile-chat-time.js"></script>
   <script>
+    // The Android 12 system WebView predates at(), which Marked uses for look-behind.
+    for (const prototype of [Array.prototype, String.prototype]) {
+      if (!prototype.at) Object.defineProperty(prototype, "at", {
+        configurable: true, writable: true,
+        value(index) {
+          const offset = Math.trunc(Number(index)) || 0;
+          return this[offset < 0 ? this.length + offset : offset];
+        }
+      });
+    }
+
     const get = id => document.getElementById(id);
     const viewport = get("viewport");
     const thread = get("thread");
@@ -248,14 +273,27 @@
 
     function content(value) {
       const block = element("div", "content");
-      for (const part of (value || "").split(/(https?:\/\/[^\s<>"']+)/i)) {
-        if (/^https?:\/\//i.test(part)) {
-          const link = element("a", "", part);
-          link.href = part;
-          link.addEventListener("click", event => { event.preventDefault(); emit("link", { value: part }); });
-          block.append(link);
-        } else block.append(document.createTextNode(part));
+      if (!/[#*_`~<>|[\]!:()\\+-]|^\s*\d+[.)]\s/m.test(value)) {
+        block.style.whiteSpace = "pre-wrap";
+        block.textContent = value;
+        return block;
       }
+      const template = document.createElement("template");
+      template.innerHTML = RabiChat.chatMarkdown(value);
+      // Native views disable arbitrary network access. Remote media opens through the link delegate.
+      for (const image of template.content.querySelectorAll("img")) {
+        if (!RabiChat.webAddress(image.src)) continue;
+        const link = element("a", "", "▧ " + image.alt);
+        link.href = image.src;
+        image.replaceWith(link);
+      }
+      block.append(template.content);
+      block.addEventListener("click", event => {
+        const link = event.target.closest("a");
+        if (!link) return;
+        event.preventDefault();
+        emit("link", { value: link.href });
+      });
       return block;
     }
 
@@ -303,6 +341,22 @@
       return form;
     }
 
+    const previews = typeof IntersectionObserver === "function" && new IntersectionObserver(entries => {
+      for (const { target, isIntersecting } of entries) {
+        if (!isIntersecting) continue;
+        previews.unobserve(target);
+        emit("preview", { id: target.dataset.previewId });
+      }
+    }, { root: viewport });
+    window.previewChatImage = (id, data) => {
+      const file = nodes.get(id)?.node.querySelector("[data-preview-id]");
+      if (!file || file.querySelector("img") || !RabiChat.chatImageData(data)) return;
+      const image = element("img");
+      image.alt = file.textContent;
+      image.src = data;
+      file.prepend(image);
+    };
+
     function draw(message, placement, current, isNew, deliveryChanged) {
       const item = element("div", isNew ? "message is-new" : "message");
       item.dataset.messageId = message.id;
@@ -310,13 +364,27 @@
       const row = element("div", ["row", message.role === "user" ? "mine" : "", placement.joinsPrevious ? "joined" : "", placement.joinsNext ? "joins-next" : ""].join(" "));
       const group = element("div", "group");
       const bubble = element("div", "bubble");
+      const mine = message.role === "user";
+      const identity = mine ? current.self : current.peer;
+      if (!placement.joinsPrevious) group.append(element("div", "sender", identity?.title || (mine ? "我" : "Agent")));
       if (message.label) bubble.append(element("div", "kind", message.label));
       if (message.text) bubble.append(content(message.text));
       if (message.attachment) {
         const attachment = message.attachment;
-        bubble.append(attachment.action
+        const file = attachment.action
           ? button(attachment.label, () => emit(attachment.action, { id: message.id }))
-          : element("span", "", attachment.label));
+          : element("span", "", attachment.label);
+        file.classList.add("file");
+        if (attachment.image && RabiChat.chatImageData(attachment.image)) {
+          const image = element("img");
+          image.alt = attachment.label;
+          image.src = attachment.image;
+          file.prepend(image);
+        } else if (attachment.preview && previews) {
+          file.dataset.previewId = message.id;
+          previews.observe(file);
+        }
+        bubble.append(file);
       }
       if (message.question) bubble.append(question(message));
       group.append(bubble);
@@ -333,8 +401,14 @@
       return item;
     }
 
+    function stopPreview(node) {
+      const pending = previews && node.querySelector("[data-preview-id]");
+      if (pending) previews.unobserve(pending);
+    }
+
     function leaveNode(node) {
       if (!node || typeof node.remove !== "function") return;
+      stopPreview(node);
       const leave = motion("exit");
       if (!leave || typeof node.animate !== "function" || reducedMotion()) { node.remove(); return; }
       const animation = node.animate(
@@ -477,7 +551,7 @@
           node = draw(message, placement, next, !rendered, deliveryChanged);
           const focused = rendered?.node.contains(document.activeElement) ? document.activeElement : null;
           const selection = focused && focused.tagName === "INPUT" ? [focused.value, focused.selectionStart, focused.selectionEnd] : null;
-          if (rendered) rendered.node.replaceWith(node);
+          if (rendered) { stopPreview(rendered.node); rendered.node.replaceWith(node); }
           if (selection && node.querySelector("input")) {
             const input = node.querySelector("input");
             [input.value, input.selectionStart, input.selectionEnd] = selection;

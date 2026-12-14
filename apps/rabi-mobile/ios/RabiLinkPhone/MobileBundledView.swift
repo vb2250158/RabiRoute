@@ -44,10 +44,13 @@ struct MobileBundledView: UIViewRepresentable {
         webView.navigationDelegate = context.coordinator
         if let resource = Bundle.main.url(forResource: surface.resource, withExtension: "html", subdirectory: "web"),
            let html = try? String(contentsOf: resource, encoding: .utf8),
+           let markdown = Bundle.main.url(forResource: "chat-markdown", withExtension: "js", subdirectory: "web"),
+           let renderer = try? String(contentsOf: markdown, encoding: .utf8),
            let script = Bundle.main.url(forResource: "mobile-chat-time", withExtension: "js", subdirectory: "web"),
            let timeScript = try? String(contentsOf: script, encoding: .utf8) {
             webView.loadHTMLString(html.replacingOccurrences(of: #"<script src="mobile-chat-time.js"></script>"#,
-                                                             with: "<script>\(timeScript)</script>"), baseURL: nil)
+                                                             with: "<script>\(timeScript)</script>")
+              .replacingOccurrences(of: #"<script src="chat-markdown.js"></script>"#, with: "<script>\(renderer)</script>"), baseURL: nil)
         }
         return webView
     }

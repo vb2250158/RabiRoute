@@ -47,9 +47,12 @@ internal class MobileWorkspaceView(
                 presentSnapshot()
             }
         }
+        val markdown = if (surface == Surface.THREAD) context.assets.open("web/chat-markdown.js")
+            .bufferedReader(Charsets.UTF_8).use { it.readText() } else ""
         val timeScript = context.assets.open("web/mobile-chat-time.js").bufferedReader(Charsets.UTF_8).use { it.readText() }
         val html = context.assets.open("web/${surface.resource}.html").bufferedReader(Charsets.UTF_8).use { it.readText() }
             .replace("<script src=\"mobile-chat-time.js\"></script>", "<script>$timeScript</script>")
+            .replace("<script src=\"chat-markdown.js\"></script>", "<script>$markdown</script>")
         loadDataWithBaseURL("https://appassets.androidplatform.net", html, "text/html", "UTF-8", null)
     }
 

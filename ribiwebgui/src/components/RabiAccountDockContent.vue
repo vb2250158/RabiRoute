@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { accountCopy } from "./rabiAccountCopy";
 import { isLoopbackHostname } from "../webguiLanRedirect";
 
@@ -37,6 +37,11 @@ const configuredServer = computed(() => props.relay?.url?.trim() || "");
 const emit = defineEmits<{ relayChanged: [relay: { url?: string; enabled?: boolean }] }>();
 const previewAvatar = computed(() => draft.value || avatar.value);
 const displayName = computed(() => account.value?.nickname || account.value?.username || "");
+const chatProfile = inject<{ name: string; avatar: string } | null>("rr-chat-profile", null);
+if (chatProfile) watch([displayName, avatar], ([name, image]) => {
+  chatProfile.name = name;
+  chatProfile.avatar = image;
+}, { immediate: true });
 const initial = computed(() => Array.from(displayName.value)[0] || "?");
 const nicknameDirty = computed(() => !nameBusy.value && !nameUnavailable.value
   && draftNickname.value !== originalNickname.value);

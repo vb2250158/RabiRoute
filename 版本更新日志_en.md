@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.237 - 2026-12-14
 
+- Web Agent sessions, workbench chats, role chat, endpoint history and mobile conversations use grouped bubbles, avatars, names and Markdown. Available images, GIFs and files appear inline. Metadata-only attachments keep their names. Role chat keeps its header and composer visible and bounds connection notices. Updated `io.rabiroute.manager.core` 0.1.180, `io.rabiroute.manager.persona` 0.1.163 and `io.rabiroute.manager.video` 0.2.230.
+
 - io.rabiroute.manager.core 0.1.179 · Device Connectivity now has one Device list for computers, phones, and glasses. Select the information icon to see services or edit aliases and tags. Former Connected devices links keep the selected device.
 
 - Windows shows a transparent, always-on-top Agent display by default (io.rabiroute.manager.desktop 0.1.12). Expand it to see running sessions across devices. A check animates when a turn ends. The eraser clears completed entries only. Disable it in Settings → Desktop features. Hover over a status icon for details. The display reads cached activity only. io.rabiroute.agent.codex 0.1.63 · io.rabiroute.manager.agent-thread-control 0.1.21

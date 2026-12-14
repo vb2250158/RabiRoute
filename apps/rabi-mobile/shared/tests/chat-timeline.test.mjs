@@ -6,6 +6,7 @@ import vm from "node:vm";
 process.env.TZ = "Asia/Hong_Kong";
 const html = readFileSync(new URL("../resources/web/mobile-thread.html", import.meta.url), "utf8");
 const renderer = html.match(/<script>([\s\S]+)<\/script>/)[1];
+const markdown = readFileSync(new URL("../resources/web/chat-markdown.js", import.meta.url), "utf8");
 const timeScript = readFileSync(new URL("../resources/web/mobile-chat-time.js", import.meta.url), "utf8");
 function createThread() {
   const elements = new Map();
@@ -42,10 +43,19 @@ function createThread() {
   const window = { mobileThread: { postMessage: event => events.push(JSON.parse(event)) } };
   const documentElement = { style: { setProperty: (name, value) => styles.set(name, value) } };
   const context = vm.createContext({ document: { getElementById: get, documentElement }, window });
+  vm.runInContext("delete Array.prototype.at; delete String.prototype.at", context);
+  vm.runInContext(markdown, context);
   vm.runInContext(timeScript, context);
   vm.runInContext(renderer, context);
   return { context, get, events, styles, render: window.renderMobileThread };
 }
+
+test("the Android 12 WebView renders Markdown including inline GIFs", () => {
+  const parser = createThread().context.RabiChat;
+  const html = parser.chatMarkdown("**检查图片** ![示例](data:image/gif;base64,R0lGODlhAQABAIAAAP8AAAAA/yH/C05FVFNDQVBFMi4wAwEAAAAh+QQACgAAACwAAAAAAQABAAACAkQBACH5BAAKAAAALAAAAAABAAEAAAICTAEAOw==)");
+  assert.match(html, /<strong>检查图片<\/strong>/);
+  assert.match(html, /<img [^>]*src="data:image\/gif/);
+});
 
 test("applies the selected chat text size on a live thread and can fall back to the default", () => {
   const { render, styles } = createThread();
@@ -229,7 +239,7 @@ test("a delivery step that already had a footer animates the label instead of re
   const created = [];
   context.document.createTextNode = text => ({ textContent: text });
   context.document.createElement = tag => {
-    const node = { tag, children: [], className: "", textContent: "", dataset: {}, classList: { add() {} }, append(child) { this.children.push(child); } };
+    const node = { tag, children: [], className: "", textContent: "", dataset: {}, style: {}, content: { querySelectorAll: () => [] }, addEventListener() {}, classList: { add() {} }, append(child) { this.children.push(child); } };
     created.push(node);
     return node;
   };

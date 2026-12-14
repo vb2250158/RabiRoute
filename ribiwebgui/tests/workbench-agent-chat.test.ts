@@ -48,7 +48,7 @@ function fixture(t: TestContext, props: Record<string, unknown>) {
     module, exports: module.exports, structuredClone, URL, URLSearchParams, AbortController, AbortSignal, setTimeout, clearTimeout, Date, JSON,
     require: (dependency: string) => dependency === "vue"
       ? { ...vue, onMounted: (fn: () => void) => mounted.push(fn), onBeforeUnmount: (fn: () => void) => cleanup.push(fn) }
-      : dependency.includes("workbenchAgentCatalog") ? catalog : require(dependency),
+      : dependency.includes("workbenchAgentCatalog") ? catalog : dependency.endsWith(".vue") ? {} : require(dependency),
   });
   const scope = vue.effectScope();
   const reactiveProps = vue.reactive(props);

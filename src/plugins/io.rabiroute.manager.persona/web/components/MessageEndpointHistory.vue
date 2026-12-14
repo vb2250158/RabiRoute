@@ -54,7 +54,7 @@ function senderIdentity(record: MessageContextRecord): string | undefined {
   if (record.direction === 'outbound') return props.ownQqId;
   return props.qqSelection?.kind === 'private' ? props.qqSelection.target : undefined;
 }
-const grouping = computed(() => groupAdjacentMessages(props.bubble ? entries.value : [], key,
+const grouping = computed(() => groupAdjacentMessages(entries.value, key,
   (previous, next) => endpointHistoryJoins(previous, next, senderIdentity)));
 async function load(older = false,update=false) {
   if(nativeWindow&&!props.qqLive){connectionLost.value=true;return;}
@@ -222,7 +222,7 @@ onActivated(()=>{if(entries.value.length&&props.active)void load(false,true);});
           <QqHistoryMessage v-if="adapter==='napcat'" :record="item" :avatar-id="avatarId(item)" :sender-name="senderNames?.[item.sender??'']||item.qqSenderName||item.sender" :selection="qqSelection" :names="senderNames" :active="active" :expanded="expanded.has(key(item))"
             :joins-previous="grouping.joinsPrevious.has(key(item))" :joins-next="grouping.joinsNext.has(key(item))"
             @expand="expanded.has(key(item))?expanded.delete(key(item)):expanded.add(key(item))" @details="detailsRecord=item" :readable="qqLive" @image="imagePreview=$event" @quote="quotedMessage=$event" />
-          <HistoryEndpointMessage v-else :record="item" :expanded="expanded.has(key(item))"
+          <HistoryEndpointMessage v-else :record="item" :entry-id="key(item)" :sender-name="senderNames?.[item.sender??'']" :expanded="expanded.has(key(item))"
             :joins-previous="grouping.joinsPrevious.has(key(item))" :joins-next="grouping.joinsNext.has(key(item))"
             @expand="expanded.has(key(item))?expanded.delete(key(item)):expanded.add(key(item))" />
         </div>
@@ -230,14 +230,10 @@ onActivated(()=>{if(entries.value.length&&props.active)void load(false,true);});
       <v-virtual-scroll v-else-if="entries.length" ref="virtualList" :items="entries" item-key="id" :renderless="true" :item-height="180">
         <template #default="{ item, itemRef }: { item: QqHistoryRecord; itemRef?: VNodeRef }">
           <div :ref="itemRef" class="endpoint-history-item">
-            <article class="history-record" :class="{outgoing:item.direction==='outbound'}" :data-entry-id="key(item)">
-              <div class="text-caption text-medium-emphasis">{{ new Date(item.time * 1000).toLocaleString() }} · {{ t(item.direction === 'inbound' ? '收到' : item.direction === 'outbound' ? '发出' : '系统') }}<span v-if="item.status"> · {{ item.status }}</span></div>
-              <div class="text-caption mt-1"><span data-no-i18n>{{ senderNames?.[item.sender??''] || item.qqSenderName || item.sender }}</span><span v-if="item.target&&!bubble"> → <span data-no-i18n>{{ item.target }}</span></span></div>
-              <div class="history-text mt-2" :class="{'history-summary':!expanded.has(key(item))&&item.text.length>2000}" data-no-i18n>{{ expanded.has(key(item)) ? item.text : item.text.slice(0, 2000) }}{{ !expanded.has(key(item)) && item.text.length > 2000 ? '…' : '' }}</div>
-              <v-btn v-if="item.text.length > 2000" variant="text" @click="expanded.has(key(item)) ? expanded.delete(key(item)) : expanded.add(key(item))">{{ t(expanded.has(key(item)) ? '收起' : '展开全文') }}</v-btn>
-              <div v-if="!bubble&&item.attachments?.length" class="d-flex flex-wrap ga-2 mt-2"><v-chip v-for="(attachment,index) in item.attachments" :key="attachment.id || index" size="small" variant="tonal" data-no-i18n>{{ attachment.name || attachment.kind || t('附件') }}</v-chip></div>
-              <details class="mt-2 text-caption text-medium-emphasis"><summary>{{ t('会话与来源') }}</summary><div data-no-i18n>{{ item.gatewayId }} · {{ item.instanceId }}</div><div data-no-i18n>{{ item.conversationKey }}</div><div data-no-i18n>{{ item.messageId || item.id }}</div></details>
-            </article>
+            <HistoryEndpointMessage :record="item" :entry-id="key(item)" :sender-name="senderNames?.[item.sender??''] || item.qqSenderName"
+              :expanded="expanded.has(key(item))" :joins-previous="grouping.joinsPrevious.has(key(item))"
+              :joins-next="grouping.joinsNext.has(key(item))"
+              @expand="expanded.has(key(item)) ? expanded.delete(key(item)) : expanded.add(key(item))" />
           </div>
         </template>
       </v-virtual-scroll>
@@ -251,7 +247,6 @@ onActivated(()=>{if(entries.value.length&&props.active)void load(false,true);});
 
 <style scoped>
 .endpoint-history-list { overflow-anchor: none; }
-.endpoint-history-item { padding-bottom: 16px; }
 .history-record { padding: 16px; border: 1px solid rgba(var(--v-theme-on-surface), .12); border-radius: 12px; overflow-wrap: anywhere; }
 .history-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
 .history-summary { display:-webkit-box; -webkit-line-clamp:8; -webkit-box-orient:vertical; overflow:hidden; }
@@ -264,7 +259,5 @@ summary { cursor: pointer; }
 .qq-member-count {font-weight:400;font-size:14px;color:rgba(var(--v-theme-on-surface),.6);}
 .qq-new-messages {position:fixed;bottom:20px;left:50%;transform:translateX(-50%);z-index:6;}
 .qq-time-divider {text-align:center;font-size:12px;color:rgba(var(--v-theme-on-surface),.45);margin:8px 0 20px;}
-.qq-history .endpoint-history-item {padding-bottom:20px;}
-.qq-history .endpoint-history-item.joins-next {padding-bottom:3px;}
 @media(max-width:760px) {.qq-chat-surface {padding:0 10px 12px!important;} .qq-chat-header {margin:0 -10px 16px!important;padding:8px 10px;}}
 </style>
