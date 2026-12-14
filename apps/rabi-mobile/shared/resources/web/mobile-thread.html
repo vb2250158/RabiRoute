@@ -7,6 +7,15 @@
   <title>聊天</title>
   <style>
     :root { font-family: system-ui, sans-serif; color-scheme: light dark; }
+    /* Motion tokens mirror shared/motion/motion.json; motion-tokens.test.mjs fails on drift. */
+    :root {
+      --motion-duration-press:95ms; --motion-duration-exit:150ms; --motion-duration-enter:220ms;
+      --motion-duration-page:320ms; --motion-duration-ambient:1400ms;
+      --motion-ease-enter:cubic-bezier(0.2, 0.8, 0.2, 1); --motion-ease-exit:cubic-bezier(0.4, 0, 1, 1);
+      --motion-ease-state:cubic-bezier(0.4, 0, 0.2, 1);
+      --motion-distance-enter:10px; --motion-distance-exit:6px; --motion-distance-page:16px;
+      --motion-scale-press:0.94; --motion-scale-sheet:0.96; --motion-scale-pop:1.08;
+    }
     * { box-sizing: border-box; }
     html, body { height: 100%; margin: 0; }
     body { display: flex; flex-direction: column; background: var(--canvas); color: var(--text); }
@@ -36,36 +45,57 @@
     .content a { color: var(--accent); }
     .separator, .status, .kind { color: var(--muted); font-size: .75rem; }
     .separator { text-align: center; margin-block: 14px 6px; }
-    .status { margin-block: 4px 0; }
-    .mine .status { text-align: end; }
+    .status { margin-block: 4px 0; display: flex; align-items: center; justify-content: flex-start; gap: 4px; min-height: 1.25rem; }
+    .mine .status { justify-content: flex-end; }
+    .status-dot { flex: 0 0 6px; width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: .7; }
+    .status[data-tone="pending"] .status-dot { animation: chat-pulse var(--motion-duration-ambient) ease-in-out infinite; }
+    .status[data-tone="attention"] { color: var(--error, #a53337); }
+    .status[data-tone="attention"] .status-dot { opacity: 1; }
+    .status[data-tone="settled"] .status-dot { opacity: 0; width: 0; }
+    .status-label { transition:opacity var(--motion-duration-enter) var(--motion-ease-state); }
+    .status-label.is-changed { animation: chat-status-in var(--motion-duration-enter) var(--motion-ease-enter); }
+    @keyframes chat-pulse { 0%, 100% { opacity: .35; transform: scale(.8); } 50% { opacity: 1; transform: scale(var(--motion-scale-pop)); } }
+    @keyframes chat-status-in { from { opacity: 0; transform: translateY(var(--motion-distance-exit)); } to { opacity: 1; transform: none; } }
     .kind { font-size: 11px; font-weight: 650; margin-block-end: 5px; }
     button, input, textarea { font: inherit; }
-    button { min-height: 48px; border: 1px solid var(--border); border-radius: 9px; padding: 6px 12px; color: var(--accent); background: var(--surface); }
+    button { min-height: 48px; border: 1px solid var(--border); border-radius: 9px; padding: 6px 12px; color: var(--accent); background: var(--surface); transition:transform var(--motion-duration-press) var(--motion-ease-enter), background-color var(--motion-duration-press) var(--motion-ease-state), opacity var(--motion-duration-exit) var(--motion-ease-state); }
+    button:active:not(:disabled) { transform: scale(var(--motion-scale-press)); }
     button:disabled { opacity: .5; }
-    .status button { font-size: inherit; border: 0; background: transparent; color: var(--error, #a53337); }
+    .status button { font-size: inherit; border: 0; background: transparent; color: var(--error, #a53337); min-height: 32px; padding: 2px 8px; }
     #empty, #error { color: var(--muted); text-align: center; margin-block: 2rem; }
     #unread { align-self: center; margin: 4px; }
+    #unread.is-new { animation: chat-float-in var(--motion-duration-page) var(--motion-ease-enter) both; }
+    @keyframes chat-float-in { 0% { opacity: 0; transform: translateY(var(--motion-distance-enter)) scale(var(--motion-scale-sheet)); } 100% { opacity: 1; transform: none; } }
     #compose, .question-actions { display: flex; align-items: flex-end; gap: 6px; }
     #compose { flex-wrap: wrap; align-items: center; width: min(100%, 54rem); margin-inline: auto; padding: 4px 12px; border-block-start: 1px solid var(--border); background: var(--surface); }
     #compose textarea { flex: 1 1 0; min-width: 0; }
     #file-draft { flex: 1 0 100%; min-width: 0; overflow: hidden; text-align: start; text-overflow: ellipsis; white-space: nowrap; }
     #tools-toggle { flex: 0 0 48px; display: grid; place-items: center; padding: 0; }
-    #tools-toggle svg { width: 20px; height: 20px; }
+    #tools-toggle svg { width: 20px; height: 20px; transition:transform var(--motion-duration-enter) var(--motion-ease-enter); }
     #tools-toggle[aria-expanded="true"] { background: var(--input); }
-    #compose-actions { flex: 1 0 100%; display: flex; gap: 8px; padding-block: 8px 6px; border-block-start: 1px solid var(--border); }
+    #tools-toggle[aria-expanded="true"] svg { transform: rotate(45deg); }
+    #compose-actions { flex: 1 0 100%; display: flex; gap: 8px; padding-block: 8px 6px; border-block-start: 1px solid var(--border); transform-origin: top center; }
+    #compose-actions.is-open { animation: chat-tools-in var(--motion-duration-enter) var(--motion-ease-enter) both; }
+    @keyframes chat-tools-in { from { opacity: 0; transform: translateY(var(--motion-distance-enter)) scale(var(--motion-scale-sheet)); } to { opacity: 1; transform: none; } }
     #compose-actions button { flex: 1; display: grid; justify-items: center; align-content: center; gap: 5px; min-height: 68px; padding-inline: 4px; background: var(--input); font-size: .875rem; }
     #compose-actions svg { width: 24px; height: 24px; }
     #send { flex: 0 0 auto; min-width: 58px; min-height: 44px; padding-inline: 10px; white-space: nowrap; }
-    #compose textarea, .question input { width: 100%; resize: none; min-height: 48px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 9px; color: var(--text); background: var(--input); }
+    #compose textarea, .question input { width: 100%; resize: none; min-height: 48px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 9px; color: var(--text); background: var(--input); transition:border-color var(--motion-duration-exit) var(--motion-ease-state); }
+    #compose textarea:focus-visible, .question input:focus-visible { border-color: var(--accent); }
     #compose textarea { max-height: 8rem; }
     .question { display: grid; gap: 6px; margin-block-start: 6px; }
+    .question.is-settled { animation: chat-status-in var(--motion-duration-enter) var(--motion-ease-enter); }
     .question-actions > * { flex: 1; }
     .choice { text-align: start; }
     :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
     @media (prefers-reduced-motion: no-preference) {
-      .message.is-new .bubble { animation: chat-bubble-in 200ms cubic-bezier(.22, 1, .36, 1) both; }
+      .message.is-new .bubble { animation: chat-bubble-in var(--motion-duration-enter) var(--motion-ease-enter) both; }
     }
-    @keyframes chat-bubble-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+    @keyframes chat-bubble-in { from { opacity: 0; transform: translateY(var(--motion-distance-enter)) scale(var(--motion-scale-sheet)); } to { opacity: 1; transform: none; } }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { transition: none !important; animation: none !important; }
+      button:active:not(:disabled), #tools-toggle[aria-expanded="true"] svg { transform: none; }
+    }
   </style>
 </head>
 <body>
@@ -119,6 +149,7 @@
     const min = 60000;
     const standalone = new Set(["queued", "sending", "failed"]);
     const attention = new Set(["failed", "desktop_unavailable", "agent_unavailable", "route_unavailable"]);
+    const pending = new Set(["queued", "sending", "waiting_connection", "confirming_delivery"]);
     const labels = {
       queued: "发送中", sending: "发送中", waiting_connection: "等待连接恢复", host_received: "主机已接收",
       confirming_delivery: "正在核对送达", sent: "送达待确认", unconfirmed: "送达待确认", submitted: "回答已提交",
@@ -128,6 +159,20 @@
     let sending = false;
     let lastSeen = null;
     const nodes = new Map();
+
+    const MOTION_PROPERTIES = ["duration", "ease", "distance"];
+    // Motion values come from the shared CSS contract; a host without computed styles simply skips the animation.
+    function motion(name) {
+      try {
+        const style = getComputedStyle(document.documentElement);
+        const values = MOTION_PROPERTIES.map(property => style.getPropertyValue(`--motion-${property}-${name}`).trim());
+        const duration = Number.parseFloat(values[0]);
+        const distance = Number.parseFloat(values[2]);
+        return Number.isFinite(duration) && values[1] && Number.isFinite(distance)
+          ? { duration, easing: values[1], distance } : null;
+      } catch (error) { return null; }
+    }
+    const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
     function emit(action, value = {}) {
       const event = { action, ...value };
@@ -205,6 +250,7 @@
       const form = element("form", "question");
       const view = message.question;
       if (view.mode !== "answer") {
+        form.classList.add("is-settled");
         form.append(element("div", "status", view.status));
         if (view.mode === "retry") {
           const retry = button("重试提交回答", () => emit("questionRetry", { id: message.id }));
@@ -244,7 +290,7 @@
       return form;
     }
 
-    function draw(message, placement, current, isNew) {
+    function draw(message, placement, current, isNew, deliveryChanged) {
       const item = element("div", isNew ? "message is-new" : "message");
       item.dataset.messageId = message.id;
       if (placement.separator) item.append(element("div", "separator", placement.separator));
@@ -263,8 +309,10 @@
       group.append(bubble);
       if (message.role === "user" && Object.prototype.hasOwnProperty.call(labels, message.delivery)) {
         const status = element("div", "status");
+        status.dataset.tone = attention.has(message.delivery) ? "attention" : pending.has(message.delivery) ? "pending" : "settled";
+        status.append(element("span", "status-dot"));
         if (attention.has(message.delivery)) status.append(button(labels[message.delivery], () => emit("delivery", { id: message.id })));
-        else status.textContent = labels[message.delivery];
+        else status.append(element("span", deliveryChanged ? "status-label is-changed" : "status-label", labels[message.delivery]));
         group.append(status);
       }
       row.append(avatar(message, current), group);
@@ -274,10 +322,11 @@
 
     function leaveNode(node) {
       if (!node || typeof node.remove !== "function") return;
-      if (typeof node.animate !== "function" || (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches)) { node.remove(); return; }
+      const leave = motion("exit");
+      if (!leave || typeof node.animate !== "function" || reducedMotion()) { node.remove(); return; }
       const animation = node.animate(
-        [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateY(6px)" }],
-        { duration: 150, easing: "cubic-bezier(.22, 1, .36, 1)", fill: "forwards" });
+        [{ opacity: 1, transform: "none" }, { opacity: 0, transform: `translateY(${leave.distance}px)` }],
+        { duration: leave.duration, easing: leave.easing, fill: "forwards" });
       const remove = () => node.remove();
       animation.finished.then(remove, remove);
     }
@@ -312,6 +361,7 @@
       if (open === !toolsPanel.hidden) return;
       const following = isAtBottom();
       toolsPanel.hidden = !open;
+      toolsPanel.classList.toggle("is-open", open);
       toolsToggle.setAttribute("aria-expanded", String(open));
       if (following) viewport.scrollTop = viewport.scrollHeight;
     }
@@ -407,7 +457,11 @@
         if (rendered && rendered.signature === signature && next.rejectedQuestion !== message.id) {
           node = rendered.node;
         } else {
-          node = draw(message, placement, next, !rendered);
+          // A delivery step that already had a footer animates the label instead of swapping it silently.
+          const deliveryChanged = Boolean(rendered) && rendered.delivery !== message.delivery
+            && Object.prototype.hasOwnProperty.call(labels, rendered.delivery)
+            && Object.prototype.hasOwnProperty.call(labels, message.delivery);
+          node = draw(message, placement, next, !rendered, deliveryChanged);
           const focused = rendered?.node.contains(document.activeElement) ? document.activeElement : null;
           const selection = focused && focused.tagName === "INPUT" ? [focused.value, focused.selectionStart, focused.selectionEnd] : null;
           if (rendered) rendered.node.replaceWith(node);
@@ -416,7 +470,7 @@
             [input.value, input.selectionStart, input.selectionEnd] = selection;
             input.focus({ preventScroll: true });
           }
-          nodes.set(message.id, { signature, node });
+          nodes.set(message.id, { signature, node, delivery: message.delivery });
         }
         if (after.nextElementSibling !== node) after.after(node);
         after = node;
@@ -430,7 +484,13 @@
       if (following) { viewport.scrollTop = viewport.scrollHeight; seen(); }
       else {
         viewport.scrollTop = scroll;
-        if (newLatest !== previousLatest) get("unread").hidden = false;
+        const unread = get("unread");
+        if (newLatest !== previousLatest) {
+          unread.classList.remove("is-new");
+          unread.hidden = false;
+          if (!reducedMotion()) void unread.offsetWidth;
+          unread.classList.add("is-new");
+        }
       }
     };
   </script>

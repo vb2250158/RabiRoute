@@ -11,12 +11,25 @@ function createThread() {
   const elements = new Map();
   const events = [];
   const styles = new Map();
+  const classList = () => {
+    const names = new Set();
+    return {
+      add: (...values) => values.forEach(value => names.add(value)),
+      remove: (...values) => values.forEach(value => names.delete(value)),
+      toggle: (value, force) => {
+        const on = force === undefined ? !names.has(value) : force;
+        if (on) names.add(value); else names.delete(value);
+        return on;
+      },
+      contains: value => names.has(value),
+    };
+  };
   const get = id => {
     if (!elements.has(id)) {
       const listeners = new Map();
       elements.set(id, {
         value: "", hidden: true, style: {}, maxLength: 16_000, scrollTop: 0, scrollHeight: 0, clientHeight: 0,
-        attributes: new Map(),
+        attributes: new Map(), classList: classList(),
         setAttribute(name, value) { this.attributes.set(name, value); },
         blur() {},
         focus() { this.fire("focus"); },
@@ -189,10 +202,12 @@ test("the toolbox starts closed, preserves the draft, and only opens available n
 
 test("failed question answers retry the original question and pending answers show status only", () => {
   const { context, events } = createThread();
+  const classes = new Set();
   context.document.createElement = () => {
     const listeners = new Map();
     return {
       children: [],
+      classList: { add: value => classes.add(value) },
       append(child) { this.children.push(child); },
       addEventListener(event, listener) { listeners.set(event, listener); },
       click() { if (!this.disabled) listeners.get("click")?.(); },
@@ -205,5 +220,30 @@ test("failed question answers retry the original question and pending answers sh
   const pending = renderQuestion({ id: "original-question", question: { mode: "status", status: "送达待确认" } });
   assert.equal(pending.children.length, 1);
   assert.equal(pending.children[0].textContent, "送达待确认");
+  assert.ok(classes.has("is-settled"), "a settled question card marks itself for the entrance transition");
   assert.deepEqual(events, [{ action: "questionRetry", id: "original-question" }]);
+});
+
+test("a delivery step that already had a footer animates the label instead of replacing it silently", () => {
+  const { context } = createThread();
+  const created = [];
+  context.document.createTextNode = text => ({ textContent: text });
+  context.document.createElement = tag => {
+    const node = { tag, children: [], className: "", textContent: "", dataset: {}, classList: { add() {} }, append(child) { this.children.push(child); } };
+    created.push(node);
+    return node;
+  };
+  const draw = vm.runInContext("draw", context);
+  const placement = { joinsPrevious: false, joinsNext: false, separator: "" };
+  const message = { id: "m1", role: "user", text: "你好", time: 1, delivery: "host_received" };
+  draw(message, placement, {}, true, false);
+  const first = created.filter(node => node.className === "status-label");
+  assert.equal(first.length, 1);
+  assert.equal(first[0].className, "status-label");
+  assert.equal(first[0].textContent, "主机已接收");
+  created.length = 0;
+  draw({ ...message, delivery: "confirming_delivery" }, placement, {}, false, true);
+  const changed = created.filter(node => node.className === "status-label is-changed");
+  assert.equal(changed.length, 1, "a delivery change keeps the label and plays its transition");
+  assert.equal(changed[0].textContent, "正在核对送达");
 });

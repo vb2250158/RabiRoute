@@ -26,7 +26,8 @@ internal class RabiBottomNavigation(
     private data class Tab(val button: View, val icon: ImageView, val label: TextView)
 
     private val tabs = linkedMapOf<String, Tab>()
-    private val easing = PathInterpolator(.2f, .8f, .2f, 1f)
+    private val easing = PathInterpolator(RabiMotionTokens.EASE_ENTER[0], RabiMotionTokens.EASE_ENTER[1],
+        RabiMotionTokens.EASE_ENTER[2], RabiMotionTokens.EASE_ENTER[3])
     private val indicator = View(context).apply {
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         background = RabiMobileUi.panel(
@@ -81,10 +82,13 @@ internal class RabiBottomNavigation(
                     addView(name, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(3) })
                     val touchTarget = this
                     stateListAnimator = StateListAnimator().apply {
-                        addState(intArrayOf(android.R.attr.state_pressed), pressScale(touchTarget, .94f, 95))
-                        addState(intArrayOf(), pressScale(touchTarget, 1f, 150))
+                        addState(intArrayOf(android.R.attr.state_pressed), pressScale(touchTarget, RabiMotionTokens.SCALE_PRESS, RabiMotionTokens.DURATION_PRESS))
+                        addState(intArrayOf(), pressScale(touchTarget, 1f, RabiMotionTokens.DURATION_EXIT))
                     }
-                    setOnClickListener { onSelect(id) }
+                    setOnClickListener {
+                        if (id != selected) RabiMotion.haptic(touchTarget, RabiMotion.Haptic.LIGHT)
+                        onSelect(id)
+                    }
                 }
                 destinations.addView(button, LinearLayout.LayoutParams(0, -2, 1f))
                 tabs[id] = Tab(button, symbol, name)
@@ -107,7 +111,7 @@ internal class RabiBottomNavigation(
             tab.label.typeface = if (active) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
         }
         indicator.visibility = if (tabs.containsKey(id)) VISIBLE else INVISIBLE
-        if (changed || !animate) positionIndicator(animate && isLaidOut)
+        if (changed || !animate) positionIndicator(animate && isLaidOut && !RabiMotion.reduced(context))
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
@@ -119,7 +123,7 @@ internal class RabiBottomNavigation(
         val button = tabs[selected]?.button ?: return
         val target = destinations.left + button.left + (button.width - indicator.width) / 2f - indicator.left
         indicator.animate().cancel()
-        if (animate) indicator.animate().translationX(target).setDuration(220).setInterpolator(easing).start()
+        if (animate) indicator.animate().translationX(target).setDuration(RabiMotionTokens.DURATION_ENTER).setInterpolator(easing).start()
         else indicator.translationX = target
     }
 

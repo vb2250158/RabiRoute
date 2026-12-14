@@ -3,6 +3,37 @@ import UIKit
 import QuickLook
 import UniformTypeIdentifiers
 
+/// Shared motion contract. Values mirror shared/motion/motion.json; motion-tokens.test.mjs fails on drift.
+enum PhoneMotion {
+    enum Haptic { case light, medium, error }
+
+    static let durationPress: Double = 0.095
+    static let durationExit: Double = 0.150
+    static let durationEnter: Double = 0.220
+    static let durationPage: Double = 0.320
+    static let durationAmbient: Double = 1.400
+
+    static let easeEnter = Animation.timingCurve(0.2, 0.8, 0.2, 1, duration: durationEnter)
+    static let easeExit = Animation.timingCurve(0.4, 0, 1, 1, duration: durationExit)
+    static let easeState = Animation.timingCurve(0.4, 0, 0.2, 1, duration: durationEnter)
+    static let spring = Animation.spring(response: durationEnter, dampingFraction: 0.82)
+
+    static let distanceEnter: CGFloat = 10
+    static let distanceExit: CGFloat = 6
+    static let scalePress: CGFloat = 0.94
+    static let scaleSheet: CGFloat = 0.96
+
+    /// Confirmation-class haptics only, matching the Android shell's three tiers.
+    @MainActor
+    static func feedback(_ kind: Haptic) {
+        switch kind {
+        case .light: UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        case .medium: UINotificationFeedbackGenerator().notificationOccurred(.success)
+        case .error: UINotificationFeedbackGenerator().notificationOccurred(.error)
+        }
+    }
+}
+
 private enum PhoneAppearance: String, CaseIterable, Identifiable {
     case system, light, dark
 
@@ -69,25 +100,30 @@ private struct PhoneAgentServicesScreen: View {
                     self.session = nil
                     failure = message
                 }
+                .transition(.opacity)
             } else if let failure {
                 VStack(spacing: 12) {
                     Text(failure).multilineTextAlignment(.center)
                     Button("重试") { self.failure = nil; attempt += 1 }
                 }
                 .padding()
+                .transition(.opacity.combined(with: .offset(y: PhoneMotion.distanceEnter)))
             } else {
                 ProgressView("正在打开 Agent 服务…")
+                    .transition(.opacity)
             }
         }
+        .animation(PhoneMotion.easeEnter, value: session?.url)
+        .animation(PhoneMotion.easeEnter, value: failure)
         .navigationTitle("Agent 服务")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: attempt) {
             do {
                 let opened = try await model.openAgentServices(workerId: workerId, workerGuid: workerGuid, originalConnectionId: connectionId)
                 try Task.checkCancellation()
-                session = opened
+                withAnimation(PhoneMotion.easeEnter) { session = opened }
             } catch {
-                if !Task.isCancelled { failure = error.localizedDescription }
+                if !Task.isCancelled { withAnimation(PhoneMotion.easeEnter) { failure = error.localizedDescription } }
             }
         }
     }
@@ -160,6 +196,8 @@ struct PhoneHomeScreen: View {
                 "detail": model.status,
                 "action": model.canRetryInboxRestore ? "reloadLocalInbox" : model.connected ? "reload" : "settings",
                 "actionLabel": model.canRetryInboxRestore ? "重新读取本机消息" : model.connected ? "重新加载" : "打开设置",
+                // A read that is still running shows the shared skeleton instead of a blank list.
+                "loading": model.inboxError == nil && (model.inboxLoading || model.catalogLoading),
             ],
             "shortcuts": [
                 ["action": "settings", "label": model.status],
@@ -561,13 +599,16 @@ private struct PhoneConversationScreen: View {
                         try await model.sendAttachment(file, text: value, workerId: id.worker, route: id.route, draftKey: id.workspaceId)
                         selectedAttachment = nil
                         sentRevision += 1
+                        PhoneMotion.feedback(.medium)
                     } catch {
                         attachmentError = "附件未加入发送队列。\(error.localizedDescription)"
+                        PhoneMotion.feedback(.error)
                     }
                 }
             } else {
                 guard model.sendText(value, workerId: id.worker, route: id.route, draftKey: id.workspaceId) else { return false }
                 sentRevision += 1
+                PhoneMotion.feedback(.medium)
             }
         case "link":
             if let url = URL(string: value), let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
@@ -598,6 +639,7 @@ private struct PhoneConversationScreen: View {
                 guard model.answer(message, text: value, optionId: event["optionId"] as? String ?? "",
                                    skipped: event["skipped"] as? Bool ?? false) else { return false }
                 questionDrafts.removeValue(forKey: messageId)
+                PhoneMotion.feedback(.medium)
             }
         default: break
         }

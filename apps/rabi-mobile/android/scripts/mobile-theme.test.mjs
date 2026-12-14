@@ -33,6 +33,11 @@ test('generated Android palettes retain WebGUI tokens and readable text in both 
     }
     assert.ok(xml.includes('Theme.Material.Light.NoActionBar'));
     assert.ok(xml.includes('Theme.Material.NoActionBar'));
+    // Platform dialogs must follow the active skin instead of showing a stock alert beside themed content.
+    assert.ok(xml.includes('RabiDialog.Light'));
+    assert.ok(xml.includes('RabiDialog.Dark'));
+    assert.ok(xml.includes('android:alertDialogTheme'));
+    assert.ok(xml.includes('android:dialogTheme'));
   } finally { fs.rmSync(directory, { recursive: true, force: true }); }
 });
 

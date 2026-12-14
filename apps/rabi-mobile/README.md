@@ -7,6 +7,7 @@
 | 目录 | 用途 |
 | --- | --- |
 | [`shared/`](shared/resources/web/) | 共用会话列表、搜索、消息输入、时间分组、送达状态显示和 Agent 提问卡片。 |
+| [`shared/motion/`](shared/motion/motion.json) | 动效契约单一真源：时长、缓动、位移、缩放与触觉档位。 |
 | [`android/`](android/README.md) | Android 手机应用，以及随 APK 构建的眼镜配套应用。Gradle 入口在此目录。 |
 | [`ios/`](ios/README.md) | iOS 原生应用、资源和 Xcode 工程。 |
 
@@ -31,5 +32,15 @@ Android 在原提问卡片显示回答的送达状态。发送失败时，可以
 聊天气泡靠近头像。长气泡以对侧气泡边缘为界，短消息按内容收拢。在「设置 → 皮肤与外观」拖动聊天字号滑条，即可预览并调整消息正文。默认字号为 17，可在 14 到 24 之间调整。每台手机分别保存自己的选择。
 
 Android 0.3.102-dev 在旧版握手拒绝连接时，会用已有登录通过中转访问同一台电脑的会话和角色设置。连接在发送前选定，写入带同一请求编号并校验电脑的运行实例。
+
+## 动效
+
+三端共用 [`shared/motion/motion.json`](shared/motion/motion.json) 的动效契约，Android 构建时生成 `RabiMotionTokens`，Web 表面读取同名 CSS 变量，iOS 在 `PhoneScreens.swift` 声明 `PhoneMotion`。任一端出现契约外的时长或缓动时，`node --test apps/rabi-mobile/shared/motion/motion-tokens.test.mjs` 失败。
+
+- 页面切换、列表行、聊天气泡、送达状态、工具面板和「有新消息」浮标都有方向性转场。送达状态逐步过渡，不再整体替换。
+- 首次读取会话时显示骨架屏，不再出现空白列表。读取电脑列表使用内联进度，不再用阻塞弹窗。
+- 发送、送达、切换电脑成功用中触反馈，失败用错误反馈，切换标签用轻触。关闭系统触摸反馈后全部静默。
+- 系统「移除动画」开启时，位移与缩放全部停用，只保留透明度。
+- 语音助手波形只做缩放变换，不再逐帧改高度。
 
 共用时间规则用 `node --test apps/rabi-mobile/shared/tests/chat-timeline.test.mjs` 验证。双端构建、Android 覆盖安装、功能对照和 iOS 真机验收通过后，切换仓库入口并撤掉旧项目路径。

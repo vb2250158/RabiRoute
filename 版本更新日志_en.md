@@ -6,6 +6,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## 0.15.236 - 2026-12-14
+
+- RabiLink mobile now has a motion system (Android 0.3.125-dev, iOS 0.1.6 build 15). Android, iOS and the shared web surfaces all read the durations, easing, distances, scales and haptic tiers in `apps/rabi-mobile/shared/motion/motion.json`, and the tests fail when any surface uses a value outside that contract. Screen changes, list rows, chat bubbles, delivery states, the chat tool panel and the "new messages" pill all transition directionally, and delivery states step through instead of being replaced. A pending first read of the conversation list shows a skeleton, and reading the computer list uses inline progress. Sending, delivery, computer switches and tab changes use three haptic tiers. With the system "remove animations" setting on, every translation and scale stops. The voice assistant waveform only scales instead of changing height per frame, and icon stroke width is unified at 1.8.
+
 ## Unreleased
 
 - The Windows tray prepares screenshot controls while idle to reduce the wait after a shortcut. Ctrl+A and window snapping stay on the monitor under the pointer. Manual selections can still span monitors. A failed desktop capture no longer substitutes a single monitor.

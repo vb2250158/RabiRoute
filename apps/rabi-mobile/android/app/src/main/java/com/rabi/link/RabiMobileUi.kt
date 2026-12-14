@@ -218,7 +218,7 @@ object RabiMobileUi {
         typeface = Typeface.DEFAULT_BOLD
         minHeight = dp(context, 52)
         setTextColor(onAccent)
-        stateListAnimator = null
+        stateListAnimator = RabiMotion.press(this)
         background = RippleDrawable(ColorStateList.valueOf(accentBorder), panel(context, secondary, secondary, 14), null)
         setOnClickListener { action() }
     }
@@ -230,7 +230,7 @@ object RabiMobileUi {
         textSize = 15f
         minHeight = dp(context, 52)
         setTextColor(primary)
-        stateListAnimator = null
+        stateListAnimator = RabiMotion.press(this)
         background = RippleDrawable(ColorStateList.valueOf(accentBorder), panel(context, surface, border, 14), null)
         setOnClickListener { action() }
     }
@@ -245,7 +245,7 @@ object RabiMobileUi {
         minimumHeight = dp(context, 48)
         setPadding(dp(context, 12), 0, dp(context, 12), 0)
         setTextColor(primary)
-        stateListAnimator = null
+        stateListAnimator = RabiMotion.press(this)
         background = RippleDrawable(ColorStateList.valueOf(accentBorder), panel(context, Color.TRANSPARENT, Color.TRANSPARENT, 12), null)
         setOnClickListener { action() }
     }
@@ -263,6 +263,7 @@ object RabiMobileUi {
         contentDescription = description; tooltipText = description
         minimumWidth = dp(context, 48); minimumHeight = dp(context, 48)
         setPadding(dp(context, 12), dp(context, 12), dp(context, 12), dp(context, 12))
+        stateListAnimator = RabiMotion.press(this)
         background = RippleDrawable(ColorStateList.valueOf(accentBorder), panel(context, if (filled) secondary else Color.TRANSPARENT, Color.TRANSPARENT, 24), null)
         setOnClickListener { action() }
     }
@@ -280,6 +281,7 @@ object RabiMobileUi {
         orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
         minimumHeight = dp(context, 64); isFocusable = true
         setPadding(dp(context, 16), dp(context, 8), dp(context, 16), dp(context, 8))
+        stateListAnimator = RabiMotion.press(this)
         background = RippleDrawable(ColorStateList.valueOf(accentBorder), panel(context, if (grouped) Color.TRANSPARENT else surface, Color.TRANSPARENT, if (grouped) 0 else 16), null)
         contentDescription = title
         accessibilityDelegate = object : View.AccessibilityDelegate() {
@@ -301,10 +303,18 @@ object RabiMobileUi {
         orientation = LinearLayout.VERTICAL
         content.visibility = if (expanded) View.VISIBLE else View.GONE
         val header = actionRow(context, resource, title, grouped = grouped) {
-            content.visibility = if (content.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-            val open = content.visibility == View.VISIBLE
+            val open = content.visibility != View.VISIBLE
+            content.animate().cancel()
+            // Collapsing hides the body at once so the caller never observes a stale visible state.
+            content.visibility = if (open) View.VISIBLE else View.GONE
+            if (open) RabiMotion.expand(content, context)
             getChildAt(0).stateDescription = if (open) "已展开" else "已收起"
-            (getChildAt(0) as LinearLayout).getChildAt(2).rotation = if (open) 90f else 0f
+            (getChildAt(0) as LinearLayout).getChildAt(2).animate().rotation(if (open) 90f else 0f)
+                .setDuration(RabiMotionTokens.DURATION_ENTER)
+                .setInterpolator(android.view.animation.PathInterpolator(
+                    RabiMotionTokens.EASE_ENTER[0], RabiMotionTokens.EASE_ENTER[1],
+                    RabiMotionTokens.EASE_ENTER[2], RabiMotionTokens.EASE_ENTER[3]))
+                .start()
         }
         header.stateDescription = if (expanded) "已展开" else "已收起"
         header.getChildAt(2).rotation = if (expanded) 90f else 0f

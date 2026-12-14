@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "note": "Single source of truth for RabiLink mobile motion. generate-mobile-motion.mjs derives Android, iOS and CSS values from this file; motion-tokens.test.mjs fails when any consumer drifts.",
+  "duration": {
+    "press": 95,
+    "exit": 150,
+    "enter": 220,
+    "page": 320,
+    "ambient": 1400
+  },
+  "easing": {
+    "enter": [0.2, 0.8, 0.2, 1],
+    "exit": [0.4, 0, 1, 1],
+    "state": [0.4, 0, 0.2, 1]
+  },
+  "distance": {
+    "enter": 10,
+    "exit": 6,
+    "page": 16
+  },
+  "scale": {
+    "press": 0.94,
+    "sheet": 0.96,
+    "pop": 1.08
+  },
+  "haptic": {
+    "light": "light",
+    "medium": "medium",
+    "error": "error"
+  }
+}

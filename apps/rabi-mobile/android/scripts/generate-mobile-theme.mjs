@@ -25,7 +25,20 @@ export function generateMobileThemes(output = path.join(project, 'app/build/gene
     Object.entries(palettes).map(([mode, tokens]) => `    val ${mode} = mapOf(\n${Object.entries(tokens).map(([key, value]) => `        "${key}" to 0xff${value.slice(1)}.toInt()`).join(',\n')}\n    )`).join('\n') + '\n}\n');
   const styles = Object.entries(palettes).map(([mode, t]) => {
     const dark = mode === 'dark';
-    return `<style name="Rabi${dark ? 'Dark' : 'Light'}" parent="android:style/Theme.Material.${dark ? '' : 'Light.'}NoActionBar">
+    const suffix = dark ? 'Dark' : 'Light';
+    // Platform dialogs inherit the skin so a page never shows a stock dialog beside themed content.
+    const dialog = `<style name="RabiDialog.${suffix}" parent="android:style/Theme.Material.${dark ? '' : 'Light.'}Dialog.Alert">
+    <item name="android:windowBackground">${t.surface}</item>
+    <item name="android:colorBackground">${t.surface}</item>
+    <item name="android:colorAccent">${t['accent-strong']}</item>
+    <item name="android:colorControlActivated">${t['accent-strong']}</item>
+    <item name="android:textColorPrimary">${t.text}</item>
+    <item name="android:textColorSecondary">${t.muted}</item>
+    <item name="android:textColorAlertDialogListItem">${t.text}</item>
+    <item name="android:forceDarkAllowed">false</item>
+  </style>`;
+    return `${dialog}
+  <style name="Rabi${suffix}" parent="android:style/Theme.Material.${dark ? '' : 'Light.'}NoActionBar">
     <item name="android:fontFamily">sans-serif</item>
     <item name="android:windowActionModeOverlay">true</item>
     <item name="android:windowBackground">${t.canvas}</item>
@@ -40,6 +53,8 @@ export function generateMobileThemes(output = path.join(project, 'app/build/gene
     <item name="android:colorButtonNormal">${t.subtle}</item>
     <item name="android:textColorPrimary">${t.text}</item>
     <item name="android:textColorSecondary">${t.muted}</item>
+    <item name="android:alertDialogTheme">@style/RabiDialog.${suffix}</item>
+    <item name="android:dialogTheme">@style/RabiDialog.${suffix}</item>
     <item name="android:forceDarkAllowed">false</item>
   </style>`;
   });

@@ -90,6 +90,8 @@ com.rabi.link
 
 色值在 Android 构建时由 `scripts/generate-mobile-theme.mjs` 从 WebGUI 的 `ribiwebgui/src/themes/{light,dark}/tokens.css` 生成，产物位于 `app/build/generated/mobileTheme/`，不要手改。移动端暂不导入 WebGUI 自定义皮肤。
 
+动效值在 Android 构建时由 `../shared/motion/generate-motion.mjs` 从 `../shared/motion/motion.json` 生成，产物位于 `app/build/generated/mobileMotion/`，不要手改。原生壳通过 `RabiMotion` 读取 `RabiMotionTokens`，系统「移除动画」开启时停用位移与缩放；触觉只在确认类动作出现，并跟随系统的触摸反馈开关。
+
 记录与设备卡片内的操作间隔为 8dp，皮肤预览与选择按钮间隔为 12dp。底部导航统一保留外侧留白与选项间距，仅当前页面显示青色底，触摸区域不小于 48dp。
 
 ## 当前产品主线（2026-07-20）

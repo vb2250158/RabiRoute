@@ -2,20 +2,43 @@ package com.rabi.link
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.view.Gravity
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.Toast
 import com.rabi.link.recording.TargetWorkerIdentity
 import com.rabiroute.sdk.RabiRouteSdk
 
 /** Both connection settings and recording devices select through the same verified transport. */
 internal object RabiComputerPicker {
+    // The modal dialog used to block a second tap; an inline indicator does not, so one request is tracked at a time.
+    private var pending: android.view.View? = null
+
+    private fun indicator(activity: Activity, host: ViewGroup, description: String): android.view.View? {
+        if (pending?.parent === host) return null
+        val view = RabiMotion.inlineProgress(activity).apply { contentDescription = description }
+        host.addView(view, FrameLayout.LayoutParams(
+            RabiMobileUi.dp(activity, 32), RabiMobileUi.dp(activity, 32), Gravity.CENTER))
+        pending = view
+        return view
+    }
+
+    private fun release(host: ViewGroup, view: android.view.View?) {
+        if (view == null) return
+        host.removeView(view)
+        if (pending === view) pending = null
+    }
+
     fun show(activity: Activity, onSelected: () -> Unit) {
         val relay = RabiLinkRelaySettings.load(activity)
         if (!relay.configured) return
-        val progress = AlertDialog.Builder(activity).setMessage("正在读取电脑…").setCancelable(false).show()
+        val host = activity.findViewById<ViewGroup>(android.R.id.content)
+        // Inline progress keeps the page readable instead of hiding it behind a modal.
+        val progress = indicator(activity, host, "正在读取电脑") ?: return
         Thread {
             val result = runCatching { RabiRouteSdk().getMobileState(relay.baseUrl, relay.token) }
             activity.runOnUiThread {
-                progress.dismiss()
+                release(host, progress)
                 if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
                 result.onSuccess { state ->
                     if (state.workers.isEmpty()) {
@@ -27,7 +50,7 @@ internal object RabiComputerPicker {
                             "${it.name} · ${if (it.online) "在线" else "离线"}${if (it.id == state.selectedWorker?.id) " · 当前" else ""}"
                         }.toTypedArray()) { _, index ->
                             val pc = state.workers[index]
-                            val switching = AlertDialog.Builder(activity).setMessage("正在切换电脑…").setCancelable(false).show()
+                            val switching = indicator(activity, host, "正在切换电脑") ?: return@setItems
                             Thread {
                                 val selected = runCatching {
                                     val current = RabiLinkRelaySettings.load(activity)
@@ -38,13 +61,17 @@ internal object RabiComputerPicker {
                                     RabiLinkRelaySettings.rememberComputer(activity, pc.name, pc.id, relay.baseUrl, relay.token)
                                 }
                                 activity.runOnUiThread selectedUi@ {
-                                    switching.dismiss()
+                                    release(host, switching)
                                     if (activity.isFinishing || activity.isDestroyed) return@selectedUi
                                     selected.onSuccess {
                                         RabiConversationService.start(activity)
                                         onSelected()
+                                        RabiMotion.haptic(activity, RabiMotion.Haptic.MEDIUM)
                                         Toast.makeText(activity, "已切换到 ${pc.name}", Toast.LENGTH_SHORT).show()
-                                    }.onFailure { showFailure(activity) }
+                                    }.onFailure {
+                                        RabiMotion.haptic(activity, RabiMotion.Haptic.ERROR)
+                                        showFailure(activity)
+                                    }
                                 }
                             }.start()
                         }.setNegativeButton("取消", null).show()

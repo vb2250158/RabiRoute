@@ -121,6 +121,7 @@ class MainActivity : Activity() {
     private var lastReadChatSignature = ""
     private var pendingCallRouteId = ""
     private var mobileWorkspace: MobileWorkspaceView? = null
+    private var hasPresentedContent = false
     private var messageViewScope: Triple<String, String, String>? = null
     private var retainedThread: Pair<String, MobileWorkspaceView>? = null
     private var workspaceRows = emptyMap<String, ConversationRow>()
@@ -401,9 +402,13 @@ class MainActivity : Activity() {
     override fun setContentView(view: View) {
         val shell = workspaceShell
         if (workspaceContent.getChildAt(0) !== view) {
+            // The outgoing screen is detached synchronously so it can never keep serving input,
+            // and so a retained WebView stays the only live instance of its document.
             workspaceContent.removeAllViews()
             (view.parent as? android.view.ViewGroup)?.removeView(view)
             workspaceContent.addView(view, FrameLayout.LayoutParams(-1, -1))
+            if (hasPresentedContent) RabiMotion.enter(view, this)
+            hasPresentedContent = true
         }
         val showNavigation = screen != Screen.CHAT
         if (showNavigation) {
@@ -1347,7 +1352,8 @@ class MainActivity : Activity() {
             return
         }
         if (!routesLoaded && availableRoutes.isEmpty()) {
-            showEmpty(status("正在加载会话", routeLoadMessage, "reload", "重新加载"))
+            // The first catalogue read has not returned yet; the shared surface shows a skeleton instead of a blank list.
+            showEmpty(status("正在加载会话", routeLoadMessage, "reload", "重新加载").put("loading", true))
             return
         }
         val summaries = try {
@@ -1572,9 +1578,13 @@ class MainActivity : Activity() {
                 val text = value.trim()
                 if (text.isEmpty() || text.length > 16_000 || !confirmChatDestination(activeRouteId)) return false
                 try { RabiConversationService.sendText(this, text, activeRouteId) }
-                catch (_: Exception) { toast("消息未能入队，草稿已保留"); return false }
+                catch (_: Exception) {
+                    RabiMotion.haptic(this, RabiMotion.Haptic.ERROR)
+                    toast("消息未能入队，草稿已保留"); return false
+                }
                 RabiChatStore(this).saveDraft(activeRouteId, "")
                 chatSentRevision++
+                RabiMotion.haptic(this, RabiMotion.Haptic.MEDIUM)
                 renderChat()
             }
             "read" -> if (id == chatLatestId) markConversationRead()
@@ -1613,9 +1623,11 @@ class MainActivity : Activity() {
                             RabiConversationService.sendQuestionAnswer(this, answer, message.routeProfileId,
                                 answerId, message.questionId, event.optString("optionId"), skipped)
                             questionDrafts.remove(answerId)
+                            RabiMotion.haptic(this, RabiMotion.Haptic.MEDIUM)
                             renderChat()
                         } catch (_: Exception) {
                             submittingQuestionAnswers.remove(answerId)
+                            RabiMotion.haptic(this, RabiMotion.Haptic.ERROR)
                             toast("回答未能发送，请重试")
                             return false
                         }

@@ -187,6 +187,7 @@ struct PhoneVoiceMemoSheet: View {
                 Section {
                     if recorder.recording {
                         Label("录音中", systemImage: "record.circle.fill").foregroundStyle(.red)
+                            .transition(.opacity)
                         Button("停止并保存录音") { recorder.finish(keeping: true) }
                         Button("取消本次录音", role: .destructive) { recorder.finish(keeping: false) }
                     } else {
@@ -202,15 +203,22 @@ struct PhoneVoiceMemoSheet: View {
                         HStack {
                             Text(clip.title).frame(maxWidth: .infinity, alignment: .leading)
                             Button("预览") { preview = clip.url }.buttonStyle(.borderless)
-                            Button("添加") { choose(clip.attachment); dismiss() }.buttonStyle(.borderless)
+                            Button("添加") {
+                                PhoneMotion.feedback(.medium)
+                                choose(clip.attachment)
+                                dismiss()
+                            }.buttonStyle(.borderless)
                         }
                         .disabled(recorder.recording || recorder.requesting)
                         .swipeActions(allowsFullSwipe: false) {
                             Button("删除", role: .destructive) { deletion = clip }.disabled(recorder.recording)
                         }
+                        .transition(.opacity.combined(with: .offset(y: PhoneMotion.distanceEnter)))
                     }
                 }
             }
+            .animation(PhoneMotion.easeEnter, value: recorder.recording)
+            .animation(PhoneMotion.easeEnter, value: recorder.clips.count)
             .navigationTitle("录音")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }

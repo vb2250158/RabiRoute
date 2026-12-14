@@ -82,6 +82,8 @@ A persona chat shows the persona computer's online status, computer name, and bo
 
 During Android builds, `scripts/generate-mobile-theme.mjs` generates colors from WebGUI's `ribiwebgui/src/themes/{light,dark}/tokens.css` into `app/build/generated/mobileTheme/`. Do not edit generated files. Importing WebGUI custom skins is not currently supported on mobile.
 
+During Android builds, `../shared/motion/generate-motion.mjs` generates motion values from `../shared/motion/motion.json` into `app/build/generated/mobileMotion/`. Do not edit generated files. The native shell reads `RabiMotionTokens` through `RabiMotion`; with the system "remove animations" setting on, every translation and scale stops. Haptics appear only on confirmation-class actions and follow the system touch feedback setting.
+
 Recording and device cards use 8dp gaps between controls; skin previews have a 12dp gap before the selection button. Shared bottom navigation includes outer padding and gaps between destinations, highlights only the current page in teal, and keeps touch targets at least 48dp tall.
 
 ## Current product route (2026-07-20)

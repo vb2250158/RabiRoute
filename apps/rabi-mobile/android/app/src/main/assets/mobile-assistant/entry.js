@@ -365,6 +365,7 @@ function renderControls() {
   ui.backgroundDock.hidden = !enabled;
   if (!enabled) ui.backgroundDock.open = false;
   ui.waveform.hidden = !running || streaming(profile) && !fallback;
+  ui.waveform.dataset.phase = running && !ui.waveform.hidden ? 'listening' : 'idle';
   if (!running) ui.playing.hidden = true;
   renderConversationControls();
 }
@@ -406,6 +407,7 @@ window.mobileBackgroundTranscripts = rows => {
   const timeline = transcriptTimeline(rows, row => row.time / 1000, now, document.documentElement.lang);
   ui.backgroundRows.replaceChildren(...timeline.map(({entry, divider}) => {
     const line = document.createElement('li');
+    line.className = 'is-new';
     if (divider) {
       const time = document.createElement('time');
       time.dateTime = divider.dateTime;
@@ -601,7 +603,7 @@ function renderActiveCanvas(canvas) {
   }
 }
 
-function renderMessages(payload) {
+function renderMessages(payload, bulk = false) {
   const latest = Array.isArray(payload) ? payload : payload?.messages ?? [];
   if (historyLoaded && latest.length) {
     messages = [...new Map([...messages, ...latest].map(message => [message.id, message])).values()];
@@ -621,7 +623,8 @@ function renderMessages(payload) {
     let item = rows.get(message.id);
     if (!item) {
       item = document.createElement('li');
-      item.className = message.role === 'user' ? 'user' : 'assistant';
+      // A bulk page settles at once; a live reply grows in.
+      item.className = [message.role === 'user' ? 'user' : 'assistant', bulk ? '' : 'is-new'].filter(Boolean).join(' ');
       item.append(document.createElement('strong'), document.createElement('p'));
       rows.set(message.id, item);
       ui.history.append(item);
@@ -658,7 +661,7 @@ async function loadEarlierMessages() {
     historyLoaded = true;
     hasMoreHistory = page.hasMore;
     messages = [...page.messages.filter(message => !ids.has(message.id)), ...messages];
-    renderMessages(messages);
+    renderMessages(messages, true);
     ui.messages.scrollTop = top + ui.messages.scrollHeight - height;
   } catch (error) {
     if (visible && connection === session) report(error);
@@ -713,8 +716,9 @@ async function refresh() {
       const result = await request('messages');
       if (serial === refreshSerial && visible) {
         if (result.sessionId && result.sessionId !== connection) throw new Error('ASSISTANT_CONTEXT_CHANGED');
+        // The initial conversation is a bulk read; it settles at once instead of animating every bubble.
         renderMessages(Array.isArray(result) ? { messages: result, canvas: state.canvas }
-          : { ...result, canvas: result.canvas ?? state.canvas });
+          : { ...result, canvas: result.canvas ?? state.canvas }, true);
         scheduleSharedConversationPoll();
       }
     } catch (error) {

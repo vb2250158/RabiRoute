@@ -52,8 +52,8 @@ android {
         testInstrumentationRunner project.findProperty("mobileTestRunner") ?: "com.rabi.link.test.DirectVideoInstrumentation"
         // The thin-phone package must always be an installable upgrade over
         // the prior diagnostic build.  Keep the normal build metadata intact.
-        versionCode mobileSlim ? 127 : 31
-        versionName mobileSlim ? "0.3.124-dev" : "0.3.28"
+        versionCode mobileSlim ? 128 : 32
+        versionName mobileSlim ? "0.3.125-dev" : "0.3.29"
         buildConfigField "boolean", "MOBILE_SLIM", mobileSlim ? "true" : "false"
         buildConfigField "boolean", "ROKID_VIDEO", (!mobileSlim || rokidVideo) ? "true" : "false"
         buildConfigField "String", "BUILD_TIME", "\"${new Date().format("yyyy-MM-dd HH:mm:ss Z")}\""
@@ -88,6 +88,7 @@ android {
         main {
             java.srcDir("$buildDir/generated/mobileTheme/java")
             res.srcDir("$buildDir/generated/mobileTheme/res")
+            java.srcDir("$buildDir/generated/mobileMotion/java")
             jniLibs.srcDir("$rootDir/out/live-recorder/jniLibs")
             assets.srcDir("$rootDir/out/live-recorder/assets")
             assets.srcDir("$buildDir/generated/mobileAssistantSdk")
@@ -129,6 +130,12 @@ tasks.register("generateMobileTheme", Exec) {
     inputs.files(rootProject.file("../../../ribiwebgui/src/themes/light/tokens.css"), rootProject.file("../../../ribiwebgui/src/themes/dark/tokens.css"), rootProject.file("scripts/generate-mobile-theme.mjs"))
     outputs.dir("$buildDir/generated/mobileTheme")
 }
+tasks.register("generateMobileMotion", Exec) {
+    workingDir rootProject.projectDir
+    commandLine "node", "../shared/motion/generate-motion.mjs", "android", "$buildDir/generated/mobileMotion/java"
+    inputs.files(rootProject.file("../shared/motion/motion.json"), rootProject.file("../shared/motion/generate-motion.mjs"))
+    outputs.dir("$buildDir/generated/mobileMotion/java")
+}
 tasks.register("copyMobileAssistantSdk", Sync) {
     from(rootProject.file("../../../packages/assistant-runtime/src")) { include("*.js") }
     into("$buildDir/generated/mobileAssistantSdk/mobile-assistant/sdk")
@@ -148,7 +155,7 @@ tasks.register("copyMobileAgentBrands", Sync) {
     }
 }
 tasks.named("preBuild").configure {
-    dependsOn("prepareLiveRecorderRuntime", "generateMobileTheme", "copyMobileAssistantSdk", "copyMobileAgentBrands")
+    dependsOn("prepareLiveRecorderRuntime", "generateMobileTheme", "generateMobileMotion", "copyMobileAssistantSdk", "copyMobileAgentBrands")
 }
 apply from: 'mobile-wake.gradle'
 

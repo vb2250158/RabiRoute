@@ -8,6 +8,15 @@
   <style>
     :root { color-scheme: light; font-family: system-ui, sans-serif; --canvas:#f6f8fb; --surface:#fff; --text:#112033; --muted:#52677a; --border:#dbe5ea; --accent:#0b6f72; --input:#fbfdff; }
     @media (prefers-color-scheme: dark) { :root { color-scheme: dark; --canvas:#121a22; --surface:#19242e; --text:#e9f2f7; --muted:#c4d3dd; --border:#31414f; --accent:#88edef; --input:#1d2934; } }
+    /* Motion tokens mirror shared/motion/motion.json; motion-tokens.test.mjs fails on drift. */
+    :root {
+      --motion-duration-press:95ms; --motion-duration-exit:150ms; --motion-duration-enter:220ms;
+      --motion-duration-page:320ms; --motion-duration-ambient:1400ms;
+      --motion-ease-enter:cubic-bezier(0.2, 0.8, 0.2, 1); --motion-ease-exit:cubic-bezier(0.4, 0, 1, 1);
+      --motion-ease-state:cubic-bezier(0.4, 0, 0.2, 1);
+      --motion-distance-enter:10px; --motion-distance-exit:6px; --motion-distance-page:16px;
+      --motion-scale-press:0.94; --motion-scale-sheet:0.96; --motion-scale-pop:1.08;
+    }
     * { box-sizing: border-box; }
     [hidden] { display: none !important; }
     body { margin: 0; background: var(--canvas); color: var(--text); }
@@ -28,8 +37,12 @@
     .shortcut-text { padding-inline:8px; }
     .icon { width:24px; height:24px; flex:none; }
     button, input { color: inherit; font: inherit; }
-    button { cursor: pointer; border: 0; background: transparent; min-height: 44px; }
+    button { cursor: pointer; border: 0; background: transparent; min-height: 44px; transition:background-color var(--motion-duration-press) var(--motion-ease-state); }
     button:active { background: var(--input); }
+    .shortcut, .account-avatar, .agent-card { transition:transform var(--motion-duration-press) var(--motion-ease-enter); }
+    .shortcut:active, .account-avatar:active, .agent-card:active { transform:scale(var(--motion-scale-press)); }
+    .open { transition:background-color var(--motion-duration-press) var(--motion-ease-state); }
+    .open:active { background:var(--input); }
     button:focus-visible, input:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
     .search { display:flex; gap:10px; align-items:center; margin:2px 16px 0; padding-inline:14px; border-radius:14px; background:var(--input); color:var(--muted); }
     .search .icon { width:18px; height:18px; }
@@ -39,12 +52,23 @@
     body.native-navigation main { padding-bottom:0; }
     .list { list-style:none; margin:0; padding:0; }
     .row { display:flex; align-items:center; border-bottom:1px solid var(--border); }
-    .row.pinned { background:color-mix(in srgb, var(--surface) 94%, var(--accent)); }
+    .row.pinned { background:color-mix(in srgb, var(--surface) 94%, var(--accent)); transition:background-color var(--motion-duration-enter) var(--motion-ease-state); }
     .row.pinned + .row:not(.pinned) { border-top:1px solid var(--canvas); }
+    .unread { min-width:20px; height:20px; padding:0 5px; border-radius:10px; background:var(--accent); color:var(--surface); text-align:center; line-height:20px; font-weight:650; }
+    .unread.is-new { animation:home-badge-pop var(--motion-duration-page) var(--motion-ease-enter) both; }
+    .skeleton { display:grid; gap:2px; }
+    .skeleton span { display:block; height:12px; border-radius:6px; background:linear-gradient(90deg, var(--input) 25%, var(--border) 50%, var(--input) 75%); background-size:200% 100%; animation:home-shimmer var(--motion-duration-ambient) linear infinite; }
+    .skeleton span:nth-child(2) { width:62%; }
+    @keyframes home-shimmer { from { background-position:200% 0; } to { background-position:-200% 0; } }
+    .status-dot { transition:color var(--motion-duration-enter) var(--motion-ease-state), transform var(--motion-duration-enter) var(--motion-ease-enter); }
+    .status-dot.is-changed { animation:home-badge-pop var(--motion-duration-page) var(--motion-ease-enter); }
+    @keyframes home-badge-pop { 0% { transform:scale(0.4); opacity:0; } 60% { transform:scale(var(--motion-scale-pop)); opacity:1; } 100% { transform:scale(1); } }
     @media (prefers-reduced-motion: no-preference) {
-      .list .row.is-new { animation: home-row-in 200ms cubic-bezier(.22, 1, .36, 1) both; }
+      .list .row.is-new { animation: home-row-in var(--motion-duration-enter) var(--motion-ease-enter) both; }
+      .tab-panel { animation: home-panel-in var(--motion-duration-enter) var(--motion-ease-enter) both; }
     }
-    @keyframes home-row-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+    @keyframes home-row-in { from { opacity: 0; transform: translateY(var(--motion-distance-enter)); } to { opacity: 1; transform: none; } }
+    @keyframes home-panel-in { from { opacity: 0; transform: translateY(var(--motion-distance-exit)); } to { opacity: 1; transform: none; } }
     .open { flex:1; min-width:0; display:flex; gap:10px; align-items:center; padding:8px 16px; text-align:start; min-height:64px; }
     .avatar { flex:0 0 40px; width:40px; height:40px; display:grid; place-items:center; border-radius:50%; background:var(--input); color:var(--accent); font-weight:600; object-fit:cover; }
     .copy { min-width:0; flex:1; display:grid; gap:2px; }
@@ -55,7 +79,6 @@
     .source { flex:0 0 auto; min-width:0; max-width:min(96px, 50%); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; padding:2px 6px; border-radius:6px; background:var(--input); color:var(--muted); font-size:10px; }
     .preview, .setting-detail { color:var(--muted); font-size:13px; }
     .meta { display:grid; justify-items:end; gap:4px; margin-inline-start:2px; color:var(--muted); font-size:12px; white-space:nowrap; }
-    .unread { min-width:20px; height:20px; padding:0 5px; border-radius:10px; background:var(--accent); color:var(--surface); text-align:center; line-height:20px; font-weight:650; }
     .open { -webkit-touch-callout:none; user-select:none; }
     .state { margin:0; padding:28px 20px; color:var(--muted); }
     .state b { display:block; color:var(--text); font-size:17px; margin-bottom:5px; }
@@ -77,17 +100,19 @@
     .agent-services .state { padding:10px 0; }
     nav { position:fixed; inset:auto 0 0; z-index:2; padding:4px 12px calc(4px + env(safe-area-inset-bottom)); border-top:1px solid var(--border); background:var(--surface); }
     .nav-track { position:relative; display:grid; grid-template-columns:repeat(var(--tab-count, 2), minmax(0, 1fr)); }
-    .nav-indicator { position:absolute; inset:5px auto 5px 0; width:calc(100% / var(--tab-count, 2)); display:grid; place-items:stretch center; pointer-events:none; transform:translateX(calc(var(--active-tab, 0) * 100%)); transition:transform 220ms cubic-bezier(.2,.8,.2,1); }
+    .nav-indicator { position:absolute; inset:5px auto 5px 0; width:calc(100% / var(--tab-count, 2)); display:grid; place-items:stretch center; pointer-events:none; transform:translateX(calc(var(--active-tab, 0) * 100%)); transition:transform var(--motion-duration-enter) var(--motion-ease-enter); }
     .nav-indicator::before { content:""; width:min(98px, calc(100% - 8px)); border-radius:18px; background:color-mix(in srgb, var(--surface) 86%, var(--accent)); }
-    nav button { position:relative; display:grid; place-items:center; min-height:58px; padding:4px; border-radius:18px; color:var(--muted); touch-action:manipulation; transition:color 160ms ease-out; }
-    .nav-label { display:grid; justify-items:center; gap:3px; font-size:.75rem; line-height:1.25; transition:transform 150ms cubic-bezier(.2,.8,.2,1); }
+    nav button { position:relative; display:grid; place-items:center; min-height:58px; padding:4px; border-radius:18px; color:var(--muted); touch-action:manipulation; transition:color var(--motion-duration-exit) var(--motion-ease-state); }
+    .nav-label { display:grid; justify-items:center; gap:3px; font-size:.75rem; line-height:1.25; transition:transform var(--motion-duration-exit) var(--motion-ease-enter); }
     .nav-label .icon { width:21px; height:21px; }
     nav button:active { background:transparent; }
-    nav button:active .nav-label { transform:scale(.94); transition-duration:95ms; }
+    nav button:active .nav-label { transform:scale(var(--motion-scale-press)); transition-duration:var(--motion-duration-press); }
     nav button[aria-current="page"] { color:var(--accent); font-weight:700; }
     @media (prefers-reduced-motion: reduce) {
-      .nav-indicator, nav button, .nav-label { transition:none; }
-      nav button:active .nav-label { transform:none; }
+      .nav-indicator, nav button, nav button:active .nav-label, .shortcut, .account-avatar, .agent-card, .open, .status-dot, .row.pinned, button {
+        transition:none; animation:none !important;
+      }
+      .shortcut:active, .account-avatar:active, .agent-card:active, .open:active, nav button:active .nav-label { transform:none; }
     }
   </style>
 </head>
@@ -149,6 +174,8 @@
     let renderedStatus;
     let hasAccountShortcut = false;
     let hasSnapshot = false;
+    let renderedStatusColor;
+    let tabSwitched = false;
     let tab = "messages";
     let messageScroll = 0;
     let scrollTimer;
@@ -195,6 +222,20 @@
       return avatar;
     }
 
+    const MOTION_PROPERTIES = ["duration", "ease", "distance"];
+    // Motion values come from the shared CSS contract; a host without computed styles simply skips the animation.
+    function motion(name) {
+      try {
+        const style = getComputedStyle(document.documentElement);
+        const values = MOTION_PROPERTIES.map(property => style.getPropertyValue(`--motion-${property}-${name}`).trim());
+        const duration = Number.parseFloat(values[0]);
+        const distance = Number.parseFloat(values[2]);
+        return Number.isFinite(duration) && values[1] && Number.isFinite(distance)
+          ? { duration, easing: values[1], distance } : null;
+      } catch (error) { return null; }
+    }
+    const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+
     function renderShortcuts() {
       const items = snapshot.shortcuts ?? [];
       const account = items.find(item => item.action === "account");
@@ -212,7 +253,10 @@
           const button = actionButton(status.label, "status");
           button.className = "account-status";
           const dot = element("span", "status-dot");
-          if (/^#[a-fA-F0-9]{6}$/.test(status.color ?? "")) dot.style.color = status.color;
+          const color = /^#[a-fA-F0-9]{6}$/.test(status.color ?? "") ? status.color : "";
+          if (color) dot.style.color = color;
+          if (color !== renderedStatusColor && renderedStatusColor !== undefined) dot.classList.add("is-changed");
+          renderedStatusColor = color;
           button.prepend(dot);
           copy.append(button);
         }
@@ -231,6 +275,13 @@
 
     function showStatus(status) {
       const view = element("div", "state");
+      if (status.loading === true) {
+        view.setAttribute("aria-busy", "true");
+        const skeleton = element("div", "skeleton");
+        skeleton.setAttribute("aria-hidden", "true");
+        skeleton.append(element("span"), element("span"), element("span"));
+        view.append(skeleton);
+      }
       view.append(element("b", "", status.title));
       if (status.detail) view.append(element("div", "", status.detail));
       if (status.action && status.actionLabel) view.append(actionButton(status.actionLabel, status.action));
@@ -276,7 +327,7 @@
       if (suppressTap && event.detail !== 0) event.stopImmediatePropagation();
     }, true);
 
-    function rowView(conversation, timeLabel, isNew) {
+    function rowView(conversation, timeLabel, isNew, unreadGrew) {
       const row = element("li", [conversation.unread > 0 ? "row has-unread" : "row", isNew ? "is-new" : ""].filter(Boolean).join(" "));
       if (conversation.pinned) row.classList.add("pinned");
       const open = actionButton("", "open", { id: conversation.id });
@@ -302,7 +353,7 @@
         meta.append(time);
       }
       if (conversation.unread > 0) {
-        const unread = element("span", "unread", conversation.unread > 99 ? "99+" : String(conversation.unread));
+        const unread = element("span", unreadGrew ? "unread is-new" : "unread", conversation.unread > 99 ? "99+" : String(conversation.unread));
         unread.setAttribute("aria-label", `${conversation.unread} 条未读消息`);
         meta.append(unread);
       }
@@ -315,10 +366,11 @@
 
     function leaveNode(node) {
       if (!node || typeof node.remove !== "function") return;
-      if (typeof node.animate !== "function" || (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches)) { node.remove(); return; }
+      const leave = motion("exit");
+      if (!leave || typeof node.animate !== "function" || reducedMotion()) { node.remove(); return; }
       const animation = node.animate(
-        [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateY(6px)" }],
-        { duration: 150, easing: "cubic-bezier(.22, 1, .36, 1)", fill: "forwards" });
+        [{ opacity: 1, transform: "none" }, { opacity: 0, transform: `translateY(${leave.distance}px)` }],
+        { duration: leave.duration, easing: leave.easing, fill: "forwards" });
       const remove = () => node.remove();
       animation.finished.then(remove, remove);
     }
@@ -343,6 +395,11 @@
         if (button.dataset.tab === tab) button.setAttribute("aria-current", "page");
         else button.removeAttribute("aria-current");
       }
+      // Re-entering a tab plays the panel entrance; the very first paint stays still.
+      const panel = showingMessages ? messages : tab === "agent-services" ? agentServices : settings;
+      panel.classList.remove("tab-panel");
+      if (tabSwitched && !reducedMotion()) void panel.offsetWidth;
+      panel.classList.add("tab-panel");
     }
 
     function sameItem(previous, next) {
@@ -406,7 +463,8 @@
         let entry = renderedRows.get(row.id);
         const timeLabel = row.time > 0 ? formatTime(new Date(row.time)) : "";
         if (!sameItem(entry?.row, row) || entry.timeLabel !== timeLabel) {
-          const node = rowView(row, timeLabel, !entry);
+          const unreadGrew = Boolean(entry) && (row.unread ?? 0) > (entry.row.unread ?? 0);
+          const node = rowView(row, timeLabel, !entry, unreadGrew);
           if (entry) {
             if (focused && entry.node.contains(focused)) {
               nextFocus = node.querySelector(".open");
@@ -454,7 +512,9 @@
         clearTimeout(scrollTimer);
         if (tab === "messages") messageScroll = window.scrollY;
         tab = button.dataset.tab;
+        tabSwitched = true;
         showTab();
+        tabSwitched = false;
         window.scrollTo(0, tab === "messages" ? messageScroll : 0);
         if (tab === "agent-services") emit("reloadAgentServices");
       });

@@ -7,6 +7,7 @@ This directory is the unified RabiLink mobile project candidate. Android and iOS
 | Directory | Purpose |
 | --- | --- |
 | [`shared/`](shared/resources/web/) | Shared conversations, search, message composer, time grouping, delivery labels, and Agent questions. |
+| [`shared/motion/`](shared/motion/motion.json) | Single source of truth for motion: durations, easing, distances, scales, and haptic tiers. |
 | [`android/`](android/README_en.md) | Android phone app, bundled glasses applications, and the Gradle entry point. |
 | [`ios/`](ios/README_en.md) | Native iOS app, resources, and Xcode project. |
 
@@ -31,5 +32,15 @@ Bottom navigation uses themed icons and labels. A rounded highlight slides to th
 Chat bubbles sit closer to their avatars. Long bubbles stop at the opposite bubble edge, and short messages fit their content. In Settings → Appearance, drag the chat text size slider to preview and adjust message text. The default is 17, with a range of 14 to 24. Each device saves its own preference.
 
 Android 0.3.102-dev uses the current sign-in to access conversations and persona settings on the same PC through the Relay when the legacy handshake is rejected. It selects the connection before dispatch and checks the target runtime and operation ID for writes.
+
+## Motion
+
+All three surfaces share the contract in [`shared/motion/motion.json`](shared/motion/motion.json). The Android build generates `RabiMotionTokens`, the web surfaces read the same values as CSS variables, and iOS declares `PhoneMotion` in `PhoneScreens.swift`. `node --test apps/rabi-mobile/shared/motion/motion-tokens.test.mjs` fails when any surface uses a duration or easing outside the contract.
+
+- Screen changes, list rows, chat bubbles, delivery states, the tool panel, and the "new messages" pill all transition directionally. Delivery states step through instead of being replaced.
+- A pending first read of the conversation list shows a skeleton instead of a blank list. Reading the computer list uses inline progress instead of a blocking dialog.
+- Sending, delivery, and a successful computer switch use medium haptics, failures use error haptics, and tab changes use light haptics. All of them stay silent when system touch feedback is off.
+- With the system "remove animations" setting on, every translation and scale stops and only opacity remains.
+- The voice assistant waveform only scales; it no longer changes height per frame.
 
 Run `node --test apps/rabi-mobile/shared/tests/chat-timeline.test.mjs` to verify the shared time grouping. Switch repository entry points and retire the old project paths after both builds, an Android upgrade installation, feature verification, and iOS device acceptance pass.
