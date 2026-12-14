@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.238 - 2026-12-14
 
+- Device card previews now go through the same-origin device-control entry (`io.rabiroute.manager.core` 0.1.186). The direct peer path dropped the browser's Origin header during the hop, so the owning Manager could not tell it apart from an Agent and rejected the read; the same-origin entry re-attaches the WebGUI provenance. Reading the display list for a remote desktop now allows a 12-second budget for a cold peer and retries once, so the multi-display switcher is not silently lost.
+
 - Fixed the previous browser sign-in change that stopped Xiaohongshu and Douyin message endpoints from saving their session: those two platforms have the endpoint card hand the captured cookies to that Route's own account store, while X is saved by the login plugin itself. The response is now per platform: message-endpoint platforms still receive their credentials, and X's stays server-side. `io.rabiroute.manager.login-browser` 0.1.5
 
 - Browser sign-in can now actually detect "signed in": all three platforms' session cookies are httpOnly, invisible to page scripts, so the old `document.cookie` check meant a successful login was never detected. Reading the cookie jar directly makes it work — verified in real Chrome against an httpOnly session cookie. `io.rabiroute.manager.login-browser` 0.1.4

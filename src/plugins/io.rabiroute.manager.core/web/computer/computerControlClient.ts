@@ -95,6 +95,18 @@ export class ComputerControlClient {
     return result.body.data;
   }
 
+  /**
+   * Card previews go through the same-origin device-control entry. A direct peer path drops the
+   * browser's Origin header in the hop, so the owning Manager cannot tell it apart from an Agent and
+   * rejects the read; this entry re-attaches the WebGUI provenance for the peer target.
+   */
+  async previewFrame(target: ComputerTarget, signal: AbortSignal): Promise<Record<string, unknown>> {
+    const body = { target: { kind: "computer", instanceId: target.instanceId, ownerDeviceId: target.ownerDeviceId || undefined },
+      action: "screen.capture", maxWidth: 320 };
+    const result = await this.json("/api/device-control/execute", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal });
+    return result.body.data;
+  }
+
   async remoteDesktop(target: ComputerTarget, webSessionId: string, command: Record<string, unknown>, signal?: AbortSignal, keepalive = false): Promise<Record<string, unknown>> {
     const { body } = await this.remoteDesktopRequest(target, webSessionId, command, signal, keepalive);
     return body.data;

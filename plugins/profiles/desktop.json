@@ -30,7 +30,7 @@
     {
       "id": "manager:core",
       "package": "io.rabiroute.manager.core",
-      "version": "0.1.185",
+      "version": "0.1.186",
       "enabled": true,
       "config": {},
       "grants": []

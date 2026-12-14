@@ -571,12 +571,21 @@ async function connect() {
 }
 
 async function readDisplays() {
-  const result = await call({ action: "displays.list" }, AbortSignal.any([stop.signal, AbortSignal.timeout(4500)])).catch(() => undefined);
-  if (stop.signal.aborted || !Array.isArray(result?.displays) || result.displays.length < 2) return;
-  displays.value = result.displays.flatMap((display, index) => typeof display?.displayId === "string"
-    ? [{ title: `${t("显示器")} ${index + 1}`, value: display.displayId }] : []);
-  const primary = result.displays.find(display => display?.primary === true);
-  displayId.value = primary?.displayId || displays.value[0]?.value || "";
+  // A cold peer answers the first read far later than a local executor; give the owning
+  // Manager room for the peer hop and retry, so the switcher is not silently lost.
+  const budget = target.ownerDeviceId ? 12_000 : 4_500;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt) await new Promise(resolve => setTimeout(resolve, 1_500));
+    if (stop.signal.aborted) return;
+    const result = await call({ action: "displays.list" }, AbortSignal.any([stop.signal, AbortSignal.timeout(budget)])).catch(() => undefined);
+    if (stop.signal.aborted) return;
+    if (!Array.isArray(result?.displays) || result.displays.length < 2) continue;
+    displays.value = result.displays.flatMap((display, index) => typeof display?.displayId === "string"
+      ? [{ title: `${t("显示器")} ${index + 1}`, value: display.displayId }] : []);
+    const primary = result.displays.find(display => display?.primary === true);
+    displayId.value = primary?.displayId || displays.value[0]?.value || "";
+    return;
+  }
 }
 
 function selectDisplay(value: string) {

@@ -35,7 +35,7 @@ watch([
     if (!target) return;
     const at = Date.now();
     try {
-      const frame = await client.action(target, { action: "screen.capture", maxWidth: 320 }, signal);
+      const frame = await client.previewFrame(target, signal);
       if (signal.aborted) return;
       const blob = await makeDeviceThumbnail(frame);
       if (signal.aborted || !blob) return;
