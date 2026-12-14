@@ -9,6 +9,7 @@ import {
   autoLoginNapcatInstancesOnRabiStart,
   ensureNapcatInstanceReady,
   launchNapcatInstance,
+  prepareOneBotConfigForLaunch,
   observeNapcatGuardianInstance,
   relaunchNapcatGuardianInstance,
   napcatStatusHasUsableConnection,
@@ -18,6 +19,34 @@ import {
   runNapcatLoginAction,
   testNapcatHealth
 } from "./napcatManager.js";
+
+test("prelaunch restores a truncated account from its own protocol and preserves malformed nonempty data", t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "napcat-truncated-"));
+  const file = path.join(dir, "onebot11_10001.json");
+  const peer = path.join(dir, "napcat_protocol_10001.json");
+  const sibling = path.join(dir, "napcat_protocol_10002.json");
+  t.after(() => {
+    for (const entry of [file, peer, sibling]) if (fs.existsSync(entry)) fs.unlinkSync(entry);
+    fs.rmdirSync(dir);
+  });
+  const binding = { id: "test", name: "QQ", enabled: true, gatewayPort: 8777, botUserId: "10001", httpUrl: "http://127.0.0.1:3001" };
+  const start = () => prepareOneBotConfigForLaunch(binding, { found: true, configPath: path.join(dir, "webui.json") });
+  fs.writeFileSync(file, "");
+  fs.writeFileSync(peer, JSON.stringify({ enable: true, network: { websocketServers: [{ name: "mine" }] } }));
+  fs.writeFileSync(sibling, "{}");
+  start();
+  const { network } = JSON.parse(fs.readFileSync(file, "utf8"));
+  assert.equal(network.httpServers[0].port, 3001);
+  assert.equal(network.websocketClients[0].url, "ws://127.0.0.1:8777");
+  assert.equal(network.websocketServers[0].name, "mine");
+  fs.writeFileSync(peer, " ");
+  start();
+  assert.equal(JSON.parse(fs.readFileSync(peer, "utf8")).network.websocketServers[0].name, "mine");
+  fs.writeFileSync(file, "{");
+  assert.throws(start, SyntaxError);
+  assert.equal(fs.readFileSync(file, "utf8"), "{");
+  assert.equal(fs.readFileSync(sibling, "utf8"), "{}");
+});
 
 async function listen(server: http.Server): Promise<number> {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));

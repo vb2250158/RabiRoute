@@ -8,6 +8,11 @@ import type { NapcatBinding, NapcatProcessDriver, NapcatProcessIdentity, NapcatL
 
 const execute = promisify(execFile);
 
+function parseNapcatObservation(stdout: string): unknown {
+  try { return JSON.parse(stdout); }
+  catch { throw new Error("NapCat process inspection returned incomplete evidence."); }
+}
+
 /** Strict local bundled layout only. The configured ports are observations, not ownership. */
 export async function inspectBundledNapcatPorts(binding: NapcatBinding, plan: NapcatLaunchScope): Promise<NapcatPortInspection | undefined> {
   if (process.platform !== "win32" || !binding.workingDir || !path.isAbsolute(binding.workingDir)) return;
@@ -23,55 +28,38 @@ export async function inspectBundledNapcatPorts(binding: NapcatBinding, plan: Na
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid NapCat recovery port.");
     return port;
   });
-  const script = `$ErrorActionPreference='Stop'; $dir=[IO.Path]::GetFullPath($env:RABI_NAPCAT_RECOVERY_DIR).TrimEnd('\\')+'\\';
-    $all=@(Get-CimInstance -Query 'SELECT ProcessId,ParentProcessId,Name,CreationDate,ExecutablePath,CommandLine FROM Win32_Process');
-    $unknown=@($all | Where-Object {$_.Name -match '^(QQ|NapCatWinBootMain|cmd|powershell|pwsh)\\.exe$' -and (!$_.ExecutablePath -or !$_.CommandLine)});
-    $matching=@($all | Where-Object {($_.ExecutablePath -and $_.ExecutablePath.StartsWith($dir,[StringComparison]::OrdinalIgnoreCase)) -or ($_.CommandLine -and $_.CommandLine.Replace('/','\\').IndexOf($dir,[StringComparison]::OrdinalIgnoreCase) -ge 0)});
-    $ports=@($env:RABI_NAPCAT_RECOVERY_PORTS.Split(',') | ForEach-Object {[int]$_});
-    $listeners=@(Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object {$_.LocalPort -in $ports} | ForEach-Object {
-      $listener=$_; $owner=$all | Where-Object {$_.ProcessId -eq $listener.OwningProcess} | Select-Object -First 1;
-      [pscustomobject]@{port=$listener.LocalPort;process=[pscustomobject]@{pid=$listener.OwningProcess;parentPid=$owner.ParentProcessId;
-        startedAt=$(if($owner.CreationDate){$owner.CreationDate.ToUniversalTime().ToString('o')}else{''});executable=[string]$owner.ExecutablePath}}
-    }); [pscustomobject]@{complete=($unknown.Count -eq 0);matching=$matching.Count;listeners=$listeners} | ConvertTo-Json -Compress -Depth 5`;
+  const script = napcatStoppedInspectionScript();
   const { stdout } = await execute("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
     windowsHide: true, timeout: 20000, maxBuffer: 1024 * 1024,
     env: { ...process.env, RABI_NAPCAT_RECOVERY_DIR: directory, RABI_NAPCAT_RECOVERY_PORTS: ports.join(",") }
   });
-  const observed = JSON.parse(stdout) as { complete: boolean; matching: number; listeners: NapcatPortInspection["listeners"] };
+  const observed = parseNapcatObservation(stdout) as { complete: boolean; matching: number; listeners: NapcatPortInspection["listeners"] };
   if (!observed.complete || !Array.isArray(observed.listeners) || observed.listeners.some(value => !value.process?.pid || !value.process.startedAt || !value.process.executable)) return;
   return { checkedAt: new Date().toISOString(), commandPath: plan.commandPath, instanceStopped: observed.matching === 0, listeners: observed.listeners };
 }
 /** One script is used by the native driver and executable inspection fixtures. */
 export function napcatStoppedInspectionScript(): string {
   return `$ErrorActionPreference='Stop'; $dir=[IO.Path]::GetFullPath($env:RABI_NAPCAT_RECOVERY_DIR).TrimEnd('\\')+'\\';
-    $all=@(Get-CimInstance -Query 'SELECT ProcessId,Name,ExecutablePath,CommandLine FROM Win32_Process');
+    $all=@(Get-CimInstance -Query 'SELECT ProcessId,ParentProcessId,Name,CreationDate,ExecutablePath,CommandLine FROM Win32_Process');
+    if (!$all.Count) { throw 'Missing process snapshot' }
     $unknown=@($all | Where-Object {$_.Name -match '^(QQ|NapCatWinBootMain|cmd|powershell|pwsh)\\.exe$' -and (!$_.ExecutablePath -or !$_.CommandLine)});
     $matching=@($all | Where-Object {($_.ExecutablePath -and $_.ExecutablePath.StartsWith($dir,[StringComparison]::OrdinalIgnoreCase)) -or ($_.CommandLine -and $_.CommandLine.Replace('/','\\').IndexOf($dir,[StringComparison]::OrdinalIgnoreCase) -ge 0)});
     $ports=@($env:RABI_NAPCAT_RECOVERY_PORTS.Split(',') | ForEach-Object {[int]$_});
-    $listeners=@(Get-NetTCPConnection -State Listen | Where-Object {$_.LocalPort -in $ports});
-    [pscustomobject]@{complete=($unknown.Count -eq 0); matching=$matching.Count; listeners=$listeners.Count} | ConvertTo-Json -Compress`;
+    $tcp=@(& "$env:SystemRoot\\System32\\netstat.exe" -ano);
+    if ($LASTEXITCODE -ne 0 -or !($tcp -match '^\\s*TCP\\s+\\S+:\\d+\\s+\\S+:0\\s+LISTENING\\s+\\d+\\s*$')) { throw 'Missing TCP listener snapshot' }
+    $listeners=@(foreach ($line in $tcp) {
+      if ($line -notmatch '^\\s*TCP\\s+\\S+:(\\d+)\\s+\\S+:0\\s+LISTENING\\s+(\\d+)\\s*$' -or [int]$Matches[1] -notin $ports) { continue }
+      $listener=[pscustomobject]@{LocalPort=[int]$Matches[1];OwningProcess=[int]$Matches[2]};
+      $owner=$all | Where-Object {$_.ProcessId -eq $listener.OwningProcess} | Select-Object -First 1;
+      [pscustomobject]@{port=$listener.LocalPort;process=[pscustomobject]@{pid=$listener.OwningProcess;parentPid=$owner.ParentProcessId;
+        startedAt=$(if($owner.CreationDate){$owner.CreationDate.ToUniversalTime().ToString('o')}else{''});executable=[string]$owner.ExecutablePath}}
+    }); [pscustomobject]@{complete=($unknown.Count -eq 0);matching=$matching.Count;listeners=$listeners} | ConvertTo-Json -Compress -Depth 5`;
 }
 
 /** Negative proof is limited to the bundled launcher/QQ layout. External launchers stay fenced. */
 export async function confirmBundledNapcatStopped(binding: NapcatBinding, plan: NapcatLaunchScope): Promise<NapcatStoppedProof | undefined> {
-  if (process.platform !== "win32" || !binding.workingDir || !path.isAbsolute(binding.workingDir)) return;
-  const directory = path.resolve(binding.workingDir);
-  const same = (left: string, right: string) => path.resolve(left).toLowerCase() === path.resolve(right).toLowerCase();
-  if (!fs.existsSync(directory) || !same(fs.realpathSync(directory), directory)) return;
-  if (!same(plan.cwd, directory) || !same(plan.commandPath, path.join(directory, "NapCatWinBootMain.exe"))
-    || !["QQ.exe", "NapCatWinBootMain.exe", "NapCatWinBootHook.dll"].every(file => fs.existsSync(path.join(directory, file)))) return;
-  const ports = [binding.httpUrl, binding.webuiUrl].filter((url): url is string => Boolean(url)).map(value => {
-    const url = new URL(value);
-    if (!["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)) throw new Error("Cannot reconcile a remote NapCat launch.");
-    return Number(url.port || (url.protocol === "https:" ? 443 : 80));
-  });
-  const script = napcatStoppedInspectionScript();
-  const { stdout } = await execute("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
-    windowsHide: true, timeout: 20000, maxBuffer: 1024 * 1024,
-    env: { ...process.env, RABI_NAPCAT_RECOVERY_DIR: directory, RABI_NAPCAT_RECOVERY_PORTS: ports.join(",") }
-  });
-  const proof = JSON.parse(stdout);
-  if (proof.complete === true && proof.matching === 0 && proof.listeners === 0) return { checkedAt: new Date().toISOString(), commandPath: plan.commandPath };
+  const inspection = await inspectBundledNapcatPorts(binding, plan);
+  if (inspection?.instanceStopped && !inspection.listeners.length) return { checkedAt: inspection.checkedAt, commandPath: plan.commandPath };
 }
 export function napcatProcessSnapshotScript(): string {
   // Keep unreadable identities as PID markers: filtering them would confuse
@@ -83,7 +71,9 @@ export async function napcatProcessSnapshot(): Promise<NapcatProcessIdentity[]> 
     const { stdout } = await execute("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
       napcatProcessSnapshotScript()
     ], { windowsHide: true, timeout: getTimeoutMs("backend.manager.napcatProcessDriver.napcatProcessSnapshot.execute.timeout", 60000), maxBuffer: 4 * 1024 * 1024 });
-    return (JSON.parse(stdout || "[]") as NapcatProcessIdentity[]).map(item => ({ ...item,
+    const snapshot = parseNapcatObservation(stdout);
+    if (!Array.isArray(snapshot) || !snapshot.length) throw new Error("Missing NapCat process snapshot.");
+    return (snapshot as NapcatProcessIdentity[]).map(item => ({ ...item,
       napcatRoot: path.basename(item.executable).toLowerCase() === "napcatwinbootmain.exe"
         && fs.existsSync(path.join(path.dirname(item.executable), "NapCatWinBootHook.dll"))
         && ["QQ.exe", "napcat.mjs"].some(file => fs.existsSync(path.join(path.dirname(item.executable), file)))

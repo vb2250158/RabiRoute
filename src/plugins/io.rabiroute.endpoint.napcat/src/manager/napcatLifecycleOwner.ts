@@ -368,8 +368,9 @@ export class NapcatLifecycleOwner {
     const child = this.launchChildren.get(key);
     if (child && child.exitCode === null && child.signalCode === null) return;
     const record = this.records.get(key);
+    if (!record) return inspection;
     const snapshot = await this.options.driver.snapshot();
-    this.assertInspectable(record?.processes ?? [], snapshot);
+    this.assertInspectable(record.processes, snapshot);
     if (record?.processes.some(saved => snapshot.some(live => sameProcess(saved, live)))) return;
     this.assertBound(request);
     if (record) {

@@ -99,6 +99,7 @@ export type NapcatManagerContext = {
   runBindingOperation?<T>(request: NapcatLaunchRequest, operation: () => Promise<T>): Promise<T>;
   stopOwnedInstance?(request: NapcatStopRequest): Promise<void>;
   stopOwnedInstanceForRestart?(request: NapcatLaunchRequest): Promise<void>;
+  recordOwnedLaunch?(request: NapcatLaunchRequest): Promise<void>;
   recordNapcatLaunchPids?(request: NapcatLaunchRequest, pids: readonly string[]): void | Promise<void>;
   /** Test seam; production uses the scoped port / command-line lookup below. */
   findNapcatInstanceProcessPids?(instance: NapCatInstanceDefinition, ports: number[]): Promise<string[]>;
@@ -708,19 +709,19 @@ function writeManagedNapcatConfigs(instance: NapCatInstanceDefinition): { steps:
     : {};
   const webuiPort = portFromUrl(instance.webuiUrl) || 6099;
   const webuiToken = newToken();
-  fs.writeFileSync(webuiPath, JSON.stringify({
+  atomicWriteFileSync(webuiPath, JSON.stringify({
     ...existingWebui,
     host: existingWebui.host || "::",
     port: webuiPort,
     token: webuiToken,
     disableWebUI: false
-  }, null, 2), "utf8");
+  }, null, 2));
   steps.push(`WebUI 端口：${webuiPort}`);
 
   const httpPort = portFromUrl(instance.httpUrl) || 3000;
   const wsUrl = instance.gatewayPort > 0 ? `ws://127.0.0.1:${instance.gatewayPort}` : "";
   const onebotPath = path.join(configDir, `onebot11_rabiroute_${instance.id}.json`);
-  fs.writeFileSync(onebotPath, JSON.stringify({
+  atomicWriteFileSync(onebotPath, JSON.stringify({
     network: {
       httpServers: [{
         enable: true,
@@ -750,7 +751,7 @@ function writeManagedNapcatConfigs(instance: NapCatInstanceDefinition): { steps:
       }] : [],
       plugins: []
     }
-  }, null, 2), "utf8");
+  }, null, 2));
   recordDataMutationAudit({
     group: "napcat",
     event: "napcat_instance_configs_written",
@@ -1887,18 +1888,34 @@ function onebotConfigMatches(config: NormalizedNapcatOneBotNetworkConfig | null,
   return hasHttp && hasWs;
 }
 
+// Legacy writes could truncate the file before failing on a full disk. Only
+// recover empty content, leaving invalid nonempty JSON available for repair.
+function readAccountNetwork(onebotPath: string, original: string | undefined): NapcatOneBotNetworkConfig {
+  const text = original?.replace(/^\uFEFF/, "").trim();
+  if (text) return JSON.parse(text) as NapcatOneBotNetworkConfig;
+  const account = /^onebot11_(\d+)\.json$/.exec(path.basename(onebotPath))?.[1];
+  if (!account) return {};
+  const peer = path.join(path.dirname(onebotPath), "napcat_protocol_" + account + ".json");
+  if (!fs.existsSync(peer)) return {};
+  if (!fs.lstatSync(peer).isFile()) throw new Error("Invalid NapCat account configuration.");
+  const protocol = fs.readFileSync(peer, "utf8").replace(/^\uFEFF/, "").trim();
+  if (!protocol) return {};
+  const paired = JSON.parse(protocol) as NapcatOneBotNetworkConfig;
+  return { network: paired.network ?? {} };
+}
+
 function writeRabiRouteOneBotConfig(
   onebotPath: string,
   httpPort: number,
   wsUrl: string,
   accessToken?: string
 ): { changed: boolean; config: NormalizedNapcatOneBotNetworkConfig } {
-  let parsed: NapcatOneBotNetworkConfig = {};
-  if (fs.existsSync(onebotPath)) {
-    parsed = JSON.parse(fs.readFileSync(onebotPath, "utf8").replace(/^\uFEFF/, "")) as NapcatOneBotNetworkConfig;
-  }
-  const { changed, config } = rabiRouteOneBotConfig(parsed, httpPort, wsUrl, accessToken);
-  fs.writeFileSync(onebotPath, JSON.stringify(config, null, 2), "utf8");
+  const original = fs.existsSync(onebotPath) ? fs.readFileSync(onebotPath, "utf8") : undefined;
+  const parsed = readAccountNetwork(onebotPath, original);
+  const result = rabiRouteOneBotConfig(parsed, httpPort, wsUrl, accessToken);
+  const config = { ...parsed, network: { ...parsed.network, ...result.config.network } };
+  const changed = result.changed || !original?.trim();
+  if (changed) atomicWriteFileSync(onebotPath, JSON.stringify(config, null, 2));
   recordDataMutationAudit({
     group: "napcat", event: "napcat_onebot_config_written", owner: "napcat-manager", action: "configure-onebot",
     target: { type: "napcat-config", id: path.basename(onebotPath) }, dataSource: { kind: "file", id: "napcat/config/onebot.json" },
@@ -1942,19 +1959,21 @@ function writeRabiRouteNapcatProtocolConfig(
   if (!protocolPath) return false;
   let parsed: Record<string, unknown> = {};
   if (fs.existsSync(protocolPath)) {
-    parsed = JSON.parse(fs.readFileSync(protocolPath, "utf8").replace(/^\uFEFF/, "")) as Record<string, unknown>;
+    const text = fs.readFileSync(protocolPath, "utf8").replace(/^\uFEFF/, "").trim();
+    if (text) parsed = JSON.parse(text) as Record<string, unknown>;
   }
   const next = {
     ...parsed,
     enable: true,
     network: {
+      ...(parsed.network && typeof parsed.network === "object" ? parsed.network : {}),
       httpServers: config.network.httpServers,
       websocketServers: config.network.websocketServers,
       websocketClients: config.network.websocketClients
     }
   };
   const changed = JSON.stringify(parsed) !== JSON.stringify(next);
-  fs.writeFileSync(protocolPath, JSON.stringify(next, null, 2), "utf8");
+  if (changed) atomicWriteFileSync(protocolPath, JSON.stringify(next, null, 2));
   recordDataMutationAudit({
     group: "napcat",
     event: "napcat_protocol_config_written",
@@ -1967,7 +1986,7 @@ function writeRabiRouteNapcatProtocolConfig(
   return changed;
 }
 
-function prepareOneBotConfigForLaunch(
+export function prepareOneBotConfigForLaunch(
   instance: NapCatInstanceDefinition,
   tokenInfo: NapcatWebuiTokenInfo | null,
   assertCurrent?: () => void
@@ -2014,7 +2033,7 @@ export function prepareNapcatExternalPortCandidate(instance: NapCatInstanceDefin
   for (const configPath of paths) {
     if (fs.existsSync(configPath) && fs.lstatSync(configPath).isSymbolicLink()) throw new Error("NapCat OneBot configuration cannot be a redirected file.");
     const before = fs.existsSync(configPath) ? fs.readFileSync(configPath, "utf8") : undefined;
-    const parsed = before ? JSON.parse(before.replace(/^\uFEFF/, "")) as NapcatOneBotNetworkConfig : {};
+    const parsed = readAccountNetwork(configPath, before);
     const existing = normalizeOneBotNetworkConfig(parsed).network.httpServers.find(value => value.name === "RabiRoute HTTP");
     if (existing && String(existing.token || "") !== String(instance.accessToken || "")) throw new Error("Original OneBot credential is unconfirmed; port recovery stopped.");
     const { config } = rabiRouteOneBotConfig(parsed, portFromUrl(instance.httpUrl), wsUrl, instance.accessToken);
@@ -2248,76 +2267,36 @@ async function waitForPortsReleased(ports: number[], timeoutMs = getTimeoutMs("b
   }
 }
 
-async function windowsPidsForCommandLineNeedle(needle: string | null, strict = false): Promise<string[]> {
-  if (process.platform !== "win32" || !needle) return [];
-  const normalized = path.resolve(needle).replace(/\//g, "\\").toLowerCase();
-  const quotedNeedle = normalized.replace(/'/g, "''");
-  try {
-    const script = [
-      ...(strict ? ["$ErrorActionPreference = 'Stop'"] : []),
-      `$needle = '${quotedNeedle}'`,
-      "Get-CimInstance Win32_Process |",
-      "Where-Object { $_.CommandLine -and $_.CommandLine.ToLowerInvariant().Contains($needle) } |",
-      "Select-Object -ExpandProperty ProcessId"
-    ].join(" ");
-    const { stdout } = await execFileAsync("powershell.exe", ["-NoProfile", "-Command", script], { timeout: getTimeoutMs("backend.messageEndpoints.napcatManager.windowsPidsForCommandLineNeedle.execFileAsync.timeout", 5000), windowsHide: true });
-    return String(stdout).split(/\r?\n/).map((line) => line.trim()).filter((line) => /^\d+$/.test(line));
-  } catch (error) {
-    if (strict) throw error;
-    return [];
-  }
-}
-
-/**
- * A mapped drive and its UNC spelling can point at the same NapCat instance
- * directory.  Matching only the configured workingDir then misses the second
- * process tree, leaving two launchers for one QQ account alive.  The QQ id is
- * part of every managed NapCat launch command, so use it as a second, scoped
- * identity when the instance declares one.
- */
-async function windowsNapcatPidsForBotUserId(botUserId: string | number | undefined, strict = false): Promise<string[]> {
-  if (process.platform !== "win32") return [];
-  const userId = String(botUserId ?? "").trim();
-  if (!/^\d{5,20}$/.test(userId)) return [];
-  try {
-    const script = [
-      ...(strict ? ["$ErrorActionPreference = 'Stop'"] : []),
-      `$userId = '${userId}'`,
-      "Get-CimInstance Win32_Process |",
-      "Where-Object { $_.CommandLine -and $_.CommandLine -match ('(?i)napcat') -and $_.CommandLine -match ('(?<!\\S)-q\\s+' + [regex]::Escape($userId) + '(?!\\S)') } |",
-      "Select-Object -ExpandProperty ProcessId"
-    ].join(" ");
-    const { stdout } = await execFileAsync("powershell.exe", ["-NoProfile", "-Command", script], { timeout: getTimeoutMs("backend.messageEndpoints.napcatManager.windowsNapcatPidsForBotUserId.execFileAsync.timeout", 5000), windowsHide: true });
-    return String(stdout).split(/\r?\n/).map((line) => line.trim()).filter((line) => /^\d+$/.test(line));
-  } catch (error) {
-    if (strict) throw error;
-    return [];
-  }
-}
-
-async function windowsNapcatParentPids(pids: string[]): Promise<string[]> {
-  if (process.platform !== "win32" || pids.length === 0) return [];
-  const pidList = pids.filter((pid) => /^\d+$/.test(pid));
-  if (pidList.length === 0) return [];
-  try {
-    const script = [
-      `$pids = @(${pidList.join(",")})`,
-      "$parents = New-Object System.Collections.Generic.HashSet[string]",
-      "foreach ($targetPid in $pids) {",
-      "  $proc = Get-CimInstance Win32_Process -Filter \"ProcessId = $targetPid\"",
-      "  if (-not $proc -or -not $proc.ParentProcessId) { continue }",
-      "  $parent = Get-CimInstance Win32_Process -Filter \"ProcessId = $($proc.ParentProcessId)\"",
-      "  if ($parent -and $parent.CommandLine -and $parent.CommandLine.ToLowerInvariant().Contains('napcat')) {",
-      "    [void]$parents.Add([string]$parent.ProcessId)",
-      "  }",
-      "}",
-      "$parents"
-    ].join("\n");
-    const { stdout } = await execFileAsync("powershell.exe", ["-NoProfile", "-Command", script], { timeout: getTimeoutMs("backend.messageEndpoints.napcatManager.windowsNapcatParentPids.execFileAsync.timeout", 5000), windowsHide: true });
-    return String(stdout).split(/\r?\n/).map((line) => line.trim()).filter((line) => /^\d+$/.test(line));
-  } catch {
-    return [];
-  }
+// Keep the lookup values out of the inspector's own command line. One snapshot
+// covers mapped drives, the account argument and the listener's launcher.
+async function windowsNapcatProcessPids(directory: string | null, account: unknown, listeners: string[]): Promise<string[]> {
+  if (process.platform !== "win32") return listeners;
+  const user = String(account ?? "").trim();
+  const script = String.raw`$ErrorActionPreference='Stop'
+    $all=@(Get-CimInstance -Query 'SELECT ProcessId,ParentProcessId,CommandLine FROM Win32_Process')
+    if (!$all.Count) { throw 'Missing process snapshot' }
+    $listeners=@($env:RABI_NAPCAT_LISTENERS -split ',' | Where-Object { $_ })
+    $parents=@($all | Where-Object { [string]$_.ProcessId -in $listeners } | ForEach-Object { $_.ParentProcessId })
+    $dir=$env:RABI_NAPCAT_DIRECTORY
+    $user=$env:RABI_NAPCAT_ACCOUNT
+    $found=@(foreach ($p in $all) {
+      $line=$p.CommandLine
+      if (!$line -or $p.ProcessId -eq $PID) { continue }
+      if (($dir -and $line.Replace('/','\').IndexOf($dir,[StringComparison]::OrdinalIgnoreCase) -ge 0) -or
+          ($line -match 'napcat' -and ($p.ProcessId -in $parents -or ($user -and $line -match ('(?<!\S)-q\s+' + $user + '(?!\S)'))))) {
+        [string]$p.ProcessId
+      }
+    })
+    ConvertTo-Json -Compress -InputObject $found`;
+  const { stdout } = await execFileAsync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
+    windowsHide: true, timeout: getTimeoutMs("backend.messageEndpoints.napcatManager.windowsPidsForCommandLineNeedle.execFileAsync.timeout", 20000),
+    env: { ...process.env, RABI_NAPCAT_DIRECTORY: directory ? path.resolve(directory) + path.sep : "",
+      RABI_NAPCAT_ACCOUNT: /^\d{5,20}$/.test(user) ? user : "", RABI_NAPCAT_LISTENERS: listeners.join(",") }
+  });
+  if (!stdout.trim()) throw new Error("Missing NapCat process search result.");
+  const found = JSON.parse(stdout);
+  if (!Array.isArray(found) || found.some(pid => !/^\d+$/.test(pid))) throw new Error("Invalid NapCat process search result.");
+  return [...new Set([...listeners, ...found])];
 }
 
 async function napcatInstanceProcessPids(ctx: NapcatManagerContext, instance: NapCatInstanceDefinition, ports: number[], strict = false): Promise<string[]> {
@@ -2325,18 +2304,8 @@ async function napcatInstanceProcessPids(ctx: NapcatManagerContext, instance: Na
     return ctx.findNapcatInstanceProcessPids(instance, ports);
   }
   const listeningPids = await listeningPidsForPorts(ports, strict);
-  const pids = new Set<string>(listeningPids);
-  for (const pid of await windowsNapcatParentPids(listeningPids)) {
-    pids.add(pid);
-  }
   const managedRoot = managedNapcatInstanceRoot(ctx, instance.workingDir);
-  for (const pid of await windowsPidsForCommandLineNeedle(managedRoot || instance.workingDir || null, strict)) {
-    pids.add(pid);
-  }
-  for (const pid of await windowsNapcatPidsForBotUserId(instance.botUserId, strict)) {
-    pids.add(pid);
-  }
-  return [...pids];
+  return windowsNapcatProcessPids(managedRoot || instance.workingDir || null, instance.botUserId, listeningPids);
 }
 
 async function configureNapcatOneBotBound(ctx: NapcatManagerContext, request: NapcatConfigureRequest): Promise<Record<string, unknown>> {
@@ -2808,7 +2777,7 @@ async function launchNapcatInstanceUnlocked(ctx: NapcatManagerContext, request: 
     // second Shell in that state can leave two QQ clients fighting for the same
     // profile (or hide a port collision).  A restart owns the explicit kill;
     // a plain launch only observes and waits for the existing owner.
-    const existingPids = await napcatInstanceProcessPids(ctx, instance, ports);
+    const existingPids = await napcatInstanceProcessPids(ctx, instance, ports, true);
     if (existingPids.length > 0) {
       const observed = await waitForNapcatReady(ctx, instance, getTimeoutMs("napcat.existingOwnerReady", 5000));
       ctx.appendLog(runtime, `suppress duplicate NapCat launch for ${instance.name || instance.id}: existingPids=${existingPids.join(",")} ready=${observed.ok === true ? String(observed.kind || "ok") : "timeout"}`);
@@ -2860,6 +2829,7 @@ async function launchNapcatInstanceUnlocked(ctx: NapcatManagerContext, request: 
   const ready = await waitForNapcatReady(ctx, instance);
   const readyOk = ready.ok !== false;
   await recordLaunchPids();
+  await ctx.recordOwnedLaunch?.(request);
   ctx.appendLog(runtime, `launch NapCat instance ${instance.name || instance.id}: ${plan.commandLine} ready=${readyOk ? String(ready.kind || "ok") : "timeout"}`);
   const steps = [
     ...preflightSteps,

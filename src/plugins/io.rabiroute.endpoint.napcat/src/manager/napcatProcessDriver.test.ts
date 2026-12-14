@@ -48,14 +48,22 @@ test("the actual PowerShell inspection classifies bundled-instance absence and i
   const script = `
     $fixtures=ConvertFrom-Json $env:RABI_NAPCAT_TEST_FIXTURES;
     function Get-CimInstance { param([string]$Query) @($fixture.processes) }
-    function Get-NetTCPConnection { param([string]$State) @($fixture.listeners) }
-    foreach($fixture in $fixtures) { & { ${napcatStoppedInspectionScript()} } }
+    function Read-TestListeners {
+      $global:LASTEXITCODE=0
+      '  TCP    0.0.0.0:135   0.0.0.0:0  LISTENING   123'
+      '  TCP    127.0.0.1:3000   127.0.0.1:3801  TIME_WAIT   0'
+      foreach ($item in $fixture.listeners) { "  TCP    [::]:$($item.LocalPort)   [::]:0  LISTENING   456" }
+    }
+    foreach($fixture in $fixtures) { & { ${napcatStoppedInspectionScript().replace('& "$env:SystemRoot\\System32\\netstat.exe" -ano', 'Read-TestListeners')} } }
   `;
   const { stdout } = await execute("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
     windowsHide: true, timeout: 20000, maxBuffer: 1024 * 1024,
     env: { ...process.env, RABI_NAPCAT_RECOVERY_DIR: directory, RABI_NAPCAT_RECOVERY_PORTS: "3000,6102", RABI_NAPCAT_TEST_FIXTURES: JSON.stringify(cases) }
   });
-  const results = stdout.trim().split(/\r?\n/).map(line => JSON.parse(line) as { complete: boolean; matching: number; listeners: number });
+  const results = stdout.trim().split(/\r?\n/).map(line => {
+    const result = JSON.parse(line);
+    return { ...result, listeners: result.listeners.length };
+  });
   assert.equal(results.length, cases.length);
   for (const [index, item] of cases.entries()) await t.test(item.name, () => {
     assert.deepEqual(results[index], item.expected);

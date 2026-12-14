@@ -372,7 +372,7 @@ function napcatManagerCtx(beforeLaunch?: () => void) {
       wsEndpoints.assertCurrent();
       return await napcatProcessOwner().launch(request, () => { wsEndpoints.assertCurrent(); return launchManagedNapcatProcess(plan, visible); }, plan);
     },
-    recordNapcatLaunchPids: (request: ManagedNapcatLaunchRequest) => napcatProcessOwner().recordLaunch(request)
+    recordOwnedLaunch: (request: ManagedNapcatLaunchRequest) => napcatProcessOwner().recordLaunch(request)
   };
   async function commitRecoveredEndpoints(request: ManagedNapcatLaunchRequest) {
     const receipt = napcatProcessOwner().recoveredEndpoints(request);

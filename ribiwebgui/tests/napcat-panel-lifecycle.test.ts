@@ -15,7 +15,7 @@ function panel(loginRequested: boolean, read?: (init: RequestInit) => Promise<un
   const file = new URL("../../src/plugins/io.rabiroute.endpoint.napcat/web/messageEndpoints/NapcatEndpointCard.vue", import.meta.url);
   const code = transformSync(compileScript(parse(fs.readFileSync(file, "utf8")).descriptor,
     { id: "napcat-panel-test" }).content, { loader: "ts", format: "cjs" }).code;
-  const store = vue.reactive({ loading: false, dirty: false, touch() {},
+  const store = vue.reactive({ loading: false, dirty: false, isGatewayDirty: () => false, touch() {},
     selectedGateway: { id: "fixture", enabled: true, messageAdapters: ["napcat"],
       napcatInstances: options.instances ?? [{ id: "account", enabled: true, botUserId: "10000" }] },
     selectedRuntime: {} });
@@ -281,4 +281,41 @@ test("preparing a second QQ keeps siblings and other routes intact", async () =>
     assert.equal(JSON.stringify([original.napcatInstances[0], other]), before);
     assert.equal(new URL(original.napcatInstances[1]!.webuiUrl as string).port, "6101");
   } finally { f.dispose(); }
+});
+
+const saved = { id: "existing", enabled: true, workingDir: "fixture", launchCommand: "fixture",
+  httpUrl: "http://localhost:3000", webuiUrl: "http://localhost:6102/webui" };
+const offline = { ok: true, loggedIn: false, managementAvailable: false };
+
+test("a lost launch reply recovers the saved account QR without rescanning or launching twice", async () => {
+  let count = 0;
+  const f = panel(true, async init => {
+    assert.equal(JSON.parse(String(init.body)).instanceId, saved.id);
+    if (++count === 1) return offline;
+    if (count === 2) return new Promise((_, reject) => init.signal!.addEventListener("abort", () => reject(init.signal!.reason)));
+    return { ok: true, loggedIn: false, managementAvailable: true, qrCodeDataUrl: "fixture-qr" };
+  }, { instances: [{ ...saved }] });
+  try {
+    await settle();
+    await f.model.selectLoginMode(saved, "qrcode");
+    await new Promise(resolve => setTimeout(resolve, 70));
+    assert.deepEqual(f.requests, ["/api/message/napcat-login-panel", "/api/message/napcat-launch", "/api/message/napcat-login-panel"]);
+    assert.equal(f.model.napcatLoginUi(saved).panel.qrCodeDataUrl, "fixture-qr");
+    assert.equal(f.model.managingNapcatLogin.value[saved.id], false);
+  } finally { f.dispose(); }
+});
+
+test("closing a login card cancels the outstanding launch read without a late QR refresh", async () => {
+  let signal: AbortSignal | undefined;
+  const f = panel(true, async init => {
+    if (f.requests.length === 1) return offline;
+    signal = init.signal!;
+    return new Promise((_, reject) => signal!.addEventListener("abort", () => reject(signal!.reason)));
+  }, { instances: [{ ...saved }] });
+  await settle();
+  f.dispose();
+  await settle();
+  assert.equal(signal?.aborted, true);
+  assert.equal(f.requests.length, 2);
+  assert.equal(f.model.managingNapcatLogin.value[saved.id], false);
 });

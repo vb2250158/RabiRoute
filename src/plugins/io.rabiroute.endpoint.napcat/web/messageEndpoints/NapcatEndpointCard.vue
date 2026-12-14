@@ -81,7 +81,9 @@ async function runMessageAdapterScan(): Promise<void> {
   try {
     const params = new URLSearchParams();
     if (gateway.value?.id) params.set("gatewayId", gateway.value.id);
-    const res = await fetch(`/api/scan/message-adapters${params.toString() ? `?${params}` : ""}`);
+    const res = await fetch(`/api/scan/message-adapters${params.toString() ? `?${params}` : ""}`, {
+      signal: AbortSignal.timeout(getTimeoutMs("webgui.plugins.read", 15000))
+    });
     const data = await res.json();
     if (!res.ok) throw new Error(data.message || `消息端扫描失败（HTTP ${res.status}）`);
     messageAdapterScan.value.adapters = data.adapters ?? {};
@@ -140,6 +142,16 @@ const napcatLoginPanels = ref<Record<string, NapcatLoginUiState>>({});
 let napcatPanelDisposed = false;
 const napcatPanelRequests = new Map<string, { routeId: string; controller: AbortController }>();
 const napcatPanelReadbacks = new Set<string>();
+const loginStarts = new Map<string, { routeId: string; controller: AbortController }>();
+
+function cancelLoginStart(instanceId?: string, routeId?: string) {
+  for (const [id, start] of loginStarts) {
+    if ((instanceId && id !== instanceId) || (routeId && routeId !== start.routeId)) continue;
+    start.controller.abort();
+    loginStarts.delete(id);
+    managingNapcatLogin.value[id] = false;
+  }
+}
 
 function cancelNapcatPanelReads(instanceId?: string, routeId?: string) {
   for (const [id, request] of napcatPanelRequests) {
@@ -156,6 +168,7 @@ const napcatPageHidden = () => typeof document !== "undefined" && document.hidde
 
 onBeforeUnmount(() => {
   napcatPanelDisposed = true;
+  cancelLoginStart();
   cancelNapcatPanelReads();
 });
 
@@ -991,6 +1004,7 @@ async function loadNapcatLoginPanel(instance: NapCatInstance, readback = false):
     if (!response.ok || body.ok === false) throw new Error(body.message || "NapCat 登录控制加载失败。");
     if (gateway.value?.id !== gatewayId || request.signal.aborted) return;
     ui.panel = body;
+    if (body.loggedIn && loginRequested.value) cancelLoginStart(target.id, gatewayId);
     ui.error = body.loggedIn ? "" : napcatLoginErrorMessage(body.loginError);
     if (body.health) napcatInstanceHealthResult.value = { ...napcatInstanceHealthResult.value, [target.id]: body.health };
     ui.message = body.message || "";
@@ -1280,7 +1294,12 @@ async function checkNapcatNewDevice(instance: NapCatInstance): Promise<void> {
 
 async function startNapcatAndManage(instance: NapCatInstance): Promise<void> {
   const gatewayId = gateway.value?.id;
-  if (!gatewayId) return;
+  if (!gatewayId || loginStarts.has(instance.id)) return;
+  const guided = loginRequested.value;
+  const controller = new AbortController();
+  loginStarts.set(instance.id, { routeId: gatewayId, controller });
+  const current = () => !controller.signal.aborted && !napcatPanelDisposed && gateway.value?.id === gatewayId;
+  const ui = napcatLoginUi(instance);
   let target = resolveConfiguredNapcatInstance(instance);
   managingNapcatLogin.value = { ...managingNapcatLogin.value, [instance.id]: true };
   napcatLaunchResult.value = {
@@ -1288,21 +1307,28 @@ async function startNapcatAndManage(instance: NapCatInstance): Promise<void> {
     [instance.id]: { ok: true, message: "正在准备 QQ，请稍候..." }
   };
   try {
-    await autofillNapcatInstance(target);
-    if (napcatPanelDisposed || gateway.value?.id !== gatewayId) return;
-    autoAssignNapcatPortsForAllGateways(target);
+    // Existing login cards use the saved binding. Scanning every adapter here
+    // can overwrite other cards' drafts and delays the first QR.
+    if (!guided || !target.workingDir || !target.launchCommand || !target.httpUrl || !target.webuiUrl) {
+      await autofillNapcatInstance(target);
+      if (!current()) return;
+      autoAssignNapcatPortsForAllGateways(target);
+    }
     if (store.isGatewayDirty(gatewayId)) {
       await store.save(gatewayId);
-      if (napcatPanelDisposed || gateway.value?.id !== gatewayId) return;
+      if (!current()) return;
       target = resolveConfiguredNapcatInstance(target);
     }
-    const response = await fetch(loginRequested.value ? "/api/message/napcat-launch" : "/api/message/napcat-ensure-ready", {
+    // Cold launch includes Windows ownership checks and QQ boot before the first read.
+    const deadline = AbortSignal.timeout(getTimeoutMs("webgui.napcat.loginLaunch", 45000));
+    const response = await fetch(guided ? "/api/message/napcat-launch" : "/api/message/napcat-ensure-ready", {
       method: "POST",
       headers: { "content-type": "application/json" },
+      signal: guided ? AbortSignal.any([controller.signal, deadline]) : controller.signal,
       body: JSON.stringify({ gatewayId, instanceId: target.id })
     });
     const body = await response.json().catch(() => ({}));
-    if (napcatPanelDisposed || gateway.value?.id !== gatewayId) return;
+    if (!current()) return;
     if (body.health) {
       napcatInstanceHealthResult.value = {
         ...napcatInstanceHealthResult.value,
@@ -1310,27 +1336,35 @@ async function startNapcatAndManage(instance: NapCatInstance): Promise<void> {
       };
       if (applyNapcatHealthToInstance(target, body.health) && store.dirty) {
         await store.save(gatewayId);
-        if (napcatPanelDisposed || gateway.value?.id !== gatewayId) return;
+        if (!current()) return;
         target = resolveConfiguredNapcatInstance(target);
       }
     }
-    const loginUi = napcatLoginUi(target);
-    loginUi.visible = true;
-    await loadNapcatLoginPanel(target);
+    ui.visible = true;
+    await loadNapcatLoginPanel(target, true);
+    if (!current()) return;
     napcatLaunchResult.value = {
       ...napcatLaunchResult.value,
       [target.id]: {
-        ok: loginRequested.value ? Boolean(loginUi.panel?.managementAvailable || loginUi.panel?.loggedIn) : response.ok && body.ok !== false,
+        ok: guided ? Boolean(ui.panel?.managementAvailable || ui.panel?.loggedIn) : response.ok && body.ok !== false,
         message: body.message || (response.ok ? "NapCat 已启动，登录控制已加载。" : "NapCat 暂时无法启动，请再试一次。")
       }
     };
   } catch (e: unknown) {
-    napcatLaunchResult.value = {
-      ...napcatLaunchResult.value,
-      [instance.id]: { ok: false, message: userFacingError(e) }
+    if (!current()) return;
+    // A lost launch response does not establish failure. Read the same account
+    // once, without issuing another launch or changing its saved credentials.
+    if (guided) await loadNapcatLoginPanel(target, true);
+    if (!current()) return;
+    napcatLaunchResult.value[instance.id] = {
+      ok: guided && Boolean(ui.panel?.managementAvailable || ui.panel?.loggedIn),
+      message: guided ? "暂时无法登录 QQ，请重试。" : userFacingError(e)
     };
   } finally {
-    managingNapcatLogin.value = { ...managingNapcatLogin.value, [instance.id]: false };
+    if (loginStarts.get(instance.id)?.controller === controller) {
+      loginStarts.delete(instance.id);
+      managingNapcatLogin.value[instance.id] = false;
+    }
   }
 }
 
@@ -1829,9 +1863,10 @@ async function selectLoginMode(instance: NapCatInstance, mode: NapcatLoginMode):
   const routeId = gateway.value?.id;
   ui.mode = mode;
   ui.error = "";
+  if (ui.loading || ui.busy || loginStarts.has(instance.id)) return;
   if (ui.panel?.managementAvailable !== true) {
     await startNapcatAndManage(target);
-    if (napcatPanelDisposed || gateway.value?.id !== routeId) return;
+    if (napcatPanelDisposed || gateway.value?.id !== routeId || !ui.visible || ui.error || ui.mode !== mode) return;
   }
   if (mode === "qrcode" && ui.panel?.managementAvailable && !ui.panel.loggedIn && !ui.panel.qrCodeDataUrl) {
     await refreshNapcatLoginQr(target);
@@ -1852,6 +1887,7 @@ watch([() => context.value?.routeId, () => gateway.value?.id, () => napcatCardIn
     }
   });
   cleanup(() => {
+    cancelLoginStart(instance.id, routeId);
     cancelNapcatPanelReads(instance.id, routeId);
     ui.visible = false;
     ui.password = "";
@@ -2032,7 +2068,7 @@ watch([() => context.value?.routeId, () => gateway.value?.id, () => napcatCardIn
                               class="mb-3"
                             >
                               {{ loginRequested ? loginHint(napcatLoginUi(instance).error) : napcatLoginUi(instance).error }}
-                              <v-btn v-if="loginRequested && !napcatLoginUi(instance).panel" size="small" variant="text"
+                              <v-btn v-if="loginRequested && !napcatLoginUi(instance).panel?.managementAvailable && !managingNapcatLogin[instance.id]" size="small" variant="text"
                                 @click="selectLoginMode(instance, napcatLoginUi(instance).mode ?? 'qrcode')">重试</v-btn>
                             </v-alert>
                             <p v-if="napcatLoginUi(instance).loading && !napcatLoginUi(instance).panel"
@@ -2076,8 +2112,12 @@ watch([() => context.value?.routeId, () => gateway.value?.id, () => napcatCardIn
                               <v-tab value="quick">快速登录</v-tab>
                               <v-tab value="password">账号密码</v-tab>
                             </v-tabs>
-                            <p v-if="loginRequested && managingNapcatLogin[instance.id]" role="status" class="text-body-2">正在准备 QQ 登录</p>
-                            <div v-else-if="loginRequested && !napcatLoginUi(instance).error && !napcatLoginUi(instance).panel?.loggedIn && napcatLaunchResult[instance.id]?.ok === false" class="d-flex align-center flex-wrap ga-2">
+                            <div v-if="loginRequested && managingNapcatLogin[instance.id] && !napcatLoginUi(instance).panel?.loggedIn && !napcatLoginUi(instance).panel?.managementAvailable"
+                              role="status" class="qq-login-progress">
+                              <v-progress-circular indeterminate color="primary" size="32" width="3" />
+                              {{ napcatLoginUi(instance).mode === "qrcode" ? "正在获取二维码…" : "正在准备 QQ 登录…" }}
+                            </div>
+                            <div v-else-if="loginRequested && !napcatLoginUi(instance).error && !napcatLoginUi(instance).panel?.managementAvailable && !napcatLoginUi(instance).panel?.loggedIn && napcatLaunchResult[instance.id]?.ok === false" class="d-flex align-center flex-wrap ga-2">
                               <p role="alert" class="text-error text-body-2 mb-0">暂时无法登录 QQ，请重试。</p>
                               <v-btn size="small" variant="tonal" @click="selectLoginMode(instance, napcatLoginUi(instance).mode ?? 'qrcode')">重试</v-btn>
                             </div>
@@ -2439,6 +2479,7 @@ watch([() => context.value?.routeId, () => gateway.value?.id, () => napcatCardIn
   border-color: rgb(var(--v-theme-primary));
   box-shadow: inset 3px 0 0 rgb(var(--v-theme-primary));
 }
+.qq-login-progress { display: grid; justify-items: center; align-content: center; min-height: 192px; gap: 16px; font-size: 14px; }
 .qq-sign-in .napcat-login-pane { display: grid; gap: 16px; padding-block: 8px; }
 .qq-sign-in .napcat-login-qr-pane { justify-items: center; }
 .qq-sign-in .napcat-login-qr { width: min(192px, 100%); aspect-ratio: 1; object-fit: contain; }
