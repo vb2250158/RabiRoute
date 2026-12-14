@@ -161,7 +161,7 @@ class TaskWindowLayoutTest(unittest.TestCase):
         self.assertIn("background: #ffffff", RABI_MENU_STYLESHEET)
         self.assertIn("background: #eaf8f9", RABI_MENU_STYLESHEET)
         self.assertIn("color: #0c2a4a", RABI_MENU_STYLESHEET)
-        self.assertIn("background: #e5ebef", RABI_MENU_STYLESHEET)
+        self.assertIn("QMenu::separator {\n    background: #dbe5ea", RABI_MENU_STYLESHEET)
 
         apply_rabi_menu_theme(self.window.more_menu)
         self.assertEqual(self.window.more_menu.styleSheet(), RABI_MENU_STYLESHEET)

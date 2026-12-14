@@ -33,6 +33,7 @@ from .desktop_pet_motion import corner_positions, foreground_window, logical_bou
 from .desktop_pet_window import DesktopPetWindow
 from .desktop_pet_agent_motion import DesktopPetAgentMotion
 from .qt_async import QtAsyncTask, start_qt_task
+from .theme import apply_menu_theme_for_application
 
 _LOGGER = logging.getLogger(__name__)
 _STARTUP_FRAME_BATCH_SIZE = 6
@@ -1405,6 +1406,9 @@ class DesktopPetController(QObject):
             menu.addAction(f"当前动作包：{self._pack.name}").setEnabled(False)
         menu.addSeparator()
         menu.addAction("隐藏桌宠", self.hide)
+        # A native Windows menu mixes the system color scheme with this app's
+        # palette; painting it from the same theme keeps labels readable.
+        apply_menu_theme_for_application(menu, *menu.findChildren(QMenu))
         self._context_menu = menu
         menu.aboutToHide.connect(lambda: setattr(self, "_context_menu", None))
         menu.popup(point)

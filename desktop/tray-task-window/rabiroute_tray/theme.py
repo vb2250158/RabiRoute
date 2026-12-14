@@ -8,6 +8,7 @@ from .themes import has_theme, theme_definition
 
 
 _THEME_OPTIONS = {"system", "light", "dark"}
+_APPLICATION_THEME_PROPERTY = "rabiApplicationTheme"
 
 
 def normalize_theme(value: object) -> str:
@@ -56,6 +57,29 @@ def apply_rabi_menu_theme(*menus: QMenu, theme: object = "light") -> None:
             menu.setStyleSheet(stylesheet)
 
 
+def resolved_application_theme(app: QApplication) -> str:
+    """The theme currently applied to the whole application, even before settings load."""
+    stored = app.property(_APPLICATION_THEME_PROPERTY)
+    return stored if isinstance(stored, str) and stored else "light"
+
+
+def remember_application_theme(app: QApplication, theme: object) -> str:
+    """Record a theme a plugin applied itself, so owned menus follow it too."""
+    resolved = resolve_theme(theme, app)
+    if app.property(_APPLICATION_THEME_PROPERTY) != resolved:
+        app.setProperty(_APPLICATION_THEME_PROPERTY, resolved)
+    return resolved
+
+
+def apply_menu_theme_for_application(*menus: QMenu, app: QApplication | None = None) -> str:
+    """Style owned menus from the application theme so a native menu never
+    mixes the system color scheme with an already-themed application palette."""
+    application = app or QApplication.instance()
+    theme = resolved_application_theme(application) if application is not None else "light"
+    apply_rabi_menu_theme(*menus, theme=theme)
+    return theme
+
+
 def rabi_scrollbar_stylesheet(theme: object = "light", *, foreground: str | None = None) -> str:
     """One native scrollbar style; a custom surface may retain its own text color."""
     color = QColor(foreground or theme_definition(normalize_theme(theme))["application_palette"][QPalette.ColorRole.Text])
@@ -83,4 +107,6 @@ def apply_rabi_application_theme(app: QApplication, theme: object) -> str:
     stylesheet = rabi_scrollbar_stylesheet(resolved)
     if app.styleSheet() != stylesheet:
         app.setStyleSheet(stylesheet)
+    if app.property(_APPLICATION_THEME_PROPERTY) != resolved:
+        app.setProperty(_APPLICATION_THEME_PROPERTY, resolved)
     return resolved

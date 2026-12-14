@@ -57,7 +57,7 @@ from .system_selection import (
 )
 from .system_screenshot import SystemScreenshotController
 from .task_window import TaskWindow
-from .theme import apply_rabi_application_theme, apply_rabi_menu_theme
+from .theme import apply_rabi_application_theme, apply_rabi_menu_theme, remember_application_theme
 from .themes import register_custom_theme
 from .tray_menu_controller import TrayMenuController, show_tray_menu_for_activation
 from .windows_app_identity import apply_qt_app_metadata
@@ -316,6 +316,9 @@ def run(
         state["theme"] = theme if isinstance(theme, str) else "system"
         state["theme_definition"] = custom_theme if isinstance(custom_theme, dict) else None
         state["resolved_theme"] = resolved
+        # A plugin theme may not go through apply_rabi_application_theme, so record
+        # what is applied now; owned menus then paint with this same theme.
+        remember_application_theme(app, resolved)
         apply_rabi_menu_theme(*themed_menus, theme=resolved)
         if panel is not None:
             panel.apply_theme(resolved)
