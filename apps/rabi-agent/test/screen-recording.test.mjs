@@ -307,6 +307,16 @@ test("records and replays input on an owned Windows test window", {
   assert.equal(grouped.state, "completed", grouped.error);
   assert.equal(grouped.files.length, 1);
   assert.equal(grouped.files[0].mimeType, "video/mp4");
+  const exportId = randomUUID();
+  const exported = await service.execute({
+    action: "recording.export", sourceRecordingId: groupId, recordingId: exportId, format: "webp",
+    timeline: [{ type: "caption", atMs: 0, durationMs: 250, text: "Window replay" }]
+  });
+  assert.equal(exported.state, "clipping");
+  const replay = await waitFor(() => service.execute({ action: "recording.status", recordingId: exportId }), result => result.state !== "clipping");
+  assert.equal(replay.state, "completed", replay.error);
+  assert.equal(replay.files[0].mimeType, "image/webp");
+  assert.ok((await service.execute({ action: "file.stat", path: replay.files[0].path })).size > 0);
   for (const result of performed) {
     assert.ok(grouped.files[0].startedAt <= result.results[0].startedAt);
     assert.ok(grouped.files[0].endedAt >= result.results[1].endedAt);

@@ -84,7 +84,12 @@ watch(visible, items => {
 });
 
 watch([selected, targetKey], ([item]) => {
-  params.value = item ? JSON.stringify(instructionExample(item), null, 2) : '';
+  const example = item && instructionExample(item);
+  if (example && item?.action === 'recording.export') {
+    example.recordingId = browserUuid();
+    example.timeline = [{ type: 'caption', atMs: 0, durationMs: 1000, text: t('操作演示') }];
+  }
+  params.value = example ? JSON.stringify(example, null, 2) : '';
   result.value = undefined;
   runError.value = '';
 });
@@ -215,7 +220,7 @@ nav h2 { padding-inline: 16px; margin-block-start: 12px; }
 .instruction-try summary { cursor: pointer; font-weight: 600; }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 18rem; overflow: auto; margin-block-start: 8px; }
 img { display: block; max-width: 100%; max-height: 55dvh; }
-.instruction-json :deep(textarea) { font-family: monospace; }
+.instruction-json :deep(textarea) { box-sizing: border-box; font-family: monospace; overflow-y: auto; }
 @media (max-width: 700px) {
   .instruction-filters, .instruction-columns { grid-template-columns: minmax(0, 1fr); }
   nav { max-height: 30dvh; }

@@ -79,6 +79,32 @@ Foreground input arbitrates mouse and keyboard separately. People and Agents can
 
 Observation, injected input and application results are reported separately. `captureAfter` defaults to false. A failed post-input capture does not rewrite already injected input as unexecuted. Cancellation preserves the executed prefix and never replays the batch. Closing a preview does not end an Agent's background work.
 
+## Export a window recording as a demo
+
+Record a browser or app window with `recording.start` on a Windows node that supports `recording.export`. After recording stops, open Device control → Control instructions → Recording and select the demo export action. Supply the original `sourceRecordingId` and a fresh `recordingId` for each output. Select a single file by its zero-based `fileIndex` in the original `recording.status` result. The source stays intact.
+
+These action fields produce a three-second demo. Agents calling `manager.device-control.execute` also supply the target, caller identity and intent.
+
+```json
+{
+  "action": "recording.export",
+  "sourceRecordingId": "11111111-1111-4111-8111-111111111111",
+  "recordingId": "22222222-2222-4222-8222-222222222222",
+  "format": "webp",
+  "durationMs": 3000,
+  "timeline": [
+    { "type": "caption", "text": "Save", "atMs": 0, "durationMs": 2600 },
+    { "type": "focus", "x": 0.65, "y": 0.5, "zoom": 1.5, "atMs": 200, "durationMs": 2500 },
+    { "type": "cursor", "fromX": 0.4, "fromY": 0.7, "x": 0.65, "y": 0.5, "click": true, "atMs": 500, "durationMs": 1200 },
+    { "type": "highlight", "x": 0.55, "y": 0.45, "width": 0.2, "height": 0.1, "atMs": 600, "durationMs": 1600 }
+  ]
+}
+```
+
+Select the source range with `fromMs` and `durationMs`. Set `speed` from 0.25 to 4. Cue times are output milliseconds. Positions and sizes are fractions of the source frame measured from the top left. Focus zooms in and out. Cursor motion and click feedback follow the supplied coordinates. Caption, focus and cursor cues must each avoid overlaps within their own type.
+
+Poll `recording.status` with the new ID. Read the finished file with `file.read`, cancel with `recording.stop` or retain it with `recording.save`. Outputs are silent MP4 (up to 18000 frames) or looping WebP and GIF (up to 900 frames). FFmpeg needs the corresponding encoder and libass for overlays.
+
 ## Screen annotations
 
 Draw rectangles, ellipses, arrows, paths, plain text or highlights on an observed frame. Static annotations last 10 seconds by default, with a custom duration or explicit cleanup. Annotations are independent of keyboard/mouse control; clearing annotations, stopping tracking and ending control are separate actions.

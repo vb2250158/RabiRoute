@@ -203,7 +203,31 @@ export const computerControlRequestBranches = [
   branch('annotation.track.start',['requestId','source','layerId','targets','taskId'],{requestId,layerId,source:computerSourceSchema,targets:{type:'array',minItems:1,items:computerTrackingTargetSchema},canvas:trackingCanvas,backend:{enum:['kcf','template']},rateHz:{type:'number',exclusiveMinimum:0},taskId:text,expiresAt:{anyOf:[{type:'string',format:'date-time'},{type:'null'}]}}),
   branch('annotation.track.status',['trackingId'],{trackingId}), branch('annotation.track.stop',['trackingId'],{trackingId})
 ];
+const fraction = { type: "number", minimum: 0, maximum: 1 };
+const demoPoint = { x: fraction, y: fraction };
+const cue = (type, fields) => exact({ type: { const: type }, atMs: integer, durationMs: { ...integer, minimum: 100 }, ...fields });
+export const demoExportRequest = branch("recording.export", ["recordingId", "sourceRecordingId", "format"], {
+  recordingId: uploadId, sourceRecordingId: uploadId, permanent: bool,
+  format: { type: "string", enum: ["mp4", "webp", "gif"] },
+  fileIndex: { ...integer, default: 0, description: "Zero-based index in the completed recording.status files array." },
+  fromMs: { ...integer, default: 0, description: "Offset within the selected file, before changing speed." },
+  durationMs: { ...integer, minimum: 100, description: "Source duration in milliseconds. Defaults to the rest of the segment." },
+  speed: { type: "number", minimum: 0.25, maximum: 4, default: 1 },
+  fps: { type: "integer", minimum: 1, maximum: 60 },
+  maxWidth: { type: "integer", minimum: 160, maximum: 1920 },
+  timeline: { type: "array", maxItems: 48,
+    description: "Times in output milliseconds. Coordinates are fractions of the source frame from top left. Focus zooms in and back out. Cursor moves to x,y and clicks at the end.",
+    items: { anyOf: [
+      cue("caption", { text: { type: "string", minLength: 1, maxLength: 160, pattern: "\\S" } }),
+      cue("focus", { ...demoPoint, zoom: { type: "number", minimum: 1, maximum: 4 } }),
+      cue("highlight", { ...demoPoint, width: fraction, height: fraction }),
+      cue("cursor", { ...demoPoint, fromX: fraction, fromY: fraction, click: bool })
+    ] } }
+});
+demoExportRequest.description = "Export a recorded window or desktop with a timed demo timeline. Use a fresh recordingId and poll recording.status until completed. Read the output with file.read.";
+
 export const computerRequestSchema = { description: [
+  demoExportRequest.description,
   "Agent calls, including reads and receipt queries, must identify the calling Agent type and session ID and supply body.intent: a short, user-readable reason for this call.",
   'Observe the narrowest useful window, display or region with screen.capture. Keep displayId and layoutRevision while the layout is stable. Use the pixels of the image you inspected. Reuse its complete source, including imageView when present, or use frameId, imageItemId and any imageView when the target input.perform contract supports that reference. Refresh the observation if the target, layout or cached frame changes.',
   'Use input.perform for short input. Put actions already determined from the current, readable state in one ordered batch. If a value or target needed for a decision is unclear, capture that area again before acting on it. Use task-specific rules or local computation when available. Set captureAfter: true for immediate readback, or captureAfter: {waitMs} to release input and wait for the observed area to change in the same request. Use captureAfter.source to watch a separate previously captured region. Check capture.state when no fresh image is returned. For a drag, batch press, move, optional wait and release.',
@@ -240,6 +264,7 @@ export const computerRequestSchema = { description: [
     pauses: { type: "array", maxItems: 32, items: exact({ startAt: integer, endAt: integer }) }
   }),
   branch("recording.cache.status", []),
+  demoExportRequest,
   branch("recording.clip", ["recordingId", "sourceRecordingId", "startAt", "endAt"], {
     recordingId: uploadId, sourceRecordingId: uploadId, startAt: integer, endAt: integer, permanent: bool
   }),

@@ -526,6 +526,7 @@
     },
     "recording.start": {"feature":"observation","capability":"screenRecording","settingsPaths":["recording"]},
     "recording.clip": {"feature":"observation","capability":"screenRecording","settingsPaths":["recording"]},
+    "recording.export": {"feature":"observation","capability":"recordingExport","settingsPaths":["recording"]},
     "recording.save": {"feature":"observation","capability":"screenRecording"},
     "recording.cache.status": {"feature":"observation","capability":"screenRecording","readOnly":true,"recovery":true},
     "recording.status": {"feature":"observation","capability":"screenRecording","readOnly":true,"recovery":true},
