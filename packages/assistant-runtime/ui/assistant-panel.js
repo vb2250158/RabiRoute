@@ -197,7 +197,7 @@ export function createAssistantPanel(React, { Button = 'button', Input = 'input'
     SPEECH_CREDENTIAL_TARGET_CHANGED:'提供商或接口地址已变化，请刷新设置后重新保存密钥。',
   }
   return function AssistantPanel({ adapter,hostSettingsProps }) {
-    const [state,setState] = React.useState(null), [messages,setMessages] = React.useState([])
+    const [state,setState] = React.useState(()=>adapter.initialState??null), [messages,setMessages] = React.useState([])
     const [message,setMessage] = React.useState(''), [text,setText] = React.useState(''), [pending,setPending] = React.useState(null)
     const [editing,setEditing] = React.useState(false), [draft,setDraft] = React.useState({}), [devices,setDevices] = React.useState([])
     const [keys,setKeys] = React.useState({asr:'',tts:'',llm:'',search:''}), [busy,setBusy] = React.useState(false)
@@ -627,7 +627,7 @@ export function createAssistantPanel(React, { Button = 'button', Input = 'input'
       h('style',null,visualCanvasStyles),!beforeVoice&&state?.canvas?.visible&&state.canvas.persistent&&h(VisualCanvas,{value:state.canvas,pinned:true,onClose:()=>invoke({action:'canvas-close'})}),
       !beforeVoice&&unseen&&h(Button,{className:'va-latest',onClick:()=>{follow.current=true;chat.current.scrollTop=chat.current.scrollHeight;setUnseen(false)}},'回到最新回复'),
       state?.voice.phase==='running'&&state?.asrFeedback==='utterance'&&h('div',{className:'va-waveform','data-active':live.listening},h('span',null,live.listening?(Date.now()-(state.waveform?.updatedAt||0)<1500?'正在收音 · 说完后转写':'等待麦克风数据'):'麦克风已暂停'),h('svg',{viewBox:'0 0 288 56',role:'img','aria-label':live.listening?'真实麦克风音量波形':'麦克风已暂停，波形停止'},Array.from({length:48},(_,i)=>{const fresh=live.listening&&Date.now()-(state.waveform?.updatedAt||0)<1500,value=fresh?(state.waveform?.samples?.[i]||0):0,height=Math.max(1,Math.min(52,Math.sqrt(value)*170));return h('rect',{key:i,x:i*6,y:(56-height)/2,width:3,height,rx:1})}))),
-      showBackground&&h(BackgroundTranscript,{resident,disconnected:connectionError,liveListening:live.listening}),
+      showBackground&&h(BackgroundTranscript,{resident,disconnected:connectionError,liveListening:live.listening,cache:adapter.transcriptCache}),
       beforeVoice&&h(VoiceLobby,{state,disabled:busy||connectionError||!state,canStart:!voiceDisabled&&!testRunning&&state?.voice?.phase!=='starting',
         choose:personaId=>invoke({action:'persona-select',sessionId:state.sessionId,personaId}),
         start:()=>setupGaps.length?openSettings(setupGaps[0].section):invoke({action:'start'})}),

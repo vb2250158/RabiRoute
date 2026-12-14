@@ -26,6 +26,8 @@ Open a model in Model Services to view its usage. API calls observed from this r
 
 The Rabi PC **Voice Assistant** switch controls background microphone capture. Detected utterances are saved as transcripts. Turning the switch off ends that PC's capture and voice conversation. The first upgrade adopts the previous host streaming setting. The mobile assistant controls the phone's recorder and recording history independently.
 
+The PC keeps capturing and transcribing after you leave the page. It retries service interruptions using the selected computer and model. Returning within the same Web session immediately shows the last known status and recent transcripts while the page refreshes. The status distinguishes missing setup, an offline computer, a missing or unavailable model, a microphone failure and an unavailable service. Turning off the assistant stops capture and recovery.
+
 When Voice Assistant is on, the bottom-center control shows background transcription status. The pen moves while capture and transcription are available. Open the control to see the latest 12 completed background transcripts and tap it again to collapse. The history icon at the top opens the full records view.
 
 Choose a persona and select **Start voice**. The chat then shows the message field and Send button alongside voice controls. Ending voice returns to persona selection.

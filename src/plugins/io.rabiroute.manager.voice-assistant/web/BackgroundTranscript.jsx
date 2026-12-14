@@ -8,10 +8,26 @@ const labels={
   starting:'正在准备转写',
   active:'转写中',
   paused:'转写已暂停',
-  error:'转写暂不可用',
+  error:'ASR 服务异常，自动重试中',
+  disconnected:'助手连接中断，自动重连中',
+  unconfigured:'未配置后台 ASR',
+  offline:'转写电脑离线，等待重连',
+  missing:'所选 ASR 模型不存在',
+  unavailable:'所选 ASR 模型不可用',
+  capture:'麦克风启动失败，自动重试中',
 };
-export function BackgroundTranscript({resident,disconnected,liveListening}) {
-  const [snapshot,setSnapshot]=useState(null);
+const hints={
+  unconfigured:'请在设置中选择后台转写模型。',
+  offline:'电脑重新上线后会自动恢复。',
+  missing:'请在原电脑上恢复模型，或在设置中重新选择。',
+  unavailable:'请检查模型是否已安装、启用并允许使用。',
+  disconnected:'重新连接后会更新转写记录。',
+  capture:'请检查麦克风是否可用。',
+  error:'请检查语音服务和转写电脑的连接。',
+};
+export function BackgroundTranscript({resident,disconnected,liveListening,cache}) {
+  const [snapshot,setSnapshot]=useState(()=>cache?.snapshot??null);
+  useLayoutEffect(()=>{if(cache&&snapshot)cache.snapshot=snapshot},[cache,snapshot]);
   const sheet=useRef(null);
   const followsLatest=useRef(true);
   const rows=snapshot?.rows;
@@ -32,9 +48,9 @@ export function BackgroundTranscript({resident,disconnected,liveListening}) {
         if(current.signal.aborted)return;
         const outcome=status.events.find(item=>['microphone_started','transcription_succeeded','transcription_empty','transcription_failed'].includes(item.kind));
         const rows=status.history.filter(item=>item.assistantBackground&&item.text.trim()).slice(0,12);
-        const phase=!status.running||status.streamActive===false?'paused':
-          status.state==='error'||outcome?.kind==='transcription_failed'?'error':'active';
-        setSnapshot({phase,rows});
+        const phase=status.state==='error'||status.error||outcome?.kind==='transcription_failed'?'error':
+          !status.running?'capture':status.streamActive===false?'paused':'active';
+        setSnapshot({phase,rows:rows.map(({time,text})=>({time,text}))});
       } catch {
         if(!current.signal.aborted)setSnapshot(previous=>({phase:'error',rows:previous?.rows??[]}));
       } finally {
@@ -55,8 +71,9 @@ export function BackgroundTranscript({resident,disconnected,liveListening}) {
     };
   },[shouldRead]);
 
-  const phase=disconnected||resident.phase==='error'?'error':
-    resident.phase==='recording'?(snapshot?.phase==='error'?'error':liveListening?'paused':snapshot?.phase??'starting'):
+  const phase=disconnected?'disconnected':resident.issue&&Object.hasOwn(labels,resident.issue)?resident.issue:
+    resident.phase==='error'?'error':resident.phase==='recording'?
+      (liveListening?'paused':snapshot?.phase??'starting'):
     resident.phase==='starting'||resident.phase==='disabled'?'starting':'paused';
   const timeline=transcriptTimeline(rows??[],item=>item.time,undefined,document.documentElement.lang||'zh-CN');
   return h('details',{className:'va-background-transcript','data-phase':phase,onToggle:event=>{
@@ -79,6 +96,6 @@ export function BackgroundTranscript({resident,disconnected,liveListening}) {
       timeline.length?h('ol',null,timeline.map(({entry,divider},index)=>h('li',{key:entry.time+'-'+index},
         divider&&h('time',{dateTime:divider.dateTime},divider.label),
         h('span',null,entry.text)))):h('p',null,'暂无完成的转写'),
-      phase==='error'&&h('p',null,'请检查后台转写模型和连接。'),
+      hints[phase]&&h('p',null,hints[phase]),
       phase==='paused'&&liveListening&&h('p',null,'实时语音正在使用麦克风。')));
 }

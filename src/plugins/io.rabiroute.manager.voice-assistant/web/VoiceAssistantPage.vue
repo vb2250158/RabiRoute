@@ -82,7 +82,7 @@ watch(uploadOpen, open => {
   result.value = undefined;
   uploadError.value = "";
 });
-onMounted(()=>{if(container.value)dispose=mountAssistantPanel(container.value,{setModelPicker,resolveAvatarUrl:url=>managerAvatarUrl(url,managerResourceUrl,window.location.href)})});
+onMounted(()=>{if(container.value)dispose=mountAssistantPanel(container.value,{setModelPicker,scope:()=>managerResourceUrl('/api/voice-assistant/state'),resolveAvatarUrl:url=>managerAvatarUrl(url,managerResourceUrl,window.location.href)})});
 onBeforeUnmount(()=>{activeUpload?.abort();dispose?.()});
 </script>
 <template>

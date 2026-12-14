@@ -2,6 +2,9 @@
 export function createAssistantPanel(React: typeof import('react'), components: {
   Button?: import('react').ElementType; Input?: import('react').ElementType; Modal?: import('react').ElementType; HostSettings?: import('react').ElementType; settingsPresentation?:'modal'|'page'; BackgroundTranscript?: import('react').ElementType; VoiceLobby?: import('react').ElementType;
 }): import('react').ComponentType<{ hostSettingsProps?: Record<string, unknown>; adapter: {
+  /** Last successful read from this host and authenticated page session. */
+  initialState?: unknown;
+  transcriptCache?: { snapshot?: unknown };
   read(): Promise<any>;
   command(request: Record<string, unknown>): Promise<any>;
   /** Resolve host-owned images with the host's existing prefix and authentication. */

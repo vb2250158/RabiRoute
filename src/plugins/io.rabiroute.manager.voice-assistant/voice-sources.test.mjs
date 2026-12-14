@@ -204,3 +204,73 @@ for (const [asrSource,primaryFails,label] of [
     await owner?.dispose();await rm(stateRoot,{recursive:true,force:true});
   }
 });
+
+test('resident capture recovers the original selection without a page read and stops retrying when disabled',async t=>{
+  const stateRoot=await mkdtemp(join(tmpdir(),'rabi-assistant-background-'));
+  const calls=[];
+  let fail=true;
+  const owner=await createVoiceAssistantOwner({
+    identity:{applicationGenerationId:'app',managerInstanceId:'manager',activationId:'assistant'},
+    stateRoot,signal:new AbortController().signal,publish(){},
+    clientFactory:async()=>({operations:{async call(){return {ok:true,data:{roles:[]}}}},close:async()=>{}}),
+    speech:{
+      computeServers:async()=>{throw Error('RabiLink Relay is not configured.')},
+      speechControl:{models:async()=>[],personas:()=>[],microphoneStatus:async()=>({config:{streamingEnabled:false}})},
+      speechRuntimeControl:{async setAssistantResident(settings){
+        calls.push(settings);
+        if(settings.enabled&&fail)throw Error('engine disconnected');
+      }},
+    },
+    modelCatalog:async()=>[],
+  });
+  t.after(async()=>{await owner.dispose();await rm(stateRoot,{recursive:true,force:true})});
+  await owner.command({action:'host-settings',patch:{backgroundAsrDeviceId:'remote',backgroundAsrModel:'saved-asr'}});
+  await assert.rejects(owner.command({action:'settings',patch:{voiceEnabled:true}}),/engine disconnected/);
+  const first=calls.at(-1);
+  assert.equal(first.computeDeviceId,'remote');
+  assert.equal(first.model,'saved-asr');
+  fail=false;
+  const count=calls.length;
+  await delay(2300);
+  assert.equal(calls.length,count+1);
+  assert.deepEqual(calls.at(-1),first);
+  const recovered=(await owner.state()).hostSettings.residentTranscription;
+  assert.equal(recovered.phase,'recording');
+  assert.equal(recovered.issue,'missing');
+  await owner.command({action:'settings',patch:{voiceEnabled:false}});
+  fail=true;
+  await assert.rejects(owner.command({action:'settings',patch:{voiceEnabled:true}}),/engine disconnected/);
+  await owner.command({action:'settings',patch:{voiceEnabled:false}});
+  const stopped=calls.length;
+  await delay(2200);
+  assert.equal(calls.length,stopped);
+  assert.equal(calls.at(-1).enabled,false);
+});
+
+test('a delayed computer directory cannot block assistant state or spawn a discovery per refresh',{timeout:8000},async t=>{
+  const stateRoot=await mkdtemp(join(tmpdir(),'rabi-assistant-background-'));
+  const calls=[];
+  let finish,reads=0;
+  const directory=new Promise(resolve=>{finish=resolve});
+  const owner=await createVoiceAssistantOwner({
+    identity:{applicationGenerationId:'app',managerInstanceId:'manager',activationId:'assistant'},
+    stateRoot,signal:new AbortController().signal,publish(){},
+    clientFactory:async()=>({operations:{async call(){return {ok:true,data:{roles:[]}}}},close:async()=>{}}),
+    speech:{
+      computeServers:async()=>{reads++;return directory},
+      speechControl:{models:async()=>[],personas:()=>[],microphoneStatus:async()=>({config:{streamingEnabled:false}})},
+      speechRuntimeControl:{async setAssistantResident(settings){calls.push(settings)}},
+    },
+    modelCatalog:async()=>[],
+  });
+  t.after(async()=>{await owner.dispose();await rm(stateRoot,{recursive:true,force:true})});
+  const one=await owner.state();
+  assert.deepEqual(one.hostSettings.modelComputers,[]);
+  const two=await owner.state('mobile');
+  assert.equal(two.settings.voiceEnabled,true);
+  assert.equal(reads,1);
+  finish({peers:[{deviceId:'fixture',online:true}]});
+  await delay(0);
+  assert.equal((await owner.state()).hostSettings.modelComputers[0].deviceId,'fixture');
+  assert.equal(reads,1);
+});

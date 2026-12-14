@@ -327,19 +327,69 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
   const residentOwner=identity.activationId||identity.managerInstanceId;
   const compute=(deviceId,operation)=>speech.invokeOnComputeTarget?.(deviceId||'',operation) ?? operation();
   let residentFlight=Promise.resolve(), residentState={phase:'disabled'};
-  let residentMigration;
+  let residentMigration,residentTimer,residentRevision=0,residentFailures=0,modelCheck=0;
+  const residentCurrent=revision=>revision===residentRevision&&!closed&&!signal.aborted;
+  function scheduleResident(revision,operation,failed){
+    if(!residentCurrent(revision))return;
+    clearTimeout(residentTimer);
+    residentFailures=failed?Math.min(residentFailures+1,5):0;
+    residentTimer=setTimeout(()=>{
+      residentTimer=undefined;
+      if(residentCurrent(revision))void operation().catch(()=>{ /* The owner schedules its next attempt. */ });
+    },failed?1000*2**residentFailures:20000);
+    residentTimer.unref?.();
+  }
 
-  function applyResidentCapture(enabled, bound=profile) {
-    if (!supportsResidentCapture() || readOnly()) return Promise.resolve();
+  // The background model can be on a different computer from live recognition.
+  async function checkResidentModel(settings,explicit,revision){
+    const check=++modelCheck;
+    let issue;
+    try{
+      const models=await compute(settings.computeDeviceId,()=>speech.speechControl.models(assertCurrent));
+      const model=models.find(item=>item.capability==='asr'&&item.id===settings.model);
+      if(!model)issue=explicit?'missing':'unconfigured';
+      else if(!model.enabled||!model.available)issue='unavailable';
+    }catch{
+      issue='error';
+      if(settings.computeDeviceId){
+        try{
+          const peers=(await speech.computeServers?.())?.peers;
+          if(peers?.some(row=>row.deviceId===settings.computeDeviceId&&row.online===false))issue='offline';
+        }catch{ /* The directory may itself be unavailable. */ }
+      }
+    }
+    if(check===modelCheck&&residentCurrent(revision)&&residentState.phase==='recording')
+      residentState={phase:'recording',...(issue?{issue}:{})};
+  }
+
+  function applyResidentCapture(enabled,bound=profile,revision=++residentRevision){
+    clearTimeout(residentTimer);
+    if(readOnly()||!residentCurrent(revision))return Promise.resolve();
     const settings={enabled,ownerId:residentOwner,model:backgroundAsrModel(bound.backgroundAsrModel),computeDeviceId:bound.backgroundAsrDeviceId||''};
+    const retry=()=>applyResidentCapture(enabled,bound,revision);
     const result=residentFlight.then(async()=>{
-      assertWritable();
-      residentState={phase:enabled?'starting':'stopping'};
-      try {
+      if(!residentCurrent(revision))return;
+      try{
+        assertWritable();
+        if(!supportsResidentCapture())return;
+        // configure_assistant is idempotent for the same model and PC. It restores
+        // the existing selection after an engine restart without opening a page.
+        if(!enabled||residentState.phase==='disabled')residentState={phase:enabled?'starting':'stopping'};
         await speech.speechRuntimeControl.setAssistantResident(settings,signal,assertWritable);
-        residentState={phase:enabled?'recording':'disabled'};
-      } catch(error) {
-        residentState={phase:'error',message:error.message||'ASSISTANT_BACKGROUND_CAPTURE_FAILED'};
+        if(!residentCurrent(revision))return;
+        if(!enabled||residentState.phase!=='recording')residentState={phase:enabled?'recording':'disabled'};
+        residentFailures=0;
+        if(enabled){
+          scheduleResident(revision,retry,false);
+          void checkResidentModel(settings,Boolean(bound.backgroundAsrModel),revision);
+          if(wakePublished)armWake();
+        }
+      }catch(error){
+        if(residentCurrent(revision)){
+          residentState={phase:'error',issue:/microphone|麦克风|audio device/i.test(error.message)?'capture':'error',
+            message:error.message||'ASSISTANT_BACKGROUND_CAPTURE_FAILED'};
+          scheduleResident(revision,retry,true);
+        }
         throw error;
       }
     });
@@ -347,14 +397,37 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
     return result;
   }
 
+  async function restoreResident(revision){
+    try{
+      await speech.whenReady?.();
+      if(!residentCurrent(revision))return;
+      assertCurrent();
+      if(supportsResidentCapture()&&!readOnly()){
+        await prepareResidentPreference();
+        const settings=await connectionSettings();
+        if(!residentCurrent(revision))return;
+        wakePublished=true;
+        await applyResidentCapture(settings.read().voiceEnabled,profile,revision);
+      }
+      if(!residentCurrent(revision))return;
+      wakePublished=true;
+      armWake();
+    }catch(error){
+      if(!residentCurrent(revision))return;
+      if(!residentTimer){
+        residentState={phase:'error',issue:'error',message:error.message};
+        scheduleResident(revision,()=>restoreResident(revision),true);
+      }
+    }
+  }
+
   async function migrateResidentPreference(settings) {
     if(!supportsResidentCapture()||readOnly()||settings.read().hostResidentVoiceConfigured)return;
     let enabled=false;
     if(settings.read().voiceEnabled){
-      try{
-        await speech.speechRuntimeControl.ensureReady?.(assertWritable);
-        enabled=(await speech.speechControl.microphoneStatus(assertWritable)).config.streamingEnabled===true;
-      }catch(error){if(signal.aborted)throw error;}
+      // An unreachable engine gives no evidence that the user turned capture off.
+      await speech.speechRuntimeControl.ensureReady?.(assertWritable);
+      enabled=(await speech.speechControl.microphoneStatus(assertWritable)).config.streamingEnabled===true;
     }
     assertWritable();
     await settings.save({voiceEnabled:enabled,hostResidentVoiceConfigured:true});
@@ -391,6 +464,32 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       throw Object.assign(Error(operation.includes('personas.resources.reference')?'ASSISTANT_PERSONA_READ_FAILED':'ASSISTANT_HOST_OPERATION_FAILED'),{details:lastHostError});
     }
   };
+  // The lobby needs the last directory, not a fresh cross-computer discovery for every frame.
+  // A pending directory read is shared. Only display data uses this cache. Commands validate afresh.
+  function directoryPreview(load){
+    let pending,latest,refreshAfter=0;
+    return async()=>{
+      if(!pending&&Date.now()>=refreshAfter){
+        pending=Promise.resolve().then(load).then(rows=>{
+          assertCurrent();
+          latest=rows;
+        }).catch(()=>{ latest=[]; }).finally(()=>{
+          pending=undefined;
+          refreshAfter=Date.now()+5000;
+        });
+      }
+      if(latest===undefined&&pending){
+        let timer;
+        try{
+          await Promise.race([pending,new Promise(resolve=>{timer=setTimeout(resolve,200);})]);
+        }finally{clearTimeout(timer);}
+      }
+      assertCurrent();
+      return latest??[];
+    };
+  }
+  const peoplePreview=directoryPreview(personas);
+  const computersPreview=directoryPreview(async()=>(await speech.computeServers?.())?.peers??[]);
   async function personas(){
     const rows=[],seen=new Set();let cursor;
     do{const result=await call('manager.roles.list',{query:{...(cursor?{cursor}:{}),limit:200}});rows.push(...(Array.isArray(result)?result:result.roles||result.personas||[]));cursor=result.nextCursor;if(cursor&&seen.has(cursor))throw Error('ASSISTANT_PERSONA_CATALOG_INVALID');seen.add(cursor)}while(cursor);
@@ -496,7 +595,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       const settings=await connectionSettings();
       const bound=structuredClone(profile),epoch=profileRevision;
       const role=bound.personaId?await call('manager.personas.resources.reference.read',{pathParams:{roleId:bound.personaId}}):undefined;
-      const personaLabel=(await personas()).find(item=>item.id===bound.personaId)?.label||bound.personaId;
+      const personaLabel=(await peoplePreview()).find(item=>item.id===bound.personaId)?.label||bound.personaId;
       const service=async deviceId=>{
         let models=[],modelsError,status;
         try{models=await compute(deviceId,()=>speech.speechControl.models())}catch{modelsError='HOST_SPEECH_UNAVAILABLE'}
@@ -548,7 +647,11 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
         return {ttsProvider:'compatible',ttsModel:model||'',ttsVoice:persona?.voiceReady?bound.personaId:'',ttsSpeed:persona?.speed||1};
       };
       const ownDirectory=join(directory,'sessions',hash(bound.personaId||'default'));
-      await prepareResidentPreference();
+      // Keep settings and history readable when the first migration needs a service retry.
+      await prepareResidentPreference().catch(error=>{
+        assertCurrent();
+        residentState={phase:'error',issue:'error',message:error.message};
+      });
       if(!settings.read().llmModel&&!bound.llmServiceId&&!settings.modelServices.getSaved(defaultModelServiceId('llm'),'llm')){
         const available=await modelCatalog({kind:'llm',provider:'workbuddy-cli',endpoint:'codebuddy://cn',workbuddyCli:hostOptions.workbuddyCli}).catch(()=>[]);
         const selected=available.find(item=>item.id===hostOptions.llmModel)||available.find(item=>item.isDefault);
@@ -1037,36 +1140,28 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
     },
     videoModelService:createVideoModelService(connectionSettings,assertCurrent),
     startWake(){
-      void Promise.resolve(speech.whenReady?.()).then(async()=>{
-        assertCurrent();
-        if(supportsResidentCapture()&&!readOnly()){
-          await prepareResidentPreference();
-          const settings=await connectionSettings();
-          await applyResidentCapture(settings.read().voiceEnabled);
-        }
-        wakePublished=true;
-        armWake();
-      }).catch(error=>{if(!closed)residentState={phase:'error',message:error.message}});
+      clearTimeout(residentTimer);
+      residentTimer=undefined;
+      void restoreResident(++residentRevision);
     },
     async state(view){
       const readState=async revision=>{
         const current=await open(),state=await current.state();
         armWake();
-        const [people,mobileWake]=await Promise.all([personas(),current.mobileWakeSettings()]);
+        const [people,mobileWake,modelComputers]=await Promise.all([
+          peoplePreview(),current.mobileWakeSettings(),computersPreview()
+        ]);
         assertCurrent();
         if(runtime!==current||revision!==profileRevision)throw Error('ASSISTANT_CONTEXT_CHANGED');
         if (view === 'mobile') {
           const {asrDictionary, ...settings} = state.settings;
           state.settings = {...settings,voiceEnabled:true};
         }
-        let modelComputers=[];
-        try { modelComputers=(await speech.computeServers?.())?.peers??[]; }
-        catch { /* Local models remain selectable while the remote directory is unavailable. */ }
         assertCurrent();
         const sources=current.hostSources;
       const modelSelections=view==='mobile'?undefined:await chosenModelOptions(sources,await connectionSettings());
         if(runtime!==current||revision!==profileRevision)throw Error('ASSISTANT_CONTEXT_CHANGED');
-        return {...state,hostSettings:{...sources,wake:wakeSnapshot(),lastError:lastHostError,personas:people,
+        return {...state,hostSettings:{...sources,personaLabel:people.find(item=>item.id===sources.personaId)?.label||sources.personaLabel,wake:wakeSnapshot(),lastError:lastHostError,personas:people,
           ...(modelSelections?{modelSelections}:{}),
           ...(supportsResidentCapture()&&view!=='mobile'?{residentTranscription:residentState}:{}),modelComputers,
           mobileAudio:{recognition:current.streamingAsr()?'streaming':'utterance',sampleRate:mobileAsrSampleRate,...mobileWake}},
@@ -1479,7 +1574,8 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
     async recover(requestId,text){assertWritable();const current=await open();assertWritable();return current.conversation.acceptedRequest(requestId,text)},
     async dispose(){
       if(closed)return;
-      closed=true;profileRevision++;
+      closed=true;profileRevision++;residentRevision++;
+      clearTimeout(residentTimer);
       await opening?.catch(()=>{});
       const retirement=retireWake();
       await stopMobileAsr();await runtime?.dispose();await retirement;await residentFlight;

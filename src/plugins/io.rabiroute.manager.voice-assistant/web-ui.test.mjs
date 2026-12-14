@@ -2,8 +2,19 @@ import test from 'node:test';import assert from 'node:assert/strict';
 import {mkdtemp,rm} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join} from 'node:path';import {pathToFileURL,fileURLToPath} from 'node:url';import {build} from 'esbuild';
 test('real React first frame and host settings render without requiring loaded state or a local persona voice',async()=>{
  const directory=await mkdtemp(join(tmpdir(),'rabi-assistant-ui-')),output=join(directory,'ui.mjs');
- try{await build({stdin:{contents:`import React from 'react';import {renderToStaticMarkup} from 'react-dom/server';import {Panel,HostSettings,SettingsPage} from ${JSON.stringify(fileURLToPath(new URL('./web/assistant-app.jsx',import.meta.url)))};export const renderClosed=()=>renderToStaticMarkup(React.createElement(SettingsPage,{open:false},'CLOSEDSETTINGS'));export const renderHost=props=>renderToStaticMarkup(React.createElement(HostSettings,props));export const renderInitial=()=>renderToStaticMarkup(React.createElement(Panel,{adapter:{read:async()=>null,command:async()=>{},subscribeConversation:()=>()=>{}}}));`,resolveDir:process.cwd(),loader:'jsx'},bundle:true,platform:'node',format:'esm',outfile:output,banner:{js:"import {createRequire} from 'node:module';const require=createRequire(import.meta.url);"}});
+ try{await build({stdin:{contents:`import React from 'react';import {renderToStaticMarkup} from 'react-dom/server';import {Panel,HostSettings,SettingsPage} from ${JSON.stringify(fileURLToPath(new URL('./web/assistant-app.jsx',import.meta.url)))};export const renderClosed=()=>renderToStaticMarkup(React.createElement(SettingsPage,{open:false},'CLOSEDSETTINGS'));export const renderHost=props=>renderToStaticMarkup(React.createElement(HostSettings,props));export const renderInitial=(initialState,transcriptCache)=>renderToStaticMarkup(React.createElement(Panel,{adapter:{initialState,transcriptCache,read:async()=>null,command:async()=>{},subscribeConversation:()=>()=>{}}}));`,resolveDir:process.cwd(),loader:'jsx'},define:{'document.documentElement.lang':'"zh-CN"'},bundle:true,platform:'node',format:'esm',outfile:output,banner:{js:"import {createRequire} from 'node:module';const require=createRequire(import.meta.url);"}});
   const ui=await import(pathToFileURL(output));assert.equal(ui.renderClosed(),'');assert.equal(ui.renderHost({state:null}),'');assert.equal(ui.renderHost({state:{}}),'');assert.match(ui.renderInitial(),/正在连接/);
+  const enabled={settings:{voiceEnabled:true},pet:{available:false},voice:{phase:'stopped'},hostSettings:{residentTranscription:{phase:'recording'}}};
+  const cache={snapshot:{phase:'active',rows:[{time:1234,text:'上次完成的转写'}]}};
+  const restored=ui.renderInitial(enabled,cache);
+  assert.doesNotMatch(restored,/正在连接|正在准备转写/);
+  assert.match(restored,/上次完成的转写/);
+  for(const [issue,label] of Object.entries({unconfigured:'未配置后台 ASR',offline:'转写电脑离线',missing:'所选 ASR 模型不存在',error:'ASR 服务异常'})){
+    enabled.hostSettings.residentTranscription.issue=issue;
+    const view=ui.renderInitial(enabled,cache);
+    assert.ok(view.includes(label));
+    assert.match(view,/上次完成的转写/);
+  }
   const base={hostSettings:{personaId:'B',personas:[{id:'B',label:'无本机声线人格'}],asrSource:'host',ttsSource:'host',models:[],voiceReady:false},context:{busy:false}};
   assert.match(ui.renderHost({state:base,settingsTab:'conversation'}),/无本机声线人格/);
   assert.match(ui.renderHost({state:base,settingsTab:'speech',speechKind:'asr'}),/请选择可用模型/);

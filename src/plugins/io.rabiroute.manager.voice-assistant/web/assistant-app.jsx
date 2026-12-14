@@ -81,17 +81,29 @@ export function VoiceLobby({state,disabled,canStart,choose,start}){
       state?.voice?.phase==='starting'?'正在连接语音':'开始语音'));
 }
 export const Panel=createAssistantPanel(React,{Modal:SettingsPage,HostSettings,BackgroundTranscript,VoiceLobby,settingsPresentation:'page'});
-export function mountAssistantPanel(element,{fetcher=fetch,resolveAvatarUrl,setModelPicker}={}){
+// One in-memory preview per authenticated WebGUI target. Never put transcripts in browser storage.
+let preview;
+export function mountAssistantPanel(element,{fetcher=fetch,resolveAvatarUrl,setModelPicker,scope}={}){
+  const target=scope?.();
+  if(!target||preview?.target!==target)preview={target};
+  const cache=preview;
+  let mounted=true,readRevision=0;
   const request=async(path,body)=>{const response=await fetcher(path,{method:body?'POST':'GET',headers:body?{'content-type':'application/json'}:{},...(body?{body:JSON.stringify(body)}:{})});let value;try{value=await response.json()}catch{throw Error('ASSISTANT_PLUGIN_UNAVAILABLE')}if(!response.ok||value.code!==0)throw Error(value.message||'ASSISTANT_PLUGIN_UNAVAILABLE');return value.data};
   const assistant=(action,body)=>request('/api/voice-assistant/'+action,body);
   const modelOptions=(kind,group)=>request('/api/model-services/models?'+new URLSearchParams({kind,group}));
-  const adapter={read:async()=>{
+  const adapter={initialState:cache.state,transcriptCache:cache,read:async()=>{
+    const revision=++readRevision;
     const state=await assistant('state'),id=state.hostSettings?.personaId;
     // The selected persona's existing public resource endpoint also serves the message-history page.
-    return id?{...state,participants:{...state.participants,assistant:{name:state.hostSettings.personaLabel||state.settings.assistantName,avatarUrl:'/api/roles/'+encodeURIComponent(id)+'/avatar'}}}:state;
+    const next=id?{...state,participants:{...state.participants,assistant:{name:state.hostSettings.personaLabel||state.settings.assistantName,avatarUrl:'/api/roles/'+encodeURIComponent(id)+'/avatar'}}}:state;
+    if(mounted&&revision===readRevision&&target===scope?.()){
+      if(cache.state?.sessionId!==next.sessionId||!next.settings?.voiceEnabled)delete cache.snapshot;
+      cache.state=next;
+    }
+    return next;
   },command:({action,...body})=>action==='model-service-select'
     ? request('/api/model-services/assistant-selection',body)
     : assistant('command',{action,...body}),resolveAvatarUrl,subscribeConversation(_id,listener,onError){let closed=false,timer;const poll=async()=>{try{const data=await assistant('messages');if(!closed)listener(data)}catch(error){if(!closed)onError(error)}finally{if(!closed)timer=setTimeout(poll,350)}};void poll();return()=>{closed=true;clearTimeout(timer)}}};
   const root=createRoot(element);root.render(h(React.Fragment,null,h('style',null,'.rabi-host-setting{display:flex;flex-direction:column;gap:8px;margin-bottom:16px}.rabi-host-setting select{min-height:42px;border:1px solid #527080;border-radius:8px;padding:8px}.rabi-setting-with-help{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px}.rabi-toggle-with-help,.rabi-toggle-with-help label{display:flex;align-items:center;gap:8px}.rabi-toggle-with-help{margin-bottom:16px}.rabi-assistant-settings .rabi-setting-help{cursor:pointer;padding:0;min-height:28px;width:28px;height:28px}.rabi-assistant-settings{width:100%}.rabi-settings-heading{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}'),h(Panel,{adapter,hostSettingsProps:{setModelPicker,modelOptions}})));
-  return()=>root.unmount();
+  return()=>{mounted=false;root.unmount()};
 }
