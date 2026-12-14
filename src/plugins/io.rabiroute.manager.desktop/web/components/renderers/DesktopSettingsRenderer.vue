@@ -96,15 +96,28 @@ const overlayEnabled = ref(true);
 const overlayBusy = ref(false);
 const overlayError = ref("");
 
-async function overlayPreference(enabled?: boolean) {
+const retentionSeconds = ref(180);
+const retentionDraft = ref("180");
+const retentionInvalid = computed(() => !/^\d+$/.test(retentionDraft.value) || !Number.isSafeInteger(Number(retentionDraft.value)));
+
+function commitRetention() {
+  if (overlayBusy.value || retentionInvalid.value) return;
+  const value = Number(retentionDraft.value);
+  if (value === retentionSeconds.value) retentionDraft.value = String(value);
+  else void overlayPreference(overlayEnabled.value, value);
+}
+
+async function overlayPreference(enabled?: boolean, completedRetentionSeconds?: number) {
   overlayBusy.value = true;
   try {
     const response = await fetch("/api/desktop/agent-overlay", enabled === undefined ? {} : {
-      method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled })
+      method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled, completedRetentionSeconds })
     });
     const result = await response.json();
     if (!response.ok || typeof result.data?.enabled !== "boolean") throw new Error(result.message || response.statusText);
     overlayEnabled.value = result.data.enabled;
+    retentionSeconds.value = result.data.completedRetentionSeconds ?? 180;
+    retentionDraft.value = String(retentionSeconds.value);
     overlayError.value = "";
   } catch (cause) {
     overlayError.value = userFacingError(cause);
@@ -397,6 +410,16 @@ onBeforeUnmount(() => {
       </div>
       <v-switch :model-value="overlayEnabled" aria-label="Agent 置顶悬浮窗" color="success" inset hide-details
         :loading="overlayBusy" :disabled="overlayBusy" @update:model-value="overlayPreference($event === true)" />
+    </div>
+    <div class="section-title-row compact-row mb-3">
+      <div>
+        <div class="section-title small-title"><v-icon icon="mdi-timer-outline" size="small" /> 完成后保留时间</div>
+        <div class="section-note">默认 180 秒（3 分钟）。设为 0 时，已完成的任务会一直保留，直到手动清除。</div>
+      </div>
+      <v-text-field v-model="retentionDraft" type="text" inputmode="numeric" aria-label="完成后保留时间"
+        :suffix="translateText('秒')" density="compact" variant="outlined" hide-details="auto" width="144" class="flex-grow-0 flex-shrink-0"
+        :disabled="overlayBusy" :error-messages="retentionInvalid ? translateText('请输入非负整数') : ''"
+        @blur="commitRetention" @keydown.enter.prevent="commitRetention" @keydown.esc.prevent="retentionDraft = String(retentionSeconds)" />
     </div>
     <v-alert v-if="overlayError" type="error" density="compact">{{ overlayError }}
       <v-btn variant="text" @click="overlayPreference()">重试</v-btn>

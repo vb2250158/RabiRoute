@@ -5,8 +5,8 @@ import math
 from html import escape
 import time
 
-from PySide6.QtCore import QPoint, QRect, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt, QTimer
+from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QToolTip, QWidget
 
 from .agent_activity import Activity
@@ -34,6 +34,27 @@ def text(p, rect, value, color, size=13, bold=False, center=False):
                p.fontMetrics().elidedText(value, Qt.ElideRight, rect.width()))
 
 
+def overlay_mark(provider, foreground, scale):
+    # Some bundled application icons include their own white tile. Extract
+    # the ink once per palette and DPI, without changing the shared artwork.
+    side = {"codex": 26, "dsh": 30, "antigravity": 32}.get(provider, 24)
+    mark = agent_icon(provider).pixmap(QSize(side, side), scale)
+    if mark.isNull() or provider not in ("codex", "dsh", "antigravity"):
+        return mark
+    image = mark.toImage()
+    for y in range(image.height()):
+        for x in range(image.width()):
+            pixel = image.pixelColor(x, y)
+            if provider == "antigravity":
+                coverage = min(1., pixel.saturationF() * 2.2)
+                pixel.setAlphaF(pixel.alphaF() * coverage)
+            else:
+                coverage = max(0., min(1., (242 - pixel.lightness()) / 180))
+                pixel = tint(foreground, pixel.alphaF() * coverage)
+            image.setPixelColor(x, y, pixel)
+    return QPixmap.fromImage(image)
+
+
 def check(p, x, y, color, phase=1.):
     p.save()
     p.translate(x, y)
@@ -57,7 +78,7 @@ def status(p, x, y, state, accent, muted, now, progress=1.):
         p.setPen(stroke(tint(accent, .19), 2))
         p.drawEllipse(QRectF(-8, -8, 16, 16))
         p.setPen(stroke(accent, 2))
-        p.drawArc(QRectF(-8, -8, 16, 16), int(-now * 210 * 16), 165 * 16)
+        p.drawArc(QRectF(-8, -8, 16, 16), -int((now * 210 % 360) * 16), 165 * 16)
     elif state == "done":
         if progress < 1:
             radius = 9 + 10 * (1 - (1 - progress) ** 3)
@@ -106,6 +127,14 @@ class AgentOverlay(QWidget):
         self.manager = manager
         self.disabled_path = directory / "agent-overlay.disabled"
         self.activity = Activity(directory / "agent-overlay.json")
+        self.retention_path = directory / "agent-overlay-retention-seconds"
+        self.retention_stamp = None
+        self.retention = 180
+        self.removing = set()
+        self.expiry = QTimer(self)
+        self.expiry.setSingleShot(True)
+        self.expiry.setTimerType(Qt.PreciseTimer)
+        self.expiry.timeout.connect(self.expire_done)
         self.icons = {}
         self.expanded = False
         self.stopped = False
@@ -127,9 +156,53 @@ class AgentOverlay(QWidget):
         self.clock = QTimer(self)
         self.clock.timeout.connect(self.update)
         self.poll = QTimer(self)
-        self.poll.timeout.connect(self.tick)
+        self.poll.timeout.connect(self.read_preferences)
         self.poll.start(1000)
+        self.read_preferences()
+
+    def read_preferences(self):
+        if self.stopped:
+            return
+        try:
+            stamp = self.retention_path.stat().st_mtime_ns if self.retention_path.exists() else 0
+            if self.retention_stamp != stamp:
+                value = int(self.retention_path.read_text(encoding="utf-8")) if stamp else 180
+                if 0 <= value <= 2**53 - 1:
+                    self.retention_stamp = stamp
+                    self.retention = value
+                    self.expire_done()
+        except (OSError, ValueError):
+            pass  # Keep the current preference while a replacement is in progress.
         self.tick()
+
+    def schedule_expiry(self):
+        self.expiry.stop()
+        if self.retention:
+            first = min((r.completed_at for r in self.activity.rows.values()
+                         if r.state == "done" and r.completed_at is not None), default=None)
+            if first is not None:
+                delay = first + self.retention - time.time()
+                self.expiry.start(max(1, min(86_400_000, math.ceil(delay * 1000))))
+
+    def expire_done(self):
+        if not self.stopped:
+            self.remove_done(self.retention)
+
+    def remove_done(self, seconds=None):
+        removed = self.activity.clear_done(seconds)
+        self.schedule_expiry()
+        if not removed:
+            return
+        self.flash.difference_update(removed)
+        if self.expanded and self.isVisible() and not self.closing:
+            self.removing.update(removed)
+            if not self.erasing:
+                self.erasing = time.monotonic()
+                self.motion()
+                QToolTip.hideText()
+                QTimer.singleShot(210, self.finish_erase)
+        else:
+            self.arrange()
 
     def invalidate(self):
         self.dirty = True
@@ -169,6 +242,7 @@ class AgentOverlay(QWidget):
         if finished:
             self.flash.update(finished)
             self.started = time.monotonic()
+        self.schedule_expiry()
         if not self.erasing:
             self.arrange()
 
@@ -176,6 +250,7 @@ class AgentOverlay(QWidget):
         self.stopped = True
         self.clock.stop()
         self.poll.stop()
+        self.expiry.stop()
         self.wake.stop()
         self.close()
 
@@ -227,6 +302,7 @@ class AgentOverlay(QWidget):
         if self.stopped:
             return
         self.erasing = 0.
+        self.removing.clear()
         self.arrange()
 
     def finish_collapse(self):
@@ -292,12 +368,7 @@ class AgentOverlay(QWidget):
             return
         elif self.expanded and self.erase.contains(point):
             if self.done:
-                self.erasing = time.monotonic()
-                self.activity.clear_done()
-                self.flash.clear()
-                self.motion()
-                QToolTip.hideText()
-                QTimer.singleShot(210, self.finish_erase)
+                self.remove_done()
                 return
         elif not self.expanded or point.y() < 53:
             self.focus = None
@@ -417,7 +488,7 @@ class AgentOverlay(QWidget):
         for i, row in enumerate(self.layout_rows[self.scroll:self.scroll + self.visible_rows]):
             enter = max(0., min(1., (now-self.opened-i*.026)/.27))
             reveal = (1 - (1-enter)**3) * (1-closing**2)
-            erase = min(1., (now-self.erasing)/.2) if self.erasing and row.state == "done" else 0.
+            erase = min(1., (now-self.erasing)/.2) if self.erasing and row.key in self.removing else 0.
             p.save()
             p.setOpacity(max(0., reveal * (1-erase**2)))
             p.translate(18 * erase**2, -10 * (1-reveal))
@@ -469,16 +540,17 @@ class AgentOverlay(QWidget):
         if focus:
             p.setPen(stroke(tint(accent, focus), 2.5))
             p.drawLine(11, y+25-int(8*focus), 11, y+25+int(8*focus))
-        if row.provider not in self.icons:
-            self.icons[row.provider] = agent_icon(row.provider)
-        icon = self.icons[row.provider]
-        p.setPen(Qt.NoPen)
-        p.setBrush(tint(self.palette().brightText().color(), .79))
-        p.drawRoundedRect(QRectF(21, y+11, 28, 28), 14, 14)
-        if icon.isNull():
-            text(p, QRect(21, y+10, 32, 32), row.label[:1], link, 14, True, True)
+        # Draw the mark directly on the row. Cache the themed monochrome glyph
+        # at screen resolution, leaving full-colour provider artwork intact.
+        key = (row.provider, fg.rgba(), self.devicePixelRatioF())
+        if key not in self.icons:
+            self.icons[key] = overlay_mark(row.provider, fg, self.devicePixelRatioF())
+        mark = self.icons[key]
+        if mark.isNull():
+            text(p, QRect(21, y+11, 28, 28), row.label[:1], link, 15, True, True)
         else:
-            icon.paint(p, QRect(25, y+15, 20, 20))
+            size = mark.deviceIndependentSize()
+            p.drawPixmap(round(35 - size.width()/2), round(y+25 - size.height()/2), mark)
         explain = box.contains(self.hover) and self.hover.x() >= self.width()-62
         if explain:
             text(p, QRect(239, y+12, 59, 26), STATUS[row.state][0], link, 12, True, True)

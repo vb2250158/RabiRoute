@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 import unittest
@@ -57,6 +58,69 @@ class TestActivity(unittest.TestCase):
             self.assertEqual(len(a.pending()), 3)
             a.clear_done()
             self.assertEqual(len(Activity(f).rows), 3)
+
+    def test_retention_across_restart_and_new_turn(self):
+        with tempfile.TemporaryDirectory() as root, patch("rabiroute_tray.agent_activity.time.time") as now:
+            f = Path(root) / "activity.json"
+            now.return_value = 1000.
+            first = Activity(f)
+            first.apply((sample(), False))
+            now.return_value = 1090.
+            first.apply((sample(), False))
+            later = replace(sample()["a", "2"], state="done")
+            first.apply(({later.key: later}, False))
+            resumed = Activity(f)
+            now.return_value = 1179.
+            self.assertFalse(resumed.clear_done(180))
+            now.return_value = 1180.
+            self.assertFalse(resumed.clear_done(0))
+            self.assertEqual(resumed.clear_done(180), {("c", "3")})
+            self.assertEqual(len(Activity(f).rows), 3)
+            resumed.apply(({later.key: replace(later, state="running")}, False))
+            now.return_value = 1300.
+            self.assertFalse(resumed.clear_done(180))
+            resumed.apply(({later.key: later}, False))
+            self.assertEqual(resumed.rows[later.key].completed_at, 1300.)
+            self.assertEqual(resumed.clear_done(), {later.key})
+            self.assertEqual({r.state for r in resumed.rows.values()}, {"waiting", "running"})
+
+    def test_legacy_done_rows_get_one_interval(self):
+        with tempfile.TemporaryDirectory() as root, patch("rabiroute_tray.agent_activity.time.time") as now:
+            f = Path(root) / "activity.json"
+            f.write_text(json.dumps({"rows": [dict(source="pc", thread="1", device="pc", provider="codex",
+                                                   label="Codex", title="Test", state="done")]}), encoding="utf-8")
+            now.return_value = 1000.
+            self.assertFalse(Activity(f).clear_done(180))
+            now.return_value = 1180.
+            self.assertEqual(Activity(f).clear_done(180), {("pc", "1")})
+
+    def test_live_retention_and_animation(self):
+        app = QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as root, patch("rabiroute_tray.agent_overlay.start_qt_task"):
+            view = AgentOverlay(Path(root), None)
+            self.addCleanup(view.stop)
+            view.received(None, (sample(), False))
+            self.assertEqual(view.retention, 180)
+            self.assertTrue(view.expiry.isActive())
+            view.retention_path.write_text("0", encoding="utf-8")
+            view.read_preferences()
+            self.assertFalse(view.expiry.isActive())
+            QTest.mouseClick(view, Qt.LeftButton, pos=QPoint(30, 24))
+            QTest.qWait(1050)
+            self.assertEqual(view.done, 1)
+            recent = replace(sample()["a", "2"], state="done")
+            view.received(None, ({recent.key: recent}, False))
+            view.retention_path.write_text("1", encoding="utf-8")
+            view.read_preferences()
+            self.assertEqual(view.removing, {("c", "3")})
+            QTest.qWait(260)
+            self.assertEqual(view.done, 1)
+            self.assertIn(recent.key, view.activity.rows)
+            QTest.qWait(1050)
+            self.assertEqual((view.done, view.running), (0, 1))
+            self.assertEqual(len(Activity(view.activity.file).pending()), 2)
+            self.assertFalse(view.expiry.isActive())
+            view.stop()
 
     def test_window(self):
         app = QApplication.instance() or QApplication([])

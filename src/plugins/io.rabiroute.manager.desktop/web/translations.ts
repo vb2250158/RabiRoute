@@ -1,6 +1,10 @@
 export const pluginTranslations = {
   "en": {
     "Agent 置顶悬浮窗": "Always-on-top Agent window",
+    "完成后保留时间": "Keep completed tasks for",
+    "默认 180 秒（3 分钟）。设为 0 时，已完成的任务会一直保留，直到手动清除。": "The default is 180 seconds (3 minutes). Enter 0 to keep completed tasks until you clear them.",
+    "秒": "sec",
+    "请输入非负整数": "Enter a whole number of 0 or more",
     "显示各设备正在运行的会话。点击橡皮擦清除已完成的显示记录。": "See running sessions across devices. Use the eraser to dismiss completed entries.",
     "RabiRoute 桌面功能": "RabiRoute Desktop features",
     "界面主题": "Interface theme",
@@ -27,6 +31,10 @@ export const pluginTranslations = {
   },
   "ja": {
     "Agent 置顶悬浮窗": "Agent を常に最前面に表示",
+    "完成后保留时间": "完了後の表示時間",
+    "默认 180 秒（3 分钟）。设为 0 时，已完成的任务会一直保留，直到手动清除。": "初期値は180秒（3分）です。0にすると手動で消すまで完了したタスクを表示します。",
+    "秒": "秒",
+    "请输入非负整数": "0以上の整数を入力してください",
     "显示各设备正在运行的会话。点击橡皮擦清除已完成的显示记录。": "全デバイスの実行中セッションを表示します。消しゴムで完了した項目を一覧から消せます。",
     "RabiRoute 桌面功能": "RabiRoute のデスクトップ機能",
     "界面主题": "インターフェーステーマ",

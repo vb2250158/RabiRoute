@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 import time
 from urllib.error import URLError
@@ -20,6 +20,7 @@ class Session:
     state: str = "running"
     reason: str = ""
     checked: int | None = None
+    completed_at: float | None = field(default=None, compare=False)
 
     @property
     def key(self):
@@ -105,14 +106,22 @@ class Activity:
                 pos = saved.get("position")
                 if isinstance(pos, list) and len(pos) == 2 and all(type(v) is int for v in pos):
                     self.position = pos
+                # Older records have no completion time. Give them one full interval
+                # from upgrade and persist it once so restarting cannot extend it.
+                migrated = False
                 for fields in saved["rows"]:
                     try:
                         row = Session(**fields)
-                        if row.state in ("running", "waiting", "done") and all(isinstance(v, str) for k, v in fields.items() if k != "checked"):
+                        if row.state in ("running", "waiting", "done") and all(isinstance(v, str) for k, v in fields.items() if k not in ("checked", "completed_at")):
+                            if row.state == "done" and not (type(row.completed_at) in (float, int) and 0 < row.completed_at < float("inf")):
+                                row = replace(row, completed_at=time.time())
+                                migrated = True
                             self.rows[row.key] = row
                             self.error |= row.state != "done"
                     except TypeError:
                         continue
+                if migrated:
+                    self.save()
             except (OSError, ValueError, AttributeError, KeyError, TypeError):
                 self.save_error = True
 
@@ -127,15 +136,29 @@ class Activity:
             return set()
         self.last_read = time.time()
         changes, self.partial = result
-        self.rows.update(changes)
+        for key, row in changes.items():
+            prior = before.get(key)
+            completed = None
+            if row.state == "done":
+                completed = prior.completed_at if prior and prior.state == "done" else self.last_read
+            self.rows[key] = replace(row, completed_at=completed) if row.completed_at != completed else row
         if self.rows != before or self.save_error:
             self.save()
         return {key for key, r in changes.items()
                 if r.state == "done" and key in before and before[key].state != "done"}
 
-    def clear_done(self):
-        self.rows = {r.key: r for r in self.pending()}
-        self.save()
+    def clear_done(self, seconds=None):
+        """Manual erasure has no cutoff. Zero disables automatic removal."""
+        if seconds == 0:
+            return set()
+        cutoff = time.time() - seconds if seconds is not None else None
+        removed = {r.key for r in self.rows.values() if r.state == "done" and
+                   (cutoff is None or r.completed_at is not None and r.completed_at <= cutoff)}
+        if removed:
+            for key in removed:
+                del self.rows[key]
+            self.save()
+        return removed
 
     def save(self):
         try:

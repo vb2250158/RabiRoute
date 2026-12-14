@@ -8,9 +8,9 @@ English | <a href="./README.md">简体中文</a>
 
 ## Always-on-top Agent display
 
-Toggle the display in Settings → Desktop features. It starts enabled. Click the waveform to expand, drag the top to move it and scroll for more sessions. Each row identifies the device and Agent. A spinner means running, a pause icon means waiting for input and a question mark means unconfirmed. Hover over the status icon for details and the last read time. The previous list remains visible during a sync interruption. If sources are missing, the running count includes only confirmed sessions.
+Toggle the display in Settings → Desktop features. It starts enabled. Click the waveform to expand, drag the top to move it and scroll for more sessions. Each row identifies the device and Agent. A spinner means running and a pause icon means waiting for input. Hover over the status icon for details and the last read time. The previous list remains visible during a sync interruption. If sources are missing, the running count includes only confirmed sessions.
 
-The display tracks sessions observed while enabled. A check appears when a session returns to idle. A new turn reuses its row. The eraser dismisses completed entries without changing chat history or running sessions. Titles, source IDs, states and placement stay on this PC in `data/desktop/agent-overlay.json`.
+The display tracks sessions observed while enabled. A check appears when a session returns to idle. Completed rows fade out after 180 seconds (3 minutes) by default. In Settings → Desktop features → Keep completed tasks for, enter a number of seconds and press Enter or leave the field to save. Enter 0 to keep rows until you clear them. Restarting preserves the completion time. A new turn cancels the timer and reuses its row. The eraser dismisses completed entries without changing chat history or running sessions. Titles, source IDs, states and placement stay on this PC in `data/desktop/agent-overlay.json`.
 
 Press Ctrl+Enter after selecting a region to open Send to Agent. With a draft open, select another region and press Enter to attach it. Click the arrow at the lower right or press Ctrl+Enter in the message field to send. Press Enter in the message field to add a new line.
 

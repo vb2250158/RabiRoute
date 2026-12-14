@@ -197,8 +197,17 @@ test("Desktop retirement joins original file preparation after HTTP disconnect w
 test("overlay defaults on, persists locally and respects read-only mode", async t => {
   const url = "/api/desktop/agent-overlay";
   const f = await fixture(t);
-  assert.equal((await f.send(url)).body.data.enabled, true);
+  assert.deepEqual((await f.send(url)).body.data, { enabled: true, completedRetentionSeconds: 180 });
+  for (const completedRetentionSeconds of [45, 0]) {
+    assert.equal((await f.send(url, "PUT", { enabled: true, completedRetentionSeconds })).status, 200);
+    assert.equal((await f.send(url)).body.data.completedRetentionSeconds, completedRetentionSeconds);
+  }
+  for (const completedRetentionSeconds of [-1, 1.5, "0", null, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.equal((await f.send(url, "PUT", { enabled: false, completedRetentionSeconds })).status, 400);
+  }
+  assert.deepEqual((await f.send(url)).body.data, { enabled: true, completedRetentionSeconds: 0 });
   assert.equal((await f.send(url, "PUT", { enabled: false })).status, 200);
+  assert.equal((await f.send(url)).body.data.completedRetentionSeconds, 0);
   assert.equal((await f.send(url)).body.data.enabled, false);
   assert.equal((await f.send(url, "PUT", { enabled: "yes" })).status, 400);
   assert.equal((await f.send(url, "PUT", { enabled: true })).body.data.enabled, true);
