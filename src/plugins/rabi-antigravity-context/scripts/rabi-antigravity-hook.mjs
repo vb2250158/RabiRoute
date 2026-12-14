@@ -1,3 +1,4 @@
+import { commandSignal } from "./lib/agent-hook-runtime.mjs";
 import { handleAntigravityHookInput } from "./lib/rabi-manager-client.mjs";
 
 // Antigravity runs hook commands with the plugin directory as the working
@@ -14,7 +15,7 @@ try {
   // Keep this executable deliberately thin: the Manager owns persona binding,
   // context construction, and permission decisions. The hook only translates
   // Antigravity's event names and payload shape.
-  const output = await handleAntigravityHookInput(input);
+  const output = await handleAntigravityHookInput(input, { signal: commandSignal() });
   if (output) process.stdout.write(`${JSON.stringify(output)}\n`);
 } catch (error) {
   // Report on stderr so stdout stays valid JSON for the host. The Manager

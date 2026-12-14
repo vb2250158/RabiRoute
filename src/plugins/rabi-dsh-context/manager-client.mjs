@@ -6,6 +6,7 @@ import os from 'node:os';
 import { pathToFileURL } from 'node:url';
 
 import { configureTimeouts, getTimeoutMs } from './timeout-settings.mjs';
+import { hookSignal, withinHook, hookBody } from './agent-hook-runtime.mjs';
 const execute = promisify(execFile);
 
 function instanceHelper() {
@@ -21,7 +22,8 @@ export function hasConfiguredHookRoute(hostExecutable) {
 export async function requestHook(input, options = {}) {
   let dispatched = false;
   try {
-    return await runHook(input, options, value => { dispatched = value; });
+    const signal = hookSignal(options.signal);
+    return await withinHook(signal, () => runHook(input, { ...options, signal }, value => { dispatched = value; }));
   } catch (cause) {
     const error = cause instanceof Error ? cause : new Error(String(cause));
     if (error.uncertain === undefined) error.uncertain = dispatched;
@@ -41,7 +43,7 @@ async function runHook(input, options, markDispatched) {
         signal: init.signal ? AbortSignal.any([options.signal, init.signal]) : options.signal }) : fetcher;
       // The installed helper owns dispatch and may have sent before reporting a transport failure.
       markDispatched(true);
-      const result = await requestInstanceHook({ ...input, agentType: "dsh" }, path.join(path.dirname(helper), 'config.json'), instanceFetch);
+      const result = await requestInstanceHook({ ...JSON.parse(hookBody(input)), agentType: "dsh" }, path.join(path.dirname(helper), 'config.json'), instanceFetch);
       markDispatched(false);
       options.signal?.throwIfAborted();
       if (result !== undefined) return result;
@@ -77,7 +79,7 @@ async function runHook(input, options, markDispatched) {
   const result = await fetcher(`${baseUrl}/api/codex-hook/context`, {
     method: 'POST', headers: { 'content-type': 'application/json',
       'x-rabiroute-expected-application-generation-id': meta.applicationGenerationId,
-      'x-rabiroute-expected-manager-instance-id': meta.managerInstanceId }, body: JSON.stringify(input), signal: requestSignal
+      'x-rabiroute-expected-manager-instance-id': meta.managerInstanceId }, body: hookBody(input), signal: requestSignal
   });
   const body = await result.json();
   markDispatched(false);

@@ -41,6 +41,7 @@ async function readInspectionFile(filePath: string, signal?: AbortSignal): Promi
       throw new Error("File changed during inspection.");
     }
     signal?.throwIfAborted();
+    if (filePath.endsWith(".exe")) return data.subarray(0, offset).toString("base64");
     return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(data.subarray(0, offset));
   } finally {
     await file.close();
@@ -113,7 +114,9 @@ export async function inspectWorkbuddyHooks(
     const packageRoot = workbuddyHookPackageRoot(rootDir);
     const bundledDeclaration = await readInspectionFile(workbuddyHookDeclarationPath(packageRoot), signal);
     if (bundledDeclaration === undefined) return result("failed");
-    const expected = materializeHookDeclaration(readHookDeclaration(parseSettings(bundledDeclaration).hooks), installRoot);
+    const launcher = path.join("scripts", "rabi-hook.exe");
+    const native = await readInspectionFile(path.join(packageRoot, launcher), signal) !== undefined;
+    const expected = materializeHookDeclaration(readHookDeclaration(parseSettings(bundledDeclaration).hooks), installRoot, native);
     if (!Object.values(expected).some(groups => groups.length) || !Object.values(expected).every(groups => groups.every(hasWorkbuddyHookMarker))) {
       return result("failed");
     }
@@ -121,7 +124,7 @@ export async function inspectWorkbuddyHooks(
     if (hookState === "failed") return result("failed");
     const entry = path.relative(installRoot, workbuddyHookEntryPath(installRoot));
     // These companions are imported unconditionally by the current Hook entry and client.
-    const scripts = [entry, ...["rabi-manager-client.mjs", "timeout-settings.mjs", "windows-host-discovery.mjs"]
+    const scripts = [entry, ...(native ? [launcher, path.join("scripts", "windows-hook-worker.mjs")] : []), ...["rabi-manager-client.mjs", "agent-hook-runtime.mjs", "timeout-settings.mjs", "windows-host-discovery.mjs"]
       .map(name => path.join(path.dirname(entry), "lib", name))];
     const scriptStates = await Promise.allSettled(scripts.map(async script => {
       const bundled = await readInspectionFile(path.join(packageRoot, script), signal);

@@ -1,3 +1,4 @@
+import { commandSignal } from "./lib/agent-hook-runtime.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -77,7 +78,17 @@ function safeHookOutput(output, event) {
   return output;
 }
 
-if (process.argv.includes("--self-check")) {
+export async function processEvent(input, signal) {
+  const event = HOOK_EVENTS.has(input?.hook_event_name) ? input.hook_event_name : "unknown";
+  const output = await handleHookInput(input, { signal });
+  const safeOutput = safeHookOutput(output, event);
+  appendDiagnostic(diagnostic(event, safeOutput !== output ? "failed" : output ? "delivered" : "noop"));
+  return safeOutput;
+}
+
+if (process.argv[2] === "--rabi-worker") {
+  // The shared transport supplies one signal per request. No command-level exit timer here.
+} else if (process.argv.includes("--self-check")) {
   const verdict = { ok: false, script: "rabi-workbuddy-hook.mjs", event: "SessionStart" };
   try {
     // handleHookInput folds empty responses and some failures into null. The
@@ -117,10 +128,8 @@ if (process.argv.includes("--self-check")) {
     event = HOOK_EVENTS.has(input?.hook_event_name) ? input.hook_event_name : "unknown";
     // Manager owns context, binding and permission decisions. Preserve ordinary
     // protocol output, but never forward raw exception text as diagnostics.
-    const output = await handleHookInput(input);
-    const safeOutput = safeHookOutput(output, event);
+    const safeOutput = await processEvent(input, commandSignal());
     if (safeOutput) process.stdout.write(`${JSON.stringify(safeOutput)}\n`);
-    appendDiagnostic(diagnostic(event, safeOutput !== output ? "failed" : output ? "delivered" : "noop"));
   } catch {
     const record = diagnostic(event, "failed");
     process.stderr.write(`${JSON.stringify(record)}\n`);

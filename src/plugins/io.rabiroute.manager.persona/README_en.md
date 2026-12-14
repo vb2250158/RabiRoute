@@ -43,3 +43,5 @@ Defaults cover memory consolidation and Skill maintenance, work review and memor
 Opening history, switching tasks and automatic updates read saved message summaries, task names and original peer relationships directly. Pagination retains the native index and cursors. Manual refresh also queries task owners for current names and links. The first event connection reuses the initial page read, while reconnects still catch up.
 
 `chat-history` and `chat-history/tasks` accept `metadata=recorded`, retaining the original connection and persona-directory checks while using only ledger and saved delivery metadata. Omitting this parameter retains live task-name lookup.
+
+Select a tag in Agent capabilities to see what it does. The ellipsis opens the first hidden item. Switch features in the same dialog. Hook details list registered events, context and automation settings for the selected agent.

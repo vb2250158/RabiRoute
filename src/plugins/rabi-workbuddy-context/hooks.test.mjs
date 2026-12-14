@@ -43,6 +43,7 @@ async function fixture(t, clientSource) {
   await fs.mkdir(path.join(root, "scripts", "lib"), { recursive: true });
   await fs.copyFile(path.join(pluginRoot(), "scripts", "rabi-workbuddy-hook.mjs"), path.join(root, "scripts", "rabi-workbuddy-hook.mjs"));
   await fs.copyFile(path.join(pluginRoot(), "scripts", "lib", "timeout-settings.mjs"), path.join(root, "scripts", "lib", "timeout-settings.mjs"));
+  await fs.copyFile(path.join(pluginRoot(), "scripts/lib/agent-hook-runtime.mjs"), path.join(root, "scripts/lib/agent-hook-runtime.mjs"));
   const client = path.join(root, "scripts", "lib", "rabi-manager-client.mjs");
   if (clientSource === undefined) {
     await fs.copyFile(path.join(pluginRoot(), "scripts", "lib", "rabi-manager-client.mjs"), client);

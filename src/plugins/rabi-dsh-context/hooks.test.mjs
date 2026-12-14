@@ -23,7 +23,7 @@ test('DSH consumes the startup discovery budget and verified Manager request bud
       : Response.json({ code: 0, data: { additionalContext: 'fixture' } })
   });
   assert.equal(hostBudget, 37);
-  assert.deepEqual(budgets, [43, 73]);
+  assert.deepEqual(budgets, [800, 43, 73]);
   assert.equal(result.additionalContext, 'fixture');
 });
 

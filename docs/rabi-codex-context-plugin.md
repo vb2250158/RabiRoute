@@ -6,6 +6,18 @@
 
 # Rabi Codex Context 插件
 
+## Hook 耗时和接入规范
+
+Codex 0.4.2、WorkBuddy 0.4.3 的便携插件与 Antigravity 0.1.2 的命令超时为 1 秒。命令为启动和退出预留时间，服务发现、身份核对、请求和读取响应共用剩余时间。DSH 内嵌回调与远端 Agent 的前台预算为 800 毫秒。只有绑定方允许，DSH 才会使用已核实的上下文快照。
+
+Stop 未及时返回时，按原会话和轮次查回执，不重复发送。Codex 按唯一绑定的完整任务 ID 和所属实例识别会话，允许默认目录与计划执行目录不同。固定工作区的处理端继续核对目录。
+
+### 新增接入端
+
+先把宿主事件、完整会话和轮次 ID 映射到 Manager 合同。独立命令用 `createHookClient`，兼容 Codex 的返回协议用 `createCommandHook`。其他宿主自行转换输出。内嵌端从 `apps/rabi-agent/lib/agent-hook-policy.mjs` 复用 `hookSignal`、`withinHook` 和 `hookBody`。工具授权在执行前判断，不缓存权限结果。完成通知由原投递方核对回执。
+
+独立包在 `scripts/sync-agent-hook-runtime.mjs` 注册。修改 `scripts/lib/agent-hook-runtime.mjs` 和共用策略后，运行 `node scripts/sync-agent-hook-runtime.mjs`，再执行 `node --test scripts/agent-hook-runtime.test.mjs`。打包时会检查各端副本。新增接入端要用实际命令覆盖慢响应、大工具输出、权限拒绝、继续当前轮次和投递待确认。
+
 > 状态：0.4 统一上下文与计划任务完成 Hook 版本。计划完成提醒仍为实验能力；源码位于 `plugins/rabi-codex-context/`。
 
 该插件只注册并执行自身 `PLUGIN_ROOT` 下的 Hook。安装、升级和运行均不改写其他插件的 `hooks.json`、市场条目或启用状态，可与独立的语言风格 Hook 同时加载。
@@ -203,4 +215,6 @@ codex plugin add rabi-codex-context@rabiroute-local
 
 旧的按业务项目自动发送摘要的入口已移除；升级前在相应角色或计划中确认通知目标。私有项目路径、群号与业务规则仅保存在 Git 忽略的角色数据中。升级不会重发历史回复。
 
+Windows WorkBuddy 使用本机命令入口。构建机装有 x64 MSVC 和 Windows SDK 时，安装包会带上共享启动器。启动器从进程创建时起最多等 520 毫秒，宿主配置的 3 秒只用于应对系统调度停顿。没有工具链时直接调用 Node。首次启动太慢时本轮可能缺少上下文。服务端按原请求处理已收到的通知，客户端不重发。
 
+新适配器可以在入口导出 `processEvent(input, signal)`，通过 `windows-hook-worker.mjs` 使用本机命名管道。进程按安装路径、登录会话和连接配置分开，空闲五分钟退出。只复用已加载的代码。每次调用分别核对 Manager、会话和权限。

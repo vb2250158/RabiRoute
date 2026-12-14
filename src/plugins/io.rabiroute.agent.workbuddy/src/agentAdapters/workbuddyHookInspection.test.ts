@@ -23,7 +23,7 @@ async function fixture(t: TestContext) {
   const companionDir = path.join(path.dirname(entry), "lib");
   const executed = path.join(root, "unexpected-execution.txt");
   await fs.mkdir(companionDir, { recursive: true });
-  const files = [entry, ...["rabi-manager-client.mjs", "timeout-settings.mjs", "windows-host-discovery.mjs"].map(name => path.join(companionDir, name))];
+  const files = [entry, ...["rabi-manager-client.mjs", "agent-hook-runtime.mjs", "timeout-settings.mjs", "windows-host-discovery.mjs"].map(name => path.join(companionDir, name))];
   for (const file of files) {
     const source = `import fs from "node:fs"; fs.writeFileSync(${JSON.stringify(executed)}, "ran");\n`;
     await fs.writeFile(file, source, "utf8");
@@ -71,7 +71,7 @@ test("an incidental marker, wrong install path, or duplicate group is not a mana
   const [command] = managed.hooks!;
   for (const invalidStop of [
     [{ hooks: [{ type: "command", command: "echo rabi-workbuddy-hook.mjs" }] }],
-    [{ hooks: [{ ...command, command: command.command!.replace(JSON.stringify(f.paths.installRoot), JSON.stringify("elsewhere")) }] }],
+    [{ hooks: [{ ...command, command: command.command!.replace("Hook files", "elsewhere") }] }],
     [{ ...managed, matcher: "SomeTool" }],
     [managed, managed]
   ]) {

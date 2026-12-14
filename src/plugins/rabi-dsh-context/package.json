@@ -1,11 +1,12 @@
 {
   "name": "rabi-dsh-context",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "type": "module",
   "main": "index.mjs",
   "files": [
     "index.mjs",
     "manager-client.mjs",
+    "agent-hook-runtime.mjs",
     "timeout-settings.mjs",
     "cordis.patch.yml",
     "README.md",

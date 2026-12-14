@@ -1,0 +1,84 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+import { syncHookRuntime } from "./sync-agent-hook-runtime.mjs";
+import { HOOK_BUDGET_MS, hookSignal, withinHook } from "../apps/rabi-agent/lib/agent-hook-policy.mjs";
+import { createHookClient } from "./lib/agent-hook-runtime.mjs";
+
+test("all distributed Hook runtimes use the same policy and one-second command ceiling", async () => {
+  await syncHookRuntime(true);
+  assert.ok(HOOK_BUDGET_MS < 1000);
+  for (const file of ["codex-context/hooks/hooks.json", "workbuddy-context/hooks/hooks.json", "antigravity-context/hooks.json"]) {
+    const { hooks } = JSON.parse(await readFile(new URL("../src/plugins/rabi-" + file, import.meta.url)));
+    for (const groups of Object.values(hooks)) {
+      for (const group of groups) for (const hook of group.hooks) assert.equal(hook.timeout, 1);
+    }
+  }
+});
+
+test("one signal covers slow discovery, even when a provider ignores cancellation", async () => {
+  let release;
+  const wait = new Promise(resolve => { release = resolve; });
+  const keepAlive = setTimeout(release, 1400);
+  let calls = 0;
+  const client = createHookClient("fixture", async () => { calls++; await wait; return { managerBaseUrl: "http://127.0.0.1:1" }; });
+  const start = performance.now();
+  try {
+    await assert.rejects(client.submitHook({ eventName: "Stop" }, { env: {} }), { name: "TimeoutError" });
+    assert.ok(performance.now() - start < 1000);
+    assert.equal(calls, 1);
+  } finally { clearTimeout(keepAlive); release(); }
+});
+
+test("a cancelled host callback cannot dispatch a new request", async () => {
+  const signal = hookSignal(AbortSignal.abort());
+  await assert.rejects(withinHook(signal, () => assert.fail("unexpected dispatch")), { name: "AbortError" });
+});
+
+import { buildWindowsHookRunner } from "./lib/build-windows-hook-runner.mjs";
+import { copyFile, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { spawn } from "node:child_process";
+import { setTimeout as delay } from "node:timers/promises";
+
+test("Windows command returns during cold start, reuses a worker and isolates each event", {
+  skip: process.platform !== "win32",
+}, async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), "Rabi Hook "));
+  const exe = path.join(dir, "rabi-hook.exe");
+  const script = path.join(dir, "fixture.mjs");
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 4 }));
+  if (!buildWindowsHookRunner(exe)) return t.skip("MSVC unavailable");
+  await copyFile(new URL("./lib/windows-hook-worker.mjs", import.meta.url), path.join(dir, "windows-hook-worker.mjs"));
+  await writeFile(script, `
+    import { setTimeout as delay } from "node:timers/promises";
+    await delay(1100);
+    export async function processEvent({ id }, signal) {
+      if (id === "slow") await delay(1800, null, { signal });
+      if (id === "last") setTimeout(() => process.exit(0), 50);
+      return { id, pid: process.pid };
+    }
+  `);
+  const invoke = id => new Promise((resolve, reject) => {
+    const started = performance.now();
+    const child = spawn(exe, [script], { windowsHide: true });
+    let out = "";
+    child.stdout.on("data", chunk => out += chunk);
+    child.on("error", reject);
+    child.on("close", code => resolve({ ms: performance.now() - started, out, code }));
+    child.stdin.end(JSON.stringify({ id }));
+  });
+  const cold = await invoke("cold");
+  assert.equal(cold.code, 0);
+  assert.equal(cold.out, "");
+  assert.ok(cold.ms < 1000, String(cold.ms));
+  await delay(2400);
+  const first = await invoke("first");
+  const slow = await invoke("slow");
+  const last = await invoke("last");
+  for (const result of [first, slow, last]) assert.ok(result.ms < 1000, String(result.ms));
+  assert.equal(JSON.parse(first.out).id, "first");
+  assert.deepEqual(JSON.parse(slow.out), {});
+  assert.deepEqual(JSON.parse(last.out), { id: "last", pid: JSON.parse(first.out).pid });
+});

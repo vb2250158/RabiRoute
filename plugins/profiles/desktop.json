@@ -38,7 +38,7 @@
     {
       "id": "manager:persona",
       "package": "io.rabiroute.manager.persona",
-      "version": "0.1.169",
+      "version": "0.1.170",
       "enabled": true,
       "config": {},
       "grants": []
@@ -393,7 +393,7 @@
     {
       "id": "agent:workbuddy",
       "package": "io.rabiroute.agent.workbuddy",
-      "version": "0.1.30",
+      "version": "0.1.31",
       "enabled": true,
       "config": {},
       "grants": []
@@ -441,7 +441,7 @@
     {
       "id": "manager:voice-assistant",
       "package": "io.rabiroute.manager.voice-assistant",
-      "version": "1.1.103",
+      "version": "1.1.105",
       "enabled": true,
       "config": {},
       "grants": []

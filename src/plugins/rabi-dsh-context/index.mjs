@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { hookSignal, withinHook } from './agent-hook-runtime.mjs';
 import { hasConfiguredHookRoute, requestHook } from './manager-client.mjs';
 
 // Cordis accepts Standard Schema directly, including for a Hook linked from the RabiRoute install.
@@ -47,20 +48,21 @@ export function apply(ctx, config = {}, request = requestHook) {
   const workSources = new Map();
   const sendHook = (input, options) => {
     const source = workSources.get(input.sessionId);
-    return requestManager(source && source.turnId === input.turnId
+    const signal = hookSignal(options?.signal ?? shutdown.signal);
+    return withinHook(signal, () => requestManager(source && source.turnId === input.turnId
       ? { ...input, model: input.model ?? source.model, cwd: input.cwd ?? source.cwd }
-      : input, options);
+      : input, { ...options, signal }));
   };
   ctx.effect?.(() => ctx.provide('rabiDshHookTransport', { hasConfiguredRoute, request: sendHook }));
   const progress = new WeakMap();
   const shutdown = new AbortController();
   ctx.effect?.(() => () => shutdown.abort());
   const status = { version: '0.1.3', lastError: '' };
-  const invoke = async (agent, eventName, fields = {}) => {
+  const invoke = async (agent, eventName, fields = {}, signal = shutdown.signal) => {
     // Every lifecycle decision is delegated to Manager; this adapter only
     // translates DSH event fields and keeps the host usable on failures.
     try {
-      const result = await sendHook({ agentType: 'dsh', sessionId: agent.id, eventName, turnId: turns.get(agent.id), ...fields });
+      const result = await sendHook({ agentType: 'dsh', sessionId: agent.id, eventName, turnId: turns.get(agent.id), ...fields }, { signal });
       status.lastError = '';
       return result;
     } catch (error) {
@@ -123,16 +125,17 @@ export function apply(ctx, config = {}, request = requestHook) {
       return decision;
     }
     if (decision.kind !== 'enter') return decision;
+    const signal = hookSignal(shutdown.signal);
     const contexts = [];
     if (starts.has(agent.id)) {
       const source = starts.get(agent.id);
       starts.delete(agent.id);
-      const data = await invoke(agent, 'SessionStart', { source });
+      const data = await invoke(agent, 'SessionStart', { source }, signal);
       if (data.additionalContext) contexts.push(data.additionalContext);
     }
     const prompt = messages.filter(message => message.source?.kind !== 'rabi-dsh-context').map(textContent).filter(Boolean).join('\n');
     if (prompt) {
-      const data = await invoke(agent, 'UserPromptSubmit', { prompt, turnId: String(turn) });
+      const data = await invoke(agent, 'UserPromptSubmit', { prompt, turnId: String(turn) }, signal);
       if (data.additionalContext) contexts.push(data.additionalContext);
     }
     return { ...decision, messages: contexts.length ? [...decision.messages, contextMessage(contexts.join('\n'))] : decision.messages };

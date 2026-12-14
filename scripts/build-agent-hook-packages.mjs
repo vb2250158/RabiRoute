@@ -2,6 +2,9 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { copyPluginPublicSource } from '../plugins/contracts/plugin-sdk/public-source.mjs';
 
+import { buildWindowsHookRunner } from './lib/build-windows-hook-runner.mjs';
+import { syncHookRuntime } from "./sync-agent-hook-runtime.mjs";
+await syncHookRuntime(true);
 const root = process.cwd();
 const output = path.join(root, 'dist', 'agent-hooks');
 await fs.mkdir(path.join(output, '.agents', 'plugins'), { recursive: true });
@@ -20,6 +23,12 @@ for (const name of ['rabi-codex-context', 'rabi-dsh-context', 'rabi-workbuddy-co
   await copyPluginPublicSource(source, path.join(output, 'plugins', name), { replace: true });
   if (name !== 'rabi-dsh-context') await fs.copyFile(path.join(root, 'scripts/lib/timeout-settings.mjs'), path.join(output, 'plugins', name, 'scripts/lib/timeout-settings.mjs'));
   if (name !== 'rabi-dsh-context') await fs.copyFile(path.join(root, 'scripts/lib/windows-host-discovery.mjs'), path.join(output, 'plugins', name, 'scripts/lib/windows-host-discovery.mjs'));
+}
+const runner = path.join(output, 'plugins/rabi-workbuddy-context/scripts/rabi-hook.exe');
+if (buildWindowsHookRunner(runner)) {
+  await fs.copyFile(path.join(root, "scripts/lib/windows-hook-worker.mjs"), path.join(path.dirname(runner), "windows-hook-worker.mjs"));
+} else if (process.platform === "win32") {
+  console.warn("No native Hook launcher toolchain. Using portable Node commands.");
 }
 console.log('Built Codex, DSH, WorkBuddy and Antigravity Hook installation packages.');
 

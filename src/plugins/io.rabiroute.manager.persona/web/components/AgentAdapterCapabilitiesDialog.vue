@@ -4,6 +4,7 @@ import type { AgentAdapterManifest } from "@shared/agentAdapterCapabilities";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 import { pluginCatalogClient, type WebPluginCatalog } from "../../../../../ribiwebgui/src/pluginCatalogClient";
 import { declaredAdapters, type ModuleDeclaration } from "../declaredAdapters";
+import { enhancementDetail } from "../agentEnhancements";
 import { publishedDisplay } from "../agentDisplay";
 import AgentAvatar from "../../../../../ribiwebgui/src/components/AgentAvatar.vue";
 
@@ -15,7 +16,8 @@ const partial = ref(false);
 const unavailable = shallowRef<string[]>([]);
 const descriptors = import.meta.glob<ModuleDeclaration>("../../../*/agent-adapter.json", { eager: true, import: "default" });
 const versions = import.meta.glob<string>("../../../*/rabi.plugin.json", { eager: true, import: "version" });
-const expandedAdapter = ref<string | null>(null);
+const selection = shallowRef<{ adapter: AdapterRow; tag: Enhancement } | null>(null);
+const detail = computed(() => selection.value && enhancementDetail(selection.value.adapter.manifest.type, selection.value.tag.id));
 
 const columns = [
   { feature: "listSessions", label: "会话列表" },
@@ -123,7 +125,7 @@ function adapterRows(catalog: WebPluginCatalog) {
 const reload = ref(0);
 watch([open, reload], async ([visible], _, onCleanup) => {
   if (!visible) {
-    expandedAdapter.value = null;
+    selection.value = null;
     return;
   }
   let current = true;
@@ -146,7 +148,7 @@ watch([open, reload], async ([visible], _, onCleanup) => {
 </script>
 
 <template>
-  <v-dialog v-model="open" :persistent="expandedAdapter !== null" no-click-animation max-width="1120" aria-labelledby="agent-capabilities-title">
+  <v-dialog v-model="open" :persistent="selection !== null" no-click-animation max-width="1120" aria-labelledby="agent-capabilities-title">
     <template #activator="{ props: activator }">
       <v-btn v-bind="activator" variant="text" rounded="pill" size="small" class="agent-capabilities-trigger" prepend-icon="mdi-format-list-checks">
         {{ t('Agent 能力支持列表') }}
@@ -158,7 +160,7 @@ watch([open, reload], async ([visible], _, onCleanup) => {
         <v-btn icon="mdi-close" variant="text" size="small" :aria-label="t('关闭')" @click="open = false" />
       </div>
       <v-card-subtitle class="agent-capabilities-caption">
-        {{ t('按 Rabi 的 Agent 插件声明列出支持的功能。✓ 完全支持，○ 部分支持，— 未声明。') }}
+        {{ t('按 Rabi 的 Agent 插件声明列出支持的功能。✓ 完全支持，○ 部分支持，— 未声明。点击增强标签查看详情。') }}
       </v-card-subtitle>
       <v-card-text class="agent-capabilities-content">
         <v-progress-linear v-if="loading" indeterminate color="primary" :aria-label="t('正在读取 Agent 能力')" />
@@ -200,45 +202,19 @@ watch([open, reload], async ([visible], _, onCleanup) => {
                 </td>
                 <td class="agent-enhancements-cell">
                   <div v-if="adapter.enhancements.length" class="agent-enhancements-inline">
-                    <v-chip
+                    <v-btn
                       v-for="tag in adapter.enhancements.slice(0, inlineEnhancementLimit)"
-                      :key="tag.id"
-                      size="small"
-                      variant="tonal"
+                      :key="tag.id" size="x-small" rounded="pill" variant="tonal"
                       class="agent-enhancements-chip"
-                      :title="t(tag.label)"
-                      :text="t(tag.label)"
-                    />
-                    <v-dialog
-                      v-if="adapter.enhancements.length > inlineEnhancementLimit"
-                      :model-value="expandedAdapter === adapter.key"
-                      max-width="440"
-                      scrollable
-                      :aria-label="`${adapter.manifest.label} · ${t('Rabi 集成增强')}`"
-                      @update:model-value="value => expandedAdapter = value ? adapter.key : null"
-                    >
-                      <template #activator="{ props: showAll }">
-                        <v-btn
-                          v-bind="showAll"
-                          variant="tonal"
-                          size="x-small"
-                          rounded="pill"
-                          :aria-label="`${t('查看全部增强标签')} · ${adapter.manifest.label}`"
-                        >…</v-btn>
-                      </template>
-                      <template #default="{ isActive }">
-                        <v-card>
-                          <div class="agent-capabilities-heading">
-                            <v-card-title>{{ t('Rabi 集成增强') }}</v-card-title>
-                            <v-btn icon="mdi-close" variant="text" size="small" :aria-label="t('关闭')" @click="isActive.value = false" />
-                          </div>
-                          <v-card-subtitle>{{ adapter.manifest.label }}</v-card-subtitle>
-                          <v-card-text class="agent-enhancements-all">
-                            <v-chip v-for="tag in adapter.enhancements" :key="tag.id" variant="tonal" :text="t(tag.label)" />
-                          </v-card-text>
-                        </v-card>
-                      </template>
-                    </v-dialog>
+                      :aria-label="`${adapter.manifest.label} · ${t(tag.label)}`"
+                      aria-haspopup="dialog"
+                      @click="selection = { adapter, tag }"
+                    >{{ t(tag.label) }}</v-btn>
+                    <v-btn v-if="adapter.enhancements.length > inlineEnhancementLimit"
+                      variant="tonal" size="x-small" rounded="pill" aria-haspopup="dialog"
+                      :aria-label="`${t('查看全部增强标签')} · ${adapter.manifest.label}`"
+                      @click="selection = { adapter, tag: adapter.enhancements[inlineEnhancementLimit]! }"
+                    >…</v-btn>
                   </div>
                   <span v-else :aria-label="t('暂无 Rabi 集成增强')">—</span>
                 </td>
@@ -248,6 +224,38 @@ watch([open, reload], async ([visible], _, onCleanup) => {
         </template>
       </v-card-text>
     </v-card>
+    <v-dialog :model-value="!!selection" max-width="640" scrollable aria-labelledby="enhancement-title"
+      @update:model-value="value => { if (!value) selection = null; }">
+      <v-card v-if="selection && detail">
+        <div class="agent-capabilities-heading">
+          <v-card-title id="enhancement-title" class="text-wrap">{{ selection.adapter.manifest.label }} · {{ t(selection.tag.label) }}</v-card-title>
+          <v-btn icon="mdi-close" variant="text" size="small" :aria-label="t('关闭')" @click="selection = null" />
+        </div>
+        <v-card-text class="pt-1">
+          <div v-if="selection.adapter.enhancements.length > 1" class="agent-enhancements-all mb-4">
+            <v-btn v-for="tag in selection.adapter.enhancements" :key="tag.id" size="small" rounded="pill"
+              :aria-pressed="selection.tag.id === tag.id" variant="tonal"
+              :color="selection.tag.id === tag.id ? 'primary' : undefined"
+              @click="selection = { adapter: selection.adapter, tag }">{{ t(tag.label) }}</v-btn>
+          </div>
+          <div aria-live="polite" class="enhancement-details">
+            <p>{{ t(detail.summary) }}</p>
+            <template v-if="detail.steps.length">
+              <ol class="enhancement-phases">
+                <li v-for="step in detail.steps" :key="step.event">
+                  <div><strong>{{ t(step.title) }}</strong> <code>{{ step.event }}</code></div>
+                  <p>{{ t(step.body) }}</p>
+                </li>
+              </ol>
+              <div class="enhancement-settings">
+                <strong>{{ t('自动化 → Agent Hook') }}</strong>
+                <p>{{ t('可分别开启会话上下文、工具调用前后的知识补充和计划完成通知。启用计划追问后，可按计划状态设置提示词和冷却时间。') }}</p>
+              </div>
+            </template>
+          </div>
+        </v-card-text>
+      </v-card>
+    </v-dialog>
   </v-dialog>
 </template>
 
@@ -306,7 +314,15 @@ watch([open, reload], async ([visible], _, onCleanup) => {
   flex-wrap: wrap;
 }
 .agent-enhancements-chip { max-width: 110px; }
-.agent-enhancements-chip :deep(.v-chip__content) {
+.agent-enhancements-chip { text-transform: none; letter-spacing: normal; min-width: 0; }
+.agent-enhancements-all .v-btn { text-transform: none; letter-spacing: normal; }
+.enhancement-details { line-height: 1.55; overflow-wrap: anywhere; }
+.enhancement-phases { list-style: none; padding: 0; margin-block: 12px; }
+.enhancement-phases li { padding-block: 10px; border-top: 1px solid var(--rr-border); }
+.enhancement-phases code { color: var(--rr-accent-text); font-size: .9em; margin-inline-start: 6px; }
+.enhancement-phases p, .enhancement-settings p { margin-top: 3px; }
+.enhancement-settings { padding: 12px 16px; background: var(--rr-accent-surface); border-inline-start: 3px solid var(--rr-accent-border); }
+.agent-enhancements-chip :deep(.v-btn__content) {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;

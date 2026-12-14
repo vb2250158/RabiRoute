@@ -1,16 +1,6 @@
-import fs from "node:fs";
-import path from "node:path";
 import { discoverWindowsHostIdentity } from "./windows-host-discovery.mjs";
-import os from "node:os";
-
-import { getTimeoutMs } from "./timeout-settings.mjs";
-const DEFAULT_TIMEOUT_MS = 8000;
-
-/**
- * Adapter tag the Manager uses to route this hook stream. Antigravity must send
- * it explicitly: the Manager treats an untagged Hook request as Codex, because
- * the older Hook packages predate adapter tagging.
- */
+import { createHookClient, completionDeliveryMessages } from "./agent-hook-runtime.mjs";
+import fs from "node:fs";
 export const AGENT_TYPE = String(process.env.RABI_AGENT_TYPE || "antigravity").trim() || "antigravity";
 
 /**
@@ -27,60 +17,8 @@ const EVENT_MAP = {
   Stop: "Stop"
 };
 
-export async function resolveManagerUrl(env = process.env) {
-  return (await discoverWindowsHostIdentity({ env })).managerBaseUrl;
-}
-
-async function responseBody(response) {
-  const text = await response.text();
-  if (!text) return {};
-  try {
-    return JSON.parse(text);
-  } catch {
-    return { code: -1, message: text };
-  }
-}
-
-export async function requestManager(pathname, init = {}, options = {}) {
-  if (pathname === "/api/codex-hook/context" && !options.managerUrl && !options.env) {
-    const directory = process.platform === "win32"
-      ? path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"), "RabiAgent")
-      : process.platform === "darwin"
-        ? path.join(os.homedir(), "Library", "Application Support", "RabiAgent")
-        : path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), ".local", "share"), "RabiAgent");
-    const helper = path.join(directory, "hook-client.mjs");
-    if (fs.existsSync(helper)) {
-      const { requestInstanceHook } = await import(new URL(`file://${helper.replace(/\\/g, "/")}`).href);
-      const result = await requestInstanceHook({ ...JSON.parse(init.body || "{}"), agentType: "antigravity" }, path.join(directory, "config.json"));
-      if (result !== undefined) return result;
-    }
-  }
-  const managerUrl = String(options.managerUrl || await resolveManagerUrl(options.env)).replace(/\/+$/, "");
-  const controller = new AbortController();
-  const timeoutMs = Number(options.timeoutMs ?? getTimeoutMs("hooks.manager.request", DEFAULT_TIMEOUT_MS, options.env ?? process.env));
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetch(`${managerUrl}${pathname}`, {
-      ...init,
-      headers: {
-        accept: "application/json",
-        ...(init.body ? { "content-type": "application/json; charset=utf-8" } : {}),
-        ...init.headers
-      },
-      signal: init.signal ? AbortSignal.any([init.signal, controller.signal]) : controller.signal
-    });
-    const payload = await responseBody(response);
-    if (!response.ok || payload?.code === -1) {
-      throw new Error(String(payload?.message || `Rabi Manager request failed: HTTP ${response.status}`));
-    }
-    return payload?.data;
-  } catch (error) {
-    if (error?.name === "AbortError") throw new Error(`Rabi Manager request timed out after ${timeoutMs} ms.`);
-    throw error;
-  } finally {
-    clearTimeout(timer);
-  }
-}
+const { resolveManagerUrl, requestManager, submitHook } = createHookClient(AGENT_TYPE, discoverWindowsHostIdentity);
+export { resolveManagerUrl, requestManager };
 
 /** Read the newest user turn from the transcript the payload already points at. */
 export function readPromptFromTranscript(transcriptPath) {
@@ -88,7 +26,14 @@ export function readPromptFromTranscript(transcriptPath) {
   if (!file || !fs.existsSync(file)) return "";
   let raw;
   try {
-    raw = fs.readFileSync(file, "utf8");
+    const fd = fs.openSync(file, "r");
+    try {
+      const size = fs.fstatSync(fd).size;
+      const bytes = Buffer.allocUnsafe(Math.min(size, 256 * 1024));
+      const count = fs.readSync(fd, bytes, 0, bytes.length, size - bytes.length);
+      raw = bytes.toString("utf8", 0, count);
+      if (size > bytes.length) raw = raw.slice(raw.indexOf("\\n") + 1);
+    } finally { fs.closeSync(fd); }
   } catch {
     return "";
   }
@@ -122,13 +67,14 @@ export function toManagerRequest(input) {
   const managerEvent = EVENT_MAP[eventName] || eventName;
   const conversationId = String(input?.conversationId || input?.conversation_id || "").trim();
   const transcriptPath = String(input?.transcriptPath || "").trim();
-  const prompt = String(input?.prompt || "").trim() || readPromptFromTranscript(transcriptPath);
+  const prompt = String(input?.prompt || "").trim() || (managerEvent === "UserPromptSubmit" ? readPromptFromTranscript(transcriptPath) : "");
   const workspacePaths = Array.isArray(input?.workspacePaths) ? input.workspacePaths.filter(Boolean) : [];
   return {
     agentType: AGENT_TYPE,
     sessionId: conversationId,
     eventName: managerEvent,
-    hook_event_name: eventName,
+    hook_event_name: managerEvent,
+    turnId: input?.turnId || input?.turn_id,
     prompt,
     cwd: workspacePaths[0] ? String(workspacePaths[0]) : undefined,
     toolName: input?.toolName || input?.tool_name,
@@ -163,27 +109,6 @@ function allowOutput() {
   return {};
 }
 
-/**
- * Standalone Hook packages share this display contract. Receipt recovery stays
- * with the delivery owner; consuming a result never resends its message.
- */
-function completionDeliveryMessages(deliveries) {
-  if (!Array.isArray(deliveries)) return [];
-  return deliveries.flatMap(delivery => {
-    if (!delivery || typeof delivery !== "object") return [];
-    const status = String(delivery.status || delivery.state || "unknown");
-    if (["sent", "received", "ignored", "skipped"].includes(status)) return [];
-    const outcome = status === "failed" ? "发送失败"
-      : status === "blocked" ? "发送受阻"
-      : status === "cancelled" ? "已取消" : "送达待确认";
-    const deliveryId = typeof delivery.deliveryId === "string" && delivery.deliveryId.trim() ? delivery.deliveryId : "未返回";
-    const recoveryState = typeof delivery.recoveryState === "string" && delivery.recoveryState.trim() ? delivery.recoveryState : "未返回";
-    const rule = typeof delivery.ruleId === "string" && delivery.ruleId ? `规则 ${delivery.ruleId}；` : "";
-    const reason = typeof delivery.reason === "string" ? delivery.reason : typeof delivery.error === "string" ? delivery.error : "";
-    return [`Rabi 完成通知${outcome}：${rule}投递编号 ${deliveryId}；投递状态 ${status}；恢复状态 ${recoveryState}${reason ? `；${reason}` : ""}`];
-  });
-}
-
 function shouldExposeManagerFailure(input) {
   const eventName = String(input?.hook_event_name || input?.eventName || "");
   if (eventName === "PreInvocation") return true;
@@ -203,10 +128,7 @@ export async function handleAntigravityHookInput(input, options = {}) {
   }
 
   try {
-    const data = await requestManager("/api/codex-hook/context", {
-      method: "POST",
-      body: JSON.stringify(toManagerRequest(input))
-    }, options);
+    const data = await submitHook(toManagerRequest(input), options);
 
     if (eventName === "PreToolUse") {
       if (data?.toolDecision?.permissionDecision === "deny") {
@@ -216,7 +138,7 @@ export async function handleAntigravityHookInput(input, options = {}) {
       return allowOutput();
     }
 
-    if (eventName === "Stop") {
+    if (EVENT_MAP[eventName] === "Stop") {
       const messages = completionDeliveryMessages(data?.completionDeliveries);
       if (data?.followup?.decision === "block" && data.followup.reason) {
         messages.push(String(data.followup.reason));
@@ -240,6 +162,9 @@ export async function handleAntigravityHookInput(input, options = {}) {
       // every tool in the conversation because RabiRoute was briefly down.
       process.stderr.write(`[rabi-antigravity-context] Manager unavailable during PreToolUse: ${error instanceof Error ? error.message : String(error)}\n`);
       return allowOutput();
+    }
+    if (EVENT_MAP[eventName] === "Stop" && (options.signal?.aborted || error?.name === "TimeoutError")) {
+      return injectStepOutput("Rabi 本轮检查结果待确认，请按原轮次核对记录，勿重复发送。");
     }
     if (!shouldExposeManagerFailure(input)) return null;
     const message = error instanceof Error ? error.message : String(error);

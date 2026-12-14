@@ -1305,7 +1305,9 @@ export class CodexHookContextService {
 
     const expectedWorkspace = normalizedWorkspace(plan.taskBinding?.workspace);
     const actualWorkspace = normalizedWorkspace(request.cwd);
-    if (expectedWorkspace && actualWorkspace && expectedWorkspace !== actualWorkspace) {
+    // Codex Desktop reports the thread's default cwd even when a plan runs
+    // elsewhere. The unique owner + full task ID above identify that thread.
+    if (plan.taskBinding?.agentType !== "codex" && expectedWorkspace && actualWorkspace && expectedWorkspace !== actualWorkspace) {
       return this.recordPlanCompletion(binding, roleId, request, {
         status: "failed",
         reason: "workspace_mismatch",

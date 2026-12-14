@@ -195,7 +195,7 @@ export async function installWorkbuddyHooks(rootDir: string, options: { signal?:
 
   const settings = readSettingsFile(settingsPath);
   const existing = (settings.hooks && typeof settings.hooks === "object" ? settings.hooks : {}) as HookDeclaration;
-  const merged = mergeHookDeclaration(existing, materializeHookDeclaration(declaration.hooks, installRoot));
+  const merged = mergeHookDeclaration(existing, materializeHookDeclaration(declaration.hooks, installRoot, fs.existsSync(path.join(packageRoot, "scripts", "rabi-hook.exe"))));
   if (Object.keys(merged).length === 0) {
     throw new Error("WorkBuddy Hook 声明为空，已停止写入。");
   }

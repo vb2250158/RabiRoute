@@ -4,7 +4,8 @@ import fs from "node:fs/promises";
 import http from "node:http";
 import path from "node:path";
 import test from "node:test";
-import { handleHookInput } from "../scripts/lib/rabi-manager-client.mjs";
+import { handleHookInput, hookBody } from "../scripts/lib/rabi-manager-client.mjs";
+import { fileURLToPath } from "node:url";
 
 async function server(handler) {
   const instance = http.createServer(handler);
@@ -252,6 +253,43 @@ test("the plugin hook command imports from PLUGIN_ROOT and reaches Manager", asy
   }, { ...process.env, PLUGIN_ROOT: pluginRoot, RABI_MANAGER_URL: mock.url });
   assert.equal(result.code, 0, result.stderr);
   assert.equal(JSON.parse(result.stdout).hookSpecificOutput.additionalContext, "process integration");
+});
+
+test("large post-tool payloads preserve the input and failures outside the excerpt", () => {
+  const input = { hook_event_name: "PostToolUse", tool_input: { path: "a" },
+    tool_response: "首".repeat(90000) + " exit code 2 " + "尾".repeat(90000) };
+  const body = hookBody(input);
+  assert.ok(Buffer.byteLength(body) < 256 * 1024);
+  assert.deepEqual(JSON.parse(body).tool_input, input.tool_input);
+  assert.match(JSON.parse(body).tool_response, /^首.*failed.*尾$/s);
+  assert.equal(hookBody({ ...input, hook_event_name: "PreToolUse" }), JSON.stringify({ ...input, hook_event_name: "PreToolUse" }));
+});
+
+test("Stop returns a fast followup and leaves a slow request with its original owner", async t => {
+  let completed = false;
+  const seen = [];
+  const mock = await server(async (request, response) => {
+    if (request.url === "/meta") return json(response, 200, { applicationGenerationId: "g", managerInstanceId: "i", health: { live: true, state: "healthy" } });
+    const event = await readBody(request);
+    seen.push(event.turn_id);
+    if (event.turn_id === "slow") { await new Promise(resolve => setTimeout(resolve, 1400)); completed = true; }
+    json(response, 200, { code: 0, data: { followup: { decision: "block", reason: "follow up" } } });
+  });
+  t.after(() => mock.close());
+  const root = fileURLToPath(new URL("..", import.meta.url));
+  const command = JSON.parse(await fs.readFile(path.join(root, "hooks/hooks.json"))).hooks.Stop[0].hooks[0].command;
+  const run = turn_id => runHookCommand(command, { hook_event_name: "Stop", session_id: "fixture", turn_id },
+    { ...process.env, PLUGIN_ROOT: root, RABIROUTE_MANAGER_URL: mock.url });
+  const fast = await run("fast");
+  assert.equal(JSON.parse(fast.stdout).decision, "block", fast.stderr);
+  const start = Date.now();
+  const slow = await run("slow");
+  assert.ok(Date.now() - start < 1000, slow.stderr);
+  assert.match(JSON.parse(slow.stdout).systemMessage, /待确认/);
+  assert.equal(completed, false);
+  for (let i = 0; i < 60 && !completed; i++) await new Promise(resolve => setTimeout(resolve, 50));
+  assert.ok(completed);
+  assert.deepEqual(seen, ["fast", "slow"]);
 });
 
 test("the plugin registers entry, reasoning, and turn-completion lifecycle hooks", async () => {

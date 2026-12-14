@@ -53,14 +53,19 @@ export function hasWorkbuddyHookMarker(group: HookGroup): boolean {
 }
 
 /** A user-level command has no CODEBUDDY_PLUGIN_ROOT; use the stable install path. */
-export function materializeHookDeclaration(declaration: HookDeclaration, installRoot: string): HookDeclaration {
+export function materializeHookDeclaration(declaration: HookDeclaration, installRoot: string, native = false): HookDeclaration {
   const materialized: HookDeclaration = {};
+  // Keep shell quoting out of inline JavaScript. The outer fuse includes shell scheduling,
+  // while the runner bounds the actual hook to 520ms, including Node startup.
+  const quote = (file: string) => JSON.stringify(file.split(path.sep).join("/"));
+  const launcher = native ? quote(path.join(installRoot, "scripts", "rabi-hook.exe")) : "node";
+  const command = launcher + " " + quote(workbuddyHookEntryPath(installRoot));
   for (const [event, groups] of Object.entries(declaration || {})) {
     materialized[event] = (groups || []).map(group => ({
       ...(group.matcher === undefined ? {} : { matcher: group.matcher }),
       hooks: (group.hooks || []).map(hook => ({
         ...hook,
-        command: String(hook.command || "").split("process.env.CODEBUDDY_PLUGIN_ROOT").join(JSON.stringify(installRoot))
+        ...(hook.command?.includes(WORKBUDDY_HOOK_MARKER) ? { command, timeout: 3 } : {})
       }))
     }));
   }

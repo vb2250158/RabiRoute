@@ -964,7 +964,25 @@ test("Stop hook deduplication survives later turns in the same session", async (
   assert.deepEqual(deliveries.map((item) => item.sourceTurnId), ["turn-plan-1", "turn-plan-2"]);
 });
 
-test("Stop hooks fail closed on a plan task workspace mismatch", async (t) => {
+test("Codex Stop uses the exact thread owner across execution directories and deduplicates the turn", async (t) => {
+  const deliveries: PlanTaskCompletionDelivery[] = [];
+  const { root, service } = fixture({
+    deliverPlanTaskCompletion: async delivery => { deliveries.push(delivery); }
+  });
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const request = { sessionId: "session-plan-worker", agentType: "codex", eventName: "Stop" as const,
+    turnId: "different-cwd", cwd: path.join(root, "desktop"), lastAssistantMessage: "Done" };
+  await service.handleHook({ ...request, sourceInstance: { instanceId: "other-machine" } });
+  await service.handleHook({ ...request, sessionId: "another-session" });
+  assert.equal(deliveries.length, 0);
+  assert.equal((await service.handleHook(request)).planTaskCompletion?.status, "delivered");
+  await service.handleHook(request);
+  assert.equal(deliveries.length, 1);
+  assert.equal(deliveries[0].sourceCwd, request.cwd);
+  assert.equal(deliveries[0].plan.taskBinding?.workspace, root);
+});
+
+test("fixed-workspace Stop hooks fail closed on a plan task workspace mismatch", async (t) => {
   let called = false;
   const { root, service } = fixture({
     deliverPlanTaskCompletion: async () => {
@@ -972,9 +990,15 @@ test("Stop hooks fail closed on a plan task workspace mismatch", async (t) => {
     }
   });
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  service.bindSession("session-plan-worker", "YeYu");
+  const roleDir = path.join(root, "roles", "YeYu");
+  const file = planJsonFile(roleDir, "plan-hook", "active");
+  const plan = JSON.parse(fs.readFileSync(file, "utf8"));
+  plan.taskBinding.agentType = "dsh";
+  fs.writeFileSync(file, JSON.stringify(plan));
+  publishFixtureRoleKnowledge(roleDir);
   const result = await service.handleHook({
     sessionId: "session-plan-worker",
+    agentType: "dsh",
     eventName: "Stop",
     turnId: "turn-plan-mismatch",
     cwd: path.join(root, "other-project"),

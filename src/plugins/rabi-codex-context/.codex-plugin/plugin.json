@@ -1,6 +1,6 @@
 {
   "name": "rabi-codex-context",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "Inject Rabi PC-managed context and forward plan-bound Codex turn completions through thin lifecycle hooks.",
   "author": {
     "name": "RabiRoute contributors",

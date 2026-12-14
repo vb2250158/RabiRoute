@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { hookSignal, withinHook, hookBody, HOOK_BUDGET_MS } from "./agent-hook-policy.mjs";
 import { createManagerClient } from "./manager-client.mjs";
 
 /** The Hook supplies this invocation's actual type and session; no saved binding exists. */
@@ -10,8 +11,11 @@ export async function requestInstanceHook(input, configPath, fetcher = fetch, { 
   const agentType = input.agentType;
   if (typeof agentType !== "string" || !agentType.trim()) throw new Error("Hook must provide its explicit Agent type.");
   if (!config.nodeCredential) throw new Error("An enrolled computer credential is required.");
-  const client = createManagerClient({ config, configPath, agentType, sessionId, fetchImpl: fetcher, discover, timeoutMs: 8000 });
-  const receipt = await client.invoke("POST", "/api/codex-hook/context", { body: input });
+  const client = createManagerClient({ config, configPath, agentType, sessionId, fetchImpl: fetcher, discover, timeoutMs: HOOK_BUDGET_MS });
+  const signal = hookSignal();
+  const receipt = await withinHook(signal, () => client.invoke("POST", "/api/codex-hook/context", {
+    body: JSON.parse(hookBody(input)), timeoutMs: HOOK_BUDGET_MS
+  }));
   if (receipt.uncertain || receipt.identityChanged) throw new Error("Instance Hook result is uncertain or Manager identity changed; do not retry automatically.");
   let body;
   try { body = JSON.parse(receipt.body); } catch { throw new Error("Instance Hook returned an invalid response."); }

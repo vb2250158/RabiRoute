@@ -6,6 +6,18 @@ English | <a href="./rabi-codex-context-plugin.md">简体中文</a>
 
 # Rabi Codex Context plugin
 
+## Hook timing and adapter contract
+
+Portable packages for Codex 0.4.2, WorkBuddy 0.4.3 and Antigravity 0.1.2 declare a one-second command timeout. The command reserves time for process startup and shutdown. Discovery, identity verification, the original request and reading its response share a single deadline. Embedded DSH and enrolled Agent transports have an 800 ms foreground budget. DSH can use previously verified context only when its binding owners permit it.
+
+A late Stop does not confirm delivery. Check the original session and turn before taking further action. Codex uses the unique bound task and its owner even if the default thread folder differs from the plan execution directory. Fixed-workspace adapters still check the directory.
+
+### Adding an adapter
+
+Map native events and full session and turn IDs to the Manager contract. Use `createHookClient` for standalone transport and `createCommandHook` for Codex-compatible decisions. Custom protocols translate their own output. Embedded transports use `hookSignal`, `withinHook` and `hookBody` from `apps/rabi-agent/lib/agent-hook-policy.mjs`. Keep tool authorization synchronous and completion receipt recovery with the original owner. Never cache permission decisions.
+
+Register standalone packages in `scripts/sync-agent-hook-runtime.mjs`. Edit `scripts/lib/agent-hook-runtime.mjs` and the shared policy, then run `node scripts/sync-agent-hook-runtime.mjs` and `node --test scripts/agent-hook-runtime.test.mjs`. Packaging verifies generated copies. Test host-specific commands with delayed responses, large tool outputs, denial, continuation and uncertain delivery.
+
 Manager delegates physical role-source and knowledge reads to the bounded storage process while preserving recall and viewed-time policies. Context requests run in order per session; after each asynchronous read, Manager rechecks session ownership and binding and rejects late results after changes or unbinding. Failed reads do not stamp successful context and can be retried after recovery. Health requests remain responsive during slow storage.
 
 ## Installation discovery and failures
@@ -179,4 +191,6 @@ Completion notifications use only explicit destinations in persona `codexHooks.c
 
 The former business-specific summary sender has been removed. Confirm notification destinations in the relevant persona or plan before upgrading. Private project paths, group IDs and business rules belong only in Git-ignored persona data. Upgrading does not replay historical replies.
 
+Windows WorkBuddy installs the shared launcher when the build machine has x64 MSVC and the Windows SDK. It waits up to 520 ms from process creation. A three-second outer timeout absorbs OS scheduling stalls. Builds without that toolchain invoke Node directly. A slow cold start can miss context for one turn. The client does not replay accepted notifications.
 
+Adapters can export `processEvent(input, signal)` for `windows-hook-worker.mjs`. The local pipe is scoped by installation, login session and connection settings. The worker expires after five idle minutes. It reuses loaded code and rechecks Manager identity, session and permissions for each event.
