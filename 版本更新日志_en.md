@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.238 - 2026-12-14
 
+- The social publishing page now switches to a kind the selected platform supports when the platform changes: WeChat and Xueqiu publish articles only, X posts notes only, so an invalid kind can no longer be left behind. `io.rabiroute.manager.social-media` 0.1.19
+
 - Bilibili video through the unified publish entry now really works: it routes to the SDK submission (two covers, AI declaration, originality/source, no-reprint and scheduling all take effect) instead of a CLI path that depends on biliup. `io.rabiroute.manager.social-media` 0.1.18
 
 - Social sign-in sessions now release their child process when the plugin reloads or unloads, so a sign-in still waiting for a scan is not left behind. `io.rabiroute.manager.social-media` 0.1.17

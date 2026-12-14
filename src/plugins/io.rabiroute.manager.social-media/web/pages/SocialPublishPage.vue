@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 
 /**
@@ -40,6 +40,12 @@ const kinds = computed(() => capabilities.value.find(item => item.id === selecte
 // must say what it is, otherwise "标题" reads as something X will not use.
 const isX = computed(() => selected.value === "x");
 const titleLabel = computed(() => isX.value ? t("正文（X 帖子文字）") : t("标题"));
+// The form starts on `video`, but WeChat and Xueqiu only publish articles and X only notes.
+// Without this, switching platform leaves a kind the selected platform does not accept.
+watch([selected, kinds], () => {
+  const available = kinds.value;
+  if (available.length && !available.includes(publish.value.kind)) publish.value.kind = available[0];
+});
 let stopStream: (() => void) | undefined;
 
 async function request(path: string, init?: RequestInit) {
