@@ -23,7 +23,7 @@ const tickInterval = 1_200;
  *   { state: "cancelled" }
  */
 export function createLoginBroker(options = {}) {
-  const host = createBrowserLoginHost(options);
+  const host = options.host ?? createBrowserLoginHost(options);
   const sessions = new Map();
   const timers = new Set();
   let closing = false;
@@ -86,7 +86,11 @@ export function createLoginBroker(options = {}) {
       // The page reports a session; only hand over cookies that the platform actually needs.
       const { map, complete } = await cookiesFor(session, recipe);
       if (!complete) { await wait(1500); continue; }
-      await finish(session, { state: "ready", cookies: map, release: true });
+      // Persist at the moment login succeeds, not only when a caller later polls the state:
+      // a session nobody happens to read must still leave a usable credential behind.
+      const readyState = { state: "ready", cookies: map, release: true };
+      try { options.onReady?.(session, readyState); } catch { /* a sink failure must not lose the login */ }
+      await finish(session, readyState);
       return;
     }
   }

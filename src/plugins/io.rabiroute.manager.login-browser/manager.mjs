@@ -19,8 +19,16 @@ const idField = { type: "string", pattern: "^[A-Za-z0-9_-]{8,64}$" };
  */
 export const activate = definePlugin({ activate(context) {
   const host = context.services.require("host.message-endpoints@1");
-  const broker = createLoginBroker();
   const store = createBrowserAccountStore(resolveDataRoot(context.config));
+  /**
+   * Store the session the moment sign-in succeeds. Reading is not a prerequisite: a login
+   * nobody happens to poll must still leave a credential the publisher can use.
+   */
+  const onReady = (session, state) => {
+    if (state?.state !== "ready" || !state.cookies) return;
+    try { store.save(session.platform, state.cookies); } catch { /* endpoint-owned platforms keep their own sink */ }
+  };
+  const broker = createLoginBroker({ onReady });
   const publishX = createXPublisher({ host: broker.browserHost });
   const signal = context.lifecycle.signal;
   context.effects.add(async () => () => broker.shutdown(), "浏览器扫码登录会话");
@@ -118,7 +126,7 @@ export const activate = definePlugin({ activate(context) {
       if (signal.aborted) return failure(503, "登录服务暂不可用。");
       try {
         const session = await broker.start(input.path.platform, input.path.id);
-        return success(session.state);
+        return success(publicState(input.path.platform, session.state));
       } catch (error) {
         return failure(400, error instanceof Error ? error.message : "无法开始登录。");
       }
@@ -132,7 +140,8 @@ export const activate = definePlugin({ activate(context) {
     handler(input) {
       const session = broker.get(input.path.id);
       if (!session) return failure(404, "登录会话已结束。");
-      return success(session.state);
+      // Never hand cookies back over a read: a successful login is stored server-side.
+      return success(publicState(session.platform, session.state));
     }
   });
 
@@ -141,7 +150,9 @@ export const activate = definePlugin({ activate(context) {
     discovery: { title: "结束浏览器扫码登录", summary: "立即关闭该会话的浏览器窗口。", tags: ["登录"], provider: "login-browser" },
     async handler(input) {
       const state = await broker.cancel(input.path.id);
-      return state ? success(state) : failure(404, "登录会话已结束。");
+      if (!state) return failure(404, "登录会话已结束。");
+      // Only the terminal state name: a cancel must not leak the cookies a session had captured.
+      return success({ state: state.state });
     }
   });
 
@@ -160,7 +171,8 @@ export const activate = definePlugin({ activate(context) {
           while (!active.aborted) {
             if (sent !== session.state) {
               sent = session.state;
-              yield { event: "login_state", data: sent };
+              // Cookies stay server-side; the stream carries the state, never the credential.
+              yield { event: "login_state", data: publicState(session.platform, sent) };
               if (sent?.state !== "starting" && sent?.state !== "waiting") return;
             } else {
               await new Promise(resolve => session.updates.once("changed", resolve));
