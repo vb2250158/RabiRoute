@@ -17,7 +17,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Callable
 
-from .desktop_capture import capture_desktop_pixels
+from .desktop_capture import capture_interactive_desktop
 from .desktop_adapter import project_app_icon
 from PySide6.QtCore import QEvent, QFileSystemWatcher, QObject, QPoint, QRect, QRectF, QSize, QThreadPool, QTimer, Qt, Signal, Slot
 from PySide6.QtGui import QAction, QColor, QContextMenuEvent, QCursor, QFont, QFontMetrics, QBrush, QIcon, QImage, QKeyEvent, QMouseEvent, QPainter, QPalette, QPen, QPixmap, QRegion, QWheelEvent, QKeySequence, QShortcut
@@ -846,12 +846,12 @@ def capture_desktop_image(screens: list[Any] | None = None) -> QImage:
 def capture_desktop_image_async() -> QImage:
     if sys.platform != "win32":
         raise RuntimeError("系统截图仅支持 Windows。")
-    captured = capture_desktop_pixels()
-    if captured.mode != "RGB":
-        captured = captured.convert("RGB")
-    image = QImage(
-        captured.tobytes(), captured.width, captured.height, captured.width * 3, QImage.Format.Format_RGB888,
-    ).copy()
+    def copy_bgrx(pixels, width, height):
+        # A DIB's padding byte is not alpha. Convert while the buffer is valid.
+        raw = QImage(pixels, width, height, width * 4, QImage.Format.Format_RGB32)
+        return raw.convertToFormat(QImage.Format.Format_RGB888)
+
+    image = capture_interactive_desktop(copy_bgrx)
     if image.isNull():
         raise RuntimeError("截图像素不可用。")
     return image
@@ -1038,6 +1038,7 @@ class ScreenshotCaptureOverlay(QWidget):
         self._undo_shortcut = QShortcut(QKeySequence("Ctrl+Z"), self)
         self._undo_shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
         self._undo_shortcut.activated.connect(self._undo_annotation)
+        self._theme_colors = _screenshot_theme_colors()
         self._configure_window(virtual_geometry)
         self._configure_toolbar()
         self._show_history(self._history.index)
@@ -1816,7 +1817,8 @@ class ScreenshotCaptureOverlay(QWidget):
                     raise RuntimeError("无法将截图窗口定位到完整桌面。")
                 self._capture_layout = ScreenCaptureLayout(QRect(self.geometry()), layout.image_size, (), QRect(native))
                 self._pointer_position = None
-                self.set_window_candidates(self._window_candidates)
+                if self.isVisible():
+                    self.set_window_candidates(self._window_candidates)
         self._invalidate_render_cache()
         self.update()
 
@@ -2019,10 +2021,31 @@ class ScreenshotCaptureOverlay(QWidget):
         self._update_color_preview()
         self.update()
 
+    @staticmethod
+    def _screen_at_native(point: QPoint) -> tuple[QRect, QRect] | None:
+        for screen in QApplication.screens():
+            geometry = screen.geometry()
+            ratio = screen.devicePixelRatio()
+            physical = QRect(geometry.topLeft(), QSize(round(geometry.width() * ratio), round(geometry.height() * ratio)))
+            if physical.contains(point):
+                return physical, geometry
+        return None
+
+    def _pointer_screen_rect(self) -> QRect:
+        layout = self._capture_layout
+        if layout is None or layout.native_geometry is None or self._pointer_position is None:
+            return self.rect()
+        origin = layout.native_geometry.topLeft()
+        cursor = self._source_rect(QRect(self._pointer_position, QSize(1, 1))).topLeft() + origin
+        screen = self._screen_at_native(cursor)
+        if screen is None:
+            return self.rect()
+        return self._selection_from_source(screen[0].translated(-origin)).intersected(self.rect())
+
     def _selection_from_window_candidate(self, candidate: ScreenshotWindowCandidate) -> QRect:
         if self._capture_layout is not None and self._capture_layout.native_geometry is not None:
             source = candidate.rectangle.translated(-self._capture_layout.native_geometry.topLeft())
-            return self._selection_from_source(source).intersected(self.rect())
+            return self._selection_from_source(source).intersected(self._pointer_screen_rect())
         top_left = candidate.rectangle.topLeft() - self.geometry().topLeft()
         return QRect(top_left, candidate.rectangle.size()).intersected(self.rect())
 
@@ -2044,13 +2067,8 @@ class ScreenshotCaptureOverlay(QWidget):
             return QRect(self.mapToGlobal(rectangle.topLeft()), rectangle.size())
         native = self._source_rect(rectangle).translated(layout.native_geometry.topLeft())
         # Separate top-level tips and pins use the destination monitor's DPI.
-        for screen in QApplication.screens():
-            geometry = screen.geometry()
-            ratio = screen.devicePixelRatio()
-            physical = QRect(geometry.topLeft(), QSize(round(geometry.width() * ratio), round(geometry.height() * ratio)))
-            if physical.contains(native.topLeft()):
-                return ScreenCaptureLayout._map_rect(native, physical, geometry)
-        return native
+        screen = self._screen_at_native(native.topLeft())
+        return ScreenCaptureLayout._map_rect(native, *screen) if screen is not None else native
 
     def _update_color_preview(self) -> None:
         if not self._selection.isEmpty() or self._drag_start is not None:
@@ -2083,7 +2101,7 @@ class ScreenshotCaptureOverlay(QWidget):
             QPoint(cursor.x() + margin, cursor.y() - size.height() - margin),
             QPoint(cursor.x() - size.width() - margin, cursor.y() - size.height() - margin),
         )
-        bounds = self.rect().adjusted(8, 8, -8, -8)
+        bounds = self._pointer_screen_rect().adjusted(8, 8, -8, -8)
         for position in candidates:
             if bounds.contains(QRect(position, size)):
                 return position
@@ -2397,6 +2415,12 @@ class ScreenshotCaptureOverlay(QWidget):
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
         point = event.position().toPoint()
+        # Raising the independent tip can generate another move at the same pixel.
+        if (point == self._pointer_position and not event.buttons() and self._selection.isEmpty()
+                and self._color_tip.isVisible()):
+            event.accept()
+            return
+        previous_point = self._pointer_position
         self._pointer_position = point
         if self._text_resize_handle != ScreenshotSelectionHandle.NONE and event.buttons() & Qt.MouseButton.LeftButton:
             bounds = self._resized_text_annotation_rect(point)
@@ -2453,7 +2477,9 @@ class ScreenshotCaptureOverlay(QWidget):
         previous_hover = self._hover_window_candidate
         self._update_window_hover(point)
         self._update_color_preview()
-        if self._hover_window_candidate != previous_hover:
+        if (self._hover_window_candidate != previous_hover
+                or (previous_hover is not None and previous_point is not None
+                    and not self._pointer_screen_rect().contains(previous_point))):
             self.update()
         event.accept()
 
@@ -2544,7 +2570,7 @@ class ScreenshotCaptureOverlay(QWidget):
             self.copy_current_color()
             return
         if event.key() == Qt.Key.Key_A and event.modifiers() & Qt.KeyboardModifier.ControlModifier:
-            self._set_selection(self.rect())
+            self._set_selection(self._pointer_screen_rect())
             self._complete_selection()
             return
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
@@ -2746,6 +2772,10 @@ class SystemScreenshotController(QObject):
         self._send_task: QtAsyncTask | None = None
         self._composer: ScreenshotComposer | None = None
         self._capture_overlay: ScreenshotCaptureOverlay | None = None
+        self._prepared_overlay: ScreenshotCaptureOverlay | None = None
+        self._prepare_timer = QTimer(self)
+        self._prepare_timer.setSingleShot(True)
+        self._prepare_timer.timeout.connect(self._prepare_overlay)
         self._region_store = ScreenshotRegionStore(project_root)
         self._pin_store = PinnedScreenshotStore(project_root)
         self._pins: dict[PinnedImageWindow, str] = {}
@@ -2846,6 +2876,8 @@ class SystemScreenshotController(QObject):
 
     def stop(self) -> None:
         self._started = False
+        self._prepare_timer.stop()
+        self._discard_prepared_overlay()
         self._capture_task = None
         for hotkey_instance in set(self._plugin_hotkey_instances.values()) | set(self._reserved_hotkeys.values()):
             hotkey_instance.stop()
@@ -2921,6 +2953,7 @@ class SystemScreenshotController(QObject):
                 self._schedule_settings_retry()
                 return
             self._settings_retry_scheduled = False
+            previous = self._settings
             self._settings = ScreenshotSettings(
                 result.screenshot_enabled,
                 result.screenshot_shortcut,
@@ -2928,6 +2961,9 @@ class SystemScreenshotController(QObject):
                 result.screenshot_auto_copy,
             )
             self._apply_hotkey_configuration()
+            if previous != self._settings:
+                self._discard_prepared_overlay()
+            self._schedule_prepare()
             if result.autostart_configured:
                 try:
                     sync_startup_shortcut(self._project_root, result.autostart, self._host_executable)
@@ -2940,9 +2976,49 @@ class SystemScreenshotController(QObject):
             on_error=lambda error: error,
         )
 
+    def _schedule_prepare(self) -> None:
+        if self._started and self._settings.enabled and self._prepared_overlay is None:
+            self._prepare_timer.start(350)
+
+    def _discard_prepared_overlay(self) -> None:
+        if self._prepared_overlay is not None:
+            self._prepared_overlay.close()
+            self._prepared_overlay = None
+
+    def _new_overlay(self, append_to_draft: bool) -> ScreenshotCaptureOverlay:
+        return ScreenshotCaptureOverlay(
+            ScreenshotHistory(()),
+            region_store=self._region_store,
+            auto_copy_on_confirm=self._settings.auto_copy,
+            pin_shortcut=self._settings.clipboard_shortcut,
+            append_to_draft=append_to_draft,
+            history_provider=lambda: screenshot_history(screenshot_directory(self._project_root)),
+        )
+
+    @Slot()
+    def _prepare_overlay(self) -> None:
+        if (not self._started or not self._settings.enabled or self._prepared_overlay is not None
+                or self._capture_overlay is not None or self._capture_task is not None):
+            return
+        # Warm widgets and font metrics only. Never sample or retain desktop pixels here.
+        overlay = self._new_overlay(False)
+        overlay.ensurePolished()
+        overlay._color_tip.ensurePolished()
+        overlay._color_tip.layout().activate()
+        if QApplication.platformName() == "windows":
+            overlay.winId()
+            overlay._color_tip.winId()
+        self._prepared_overlay = overlay
+
     @Slot()
     def _capture_requested(self) -> None:
-        if not self._settings.enabled or self._capture_overlay is not None or self._capture_task is not None:
+        if not self._settings.enabled or self._capture_task is not None:
+            return
+        if self._capture_overlay is not None:
+            if self._capture_overlay.isVisible() and not self._capture_overlay.isActiveWindow():
+                self._capture_overlay.raise_()
+                self._capture_overlay.activateWindow()
+                self._capture_overlay._update_color_preview()
             return
         draft = self._composer
         if draft is not None:
@@ -2978,16 +3054,14 @@ class SystemScreenshotController(QObject):
             self._notify("系统截图", f"截图失败：{message}", True)
             return
         image, origin = result
-        overlay = ScreenshotCaptureOverlay(
-            ScreenshotHistory(()),
-            region_store=self._region_store,
-            auto_copy_on_confirm=self._settings.auto_copy,
-            pin_shortcut=self._settings.clipboard_shortcut,
-            append_to_draft=draft is not None,
-            history_provider=lambda: screenshot_history(screenshot_directory(self._project_root)),
-        )
+        if self._prepared_overlay is not None and self._prepared_overlay._theme_colors != _screenshot_theme_colors():
+            self._discard_prepared_overlay()
+        if draft is None and self._prepared_overlay is not None:
+            overlay, self._prepared_overlay = self._prepared_overlay, None
+        else:
+            overlay = self._new_overlay(draft is not None)
         native_geometry = QRect(origin, image.size()) if sys.platform == "win32" else None
-        layout = ScreenCaptureLayout(QRect(overlay.geometry()), image.size(), (), native_geometry)
+        layout = ScreenCaptureLayout(overlay._virtual_geometry(), image.size(), (), native_geometry)
         try:
             overlay.set_capture_image(image, layout)
         except RuntimeError as error:
@@ -3007,12 +3081,11 @@ class SystemScreenshotController(QObject):
         overlay.raise_()
         overlay.activateWindow()
         overlay.setFocus(Qt.FocusReason.ActiveWindowFocusReason)
-        overlay._update_color_preview()
+        overlay.set_window_candidates(())
         overlay_handle = int(overlay.winId())
         self._window_candidates_task = start_qt_task(
             lambda: screenshot_window_candidates((overlay_handle,)),
             lambda task, result: self._window_candidates_ready(task, overlay, result),
-            on_error=lambda error: error,
         )
 
     def _window_candidates_ready(self, task: QtAsyncTask, overlay: ScreenshotCaptureOverlay, result: object) -> None:
@@ -3068,6 +3141,7 @@ class SystemScreenshotController(QObject):
     def _clear_capture_overlay(self, overlay: ScreenshotCaptureOverlay) -> None:
         if self._capture_overlay is overlay:
             self._capture_overlay = None
+            self._schedule_prepare()
             if self._composer is not None and not self._composer.isVisible():
                 self._show_composer(self._composer)
 

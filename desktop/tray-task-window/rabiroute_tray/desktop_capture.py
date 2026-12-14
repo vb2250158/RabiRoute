@@ -1,4 +1,4 @@
-"""Headless full-desktop pixels shared by F1 and scheduled recording."""
+"""Desktop pixels for interactive capture and headless recording."""
 import os
 import sys
 import threading
@@ -9,7 +9,7 @@ _capture_lock = threading.RLock()
 _region_fallback_logged = False
 
 
-def _capture_windows_region(bounds):
+def _capture_windows_region(bounds, *, copy_bgrx=None):
     """Read visible desktop pixels for a physical-coordinate rectangle."""
     import ctypes
     from ctypes import wintypes
@@ -72,6 +72,9 @@ def _capture_windows_region(bounds):
             raise RuntimeError("屏幕区域读取失败。")
         if not gdi32.GdiFlush():
             raise RuntimeError("屏幕区域读取未完成。")
+        if copy_bgrx is not None:
+            # The consumer must own its result before the DIB is released.
+            return copy_bgrx((ctypes.c_ubyte * (width * height * 4)).from_address(bits.value), width, height)
         pixels = ctypes.string_at(bits, width * height * 4)
         return Image.frombytes("RGB", (width, height), pixels, "raw", "BGRX")
     finally:
@@ -89,6 +92,23 @@ def _virtual_desktop_bounds():
     user32 = ctypes.windll.user32
     left, top = user32.GetSystemMetrics(76), user32.GetSystemMetrics(77)
     return left, top, left + user32.GetSystemMetrics(78), top + user32.GetSystemMetrics(79)
+
+
+def capture_interactive_desktop(copy_bgrx):
+    """Qt already runs on the interactive desktop. Do not switch stations or wait for recorders."""
+    bounds = _virtual_desktop_bounds()
+    left, top, right, bottom = bounds
+    try:
+        image = _capture_windows_region(bounds, copy_bgrx=copy_bgrx)
+    except (OSError, RuntimeError):
+        # Keep the full desktop contract even when native capture fails.
+        with ImageGrab.grab(all_screens=True) as frame:
+            if frame.size != (right - left, bottom - top):
+                raise RuntimeError("截图范围与桌面不一致，请重新截图。")
+            image = copy_bgrx(frame.tobytes("raw", "BGRX"), frame.width, frame.height)
+    if bounds != _virtual_desktop_bounds():
+        raise RuntimeError("显示器布局已变化，请重新截图。")
+    return image
 
 
 def capture_desktop_region(bounds):

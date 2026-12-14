@@ -385,6 +385,26 @@ class SystemScreenshotTest(unittest.TestCase):
             overlay.close()
             self.assertFalse(list(Path(directory).iterdir()))
 
+    def test_prepared_overlay_is_hidden_and_contains_no_desktop_pixels(self) -> None:
+        controller = SystemScreenshotController(None, Path(tempfile.gettempdir()), lambda: [], lambda *_: None)
+        self.addCleanup(controller.stop)
+        controller._started = True
+        controller._settings = ScreenshotSettings(enabled=True)
+        with patch("rabiroute_tray.system_screenshot.capture_desktop_image") as grab:
+            controller._prepare_overlay()
+            prepared = controller._prepared_overlay
+            self.assertFalse(prepared.isVisible())
+            self.assertFalse(prepared._color_tip.isVisible())
+            self.assertTrue(prepared._image.isNull())
+            grab.assert_not_called()
+            grab.return_value = QImage(100, 60, QImage.Format.Format_RGB32)
+            grab.return_value.fill(Qt.GlobalColor.blue)
+            controller.request_capture()
+            self.assertTrue(self._wait_for(lambda: controller._capture_overlay is not None))
+            self.assertIs(controller._capture_overlay, prepared)
+            self.assertIsNone(controller._prepared_overlay)
+            grab.assert_called_once()
+
     def test_capture_failure_leaves_no_overlay_and_can_retry(self) -> None:
         notifications = []
         controller = SystemScreenshotController(
@@ -449,6 +469,26 @@ class SystemScreenshotTest(unittest.TestCase):
         self.assertLessEqual(abs(source.height() - 400), 1)
         self.assertEqual(overlay._source_rect(overlay.rect()), image.rect())
         overlay.close()
+
+    def test_ctrl_a_and_snapping_stay_on_pointer_monitor_but_drags_can_span(self) -> None:
+        screens = [_FakeScreen(QRect(-300, 0, 200, 160), 1.5), _FakeScreen(QRect(0, 0, 320, 240), 1)]
+        native = QRect(-300, 0, 620, 240)
+        overlay = ScreenshotCaptureOverlay(ScreenshotHistory(()), native)
+        self.addCleanup(overlay.close)
+        image = QImage(native.size(), QImage.Format.Format_RGB32)
+        image.fill(Qt.GlobalColor.green)
+        overlay.set_capture_image(image, ScreenCaptureLayout(native, image.size(), (), native))
+        candidate = ScreenshotWindowCandidate(QRect(-120, 0, 300, 180))
+        with patch("rabiroute_tray.system_screenshot.QApplication.screens", return_value=screens):
+            for x, expected in [(290, QRect(0, 0, 300, 240)), (310, QRect(300, 0, 320, 240))]:
+                overlay._pointer_position = QPoint(x, 50)
+                QTest.keyClick(overlay, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
+                self.assertEqual(overlay._selection, expected)
+                self.assertEqual(overlay._selection_from_window_candidate(candidate),
+                                 QRect(180, 0, 300, 180).intersected(expected))
+                self.assertTrue(expected.contains(overlay._color_tip_position(overlay._pointer_position)))
+            overlay._set_selection(QRect(250, 10, 100, 100))
+            self.assertEqual(overlay._image_selection().size(), QSize(100, 100))
 
     def test_native_canvas_tracks_delayed_window_resize(self) -> None:
         image = QImage(1000, 600, QImage.Format.Format_ARGB32)

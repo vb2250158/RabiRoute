@@ -94,10 +94,36 @@ class DesktopCaptureTests(unittest.TestCase):
         self.assertTrue(result["jpeg"])
 
     @unittest.skipUnless(sys.platform == "win32", "Windows F1 capture")
-    def test_f1_converts_shared_pixels_to_owned_qimage(self):
+    def test_f1_owns_native_pixels_without_waiting_for_background_capture(self):
         from rabiroute_tray.system_screenshot import capture_desktop_image_async
-        with patch("PIL.ImageGrab.grab", return_value=Image.new("RGB", (64, 32), "red")) as grab:
+        from rabiroute_tray import desktop_capture as desktop
+
+        def read(bounds, *, copy_bgrx):
+            self.assertEqual(bounds, (-2, -1, 0, 0))
+            pixels = bytearray([0, 0, 255, 0, 255, 0, 0, 0])
+            image = copy_bgrx(pixels, 2, 1)
+            pixels[:] = bytes(8)
+            return image
+
+        with patch.object(desktop, "_virtual_desktop_bounds", return_value=(-2, -1, 0, 0)), \
+                patch.object(desktop, "_capture_windows_region", side_effect=read), \
+                patch.object(desktop, "_capture_lock", None), patch("PIL.ImageGrab.grab") as grab:
             image = capture_desktop_image_async()
+        grab.assert_not_called()
+        self.assertEqual(image.pixelColor(0, 0).getRgb(), (255, 0, 0, 255))
+        self.assertEqual(image.pixelColor(1, 0).name(), "#0000ff")
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows F1 capture")
+    def test_f1_fallback_requires_the_full_desktop(self):
+        from rabiroute_tray.system_screenshot import capture_desktop_image_async
+        from rabiroute_tray import desktop_capture as desktop
+        with patch.object(desktop, "_virtual_desktop_bounds", return_value=(-32, 0, 32, 32)), \
+                patch.object(desktop, "_capture_windows_region", side_effect=RuntimeError("failed")), \
+                patch("PIL.ImageGrab.grab", return_value=Image.new("RGB", (64, 32), "red")) as grab:
+            image = capture_desktop_image_async()
+            with patch("PIL.ImageGrab.grab", return_value=Image.new("RGB", (32, 32))):
+                with self.assertRaisesRegex(RuntimeError, "截图范围"):
+                    capture_desktop_image_async()
         grab.assert_called_once_with(all_screens=True)
         self.assertEqual((image.width(), image.height()), (64, 32))
         self.assertEqual(image.pixelColor(0, 0).name(), "#ff0000")
