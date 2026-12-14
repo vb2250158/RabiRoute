@@ -1,0 +1,6 @@
+{
+  "source": "src/plugins/io.rabiroute.endpoint.bilibili-inbox/src/adapter.ts",
+  "factory": "createBilibiliInboxAdapter",
+  "packageId": "io.rabiroute.endpoint.bilibili-inbox",
+  "ownedPrefixes": ["src/plugins/io.rabiroute.endpoint.bilibili-inbox/"]
+}

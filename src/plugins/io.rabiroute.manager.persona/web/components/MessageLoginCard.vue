@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MessageEndpointIcon from '../../../../../ribiwebgui/src/messageEndpoints/MessageEndpointIcon.vue';
 import { computed, onMounted, onScopeDispose, ref, watch, toRefs } from 'vue';
 import { useI18n } from '../../../../../ribiwebgui/src/i18n/index';
 import type { MessageEndpointCatalogEntry } from '../../../../../ribiwebgui/src/messageEndpoints/messageEndpointCatalog';
@@ -18,7 +19,8 @@ const draft = ref<Record<string, string>>({});
 const busy = computed(() => preparing.value || store.saving);
 const adapter = computed(() => selected.value.adapter);
 const gateway = computed(() => store.gateways.find(item => item.id === selected.value.gatewayId));
-const nativeLogin = computed(() => ['napcat', 'qqbot', 'weixin', 'xiaomiHome'].includes(adapter.value));
+const inbox = computed(() => adapter.value === "bilibili-inbox");
+const nativeLogin = computed(() => ['napcat', 'qqbot', 'weixin', 'xiaomiHome', 'bilibili-inbox'].includes(adapter.value));
 const fields = computed(() => loginFields[adapter.value] ?? []);
 const disabled = computed(() => gateway.value && entry.value && isAdapterDisabled(gateway.value, entry.value.type));
 const routeProfile = computed(() => gateway.value && accountLabel(adapter.value, gateway.value, store.runtimeFor(gateway.value.id).gatewayStatus));
@@ -118,19 +120,21 @@ watch(() => [gateway.value?.id, gateway.value?.qqbotAccountId] as const, ([route
         </div>
         <v-progress-linear v-else-if="reading || (preparing && creating)" indeterminate color="primary" />
         <v-btn v-else-if="disabled" color="primary" variant="tonal" @click="saveLogin">{{ t('启用') }}</v-btn>
-        <MessageEndpointCardHost v-else-if="nativeLogin && (visible || visited)" :renderers="[entry.renderer]"
+        <MessageEndpointCardHost v-else-if="nativeLogin && (!inbox || !creating) && (visible || visited)" :renderers="[entry.renderer]"
           :context="{ messageEndpointType: adapter, routeId: selected.gatewayId, instanceId: selected.instanceId,
             loginRequested: true, guidedSetup: creating && adapter === 'xiaomiHome', connectionReady: saveLogin }"
           :active="active && visible" enabled :lifecycle-revision="0" />
+        <v-btn v-else-if="inbox && creating" variant="tonal" color="primary" :disabled="preparing" @click="saveLogin">{{ t('添加') }}</v-btn>
         <v-skeleton-loader v-else-if="nativeLogin" type="avatar, text" />
         <form v-else-if="editing" class="d-flex flex-column ga-4" @submit.prevent="saveLogin">
 
+          <p v-if="adapter === 'bilibili'" class="text-body-2">{{ t('填写直播开放平台的项目 ID。本机凭据应包含开发密钥和主播身份码。') }}</p>
           <v-text-field v-for="[key, label, secret] in fields" :key="key" v-model="draft[key]" :label="t(label)"
             :type="secret ? 'password' : 'text'" :autocomplete="secret ? 'new-password' : 'off'" hide-details="auto" />
           <v-btn color="primary" type="submit" :loading="busy" :disabled="separateAuth ? fields.some(([key]) => !draft[key]?.trim()) : fields.length > 0 && !Object.values(draft).some(value => value?.trim())">{{ t(fields.length ? '登录' : '添加') }}</v-btn>
         </form>
         <div v-else class="d-flex flex-column align-center ga-2 py-4">
-          <v-avatar color="primary" variant="tonal" size="64"><v-icon :icon="entry.icon" /></v-avatar>
+          <MessageEndpointIcon :endpoint="entry.type" :fallback="entry.icon" :size="48" />
           <strong class="text-h6">{{ profile?.name || selected.name }}</strong>
           <span v-if="profile?.authenticated" class="text-success">{{ t('已登录') }}</span>
           <v-btn v-if="fields.length" color="primary" variant="text" @click="editing = true">{{ t(profile?.authenticated ? '切换账号' : '登录') }}</v-btn>

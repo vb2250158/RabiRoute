@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MessageEndpointIcon from '../../../../../ribiwebgui/src/messageEndpoints/MessageEndpointIcon.vue';
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import type { MessageHistoryChannelCatalog } from '@shared/personaHistoryChannels';
@@ -125,12 +126,12 @@ onBeforeUnmount(() => { request?.abort(); });
         <v-tabs :key="String(automationOpen)" :model-value="activeTab" :mandatory="!recordingOpen" @update:model-value="selectTab"
           color="secondary" show-arrows class="history-channel-tabs" :class="{ 'history-automation-tabs': automationOpen }"
           :aria-label="t(automationOpen ? automationHistoryGroup.label : '消息渠道')">
-          <v-tab v-for="tab in tabs" :key="tab.id" :value="tab.id" :prepend-icon="tab.icon"
+          <v-tab v-for="tab in tabs" :key="tab.id" :value="tab.id"
             :append-icon="tab.id === automationHistoryGroup.id ? 'mdi-chevron-right' : undefined"
             :aria-expanded="tab.id === automationHistoryGroup.id ? false : undefined"
             :data-history-automation-group="tab.id === automationHistoryGroup.id ? '' : undefined"
             @click="tab.id === automationHistoryGroup.id && openAutomation()">
-            {{ t(tab.label) }}
+            <MessageEndpointIcon :endpoint="tab.id" :fallback="tab.icon" :size="18" class="me-2" />{{ t(tab.label) }}
           </v-tab>
         </v-tabs>
       </div>

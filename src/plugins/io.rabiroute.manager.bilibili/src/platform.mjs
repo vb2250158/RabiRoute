@@ -1,6 +1,8 @@
 import { createHash, createHmac, randomUUID } from "node:crypto";
+import { createBilibiliVideoOperations } from "./video.mjs";
 
 const ORIGIN = "https://member.bilibili.com";
+const UPLOAD_ORIGIN = "https://openupos.bilivideo.com";
 const ACCOUNT_REF_PATTERN = "^[A-Z][A-Z0-9_]{0,47}$";
 const accountRefPattern = new RegExp(ACCOUNT_REF_PATTERN);
 const safeRequestId = /^[A-Za-z0-9._:-]{1,128}$/;
@@ -69,16 +71,19 @@ function safeTextHtml(text) {
 }
 
 export function createBilibiliOperations({ env = process.env, request = globalThis.fetch, now, nonce } = {}) {
-  async function call(input, endpoint, form) {
-    const write = form !== undefined;
-    const credential = readCredential(env, input.path.accountRef);
+  async function call(input, endpoint, form, options = {}) {
+    const { method = form === undefined ? "GET" : "POST", query = {}, upload = false, timeoutMs = 10000 } = options;
+    const write = method === "POST";
+    const credential = options.credential ?? readCredential(env, input.path.accountRef);
     if (!credential) return { failure: fail(409, "Configure the selected Bilibili Open Platform account on this host.", {}, write ? "not_started" : undefined) };
     if (input.signal?.aborted) return { failure: fail(408, "Request canceled before the platform call.", {}, write ? "not_started" : undefined) };
-    const timeout = AbortSignal.timeout(10000);
+    const timeout = AbortSignal.timeout(timeoutMs);
     // The official article example signs an empty MD5 for multipart /article/add.
     // Fetch sets the boundary-bearing Content-Type for the exact form below.
-    const headers = signBilibiliV2(credential, { now: now?.(), nonce: nonce?.() });
-    if (!write) headers["content-type"] = "application/json";
+    const signedBody = typeof form === "string" ? form : "";
+    const headers = upload ? { accept: "application/json", "content-type": "application/octet-stream",
+      "content-length": String(options.contentLength) } : signBilibiliV2(credential, { signedBody, now: now?.(), nonce: nonce?.() });
+    if (!upload && !(form instanceof FormData)) headers["content-type"] = "application/json";
     const unconfirmed = metadata => ({
       failure: fail(502, "Bilibili did not return a confirmed result.",
         { ...metadata, ...(write ? { uncertain: true } : {}) }, write ? "unknown" : undefined)
@@ -86,13 +91,17 @@ export function createBilibiliOperations({ env = process.env, request = globalTh
     let response;
     let body;
     try {
-      response = await request(new URL(endpoint, ORIGIN), { method: write ? "POST" : "GET", headers, redirect: "error",
-        ...(write ? { body: form } : {}), signal: input.signal ? AbortSignal.any([input.signal, timeout]) : timeout });
+      const url = new URL(endpoint, upload ? UPLOAD_ORIGIN : ORIGIN);
+      for (const [key, value] of Object.entries(query)) url.searchParams.set(key, String(value));
+      response = await request(url, { method, headers, redirect: "error", ...(form === undefined ? {} : { body: form }),
+        ...(upload ? { duplex: "half" } : {}), signal: input.signal ? AbortSignal.any([input.signal, timeout]) : timeout });
       body = platformObject(await response.json().catch(() => null));
     } catch { return unconfirmed({}); }
     const requestId = safeRequestId.test(trimmed(body.request_id)) ? { requestId: body.request_id } : {};
     if (response.status >= 500 || response.status === 408) return unconfirmed(requestId);
-    if (response.ok && (body.code === 0 || body.code === "0")) return { data: platformObject(body.data), requestId };
+    if (response.ok && (body.code === 0 || body.code === "0")) {
+      return { data: options.arrayData && Array.isArray(body.data) ? body.data : platformObject(body.data), requestId };
+    }
     if (/^-?[0-9]{1,12}$/.test(String(body.code))) {
       return { failure: fail(response.status === 401 || response.status === 403 ? 403 : 422,
         "Bilibili rejected this account or request.", { platformCode: String(body.code), ...requestId },
@@ -101,21 +110,22 @@ export function createBilibiliOperations({ env = process.env, request = globalTh
     return unconfirmed(requestId);
   }
 
-  function operation(id, method, suffix, description, result, handler, requestBody = { kind: "none" }) {
+  function operation(id, method, suffix, description, result, handler, requestBody = { kind: "none" }, options = {}) {
     const write = requestBody.kind === "json";
     return {
       contract: {
         operationId: "manager.bilibili." + id, contractVersion: "1.0.0", exposure: "public", transport: "http",
         method, pathTemplate: "/api/bilibili/accounts/:accountRef" + suffix, description,
-        request: { path: object({ accountRef: accountRefField }), query: empty, headers: { type: "object" }, body: requestBody },
+        request: { path: object({ accountRef: accountRefField, ...options.path }), query: options.query ?? empty,
+          headers: { type: "object" }, body: requestBody, ...(options.deadlineMs ? { deadlineMs: options.deadlineMs } : {}) },
         responses: { "200": json(object({ code: { const: 0 }, ...result.properties }, ["code", ...result.required])),
           "400": error, "403": error, "408": error, "409": error, "422": error, "502": error },
-        effects: { mode: write ? "write" : "read", description: write
+        effects: { mode: write ? "write" : "read", description: options.effect ?? (write
           ? "Submit one actual article for Bilibili review using the selected Open Platform account."
-          : "Read configuration or the selected account's authorized public information." },
-        recovery: { strategy: write ? "inspect-original-state" : "repeatable-read", description: write
+          : "Read configuration or the selected account's authorized public information.") },
+        recovery: { strategy: write ? "inspect-original-state" : "repeatable-read", description: options.recovery ?? (write
           ? "Check the original request ID and the account's article submissions before repeating an uncertain request."
-          : "Repeat the read for the original account reference." },
+          : "Repeat the read for the original account reference.") },
         validators: [{ id: "local-oauth-account", description: "All credentials are read from the selected host-local account reference. No secrets are accepted in the API body." }]
       }, handler
     };
@@ -162,6 +172,8 @@ export function createBilibiliOperations({ env = process.env, request = globalTh
         title: { type: "string", minLength: 1, maxLength: 40 }, category: { type: "integer", minimum: 1 },
         summary: { type: "string", minLength: 200 }, content: { type: "string", minLength: 200, maxLength: 40000 },
         original: { type: "boolean" }
-      }, ["title", "category", "summary", "content"]) })
+      }, ["title", "category", "summary", "content"]) }),
+    ...createBilibiliVideoOperations({ env, now, call, operation, object, fail, ok,
+      credentialFor: accountRef => readCredential(env, accountRef) })
   ];
 }

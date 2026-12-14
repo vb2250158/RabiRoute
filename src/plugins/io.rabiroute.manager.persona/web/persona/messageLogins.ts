@@ -21,6 +21,7 @@ export const loginFields: Record<string, readonly LoginField[]> = {
   sms: [['smsAccountSid', 'Account SID'], ['smsAuthToken', 'Auth Token', true], ['smsFrom', '发送号码']],
   email: [['emailUsername', '邮箱账号'], ['emailPassword', '邮箱密码或授权码', true], ['emailSmtpHost', 'SMTP 服务器'], ['emailImapHost', 'IMAP 服务器']],
   irc: [['ircHost', '服务器地址'], ['ircNick', '昵称'], ['ircChannels', '频道列表'], ['ircServerPassword', '服务器密码', true], ['ircNickPassword', 'NickServ 密码', true]],
+  bilibili: [['bilibiliLiveAppId', '直播项目 ID'], ['bilibiliLiveCredentialRef', '本机凭据引用']],
   douyin: [['douyinClientKey', 'Client Key'], ['douyinOpenId', '企业号 Open ID'], ['douyinCredentialRef', '本机凭据引用', true]],
   'facebook-messenger': [['pageId', 'Page ID'], ['accessToken', 'Page Access Token', true], ['appSecret', 'App Secret', true], ['verifyToken', 'Webhook Verify Token', true]],
   'tiktok-business': [['businessId', 'Business ID'], ['accessToken', 'Access Token', true], ['appSecret', 'App Secret', true], ['appId', 'App ID']],

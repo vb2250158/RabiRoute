@@ -40,9 +40,9 @@ const groups = computed<PickerGroup[]>(() => {
   return sorted;
 });
 
-const keyword = computed(() => query.value.trim().toLocaleLowerCase());
+const keyword = computed(() => query.value.trim().toLocaleLowerCase().replace(/b\s+站/g, "b站"));
 function matches(...fields: Array<string | undefined>) {
-  const text = fields.filter(Boolean).join(" ").toLocaleLowerCase();
+  const text = fields.filter(Boolean).join(" ").toLocaleLowerCase().replace(/b\s+站/g, "b站");
   return keyword.value.split(/\s+/).every(word => text.includes(word));
 }
 

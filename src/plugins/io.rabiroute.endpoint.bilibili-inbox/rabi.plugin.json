@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 2,
+  "id": "io.rabiroute.endpoint.bilibili-inbox",
+  "version": "0.1.1",
+  "displayName": "哔哩哔哩消息",
+  "description": "接收 B 站新私信、收到的赞、回复和 @ 消息（只读）",
+  "icon": "mdi-television-classic",
+  "entries": {
+    "manager": {
+      "execution": "in_process",
+      "module": "./manager.mjs"
+    },
+    "gateway": {
+      "execution": "in_process",
+      "module": "./gateway.mjs"
+    },
+    "web": {
+      "execution": "in_process",
+      "module": "./web/client.mjs"
+    }
+  },
+  "provides": [
+    "endpoint.bilibili-inbox@1"
+  ],
+  "requires": [
+    "host.message-endpoints@1"
+  ],
+  "optional": [],
+  "permissions": []
+}

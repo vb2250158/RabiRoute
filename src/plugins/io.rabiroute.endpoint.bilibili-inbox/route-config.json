@@ -1,0 +1,15 @@
+{
+  "endpointType": "bilibili-inbox",
+  "routeKeys": [
+    "bilibiliInboxInterval"
+  ],
+  "runtimeFields": {
+    "bilibiliInboxInterval": {
+      "paths": [
+        "bilibiliInboxInterval"
+      ],
+      "default": 60,
+      "format": "number"
+    }
+  }
+}

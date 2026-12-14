@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MessageEndpointIcon from '../../../../../ribiwebgui/src/messageEndpoints/MessageEndpointIcon.vue';
 import { computed, watch } from "vue";
 import { automationEndpoints } from "../persona/automationEndpoints";
 
@@ -30,7 +31,7 @@ watch([visibleEndpoints, () => props.modelValue], ([options, selected]) => {
     <button v-for="option in visibleEndpoints" :key="option.value" type="button"
       class="automation-endpoint-tab" :class="{ 'is-selected': modelValue === option.value }"
       :aria-pressed="modelValue === option.value" @click="$emit('update:modelValue', option.value)">
-      <v-icon :icon="option.icon" size="20" />
+      <MessageEndpointIcon :endpoint="option.value" :fallback="option.icon" :size="20" />
       <span class="automation-endpoint-caption">{{ option.title }}
       </span>
       <span v-if="counts" class="automation-endpoint-count">{{ counts[option.value] || 0 }}</span>

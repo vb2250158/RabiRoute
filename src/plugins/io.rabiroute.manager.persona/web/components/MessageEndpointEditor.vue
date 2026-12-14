@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MessageEndpointIcon from '../../../../../ribiwebgui/src/messageEndpoints/MessageEndpointIcon.vue';
 import { computed, ref, nextTick, onScopeDispose } from 'vue';
 import { useI18n } from '../../../../../ribiwebgui/src/i18n/index';
 import { messageEndpointCatalog } from '../../../../../ribiwebgui/src/messageEndpoints/messageEndpointCatalog';
@@ -84,7 +85,7 @@ defineExpose({ openAdd, openSettings: open, available: computed(() => catalog.va
   <v-dialog v-model="editorOpen" width="1080" height="min(548px, calc(100dvh - 48px))" :persistent="busy" @after-leave="release">
     <v-card rounded="xl" class="endpoint-login">
       <v-card-title class="d-flex align-center ga-2">
-        <v-icon :icon="entry?.icon || 'mdi-message-outline'" color="primary" size="22" />
+        <MessageEndpointIcon :endpoint="adapter" :fallback="entry?.icon || 'mdi-message-outline'" :size="22" />
         <span>{{ t('消息端配置') }}</span>
         <v-spacer />
         <v-btn v-if="instances && entry && !['speech','rabilink','xiaomiHome'].includes(adapter)"

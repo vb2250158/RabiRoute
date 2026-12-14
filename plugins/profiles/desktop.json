@@ -30,7 +30,7 @@
     {
       "id": "manager:core",
       "package": "io.rabiroute.manager.core",
-      "version": "0.1.182",
+      "version": "0.1.184",
       "enabled": true,
       "config": {},
       "grants": []
@@ -38,7 +38,7 @@
     {
       "id": "manager:persona",
       "package": "io.rabiroute.manager.persona",
-      "version": "0.1.170",
+      "version": "0.1.171",
       "enabled": true,
       "config": {},
       "grants": []
@@ -70,7 +70,7 @@
     {
       "id": "manager:bilibili",
       "package": "io.rabiroute.manager.bilibili",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "enabled": true,
       "config": {},
       "grants": []
@@ -178,7 +178,7 @@
     {
       "id": "manager:message-adapter-control",
       "package": "io.rabiroute.manager.message-adapter-control",
-      "version": "0.1.50",
+      "version": "0.1.51",
       "enabled": true,
       "config": {},
       "grants": []
@@ -665,6 +665,22 @@
     {
       "id": "endpoint:xiaohongshu-miniapp",
       "package": "io.rabiroute.endpoint.xiaohongshu-miniapp",
+      "version": "0.1.1",
+      "enabled": true,
+      "config": {},
+      "grants": []
+    },
+    {
+      "id": "endpoint:bilibili",
+      "package": "io.rabiroute.endpoint.bilibili",
+      "version": "0.1.1",
+      "enabled": true,
+      "config": {},
+      "grants": []
+    },
+    {
+      "id": "endpoint:bilibili-inbox",
+      "package": "io.rabiroute.endpoint.bilibili-inbox",
       "version": "0.1.1",
       "enabled": true,
       "config": {},

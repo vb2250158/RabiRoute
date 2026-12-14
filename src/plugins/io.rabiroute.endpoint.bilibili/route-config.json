@@ -1,0 +1,25 @@
+{
+  "endpointType": "bilibili",
+  "routeKeys": [
+    "bilibiliLiveAppId",
+    "bilibiliLiveCredentialRef"
+  ],
+  "runtimeFields": {
+    "bilibiliLiveAppId": {
+      "paths": [
+        "bilibiliLiveAppId"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "bilibiliLiveCredentialRef": {
+      "paths": [
+        "bilibiliLiveCredentialRef"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    }
+  }
+}

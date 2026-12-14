@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MessageEndpointIcon from '../../../../../ribiwebgui/src/messageEndpoints/MessageEndpointIcon.vue';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import MessageEndpointEditor from '../components/MessageEndpointEditor.vue';
 import EndpointConversationHistory from '../components/EndpointConversationHistory.vue';
@@ -120,7 +121,9 @@ async function focusCreatedEndpoint(routeId: string) {
     <div class="message-services-heading">
       <v-tabs v-if="installed.length" :model-value="selectedAdapter" show-arrows color="secondary"
         :aria-label="t('消息端')" @update:model-value="selectAdapter">
-        <v-tab v-for="item in installed" :key="item.type" :value="item.type" :prepend-icon="item.icon">{{ t(item.title) }}</v-tab>
+        <v-tab v-for="item in installed" :key="item.type" :value="item.type">
+          <MessageEndpointIcon :endpoint="item.type" :fallback="item.icon" :size="18" class="me-2" />{{ t(item.title) }}
+        </v-tab>
       </v-tabs>
       <v-btn color="secondary" variant="tonal" prepend-icon="mdi-plus" :disabled="!editor?.available"
         @click="editor?.openAdd()">{{ t('添加消息端') }}</v-btn>
