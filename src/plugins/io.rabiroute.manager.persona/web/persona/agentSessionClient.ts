@@ -37,6 +37,52 @@ export const remoteAgentProviders = ['codex', 'dsh', 'grokBot', 'workbuddy', 'an
 export const historyCapableProviders = ['codex', 'dsh', 'grokBot', 'workbuddy', 'antigravity'] as const;
 /** One page covers a node's first screen; older sessions stay available through continuation. */
 export const SESSION_PAGE_SIZE = 30;
+type OverviewSource = {
+  host?: boolean; deviceId?: string; instanceId: string; agentId: string; provider: string;
+  state: string; threadCount?: number; items?: (PersonaAgentTask & { state: string })[]; hasMore?: boolean;
+};
+
+/** Use the same authorized snapshot as list_threads. A provider name alone is not an owner. */
+export async function sessionOverview(request: typeof fetch, node: AgentNode, signal: AbortSignal) {
+  const params = new URLSearchParams({ view: 'overview', limit: String(SESSION_PAGE_SIZE) });
+  if (node.deviceId) params.set('deviceId', node.deviceId);
+  else params.set('scope', 'local');
+  let sources: OverviewSource[] = [];
+  let scanned = false;
+  try {
+    const response = await request('/api/agent/thread-directory?' + params, {
+      signal: AbortSignal.any([signal, AbortSignal.timeout(1500)])
+    });
+    if (response.status === 401 || response.status === 403) {
+      throw Object.assign(new Error('Agent 会话目录访问受限。'), { status: response.status });
+    }
+    if (response.ok) {
+      const body = await response.json();
+      if (body.code === 0 && Array.isArray(body.data?.sources)) {
+        sources = body.data.sources;
+        scanned = body.data.ready === true;
+      }
+    }
+  } catch (error) {
+    signal.throwIfAborted();
+    if ((error as { status?: number }).status) throw error;
+    // Older Managers and unavailable directories use the original per-owner reads.
+  }
+  return (agent: PersonaSessionAgent) => {
+    if (agent.dshBaseUrl) return;
+    const matches = sources.filter(source => source?.deviceId === node.deviceId && source?.provider === agent.provider &&
+      (agent.binding ? source.host === false && source.instanceId === agent.binding.instanceId && source.agentId === agent.binding.agentId
+        : source.host === true && source.agentId === 'local:' + agent.provider && (!node.instanceId || node.instanceId === source.instanceId)));
+    const source = matches.length === 1 ? matches[0] : undefined;
+    // A completed scan already tried these owners. Avoid filling the browser's
+    // connection pool with retries for adapters which have never returned a row.
+    if (scanned && node.kind === 'local' && source?.state === 'unavailable' && source.threadCount === 0 &&
+        agent.provider !== 'codex' && agent.provider !== 'dsh') return null;
+    if (source?.state !== 'ready' || !Array.isArray(source.items) || (!source.items.length && source.hasMore)) return;
+    return { items: source.items.map(row => ({ ...row, active: row.state === 'running' })),
+      nextOffset: source.hasMore ? source.items.length : null };
+  };
+}
 /** A probe that cannot answer quickly is not worth blocking a node's first paint. */
 export const PROBE_TIMEOUT_MS = 4000;
 /** Adapters that answer by calling a remote vendor are slower than a local file read, but a

@@ -6,6 +6,8 @@
 
 在 **Agent 服务 → Agent 会话** 右上角点击 **Agent 能力支持列表**，可对照已启用的适配器是否支持查看会话列表、查看消息历史、发送消息、查看子 Agent 和用量统计。
 
+打开 **Agent 会话** 时，本机会话按来源陆续显示。其他电脑的目录在后台更新。再次打开时可先看到本机列表预览，最新状态由各会话来源确认。
+
 ## 角色 Skill
 
 `GET /api/roles/:roleId/skills`、`/skills/:skillId` 与 `/download` 保留原列表、正文和完整资源包读取。编辑使用 `GET /api/roles/:roleId/skills/:skillId/source`，返回完整 `document`、文件索引和强 ETag。

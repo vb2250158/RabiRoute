@@ -120,9 +120,10 @@
         "0.1.58",
         "0.1.59",
         "0.1.60",
-        "0.1.61-quota.1"
+        "0.1.61-quota.1",
+        "0.1.61"
       ],
-      "toVersion": "0.1.61"
+      "toVersion": "0.1.62"
     },
     {
       "packageId": "io.rabiroute.agent.copilot-cli",
@@ -498,9 +499,10 @@
         "1.0.0",
         "0.1.15",
         "0.1.16",
-        "0.1.17"
+        "0.1.17",
+        "0.1.18"
       ],
-      "toVersion": "0.1.18"
+      "toVersion": "0.1.19"
     },
     {
       "packageId": "io.rabiroute.manager.bilibili-history",
@@ -1000,9 +1002,11 @@
         "0.1.154",
         "0.1.155",
         "0.1.156",
-        "0.1.157"
+        "0.1.157",
+        "0.1.158",
+        "0.1.159"
       ],
-      "toVersion": "0.1.158"
+      "toVersion": "0.1.160"
     },
     {
       "packageId": "io.rabiroute.manager.plan-feedback-delivery",

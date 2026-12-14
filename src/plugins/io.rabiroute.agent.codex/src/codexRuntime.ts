@@ -532,7 +532,7 @@ export function createCodexRuntime(options: { desktopBridgeOptions?: CodexDeskto
       limit: options.limit,
       offset: options.offset,
       allowedWorkspaces: options.allowedWorkspaces
-    }).map(asSummary);
+    }).map(thread => ({ ...asSummary(thread), rootSession: !thread.isSubagent }));
   }
 
   async function readCodexThread(threadId: string, options?: { ownerOnly?: boolean }): Promise<unknown> {

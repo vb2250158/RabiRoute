@@ -6,9 +6,9 @@ type ThreadState = 'running' | 'idle' | 'waiting' | 'unknown';
 type SourceState = 'ready' | 'offline' | 'unsupported' | 'unavailable' | 'stale';
 type Target = { instanceId: string; agentId: string; provider: string; computer: string; label: string;
   online: boolean; supported: boolean; local: boolean; dshBaseUrl?: string };
-type Thread = { id: string; title: string; cwd?: string; updatedAt?: string; state: ThreadState; archived?: true };
+type Thread = { id: string; title: string; cwd?: string; updatedAt?: string; state: ThreadState; archived?: true; rootSession?: boolean; readOnly?: true };
 type Source = Omit<Target, 'online' | 'supported' | 'local' | 'dshBaseUrl'> & {
-  deviceId?: string; state: SourceState; observedAt: number | null; complete: boolean; activityComplete: boolean; threads: Thread[];
+  deviceId?: string; host?: boolean; state: SourceState; observedAt: number | null; complete: boolean; activityComplete: boolean; threads: Thread[];
 };
 type Peer = { deviceId: string; name: string; online: boolean };
 type History = { limit: number; cursor?: string };
@@ -45,6 +45,8 @@ function thread(value: unknown, includeArchived = false): Thread | undefined {
     : raw.active === true || type === 'active' ? 'running'
     : type === 'idle' || type == null && raw.active === false ? 'idle' : 'unknown';
   return { id, title: title || id, cwd: str(raw.cwd), updatedAt: str(raw.updatedAt, 64), state,
+    ...(typeof raw.rootSession === 'boolean' ? { rootSession: raw.rootSession } : {}),
+    ...(raw.readOnly === true ? { readOnly: true } : {}),
     ...(raw.archived === true ? { archived: true } : {}) };
 }
 
@@ -75,7 +77,7 @@ export function createAgentThreadDirectory(ports: Ports, options: { now?: () => 
 
   async function refreshTarget(target: Target, prior?: Source): Promise<Source> {
     const { instanceId, agentId, provider, computer, label } = target;
-    const base: Source = { instanceId, agentId, provider, computer, label, state: 'ready',
+    const base: Source = { instanceId, agentId, provider, computer, label, host: target.local, state: 'ready',
       observedAt: prior?.observedAt ?? null, complete: false, activityComplete: false, threads: prior?.threads ?? [] };
     if (!target.online) return unchecked(base, 'offline');
     if (!target.supported) return unchecked(base, 'unsupported');
@@ -118,8 +120,25 @@ export function createAgentThreadDirectory(ports: Ports, options: { now?: () => 
   async function refreshLocal() {
     const previous = new Map(local.map(source => [sourceKey(source), source]));
     const targets = ports.targets();
-    const rows = await boundedMap(targets, 4, target => refreshTarget(target, previous.get(sourceKey(target))));
-    if (!stop.signal.aborted) { local = rows; localReady = true; }
+    // Publish each result as it arrives. Drop removed bindings immediately and never
+    // retain a running flag for a node that was already offline when the scan began.
+    local = targets.map(target => {
+      const prior = previous.get(sourceKey(target));
+      if (prior?.provider === target.provider && target.online && target.supported) return prior;
+      const { instanceId, agentId, provider, computer, label } = target;
+      return { instanceId, agentId, provider, computer, label, host: target.local,
+        state: !target.online ? 'offline' : !target.supported ? 'unsupported' : 'unavailable',
+        observedAt: null, complete: false, activityComplete: false, threads: [] };
+    });
+    const queue = targets.map((target, index) => ({ target, index }))
+      .sort((a, b) => Number(b.target.provider === 'codex') - Number(a.target.provider === 'codex'));
+    await boundedMap(queue, 4, async ({ target, index }) => {
+      if (stop.signal.aborted) return;
+      const prior = previous.get(sourceKey(target));
+      const result = await refreshTarget(target, prior?.provider === target.provider ? prior : undefined);
+      if (!stop.signal.aborted) local[index] = result;
+    });
+    if (!stop.signal.aborted) localReady = true;
   }
 
   async function refreshPeers() {
@@ -228,7 +247,7 @@ const define = (operationId: string, pathTemplate: string, properties: object, d
 
 export function createAgentThreadDirectoryOperations(owner: ReturnType<typeof createAgentThreadDirectory>): ApiOperationDefinition[] {
   const list = define(listId, root, { q: string, provider: string, deviceId: string, state: { enum: ['running', 'waiting', 'idle', 'unknown'] },
-    limit: integer, offset: integer, scope: { enum: ['local', 'all'] } },
+    limit: integer, offset: integer, scope: { enum: ['local', 'all'] }, view: { enum: ['overview'] } },
   'List cached Agent tasks and source coverage across authorized computers, or only this Manager.');
   const sourceState = ({ threads, ...source }: ReturnType<typeof owner.snapshot>['sources'][number]) => ({ ...source, threadCount: threads.length });
   const buildRows = (sources: ReturnType<typeof owner.snapshot>['sources']) => sources.flatMap(source => source.threads.map(row => ({
@@ -247,6 +266,21 @@ export function createAgentThreadDirectoryOperations(owner: ReturnType<typeof cr
       const data = owner.snapshot(localOnly);
       const sources = data.sources.filter(source => (!q.has('provider') || source.provider === q.get('provider')) &&
         (!q.has('deviceId') || source.deviceId === q.get('deviceId') || source.instanceId === q.get('deviceId')));
+      // First pages stay in provider order. The global MCP ranking cannot be used
+      // as a continuation offset or to distinguish Codex roots from workers.
+      if (q.get('view') === 'overview') {
+        if (q.has('state') || q.has('q') || q.has('offset')) return fail(400, 'AGENT_OVERVIEW_FILTER', 'Use the default view for ranked search and pagination.');
+        const limit = Math.min(30, Math.max(1, Number(q.get('limit') ?? '30')));
+        return ok({ ready: data.ready, peerReady: data.peerReady, sources: sources.map(source => {
+          const info = sourceState(source);
+          if (source.state !== 'ready') return info;
+          const roots = source.host && source.provider === 'codex';
+          if (roots && source.threads.length && !source.threads.some(row => row.rootSession === true)) return info;
+          const rows = roots ? source.threads.filter(row => row.rootSession) : source.threads;
+          const items = rows.slice(0, limit);
+          return { ...info, items, hasMore: rows.length > limit || !source.complete };
+        }) });
+      }
       const terms = (q.get('q') ?? '').toLowerCase().split(/\s+/u).filter(Boolean);
       const rows = buildRows(sources).filter(row => (!q.has('state') || row.state === q.get('state')) &&
         terms.every(term => [row.id, row.title, row.cwd, row.provider, row.computer].some(value => value?.toLowerCase().includes(term))));

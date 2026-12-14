@@ -17,6 +17,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Thread control plugin `io.rabiroute.manager.agent-thread-control` 0.1.19 publishes each source as it becomes ready after startup. MCP and WebGUI share the Agent API cache. Persona plugin `io.rabiroute.manager.persona` 0.1.160 reads local pages alongside computer discovery and restores older selections in the background. Codex plugin `io.rabiroute.agent.codex` 0.1.62 marks root sessions while keeping workers discoverable.
+
 - The Windows tray prepares screenshot controls while idle to reduce the wait after a shortcut. Ctrl+A and window snapping stay on the monitor under the pointer. Manual selections can still span monitors. A failed desktop capture no longer substitutes a single monitor.
 
 - New social publishing capability (`io.rabiroute.manager.social-media` 0.1.8). It calls the local `social-auto-upload` CLI to publish videos, image posts or articles to 16 platforms: Bilibili, Douyin, Xiaohongshu, Kuaishou, WeChat Channels, WeChat Official Accounts, Weibo, Zhihu, Baijiahao, Dayu, Alipay Life Account, Hupu, Xueqiu, YouTube, Facebook. Endpoints `/api/social-media/status`, `/api/social-media/platforms` and `/api/social-media/publish` are part of the unified capability catalog. Publishing drives browser automation against a saved login session rather than an official platform API, so it ships as `experimental` with ToS and account-ban warnings. There is no preview mode: a call publishes for real, and a timeout is reported as unknown.

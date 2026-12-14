@@ -300,6 +300,8 @@ test("root pages exclude workers before pagination and a parent roster follows t
   assert.equal(members.items.find(item=>item.id==='child-0')?.agentNickname,'Worker 0');
   assert.equal(members.items.find(item=>item.id==='grandchild')?.parentThreadId,'child-0');
   assert.equal(listCodexDesktopThreads({databasePath,sessionIndexPath,limit:100}).some(item=>item.id==='child-0'),true,'configured task lookup still discovers workers');
+  const summaries = listCodexDesktopThreads({databasePath,sessionIndexPath,limit:100});
+  assert.deepEqual(summaries.filter(row => !row.isSubagent).map(row => row.id), ['root-a', 'root-b']);
 });
 
 test("native session scopes are declared and conflicting root/parent requests fail locally",async()=>{

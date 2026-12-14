@@ -38,6 +38,7 @@ export type CodexDesktopThread = {
   /** Raw SQLite metadata retained only for diagnostics; never use for name decisions. */
   stateTitle?: string;
   parentThreadId?: string;
+  isSubagent?: true;
   agentNickname?: string;
   agentRole?: string;
   cwd: string;
@@ -371,8 +372,9 @@ export function listCodexDesktopThreadsFromRowsForTest(
       }
     }
 
-    let spawn: Record<string, unknown> = {};
-    try { spawn = JSON.parse(nonEmptyString(row.source) || '{}')?.subagent?.thread_spawn ?? {}; } catch { /* This row retains its regular metadata. */ }
+    let subagent: { thread_spawn?: Record<string, unknown> } | undefined;
+    try { subagent = JSON.parse(nonEmptyString(row.source) || '{}')?.subagent; } catch { /* Plain source names are valid. */ }
+    const spawn = subagent?.thread_spawn ?? {};
     const parentThreadId = nonEmptyString(row.parent_thread_id) || nonEmptyString(spawn.parent_thread_id);
     const agentNickname = nonEmptyString(row.agent_nickname) || nonEmptyString(spawn.agent_nickname);
     const agentRole = nonEmptyString(row.agent_role) || nonEmptyString(spawn.agent_role);
@@ -384,6 +386,7 @@ export function listCodexDesktopThreadsFromRowsForTest(
       firstUserMessage: nonEmptyString(row.first_user_message),
       updatedAt: new Date(updatedAtMs).toISOString(),
       archived,
+      ...(parentThreadId || subagent != null ? { isSubagent: true as const } : {}),
       ...(parentThreadId ? {parentThreadId} : {}),
       ...(agentNickname ? {agentNickname} : {}),
       ...(agentRole ? {agentRole} : {})

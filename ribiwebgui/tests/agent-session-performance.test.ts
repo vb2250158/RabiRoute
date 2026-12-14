@@ -3,6 +3,7 @@ import test from 'node:test';
 import fs from 'node:fs';
 import { createAgentSessionClient, remoteAgentProviders, SESSION_PAGE_SIZE, PROBE_TIMEOUT_MS } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionClient';
 import { createHistoryDeviceRows, type HistoryConversationItem } from '../src/historyConversationPresentation';
+import { sessionOverview } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionClient';
 
 /** A fetch double that records every URL and body the session client issues. */
 function recorder(handler: (url: string, body: any) => { ok?: boolean; payload: unknown }) {
@@ -117,6 +118,43 @@ test('the provider list stays the single source for probe candidates', () => {
   const source = fs.readFileSync(new URL('../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionClient.ts', import.meta.url), 'utf8');
   assert.match(source, /SESSION_PAGE_SIZE = 30/);
   assert.match(source, /PROBE_TIMEOUT_MS = 4000/);
+});
+
+test('local first paint and preview do not wait for peers, slow adapters or an older selection', () => {
+  const source = fs.readFileSync(new URL('../../src/plugins/io.rabiroute.manager.persona/web/components/PersonaAgentSessions.vue', import.meta.url), 'utf8');
+  const startup = source.slice(source.indexOf('restoreOverview(loadedRole)'), source.indexOf('}, { immediate: true })'));
+  assert.match(startup, /void loadDevice\(localNode\);\s+void loadNodes\(\);/);
+  const page = source.slice(source.indexOf('const first = overview?.(item)'), source.indexOf('await Promise.all(pages)'));
+  assert.match(page, /entries\.set\(key,[\s\S]*?storeOverview\(\);[\s\S]*?await client\.session\(/);
+  assert.match(page, /request\.signal\.aborted \|\| entries\.get\(key\) !== entry/);
+  const denial = source.slice(source.indexOf('if (previewAccessDenied'), source.indexOf('nodeError.value = userFacingError'));
+  assert.match(denial, /read\.abort\(\)[\s\S]*?entries\.clear\(\)[\s\S]*?writeAgentSessionOverview\(personaSource, loadedRole, undefined\)/);
+});
+
+test('one Agent API overview supplies fresh pages only for the exact local or bound owner', async () => {
+  const agent = { id:'a', key:'a', provider:'codex', routes:[] };
+  const row = { host:true, instanceId:'computer', agentId:'local:codex', provider:'codex', state:'ready',
+    items:[{ id:'root', title:'Root', state:'running', readOnly:true }], hasMore:true };
+  const { request, calls } = recorder(() => ({ payload:{code:0,data:{ready:true,sources:[
+    {...row,provider:'missing',agentId:'local:missing',state:'unavailable',threadCount:0},
+    row, {...row,deviceId:'other'}, {...row,provider:'dsh',agentId:'local:dsh',state:'stale'},
+    {...row,deviceId:'owner',instanceId:'child',agentId:'endpoint',host:false,items:[{id:'remote',state:'unknown'}]}
+  ]}} }));
+  const signal = new AbortController().signal;
+  const local = await sessionOverview(request, {kind:'local',id:'local',name:'Host',online:true}, signal);
+  assert.equal(local(agent)?.items[0]?.active, true);
+  assert.equal(local(agent)?.items[0]?.readOnly, true);
+  assert.equal(local(agent)?.nextOffset, 1);
+  assert.equal(local({...agent,provider:'dsh'}), undefined);
+  assert.equal(local({...agent,provider:'missing'}), null);
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].url, /thread-directory\?view=overview.*scope=local/);
+  const remote = await sessionOverview(request, {kind:'instance',id:'node',deviceId:'owner',name:'Node',online:true}, signal);
+  assert.equal(remote({...agent,binding:{instanceId:'child',agentId:'endpoint'}})?.items[0]?.id, 'remote');
+  assert.equal(remote({...agent,binding:{instanceId:'other',agentId:'endpoint'}}), undefined);
+  assert.equal(remote(agent), undefined);
+  const denied = async () => new Response(null,{status:403});
+  await assert.rejects(sessionOverview(denied, {kind:'local',id:'local',name:'Host',online:true},signal), {status:403});
 });
 
 test('a forced refresh supersedes an in-flight node read instead of joining it', () => {

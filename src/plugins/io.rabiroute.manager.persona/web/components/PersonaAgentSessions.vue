@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, reactive, ref, watch, type VNodeRe
 import { createAgentSessionClient, agentSessionProject, agentSessionMembersAvailable, agentNodeLabel, agentSessionRunning, publishedSessionManifests, type AgentNode, type PersonaSessionAgent, type PersonaAgentTask } from '../persona/agentSessionClient';
 import { readAgentSessionOverview, readAgentSessionSelection, writeAgentSessionOverview, writeAgentSessionSelection, type SessionSelection } from '../persona/agentSessionCache';
 import { usePersonaService } from '../persona/personaServiceClient';
+import { sessionOverview } from '../persona/agentSessionClient';
 import { previewAccessDenied } from '../../../../../ribiwebgui/src/readPreviewCache';
 import type { HistoryConversationDevice, HistoryConversationItem } from '../../../../../ribiwebgui/src/historyConversationPresentation';
 import { groupAdjacentMessages, sameMessageGroupTime } from '../../../../../ribiwebgui/src/historyConversationPresentation';
@@ -276,8 +277,13 @@ let loadedRole = '';
 let directoryReady = false;
 
 function storeOverview() {
-  if (!directoryReady) return;
-  writeAgentSessionOverview(personaSource, loadedRole, { nodes: nodes.value, pages: [...entries.values()] });
+  // Until discovery finishes, persist only pages confirmed by this Manager.
+  const pages = [...entries.values()];
+  if (!directoryReady && !pages.some(page => page.live && page.node.kind === 'local')) return;
+  writeAgentSessionOverview(personaSource, loadedRole, {
+    nodes: directoryReady ? nodes.value : [localNode],
+    pages: directoryReady ? pages : pages.filter(page => page.live)
+  });
 }
 
 function restoreOverview(roleId: string) {
@@ -299,11 +305,15 @@ async function loadNodes() {
     directoryReady = true;
     const currentNodes = new Set(result.map(node => node.id));
     for (const [key, entry] of entries) if (!currentNodes.has(entry.node.id)) entries.delete(key);
-    if (props.active) void prefetchDevices(result);
+    // The local Manager already started reading. Only a remembered remote needs discovery.
+    if (props.active) void prefetchDevices(result.filter(node => node.kind !== 'local'));
+    storeOverview();
   } catch (error) {
     if (!request.signal.aborted) {
       if (previewAccessDenied((error as { status?: number })?.status)) {
         directoryReady = false;
+        for (const read of deviceRequests.values()) read.abort();
+        deviceFlights.clear(); deviceResults.clear();
         entries.clear(); nodes.value = [localNode]; selection.value = undefined;
         writeAgentSessionOverview(personaSource, loadedRole, undefined);
         if ((error as { status?: number })?.status !== 404) writeAgentSessionSelection(personaSource, loadedRole, null);
@@ -347,31 +357,46 @@ async function readDevice(node: AgentNode, force: boolean): Promise<void> {
   deviceLoading.add(node.id); deviceErrors.delete(node.id);
   try {
     const client = clientFor(node);
+    const overview = force ? undefined : await sessionOverview(rawFetch, node, request.signal);
+    if (request.signal.aborted || !props.active) return;
     const pages: Promise<void>[] = [];
+    let savedFirstPage = false;
     const currentKeys = new Set<string>();
     const issues: { key: string; provider: string; message: string }[] = [];
-    // Every endpoint is read in parallel; the first page that returns paints, and an endpoint
-    // with no sessions simply contributes nothing.
+    // Only misses need an owner read. Explicit refresh bypasses the cached first pages.
     for await (const item of client.agentsStream(props.roleId, request.signal)) {
       if (request.signal.aborted || !props.active) return;
       const key = entryKey(node.id, item.key);
       currentKeys.add(key);
       const cached = entries.get(key);
       if (!force && cached?.live && !cached.error) continue;
+      const first = overview?.(item);
+      if (first === null && !cached && selection.value?.entry !== key) {
+        issues.push({ key: item.key, provider: item.label || item.provider, message: '会话读取未完成' });
+        continue;
+      }
       if (cached) cached.loading = true;
-      pages.push(readTaskPage(node, item, 0, request.signal).then(async page => {
+      pages.push((first ? Promise.resolve(first) : readTaskPage(node, item, 0, request.signal)).then(async page => {
         if (request.signal.aborted) return;
         const remembered = selection.value;
-        if (remembered?.entry === key && !page.items.some(task => task.id === remembered.taskId)) {
-          // A local or remote session may have moved beyond the first page since it was selected.
+        const restore = remembered?.entry === key && !page.items.some(task => task.id === remembered.taskId);
+        if (!page.items.length && !restore) { entries.delete(key); return; }
+        entries.set(key, { key, node, agent: item, tasks: page.items, nextOffset: page.nextOffset, loading: false, error: '', readAt: Date.now(), live: true });
+        // A slow adapter must not prevent the next visit from showing the first page.
+        if (node.kind === 'local' && page.items.length && !savedFirstPage) {
+          savedFirstPage = true;
+          storeOverview();
+        }
+        if (isNativeCodex(item)) void refreshDeviceActivity(node, request.signal);
+        // Looking up an older selection must not hold back the new first page.
+        if (restore && remembered) {
+          const entry = entries.get(key)!;
           const signal = AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]);
           const task = await client.session(item, remembered.taskId, signal).catch(() => undefined);
-          if (task && selection.value === remembered) page.items = [...page.items, task];
+          if (request.signal.aborted || entries.get(key) !== entry) return;
+          if (task && selection.value === remembered && !entry.tasks.some(row => row.id === task.id)) entry.tasks.push(task);
+          if (!entry.tasks.length) entries.delete(key);
         }
-        if (request.signal.aborted) return;
-        if (!page.items.length) { entries.delete(key); return; }
-        entries.set(key, { key, node, agent: item, tasks: page.items, nextOffset: page.nextOffset, loading: false, error: '', readAt: Date.now(), live: true });
-        if (isNativeCodex(item)) void refreshDeviceActivity(node, request.signal);
       }, error => {
         if (request.signal.aborted) return;
         const message = userFacingError(error);
@@ -387,7 +412,13 @@ async function readDevice(node: AgentNode, force: boolean): Promise<void> {
       storeOverview();
     }
   } catch (error) {
-    if (!request.signal.aborted) deviceErrors.set(node.id, userFacingError(error));
+    if (!request.signal.aborted) {
+      if (previewAccessDenied((error as { status?: number })?.status)) {
+        for (const [key, entry] of entries) if (entry.node.id === node.id) entries.delete(key);
+        if (node.kind === 'local') writeAgentSessionOverview(personaSource, loadedRole, undefined);
+      }
+      deviceErrors.set(node.id, userFacingError(error));
+    }
   } finally {
     if (deviceRequests.get(node.id) === request) {
       deviceRequests.delete(node.id);
@@ -538,8 +569,12 @@ watch(() => [props.roleId, props.active], () => {
     directoryReady = false;
     nodes.value = [localNode];
     restoreOverview(loadedRole);
+    // Local providers come from the Manager's plugin catalog. Peer discovery can take
+    // a full network timeout and supplies no local Agent bindings.
+    void loadDevice(localNode);
     void loadNodes();
   } else if (!directoryReady) {
+    void loadDevice(localNode);
     void loadNodes();
   } else if ([...entries.values()].some(entry => entry.error) || !entries.size) {
     // A cancelled or failed read resumes; a completed one is left alone.

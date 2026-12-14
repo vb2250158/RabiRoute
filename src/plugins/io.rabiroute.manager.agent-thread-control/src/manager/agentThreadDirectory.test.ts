@@ -17,8 +17,11 @@ test('Rabi reads cached running tasks across owners, retains exact identity, and
     targets: () => [local, { ...local, agentId: 'local:dsh', provider: 'dsh', label: 'DSH' }],
     async list(target, offset) {
       pages++;
+      if (target.provider === 'codex') return { threads: [
+        { id: 'worker', title: 'Child', rootSession: false },
+        { id: 'historical', title: 'Local history', rootSession: true, readOnly: true }
+      ], nextOffset: 200 };
       await firstScan;
-      if (target.provider === 'codex') return { threads: [{ id: 'historical', title: 'Local history' }], nextOffset: 200 };
       return offset === 0
         ? { threads: [{ id: 'same', title: 'Shared title', status: { type: 'active', activeFlags: ['waitingOnApproval'] } }], nextOffset: 200 }
         : { threads: [{ id: 'dsh-active', title: 'Local DSH task', active: true }], nextOffset: null };
@@ -68,7 +71,18 @@ test('Rabi reads cached running tasks across owners, retains exact identity, and
 
   const cold = await invoke(list!, '?state=running');
   assert.equal(cold.body.data?.ready, false);
-  assert.ok(cold.body.data?.threads?.every(row => row.deviceId === 'peer'), 'a warming local adapter does not block a ready peer');
+  assert.ok(cold.body.data?.threads?.some(row => row.deviceId === 'peer'));
+  assert.ok(cold.body.data?.threads?.some(row => row.provider === 'codex'), 'a slow local source does not hold back another one');
+  const reads = pages;
+  const overview = await (await fetch(base + list!.contract.pathTemplate + '?view=overview&scope=local&limit=1')).json() as {
+    data: {sources: {provider:string;items?: {id:string;readOnly?:boolean}[];hasMore?:boolean}[]}
+  };
+  const first = overview.data.sources.find(source => source.provider === 'codex');
+  assert.equal(first?.items?.[0]?.id, 'historical');
+  assert.equal(first?.items?.[0]?.readOnly, true);
+  assert.equal(first?.hasMore, true);
+  assert.equal(overview.data.sources.find(source => source.provider === 'dsh')?.items, undefined);
+  assert.equal(pages, reads);
   release();
   for (let attempt = 0; !directory.snapshot().ready && attempt < 50; attempt++) await setTimeout(2);
   const result = await invoke(list!, '?state=running');
