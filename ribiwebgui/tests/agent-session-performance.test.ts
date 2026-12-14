@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import fs from 'node:fs';
-import { createAgentSessionClient, remoteAgentProviders, SESSION_PAGE_SIZE, PROBE_TIMEOUT_MS } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionClient';
+import { createAgentSessionClient, remoteAgentProviders, SESSION_PAGE_SIZE } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionClient';
 import { createHistoryDeviceRows, type HistoryConversationItem } from '../src/historyConversationPresentation';
 import { sessionOverview } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionClient';
 
@@ -23,22 +23,18 @@ test('the listing never asks the owner to scan previews', async () => {
   // `previews=1` used to make a remote PC scan every transcript: 17s for one page.
   const { request, calls } = recorder(() => ({ payload: { code: 0, data: { items: [], nextOffset: null } } }));
   const client = createAgentSessionClient(request, '', { node: () => ({ id: 'peer:x', kind: 'peer', name: 'X', online: true, deviceId: 'x' }) });
-  await client.agents('role');
   await client.tasks({ id: 'p', key: 'codex', provider: 'codex', routes: [], nodeKind: 'peer' }, '', 0);
   assert.equal(calls.some(call => call.url.includes('previews=1')), false, 'no listing request may carry previews');
   assert.equal(SESSION_PAGE_SIZE < 50, true, 'a first page stays smaller than the old 50-row default');
 });
 
-test('a provider probe is bounded and asks for a single row', async () => {
-  assert.equal(PROBE_TIMEOUT_MS > 0 && PROBE_TIMEOUT_MS <= 10000, true);
-  const { request, calls } = recorder(() => ({ payload: { code: 0, data: { items: [{ id: 'a' }], nextOffset: null } } }));
+test('provider discovery reads one cached overview without native probes', async () => {
+  const { request, calls } = recorder(() => ({ payload: { code: 0, data: { sources: [{ provider: 'codex', agentId: 'local:codex', instanceId: 'host', host: true, state: 'ready', items: [{ id: 'a' }] }] } } }));
   const client = createAgentSessionClient(request, '', { node: () => ({ id: 'local', kind: 'local', name: '本机', online: true }) });
   const agents = await client.agents('role');
   assert.equal(agents[0]?.provider, 'codex');
-  const codexProbe = calls.find(call => call.url.includes('/providers/codex/sessions'));
-  assert.ok(codexProbe, 'codex is probed through its provider path');
-  assert.equal(new URL(codexProbe.url, 'http://x').searchParams.get('limit'), '1');
-  assert.equal(new URL(codexProbe.url, 'http://x').searchParams.get('previews'), null);
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].url, /thread-directory\?view=overview/);
 });
 
 test('only a directory node with no relay owner reads through an instance binding', async () => {
@@ -117,7 +113,7 @@ test('the provider list stays the single source for probe candidates', () => {
   assert.equal(remoteAgentProviders.includes('codex'), true);
   const source = fs.readFileSync(new URL('../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionClient.ts', import.meta.url), 'utf8');
   assert.match(source, /SESSION_PAGE_SIZE = 30/);
-  assert.match(source, /PROBE_TIMEOUT_MS = 4000/);
+  assert.doesNotMatch(source, /providerHasSessions|providers\/codex\/activity/);
 });
 
 test('local first paint and preview do not wait for peers, slow adapters or an older selection', () => {

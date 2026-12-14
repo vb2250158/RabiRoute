@@ -55,7 +55,7 @@ const deviceResults = reactive(new Map<string, 'ready' | 'no-agents' | 'partial'
 const clients = new Map<string, ReturnType<typeof createAgentSessionClient>>();
 const deviceRequests = new Map<string, AbortController>();
 const activitySources = new Map<string, EventSource>();
-const activityRequests = new Map<string, AbortController>();
+const knownAgents = new Map<string, PersonaSessionAgent[]>();
 const directoryClient = createAgentSessionClient(rawFetch);
 const localSessionManifests = computed(() => publishedSessionManifests(pluginCatalogStore.currentCatalog()));
 function clientFor(node: AgentNode) {
@@ -86,17 +86,21 @@ function activitySource(node: AgentNode) {
   if (source) return source;
   source = managerEventSource(peerManagerPath(node.kind === 'peer' ? node.deviceId || '' : '', '/api/events'));
   activitySources.set(node.id, source);
-  function update(threadId: string | null, active: boolean) {
+  if (node.kind === 'local') {
+    source.addEventListener('agent_thread_directory_changed', directoryChanged);
+    source.addEventListener('ready', directoryChanged);
+  }
+  function update(threadId: string, active: boolean) {
     for (const entry of entries.values()) {
       if (entry.node.id !== node.id || !isNativeCodex(entry.agent)) continue;
       for (const task of entry.tasks) {
-        if ((threadId === null || task.id === threadId) && agentSessionRunning(task) !== active) task.active = active;
+        if (task.id === threadId && agentSessionRunning(task) !== active) task.active = active;
       }
     }
   }
   source.addEventListener('codex_session_activity', event => {
     const change = readActivityEvent(event);
-    if (change) update(change.threadId, change.active);
+    if (change?.threadId) update(change.threadId, change.active);
   });
   return source;
 }
@@ -106,20 +110,17 @@ async function readTaskPage(node: AgentNode, agent: PersonaSessionAgent, offset:
   if (!isNativeCodex(agent)) return client.tasks(agent, '', offset, signal);
   const source = activitySource(node);
   const changes = new Map<string, boolean>();
-  let disconnected = false;
   const observe = (event: Event) => {
     const change = readActivityEvent(event);
     if (!change) return;
     if (change.threadId !== null) changes.set(change.threadId, change.active);
-    else disconnect();
   };
-  const disconnect = () => { disconnected = true; changes.clear(); };
   source.addEventListener('codex_session_activity', observe);
   try {
     const page = await client.tasks(agent, '', offset, signal, false);
     for (const task of page.items) {
       const change = changes.get(task.id);
-      if (change !== undefined || disconnected) task.active = change ?? false;
+      if (change !== undefined) task.active = change;
     }
     return page;
   } finally {
@@ -127,31 +128,35 @@ async function readTaskPage(node: AgentNode, agent: PersonaSessionAgent, offset:
   }
 }
 
-async function refreshDeviceActivity(node: AgentNode, signal: AbortSignal) {
-  activityRequests.get(node.id)?.abort();
-  const request = new AbortController();
-  activityRequests.set(node.id, request);
-  const source = activitySource(node);
-  const changed = new Set<string>();
-  let disconnected = false;
-  const observe = (event: Event) => {
-    const update = readActivityEvent(event);
-    if (update?.threadId) changed.add(update.threadId);
-    else if (update) disconnected = true;
-  };
-  source.addEventListener('codex_session_activity', observe);
-  try {
-    const active = await clientFor(node).activeCodexSessions(AbortSignal.any([signal, request.signal, AbortSignal.timeout(10000)]));
-    if (!active || disconnected || signal.aborted || request.signal.aborted || !props.active) return;
-    for (const entry of entries.values()) {
-      if (entry.node.id !== node.id || !isNativeCodex(entry.agent) || !entry.live) continue;
-      for (const task of entry.tasks) if (!changed.has(task.id)) task.active = active.has(task.id);
+// All nodes use the current Manager's authorized directory. One subscription
+// survives page reads, and a burst causes one trailing read, never parallel scans.
+let updating = false, dirty = false;
+let wake: ReturnType<typeof setTimeout> | undefined;
+function directoryChanged() {
+  if (!props.active) return;
+  dirty = true;
+  if (wake || updating) return;
+  wake = setTimeout(async () => {
+    wake = undefined;
+    if (!props.active) return;
+    dirty = false;
+    updating = true;
+    try {
+      await Promise.all([...deviceFlights.values()]);
+      if (!props.active) return;
+      await Promise.all(nodes.value.filter(node => node.kind === 'local' || deviceResults.has(node.id))
+        .map(node => loadDevice(node, true, true)));
+    } finally {
+      updating = false;
+      if (dirty) directoryChanged();
     }
-  } catch { /* An activity refresh must not delay or erase the session list. */ }
-  finally {
-    source.removeEventListener('codex_session_activity', observe);
-    if (activityRequests.get(node.id) === request) activityRequests.delete(node.id);
-  }
+  }, 70);
+}
+function closeDirectory() {
+  clearTimeout(wake);
+  wake = undefined;
+  for (const source of activitySources.values()) source.close();
+  activitySources.clear();
 }
 
 const devices = computed<HistoryConversationDevice[]>(() => nodes.value.map(node => ({
@@ -338,7 +343,7 @@ async function prefetchDevices(list: readonly AgentNode[], force = false) {
 
 /** Reading a node loads its Agent endpoints once and their first session page. */
 const deviceFlights = new Map<string, Promise<void>>();
-function loadDevice(node: AgentNode, force = false): Promise<void> {
+function loadDevice(node: AgentNode, force = false, background = false): Promise<void> {
   // A forced refresh supersedes an in-flight read instead of joining it, so the rows it
   // returns are always the ones produced after the caller cleared the list.
   const running = force ? undefined : deviceFlights.get(node.id);
@@ -346,40 +351,48 @@ function loadDevice(node: AgentNode, force = false): Promise<void> {
   const result = deviceResults.get(node.id);
   if (!force && (result === 'ready' || result === 'no-agents')) return Promise.resolve();
   if (node.online === false) return Promise.resolve();
-  const flight = readDevice(node, force).finally(() => { if (deviceFlights.get(node.id) === flight) deviceFlights.delete(node.id); });
+  const flight = readDevice(node, background).finally(() => { if (deviceFlights.get(node.id) === flight) deviceFlights.delete(node.id); });
   deviceFlights.set(node.id, flight);
   return flight;
 }
-async function readDevice(node: AgentNode, force: boolean): Promise<void> {
+async function readDevice(node: AgentNode, background: boolean): Promise<void> {
   deviceRequests.get(node.id)?.abort();
   const request = new AbortController();
   deviceRequests.set(node.id, request);
-  activityRequests.get(node.id)?.abort();
-  deviceResults.delete(node.id);
-  deviceLoading.add(node.id); deviceErrors.delete(node.id);
+  if (!background) { deviceResults.delete(node.id); deviceLoading.add(node.id); deviceErrors.delete(node.id); }
   try {
     const client = clientFor(node);
-    const overview = force ? undefined : await sessionOverview(rawFetch, node, request.signal);
+    if (node.kind === 'local') activitySource(node);
+    const overview = await sessionOverview(rawFetch, node, request.signal);
     if (request.signal.aborted || !props.active) return;
     const pages: Promise<void>[] = [];
     let savedFirstPage = false;
     const currentKeys = new Set<string>();
     const issues: { key: string; provider: string; message: string }[] = [];
-    // Only misses need an owner read. Explicit refresh bypasses the cached first pages.
-    for await (const item of client.agentsStream(props.roleId, request.signal)) {
+    const agents: PersonaSessionAgent[] = [];
+    const known = background && knownAgents.get(node.id);
+    for await (const item of known || client.agentsStream(props.roleId, request.signal)) {
+      agents.push(item);
       if (request.signal.aborted || !props.active) return;
       const key = entryKey(node.id, item.key);
       currentKeys.add(key);
       const cached = entries.get(key);
-      if (!force && cached?.live && !cached.error) continue;
       const first = overview?.(item);
-      if (first === null && !cached && selection.value?.entry !== key) {
-        issues.push({ key: item.key, provider: item.label || item.provider, message: '会话读取未完成' });
+      if (!first) {
+        if (first === null) issues.push({ key: item.key, provider: item.label || item.provider, message: '会话读取未完成' });
         continue;
       }
-      if (cached) cached.loading = true;
-      pages.push((first ? Promise.resolve(first) : readTaskPage(node, item, 0, request.signal)).then(async page => {
+      pages.push(Promise.resolve(first).then(async page => {
         if (request.signal.aborted) return;
+        if (cached) {
+          const previous = new Map(cached.tasks.map(task => [task.id, task]));
+          for (const task of page.items) task.active ??= previous.get(task.id)?.active;
+          if (background && page.nextOffset != null && cached.tasks.length > page.items.length) {
+            const ids = new Set(page.items.map(row => row.id));
+            page.items.push(...cached.tasks.filter(row => !ids.has(row.id)));
+            page.nextOffset = cached.nextOffset;
+          }
+        }
         const remembered = selection.value;
         const restore = remembered?.entry === key && !page.items.some(task => task.id === remembered.taskId);
         if (!page.items.length && !restore) { entries.delete(key); return; }
@@ -389,7 +402,7 @@ async function readDevice(node: AgentNode, force: boolean): Promise<void> {
           savedFirstPage = true;
           storeOverview();
         }
-        if (isNativeCodex(item)) void refreshDeviceActivity(node, request.signal);
+        if (isNativeCodex(item)) activitySource(node);
         // Looking up an older selection must not hold back the new first page.
         if (restore && remembered) {
           const entry = entries.get(key)!;
@@ -408,6 +421,7 @@ async function readDevice(node: AgentNode, force: boolean): Promise<void> {
       }));
     }
     await Promise.all(pages);
+    if (!request.signal.aborted) knownAgents.set(node.id, agents);
     if (!request.signal.aborted) {
       for (const [key, entry] of entries) if (entry.node.id === node.id && !currentKeys.has(key)) entries.delete(key);
       deviceResults.set(node.id, issues.length ? 'partial' : currentKeys.size ? 'ready' : 'no-agents');
@@ -557,12 +571,13 @@ async function loadHistory(more = false) {
 watch(() => [props.roleId, props.active], () => {
   if (!props.active) { nodeRequest?.abort(); historyRequest?.abort(); memberRequest?.abort();
     for (const request of deviceRequests.values()) request.abort();
-    for (const request of activityRequests.values()) request.abort();
+    closeDirectory();
     deviceRequests.clear(); deviceFlights.clear(); deviceLoading.clear(); return;
   }
+  activitySource(localNode);
   if (loadedRole !== props.roleId) {
     for (const request of deviceRequests.values()) request.abort();
-    for (const request of activityRequests.values()) request.abort();
+    knownAgents.clear();
     deviceRequests.clear(); deviceFlights.clear();
     deviceLoading.clear();
     entries.clear(); deviceResults.clear(); deviceErrors.clear();
@@ -579,7 +594,7 @@ watch(() => [props.roleId, props.active], () => {
     void loadDevice(localNode);
     void loadNodes();
   } else if ([...entries.values()].some(entry => entry.error) || !entries.size) {
-    // A cancelled or failed read resumes; a completed one is left alone.
+    // Reconnect and reread the directory after the tab was hidden.
     void prefetchDevices(nodes.value);
     if (currentSessionId.value && !events.value.length) void loadHistory();
   } else if (currentSessionId.value && !events.value.length) {
@@ -601,11 +616,9 @@ watch([() => selection.value?.entry, currentSessionId, () => selectedEntry.value
 onBeforeUnmount(() => {
   nodeRequest?.abort(); historyRequest?.abort(); memberRequest?.abort();
   for (const request of deviceRequests.values()) request.abort();
-  for (const request of activityRequests.values()) request.abort();
+  closeDirectory();
   for (const request of moreRequests.values()) request.abort();
   deviceRequests.clear(); moreRequests.clear(); deviceFlights.clear();
-  for (const source of activitySources.values()) source.close();
-  activitySources.clear();
 });
 </script>
 

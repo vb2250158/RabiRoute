@@ -7,10 +7,10 @@ const threadDirectoryPath = '/api/agent/thread-directory';
 const threadLookup = [
   {
     name: 'list_threads', operation: 'manager.agent.list_threads', path: threadDirectoryPath, readOnly: true,
-    description: 'List Agent threads on computers connected to Rabi. Use first to find what Codex, DSH or another Agent is working on, including running sessions (state=running). Returns sourceId and threadId (id) for read_thread. 查其他 Agent 正在做什么、哪些任务在运行。',
+    description: 'List Agent threads on computers connected to Rabi. Use first to find what Codex, DSH or another Agent is working on, including sessions last observed running (state=running). See sourceState for connectivity. Returns sourceId and threadId (id) for read_thread. 查其他 Agent 正在做什么、哪些任务在运行。',
     inputSchema: { type: 'object', additionalProperties: false, properties: {
       q: { type: 'string' }, provider: { type: 'string' }, deviceId: { type: 'string' },
-      state: { enum: ['running', 'waiting', 'idle', 'unknown'] },
+      state: { enum: ['running', 'waiting', 'idle'] },
       limit: { type: 'integer', minimum: 1, maximum: 200 }, offset: { type: 'integer', minimum: 0, maximum: 999999 }
     } }
   }, {

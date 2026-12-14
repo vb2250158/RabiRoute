@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "io.rabiroute.manager.agent-thread-control",
-  "version": "0.1.21",
+  "version": "0.1.23",
   "displayName": "Agent 会话管理",
   "description": "管理会话、任务请求与提醒",
   "icon": "mdi-chat-processing",
@@ -16,6 +16,7 @@
   ],
   "requires": [
     "host.manager.agent-thread-control@2",
+    "host.manager.core@2",
     "manager.core@1",
     "manager.agent-adapter-catalog@1"
   ],

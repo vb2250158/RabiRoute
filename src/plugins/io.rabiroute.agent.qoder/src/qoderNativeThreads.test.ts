@@ -33,7 +33,8 @@ test("Qoder Manager follows native transcript identity and exact owner receipt",
     row("assistant", [{ type: "text", text: "Child transcript" }], id, { isSidechain: true }),
     row("assistant", [{ type: "text", text: "Wrong parent transcript" }], wrongId)
   ].map(value => JSON.stringify(value)).join("\n"));
-  const probe = createNodeQoderProbe({ env: { QODERCN_CONFIG_DIR: ownerHome, QODERCN_CLI_BIN: cliPath }, homeDirectory: root });
+  let cliProbes = 0;
+  const probe = createNodeQoderProbe({ resolveCommand: () => { cliProbes++; return undefined; }, env: { QODERCN_CONFIG_DIR: ownerHome, QODERCN_CLI_BIN: cliPath }, homeDirectory: root });
   let called = 0;
   const operations = createQoderNativeThreads(new AbortController().signal, probe, async input => {
     ++called;
@@ -44,6 +45,7 @@ test("Qoder Manager follows native transcript identity and exact owner receipt",
     return { code: 0, stderr: "", signal: null, stdout: JSON.stringify({ type: "result", subtype: "success", session_id: id, uuid: "receipt-native" }) };
   });
   const list = await operations["threads.list"]({ query: "original", allowedWorkspaces: [workspace], limit: 10, offset: 0 }) as { id: string; title: string }[];
+  assert.equal(cliProbes, 0);
   assert.deepEqual(list.map(row => [row.id, row.title]), [[id, "Original question"]]);
   const newest = await operations["threads.history"]({ sessionId: id, limit: 1 }) as { direction: string; nextCursor?: string; entries: { record: { content: string } }[] };
   assert.equal(newest.direction, "older");

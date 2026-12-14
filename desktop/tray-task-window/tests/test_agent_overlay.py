@@ -37,7 +37,7 @@ class TestActivity(unittest.TestCase):
                                   nextOffset=1 if not page else None, ready=True, peerReady=True, complete=False))
         rows, partial = snapshot(request, list(sample().values())[:3])
         self.assertTrue(partial)
-        self.assertEqual([r.state for r in rows.values()], ["running", "running", "done", "unknown"])
+        self.assertEqual([r.state for r in rows.values()], ["running", "running", "done", "waiting"])
 
     def test_reconnect_clear_restart(self):
         with tempfile.TemporaryDirectory() as root:
@@ -85,6 +85,15 @@ class TestActivity(unittest.TestCase):
             change["a", "2"] = replace(change["a", "2"], state="done")
             view.received(None, (change, False))
             self.assertTrue(view.flash)
+            view.connected = True
+            view.dirty = False
+            view.received(None, (change, False))
+            self.assertTrue(view.flash)
+            view.tick()
+            self.assertIsNone(view.flight)
+            view.invalidate()
+            QTest.qWait(100)
+            self.assertIsNotNone(view.flight)
             self.assertFalse(view.grab().isNull())
             QTest.mouseClick(view, Qt.LeftButton, pos=view.erase.center())
             QTest.qWait(260)

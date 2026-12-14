@@ -60,6 +60,7 @@ export function createManager(options: AgentManagerImplementationOptions, descri
   });
   const quota = createCodexQuotaEvidence(signal);
   let unsubscribe: (() => void) | undefined;
+  let activity: AbortController | undefined;
   return {
     operations: {
       'setup.inspect': async () => ({ ...quota.inspect(), ...await inspectCodexSetup(path.dirname(codexSkillDirectory())) }),
@@ -132,6 +133,10 @@ export function createManager(options: AgentManagerImplementationOptions, descri
     ...createCodexDesktopRepairOperations({ pluginDirectory: path.dirname(path.dirname(options.scannerEntry)),
       desktopReady: () => runtime.isCodexDesktopReady(), readOnly: () => options.host.readOnly(), signal })],
     start() {
+      if (!activity) {
+        activity = new AbortController();
+        runtime.observeActivity(AbortSignal.any([signal, activity.signal]), () => options.host.publishManagerEvent('codex_activity_snapshot', {}));
+      }
       if (!options.host.readOnly()) runtime.primeCodexDesktopRepair();
       unsubscribe ??= subscribeCodexDesktopDelivery(event => {
         options.host.publishManagerEvent('agent.delivery-receipt', { ...event, provider: 'codex' });
@@ -140,10 +145,14 @@ export function createManager(options: AgentManagerImplementationOptions, descri
       if (!options.host.readOnly()) void autoSyncRabiSkills({ type: 'codex', packageRoot: options.host.packageRoot, targetRoot: codexSkillDirectory(), signal });
     },
     unpublish() {
+      activity?.abort();
+      activity = undefined;
       unsubscribe?.();
       unsubscribe = undefined;
     },
     async dispose() {
+      activity?.abort();
+      activity = undefined;
       unsubscribe?.();
       unsubscribe = undefined;
       remoteTasks.dispose();

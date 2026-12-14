@@ -126,6 +126,8 @@ test('Agent session rows restore the timestamp when their own Desktop turn finis
     finishPage({ items: [{ id: 'task', title: 'Task', updatedAt: '2026-11-30T05:45:00Z', active: false }], nextOffset: null });
     state.entries.set('local', { node, agent, tasks: (await pending).items });
     assert.equal(state.items.value[0].running, true);
+    events.dispatchEvent(new MessageEvent('codex_session_activity', { data: JSON.stringify({ threadId: null, active: false }) }));
+    assert.equal(state.items.value[0].running, true);
     notify('another-task', false);
     assert.equal(state.items.value[0].running, true);
     notify('task', false);

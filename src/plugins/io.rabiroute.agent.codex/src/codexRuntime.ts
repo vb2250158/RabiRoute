@@ -13,6 +13,7 @@ import {
   CodexDesktopBridge,
   CodexDesktopPromptNotSentError,
   agentDeliveryMarkerForTest,
+  findCodexDesktopStateDatabase,
   listCodexDesktopActivityCandidates,
   listCodexDesktopThreads,
   readCodexDesktopDeliveryThread,
@@ -118,7 +119,12 @@ export function createCodexRuntime(options: { desktopBridgeOptions?: CodexDeskto
   }
 
 
-  const bridgeOptions = { ...options.desktopBridgeOptions, onDeliveryEvent: logCodexDesktopDeliveryEvent };
+  const bridgeOptions = { ...options.desktopBridgeOptions, onDeliveryEvent: logCodexDesktopDeliveryEvent,
+    onThreadActivity(id: string | null, active: boolean) {
+      activityEvent(id, active);
+      options.desktopBridgeOptions?.onThreadActivity?.(id, active);
+    }
+  };
   const desktopBridge = options.createDesktopBridge?.(bridgeOptions) ?? new CodexDesktopBridge(bridgeOptions);
   const repairedDesktop = createRepairedCodexDesktop({
     onSlowOperation: timing => appendAdapterLog("codex", {
@@ -604,7 +610,7 @@ export function createCodexRuntime(options: { desktopBridgeOptions?: CodexDeskto
     return codexThreadRuntimeStatusFromSourcesForTest(desktopReady, activeSince, rollout, sinceMs);
   }
 
-  async function readActiveCodexDesktopSessions(signal?: AbortSignal) {
+  async function scanDesktopActivity(signal?: AbortSignal) {
     const owners = await readActivityOwners();
     signal?.throwIfAborted();
     if (!owners.length) throw new Error("Codex Desktop activity is unavailable.");
@@ -626,28 +632,93 @@ export function createCodexRuntime(options: { desktopBridgeOptions?: CodexDeskto
     return { activeCount: activeSessions.length, activeSessions, idleSessionIds, source: desktopReady ? "desktop-ipc-and-rollout" as const : "desktop-rollout" as const };
   }
 
+  type Observation = Awaited<ReturnType<typeof scanDesktopActivity>>;
+  let observation: Observation | undefined;
+  let revision = 0;
+  const transitions = new Map<string, { active: boolean; revision: number }>();
+  function activityEvent(id: string | null, active: boolean) {
+    if (!id) return; // IPC loss has no turn-level meaning.
+    transitions.set(id, { active, revision: ++revision });
+  }
+
+  // The Manager owns one observer. Neither list pages nor activity readers probe Desktop.
+  function observeActivity(signal: AbortSignal, changed: () => void) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let watcher: fs.FSWatcher | undefined;
+    let scanning = false, again = false;
+    const schedule = (delay: number) => {
+      if (signal.aborted) return;
+      clearTimeout(timer);
+      timer = setTimeout(scan, delay).unref();
+    };
+    const dirty = () => {
+      if (scanning) { again = true; return; }
+      if (dirtyScheduled) return;
+      dirtyScheduled = true;
+      schedule(250);
+    };
+    let dirtyScheduled = false;
+    async function scan() {
+      if (signal.aborted) return;
+      scanning = true;
+      dirtyScheduled = false;
+      const before = revision;
+      try {
+        const result = await scanDesktopActivity(signal);
+        if (signal.aborted) return;
+        const active = new Map(result.activeSessions.map(row => [row.id, row]));
+        const idle = new Set(result.idleSessionIds);
+        for (const [id, row] of transitions) {
+          if (row.revision <= before && (active.has(id) || idle.has(id))) transitions.delete(id);
+        }
+        for (const row of observation?.activeSessions ?? []) if (!idle.has(row.id) && !active.has(row.id)) active.set(row.id, row);
+        const next = { ...result, activeSessions: [...active.values()], activeCount: active.size };
+        if (JSON.stringify(next) !== JSON.stringify(observation)) { observation = next; changed(); }
+        if (!watcher) {
+          const file = findCodexDesktopStateDatabase();
+          if (file) {
+            watcher = fs.watch(path.dirname(file), { persistent: false }, (_, name) => {
+              if (!name || name === path.basename(file) || name === path.basename(file) + '-wal') dirty();
+            });
+            watcher.on('error', () => { watcher?.close(); watcher = undefined; });
+          }
+        }
+      } catch { /* Keep the last observation through owner disconnects. */ }
+      finally {
+        scanning = false;
+        // event-driven-allow: rollout writes may not touch the SQLite index.
+        schedule(again ? 1000 : 15_000);
+        again = false;
+      }
+    }
+    signal.addEventListener('abort', () => { clearTimeout(timer); watcher?.close(); }, { once: true });
+    schedule(0);
+  }
+
+  async function readActiveCodexDesktopSessions(signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    if (!observation) throw new Error("Codex Desktop activity has not been observed yet.");
+    const active = new Map(observation.activeSessions.map(row => [row.id, row]));
+    const idle = new Set(observation.idleSessionIds);
+    for (const [id, row] of transitions) {
+      if (row.active) {
+        idle.delete(id);
+        if (!active.has(id)) active.set(id, { id, title: id });
+      } else {
+        active.delete(id);
+        idle.add(id);
+      }
+    }
+    return { ...observation, activeCount: active.size, activeSessions: [...active.values()], idleSessionIds: [...idle] };
+  }
+
   async function readCodexSessionActivity(
     threads: readonly CodexDesktopThread[], signal?: AbortSignal
   ): Promise<ReadonlySet<string> | undefined> {
-    if (!threads.length) return new Set();
-    const owners = await readActivityOwners().catch(() => []);
-    signal?.throwIfAborted();
-    const desktopReady = await desktopBridge.isReady();
-    if (!desktopReady && !owners.length) return undefined;
-    // Without a verified Desktop start time, only use the current IPC connection's observations.
-    const sinceMs = owners.length ? Math.min(...owners.map(owner => owner.startedMs)) : undefined;
-    const active = new Set<string>();
-    for (let offset = 0; offset < threads.length; offset += 8) {
-      signal?.throwIfAborted();
-      await Promise.all(threads.slice(offset, offset + 8).map(async thread => {
-        if (thread.archived) return;
-        const running = sinceMs === undefined
-          ? desktopBridge.threadActiveSince(thread.id) !== null
-          : await classifyCodexDesktopThread(thread, desktopReady, sinceMs) === "active";
-        if (running) active.add(thread.id);
-      }));
-    }
-    return active;
+    if (!observation) return;
+    const { activeSessions } = await readActiveCodexDesktopSessions(signal);
+    const ids = new Set(activeSessions.map(row => row.id));
+    return new Set(threads.filter(row => !row.archived && ids.has(row.id)).map(row => row.id));
   }
 
   async function renameCodexThread(params: {
@@ -993,7 +1064,7 @@ export function createCodexRuntime(options: { desktopBridgeOptions?: CodexDeskto
     return result;
   }
   return Object.freeze({ resolvePrimaryCodexTurnOptions, disposeCodexAdapterTransport, codexThreadMatchesConfiguredTargetForTest, codexThreadDeliveryTargetIsStaleForTest, normalizeCodexModelListForTest, listCodexModels, readCodexQuota, mergeCodexDesktopThreadsWithMetadataForTest, buildCodexBootstrapEnv, ensureCodexDesktopDeliveryMarkerForTest, listCodexThreads, readCodexThread, readActiveCodexDesktopSessions, codexThreadRuntimeStatusFromSourcesForTest, codexThreadIsActiveFromSourcesForTest, renameCodexThread, createCodexThread, waitForCodexDesktopThreadForTest, sendCodexThreadMessage, isCodexMonitorThreadActive, notifyCodex, notifyCodexWhenIdle, isCodexDesktopReady, primeCodexDesktopRepair,
-    readCodexSessionActivity,
+    readCodexSessionActivity, observeActivity,
     watchCodexProgress: (...args: Parameters<CodexDesktopBridge["watchProgress"]>) => desktopBridge.watchProgress?.(...args)
   });
 }

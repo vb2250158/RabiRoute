@@ -3,6 +3,7 @@ import { definePlugin } from "@rabiroute/plugin-sdk";
 export const activate = definePlugin({
     async activate(context) {
         const shared = context.services.require("host.manager.agent-thread-control@2");
+        const core = context.services.require("host.manager.core@2");
         await shared.prepareModules(hostModules);
         const runtime = createImplementation(shared).createOwnedRuntime(shared);
         context.services.provide("manager.agent-thread-control@1", Object.freeze({ instanceId: context.identity.instanceId }));
@@ -30,6 +31,7 @@ export const activate = definePlugin({
                 }
             });
             try {
+        const directory = runtime.createAgentThreadDirectory(() => core.createManagerEventOperationDefinition().handler({}).stream);
         const owner = runtime.createAgentThreadControlOwner({
             agentRequests: runtime.agentRequests,
             messageProcessingBoard: runtime.messageProcessingBoard,
@@ -38,7 +40,8 @@ export const activate = definePlugin({
             readEndpointDeliveryOptions: runtime.readEndpointDeliveryOptions,
             getTrustedRemoteSource: runtime.getTrustedLanAgentSource,
             getTrustedDeviceSource: runtime.getTrustedDeviceSource,
-            handleAgentThreadRequest: runtime.handleAgentThreadRequest,
+            handleAgentThreadRequest: async (body, options, device) => directory?.cachedRequest(body, options)
+                ?? runtime.handleAgentThreadRequest(body, options, device),
             agentThreadRequestFailureData: runtime.agentThreadRequestFailureData,
             setMessageProcessingPlanBaseline: runtime.setMessageProcessingPlanBaseline,
             publishManagerEvent: runtime.publishManagerEvent,
@@ -46,7 +49,6 @@ export const activate = definePlugin({
             operationalError: error => runtime.managerOperationalError(error, runtime.rootDir)
         });
         ctx.effect(async () => {
-            const directory = runtime.createAgentThreadDirectory();
             const registration = await runtime.managerPluginRoutes.registerOperationsAsync(context.identity.instanceId,
                 [...runtime.createAgentThreadControlOperations(owner), ...(directory?.operations ?? [])], context.lifecycle.signal);
             const stopDirectory = directory?.start();

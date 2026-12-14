@@ -44,6 +44,7 @@ class DesktopPetEventStream(QObject):
     settings_changed = Signal(object)
     catalog_changed = Signal(object)
     plugins_changed = Signal()
+    agent_directory_changed = Signal()
     motion_requested = Signal(object)
     companion_changed = Signal(object)
     companion_reaction = Signal(object)
@@ -63,6 +64,10 @@ class DesktopPetEventStream(QObject):
         self._response: object | None = None
         self._response_lock = threading.Lock()
         self._connected = False
+
+    @property
+    def connected(self) -> bool:
+        return self._connected
 
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():
@@ -115,6 +120,8 @@ class DesktopPetEventStream(QObject):
                             self.settings_changed.emit(payload)
                         elif event_name == "route_catalog_startup_changed" and isinstance(payload, dict):
                             self.catalog_changed.emit(payload)
+                        elif event_name == "agent_thread_directory_changed":
+                            self.agent_directory_changed.emit()
                         elif event_name == "plugin_catalog_changed":
                             self.plugins_changed.emit()
                         elif event_name == "companion_changed" and isinstance(payload, dict):

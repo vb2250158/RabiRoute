@@ -5,6 +5,31 @@ import type { QoderDirectoryEntry, QoderProbe } from "./qoderDiscovery.js";
 
 const DEFAULT_PATHEXT = ".COM;.EXE;.BAT;.CMD";
 
+async function sessionFiles(directory: string, projects: boolean) {
+  const entries = await fs.promises.readdir(directory, { withFileTypes: true }).catch(() => []);
+  const rows: QoderDirectoryEntry[] = [];
+  for (const entry of entries) {
+    if (projects) {
+      if (entry.isDirectory()) rows.push({ name: entry.name, isDirectory: true, isFile: false, size: 0, mtimeMs: 0 });
+    } else if (entry.isFile() && entry.name.endsWith(".jsonl")) {
+      const stat = await fs.promises.stat(path.join(directory, entry.name)).catch(() => undefined);
+      if (stat) rows.push({ name: entry.name, isDirectory: false, isFile: true, size: stat.size, mtimeMs: stat.mtimeMs });
+    }
+  }
+  return rows;
+}
+
+async function sessionHead(filename: string, maxBytes: number) {
+  const handle = await fs.promises.open(filename, "r").catch(() => undefined);
+  if (!handle) return;
+  try {
+    const buffer = Buffer.alloc(maxBytes);
+    const { bytesRead } = await handle.read(buffer, 0, maxBytes, 0);
+    return buffer.subarray(0, bytesRead).toString("utf8");
+  } catch { return undefined; }
+  finally { await handle.close().catch(() => {}); }
+}
+
 function readDirectoryEntries(directory: string): readonly QoderDirectoryEntry[] | undefined {
   let entries: fs.Dirent[];
   try {
@@ -133,6 +158,8 @@ export function createNodeQoderProbe(overrides: NodeQoderProbeOverrides = {}): Q
     platform: overrides.platform ?? process.platform,
     env,
     homeDirectory: overrides.homeDirectory ?? os.homedir(),
+    ...(!overrides.listDirectory && { sessionFiles }),
+    ...(!overrides.readTextFile && { sessionHead }),
     listDirectory: overrides.listDirectory ?? readDirectoryEntries,
     readTextFile: overrides.readTextFile ?? readTextHead,
     fileUpdatedAt: overrides.fileUpdatedAt ?? fileUpdatedAt,

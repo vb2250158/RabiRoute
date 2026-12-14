@@ -449,6 +449,46 @@ export function filterAndPageDshSessions(rows: readonly DshSessionSummary[], opt
     .slice(offset, offset + limit);
 }
 
+export type DshSessionCatalogRead = (options: { baseUrl: string; signal?: AbortSignal }) => Promise<DshSessionSummary[]>;
+
+/** Keep transport ownership independent of callers. Readers share one refresh per origin and keep the previous snapshot. */
+export function createDshSessionCatalogReader(readAll: DshSessionCatalogRead, ttlMs = 10_000) {
+  type Entry = { at: number; rows?: DshSessionSummary[]; pending?: Promise<DshSessionSummary[]> };
+  const entries = new Map<string, Entry>();
+  return async ({ baseUrl, signal, refresh }: { baseUrl: string; signal?: AbortSignal; refresh?: boolean }) => {
+    signal?.throwIfAborted();
+    const now = performance.now();
+    for (const [origin, entry] of entries) if (!entry.pending && origin !== baseUrl && now - entry.at > 300_000) entries.delete(origin);
+    const entry: Entry = entries.get(baseUrl) ?? { at: 0 };
+    if (!refresh && entry.rows && now - entry.at < ttlMs) return entry.rows;
+    if (!entry.pending) {
+      entries.set(baseUrl, entry);
+      entry.pending = readAll({ baseUrl }).then(rows => {
+        entry.rows = rows; entry.at = performance.now(); return rows;
+      }, error => { entries.delete(baseUrl); throw error; }).finally(() => { entry.pending = undefined; });
+    }
+    const pending = entry.pending;
+    if (entry.rows && !refresh) {
+      void pending.catch(() => { /* Keep the last successful observation. */ });
+      return entry.rows;
+    }
+    if (!signal) return pending;
+    return new Promise<DshSessionSummary[]>((resolve, reject) => {
+      const stop = () => reject(signal.reason);
+      signal.addEventListener("abort", stop, { once: true });
+      pending.then(value => { signal.removeEventListener("abort", stop); resolve(value); },
+        error => { signal.removeEventListener("abort", stop); reject(error); });
+    });
+  };
+}
+
+const sessionCatalog = createDshSessionCatalogReader(({ baseUrl }) => readDshSessionCatalog(baseUrl));
+
+/** Native pages and search can reuse an observation while the inventory owner is refreshing. */
+export function cachedDshSessions(options: { baseUrl: string; signal?: AbortSignal }) {
+  return sessionCatalog({ ...options, baseUrl: normalizedDshBaseUrl(options.baseUrl) });
+}
+
 /** The complete catalog of DSH sessions that RabiRoute can bind. */
 export async function readAllDshSessions(options: {
   baseUrl?: string;
@@ -457,7 +497,10 @@ export async function readAllDshSessions(options: {
   onWarning?: (warning: string) => void;
 } = {}): Promise<DshSessionSummary[]> {
   await options.assertAuthorized?.();
-  const rows = await readDshSessionCatalog(normalizedDshBaseUrl(options.baseUrl), options.assertAuthorized, options.signal, options.onWarning);
+  const baseUrl = normalizedDshBaseUrl(options.baseUrl);
+  const rows = options.onWarning || options.assertAuthorized
+    ? await readDshSessionCatalog(baseUrl, options.assertAuthorized, options.signal, options.onWarning)
+    : await sessionCatalog({ baseUrl, signal: options.signal, refresh: true });
   await options.assertAuthorized?.();
   return rows;
 }

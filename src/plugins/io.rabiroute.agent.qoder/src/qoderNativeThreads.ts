@@ -5,10 +5,11 @@ import { filterNativeAgentThreads, pageNativeAgentThreadMessages, type AgentNati
 import { EndpointDeliveryNotSentError } from "@rabiroute/host-api/agentRequests/deliveryFailure";
 import type { NativeOwnerDelivery } from "@rabiroute/host-api/agentRequests/nativeOwnerDelivery";
 import { qoderVariantSelection, runQoderNativeTurn } from "./qoderCli.js";
-import { normalizeComparablePath, probeQoderVariants, qoderSessionDisplayName, type QoderProbe, type QoderVariantProbe } from "./qoderDiscovery.js";
+import { normalizeComparablePath, resolveQoderHomeCandidates, resolveQoderCli, qoderVariantProfiles, qoderSessionDisplayName, type QoderProbe, type QoderVariantProbe } from "./qoderDiscovery.js";
 import { createNodeQoderProbe } from "./qoderProbe.js";
 
-type Session = { id: string; title: string; cwd: string; updatedAt: string; transcript: string; owner: QoderVariantProbe; parentThreadId?: string; childAgentId?: string };
+type SessionOwner = Pick<QoderVariantProbe, "home" | "variant">;
+type Session = { id: string; title: string; cwd: string; updatedAt: string; transcript: string; owner: SessionOwner; parentThreadId?: string; childAgentId?: string };
 type NativeRow = { sessionId?: string; session_id?: string; cwd?: string; uuid?: string; timestamp?: string; type?: string; subtype?: string;
   isSidechain?: boolean; isSynthetic?: boolean; isMeta?: boolean; is_error?: boolean; message?: { role?: string; content?: unknown } };
 
@@ -27,8 +28,8 @@ function textContent(content: unknown): string {
   return content.flatMap(part => part?.type === "text" && typeof part.text === "string" ? [part.text] : []).join("\n");
 }
 
-function inspectTranscript(probe: QoderProbe, owner: QoderVariantProbe, transcript: string, id: string, updatedAt: number): Session | undefined {
-  const head = probe.readTextFile(transcript, 32 * 1024);
+async function inspectTranscript(probe: QoderProbe, owner: SessionOwner, transcript: string, id: string, updatedAt: number): Promise<Session | undefined> {
+  const head = await (probe.sessionHead ?? probe.readTextFile)(transcript, 32 * 1024);
   if (!head) return;
   const rows = head.split(/\r?\n/).flatMap(line => {
     const row = parseRow(line);
@@ -45,12 +46,12 @@ async function discoverSessions(probe: QoderProbe, signal?: AbortSignal, exact?:
   count = Infinity, accepts: (session: Session) => boolean = () => true): Promise<Session[]> {
   if (exact !== undefined && !isNativeId(exact)) return [];
   const selection = qoderVariantSelection(probe.env.QODER_VARIANT);
-  const options = { probe, selection, skipSessions: true, configuredHome: probe.env.QODER_DATA_HOME?.trim(),
-    configuredCliBin: selection === "auto" ? undefined : probe.env.QODER_CLI_BIN?.trim() };
-  const candidates = new Map<string, { owner: QoderVariantProbe; transcript: string; updatedAt: number }[]>();
-  for (const owner of probeQoderVariants(options)) {
+  const options = { probe, selection, configuredHome: probe.env.QODER_DATA_HOME?.trim() };
+  const candidates = new Map<string, { owner: SessionOwner; transcript: string; updatedAt: number }[]>();
+  for (const owner of resolveQoderHomeCandidates(options)) {
+    if (!owner.exists) continue;
     const root = path.join(owner.home, "projects");
-    for (const project of probe.listDirectory(root) ?? []) {
+    for (const project of (probe.sessionFiles ? await probe.sessionFiles(root, true) : probe.listDirectory(root)) ?? []) {
       signal?.throwIfAborted();
       if (!project.isDirectory) continue;
       await setImmediate(undefined, { signal });
@@ -60,7 +61,7 @@ async function discoverSessions(probe: QoderProbe, signal?: AbortSignal, exact?:
         const exactUpdatedAt = exactName && probe.fileUpdatedAt ? probe.fileUpdatedAt(path.join(stored, exactName)) : undefined;
         const files = exactName && probe.fileUpdatedAt
           ? exactUpdatedAt === undefined ? [] : [{ name: exactName, mtimeMs: exactUpdatedAt, isDirectory: false }]
-          : probe.listDirectory(stored) ?? [];
+          : (probe.sessionFiles ? await probe.sessionFiles(stored, false) : probe.listDirectory(stored)) ?? [];
         for (const file of files) {
           if (file.isDirectory || !file.name.endsWith(".jsonl") || (exact && file.name !== `${exact}.jsonl`)) continue;
           const id = file.name.slice(0, -6);
@@ -83,7 +84,7 @@ async function discoverSessions(probe: QoderProbe, signal?: AbortSignal, exact?:
     if (++inspected % 16 === 0) await setImmediate(undefined, { signal });
     const owners = new Map<string, Session>();
     for (const file of files) {
-      const session = inspectTranscript(probe, file.owner, file.transcript, id, file.updatedAt);
+      const session = await inspectTranscript(probe, file.owner, file.transcript, id, file.updatedAt);
       if (!session) continue;
       const key = JSON.stringify([file.owner.variant, normalizeComparablePath(file.owner.home), normalizeComparablePath(session.cwd)]);
       if (!owners.has(key)) owners.set(key, session);
@@ -219,8 +220,9 @@ export function createQoderNativeThreads(lifecycle: AbortSignal, probe = createN
       if (cwd && normalizeComparablePath(cwd) !== normalizeComparablePath(session.cwd) || !probe.directoryExists(session.cwd)) {
         throw new Error("Qoder 原会话工作目录与请求不一致或在本机不可用。");
       }
-      const cliPath = session.owner.cli?.path;
-      if (!cliPath) throw new Error(`请安装 ${session.owner.label} CLI 后继续此会话。`);
+      const configured = qoderVariantSelection(probe.env.QODER_VARIANT) === "auto" ? undefined : probe.env.QODER_CLI_BIN?.trim();
+      const cliPath = resolveQoderCli(probe, session.owner.variant, session.owner.home, configured)?.path;
+      if (!cliPath) throw new Error(`请安装 ${qoderVariantProfiles[session.owner.variant].label} CLI 后继续此会话。`);
       const result = await run({ cliPath, workspace: session.cwd, sessionId: threadId, home: session.owner.home,
         variant: session.owner.variant, prompt, signal, async beforeWrite() { await authorize?.(); started = true; } });
       return { threadId, action: "started" as const, openedThread: false, acceptedBy: "qoder_cli_session", transport: "process" as const,

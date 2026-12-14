@@ -422,7 +422,30 @@ export function findCodexDesktopStateDatabase(): string | null {
   return candidates[0]?.filePath ?? null;
 }
 
+// Cache immutable index pages only while both SQLite and its write-ahead log
+// are unchanged. Binding, delivery and transcript reads keep their exact owners.
+const indexPages = new Map<string, CodexDesktopThreadRow[]>();
+let indexVersion = "";
 function readDesktopThreadRows(databasePath: string, limit = 10_000, offset = 0,
+  filter: { rootsOnly?: boolean; parentSessionId?: string; activitySinceMs?: number } = {}): CodexDesktopThreadRow[] {
+  const version = () => [databasePath, databasePath + "-wal"].map(file => {
+    const info = fs.statSync(file, { bigint: true, throwIfNoEntry: false });
+    return info && [file, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(":");
+  }).join("|");
+  const stamp = version();
+  if (stamp !== indexVersion) { indexPages.clear(); indexVersion = stamp; }
+  const key = JSON.stringify([limit, offset, filter.rootsOnly, filter.parentSessionId, filter.activitySinceMs]);
+  const cached = indexPages.get(key);
+  if (cached) return cached;
+  const rows = queryDesktopThreadRows(databasePath, limit, offset, filter);
+  if (version() === stamp) {
+    if (indexPages.size >= 24) indexPages.delete(indexPages.keys().next().value!);
+    indexPages.set(key, rows);
+  }
+  return rows;
+}
+
+function queryDesktopThreadRows(databasePath: string, limit = 10_000, offset = 0,
   filter: { rootsOnly?: boolean; parentSessionId?: string; activitySinceMs?: number } = {}): CodexDesktopThreadRow[] {
   const database = new DatabaseSync(databasePath, { readOnly: true });
   try {
@@ -436,10 +459,14 @@ function readDesktopThreadRows(databasePath: string, limit = 10_000, offset = 0,
       : 'SELECT NULL AS parent_thread_id, id AS child_thread_id FROM threads WHERE 0';
     const relations = hasEdges
       ? `SELECT parent_thread_id, child_thread_id FROM thread_spawn_edges UNION ALL ${sourceRelations}` : sourceRelations;
+    // Only descendant traversal needs the JSON fallback relation for every thread.
+    // Normal pages already project JSON parents when converting the returned rows.
+    const edgeTable = filter.parentSessionId ? 'relations' : hasEdges ? 'thread_spawn_edges' : undefined;
     const clauses: string[] = [], parameters: (string | number)[] = [];
     if (hasSource) clauses.push("CASE WHEN json_valid(t.source) THEN json_extract(t.source, '$.subagent.other') IS NOT 'guardian' ELSE 1 END");
     if (filter.rootsOnly) {
-      clauses.push('r.parent_thread_id IS NULL', 't.archived=0');
+      if (edgeTable) clauses.push('r.parent_thread_id IS NULL');
+      clauses.push('t.archived=0');
       if (hasSource) clauses.push("CASE WHEN json_valid(t.source) THEN COALESCE(json_type(t.source, '$.subagent'),'null')='null' ELSE 1 END");
     }
     if (filter.activitySinceMs !== undefined) {
@@ -458,9 +485,9 @@ function readDesktopThreadRows(databasePath: string, limit = 10_000, offset = 0,
       WITH RECURSIVE relations(parent_thread_id,child_thread_id) AS (${relations}) ${descendants}
       SELECT t.id, t.title, t.cwd, t.rollout_path, t.updated_at, t.updated_at_ms,
              t.recency_at, t.recency_at_ms, t.archived, t.first_user_message,
-             ${optionalColumn('source')} AS source, r.parent_thread_id,
+             ${optionalColumn('source')} AS source, ${edgeTable ? 'r.parent_thread_id' : 'NULL AS parent_thread_id'},
              ${optionalColumn('agent_nickname')} AS agent_nickname, ${optionalColumn('agent_role')} AS agent_role
-      FROM threads t LEFT JOIN relations r ON r.child_thread_id=t.id
+      FROM threads t ${edgeTable ? 'LEFT JOIN ' + edgeTable + ' r ON r.child_thread_id=t.id' : ''}
       ${clauses.length ? 'WHERE '+clauses.join(' AND ') : ''}
       ORDER BY COALESCE(NULLIF(t.recency_at_ms, 0), NULLIF(t.updated_at_ms, 0), t.recency_at * 1000, t.updated_at * 1000) DESC
       LIMIT ? OFFSET ?
@@ -505,12 +532,18 @@ export function listCodexDesktopThreads(options: {
   const query = options.query?.trim().toLocaleLowerCase() ?? "";
   const limit = Math.max(1, Math.min(10_000, Math.floor(options.limit ?? 20) || 20));
   const offset = Math.max(0, Math.floor(options.offset ?? 0) || 0);
-  return applyCodexSidebarTaskNames(listCodexDesktopThreadsFromRowsForTest(
-    readDesktopThreadRows(databasePath),
-    { ...options, query: "", limit: 10_000, offset: 0 }
-  ), options.sessionIndexPath)
-    .filter((thread) => !query || thread.title.toLocaleLowerCase().includes(query))
-    .slice(offset, offset + limit);
+  // Stop once the requested page is full. Grow only for filtered or archived rows.
+  let count = query ? 10_000 : Math.min(10_000, Math.max(256, offset + limit));
+  for (;;) {
+    const rows = readDesktopThreadRows(databasePath, count);
+    const threads = listCodexDesktopThreadsFromRowsForTest(rows, { ...options, query: '', limit: 10_000, offset: 0 });
+    if (count === 10_000 || rows.length < count || threads.length >= offset + limit) {
+      const page = query ? threads : threads.slice(offset, offset + limit);
+      const titled = applyCodexSidebarTaskNames(page, options.sessionIndexPath);
+      return query ? titled.filter(thread => thread.title.toLocaleLowerCase().includes(query)).slice(offset, offset + limit) : titled;
+    }
+    count = Math.min(10_000, count * 2);
+  }
 }
 
 /** Native API pages advance the SQLite source offset, including entries beyond legacy scan budgets. */

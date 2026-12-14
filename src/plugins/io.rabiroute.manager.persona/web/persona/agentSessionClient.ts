@@ -39,7 +39,7 @@ export const historyCapableProviders = ['codex', 'dsh', 'grokBot', 'workbuddy', 
 export const SESSION_PAGE_SIZE = 30;
 type OverviewSource = {
   host?: boolean; deviceId?: string; instanceId: string; agentId: string; provider: string;
-  state: string; threadCount?: number; items?: (PersonaAgentTask & { state: string })[]; hasMore?: boolean;
+  state: string; threadCount?: number; observedAt?: number | null; items?: (PersonaAgentTask & { state?: string })[]; hasMore?: boolean;
 };
 
 /** Use the same authorized snapshot as list_threads. A provider name alone is not an owner. */
@@ -51,40 +51,35 @@ export async function sessionOverview(request: typeof fetch, node: AgentNode, si
   let scanned = false;
   try {
     const response = await request('/api/agent/thread-directory?' + params, {
-      signal: AbortSignal.any([signal, AbortSignal.timeout(1500)])
+      signal: AbortSignal.any([signal, AbortSignal.timeout(450)])
     });
     if (response.status === 401 || response.status === 403) {
       throw Object.assign(new Error('Agent 会话目录访问受限。'), { status: response.status });
     }
-    if (response.ok) {
-      const body = await response.json();
-      if (body.code === 0 && Array.isArray(body.data?.sources)) {
-        sources = body.data.sources;
-        scanned = body.data.ready === true;
-      }
-    }
+    if (!response.ok) throw Object.assign(new Error('Agent 会话目录暂时不可用。'), { status: response.status });
+    const body = await response.json();
+    if (body.code !== 0 || !Array.isArray(body.data?.sources)) throw new Error('Agent 会话目录暂时不可用。');
+    sources = body.data.sources;
+    scanned = body.data.ready === true;
   } catch (error) {
     signal.throwIfAborted();
-    if ((error as { status?: number }).status) throw error;
-    // Older Managers and unavailable directories use the original per-owner reads.
+    throw error;
   }
   return (agent: PersonaSessionAgent) => {
     if (agent.dshBaseUrl) return;
     const matches = sources.filter(source => source?.deviceId === node.deviceId && source?.provider === agent.provider &&
       (agent.binding ? source.host === false && source.instanceId === agent.binding.instanceId && source.agentId === agent.binding.agentId
-        : source.host === true && source.agentId === 'local:' + agent.provider && (!node.instanceId || node.instanceId === source.instanceId)));
+        : source.host === true && (source.agentId === 'local:' + agent.provider || agent.provider === 'dsh' && source.agentId.startsWith('local:dsh:')) && (!node.instanceId || node.instanceId === source.instanceId)));
     const source = matches.length === 1 ? matches[0] : undefined;
     // A completed scan already tried these owners. Avoid filling the browser's
     // connection pool with retries for adapters which have never returned a row.
     if (scanned && node.kind === 'local' && source?.state === 'unavailable' && source.threadCount === 0 &&
         agent.provider !== 'codex' && agent.provider !== 'dsh') return null;
-    if (source?.state !== 'ready' || !Array.isArray(source.items) || (!source.items.length && source.hasMore)) return;
-    return { items: source.items.map(row => ({ ...row, active: row.state === 'running' })),
+    if (!source || source.state !== 'ready' && source.observedAt == null || !Array.isArray(source.items) || (!source.items.length && source.hasMore)) return;
+    return { items: source.items.map((row): PersonaAgentTask => ({ ...row, ...(['running', 'waiting', 'idle'].includes(row.state ?? '') ? { active: row.state === 'running' } : {}) })),
       nextOffset: source.hasMore ? source.items.length : null };
   };
 }
-/** A probe that cannot answer quickly is not worth blocking a node's first paint. */
-export const PROBE_TIMEOUT_MS = 4000;
 /** Adapters that answer by calling a remote vendor are slower than a local file read, but a
  * provider stuck in its own retry loop must still not hold the list open. */
 export const PROBE_TIMEOUT_REMOTE_MS = 4000;
@@ -252,27 +247,6 @@ export function createAgentSessionClient(request: typeof fetch, sourceDeviceId =
   function providerPath(deviceId: string, path: string) {
     return deviceId ? peerManagerPath(deviceId, path) : path;
   }
-  /** Probe each provider independently so one slow or missing adapter never hides the others. */
-  async function providerHasSessions(deviceId: string, provider: string, signal?: AbortSignal): Promise<boolean> {
-    try {
-      // A probe answers "is there a first row"; previews would make it scan every transcript.
-      const probeDeadline = AbortSignal.timeout(PROBE_TIMEOUT_MS);
-      const probe = signal ? AbortSignal.any([signal, probeDeadline]) : probeDeadline;
-      if (provider === 'codex' || provider === 'dsh') {
-        const query = provider === 'codex'
-          ? new URLSearchParams({ view: 'roots', offset: '0', limit: '1' })
-          : new URLSearchParams({ offset: '0', limit: '1' });
-        const response = await request(providerPath(deviceId, `/api/agent/providers/${provider}/sessions?${query}`), { signal: probe });
-        const body = await response.json();
-        return response.ok && body.code === 0 && Array.isArray(body.data?.items) && body.data.items.length > 0;
-      }
-      const body = await execute({ id: `probe:${provider}`, key: `probe:${provider}`, provider, routes: [] }, { action: 'list', query: '', offset: 0, limit: 1 }, probe);
-      return Array.isArray(body.threads) && body.threads.length > 0;
-    } catch {
-      signal?.throwIfAborted();
-      return false;
-    }
-  }
   /**
    * Every known provider is yielded at once. A provider with no sessions simply returns an
    * empty page, so the probe round is unnecessary: the first page read doubles as the probe
@@ -322,12 +296,10 @@ export function createAgentSessionClient(request: typeof fetch, sourceDeviceId =
     return agents;
   }
   /** A blocking list of providers, for callers that need the whole set before rendering. */
-  async function probeAgents(current: AgentNode, signal?: AbortSignal): Promise<PersonaSessionAgent[]> {
-    const deviceId = current.kind === 'peer' ? current.deviceId || '' : '';
-    const providers = await providerCandidates(current, signal);
-    const available = await Promise.all([...providers].map(async ([provider, services]) =>
-      await providerHasSessions(deviceId, provider, signal) ? [agentForProvider(current, provider, services)] : []));
-    return available.flat();
+  async function cachedAgents(current: AgentNode, signal?: AbortSignal): Promise<PersonaSessionAgent[]> {
+    const overview = await sessionOverview(request, current, signal ?? new AbortController().signal);
+    return [...await providerCandidates(current, signal)].map(([provider, services]) => agentForProvider(current, provider, services))
+      .filter(agent => overview(agent)?.items.length);
   }
   function instanceAgents(current: AgentNode): PersonaSessionAgent[] {
     const instanceId = current.instanceId || current.id;
@@ -376,7 +348,7 @@ export function createAgentSessionClient(request: typeof fetch, sourceDeviceId =
       if (current.kind === 'instance') return instanceAgents(current);
       const listed = await listedDeviceAgents(current, signal);
       if (listed.length) return listed;
-      return probeAgents(current, signal);
+      return cachedAgents(current, signal);
     },
     async tasks(agent: PersonaSessionAgent, query: string, offset = 0, signal?: AbortSignal, includeActivity = true) {
       // Only a native provider with a known owner reads the provider history; everything else is a binding.
@@ -429,13 +401,6 @@ export function createAgentSessionClient(request: typeof fetch, sourceDeviceId =
       }
       if (task?.id !== taskId) return undefined;
       return { ...task, id: taskId, title: typeof task.title === 'string' ? task.title : '' };
-    },
-    async activeCodexSessions(signal: AbortSignal) {
-      const response = await request(targetPath(undefined, '/api/agent/providers/codex/activity'), { signal });
-      if (!response.ok) return undefined;
-      const body = await response.json();
-      return body.code === 0 && Array.isArray(body.data?.activeSessions)
-        ? new Set<string>(body.data.activeSessions.map((session: { id: string }) => session.id)) : undefined;
     },
     async previews(agent:PersonaSessionAgent,items:PersonaAgentTask[],onPreview:(task:PersonaAgentTask)=>void,signal?:AbortSignal) {
       if (!['dsh','workbuddy'].includes(agent.provider)) return;

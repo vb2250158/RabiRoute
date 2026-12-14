@@ -1,12 +1,13 @@
 import { createHash } from 'node:crypto';
+import type { AgentThreadRequest, AgentThreadRequestOptions, AgentThreadRequestResult } from '@rabiroute/host-api/agentThreads';
 import type { IncomingMessage } from 'node:http';
 import type { ApiOperationDefinition } from '@rabiroute/host-api/manager/apiOperationContract';
 
-type ThreadState = 'running' | 'idle' | 'waiting' | 'unknown';
+type ThreadState = 'running' | 'idle' | 'waiting';
 type SourceState = 'ready' | 'offline' | 'unsupported' | 'unavailable' | 'stale';
 type Target = { instanceId: string; agentId: string; provider: string; computer: string; label: string;
   online: boolean; supported: boolean; local: boolean; dshBaseUrl?: string };
-type Thread = { id: string; title: string; cwd?: string; updatedAt?: string; state: ThreadState; archived?: true; rootSession?: boolean; readOnly?: true };
+type Thread = { id: string; title: string; cwd?: string; updatedAt?: string; state?: ThreadState; archived?: true; rootSession?: boolean; readOnly?: true };
 type Source = Omit<Target, 'online' | 'supported' | 'local' | 'dshBaseUrl'> & {
   deviceId?: string; host?: boolean; state: SourceState; observedAt: number | null; complete: boolean; activityComplete: boolean; threads: Thread[];
 };
@@ -14,6 +15,8 @@ type Peer = { deviceId: string; name: string; online: boolean };
 type History = { limit: number; cursor?: string };
 type OwnerRead = { thread?: unknown; history?: unknown };
 type Ports = {
+  events?(): { frames: AsyncIterable<{ event?: string; data?: unknown }>; cancel(): void } | undefined;
+  changed?(): void;
   targets(): Target[];
   list(target: Target, offset: number, signal: AbortSignal): Promise<{ threads: unknown[]; nextOffset?: unknown; complete?: boolean; activityComplete?: boolean }>;
   activeCodex(signal: AbortSignal): Promise<{ idleSessionIds?: string[]; activeSessions: { id: string; title: string }[] }>;
@@ -27,7 +30,7 @@ type Ports = {
 
 const root = '/api/agent/thread-directory';
 const localPath = `${root}/local-snapshot`;
-const period = 15_000;
+const reconcilePeriod = 15_000;
 const maxAge = 60_000;
 const sourceKey = ({ deviceId, instanceId, agentId }: Pick<Source, 'deviceId' | 'instanceId' | 'agentId'>) =>
   createHash('sha256').update(JSON.stringify([deviceId ?? null, instanceId, agentId])).digest('hex').slice(0, 32);
@@ -40,14 +43,24 @@ function thread(value: unknown, includeArchived = false): Thread | undefined {
   if (!id || (raw.archived === true && !includeArchived)) return;
   const type = (raw.status as { type?: unknown } | undefined)?.type;
   const flags = (raw.status as { activeFlags?: unknown } | undefined)?.activeFlags;
-  const state = ['running', 'idle', 'waiting', 'unknown'].includes(String(raw.state)) ? raw.state as ThreadState
+  const state = ['running', 'idle', 'waiting'].includes(String(raw.state)) ? raw.state as ThreadState
     : Array.isArray(flags) && flags.some(flag => flag === 'waitingOnApproval' || flag === 'waitingOnUserInput') ? 'waiting'
     : raw.active === true || type === 'active' ? 'running'
-    : type === 'idle' || type == null && raw.active === false ? 'idle' : 'unknown';
-  return { id, title: title || id, cwd: str(raw.cwd), updatedAt: str(raw.updatedAt, 64), state,
+    : type === 'idle' || type == null && raw.active === false ? 'idle' : undefined;
+  return { id, title: title || id, cwd: str(raw.cwd), updatedAt: str(raw.updatedAt, 64), ...(state ? { state } : {}),
     ...(typeof raw.rootSession === 'boolean' ? { rootSession: raw.rootSession } : {}),
     ...(raw.readOnly === true ? { readOnly: true } : {}),
     ...(raw.archived === true ? { archived: true } : {}) };
+}
+
+function retainKnown(rows: Thread[], previous?: Source) {
+  if (!previous) return rows;
+  const old = new Map(previous.threads.map(row => [row.id, row.state]));
+  for (const row of rows) {
+    const prior = old.get(row.id);
+    if (!row.state && prior) row.state = prior;
+  }
+  return rows;
 }
 
 function unchecked(source: Source, state: SourceState): Source {
@@ -66,7 +79,7 @@ async function boundedMap<T, U>(values: readonly T[], limit: number, run: (value
   return rows;
 }
 
-/** One in-memory projection per Manager. Exact cache misses and explicit history reads consult the original owner. */
+/** One in-memory projection per Manager. Only explicit history reads consult the original owner. */
 export function createAgentThreadDirectory(ports: Ports, options: { now?: () => number; interval?: number } = {}) {
   const now = options.now ?? Date.now;
   const stop = new AbortController();
@@ -80,7 +93,7 @@ export function createAgentThreadDirectory(ports: Ports, options: { now?: () => 
     const base: Source = { instanceId, agentId, provider, computer, label, host: target.local, state: 'ready',
       observedAt: prior?.observedAt ?? null, complete: false, activityComplete: false, threads: prior?.threads ?? [] };
     if (!target.online) return unchecked(base, 'offline');
-    if (!target.supported) return unchecked(base, 'unsupported');
+    if (!target.supported) return unchecked({ ...base, threads: [] }, 'unsupported');
     const useCodexActivity = target.local && provider === 'codex';
     const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(useCodexActivity || provider === 'dsh' ? 30_000 : 8_000)]);
     try {
@@ -126,7 +139,7 @@ export function createAgentThreadDirectory(ports: Ports, options: { now?: () => 
               }
             }
             for (const [id, row] of rows) {
-              if (row.state === 'unknown' && idle.has(id)) rows.set(id, { ...row, state: 'idle' });
+              if (!row.state && idle.has(id)) rows.set(id, { ...row, state: 'idle' });
             }
           }
           for (const record of active.activeSessions) {
@@ -136,28 +149,68 @@ export function createAgentThreadDirectory(ports: Ports, options: { now?: () => 
         }
       }
       stop.signal.throwIfAborted();
-      const threads = [...rows.values()];
+      // Index pages and activity have different coverage. Missing IDs cannot end a turn.
+      if (!complete || useCodexActivity) for (const row of prior?.threads ?? []) {
+        if (!rows.has(row.id) && (row.state === 'running' || row.state === 'waiting')) rows.set(row.id, row);
+      }
+      const threads = retainKnown([...rows.values()], prior);
       return { ...base, observedAt: now(), complete, threads,
-        activityComplete: activityComplete || (!useCodexActivity && complete && threads.length > 0 && threads.every(row => row.state !== 'unknown')) };
+        activityComplete: activityComplete || (!useCodexActivity && complete && threads.length > 0 && threads.every(row => row.state)) };
     } catch { return unchecked(base, 'unavailable'); }
   }
 
-  // Refresh this Manager's activity independently of the slower inventory scan.
+  // Only source owners refresh. API consumers never start work on a device.
+  const changes = new Map<string, ThreadState>();
+  let notification: ReturnType<typeof setTimeout> | undefined;
+  function notify() {
+    if (notification || !ports.changed || stop.signal.aborted) return;
+    notification = setTimeout(() => { notification = undefined; ports.changed?.(); }, 40).unref();
+  }
+  function changed(a?: Source, b?: Source) {
+    return !a || !b || a.state !== b.state || a.complete !== b.complete ||
+      a.activityComplete !== b.activityComplete || a.computer !== b.computer || a.label !== b.label ||
+      JSON.stringify(a.threads) !== JSON.stringify(b.threads);
+  }
+
+  function applyActivity(id: string, active: boolean) {
+    const state = active ? 'running' : 'idle';
+    changes.set(id, state);
+    for (const source of codex) {
+      const row = source.threads.find(thread => thread.id === id);
+      if (row && row.state !== state) {
+        row.state = state;
+        notify();
+      }
+    }
+  }
+
   async function refreshCodex() {
     const targets = ports.targets().filter(target => target.local && target.provider === 'codex');
     const previous = new Map(codex.map(source => [sourceKey(source), source]));
     const rows = await boundedMap(targets, 1, target => refreshTarget(target, previous.get(sourceKey(target))));
-    if (!stop.signal.aborted) { codex = rows; codexReady = true; }
+    if (stop.signal.aborted) return;
+    // A read begun before an IPC transition cannot roll the turn back.
+    for (const source of rows) for (const row of source.threads) {
+      const state = changes.get(row.id);
+      if (state) row.state = state;
+    }
+    changes.clear();
+    if (!codexReady || rows.length !== codex.length || rows.some(row => changed(previous.get(sourceKey(row)), row))) notify();
+    codex = rows;
+    codexReady = true;
   }
 
   async function refreshLocal() {
     const previous = new Map(local.map(source => [sourceKey(source), source]));
     const targets = ports.targets().filter(target => !target.local || target.provider !== 'codex');
-    // Publish each result as it arrives. Drop removed bindings immediately and never
-    // retain a running flag for a node that was already offline when the scan began.
+    if (local.length !== targets.length) notify();
     local = targets.map(target => {
       const prior = previous.get(sourceKey(target));
-      if (prior?.provider === target.provider && target.online && target.supported) return prior;
+      if (prior?.provider === target.provider && target.supported) {
+        if (target.online) return prior;
+        if (prior.state !== 'offline') notify();
+        return unchecked(prior, 'offline');
+      }
       const { instanceId, agentId, provider, computer, label } = target;
       return { instanceId, agentId, provider, computer, label, host: target.local,
         state: !target.online ? 'offline' : !target.supported ? 'unsupported' : 'unavailable',
@@ -168,22 +221,30 @@ export function createAgentThreadDirectory(ports: Ports, options: { now?: () => 
     await boundedMap(queue, 4, async ({ target, index }) => {
       if (stop.signal.aborted) return;
       const prior = previous.get(sourceKey(target));
-      const result = await refreshTarget(target, prior?.provider === target.provider ? prior : undefined);
-      if (!stop.signal.aborted) local[index] = result;
+      const result = await refreshTarget(target, target.supported && prior?.provider === target.provider ? prior : undefined);
+      if (!stop.signal.aborted) {
+        if (changed(local[index], result)) notify();
+        local[index] = result;
+      }
     });
-    if (!stop.signal.aborted) localReady = true;
+    if (!stop.signal.aborted && !localReady) { localReady = true; notify(); }
   }
 
   async function refreshPeers() {
     const current = ports.peerScope();
-    if (current !== scope) { scope = current; peers.clear(); peerReady = false; }
+    if (current !== scope) { scope = current; peers.clear(); notify(); peerReady = false; }
     if (!current) { peerReady = true; return; }
     let devices: Peer[];
     try { devices = await ports.peers(stop.signal); }
-    catch { peerReady = false; peers.clear(); return; }
+    catch {
+      if (peerReady) notify();
+      peerReady = false;
+      for (const [id, sources] of peers) peers.set(id, sources.map(source => unchecked(source, 'unavailable')));
+      return;
+    }
     if (stop.signal.aborted || ports.peerScope() !== current) return;
     const present = new Set(devices.map(peer => peer.deviceId));
-    for (const id of peers.keys()) if (!present.has(id)) peers.delete(id);
+    for (const id of peers.keys()) if (!present.has(id)) { peers.delete(id); notify(); }
     await boundedMap(devices, 4, async peer => {
       if (stop.signal.aborted || ports.peerScope() !== current) return;
       const previous = peers.get(peer.deviceId) ?? [];
@@ -201,46 +262,125 @@ export function createAgentThreadDirectory(ports: Ports, options: { now?: () => 
           else rows = remote.sources.map(source => {
             const age = source.observedAt;
             return { ...source, deviceId: peer.deviceId, observedAt: typeof age === 'number' && Number.isFinite(age) ? now() - Math.max(0, age) : null,
-            threads: source.threads.map(row => thread(row)).filter((row): row is Thread => Boolean(row)) };
+            threads: retainKnown(source.threads.map(row => thread(row)).filter((row): row is Thread => Boolean(row)),
+              previous.find(item => item.instanceId === source.instanceId && item.agentId === source.agentId && item.provider === source.provider)) };
           });
         } catch { rows = fallback('unavailable'); }
       }
-      if (!stop.signal.aborted && ports.peerScope() === current) peers.set(peer.deviceId, rows);
+      if (!stop.signal.aborted && ports.peerScope() === current) {
+        if (previous.length !== rows.length || rows.some((row, i) => changed(previous[i], row))) notify();
+        peers.set(peer.deviceId, rows);
+      }
     });
-    if (!stop.signal.aborted && ports.peerScope() === current) peerReady = true;
+    if (!stop.signal.aborted && ports.peerScope() === current && !peerReady) { peerReady = true; notify(); }
   }
 
   function snapshot(localOnly = false) {
     const peerVisible = !localOnly && scope === ports.peerScope();
     const sources = [...codex, ...local, ...(peerVisible ? [...peers.values()].flat() : [])].map(source => {
-      const verified = source.state === 'ready' && source.observedAt !== null && now() - source.observedAt <= maxAge;
-      return { ...(source.state === 'ready' && !verified ? unchecked(source, 'stale') : source), sourceId: sourceKey(source),
-        threads: verified ? source.threads : source.threads.map(row => ({ ...row, state: 'unknown' as const })) };
+      const verified = source.state === 'ready' && source.observedAt !== null && now() - source.observedAt < maxAge;
+      return { ...(source.state === 'ready' && !verified ? unchecked(source, 'stale') : source), sourceId: sourceKey(source) };
     });
     return { ready: localReady && codexReady, peerReady: localOnly || (peerVisible && peerReady), sources };
   }
 
   function start() {
-    const lanes = [refreshCodex, refreshLocal, refreshPeers].map(refresh => {
-      let pending: Promise<void> = Promise.resolve();
+    function lane(refresh: () => void | Promise<void>, interval: number) {
+      let pending: Promise<void> | undefined, again = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
       const run = () => {
         if (stop.signal.aborted) return;
-        pending = refresh().catch(() => {}).finally(() => {
-          if (!stop.signal.aborted) timer = setTimeout(run, options.interval ?? period).unref();
+        if (pending) { again = true; return; }
+        clearTimeout(timer);
+        const began = now();
+        pending = Promise.resolve().then(refresh).catch(() => {}).finally(() => {
+          pending = undefined;
+          if (!stop.signal.aborted) {
+            const delay = options.interval ?? (again ? 20 : Math.max(50, interval - (now() - began)));
+            // event-driven-allow: reconcile providers without push and lost IPC/peer events.
+            timer = setTimeout(run, delay).unref();
+          }
+          again = false;
         });
       };
       run();
-      return { clear: () => clearTimeout(timer), pending: () => pending };
-    });
+      return { run, close: () => { clearTimeout(timer); return pending; } };
+    }
+    const desktop = lane(refreshCodex, reconcilePeriod);
+    const inventory = lane(refreshLocal, reconcilePeriod);
+    const remote = lane(refreshPeers, reconcilePeriod);
+    let stream: ReturnType<NonNullable<Ports['events']>>;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    async function listen() {
+      if (!ports.events || stop.signal.aborted) return;
+      try {
+        stream = ports.events();
+        if (!stream) return;
+        for await (const { event, data } of stream.frames) {
+          if (stop.signal.aborted) break;
+          if (event === 'codex_activity_snapshot') desktop.run();
+          else if (event === 'codex_session_activity') {
+            const value = data as { threadId?: string; active?: boolean };
+            if (value?.threadId && typeof value.active === 'boolean') applyActivity(value.threadId, value.active);
+            if (value?.threadId && !codex.some(source => source.threads.some(row => row.id === value.threadId))) desktop.run();
+          } else if (event === 'plugin_catalog_changed' || event === 'route_catalog_startup_changed') {
+            inventory.run(); desktop.run(); remote.run();
+          }
+        }
+      } catch { /* Reattach after stream retirement. */ }
+      finally {
+        stream?.cancel();
+        if (!stop.signal.aborted) retry = setTimeout(() => { void listen(); }, 3_000).unref();
+      }
+    }
+    void listen();
     return async () => {
       stop.abort();
-      for (const lane of lanes) lane.clear();
-      await Promise.all(lanes.map(lane => lane.pending()));
+      clearTimeout(retry);
+      clearTimeout(notification);
+      stream?.cancel();
+      await Promise.allSettled([desktop.close(), inventory.close(), remote.close()]);
     };
   }
 
-  return { snapshot, start, authorize: ports.authorize, peerRequest: ports.peerRequest, exportLocal: () => {
+  // Only plain metadata requests share the inventory. Native member pages, receipts,
+  // workspace restrictions and history keep their own owner contracts.
+  function cachedRequest(body: AgentThreadRequest, options: AgentThreadRequestOptions): AgentThreadRequestResult | undefined {
+    if (body.action !== 'list' && body.action !== 'read' || options.allowedWorkspaces.length ||
+        Object.keys(body).some(key => !['action', 'agentAdapter', 'agentTargetId', 'instanceBinding', 'dshBaseUrl', 'query', 'limit', 'offset', 'threadId'].includes(key))) return;
+    const provider = body.agentAdapter ?? 'codex';
+    const binding = body.instanceBinding;
+    if (body.agentTargetId && (binding || body.agentTargetId !== 'local:' + provider)) return;
+    if (binding && ('ownerDeviceId' in binding && binding.ownerDeviceId || !binding.agentId || !binding.instanceId)) return;
+    const origin = provider === 'dsh' ? (body.dshBaseUrl ?? options.dshBaseUrl)?.trim().replace(/\/+$/, '') : undefined;
+    const agentId = binding?.agentId ?? (origin ? 'local:dsh:' + createHash('sha256').update(origin).digest('hex').slice(0, 20) : 'local:' + provider);
+    const matches = snapshot(true).sources.filter(item => item.provider === provider &&
+      (item.agentId === agentId || provider === 'dsh' && !binding && !origin && item.agentId.startsWith('local:dsh:')) &&
+      (binding ? item.instanceId === binding.instanceId && !item.host : item.host));
+    const source = matches.length === 1 ? matches[0] : undefined;
+    if (!source || source.state === 'unsupported') return;
+    options.requestAuthority?.();
+    const project = (row: Thread) => ({ ...row, ...(row.state ? { active: row.state === 'running' } : {}) });
+    const base = { action: body.action, agentAdapter: provider };
+    if (body.action === 'read') {
+      const match = source.threads.find(row => row.id === body.threadId);
+      if (match) return { statusCode: 200, data: { ...base, threadId: match.id, thread: project(match) } };
+      return;
+    }
+    if (body.query !== undefined && typeof body.query !== 'string') return;
+    const query = body.query?.trim() ?? '';
+    if (query.length > 500 || !Number.isSafeInteger(body.offset ?? 0) || !Number.isSafeInteger(body.limit ?? 100)) return;
+    const offset = Math.max(0, Number(body.offset ?? 0)), limit = Math.max(1, Math.min(200, Number(body.limit ?? 100)));
+    const rows = query ? source.threads.filter(row => [row.title, row.id, row.cwd].some(value =>
+      value?.toLocaleLowerCase().includes(query.toLocaleLowerCase()))) : source.threads;
+    if (!source.complete && !query && offset >= rows.length && offset > 0) return;
+    if (source.observedAt === null) return { statusCode: 503, data: { ...base, message: 'Agent session cache unavailable.' } };
+    const threads = rows.slice(offset, offset + limit).map(project);
+    return { statusCode: 200, data: { ...base, query, offset, threads,
+      nextOffset: offset + threads.length < rows.length || (!query && !source.complete && threads.length === limit) ? offset + threads.length : null } };
+  }
+
+  return { snapshot, start, cachedRequest, authorize: ports.authorize, peerRequest: ports.peerRequest, exportLocal: () => {
     const result = snapshot(true);
     return { ready: result.ready, sources: result.sources.map(({ sourceId: _id, ...source }) => ({ ...source,
       observedAt: source.observedAt === null ? null : now() - source.observedAt })) };
@@ -279,7 +419,7 @@ const define = (operationId: string, pathTemplate: string, properties: object, d
 });
 
 export function createAgentThreadDirectoryOperations(owner: ReturnType<typeof createAgentThreadDirectory>): ApiOperationDefinition[] {
-  const list = define(listId, root, { q: string, provider: string, deviceId: string, state: { enum: ['running', 'waiting', 'idle', 'unknown'] },
+  const list = define(listId, root, { q: string, provider: string, deviceId: string, state: { enum: ['running', 'waiting', 'idle'] },
     limit: integer, offset: integer, scope: { enum: ['local', 'all'] }, view: { enum: ['overview'] } },
   'List cached Agent tasks and source coverage across authorized computers, or only this Manager.');
   const sourceState = ({ threads, ...source }: ReturnType<typeof owner.snapshot>['sources'][number]) => ({ ...source, threadCount: threads.length });
@@ -306,7 +446,7 @@ export function createAgentThreadDirectoryOperations(owner: ReturnType<typeof cr
         const limit = Math.min(30, Math.max(1, Number(q.get('limit') ?? '30')));
         return ok({ ready: data.ready, peerReady: data.peerReady, sources: sources.map(source => {
           const info = sourceState(source);
-          if (source.state !== 'ready') return info;
+          if (source.observedAt === null) return info;
           const roots = source.host && source.provider === 'codex';
           if (roots && source.threads.length && !source.threads.some(row => row.rootSession === true)) return info;
           const rows = roots ? source.threads.filter(row => row.rootSession) : source.threads;
@@ -331,14 +471,14 @@ export function createAgentThreadDirectoryOperations(owner: ReturnType<typeof cr
       const rows = query.agent ? [] : buildRows(data.sources);
       const items = rows.map(row => {
         const detailUrl = `${root}/read?${new URLSearchParams({ sourceId: row.sourceId, threadId: row.id })}`;
-        const status = { running: '运行中 running active', waiting: '等待输入 waiting', idle: '空闲 idle', unknown: '状态未知 unknown' }[row.state];
+        const status = row.state && { running: '运行中 running active', waiting: '等待输入 waiting', idle: '空闲 idle' }[row.state];
         return { source: searchable.scope, kind: 'agent_thread', agent: null, label: row.title,
           excerpt: [row.computer, row.provider, status, row.cwd].filter(Boolean).join(' · '),
           origin: { sessionId: row.id, sourceId: row.sourceId, deviceId: row.deviceId ?? row.instanceId, provider: row.provider, threadState: row.state },
           detailUrl, handle: { operationId: readId, detailUrl, sourceId: row.sourceId, sessionId: row.id },
           searchText: [row.id, row.title, row.cwd, row.computer, row.provider, status].filter(Boolean).join(' '),
           ...(row.updatedAt && Number.isFinite(Date.parse(row.updatedAt)) ? { updatedAt: row.updatedAt } : {}),
-          evidence: { state: row.state === 'unknown' ? 'unknown' as const : 'confirmed' as const,
+          evidence: { state: !row.state || row.sourceState !== 'ready' ? 'unknown' as const : 'confirmed' as const,
             observedAt: row.observedAt === null ? null : new Date(row.observedAt).toISOString(), evidenceRefs: [detailUrl] } };
       });
       const complete = data.ready && data.peerReady && data.sources.every(source => source.complete);
@@ -367,15 +507,18 @@ export function createAgentThreadDirectoryOperations(owner: ReturnType<typeof cr
         ...(q.has('historyCursor') ? { cursor: q.get('historyCursor')! } : {})
       } : undefined;
       const coverage = sourceState(source);
-      if (cached && !history) return ok({ thread: cached, source: coverage, cached: true });
-      if (source.state !== 'ready') return fail(503, 'AGENT_THREAD_OWNER_UNAVAILABLE', 'Original Agent source is unavailable.');
+      if (!history) return cached ? ok({ thread: cached, source: coverage, cached: true })
+        : fail(404, 'AGENT_THREAD_NOT_FOUND', 'This thread is not in the current directory.');
+      if (source.state !== 'ready' && source.state !== 'stale') return fail(503, 'AGENT_THREAD_OWNER_UNAVAILABLE', 'Original Agent source is unavailable.');
       try {
         const raw = await owner.read(source, id, history, input.signal);
         if (!owner.authorize(input.request)) return forbidden();
         if (!owner.snapshot(owner.peerRequest(input.request)).sources.some(item => item.sourceId === source.sourceId)) return forbidden();
-        const result = thread(raw.thread, true);
+        // Some exact history operations return only the messages. An explicitly
+        // supplied identity must still match, including on the peer path.
+        const result = raw.thread === undefined && raw.history !== undefined ? cached : thread(raw.thread, true);
         if (history && result?.id !== id) return fail(503, 'AGENT_THREAD_HISTORY_UNAVAILABLE', 'The original owner did not confirm the requested thread.');
-        const row = result?.id === id ? result : cached;
+        const row = cached ?? result;
         if (!row) return fail(404, 'AGENT_THREAD_NOT_FOUND', 'The original owner did not return this thread.');
         if (history && raw.history === undefined) return fail(503, 'AGENT_THREAD_HISTORY_UNAVAILABLE', 'Original Agent did not provide history.');
         return ok({ thread: row, source: coverage, cached: row === cached, ...(history ? { history: raw.history } : {}) });

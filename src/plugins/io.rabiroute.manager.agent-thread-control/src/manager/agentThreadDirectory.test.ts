@@ -1,3 +1,4 @@
+import { ManagerEventHub } from '../../../../manager/managerEvents.js';
 import assert from 'node:assert/strict';
 import { createServer, IncomingMessage } from 'node:http';
 import { once } from 'node:events';
@@ -40,11 +41,12 @@ test('Rabi reads cached running tasks across owners, retains exact identity, and
         threads: [{ id: 'same', title: 'Shared title', state: 'running' }] }] };
     },
     async read(_target, id, history) {
-      return { thread: { id, title: 'Exact older task', state: 'idle' }, ...(history ? { history: { source: 'local' } } : {}) };
+      if (history) return { history: { source: 'local' } };
+      return { thread: { id, title: 'Exact older task', state: 'idle' } };
     },
     authorize: request => request.headers['test-unauthorized'] !== 'yes',
     peerRequest: request => request.headers['test-peer'] === 'yes'
-  }, { now: () => clock, interval: 100 });
+  }, { now: () => clock, interval: 1_000 });
   const operations = createAgentThreadDirectoryOperations(directory);
   const [list, read, localSnapshot] = operations;
   const registry = new ManagerPluginRouteRegistry();
@@ -95,7 +97,8 @@ test('Rabi reads cached running tasks across owners, retains exact identity, and
   const localCodex = threads.find(row => row.provider === 'codex');
   assert.ok(localCodex);
   assert.equal((await invoke(read!, '?sourceId=' + localCodex.sourceId + '&threadId=same')).body.data?.thread?.state, 'running');
-  assert.equal((await invoke(read!, '?sourceId=' + localCodex.sourceId + '&threadId=older')).body.data?.thread?.state, 'idle');
+  assert.equal((await invoke(read!, '?sourceId=' + localCodex.sourceId + '&threadId=older')).status, 404);
+  assert.deepEqual((await invoke(read!, '?sourceId=' + localCodex.sourceId + '&threadId=same&historyLimit=1')).body.data?.history, { source: 'local' });
   assert.equal((await invoke(list!, '?state=waiting')).body.data?.threads?.[0]?.provider, 'dsh');
   const remote = threads.find(row => row.deviceId === 'peer');
   assert.ok(remote);
@@ -118,14 +121,14 @@ test('Rabi reads cached running tasks across owners, retains exact identity, and
   assert.equal(pages, pageCount, 'search and detail use the cache');
 
   offline = true;
-  for (let attempt = 0; directory.snapshot().sources.find(row => row.deviceId === 'peer')?.state !== 'offline' && attempt < 50; attempt++) await setTimeout(4);
-  assert.equal((await invoke(read!, remoteRead)).body.data?.thread?.state, 'unknown');
-  assert.equal((await invoke(list!, '?state=running')).body.data?.threads?.length, 2);
+  for (let attempt = 0; directory.snapshot().sources.find(row => row.deviceId === 'peer')?.state !== 'offline' && attempt < 400; attempt++) await setTimeout(4);
+  assert.equal((await invoke(read!, remoteRead)).body.data?.thread?.state, 'running');
+  assert.equal((await invoke(list!, '?state=running')).body.data?.threads?.length, 3);
   scope = 'account-two';
   assert.equal((await invoke(read!, remoteRead)).status, 404);
   clock += 70_000;
   assert.ok(directory.snapshot(true).sources.every(source =>
-    source.state === 'stale' && source.threads.every(row => row.state === 'unknown')));
+    source.state === 'stale' && source.threads.some(row => row.state === 'running')));
 });
 
 test('Codex activity refreshes independently and one failed owner read cannot discard the other', async t => {
@@ -159,7 +162,7 @@ test('Codex activity refreshes independently and one failed owner read cannot di
   assert.equal(directory.snapshot().ready, false);
   assert.equal(codex()?.threads[0]?.id, 'root');
   assert.equal(codex()?.activityComplete, false);
-  assert.equal(codex()?.threads[0]?.state, 'unknown');
+  assert.equal(codex()?.threads[0]?.state, undefined);
 });
 
 test('only verified Codex idle observations end turns, without another owner read', async t => {
@@ -175,6 +178,49 @@ test('only verified Codex idle observations end turns, without another owner rea
   const dispose = directory.start();
   t.after(dispose);
   await new Promise<void>(resolve => setImmediate(resolve));
-  assert.deepEqual(directory.snapshot().sources[0].threads.map(row => row.state), ['idle', 'unknown', 'running']);
+  assert.deepEqual(directory.snapshot().sources[0].threads.map(row => row.state), ['idle', undefined, 'running']);
   assert.equal(reads, 0);
+});
+
+test('activity is applied by exact ID without waiting for source IO or converting disconnects into completion', async t => {
+  const hub = new ManagerEventHub();
+  const node = { instanceId: 'host', agentId: 'local:codex', provider: 'codex', computer: 'PC',
+    label: 'Codex', online: true, supported: true, local: true };
+  let reads = 0, changed = 0, clock = 1;
+  const directory = createAgentThreadDirectory({
+    events: () => {
+      const stream = hub.open()!;
+      return { frames: stream.frames as AsyncIterable<{ event?: string; data?: unknown }>, cancel: () => stream.cancel(undefined) };
+    },
+    changed: () => { changed++; },
+    targets: () => [node], list: async () => { reads++; return { threads: [{ id: 'one', title: 'Title', rootSession: true }] }; },
+    activeCodex: async () => ({ activeSessions: [] }),
+    peerScope: () => '', peers: async () => [], peerRead: async () => ({}),
+    read: async () => { throw new Error('unexpected cache miss'); }, authorize: () => true, peerRequest: () => false
+  }, { now: () => clock });
+  const dispose = directory.start();
+  t.after(dispose);
+  const event = async (threadId: string | null, active: boolean) => {
+    hub.publish('codex_session_activity', { threadId, active });
+    await new Promise<void>(resolve => setImmediate(resolve));
+  };
+  await new Promise<void>(resolve => setImmediate(resolve));
+  const state = () => directory.snapshot().sources[0].threads[0].state;
+  assert.equal(state(), undefined);
+  await event('one', true);
+  clock += 70_000;
+  assert.equal(state(), 'running');
+  await event(null, false);
+  assert.equal(state(), 'running');
+  const started = performance.now();
+  for (let n = 0; n < 100; n++) {
+    const data = directory.cachedRequest({ action: 'list', agentAdapter: 'codex', agentTargetId: 'local:codex' }, { allowedWorkspaces: [], defaultWorkspace: '' })?.data;
+    assert.equal((data?.threads as {active?: boolean}[])[0].active, true);
+  }
+  assert.ok(performance.now() - started < 500);
+  await event('one', false);
+  assert.equal(state(), 'idle');
+  assert.equal(reads, 1);
+  await setTimeout(70);
+  assert.ok(changed);
 });

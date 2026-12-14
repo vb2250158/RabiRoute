@@ -33,6 +33,8 @@ export type QoderProbe = Readonly<{
   platform: NodeJS.Platform;
   env: Readonly<Record<string, string | undefined>>;
   homeDirectory: string;
+  sessionFiles?(directory: string, projects: boolean): Promise<readonly QoderDirectoryEntry[]>;
+  sessionHead?(filename: string, maxBytes: number): Promise<string | undefined>;
   listDirectory(path: string): readonly QoderDirectoryEntry[] | undefined;
   readTextFile(path: string, maxBytes: number): string | undefined;
   fileUpdatedAt?(path: string): number | undefined;

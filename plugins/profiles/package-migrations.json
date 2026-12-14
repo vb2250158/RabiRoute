@@ -138,9 +138,11 @@
         "0.1.61-quota.1",
         "0.1.61",
         "0.1.62",
-        "0.1.63"
+        "0.1.63",
+        "0.1.64",
+        "0.1.65"
       ],
-      "toVersion": "0.1.64"
+      "toVersion": "0.1.66"
     },
     {
       "packageId": "io.rabiroute.agent.copilot-cli",
@@ -215,9 +217,10 @@
         "0.1.34",
         "0.1.35",
         "0.1.36",
-        "0.1.37"
+        "0.1.37",
+        "0.1.38"
       ],
-      "toVersion": "0.1.38"
+      "toVersion": "0.1.39"
     },
     {
       "packageId": "io.rabiroute.agent.grok-bot",
@@ -525,9 +528,11 @@
         "0.1.17",
         "0.1.18",
         "0.1.19",
-        "0.1.20"
+        "0.1.20",
+        "0.1.21",
+        "0.1.22"
       ],
-      "toVersion": "0.1.21"
+      "toVersion": "0.1.23"
     },
     {
       "packageId": "io.rabiroute.manager.bilibili-history",
@@ -1041,9 +1046,11 @@
         "0.1.162",
         "0.1.163",
         "0.1.164",
-        "0.1.165"
+        "0.1.165",
+        "0.1.166",
+        "0.1.167"
       ],
-      "toVersion": "0.1.166"
+      "toVersion": "0.1.168"
     },
     {
       "packageId": "io.rabiroute.manager.plan-feedback-delivery",
@@ -1650,9 +1657,10 @@
     {
       "packageId": "io.rabiroute.agent.qoder",
       "fromVersions": [
-        "0.1.1"
+        "0.1.1",
+        "0.1.2"
       ],
-      "toVersion": "0.1.2"
+      "toVersion": "0.1.3"
     },
     {
       "packageId": "io.rabiroute.agent.qwen-code",

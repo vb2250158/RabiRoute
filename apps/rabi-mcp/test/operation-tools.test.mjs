@@ -69,6 +69,7 @@ test('official MCP clients can list running threads and read one with one reques
   await Promise.all([server.connect(a), client.connect(b)]);
   const tools = (await client.listTools()).tools;
   for (const name of ['list_threads', 'read_thread']) assert.equal(tools.find(tool => tool.name === name)?.annotations.readOnlyHint, true);
+  assert.deepEqual(tools.find(tool => tool.name === 'list_threads').inputSchema.properties.state.enum, ['running', 'waiting', 'idle']);
   const listed = await client.callTool({ name: 'list_threads', arguments: { state: 'running', provider: 'dsh', limit: 10 } });
   assert.equal(listed.isError, false);
   const [row] = listed.structuredContent.data.threads;

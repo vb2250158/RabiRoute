@@ -32,7 +32,7 @@ def snapshot(request, watched):
     pending = {row.key: row for row in watched}
     offset, partial = 0, False
     while True:
-        # The directory ranks running turns first. Most polls need just the first page.
+        # The directory ranks running turns first. Most updates need just the first page.
         page = request(f"/api/agent/thread-directory?limit=200&offset={offset}")["data"]
         partial |= not (page["ready"] and page["peerReady"])
         sources.update((s["sourceId"], s) for s in page["sources"])
@@ -44,17 +44,18 @@ def snapshot(request, watched):
             source = sources.get(key[0], {})
             if state == "running":
                 rows[key] = Session(*key, item.get("computer") or "未知设备", item["provider"],
-                                    source.get("label") or item["provider"], item.get("title") or key[1])
+                                    source.get("label") or item["provider"], item.get("title") or key[1],
+                                    reason="" if source.get("state") == "ready" else "来源未同步")
             elif key in pending and source.get("state") == "ready":
                 old = pending[key]
                 if state in ("idle", "waiting"):
                     rows[key] = replace(old, state="done" if state == "idle" else state, reason="")
                 else:
-                    rows[key] = replace(old, state="unknown", reason="未收到会话状态")
+                    rows[key] = replace(old, reason="本次未收到会话状态")
             if key in rows:
                 pending.pop(key, None)
         after = page["nextOffset"]
-        more_running = not page["threads"] or page["threads"][-1]["state"] == "running"
+        more_running = not page["threads"] or page["threads"][-1].get("state") == "running"
         if after is None or not more_running:
             break
         if after <= offset:
@@ -76,14 +77,14 @@ def snapshot(request, watched):
                 result = request("/api/agent/thread-directory?" + query)["data"]
                 found = next((item for item in result["threads"]
                               if (item["sourceId"], item["id"]) == key), None)
-                if found and found.get("sourceState") == "ready" and found["state"] in ("idle", "waiting", "running"):
+                if found and found.get("sourceState") == "ready" and found.get("state") in ("idle", "waiting", "running"):
                     rows[key] = replace(old, state="done" if found["state"] == "idle" else found["state"], reason="")
                     continue
                 reason = "未收到会话状态"
             except (OSError, URLError, ValueError, KeyError, TypeError):
                 reason = "目录同步中"
-        rows[key] = replace(old, state="unknown", reason=reason, checked=source.get("observedAt") if reason == "未收到会话状态" else None)
-    partial |= any(r.state == "unknown" for r in rows.values())
+        rows[key] = replace(old, reason=reason, checked=source.get("observedAt") if reason == "未收到会话状态" else None)
+    partial |= any(r.reason for r in rows.values())
     partial |= any(s.get("state") in ("offline", "unavailable", "stale")
                    or s.get("activityComplete") is False and s.get("threadCount") for s in sources.values())
     return rows, partial
@@ -107,7 +108,7 @@ class Activity:
                 for fields in saved["rows"]:
                     try:
                         row = Session(**fields)
-                        if all(isinstance(v, str) for k, v in fields.items() if k != "checked"):
+                        if row.state in ("running", "waiting", "done") and all(isinstance(v, str) for k, v in fields.items() if k != "checked"):
                             self.rows[row.key] = row
                             self.error |= row.state != "done"
                     except TypeError:

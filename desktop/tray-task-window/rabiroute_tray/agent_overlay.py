@@ -73,11 +73,8 @@ def status(p, x, y, state, accent, muted, now, progress=1.):
     else:
         p.setPen(stroke(muted))
         p.drawEllipse(QRectF(-8, -8, 16, 16))
-        if state == "waiting":
-            p.drawLine(-2, -3, -2, 3)
-            p.drawLine(2, -3, 2, 3)
-        else:
-            text(p, QRect(-8, -9, 16, 17), "?", muted, 12, True, True)
+        p.drawLine(-2, -3, -2, 3)
+        p.drawLine(2, -3, 2, 3)
     p.restore()
 
 
@@ -85,14 +82,13 @@ STATUS = {
     "running": ("运行中", "Agent 正在处理这轮任务"),
     "waiting": ("等待输入", "需要你回复或确认，任务尚未结束"),
     "done": ("已完成", "本轮已结束，可用橡皮擦清除显示记录"),
-    "unknown": ("待确认", "等待下一次同步"),
 }
 
 
 def status_tip(row, activity):
     label, detail = STATUS[row.state]
     if row.reason:
-        detail = row.reason + "，等待下一次同步"
+        detail = row.reason + "，显示上次状态"
     if activity.error and row.state != "done":
         detail = "目录同步中，显示上次状态"
     if activity.last_read and row.state != "done":
@@ -122,7 +118,11 @@ class AgentOverlay(QWidget):
         self.started = 0.
         self.opened = self.closing = self.erasing = self.focus_time = 0.
         self.focus = None
-        self.next_read = 0.
+        self.dirty = True
+        self.connected = False
+        self.wake = QTimer(self)
+        self.wake.setSingleShot(True)
+        self.wake.timeout.connect(self.tick)
         self.layout_rows = []
         self.clock = QTimer(self)
         self.clock.timeout.connect(self.update)
@@ -131,6 +131,15 @@ class AgentOverlay(QWidget):
         self.poll.start(1000)
         self.tick()
 
+    def invalidate(self):
+        self.dirty = True
+        if not self.stopped and not self.wake.isActive():
+            self.wake.start(50)
+
+    def connection_changed(self, connected):
+        self.connected = connected
+        self.invalidate()
+
     def tick(self):
         if self.stopped:
             return
@@ -138,12 +147,13 @@ class AgentOverlay(QWidget):
             self.hide()
             self.clock.stop()
             self.expanded = False
-            self.next_read = 0
+            self.dirty = True
             return
         if not self.isVisible():
             self.arrange()
             self.show()
-        if self.flight is None and time.monotonic() >= self.next_read:
+        if self.flight is None and self.dirty:
+            self.dirty = False
             watched = self.activity.pending()
             self.flight = start_qt_task(lambda: self.manager.running_sessions(watched), self.received)
 
@@ -151,9 +161,13 @@ class AgentOverlay(QWidget):
         self.flight = None
         if self.stopped or not self.isVisible():
             return
-        self.next_read = time.monotonic() + 5
-        self.flash = self.activity.apply(result)
-        if self.flash:
+        if self.dirty:
+            self.invalidate()
+        elif not self.connected or isinstance(result, Exception):
+            self.dirty = True
+        finished = self.activity.apply(result)
+        if finished:
+            self.flash.update(finished)
             self.started = time.monotonic()
         if not self.erasing:
             self.arrange()
@@ -162,6 +176,7 @@ class AgentOverlay(QWidget):
         self.stopped = True
         self.clock.stop()
         self.poll.stop()
+        self.wake.stop()
         self.close()
 
     def arrange(self):

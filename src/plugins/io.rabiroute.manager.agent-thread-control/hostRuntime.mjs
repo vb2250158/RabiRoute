@@ -23,10 +23,11 @@ export function createOwnedRuntime(ports) {
             ...createPeerRouteDeliveryOperations({ ...ports.peerAgentOptions,
                 receiptDirectory: ports.path.join(ports.rootDir, "data", ".runtime", "peer-route-transport-receipts") })
         ],
-        createAgentThreadDirectory: () => {
+        createAgentThreadDirectory: (events) => {
             if (!ports.agentThreadDirectory) return undefined;
-            const owner = createAgentThreadDirectory(ports.agentThreadDirectory);
-            return { operations: createAgentThreadDirectoryOperations(owner), start: owner.start };
+            const owner = createAgentThreadDirectory({ ...ports.agentThreadDirectory, events,
+                changed: () => ports.publishManagerEvent("agent_thread_directory_changed", {}) });
+            return { operations: createAgentThreadDirectoryOperations(owner), start: owner.start, cachedRequest: owner.cachedRequest };
         },
         readEndpointDeliveryOptions: (remoteSource, requestAuthority, deviceSource) => ports.agentEndpointDelivery?.options(remoteSource, requestAuthority, deviceSource),
         handleAgentThreadRequest: ports.handleAgentThreadRequest,
