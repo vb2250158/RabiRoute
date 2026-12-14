@@ -17,6 +17,8 @@ const unavailable = shallowRef<string[]>([]);
 const descriptors = import.meta.glob<ModuleDeclaration>("../../../*/agent-adapter.json", { eager: true, import: "default" });
 const versions = import.meta.glob<string>("../../../*/rabi.plugin.json", { eager: true, import: "version" });
 const selection = shallowRef<{ adapter: AdapterRow; tag: Enhancement } | null>(null);
+const hookTab = ref("events");
+watch(selection, () => { hookTab.value = "events"; });
 const detail = computed(() => selection.value && enhancementDetail(selection.value.adapter.manifest.type, selection.value.tag.id));
 
 const columns = [
@@ -224,34 +226,42 @@ watch([open, reload], async ([visible], _, onCleanup) => {
         </template>
       </v-card-text>
     </v-card>
-    <v-dialog :model-value="!!selection" max-width="640" scrollable aria-labelledby="enhancement-title"
+    <v-dialog :model-value="!!selection" :max-width="detail?.steps.length ? 740 : 640" scrollable aria-labelledby="enhancement-title"
       @update:model-value="value => { if (!value) selection = null; }">
       <v-card v-if="selection && detail">
         <div class="agent-capabilities-heading">
           <v-card-title id="enhancement-title" class="text-wrap">{{ selection.adapter.manifest.label }} · {{ t(selection.tag.label) }}</v-card-title>
           <v-btn icon="mdi-close" variant="text" size="small" :aria-label="t('关闭')" @click="selection = null" />
         </div>
-        <v-card-text class="pt-1">
-          <div v-if="selection.adapter.enhancements.length > 1" class="agent-enhancements-all mb-4">
-            <v-btn v-for="tag in selection.adapter.enhancements" :key="tag.id" size="small" rounded="pill"
-              :aria-pressed="selection.tag.id === tag.id" variant="tonal"
-              :color="selection.tag.id === tag.id ? 'primary' : undefined"
-              @click="selection = { adapter: selection.adapter, tag }">{{ t(tag.label) }}</v-btn>
-          </div>
+        <div v-if="selection.adapter.enhancements.length > 1" class="agent-enhancements-all flex-shrink-0 px-6 pb-2">
+          <v-btn v-for="tag in selection.adapter.enhancements" :key="tag.id" size="small" rounded="pill"
+            :aria-pressed="selection.tag.id === tag.id" variant="tonal"
+            :color="selection.tag.id === tag.id ? 'primary' : undefined"
+            @click="selection = { adapter: selection.adapter, tag }">{{ t(tag.label) }}</v-btn>
+        </div>
+        <v-tabs v-if="detail.steps.length" v-model="hookTab" color="primary" density="compact" class="flex-shrink-0 px-4">
+          <v-tab value="events">{{ t('触发与注入') }}</v-tab>
+          <v-tab value="automation">{{ t('自动化与扩展') }}</v-tab>
+        </v-tabs>
+        <v-card-text :key="selection.tag.id + hookTab" class="pt-3">
           <div aria-live="polite" class="enhancement-details">
-            <p>{{ t(detail.summary) }}</p>
-            <template v-if="detail.steps.length">
-              <ol class="enhancement-phases">
+            <template v-if="hookTab === 'events'">
+              <p>{{ t(detail.summary) }}</p>
+              <ol v-if="detail.steps.length" class="enhancement-phases">
                 <li v-for="step in detail.steps" :key="step.event">
                   <div><strong>{{ t(step.title) }}</strong> <code>{{ step.event }}</code></div>
-                  <p>{{ t(step.body) }}</p>
+                  <dl>
+                    <dt>{{ t('依据') }}</dt><dd>{{ t(step.basis) }}</dd>
+                    <dt>{{ t(step.action) }}</dt><dd>{{ t(step.body) }}</dd>
+                  </dl>
                 </li>
               </ol>
-              <div class="enhancement-settings">
-                <strong>{{ t('自动化 → Agent Hook') }}</strong>
-                <p>{{ t('可分别开启会话上下文、工具调用前后的知识补充和计划完成通知。启用计划追问后，可按计划状态设置提示词和冷却时间。') }}</p>
-              </div>
             </template>
+            <section v-for="item in hookTab === 'events' ? detail.notes : detail.automation" :key="item.title"
+              class="enhancement-note">
+              <strong>{{ t(item.title) }}</strong>
+              <p v-for="line in item.lines" :key="line">{{ t(line) }}</p>
+            </section>
           </div>
         </v-card-text>
       </v-card>
@@ -320,8 +330,12 @@ watch([open, reload], async ([visible], _, onCleanup) => {
 .enhancement-phases { list-style: none; padding: 0; margin-block: 12px; }
 .enhancement-phases li { padding-block: 10px; border-top: 1px solid var(--rr-border); }
 .enhancement-phases code { color: var(--rr-accent-text); font-size: .9em; margin-inline-start: 6px; }
-.enhancement-phases p, .enhancement-settings p { margin-top: 3px; }
-.enhancement-settings { padding: 12px 16px; background: var(--rr-accent-surface); border-inline-start: 3px solid var(--rr-accent-border); }
+.enhancement-phases dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin-top: 5px; }
+.enhancement-phases dt { color: var(--rr-muted); }
+.enhancement-phases dd { margin: 0; }
+.enhancement-note + .enhancement-note { border-top: 1px solid var(--rr-border); padding-top: 12px; margin-top: 12px; }
+.enhancement-note:first-of-type { padding: 12px 16px; background: var(--rr-accent-surface); border-inline-start: 3px solid var(--rr-accent-border); }
+.enhancement-note p { margin-top: 4px; }
 .agent-enhancements-chip :deep(.v-btn__content) {
   display: block;
   overflow: hidden;

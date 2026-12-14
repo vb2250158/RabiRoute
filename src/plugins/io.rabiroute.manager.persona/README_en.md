@@ -45,3 +45,5 @@ Opening history, switching tasks and automatic updates read saved message summar
 `chat-history` and `chat-history/tasks` accept `metadata=recorded`, retaining the original connection and persona-directory checks while using only ledger and saved delivery metadata. Omitting this parameter retains live task-name lookup.
 
 Select a tag in Agent capabilities to see what it does. The ellipsis opens the first hidden item. Switch features in the same dialog. Hook details list registered events, context and automation settings for the selected agent.
+
+Select **Hook → Events & context** to see which inputs each event matches and what reaches the model. **Automation & extensions** lists delivery events by agent, speech, follow-up examples and changes that require code. Configure rules under **Automation → Agent Hook**.

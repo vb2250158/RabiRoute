@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { pluginTranslations } from "./translations";
 import { enhancementDetail } from "./agentEnhancements";
 
 const json = (file: string) => JSON.parse(readFileSync(new URL("../../" + file, import.meta.url), "utf8"));
@@ -26,4 +27,28 @@ test("every published enhancement has details and no other tag claims lifecycle 
       assert.equal(data.steps.length > 0, id === "hook");
     }
   }
+});
+
+test("hook explanations distinguish model context, delivery and adapter-specific limits", () => {
+  for (const type of ["codex", "workbuddy", "antigravity", "dsh"]) {
+    const { summary, steps, notes, automation } = enhancementDetail(type, "hook");
+    const rules = automation.flatMap(section => section.lines).join(" ");
+    assert.match(rules, /自定义脚本/);
+    assert.match(rules, /冷却/);
+    assert.match(rules, type === "codex" ? /仅限本机/ : type === "dsh" ? /伴随插件/ : /只能选择任务完成/);
+    assert.match(summary, type === "dsh" ? /用户消息/ : type === "antigravity" ? /injectSteps/ : /additionalContext/);
+    assert.match(steps.find(s => s.event === "PostToolUse")!.basis, /18,000/);
+    assert.match(steps[0]!.basis, type === "antigravity" ? /系统消息/ : /会话 ID/);
+    assert.match(notes.flatMap(item => item.lines).join(" "), /rabi:refresh/);
+    const strings = [
+      summary, "触发与注入", "自动化与扩展", "依据",
+      ...steps.flatMap(s => [s.title, s.basis, s.action, s.body]),
+      ...[...notes, ...automation].flatMap(section => [section.title, ...section.lines]),
+    ];
+    for (const table of [pluginTranslations.en, pluginTranslations.ja]) {
+      for (const key of strings) assert.ok(Object.hasOwn(table, key), key);
+    }
+  }
+  assert.deepEqual(enhancementDetail("codex", "skills").automation, []);
+  assert.deepEqual(enhancementDetail("unknown", "hook").notes, []);
 });
