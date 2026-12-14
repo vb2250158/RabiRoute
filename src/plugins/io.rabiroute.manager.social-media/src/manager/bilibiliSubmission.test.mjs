@@ -74,11 +74,13 @@ test("the full field set reaches the SDK, including the AI declaration", () => {
   }
 });
 
-test("a missing credential is refused without touching the network", async () => {
-  const submit = createBilibiliSubmission({ env: {}, dataRoot: "Z:/none",
+test("a missing credential is refused without touching the network", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "bili-no-credential-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const { video, cover } = fixtureFiles(root);
+  const submit = createBilibiliSubmission({ env: {}, dataRoot: root,
     runScript: async () => assert.fail("must not run") });
-  const result = await submit({ file: "G:/DigitalLife/RabiRoute/package.json", title: "t", tid: 231,
-    cover: "G:/DigitalLife/RabiRoute/package.json", tags: ["a"] });
+  const result = await submit({ file: video, title: "t", tid: 231, cover, tags: ["a"] });
   assert.equal(result.submitted, false);
   assert.equal(result.uncertain, false);
   assert.match(result.error, /凭据/);
@@ -92,7 +94,7 @@ test("a timeout is uncertain, never a clean failure", async () => {
     fs.writeFileSync(path.join(root, "bilibili-inventory", "credential.json"), JSON.stringify({
       sessdata: "example-sessdata", bili_jct: "example-bili-jct-0123456789", dedeuserid: "2557971" }));
     const submit = createBilibiliSubmission({
-      env: { RABIROUTE_BILIBILI_PYTHON: "python" }, dataRoot: root,
+      env: { RABIROUTE_BILIBILI_PYTHON: process.execPath }, dataRoot: root,
       runScript: async () => ({ ok: false, stdout: "", stderr: "上传超时。" })
     });
     const result = await submit({ file: video, title: "t", tid: 231, cover, tags: ["a"] });
@@ -113,7 +115,7 @@ test("a submission without a usable BV id is uncertain", async () => {
     fs.writeFileSync(path.join(root, "bilibili-inventory", "credential.json"), JSON.stringify({
       sessdata: "example-sessdata", bili_jct: "example-bili-jct-0123456789", dedeuserid: "2557971" }));
     const submit = createBilibiliSubmission({
-      env: { RABIROUTE_BILIBILI_PYTHON: "python" }, dataRoot: root,
+      env: { RABIROUTE_BILIBILI_PYTHON: process.execPath }, dataRoot: root,
       runScript: async () => ({ ok: true, stderr: "", stdout: JSON.stringify({ ok: true, result: { aid: 123 } }) })
     });
     const result = await submit({ file: video, title: "t", tid: 231, cover, tags: ["a"] });
@@ -132,7 +134,7 @@ test("a confirmed submission returns the BV id", async () => {
     fs.writeFileSync(path.join(root, "bilibili-inventory", "credential.json"), JSON.stringify({
       sessdata: "example-sessdata", bili_jct: "example-bili-jct-0123456789", dedeuserid: "2557971" }));
     const submit = createBilibiliSubmission({
-      env: { RABIROUTE_BILIBILI_PYTHON: "python" }, dataRoot: root,
+      env: { RABIROUTE_BILIBILI_PYTHON: process.execPath }, dataRoot: root,
       runScript: async () => ({ ok: true, stderr: "",
         stdout: JSON.stringify({ ok: true, result: { bvid: "BV1H1WW6AEri", aid: 117584326302244 } }) })
     });

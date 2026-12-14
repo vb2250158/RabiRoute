@@ -11,7 +11,11 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Social sign-in on Zhihu, WeChat Official Accounts, Dayu, Xueqiu and YouTube now runs as a queryable session too: it returns a session id as soon as the browser window opens, instead of holding one HTTP request open until the whole wait times out. `io.rabiroute.manager.social-media` 0.1.13
 
+- The plugin source index now links to the Bilibili endpoint and browser sign-in plugin.
+
 - The social account check now tells a missing login apart from an expired session: the first asks you to sign in once, the second asks you to sign in again, instead of returning a bare `invalid`. `io.rabiroute.manager.social-media` 0.1.12
+
+- Upgrades now carry existing unpinned selections forward to Social Media 0.1.12, Bilibili 0.1.3 and Xiaohongshu Mini Program 0.1.2. Explicit version pins stay in place.
 
 - Social publishing is now one manager: 15 platforms including X share a single capability catalog, sign-in entry and submission path instead of a private copy per platform. `io.rabiroute.manager.social-media` 0.1.11
 
