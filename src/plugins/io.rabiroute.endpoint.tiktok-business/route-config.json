@@ -1,0 +1,17 @@
+{
+  "endpointType": "tiktok-business",
+  "routeKeys": ["tikTokBusinessWebhookPort", "tikTokBusinessWebhookPath"],
+  "runtimeFields": {
+    "tikTokBusinessWebhookPort": {
+      "paths": ["tikTokBusinessWebhookPort"],
+      "default": 0,
+      "format": "number"
+    },
+    "tikTokBusinessWebhookPath": {
+      "paths": ["tikTokBusinessWebhookPath"],
+      "default": "/tiktok-business",
+      "trim": true,
+      "emptyDefault": true
+    }
+  }
+}

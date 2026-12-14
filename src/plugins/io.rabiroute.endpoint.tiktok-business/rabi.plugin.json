@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 2,
+  "id": "io.rabiroute.endpoint.tiktok-business",
+  "version": "0.1.1",
+  "displayName": "TikTok Business",
+  "description": "接收和回复已授权 TikTok 企业号私信",
+  "icon": "mdi-music-note",
+  "entries": {
+    "manager": {"execution": "in_process", "module": "./manager.mjs"},
+    "gateway": {"execution": "in_process", "module": "./gateway.mjs"},
+    "web": {"execution": "in_process", "module": "./web/client.mjs"}
+  },
+  "provides": ["endpoint.tiktok-business@1", "endpoint.tiktok-business.egress@1"],
+  "requires": ["host.message-endpoints@1"],
+  "optional": [],
+  "permissions": []
+}

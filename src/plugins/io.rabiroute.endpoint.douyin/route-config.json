@@ -1,0 +1,42 @@
+{
+  "endpointType": "douyin",
+  "routeKeys": [
+    "douyinClientKey",
+    "douyinOpenId",
+    "douyinCredentialRef",
+    "douyinWebhookPort"
+  ],
+  "runtimeFields": {
+    "douyinClientKey": {
+      "paths": [
+        "douyinClientKey"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "douyinOpenId": {
+      "paths": [
+        "douyinOpenId"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "douyinCredentialRef": {
+      "paths": [
+        "douyinCredentialRef"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "douyinWebhookPort": {
+      "paths": [
+        "douyinWebhookPort"
+      ],
+      "default": 0,
+      "format": "number"
+    }
+  }
+}

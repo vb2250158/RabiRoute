@@ -1,0 +1,8 @@
+{
+  "source": "src/plugins/io.rabiroute.endpoint.xiaohongshu-miniapp/src/adapter.ts",
+  "factory": "createXiaohongshuMiniappAdapter",
+  "packageId": "io.rabiroute.endpoint.xiaohongshu-miniapp",
+  "ownedPrefixes": [
+    "src/plugins/io.rabiroute.endpoint.xiaohongshu-miniapp/"
+  ]
+}

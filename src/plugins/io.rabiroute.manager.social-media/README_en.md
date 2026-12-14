@@ -1,12 +1,14 @@
-# Social media publishing
+English | [简体中文](README.md)
+
+# Social media publishing and data
 
 Publish content to Chinese and international social platforms. Backed by the [`dreammis/social-auto-upload`](https://github.com/dreammis/social-auto-upload) (MIT) `sau` CLI.
 
-## What it does, and what it deliberately does not
+## Platform accounts and capabilities
 
-**Does**: publish one video, one set of images, or one article to a named platform, with account, title, description, tags and an optional schedule.
+Open **Message services → Add message endpoint → Social platforms** to configure an available inbox, then link it to a role. The platform endpoint receives messages, records them, and replies through the originating account. See the [integration assessment](../../../docs/social-media-integration-assessment_en.md) for platform permissions and coverage.
 
-**Does not**: send private messages or auto-reply to comments. Chinese platforms expose no lawful channel for this; see [the assessment](../../../docs/social-media-integration-assessment.md) for the evidence.
+This plugin provides video, image post, and article publishing and public data reads. Publishing selects an account saved in `sau`. Each inbox endpoint uses the platform's messaging authorization and callback settings.
 
 ## Supported platforms
 
@@ -61,12 +63,21 @@ sau bilibili login --account my-account
 | --- | --- | --- |
 | GET | `/api/social-media/status` | Report whether the CLI is installed, plus platforms and publication kinds |
 | GET | `/api/social-media/platforms` | List platforms and kinds |
+| GET | `/api/social-media/capabilities` | Report each platform's publishing types, data methods, message endpoint, and local state |
 | POST | `/api/social-media/publish` | Publish one item for real |
+| GET | `/api/social-media/youtube/video/:id` | Read a public video and available statistics |
+| GET | `/api/social-media/youtube/channel/:id` | Read a public channel and available statistics |
+| GET | `/api/social-media/youtube/video/:id/comments` | Page through published comments on a public video |
+| GET | `/api/social-media/tiktok/profile` | Read the authorized user's public profile |
+| GET | `/api/social-media/tiktok/videos` | Page through the authorized user's public videos and statistics |
+| GET | `/api/social-media/tiktok/video/:id` | Read one public video on the authorized account |
 | GET | `/api/social-media/collect/status` | Report whether the collection service is configured and reachable |
 | POST | `/api/social-media/collect/parse` | Submit one Douyin/TikTok link, returns a task id |
 | GET | `/api/social-media/collect/task/:taskId` | Read one collection task |
 
 `publish` requires `platform`, `kind`, `account` and `title`, plus `file` (video), `images` (images) or `contentFile` (article) according to `kind`.
+
+Set `RABIROUTE_YOUTUBE_DATA_API_KEY` in the Manager's environment for [YouTube Data API v3](https://developers.google.com/youtube/data/guides/authentication). Set `RABIROUTE_TIKTOK_DISPLAY_ACCESS_TOKEN` to an authorized [TikTok Display API](https://developers.tiktok.com/docs/en/display-api-overview) token. Profiles require `user.info.basic` and videos require `video.list`. Pass the returned `nextCursor` as `cursor` on the next list request. The capabilities response includes configuration state only.
 
 ## Collection
 

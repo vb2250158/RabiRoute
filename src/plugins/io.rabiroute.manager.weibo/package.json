@@ -1,0 +1,10 @@
+{
+  "name": "io.rabiroute.manager.weibo",
+  "version": "0.1.1",
+  "type": "module",
+  "license": "MIT",
+  "files": ["rabi.plugin.json", "manager.mjs", "src", "README.md", "README_en.md"],
+  "peerDependencies": { "@rabiroute/plugin-sdk": "^1.1.0" },
+  "rabi": { "manifest": "rabi.plugin.json", "sourceLayout": 1 },
+  "scripts": { "build": "rabi-plugin-build" }
+}

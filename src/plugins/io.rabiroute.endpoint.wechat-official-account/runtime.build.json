@@ -1,0 +1,8 @@
+{
+  "source": "src/plugins/io.rabiroute.endpoint.wechat-official-account/src/adapter.ts",
+  "factory": "createWechatOfficialAccountAdapter",
+  "packageId": "io.rabiroute.endpoint.wechat-official-account",
+  "ownedPrefixes": [
+    "src/plugins/io.rabiroute.endpoint.wechat-official-account/"
+  ]
+}

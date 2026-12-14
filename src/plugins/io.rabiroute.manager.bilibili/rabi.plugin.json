@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 2,
+  "id": "io.rabiroute.manager.bilibili",
+  "version": "0.1.1",
+  "entries": {
+    "manager": {
+      "execution": "in_process",
+      "module": "./manager.mjs"
+    }
+  },
+  "provides": [
+    "manager.bilibili@1"
+  ],
+  "requires": [
+    "host.message-endpoints@1"
+  ],
+  "optional": [],
+  "permissions": [],
+  "displayName": "哔哩哔哩开放平台",
+  "description": "读取已授权的 B 站账号公开资料和提交专栏文章",
+  "icon": "mdi-television-play"
+}

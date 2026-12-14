@@ -1,0 +1,14 @@
+[简体中文](README.md)
+
+# Bilibili Open Platform
+
+Use an approved Bilibili Open Platform app to read the authenticated account's display name and app-scoped Open ID, or submit a plain-text article. Article submission enters platform review. The returned article ID confirms submission.
+
+1. Apply for the applicable permissions and authorize the account through OAuth. Profile reads require `USER_INFO` and article submissions require `ATC_BASE`.
+2. Choose a local account reference such as `MY_ACCOUNT`. Supply `RABIROUTE_BILIBILI_MY_ACCOUNT_CLIENT_ID`, `RABIROUTE_BILIBILI_MY_ACCOUNT_APP_SECRET` and `RABIROUTE_BILIBILI_MY_ACCOUNT_ACCESS_TOKEN` in the private environment that starts RabiRoute. API requests carry the account reference.
+3. Check local credentials with `manager.bilibili.account.status.read` and confirm the authorized account with `manager.bilibili.account.read`.
+4. Use the platform's article subcategory ID and submit the title, summary, and body with `manager.bilibili.article.submit`. The title accepts up to 40 characters, the summary at least 200 characters, and the body 200–40,000 characters. For an uncertain result, check the original request ID and the account's submission history.
+
+This package covers plain-text articles. Video uploads, account DMs and live chat use separate official capabilities. Signatures and HTTP behavior are verified with fixtures. Live article acceptance requires an approved account.
+
+[Account profile](https://open.bilibili.com/doc/4/feb66f99-7d87-c206-00e7-d84164cd701c) · [Submit an article](https://open.bilibili.com/doc/4/b14b77b6-8889-8c8b-2e83-17c5a4c550fb) · [API signatures](https://open.bilibili.com/doc/4/8673959e-f7bb-56e6-6e68-d225f971b81b)

@@ -1,0 +1,8 @@
+{
+  "source": "src/plugins/io.rabiroute.endpoint.douyin/src/douyinAdapter.ts",
+  "factory": "createDouyinAdapter",
+  "packageId": "io.rabiroute.endpoint.douyin",
+  "ownedPrefixes": [
+    "src/plugins/io.rabiroute.endpoint.douyin/"
+  ]
+}

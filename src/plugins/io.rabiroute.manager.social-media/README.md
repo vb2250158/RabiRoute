@@ -1,12 +1,14 @@
-# 社媒发布
+[English](README_en.md) | 简体中文
+
+# 社媒发布与数据
 
 把内容发布到中文社媒与视频平台。基于 [`dreammis/social-auto-upload`](https://github.com/dreammis/social-auto-upload)（MIT）的 `sau` CLI。
 
-## 它做什么，不做什么
+## 平台账号与能力
 
-**能做**：把一个视频、一组图文或一篇文章发布到指定平台，可带账号名、标题、简介、标签和定时时间。
+在 **消息服务 → 添加消息端 → 社媒平台** 配置已接入的私信账号，再前往角色配置关联。对应消息端负责接收、记录和从原渠道回复。平台权限和接入现状见 [社媒接入调研](../../../docs/social-media-integration-assessment.md)。
 
-**不做**：收发私信、自动回复评论。中文平台没有可用于此的合法通道，原因与证据见 [社媒接入调研结论](../../../docs/social-media-integration-assessment.md)。
+本插件按平台提供视频、图文和文章发布以及公开数据读取。发布账号使用 `sau` 中已登录的账号名，消息账号从对应平台申请权限和配置回调。
 
 ## 支持的平台
 
@@ -61,12 +63,21 @@ sau bilibili login --account my-account
 | --- | --- | --- |
 | GET | `/api/social-media/status` | 报告 CLI 是否安装、各平台与可发布类型 |
 | GET | `/api/social-media/platforms` | 列出平台与类型 |
+| GET | `/api/social-media/capabilities` | 查看各平台发布类型、数据入口、消息端和本机连接状态 |
 | POST | `/api/social-media/publish` | 发布一条内容，真实外发 |
+| GET | `/api/social-media/youtube/video/:id` | 读取公开视频与可用统计 |
+| GET | `/api/social-media/youtube/channel/:id` | 读取公开频道与可用统计 |
+| GET | `/api/social-media/youtube/video/:id/comments` | 分页读取公开发布的视频评论 |
+| GET | `/api/social-media/tiktok/profile` | 读取已授权 TikTok 账号的公开资料 |
+| GET | `/api/social-media/tiktok/videos` | 分页读取已授权账号的公开视频和作品统计 |
+| GET | `/api/social-media/tiktok/video/:id` | 读取已授权账号的单条公开作品 |
 | GET | `/api/social-media/collect/status` | 报告采集服务是否配置、是否可达 |
 | POST | `/api/social-media/collect/parse` | 提交一条抖音/TikTok 链接，返回任务 ID |
 | GET | `/api/social-media/collect/task/:taskId` | 读取一次采集任务结果 |
 
 `publish` 必填 `platform`、`kind`、`account`、`title`，并按 `kind` 提供 `file`（视频）、`images`（图文）或 `contentFile`（文章）。
+
+YouTube 使用 [Data API v3](https://developers.google.com/youtube/data/guides/authentication)，将 API Key 配置到 Manager 进程可读取的 `RABIROUTE_YOUTUBE_DATA_API_KEY`。TikTok 使用 [Display API](https://developers.tiktok.com/docs/en/display-api-overview)，将授权账号的令牌配置到 `RABIROUTE_TIKTOK_DISPLAY_ACCESS_TOKEN`。资料需要 `user.info.basic`，视频需要 `video.list`。列表页返回 `nextCursor` 时将该值原样作为下一次的 `cursor`。能力目录只显示配置状态。
 
 ## 采集
 

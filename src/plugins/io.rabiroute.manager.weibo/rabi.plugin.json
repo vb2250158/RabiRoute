@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 2,
+  "id": "io.rabiroute.manager.weibo",
+  "version": "0.1.1",
+  "displayName": "微博公开互动",
+  "description": "通过微博官方 CLI 读取本人发布内容和收到的公开评论",
+  "icon": "mdi-message-text-outline",
+  "entries": {
+    "manager": { "execution": "in_process", "module": "./manager.mjs" }
+  },
+  "provides": ["manager.weibo@1"],
+  "requires": ["host.message-endpoints@1"],
+  "optional": [],
+  "permissions": []
+}

@@ -1,17 +1,27 @@
-# 社媒接入调研结论
+[English](social-media-integration-assessment_en.md) | 简体中文
+
+# 社媒消息端、发布与数据接入
 
 调研时间 2026-12-14。三路并行 Agent 独立核实，关键结论均经本机 `Invoke-WebRequest` 实测复核。
 
-## 一、先说结论
+## 一、接入范围
 
-**中文社媒不存在可用的「私信 / 评论」接入通道。** 这不是权限门槛问题，是能力不存在。
+在「消息服务 → 添加消息端 → 社媒平台」选择已经接入的消息端，配置平台账号后再关联角色。私信、评论和直播弹幕是不同的消息来源。平台开放其中一类时，连接器按该类实际权限和可回复的目标接入。
+
+内容发布和公开数据由社媒能力接口提供。`GET /api/social-media/capabilities` 按平台返回本版本实现的发布类型、公开数据入口和私信端类型，以及本机可核实的依赖与连接状态。平台有官方文档也可能需要应用审核、账号授权与实际部署。
 
 | 平台 | 私信 | 评论 | 发布 | 采集 |
 | --- | --- | --- | --- | --- |
-| B站 | ✗ 官方 43 个 API 中命中 0 | ✗ 官方 WebHooks 仅 4 个事件，无评论 | ✓ 官方开放平台 / sau | △ 仅自己账号 |
-| 抖音 | △ 仅认证企业号 + `enterprise.im` | ✓ 官方 `video.comment`（需审核） | ✓ 官方 / sau | ✓ 成熟 |
-| 小红书 | ✗ 无任何方案 | △ 仅浏览器自动化，高风险 | △ 浏览器自动化 | △ 高风险 |
-| 微博 | △ 仅认证账号 + 粉服平台 webhook | ✓ 官方 `comments/reply` | ✓ 官方图文 / sau | ✓ 官方（100 次/天） |
+| B站 | 待核实账号私信接口 | 直播平台提供弹幕和互动事件 | 接入官方纯文字专栏提交；现有发布工具提供视频 | 接入官方授权账号资料读取，稿件数据待核实参数 |
+| 抖音 | 审核通过的企业号，`enterprise.im` | `video.comment` 需申请 | 开放平台提供视频发布 | 公开链接采集与已授权数据是独立链路 |
+| 小红书 | 小程序客服有消息接收与回复接口，普通专业号私信待核实 | 待核实公开接口 | 当前发布工具提供视频与图文 | 待落实正式数据来源 |
+| 微博 | 粉丝服务平台提供开放消息接口，回调合同和开通条件待实测 | 官方 CLI 读取收到的公开评论 | 当前发布工具提供视频 | 官方 CLI 读取当前账号发表的微博 |
+| 微信公众号 | 公众号用户消息回调和客服回复 | 待核实 | 当前发布工具提供图文 | 待落实账号数据接入 |
+| Facebook Page | Messenger Page 消息回调和 Send API | 独立于私信 | 当前发布工具提供视频和图文 | 页面和洞察接口需要相应权限 |
+| YouTube | 当前未发现面向常规 API 应用的私信接口 | Data API 提供公开评论，直播聊天另算 | 当前发布工具提供视频 | Data API 可读取公开视频和频道 |
+| TikTok | 商业账号可申请 Business Messaging，部分地区回调仅包含事件摘要 | 作品统计包含评论数 | Direct Post 需对应发布权限及审核 | Display API 可读授权用户的公开资料与视频 |
+
+平台来源：[B站开放平台](https://open.bilibili.com/doc/)、[抖音企业私信](https://open.douyin.com/platform/resource/docs/ability/enterprise-account-open-ability/message-solution/)、[抖音评论管理](https://open.douyin.com/platform/resource/docs/ability/interaction-management/video-comment-management-solution/)、[小红书小程序客服](https://miniapp.xiaohongshu.com/doc/DC137160)、[微博粉丝服务](https://kefu.weibo.com/faqdetail?id=15589)、[微信公众号普通消息](https://developers.weixin.qq.com/doc/service/guide/product/message/Receiving_standard_messages.html)、[Meta Page 消息回调](https://developers.facebook.com/docs/graph-api/webhooks/getting-started/webhooks-for-pages/)、[YouTube Data API](https://developers.google.com/youtube/data/reference/rest)。
 
 ## 二、被证伪的关键假设
 
@@ -34,12 +44,9 @@
 - 抖音：`Evil0ctal/Douyin_TikTok_Download_API`（Apache-2.0，21897 star，2026-12-06 活跃），自带 MCP server。
 - B站 / 小红书：高风险，仅建议只读且限少量。
 
-### 私信 / 评论（不做）
+### 私信与评论
 
-- **B站**：官方能力不存在，社区方案已死。
-- **小红书**：`robots.txt` 实测 `User-agent: * / Disallow: /` 全站禁抓；头部项目被清场；第三方方案依赖真实账号登录态，风控直接作用于账号。
-- **微博**：有合法通道但额度极小（单授权用户 **100 次/天**，发博 **30 次/小时**），且官方明言"禁止第三方服务器端存储用户数据"，只能做按需助手，不能做常驻监控。私信需认证账号 + 公网 HTTPS 回调。
-- **抖音**：私信/评论需**企业认证主体**才有资格，个人号不可用。
+消息端按平台授权接收事件，复用 Rabi 的角色绑定、消息记录和发送规则，回复使用收到消息的原账号与原会话。直播弹幕、评论和私信分别记录来源。没有验证可用协议时，目录只展示已有能力和接入缺口。
 
 ## 四、风险分级
 
@@ -53,14 +60,14 @@
 
 ## 五、对 RabiRoute 的影响
 
-1. 社媒不属于「消息端」。它没有入站消息流，塞进消息连接器会做出一个"看着能收私信、实际随时失效"的功能。
-2. 正确形态是**能力型插件**：发布与采集是动作，不是会话。参考 `io.rabiroute.endpoint.heartbeat` 的 `internal: true` 先例。
-3. 所有社媒能力标 `experimental`。这与现状一致——24 个消息端里只有 `napcat` 与 `speech` 达到 `verified`。
+1. 有平台消息协议的接入点各自注册为消息端，独立管理账号、接收能力和回复合同。
+2. 发布与数据读取保留已存在的调用路径，与消息端共同使用平台目录。
+3. 只有平台账号的真实收发和回执通过验收后，才把对应的消息端标为 `verified`。
 
 ## 六、未核实项
 
 - 快手、知乎开放平台能力范围（全站 JS SPA，静态抓取只得壳页）。
 - 视频号是否存在独立内容发布 OpenAPI（`/doc/channels/API/` 静态确认为微信小店电商接口）。
-- 抖音官方 IM/评论 API 的确切路径与参数、webhook 事件名与重试机制（文档站纯 JS 渲染）。
-- 微博粉服平台文档停在 2015 年，当前是否仍对新应用开放未核实。
+- 抖音企业号现有应用的授权、回调与原路回复实测。
+- 微博粉丝服务平台的新应用开通条件、实际回调和回复合同。
 - `sau` 各平台实际发布成功率与封号案例，未真实运行验证。

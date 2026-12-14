@@ -1,0 +1,10 @@
+{
+  "exports": [
+    {"source": "src/plugins/io.rabiroute.endpoint.tiktok-business/src/egress.ts", "name": "tikTokBusinessTextVariant"},
+    {"source": "src/plugins/io.rabiroute.endpoint.tiktok-business/src/egress.ts", "name": "sendTikTokBusinessTextVariant"},
+    {"source": "src/plugins/io.rabiroute.endpoint.tiktok-business/src/egress.ts", "name": "createTikTokBusinessAuthorizationOperations"}
+  ],
+  "ownedSources": ["src/plugins/io.rabiroute.endpoint.tiktok-business/src/egress.ts"],
+  "packageId": "io.rabiroute.endpoint.tiktok-business",
+  "ownedPrefixes": ["src/plugins/io.rabiroute.endpoint.tiktok-business/"]
+}

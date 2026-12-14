@@ -6,9 +6,8 @@ import path from "node:path";
  * documentation rather than guessed. Every entry publishes through browser
  * automation and a saved login session, never through an official write API.
  *
- * No platform here receives inbound events. Private messages and comment
- * ingestion have no lawful route on these platforms; the evidence is recorded in
- * docs/social-media-integration-assessment.md.
+ * This list describes the publishing tool only. Each message endpoint owns its
+ * platform's inbound events and authentication independently.
  */
 export const SOCIAL_PLATFORMS = Object.freeze([
   { id: "bilibili", title: "哔哩哔哩", kinds: ["video"], accountFlag: "--account", notes: "视频发布；运行时自动准备 biliup", risk: "medium" },

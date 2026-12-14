@@ -1,9 +1,9 @@
 {
   "schemaVersion": 2,
   "id": "io.rabiroute.manager.social-media",
-  "version": "0.1.9",
-  "displayName": "社媒发布与采集",
-  "description": "调用本机 CLI 发布内容到 B站、抖音、小红书等平台，并采集公开内容；不含私信与自动评论",
+  "version": "0.1.10",
+  "displayName": "社媒发布与数据",
+  "description": "查询各社媒平台的发布、公开数据与私信接入能力，管理内容发布和公开数据读取",
   "icon": "mdi-share-variant",
   "entries": {
     "manager": {

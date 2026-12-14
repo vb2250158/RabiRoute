@@ -1,0 +1,17 @@
+{
+  "endpointType": "facebook-messenger",
+  "routeKeys": ["facebookMessengerWebhookPort", "facebookMessengerWebhookPath"],
+  "runtimeFields": {
+    "facebookMessengerWebhookPort": {
+      "paths": ["facebookMessengerWebhookPort"],
+      "default": 0,
+      "format": "number"
+    },
+    "facebookMessengerWebhookPath": {
+      "paths": ["facebookMessengerWebhookPath"],
+      "default": "/facebook-messenger",
+      "trim": true,
+      "emptyDefault": true
+    }
+  }
+}

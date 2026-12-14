@@ -1,0 +1,19 @@
+{
+  "exports": [
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.xiaohongshu-miniapp/src/egress.ts",
+      "name": "createXiaohongshuMiniappEgress"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.xiaohongshu-miniapp/src/egress.ts",
+      "name": "xiaohongshuMiniappTextVariant"
+    }
+  ],
+  "ownedSources": [
+    "src/plugins/io.rabiroute.endpoint.xiaohongshu-miniapp/src/egress.ts"
+  ],
+  "packageId": "io.rabiroute.endpoint.xiaohongshu-miniapp",
+  "ownedPrefixes": [
+    "src/plugins/io.rabiroute.endpoint.xiaohongshu-miniapp/"
+  ]
+}

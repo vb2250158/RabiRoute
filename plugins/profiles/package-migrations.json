@@ -2,6 +2,13 @@
   "schemaVersion": 1,
   "packages": [
     {
+      "packageId": "io.rabiroute.manager.social-media",
+      "fromVersions": [
+        "0.1.9"
+      ],
+      "toVersion": "0.1.10"
+    },
+    {
       "packageId": "io.rabiroute.manager.agent-usage",
       "fromVersions": [
         "0.1.6",

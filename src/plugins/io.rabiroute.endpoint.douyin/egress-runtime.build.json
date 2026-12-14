@@ -1,0 +1,28 @@
+{
+  "exports": [
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.douyin/src/douyinVariant.ts",
+      "name": "douyinTextVariant"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.douyin/src/douyinVariant.ts",
+      "name": "sendDouyinTextVariant"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.douyin/src/douyinVariant.ts",
+      "name": "createDouyinTextSender"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.douyin/src/douyin.ts",
+      "name": "readDouyinSettings"
+    }
+  ],
+  "ownedSources": [
+    "src/plugins/io.rabiroute.endpoint.douyin/src/douyinVariant.ts",
+    "src/plugins/io.rabiroute.endpoint.douyin/src/douyin.ts"
+  ],
+  "packageId": "io.rabiroute.endpoint.douyin",
+  "ownedPrefixes": [
+    "src/plugins/io.rabiroute.endpoint.douyin/"
+  ]
+}

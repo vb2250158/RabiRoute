@@ -68,9 +68,25 @@
       "grants": []
     },
     {
+      "id": "manager:bilibili",
+      "package": "io.rabiroute.manager.bilibili",
+      "version": "0.1.1",
+      "enabled": true,
+      "config": {},
+      "grants": []
+    },
+    {
+      "id": "manager:weibo",
+      "package": "io.rabiroute.manager.weibo",
+      "version": "0.1.1",
+      "enabled": true,
+      "config": {},
+      "grants": []
+    },
+    {
       "id": "manager:social-media",
       "package": "io.rabiroute.manager.social-media",
-      "version": "0.1.9",
+      "version": "0.1.10",
       "enabled": true,
       "config": {},
       "grants": []
@@ -617,6 +633,46 @@
     {
       "id": "agent:warp",
       "package": "io.rabiroute.agent.warp",
+      "version": "0.1.1",
+      "enabled": true,
+      "config": {},
+      "grants": []
+    },
+    {
+      "id": "endpoint:douyin",
+      "package": "io.rabiroute.endpoint.douyin",
+      "version": "0.1.1",
+      "enabled": true,
+      "config": {},
+      "grants": []
+    },
+    {
+      "id": "endpoint:wechat-official-account",
+      "package": "io.rabiroute.endpoint.wechat-official-account",
+      "version": "0.1.1",
+      "enabled": true,
+      "config": {},
+      "grants": []
+    },
+    {
+      "id": "endpoint:facebook-messenger",
+      "package": "io.rabiroute.endpoint.facebook-messenger",
+      "version": "0.1.1",
+      "enabled": true,
+      "config": {},
+      "grants": []
+    },
+    {
+      "id": "endpoint:xiaohongshu-miniapp",
+      "package": "io.rabiroute.endpoint.xiaohongshu-miniapp",
+      "version": "0.1.1",
+      "enabled": true,
+      "config": {},
+      "grants": []
+    },
+    {
+      "id": "endpoint:tiktok-business",
+      "package": "io.rabiroute.endpoint.tiktok-business",
       "version": "0.1.1",
       "enabled": true,
       "config": {},

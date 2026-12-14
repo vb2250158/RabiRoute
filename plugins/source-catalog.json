@@ -262,10 +262,24 @@
       "versionFile": "rabi.plugin.json"
     },
     {
+      "sourceId": "io.rabiroute.endpoint.douyin",
+      "directory": "src/plugins/io.rabiroute.endpoint.douyin",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.endpoint.douyin",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
       "sourceId": "io.rabiroute.endpoint.email",
       "directory": "src/plugins/io.rabiroute.endpoint.email",
       "ecosystem": "rabiroute",
       "publicationName": "io.rabiroute.endpoint.email",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
+      "sourceId": "io.rabiroute.endpoint.facebook-messenger",
+      "directory": "src/plugins/io.rabiroute.endpoint.facebook-messenger",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.endpoint.facebook-messenger",
       "versionFile": "rabi.plugin.json"
     },
     {
@@ -381,10 +395,24 @@
       "versionFile": "rabi.plugin.json"
     },
     {
+      "sourceId": "io.rabiroute.endpoint.tiktok-business",
+      "directory": "src/plugins/io.rabiroute.endpoint.tiktok-business",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.endpoint.tiktok-business",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
       "sourceId": "io.rabiroute.endpoint.webhook",
       "directory": "src/plugins/io.rabiroute.endpoint.webhook",
       "ecosystem": "rabiroute",
       "publicationName": "io.rabiroute.endpoint.webhook",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
+      "sourceId": "io.rabiroute.endpoint.wechat-official-account",
+      "directory": "src/plugins/io.rabiroute.endpoint.wechat-official-account",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.endpoint.wechat-official-account",
       "versionFile": "rabi.plugin.json"
     },
     {
@@ -406,6 +434,13 @@
       "directory": "src/plugins/io.rabiroute.endpoint.whatsapp",
       "ecosystem": "rabiroute",
       "publicationName": "io.rabiroute.endpoint.whatsapp",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
+      "sourceId": "io.rabiroute.endpoint.xiaohongshu-miniapp",
+      "directory": "src/plugins/io.rabiroute.endpoint.xiaohongshu-miniapp",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.endpoint.xiaohongshu-miniapp",
       "versionFile": "rabi.plugin.json"
     },
     {
@@ -448,6 +483,13 @@
       "directory": "src/plugins/io.rabiroute.manager.agent-usage",
       "ecosystem": "rabiroute",
       "publicationName": "io.rabiroute.manager.agent-usage",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
+      "sourceId": "io.rabiroute.manager.bilibili",
+      "directory": "src/plugins/io.rabiroute.manager.bilibili",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.manager.bilibili",
       "versionFile": "rabi.plugin.json"
     },
     {
@@ -609,6 +651,13 @@
       "directory": "src/plugins/io.rabiroute.manager.wearable-companion",
       "ecosystem": "rabiroute",
       "publicationName": "io.rabiroute.manager.wearable-companion",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
+      "sourceId": "io.rabiroute.manager.weibo",
+      "directory": "src/plugins/io.rabiroute.manager.weibo",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.manager.weibo",
       "versionFile": "rabi.plugin.json"
     },
     {

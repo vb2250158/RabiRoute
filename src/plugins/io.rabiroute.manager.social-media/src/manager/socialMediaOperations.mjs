@@ -6,8 +6,36 @@ import {
   COLLECT_PLATFORMS, COLLECT_PLATFORM_IDS, collectPlatformSummary, collectUrlAllowed,
   readCollectTask, resolveCollectBaseUrl, submitCollectTask
 } from "./socialCollect.mjs";
+import { readYoutubePublicData } from "./youtubeData.mjs";
+import { readTiktokDisplayData } from "./tiktokData.mjs";
 
 const MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
+const PRIVATE_MESSAGE_ENDPOINTS = new Map([
+  ["douyin", "douyin"],
+  ["wechat", "wechat-official-account"],
+  ["facebook-page", "facebook-messenger"],
+  ["xiaohongshu", "xiaohongshu-miniapp"],
+  ["tiktok", "tiktok-business"]
+]);
+const DATA_OPERATIONS = new Map([
+  ["authorized-account", ["manager.bilibili.account.status.read", "manager.bilibili.account.read"]],
+  ["authorized-video-metrics", ["manager.douyin.video-metrics.read"]],
+  ["authorized-video-comments", ["manager.douyin.video-comments.list"]],
+  ["weibo:posts", ["manager.weibo.posts.read"]],
+  ["weibo:comments", ["manager.weibo.comments.read"]],
+  ["public-link", ["manager.social-media.collect.submit", "manager.social-media.collect.task.read"]],
+  ["youtube:video", ["manager.social-media.youtube.video.read"]],
+  ["youtube:channel", ["manager.social-media.youtube.channel.read"]],
+  ["youtube:comments", ["manager.social-media.youtube.comments.read"]],
+  ["tiktok:profile", ["manager.social-media.tiktok.profile.read"]],
+  ["tiktok:video", ["manager.social-media.tiktok.video.read"]],
+  ["tiktok:videos", ["manager.social-media.tiktok.list.read"]]
+]);
+const PLATFORM_CATALOG = new Map([
+  ...SOCIAL_PLATFORMS.map(({ id, title, kinds }) => [id, { id, title, kinds }]),
+  ...COLLECT_PLATFORMS.filter(({ id }) => !SOCIAL_PLATFORM_IDS.includes(id))
+    .map(({ id, title }) => [id, { id, title, kinds: [] }])
+]);
 
 /**
  * Publishing is a real external write against the user's own social account.
@@ -35,6 +63,8 @@ export function createSocialMediaOperations(options = {}) {
     return { baseUrl: record.collectBaseUrl ?? record.baseUrl ?? "", apiKey: record.collectApiKey ?? record.apiKey ?? "" };
   };
   const fetchImpl = options.fetch ?? globalThis.fetch;
+  const youtubeKey = () => String((options.env ?? process.env).RABIROUTE_YOUTUBE_DATA_API_KEY ?? "").trim();
+  const tiktokAccessToken = () => String((options.env ?? process.env).RABIROUTE_TIKTOK_DISPLAY_ACCESS_TOKEN ?? "").trim();
 
   const empty = { type: "object", additionalProperties: false };
   const ignored = { type: "object" };
@@ -44,6 +74,14 @@ export function createSocialMediaOperations(options = {}) {
     ({ type: "object", properties, required, additionalProperties: true });
   const json = schema => ({ mediaType: "application/json", schema });
   const failure = json(object({ code: { const: -1 }, error: string }));
+  const integer = { type: "integer", minimum: 0 };
+  const capability = object({
+    id: string, title: string,
+    publishing: object({ kinds: { type: "array", items: string }, toolAvailable: bool, officialKinds: { type: "array", items: string }, operationIds: { type: "array", items: string } }),
+    publicData: object({ methods: { type: "array", items: string }, configured: bool, configuredMethods: { type: "array", items: string }, operationIds: { type: "array", items: string } }),
+    interactionOperationIds: { type: "array", items: string },
+    privateMessages: object({ endpointType: { type: ["string", "null"] }, routes: integer, authenticatedRoutes: integer })
+  });
   const headers = Object.freeze({
     "access-control-allow-headers": "authorization, content-type",
     "access-control-allow-methods": "GET, POST, OPTIONS",
@@ -62,7 +100,7 @@ export function createSocialMediaOperations(options = {}) {
         transport: "http",
         description,
         request: {
-          path: requestOptions.path ?? empty, query: ignored, headers: ignored,
+          path: requestOptions.path ?? empty, query: requestOptions.query ?? ignored, headers: ignored,
           // `kind: "none"` is required by the catalog contract; only JSON bodies
           // may also carry `emptyValue` / `maxBytes`.
           body: requestOptions.body ?? { kind: "none" }
@@ -115,7 +153,7 @@ export function createSocialMediaOperations(options = {}) {
           installHint: located.path ? "" : "在 social-auto-upload 仓库根目录执行 uv pip install -e .",
           warnings: [
             "发布通过浏览器自动化和已保存的登录态完成，不是平台官方接口，存在 ToS 与封号风险。",
-            "中文平台不提供私信与评论的合法接入通道，本能力不包含收发消息。",
+            "私信由平台消息端接入，查询平台能力以确认该平台对应的消息端。",
             "该 CLI 没有仅预览不发布的模式，调用即真实发布。"
           ]
         };
@@ -164,9 +202,66 @@ export function createSocialMediaOperations(options = {}) {
         }
       }),
     definition("platforms.read", "GET", "platforms",
-      "List one platform's documented publication kinds, or every platform when no id is supplied.",
+      "List the publication kinds documented by the installed integration for each supported platform.",
       { "200": json(object({ code: { const: 0 }, platforms: { type: "array", items: object({ id: string, kinds: { type: "array", items: string } }) } })) },
       () => ({ code: 0, platforms: SOCIAL_PLATFORM_IDS.map(id => ({ id, kinds: PUBLISH_KINDS.filter(kind => supportsKind(id, kind)) })) })),
+    definition("capabilities.read", "GET", "capabilities",
+      "List platform-specific video, article, public data, and private messaging capabilities and local prerequisites.",
+      { "200": json(object({ code: { const: 0 }, platforms: { type: "array", items: capability } })) },
+      () => {
+        const toolAvailable = Boolean(locate().path);
+        const collectConfigured = !resolveCollectBaseUrl(collectConfig().baseUrl).error;
+        const youtubeConfigured = Boolean(youtubeKey());
+        const tiktokConfigured = Boolean(tiktokAccessToken());
+        return { code: 0, platforms: [...PLATFORM_CATALOG.values()].map(({ id, title, kinds }) => {
+          const endpointType = PRIVATE_MESSAGE_ENDPOINTS.get(id) ?? null;
+          const routes = endpointType ? options.routeSnapshots?.(endpointType) ?? [] : [];
+          const authenticatedRoutes = routes.filter(route => {
+            const runtime = route.status?.messageAdapters?.[endpointType];
+            return runtime?.authenticated === true && runtime.connected === true;
+          }).length;
+          const methods = [];
+          const configuredMethods = [];
+          const addMethods = (newMethods, configured) => {
+            methods.push(...newMethods);
+            if (configured) configuredMethods.push(...newMethods);
+          };
+          if (COLLECT_PLATFORM_IDS.includes(id)) addMethods(["public-link"], collectConfigured);
+          if (id === "douyin") addMethods(["authorized-video-metrics", "authorized-video-comments"], false);
+          if (id === "bilibili") addMethods(["authorized-account"], false);
+          if (id === "weibo") addMethods(["posts", "comments"], false);
+          if (id === "youtube") addMethods(["video", "channel", "comments"], youtubeConfigured);
+          if (id === "tiktok") addMethods(["profile", "video", "videos"], tiktokConfigured);
+          const officialKinds = id === "bilibili" ? ["article"] : [];
+          const publishOperations = [];
+          if (kinds.length) publishOperations.push("manager.social-media.publish");
+          if (id === "bilibili") publishOperations.push("manager.bilibili.article.submit");
+          return {
+            id, title, publishing: { kinds: [...new Set([...kinds, ...officialKinds])], toolAvailable: kinds.length > 0 && toolAvailable, officialKinds, operationIds: publishOperations },
+            publicData: { methods, configured: configuredMethods.length > 0, configuredMethods, operationIds: methods.flatMap(method => DATA_OPERATIONS.get(id + ":" + method) ?? DATA_OPERATIONS.get(method) ?? []) },
+            interactionOperationIds: id === "douyin" ? ["manager.douyin.video-comments.reply"] : [],
+            privateMessages: { endpointType, routes: routes.length, authenticatedRoutes }
+          };
+        }) };
+      }),
+    ...["video", "channel"].map(resource => definition(`youtube.${resource}.read`, "GET", `youtube/${resource}/:id`,
+      `Read a public YouTube ${resource} and its available statistics by stable platform ID.`,
+      { "200": json(object({ code: { const: 0 }, resource: { const: resource }, id: string, item: ignored })) },
+      input => readYoutubePublicData({ resource, id: input?.path?.id, apiKey: youtubeKey(), fetch: fetchImpl, signal: input?.signal }),
+      { path: object({ id: string }), effects: "Read public metadata from the official YouTube Data API using the locally configured API key." })),
+    definition("youtube.comments.read", "GET", "youtube/video/:id/comments",
+      "List published public comment threads on one YouTube video, with plain-text comments and pagination.",
+      { "200": json(object({ code: { const: 0 }, videoId: string, threads: { type: "array", items: ignored }, nextPageToken: { type: ["string", "null"] } })) },
+      input => readYoutubePublicData({ resource: "comments", id: input?.path?.id, pageToken: input?.query?.pageToken, apiKey: youtubeKey(), fetch: fetchImpl, signal: input?.signal }),
+      { path: object({ id: string }), query: object({ pageToken: { type: "string", maxLength: 1024 } }, []), effects: "Read published video comments through the official YouTube Data API." }),
+    ...[
+      { resource: "profile", suffix: "profile", path: empty, query: empty, response: { profile: ignored }, description: "Read the authorized TikTok account's public profile." },
+      { resource: "list", suffix: "videos", path: empty, query: object({ cursor: string }, []), response: { videos: { type: "array", items: ignored }, nextCursor: { type: ["string", "null"] } }, description: "List the authorized TikTok account's public videos and engagement statistics." },
+      { resource: "video", suffix: "video/:id", path: object({ id: string }), query: empty, response: { video: ignored }, description: "Read one public TikTok video belonging to the authorized account." }
+    ].map(({ resource, suffix, path, query, response, description }) => definition(`tiktok.${resource}.read`, "GET", `tiktok/${suffix}`,
+      description, { "200": json(object({ code: { const: 0 }, ...response })) },
+      input => readTiktokDisplayData({ resource, cursor: input?.query?.cursor, id: input?.path?.id, accessToken: tiktokAccessToken(), fetch: fetchImpl, signal: input?.signal }),
+      { path, query, effects: "Read public content from the authorized account through the official TikTok Display API." })),
     definition("collect.status.read", "GET", "collect/status",
       "Report whether a collection service is configured and reachable; performs one read-only status call.",
       { "200": json(object({ code: { const: 0 }, configured: bool, reachable: bool, platforms: { type: "array", items: object({ id: string, title: string, notes: string }) }, detail: string })) },

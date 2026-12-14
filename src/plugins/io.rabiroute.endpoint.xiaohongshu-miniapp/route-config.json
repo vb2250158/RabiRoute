@@ -1,0 +1,33 @@
+{
+  "endpointType": "xiaohongshu-miniapp",
+  "routeKeys": [
+    "xiaohongshuMiniappAppId",
+    "xiaohongshuMiniappWebhookPort",
+    "xiaohongshuMiniappWebhookPath"
+  ],
+  "runtimeFields": {
+    "xiaohongshuMiniappAppId": {
+      "paths": [
+        "xiaohongshuMiniappAppId"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "xiaohongshuMiniappWebhookPort": {
+      "paths": [
+        "xiaohongshuMiniappWebhookPort"
+      ],
+      "default": 0,
+      "format": "number"
+    },
+    "xiaohongshuMiniappWebhookPath": {
+      "paths": [
+        "xiaohongshuMiniappWebhookPath"
+      ],
+      "default": "/xiaohongshu-miniapp",
+      "trim": true,
+      "emptyDefault": true
+    }
+  }
+}

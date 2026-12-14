@@ -1,0 +1,10 @@
+{
+  "exports": [
+    {"source": "src/plugins/io.rabiroute.endpoint.facebook-messenger/src/egress.ts", "name": "facebookMessengerTextVariant"},
+    {"source": "src/plugins/io.rabiroute.endpoint.facebook-messenger/src/egress.ts", "name": "sendFacebookMessengerTextVariant"},
+    {"source": "src/plugins/io.rabiroute.endpoint.facebook-messenger/src/egress.ts", "name": "createFacebookMessengerAuthorizationOperations"}
+  ],
+  "ownedSources": ["src/plugins/io.rabiroute.endpoint.facebook-messenger/src/egress.ts"],
+  "packageId": "io.rabiroute.endpoint.facebook-messenger",
+  "ownedPrefixes": ["src/plugins/io.rabiroute.endpoint.facebook-messenger/"]
+}

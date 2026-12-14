@@ -1,0 +1,6 @@
+{
+  "source": "src/plugins/io.rabiroute.endpoint.facebook-messenger/src/adapter.ts",
+  "factory": "createFacebookMessengerAdapter",
+  "packageId": "io.rabiroute.endpoint.facebook-messenger",
+  "ownedPrefixes": ["src/plugins/io.rabiroute.endpoint.facebook-messenger/"]
+}

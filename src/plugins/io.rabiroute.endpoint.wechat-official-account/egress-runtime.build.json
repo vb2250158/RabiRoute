@@ -1,0 +1,19 @@
+{
+  "exports": [
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.wechat-official-account/src/egress.ts",
+      "name": "createWechatOfficialAccountEgress"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.wechat-official-account/src/egress.ts",
+      "name": "wechatOfficialAccountTextVariant"
+    }
+  ],
+  "ownedSources": [
+    "src/plugins/io.rabiroute.endpoint.wechat-official-account/src/egress.ts"
+  ],
+  "packageId": "io.rabiroute.endpoint.wechat-official-account",
+  "ownedPrefixes": [
+    "src/plugins/io.rabiroute.endpoint.wechat-official-account/"
+  ]
+}

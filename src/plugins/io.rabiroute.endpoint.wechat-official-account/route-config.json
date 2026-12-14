@@ -1,0 +1,33 @@
+{
+  "endpointType": "wechat-official-account",
+  "routeKeys": [
+    "wechatOfficialAccountAppId",
+    "wechatOfficialAccountWebhookPort",
+    "wechatOfficialAccountWebhookPath"
+  ],
+  "runtimeFields": {
+    "wechatOfficialAccountAppId": {
+      "paths": [
+        "wechatOfficialAccountAppId"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "wechatOfficialAccountWebhookPort": {
+      "paths": [
+        "wechatOfficialAccountWebhookPort"
+      ],
+      "default": 0,
+      "format": "number"
+    },
+    "wechatOfficialAccountWebhookPath": {
+      "paths": [
+        "wechatOfficialAccountWebhookPath"
+      ],
+      "default": "/wechat-official-account",
+      "trim": true,
+      "emptyDefault": true
+    }
+  }
+}

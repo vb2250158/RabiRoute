@@ -1,0 +1,6 @@
+{
+  "source": "src/plugins/io.rabiroute.endpoint.tiktok-business/src/adapter.ts",
+  "factory": "createTikTokBusinessAdapter",
+  "packageId": "io.rabiroute.endpoint.tiktok-business",
+  "ownedPrefixes": ["src/plugins/io.rabiroute.endpoint.tiktok-business/"]
+}
