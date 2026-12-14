@@ -55,3 +55,22 @@ test("a post that reaches the release path is never reported as a clean failure"
   assert.equal(result.uncertain, true, "an exception mid-flow leaves the outcome unknown");
   assert.equal(released, 1, "the browser must be released even on failure");
 });
+
+test("the saved cookie is injected on the page session, not the browser connection", async () => {
+  const calls = [];
+  const publish = createXPublisher({
+    host: {
+      start: async () => ({
+        id: "s",
+        cdp: { send: async (method, params) => { calls.push({ where: "session", method, params }); return { result: { value: false } }; } },
+        connection: { send: async (method) => { calls.push({ where: "browser", method }); throw new Error("browser-level Network command"); } }
+      }),
+      release: async () => undefined
+    }
+  });
+  await publish({ text: "hello" }, { auth_token: "example-auth-token", ct0: "example-csrf" });
+  const setCookie = calls.filter(c => c.method === "Network.setCookie");
+  assert.equal(setCookie.length, 2, "both the auth token and its CSRF token are set");
+  assert.deepEqual(setCookie.map(c => c.where), ["session", "session"]);
+  assert.equal(calls.some(c => c.where === "browser" && c.method === "Network.setCookie"), false);
+});

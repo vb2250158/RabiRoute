@@ -195,7 +195,8 @@ export function createBrowserLoginHost(options = {}) {
 
 /** Read the cookies a page currently holds for one origin, via CDP. */
 export async function readCookies(session, domainPattern) {
-  const result = await session.connection.send("Network.getAllCookies");
+  // `Network.*` belongs to the target session; the browser connection has no such command.
+  const result = await session.cdp.send("Network.getAllCookies");
   const cookies = Array.isArray(result?.cookies) ? result.cookies : [];
   return cookies.filter(cookie => cookie.domain.includes(domainPattern));
 }

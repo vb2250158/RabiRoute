@@ -7,6 +7,8 @@ function signedInHost(cookies) {
   const cdp = {
     async send(method, params) {
       if (method === "Page.navigate") return {};
+      // `Network.getAllCookies` is a page command, so it arrives on the session, not the connection.
+      if (method === "Network.getAllCookies") return { cookies };
       if (method === "Runtime.evaluate") {
         const expression = String(params?.expression ?? "");
         // `goto` waits for a non-empty body text; the login probe asks for the session cookie.
@@ -18,10 +20,7 @@ function signedInHost(cookies) {
     }
   };
   const connection = {
-    async send(method) {
-      if (method === "Network.getAllCookies") return { cookies };
-      return {};
-    }
+    async send() { return {}; }
   };
   return {
     start: async (id) => ({ id, connection, cdp }),

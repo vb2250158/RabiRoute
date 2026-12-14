@@ -51,7 +51,8 @@ export function createLoginBroker(options = {}) {
   }
 
   async function cookiesFor(session, recipe) {
-    const result = await session.connection.send("Network.getAllCookies");
+    // `Network.*` is a page command: ask the attached target session, not the browser connection.
+    const result = await session.cdp.send("Network.getAllCookies");
     const all = Array.isArray(result?.cookies) ? result.cookies : [];
     const selected = all.filter(cookie => cookie.domain.replace(/^\./, "").endsWith(recipe.cookieDomain));
     const map = {};

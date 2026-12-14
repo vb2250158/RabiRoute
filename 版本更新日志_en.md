@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.238 - 2026-12-14
 
+- Fixed browser sign-in failing to read cookies in real Chrome: the cookie read and write commands only exist on the page session, but were being sent to the browser connection, so success detection never saw a login and X posting could not inject its session. Now called on the page session, and just verified to write and read back a cookie. `io.rabiroute.manager.login-browser` 0.1.3
+
 - Browser sign-in is now both steadier and quieter: the credential is saved the moment login succeeds instead of waiting for someone to poll, and state/subscription responses no longer return cookies — only state and hints. `io.rabiroute.manager.login-browser` 0.1.2
 
 - One Bilibili scan now feeds the duplicate check and submission too: after a QR scan or a manual authorization, the same session is mirrored into the credential file those read, so no second copy has to be saved by hand and the two halves cannot drift apart. `io.rabiroute.endpoint.bilibili` 0.1.4

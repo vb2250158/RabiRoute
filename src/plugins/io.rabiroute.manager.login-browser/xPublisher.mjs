@@ -91,13 +91,14 @@ export function createXPublisher(options = {}) {
     try {
       session = await host.start(id, { url: "https://x.com/compose/post", headless: false });
       const cdp = session.cdp;
-      // The saved session cookie is the only credential this needs; drop it in before navigating.
-      await session.connection.send("Network.setCookie", {
+      // Cookies are a page-level Network command: it must go through the target session, not the
+      // browser-level connection (the latter answers "'Network.setCookie' wasn't found").
+      await cdp.send("Network.setCookie", {
         name: "auth_token", value: String(savedCookie.auth_token), domain: ".x.com",
         path: "/", secure: true, httpOnly: true
       });
       if (savedCookie.ct0) {
-        await session.connection.send("Network.setCookie", {
+        await cdp.send("Network.setCookie", {
           name: "ct0", value: String(savedCookie.ct0), domain: ".x.com", path: "/", secure: true
         });
       }
