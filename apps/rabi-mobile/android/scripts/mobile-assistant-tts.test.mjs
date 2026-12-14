@@ -9,7 +9,7 @@ const markup = await readFile(new URL('index.html', assets), 'utf8');
 // Execute the actual WebView entry point with the Android bridge and browser audio replaced.
 const app = new vm.Script(entry.replace(/^import\s.*;\r?\n/gm, '') + '\nglobalThis.testVoice = { tts, appendSpeechText };');
 
-async function open(state, selectedModels = {}, initiallyEnabled = true) {
+async function open(state, selectedModels = {}, initiallyEnabled = true, bridge = {}) {
   const requests = [];
   const playerEvents = [];
   const capturePolicies = [];
@@ -28,6 +28,8 @@ async function open(state, selectedModels = {}, initiallyEnabled = true) {
   let capture;
   const context = {
     window,
+    clearTimeout() {},
+    setTimeout(callback, delay) { if (bridge.timer) bridge.timer(callback, delay); return 1; },
     setInterval: () => 1,
     clearInterval() {},
     document: { querySelectorAll: () => Object.values(nodes), createElement: () => ({}) },
@@ -63,7 +65,16 @@ async function open(state, selectedModels = {}, initiallyEnabled = true) {
       microphoneAvailable: () => true,
       setVoiceEnabled() {},
       selectedModel: kind => selectedModels[kind] ? JSON.stringify(selectedModels[kind]) : '',
+      cachedAssistantState: () => bridge.cached && JSON.stringify(bridge.cached),
+      backgroundTranscriptionPhase: () => bridge.phase || 'ready',
       send(id, operation, body) {
+        if (operation === 'state') {
+          bridge.onRead?.(nodes);
+          if (bridge.failure) {
+            queueMicrotask(() => window.mobileReply(id, false, bridge.failure));
+            return;
+          }
+        }
         requests.push({ operation, body: JSON.parse(body) });
         const payload = operation === 'state' ? JSON.stringify(state)
           : operation === 'messages' ? JSON.stringify({ sessionId: state.sessionId, messages: [] })
@@ -221,4 +232,29 @@ test('a boundary at the previously observed text flushes that tail only once', a
   appendSpeechText(turn, opening, [opening.length]);
   appendSpeechText(turn, opening + '查到了。', [opening.length]);
   assert.deepEqual(spoken, [opening, 'segment-end', '查到了。']);
+});
+
+test('a returning assistant paints the resident state before reading the network', async () => {
+  let initial;
+  const fixture = await open(custom, {}, true, {
+    cached: {state:custom}, phase:'service',
+    onRead: nodes => { initial = [nodes.status.hidden, nodes.source.textContent, nodes.background.textContent]; },
+  });
+  assert.deepEqual(initial, [true, '测试角色', 'ASR 服务异常，自动重试中']);
+  assert.equal(fixture.requests[0].body.force, false);
+});
+
+test('first load distinguishes missing setup from an unavailable service and recovers without a tap', async () => {
+  let reconnect;
+  const bridge = {phase:'unconfigured', failure:'MOBILE_COMPUTER_UNAVAILABLE',
+    timer: (fn, delay) => { if (delay === 2000) reconnect = fn; }};
+  const fixture = await open(custom, {}, true, bridge);
+  assert.equal(fixture.nodes.background.textContent, '未配置 ASR');
+  assert.match(fixture.nodes.status.textContent, /离线/);
+  bridge.failure = null;
+  reconnect();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(fixture.nodes.status.hidden, true);
+  assert.equal(fixture.nodes.source.textContent, '测试角色');
+  assert.deepEqual(fixture.requests.map(req => req.operation), ['state','messages']);
 });

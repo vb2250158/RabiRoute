@@ -119,7 +119,10 @@ class RabiSpeechTunnel @JvmOverloads constructor(private val context: Context, p
         requestHttp(method,path,JSONObject().put("content-type",contentType),body,timeouts.get("android.tunnel.request",timeoutMs))
 
     /** Generic service HTTP; connect fallback never retries a dispatched request. */
-    @Synchronized fun requestHttp(method: String,path: String,headers: JSONObject,body: ByteArray,timeoutMs: Long=timeouts.get("android.tunnel.request",190_000)): Response {
+    @Synchronized fun requestHttp(method: String,path: String,headers: JSONObject,body: ByteArray,timeoutMs: Long=timeouts.get("android.tunnel.request",190_000)): Response =
+        requestStream(method, path, headers, body.inputStream(), timeoutMs)
+
+    @Synchronized internal fun requestStream(method: String, path: String, headers: JSONObject, body: java.io.InputStream, timeoutMs: Long): Response {
         require(method.matches(Regex("[A-Z]{1,20}")) && method != "CONNECT" && method != "TRACE")
         require(path.startsWith("/") && !path.startsWith("//") && !path.contains('\\') && !path.contains('\r') && !path.contains('\n'))
         connect()
@@ -146,13 +149,21 @@ class RabiSpeechTunnel @JvmOverloads constructor(private val context: Context, p
         }
         try {
             send(JSONObject().put("type","open").put("id",id).put("request",JSONObject().put("service",service).put("method",method).put("path",path).put("headers",headers)))
-            var offset=0
-            while(offset<body.size) {
-                while(credit==0) pump()
-                val size=minOf(12000,credit,body.size-offset); credit-=size
-                send(JSONObject().put("type","data").put("id",id).put("data",TunnelCrypto.b64(body.copyOfRange(offset,offset+size)))); offset+=size
+            val buffer = ByteArray(12000)
+            while (!ended) {
+                val count = body.read(buffer)
+                if (count < 0) break
+                var offset = 0
+                while (offset < count && !ended) {
+                    while (credit == 0 && !ended) pump()
+                    if (ended) break
+                    val size = minOf(credit, count - offset)
+                    credit -= size
+                    send(JSONObject().put("type","data").put("id",id).put("data",TunnelCrypto.b64(buffer.copyOfRange(offset,offset + size))))
+                    offset += size
+                }
             }
-            send(JSONObject().put("type","end").put("id",id))
+            if (!ended) send(JSONObject().put("type","end").put("id",id))
             while(!ended) pump()
             delegation?.assertLease(delegatedEpoch);check(status in 100..599); return Response(status,output.toByteArray(),responseHeaders)
         } catch(error: Throwable) { close(); throw error }

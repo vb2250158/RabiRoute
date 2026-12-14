@@ -15,7 +15,7 @@ class RabiManagerHttpTransport @JvmOverloads constructor(context: Context,privat
     private val application = context.applicationContext
     private val tunnels = ConcurrentHashMap<String,RabiSpeechTunnel>()
     private val bufferedRelay = RabiBufferedManagerTransport()
-    private val bufferedTargets = ConcurrentHashMap.newKeySet<String>()
+    private val bufferedTargets = ConcurrentHashMap<String,Long>()
     private val timeoutCache = application.getSharedPreferences("manager-timeout-cache", Context.MODE_PRIVATE)
     private val timeouts = ConcurrentHashMap<String, RabiTimeoutSettings>()
     @Volatile private var closed = false
@@ -23,11 +23,23 @@ class RabiManagerHttpTransport @JvmOverloads constructor(context: Context,privat
         val target = com.rabi.link.recording.TargetWorkerIdentity.load(application,relayBaseUrl,token)
         return ScopedManagerTimeouts(application,com.rabi.link.RabiLinkRelayConfig(relayBaseUrl,token,true),target).get(key,fallback)
     }
-    override fun request(relayBaseUrl: String,token: String,target: RabiLinkPc,method: String,path: String,headers: Map<String,String>,body: ByteArray): RabiLinkManagerHttpResponse {
+    override fun request(relayBaseUrl: String,token: String,target: RabiLinkPc,method: String,path: String,headers: Map<String,String>,body: ByteArray): RabiLinkManagerHttpResponse =
+        exchange(relayBaseUrl, token, target, method, path, headers, body)
+
+    fun transcribe(relayBaseUrl: String, token: String, target: RabiLinkPc, contentType: String,
+                   audio: java.io.InputStream, length: Long): RabiLinkManagerHttpResponse {
+        check(delegatedFactory == null)
+        return exchange(relayBaseUrl, token, target, "POST", "/api/speech/asr?computeDeviceId=",
+            mapOf("content-type" to contentType), ByteArray(0), audio, length)
+    }
+
+    private fun exchange(relayBaseUrl: String, token: String, target: RabiLinkPc, method: String, path: String,
+                         headers: Map<String,String>, body: ByteArray, audio: java.io.InputStream? = null,
+                         length: Long = 0L): RabiLinkManagerHttpResponse {
         check(!closed)
         val scope = AsrDirectory.accountIdentity(relayBaseUrl,token) + ':' + target.id
         val connection = "$scope:${target.guid}"
-        val candidate = if (connection in bufferedTargets) null else tunnels.computeIfAbsent(connection) {
+        val candidate = if ((bufferedTargets[connection] ?: 0L) > android.os.SystemClock.elapsedRealtime()) null else tunnels.computeIfAbsent(connection) {
             RabiSpeechTunnel(application, RabiLinkRelayConfig(relayBaseUrl,token,true), target, "manager", delegatedFactory?.invoke(target))
         }
         // Select the transport before sending either the lifecycle check or the business request.
@@ -36,6 +48,7 @@ class RabiManagerHttpTransport @JvmOverloads constructor(context: Context,privat
         } catch (error: Throwable) {
             if (candidate != null && tunnels.remove(connection, candidate)) candidate.close()
             if (closed || delegatedFactory != null || error !is RabiSpeechTunnel.PeerDescriptionRejected) throw error
+            bufferedTargets[connection] = android.os.SystemClock.elapsedRealtime() + 60_000
             null
         }
         val settings = timeouts.computeIfAbsent(scope) {
@@ -46,11 +59,15 @@ class RabiManagerHttpTransport @JvmOverloads constructor(context: Context,privat
             fun send(verb: String, resource: String, fields: Map<String, String>, payload: ByteArray,
                      timeout: Long, operationId: String? = null): RabiLinkManagerHttpResponse {
                 check(!closed)
+                val upload = audio?.takeIf { verb == "POST" && resource == path }
                 if (tunnel == null) {
+                    if (upload != null) return bufferedRelay.transcribe(relayBaseUrl, token, target,
+                        fields.getValue("content-type"), upload, length, timeout.toInt())
                     return bufferedRelay.request(relayBaseUrl, token, target, verb, resource,
                         fields, payload, operationId, timeout.toInt())
                 }
-                val response = tunnel.requestHttp(verb, resource, JSONObject(fields), payload, timeout)
+                val response = if (upload != null) tunnel.requestStream(verb, resource, JSONObject(fields), upload, timeout)
+                    else tunnel.requestHttp(verb, resource, JSONObject(fields), payload, timeout)
                 val resultHeaders = response.headers.keys().asSequence().associateWith { response.headers.get(it).toString() }
                 return RabiLinkManagerHttpResponse(response.status, resultHeaders, response.body, tunnel.transport,
                     setOf("buffered-http","lan","p2p","relay"))
@@ -70,7 +87,7 @@ class RabiManagerHttpTransport @JvmOverloads constructor(context: Context,privat
             }
             val inputHeaders = headers.toMutableMap()
             val before = if(mutation) meta() else null
-            if (!mutation && (!timeoutCache.contains(scope) || (tunnel == null && connection !in bufferedTargets))) meta()
+            if (!mutation && (!timeoutCache.contains(scope) || (tunnel == null && !bufferedTargets.containsKey(connection)))) meta()
             val operationId = if (mutation && tunnel == null) {
                 inputHeaders.entries.firstOrNull { it.key.equals("idempotency-key", ignoreCase = true) }?.value ?: UUID.randomUUID().toString()
             } else null
@@ -83,12 +100,15 @@ class RabiManagerHttpTransport @JvmOverloads constructor(context: Context,privat
                 inputHeaders["x-rabiroute-expected-application-generation-id"] = before.getString("applicationGenerationId")
                 inputHeaders["x-rabiroute-expected-manager-instance-id"] = before.getString("managerInstanceId")
             }
-            val response = send(method, path, inputHeaders, body, (timeouts[scope] ?: settings).get("android.manager.request",45000), operationId)
+            val budget = timeouts[scope] ?: settings
+            val timeout = if (method == "POST" && path.substringBefore('?') == "/api/speech/asr")
+                budget.get("android.tunnel.request", 190000) else budget.get("android.manager.request",45000)
+            val response = send(method, path, inputHeaders, body, timeout, operationId)
             if(before != null) {
                 val after = meta()
                 check(after.optString("applicationGenerationId") == before.getString("applicationGenerationId") && after.optString("managerInstanceId") == before.getString("managerInstanceId")) { "Write identity is unconfirmed; reconcile the original request" }
             }
-            if (tunnel == null && !closed) bufferedTargets.add(connection)
+            if (tunnel != null) bufferedTargets.remove(connection)
             return response
         } catch(error: Throwable) {
             if (tunnel != null && tunnels.remove(connection, tunnel)) tunnel.close()

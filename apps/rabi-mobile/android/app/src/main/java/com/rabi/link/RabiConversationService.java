@@ -930,6 +930,8 @@ public final class RabiConversationService extends Service {
             pendingStarts.add(() -> onStartCommand(deferred, flags, startId));
             if (!initializing) {
                 initializing = true;
+                // The assistant can reconnect while the durable recording spool is recovering.
+                ensureResidentAssistant(AllDayRecordingSettings.load(this));
                 initializationExecutor.execute(() -> {
                     try {
                         initializeBackend();
@@ -1197,6 +1199,22 @@ public final class RabiConversationService extends Service {
         locationController.start();
     }
 
+    private com.rabi.link.assistant.ResidentAssistant residentAssistant;
+
+    private void ensureResidentAssistant(AllDayRecordingSettings settings) {
+        if (!settings.running || !settings.isAssistantAudioTranscription() || voiceCall != null) {
+            stopResidentAssistant();
+        } else if (residentAssistant == null) {
+            residentAssistant = new com.rabi.link.assistant.ResidentAssistant(this);
+            residentAssistant.start();
+        }
+    }
+
+    private void stopResidentAssistant() {
+        if (residentAssistant != null) residentAssistant.close();
+        residentAssistant = null;
+    }
+
     private void applyRecording() {
         if (captureTransition) { afterCaptureStopped = this::applyRecording; setCaptureStatus("正在保存上一段，完成后应用新模式"); return; }
         AllDayRecordingSettings s = recordingSettings();
@@ -1211,6 +1229,7 @@ public final class RabiConversationService extends Service {
         captureSaveFailed = false;
         final long generation = ++captureGeneration;
         configureBackend();
+        ensureResidentAssistant(s);
         backend.setProcessingEnabled(s.uploadEnabled);
         backend.start();
         applyLocation();
@@ -1372,6 +1391,7 @@ public final class RabiConversationService extends Service {
 
     private Runnable afterCaptureStopped;
     private void pauseRecordingInternal(Runnable after) {
+        stopResidentAssistant();
         if (locationController != null) locationController.stop();
         // Keep acquired foreground eligibility across a user-requested mode transition.
         if (after == null) locationForegroundActive = false;
@@ -1958,6 +1978,7 @@ public final class RabiConversationService extends Service {
     private void shutdown(boolean explicitStop) {
         if (shutdownComplete) return;
         shutdownComplete = true;
+        stopResidentAssistant();
         RabiVoiceCallSession call = voiceCall;
         if (call != null) { endCallPlayback(call); voiceCall = null; voiceCallRelay = null; callStatus("ended", "服务已退出，通话已结束；回复仍可保留"); }
         pendingStarts.clear();

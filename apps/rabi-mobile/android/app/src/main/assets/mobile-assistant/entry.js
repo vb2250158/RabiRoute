@@ -98,7 +98,7 @@ window.mobileReply = (id, success, body) => {
 };
 
 const localAsrRefresh = createLocalAsrAvailabilityRefresh({
-  read: signal => request('state', {}, signal),
+  read: signal => request('state', {force:true}, signal),
   onAvailable(sessionId, audio) {
     if (!visible || !enabled || sessionId !== connection || !profile?.mobileAudio) return;
     const { passiveAsrStatus, ...current } = profile.mobileAudio;
@@ -371,19 +371,31 @@ function renderControls() {
 }
 
 const backgroundLabels = {
-  starting: '正在准备转写',
-  active: '转写中',
-  paused: '等待收音',
-  error: '转写暂不可用',
+  starting: ['首次检查转写服务'],
+  ready: ['转写已就绪'],
+  active: ['转写中'],
+  processing: ['正在识别录音'],
+  paused: ['等待收音'],
+  unconfigured: ['未配置 ASR', '请在设置中选择提供语音识别的电脑。'],
+  offline: ['ASR 电脑离线', '录音已保留，电脑上线后自动继续。'],
+  network: ['网络已断开', '联网后自动继续转写。'],
+  handshake: ['ASR 安全连接失败，自动重试中', '录音已保留，请检查网络或中转服务。'],
+  directory: ['无法获取 ASR 电脑', '正在重新获取可用电脑，录音已保留。'],
+  reconnecting: ['ASR 连接中断，自动重试中', '重新连接后会继续处理已保存的录音。'],
+  service: ['ASR 服务异常，自动重试中', '电脑未能完成转写，录音已保留。'],
+  missing: ['所选 ASR 模型不存在', '请在原电脑恢复模型，或在设置中重新选择。'],
+  unavailable: ['ASR 模型不可用', '请检查电脑上的语音模型是否已安装并启用。'],
+  modelError: ['ASR 请求被拒绝', '请检查所选模型及电脑上的识别设置。'],
+  denied: ['ASR 未获授权', '请检查电脑是否允许共享该识别模型。'],
 };
 function refreshBackground() {
   if (!visible || !enabled) return;
   const phase = native.backgroundTranscriptionPhase?.() ?? 'starting';
-  const status = backgroundLabels[phase] ?? backgroundLabels.starting;
+  const [status, detail] = backgroundLabels[phase] ?? backgroundLabels.reconnecting;
   if (ui.background.textContent !== status) ui.background.textContent = status;
   ui.backgroundDock.dataset.phase = phase;
-  ui.backgroundIssue.hidden = phase === 'active' || phase === 'starting';
-  const issue = phase === 'error' ? '请在后台转写设置中检查 ASR 电脑。' : transcriptionStatus;
+  const issue = phase === 'paused' ? transcriptionStatus : detail || '';
+  ui.backgroundIssue.hidden = !issue;
   if (ui.backgroundIssue.textContent !== issue) ui.backgroundIssue.textContent = issue;
   if (ui.backgroundDock.open) native.readBackgroundTranscripts?.();
 }
@@ -671,24 +683,48 @@ async function loadEarlierMessages() {
   }
 }
 
-async function refresh() {
+let reconnectTimer;
+let retryDelay = 2000;
+function applyAssistantState(state) {
+  const changedSession = connection !== state.sessionId;
+  connection = state.sessionId;
+  connected = Boolean(connection);
+  capabilities = state.capabilities ?? {};
+  conversationBusy = state.context?.busy === true;
+  personaState = state.hostSettings ? {id:state.hostSettings.personaId,label:state.hostSettings.personaLabel,
+    roles:Array.isArray(state.hostSettings.personas)?state.hostSettings.personas:[]} : undefined;
+  renderPersonaOptions();
+  profile = mobileVoiceProfile(state);
+  ui.source.textContent = profile?.personaLabel || '';
+  ui.source.hidden = !ui.source.textContent;
+  return changedSession;
+}
+
+function restoreAssistant() {
+  const cached = native.cachedAssistantState?.();
+  if (!cached) return;
+  const { state, error } = JSON.parse(cached);
+  applyAssistantState(state);
+  ui.status.hidden = true;
+  if (error) {
+    connected = false;
+    profile = null;
+    phase(error === 'MOBILE_COMPUTER_UNAVAILABLE' ? '助手电脑离线，自动重试中' : '助手连接中断，自动重试中');
+  }
+}
+
+async function refresh(force = true) {
+  if (reconnectTimer) clearTimeout(reconnectTimer);
   const serial = ++refreshSerial;
   localAsrRefresh.stop();
   ui.refresh.disabled = true;
-  ui.issue.hidden = true;
-  phase('正在连接电脑');
+  if (!connection && retryDelay === 2000) phase('首次连接助手电脑');
   try {
-    const state = await request('state');
+    const state = await request('state', {force});
     if (serial !== refreshSerial || !visible) return;
-    const changedSession = connection !== state.sessionId;
-    connection = state.sessionId;
-    connected = Boolean(connection);
-    capabilities = state.capabilities ?? {};
-    conversationBusy = state.context?.busy === true;
-    personaState = state.hostSettings ? {id:state.hostSettings.personaId,label:state.hostSettings.personaLabel,
-      roles:Array.isArray(state.hostSettings.personas)?state.hostSettings.personas:[]} : undefined;
-    renderPersonaOptions();
-    profile = mobileVoiceProfile(state);
+    ui.issue.hidden = true;
+    retryDelay = 2000;
+    const changedSession = applyAssistantState(state);
     if (changedSession) {
       if (capturing) stopVoice();
       if (ui.canvasZoom.open) ui.canvasZoom.close();
@@ -700,8 +736,7 @@ async function refresh() {
       renderMessages({ messages: [], canvas: null });
     }
     syncLocalAsrRefresh();
-    ui.source.textContent = profile?.personaLabel || '';
-    ui.source.hidden = !ui.source.textContent;
+    renderControls();
     if (!profile) {
       ui.issue.textContent = state.settings?.voiceEnabled === false && !state.capabilities?.mobileIndependentVoice ? label.ASSISTANT_VOICE_DISABLED
         : state.capabilities?.mobileVoiceSubmit !== true ? '请更新所选电脑的语音助手插件。'
@@ -730,8 +765,14 @@ async function refresh() {
     connected = false;
     localAsrRefresh.stop();
     if (capturing) stopVoice();
-    phase('未连接');
-    report(error);
+    if (recoverableMessageRead(error.message)) {
+      phase(error.message === 'MOBILE_COMPUTER_UNAVAILABLE' ? '助手电脑离线，自动重试中' : '助手连接中断，自动重试中');
+      reconnectTimer = setTimeout(() => { if (visible) void refresh(false); }, retryDelay);
+      retryDelay = Math.min(30000, retryDelay * 2);
+    } else {
+      phase('助手未连接');
+      report(error);
+    }
   } finally {
     if (serial === refreshSerial) { ui.refresh.disabled = false; renderControls(); }
   }
@@ -1117,6 +1158,7 @@ ui.back.addEventListener('click', () => { localAsrRefresh.stop(); stopVoice(); n
 ui.canvasZoomClose.addEventListener('click', () => ui.canvasZoom.close());
 window.mobileHidden = () => {
   visible = false;
+  clearTimeout(reconnectTimer);
   syncBackground();
   if (sharedConversationPoll) clearTimeout(sharedConversationPoll);
   sharedConversationPoll = undefined;
@@ -1130,9 +1172,10 @@ window.mobileVisible = () => {
   visible = true;
   renderControls();
   syncBackground();
-  void refresh().then(readOutstandingTurns);
+  void refresh(false).then(readOutstandingTurns);
 };
-window.addEventListener('pagehide', () => { clearInterval(backgroundTimer); localAsrRefresh.stop(); voice.dispose(); runtime.dispose(); });
+window.addEventListener('pagehide', () => { clearTimeout(reconnectTimer); clearInterval(backgroundTimer); localAsrRefresh.stop(); voice.dispose(); runtime.dispose(); });
+restoreAssistant();
 renderControls();
 syncBackground();
-void refresh();
+void refresh(false);

@@ -496,6 +496,13 @@ public final class RabiGlassPcBackend {
     public void start() {
         if (running) return;
         running = true;
+        audioStreamExecutor.scheduleWithFixedDelay(() -> {
+            try {
+                if (!running || !processingEnabled || !networkWakeGate.isAvailable()) return;
+                com.rabi.link.recording.AllDayRecordingSettings s = com.rabi.link.recording.AllDayRecordingSettings.load(context);
+                if (s.running && s.isAssistantAudioTranscription()) eventAsr.keepAlive();
+            } catch (Exception ignored) { /* Transient failures are retried on the next tick. */ }
+        }, 0, 25, TimeUnit.SECONDS);
         requestDrain(0);
         requestAudioStreamDrain();
         ensureEventLoop();
@@ -575,6 +582,7 @@ public final class RabiGlassPcBackend {
 
     public void onNetworkUnavailable() {
         networkWakeGate.setAvailable(false);
+        eventAsr.offline();
         audioStreamRecoveryGeneration.incrementAndGet();
         cancelAudioStreamKeepalive();
         HttpURLConnection current = eventConnection;

@@ -21,7 +21,7 @@
     <p id="aliases" hidden></p>
     <details id="modelSettings">
       <summary>实时语音模型</summary>
-      <label class="voice-mode">功能<select id="modelKind"><option value="asr">实时识别</option><option value="tts">实时播报</option></select></label>
+      <label class="voice-mode">功能<select id="modelKind"><option value="asr">语音识别（含后台转写）</option><option value="tts">实时播报</option></select></label>
       <label class="voice-mode">机器<select id="modelMachine"></select></label>
       <label class="voice-mode">模型<select id="modelChoice"></select></label>
       <button id="applyModel" disabled>使用所选模型</button>
@@ -40,7 +40,7 @@
   <details id="backgroundDock" hidden>
     <summary>
       <svg viewBox="0 0 24 24" class="writing-icon" aria-hidden="true"><path d="M4 5h9a2 2 0 0 1 2 2v13H6a2 2 0 0 1-2-2zm3 1v13m2-9h3m-3 4h3"/><path class="writing-pen" d="m16 13 4-5 2 2-4 5-3 1z"/></svg>
-      <span id="background" role="status">正在准备转写</span>
+      <span id="background" role="status"></span>
       <svg viewBox="0 0 16 16" class="transcript-arrow" aria-hidden="true"><path d="m4 10 4-4 4 4"/></svg>
     </summary>
     <section class="background-sheet" aria-label="最近后台转写">
@@ -50,7 +50,7 @@
       <p id="backgroundIssue" hidden></p>
     </section>
   </details>
-  <p id="status" role="status">正在连接电脑</p>
+  <p id="status" role="status" hidden></p>
   <p id="transcript" aria-live="polite" hidden></p>
   <p id="tool" role="status" hidden></p>
   <p id="playing" role="status" hidden>正在播报 · 字幕跟随</p>

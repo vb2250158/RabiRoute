@@ -10,6 +10,8 @@ This is experimental. Local fixtures, builds, installed runtime, public deployme
 
 Android and PC use the generic encrypted Peer Tunnel in LAN → P2P → Relay order to reach the same target. Relay provides same-application discovery, connection signaling and forwarding; PC services own endpoints and state. Persona source, device profile owner and default message target may differ. Callers freeze the target for each operation.
 
+The encrypted tunnel has no cumulative byte limit or per-second transfer cutoff. Each direction pauses reads at 2 MiB of queued output and resumes at 512 KiB. Frame size, pairing and idle timeouts still apply. The legacy speech queue retains its request size limit.
+
 If the Relay event stream disconnects, Manager pauses new WebGUI and speech claims until Relay reconnects and sends `ready` again. Already-claimed requests retain their original IDs. A credential or device identity change retires the old connection before Manager subscribes with the new identity. Older Relay versions continue to use the existing event-stream endpoint and heartbeat.
 
 Hosts with account tunneling discover each other on the same server and account, then establish an encrypted session over LAN, WebRTC or Relay, in that order. SSE and WebSocket use the same tunnel. Relay checks each device credential, and the tunnel verifies each host's own key. Sign-out, credential rotation and loss of the event connection close affected tunnels. Older hosts retain their existing connection and can receive finite HTTP and speech requests from account hosts.

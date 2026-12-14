@@ -3,9 +3,12 @@ package com.rabi.link.modules.rokid;
 import android.content.Context;
 import com.rabi.link.RabiLinkRelayConfig;
 import com.rabi.link.RabiLinkRelaySettings;
-import com.rabi.link.transport.RabiSpeechTunnel;
+import com.rabi.link.transport.RabiManagerHttpTransport;
+import com.rabiroute.sdk.RabiLinkManagerHttpResponse;
 import com.rabiroute.sdk.RabiLinkPc;
-import com.rabiroute.sdk.RabiRouteSdk;
+import com.rabi.link.assistant.ResidentAssistant;
+import com.rabi.link.transport.AsrDirectory;
+import android.os.SystemClock;
 import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
@@ -15,14 +18,104 @@ import java.util.List;
 import java.util.UUID;
 
 /** Transcription-only events use ASR priority; Agent audio keeps its existing explicit message owner. */
-final class RabiEventAsrUploader implements AutoCloseable {
+public final class RabiEventAsrUploader implements AutoCloseable {
     private final Context context;
     private final java.util.function.Supplier<RabiLinkRelayConfig> relayConfiguration;
-    private RabiSpeechTunnel tunnel;
+    private RabiManagerHttpTransport tunnel;
     private String activeWorker = "", activeUrl = "", activeToken = "";
     RabiEventAsrUploader(Context context) { this(context, () -> RabiLinkRelaySettings.INSTANCE.load(context)); }
     RabiEventAsrUploader(Context context, java.util.function.Supplier<RabiLinkRelayConfig> relayConfiguration) {
         this.context = context.getApplicationContext(); this.relayConfiguration = relayConfiguration;
+    }
+
+    // All connection work runs on the backend's serial audio executor.
+    private static final class Snapshot {
+        final String scope, phase;
+        final long checkedAt = SystemClock.elapsedRealtime();
+        Snapshot(String scope, String phase) { this.scope = scope; this.phase = phase; }
+    }
+    private static volatile Snapshot snapshot;
+    private long lastUse;
+    private boolean pendingFailure;
+
+    private void publish(RabiLinkRelayConfig relay, String state) {
+        snapshot = new Snapshot(AsrDirectory.accountIdentity(relay.getBaseUrl(), relay.getToken()), state);
+    }
+    public static String status(RabiLinkRelayConfig relay) {
+        if (!relay.getConfigured()) return "unconfigured";
+        Snapshot current = snapshot;
+        if (current == null || !current.scope.equals(AsrDirectory.accountIdentity(relay.getBaseUrl(), relay.getToken()))) return "starting";
+        if (SystemClock.elapsedRealtime() - current.checkedAt > ("processing".equals(current.phase) ? 200000 : 75000)) return "reconnecting";
+        return current.phase;
+    }
+    void offline() { publish(relayConfiguration.get(), "network"); }
+    private List<RabiLinkPc> targets(RabiLinkRelayConfig relay, JSONObject choice) throws Exception {
+        if (!relay.getConfigured()) { publish(relay, "unconfigured"); return java.util.Collections.emptyList(); }
+        List<RabiLinkPc> workers;
+        try {
+            workers = AsrDirectory.INSTANCE.load(context, relay).getWorkers();
+        } catch (Exception error) {
+            publish(relay, "directory");
+            throw error;
+        }
+        List<RabiLinkPc> candidates = new java.util.ArrayList<>();
+        for (RabiLinkPc worker : workers) {
+            if (choice != null && !worker.getId().equals(choice.optString("machine"))) continue;
+            if (worker.getOnline()) candidates.add(worker);
+        }
+        if (choice != null && candidates.isEmpty()) {
+            // A stopped engine can disappear from the ASR directory. The saved selection still
+            // names exactly one authenticated PC. A real request may start its managed engine.
+            for (RabiLinkPc pc : new com.rabiroute.sdk.RabiRouteSdk().getMobileState(relay.getBaseUrl(), relay.getToken()).getWorkers()) {
+                if (pc.getOnline() && pc.getId().equals(choice.optString("machine"))) candidates.add(pc);
+            }
+        }
+        if (candidates.isEmpty()) {
+            boolean known = choice != null || context.getSharedPreferences("mobile_assistant", Context.MODE_PRIVATE)
+                .getBoolean("asrKnown:" + AsrDirectory.accountIdentity(relay.getBaseUrl(), relay.getToken()), false);
+            publish(relay, workers.isEmpty() && !known ? "unconfigured" : "offline");
+        } else {
+            context.getSharedPreferences("mobile_assistant", Context.MODE_PRIVATE).edit()
+                .putBoolean("asrKnown:" + AsrDirectory.accountIdentity(relay.getBaseUrl(), relay.getToken()), true).apply();
+        }
+        return candidates;
+    }
+    private void select(RabiLinkRelayConfig relay, RabiLinkPc worker) {
+        String identity = worker.getId() + ":" + worker.getGuid() + ":" + worker.getRawJson().optString("peerUrls");
+        if (tunnel != null && activeWorker.equals(identity) && activeUrl.equals(relay.getBaseUrl()) && activeToken.equals(relay.getToken())) return;
+        close();
+        tunnel = new RabiManagerHttpTransport(context);
+        activeWorker = identity; activeUrl = relay.getBaseUrl(); activeToken = relay.getToken();
+    }
+    void keepAlive() throws Exception {
+        if (tunnel != null && SystemClock.elapsedRealtime() - lastUse < 18000) return;
+        RabiLinkRelayConfig relay = relayConfiguration.get();
+        JSONObject choice = ResidentAssistant.asrChoice(context, relay);
+        List<RabiLinkPc> workers = targets(relay, choice);
+        if (workers.isEmpty()) { close(); return; }
+        for (RabiLinkPc worker : workers) {
+            try {
+                select(relay, worker);
+                RabiLinkManagerHttpResponse response = tunnel.request(activeUrl, activeToken, worker, "GET",
+                    "/api/speech/models?computeDeviceId=", java.util.Collections.emptyMap(), new byte[0]);
+                if (response.getStatusCode() != 200) {
+                    publish(relay, "service"); close(); continue;
+                }
+                org.json.JSONArray models = new JSONObject(new String(response.getBody(), StandardCharsets.UTF_8)).getJSONObject("data").getJSONArray("models");
+                boolean found = false;
+                for (int i = 0; i < models.length(); i++) {
+                    JSONObject item = models.getJSONObject(i);
+                    if (!"asr".equals(item.optString("capability")) || choice != null && !choice.optString("model").equals(item.optString("id"))) continue;
+                    found = true;
+                    if (item.optBoolean("available")) {
+                        lastUse = SystemClock.elapsedRealtime();
+                        if (!pendingFailure) publish(relay, "ready");
+                        return;
+                    }
+                }
+                publish(relay, !found && choice != null ? "missing" : "unavailable");
+            } catch (Exception failure) { publish(relay, "reconnecting"); close(); }
+        }
     }
 
     interface TranscriptListener { void finalTranscript(String captureId, String eventId, String text, long endedAt); }
@@ -42,51 +135,49 @@ final class RabiEventAsrUploader implements AutoCloseable {
             java.util.function.BooleanSupplier current, List<RabiDurableAudioSpool.Segment> event) throws Exception {
         JSONObject receipt = spool.eventReceipt(head.eventId);
         if (receipt == null) {
-            ByteArrayOutputStream pcm = new ByteArrayOutputStream();
-            for (RabiDurableAudioSpool.Segment part : event) {
-                // Fetch archived media before acquiring the microphone spool lock.
-                com.rabi.link.recording.RecordingResourceCache.resolve(part.pcmFile);
-                pcm.write(spool.readPcm(part));
-            }
-            byte[] audio = wav(pcm.toByteArray());
+            long pcmBytes = 0;
+            for (RabiDurableAudioSpool.Segment part : event) pcmBytes = Math.addExact(pcmBytes, part.bytes);
             RabiLinkRelayConfig relay = relayConfiguration.get();
-            if (!relay.getConfigured()) throw new IllegalStateException("RabiLink 尚未配置");
-            List<RabiLinkPc> workers = com.rabi.link.transport.AsrDirectory.INSTANCE.load(context, relay).getWorkers();
+            JSONObject choice = head.captureId.startsWith("call_") ? null : ResidentAssistant.asrChoice(context, relay);
+            List<RabiLinkPc> workers = targets(relay, choice);
             for (RabiLinkPc worker : workers) {
                 if (!current.getAsBoolean()) throw new IllegalStateException("ASR processing context changed");
-                if (!worker.getOnline()) continue;
                 try {
-                    if (tunnel == null || !activeWorker.equals(worker.getId()) || !activeUrl.equals(relay.getBaseUrl()) || !activeToken.equals(relay.getToken())) {
-                        close(); tunnel = new RabiSpeechTunnel(context, relay, worker);
-                        activeWorker = worker.getId(); activeUrl = relay.getBaseUrl(); activeToken = relay.getToken();
-                    }
-                    String boundary = "rabi-" + UUID.randomUUID();
-                    ByteArrayOutputStream body = new ByteArrayOutputStream();
-                    body.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"response_format\"\r\n\r\nverbose_json\r\n--" + boundary
-                        + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"event.wav\"\r\nContent-Type: audio/wav\r\n\r\n").getBytes(StandardCharsets.UTF_8));
-                    body.write(audio); body.write(("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
+                    select(relay, worker);
                     com.rabi.link.transport.AsrEventProgress.processing(head.eventId);
                     RabiRecordingEventSync.enqueue(context, new JSONObject().put("eventId",head.eventId).put("text","").put("transcriptionState","processing")
                         .put("timelineWorker",worker.getRawJson()).put("timelineScope",com.rabi.link.transport.AsrDirectory.accountIdentity(relay.getBaseUrl(),relay.getToken())), event);
-                    RabiSpeechTunnel.Response response = tunnel.request("POST", "/v1/audio/transcriptions", "multipart/form-data; boundary=" + boundary, body.toByteArray(), 190000L);
-                    if (response.getStatus() != 200) { close(); continue; }
-                    JSONObject result = new JSONObject(new String(response.getBody(), StandardCharsets.UTF_8));
-                    if (!(result.opt("text") instanceof String)) { close(); continue; }
+                    publish(relay, "processing");
+                    JSONObject result = transcribe(worker, choice, pcmBytes, event, spool, current);
+                    if (!(result.opt("text") instanceof String)) throw new IllegalStateException("Invalid ASR response");
                     if (!current.getAsBoolean()) throw new IllegalStateException("ASR processing context changed");
                     receipt = new JSONObject().put("eventId", head.eventId).put("captureId", head.captureId)
-                        .put("workerId", worker.getId()).put("transport", tunnel.getTransport()).put("text", result.getString("text"))
+                        .put("workerId", worker.getId()).put("transport", lastTransport).put("text", result.getString("text"))
                         .put("segments", result.optJSONArray("segments")).put("processedAt", System.currentTimeMillis())
                         .put("timelineWorker", worker.getRawJson()).put("timelineScope", com.rabi.link.transport.AsrDirectory.accountIdentity(relay.getBaseUrl(), relay.getToken()));
                     // Commit text before acknowledging any shard. A crash during ACK resumes from this receipt.
                     spool.saveEventReceipt(head.eventId, receipt);
+                    pendingFailure = false;
+                    lastUse = SystemClock.elapsedRealtime();
+                    publish(relay, "active");
                     break;
-                } catch (Exception error) { close(); }
+                } catch (Exception error) {
+                    receipt = null;
+                    pendingFailure = true;
+                    int http = error instanceof AsrFailure ? ((AsrFailure)error).code :
+                        error instanceof com.rabiroute.sdk.RabiHttpException ? ((com.rabiroute.sdk.RabiHttpException)error).getStatusCode() : 0;
+                    publish(relay, http == 403 || http == 401 ? "denied" : http == 404 || http == 422 || http == 400 ? "modelError"
+                        : http >= 500 ? "service" : error instanceof javax.net.ssl.SSLException ? "handshake" : "reconnecting");
+                    android.util.Log.w("RabiBackgroundAsr", "transcription HTTP " + http + " " + error.getClass().getSimpleName() +
+                        " at " + (error.getStackTrace().length == 0 ? "unknown" : error.getStackTrace()[0]));
+                    close();
+                }
                 finally {
                     if (receipt == null) RabiRecordingEventSync.enqueue(context, new JSONObject().put("eventId",head.eventId).put("text","").put("transcriptionState","pending")
                         .put("timelineWorker",worker.getRawJson()).put("timelineScope",com.rabi.link.transport.AsrDirectory.accountIdentity(relay.getBaseUrl(),relay.getToken())), event);
                 }
             }
-            if (receipt == null) throw new IllegalStateException("没有可用的 ASR 电脑，录音已保留，稍后重试");
+            if (receipt == null) throw new IllegalStateException("转写未完成，录音已保留，稍后重试");
         }
         RabiRecordingEventSync.enqueue(context, receipt, event);
         if (transcriptListener != null) {
@@ -103,11 +194,51 @@ final class RabiEventAsrUploader implements AutoCloseable {
         com.rabi.link.transport.AsrEventProgress.complete(head.eventId);
         return true;
     }
+    private static final class AsrFailure extends Exception {
+        final int code;
+        AsrFailure(int code) { this.code = code; }
+    }
+    private String lastTransport = "";
+
+    private JSONObject transcribe(RabiLinkPc worker, JSONObject choice, long pcmBytes,
+            List<RabiDurableAudioSpool.Segment> event, RabiDurableAudioSpool spool,
+            java.util.function.BooleanSupplier current) throws Exception {
+        String boundary = "rabi-" + UUID.randomUUID();
+        ByteArrayOutputStream body = new ByteArrayOutputStream();
+        if (choice != null) {
+            String model = choice.getString("model");
+            if (model.isEmpty() || model.length() > 200 || model.contains("\r") || model.contains("\n")) throw new IllegalArgumentException();
+            body.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n" + model + "\r\n").getBytes(StandardCharsets.UTF_8));
+        }
+        body.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"response_format\"\r\n\r\nverbose_json\r\n--" + boundary
+            + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"event.wav\"\r\nContent-Type: audio/wav\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+        body.write(wavHeader(pcmBytes));
+        byte[] trailer = ("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8);
+        RabiLinkManagerHttpResponse response;
+        try (AsrUpload upload = new AsrUpload(body.toByteArray(), event.size(), index -> {
+            if (!current.getAsBoolean()) throw new java.io.InterruptedIOException("ASR processing context changed");
+            RabiDurableAudioSpool.Segment part = event.get(index);
+            // Resolve archived media before taking the microphone spool lock.
+            com.rabi.link.recording.RecordingResourceCache.resolve(part.pcmFile);
+            return spool.readPcm(part);
+        }, trailer)) {
+            response = tunnel.transcribe(activeUrl, activeToken, worker, "multipart/form-data; boundary=" + boundary,
+                upload, body.size() + pcmBytes + trailer.length);
+        }
+        if (response.getStatusCode() != 200) throw new AsrFailure(response.getStatusCode());
+        lastTransport = response.getTransport();
+        return new JSONObject(new String(response.getBody(), StandardCharsets.UTF_8));
+    }
+
     static byte[] wav(byte[] pcm) {
-        ByteBuffer b = ByteBuffer.allocate(44 + pcm.length).order(ByteOrder.LITTLE_ENDIAN);
-        b.put("RIFF".getBytes(StandardCharsets.US_ASCII)).putInt(36 + pcm.length).put("WAVEfmt ".getBytes(StandardCharsets.US_ASCII))
+        return ByteBuffer.allocate(44 + pcm.length).put(wavHeader(pcm.length)).put(pcm).array();
+    }
+    static byte[] wavHeader(long length) {
+        if (length < 0 || length > 0xffffffffL - 36) throw new IllegalArgumentException("Invalid RIFF length");
+        ByteBuffer b = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN);
+        b.put("RIFF".getBytes(StandardCharsets.US_ASCII)).putInt((int)(36 + length)).put("WAVEfmt ".getBytes(StandardCharsets.US_ASCII))
             .putInt(16).putShort((short)1).putShort((short)1).putInt(16000).putInt(32000).putShort((short)2).putShort((short)16)
-            .put("data".getBytes(StandardCharsets.US_ASCII)).putInt(pcm.length).put(pcm);
+            .put("data".getBytes(StandardCharsets.US_ASCII)).putInt((int)length);
         return b.array();
     }
     @Override public void close() { if (tunnel != null) tunnel.close(); tunnel = null; activeWorker = ""; activeUrl = ""; activeToken = ""; }

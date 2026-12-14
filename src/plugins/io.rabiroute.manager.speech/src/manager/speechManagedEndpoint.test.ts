@@ -291,3 +291,16 @@ test("mobile local ASR proves exact owned worker and authenticated private route
     await new Promise<void>(resolve => endpoint.close(() => resolve()));
   }
 });
+
+test("speech demand restarts a stopped managed engine and coalesces concurrent callers", async () => {
+  const f = fixture();
+  assert.equal(f.counts().launches, 0);
+  await Promise.all([f.control.ensureReady(), f.control.ensureReady()]);
+  assert.equal(f.counts().launches, 1);
+  await f.control.releaseOwnedRuntime();
+  assert.throws(() => f.control.serviceUrl());
+  await f.control.ensureReady();
+  assert.equal(f.counts().launches, 2);
+  assert.equal(f.control.serviceUrl(), "http://127.0.0.1:31415");
+  await f.control.releaseOwnedRuntime();
+});

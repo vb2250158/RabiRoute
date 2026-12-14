@@ -37,7 +37,7 @@ class MobileAssistantActivity : Activity() {
     private val executor = Executors.newFixedThreadPool(3)
     private val account by lazy { RabiLinkRelaySettings.load(this) }
     private val computerId by lazy {
-        RabiLinkRelaySettings.computers(this).singleOrNull { RabiLinkRelaySettings.isActive(this, it) }?.workerId
+        ResidentAssistant.selectedComputer(this)
     }
     private val transports by lazy { List(3) { RabiManagerHttpTransport(this) } }
     private val recognitionExecutor = Executors.newSingleThreadExecutor()
@@ -198,6 +198,7 @@ class MobileAssistantActivity : Activity() {
     private fun targetComputer(): com.rabiroute.sdk.RabiLinkPc {
         check(account.configured && !computerId.isNullOrBlank()) { "MOBILE_COMPUTER_REQUIRED" }
         check(currentComputer()) { "MOBILE_COMPUTER_CHANGED" }
+        ResidentAssistant.current(account, computerId)?.worker?.let { return it }
         return RabiRouteSdk().getMobileState(account.baseUrl, account.token).workers
             .singleOrNull { it.id == computerId } ?: error("MOBILE_COMPUTER_UNAVAILABLE")
     }
@@ -294,6 +295,13 @@ class MobileAssistantActivity : Activity() {
             }).toString())
             return
         }
+        val resident = if (currentComputer()) ResidentAssistant.current(account, computerId) else null
+        if (operation == "state" && resident != null) {
+            val snapshot = resident.refresh(body.optBoolean("force"))
+            check(currentComputer()) { "MOBILE_COMPUTER_CHANGED" }
+            resolve(id, true, snapshot)
+            return
+        }
         val modelKind = when (operation) { "model-asr" -> "asr"; "model-tts" -> "tts"; else -> null }
         val choice = modelKind?.let { voiceModel(it) }
         if (modelKind != null && (choice == null || body.remove("machine") != choice.getString("machine") ||
@@ -383,7 +391,8 @@ class MobileAssistantActivity : Activity() {
         }
         val method = if (bytes.isEmpty()) "GET" else "POST"
         val headers = if (contentType.isEmpty()) emptyMap() else mapOf("content-type" to contentType)
-        val response = transports[lane].request(account.baseUrl, account.token, target, method, path, headers, bytes)
+        val transport = if (resident != null && lane == 0 && machine == null) resident.transport else transports[lane]
+        val response = transport.request(account.baseUrl, account.token, target, method, path, headers, bytes)
         if ((operation == "tts" || operation == "model-tts" || operation == "assistant-tts") && response.statusCode in 200..299) {
             val responseType = response.headers.entries.firstOrNull { it.key.equals("content-type", ignoreCase = true) }?.value.orEmpty()
             val validAudio = if (operation == "assistant-tts") {
@@ -407,7 +416,7 @@ class MobileAssistantActivity : Activity() {
 
     private data class Request(val path: String, val body: ByteArray = ByteArray(0), val contentType: String = "", val lane: Int = 0)
     private fun modelPreferenceKey(kind: String): String =
-        "model:" + com.rabi.link.transport.AsrDirectory.accountIdentity(account.baseUrl, account.token) + ":" + computerId + ":" + kind
+        ResidentAssistant.modelKey(account, computerId, kind)
 
     private fun voiceModel(kind: String): JSONObject? {
         val raw = localSwitch.getString(modelPreferenceKey(kind), null) ?: return null
@@ -483,13 +492,18 @@ class MobileAssistantActivity : Activity() {
         }
 
         @JavascriptInterface fun releasePcm(id: String) = stopPcm(id)
+        @JavascriptInterface fun cachedAssistantState(): String {
+            if (!currentComputer()) return ""
+            val session = ResidentAssistant.current(account, computerId) ?: return ""
+            return session.state?.let { JSONObject().put("state", JSONObject(it)).put("error", session.error).toString() }.orEmpty()
+        }
         @JavascriptInterface fun transcriptionStatus(): String = runtime.getString("allDayStatus", "").orEmpty()
         @JavascriptInterface fun backgroundTranscriptionPhase(): String {
             if (!inForeground || !transcriptionEnabled()) return "paused"
             if (runtime.getBoolean("callActive", false)) return "paused"
             val age = System.currentTimeMillis() - runtime.getLong("captureLastReceivedAt", 0)
             if (age !in 0..3500) return "paused"
-            return backgroundTranscription.status()
+            return com.rabi.link.modules.rokid.RabiEventAsrUploader.status(RabiLinkRelaySettings.load(applicationContext))
         }
         @JavascriptInterface fun readBackgroundTranscripts() {
             if (!inForeground || !transcriptionEnabled()) return

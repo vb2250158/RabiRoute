@@ -17,25 +17,27 @@ export function attachTunnelBroker(server, authenticate) {
     if (!room && rooms.size >= 128 || room && room.sockets.length >= 2) { socket.destroy(); return; }
     wss.handleUpgrade(req, socket, head, ws => {
       connections.set(ws, { req, url, app });
-      if (!room) { room = { sockets: [], pending: [], pendingBytes: 0, bytes: 0, window: Date.now(), timer: undefined, idleMs: clientTimeout(req,relayTimeout("tunnel.idle",65000)) }; rooms.set(key, room); }
+      if (!room) { room = { sockets: [], pending: [], pendingBytes: 0, timer: undefined, idleMs: clientTimeout(req,relayTimeout("tunnel.idle",65000)) }; rooms.set(key, room); }
       room.sockets.push(ws);
       room.idleMs = Math.min(room.idleMs,clientTimeout(req,room.idleMs));
-      const close = () => { clearTimeout(room.timer); rooms.delete(key); for (const peer of room.sockets) peer.terminate(); };
+      const close = () => { if (rooms.get(key) !== room) return; clearTimeout(room.timer); rooms.delete(key); for (const peer of room.sockets) peer.terminate(); };
       clearTimeout(room.timer); room.timer = setTimeout(close, room.sockets.length === 2 ? room.idleMs : relayTimeout("tunnel.pair",10000)); room.timer.unref();
       ws.on("error", close); ws.on("close", () => { connections.delete(ws); close(); });
       ws.on("message", data => {
         clearTimeout(room.timer); room.timer = setTimeout(close, room.idleMs); room.timer.unref();
-        if (Date.now() - room.window > 1_000) { room.window = Date.now(); room.bytes = 0; }
-        room.bytes += data.length;
-        if (room.bytes > 8 * 1024 * 1024) { close(); return; }
         const other = room.sockets.find(peer => peer !== ws);
         if (!other) {
           room.pendingBytes += data.length;
           if (room.pendingBytes > 16_384) { close(); return; }
           room.pending.push({ sender: ws, data: Buffer.from(data) }); return;
         }
-        if (other.readyState !== WebSocket.OPEN || other.bufferedAmount > 2 * 1024 * 1024) { close(); return; }
-        other.send(data, error => { if (error) close(); });
+        if (other.readyState !== WebSocket.OPEN) { close(); return; }
+        // Flow control is per direction. A slow reader stalls its sender, never the return path.
+        other.send(data, error => {
+          if (error) { close(); return; }
+          if (ws.isPaused && ws.readyState === WebSocket.OPEN && other.bufferedAmount <= 512 * 1024) ws.resume();
+        });
+        if (other.bufferedAmount >= 2 * 1024 * 1024) ws.pause();
       });
       if (room.sockets.length === 2) {
         for (const item of room.pending) room.sockets.find(peer => peer !== item.sender)?.send(item.data);
