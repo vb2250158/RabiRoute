@@ -1,6 +1,7 @@
 import QRCode from "qrcode";
 import { EventEmitter, once } from "node:events";
 import { createCredentialStore, type InboxCredentialInput } from "./credentials.js";
+import { writeInventoryCredential } from "./inventoryMirror.js";
 
 const generateUrl = "https://passport.bilibili.com/x/passport-login/web/qrcode/generate";
 const pollUrl = "https://passport.bilibili.com/x/passport-login/web/qrcode/poll";
@@ -25,10 +26,17 @@ type Session = {
   updates: EventEmitter;
 };
 
-type QrCredentials = Readonly<{ uid: string; sessdata: string }>;
+// `bili_jct` is the CSRF token the submission path needs. It is optional at sign-in (the inbox
+// never uses it), so a response without one still counts as a complete login.
+type QrCredentials = Readonly<{ uid: string; sessdata: string; biliJct?: string }>;
 
 function readUidFromCookie(cookie: string): string {
   const match = /(?:^|[;&?\s])DedeUserID=([1-9][0-9]{0,15})(?:$|[;&?\s])/.exec(cookie);
+  return match ? match[1] : "";
+}
+
+function readJctFromCookie(cookie: string): string {
+  const match = /(?:^|[;&?\s])bili_jct=([A-Za-z0-9%._~+/=-]{1,4096})(?:$|[;&?\s])/.exec(cookie);
   return match ? match[1] : "";
 }
 
@@ -38,7 +46,8 @@ export function readCredentialFromCookies(raw: readonly string[]): QrCredentials
   const sessdata = (/(?:^|[;&?\s])SESSDATA=([A-Za-z0-9%._~+\/=-]{1,4096})(?:$|[;&?\s])/.exec(cookies) || [])[1] || "";
   const uid = readUidFromCookie(cookies);
   if (!/^[1-9][0-9]{0,15}$/.test(uid) || !/^[A-Za-z0-9%._~+\/=-]{1,4096}$/.test(sessdata)) return undefined;
-  return { uid, sessdata };
+  const biliJct = readJctFromCookie(cookies);
+  return biliJct ? { uid, sessdata, biliJct } : { uid, sessdata };
 }
 
 export function createBilibiliQrLogin(options: Readonly<{
@@ -90,6 +99,9 @@ export function createBilibiliQrLogin(options: Readonly<{
       if (session.controller.signal.aborted || options.lifetime.aborted) return;
       const store = createCredentialStore(dataDir);
       await store.save(credential, name, AbortSignal.any([options.lifetime, session.controller.signal]));
+      // One sign-in feeds the inbox, the duplicate check and submission: mirror the same session
+      // into the credential file those read, so a scan does not leave two halves out of step.
+      writeInventoryCredential({ uid: credential.uid, sessdata: credential.sessdata, biliJct: credential.biliJct });
       finish(id, session, { state: "ready", uid: credential.uid, accountLabel: name });
     } catch {
       fail(id, session, "B 站扫码已确认，但账号校验或保存失败，请重试。");
@@ -183,7 +195,10 @@ export function createBilibiliQrLogin(options: Readonly<{
     saveManual(routeId: string, input: InboxCredentialInput, name: string, signal: AbortSignal) {
       const dataDir = options.routeDataDir(routeId);
       if (!dataDir) throw new Error("请先保存 B 站消息端。");
-      return createCredentialStore(dataDir).save(input, name, signal);
+      const saved = createCredentialStore(dataDir).save(input, name, signal);
+      // The manual UID+SESSDATA path must leave the check/submission credential in step too.
+      void saved.then(() => writeInventoryCredential({ uid: input.uid, sessdata: input.sessdata }));
+      return saved;
     },
     verifyAccount
   };

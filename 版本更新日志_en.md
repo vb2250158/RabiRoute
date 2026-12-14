@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.238 - 2026-12-14
 
+- One Bilibili scan now feeds the duplicate check and submission too: after a QR scan or a manual authorization, the same session is mirrored into the credential file those read, so no second copy has to be saved by hand and the two halves cannot drift apart. `io.rabiroute.endpoint.bilibili` 0.1.4
+
 - The social publishing page's kind list now shows only the kinds this entry can actually submit: Bilibili articles go through an official API with different fields, so they are noted as "also via official API" instead of being selectable and then refused. `io.rabiroute.manager.social-media` 0.1.20
 
 - The social publishing page now switches to a kind the selected platform supports when the platform changes: WeChat and Xueqiu publish articles only, X posts notes only, so an invalid kind can no longer be left behind. `io.rabiroute.manager.social-media` 0.1.19

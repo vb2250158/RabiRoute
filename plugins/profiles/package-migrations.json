@@ -1751,9 +1751,10 @@
       "packageId": "io.rabiroute.endpoint.bilibili",
       "fromVersions": [
         "0.1.1",
-        "0.1.2"
+        "0.1.2",
+        "0.1.3"
       ],
-      "toVersion": "0.1.3"
+      "toVersion": "0.1.4"
     },
     {
       "packageId": "io.rabiroute.endpoint.xiaohongshu-miniapp",

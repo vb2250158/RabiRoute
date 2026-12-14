@@ -9,15 +9,21 @@ test("reads the confirmed Bilibili login cookies from the QR poll response", () 
   const credential = readCredentialFromCookies([
     "SESSDATA=example-sessdata; Path=/; Domain=.bilibili.com",
     "DedeUserID=2557971; Path=/; Domain=.bilibili.com",
-    "bili_jct=token; Path=/"
+    "bili_jct=example-bili-jct; Path=/"
   ]);
-  assert.deepEqual(credential, { uid: "2557971", sessdata: "example-sessdata" });
+  // bili_jct is the CSRF token the submission path needs; it is carried when present.
+  assert.deepEqual(credential, { uid: "2557971", sessdata: "example-sessdata", biliJct: "example-bili-jct" });
 });
 
 test("falls back to the confirmed jump URL when cookies are split across headers", () => {
   const credential = readCredentialFromCookies([
-    "https://www.bilibili.com/?SESSDATA=xyz789&DedeUserID=42&bili_jct=t"
+    "https://www.bilibili.com/?SESSDATA=xyz789&DedeUserID=42&bili_jct=example-jct"
   ]);
+  assert.deepEqual(credential, { uid: "42", sessdata: "xyz789", biliJct: "example-jct" });
+});
+
+test("a login without bili_jct is still complete for the inbox", () => {
+  const credential = readCredentialFromCookies(["SESSDATA=xyz789; DedeUserID=42"]);
   assert.deepEqual(credential, { uid: "42", sessdata: "xyz789" });
 });
 
