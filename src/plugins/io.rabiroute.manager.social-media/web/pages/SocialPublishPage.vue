@@ -10,7 +10,8 @@ import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
  * claims a platform feature the CLI does not implement.
  */
 type Platform = { id: string; title: string; notes: string; risk: string; kinds: string[] };
-type Capability = { id: string; title: string; publishing: { kinds: string[]; toolAvailable: boolean } };
+type Capability = { id: string; title: string;
+  publishing: { kinds: string[]; toolAvailable: boolean; officialKinds?: string[] } };
 type LoginState = { state: string; qrCodeDataUrl?: string; scanned?: boolean; hint?: string; message?: string;
   methods?: string[]; cookies?: Record<string, string> };
 
@@ -34,11 +35,24 @@ const publishing = ref(false);
 const publishResult = ref<{ ok: boolean; text: string }>();
 
 const current = computed(() => platforms.value.find(item => item.id === selected.value));
-const kinds = computed(() => capabilities.value.find(item => item.id === selected.value)?.publishing.kinds
-  ?? current.value?.kinds ?? []);
+const capability = computed(() => capabilities.value.find(item => item.id === selected.value));
+// `publish` only accepts what `supportsKind` documents for the CLI/route it drives. A platform
+// can also have kinds served by a different operation (Bilibili articles go through
+// manager.bilibili.article.submit with its own fields); offering those here would let the form
+// submit a kind this endpoint must refuse.
+const kinds = computed(() => {
+  const cap = capability.value;
+  if (cap) {
+    const official = cap.publishing.officialKinds ?? [];
+    const own = cap.publishing.kinds.filter(item => !official.includes(item));
+    if (own.length) return own;
+  }
+  return current.value?.kinds ?? [];
+});
 // X has no title: the compose page takes one text body. The same field sends it, but the label
 // must say what it is, otherwise "标题" reads as something X will not use.
 const isX = computed(() => selected.value === "x");
+const officialKinds = computed(() => capability.value?.publishing.officialKinds ?? []);
 const titleLabel = computed(() => isX.value ? t("正文（X 帖子文字）") : t("标题"));
 // The form starts on `video`, but WeChat and Xueqiu only publish articles and X only notes.
 // Without this, switching platform leaves a kind the selected platform does not accept.
@@ -217,6 +231,7 @@ onMounted(load);
 
     <div v-if="current" class="facts text-body-2">
       <span>{{ t("支持") }}：{{ kinds.join(" / ") || t("无") }}</span>
+      <span v-if="officialKinds.length">{{ t("另有官方形态") }}：{{ officialKinds.join(" / ") }}</span>
       <span>{{ t("风险") }}：{{ current.risk }}</span>
       <span>{{ current.notes }}</span>
     </div>

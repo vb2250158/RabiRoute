@@ -14,6 +14,7 @@ export const pluginTranslations = {
     "打开登录窗口": "Open sign-in window",
     "检查登录态": "Check session",
     "支持": "Kinds",
+    "另有官方形态": "Also via official API",
     "风险": "Risk",
     "无": "none",
     "登录二维码": "Sign-in QR code",
@@ -50,6 +51,7 @@ export const pluginTranslations = {
     "提交投稿": "投稿する",
     "平台": "プラットフォーム",
     "账号别名": "アカウント名",
+    "另有官方形态": "公式 API でも対応",
     "正文（X 帖子文字）": "本文（X の投稿文）",
     "媒体文件路径（每行一个，最多 4 个）": "メディアファイルのパス（1 行に 1 つ、最大 4 件）"
   }
