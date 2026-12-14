@@ -155,3 +155,8 @@ assets/reference-cache/
 /desktop/windows-bootstrap/**/bin/
 /desktop/windows-bootstrap/**/obj/
 /02-final/
+
+# Local build / preview scratch the tooling writes during a run.
+/.preview/
+/local-candidates/
+/web-patch-request.json
