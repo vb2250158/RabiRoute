@@ -66,6 +66,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- The Windows tray fixes unreadable text in the desktop pet's right-click menu and the pinned image window menu. When Windows uses a dark color scheme while Rabi uses the light theme, a native menu drew white labels over the already-light application palette. Every owned menu now follows the same theme as the tray and the task panel, so light, dark and custom themes all paint labels and surfaces from one palette.
+
 - Thread control plugin `io.rabiroute.manager.agent-thread-control` 0.1.20 refreshes local Codex independently. A slow session index no longer hides confirmed running tasks, and an activity timeout keeps the session list available.
 
 - Thread control plugin `io.rabiroute.manager.agent-thread-control` 0.1.19 publishes each source as it becomes ready after startup. MCP and WebGUI share the Agent API cache. Persona plugin `io.rabiroute.manager.persona` 0.1.160 reads local pages alongside computer discovery and restores older selections in the background. Codex plugin `io.rabiroute.agent.codex` 0.1.62 marks root sessions while keeping workers discoverable.

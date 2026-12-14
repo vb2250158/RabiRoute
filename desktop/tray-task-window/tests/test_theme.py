@@ -6,7 +6,16 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage, QPainter, QPalette
 from PySide6.QtWidgets import QApplication, QMenu, QScrollBar, QStyle, QStyleOptionSlider
 
-from rabiroute_tray.theme import apply_rabi_application_theme, apply_rabi_menu_theme, rabi_menu_stylesheet, rabi_scrollbar_stylesheet, theme_stylesheet
+from rabiroute_tray.theme import (
+    apply_menu_theme_for_application,
+    apply_rabi_application_theme,
+    apply_rabi_menu_theme,
+    rabi_menu_stylesheet,
+    rabi_scrollbar_stylesheet,
+    resolve_theme,
+    resolved_application_theme,
+    theme_stylesheet,
+)
 from rabiroute_tray.themes import has_theme, register_custom_theme, theme_definition
 
 
@@ -47,6 +56,27 @@ class ThemeTest(unittest.TestCase):
         apply_rabi_menu_theme(menu, theme="dark")
         self.assertEqual(menu.updates, 2)
         self.assertEqual(menu.styleSheet(), rabi_menu_stylesheet("dark"))
+
+    def test_owned_menu_follows_the_application_theme_not_the_system_scheme(self) -> None:
+        original_palette, original_stylesheet = self.app.palette(), self.app.styleSheet()
+        stored = self.app.property("rabiApplicationTheme")
+        self.addCleanup(self.app.setPalette, original_palette)
+        self.addCleanup(self.app.setStyleSheet, original_stylesheet)
+        self.addCleanup(self.app.setProperty, "rabiApplicationTheme", stored)
+
+        resolved = apply_rabi_application_theme(self.app, "light")
+        self.assertEqual(resolve_theme("light", self.app), "light")
+        self.assertEqual(resolved_application_theme(self.app), resolved)
+        menu = QMenu()
+        self.addCleanup(menu.deleteLater)
+        menu.addAction("陪伴模式")
+        self.assertEqual(menu.styleSheet(), "")
+        self.assertEqual(apply_menu_theme_for_application(menu), resolved)
+        self.assertEqual(menu.styleSheet(), rabi_menu_stylesheet(resolved))
+        # The applied stylesheet paints both the surface and the label from one
+        # theme, so a dark Windows color scheme cannot leave white text on it.
+        self.assertIn("#112033", rabi_menu_stylesheet(resolved))
+        self.assertIn("#ffffff", rabi_menu_stylesheet(resolved))
 
     def test_custom_theme_drives_qt_palette_menu_and_stylesheet(self) -> None:
         theme_id = register_custom_theme({

@@ -45,6 +45,7 @@ from .plugin_catalog import (
 from .qt_async import QtAsyncTask, start_qt_task
 from .system_selection import SelectionDeliveryTarget
 from .screenshot_composer import ScreenshotComposer
+from .theme import apply_menu_theme_for_application
 from .windows_app_identity import sync_startup_shortcut
 
 
@@ -2724,6 +2725,9 @@ class PinnedImageWindow(QWidget):
         close_action = QAction("关闭", menu)
         close_action.triggered.connect(self.close)
         menu.addAction(close_action)
+        # The pinned image has no Rabi surface of its own; match the tray theme
+        # so a native menu cannot render white text on the light palette.
+        apply_menu_theme_for_application(menu)
         menu.exec(event.globalPos())
 
     def closeEvent(self, event) -> None:
