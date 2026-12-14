@@ -4,7 +4,7 @@
 
 The directory shows previous results while refreshing in the background. Cached entries are read-only. Once local checks finish, install or update Hooks and Skills or configure supported MCP servers. The directory checks the result after each action.
 
-The Agent directory shows confirmed installations per computer. A dash means the check is unavailable. Agent capabilities lists enabled adapters and can filter to local installations. Hook and MCP Apps tags describe supported features. The MCP check covers Rabi server configuration. Remaining quota and usage history are separate.
+The Agent directory shows confirmed installations per computer. A dash means the check is unavailable. Agent capabilities shows the features declared by Rabi plugins without checking any device. Hook and MCP Apps tags describe supported features. The MCP check covers Rabi server configuration. Remaining quota and usage history are separate.
 
 In **Message services → Message endpoint settings**, scroll horizontally through independent account cards or select **+** to add an account. Sign in to QQ with a QR code, quick sign-in or a password to see your avatar and nickname. Weixin and QQ Bot use their own authorization steps. Rabi manages local ports and connections in the background.
 
@@ -16,7 +16,7 @@ Personal Bot destinations select DSH, then DS Bot and a real Bot without requiri
 
 Built-in Manager plugin. Instance `manager:persona` provides `manager.persona@1`. Its implementation accesses host resources only through `@rabiroute/plugin-sdk` and versioned capabilities declared by the manifest.
 
-In **Agent Services → Agent Sessions**, select **Agent Capabilities** in the top right to see which enabled adapters support browsing sessions, reading message history, sending messages, viewing subagents, and reporting usage.
+In **Agent Services → Agent Sessions**, select **Agent Capabilities** in the top right to see which plugins declare support for browsing sessions, reading message history, sending messages, viewing subagents, and reporting usage.
 
 ## Persona Skills
 

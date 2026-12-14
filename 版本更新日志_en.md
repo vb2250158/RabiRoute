@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.237 - 2026-12-14
 
+- io.rabiroute.manager.persona 0.1.169 · Agent capabilities now shows plugin declarations only. Device checks stay in the Agent directory.
+
 - Agent session lists, WebGUI and the Windows overlay use cached observations. Desktop events update individual tasks. Disconnects preserve the last state and only confirmed completions trigger the animation. io.rabiroute.manager.agent-thread-control 0.1.23 · io.rabiroute.agent.codex 0.1.66 · io.rabiroute.agent.qoder 0.1.3 · io.rabiroute.agent.dsh 0.1.39 · io.rabiroute.manager.persona 0.1.168 · Rabi MCP 0.2.9
 
 - io.rabiroute.manager.persona 0.1.166 · The capability filter reuses the installation cache. Previous skill states stay visible during refresh, with installation available only after verification.
