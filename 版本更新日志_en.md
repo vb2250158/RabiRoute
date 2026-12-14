@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.238 - 2026-12-14
 
+- Bilibili video through the unified publish entry now really works: it routes to the SDK submission (two covers, AI declaration, originality/source, no-reprint and scheduling all take effect) instead of a CLI path that depends on biliup. `io.rabiroute.manager.social-media` 0.1.18
+
 - Social sign-in sessions now release their child process when the plugin reloads or unloads, so a sign-in still waiting for a scan is not left behind. `io.rabiroute.manager.social-media` 0.1.17
 
 - Bilibili's video publishing entry now points at the SDK submission that actually works (two covers, AI declaration and originality/source all go through it), instead of a CLI entry that depends on biliup. `io.rabiroute.manager.social-media` 0.1.16

@@ -150,12 +150,13 @@ test("publish runs the external CLI with the built argv", async () => {
     run: async (command, args) => { captured = { command, args }; return { ok: true, killed: false, stdout: "done", stderr: "" }; }
   });
   const publish = operations.find(item => item.contract.operationId === "manager.social-media.publish");
-  const result = await publish.handler({ body: { platform: "bilibili", kind: "video", account: "creator", title: "t", file: "a.mp4", desc: "d", tid: "231" } });
+  // Use a platform that is still served by the CLI: Bilibili moved to the SDK submission path.
+  const result = await publish.handler({ body: { platform: "douyin", kind: "video", account: "creator", title: "t", file: "a.mp4", desc: "d" } });
   assert.equal(result.status, 200);
   assert.equal(result.body.code, 0);
   assert.equal(captured.command, "/fake/sau");
   assert.deepEqual(captured.args,
-    ["bilibili", "upload-video", "--account", "creator", "--title", "t", "--file", "a.mp4", "--desc", "d", "--tid", "231"]);
+    ["douyin", "upload-video", "--account", "creator", "--title", "t", "--file", "a.mp4", "--desc", "d"]);
 });
 
 test("a missing CLI is refused instead of attempted", async () => {
@@ -410,4 +411,32 @@ test("operations expose a shutdown that releases sign-in sessions", async () => 
   assert.equal(typeof operations.shutdown, "function");
   operations.shutdown();
   assert.equal(shut, 1);
+});
+
+test("Bilibili video publish routes to the SDK submission, not the CLI", async () => {
+  let captured;
+  const operations = createSocialMediaOperations({
+    locate: () => ({ path: "/fake/sau", source: "test" }),
+    run: async () => assert.fail("bilibili must not be handed to the CLI"),
+    bilibiliSubmission: async input => { captured = input;
+      return { submitted: true, uncertain: false, bvid: "BV1testtest01", aid: 1, title: input.title, tags: input.tags }; }
+  });
+  const publish = operations.find(item => item.contract.operationId === "manager.social-media.publish");
+  const result = await publish.handler({ body: { platform: "bilibili", kind: "video", account: "creator",
+    title: "t", file: "a.mp4", desc: "d", tid: "231", cover: "c.jpg", cover43: "c43.jpg",
+    original: true, neutralMark: "含AI生成内容" } });
+  assert.equal(result.status, 200);
+  assert.equal(result.body.code, 0);
+  assert.equal(captured.cover, "c.jpg");
+  assert.equal(captured.cover43, "c43.jpg");
+  assert.equal(captured.neutralMark, "含AI生成内容");
+  // A failure is still reported as a failure.
+  const failed = createSocialMediaOperations({
+    bilibiliSubmission: async () => ({ submitted: false, uncertain: true, error: "上传中断。" })
+  });
+  const publish2 = failed.find(item => item.contract.operationId === "manager.social-media.publish");
+  const bad = await publish2.handler({ body: { platform: "bilibili", kind: "video", account: "c", title: "t",
+    file: "a.mp4", tid: "231", cover: "c.jpg" } });
+  assert.equal(bad.body.code, -1);
+  assert.match(String(bad.body.error), /结果未知/);
 });

@@ -243,6 +243,21 @@ export function createSocialMediaOperations(options = {}) {
             : { code: -1, platform, command: "x post", output: "",
                 error: String(posted.error ?? "X 发布未完成。") };
         }
+        // Bilibili video is not served by `sau`: that path needs the biliup binary and cannot
+        // express the fields this project requires (two covers, AI declaration, originality).
+        // Route it to the SDK submission so the unified publish entry actually works.
+        if (platform === "bilibili" && String(body.kind ?? "video") === "video") {
+          const result = await submitBilibili({
+            file: body.file, title: body.title, desc: body.desc, tid: body.tid, tags: body.tags,
+            cover: body.cover ?? body.thumbnail, cover43: body.cover43, original: body.original,
+            source: body.source, noReprint: body.noReprint, neutralMark: body.neutralMark,
+            delayTime: body.delayTime
+          });
+          return result.submitted
+            ? { code: 0, platform, command: "bilibili sdk submit", output: `已提交，BV 号：${result.bvid ?? ""}` }
+            : { code: -1, platform, command: "bilibili sdk submit", output: "",
+                error: `${String(result.error ?? "B 站投稿未完成。")}${result.uncertain ? "（结果未知，请到创作中心核对）" : ""}` };
+        }
         const built = buildPublishArgs(body);
         if (built.error) return { code: -1, error: built.error };
         const located = locate();
@@ -276,7 +291,9 @@ export function createSocialMediaOperations(options = {}) {
             draft: bool, collection: string, videoMark: string, originality: string, playlist: string,
             visibility: string, sourceUrl: string, author: string, noBroadcast: bool,
             declaration: string, coverIndices: { type: "array", items: integer },
-            tags: { type: "array", items: string }, schedule: string
+            tags: { type: "array", items: string }, schedule: string,
+            // Bilibili's SDK path takes these directly; the CLI path has no equivalent.
+            cover43: string, original: bool, noReprint: bool, neutralMark: string, delayTime: integer
           }, ["platform", "kind", "account", "title"]),
           // `emptyValue` itself must satisfy the schema, so it carries an explicit
           // refusal sentinel that the handler rejects instead of an empty object.
