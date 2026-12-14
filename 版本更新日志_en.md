@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.238 - 2026-12-14
 
+- Fixed the social publishing manager's upgrade path: older social publishing versions (0.1.9 through 0.1.14) now migrate to the current version through the package migration map instead of stopping at 0.1.12. `io.rabiroute.manager.social-media` 0.1.15
+
 - The social publishing page now labels X's fields correctly: the text field says "Body (X post text)" and the media field notes the four-item limit, instead of a title hint that only holds for Bilibili. `io.rabiroute.manager.social-media` 0.1.14
 
 - Social sign-in on Zhihu, WeChat Official Accounts, Dayu, Xueqiu and YouTube now runs as a queryable session too: it returns a session id as soon as the browser window opens, instead of holding one HTTP request open until the whole wait times out. `io.rabiroute.manager.social-media` 0.1.13
