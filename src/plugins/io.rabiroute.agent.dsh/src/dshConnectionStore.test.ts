@@ -36,6 +36,26 @@ test("DSH connections persist protected, origin-bound credentials with revision 
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+test("active DSH scans reuse the unchanged credential until idle, replaced or expired", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-active-"));
+  try {
+    let decryptions = 0;
+    const store = new DshConnectionStore(path.join(root, "connections.json"), {
+      ...protector, unprotect(value) { decryptions++; return protector.unprotect(value); }
+    });
+    const origin = "http://127.0.0.1:39270", now = Date.now(), expiresAt = now + 180_000;
+    store.connect(origin, { cookie: "dsh-auth-fixture=one", expiresAt }, 0);
+    for (const elapsed of [0, 40_000, 80_000]) assert.equal(store.resolve(origin, now + elapsed)?.state, "connected");
+    assert.equal(decryptions, 1);
+    store.resolve(origin, now + 141_000);
+    assert.equal(decryptions, 2);
+    store.connect(origin, { cookie: "dsh-auth-fixture=two", expiresAt }, 1);
+    assert.equal(store.resolve(origin, now + 142_000)?.cookie, "dsh-auth-fixture=two");
+    assert.equal(decryptions, 3);
+    assert.equal(store.resolve(origin, expiresAt)?.state, "expired");
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test("DSH protected connection corruption and expiry do not enable legacy fallback", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-connection-negative-"));
   const file = path.join(root, "connections.json");

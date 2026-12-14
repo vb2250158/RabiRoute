@@ -116,6 +116,9 @@ export class DshConnectionStore {
       const cached = this.credentialCache.get(origin);
       if (cached && cached.protectedValue === row.protectedCredential && cached.credential.expiresAt === row.expiresAt && cached.until > now) {
         assertAuthorized?.();
+        // Recheck the persisted ciphertext and expiry on every use. Keep the
+        // decrypted value warm across active scans without extending the login.
+        cached.until = Math.min(cached.credential.expiresAt, now + 60_000);
         return { state: "connected", ...cached.credential };
       }
       const value = JSON.parse(this.protector.unprotect(row.protectedCredential!)) as DshSessionCredential & { origin: string };

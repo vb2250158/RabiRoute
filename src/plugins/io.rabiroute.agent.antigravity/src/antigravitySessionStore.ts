@@ -1,6 +1,7 @@
 import { getTimeoutMs } from "@rabiroute/host-api/shared/timeoutSettings";
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import os from "node:os";
 import path from "node:path";
 import { antigravityMainLogPath } from "./antigravityBridge.js";
@@ -56,7 +57,6 @@ export type AntigravitySessionQuery = {
 
 const DEFAULT_LIMIT = 200;
 const MAX_LIMIT = 500;
-const READ_TIMEOUT_MS = 10_000;
 
 /** Antigravity's per-user data root. */
 export function antigravityDataDir(env: NodeJS.ProcessEnv = process.env): string {
@@ -73,11 +73,7 @@ export function antigravitySummariesDatabasePath(env: NodeJS.ProcessEnv = proces
 /**
  * Read the conversation index.
  *
- * The database is opened read-only through a `file:...?mode=ro` URI and the
- * query is issued by a short-lived helper process, because Node has no built-in
- * SQLite driver and pulling one in for a single read is not worth the
- * dependency. The helper is `node:sqlite`, available in the Node version the
- * project already requires.
+ * Use the built-in read-only SQLite driver so inventory updates never wait for a helper process.
  *
  * Returns an empty array when the index does not exist yet — a host that has
  * never been run is a normal state, not an error.
@@ -91,27 +87,12 @@ export function readAntigravitySessions(
 
   const includeEmpty = options.includeEmpty === true;
   const appDataDirFilter = options.appDataDir?.trim() ?? "";
-  const script = buildIndexReadScript(databasePath, includeEmpty, appDataDirFilter, conversationId);
-
-  let stdout: string;
+  let parsed: Record<string, unknown>[];
   try {
-    stdout = execFileSync(
-      process.execPath,
-      ["--input-type=module", "--eval", script],
-      { timeout: getTimeoutMs("backend.antigravitySessionStore.READ_TIMEOUT_MS", READ_TIMEOUT_MS), windowsHide: true, encoding: "utf8", maxBuffer: 32 * 1024 * 1024 }
-    );
+    parsed = readIndexRows(databasePath, includeEmpty, appDataDirFilter, conversationId);
   } catch (error) {
-    throw new Error(`Could not read the Antigravity conversation index: ${describeError(error)}`);
+    throw new Error(`Could not read the Antigravity conversation index: ${error instanceof Error ? error.message : String(error)}`);
   }
-
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(stdout || "[]");
-  } catch {
-    throw new Error("Antigravity conversation index returned unparseable output.");
-  }
-  if (!Array.isArray(parsed)) return [];
-
   return parsed.flatMap((row): AntigravitySession[] => {
     if (!row || typeof row !== "object") return [];
     const record = row as Record<string, unknown>;
@@ -136,17 +117,12 @@ export function readAntigravitySessions(
   });
 }
 
-/**
- * The index reader runs in a child process so this module stays free of a
- * SQLite dependency. `node:sqlite` is used when present; otherwise the query
- * fails loudly rather than silently returning nothing.
- */
-function buildIndexReadScript(
+function readIndexRows(
   databasePath: string,
   includeEmpty: boolean,
   appDataDir: string,
   conversationId?: string
-): string {
+): Record<string, unknown>[] {
   const conditions = ["conversation_id IS NOT NULL", "conversation_id <> ''"];
   if (!includeEmpty) conditions.push("last_user_input_step_index >= 0");
   if (appDataDir) conditions.push("app_data_dir = :appDataDir");
@@ -156,18 +132,15 @@ function buildIndexReadScript(
     ...(appDataDir ? { appDataDir } : {}),
     ...(conversationId ? { conversationId } : {})
   };
-  return `
-import { DatabaseSync } from "node:sqlite";
-const db = new DatabaseSync(${JSON.stringify(`file:${databasePath.replace(/\\/g, "/")}?mode=ro`)}, { readOnly: true });
-const rows = db.prepare(${JSON.stringify(
-    `SELECT conversation_id, title, preview, step_count, last_modified_time, workspace_uris, `
-    + `status, project_id, app_data_dir, last_user_input_step_index `
-    + `FROM conversation_summaries WHERE ${where} `
-    + `ORDER BY last_modified_time DESC`
-  )}).all(${Object.keys(bindings).length > 0 ? JSON.stringify(bindings) : ""});
-db.close();
-process.stdout.write(JSON.stringify(rows));
-`.trim();
+  const db = new DatabaseSync(databasePath, { readOnly: true });
+  try {
+    return db.prepare(
+      `SELECT conversation_id, title, preview, step_count, last_modified_time, workspace_uris,
+              status, project_id, app_data_dir, last_user_input_step_index
+       FROM conversation_summaries WHERE ${where}
+       ORDER BY last_modified_time DESC`
+    ).all(bindings);
+  } finally { db.close(); }
 }
 
 function text(value: unknown): string {
@@ -199,14 +172,6 @@ function parseWorkspaceUris(value: unknown): string[] {
     }
   }
   return [raw];
-}
-
-function describeError(error: unknown): string {
-  if (error && typeof error === "object" && "stderr" in error) {
-    const stderr = String((error as { stderr?: unknown }).stderr ?? "").trim();
-    if (stderr) return stderr.slice(0, 300);
-  }
-  return error instanceof Error ? error.message : String(error);
 }
 
 /** Windows paths compare case-insensitively; normalize before comparing. */

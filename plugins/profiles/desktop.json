@@ -353,7 +353,7 @@
     {
       "id": "agent:codex",
       "package": "io.rabiroute.agent.codex",
-      "version": "0.1.66",
+      "version": "0.1.68",
       "enabled": true,
       "config": {},
       "grants": []
@@ -385,7 +385,7 @@
     {
       "id": "agent:dsh",
       "package": "io.rabiroute.agent.dsh",
-      "version": "0.1.39",
+      "version": "0.1.40",
       "enabled": true,
       "config": {},
       "grants": []
@@ -401,7 +401,7 @@
     {
       "id": "agent:antigravity",
       "package": "io.rabiroute.agent.antigravity",
-      "version": "0.1.16",
+      "version": "0.1.17",
       "enabled": true,
       "config": {},
       "grants": []

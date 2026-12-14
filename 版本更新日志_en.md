@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.238 - 2026-12-14
 
+- io.rabiroute.agent.codex 0.1.68 uses the recency index, io.rabiroute.agent.antigravity 0.1.17 reads its local database directly, and io.rabiroute.agent.dsh 0.1.40 reuses validated credentials on active connections to reduce stalls during session updates.
+
 - Select integration tags in Agent capabilities to inspect registered hooks, injected context and automation settings.
 
 - Codex 0.4.2 and WorkBuddy 0.4.3, Antigravity 0.1.2, DSH companion 0.1.9 and Rabi Agent 0.4.51 share Hook deadlines. WorkBuddy on Windows reuses a local process with a 520 ms foreground limit. Embedded foreground waits are capped at 800 ms. Oversized tool replies keep failure markers. Codex completion reminders now accept different thread and plan directories. WorkBuddy adapter 0.1.31 checks the shared script.

@@ -466,7 +466,9 @@ function queryDesktopThreadRows(databasePath: string, limit = 10_000, offset = 0
     if (hasSource) clauses.push("CASE WHEN json_valid(t.source) THEN json_extract(t.source, '$.subagent.other') IS NOT 'guardian' ELSE 1 END");
     if (filter.rootsOnly) {
       if (edgeTable) clauses.push('r.parent_thread_id IS NULL');
-      clauses.push('t.archived=0');
+      // Unary + disqualifies the low-selectivity archived index. Otherwise SQLite
+      // sorts every unarchived row before returning even the first 50 roots.
+      clauses.push('+t.archived=0');
       if (hasSource) clauses.push("CASE WHEN json_valid(t.source) THEN COALESCE(json_type(t.source, '$.subagent'),'null')='null' ELSE 1 END");
     }
     if (filter.activitySinceMs !== undefined) {
@@ -480,6 +482,13 @@ function queryDesktopThreadRows(databasePath: string, limit = 10_000, offset = 0
       parameters.push(filter.parentSessionId,filter.parentSessionId);
       clauses.push('t.id IN (SELECT id FROM descendants)', 't.id<>?');
     }
+    // Keep the completeness check and page in one snapshot. Modern databases can
+    // use the recency index directly. Older rows still need the timestamp fallback.
+    database.exec("BEGIN");
+    const missingRecency = database.prepare("SELECT 1 FROM threads WHERE recency_at_ms IS NULL OR recency_at_ms = 0 LIMIT 1").get();
+    const recency = missingRecency
+      ? "COALESCE(NULLIF(t.recency_at_ms, 0), NULLIF(t.updated_at_ms, 0), t.recency_at * 1000, t.updated_at * 1000)"
+      : "t.recency_at_ms";
     const optionalColumn = (name:string) => columns.has(name) ? `t.${name}` : 'NULL';
     return database.prepare(`
       WITH RECURSIVE relations(parent_thread_id,child_thread_id) AS (${relations}) ${descendants}
@@ -489,7 +498,7 @@ function queryDesktopThreadRows(databasePath: string, limit = 10_000, offset = 0
              ${optionalColumn('agent_nickname')} AS agent_nickname, ${optionalColumn('agent_role')} AS agent_role
       FROM threads t ${edgeTable ? 'LEFT JOIN ' + edgeTable + ' r ON r.child_thread_id=t.id' : ''}
       ${clauses.length ? 'WHERE '+clauses.join(' AND ') : ''}
-      ORDER BY COALESCE(NULLIF(t.recency_at_ms, 0), NULLIF(t.updated_at_ms, 0), t.recency_at * 1000, t.updated_at * 1000) DESC
+      ORDER BY ${recency} DESC
       LIMIT ? OFFSET ?
     `).all(...parameters,limit,offset) as CodexDesktopThreadRow[];
   } finally { database.close(); }
