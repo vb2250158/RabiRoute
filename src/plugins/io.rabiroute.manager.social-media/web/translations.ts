@@ -25,6 +25,8 @@ export const pluginTranslations = {
     "投稿一个作品": "Publish one item",
     "形态": "Kind",
     "标题": "Title",
+    "正文（X 帖子文字）": "Body (X post text)",
+    "媒体文件路径（每行一个，最多 4 个）": "Media file paths (one per line, up to 4)",
     "视频文件路径": "Video file path",
     "图片路径（每行一个）": "Image paths (one per line)",
     "文章内容文件": "Article content file",
@@ -47,6 +49,8 @@ export const pluginTranslations = {
     "投稿一个作品": "作品を 1 件投稿",
     "提交投稿": "投稿する",
     "平台": "プラットフォーム",
-    "账号别名": "アカウント名"
+    "账号别名": "アカウント名",
+    "正文（X 帖子文字）": "本文（X の投稿文）",
+    "媒体文件路径（每行一个，最多 4 个）": "メディアファイルのパス（1 行に 1 つ、最大 4 件）"
   }
 } as const;

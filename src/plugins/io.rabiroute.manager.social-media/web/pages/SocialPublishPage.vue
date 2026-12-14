@@ -36,6 +36,10 @@ const publishResult = ref<{ ok: boolean; text: string }>();
 const current = computed(() => platforms.value.find(item => item.id === selected.value));
 const kinds = computed(() => capabilities.value.find(item => item.id === selected.value)?.publishing.kinds
   ?? current.value?.kinds ?? []);
+// X has no title: the compose page takes one text body. The same field sends it, but the label
+// must say what it is, otherwise "标题" reads as something X will not use.
+const isX = computed(() => selected.value === "x");
+const titleLabel = computed(() => isX.value ? t("正文（X 帖子文字）") : t("标题"));
 let stopStream: (() => void) | undefined;
 
 async function request(path: string, init?: RequestInit) {
@@ -232,11 +236,11 @@ onMounted(load);
     <h2 class="text-subtitle-1 mb-2">{{ t("投稿一个作品") }}</h2>
     <div class="form">
       <v-select v-model="publish.kind" :items="kinds" :label="t('形态')" density="compact" hide-details />
-      <v-text-field v-model="publish.title" :label="t('标题')" density="compact" hide-details />
+      <v-text-field v-model="publish.title" :label="titleLabel" density="compact" hide-details />
       <v-text-field v-model="publish.file" :label="t('视频文件路径')" density="compact" hide-details
         :disabled="publish.kind !== 'video'" />
-      <v-text-field v-model="publish.images" :label="t('图片路径（每行一个）')" density="compact" hide-details
-        :disabled="publish.kind !== 'note'" />
+      <v-text-field v-model="publish.images" :label="isX ? t('媒体文件路径（每行一个，最多 4 个）') : t('图片路径（每行一个）')"
+        density="compact" hide-details :disabled="publish.kind !== 'note'" />
       <v-text-field v-model="publish.contentFile" :label="t('文章内容文件')" density="compact" hide-details
         :disabled="publish.kind !== 'article'" />
       <v-text-field v-model="publish.desc" :label="t('简介（B站必填）')" density="compact" hide-details />
