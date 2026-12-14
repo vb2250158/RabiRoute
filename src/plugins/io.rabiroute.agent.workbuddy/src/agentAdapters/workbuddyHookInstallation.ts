@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { listWorkbuddySessionDescriptors } from "../workbuddySessionStore.js";
 import {
-  hasWorkbuddyHookMarker, materializeHookDeclaration, workbuddyHookDeclarationPath, workbuddyHookEntryPath,
+  preserveOtherHooks, materializeHookDeclaration, workbuddyHookDeclarationPath, workbuddyHookEntryPath,
   workbuddyHookPackageRoot, workbuddyHookPaths, type HookDeclaration
 } from "./workbuddyHookLayout.js";
 
@@ -13,7 +13,7 @@ export { workbuddyHookPaths } from "./workbuddyHookLayout.js";
 function mergeHookDeclaration(existing: HookDeclaration, incoming: HookDeclaration): HookDeclaration {
   const merged: HookDeclaration = {};
   for (const [event, groups] of Object.entries(existing || {})) {
-    const kept = (groups || []).filter(group => !hasWorkbuddyHookMarker(group));
+    const kept = preserveOtherHooks(groups || []);
     if (kept.length) merged[event] = kept;
   }
   for (const [event, groups] of Object.entries(incoming || {})) {

@@ -11,7 +11,7 @@ const docs = "https://github.com/MiniMax-AI/minimax-code/blob/main/docs/installa
 type MiniMaxBinding = { minimaxCodeSessionId?: string; minimaxCodeSessionName?: string; minimaxCodeCwd?: string };
 const binding = computed(() => store.gateways.find(route => route.id === props.context.routeId) as MiniMaxBinding | undefined);
 const scan = computed(() => props.context.scanState.agents.minimaxCode);
-const executable = computed(() => scan.value?.installCandidates?.find(candidate => candidate.path)?.path);
+const executable = computed(() => scan.value?.installCandidates?.find(candidate => candidate.label !== "MiniMax Code Desktop" && candidate.path)?.path);
 const workspaces = computed(() => [...new Set((scan.value?.projects ?? []).map(project => project.path))]);
 const sessions = computed(() => (scan.value?.sessions ?? [])
   .filter(session => !binding.value?.minimaxCodeCwd || session.projectPath === binding.value.minimaxCodeCwd)
@@ -42,8 +42,9 @@ function chooseSession(value: unknown): void {
     <p class="section-note mb-3">{{ t('实验接入 · 使用官方 mcode 续接已有会话') }}</p>
     <div class="d-flex align-center flex-wrap ga-2 mb-3">
       <span class="text-body-2">{{ t('环境和依赖') }} ·
-        {{ t(context.scanState.loading ? '检测中…' : scan?.installed ? '已发现 mcode' : '未发现 mcode') }}
+        {{ t(context.scanState.loading ? '检测中…' : executable ? '已发现 mcode' : '未发现 mcode') }}
       </span>
+      <span v-if="scan?.installCandidates?.some(item => item.label === 'MiniMax Code Desktop' && item.path)" class="text-body-2">{{ t('已安装桌面版') }}</span>
       <span v-if="scan?.auth?.loggedIn === false" class="text-body-2">{{ t('请先登录 MiniMax Code') }}</span>
       <v-btn variant="text" size="small" :href="docs" target="_blank" rel="noopener" prepend-icon="mdi-open-in-new">
         {{ t('打开安装与登录说明') }}

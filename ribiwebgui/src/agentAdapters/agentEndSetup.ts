@@ -7,7 +7,7 @@ type SetupState = typeof setupStates[number];
 const failureLabels = {
   owner_unavailable: "未找到运行中的服务", authorization_required: "需重新授权", access_denied: "无权检查",
   not_loaded: "插件未加载", disabled: "插件已停用", load_failed: "插件加载失败", ambiguous: "检测到重复插件",
-  inventory_failed: "插件清单读取失败", timeout: "检查超时"
+  script_mismatch: "脚本版本不一致", inventory_failed: "插件清单读取失败", timeout: "检查超时"
 } as const;
 export type AgentEndSetupItem = { state: SetupState; reason?: keyof typeof failureLabels; canInstall?: true };
 export type AgentEndSetupStatus = Partial<Record<AgentEndSetupKind, AgentEndSetupItem>>;
@@ -21,7 +21,7 @@ const labels = {
   quota: { ready: "已接入", missing: "未接入" }
 } as const;
 const common = {
-  unsupported: "插件未适配", approval_required: "等待编辑器批准", restart_required: "等待重启",
+  unsupported: "未提供检查", approval_required: "等待编辑器批准", restart_required: "等待重启",
   failed: "检查失败", unavailable: "此电脑版本未提供检查", denied: "无权检查", timeout: "检查超时",
   unchecked: "未探测", loading: "正在检查", offline: "电脑离线", unreachable: "无法读取电脑状态", instance: "此实例未提供检查", missingResult: "插件未返回检查结果"
 } as const;
@@ -56,10 +56,10 @@ function record(value: unknown): value is Record<string, unknown> {
 }
 
 /** Only the corresponding Manager can report the state of a host adapter. No scan or writes. */
-export async function readAgentEndSetup(request: typeof fetch, owner: string, headers: Record<string, string>, signal: AbortSignal): Promise<AgentEndSetupRead> {
+export async function readAgentEndSetup(request: typeof fetch, owner: string, headers: Record<string, string>, signal: AbortSignal, cached = false): Promise<AgentEndSetupRead> {
   const deadline = AbortSignal.timeout(12_000);
   try {
-    const response = await request(peerManagerPath(owner, "/api/agent-adapters/setup"), {
+    const response = await request(peerManagerPath(owner, cached ? "/api/agent-adapters/setup?cached=1" : "/api/agent-adapters/setup"), {
       signal: AbortSignal.any([signal, deadline]), headers, cache: "no-store"
     });
     if (response.status === 404 || response.status === 501) return { status: "unavailable" };

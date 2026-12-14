@@ -64,7 +64,7 @@ function hostAgents(reported: readonly InstanceAgent[], adapters: readonly Agent
 }
 
 export async function readAgentEndDirectory(request: typeof fetch, headers: Record<string, string>, signal?: AbortSignal,
-  onProgress?: (directory: AgentEndDirectory) => void): Promise<AgentEndDirectory> {
+  onProgress?: (directory: AgentEndDirectory) => void, onPreview?: (rows: AgentEndMachine[]) => void): Promise<AgentEndDirectory> {
   async function read(path: string) {
     const timeout = AbortSignal.timeout(8_000);
     const response = await request(path, { cache: "no-store", headers, signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
@@ -82,18 +82,31 @@ export async function readAgentEndDirectory(request: typeof fetch, headers: Reco
     if (!Array.isArray(body.data?.computers)) throw new Error("电脑目录未返回列表。");
     return body.data as {computers: ComputerRow[]; sourceErrors?: {ownerDeviceId: string; message: string}[]};
   })]);
+  const localCatalog = catalog();
   const readHost = async (owner: string) => {
-    const [manifests, setup] = await Promise.all([catalog(owner), readAgentEndSetup(request, owner, headers, signal ?? new AbortController().signal)]);
+    const [manifests, setup] = await Promise.all([owner ? catalog(owner) : localCatalog, readAgentEndSetup(request, owner, headers, signal ?? new AbortController().signal)]);
     return { manifests, setup };
   };
   // The device-agent catalog projects stored sessions, not per-device client installation.
-  const [local, adapters] = await Promise.allSettled([
-    read("/api/lan-agent/instances").then(body => {
+  const localInstances = read("/api/lan-agent/instances").then(body => {
       if (!Array.isArray(body.instances)) throw new Error("电脑 Agent 目录未返回列表。");
       return body.instances as ComputerRow[];
-    }),
-    readHost("")
-  ]);
+    });
+  if (onPreview) {
+    void Promise.all([localInstances, localCatalog, readAgentEndSetup(request, "", headers,
+      signal ?? new AbortController().signal, true)]).then(([rows, manifests, setup]) => {
+      if (signal?.aborted) return;
+      const preview: AgentEndMachine[] = [];
+      for (const raw of rows) {
+        const machine = machineFrom(raw);
+        if (!machine?.local || machine.kind !== "host" || machine.ownerDeviceId) continue;
+        const agents = hostAgents([], manifests, true, setup);
+        if (agents.length) preview.push({ ...machine, agents, setup });
+      }
+      onPreview(preview);
+    }).catch(() => { if (!signal?.aborted) onPreview([]); });
+  }
+  const [local, adapters] = await Promise.allSettled([localInstances, readHost("")]);
   const diagnostics: AgentDirectoryDiagnostic[] = [];
   if (local.status === "rejected") diagnostics.push(agentDirectoryFailure("local-instances", local.reason));
   if (adapters.status === "rejected") diagnostics.push(agentDirectoryFailure("local-instances", adapters.reason));

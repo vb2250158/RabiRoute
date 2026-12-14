@@ -17,7 +17,7 @@ test('distinguishes evidence, approval, failure and unsupported setup without gu
   const codex = result.agents.get('codex');
   assert.equal(agentSetupLabel('hooks', codex?.hooks, result, 'online', true), '等待编辑器批准');
   assert.equal(agentSetupLabel('mcp', codex?.mcp, result, 'online', true), '未配置');
-  assert.equal(agentSetupLabel('quota', codex?.quota, result, 'online', true), '插件未适配');
+  assert.equal(agentSetupLabel('quota', codex?.quota, result, 'online', true), '未提供检查');
   assert.equal(agentSetupLabel('hooks', result.agents.get('invalid')?.hooks, result, 'online', true), '插件未返回检查结果');
   assert.equal(agentSetupLabel('hooks', codex?.hooks, result, 'offline', true), '电脑离线');
   assert.deepEqual(installableAgentSetup(codex), []);
@@ -44,6 +44,7 @@ test('shows safe failure reasons only and never offers setup on an unreadable or
   assert.equal(result.status, 'ready');
   if (result.status !== 'ready') return;
   const row = result.agents.get('dsh');
+  assert.equal(agentSetupLabel('hooks', { state: 'failed', reason: 'script_mismatch' }, result, 'online', true), '脚本版本不一致');
   assert.equal(agentSetupLabel('hooks', row?.hooks, result, 'online', true), '插件未加载');
   assert.equal(agentSetupLabel('mcp', row?.mcp, result, 'online', true), '检查失败');
   assert.equal(agentSetupLabel('quota', row?.quota, result, 'online', true), '需重新授权');

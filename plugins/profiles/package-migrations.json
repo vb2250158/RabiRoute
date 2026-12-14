@@ -39,9 +39,10 @@
         "0.1.10",
         "0.1.11",
         "0.1.13",
-        "0.1.14"
+        "0.1.14",
+        "0.1.15"
       ],
-      "toVersion": "0.1.15"
+      "toVersion": "0.1.16"
     },
     {
       "packageId": "io.rabiroute.agent.antigravity-cli",
@@ -136,9 +137,10 @@
         "0.1.60",
         "0.1.61-quota.1",
         "0.1.61",
-        "0.1.62"
+        "0.1.62",
+        "0.1.63"
       ],
-      "toVersion": "0.1.63"
+      "toVersion": "0.1.64"
     },
     {
       "packageId": "io.rabiroute.agent.copilot-cli",
@@ -273,9 +275,11 @@
         "0.1.24",
         "0.1.25",
         "0.1.26",
-        "0.1.27"
+        "0.1.27",
+        "0.1.28",
+        "0.1.29"
       ],
-      "toVersion": "0.1.28"
+      "toVersion": "0.1.30"
     },
     {
       "packageId": "io.rabiroute.endpoint.feishu",
@@ -459,9 +463,11 @@
         "0.1.9",
         "0.1.10",
         "0.1.11",
-        "0.1.12"
+        "0.1.12",
+        "0.1.13",
+        "0.1.14"
       ],
-      "toVersion": "0.1.13"
+      "toVersion": "0.1.15"
     },
     {
       "packageId": "io.rabiroute.manager.agent-communication",
@@ -1032,9 +1038,10 @@
         "0.1.159",
         "0.1.160",
         "0.1.161",
-        "0.1.162"
+        "0.1.162",
+        "0.1.163"
       ],
-      "toVersion": "0.1.163"
+      "toVersion": "0.1.164"
     },
     {
       "packageId": "io.rabiroute.manager.plan-feedback-delivery",
@@ -1618,9 +1625,10 @@
       "packageId": "io.rabiroute.agent.minimax-code",
       "fromVersions": [
         "0.1.7",
-        "0.1.8"
+        "0.1.8",
+        "0.1.9"
       ],
-      "toVersion": "0.1.9"
+      "toVersion": "0.1.10"
     },
     {
       "packageId": "io.rabiroute.agent.openclaw",

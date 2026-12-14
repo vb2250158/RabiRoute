@@ -2,6 +2,10 @@
 
 # io.rabiroute.manager.agent-adapter-catalog
 
+`GET /api/agent-adapters/setup?cached=1` reads the last installation snapshot for active adapters from `data/cache/agent-end-setup.json` for display only. Normal requests still perform live checks and atomically refresh the file on success.
+
+WorkBuddy Hook script differences return `failed` with reason `script_mismatch`.
+
 Built-in Manager plugin. Instance `manager:agent-adapter-catalog` provides `manager.agent-adapter-catalog@1`. Its implementation accesses host resources only through `@rabiroute/plugin-sdk` and versioned capabilities declared by the manifest.
 
 The plugin declares and registers `GET /api/scan/agents`, `GET /api/scan/agents/dsh`, and `GET /api/scan/agents/grokBot`. The dedicated Grok Bot scan reads native cloud sessions for the current account using explicit filters; it does not create a Bot, task, or replacement Runtime.

@@ -7,7 +7,7 @@ import { directSetupAccess } from "./agentSetupAccess.js";
 const setupKinds = ["hooks", "mcp", "quota"] as const;
 const setupStates = ["ready", "missing", "unsupported", "approval_required", "restart_required", "failed", "unchecked"] as const;
 type SetupState = typeof setupStates[number];
-const failureReasons = ["owner_unavailable", "authorization_required", "access_denied", "not_loaded", "disabled", "load_failed", "ambiguous", "inventory_failed", "timeout"] as const;
+const failureReasons = ["owner_unavailable", "authorization_required", "access_denied", "not_loaded", "disabled", "load_failed", "ambiguous", "inventory_failed", "timeout", "script_mismatch"] as const;
 type SetupItem = { state: SetupState; reason?: typeof failureReasons[number]; canInstall?: true };
 type AdapterSetup = Record<typeof setupKinds[number], SetupItem> & { installed?: boolean };
 export type AgentAdapterSetupSnapshot = { presenceVersion: 1; agents: Record<string, AdapterSetup> };
@@ -57,20 +57,20 @@ export async function inspectAgentAdapterSetup(providers: readonly AgentManagerP
   return { presenceVersion: 1, agents: Object.fromEntries(entries) };
 }
 
-export function createAgentAdapterSetupOperation(inspectSetup: (signal?: AbortSignal) => Promise<AgentAdapterSetupSnapshot>): ApiOperationDefinition {
+export function createAgentAdapterSetupOperation(inspectSetup: (signal?: AbortSignal, cached?: boolean) => Promise<AgentAdapterSetupSnapshot>): ApiOperationDefinition {
   const empty = { type: "object", properties: {}, additionalProperties: false };
   const item = { type: "object", required: ["state"], properties: { state: { enum: [...setupStates] }, reason: { enum: [...failureReasons] }, canInstall: { type: "boolean" } }, additionalProperties: false };
   const adapter = { type: "object", required: [...setupKinds], properties: { installed: { type: "boolean" }, hooks: item, mcp: item, quota: item }, additionalProperties: false };
   return {
     contract: {
       operationId: "agent.adapters.setup.get",
-      contractVersion: "1.2.0",
+      contractVersion: "1.3.0",
       method: "GET",
       pathTemplate: "/api/agent-adapters/setup",
-      description: "Read Hook, MCP and quota setup status for the current Manager's published Agent adapters. Unsupported means the owner offers no supported inspection, not that setup is missing.",
+      description: "Read Hook, MCP and quota setup status for the current Manager's published Agent adapters. Use cached=1 for the last display-only snapshot. Unsupported means the owner offers no supported inspection, not that setup is missing.",
       exposure: "public",
       transport: "http",
-      request: { path: empty, query: empty, headers: { type: "object" }, body: { kind: "none" }, deadlineMs: 5_000 },
+      request: { path: empty, query: { ...empty, properties: { cached: { type: "string", enum: ["1"] } } }, headers: { type: "object" }, body: { kind: "none" }, deadlineMs: 10_000 },
       responses: { "200": { mediaType: "application/json", schema: { type: "object", required: ["code", "data"], additionalProperties: false,
         properties: { code: { const: 0 }, data: { type: "object", required: ["presenceVersion", "agents"], additionalProperties: false,
           properties: { presenceVersion: { const: 1 }, agents: { type: "object", additionalProperties: adapter } } } } } } },
@@ -85,8 +85,8 @@ export function createAgentAdapterSetupOperation(inspectSetup: (signal?: AbortSi
       keywords: ["Agent接入", "Agent配置", "setup", "Hook", "MCP", "额度"],
       relatedOperations: ["agent.adapters.catalog.get"]
     },
-    async handler({ request, signal }) {
-      const data = await inspectSetup(signal);
+    async handler({ request, signal, url }) {
+      const data = await inspectSetup(signal, url.searchParams.get("cached") === "1");
       const local = directSetupAccess(request);
       for (const row of Object.values(data.agents)) if (!local || row.installed !== true) delete row.mcp.canInstall;
       return { status: 200, headers: { "cache-control": "private, no-store" }, body: { code: 0, data } };

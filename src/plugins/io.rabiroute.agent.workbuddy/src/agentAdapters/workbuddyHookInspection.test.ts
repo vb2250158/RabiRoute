@@ -5,7 +5,7 @@ import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { inspectWorkbuddyHooks, type WorkbuddyHookState } from "./workbuddyHookInspection.js";
 import {
-  materializeHookDeclaration, workbuddyHookDeclarationPath, workbuddyHookEntryPath, workbuddyHookPackageRoot, type HookDeclaration
+  preserveOtherHooks, materializeHookDeclaration, workbuddyHookDeclarationPath, workbuddyHookEntryPath, workbuddyHookPackageRoot, type HookDeclaration
 } from "./workbuddyHookLayout.js";
 
 async function fixture(t: TestContext) {
@@ -34,8 +34,8 @@ async function fixture(t: TestContext) {
   return {
     paths, expected, entry, companionDir, executed, declarationPath,
     save: (settings: unknown) => fs.writeFile(paths.settingsPath, JSON.stringify(settings), "utf8"),
-    async expect(state: WorkbuddyHookState, signal?: AbortSignal) {
-      assert.deepEqual(await inspectWorkbuddyHooks(root, { paths, signal }), { hooks: { state } });
+    async expect(state: WorkbuddyHookState, signal?: AbortSignal, reason?: string) {
+      assert.deepEqual(await inspectWorkbuddyHooks(root, { paths, signal }), { hooks: { state, ...(reason ? { reason } : {}) } });
     }
   };
 }
@@ -65,14 +65,13 @@ test("absent, partial, or incomplete user-level installation is missing", async 
   await f.expect("missing");
 });
 
-test("an incidental marker, wrong install path, or mixed and duplicate group is not a managed Hook", async t => {
+test("an incidental marker, wrong install path, or duplicate group is not a managed Hook", async t => {
   const f = await fixture(t);
   const [managed] = f.expected.Stop;
   const [command] = managed.hooks!;
   for (const invalidStop of [
     [{ hooks: [{ type: "command", command: "echo rabi-workbuddy-hook.mjs" }] }],
     [{ hooks: [{ ...command, command: command.command!.replace(JSON.stringify(f.paths.installRoot), JSON.stringify("elsewhere")) }] }],
-    [{ hooks: [command, ...userHook.hooks] }],
     [{ ...managed, matcher: "SomeTool" }],
     [managed, managed]
   ]) {
@@ -97,9 +96,9 @@ test("unknown, unreadable, or disabled setup fails without claiming missing", as
   await f.save({ hooks: f.expected });
   const originalScript = await fs.readFile(f.entry);
   await fs.writeFile(f.entry, "// content different from the bundled entry\n");
-  await f.expect("failed");
+  await f.expect("failed", undefined, "script_mismatch");
   await f.save({ hooks: { Stop: f.expected.Stop } });
-  await f.expect("failed");
+  await f.expect("failed", undefined, "script_mismatch");
   await fs.writeFile(f.entry, originalScript);
   await fs.unlink(f.declarationPath);
   await f.expect("failed");
@@ -116,4 +115,24 @@ test("permission errors from the filesystem are not absence", async t => {
   });
   await f.expect("failed");
   assert.equal(stub.mock.callCount(), 1);
+});
+
+test("legacy longer timeouts retain installed status, shorter or invalid values do not", async t => {
+  const f = await fixture(t);
+  const stop = f.expected.Stop[0].hooks![0];
+  const timeout = stop.timeout!;
+  for (const value of [timeout + 6, timeout - 1, 0]) {
+    stop.timeout = value;
+    await f.save({ hooks: f.expected });
+    await f.expect(value > timeout ? "ready" : "failed");
+  }
+});
+
+test("mixed groups report exact managed commands and preserve neighboring hooks on update", async t => {
+  const f = await fixture(t);
+  const stop = { hooks: [...f.expected.Stop[0].hooks!, ...userHook.hooks] };
+  await f.save({ hooks: { ...f.expected, Stop: [stop] } });
+  await f.expect("ready");
+  assert.deepEqual(preserveOtherHooks([stop]), [userHook]);
+  assert.equal(stop.hooks.length, 2);
 });

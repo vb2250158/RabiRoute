@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtemp, unlink, writeFile, rmdir } from "node:fs/promises";
+import { mkdir, mkdtemp, unlink, writeFile, rmdir } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { findMcode, listMcodeSessions, runMcodeTurn } from "./mcode.js";
+import { findMiniMaxDesktop, findMcode, listMcodeSessions, runMcodeTurn } from "./mcode.js";
 import { createMcodeSessionOperations } from "./sessions.js";
 
 test("MiniMax Code discovery and turns keep the full session ID and send the prompt on stdin", async () => {
@@ -116,5 +116,26 @@ test("a busy MiniMax Code session stays unsent so the delivery keeps its queue b
   } finally {
     await unlink(file).catch(() => {});
     await rmdir(workspace);
+  }
+});
+
+test("MiniMax Code Desktop needs a real launcher, independently of mcode", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "mini-presence-"));
+  const dir = path.join(root, "Programs", "MiniMax Code");
+  const exe = path.join(dir, "MiniMax Code.exe");
+  const env = { LOCALAPPDATA: root };
+  await mkdir(dir, { recursive: true });
+  try {
+    assert.equal(findMiniMaxDesktop(env, "win32"), undefined);
+    await writeFile(exe, "");
+    assert.equal(findMiniMaxDesktop(env, "win32"), undefined);
+    await writeFile(exe, "fixture");
+    assert.equal(findMiniMaxDesktop(env, "win32"), exe);
+    assert.equal(findMcode({ ...env, RABI_MINIMAX_CODE_BIN: exe + ".missing" }), undefined);
+  } finally {
+    await unlink(exe);
+    await rmdir(dir);
+    await rmdir(path.dirname(dir));
+    await rmdir(root);
   }
 });

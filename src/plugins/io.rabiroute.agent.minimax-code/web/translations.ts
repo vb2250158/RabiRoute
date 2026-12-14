@@ -1,5 +1,6 @@
 export const translations = {
   en: {
+    "已安装桌面版": "Desktop app installed",
     "环境和依赖": "Environment and dependencies",
     "检测中…": "Checking…",
     "已发现 mcode": "mcode detected",
@@ -15,6 +16,7 @@ export const translations = {
     "实验接入 · 使用官方 mcode 续接已有会话": "Experimental · Resume existing sessions with the official mcode CLI"
   },
   ja: {
+    "已安装桌面版": "デスクトップ版をインストール済み",
     "环境和依赖": "環境と依存関係",
     "检测中…": "確認中…",
     "已发现 mcode": "mcode を検出",

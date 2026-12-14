@@ -10,7 +10,7 @@ export const activate = definePlugin({
     let descriptor;
     try { descriptor = JSON.parse(await fs.readFile(new URL("./agent-adapter.json", import.meta.url), "utf8")); }
     catch { throw new Error("Agent package descriptor could not be read."); }
-    const { agentServices, rabiEnhancements } = descriptor;
+    const { agentServices, rabiEnhancements, turnDelivery } = descriptor;
     descriptor = parseAgentAdapterPackageDescriptor(descriptor);
     await host.prepareModules(hostModules);
     let owned;
@@ -33,7 +33,7 @@ export const activate = definePlugin({
       ...descriptor,
       manifest: {
         ...descriptor.manifest,
-        capabilities: { ...descriptor.manifest.capabilities, agentServices, rabiEnhancements, setupInspection: 1 }
+        capabilities: { ...descriptor.manifest.capabilities, agentServices, rabiEnhancements, turnDelivery, setupInspection: 1 }
       },
       operations: owned.operations,
       serviceEndpoint: owned.serviceEndpoint,

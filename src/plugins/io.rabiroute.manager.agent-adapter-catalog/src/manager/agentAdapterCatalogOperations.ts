@@ -45,7 +45,7 @@ export function createAgentAdapterCatalogOperations(service: AgentAdapterCatalog
     ...AGENT_CATALOG_OPERATIONS.filter(definition => ["catalog", "all", "hooks", "skills", "skillsInspect"].includes(definition.key)).map((definition): ApiOperationDefinition => ({ contract: agentAdapterCatalogContract(definition), discovery:{title:catalogPurposes[definition.key],summary:catalogPurposes[definition.key]+"。按实际适配器能力继续查询会话和保存路由绑定；单端扫描失败保留其它端结果。",category:{id:"agents",title:"Agent 协作"},keywords:[catalogPurposes[definition.key],definition.key,"agent adapters","Agent接入","Agent配置"],relatedOperations:["manager.agent.threads.action","manager.gateway-runtime.config.save"],...(definition.key==="hooks"||definition.key==="skills"||definition.key==="skillsInspect"?{inputSources:[{field:"query.adapter",operationId:"agent.adapters.catalog.get",resultPath:"/data/adapters",valuePath:"/type"}]}:{})}, handler: input =>
       runAgentAdapterCatalogOperation(definition.key, input.request, input.url, input.response, service,
         definition.key === "connect" || definition.key === "disconnect" ? { value: input.body, signal: input.signal } : undefined) })),
-    createAgentAdapterSetupOperation(signal => service.inspectSetup(signal)),
+    createAgentAdapterSetupOperation((signal, cached) => service.inspectSetup(signal, cached)),
     createAgentSetupInstallOperation(type => service.captureSetupOwner(type))
   ];
 }

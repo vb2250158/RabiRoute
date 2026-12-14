@@ -30,9 +30,26 @@ export function workbuddyHookPaths(): { installRoot: string; settingsPath: strin
   return { installRoot, settingsPath };
 }
 
-/** The installer's replacement marker; a marker alone does not prove installed ownership. */
+/** Split at command granularity: WorkBuddy can put other plugins in the same event group. */
+export function partitionWorkbuddyHooks(group: HookGroup) {
+  const managed: HookCommand[] = [];
+  const other: HookCommand[] = [];
+  for (const hook of group.hooks ?? []) {
+    (String(hook?.command || "").includes(WORKBUDDY_HOOK_MARKER) ? managed : other).push(hook);
+  }
+  return { managed, other };
+}
+
+export function preserveOtherHooks(groups: HookGroup[]) {
+  return groups.flatMap(group => {
+    const { managed, other } = partitionWorkbuddyHooks(group);
+    if (!managed.length) return [group];
+    return other.length ? [{ ...group, hooks: other }] : [];
+  });
+}
+
 export function hasWorkbuddyHookMarker(group: HookGroup): boolean {
-  return (group?.hooks || []).some(hook => String(hook?.command || "").includes(WORKBUDDY_HOOK_MARKER));
+  return partitionWorkbuddyHooks(group).managed.length > 0;
 }
 
 /** A user-level command has no CODEBUDDY_PLUGIN_ROOT; use the stable install path. */

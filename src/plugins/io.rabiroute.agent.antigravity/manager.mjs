@@ -33,7 +33,7 @@ export const activate = definePlugin({
       ...descriptor,
       manifest: {
         ...descriptor.manifest,
-        capabilities: { ...descriptor.manifest.capabilities, agentServices, rabiEnhancements }
+        capabilities: { ...descriptor.manifest.capabilities, agentServices, rabiEnhancements, setupInspection: 1 }
       },
       operations: owned.operations,
       serviceEndpoint: owned.serviceEndpoint,

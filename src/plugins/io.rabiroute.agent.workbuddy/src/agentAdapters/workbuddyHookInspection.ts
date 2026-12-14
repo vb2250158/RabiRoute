@@ -2,7 +2,7 @@ import { constants } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import {
-  hasNativeWorkbuddyHookPlugin, hasWorkbuddyHookMarker, materializeHookDeclaration, workbuddyHookDeclarationPath,
+  hasNativeWorkbuddyHookPlugin, hasWorkbuddyHookMarker, partitionWorkbuddyHooks, materializeHookDeclaration, workbuddyHookDeclarationPath,
   workbuddyHookEntryPath, workbuddyHookPackageRoot, workbuddyHookPaths, type HookDeclaration, type HookGroup
 } from "./workbuddyHookLayout.js";
 
@@ -64,13 +64,15 @@ function readHookDeclaration(value: unknown): HookDeclaration {
 }
 
 function sameHookGroup(actual: HookGroup, expected: HookGroup): boolean {
-  // Ignore property order, not extra fields or matcher/command/timeout differences.
+  // The previous installer used 10s. A longer positive timeout still runs the exact same command.
   if (actual.matcher !== expected.matcher || !actual.hooks || !expected.hooks || actual.hooks.length !== expected.hooks.length) return false;
   if (Object.keys(actual).some(key => key !== "matcher" && key !== "hooks")) return false;
   return actual.hooks.every((hook, index) => {
     const actualFields = Object.entries(hook);
     const expectedHook = expected.hooks![index] as Record<string, unknown>;
-    return actualFields.length === Object.keys(expectedHook).length && actualFields.every(([key, value]) => expectedHook[key] === value);
+    return actualFields.length === Object.keys(expectedHook).length && actualFields.every(([key, value]) =>
+      expectedHook[key] === value || (key === "timeout" && typeof value === "number" && Number.isSafeInteger(value)
+        && typeof expectedHook.timeout === "number" && value > expectedHook.timeout));
   });
 }
 
@@ -78,10 +80,11 @@ function compareManagedHooks(actual: HookDeclaration, expected: HookDeclaration)
   let remaining = Object.values(expected).reduce((count, groups) => count + groups.length, 0);
   for (const [event, groups] of Object.entries(actual)) {
     const unmatched = Object.hasOwn(expected, event) ? [...expected[event]] : [];
-    for (const group of groups.filter(hasWorkbuddyHookMarker)) {
-      const index = unmatched.findIndex(candidate => sameHookGroup(group, candidate));
-      // The installer would replace an entire marker-bearing group. It may instead
-      // be a hand-written, modified, or duplicated group; never infer that it is ours.
+    for (const group of groups) {
+      const { managed } = partitionWorkbuddyHooks(group);
+      if (!managed.length) continue;
+      const index = unmatched.findIndex(candidate => sameHookGroup({ ...group, hooks: managed }, candidate));
+      // A marker alone does not prove ownership. Check the full command and reject duplicates.
       if (index < 0) return "failed";
       unmatched.splice(index, 1);
       remaining--;
@@ -93,7 +96,7 @@ function compareManagedHooks(actual: HookDeclaration, expected: HookDeclaration)
 /** Inspect user-level configuration at the installer's own paths, without executing it. */
 export async function inspectWorkbuddyHooks(
   rootDir: string, options: { signal?: AbortSignal; paths?: ReturnType<typeof workbuddyHookPaths> } = {}
-): Promise<{ hooks: { state: WorkbuddyHookState } }> {
+): Promise<{ hooks: { state: WorkbuddyHookState; reason?: "script_mismatch" } }> {
   const result = (state: WorkbuddyHookState) => ({ hooks: { state } });
   const { signal } = options;
   try {
@@ -125,10 +128,13 @@ export async function inspectWorkbuddyHooks(
       if (!bundled?.trim()) return "failed";
       const installed = await readInspectionFile(path.join(installRoot, script), signal);
       if (installed === undefined) return "missing";
-      return installed === bundled ? "ready" : "failed";
+      return installed === bundled ? "ready" : "different";
     }));
     signal?.throwIfAborted();
     if (scriptStates.some(item => item.status === "rejected" || item.value === "failed")) return result("failed");
+    if (scriptStates.some(item => item.status === "fulfilled" && item.value === "different")) {
+      return { hooks: { state: "failed", reason: "script_mismatch" } };
+    }
     if (hookState === "missing" || scriptStates.some(item => item.status === "fulfilled" && item.value === "missing")) return result("missing");
     return result("ready");
   } catch {

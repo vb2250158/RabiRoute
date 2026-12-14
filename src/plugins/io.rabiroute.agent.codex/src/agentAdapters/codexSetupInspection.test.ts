@@ -1,0 +1,30 @@
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { inspectCodexSetup } from "./codexSetupInspection.js";
+
+test("Codex checks enabled Hook files and the exact Rabi MCP table independently", async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "codex-setup-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const file = path.join(root, "config.toml");
+  const plugin = '[plugins."rabi-codex-context@rabiroute-local"]\nenabled = true\n';
+  const mcp = '[mcp_servers.rabiroute]\ncommand = "node"\n';
+  const inspect = () => inspectCodexSetup(root);
+  assert.equal((await inspect()).hooks.state, "missing");
+  await fs.writeFile(file, plugin + mcp);
+  assert.deepEqual(await inspect(), { hooks: { state: "missing" }, mcp: { state: "ready" } });
+  const cache = path.join(root, "plugins/cache/rabiroute-local/rabi-codex-context/1.0.0");
+  for (const dir of [".codex-plugin", "hooks", "scripts"]) await fs.mkdir(path.join(cache, dir), { recursive: true });
+  await fs.writeFile(path.join(cache, ".codex-plugin/plugin.json"), JSON.stringify({ name: "rabi-codex-context", version: "1.0.0" }));
+  await fs.writeFile(path.join(cache, "hooks/hooks.json"), JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ command: "node rabi-codex-hook.mjs" }] }] } }));
+  await fs.writeFile(path.join(cache, "scripts/rabi-codex-hook.mjs"), "throw Error()");
+  await fs.writeFile(file, plugin + mcp + "enabled = false\n");
+  assert.deepEqual(await inspect(), { hooks: { state: "ready" }, mcp: { state: "missing" } });
+  await fs.writeFile(file, plugin.replace("true", "false") + mcp.replace("rabiroute", "rabiroute_other"));
+  assert.deepEqual(await inspect(), { hooks: { state: "missing" }, mcp: { state: "missing" } });
+  await fs.writeFile(file, plugin + mcp);
+  await fs.writeFile(path.join(cache, "hooks/hooks.json"), "{");
+  assert.deepEqual(await inspect(), { hooks: { state: "failed" }, mcp: { state: "ready" } });
+});

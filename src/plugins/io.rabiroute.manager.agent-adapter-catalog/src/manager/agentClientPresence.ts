@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { access, stat } from "node:fs/promises";
+import { access, readdir, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -52,11 +52,37 @@ export function clientPresenceReader(signal: AbortSignal, env = process.env, hom
   }
   add("amp", home, windows ? ".amp/bin/amp.exe" : ".amp/bin/amp");
   add("minimaxCode", home, windows ? ".minimax-code/mcode.exe" : ".minimax-code/mcode");
+  // Share directory enumeration across simultaneous providers. Stat only potential matches.
+  // Do not cache negatives across snapshots or after the current batch settles.
+  const pending = new Map<string, Promise<Set<string> | undefined>>();
+  const key = (name: string) => windows ? name.toLowerCase() : name;
+  const listings = () => [...roots].map(root => {
+    let listing = pending.get(root);
+    if (!listing) {
+      listing = readdir(root).then(names => new Set(names.map(key)), (error: NodeJS.ErrnoException) =>
+        error.code === "ENOENT" || error.code === "ENOTDIR" ? new Set<string>() : undefined)
+        .finally(() => pending.delete(root));
+      pending.set(root, listing);
+    }
+    return { root, listing };
+  });
   return async (type: string): Promise<boolean> => {
+    signal.throwIfAborted();
     const files = new Set(candidates.get(type));
-    for (const command of commands.get(type) ?? []) for (const root of roots) {
-      if (windows && type === "claudeCode" && /[\\/]AnthropicClaude$/i.test(root)) continue;
-      for (const suffix of windows ? [".exe", ".cmd", ".bat"] : [""]) files.add(path.join(root, command + suffix));
+    const names = commands.get(type);
+    if (names) {
+      const directories = listings();
+      const results = await Promise.all(directories.map(entry => entry.listing));
+      signal.throwIfAborted();
+      for (const [index, { root }] of directories.entries()) {
+        if (windows && type === "claudeCode" && /[\\/]AnthropicClaude$/i.test(root)) continue;
+        const available = results[index];
+        for (const command of names) for (const suffix of windows ? [".exe", ".cmd", ".bat"] : [""]) {
+          const filename = command + suffix;
+          // On execute-only directories retain the original direct check.
+          if (!available || available.has(key(filename))) files.add(path.join(root, filename));
+        }
+      }
     }
     for (const file of files) {
       signal.throwIfAborted();

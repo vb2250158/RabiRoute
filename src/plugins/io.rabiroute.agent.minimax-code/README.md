@@ -2,6 +2,8 @@
 
 # MiniMax Code
 
+「Agent 端列表」识别桌面版和命令行版。桌面版单独安装时也会显示。会话读取与续接需要可运行的 `mcode`。
+
 在「角色配置 → 消息连接器 → 添加 Agent」选择「本机 → MiniMax Code」，选中即添加。要让它处理角色消息，在「基础资料」选为主控 Agent。首次绑定时选择在 `mcode` 中已有的会话及其工作目录并保存。也可输入完整会话 ID。安装与登录流程见[官方文档](https://github.com/MiniMax-AI/minimax-code/blob/main/docs/installation.md)。
 
 | 操作 | 所有者与验证方式 |

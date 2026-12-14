@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.237 - 2026-12-14
 
+- io.rabiroute.agent.opencode 0.1.5, io.rabiroute.agent.minimax-code 0.1.10, io.rabiroute.agent.workbuddy 0.1.30, io.rabiroute.agent.codex 0.1.64, io.rabiroute.agent.antigravity 0.1.16, io.rabiroute.manager.agent-adapter-catalog 0.1.15, io.rabiroute.manager.persona 0.1.164 · The Agent directory opens from cache and refreshes in the background. Install or update Hooks and Skills directly. It detects MiniMax Code Desktop and npm installations. Filter capabilities to installed local agents and see reporting, delivery and integration support. Setup distinguishes unavailable checks, missing configuration and script mismatches. WorkBuddy Hook updates preserve unrelated commands in shared groups.
+
 - Rabi Agent 0.4.50 · Mac nodes running macOS 14 or later support remote desktop viewing and foreground keyboard and mouse control. The RabiRoute 远程控制 app shows permission status and lets you disconnect from the menu bar.
 
 - io.rabiroute.manager.core 0.1.182, io.rabiroute.manager.message-adapter-control 0.1.50 · Role cards show message inputs and the Agent in one row. Multiple inputs show icons and a total. Click the list icon to search and inspect all inputs. A single input shows its name. Local Routes without inputs link to endpoint setup. Chat previews stay on one line.

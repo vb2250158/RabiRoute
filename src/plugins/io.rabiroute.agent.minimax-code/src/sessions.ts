@@ -13,7 +13,7 @@ export function createMcodeSessionOperations(
   const signal = (request?: AbortSignal) => request ? AbortSignal.any([lifetime, request]) : lifetime;
   function executable(): Launch {
     const launch = findLaunch();
-    if (!launch) throw new Error("未找到 MiniMax Code。请安装官方 mcode 后刷新会话。");
+    if (!launch) throw new Error("未找到 MiniMax Code 命令行工具。请安装官方 mcode 后刷新会话。");
     return launch;
   }
   async function catalog(launch: Launch, invocation?: Invocation) {

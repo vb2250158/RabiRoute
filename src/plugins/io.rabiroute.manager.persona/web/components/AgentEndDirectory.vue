@@ -6,6 +6,10 @@ import { agentEndMachineKey, agentEndProvider, agentEndSelectionKey, readAgentEn
 import AgentEndSettings from "../../../../../ribiwebgui/src/agentAdapters/AgentEndSettings.vue";
 import AgentAvatar from "../../../../../ribiwebgui/src/components/AgentAvatar.vue";
 import { agentSetupKinds, agentSetupLabel, installAgentEndSetup, installableAgentSetup, readAgentEndSetup } from "../../../../../ribiwebgui/src/agentAdapters/agentEndSetup";
+import { inspectSkills, installIntegration, type SkillStatus } from "../agentEndActions";
+import { publishedDisplay } from "../agentDisplay";
+import { pluginCatalogClient } from "../../../../../ribiwebgui/src/pluginCatalogClient";
+import { loadDirectory, saveDirectory, mergeDirectory, previewRows, type DisplayMachine } from "../agentEndPreview";
 import { applyLocalSetupReadback } from "../agentEndReadback";
 import { type AgentDirectoryDiagnostic } from "../../../../../ribiwebgui/src/connectedAgentInstances";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
@@ -18,8 +22,9 @@ const props = defineProps<{ selectedAgent?: string }>();
 const emit = defineEmits<{ selectAgent: [key: string | undefined] }>();
 const { t } = useI18n();
 const query = ref<string | null>("");
-const loading = ref(true);
-const instances = shallowRef<AgentEndMachine[]>([]);
+const loading = ref(false);
+const refreshing = ref(false);
+const instances = shallowRef<DisplayMachine[]>(loadDirectory());
 const diagnostics = shallowRef<AgentDirectoryDiagnostic[]>([]);
 const error = ref("");
 let controller: AbortController | undefined;
@@ -35,6 +40,32 @@ const setupKindLabels = { hooks: "Hook", mcp: "MCP", quota: "额度统计" } as 
 let setupRequest: AbortController | undefined;
 let setupHeaders: Record<string, string> = {};
 const installing = ref("");
+const skillStates = ref(new Map<string, SkillStatus>());
+const installKind = ref("");
+const skillLabels = { ready: "已安装", missing: "未安装", stale: "待更新", failed: "检查失败", unsupported: "未提供检查" };
+async function checkSkills(host: AgentEndMachine, signal: AbortSignal) {
+  const catalog = await pluginCatalogClient.readWeb();
+  if (signal.aborted) return;
+  const active = new Map(catalog.plugins.filter(p => p.status === "active").map(p => [p.instanceId, p]));
+  const candidates = new Set<string>();
+  for (const raw of catalog.contributions) {
+    const c = raw as { kind?: string; type?: string; instanceId: string; pluginId: string; capability: string;
+      manifest?: { type: string; capabilities: { rabiEnhancements?: unknown } } };
+    if (c?.kind !== "agent-adapter" || !c.type || c.manifest?.type !== c.type || !c.manifest.capabilities) continue;
+    const owner = active.get(c.instanceId);
+    if (!owner || owner.pluginId !== c.pluginId || !owner.manifest.capabilities.includes(c.capability)) continue;
+    const tags = publishedDisplay(c.manifest, c.pluginId, owner.manifest.version, c.capability).capabilities.rabiEnhancements;
+    if (Array.isArray(tags) && tags.some(tag => tag?.id === "skills") && host.agents.some(a => a.provider === c.type)) candidates.add(c.type);
+  }
+  const queue = [...candidates];
+  await Promise.all(Array.from({ length: Math.min(3, queue.length) }, async () => {
+    while (queue.length && !signal.aborted) {
+      const provider = queue.shift()!;
+      const status = await inspectSkills(fetch, provider, setupHeaders, signal);
+      if (!signal.aborted) skillStates.value.set(provider, status);
+    }
+  }));
+}
 const installNotice = ref<{ key: string; label: string }>();
 
 function emptyMachineLabel(machine: AgentEndMachine) {
@@ -53,7 +84,7 @@ const machineRows = computed(() => instances.value.map(instance => ({
   instance,
   key: agentEndMachineKey(instance),
   name: agentInstanceDisplayName(instance),
-  status: statusPresentation[instance.status],
+  status: instance.preview ? { label: "上次结果", color: undefined, icon: "mdi-history" } : statusPresentation[instance.status],
   icon: instance.kind === "device" ? "mdi-devices" : instance.local ? "mdi-monitor" : "mdi-laptop",
   rows: instance.agents.map(agent => {
     const provider = agentEndProvider(agent.provider);
@@ -61,11 +92,16 @@ const machineRows = computed(() => instances.value.map(instance => ({
     const key = agentEndSelectionKey(instance, agent);
     const source = instance.setup;
     const setup = source?.status === "ready" ? source.agents.get(provider) : undefined;
+    const local = instance.local && !instance.ownerDeviceId && instance.kind === "host";
+    const writable = local && !instance.preview && !error.value && instance.status === "online" && source?.status === "ready" && source.installed.has(provider);
+    const skills = local && !instance.preview ? skillStates.value.get(provider) : undefined;
     return {
+      skills, hookAction: writable && (setup?.hooks?.state === "missing" ? "安装 Hook" : setup?.hooks?.reason === "script_mismatch" ? "更新 Hook" : undefined),
+      skillAction: writable && (skills === "missing" ? "安装 Skill" : skills === "stale" ? "更新 Skill" : undefined),
       instance, agent, key, providerType: provider, name: agent.name || definition?.title || agent.provider,
       provider: definition?.title || agent.provider,
       setup: agentSetupKinds.map(kind => ({ kind, label: agentSetupLabel(kind, setup?.[kind], source, error.value ? "unknown" : instance.status, instance.kind === "host"), state: setup?.[kind]?.state })),
-      installable: !error.value && instance.local && !instance.ownerDeviceId && instance.kind === "host" && instance.status === "online" ? installableAgentSetup(setup) : []
+      installable: !instance.preview && !error.value && instance.local && !instance.ownerDeviceId && instance.kind === "host" && instance.status === "online" ? installableAgentSetup(setup) : []
     };
   })
 })));
@@ -88,7 +124,7 @@ const filteredMachines = computed(() => {
   return machineRows.value.flatMap(machine => {
     const machineFields = [machine.name, machine.instance.hostname, machine.instance.local ? t("本机") : undefined];
     if (matches(machineFields)) return [machine];
-    const rows = machine.rows.filter(row => matches([...machineFields, row.name, row.provider, row.agent.provider]));
+    const rows = machine.rows.filter(row => matches([...machineFields, row.name, row.provider, row.providerType, row.agent.provider]));
     return rows.length ? [{ ...machine, rows }] : [];
   });
 });
@@ -105,21 +141,42 @@ const diagnosticsByOwner = computed(() => {
   return byOwner;
 });
 
-async function installMissing(row: NonNullable<typeof selected.value>) {
+async function installMissing(row: NonNullable<typeof selected.value>, action: "hooks" | "skills" | "mcp" = "mcp") {
   const request = setupRequest;
-  if (!request || request.signal.aborted || controller || installing.value || !row.instance.local || row.instance.ownerDeviceId
-    || row.instance.kind !== "host" || row.instance.status !== "online" || !row.installable.length || error.value) return;
-  if (!instances.value.includes(row.instance)) return;
+  if (!request || request.signal.aborted || row.instance.preview || installing.value || !row.instance.local || row.instance.ownerDeviceId
+    || row.instance.kind !== "host" || row.instance.status !== "online" || error.value) return;
+  if (!instances.value.includes(row.instance) || !(action === "hooks" ? row.hookAction : action === "skills" ? row.skillAction : row.installable.length)) return;
+  // Peer discovery may still be running. Do not let a late result replace this readback.
+  controller?.abort();
+  controller = undefined;
+  refreshing.value = false;
+  installKind.value = action;
   unconfirmedSetup.value = false;
   installing.value = row.key;
   installNotice.value = undefined;
   try {
     let acknowledged = false;
-    try { acknowledged = await installAgentEndSetup(fetch, row.providerType, row.installable, setupHeaders); }
+    try {
+      acknowledged = action === "mcp"
+        ? await installAgentEndSetup(fetch, row.providerType, row.installable, setupHeaders)
+        : await installIntegration(fetch, row.providerType, action, setupHeaders);
+    }
     catch { /* A lost reply does not authorize a retry. Read the owning computer again. */ }
     if (request.signal.aborted || setupRequest !== request) return;
+    if (action === "skills") {
+      const state = await inspectSkills(fetch, row.providerType, setupHeaders, request.signal);
+      if (request.signal.aborted) return;
+      skillStates.value.set(row.providerType, state);
+      installNotice.value = { key: row.key, label: state === "ready" ? "Skill 已安装" : "安装结果未确认，请检查状态后再操作" };
+      return;
+    }
     const checked = await readAgentEndSetup(fetch, "", setupHeaders, request.signal);
     if (request.signal.aborted || setupRequest !== request) return;
+    if (checked.status !== "ready" || !checked.hasPresence) {
+      unconfirmedSetup.value = true;
+      instances.value = previewRows(instances.value);
+      return;
+    }
     const updated = applyLocalSetupReadback(row.instance, checked);
     instances.value = instances.value.map(instance => instance === row.instance ? updated : instance);
     if (!updated.agents.includes(row.agent)) {
@@ -127,9 +184,11 @@ async function installMissing(row: NonNullable<typeof selected.value>) {
       return;
     }
     const status = checked.status === "ready" ? checked.agents.get(row.providerType) : undefined;
-    const complete = row.installable.every(kind => status?.[kind]?.state === "ready");
-    const needsAction = row.installable.some(kind => status?.[kind]?.state === "approval_required" || status?.[kind]?.state === "restart_required");
-    installNotice.value = { key: row.key, label: complete ? "缺失项已补齐" : needsAction ? "请按状态提示完成剩余步骤" : acknowledged ? "部分项目尚未补齐，请查看检查结果" : "安装结果未确认，请检查状态后再操作" };
+    saveDirectory(instances.value);
+    const targets = action === "hooks" ? ["hooks" as const] : row.installable;
+    const complete = targets.every(kind => status?.[kind]?.state === "ready");
+    const needsAction = targets.some(kind => status?.[kind]?.state === "approval_required" || status?.[kind]?.state === "restart_required");
+    installNotice.value = { key: row.key, label: complete ? action === "hooks" ? "Hook 已安装，请在新会话中确认是否需要批准。" : "缺失项已补齐" : needsAction ? "请按状态提示完成剩余步骤" : acknowledged ? "部分项目尚未补齐，请查看检查结果" : "安装结果未确认，请检查状态后再操作" };
   } catch {
     if (!request.signal.aborted) installNotice.value = { key: row.key, label: "安装结果未确认，请检查状态后再操作" };
   } finally {
@@ -146,10 +205,12 @@ async function refresh() {
   setupRequest = checks;
   installNotice.value = undefined;
   unconfirmedSetup.value = false;
-  instances.value = [];
+  instances.value = previewRows(instances.value);
+  skillStates.value = new Map();
   diagnostics.value = [];
   error.value = "";
-  loading.value = true;
+  refreshing.value = true;
+  loading.value = false;
   try {
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(30_000)]);
     const access = await fetch("/api/webgui-access", { signal });
@@ -157,6 +218,7 @@ async function refresh() {
       if (request.signal.aborted) return;
       if (access.status === 401 || access.status === 403) {
         checks.abort();
+        saveDirectory([]);
         instances.value = [];
         diagnostics.value = [];
         error.value = t("Agent 目录访问被拒绝。");
@@ -168,15 +230,35 @@ async function refresh() {
     const token = body.data?.token || managerAccessToken();
     const headers: Record<string, string> = token ? { "x-rabiroute-webgui-token": token } : {};
     setupHeaders = headers;
+    let received = false;
+    let skillsStarted = false;
+    const accept = (rows: AgentEndMachine[], partial: boolean) => {
+      received = true;
+      loading.value = false;
+      instances.value = mergeDirectory(instances.value, rows, partial);
+      const local = instances.value.find(row => !row.preview && row.kind === "host" && row.local && row.setup?.status === "ready");
+      if (local) {
+        if (!partial || !skillsStarted) saveDirectory(instances.value);
+        if (!skillsStarted) {
+          skillsStarted = true;
+          skillStates.value = new Map();
+          void checkSkills(local, checks.signal).catch(() => { /* The directory remains usable without Skill status. */ });
+        }
+      }
+    };
     const directory = await readAgentEndDirectory(fetch, headers, signal, progressive => {
       if (signal.aborted) return;
-      instances.value = progressive.instances;
+      accept(progressive.instances, true);
       diagnostics.value = progressive.diagnostics;
       error.value = "";
+    }, instances.value.length ? undefined : preview => {
+      if (signal.aborted || received || instances.value.length) return;
+      instances.value = previewRows(preview);
+      loading.value = !preview.length;
     });
     if (request.signal.aborted) return;
     if (signal.aborted) throw signal.reason;
-    instances.value = directory.instances;
+    accept(directory.instances, directory.diagnostics.length > 0);
     diagnostics.value = directory.diagnostics;
     error.value = "";
   } catch (failure) {
@@ -187,6 +269,7 @@ async function refresh() {
   } finally {
     if (controller === request) {
       controller = undefined;
+      refreshing.value = false;
       loading.value = false;
     }
   }
@@ -208,8 +291,10 @@ onScopeDispose(() => {
     <div class="agent-end-directory__toolbar">
       <v-text-field v-model="query" :label="t('搜索 Agent 或电脑')" variant="outlined" density="compact"
         hide-details clearable prepend-inner-icon="mdi-magnify" />
-      <v-btn variant="text" prepend-icon="mdi-refresh" :loading="loading" @click="refresh">{{ t('刷新 Agent 端') }}</v-btn>
+      <v-btn variant="text" prepend-icon="mdi-refresh" :disabled="refreshing || !!installing" @click="refresh">{{ t('刷新 Agent 端') }}</v-btn>
     </div>
+    <p class="text-caption text-medium-emphasis">{{ t('只列出已确认安装的 Agent。— 表示未提供这项检查。用量统计与剩余额度分开检查。') }}</p>
+    <p v-if="!refreshing && instances.some(row => row.preview)" class="text-caption text-medium-emphasis">{{ t('部分检查未完成，已保留上次结果。') }}</p>
     <v-progress-linear v-if="loading" indeterminate color="primary" :aria-label="t('正在读取 Agent 端列表…')" />
     <v-alert v-if="error" :type="instances.length ? 'warning' : 'error'" variant="tonal" density="compact">{{ error }}</v-alert>
     <v-alert v-if="unconfirmedSetup" type="warning" variant="tonal" density="compact" role="status">
@@ -255,13 +340,28 @@ onScopeDispose(() => {
             <dl class="agent-end-directory__setup">
               <div v-for="item in row.setup" :key="item.kind">
                 <dt>{{ t(setupKindLabels[item.kind]) }}</dt>
-                <dd><v-chip size="small" variant="tonal" :color="item.state === 'ready' ? 'success' : item.state === 'missing' || item.state === 'approval_required' ? 'warning' : undefined">{{ t(item.label) }}</v-chip></dd>
+                <dd><span v-if="item.label === '未提供检查'" class="text-medium-emphasis" :aria-label="t(item.label)" :title="t(item.label)">—</span>
+                  <v-chip v-else size="small" variant="tonal" :color="item.state === 'ready' ? 'success' : item.state === 'failed' ? 'error' : item.state === 'missing' || item.state === 'approval_required' ? 'warning' : undefined">{{ t(item.label) }}</v-chip></dd>
+              </div>
+              <div v-if="row.instance.local && row.instance.kind === 'host'">
+                <dt>Skill</dt>
+                <dd>
+                  <v-chip v-if="row.skills && row.skills !== 'unsupported'" size="small" variant="tonal"
+                    :color="row.skills === 'ready' ? 'success' : row.skills === 'failed' ? 'error' : 'warning'">{{ t(skillLabels[row.skills]) }}</v-chip>
+                  <span v-else class="text-medium-emphasis" :title="t('未提供检查')">—</span>
+                </dd>
               </div>
             </dl>
             <div class="agent-end-directory__row-actions">
-              <v-btn v-if="row.installable.length" variant="tonal" size="small" :loading="installing === row.key" :disabled="loading || !!installing"
-                :aria-label="`${t('一键补齐')} · ${row.name}`" @click="installMissing(row)">{{ t('一键补齐') }}</v-btn>
-              <v-btn variant="text" size="small" prepend-icon="mdi-cog-outline" :disabled="!!error"
+              <v-btn v-if="row.hookAction" color="primary" variant="tonal" size="small" :disabled="!!installing"
+                :loading="installing === row.key && installKind === 'hooks'" :aria-label="t(row.hookAction) + ' · ' + row.name"
+                @click="installMissing(row, 'hooks')">{{ t(row.hookAction) }}</v-btn>
+              <v-btn v-if="row.skillAction" color="primary" variant="tonal" size="small" :disabled="!!installing"
+                :loading="installing === row.key && installKind === 'skills'" :aria-label="t(row.skillAction) + ' · ' + row.name"
+                @click="installMissing(row, 'skills')">{{ t(row.skillAction) }}</v-btn>
+              <v-btn v-if="row.installable.length" variant="tonal" size="small" :loading="installing === row.key && installKind === 'mcp'" :disabled="loading || !!installing"
+                :aria-label="`${t('配置 MCP')} · ${row.name}`" @click="installMissing(row)">{{ t('配置 MCP') }}</v-btn>
+              <v-btn variant="text" size="small" prepend-icon="mdi-cog-outline" :disabled="!!error || row.instance.preview"
                 :aria-label="`${t('设置')} · ${machine.name} · ${row.name}`" @click="emit('selectAgent', row.key)">{{ t('设置') }}</v-btn>
             </div>
             <p v-if="installNotice?.key === row.key" class="agent-end-directory__install-result" role="status">{{ t(installNotice.label) }}</p>
@@ -270,7 +370,7 @@ onScopeDispose(() => {
       </v-list>
       <p v-else-if="machine.instance.status === 'online'" class="agent-end-directory__empty">{{ t(emptyMachineLabel(machine.instance)) }}</p>
     </v-card>
-    <p v-if="!loading && !error && !filteredMachines.length && (keyword || !diagnostics.length)" class="agent-end-directory__empty">
+    <p v-if="!refreshing && !error && !filteredMachines.length && (keyword || !diagnostics.length)" class="agent-end-directory__empty">
       {{ t(keyword ? '没有匹配的 Agent 或电脑。' : '暂无可显示的电脑。') }}
     </p>
     <v-dialog :model-value="!!selectedAgent" max-width="800" aria-labelledby="agent-end-settings-title"
@@ -284,7 +384,7 @@ onScopeDispose(() => {
           </template>
         </v-card-item>
         <v-card-text>
-          <AgentEndSettings v-if="selected && !error" :key="selected.key" :instance="selected.instance" :agent="selected.agent" @saved="refresh" />
+          <AgentEndSettings v-if="selected && !selected.instance.preview && !error" :key="selected.key" :instance="selected.instance" :agent="selected.agent" @saved="refresh" />
           <v-progress-linear v-else-if="loading" indeterminate color="primary" :aria-label="t('正在读取 Agent 端列表…')" />
           <v-alert v-else type="warning" variant="tonal" density="compact">
             {{ t('暂时找不到这个 Agent 端。请刷新列表或确认所属电脑仍可访问。') }}
@@ -309,14 +409,14 @@ onScopeDispose(() => {
 .agent-end-directory__identity span, .agent-end-directory__empty { color: var(--rr-muted); font-size: .875rem; }
 .agent-end-directory__rows { padding-block: 0 4px; }
 .agent-end-directory__row { border-block-start: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
-.agent-end-directory__row-layout { display: grid; grid-template-columns: minmax(8rem, 1fr) minmax(0, 2fr) 11rem; align-items: center; gap: 8px 16px; }
-.agent-end-directory__setup { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; }
+.agent-end-directory__row-layout { display: grid; grid-template-columns: minmax(8rem, 1fr) minmax(0, 2.4fr) minmax(12rem, 1.15fr); align-items: center; gap: 8px 16px; }
+.agent-end-directory__setup { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 0; }
 .agent-end-directory__setup dt { color: var(--rr-muted); font-size: .75rem; margin-block-end: 2px; }
 .agent-end-directory__setup dd { margin: 0; }
 .agent-end-directory__setup :deep(.v-chip) { max-width: 100%; height: auto; min-height: 24px; white-space: normal; }
 .agent-end-directory__row-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: end; gap: 4px; }
 .agent-end-directory__install-result { grid-column: 1 / -1; margin: 0; font-size: .875rem; color: var(--rr-muted); }
-@media (max-width: 820px) {
+@media (max-width: 960px) {
   .agent-end-directory__row-layout { grid-template-columns: minmax(0, 1fr) auto; }
   .agent-end-directory__setup { grid-column: 1 / -1; grid-row: 2; }
 }
@@ -326,6 +426,7 @@ onScopeDispose(() => {
 .agent-end-directory__empty { padding: 12px 16px; margin: 0; }
 @media (max-width: 430px) {
   .agent-end-directory__row { padding-inline: 12px; }
+  .agent-end-directory__setup { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .agent-end-directory__row-actions { flex-direction: column; align-items: end; margin-inline-start: 4px; }
   .agent-end-directory__row :deep(.v-list-item__prepend > .v-icon) { margin-inline-end: 8px; }
 }

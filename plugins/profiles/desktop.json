@@ -38,7 +38,7 @@
     {
       "id": "manager:persona",
       "package": "io.rabiroute.manager.persona",
-      "version": "0.1.163",
+      "version": "0.1.164",
       "enabled": true,
       "config": {},
       "grants": []
@@ -186,7 +186,7 @@
     {
       "id": "manager:agent-adapter-catalog",
       "package": "io.rabiroute.manager.agent-adapter-catalog",
-      "version": "0.1.13",
+      "version": "0.1.15",
       "enabled": true,
       "config": {},
       "grants": []
@@ -353,7 +353,7 @@
     {
       "id": "agent:codex",
       "package": "io.rabiroute.agent.codex",
-      "version": "0.1.63",
+      "version": "0.1.64",
       "enabled": true,
       "config": {},
       "grants": []
@@ -393,7 +393,7 @@
     {
       "id": "agent:workbuddy",
       "package": "io.rabiroute.agent.workbuddy",
-      "version": "0.1.28",
+      "version": "0.1.30",
       "enabled": true,
       "config": {},
       "grants": []
@@ -401,7 +401,7 @@
     {
       "id": "agent:antigravity",
       "package": "io.rabiroute.agent.antigravity",
-      "version": "0.1.15",
+      "version": "0.1.16",
       "enabled": true,
       "config": {},
       "grants": []
@@ -473,7 +473,7 @@
     {
       "id": "agent:opencode",
       "package": "io.rabiroute.agent.opencode",
-      "version": "0.1.4",
+      "version": "0.1.5",
       "enabled": true,
       "config": {},
       "grants": []
@@ -569,7 +569,7 @@
     {
       "id": "agent:minimax-code",
       "package": "io.rabiroute.agent.minimax-code",
-      "version": "0.1.9",
+      "version": "0.1.10",
       "enabled": true,
       "config": {},
       "grants": []

@@ -32,7 +32,20 @@ function loginRequired() {
 }
 
 function isFile(file: string): boolean {
-  try { return statSync(file).isFile(); } catch { return false; }
+  try { const info = statSync(file); return info.isFile() && info.size > 0; } catch { return false; }
+}
+
+/** Desktop installation is evidence of presence only. ACP and exec require the CLI. */
+export function findMiniMaxDesktop(env = process.env, platform = process.platform, home = os.homedir()) {
+  const roots = platform === "win32"
+    ? [env.LOCALAPPDATA && path.join(env.LOCALAPPDATA, "Programs"), env.ProgramFiles]
+    : platform === "darwin" ? ["/Applications", path.join(home, "Applications")] : [];
+  const relative = platform === "win32" ? "MiniMax Code/MiniMax Code.exe" : "MiniMax Code.app/Contents/MacOS/MiniMax Code";
+  for (const root of roots) {
+    if (!root || !path.isAbsolute(root) || /^[\\/]{2}/.test(root)) continue;
+    const file = path.join(root, relative);
+    if (isFile(file)) return file;
+  }
 }
 
 export function findMcode(env = process.env): Launch | undefined {

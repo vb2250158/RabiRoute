@@ -2,6 +2,8 @@ English · [简体中文](README.md)
 
 # MiniMax Code
 
+The Agent directory detects Desktop and CLI installations separately. Desktop alone appears in the list. Reading and resuming sessions requires a working `mcode`.
+
 In **Role settings → Message connectors → Add Agent**, choose **This PC → MiniMax Code** to add the connector. To handle role messages with MiniMax Code, select it as the primary Agent in **Basic Info**. For the first binding, select an existing `mcode` session and its working directory, then save. You can also enter the full session ID. See the [official installation and sign-in guide](https://github.com/MiniMax-AI/minimax-code/blob/main/docs/installation.md).
 
 | Operation | Owner and evidence |

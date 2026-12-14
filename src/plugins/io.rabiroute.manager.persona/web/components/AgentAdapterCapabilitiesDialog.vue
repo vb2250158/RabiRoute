@@ -1,8 +1,11 @@
 <script setup lang="ts">
-import { ref, shallowRef, watch } from "vue";
+import { computed, ref, shallowRef, watch } from "vue";
 import type { AgentAdapterManifest } from "@shared/agentAdapterCapabilities";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 import { pluginCatalogClient, type WebPluginCatalog } from "../../../../../ribiwebgui/src/pluginCatalogClient";
+import { readAgentEndSetup } from "../../../../../ribiwebgui/src/agentAdapters/agentEndSetup";
+import { managerAccessToken } from "../../../../../ribiwebgui/src/managerApi";
+import { publishedDisplay } from "../agentDisplay";
 import AgentAvatar from "../../../../../ribiwebgui/src/components/AgentAvatar.vue";
 
 const { t } = useI18n();
@@ -43,6 +46,11 @@ type AdapterRow = { key: string; manifest: PublishedManifest; enhancements: Enha
 type CellStatus = { kind: "full" | "partial" | "none"; icon: string; text: string; label: string; title: string };
 const inlineEnhancementLimit = 3;
 const adapters = shallowRef<AdapterRow[]>([]);
+const installed = shallowRef<ReadonlySet<string>>();
+const installedOnly = ref(false);
+const setupUnavailable = ref(false);
+const visibleAdapters = computed(() => installedOnly.value && installed.value
+  ? adapters.value.filter(row => installed.value?.has(row.manifest.type)) : adapters.value);
 
 /**
  * 单元格状态的唯一判定处。
@@ -119,12 +127,13 @@ function adapterRows(catalog: WebPluginCatalog) {
     const owner = active.get(instanceId);
     if (!owner || owner.pluginId !== pluginId || !owner.manifest.capabilities.includes(capability)) continue;
     const key = `${instanceId}:${type}`;
-    const enhancements = enhancementsFrom(manifest.capabilities.rabiEnhancements);
+    const display = publishedDisplay(manifest, owner.pluginId, owner.manifest.version, capability);
+    const enhancements = enhancementsFrom(display.capabilities.rabiEnhancements);
     // 「查看子 Agent」不是必需能力，不单独占一列：支持它的端在增强列里出一个标签即可。
-    if (manifest.capabilities.agentServices?.viewSubagents === true) {
+    if (manifest.capabilities.agentServices?.viewSubagents === true && !enhancements.some(tag => tag.id === "subagents")) {
       enhancements.push({ id: "subagents", label: "子 Agent" });
     }
-    rows.set(key, { key, manifest, enhancements });
+    rows.set(key, { key, manifest: display, enhancements });
   }
   return [...rows.values()].sort((a, b) => a.manifest.label.localeCompare(b.manifest.label));
 }
@@ -136,7 +145,18 @@ watch([open, reload], async ([visible], _, onCleanup) => {
     return;
   }
   let current = true;
-  onCleanup(() => { current = false; });
+  const controller = new AbortController();
+  onCleanup(() => { current = false; controller.abort(); });
+  installed.value = undefined;
+  installedOnly.value = false;
+  setupUnavailable.value = false;
+  const token = managerAccessToken();
+  void readAgentEndSetup(fetch, "", token ? { "x-rabiroute-webgui-token": token } : {}, controller.signal)
+    .then(result => {
+      if (!current) return;
+      if (result.status === "ready" && result.hasPresence) installed.value = result.installed;
+      else setupUnavailable.value = true;
+    }).catch(() => { /* Closing cancels only the optional local filter. */ });
   loading.value = true;
   failed.value = false;
   try {
@@ -169,7 +189,7 @@ watch([open, reload], async ([visible], _, onCleanup) => {
         <v-btn icon="mdi-close" variant="text" size="small" :aria-label="t('关闭')" @click="open = false" />
       </div>
       <v-card-subtitle class="agent-capabilities-caption">
-        {{ t('已启用适配器在「Agent 服务」中的功能。✓ 完全支持，○ 部分支持（悬停看说明），— 未接入。运行状态需端上报且「Agent 运行状态」插件启用，用量需有采集记录。') }}
+        {{ t('这里列出本机已启用的适配器。勾选「仅看本机已安装」可与端列表对照。✓ 完全支持，○ 部分支持，— 未接入。增强标签表示支持的功能，安装状态请看端列表。') }}
       </v-card-subtitle>
       <v-card-text class="agent-capabilities-content">
         <v-progress-linear v-if="loading" indeterminate color="primary" :aria-label="t('正在读取 Agent 能力')" />
@@ -179,7 +199,13 @@ watch([open, reload], async ([visible], _, onCleanup) => {
         </v-alert>
         <template v-else>
           <v-alert v-if="partial" type="warning" variant="tonal" class="mb-3">{{ t('部分适配器信息暂不可用。') }}</v-alert>
+          <v-checkbox v-if="installed" v-model="installedOnly" density="compact" hide-details :label="t('仅看本机已安装')" />
+          <v-alert v-else-if="setupUnavailable" density="compact" type="warning" variant="tonal">
+            {{ t('无法核实此电脑的 Agent 安装情况。') }}
+            <v-btn size="small" variant="text" @click="reload++">{{ t('重试') }}</v-btn>
+          </v-alert>
           <p v-if="!adapters.length">{{ t('当前服务没有可显示的 Agent 适配器。') }}</p>
+          <p v-else-if="!visibleAdapters.length">{{ t('本机暂无已确认安装的 Agent。') }}</p>
           <v-table v-else fixed-header density="compact" class="agent-capabilities-table" :aria-label="t('Agent 能力支持列表')">
             <thead>
               <tr>
@@ -189,7 +215,7 @@ watch([open, reload], async ([visible], _, onCleanup) => {
               </tr>
             </thead>
             <tbody>
-              <tr v-for="adapter in adapters" :key="adapter.key">
+              <tr v-for="adapter in visibleAdapters" :key="adapter.key">
                 <th scope="row">
                   <span class="agent-capabilities-adapter">
                     <AgentAvatar :provider="adapter.manifest.type" :size="24" aria-hidden="true" />
@@ -339,7 +365,7 @@ watch([open, reload], async ([visible], _, onCleanup) => {
 .agent-capabilities-status-text { font-size: 11.5px; }
 .agent-capabilities-status.is-full { color: rgb(var(--v-theme-success)); }
 .agent-capabilities-status.is-partial { color: rgb(var(--v-theme-warning)); }
-.agent-capabilities-status.is-none { color: rgb(var(--v-theme-on-surface-variant)); opacity: .6; }
+.agent-capabilities-status.is-none { color: var(--rr-muted); }
 .agent-capabilities-status-label {
   position: absolute;
   width: 1px;

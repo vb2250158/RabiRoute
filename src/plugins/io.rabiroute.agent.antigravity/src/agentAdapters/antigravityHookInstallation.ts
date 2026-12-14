@@ -118,3 +118,21 @@ import { runHookInstallation, type HookInstaller } from "@rabiroute/host-api/age
 export function updateHooks(rootDir: string, _run?: HookInstaller, options: { signal?: AbortSignal } = {}): Promise<{ message: string }> {
   return runHookInstallation(rootDir, "antigravity", () => installAntigravityHooks(rootDir));
 }
+
+/** Registration and files are both required. Never run the hook during directory reads. */
+export function inspectAntigravityHooks({ configPath, installRoot } = antigravityHookPaths()) {
+  const result = (state: "missing" | "ready" | "failed") => ({ hooks: { state } });
+  try {
+    const plugins = readSettingsFile(configPath).plugins as Record<string, { enabled?: boolean }> | undefined;
+    if (plugins !== undefined && (!plugins || typeof plugins !== "object" || Array.isArray(plugins))) return result("failed");
+    if (plugins?.[ANTIGRAVITY_HOOK_PACKAGE]?.enabled !== true) return result("missing");
+    const script = path.join(installRoot, "scripts", "rabi-antigravity-hook.mjs");
+    const entry = fs.statSync(script, { throwIfNoEntry: false });
+    if (!entry?.isFile() || !entry.size) return result("missing");
+    const hooks = readSettingsFile(path.join(installRoot, "hooks.json")).hooks as HookDeclaration | undefined;
+    return result(hooks?.PreInvocation?.some(group => group.hooks?.some(hook =>
+      hook.type === "command" && hook.command === "node scripts/rabi-antigravity-hook.mjs")) ? "ready" : "missing");
+  } catch {
+    return result("failed");
+  }
+}

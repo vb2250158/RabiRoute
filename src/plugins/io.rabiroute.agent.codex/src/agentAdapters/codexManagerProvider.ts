@@ -9,6 +9,7 @@ import { promptConfirmsDelivery } from '../agentRequests/rolloutReceipt.js';
 import { activateCodexDesktop, findCodexDesktopStateDatabase, readCodexDesktopOwnerThread, readCodexDesktopThread, readCodexDesktopThreadsByIds, codexDesktopDeepLinkForTest, subscribeCodexDesktopDelivery, openCodexDesktopThread, codexDesktopDeliveryReceiptConfirmed, waitForCodexDesktopOwnerThread } from '../codexDesktopBridge.js';
 import { readCodexTurnImages } from '../manager/completionImages.js';
 import { recoverAgentResponseDeliveryFromRollout } from './codexReceiptRecovery.js';
+import { inspectCodexSetup } from './codexSetupInspection.js';
 import { updateHooks } from './codexHookInstallation.js';
 import { installSkills, inspectSkills, codexSkillDirectory } from './codexSkillInstallation.js';
 import { autoSyncRabiSkills } from '@rabiroute/host-api/agentAdapters/agentSkillInstallation';
@@ -61,7 +62,7 @@ export function createManager(options: AgentManagerImplementationOptions, descri
   let unsubscribe: (() => void) | undefined;
   return {
     operations: {
-      'setup.inspect': () => quota.inspect(),
+      'setup.inspect': async () => ({ ...quota.inspect(), ...await inspectCodexSetup(path.dirname(codexSkillDirectory())) }),
       "binding.lookup": (payload, invocation) => configuredBinding.lookup(payload, bindingInvocation(invocation)),
       "binding.recover": (payload, invocation) => {
         const reserve = Array.isArray(invocation?.nativeArgs) ? invocation.nativeArgs[0] : undefined;

@@ -1,3 +1,5 @@
+import path from "node:path";
+import { AgentSetupCache } from "./agentSetupCache.js";
 import type http from "node:http";
 import { resolvePublishedAgentManagerProviders, type AgentManagerProvider } from "@rabiroute/host-api/manager/agentManagerProviders";
 import type { PluginGeneration } from "@rabiroute/host-api/plugin-kernel/generationRuntime";
@@ -73,6 +75,7 @@ function cloneManifest(manifest: AgentAdapterManifest): AgentAdapterCatalogSnaps
 
 export class AgentAdapterCatalogService {
   private readonly rootDir: string;
+  private readonly setupCache?: AgentSetupCache;
   private readonly getRuntimes: () => Iterable<AgentScanRuntimeSnapshot>;
   private readonly listManifests?: () => Promise<AgentAdapterManifest[]>;
   private readonly getProviders: () => readonly AgentManagerProvider[];
@@ -83,6 +86,7 @@ export class AgentAdapterCatalogService {
 
   constructor(options: AgentAdapterCatalogServiceOptions) {
     this.rootDir = options.rootDir;
+    if (path.isAbsolute(this.rootDir)) this.setupCache = new AgentSetupCache(this.rootDir);
     this.getRuntimes = options.getRuntimes;
     this.listManifests = options.listManifests;
     this.getProviders = options.getProviders ?? (() => resolvePublishedAgentManagerProviders(options.getGeneration?.()));
@@ -149,10 +153,19 @@ export class AgentAdapterCatalogService {
     }, signal));
   }
 
-  inspectSetup(signal?: AbortSignal): Promise<AgentAdapterSetupSnapshot> {
+  inspectSetup(signal?: AbortSignal, cached = false): Promise<AgentAdapterSetupSnapshot> {
     this.assertAccepting();
     const providers = this.getProviders();
-    return this.track(this.runControlled(controller => inspectAgentAdapterSetup(providers, controller.signal), signal));
+    if (cached) {
+      return this.track(this.setupCache?.read(new Set(providers.map(p => p.type)))
+        ?? Promise.resolve({ presenceVersion: 1 as const, agents: {} }));
+    }
+    const revision = this.setupCache?.begin();
+    return this.track(this.runControlled(async controller => {
+      const snapshot = await inspectAgentAdapterSetup(providers, controller.signal);
+      if (revision !== undefined) await this.setupCache?.save(snapshot, revision);
+      return snapshot;
+    }, signal));
   }
 
   scanAll(options: AgentScanOptions = {}, signal?: AbortSignal): Promise<Record<string, unknown>> {
