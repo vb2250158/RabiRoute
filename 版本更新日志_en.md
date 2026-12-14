@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.238 - 2026-12-14
 
+- The Add Agent dialog shows what each Agent does below its name. Search by description or instance alias.
+
 - Hook details separate automatic context from user settings at each stage. Open the current role’s agent rules directly from the guide.
 
 - Agent Hook details now show matching inputs, model context and supported automation rules for each lifecycle event and adapter.

@@ -1252,11 +1252,19 @@ function addAgentOrder(type: AgentAdapterType): number {
   return addAgentPriority.get(type) ?? (type === "iflow" ? addAgentPriority.size + 1 : addAgentPriority.size);
 }
 
-const addAgentItems = computed(() => [...availableAgentsToAdd.value]
-  .sort((a, b) => addAgentOrder(a.type) - addAgentOrder(b.type))
-  .map(agent => ({
-    id: agent.key, title: agent.title, subtitle: agent.subtitle, device: agent.device.value
-  })));
+const addAgentItems = computed(() => {
+  const notes = new Map(agentDefs.value.map(agent => [agent.type, agent.note]));
+  return [...availableAgentsToAdd.value]
+    .sort((a, b) => addAgentOrder(a.type) - addAgentOrder(b.type))
+    .map(agent => {
+      const description = translateText(notes.get(agent.type) || "由这台设备上的 Agent 处理消息");
+      // A remote plugin's "local" host is the device named by its section.
+      const note = agent.nodeId ? description.replace(/本机\s+/g, "") : description;
+      const alias = agent.subtitle?.trim();
+      const subtitle = alias && alias !== note ? `${alias} · ${note}` : note;
+      return { id: agent.key, title: agent.title, subtitle, device: agent.device.value };
+    });
+});
 
 const agentAdditionError = ref("");
 const agentSetupError = ref("");

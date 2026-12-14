@@ -1,5 +1,6 @@
 export const pluginTranslations = {
   "en": {
+    "由这台设备上的 Agent 处理消息": "Handle messages with the Agent on this device",
     "正在读取状态": "Loading status",
     "暂无状态": "No status yet",
     "正在连接": "Connecting",
@@ -158,6 +159,7 @@ export const pluginTranslations = {
     "已授权，正在订阅状态变化事件。": "Authorized; subscribing to state-change events."
   },
   "ja": {
+    "由这台设备上的 Agent 处理消息": "このデバイスの Agent がメッセージを処理します",
     "正在读取状态": "状態を読み込み中",
     "暂无状态": "状態データなし",
     "正在连接": "接続中",

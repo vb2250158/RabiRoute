@@ -39,7 +39,8 @@ function fixture(t: test.TestContext, roleSection?: "messages" | "primary", fetc
       endpointType, catalog: { title: endpointType, order: 1, group: { id: "chat", title: "Chat", order: 1 } }
     }))),
     agentAdapters: vue.ref(["codex", "dsh", "minimaxCode"].map(type => ({
-      type, title: type, location: "local", renderer: { key: type }, manifest: { capabilities: type === "minimaxCode" ? { managedTasks: { hooks: true } } : {} }
+      type, title: type, note: type === "dsh" ? "投递到本机 DSH 的已有会话" : `Handle messages in ${type}`,
+      location: "local", renderer: { key: type }, manifest: { capabilities: type === "minimaxCode" ? { managedTasks: { hooks: true } } : {} }
     })))
   };
   const require = createRequire(file);
@@ -152,6 +153,14 @@ test("choosing an Agent in Message Connectors adds it immediately without bindin
   assert.equal(model.availableAgentsToAdd.value.some((entry: { type: string }) => entry.type === "dsh"), false);
   const candidate = model.availableAgentsToAdd.value.find((entry: { type: string }) => entry.type === "minimaxCode");
   assert.ok(candidate);
+    const choices = model.addAgentItems.value;
+    assert.equal(choices.find((row: { id: string }) => row.id === candidate.key)?.subtitle, "Handle messages in minimaxCode");
+    assert.equal(choices.find((row: { title: string }) => row.title === "Claude")?.subtitle, "由这台设备上的 Agent 处理消息");
+    const [local, peer] = model.agentEndMachines.value;
+    model.agentEndMachines.value = [local, { ...peer, agents: [
+      ...peer.agents, { provider: "dsh", agentId: "local:dsh", name: "DSH", bindable: true }
+    ] }];
+    assert.equal(model.addAgentItems.value.find((row: { title: string }) => row.title === "DSH")?.subtitle, "投递到DSH 的已有会话");
   await model.addSelectedAgent(candidate.key);
   assert.equal(model.agentSettingsTarget.value, undefined);
   assert.equal(saves.length, 1);
