@@ -30,7 +30,7 @@ async function readLoginState(path, signal) {
     loginRequired: raw.loginRequired === true,
     loggedIn: raw.loggedIn === true,
     credentialsRetained: raw.credentialsRetained === true,
-    ...Object.fromEntries(["qrStatus", "qrCodeDataUrl", "loginAttemptId", "lastError"]
+    ...Object.fromEntries(["accountId", "qrStatus", "qrCodeDataUrl", "loginAttemptId", "lastError"]
       .filter(key => typeof raw[key] === "string").map(key => [key, raw[key]]))
   };
 }

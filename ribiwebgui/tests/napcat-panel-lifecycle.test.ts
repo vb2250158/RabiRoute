@@ -15,7 +15,7 @@ function panel(loginRequested: boolean, read?: (init: RequestInit) => Promise<un
   const file = new URL("../../src/plugins/io.rabiroute.endpoint.napcat/web/messageEndpoints/NapcatEndpointCard.vue", import.meta.url);
   const code = transformSync(compileScript(parse(fs.readFileSync(file, "utf8")).descriptor,
     { id: "napcat-panel-test" }).content, { loader: "ts", format: "cjs" }).code;
-  const store = vue.reactive({ loading: false, dirty: false,
+  const store = vue.reactive({ loading: false, dirty: false, touch() {},
     selectedGateway: { id: "fixture", enabled: true, messageAdapters: ["napcat"],
       napcatInstances: options.instances ?? [{ id: "account", enabled: true, botUserId: "10000" }] },
     selectedRuntime: {} });
@@ -30,6 +30,7 @@ function panel(loginRequested: boolean, read?: (init: RequestInit) => Promise<un
     require(name: string) {
       if (name === "vue") return { ...vue, onMounted() {}, onBeforeUnmount() {} };
       if (name === "vue-router") return { useRoute: () => ({ query: {} }) };
+      if (name.includes("qqMessagePresentation")) return {};
       if (name.includes("gatewayStore")) return { useGatewayStore: () => store };
       if (name.includes("napcatStateContract")) return { NapcatState };
       if (name.includes("napcatLoginPresentation")) return { napcatLoginErrorMessage };
@@ -43,7 +44,8 @@ function panel(loginRequested: boolean, read?: (init: RequestInit) => Promise<un
       if (name.includes("gatewayHelpers")) return { gatewayAdapterTypes: () => ["napcat"],
         isMessageInputsDisabled: () => false };
       if (name.includes("userFacingError")) return { userFacingError: (e: Error) => e.message };
-      if (name.endsWith(".vue") || name.includes("napcatRuntimeEndpoint")) return {};
+      if (name.includes("napcatRuntimeEndpoint")) return { isNapcatPortSetting: () => true };
+      if (name.endsWith(".vue")) return {};
       throw Error(name);
     },
     fetch: async (path: string, init: RequestInit) => {
@@ -237,11 +239,46 @@ test("a guided sign-in narrows the card to the account being signed in", async (
   } finally { f.dispose(); }
 });
 
-test("a sign-in target that is not bound keeps every account visible", async () => {
+test("a missing sign-in target never starts a different account", async () => {
   const instances = [{ id: "only", enabled: true, botUserId: "10000", gatewayPort: 8791, httpUrl: "http://127.0.0.1:3001" }];
   const f = panel(true, undefined, { instances, instanceId: "missing" });
   try {
     await settle();
-    assert.deepEqual(f.model.napcatCardInstances().map((item: { id: string }) => item.id), ["only"]);
+    assert.deepEqual(f.model.napcatCardInstances().map((item: { id: string }) => item.id), []);
+    assert.equal(f.requests.length, 0);
+  } finally { f.dispose(); }
+});
+
+
+test("guided login reads only the selected account, including after a connection event", async () => {
+  const ids: string[] = [];
+  const f = panel(true, async init => {
+    ids.push(JSON.parse(String(init.body)).instanceId);
+    return { ok: true, loggedIn: true, currentAccount: { userId: "20000" } };
+  }, { instances: [{ id: "first" }, { id: "second" }], instanceId: "second" });
+  try {
+    await settle();
+    f.streams[0]!.dispatchEvent(new MessageEvent("gateway_connection_changed", { data: JSON.stringify({ gatewayId: "fixture" }) }));
+    await settle();
+    assert.deepEqual(ids, ["second", "second"]);
+    assert.doesNotMatch(f.model.loginHint("http://127.0.0.1:6102/webui"), /127|6102|webui/);
+  } finally { f.dispose(); }
+});
+
+test("preparing a second QQ keeps siblings and other routes intact", async () => {
+  const f = panel(true, undefined, { instances: [
+    { id: "first", enabled: true, gatewayPort: 0, httpUrl: "http://127.0.0.1:3000", webuiUrl: "http://127.0.0.1:6099" },
+    { id: "second", enabled: true, gatewayPort: 0, httpUrl: "http://127.0.0.1:3001", webuiUrl: "http://127.0.0.1:6099" }
+  ], instanceId: "second" });
+  try {
+    await settle();
+    const original = f.store.selectedGateway;
+    const other = { id: "other", napcatInstances: [{ id: "third", webuiUrl: "http://127.0.0.1:6100" }] };
+    Object.assign(f.store, { gateways: [original, other] });
+    const before = JSON.stringify([original.napcatInstances[0], other]);
+    f.model.autoAssignNapcatPortsForAllGateways(original.napcatInstances[1]);
+    assert.equal(original.napcatInstances.length, 2);
+    assert.equal(JSON.stringify([original.napcatInstances[0], other]), before);
+    assert.equal(new URL(original.napcatInstances[1]!.webuiUrl as string).port, "6101");
   } finally { f.dispose(); }
 });

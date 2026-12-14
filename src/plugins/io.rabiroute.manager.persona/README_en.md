@@ -2,6 +2,8 @@
 
 # io.rabiroute.manager.persona
 
+In **Message services → Message endpoint settings**, scroll horizontally through independent account cards or select **+** to add an account. Sign in to QQ with a QR code, quick sign-in or a password to see your avatar and nickname. Weixin and QQ Bot use their own authorization steps. Rabi manages local ports and connections in the background.
+
 **Agent Sessions** shows local sessions as each provider responds while the computer directory updates in the background. On a return visit, a local preview can appear before providers confirm the latest state.
 
 Daily schedules support adding or removing several times while keeping one rule, action and enable switch. Incomplete times stay in the draft and prevent saving; valid times are deduplicated and sorted. The [configuration API](../../../docs/role-configuration-api-contracts_en.md) uses the same daily list.

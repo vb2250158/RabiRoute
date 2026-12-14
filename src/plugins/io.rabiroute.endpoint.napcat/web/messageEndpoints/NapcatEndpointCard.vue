@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch, onMounted } from "vue";
 import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
+import { qqAvatarUrl } from "../../../../../ribiwebgui/src/qqMessagePresentation";
 import { useRoute } from "vue-router";
 import { useGatewayStore } from "../../../../../ribiwebgui/src/stores/gatewayStore";
 import { NapcatState, type NapcatLoginPanelData, type NapcatHealthSnapshot } from "@shared/napcatStateContract";
@@ -21,7 +22,7 @@ const store = useGatewayStore();
 
 const route = useRoute();
 
-const runtime = computed(() => store.selectedRuntime);
+const runtime = computed(() => gateway.value && store.runtimeFor ? store.runtimeFor(gateway.value.id) : store.selectedRuntime);
 
 const messageAdapterScan = ref({
   adapters: {} as Partial<Record<MessageAdapterType, MessageAdapterScanResult>>,
@@ -113,7 +114,10 @@ async function runMessageAdapterScan(): Promise<void> {
   finally { messageAdapterScan.value.loading = false; }
 }
 
-const gateway = computed(() => store.selectedGateway);
+const gateway = computed(() => {
+  const id = endpointProps.context?.routeId;
+  return id && store.gateways ? store.gateways.find(item => item.id === id) : store.selectedGateway;
+});
 
 const messageInputsDisabled = computed(() => gateway.value ? isMessageInputsDisabled(gateway.value) : false);
 
@@ -277,7 +281,7 @@ function allocateAvailablePort(used: Set<number>, base: number): number {
   return port;
 }
 
-function autoAssignNapcatPortsForAllGateways(): boolean {
+function autoAssignNapcatPortsForAllGateways(target?: NapCatInstance): boolean {
   const usedWebui = new Set<number>();
 
   let changed = false;
@@ -285,7 +289,15 @@ function autoAssignNapcatPortsForAllGateways(): boolean {
     const port = portFromLocalUrl(url);
     if (Number.isInteger(port) && port >= 1 && port <= 65535) usedWebui.add(port);
   };
+  if (target) {
+    for (const route of store.gateways) {
+      for (const other of route.napcatInstances ?? []) {
+        if (other !== target) claimWebui(other.webuiUrl);
+      }
+    }
+  }
   for (const item of store.gateways) {
+    if (target && item.id !== gateway.value?.id) continue;
     if (!gatewayAdapterTypes(item).includes("napcat")) continue;
     const configuredInstances = Array.isArray(item.napcatInstances) && item.napcatInstances.length > 0
       ? item.napcatInstances
@@ -299,10 +311,10 @@ function autoAssignNapcatPortsForAllGateways(): boolean {
           accessToken: item.napcatAccessToken || "",
           webuiToken: item.napcatWebuiToken || ""
         } as NapCatInstance];
-    const instances = [configuredInstances.find(instance => instance.enabled !== false) ?? configuredInstances[0]];
-    instances[0].enabled = true;
-    item.napcatInstances = instances;
+    const instances = configuredInstances;
+    if (!item.napcatInstances?.length) item.napcatInstances = instances;
     for (const instance of instances) {
+      if (target && target.id !== instance.id) continue;
       if (instance.enabled === false) continue;
       if (instance.gatewayPort == null || !isNapcatPortSetting(instance.gatewayPort)) {
         instance.gatewayPort = 0;
@@ -326,7 +338,7 @@ function autoAssignNapcatPortsForAllGateways(): boolean {
       }
     }
     const primary = instances.find(instance => instance.enabled !== false) ?? instances[0];
-    if (primary && Number(item.gatewayPort || 0) !== Number(primary.gatewayPort || 0)) {
+    if (primary && (!target || target.id === primary.id) && Number(item.gatewayPort || 0) !== Number(primary.gatewayPort || 0)) {
       item.gatewayPort = Number(primary.gatewayPort);
       item.napcatHttpUrl = primary.httpUrl || item.napcatHttpUrl;
       item.napcatWebuiUrl = primary.webuiUrl || item.napcatWebuiUrl;
@@ -690,9 +702,10 @@ function napcatAccountInstances(): NapCatInstance[] {
 function napcatCardInstances(): NapCatInstance[] {
   const instances = napcatAccountInstances();
   const focused = napcatFocusedInstanceId();
-  if (!focused || !loginRequested.value) return instances;
+  if (!loginRequested.value) return instances;
+  if (!focused) return instances.slice(0, 1);
   const narrowed = instances.filter(item => item.id === focused);
-  return narrowed.length > 0 ? narrowed : instances;
+  return narrowed;
 }
 
 /** The account the caller navigated in from, if any. */
@@ -1277,8 +1290,8 @@ async function startNapcatAndManage(instance: NapCatInstance): Promise<void> {
   try {
     await autofillNapcatInstance(target);
     if (napcatPanelDisposed || gateway.value?.id !== gatewayId) return;
-    autoAssignNapcatPortsForAllGateways();
-    if (store.dirty) {
+    autoAssignNapcatPortsForAllGateways(target);
+    if (store.isGatewayDirty(gatewayId)) {
       await store.save(gatewayId);
       if (napcatPanelDisposed || gateway.value?.id !== gatewayId) return;
       target = resolveConfiguredNapcatInstance(target);
@@ -1307,7 +1320,7 @@ async function startNapcatAndManage(instance: NapCatInstance): Promise<void> {
     napcatLaunchResult.value = {
       ...napcatLaunchResult.value,
       [target.id]: {
-        ok: loginRequested.value && loginUi.panel?.managementAvailable === true || response.ok && body.ok !== false,
+        ok: loginRequested.value ? Boolean(loginUi.panel?.managementAvailable || loginUi.panel?.loggedIn) : response.ok && body.ok !== false,
         message: body.message || (response.ok ? "NapCat 已启动，登录控制已加载。" : "NapCat 暂时无法启动，请再试一次。")
       }
     };
@@ -1805,6 +1818,11 @@ async function loadPoolAccounts(): Promise<void> {
 
 onMounted(() => { if (panelActive.value && !loginRequested.value) { void runMessageAdapterScan(); void loadPoolAccounts(); } });
 
+function loginHint(message: string): string {
+  return /https?:|wss?:|localhost|127\.0\.0\.1|端口|WebUI|NapCat|OneBot|HTTP |ECONN/i.test(message)
+    ? "暂时无法登录 QQ，请重试。" : message;
+}
+
 async function selectLoginMode(instance: NapCatInstance, mode: NapcatLoginMode): Promise<void> {
   const target = resolveConfiguredNapcatInstance(instance);
   const ui = napcatLoginUi(target);
@@ -1820,10 +1838,10 @@ async function selectLoginMode(instance: NapCatInstance, mode: NapcatLoginMode):
   }
 }
 
-watch([() => context.value?.routeId, () => gateway.value?.id, () => napcatAccountInstances()[0]?.id,
+watch([() => context.value?.routeId, () => gateway.value?.id, () => napcatCardInstances()[0]?.id,
   () => context.value?.active, loginRequested], ([, routeId, , active, requested], _, cleanup) => {
   if (!routeId || !active || !requested || !panelActive.value) return;
-  const instance = napcatAccountInstances()[0];
+  const instance = napcatCardInstances()[0];
   if (!instance) return;
   const ui = napcatLoginUi(instance);
   ui.mode = "qrcode";
@@ -1845,8 +1863,8 @@ watch([() => context.value?.routeId, () => gateway.value?.id, () => napcatAccoun
 <template>
   <template v-if="gateway">
     <MessageEndpointDependencyPanel v-if="!loginRequested" :scan="messageScanFor('napcat')" :loading="messageAdapterScan.loading" :error="messageAdapterScan.error" @refresh="runMessageAdapterScan" hide-endpoints />
-    <p v-if="loginRequested && !napcatAccountInstances().length" class="text-body-2 mb-0">当前路线没有可用的 NapCat 实例。</p>
-<div class="catalog-param-grid napcat-manager-panel">
+    <p v-if="loginRequested && !napcatCardInstances().length" class="text-body-2 mb-0">该账号已不可用，请重新选择。</p>
+<div :class="loginRequested ? 'qq-sign-in' : 'catalog-param-grid napcat-manager-panel'">
                     <v-alert
                       v-for="(auto, key) in loginRequested ? {} : napcatAutoSteps"
                       :key="key"
@@ -1885,14 +1903,15 @@ watch([() => context.value?.routeId, () => gateway.value?.id, () => napcatAccoun
                         账号池已登记 {{ poolAccounts.length }} 个 QQ（与本路线绑定无关）：
                         {{ poolAccounts.map(a => a.botNickname ? `${a.botNickname}(${a.botUserId})` : a.botUserId || a.id).join("、") }}
                       </div>
-                      <div class="napcat-account-grid">
+                      <div :class="{ 'napcat-account-grid': !loginRequested }">
                         <div
                           v-for="instance in napcatCardInstances()"
                           :key="instance.id"
-                          class="napcat-account-card"
+
                           :class="{
+                             'napcat-account-card': !loginRequested,
                             disabled: instance.enabled === false,
-                            focused: napcatFocusedInstanceId() === instance.id
+                            focused: !loginRequested && napcatFocusedInstanceId() === instance.id
                           }"
                         >
                           <div v-if="!loginRequested" class="napcat-account-head">
@@ -1914,7 +1933,7 @@ watch([() => context.value?.routeId, () => gateway.value?.id, () => napcatAccoun
                             <div v-if="napcatWebuiSessionLabel(instance)"><span>NapCat 会话</span><b :class="napcatWebuiSessionMismatch(instance) ? 'text-warning' : 'text-info'">{{ napcatWebuiSessionLabel(instance) }}</b></div>
                           </div>
                           <v-alert
-                            v-if="napcatLoginState(instance) === NapcatState.AccountOnlineElsewhere && napcatAccountOwner(instance)"
+                            v-if="!loginRequested && napcatLoginState(instance) === NapcatState.AccountOnlineElsewhere && napcatAccountOwner(instance)"
                             type="warning"
                             variant="tonal"
                             density="compact"
@@ -1978,7 +1997,7 @@ watch([() => context.value?.routeId, () => gateway.value?.id, () => napcatAccoun
                           </div>
                           <v-card
                             v-if="loginRequested || napcatLoginUi(instance).visible"
-                            class="napcat-login-control mt-3"
+                            :class="{ 'napcat-login-control mt-3': !loginRequested }"
                             variant="flat"
                           >
                             <div v-if="!loginRequested" class="napcat-login-control-head">
@@ -1997,7 +2016,7 @@ watch([() => context.value?.routeId, () => gateway.value?.id, () => napcatAccoun
                               </v-btn>
                             </div>
                             <v-alert
-                              v-if="napcatLoginUi(instance).panel?.loggedIn"
+                              v-if="!loginRequested && napcatLoginUi(instance).panel?.loggedIn"
                               :type="napcatLoginUi(instance).panel?.state === NapcatState.AccountMismatch ? 'warning' : 'success'"
                               variant="tonal"
                               density="compact"
@@ -2012,7 +2031,7 @@ watch([() => context.value?.routeId, () => gateway.value?.id, () => napcatAccoun
                               density="compact"
                               class="mb-3"
                             >
-                              {{ napcatLoginUi(instance).error }}
+                              {{ loginRequested ? loginHint(napcatLoginUi(instance).error) : napcatLoginUi(instance).error }}
                               <v-btn v-if="loginRequested && !napcatLoginUi(instance).panel" size="small" variant="text"
                                 @click="selectLoginMode(instance, napcatLoginUi(instance).mode ?? 'qrcode')">重试</v-btn>
                             </v-alert>
@@ -2027,7 +2046,19 @@ watch([() => context.value?.routeId, () => gateway.value?.id, () => napcatAccoun
                             >
                               {{ napcatLoginUi(instance).message }}
                             </v-alert>
-                            <div v-if="napcatLoginUi(instance).panel?.currentAccount" class="mb-3">
+                            <div v-if="loginRequested && napcatLoginUi(instance).panel?.loggedIn" class="d-flex flex-column align-center ga-2 py-4">
+                              <v-avatar color="primary" size="72" variant="tonal">
+                                <v-img v-if="qqAvatarUrl('private', napcatAccountUserId(instance))" :src="qqAvatarUrl('private', napcatAccountUserId(instance))" referrerpolicy="no-referrer">
+                                  <template #error><div class="d-flex align-center justify-center h-100"><v-icon icon="mdi-account" size="36" /></div></template>
+                                </v-img>
+                                <v-icon v-else icon="mdi-account" />
+                              </v-avatar>
+                              <strong class="text-h6" data-no-i18n>{{ napcatAccountNickname(instance) || napcatAccountUserId(instance) || 'QQ' }}</strong>
+                              <span v-if="napcatAccountNickname(instance)" class="text-body-2 text-medium-emphasis">QQ {{ napcatAccountUserId(instance) }}</span>
+                              <span v-if="napcatLoginUi(instance).panel?.state === NapcatState.AccountMismatch" class="text-warning">当前 QQ 与绑定账号不一致</span>
+                              <span v-else class="text-success text-body-2">已登录</span>
+                            </div>
+                            <div v-if="!loginRequested && napcatLoginUi(instance).panel?.currentAccount" class="mb-3">
                               当前账号：QQ {{ napcatLoginUi(instance).panel?.currentAccount?.userId }}
                               {{ napcatLoginUi(instance).panel?.currentAccount?.nickname || "" }}
                               <div v-if="napcatLoginUi(instance).panel?.state === NapcatState.AccountMismatch" class="text-warning">
@@ -2046,14 +2077,14 @@ watch([() => context.value?.routeId, () => gateway.value?.id, () => napcatAccoun
                               <v-tab value="password">账号密码</v-tab>
                             </v-tabs>
                             <p v-if="loginRequested && managingNapcatLogin[instance.id]" role="status" class="text-body-2">正在准备 QQ 登录</p>
-                            <div v-else-if="loginRequested && napcatLaunchResult[instance.id]?.ok === false" class="d-flex align-center flex-wrap ga-2">
-                              <p role="alert" class="text-error text-body-2 mb-0">{{ napcatLaunchResult[instance.id].message }}</p>
+                            <div v-else-if="loginRequested && !napcatLoginUi(instance).error && !napcatLoginUi(instance).panel?.loggedIn && napcatLaunchResult[instance.id]?.ok === false" class="d-flex align-center flex-wrap ga-2">
+                              <p role="alert" class="text-error text-body-2 mb-0">暂时无法登录 QQ，请重试。</p>
                               <v-btn size="small" variant="tonal" @click="selectLoginMode(instance, napcatLoginUi(instance).mode ?? 'qrcode')">重试</v-btn>
                             </div>
                             <v-window v-if="napcatLoginUi(instance).mode && !napcatLoginUi(instance).panel?.loggedIn && napcatLoginUi(instance).panel?.managementAvailable" :model-value="napcatLoginUi(instance).mode" :touch="false" class="napcat-login-window">
                               <v-window-item value="quick">
                                 <div class="napcat-login-pane">
-                                  <v-select
+                                  <v-autocomplete
                                     v-if="napcatQuickLoginOptions(instance).length"
                                     v-model="napcatLoginUi(instance).quickUserId"
                                     :items="napcatQuickLoginOptions(instance)"
@@ -2156,7 +2187,7 @@ watch([() => context.value?.routeId, () => gateway.value?.id, () => napcatAccoun
                                   <v-alert v-else type="info" variant="tonal" density="compact">
                                     暂未获取二维码。
                                   </v-alert>
-                                  <div class="section-note">请使用手机 QQ 或 TIM 扫描二维码。</div>
+                                  <div class="text-body-2 text-medium-emphasis">请使用手机 QQ 或 TIM 扫描二维码。</div>
                                   <v-btn
                                     color="primary"
                                     variant="tonal"
@@ -2166,9 +2197,6 @@ watch([() => context.value?.routeId, () => gateway.value?.id, () => napcatAccoun
                                   >
                                     刷新二维码
                                   </v-btn>
-                                  <v-btn v-if="loginRequested" size="small" variant="text"
-                                    :disabled="napcatLoginUi(instance).busy || napcatLoginUi(instance).loading"
-                                    @click="loadNapcatLoginPanel(instance)">检查登录状态</v-btn>
                                 </div>
                               </v-window-item>
                             </v-window>
@@ -2411,4 +2439,8 @@ watch([() => context.value?.routeId, () => gateway.value?.id, () => napcatAccoun
   border-color: rgb(var(--v-theme-primary));
   box-shadow: inset 3px 0 0 rgb(var(--v-theme-primary));
 }
+.qq-sign-in .napcat-login-pane { display: grid; gap: 16px; padding-block: 8px; }
+.qq-sign-in .napcat-login-qr-pane { justify-items: center; }
+.qq-sign-in .napcat-login-qr { width: min(192px, 100%); aspect-ratio: 1; object-fit: contain; }
+.qq-sign-in :deep(.v-tab) { min-width: 0; padding-inline: 6px; }
 </style>

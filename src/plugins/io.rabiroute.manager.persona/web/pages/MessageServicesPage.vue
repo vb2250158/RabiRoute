@@ -132,7 +132,7 @@ async function focusCreatedEndpoint(routeId: string) {
           :title="item.name">{{ activeInstances.filter(other => other.name === item.name).length > 1 ? `${item.name} · ${index + 1}` : item.name }}</v-tab>
       </v-tabs>
       <v-btn variant="text" size="small" prepend-icon="mdi-cog-outline" :disabled="!selected || !editor?.available"
-        @click="selected && editor?.openSettings(selected)">{{ t('连接配置') }}</v-btn>
+        @click="selected && editor?.openSettings(selected)">{{ t('消息端配置') }}</v-btn>
     </div>
     <v-progress-linear v-if="loading" indeterminate color="secondary" />
     <v-alert v-if="error" type="warning" variant="tonal">{{ error }}</v-alert>
@@ -143,7 +143,7 @@ async function focusCreatedEndpoint(routeId: string) {
         :title="selected.name" :version="version" :message-version="messageVersion" active />
     </div>
     <p v-else-if="!loading && !error" class="text-medium-emphasis">{{ t('尚未添加消息端') }}</p>
-    <MessageEndpointEditor ref="editor" @saved="focusCreatedEndpoint" />
+    <MessageEndpointEditor :instances="instances" ref="editor" @saved="focusCreatedEndpoint" />
   </div>
 </template>
 

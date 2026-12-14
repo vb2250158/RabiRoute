@@ -1,5 +1,9 @@
 export const pluginTranslations = {
   "en": {
+    "消息端配置": "Message endpoint settings",
+    "账号保存失败，请重试。": "Could not save the account. Try again.",
+    "暂时无法读取账号，请重试。": "Could not load the account. Try again.",
+    "消息端暂不可用": "Message endpoint unavailable",
     "新的消息端在「消息服务」中添加，添加后回到这里关联角色。": "Add new message inputs in Message services, then return here to link the role.",
     "前往消息服务": "Open Message services",
     "Rabi 集成增强": "Rabi integrations",

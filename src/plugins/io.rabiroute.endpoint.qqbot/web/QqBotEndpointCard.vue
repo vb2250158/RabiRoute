@@ -8,7 +8,10 @@ import type { AccountSnapshot } from "../src/accounts";
 
 const props = defineProps<{ context?: MessageEndpointCardContext }>();
 const store = useGatewayStore();
-const gateway = computed(() => store.selectedGateway);
+const gateway = computed(() => {
+  const id = props.context?.routeId;
+  return id && store.gateways ? store.gateways.find(item => item.id === id) : store.selectedGateway;
+});
 const accounts = ref<AccountSnapshot[]>([]);
 const selected = computed(() => accounts.value.find(account => account.id === gateway.value?.qqbotAccountId));
 const form = ref<"add" | "edit">();
@@ -139,6 +142,9 @@ async function startScan(): Promise<void> {
   }
 }
 
+watch(() => selected.value?.state, state => {
+  if (state === "authorization_required" && props.context?.loginRequested && props.context.active !== false && !form.value && !qrMode.value) void startScan();
+});
 watch(() => props.context?.routeId, () => { stopScan(); closeForm(); error.value = ""; });
 watch(() => props.context?.active !== false, active => {
   if (active) void readAccounts();
@@ -208,7 +214,7 @@ async function mutate(action: "save" | "logout") {
     </v-tabs>
     <div v-if="qrMode" class="qqbot-scan">
       <template v-if="qrImage">
-        <p class="text-body-2 mb-0">用手机 QQ 扫码，选择要连接的机器人</p>
+        <p class="text-body-2 mb-0">用手机 QQ 扫码，选择机器人</p>
         <img :src="qrImage" width="192" height="192" alt="QQ 机器人绑定二维码" />
       </template>
       <template v-else-if="!error">
@@ -218,9 +224,15 @@ async function mutate(action: "save" | "logout") {
       <v-btn v-else size="small" variant="tonal" @click="startScan">重新获取二维码</v-btn>
       <v-btn v-if="!props.context?.loginRequested" size="small" variant="text" @click="openForm('add')">手动填写</v-btn>
     </div>
+    <div v-else-if="props.context?.loginRequested && !form && selected?.state === 'connected'" class="d-flex flex-column align-center ga-2 py-4">
+      <v-avatar size="64" color="primary" variant="tonal"><v-icon icon="mdi-robot-outline" /></v-avatar>
+      <strong class="text-h6">QQ {{ selected.appId }}</strong>
+      <span class="text-body-2 text-success">已登录</span>
+      <v-btn size="small" variant="text" :loading="busy" @click="mutate('logout')">退出登录</v-btn>
+    </div>
     <template v-else-if="!form">
       <div class="d-flex flex-wrap align-center ga-2">
-        <v-select v-if="accounts.length" class="qqbot-account" :model-value="gateway.qqbotAccountId || null"
+        <v-autocomplete v-if="accounts.length" class="qqbot-account" :model-value="gateway.qqbotAccountId || null"
           :items="accounts" :item-title="(account: AccountSnapshot) => account.appId + (account.sandbox ? ' · 沙箱' : '')"
           item-value="id" label="账号" density="compact" hide-details :disabled="busy" @update:model-value="bind" />
         <span v-if="selected?.state === 'connected'" class="text-body-2">已登录</span>
@@ -235,7 +247,7 @@ async function mutate(action: "save" | "logout") {
     </template>
 
     <form v-else class="qqbot-form" @submit.prevent="mutate('save')">
-      <v-select v-if="form === 'add' && accounts.length" :items="accounts"
+      <v-autocomplete v-if="form === 'add' && accounts.length" :items="accounts"
         :item-title="(account: AccountSnapshot) => account.appId + (account.sandbox ? ' · 沙箱' : '')"
         item-value="id" label="选择已有账号" density="compact" hide-details :disabled="busy"
         @update:model-value="id => { bind(id); closeForm(); }" />
@@ -245,7 +257,7 @@ async function mutate(action: "save" | "logout") {
           :disabled="busy" density="compact" hide-details />
       </div>
       <div class="d-flex align-center flex-wrap ga-2">
-        <v-switch v-model="sandbox" label="沙箱" density="compact" hide-details :disabled="busy" />
+        <v-switch v-if="!props.context?.loginRequested" v-model="sandbox" label="沙箱" density="compact" hide-details :disabled="busy" />
         <v-btn color="primary" variant="tonal" size="small" type="submit"
           :loading="busy" :disabled="!appId.trim() || !secret.trim()">登录</v-btn>
         <v-btn v-if="form === 'edit' || !props.context?.loginRequested" size="small" variant="text" :disabled="busy" @click="startScan">返回扫码</v-btn>
@@ -253,7 +265,7 @@ async function mutate(action: "save" | "logout") {
       </div>
     </form>
 
-    <p v-if="error" class="text-error text-body-2 mt-2 mb-0" role="alert">{{ error }}</p>
+    <p v-if="error" class="text-error text-body-2 mt-2 mb-0" role="alert">{{ props.context?.loginRequested && /https?:|localhost|HTTP |Manager|ECONN/i.test(error) ? "登录未完成，请重试。" : error }}</p>
   </div>
 </template>
 

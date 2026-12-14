@@ -19,13 +19,15 @@ function fixture(name: "Speech" | "Rabilink" | "Weixin" | "QqBot", fetchImpl: ty
   let saving = async (_id: string) => {};
   const store = vue.reactive({
     selectedGateway: { id: "a", agentRoleId: "RoleA", messageAdapters: ["speech", "rabilink"], routeVariables: {}, pipeline: {} } as any,
-    selectedRuntime: {} as any, async ensureDiagnostics() {}, networkOptions: { localAddresses: [] }, touch() {},
+    selectedRuntime: {} as any, runtimeFor() { return this.selectedRuntime; }, async ensureDiagnostics() {}, networkOptions: { localAddresses: [] }, touch() {},
     async save(id: string) { saves.push(id); await saving(id); }
   });
+  const stream = Object.assign(new EventTarget(), { close() {} });
   const props = vue.reactive({ context: { routeId: "a", messageEndpointType: name.toLowerCase(), active: false, loginRequested: false } });
   const module = { exports: {} as any };
   vm.runInNewContext(compiled.outputText, {
-    module, exports: module.exports, fetch: fetchImpl, URL, console,
+    module, exports: module.exports, fetch: fetchImpl, URL, URLSearchParams, AbortController, console,
+    document: Object.assign(new EventTarget(), { hidden: false }),
     setTimeout(callback: () => void) { const id = ++timerId; timers.set(id, callback); return id; },
     clearTimeout(id: number) { timers.delete(id); },
     window: { location: { hostname: "localhost" }, setTimeout(callback: () => void) { const id = ++timerId; timers.set(id, callback); return id; }, clearTimeout(id: number) { timers.delete(id); } },
@@ -40,6 +42,7 @@ function fixture(name: "Speech" | "Rabilink" | "Weixin" | "QqBot", fetchImpl: ty
       if (id === "../../../io.rabiroute.manager.speech/web/speech/speechDeliveryMode") return { speechPushModeForHotDelivery: (enabled: boolean) => enabled ? "hot" : "keyword" };
       if (id === "@shared/speechControlContract") return { applySpeechRouteVariableDefaults: () => ({ speechAutoPlay: "true" }) };
       if (id === "../utils/gatewayHelpers") return { configNameFor: (row: any) => row.id, isAdapterDisabled: () => false };
+      if (id === "../managerApi") return { managerEventSource: () => stream };
       if (id === "../browserUuid") return { browserUuid: () => "test-request" };
       if (id === "../clipboard") return {};
       if (id === "../webhookRuntimeEndpoint" || id === "../routeScopedNavigation" || id === "../roleScopedNavigation") return {};
@@ -50,7 +53,8 @@ function fixture(name: "Speech" | "Rabilink" | "Weixin" | "QqBot", fetchImpl: ty
   let exposed: any;
   const model = scope.run(() => module.exports.default.setup(props, { expose(value: unknown) { exposed = value; } }));
   return {
-    store, props, model, exposed, saves, get reconciled() { return reconciled; },
+    store, props, model, exposed, saves,
+    publish(type: string, payload: unknown) { stream.dispatchEvent(new MessageEvent(type, { data: JSON.stringify(payload) })); }, get reconciled() { return reconciled; },
     delaySave(fn: (id: string) => Promise<void>) { saving = fn; },
     flushTimers() { const pending = [...timers.values()]; timers.clear(); pending.forEach(callback => callback()); },
     dispose() { unmounts.forEach(fn => fn()); scope.stop(); }
@@ -125,7 +129,7 @@ test("a late RabiLink device read cannot replace the visible Route's device list
   } finally { f.dispose(); }
 });
 
-test("Weixin requests QR authorization only on click and follows the original Route's QR and PIN", async () => {
+test("Weixin requests QR authorization on opening login and follows the original Route's QR and PIN", async () => {
   const requests: Array<{ path: string; body: unknown }> = [];
   const f = fixture("Weixin", async (input, init) => {
     requests.push({ path: String(input), body: JSON.parse(String(init?.body)) });
@@ -135,12 +139,13 @@ test("Weixin requests QR authorization only on click and follows the original Ro
     f.props.context.active = true;
     await settle();
     assert.equal(requests.length, 0);
+    f.publish("weixin_login_status", { routeId: "a", state: { loginRequired: true } });
     f.props.context.loginRequested = true;
     await settle();
     assert.equal(requests.length, 1);
     assert.equal(f.model.pending.value, "login");
     const state = { qrStatus: "need_verifycode", loginAttemptId: "attempt-a", qrCodeDataUrl: "data:image/png;base64,A" };
-    f.store.selectedRuntime = { gatewayStatus: { messageAdapters: { weixin: state } } };
+    f.publish("weixin_login_status", { routeId: "a", state });
     await settle();
     assert.equal(f.model.pending.value, undefined);
     assert.equal(f.model.needsPin.value, true);
@@ -150,7 +155,7 @@ test("Weixin requests QR authorization only on click and follows the original Ro
       { path: "/api/message/weixin/routes/a/login", body: { mode: "owner" } },
       { path: "/api/message/weixin/routes/a/pin", body: { pin: "123456", attemptId: "attempt-a" } }
     ]);
-    f.store.selectedRuntime = { gatewayStatus: { messageAdapters: { weixin: { loggedIn: true } } } };
+    f.publish("weixin_login_status", { routeId: "a", state: { loggedIn: true, accountId: "fixture" } });
     await settle();
     assert.equal(f.model.authorized.value, true);
     assert.equal(f.model.qr.value, undefined);
@@ -187,7 +192,7 @@ test("QQ Bot credential login stages the account without changing transport or s
   } finally { f.dispose(); }
 });
 
-test("QQ Bot opens a QR session on connect and uses the bot selected on the phone", async () => {
+test("QQ Bot opens a QR session on entry and uses the bot selected on the phone", async () => {
   const selectedBot = { id: "selected-account", appId: "456", revision: "selected-revision", sandbox: false, state: "connected" };
   const actions: string[] = [];
   const f = fixture("QqBot", async (input, init) => {
@@ -208,9 +213,9 @@ test("QQ Bot opens a QR session on connect and uses the bot selected on the phon
     f.props.context.loginRequested = true;
     await settle();
     assert.ok(f.model.qrImage.value.startsWith("data:image/png;"));
-    f.flushTimers();
+    f.publish("qr_status", { state: "ready", accounts: [selectedBot] });
     await settle();
-    assert.deepEqual(actions, ["POST", "GET", "DELETE"]);
+    assert.deepEqual(actions, ["POST", "DELETE"]);
     assert.equal(f.store.selectedGateway.qqbotAccountId, "selected-account");
     assert.equal(f.store.selectedGateway.qqbotTransport, "webhook");
     assert.equal(f.model.qrMode.value, false);

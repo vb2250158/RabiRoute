@@ -1,89 +1,119 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onScopeDispose, ref, shallowRef } from 'vue';
+import { computed, ref, nextTick, onScopeDispose } from 'vue';
 import { useI18n } from '../../../../../ribiwebgui/src/i18n/index';
-import { messageEndpointCatalog, type MessageEndpointCatalogEntry } from '../../../../../ribiwebgui/src/messageEndpoints/messageEndpointCatalog';
+import { messageEndpointCatalog } from '../../../../../ribiwebgui/src/messageEndpoints/messageEndpointCatalog';
 import MessageEndpointPicker from '../../../../../ribiwebgui/src/messageEndpoints/MessageEndpointPicker.vue';
 import { pluginCatalogStore } from '../../../../../ribiwebgui/src/pluginCatalogStore';
-import { onTrustedWebPageRegistrationChange, registeredWebPages } from '../../../../../ribiwebgui/src/pluginPages';
 import { useGatewayStore } from '../../../../../ribiwebgui/src/stores/gatewayStore';
-import { userFacingError } from '../../../../../ribiwebgui/src/userFacingError';
+import MessageLoginCard from './MessageLoginCard.vue';
+import type { LoginInstance } from '../persona/messageLogins';
 
+const props = defineProps<{ instances?: LoginInstance[] }>();
+const emit = defineEmits<{ saved: [routeId: string] }>();
 const store = useGatewayStore();
 const { t } = useI18n();
 const catalog = computed(() => messageEndpointCatalog(pluginCatalogStore.settingsRenderers.value));
-const configPage = shallowRef(registeredWebPages().find(item => item.routeId === 'route.adapters'));
-onScopeDispose(onTrustedWebPageRegistrationChange(change => {
-  if (change.registration.routeId === 'route.adapters') configPage.value = change.type === 'registered' ? change.registration : undefined;
-}));
-const configComponent = computed(() => configPage.value ? defineAsyncComponent(configPage.value.loader) : undefined);
-const emit = defineEmits<{ saved: [routeId: string] }>();
 const adding = ref(false);
-const preparing = ref(false);
 const editorOpen = ref(false);
-const editorError = ref('');
-const editing = ref<{ routeId: string; adapter: string; instanceId?: string; adding: boolean }>();
-let previousRouteId = '';
-let disposed = false;
-onScopeDispose(() => {
-  disposed = true;
-  releaseEditor();
+const preparing = ref(false);
+const error = ref('');
+const adapter = ref('');
+const entry = computed(() => catalog.value.find(item => item.type === adapter.value));
+const rows = ref<LoginInstance[]>([]);
+const rail = ref<HTMLElement>();
+const labels = computed(() => {
+  const seen = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const item of rows.value) {
+    if (seen.has(item.name)) duplicates.add(item.name);
+    seen.add(item.name);
+  }
+  return rows.value.map((item, index) => duplicates.has(item.name) ? item.name + ' · ' + (index + 1) : item.name);
 });
-
-function openAdd() {
-  editorError.value = "";
-  adding.value = true;
+const pending = ref('');
+const busy = computed(() => preparing.value || store.saving);
+const keyOf = (item: LoginInstance) => JSON.stringify([item.gatewayId, item.adapter, item.instanceId]);
+let disposed = false;
+function release() {
+  if (pending.value && !store.isSavedGateway(pending.value)) store.discardMessageEndpointDraft(pending.value);
+  pending.value = '';
+  rows.value = [];
+  adapter.value = '';
 }
+onScopeDispose(() => { disposed = true; release(); });
 
-async function prepareEdit(create: boolean, existing?: { gatewayId: string; adapter: string; instanceId?: string }, entry?: MessageEndpointCatalogEntry) {
-  if (preparing.value || editorOpen.value || (create ? !entry : !existing)) return;
+function focus(index: number) {
+  void nextTick(() => rail.value?.children[index]?.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
+}
+function addAccount() {
+  if (!entry.value || pending.value) return;
+  const name = t(entry.value.title);
+  const gatewayId = store.prepareMessageEndpoint(name);
+  pending.value = gatewayId;
+  rows.value.push({ gatewayId, adapter: entry.value.type, name });
+  focus(rows.value.length - 1);
+}
+function saved(id: string) {
+  if (pending.value === id) pending.value = '';
+  emit('saved', id);
+}
+async function open(instance?: LoginInstance, type = instance?.adapter) {
+  if (busy.value || editorOpen.value || !type) return;
   preparing.value = true;
-  editorError.value = '';
+  error.value = '';
   try {
     await store.ensureRouteConfig();
     if (disposed) return;
-    if (store.error) throw new Error(store.error);
-    if (create && entry) editing.value = { routeId: store.prepareMessageEndpoint(t(entry.title)), adapter: entry.type, adding: true };
-    else if (existing) editing.value = { routeId: existing.gatewayId, adapter: existing.adapter, instanceId: existing.instanceId, adding: false };
-    if (!editing.value) return;
-    previousRouteId = store.selectedGatewayId;
-    store.selectGateway(editing.value.routeId);
-    adding.value = false;
+    if (store.error) throw new Error();
+    adapter.value = type;
+    rows.value = (props.instances ?? []).filter(item => item.adapter === type);
+    if (!instance) addAccount();
+    if (!rows.value.length) throw new Error();
     editorOpen.value = true;
-  } catch (cause) {
-    adding.value = false;
-    editorError.value = userFacingError(cause);
-  } finally { preparing.value = false; }
+    if (instance) focus(rows.value.findIndex(item => keyOf(item) === keyOf(instance)));
+  } catch {
+    error.value = t('暂时无法读取账号，请重试。');
+  } finally { adding.value = false; preparing.value = false; }
 }
-function prepareCreate(type: string) {
-  const entry = catalog.value.find(item => item.type === type);
-  if (entry) return prepareEdit(true, undefined, entry);
-}
-function releaseEditor() {
-  if (editing.value?.routeId === store.selectedGatewayId) store.selectGateway(previousRouteId);
-  const current = editing.value;
-  editing.value = undefined;
-  if (current?.adding && !store.isSavedGateway(current.routeId)) store.discardMessageEndpointDraft(current.routeId);
-  return current;
-}
-function closeEditor() {
-  const current = releaseEditor();
-  if (current?.adding && store.isSavedGateway(current.routeId)) emit('saved', current.routeId);
-}
-
-defineExpose({ openAdd, openSettings: (instance: { gatewayId: string; adapter: string; instanceId?: string }) => prepareEdit(false, instance), available: computed(() => Boolean(configComponent)) });
+function openAdd() { error.value = ''; adding.value = true; }
+defineExpose({ openAdd, openSettings: open, available: computed(() => catalog.value.length > 0) });
 </script>
 
 <template>
-    <MessageEndpointPicker v-model="adding" :endpoints="catalog" :loading="preparing" :title="t('添加消息端')" @choose="prepareCreate" />
-    <v-dialog v-model="editorOpen" max-width="680" :persistent="store.saving" @after-leave="closeEditor">
-      <v-card v-if="editing">
-        <v-card-title class="d-flex align-center justify-space-between">
-          {{ t(editing.adding ? '添加消息端' : '连接配置') }}
-          <v-btn icon="mdi-close" variant="text" :disabled="store.saving" :aria-label="t('关闭')" @click="editorOpen = false" />
-        </v-card-title>
-        <component :is="configComponent" :key="editing.routeId" :connection-id="editing.routeId" :message-endpoint="editing.adapter"
-          :napcat-instance-id="editing.instanceId" :add-message-endpoint="editing.adding" external-message-endpoint-creation role-section="messages" embedded />
-      </v-card>
-    </v-dialog>
-    <v-snackbar v-if="editorError" :model-value="true" @update:model-value="editorError = ''">{{ editorError }}</v-snackbar>
+  <MessageEndpointPicker v-model="adding" :endpoints="catalog" :loading="preparing" :title="t('添加消息端')" @choose="open(undefined, $event)" />
+  <v-dialog v-model="editorOpen" width="1080" height="min(548px, calc(100dvh - 48px))" :persistent="busy" @after-leave="release">
+    <v-card rounded="xl" class="endpoint-login">
+      <v-card-title class="d-flex align-center ga-2">
+        <v-icon :icon="entry?.icon || 'mdi-message-outline'" color="primary" size="22" />
+        <span>{{ t('消息端配置') }}</span>
+        <v-spacer />
+        <v-btn v-if="instances && entry && !['speech','rabilink','xiaomiHome'].includes(adapter)"
+          size="small" color="primary" variant="text" class="add-account" :aria-label="t('添加账号')" :title="t('添加账号')"
+          :disabled="busy || !!pending" @click="addAccount"><v-icon icon="mdi-plus" /><span class="ml-1">{{ t('添加账号') }}</span></v-btn>
+        <v-btn icon="mdi-close" variant="text" size="small" :disabled="busy" :aria-label="t('关闭')" @click="editorOpen = false" />
+      </v-card-title>
+      <div ref="rail" class="login-rail" role="list" :aria-label="t('消息端实例')">
+        <MessageLoginCard v-for="(item, index) in rows" :key="keyOf(item)" :selected="item" :entry="entry"
+          :label="labels[index]"
+          :active="editorOpen" :creating="item.gatewayId === pending" @saved="saved" />
+      </div>
+    </v-card>
+  </v-dialog>
+  <v-snackbar v-if="error" :model-value="true" @update:model-value="error = ''">{{ error }}</v-snackbar>
 </template>
+<style scoped>
+.endpoint-login { height: 100%; overflow: hidden; }
+.login-rail {
+  display: flex; flex: 1; min-height: 0; gap: 16px; margin: 8px 20px 20px;
+  overflow-x: auto; overscroll-behavior-inline: contain; scroll-snap-type: x proximity;
+}
+.login-rail > * { flex: 1 0 min(100%, 336px); max-width: 498px; scroll-snap-align: start; min-width: 0; }
+.login-rail > :first-child { margin-inline-start: auto; }
+.login-rail > :last-child { margin-inline-end: auto; }
+@media (max-width: 430px) {
+  .endpoint-login .add-account { min-width: 36px; padding-inline: 4px; }
+  .endpoint-login .add-account span.ml-1 { display: none; }
+  .endpoint-login :deep(.v-card-title) { padding-inline: 12px; gap: 4px !important; font-size: 1rem; }
+  .login-rail { margin: 4px 10px 12px; }
+}
+</style>

@@ -2,6 +2,8 @@
 
 # io.rabiroute.manager.persona
 
+在 **消息服务 → 消息端配置** 中查看并排的独立账号卡片，横向滚动可查看更多账号，点击「＋」可添加账号。选择 QQ 账号后，可扫码、快速登录或输入密码。登录后显示头像和昵称。微信和 QQ 官方机器人按各自的授权步骤登录。Rabi 在后台管理本机端口和连接。
+
 内置 Manager 插件。实例 `manager:persona` 提供 `manager.persona@1`。实现只通过 `@rabiroute/plugin-sdk` 和清单声明的版本化能力访问宿主资源。
 
 在 **Agent 服务 → Agent 会话** 右上角点击 **Agent 能力支持列表**，可对照已启用的适配器是否支持查看会话列表、查看消息历史、发送消息、查看子 Agent 和用量统计。

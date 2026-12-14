@@ -10,7 +10,7 @@ const store = useGatewayStore();
 const routeId = computed(() => props.context?.routeId ?? store.selectedGateway?.id);
 const active = computed(() => props.context?.active !== false);
 const loginRequested = computed(() => props.context?.loginRequested === true);
-type LoginState = { loginRequired?: boolean; loggedIn?: boolean; credentialsRetained?: boolean; qrCodeDataUrl?: string;
+type LoginState = { accountId?: string; loginRequired?: boolean; loggedIn?: boolean; credentialsRetained?: boolean; qrCodeDataUrl?: string;
   qrStatus?: string; loginAttemptId?: string; lastError?: string };
 const live = shallowRef<{ routeId: string; state: LoginState | null }>();
 const state = computed<LoginState | null | undefined>(() => {
@@ -166,7 +166,9 @@ async function request(action: "login" | "pin" | "logout"): Promise<void> {
 
 <template>
   <div v-if="routeId" class="weixin-login">
-    <div v-if="authorized" class="d-flex align-center flex-wrap ga-3">
+    <div v-if="authorized" class="d-flex flex-column align-center ga-2 py-4">
+      <v-avatar size="64" color="success" variant="tonal"><v-icon icon="mdi-wechat" /></v-avatar>
+      <strong class="text-h6" data-no-i18n>{{ state?.accountId || store.gateways?.find(item => item.id === routeId)?.name || "微信机器人" }}</strong>
       <span class="text-body-2">{{ state?.loggedIn ? "已登录" : "已授权" }}</span>
       <v-btn size="small" variant="text" :loading="busy || pending === 'logout'" @click="request('logout')">退出登录</v-btn>
     </div>
@@ -197,9 +199,9 @@ async function request(action: "login" | "pin" | "logout"): Promise<void> {
         :disabled="busy || !!pending" @click="mode = 'other'; request('login')">邀请他人绑定</v-btn>
     </div>
 
-    <p v-if="error" role="alert" class="text-error text-body-2 mt-2 mb-0">{{ error }}</p>
+    <p v-if="error" role="alert" class="text-error text-body-2 mt-2 mb-0">{{ loginRequested ? "微信登录未完成，请重试。" : error }}</p>
     <p v-else-if="!authorized && status === 'expired'" role="status" class="text-body-2 mt-2 mb-0">二维码已过期</p>
-    <p v-else-if="!authorized && !qr && state?.lastError" role="alert" class="text-error text-body-2 mt-2 mb-0">{{ state.lastError }}</p>
+    <p v-else-if="!authorized && !qr && state?.lastError" role="alert" class="text-error text-body-2 mt-2 mb-0">{{ loginRequested ? "微信登录未完成，请重试。" : state.lastError }}</p>
   </div>
 </template>
 

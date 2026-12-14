@@ -38,7 +38,7 @@
     {
       "id": "manager:persona",
       "package": "io.rabiroute.manager.persona",
-      "version": "0.1.160",
+      "version": "0.1.162",
       "enabled": true,
       "config": {},
       "grants": []
@@ -281,7 +281,7 @@
     {
       "id": "endpoint:napcat",
       "package": "io.rabiroute.endpoint.napcat",
-      "version": "0.1.42",
+      "version": "0.1.43",
       "enabled": true,
       "config": {},
       "grants": []
@@ -305,7 +305,7 @@
     {
       "id": "endpoint:weixin",
       "package": "io.rabiroute.endpoint.weixin",
-      "version": "0.1.11",
+      "version": "0.1.12",
       "enabled": true,
       "config": {},
       "grants": []
@@ -321,7 +321,7 @@
     {
       "id": "endpoint:qqbot",
       "package": "io.rabiroute.endpoint.qqbot",
-      "version": "0.1.10",
+      "version": "0.1.11",
       "enabled": true,
       "config": {},
       "grants": []

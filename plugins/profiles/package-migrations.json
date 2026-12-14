@@ -355,9 +355,10 @@
         "0.1.38",
         "0.1.39",
         "0.1.40",
-        "0.1.41"
+        "0.1.41",
+        "0.1.42"
       ],
-      "toVersion": "0.1.42"
+      "toVersion": "0.1.43"
     },
     {
       "packageId": "io.rabiroute.endpoint.rabilink",
@@ -436,9 +437,10 @@
         "0.1.8",
         "0.1.9",
         "1.0.0",
-        "0.1.10"
+        "0.1.10",
+        "0.1.11"
       ],
-      "toVersion": "0.1.11"
+      "toVersion": "0.1.12"
     },
     {
       "packageId": "io.rabiroute.manager.agent-adapter-catalog",
@@ -1019,9 +1021,11 @@
         "0.1.156",
         "0.1.157",
         "0.1.158",
-        "0.1.159"
+        "0.1.159",
+        "0.1.160",
+        "0.1.161"
       ],
-      "toVersion": "0.1.160"
+      "toVersion": "0.1.162"
     },
     {
       "packageId": "io.rabiroute.manager.plan-feedback-delivery",
@@ -1516,9 +1520,10 @@
         "0.1.6",
         "0.1.7",
         "0.1.8",
-        "0.1.9"
+        "0.1.9",
+        "0.1.10"
       ],
-      "toVersion": "0.1.10"
+      "toVersion": "0.1.11"
     },
     {
       "packageId": "io.rabiroute.agent.doubao-cli",
