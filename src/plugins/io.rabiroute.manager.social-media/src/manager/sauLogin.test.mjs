@@ -149,3 +149,32 @@ test("the QR payload normalises the image field every platform names differently
   // A non-data URL is not pretended to be renderable inline.
   assert.equal(qrcodeImage({ qrcode_data_url: "https://example.test/q.png" }).dataUrl, "");
 });
+
+test("a window-login platform is a session too, not one long HTTP call", () => {
+  // Zhihu/WeChat/Dayu/Xueqiu/YouTube open a visible window and return only when the user
+  // finishes. Driving them synchronously would hit the 30-second HTTP budget.
+  const child = fakeChild();
+  const bridge = bridgeWith(child);
+  for (const platform of ["zhihu", "wechat", "dayu", "xueqiu", "youtube"]) {
+    const started = bridge.start({ platform, account: "main" });
+    assert.equal(started.started, true, `${platform} must start a session`);
+    const status = bridge.status(`${platform}:main`);
+    // No QR callback on these: the session must not look like a stuck spinner either.
+    assert.equal(status.state, "waiting", `${platform} must report the open window`);
+    assert.match(status.message, /浏览器窗口/);
+  }
+  bridge.shutdown();
+});
+
+test("a window-login job carries its kind so the bridge calls the right signature", () => {
+  const jobs = [];
+  const bridge = createLoginBridge({ python: "python", cookiesDir: "C:/cookies", sessionLifetimeMs: 5000,
+    startProcess: (_f, _a, input) => { jobs.push(JSON.parse(input)); return fakeChild(); } });
+  bridge.start({ platform: "zhihu", account: "main" });
+  bridge.start({ platform: "douyin", account: "main" });
+  assert.equal(jobs[0].kind, "window");
+  assert.equal(jobs[0].setup.fn, "login_zhihu_account");
+  assert.equal(jobs[1].kind, "qr");
+  assert.equal(jobs[1].setup.fn, "douyin_setup");
+  bridge.shutdown();
+});
