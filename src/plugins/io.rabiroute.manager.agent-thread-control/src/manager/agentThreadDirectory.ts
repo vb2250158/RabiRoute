@@ -70,10 +70,10 @@ async function boundedMap<T, U>(values: readonly T[], limit: number, run: (value
 export function createAgentThreadDirectory(ports: Ports, options: { now?: () => number; interval?: number } = {}) {
   const now = options.now ?? Date.now;
   const stop = new AbortController();
-  let local: Source[] = [];
+  let local: Source[] = [], codex: Source[] = [];
   let peers = new Map<string, Source[]>();
   let scope: string | undefined;
-  let localReady = false, peerReady = false;
+  let localReady = false, codexReady = false, peerReady = false;
 
   async function refreshTarget(target: Target, prior?: Source): Promise<Source> {
     const { instanceId, agentId, provider, computer, label } = target;
@@ -81,12 +81,17 @@ export function createAgentThreadDirectory(ports: Ports, options: { now?: () => 
       observedAt: prior?.observedAt ?? null, complete: false, activityComplete: false, threads: prior?.threads ?? [] };
     if (!target.online) return unchecked(base, 'offline');
     if (!target.supported) return unchecked(base, 'unsupported');
-    const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(8_000)]);
+    const useCodexActivity = target.local && provider === 'codex';
+    const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(useCodexActivity || provider === 'dsh' ? 30_000 : 8_000)]);
     try {
       const rows = new Map<string, Thread>();
       let offset = 0, complete = false, activityComplete = false;
-      const useCodexActivity = target.local && provider === 'codex';
-      const activity = useCodexActivity ? ports.activeCodex(signal).catch(() => undefined) : undefined;
+      // The activity request has its own deadline. A missing page must not hide
+      // confirmed running tasks, and an activity timeout must not discard the page.
+      const activity = useCodexActivity
+        ? ports.activeCodex(AbortSignal.any([stop.signal, AbortSignal.timeout(30_000)])).catch(() => undefined)
+        : undefined;
+      let listed = false;
       try {
         for (let page = 0; page < (useCodexActivity ? 1 : 4); page++) {
           signal.throwIfAborted();
@@ -100,8 +105,16 @@ export function createAgentThreadDirectory(ports: Ports, options: { now?: () => 
           if (typeof result.nextOffset !== 'number' || !Number.isSafeInteger(result.nextOffset) || result.nextOffset <= offset) break;
           offset = result.nextOffset;
         }
-      } finally {
+        signal.throwIfAborted();
+        listed = true;
+      } catch (error) {
+        if (!useCodexActivity) throw error;
+        rows.clear();
+        complete = false;
+      }
+      if (activity) {
         const active = await activity;
+        if (!listed && !active) return unchecked(base, 'unavailable');
         if (active) {
           activityComplete = true;
           for (const record of active.activeSessions) {
@@ -110,16 +123,24 @@ export function createAgentThreadDirectory(ports: Ports, options: { now?: () => 
           }
         }
       }
-      signal.throwIfAborted();
+      stop.signal.throwIfAborted();
       const threads = [...rows.values()];
       return { ...base, observedAt: now(), complete, threads,
         activityComplete: activityComplete || (!useCodexActivity && complete && threads.length > 0 && threads.every(row => row.state !== 'unknown')) };
     } catch { return unchecked(base, 'unavailable'); }
   }
 
+  // Refresh this Manager's activity independently of the slower inventory scan.
+  async function refreshCodex() {
+    const targets = ports.targets().filter(target => target.local && target.provider === 'codex');
+    const previous = new Map(codex.map(source => [sourceKey(source), source]));
+    const rows = await boundedMap(targets, 1, target => refreshTarget(target, previous.get(sourceKey(target))));
+    if (!stop.signal.aborted) { codex = rows; codexReady = true; }
+  }
+
   async function refreshLocal() {
     const previous = new Map(local.map(source => [sourceKey(source), source]));
-    const targets = ports.targets();
+    const targets = ports.targets().filter(target => !target.local || target.provider !== 'codex');
     // Publish each result as it arrives. Drop removed bindings immediately and never
     // retain a running flag for a node that was already offline when the scan began.
     local = targets.map(target => {
@@ -179,16 +200,16 @@ export function createAgentThreadDirectory(ports: Ports, options: { now?: () => 
 
   function snapshot(localOnly = false) {
     const peerVisible = !localOnly && scope === ports.peerScope();
-    const sources = [...local, ...(peerVisible ? [...peers.values()].flat() : [])].map(source => {
+    const sources = [...codex, ...local, ...(peerVisible ? [...peers.values()].flat() : [])].map(source => {
       const verified = source.state === 'ready' && source.observedAt !== null && now() - source.observedAt <= maxAge;
       return { ...(source.state === 'ready' && !verified ? unchecked(source, 'stale') : source), sourceId: sourceKey(source),
         threads: verified ? source.threads : source.threads.map(row => ({ ...row, state: 'unknown' as const })) };
     });
-    return { ready: localReady, peerReady: localOnly || (peerVisible && peerReady), sources };
+    return { ready: localReady && codexReady, peerReady: localOnly || (peerVisible && peerReady), sources };
   }
 
   function start() {
-    const lanes = [refreshLocal, refreshPeers].map(refresh => {
+    const lanes = [refreshCodex, refreshLocal, refreshPeers].map(refresh => {
       let pending: Promise<void> = Promise.resolve();
       let timer: ReturnType<typeof setTimeout> | undefined;
       const run = () => {

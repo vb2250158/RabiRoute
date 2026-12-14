@@ -16,7 +16,7 @@
 
 拿到 `sourceId` 和 `threadId` 后，用 `manager.agent.read_thread`（`GET /api/agent/thread-directory/read`）读取同一任务。命中时返回缓存元数据，缓存缺少该任务时按完整 ID 查询原拥有者。需要原聊天内容时传 `historyLimit`，后续按原历史游标传 `historyCursor`。名称相同的会话仍按来源和原 ID 区分。
 
-Manager 启动后并行维护本机与已授权 RabiLink 电脑的快照，每轮结束后等待 15 秒再刷新，各路最多同时读取 4 个来源。列表、搜索和默认详情直接读内存。Codex 补入活动目录中超出普通列表页的任务，DSH 使用原会话状态，其他适配器按现有能力返回。后台每个来源最多读 4 页，分页覆盖不足会使 `complete=false`。查看 `ready`、`peerReady` 和 `sources`。离线、读取失败或超过 60 秒时，缓存的会话活动降为 `unknown`。
+Manager 启动后独立刷新本机 Codex，其他本机来源和已授权 RabiLink 电脑各自最多并发读取 4 个来源。各路每轮结束后等待 15 秒再刷新。本机 Codex 列表和活动查询各有 30 秒时限，任一路失败仍保留另一路的本次结果。列表、搜索和默认详情直接读内存。Codex 补入活动目录中超出普通列表页的任务，DSH 使用原会话状态，其他适配器按现有能力返回。后台每个来源最多读 4 页，分页覆盖不足会使 `complete=false`。查看 `ready`、`peerReady` 和 `sources`。离线、读取失败或超过 60 秒时，缓存的会话活动降为 `unknown`。
 
 ### 会话操作
 

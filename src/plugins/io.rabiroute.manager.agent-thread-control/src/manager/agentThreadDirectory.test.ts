@@ -127,3 +127,37 @@ test('Rabi reads cached running tasks across owners, retains exact identity, and
   assert.ok(directory.snapshot(true).sources.every(source =>
     source.state === 'stale' && source.threads.every(row => row.state === 'unknown')));
 });
+
+test('Codex activity refreshes independently and one failed owner read cannot discard the other', async t => {
+  const target = { instanceId: 'host', agentId: 'local:codex', provider: 'codex', computer: 'PC',
+    label: 'Codex', online: true, supported: true, local: true };
+  let release!: () => void;
+  const busy = new Promise<void>(resolve => { release = resolve; });
+  let count = 0, activityReads = 0;
+  const directory = createAgentThreadDirectory({
+    targets: () => [target, { ...target, agentId: 'local:dsh', provider: 'dsh' }],
+    async list(source) {
+      if (source.provider === 'dsh') await busy;
+      else if (++count === 1) throw new Error('index unavailable');
+      return { threads: [{ id: 'root', title: 'Root', rootSession: true }] };
+    },
+    async activeCodex() {
+      if (++activityReads > 1) throw new Error('activity unavailable');
+      return { activeSessions: [{ id: 'active', title: 'Active' }] };
+    },
+    peerScope: () => '', peers: async () => [], peerRead: async () => ({}),
+    read: async () => ({}), authorize: () => true, peerRequest: () => false
+  }, { interval: 30 });
+  const dispose = directory.start();
+  t.after(async () => { release(); await dispose(); });
+  const codex = () => directory.snapshot().sources.find(source => source.provider === 'codex');
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(codex()?.threads[0]?.state, 'running');
+  assert.equal(codex()?.complete, false);
+  assert.equal(codex()?.activityComplete, true);
+  for (let n = 0; n < 50 && count < 2; n++) await setTimeout(5);
+  assert.equal(directory.snapshot().ready, false);
+  assert.equal(codex()?.threads[0]?.id, 'root');
+  assert.equal(codex()?.activityComplete, false);
+  assert.equal(codex()?.threads[0]?.state, 'unknown');
+});

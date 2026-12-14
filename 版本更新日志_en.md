@@ -17,6 +17,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Thread control plugin `io.rabiroute.manager.agent-thread-control` 0.1.20 refreshes local Codex independently. A slow session index no longer hides confirmed running tasks, and an activity timeout keeps the session list available.
+
 - Thread control plugin `io.rabiroute.manager.agent-thread-control` 0.1.19 publishes each source as it becomes ready after startup. MCP and WebGUI share the Agent API cache. Persona plugin `io.rabiroute.manager.persona` 0.1.160 reads local pages alongside computer discovery and restores older selections in the background. Codex plugin `io.rabiroute.agent.codex` 0.1.62 marks root sessions while keeping workers discoverable.
 
 - The Windows tray prepares screenshot controls while idle to reduce the wait after a shortcut. Ctrl+A and window snapping stay on the monitor under the pointer. Manual selections can still span monitors. A failed desktop capture no longer substitutes a single monitor.
