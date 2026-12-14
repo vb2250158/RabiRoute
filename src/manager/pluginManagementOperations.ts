@@ -11,13 +11,13 @@ export function createPluginManagementOperations(context: PluginCatalogApiContex
     const contract: ApiOperationContract = {
       operationId: `manager.plugins.${action}`, contractVersion: "1.1.0", method: update ? "PATCH" : "GET",
       pathTemplate: update ? "/api/plugins/instances/:id" : "/api/plugins/instances", exposure: "public", transport: "http",
-      description: update ? "Set the enabled state or select an installed version of the same plugin instance with revision CAS. Version selection preserves the enabled state unless explicitly supplied. Read actual lifecycle status separately."
+      description: update ? "Set the enabled state, select an installed version, or follow the release's declared package migrations using revision CAS. Use only one version selection mode per request. Read actual lifecycle status separately."
         : "List configured plugin instances, including disabled and failed instances, without exposing raw configuration.",
       request: {
         path: update ? { type: "object", required: ["id"], additionalProperties: false, properties: { id: { type: "string", minLength: 1 } } } : empty,
         query: empty, headers: { type: "object" },
         body: update ? { kind: "json", maxBytes: 2048, schema: { type: "object", required: ["expectedRevision"], minProperties: 2, additionalProperties: false,
-          properties: { expectedRevision: { type: "string", pattern: "^[a-f0-9]{64}$" }, enabled: { type: "boolean" },
+          properties: { expectedRevision: { type: "string", pattern: "^[a-f0-9]{64}$" }, enabled: { type: "boolean" }, followPackageMigrations: { const: true },
             version: { type: "string", pattern: "^[0-9A-Za-z][0-9A-Za-z.+_-]{0,79}$" } } } } : { kind: "none" }
       },
       responses: {
@@ -46,13 +46,13 @@ export function createPluginManagementOperations(context: PluginCatalogApiContex
     const prepare = (input: Omit<ApiOperationInput, "body">) => {
       const bound = owner.prepare(input.request, action, input.signal);
       return (parsed: ApiOperationInput) => {
-        const body = parsed.body as { expectedRevision?: string; enabled?: boolean; version?: string } | undefined;
-        return bound.execute({ id: parsed.path.id, expectedRevision: body?.expectedRevision, enabled: body?.enabled, version: body?.version });
+        const body = parsed.body as { expectedRevision?: string; enabled?: boolean; version?: string; followPackageMigrations?: true } | undefined;
+        return bound.execute({ ...body, id: parsed.path.id });
       };
     };
     return { contract, discovery: {
       title: update ? '修改插件实例状态或切换版本' : '查看插件实例运行状态',
-      summary: update ? '使用当前 revision 修改启用状态，或选择原实例所属插件的已导入版本，再读取实际 runningVersion 和状态。' : '读取插件实例、可恢复的卸载实例、实际运行版本及当前 revision。',
+      summary: update ? '按当前 revision 修改启用状态、选择固定版本，或恢复跟随发行版声明的包迁移，再读取实际 runningVersion 和状态。' : '读取插件实例、可恢复的卸载实例、实际运行版本及当前 revision。',
       category: { id: 'runtime', title: '插件与运行' }, keywords: ['插件', '查看插件', 'plugin instances', update ? '启用插件' : 'plugin status'],
       ...(update ? { inputSources: [
         { field: 'path.id', operationId: 'manager.plugins.instances.read', resultPath: '/data/instances', valuePath: '/instanceId' },

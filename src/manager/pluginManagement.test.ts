@@ -16,7 +16,8 @@ import { Socket } from "node:net";
 
 async function fixture(t: test.TestContext, readOnly = false, background = false, trackWeb = false) {
   const f = await pluginCatalogFixture(t);
-  const settings = new PluginProfileSettings({ profilePath: f.profilePath, settingsRoot: path.join(f.root, "settings") });
+  const settings = new PluginProfileSettings({ profilePath: f.profilePath, settingsRoot: path.join(f.root, "settings"),
+    migrationsPath: path.join(f.root, "package-migrations.json") });
   const packageRoot = path.join(f.root, "packages"), runtimeRoot = path.join(f.root, "management-runtime");
   const bundledRoot = path.join(f.root, "bundled");
   const roots = [packageRoot, bundledRoot];
@@ -82,7 +83,7 @@ test("HTTP selects and rolls back an immutable plugin in the same Manager with i
     if (version === "3.0.0") await fs.writeFile(path.join(directory, "manager.mjs"), 'export function activate() { throw Error("candidate failed"); }');
   }
   const configured = await f.settings.update(instanceId, { expectedRevision: old.revision, config: { account: "original" } });
-  const select = (expectedRevision: string, change: { version: string } | { enabled: boolean }) => f.fetch("/api/plugins/instances/manager%3Acatalog", {
+  const select = (expectedRevision: string, change: { version?: string; enabled?: boolean; followPackageMigrations?: true }) => f.fetch("/api/plugins/instances/manager%3Acatalog", {
     method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ expectedRevision, ...change })
   });
   assert.equal((await select(old.revision, { version: "2.0.0" })).status, 409);
@@ -113,7 +114,20 @@ test("HTTP selects and rolls back an immutable plugin in the same Manager with i
     body: JSON.stringify({ sourceDirectory: bundledVersion }) });
   assert.equal(overwrite.status, 409);
   assert.equal((await f.list()).instances[0].runningPackageHash, original.runningPackageHash);
-  assert.equal((await select(restored.revision, { enabled: false })).status, 200);
+  await fs.writeFile(f.settings.options.migrationsPath!, JSON.stringify({
+    schemaVersion: 1, packages: [{ packageId: installedManifest.id, fromVersions: ["1.0.0"], toVersion: "2.0.0" }]
+  }));
+  const pinned = await f.list();
+  assert.equal(pinned.instances[0].version, "1.0.0");
+  assert.equal((await select(pinned.revision, { version: "1.0.0", followPackageMigrations: true })).status, 400);
+  assert.equal((await f.list()).revision, pinned.revision);
+  assert.equal((await select(pinned.revision, { followPackageMigrations: true })).status, 200);
+  const following = await f.list();
+  assert.equal(following.instances[0].runningVersion, "2.0.0");
+  assert.equal(following.instances[0].instanceId, instanceId);
+  assert.equal(following.managerInstanceId, old.managerInstanceId);
+  assert.equal(f.modules.list()[0]?.rev, browserModule.rev);
+  assert.equal((await select(following.revision, { enabled: false })).status, 200);
   const disabled = await f.list();
   assert.equal((await select(disabled.revision, { version: "2.0.0" })).status, 200);
   const saved = await f.list();

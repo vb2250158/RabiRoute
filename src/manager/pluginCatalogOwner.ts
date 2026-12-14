@@ -82,7 +82,7 @@ export function createPluginCatalogOwner(context: PluginCatalogApiContext, readO
       return {
         invocation,
         async execute(input: { host?: string | null; webRelease?: string | null; id?: string; rev?: string; relativePath?: string; expectedRevision?: string; enabled?: boolean;
-          sourceDirectory?: string; pluginId?: string; version?: string; instanceId?: string;
+          sourceDirectory?: string; pluginId?: string; version?: string; instanceId?: string; followPackageMigrations?: true;
           url?: string; expectedArchiveSha256?: string; subdirectory?: string }): Promise<ApiOperationResult> {
           try {
             assertCurrent();
@@ -106,8 +106,10 @@ export function createPluginCatalogOwner(context: PluginCatalogApiContext, readO
               if (!management || !listInstances || !updateInstance) return json(503, { code: -1, message: "Plugin management is unavailable." });
               let value: unknown;
               if (action === "instances.update") {
+                if (input.followPackageMigrations === true && input.version !== undefined) fail(400, "API_PLUGIN_VERSION_SELECTION_CONFLICT", "body.followPackageMigrations");
                 assertCurrent(); dispatched = true;
-                value = await updateInstance.call(management, input.id!, { expectedRevision: input.expectedRevision!, enabled: input.enabled, version: input.version }, invocation);
+                value = await updateInstance.call(management, input.id!, { expectedRevision: input.expectedRevision!,
+                  enabled: input.enabled, version: input.version, followPackageMigrations: input.followPackageMigrations }, invocation);
               } else value = await listInstances.call(management, invocation);
               assertCurrent();
               return { ...json(200, { code: 0, data: value }), ...(mutation ? { mutationOutcome: "unknown" as const } : {}) };
@@ -163,7 +165,8 @@ export function createPluginCatalogOwner(context: PluginCatalogApiContext, readO
             if (error instanceof ApiContractError) throw error;
             const nativeCode = (error as { code?: unknown })?.code;
             const instanceMutation = action === "instances.update" || action === "instances.install" || action === "instances.remove";
-            const packageMutation = action === "packages.import" || action === "instances.install" || action === "instances.update" && input.version !== undefined;
+            const packageMutation = action === "packages.import" || action === "instances.install"
+              || action === "instances.update" && (input.version !== undefined || input.followPackageMigrations === true);
             const hint = instanceMutation && nativeCode === "PLUGIN_SETTINGS_REVISION_CONFLICT"
               ? help(nativeCode, "body.expectedRevision", "Read GET /api/plugins/instances for data.revision and instances[].instanceId. Merge the intended change with the current state before submitting its exact revision.")
               : instanceMutation && nativeCode === "PLUGIN_INSTANCE_NOT_FOUND"

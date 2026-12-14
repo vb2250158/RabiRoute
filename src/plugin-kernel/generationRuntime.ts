@@ -348,6 +348,7 @@ export class GenerationRuntime {
   #desiredOptions: GenerationSwitchOptions = {};
   readonly #initializations = new Map<string, InitializationFlight>();
   readonly #ownedWork = new Set<OwnedWork>();
+  #queuedInitialization?: Promise<void>;
   #pumpFailure?: unknown;
   #disposal?: Promise<void>;
   #shutdown?: Promise<void>;
@@ -508,7 +509,10 @@ export class GenerationRuntime {
   }
 
   #continueInitialization(): Promise<void> {
-    return this.#enqueue(async () => {
+    // Several effects can complete while a publication is queued. One pass
+    // sees all of them; a completion during that pass can queue the next one.
+    return this.#queuedInitialization ??= this.#enqueue(async () => {
+      this.#queuedInitialization = undefined;
       if (this.#disposed) return;
       try { await this.#switchNow(this.#desired, this.#desiredOptions); }
       catch (error) { this.#pumpFailure = error; }
@@ -553,6 +557,7 @@ export class GenerationRuntime {
     }
 
     const previous = this.#current;
+    const previousRecords = new Map(previous.records.map(record => [record.identity.activationId, record]));
     const previousActive = this.#active;
     const nextActive = new Map<string, ActivePluginState>();
     const records: PluginRuntimeRecord[] = [];
@@ -883,7 +888,10 @@ export class GenerationRuntime {
                 throw Object.freeze({ instanceId, error }) satisfies ComponentFailure;
               }
             }
-            for (const state of prepared) await runPluginActivation(state.identity, () => state.scope.commit());
+            for (const state of prepared) {
+              try { await runPluginActivation(state.identity, () => state.scope.commit()); }
+              catch (error) { throw Object.freeze({ instanceId: state.identity.instanceId, error }) satisfies ComponentFailure; }
+            }
 
           } catch (error) {
             failure = error && typeof error === "object" && "instanceId" in error && "error" in error
@@ -965,6 +973,14 @@ export class GenerationRuntime {
 
     const initializing = records.some(record => record.status === "initializing" || record.initialization?.state === "initializing")
       || [...this.#initializations.values()].some(flight => !flight.settled);
+    // Keep the startup marker owned by the same activation across unrelated
+    // publications. A pending replacement may already have a different marker.
+    for (const [index, record] of records.entries()) {
+      if (record.status !== "active" || record.initialization) continue;
+      const initialization = previousRecords.get(record.identity.activationId)?.initialization;
+      if (initialization?.identity.activationId === record.identity.activationId) records[index] = Object.freeze({ ...record, initialization });
+    }
+
     const activeChanged = nextActive.size !== previousActive.size
       || [...nextActive].some(([id, state]) => previousActive.get(id) !== state);
     if (initializing && (options.initialization !== "background" || !activeChanged)) {
@@ -1106,9 +1122,17 @@ export class GenerationRuntime {
     // rejected join, never evidence that the previous owner has stopped.
     const retirements = new Map([...supersededStates].reverse().map(state => {
       const retirement = this.#retireStates([state], "superseded");
+      const recorded = retirement.then(diagnostics => {
+        if (!diagnostics.length) return;
+        return this.#enqueue(async () => {
+          this.#current = Object.freeze({ ...this.#current,
+            cleanupDiagnostics: Object.freeze([...this.#current.cleanupDiagnostics, ...diagnostics]) });
+        });
+      });
+      this.#trackWork([state.identity.instanceId], recorded);
       return [state.identity.instanceId, retirement] as const;
     }));
-    const startups = publishing.map(async state => {
+    for (const state of publishing) {
       const retirement = retirements.get(state.identity.instanceId);
       const previousRetirement = retirement ? retirement.then(diagnostics => {
         if (diagnostics.length) throw new AggregateError(diagnostics.map(item => new Error(item.message)),
@@ -1120,31 +1144,23 @@ export class GenerationRuntime {
       // Optional barrier: plugins without an exclusive worker need not wait for
       // old request/stream drain. Always observe rejection even if unused.
       void retirementBarrier.catch(() => {});
-      try {
-        await runPluginActivation(state.identity, () => state.scope.run("post-publication startup", () => state.publication.afterPublish(retirementBarrier)));
-      } catch (error) {
-        return { identity: state.identity, error };
-      }
-      return undefined;
-    });
-    const finishing = Promise.all(startups).then(async failures => {
-      const startupFailures = failures.filter(item => item !== undefined);
-      const diagnostics = [...await rollbackRetirement, ...(await Promise.all(retirements.values())).flat()];
-      await this.#enqueue(async () => {
-        for (const failure of startupFailures) await this.#handleRuntimeFailure(failure!.identity, failure!.error);
-        if (diagnostics.length) this.#current = Object.freeze({ ...this.#current,
-          cleanupDiagnostics: Object.freeze([...this.#current.cleanupDiagnostics, ...diagnostics]) });
-        const readyRecords = this.#current.records.map(record => {
-          if (!starting.has(record.identity.activationId) || record.status !== "active" || !record.initialization) return record;
+      const startup = runPluginActivation(state.identity,
+        () => state.scope.run("post-publication startup", () => state.publication.afterPublish(retirementBarrier)));
+      const completion = startup.then(
+        () => this.#enqueue(async () => {
+          const index = this.#current.records.findIndex(record => record.identity.activationId === state.identity.activationId);
+          const record = this.#current.records[index];
+          if (!record || record.status !== "active" || record.initialization?.identity.activationId !== state.identity.activationId) return;
           const { initialization: _initialization, ...ready } = record;
-          return Object.freeze(ready);
-        });
-        if (readyRecords.some((record, index) => record !== this.#current.records[index])) {
-          this.#current = Object.freeze({ ...this.#current, records: Object.freeze(readyRecords) });
-        }
-      });
-    });
-    this.#trackWork([...publishing, ...supersededStates].map(state => state.identity.instanceId), finishing);
+          const records = [...this.#current.records];
+          records[index] = Object.freeze(ready);
+          this.#current = Object.freeze({ ...this.#current, records: Object.freeze(records) });
+        }),
+        error => this.#enqueue(() => this.#handleRuntimeFailure(state.identity, error))
+      );
+      this.#trackWork([state.identity.instanceId], completion);
+    }
+    await rollbackRetirement;
     return Object.freeze({ changed: true, generation: this.#current, previousGenerationId: previous.id });
   }
 
@@ -1237,7 +1253,7 @@ export class GenerationRuntime {
     const serviceSnapshot = serviceRegistry.snapshot(sequence);
     const available = new Set(serviceSnapshot.services.keys());
     const records = [
-      ...[...remaining.values()].map(state => activeRecord(state)),
+      ...previous.records.filter(record => remaining.has(record.identity.instanceId)),
       ...previous.records.filter(record =>
         !remaining.has(record.identity.instanceId) && !removed.has(record.identity.instanceId)
       ),

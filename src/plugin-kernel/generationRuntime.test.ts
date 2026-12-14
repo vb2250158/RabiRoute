@@ -755,6 +755,37 @@ test("a lifecycle failure interrupts pending post-publication startup before its
   } finally { release(); for (let count = 0; count < 10; count++) await new Promise<void>(resolve => setImmediate(resolve)); await runtime.dispose(); }
 });
 
+test("independent startup results are visible while another plugin is still starting", async () => {
+  let releaseSlow!: () => void;
+  const slowGate = new Promise<void>(resolve => { releaseSlow = resolve; });
+  let enteredSlow!: () => void;
+  const slowStarted = new Promise<void>(resolve => { enteredSlow = resolve; });
+  const runtime = createRuntime({ activationTimeoutMs: 5_000 });
+  const plugin = (id: string, afterPublish: () => Promise<void>) => candidate({
+    instanceId: id, manifest: manifest(`io.test.${id}`),
+    module: { activate(ctx) { ctx.publication.add({ publish() {}, rollback() {}, afterPublish }); } }
+  });
+  const switching = runtime.switch([
+    plugin("slow", async () => { enteredSlow(); await slowGate; }),
+    plugin("fast", async () => {}),
+    plugin("failed", async () => { throw new Error("startup fixture failed"); })
+  ]);
+  try {
+    await slowStarted;
+    await new Promise<void>(resolve => setImmediate(resolve));
+    const records = new Map(runtime.current().records.map(record => [record.identity.instanceId, record]));
+    assert.equal(records.get("fast")?.status, "active");
+    assert.equal(records.get("fast")?.initialization, undefined);
+    assert.equal(records.get("failed")?.status, "failed");
+    assert.match(records.get("failed")?.error?.message ?? "", /startup fixture failed/);
+    assert.equal(records.get("slow")?.initialization?.state, "initializing");
+  } finally {
+    releaseSlow();
+    await switching;
+    await runtime.dispose();
+  }
+});
+
 test("required capability report policy preserves healthy services and leaves failed dependents waiting", async () => {
   const runtime = createRuntime({ readyRequires: ["test.core@1", "test.diagnostics@1"] });
   let consumerActivations = 0, cleanups = 0;

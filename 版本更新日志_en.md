@@ -22,6 +22,11 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - Workbench (`io.rabiroute.manager.video` 0.2.227): the run panel shows the original scope, successes and reused results. Filter to issues and jump to the affected card. Resume preserves the original parameters and scope and cannot queue while the original execution is unsettled. Recorded file digests are no longer presented as live verification.
 - Persona (`io.rabiroute.manager.persona` 0.1.155): the role configuration Profile tab is now a role overview. A hero card shows the avatar, role name and primary actions, and six status tiles read real data (message connectors, expression & voice, virtual avatar, skills, shortcuts, automation) and open the matching tab. The left column adds a Chat log card with the role's three latest chat records; selecting one opens the chat interface. Core (`io.rabiroute.manager.core` 0.1.178): the chat interface accepts `?tab=archive` to open the recorded history directly.
 
+## 0.15.235 - 2026-12-14
+
+- Plugins report startup and retirement independently. Ready and failed plugins report their status while others in the same batch are still starting. Initialization notifications that arrive together share a dependency graph pass.
+- Plugin management can return explicitly pinned instances to the release's declared package migrations. Instance IDs, configuration, and enabled state carry forward. Read the installed instance catalog to verify the running version.
+
 ## 0.15.234 - 2026-12-14
 
 - Rabi Agent 0.4.49 negotiates presence checks with the host. Periodic reports carry verified endpoint IDs and types only. Legacy, disconnected, expired and mismatched reports provide no proof. Authorized hosts can recover read-only catalog and status requests over the existing relay, never after an explicit denial.

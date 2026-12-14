@@ -249,6 +249,13 @@ test("an explicit version choice survives the packaged migration, reload and rei
   const reloaded = await new PluginProfileSettings(owner.options).snapshot();
   assert.equal(reloaded.profile.instances[0]?.version, "1.0.0");
   assert.deepEqual(reloaded.profile.instances[0]?.config, { kept: true });
+  await fs.writeFile(migrationsPath, JSON.stringify({ schemaVersion: 1, packages: [
+    { packageId: "io.test.a", fromVersions: ["1.0.0"], toVersion: "2.0.0" },
+    { packageId: "io.test.a", fromVersions: ["1.0.0"], toVersion: "3.0.0" }
+  ] }));
+  await assert.rejects(owner.update("manager:a", { expectedRevision: reloaded.revision, followPackageMigrations: true }),
+    { status: 409, message: /conflicting targets/ });
+  assert.equal((await owner.snapshot()).profile.instances[0]?.version, "1.0.0");
 });
 
 

@@ -96,6 +96,8 @@ Here `bridge` is an existing stable host bridge, while `service` and `ownedWorke
 
 Use `manager.plugins.instances.update` to PATCH the original instance with `expectedRevision` and `version`. Manager verifies an imported package for the same plugin, pins the version through the existing settings transaction, and reconciles it. Omitting `enabled` preserves the current enabled state. The explicit choice persists with the instance. Release profile migrations continue to apply to instances following the default version. The selected package goes through the current dependency and activation checks. If startup fails, read the running package hash and error on the instance.
 
+To follow the release's declared package migrations again, send `expectedRevision` and `followPackageMigrations: true` to the same operation and omit `version`. Conflicting migration targets leave the existing settings intact.
+
 `removedInstances` in `GET /api/plugins/instances` reports the `instanceId`, `pluginId` and `version` retained after uninstall. Supply those values and the current `expectedRevision` to the existing install operation to restore the original settings and storage identity. Retirement progress remains available in `instances[].retiringActivations`.
 
 A selected version is located in managed, bundled, then additional roots, followed by package, execution-policy and authorized-root validation. Independently installed packages retain their original content digest across Host updates.

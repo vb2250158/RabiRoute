@@ -64,6 +64,8 @@ Persona 的 `worker/plan-update.mjs` 拥有计划更新的准备、历史投影�
 
 兼容的平台变更使用原插件包的独立构建、导入及选版入口。Profile 选择配置版本，原生运行目录报告生效版本。旧版本请求沿其原租约完成，未知回执按原编号查询。验收以同代 Manager、同一外部客户端进程的换版、回滚和请求结果为准。
 
+显式选版会锁定实例的包版本。要让实例重新跟随发行版声明的包迁移，在 `PATCH /api/plugins/instances/:id` 中提交当前 `expectedRevision` 和 `followPackageMigrations: true`。实例身份、配置与原启用状态沿用。从实例目录回读实际运行版本和初始化状态。独立插件分别完成启动和退役，只有共享资源或真实依赖需要一起切换。
+
 Gateway 插件通过 `manager.gateway-runtime.list`（`GET /gateways?summary=1`）回读 `data.manager[].gatewayEndpointPlugins`。其中 `pid` 与 `gatewayGenerationId` 来自同一个受管子进程，`instances` 包含当前插件的版本、`packageHash`、`activationId` 和初始化状态。等待目标实例报告预期哈希和 `active` 后再确认采用。空数组表示当前无活动实例，字段缺失表示当前进程没有可核验的发布。连接或登录是否就绪继续按消息端自己的状态确认。
 
 公共会话入口保留鉴权、工作区约束、创建预留和投递账本。插件声明支持的会话操作，解释平台的会话 ID、工作目录、聊天记录和原生回执。新增插件能力时，通过已发布的适配器注册分发，平台差异集中在各自包内。

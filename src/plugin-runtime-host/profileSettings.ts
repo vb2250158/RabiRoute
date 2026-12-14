@@ -14,7 +14,7 @@ export type PluginProfileSettingsSnapshot = Readonly<{
   removedInstances: readonly PluginProfileEntry[];
   diagnostics: readonly Readonly<{ instanceId?: string; message: string; rowIndex?: number; source?: PluginProfileDiagnostic["source"] }>[];
 }>;
-export type PluginInstanceSettingsUpdate = Override & { expectedRevision: string; version?: string };
+export type PluginInstanceSettingsUpdate = Override & { expectedRevision: string; version?: string; followPackageMigrations?: true };
 
 export class PluginSettingsConflict extends Error {
   readonly status = 409;
@@ -56,6 +56,11 @@ export class PluginProfileSettings {
     return path.join(this.options.settingsRoot, createHash("sha256").update(instanceId).digest("hex") + ".json");
   }
 
+  private migrationsPath(): string {
+    return this.options.migrationsPath
+      ?? path.join(applicationRuntimeLayout().packageRoot, "dist", "plugins", "profiles", "package-migrations.json");
+  }
+
   async snapshot(): Promise<PluginProfileSettingsSnapshot> {
     const trace = this.options.onSlowFs ? new FsAwaitDiagnostics("PluginProfileSettings", "snapshot", this.options.onSlowFs) : undefined;
     try { return await this.readSnapshot(trace); } finally { trace?.finish(); }
@@ -68,8 +73,6 @@ export class PluginProfileSettings {
       if (error instanceof SyntaxError) throw new Error("Plugin profile is invalid JSON.");
       throw error;
     }
-    const migrationsPath = this.options.migrationsPath
-      ?? path.join(applicationRuntimeLayout().packageRoot, "dist", "plugins", "profiles", "package-migrations.json");
     const diagnostics: Array<PluginProfileSettingsSnapshot["diagnostics"][number]> = [];
     const hash = createHash("sha256").update(JSON.stringify(base));
     const omittedPackages = await this.bundledPackageOmissions();
@@ -125,7 +128,7 @@ export class PluginProfileSettings {
     // Saved instance definitions can pin an older package than the release profile.
     // Apply the same explicit migration rules after combining both sources.
     const profile = await traceFsAwait(trace, "profile.migrateEffective", migratePluginProfile(
-      { ...base, instances: rows.filter(row => !row.removed).map(row => row.instance) }, migrationsPath,
+      { ...base, instances: rows.filter(row => !row.removed).map(row => row.instance) }, this.migrationsPath(),
       new Set(rows.filter(row => row.pinned).map(row => row.instance.id))));
     diagnostics.unshift(...(profile.diagnostics ?? []));
     hash.update(JSON.stringify(profile));
@@ -198,6 +201,9 @@ export class PluginProfileSettings {
   async update(instanceId: string, input: PluginInstanceSettingsUpdate, assertCurrent: () => void = () => {}): Promise<PluginProfileSettingsSnapshot> {
     assertCurrent();
     if (typeof input.expectedRevision !== "string" || !input.expectedRevision) throw new Error("expectedRevision is required.");
+    if (input.followPackageMigrations === true && input.version !== undefined) {
+      throw Object.assign(new Error("Select a fixed version or follow package migrations."), { status: 400 });
+    }
     if (input.enabled !== undefined && typeof input.enabled !== "boolean") throw new Error("enabled must be boolean.");
     if (input.config !== undefined && (!input.config || typeof input.config !== "object" || Array.isArray(input.config))) throw new Error("config must be an object.");
     await fs.mkdir(this.options.settingsRoot, { recursive: true });
@@ -213,10 +219,17 @@ export class PluginProfileSettings {
       if (!instance) throw Object.assign(new Error("Plugin instance was not found."), { status: 404, code: "PLUGIN_INSTANCE_NOT_FOUND" });
       const target = this.settingsPath(instanceId);
       const saved = await this.savedSettings(instanceId);
+      if (input.followPackageMigrations === true && saved.pinnedVersion === instance.version) {
+        const migrated = await migratePluginProfile({ ...current.profile, instances: [instance] }, this.migrationsPath());
+        if (!migrated.instances.length) {
+          throw Object.assign(new Error("The installed package migration has conflicting targets for this instance."), { status: 409 });
+        }
+      }
       const definition = input.version === undefined ? undefined : this.readDefinition({ ...instance, version: input.version }, instanceId);
       assertCurrent();
       const value = { ...saved, schemaVersion: 1, instanceId,
         ...(definition ? { definition, pinnedVersion: definition.version } : {}),
+        ...(input.followPackageMigrations === true ? { pinnedVersion: undefined } : {}),
         ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
         ...(input.config !== undefined ? { config: input.config } : {}) };
       atomicWriteFileSync(target, JSON.stringify(value, null, 2) + "\n", { mode: 0o600 });
