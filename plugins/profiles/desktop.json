@@ -202,7 +202,7 @@
     {
       "id": "manager:agent-thread-control",
       "package": "io.rabiroute.manager.agent-thread-control",
-      "version": "0.1.20",
+      "version": "0.1.21",
       "enabled": true,
       "config": {},
       "grants": []
@@ -234,7 +234,7 @@
     {
       "id": "manager:desktop",
       "package": "io.rabiroute.manager.desktop",
-      "version": "0.1.11",
+      "version": "0.1.12",
       "enabled": true,
       "config": {},
       "grants": []
@@ -353,7 +353,7 @@
     {
       "id": "agent:codex",
       "package": "io.rabiroute.agent.codex",
-      "version": "0.1.62",
+      "version": "0.1.63",
       "enabled": true,
       "config": {},
       "grants": []

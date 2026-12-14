@@ -92,6 +92,28 @@ const customThemePreviewButtonStyle = computed(() => {
 const ready = computed(() => loaded.value);
 let unregisterSaveAction: (() => void) | undefined;
 
+const overlayEnabled = ref(true);
+const overlayBusy = ref(false);
+const overlayError = ref("");
+
+async function overlayPreference(enabled?: boolean) {
+  overlayBusy.value = true;
+  try {
+    const response = await fetch("/api/desktop/agent-overlay", enabled === undefined ? {} : {
+      method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled })
+    });
+    const result = await response.json();
+    if (!response.ok || typeof result.data?.enabled !== "boolean") throw new Error(result.message || response.statusText);
+    overlayEnabled.value = result.data.enabled;
+    overlayError.value = "";
+  } catch (cause) {
+    overlayError.value = userFacingError(cause);
+  } finally {
+    overlayBusy.value = false;
+  }
+}
+onMounted(() => void overlayPreference());
+
 async function loadDesktopSettings(): Promise<void> {
   try {
     const settings = await desktopSettingsClient.read();
@@ -368,6 +390,17 @@ onBeforeUnmount(() => {
         <div class="section-note">RabiRoute 在 Windows 中提供界面主题、系统截图和登录启动设置；划词与朗读在“划词与朗读”分类中配置。</div>
       </div>
     </div>
+    <div class="section-title-row compact-row mb-2">
+      <div>
+        <div class="section-title small-title"><v-icon icon="mdi-monitor-eye" size="small" /> Agent 置顶悬浮窗</div>
+        <div class="section-note">显示各设备正在运行的会话。点击橡皮擦清除已完成的显示记录。</div>
+      </div>
+      <v-switch :model-value="overlayEnabled" aria-label="Agent 置顶悬浮窗" color="success" inset hide-details
+        :loading="overlayBusy" :disabled="overlayBusy" @update:model-value="overlayPreference($event === true)" />
+    </div>
+    <v-alert v-if="overlayError" type="error" density="compact">{{ overlayError }}
+      <v-btn variant="text" @click="overlayPreference()">重试</v-btn>
+    </v-alert>
     <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3">{{ error }}</v-alert>
     <div class="section-title-row compact-row mb-2">
       <div>

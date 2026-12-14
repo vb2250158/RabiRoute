@@ -80,7 +80,7 @@ test("Codex quota uses the registered protected HTTP operation and skips the own
 test("desktop activity distinguishes verified tasks, a verified empty list, and missing owner evidence", async () => {
   const input = { signal: new AbortController().signal } as Parameters<ReturnType<typeof createCodexDesktopActivityOperation>["handler"]>[0];
   for (const activeSessions of [[{ id: sessionId, title: "Original task" }], []]) {
-    const data = { activeCount: activeSessions.length, activeSessions, source: "desktop-rollout" as const };
+    const data = { activeCount: activeSessions.length, activeSessions, idleSessionIds: activeSessions.length ? [] : [sessionId], source: "desktop-rollout" as const };
     const operation = createCodexDesktopActivityOperation(async () => data);
     assert.deepEqual(await operation.handler(input), { status: 200, body: { code: 0, data } });
   }

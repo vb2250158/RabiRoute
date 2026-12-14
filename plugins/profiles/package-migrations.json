@@ -135,9 +135,10 @@
         "0.1.59",
         "0.1.60",
         "0.1.61-quota.1",
-        "0.1.61"
+        "0.1.61",
+        "0.1.62"
       ],
-      "toVersion": "0.1.62"
+      "toVersion": "0.1.63"
     },
     {
       "packageId": "io.rabiroute.agent.copilot-cli",
@@ -517,9 +518,10 @@
         "0.1.16",
         "0.1.17",
         "0.1.18",
-        "0.1.19"
+        "0.1.19",
+        "0.1.20"
       ],
-      "toVersion": "0.1.20"
+      "toVersion": "0.1.21"
     },
     {
       "packageId": "io.rabiroute.manager.bilibili-history",
@@ -707,9 +709,10 @@
         "0.1.8",
         "1.0.0",
         "0.1.9",
-        "0.1.10"
+        "0.1.10",
+        "0.1.11"
       ],
-      "toVersion": "0.1.11"
+      "toVersion": "0.1.12"
     },
     {
       "packageId": "io.rabiroute.manager.desktop-pet",

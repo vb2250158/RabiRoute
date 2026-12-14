@@ -1,0 +1,478 @@
+"""Non-activating desktop activity strip, painted in logical screen pixels."""
+from __future__ import annotations
+
+import math
+from html import escape
+import time
+
+from PySide6.QtCore import QPoint, QRect, QRectF, Qt, QTimer
+from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import QApplication, QToolTip, QWidget
+
+from .agent_activity import Activity
+from .agent_icon import agent_icon
+from .qt_async import start_qt_task
+
+
+def tint(color, opacity):
+    result = QColor(color)
+    result.setAlphaF(max(0., min(1., opacity)))
+    return result
+
+
+def stroke(color, width=1.6):
+    return QPen(color, width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+
+
+def text(p, rect, value, color, size=13, bold=False, center=False):
+    font = QFont("Microsoft YaHei UI")
+    font.setPixelSize(size)
+    font.setWeight(QFont.DemiBold if bold else QFont.Normal)
+    p.setFont(font)
+    p.setPen(color)
+    p.drawText(rect, Qt.AlignCenter if center else Qt.AlignVCenter | Qt.AlignLeft,
+               p.fontMetrics().elidedText(value, Qt.ElideRight, rect.width()))
+
+
+def check(p, x, y, color, phase=1.):
+    p.save()
+    p.translate(x, y)
+    p.setPen(stroke(color, 2.1))
+    path = QPainterPath()
+    path.moveTo(-5, 0)
+    first = min(1., phase * 3)
+    path.lineTo(-5 + 3.5 * first, 3.5 * first)
+    if phase > 1 / 3:
+        t = (phase * 3 - 1) / 2
+        path.lineTo(-1.5 + 7 * t, 3.5 - 7.5 * t)
+    p.drawPath(path)
+    p.restore()
+
+
+def status(p, x, y, state, accent, muted, now, progress=1.):
+    p.save()
+    p.translate(x, y)
+    p.setBrush(Qt.NoBrush)
+    if state == "running":
+        p.setPen(stroke(tint(accent, .19), 2))
+        p.drawEllipse(QRectF(-8, -8, 16, 16))
+        p.setPen(stroke(accent, 2))
+        p.drawArc(QRectF(-8, -8, 16, 16), int(-now * 210 * 16), 165 * 16)
+    elif state == "done":
+        if progress < 1:
+            radius = 9 + 10 * (1 - (1 - progress) ** 3)
+            p.setPen(stroke(tint(accent, .6 * (1 - progress) ** 2)))
+            p.drawEllipse(QRectF(-radius, -radius, radius * 2, radius * 2))
+        p.scale(1 + .13 * math.sin(math.pi * min(1., progress * 1.7)), 1)
+        p.setBrush(tint(accent, .14))
+        p.setPen(stroke(tint(accent, .55)))
+        p.drawArc(QRectF(-9, -9, 18, 18), 90 * 16, -int((.45 + .55 * min(1., progress * 4)) * 5760))
+        p.setPen(Qt.NoPen)
+        p.drawEllipse(QRectF(-9, -9, 18, 18))
+        check(p, 0, 0, accent, min(1., max(0., (progress - .12) * 2.5)))
+    else:
+        p.setPen(stroke(muted))
+        p.drawEllipse(QRectF(-8, -8, 16, 16))
+        if state == "waiting":
+            p.drawLine(-2, -3, -2, 3)
+            p.drawLine(2, -3, 2, 3)
+        else:
+            text(p, QRect(-8, -9, 16, 17), "?", muted, 12, True, True)
+    p.restore()
+
+
+STATUS = {
+    "running": ("运行中", "Agent 正在处理这轮任务"),
+    "waiting": ("等待输入", "需要你回复或确认，任务尚未结束"),
+    "done": ("已完成", "本轮已结束，可用橡皮擦清除显示记录"),
+    "unknown": ("待确认", "等待下一次同步"),
+}
+
+
+def status_tip(row, activity):
+    label, detail = STATUS[row.state]
+    if row.reason:
+        detail = row.reason + "，等待下一次同步"
+    if activity.error and row.state != "done":
+        detail = "目录同步中，显示上次状态"
+    if activity.last_read and row.state != "done":
+        detail += time.strftime(" · %H:%M:%S 读取", time.localtime(activity.last_read))
+    return label + "\n" + detail
+
+
+class AgentOverlay(QWidget):
+    def __init__(self, directory, manager):
+        super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.setWindowTitle("Rabi · Agent 动态")
+        self.setMouseTracking(True)
+        self.manager = manager
+        self.disabled_path = directory / "agent-overlay.disabled"
+        self.activity = Activity(directory / "agent-overlay.json")
+        self.icons = {}
+        self.expanded = False
+        self.stopped = False
+        self.flight = None
+        self.drag = None
+        self.dragged = False
+        self.hover = QPoint(-1, -1)
+        self.scroll = 0
+        self.flash = set()
+        self.started = 0.
+        self.opened = self.closing = self.erasing = self.focus_time = 0.
+        self.focus = None
+        self.next_read = 0.
+        self.layout_rows = []
+        self.clock = QTimer(self)
+        self.clock.timeout.connect(self.update)
+        self.poll = QTimer(self)
+        self.poll.timeout.connect(self.tick)
+        self.poll.start(1000)
+        self.tick()
+
+    def tick(self):
+        if self.stopped:
+            return
+        if self.disabled_path.exists():
+            self.hide()
+            self.clock.stop()
+            self.expanded = False
+            self.next_read = 0
+            return
+        if not self.isVisible():
+            self.arrange()
+            self.show()
+        if self.flight is None and time.monotonic() >= self.next_read:
+            watched = self.activity.pending()
+            self.flight = start_qt_task(lambda: self.manager.running_sessions(watched), self.received)
+
+    def received(self, task, result):
+        self.flight = None
+        if self.stopped or not self.isVisible():
+            return
+        self.next_read = time.monotonic() + 5
+        self.flash = self.activity.apply(result)
+        if self.flash:
+            self.started = time.monotonic()
+        if not self.erasing:
+            self.arrange()
+
+    def stop(self):
+        self.stopped = True
+        self.clock.stop()
+        self.poll.stop()
+        self.close()
+
+    def arrange(self):
+        rows = list(self.activity.rows.values())
+        self.running = sum(r.state == "running" for r in rows)
+        self.done = sum(r.state == "done" for r in rows)
+        self.layout_rows = sorted(rows, key=lambda r: (r.device, r.source))
+        self.note = ("记录未保存" if self.activity.save_error else "同步中 · 上次记录" if self.activity.error
+                     else "部分来源未同步" if self.activity.partial else "全部来源已同步")
+        self.setAccessibleName(f"Agent 动态，{self.running} 运行中，{self.done} 已完成，{self.note}")
+        pos = self.activity.position
+        screen = (QApplication.screenAt(QPoint(*pos)) if pos else None) or QApplication.primaryScreen()
+        area = screen.availableGeometry()
+        width = 350 if self.expanded else 142
+        self.visible_rows = min(8, max(1, (area.height() - 110) // 54))
+        height = 90 + 54 * max(1, min(len(rows), self.visible_rows)) if self.expanded else 50
+        self.scroll = min(self.scroll, max(0, len(rows) - self.visible_rows))
+        if not pos:
+            pos = [area.right() - 22, area.top() + 72]
+        if not self.drag:
+            self.setGeometry(max(area.left(), min(area.right() - width + 1, pos[0] - width + 1)),
+                             max(area.top(), min(area.bottom() - height + 1, pos[1])), width, height)
+        self.erase = QRect(width - 84, 10, 34, 34)
+        self.toggle = QRect(width - 48, 10, 36, 34)
+        if self.flash or self.erasing or self.closing or time.monotonic() - self.opened < .5:
+            self.motion()
+        elif self.running and not self.activity.error:
+            self.clock.start(48)
+        else:
+            self.clock.stop()
+        self.update()
+
+    def motion(self):
+        self.clock.start(16)
+        self.update()
+
+    def set_hover(self, point):
+        self.hover = point
+        index = (point.y() - 53) // 54 + self.scroll
+        key = (self.layout_rows[index].key if self.expanded and 53 <= point.y() < self.height()-37
+               and 0 <= index < len(self.layout_rows) else None)
+        if self.focus != key:
+            self.focus = key
+            self.focus_time = time.monotonic()
+            self.motion()
+
+    def finish_erase(self):
+        if self.stopped:
+            return
+        self.erasing = 0.
+        self.arrange()
+
+    def finish_collapse(self):
+        self.closing = 0.
+        self.expanded = False
+        if not self.stopped:
+            self.arrange()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.drag = (event.globalPosition().toPoint(), self.pos())
+            self.dragged = False
+            self.update()
+
+    def mouseMoveEvent(self, event):
+        self.set_hover(event.position().toPoint())
+        if self.drag:
+            delta = event.globalPosition().toPoint() - self.drag[0]
+            if self.dragged or delta.manhattanLength() >= QApplication.startDragDistance():
+                self.dragged = True
+                self.move(self.drag[1] + delta)
+            return
+        key = (self.hover.y() - 53) // 54 + self.scroll
+        if not self.expanded:
+            tip = self.accessibleName() + " · 点击展开，拖动换位置"
+        elif self.erase.contains(self.hover):
+            tip = "清除所有已完成的显示记录" if self.done else "暂无已完成的会话"
+        elif 53 <= self.hover.y() < self.height() - 37 and key < len(self.layout_rows):
+            row = self.layout_rows[key]
+            tip = status_tip(row, self.activity)
+            if self.hover.x() < self.width() - 62:
+                tip = f"{row.device} · {row.label}\n{row.title}\n" + tip
+        elif self.hover.y() < 53 and 142 <= self.hover.x() < 225:
+            tip = f"运行中 {self.running} · 已完成 {self.done}"
+        else:
+            tip = "点击收起，拖动换位置" if self.hover.y() < 53 else self.note
+        self.setToolTip("<qt>" + escape(tip).replace("\n", "<br>") + "</qt>")
+        if self.expanded and self.hover.x() >= self.width() - 62 and 53 <= self.hover.y() < self.height() - 37:
+            QToolTip.showText(event.globalPosition().toPoint(), self.toolTip(), self)
+        elif self.toolTip() != QToolTip.text():
+            QToolTip.hideText()
+        self.setCursor(Qt.PointingHandCursor if not self.expanded or self.hover.y() < 53 else Qt.ArrowCursor)
+        self.update()
+
+    def leaveEvent(self, event):
+        self.set_hover(QPoint(-1, -1))
+        QToolTip.hideText()
+        self.update()
+
+    def mouseReleaseEvent(self, event):
+        if not self.drag or event.button() != Qt.LeftButton:
+            return
+        point = event.position().toPoint()
+        self.drag = None
+        if self.dragged:
+            screen = QApplication.screenAt(event.globalPosition().toPoint()) or self.screen()
+            area = screen.availableGeometry()
+            self.move(max(area.left(), min(self.x(), area.right()-self.width()+1)),
+                      max(area.top(), min(self.y(), area.bottom()-self.height()+1)))
+            self.activity.position = [self.geometry().right(), self.y()]
+            self.activity.save()
+        elif self.closing or self.erasing:
+            return
+        elif self.expanded and self.erase.contains(point):
+            if self.done:
+                self.erasing = time.monotonic()
+                self.activity.clear_done()
+                self.flash.clear()
+                self.motion()
+                QToolTip.hideText()
+                QTimer.singleShot(210, self.finish_erase)
+                return
+        elif not self.expanded or point.y() < 53:
+            self.focus = None
+            if self.expanded:
+                self.closing = time.monotonic()
+                self.motion()
+                QTimer.singleShot(145, self.finish_collapse)
+            else:
+                self.expanded = True
+                self.opened = time.monotonic()
+        QToolTip.hideText()
+        self.arrange()
+
+    def wheelEvent(self, event):
+        if self.expanded:
+            self.scroll = max(0, min(len(self.layout_rows) - self.visible_rows,
+                                     self.scroll + (-1 if event.angleDelta().y() > 0 else 1)))
+            self.update()
+
+    def paintEvent(self, event):
+        with QPainter(self) as p:
+            p.setRenderHint(QPainter.Antialiasing)
+            self.paint_projection(p)
+
+    def pad(self, p, rect, radius=16, focus=0.):
+        """Translucent ends, denser behind the text, with a fine lit top edge."""
+        pal = self.palette()
+        surface, light, accent = pal.button().color(), pal.brightText().color(), pal.highlight().color()
+        p.save()
+        p.setPen(Qt.NoPen)
+        shadow = rect.translated(0, 1)
+        for spread in (1, 2):
+            p.setBrush(tint(pal.shadow().color(), .055))
+            p.drawRoundedRect(shadow.adjusted(-spread, 0, spread, spread), radius, radius)
+        fill = QLinearGradient(rect.topLeft(), rect.topRight())
+        for stop, alpha in ((0, .69), (.18, .87), (.64, .87), (1, .72)):
+            fill.setColorAt(stop, tint(surface, alpha + focus * .08))
+        p.setBrush(fill)
+        p.drawRoundedRect(rect, radius, radius)
+        wash = QLinearGradient(rect.topLeft(), rect.bottomRight())
+        wash.setColorAt(0, tint(accent, .14 + .14 * focus))
+        wash.setColorAt(.35, tint(accent, .012 + .05 * focus))
+        wash.setColorAt(1, tint(accent, .055 + .1 * focus))
+        edge = QLinearGradient(rect.topLeft(), rect.bottomLeft())
+        edge.setColorAt(0, tint(light, .37))
+        edge.setColorAt(.55, tint(accent, .16 + .51 * focus))
+        edge.setColorAt(1, tint(pal.text().color(), .12))
+        p.setBrush(wash)
+        p.setPen(QPen(edge, 1.))
+        p.drawRoundedRect(rect, radius, radius)
+        p.restore()
+
+    def paint_projection(self, p):
+        now = time.monotonic()
+        phase = min(1., (now - self.started) / 1.05) if self.flash else 1.
+        if phase >= 1 and self.flash:
+            self.flash.clear()
+        moving = self.flash or self.erasing or self.closing or now-self.opened < .5 or now-self.focus_time < .18
+        if not moving:
+            if not self.running or self.activity.error:
+                self.clock.stop()
+            elif self.clock.interval() != 48:
+                self.clock.start(48)
+        pal = self.palette()
+        fg = pal.text().color()
+        accent, link = pal.highlight().color(), pal.link().color()
+        muted = tint(fg, .88)
+        width, height = self.width(), self.height()
+        cy = 27 if self.expanded else 25
+        # Keep the right anchor fixed as the compact readout unfolds.
+        opening = min(1., max(0., (now-self.opened)/.21)) if self.expanded else 1.
+        closing = min(1., max(0., (now-self.closing)/.14)) if self.closing else 0.
+        slide = (width-142) * max((1-opening)**3, closing**2)
+        header = QRectF(6+slide, cy-19, width-12-slide, 38)
+        p.save()
+        self.pad(p, header, 19, header.contains(self.hover))
+        p.setOpacity(min(1., opening * 2) * (1-closing))
+        if self.expanded:
+            p.setPen(stroke(tint(fg, .18), 1))
+            p.drawLine(254, cy-7, 254, cy+7)
+        p.save()
+        p.translate(slide, 0)
+        if phase < 1:
+            status(p, 26, cy, "done", link, muted, now, phase)
+        else:
+            for i in range(5):
+                amp = (3 + (2.5 + 3 * math.sin(now * 4 - i * 1.4)) * (1 if i % 2 else .72)
+                       if self.running else 2)
+                x = 18 + i * 4
+                p.setPen(stroke(link if self.running else muted, 2.4))
+                p.drawLine(x, cy - round(amp), x, cy + round(amp))
+        p.restore()
+        x = 40
+        if self.expanded:
+            p.setOpacity(min(1., max(0., (opening-.35)*2)) * (1-closing))
+            text(p, QRect(x+4, 9, 90, 36), "Agent 动态", fg, 15, True)
+            status(p, 157, cy, "running", accent, muted, now if self.running else 0)
+            x = 170
+        text(p, QRect(x, cy - 14, 33, 28), str(self.running), fg, 15, True, True)
+        check(p, x+41, cy, link if self.done else muted)
+        text(p, QRect(x+47, cy-14, 29, 28), str(self.done), link if self.done else muted, 13, True, True)
+        p.setPen(stroke(accent if self.toggle.contains(self.hover) else muted, 2))
+        cx = width - 27
+        sign = -1 if self.expanded else 1
+        p.drawLine(cx-4, cy-2*sign, cx, cy+2*sign)
+        p.drawLine(cx, cy+2*sign, cx+4, cy-2*sign)
+        if not self.expanded:
+            if self.activity.partial or self.activity.save_error:
+                # Distinguish a partial count from a confirmed empty directory.
+                p.setPen(stroke(muted, 1.5))
+                p.drawLine(112, 14, 112, 18)
+                p.drawPoint(112, 21)
+            p.restore()
+            return
+        self.paint_eraser(p, fg, accent)
+        p.restore()
+        for i, row in enumerate(self.layout_rows[self.scroll:self.scroll + self.visible_rows]):
+            enter = max(0., min(1., (now-self.opened-i*.026)/.27))
+            reveal = (1 - (1-enter)**3) * (1-closing**2)
+            erase = min(1., (now-self.erasing)/.2) if self.erasing and row.state == "done" else 0.
+            p.save()
+            p.setOpacity(max(0., reveal * (1-erase**2)))
+            p.translate(18 * erase**2, -10 * (1-reveal))
+            self.paint_row(p, row, 53 + i * 54, now, phase, fg, muted, accent, link)
+            p.restore()
+        p.setOpacity(min(1., max(0., (now-self.opened-.12)/.23)) * (1-closing))
+        if not self.layout_rows:
+            self.pad(p, QRectF(7, 54, width-14, 48))
+            text(p, QRect(12, 53, width-24, 54), "等待会话同步" if self.activity.partial else "暂无运行中的会话", muted, 13, False, True)
+        if len(self.layout_rows) > self.visible_rows:
+            unit = self.visible_rows * 54 / len(self.layout_rows)
+            p.setPen(stroke(tint(accent, .85), 2))
+            p.drawLine(width-4, round(53+self.scroll*unit), width-4,
+                       round(53+(self.scroll+self.visible_rows)*unit))
+        if self.activity.partial or self.activity.save_error:
+            self.pad(p, QRectF(7, height-34, 149, 26))
+            text(p, QRect(10, height-34, 143, 26), self.note, muted, 12, False, True)
+        count = len({r.device for r in self.layout_rows})
+        self.pad(p, QRectF(width-134, height-34, 127, 26))
+        text(p, QRect(width-132, height-34, 123, 26), f"{count} 台设备 · {len(self.layout_rows)} 项", muted, 12, False, True)
+
+    def paint_eraser(self, p, fg, accent):
+        p.save()
+        p.translate(self.erase.center())
+        if self.done and self.erase.contains(self.hover):
+            size = .92 if self.drag else 1.15
+            p.scale(size, size)
+            fg = accent
+        p.setBrush(Qt.NoBrush)
+        p.setPen(stroke(tint(fg, .8 if self.done else .25)))
+        p.drawLine(-3, 7, 9, 7)
+        p.rotate(-45)
+        p.drawRoundedRect(QRectF(-8, -5, 16, 10), 2, 2)
+        p.drawLine(-2, -5, -2, 5)
+        p.restore()
+
+    def paint_row(self, p, row, y, now, phase, fg, muted, accent, link):
+        box = QRect(7, y+1, self.width()-14, 48)
+        focus = (1 - (1 - min(1., max(0., (now-self.focus_time)/.17)))**3) if self.focus == row.key else 0.
+        self.pad(p, QRectF(box).adjusted(-3*focus, 0, 3*focus, 0), focus=focus)
+        fresh = row.key in self.flash
+        if fresh:
+            x = 30 + 340 * (1 - (1-phase)**2)
+            glow = QLinearGradient(x-90, 0, x+20, 0)
+            for stop, alpha in [(0, 0), (.78, .95), (1, 0)]:
+                glow.setColorAt(stop, tint(accent, alpha * (1-phase**3)))
+            p.setPen(QPen(glow, 2))
+            p.drawLine(64, y+47, self.width()-34, y+47)
+        if focus:
+            p.setPen(stroke(tint(accent, focus), 2.5))
+            p.drawLine(11, y+25-int(8*focus), 11, y+25+int(8*focus))
+        if row.provider not in self.icons:
+            self.icons[row.provider] = agent_icon(row.provider)
+        icon = self.icons[row.provider]
+        p.setPen(Qt.NoPen)
+        p.setBrush(tint(self.palette().brightText().color(), .79))
+        p.drawRoundedRect(QRectF(21, y+11, 28, 28), 14, 14)
+        if icon.isNull():
+            text(p, QRect(21, y+10, 32, 32), row.label[:1], link, 14, True, True)
+        else:
+            icon.paint(p, QRect(25, y+15, 20, 20))
+        explain = box.contains(self.hover) and self.hover.x() >= self.width()-62
+        if explain:
+            text(p, QRect(239, y+12, 59, 26), STATUS[row.state][0], link, 12, True, True)
+        available = 171 if explain else 231
+        text(p, QRect(64, y+4, available, 23), row.title, muted if row.state == "done" and not fresh else fg, 14, True)
+        p.setBrush(Qt.NoBrush)
+        p.setPen(stroke(muted, 1))
+        p.drawRoundedRect(QRectF(64, y+31, 11, 7), 1.5, 1.5)
+        p.drawLine(67, y+40, 72, y+40)
+        text(p, QRect(81, y+26, available-17, 19), f"{row.device}  ·  {row.label}", muted, 12)
+        status(p, self.width()-33, y+26, row.state, accent if row.state == "running" else link,
+               muted, 0 if self.activity.error else now, phase if fresh else 1.)

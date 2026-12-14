@@ -12,6 +12,8 @@ This page is for Manager, plugin and Agent integration developers. `agentThreadC
 
 On computers connected through Rabi, use `manager.agent.list_threads` (`GET /api/agent/thread-directory?state=running`) to find verified running tasks across Agents. Filter with `provider`, `deviceId`, and `q`, and continue with `nextOffset`. Search by title through `manager.search` with `scope=agent-threads`.
 
+The Windows overlay reads only the directory cache. The existing Codex activity scan also reports explicitly idle sessions in `idleSessionIds`. Only an observed idle state triggers the completion animation. A cache miss, offline source or unknown state never confirms completion.
+
 Sources load asynchronously at startup. Each ready source is usable even while `ready=false`. WebGUI reads the same cache via `GET /api/agent/thread-directory?view=overview&scope=local`. Each available source returns up to 30 `items` in provider order and a `hasMore` flag. Codex hosts show only confirmed roots. Missing `items` means the first page must come from the original device and Agent. Use the default view for search, state filters and cross-source pagination.
 
 Pass the returned `sourceId` and `threadId` to `manager.agent.read_thread` (`GET /api/agent/thread-directory/read`). It returns cached metadata on a hit and reads the exact original owner on a miss. Add `historyLimit` to fetch messages. Pass its cursor back as `historyCursor`. Sessions with the same name remain distinct by source and original ID.

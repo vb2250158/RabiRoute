@@ -585,6 +585,13 @@ class ManagerClient:
             settings=tuple(settings),
         )
 
+    def running_sessions(self, watched):
+        from .agent_activity import snapshot
+        error = self._identity_error(self._get_json("/meta"))
+        if error:
+            raise ValueError(error)
+        return snapshot(self._get_json, watched)
+
     def desktop_settings(self) -> DesktopSettings:
         payload = self._get_json("/api/desktop/settings")
         data = payload.get("data")

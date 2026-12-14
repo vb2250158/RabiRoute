@@ -1,5 +1,7 @@
 export const pluginTranslations = {
   "en": {
+    "Agent 置顶悬浮窗": "Always-on-top Agent window",
+    "显示各设备正在运行的会话。点击橡皮擦清除已完成的显示记录。": "See running sessions across devices. Use the eraser to dismiss completed entries.",
     "RabiRoute 桌面功能": "RabiRoute Desktop features",
     "界面主题": "Interface theme",
     "系统级截图": "System screenshots",
@@ -24,6 +26,8 @@ export const pluginTranslations = {
     "当前主题有未保存修改，确定放弃吗？": "The current theme has unsaved changes. Discard them?"
   },
   "ja": {
+    "Agent 置顶悬浮窗": "Agent を常に最前面に表示",
+    "显示各设备正在运行的会话。点击橡皮擦清除已完成的显示记录。": "全デバイスの実行中セッションを表示します。消しゴムで完了した項目を一覧から消せます。",
     "RabiRoute 桌面功能": "RabiRoute のデスクトップ機能",
     "界面主题": "インターフェーステーマ",
     "系统级截图": "システムのスクリーンショット",

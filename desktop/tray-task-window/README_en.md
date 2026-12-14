@@ -6,6 +6,12 @@ English | <a href="./README.md">简体中文</a>
 
 # RabiRoute Desktop
 
+## Always-on-top Agent display
+
+Toggle the display in Settings → Desktop features. It starts enabled. Click the waveform to expand, drag the top to move it and scroll for more sessions. Each row identifies the device and Agent. A spinner means running, a pause icon means waiting for input and a question mark means unconfirmed. Hover over the status icon for details and the last read time. The previous list remains visible during a sync interruption. If sources are missing, the running count includes only confirmed sessions.
+
+The display tracks sessions observed while enabled. A check appears when a session returns to idle. A new turn reuses its row. The eraser dismisses completed entries without changing chat history or running sessions. Titles, source IDs, states and placement stay on this PC in `data/desktop/agent-overlay.json`.
+
 Press Ctrl+Enter after selecting a region to open Send to Agent. With a draft open, select another region and press Enter to attach it. Click the arrow at the lower right or press Ctrl+Enter in the message field to send. Press Enter in the message field to add a new line.
 
 When delivery continues in the background, the composer hides and a system notification reports the result. If delivery fails, the draft reopens with its text, attachments, and recipient intact. For a new Codex session, success requires acknowledgement of its first message.

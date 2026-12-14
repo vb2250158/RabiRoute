@@ -16,7 +16,7 @@ type OwnerRead = { thread?: unknown; history?: unknown };
 type Ports = {
   targets(): Target[];
   list(target: Target, offset: number, signal: AbortSignal): Promise<{ threads: unknown[]; nextOffset?: unknown; complete?: boolean; activityComplete?: boolean }>;
-  activeCodex(signal: AbortSignal): Promise<{ activeSessions: { id: string; title: string }[] }>;
+  activeCodex(signal: AbortSignal): Promise<{ idleSessionIds?: string[]; activeSessions: { id: string; title: string }[] }>;
   peerScope(): string;
   peers(signal: AbortSignal): Promise<Peer[]>;
   peerRead(deviceId: string, path: string, signal: AbortSignal): Promise<unknown>;
@@ -117,6 +117,18 @@ export function createAgentThreadDirectory(ports: Ports, options: { now?: () => 
         if (!listed && !active) return unchecked(base, 'unavailable');
         if (active) {
           activityComplete = true;
+          // Activity already examined these rollouts. A missing ID is never proof of completion.
+          const idle = new Set(active.idleSessionIds);
+          if (idle.size) {
+            for (const row of prior?.threads ?? []) {
+              if (idle.has(row.id) && !rows.has(row.id) && row.state === 'running') {
+                rows.set(row.id, { ...row, state: 'idle' });
+              }
+            }
+            for (const [id, row] of rows) {
+              if (row.state === 'unknown' && idle.has(id)) rows.set(id, { ...row, state: 'idle' });
+            }
+          }
           for (const record of active.activeSessions) {
             const row = rows.get(record.id) ?? thread(record);
             if (row) rows.set(row.id, { ...row, state: 'running' });

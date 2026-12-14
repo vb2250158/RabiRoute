@@ -161,3 +161,20 @@ test('Codex activity refreshes independently and one failed owner read cannot di
   assert.equal(codex()?.activityComplete, false);
   assert.equal(codex()?.threads[0]?.state, 'unknown');
 });
+
+test('only verified Codex idle observations end turns, without another owner read', async t => {
+  let reads = 0;
+  const directory = createAgentThreadDirectory({
+    targets: () => [{ instanceId: 'local', agentId: 'codex', provider: 'codex', computer: 'PC',
+      label: 'Codex', online: true, supported: true, local: true }],
+    list: async () => ({ threads: [{ id: 'finished' }, { id: 'unknown' }, { id: 'live' }] }),
+    activeCodex: async () => ({ activeSessions: [{ id: 'live', title: 'Live' }], idleSessionIds: ['finished'] }),
+    peerScope: () => '', peers: async () => [], peerRead: async () => ({}),
+    read: async () => { reads++; return {}; }, authorize: () => true, peerRequest: () => false
+  });
+  const dispose = directory.start();
+  t.after(dispose);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual(directory.snapshot().sources[0].threads.map(row => row.state), ['idle', 'unknown', 'running']);
+  assert.equal(reads, 0);
+});

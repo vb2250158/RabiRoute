@@ -294,6 +294,7 @@ export type CodexNativeOperationDependencies = {
 const queryNumber = (input: ApiOperationInput, key: string): number | undefined => input.url.searchParams.has(key) ? Number(input.url.searchParams.get(key)) : undefined;
 type CodexActivity = {
   activeCount: number;
+  idleSessionIds?: string[];
   activeSessions: { id: string; title: string }[];
   source: "desktop-ipc-and-rollout" | "desktop-rollout";
 };
@@ -321,6 +322,7 @@ export function createCodexDesktopActivityOperation(readActivity: (signal?: Abor
             code: { const: 0 },
             data: { type: "object", required: ["activeCount", "activeSessions", "source"], properties: {
               activeCount: { type: "integer", minimum: 0 },
+              idleSessionIds: { type: "array", items: { type: "string" }, description: "Only explicit idle observations. Absence does not establish completion." },
               activeSessions: { type: "array", items: { type: "object", required: ["id", "title"], properties: { id: { type: "string" }, title: { type: "string" } } } },
               source: { enum: ["desktop-ipc-and-rollout", "desktop-rollout"] }
             } }

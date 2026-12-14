@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { routeRuntimeParts, sanitizeConfigName, sanitizeRoleId } from "@rabiroute/host-api/shared/routeIdentity";
@@ -102,6 +103,7 @@ export async function desktopConfigFilePayload(
 
 
 export type DesktopControlOperationsContext = {
+  rootDir: string;
   settings: DesktopSettingsStore;
   readOnly: boolean;
   settingsChanged: (settings: DesktopSettings) => void;
@@ -167,5 +169,40 @@ export function createDesktopControlOperations(context: DesktopControlOperations
       return { status: Number.isInteger(status) && status >= 400 && status <= 599 ? status : 400, body: { code: -1, errorCode, message: error instanceof Error ? error.message : "Desktop config request failed." } };
     }
   } });
+  // A single presence flag lets the native tray observe opt-out without rewriting Host preferences.
+  const disabled = path.join(context.rootDir, "data", "desktop", "agent-overlay.disabled");
+  const valueSchema = { type: "object", required: ["enabled"], properties: { enabled: { type: "boolean" } }, additionalProperties: false } as const;
+  for (const method of ["GET", "PUT"] as const) {
+    const reading = method === "GET";
+    definitions.push({ contract: {
+      operationId: reading ? "manager.desktop.agent-overlay.read" : "manager.desktop.agent-overlay.write",
+      contractVersion: "1.0.0", method, pathTemplate: "/api/desktop/agent-overlay", exposure: "public", transport: "http",
+      description: "Show or hide the Windows always-on-top Agent activity window. Enabled by default.",
+      request: { path: empty, query: ignored, headers: ignored, body: reading ? { kind: "none" }
+        : { kind: "json", maxBytes: 1024, allowAnyContentType: true, schema: valueSchema } },
+      responses: { "200": { mediaType: "application/json", schema: { type: "object", required: ["code", "data"], properties: { code: { const: 0 }, data: valueSchema } } },
+        default: { mediaType: "application/json", schema: settingsErrorSchema } },
+      effects: { mode: reading ? "read" : "native-settings-write", description: "Local desktop display preference only." },
+      recovery: { strategy: "repeatable-read", description: "GET the preference to confirm the saved state." },
+      validators: [{ id: "agent-overlay-enabled", description: "Writes require a boolean enabled value." }]
+    }, handler: input => {
+      if (!reading && context.readOnly) return readOnlyResult();
+      try {
+        if (!reading) {
+          const enabled = (input.body as { enabled?: unknown } | null)?.enabled;
+          if (typeof enabled !== "boolean") return { status: 400, body: { code: -1, message: "Expected boolean enabled." } };
+          input.signal?.throwIfAborted();
+          if (enabled) fs.rmSync(disabled, { force: true });
+          else {
+            fs.mkdirSync(path.dirname(disabled), { recursive: true });
+            fs.writeFileSync(disabled, "", { flag: "a" });
+          }
+        }
+        return { status: 200, body: { code: 0, data: { enabled: !fs.existsSync(disabled) } } };
+      } catch {
+        return { status: 500, body: { code: -1, message: "Desktop overlay preference unavailable." } };
+      }
+    } });
+  }
   return definitions;
 }

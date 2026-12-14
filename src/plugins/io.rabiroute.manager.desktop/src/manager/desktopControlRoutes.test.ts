@@ -102,7 +102,7 @@ async function fixture(t: test.TestContext, options: { readOnly?: boolean; open?
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "desktop-operations-"));
   const file = path.join(root, "settings.json"), settings = new DesktopSettingsStore(file), registry = new ManagerPluginRouteRegistry();
   const events: string[] = [], opens: unknown[][] = [];
-  const definitions = createDesktopControlOperations({ settings, readOnly: options.readOnly ?? false, settingsChanged: saved => { events.push(saved.webTheme); options.changed?.(); }, openConfigFilePayload: options.open ?? (async (...selection) => { opens.push(selection); return { code: 0, data: { path: "controlled-path" } }; }) });
+  const definitions = createDesktopControlOperations({ rootDir: root, settings, readOnly: options.readOnly ?? false, settingsChanged: saved => { events.push(saved.webTheme); options.changed?.(); }, openConfigFilePayload: options.open ?? (async (...selection) => { opens.push(selection); return { code: 0, data: { path: "controlled-path" } }; }) });
   const registration = registry.registerOperations("desktop-fixture", definitions);
   const server = http.createServer((request, response) => {
     if (request.headers.authorization !== "Bearer fixture") { response.writeHead(401).end(); return; }
@@ -121,9 +121,9 @@ async function fixture(t: test.TestContext, options: { readOnly?: boolean; open?
   return { root, file, settings, registry, definitions, registration, events, opens, send };
 }
 
-test("four executable Desktop operations share the native persistent settings owner", async t => {
+test("Desktop operations share the native persistent settings owner", async t => {
   const f = await fixture(t);
-  assert.deepEqual(f.definitions.map(value => value.contract.operationId), ["manager.desktop.settings.read", "manager.desktop.settings.patch", "manager.desktop.settings.put", "manager.desktop.config.open"]);
+  assert.deepEqual(f.definitions.map(value => value.contract.operationId), ["manager.desktop.settings.read", "manager.desktop.settings.patch", "manager.desktop.settings.put", "manager.desktop.config.open", "manager.desktop.agent-overlay.read", "manager.desktop.agent-overlay.write"]);
   const initial = await f.send(); assert.equal(initial.status, 200); assert.equal(initial.body.data.autostartConfigured, false);
   const patch = await f.send(undefined, "PATCH", { screenshot: { enabled: true, shortcut: " F3 ", autoCopy: false }, autostart: true, theme: "dark" });
   assert.equal(patch.status, 200); assert.equal(patch.body.data.autostartConfigured, true); assert.equal(patch.body.data.screenshot.shortcut, "F3"); assert.deepEqual(f.events, ["system"]);
@@ -192,4 +192,16 @@ test("Desktop retirement joins original file preparation after HTTP disconnect w
   let retired = false; const retiring = f.registration.dispose().then(() => { retired = true; });
   await new Promise<void>(resolve => setImmediate(resolve)); assert.equal(retired, false); assert.deepEqual(opened, []);
   prepared.resolve("controlled-path"); await retiring; assert.equal(retired, true); assert.deepEqual(opened, ["controlled-path"]);
+});
+
+test("overlay defaults on, persists locally and respects read-only mode", async t => {
+  const url = "/api/desktop/agent-overlay";
+  const f = await fixture(t);
+  assert.equal((await f.send(url)).body.data.enabled, true);
+  assert.equal((await f.send(url, "PUT", { enabled: false })).status, 200);
+  assert.equal((await f.send(url)).body.data.enabled, false);
+  assert.equal((await f.send(url, "PUT", { enabled: "yes" })).status, 400);
+  assert.equal((await f.send(url, "PUT", { enabled: true })).body.data.enabled, true);
+  assert.equal((await f.send()).body.data.autostartConfigured, false);
+  assert.equal((await (await fixture(t, { readOnly: true })).send(url, "PUT", { enabled: false })).status, 403);
 });

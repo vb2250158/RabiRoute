@@ -134,18 +134,10 @@ class ScreenshotTargetPicker(QLineEdit):
         if provider not in self._icons:
             fallback = QStyle.StandardPixmap.SP_ComputerIcon if provider else QStyle.StandardPixmap.SP_DirHomeIcon
             icon = self.style().standardIcon(fallback)
-            if provider and provider.replace("-", "").replace("_", "").isalnum():
-                module = Path(__file__).resolve()
-                bundled = module.parent / "assets" / "agent-icons"
-                source = module.parents[3] / "src" / "plugins" / f"io.rabiroute.agent.{provider}" / "web" / "assets"
-                for directory in (bundled, source):
-                    for extension in (".png", ".svg", ".ico", ".jpg"):
-                        candidate = directory / f"{provider}{extension}"
-                        if candidate.is_file():
-                            asset = QIcon(str(candidate))
-                            if not asset.pixmap(QSize(20, 20)).isNull():
-                                self._icons[provider] = asset
-                                return asset
+            from .agent_icon import agent_icon
+            asset = agent_icon(provider)
+            if not asset.isNull():
+                icon = asset
             self._icons[provider] = icon
         return self._icons[provider]
 

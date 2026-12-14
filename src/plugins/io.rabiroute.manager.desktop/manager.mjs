@@ -202,6 +202,7 @@ export const activate = definePlugin({
             });
             try {
         const operations = runtime.createDesktopControlOperations({
+            rootDir: runtime.rootDir,
             settings: runtime.desktopSettings,
             readOnly: runtime.managerReadOnly,
             settingsChanged: settings => runtime.publishManagerEvent("desktop_settings_changed", { webTheme: settings.webTheme }),

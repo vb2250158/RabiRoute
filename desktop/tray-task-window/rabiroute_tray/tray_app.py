@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from .app_paths import project_dir_from_gateway, role_dir_from_gateway, role_id_from_gateway, runtime_dir_from_gateway
 from .desktop_adapter import DesktopAdapter
+from .agent_overlay import AgentOverlay
 from .desktop_companion_manager import DesktopCompanionManager
 from .desktop_feature_runtime import (
     DesktopFeatureContext,
@@ -677,6 +678,8 @@ def run(
         execute_command=execute_plugin_handler,
     )
     app.aboutToQuit.connect(system_screenshot.stop)
+    overlay = AgentOverlay(state_root / "data" / "desktop", manager)
+    app.aboutToQuit.connect(overlay.stop)
     app.aboutToQuit.connect(_wait_for_background_tasks)
     system_screenshot.start()
 

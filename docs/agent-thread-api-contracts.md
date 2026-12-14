@@ -12,6 +12,8 @@
 
 接入 Rabi 的电脑统一从 Rabi 查询跨 Agent 会话。用 `manager.agent.list_threads`（`GET /api/agent/thread-directory?state=running`）查各电脑已确认在运行的任务。可按 `provider`、`deviceId`、`q` 筛选，用 `nextOffset` 翻页。按标题查找也可用 `manager.search` 的 `scope=agent-threads`。
 
+Windows 置顶浮窗只查询目录缓存。Codex 后台在原有活动扫描中同时返回已确认空闲的 `idleSessionIds`。只有明确的空闲状态会触发完成动效。未命中、离线和状态未知均不代表完成。
+
 启动时各来源异步读取，单个来源完成后即可查询。即使 `ready=false`，也可使用状态为 `ready` 的来源。WebGUI 用 `GET /api/agent/thread-directory?view=overview&scope=local` 读取相同缓存。每个来源按原顺序返回最多 30 条 `items` 和 `hasMore`。Codex 主机只列已确认的主会话。缺少 `items` 表示没有可用首页，按原设备与 Agent 查询。搜索、运行状态筛选和跨来源分页使用默认视图。
 
 拿到 `sourceId` 和 `threadId` 后，用 `manager.agent.read_thread`（`GET /api/agent/thread-directory/read`）读取同一任务。命中时返回缓存元数据，缓存缺少该任务时按完整 ID 查询原拥有者。需要原聊天内容时传 `historyLimit`，后续按原历史游标传 `historyCursor`。名称相同的会话仍按来源和原 ID 区分。

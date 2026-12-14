@@ -613,15 +613,17 @@ export function createCodexRuntime(options: { desktopBridgeOptions?: CodexDeskto
     const sinceMs = Math.min(...owners.map(owner => owner.startedMs));
     const candidates = listCodexDesktopActivityCandidates(sinceMs);
     const activeSessions: { id: string; title: string }[] = [];
+    const idleSessionIds: string[] = [];
     for (let offset = 0; offset < candidates.length; offset += 8) {
       signal?.throwIfAborted();
       const batch = candidates.slice(offset, offset + 8);
       const statuses = await Promise.all(batch.map(thread => classifyCodexDesktopThread(thread, desktopReady, sinceMs)));
       for (const [index, status] of statuses.entries()) {
         if (status === "active") activeSessions.push({ id: batch[index].id, title: batch[index].title });
+        else if (status === "idle") idleSessionIds.push(batch[index].id);
       }
     }
-    return { activeCount: activeSessions.length, activeSessions, source: desktopReady ? "desktop-ipc-and-rollout" as const : "desktop-rollout" as const };
+    return { activeCount: activeSessions.length, activeSessions, idleSessionIds, source: desktopReady ? "desktop-ipc-and-rollout" as const : "desktop-rollout" as const };
   }
 
   async function readCodexSessionActivity(
