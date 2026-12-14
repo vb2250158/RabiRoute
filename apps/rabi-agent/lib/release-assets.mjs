@@ -133,7 +133,7 @@ export function collectReleaseAssetPaths(root, relative = "", options = {}) {
     // runtime/ is the native-runtime builder's public output closure, including
     // generated JS, JSON manifests and future package resources.
     if (trackingAssets.has(child) || gamepadAssets.has(child) || child.startsWith("runtime/") || entry.name === "package.json" || child === "package-lock.json" || entry.name.endsWith(".mjs")
-      || ["desktop/tray.ps1", "desktop/start-windows.ps1", "desktop/rabi-agent.ico", "desktop/computer.ps1", "desktop/computer-native.cs", "terminal/host.ps1"].includes(child)
+      || ["desktop/tray.ps1", "desktop/start-windows.ps1", "desktop/rabi-agent.ico", "desktop/computer.ps1", "desktop/computer-native.cs", "desktop/computer-mac.swift", "terminal/host.ps1"].includes(child)
       || /^dist\/native\/(terminal|computer|tray)-[a-f0-9]{64}\.dll$/.test(child)
       || /^dist\/native\/RabiAgent\.(Terminal|Computer|Tray)\.exe$/.test(child)
       || child.startsWith("dist/agent-hooks/") && /\.(json|md)$/.test(entry.name)) return [normalizeReleaseAssetPath(child)];

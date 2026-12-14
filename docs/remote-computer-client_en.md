@@ -4,6 +4,14 @@
 
 # Host and remote computer clients
 
+## Connect to a Mac desktop
+
+Open Device Link, find the Mac in the device list and choose Remote Control. Rabi Agent 0.4.50 and later support macOS 14 or later. First launch requires Xcode Command Line Tools. The node builds RabiRoute 远程控制.app in your Applications folder from Swift source in the signed release.
+
+In System Settings → Privacy & Security, enable Screen & System Audio Recording and Accessibility for RabiRoute 远程控制, then reconnect. Open the app to check both permissions. The local build uses an ad hoc signature. macOS may request permission again after a rebuild.
+
+You can switch displays, see successive frames, click, drag, scroll, use shortcuts and enter text. The Windows key maps to Command and Alt maps to Option. Click 停止远程控制 in the Mac menu bar to disconnect. The Mac sends individual images. Windows video streaming, background window control and screen recording are unavailable.
+
 Full Rabi hosts provide their own computer capabilities over the established RabiLink connection without a self-connected client. The current source has a **Connectivity Settings → Device control** page listing the local PC, full hosts, lightweight nodes and connected phones together, with a report-driven Windows, Mac or Linux icon on each computer row. Settings and execution stay with each original Manager. Lightweight clients serve computers without a full host. See [Computer control](user-guide/computer-control_en.md); installed and physical two-computer acceptance remain tied to actual versions and evidence in [architecture and evidence limits](connected-host-agent-architecture_en.md).
 
 Configured, authenticated computer connections can use all public Manager APIs by default without separate Agent or session registration. Each computer has a master switch and independent switches grouped under desktop, selected window, independent input devices, and other computer capabilities. Missing values default to enabled. Explicitly disabled values, original result queries, and cleanup remain available. Record the source task when present.

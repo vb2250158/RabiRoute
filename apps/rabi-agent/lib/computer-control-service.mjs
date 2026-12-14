@@ -463,6 +463,7 @@ export class ComputerControlService {
       observerLabel: this.source(context).label, observerOwner: this.gamepadOwner(context), inlineObservation: context.operationInput?.action === "input.perform"
     });
     if (desktopStream) {
+      if (process.platform === "darwin") throw fault("COMPUTER_DESKTOP_STREAM_UNAVAILABLE", "Use JPEG frames for this Mac desktop.");
       if (!ownsVideo() || !["virtual", "display"].includes(normalized.scope)) {
         throw fault("COMPUTER_DESKTOP_STREAM_OWNER_REQUIRED", "The active WebGUI desktop control session is required.");
       }
@@ -486,7 +487,7 @@ export class ComputerControlService {
       const key = desktopVideoGeometry(normalized, result);
       if (this.desktopVideo && (input.controlSessionId !== owner.controlSessionId || desktopVideoOffer
         || (this.desktopVideo.key !== undefined && this.desktopVideo.key !== key))) this.closeDesktopVideo();
-      if (desktopVideoOffer && input.controlSessionId === owner.controlSessionId && validDesktopOffer(desktopVideoOffer)
+      if (process.platform !== "darwin" && desktopVideoOffer && input.controlSessionId === owner.controlSessionId && validDesktopOffer(desktopVideoOffer)
         && source?.kind === "desktop" && rawBounds && ["virtual", "display"].includes(normalized.scope)) {
         const abort = new AbortController();
         const stream = { key, abort, owner, layoutEpoch: result.desktopLayoutEpoch };

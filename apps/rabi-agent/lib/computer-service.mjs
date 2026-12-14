@@ -7,6 +7,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { DesktopNativeSlot } from "./desktop-native-slot.mjs";
 import { NativeComputerClient } from "./computer-native-client.mjs";
+import { MacComputerClient } from "./computer-mac-client.mjs";
 import { ScreenRecording } from "./screen-recording.mjs";
 import { ComputerControlService } from "./computer-control-service.mjs";
 import { assertComputerActionEnabled, computerActionDefinition } from "./computer-control-contract.mjs";
@@ -42,6 +43,7 @@ export class ComputerService {
       restore: restoreDesktopRelease, commit: commitDesktopRelease,
       create: release => nativeFactory
         ? nativeFactory({ children: this.children, timeout, release })
+        : process.platform === "darwin" ? new MacComputerClient({ children: this.children })
         : new NativeComputerClient({ children: this.children, timeout, qtPresentation, getPresentationTheme, ...release.nativeOptions }),
       resolve: (reference, previous, context) => {
         if (!resolveDesktopRelease) throw Object.assign(new Error("The desktop release owner is unavailable; the current desktop worker remains selected."), { code: "COMPUTER_DESKTOP_RELEASE_UNAVAILABLE" });
@@ -71,6 +73,7 @@ export class ComputerService {
     });
   }
   get capabilities() {
+    if (process.platform === "darwin" && this.native.available) return ["files", "screenshots", "input", COMPUTER_IMAGE_VIEW_CAPABILITY];
     return ["files", ...(process.platform === "win32" && this.native.available ? ["windows", "screenshots", "input", "annotation",
       ...((this.native.capabilities ? this.native.capabilities.windowInspectionVersion === 1 : this.native.status().release?.version === "builtin") ? ["windowInspection"] : []),
       "backgroundInput", "backgroundCapture", "windowClientPreview", "windowActivation", "gamepad", "screenRecording", COMPUTER_IMAGE_VIEW_CAPABILITY, COMPUTER_CAPTURE_AFTER_WAIT_CAPABILITY,
@@ -247,7 +250,10 @@ export class ComputerService {
     throw new Error("Unsupported upload operation.");
   }
   desktop(input, context = {}) {
-    if (process.platform !== "win32") throw new Error("Window queries and screenshots require Windows.");
+    if (process.platform !== "win32" && !(process.platform === "darwin" && this.native.available
+        && ["displays.list", "screen.capture", "screen.wait"].includes(input.action))) {
+      throw new Error("The selected device does not support this desktop action.");
+    }
     if (input.action === "screen.capture" || input.action === "screen.capture.background") return this.control.capture(input, context);
     if (input.action === "screen.wait") return this.control.waitForScreen(input, context);
     return this.native.request(input.action, { ...input, action: undefined });
