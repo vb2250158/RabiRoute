@@ -178,6 +178,7 @@ watch(activePersonaPageTab, tab => {
   if (linked !== "automation") {
     delete query.endpoint;
     delete query.endpointSettings;
+    delete query.hookAgent;
   }
   if (linked !== "messages" && linked !== "automation") delete query.route;
   void router.replace({ query });
@@ -645,9 +646,15 @@ const configurableAutomationEndpoint = computed(() => configurableAutomationEndp
   .find(entry => entry.value === selectedAutomationEndpoint.value));
 const automationSettingsExpanded = computed(() => route.query.endpointSettings === "1"
   && route.query.endpoint === selectedAutomationEndpoint.value);
-watch([() => route.query.tab, () => route.query.endpoint], ([tab, endpoint]) => {
+function dismissHookLink() {
+  const query = { ...route.query };
+  delete query.hookAgent;
+  void router.replace({ query });
+}
+const linkedHookAgent = computed(() => typeof route.query.hookAgent === "string" ? route.query.hookAgent : "");
+watch([() => route.query.tab, () => route.query.endpoint, linkedHookAgent], ([tab, endpoint, agent]) => {
   if (tab !== "automation") return;
-  automationWorkspaceTab.value = "messages";
+  automationWorkspaceTab.value = agent && !endpoint ? "hooks" : "messages";
   if (typeof endpoint === "string" && endpoint) selectedAutomationEndpoint.value = endpoint;
 }, { immediate: true });
 const automationEndpointGroups = computed(() => {
@@ -2158,7 +2165,7 @@ onBeforeUnmount(() => {
             </div>
           </v-window-item>
           <v-window-item value="hooks">
-            <PersonaAgentHooks :key="`${store.sourceDeviceId}:${gateway.agentRoleId}`" :model-value="gateway.codexHooks" :gateways="linkedAutomationRoutes" :gateway="gateway"
+            <PersonaAgentHooks @dismiss-link="dismissHookLink" :initial-agent="linkedHookAgent" :key="`${store.sourceDeviceId}:${gateway.agentRoleId}`" :model-value="gateway.codexHooks" :gateways="linkedAutomationRoutes" :gateway="gateway"
               :message-rules="automations" :qq-directories="automationQqDirectories" @update:model-value="setAgentHooks" />
           </v-window-item>
         </v-window>

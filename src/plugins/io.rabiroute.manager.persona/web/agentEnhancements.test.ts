@@ -42,7 +42,7 @@ test("hook explanations distinguish model context, delivery and adapter-specific
     assert.match(notes.flatMap(item => item.lines).join(" "), /rabi:refresh/);
     const strings = [
       summary, "触发与注入", "自动化与扩展", "依据",
-      ...steps.flatMap(s => [s.title, s.basis, s.action, s.body]),
+      ...steps.flatMap(s => [s.title, s.basis, s.action, s.body, s.hint, ...s.settings.flatMap(item => [item.title, item.body])]),
       ...[...notes, ...automation].flatMap(section => [section.title, ...section.lines]),
     ];
     for (const table of [pluginTranslations.en, pluginTranslations.ja]) {
@@ -51,4 +51,26 @@ test("hook explanations distinguish model context, delivery and adapter-specific
   }
   assert.deepEqual(enhancementDetail("codex", "skills").automation, []);
   assert.deepEqual(enhancementDetail("unknown", "hook").notes, []);
+});
+
+test("stage settings distinguish shared switches, delivery-only progress and follow-up prompts", () => {
+  for (const type of ["codex", "workbuddy", "antigravity", "dsh"]) {
+    const { steps } = enhancementDetail(type, "hook");
+    for (const step of steps) {
+      const controls = step.settings.map(item => item.title);
+      switch (step.event) {
+        case "Stop":
+          assert.deepEqual(controls, ["计划任务完成通知", "自动追问"]);
+          assert.equal(step.action, "系统处理");
+          break;
+        case "AssistantProgress":
+          assert.deepEqual(controls, ["事件投递"]);
+          assert.equal(step.action, "系统处理");
+          break;
+        default:
+          assert.equal(step.action, "系统注入");
+          assert.deepEqual(controls, [step.event.endsWith("ToolUse") ? "工具调用时刷新上下文" : "会话上下文"]);
+      }
+    }
+  }
 });

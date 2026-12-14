@@ -15,6 +15,13 @@ const { t } = useI18n();
 const roleId = String(route.params.roleId || "");
 providePersonaService(String(route.query.source || ""));
 
+function configureAgent(type: string) {
+  void router.push({
+    path: `/roles/${encodeURIComponent(roleId)}/config`,
+    query: { tab: "automation", hookAgent: type, source: route.query.source },
+  });
+}
+
 const usageRouteId = "global.agent-usage";
 const usagePage = shallowRef(registeredWebPages().find(item => item.routeId === usageRouteId));
 onScopeDispose(onTrustedWebPageRegistrationChange(change => {
@@ -52,7 +59,7 @@ watch([tab, usageView], ([active, view], _, onCleanup) => {
         <v-tab id="agent-services-tab-usage" value="usage" aria-controls="agent-services-panel-usage">{{ t('用量统计') }}</v-tab>
         <v-tab id="agent-services-tab-agents" value="agents" aria-controls="agent-services-panel-agents">{{ t('Agent端列表') }}</v-tab>
       </v-tabs>
-      <AgentAdapterCapabilitiesDialog />
+      <AgentAdapterCapabilitiesDialog :can-configure="!!roleId" @configure="configureAgent" />
     </div>
     <section v-if="tab === 'sessions'" id="agent-services-panel-sessions" class="agent-services-panel" role="tabpanel" aria-labelledby="agent-services-tab-sessions">
       <PersonaAgentSessions v-if="roleId" :role-id="roleId" :active="true" />

@@ -17,8 +17,21 @@ const unavailable = shallowRef<string[]>([]);
 const descriptors = import.meta.glob<ModuleDeclaration>("../../../*/agent-adapter.json", { eager: true, import: "default" });
 const versions = import.meta.glob<string>("../../../*/rabi.plugin.json", { eager: true, import: "version" });
 const selection = shallowRef<{ adapter: AdapterRow; tag: Enhancement } | null>(null);
+defineProps<{ canConfigure?: boolean }>();
+const emit = defineEmits<{ configure: [type: string] }>();
 const hookTab = ref("events");
-watch(selection, () => { hookTab.value = "events"; });
+const activeStage = ref(0);
+function selectStage(index: number, e: MouseEvent) {
+  activeStage.value = index;
+  const button = e.currentTarget as HTMLElement;
+  requestAnimationFrame(() => {
+    const container = button.closest(".hook-guide");
+    if (!container) return;
+    if (getComputedStyle(container).display === "grid") container.scrollTop = 0;
+    else container.scrollTop += button.getBoundingClientRect().top - container.getBoundingClientRect().top;
+  });
+}
+watch(selection, () => { hookTab.value = "events"; activeStage.value = 0; });
 const detail = computed(() => selection.value && enhancementDetail(selection.value.adapter.manifest.type, selection.value.tag.id));
 
 const columns = [
@@ -226,11 +239,13 @@ watch([open, reload], async ([visible], _, onCleanup) => {
         </template>
       </v-card-text>
     </v-card>
-    <v-dialog :model-value="!!selection" :max-width="detail?.steps.length ? 740 : 640" scrollable aria-labelledby="enhancement-title"
+    <v-dialog :model-value="!!selection" :max-width="detail?.steps.length ? 880 : 640" scrollable aria-labelledby="enhancement-title"
       @update:model-value="value => { if (!value) selection = null; }">
-      <v-card v-if="selection && detail">
+      <v-card v-if="selection && detail" :class="{ 'hook-card': detail.steps.length }">
         <div class="agent-capabilities-heading">
-          <v-card-title id="enhancement-title" class="text-wrap">{{ selection.adapter.manifest.label }} · {{ t(selection.tag.label) }}</v-card-title>
+          <v-card-title id="enhancement-title" class="text-wrap d-flex align-center ga-2">
+            <AgentAvatar :provider="selection.adapter.manifest.type" :size="24" aria-hidden="true" />
+            {{ selection.adapter.manifest.label }} · {{ t(selection.tag.label) }}</v-card-title>
           <v-btn icon="mdi-close" variant="text" size="small" :aria-label="t('关闭')" @click="selection = null" />
         </div>
         <div v-if="selection.adapter.enhancements.length > 1" class="agent-enhancements-all flex-shrink-0 px-6 pb-2">
@@ -239,31 +254,66 @@ watch([open, reload], async ([visible], _, onCleanup) => {
             :color="selection.tag.id === tag.id ? 'primary' : undefined"
             @click="selection = { adapter: selection.adapter, tag }">{{ t(tag.label) }}</v-btn>
         </div>
-        <v-tabs v-if="detail.steps.length" v-model="hookTab" color="primary" density="compact" class="flex-shrink-0 px-4">
+        <v-tabs v-if="detail.steps.length" v-model="hookTab" color="primary" density="compact" class="flex-shrink-0 px-4 hook-tabs">
           <v-tab value="events">{{ t('触发与注入') }}</v-tab>
           <v-tab value="automation">{{ t('自动化与扩展') }}</v-tab>
         </v-tabs>
-        <v-card-text :key="selection.tag.id + hookTab" class="pt-3">
-          <div aria-live="polite" class="enhancement-details">
-            <template v-if="hookTab === 'events'">
-              <p>{{ t(detail.summary) }}</p>
-              <ol v-if="detail.steps.length" class="enhancement-phases">
-                <li v-for="step in detail.steps" :key="step.event">
-                  <div><strong>{{ t(step.title) }}</strong> <code>{{ step.event }}</code></div>
-                  <dl>
-                    <dt>{{ t('依据') }}</dt><dd>{{ t(step.basis) }}</dd>
-                    <dt>{{ t(step.action) }}</dt><dd>{{ t(step.body) }}</dd>
-                  </dl>
-                </li>
-              </ol>
-            </template>
-            <section v-for="item in hookTab === 'events' ? detail.notes : detail.automation" :key="item.title"
-              class="enhancement-note">
-              <strong>{{ t(item.title) }}</strong>
+        <v-card-text v-if="!detail.steps.length" class="pt-3">{{ t(detail.summary) }}</v-card-text>
+        <template v-else>
+          <v-card-text v-if="hookTab === 'events'" class="hook-guide pa-0" :style="{ '--stage-count': detail.steps.length }">
+            <div v-for="(step, index) in detail.steps" :key="step.event" class="hook-stage">
+              <button type="button" class="hook-stage-button" :aria-pressed="index === activeStage"
+                :style="{ gridRow: index + 1 }" @click="selectStage(index, $event)">
+                <v-icon :icon="step.icon" size="20" />
+                <span><strong>{{ t(step.title) }}</strong><small>{{ t(step.hint) }}</small></span>
+                <v-icon icon="mdi-chevron-right" size="18" class="hook-chevron" />
+              </button>
+              <article v-if="index === activeStage" :key="step.event" class="hook-stage-body" aria-live="polite">
+                <div class="hook-stage-title"><strong>{{ t(step.title) }}</strong><code>{{ step.event }}</code></div>
+                <section>
+                  <h4><v-icon icon="mdi-magnify" />{{ t('匹配依据') }}</h4>
+                  <p>{{ t(step.basis) }}</p>
+                </section>
+                <section>
+                  <h4><v-icon icon="mdi-cog-outline" />{{ t(step.action) }}</h4>
+                  <p>{{ t(step.body) }}</p>
+                </section>
+                <section class="hook-options">
+                  <h4><v-icon icon="mdi-tune-variant" />{{ t('用户可设置') }}</h4>
+                  <div v-for="setting in step.settings" :key="setting.title">
+                    <strong>{{ t(setting.title) }}</strong>
+                    <p>{{ t(setting.body) }}</p>
+                  </div>
+                </section>
+                <details v-if="step.injectsContext">
+                  <summary>{{ t('查看注入方式') }}</summary>
+                  <p>{{ t(detail.summary) }}</p>
+                  <p>{{ t(detail.scope) }}</p>
+                </details>
+                <details v-for="note in step.injectsContext ? detail.notes : detail.notes.slice(0, 1)" :key="note.title">
+                  <summary>{{ t(note.title) }}</summary>
+                  <p v-for="line in note.lines" :key="line">{{ t(line) }}</p>
+                </details>
+              </article>
+            </div>
+          </v-card-text>
+          <v-card-text v-else class="hook-rules">
+            <div class="hook-options">
+              <h4><v-icon icon="mdi-tune-variant" />{{ t('用户可设置') }}</h4>
+              <p>{{ t('选择 Agent 后打开「触发与上下文」，设置会话、工具、完成通知和自动追问。') }}</p>
+              <p>{{ t('先在对应 Agent 端安装 Hook。这里展示可用功能，当前开关状态请在规则页查看。') }}</p>
+            </div>
+            <section v-for="item in detail.automation" :key="item.title">
+              <h4>{{ t(item.title) }}</h4>
               <p v-for="line in item.lines" :key="line">{{ t(line) }}</p>
             </section>
+          </v-card-text>
+          <div v-if="canConfigure" class="hook-footer">
+            <span>{{ t('自动化 → Agent 规则') }}</span>
+            <v-btn color="primary" variant="tonal" append-icon="mdi-arrow-right" class="text-none"
+              @click="emit('configure', selection.adapter.manifest.type)">{{ t('打开 Agent 规则') }}</v-btn>
           </div>
-        </v-card-text>
+        </template>
       </v-card>
     </v-dialog>
   </v-dialog>
@@ -326,16 +376,75 @@ watch([open, reload], async ([visible], _, onCleanup) => {
 .agent-enhancements-chip { max-width: 110px; }
 .agent-enhancements-chip { text-transform: none; letter-spacing: normal; min-width: 0; }
 .agent-enhancements-all .v-btn { text-transform: none; letter-spacing: normal; }
-.enhancement-details { line-height: 1.55; overflow-wrap: anywhere; }
-.enhancement-phases { list-style: none; padding: 0; margin-block: 12px; }
-.enhancement-phases li { padding-block: 10px; border-top: 1px solid var(--rr-border); }
-.enhancement-phases code { color: var(--rr-accent-text); font-size: .9em; margin-inline-start: 6px; }
-.enhancement-phases dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin-top: 5px; }
-.enhancement-phases dt { color: var(--rr-muted); }
-.enhancement-phases dd { margin: 0; }
-.enhancement-note + .enhancement-note { border-top: 1px solid var(--rr-border); padding-top: 12px; margin-top: 12px; }
-.enhancement-note:first-of-type { padding: 12px 16px; background: var(--rr-accent-surface); border-inline-start: 3px solid var(--rr-accent-border); }
-.enhancement-note p { margin-top: 4px; }
+.hook-card { height: min(740px, 90dvh); }
+.hook-tabs { border-bottom: 1px solid var(--rr-border); }
+.hook-guide, .hook-rules { line-height: 1.6; overflow-wrap: anywhere; }
+.hook-guide {
+  display: grid;
+  grid-template-columns: 224px minmax(0, 1fr);
+  grid-template-rows: repeat(var(--stage-count), max-content) 1fr;
+  align-content: start;
+  align-items: start;
+  background: linear-gradient(to right, var(--rr-surface) 223px, var(--rr-border) 223px 224px, var(--rr-surface) 224px);
+}
+.hook-stage { display: contents; }
+.hook-stage-button {
+  grid-column: 1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 2px 10px;
+  padding: 12px;
+  color: var(--rr-text);
+  text-align: start;
+  border-radius: var(--rr-radius-m);
+}
+.hook-stage:first-child .hook-stage-button { margin-top: 14px; }
+.hook-stage-button small { display: block; font-size: .86em; color: var(--rr-muted); }
+.hook-chevron { margin-inline-start: auto; }
+.hook-stage-button:hover { background: var(--rr-accent-surface); }
+.hook-stage-button[aria-pressed="true"] { background: var(--rr-accent-surface); color: var(--rr-accent-text); }
+.hook-stage-button:focus-visible, .hook-guide summary:focus-visible { outline: 2px solid var(--rr-accent-text); }
+.hook-stage-body { grid-column: 2; grid-row: 1 / -1; align-self: stretch; overflow-y: auto; padding: 20px 24px; min-width: 0; }
+.hook-stage-title, .hook-footer, .hook-card h4 { display: flex; align-items: center; gap: 8px; }
+.hook-stage-title { flex-wrap: wrap; font-size: 1.12rem; }
+.hook-stage-title code { font-size: .82rem; color: var(--rr-muted); }
+.hook-card h4 { font-size: 1em; }
+.hook-card h4 .v-icon { font-size: 18px; }
+.hook-card p { margin-top: 4px; }
+.hook-card section { margin-block: 16px; }
+.hook-options { padding: 12px 16px; border-radius: var(--rr-radius-m); background: var(--rr-accent-surface); }
+.hook-options h4 { color: var(--rr-accent-text); }
+.hook-options > div { margin-top: 8px; }
+.hook-guide details { border-top: 1px solid var(--rr-border); }
+.hook-guide summary { cursor: pointer; color: var(--rr-muted); padding-block: 9px; }
+.hook-guide summary:hover { color: var(--rr-accent-text); }
+.hook-guide details[open] { padding-bottom: 12px; }
+.hook-rules section + section { border-top: 1px solid var(--rr-border); padding-top: 14px; }
+.hook-footer {
+  flex-shrink: 0;
+  justify-content: space-between;
+  padding: 12px 24px;
+  color: var(--rr-muted);
+  font-size: .85rem;
+  border-top: 1px solid var(--rr-border);
+}
+@media (max-width: 700px) {
+  .hook-guide { display: block; background: var(--rr-surface); }
+  .hook-stage-button, .hook-stage:first-child .hook-stage-button {
+    margin: 0;
+    padding: 12px 16px;
+    width: 100%;
+    border-radius: 0;
+    border-bottom: 1px solid var(--rr-border);
+  }
+  .hook-stage-button span { flex: 1; }
+  .hook-stage-button small { display: none; }
+  .hook-stage-button[aria-pressed="true"] .hook-chevron { transform: rotate(90deg); }
+  .hook-stage-body { overflow: visible; padding: 12px 16px; }
+  .hook-stage-title strong, .hook-footer span { display: none; }
+  .hook-footer { justify-content: end; padding: 8px 16px; }
+}
 .agent-enhancements-chip :deep(.v-btn__content) {
   display: block;
   overflow: hidden;

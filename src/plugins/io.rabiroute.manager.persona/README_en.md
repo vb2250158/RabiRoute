@@ -46,4 +46,4 @@ Opening history, switching tasks and automatic updates read saved message summar
 
 Select a tag in Agent capabilities to see what it does. The ellipsis opens the first hidden item. Switch features in the same dialog. Hook details list registered events, context and automation settings for the selected agent.
 
-Select **Hook → Events & context** to see which inputs each event matches and what reaches the model. **Automation & extensions** lists delivery events by agent, speech, follow-up examples and changes that require code. Configure rules under **Automation → Agent Hook**.
+In **Hook → Events & context**, pick a stage to see how Rabi selects information, what it adds or sends, and what you can change. Expand the examples and binding instructions as needed. **Open agent rules** goes to that agent in **Automation → Agent rules** for the current role. The guide describes capabilities. Check actual switches on the rules page.

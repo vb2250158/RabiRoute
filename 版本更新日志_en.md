@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.238 - 2026-12-14
 
+- Hook details separate automatic context from user settings at each stage. Open the current role’s agent rules directly from the guide.
+
 - Agent Hook details now show matching inputs, model context and supported automation rules for each lifecycle event and adapter.
 
 - The larger Add message endpoint and Add Agent dialogs keep their size while you search. Select a category or device to jump to its section, or scroll the full list to update the navigation highlight.

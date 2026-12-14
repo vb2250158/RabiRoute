@@ -19,12 +19,12 @@ import AgentCompletionDeliveryRules from "./AgentCompletionDeliveryRules.vue";
 import { automationAgentDirectory, automationDeviceKey, automationDirectoryTargets, type AutomationDeviceAgent } from "./automationAgentTargetModel";
 import { usePersonaService } from "../persona/personaServiceClient";
 
-const props = defineProps<{ modelValue?: CodexHookSettings; gateways: GatewayDefinition[]; gateway: GatewayDefinition;
+const props = defineProps<{ initialAgent?: string; modelValue?: CodexHookSettings; gateways: GatewayDefinition[]; gateway: GatewayDefinition;
   messageRules: readonly PersonaAutomationRuleDefinition[]; qqDirectories: readonly AutomationQqDirectory[] }>();
 const defaultRoute = computed(() => props.gateways[0] ?? props.gateway);
 const adaptersPath = computed(() => personaMessagesLocation(defaultRoute.value, props.gateways.length > 0));
 const targets = computed(() => completionTargetChoices(props.gateway, props.gateways, props.messageRules, props.qqDirectories, props.modelValue));
-const emit = defineEmits<{ "update:modelValue": [value: CodexHookSettings] }>();
+const emit = defineEmits<{ dismissLink: []; "update:modelValue": [value: CodexHookSettings] }>();
 const { t } = useI18n();
 const personaFetch = usePersonaService().fetch;
 const hookDeviceAgents = ref<AutomationDeviceAgent[]>([]);
@@ -49,7 +49,9 @@ const sourceAgent = ref<AgentAdapterType>();
 const moving = computed(() => Boolean(sourceAgent.value && sourceAgent.value !== previewAgent.value));
 const sessionSelections = new Map<AgentAdapterType, Map<string, AgentHookSession[] | undefined>>();
 const previewDrafts = new Map<AgentAdapterType, { rule: Rule; enableFollowup: boolean }>();
-const options = computed(() => personaHookAgentOptions(props.gateways, props.gateway.agentRoleId || "")
+const allAgents = computed(() => personaHookAgentOptions(props.gateways, props.gateway.agentRoleId || ""));
+const unavailableAgent = computed(() => allAgents.value.find(option => option.value === props.initialAgent && !option.configured));
+const options = computed(() => allAgents.value
   .filter(option => option.configured)
   .map(option => ({ ...option, icon: "mdi-robot-outline" })));
 const selectedAgent = computed(() => options.value.find(item => item.value === selected.value));
@@ -75,7 +77,11 @@ function changeFollowupDevice(value: string) {
     draft.value = { kind: "followup", value: { ...draft.value.value, sourceDevice: binding ? { instanceId: binding.instanceId } : "local" } };
   }
 }
-watch([() => props.gateway.agentRoleId, options], ([role, available], previous) => {
+watch([() => props.gateway.agentRoleId, options, () => props.initialAgent], ([role, available, initial], previous) => {
+  if (initial && (initial !== previous?.[2] || !selected.value) && available.some(item => item.value === initial)) {
+    selected.value = initial;
+    return;
+  }
   if (role !== previous?.[0] || !available.some(item => item.value === selected.value)) {
     selected.value = available.find(item => item.value === defaultRoute.value.primaryAgentAdapter)?.value ?? available[0]?.value ?? "";
   }
@@ -99,11 +105,11 @@ const counts = computed(() => Object.fromEntries(options.value.map(({ value }) =
   const agentSettings = settingsFor(value);
   return [value, (agentSettings.completionDeliveries?.length ?? 0) + (agentSettings.planFollowup?.rules.length ?? 0)];
 })));
-const fields = [
-  { key: "sessionContextEnabled", title: "会话上下文", note: "开始会话或提交消息时附带当前角色、计划和记忆。", events: "SessionStart / UserPromptSubmit" },
-  { key: "reasoningContextEnabled", title: "工具调用时刷新上下文", note: "工具调用前后补充本轮新命中的计划、记忆与技能。", events: "PreToolUse / PostToolUse" },
+const fields = computed(() => [
+  { key: "sessionContextEnabled", title: "会话上下文", note: selected.value === "antigravity" ? "开始一轮调用时附带当前角色、计划和记忆。" : "开始会话或提交消息时附带当前角色、计划和记忆。", events: selected.value === "antigravity" ? "PreInvocation" : "SessionStart / UserPromptSubmit" },
+  { key: "reasoningContextEnabled", title: "工具调用时刷新上下文", note: selected.value === "antigravity" ? "工具调用后补充本轮新命中的计划、记忆与技能。" : "工具调用前后补充本轮新命中的计划、记忆与技能。", events: selected.value === "antigravity" ? "PostToolUse" : "PreToolUse / PostToolUse" },
   { key: "planTaskCompletionEnabled", title: "计划任务完成通知", note: "绑定计划的任务结束后，通知该角色的消息路线。", events: "Stop" },
-] as const;
+] as const);
 
 function update(patch: Partial<Omit<CodexHookSettings, "byAgent">>, agent = selectedAgent.value?.value) {
   if (!agent) return;
@@ -246,7 +252,11 @@ function saveRule(remove = false) {
 </script>
 
 <template>
-  <div v-if="!selectedAgent">
+  <v-alert v-if="unavailableAgent" closable @click:close="emit('dismissLink')" type="info" variant="tonal" density="compact">
+    <strong>{{ unavailableAgent.title }}</strong> · {{ t('当前角色尚未接入此 Agent，添加后即可配置规则。') }}
+    <router-link :to="adaptersPath">{{ t('前往 Agent 端设置') }}</router-link>
+  </v-alert>
+  <div v-else-if="!selectedAgent">
     <v-alert type="info" variant="tonal" density="compact">
       当前角色尚未添加支持钩子的 Agent 端。
       <router-link :to="adaptersPath">前往 Agent 端设置</router-link>
