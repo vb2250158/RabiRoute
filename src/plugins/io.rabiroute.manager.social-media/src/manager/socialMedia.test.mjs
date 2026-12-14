@@ -359,3 +359,28 @@ test("X login without the browser login plugin refuses instead of attempting the
   assert.equal(result.body.code, -1);
   assert.match(result.body.error, /浏览器登录能力/);
 });
+
+test("an unauthenticated account is told it has no session, and an expired one is told to sign in again", async () => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "sau-check-"));
+  const cookies = path.join(root, "cookies");
+  fs.mkdirSync(cookies, { recursive: true });
+  try {
+    // Two accounts under the same CLI: one never signed in, one whose file outlived its session.
+    fs.writeFileSync(path.join(cookies, "douyin_stale.json"), JSON.stringify({ cookies: [] }));
+    const operations = createSocialMediaOperations({
+      locate: () => ({ path: "/fake/.venv/Scripts/sau.exe", source: "test" }),
+      cookiesDir: cookies,
+      run: async () => ({ ok: false, killed: false, stdout: "invalid", stderr: "" })
+    });
+    const check = operations.find(item => item.contract.operationId === "manager.social-media.check");
+    const missing = await check.handler({ query: { platform: "douyin", account: "fresh" } });
+    assert.equal(missing.body.valid, false);
+    assert.match(String(missing.body.output), /没有该账号的登录态/);
+    const stale = await check.handler({ query: { platform: "douyin", account: "stale" } });
+    assert.equal(stale.body.valid, false);
+    assert.match(String(stale.body.output), /已失效/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

@@ -1,4 +1,5 @@
 import { execFile, spawn } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 import {
   buildCheckArgs, buildLoginArgs, buildPublishArgs, locateSocialMediaCli,
@@ -409,10 +410,22 @@ export function createSocialMediaOperations(options = {}) {
         if (!located.path) return { code: -1, error: "未找到 social-auto-upload CLI。" };
         const result = await run(located.path, built.args);
         const output = [result.stdout, result.stderr].filter(Boolean).join("\n").trim();
-        // The CLI signals validity through its exit code and a `valid`/`invalid` word.
+        // The CLI signals validity through its exit code and a `valid`/`invalid` word; it does
+        // not say whether the account was ever signed in. The session file it would have saved
+        // answers that, so the caller learns a missing login instead of a bare `invalid`.
         const valid = result.ok && /\bvalid\b/.test(output) && !/\binvalid\b/.test(output);
+        let detail = output;
+        if (!valid && account) {
+          const cookiesDir = options.cookiesDir ?? (sauRoot ? path.join(sauRoot, "src", "cookies") : "");
+          const accountFile = cookiesDir ? path.join(cookiesDir, `${platform}_${account}.json`) : "";
+          if (accountFile && !fs.existsSync(accountFile)) {
+            detail = `${output || "invalid"}（本机没有该账号的登录态，请先完成一次登录。）`;
+          } else if (accountFile) {
+            detail = `${output || "invalid"}（登录态已失效，请重新登录。）`;
+          }
+        }
         return { code: 0, platform: String(query.platform ?? ""), account: String(query.account ?? ""),
-          valid, output };
+          valid, output: detail };
       },
       { query: object({ platform: string, account: string }, ["platform", "account"]) }),
     definition("platforms.read", "GET", "platforms",
