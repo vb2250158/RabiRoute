@@ -94,7 +94,7 @@
     {
       "id": "manager:login-browser",
       "package": "io.rabiroute.manager.login-browser",
-      "version": "0.1.4",
+      "version": "0.1.5",
       "enabled": true,
       "config": {},
       "grants": []

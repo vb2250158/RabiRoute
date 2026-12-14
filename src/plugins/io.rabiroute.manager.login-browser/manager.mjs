@@ -2,6 +2,7 @@ import { definePlugin } from "@rabiroute/plugin-sdk";
 import { createLoginBroker } from "./loginBroker.mjs";
 import { createBrowserAccountStore, resolveDataRoot } from "./accountStore.mjs";
 import { createXPublisher } from "./xPublisher.mjs";
+import { ENDPOINT_OWNED_PLATFORMS, publicSessionState } from "./sessionView.mjs";
 
 const path = "/api/message/login-browser/:platform/sessions/:id";
 const empty = { type: "object", additionalProperties: false };
@@ -35,19 +36,20 @@ export const activate = definePlugin({ activate(context) {
   signal.addEventListener("abort", () => { void broker.shutdown(); }, { once: true });
 
   /**
-   * The session state a caller may read. Cookies are stripped: a successful login is stored
-   * server-side in this plugin's encrypted store instead of travelling back over a read response.
-   * A ready session is stored once; later reads must not rewrite the same credential.
+   * The session state a caller may read. For X the cookie never leaves the server: this plugin
+   * already stored it and the publisher reads it from the store. Xiaohongshu and Douyin are
+   * endpoint-owned: their card writes the captured cookies into that Route's own account
+   * store, so it still needs them in the ready state.
    */
   const storedSessions = new WeakSet();
   function publicState(platform, state) {
     if (!state || typeof state !== "object") return undefined;
-    const { cookies, ...rest } = state;
+    const { cookies } = state;
     if (state.state === "ready" && cookies && typeof cookies === "object" && !storedSessions.has(state)) {
       storedSessions.add(state);
       try { store.save(platform, cookies); } catch { /* endpoint-owned platforms keep their own sink */ }
     }
-    return rest;
+    return publicSessionState(platform, state);
   }
 
   context.services.provide("manager.login-browser@1", Object.freeze({
@@ -86,7 +88,7 @@ export const activate = definePlugin({ activate(context) {
       return publishX(input ?? {}, saved);
     },
     /** Endpoint plugins own the credential sink; they receive captured cookies here. */
-    platforms: () => ["xiaohongshu", "douyin", "x"]
+    platforms: () => [...ENDPOINT_OWNED_PLATFORMS, "x"]
   }));
 
   const operations = [];

@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.238 - 2026-12-14
 
+- Fixed the previous browser sign-in change that stopped Xiaohongshu and Douyin message endpoints from saving their session: those two platforms have the endpoint card hand the captured cookies to that Route's own account store, while X is saved by the login plugin itself. The response is now per platform: message-endpoint platforms still receive their credentials, and X's stays server-side. `io.rabiroute.manager.login-browser` 0.1.5
+
 - Browser sign-in can now actually detect "signed in": all three platforms' session cookies are httpOnly, invisible to page scripts, so the old `document.cookie` check meant a successful login was never detected. Reading the cookie jar directly makes it work — verified in real Chrome against an httpOnly session cookie. `io.rabiroute.manager.login-browser` 0.1.4
 
 - Fixed browser sign-in failing to read cookies in real Chrome: the cookie read and write commands only exist on the page session, but were being sent to the browser connection, so success detection never saw a login and X posting could not inject its session. Now called on the page session, and just verified to write and read back a cookie. `io.rabiroute.manager.login-browser` 0.1.3
