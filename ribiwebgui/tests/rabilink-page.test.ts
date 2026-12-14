@@ -28,12 +28,9 @@ test("deferred pre-save read cannot replace the successful identity snapshot", a
   assert.equal(fence.accepts(latest), true);
 });
 test("RabiLink tabs normalize query values without a second route", () => {
-  for (const path of ["/device-link", "/rabilink"]) {
-    for (const { id } of rabiLinkTabs) assert.equal(rabiLinkTab(id, path), id);
-  }
-  for (const value of [undefined, ["config"], "invalid"]) {
-    assert.equal(rabiLinkTab(value, "/device-link"), "computer");
-    assert.equal(rabiLinkTab(value, "/rabilink"), "home");
+  for (const { id } of rabiLinkTabs) assert.equal(rabiLinkTab(id), id);
+  for (const value of [undefined, ["config"], "invalid", "home"]) {
+    assert.equal(rabiLinkTab(value), "computer");
   }
 });
 test("management URL only accepts credential-free HTTP(S) server roots", () => {
@@ -113,10 +110,10 @@ test("Settings retires identity editing; RabiLink has one persistent draft and l
   assert.match(fs.readFileSync(new URL("../src/router.ts", import.meta.url), "utf8"), /path: "\/lan-agents", redirect:.*path: "\/rabilink".*tab: "agents"/);
   assert.match(source("contributions.ts"), /pages\/RabiLinkPage\.vue/);
 });
-test("native home replaces frames and keeps administration an independent login", () => {
+test("device list replaces the old directory and keeps administration an independent login", () => {
   const page = source("pages/RabiLinkPage.vue");
   assert.match(page, /rel="noopener noreferrer"/);
-  assert.match(page, /需要使用服务器账号独立登录/);
+  assert.doesNotMatch(page, /rabilink-home|rabilink-devices/);
   assert.match(page, /home\.phase === 'error'/);
   assert.match(page, /homeLoader\.dispose\(\)/);
   assert.match(page, /homeLoader\.invalidate\(\)/);
@@ -127,7 +124,9 @@ test("device control lists computers and phones in one list without a second tab
   const page = source("pages/RabiLinkPage.vue");
   assert.doesNotMatch(page, /selectControl|deviceType/);
   assert.match(page, /<ComputerControlPage[^>]*:phones="phones"/);
-  assert.match(page, /phoneId: device\.id/);
+  assert.match(page, /:phone-id="selectedPhoneId"/);
+  assert.match(page, /:glasses="glasses"/);
+  assert.match(page, /saveRabiLinkDeviceLabels/);
   const control = source("computer/ComputerControlPage.vue");
   assert.match(control, /t\('设备列表'\)/);
   assert.match(control, /<RabiPhoneControlRow\b/);
@@ -137,14 +136,15 @@ test("device control lists computers and phones in one list without a second tab
   assert.match(source("computer/ComputerControlRow.vue"), /deviceSystemIcon\(/);
 });
 
-test("device connectivity exposes all six tabs on the same page", () => {
+test("device connectivity exposes five tabs on the same page", () => {
   const page = source("pages/RabiLinkPage.vue");
-  assert.deepEqual(rabiLinkTabs.map(tab => tab.id), ["computer", "history", "instructions", "home", "agents", "config"]);
+  assert.deepEqual(rabiLinkTabs.map(tab => tab.id), ["computer", "history", "instructions", "agents", "config"]);
   assert.match(page, /<v-tab v-for="item in rabiLinkTabs"/);
   assert.match(page, /<DeviceControlHistory v-if="tab === 'history'"/);
   assert.match(page, /<DeviceInstructionCatalog v-if="tab === 'instructions'"/);
   assert.match(page, /<RabiLinkSettings v-if="settingsVisited" v-show="tab === 'config'"/);
-  assert.match(page, /path: '\/device-link', query: \{ tab: 'computer'/);
+  assert.match(page, /path === "\/rabilink".*value === "home"/);
+  assert.match(page, /query: \{ \.\.\.route\.query, tab: tab\.value \}, hash: route\.hash/);
   const router = fs.readFileSync(new URL("../src/router.ts", import.meta.url), "utf8");
   assert.match(router, /to.path === "\/rabilink" && to.query.tab === "computer"/);
 });

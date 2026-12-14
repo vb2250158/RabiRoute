@@ -23,7 +23,11 @@ export function stableComputerRows(previous: readonly ComputerTarget[], next: re
 export function withRegisteredComputerHosts(rows: readonly ComputerTarget[], hosts: readonly RegisteredComputerHost[],
   queriedHosts?: ReadonlyMap<string, ComputerTarget>): ComputerTarget[] {
   const registered = new Map(hosts.filter(host => !host.isLocal).map(host => [host.id, host]));
+  const localHost = hosts.find(host => host.isLocal);
   const merged = rows.map(row => {
+    if (row.kind === "host" && row.local && localHost?.labels?.alias) {
+      return { ...row, name: localHost.labels.alias, ownerName: localHost.name };
+    }
     if (row.kind !== "host" || !row.ownerDeviceId) return row;
     const host = registered.get(row.ownerDeviceId);
     if (!host) return row;

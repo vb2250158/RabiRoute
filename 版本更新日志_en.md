@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.237 - 2026-12-14
 
+- io.rabiroute.manager.core 0.1.179 · Device Connectivity now has one Device list for computers, phones, and glasses. Select the information icon to see services or edit aliases and tags. Former Connected devices links keep the selected device.
+
 - Windows shows a transparent, always-on-top Agent display by default (io.rabiroute.manager.desktop 0.1.12). Expand it to see running sessions across devices. A check animates when a turn ends. The eraser clears completed entries only. Disable it in Settings → Desktop features. Hover over a status icon for details. The display reads cached activity only. io.rabiroute.agent.codex 0.1.63 · io.rabiroute.manager.agent-thread-control 0.1.21
 - Message endpoint settings in Message services shows independent account cards side by side in a fixed-size dialog with horizontal scrolling. QQ offers QR, quick and password sign-in, then displays your avatar and nickname. Rabi manages local ports and connections. Updated `io.rabiroute.manager.persona` 0.1.162, `io.rabiroute.endpoint.napcat` 0.1.43, `io.rabiroute.endpoint.weixin` 0.1.12 and `io.rabiroute.endpoint.qqbot` 0.1.11.
 

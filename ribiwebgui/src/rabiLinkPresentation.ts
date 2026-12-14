@@ -6,13 +6,12 @@ export const rabiLinkTabs = [
   { id: "computer", label: "设备列表" },
   { id: "history", label: "操控记录" },
   { id: "instructions", label: "操控指令列表" },
-  { id: "home", label: "已连接设备" },
   { id: "agents", label: "节点管理" },
   { id: "config", label: "配置" }
 ] as const;
 
-export function rabiLinkTab(value: unknown, path: string) {
-  return rabiLinkTabs.find(tab => tab.id === value)?.id ?? (path === "/rabilink" ? "home" : "computer");
+export function rabiLinkTab(value: unknown) {
+  return rabiLinkTabs.find(tab => tab.id === value)?.id ?? "computer";
 }
 
 /** The Relay management page lives at /manage on the configured server origin.

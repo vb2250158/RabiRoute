@@ -71,7 +71,9 @@ test("source labels translate UI text without translating names or fabricating m
 test("both pages consume the version presentation without turning the local PC into a remote owner", () => {
   const home = fs.readFileSync(new URL("../../src/plugins/io.rabiroute.manager.core/web/pages/RabiLinkPage.vue", import.meta.url), "utf8");
   const persona = fs.readFileSync(new URL("../src/components/RoleSourcePicker.vue", import.meta.url), "utf8");
-  assert.match(home, /v-if="device\.isLocal"/);
+  const card = fs.readFileSync(new URL("../../src/plugins/io.rabiroute.manager.core/web/computer/ComputerControlRow.vue", import.meta.url), "utf8");
+  assert.match(card, /v-if="target\.local"/);
+  assert.match(home, /labelDevice\.versionLabel/);
   assert.match(home, /rabiLinkDeviceVersionLabel\(device, t\)/);
   assert.match(persona, /buildPersonaSourceOptions\(store\.meta, remotePersona\.devices/);
   assert.match(persona, /t\('角色来源 PC'\)/);

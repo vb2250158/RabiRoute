@@ -305,6 +305,7 @@ onBeforeUnmount(() => { disposed = true; ++readRevision; ++actionRevision; readC
     <header class="device-control-card__heading">
       <span class="device-control-card__icon"><v-icon :icon="systemIcon" :title="systemLabel" size="17" /></span>
       <h3 class="device-control-card__name" :title="target.name">{{ target.name }}</h3>
+      <slot name="deviceInfo" />
     </header>
     <div class="device-control-card__meta">
       <span>{{ target.kind === 'host' ? t('主机') : t('远端节点') }}</span>

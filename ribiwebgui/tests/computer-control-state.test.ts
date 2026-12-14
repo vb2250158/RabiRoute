@@ -18,6 +18,11 @@ test("registered hosts remain visible and acquire control only from their instan
   { id: "remote", guid: "registration", name: "Remote", online: true, capabilities: [], labels: { alias: "Desk", tags: [] } },
   { id: "offline", guid: "other", name: "Offline", online: false, capabilities: [] }
  ];
+ const aliased = withRegisteredComputerHosts([local], [{ ...hosts[0], labels: { alias: "This desk" } }]);
+ assert.equal(aliased[0].name, "This desk");
+ assert.equal(aliased[0].ownerName, "Local");
+ assert.equal(aliased[0].local, true);
+ assert.equal(aliased[0].ownerDeviceId, undefined);
  const preview = withRegisteredComputerHosts([local], hosts);
  assert.deepEqual(preview.map(({ id, instanceId, status }) => [id, instanceId, status]), [
   ["local", "local", "online"], ["peer:remote", "", "unknown"], ["peer:offline", "", "offline"]

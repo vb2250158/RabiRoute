@@ -15,7 +15,7 @@ import { readAndroidDisplayDirectory, type AndroidDisplayDirectoryEntry } from "
 import { groupPhoneAdbBridges, type PhoneDevice } from "./phoneDevice";
 import { createDeviceCardPreviewQueue } from "./deviceCardPreview";
 const { t } = useI18n();
-const props = defineProps<{ active?: boolean; hosts?: RegisteredComputerHost[]; phones?: PhoneDevice[]; phonesLoading?: boolean; phonesError?: string; phoneId?: string; previewManagerId?: string }>();
+const props = defineProps<{ active?: boolean; hosts?: RegisteredComputerHost[]; phones?: PhoneDevice[]; glasses?: PhoneDevice[]; phonesLoading?: boolean; phonesError?: string; phoneId?: string; previewManagerId?: string }>();
 const emit = defineEmits<{ refresh: [] }>();
 const events = createComputerControlEvents(managerEventSource);
 const route = useRoute(); const client = new ComputerControlClient(undefined, managerAccessToken());
@@ -33,8 +33,8 @@ const queriedHosts = reactive(new Map<string, ComputerTarget>());
 const hostRequests = new Map<string, AbortController>();
 const directoryRows = computed(() => withRegisteredComputerHosts(state.rows, props.hosts ?? [], queriedHosts));
 const rows = computed(() => filterComputers(directoryRows.value, query.value, "all", status.value));
-const showComputers = computed(() => kind.value !== "phone");
-const showPhones = computed(() => kind.value !== "computer");
+const showComputers = computed(() => kind.value === "all" || kind.value === "computer");
+const showPhones = computed(() => kind.value === "all" || kind.value === "phone");
 const visibleIds = computed(() => new Set(showComputers.value ? rows.value.map(row => row.id) : []));
 const adbGroups = computed(() => groupPhoneAdbBridges(props.phones ?? [], androidDisplays.value));
 function phoneStatus(phone: PhoneDevice): "online" | "offline" {
@@ -52,23 +52,32 @@ const phones = computed(() => (props.phones ?? []).filter(phone => {
 const visibleDisplays = computed(() => adbGroups.value.standalone.filter(entry => showPhones.value &&
   (status.value === "all" || status.value === (entry.online ? "online" : "offline")) &&
   entry.name.toLocaleLowerCase().includes(query.value.trim().toLocaleLowerCase())));
+const visibleGlasses = computed(() => {
+  if (kind.value !== "all" && kind.value !== "glasses") return [];
+  const text = query.value.trim().toLocaleLowerCase();
+  return (props.glasses ?? []).filter(device =>
+    (status.value === "all" || status.value === (device.online ? "online" : "offline")) &&
+    [device.displayName, device.id, device.guid].some(value => value.toLocaleLowerCase().includes(text)));
+});
 const deviceRows = computed(() => {
   const localHost = props.hosts?.find(host => host.isLocal);
   return orderDeviceCards([
-    ...directoryRows.value.map(target => ({ kind: "computer" as const, key: `computer:${target.id}`, target, name: target.name, status: target.status,
+    ...directoryRows.value.map(target => ({ kind: "computer" as const, key: `computer:${target.id}`, target, deviceId: target.kind === "host" ? (target.local ? localHost?.id : target.ownerDeviceId) : undefined, name: target.name, status: target.status,
       lastSeenAt: target.lastSeenAt ?? (target.local ? localHost?.lastSeenAt : undefined) })),
     ...phones.value.map(phone => ({ kind: "phone" as const, key: `phone:${phone.id}`, phone, name: phone.displayName,
       status: phoneStatus(phone), lastSeenAt: phone.lastSeenAt })),
+    ...visibleGlasses.value.map(device => ({ kind: "glasses" as const, key: `glasses:${device.id}`, device, name: device.displayName,
+      status: device.online ? "online" as const : "offline" as const, lastSeenAt: device.lastSeenAt })),
     ...visibleDisplays.value.map(entry => ({
       kind: "display" as const, key: `display:${JSON.stringify([entry.target.ownerDeviceId, entry.target.bridgeId, entry.target.surfaceId])}`,
       entry, name: entry.name, status: entry.online ? "online" as const : "offline" as const
     }))
   ]);
 });
-const totalDevices = computed(() => directoryRows.value.length + (props.phones ?? []).length + adbGroups.value.standalone.length);
-const filteredCount = computed(() => visibleIds.value.size + phones.value.length + visibleDisplays.value.length);
+const totalDevices = computed(() => directoryRows.value.length + (props.phones ?? []).length + (props.glasses?.length ?? 0) + adbGroups.value.standalone.length);
+const filteredCount = computed(() => visibleIds.value.size + phones.value.length + visibleDisplays.value.length + visibleGlasses.value.length);
 const filtering = computed(() => !!query.value.trim() || kind.value !== "all" || status.value !== "all");
-const kindItems = computed(() => [{ title: t('全部'), value: 'all' }, { title: t('电脑'), value: 'computer' }, { title: t('手机'), value: 'phone' }]);
+const kindItems = computed(() => [{ title: t('全部'), value: 'all' }, { title: t('电脑'), value: 'computer' }, { title: t('手机'), value: 'phone' }, { title: t('眼镜'), value: 'glasses' }]);
 const statusItems = computed(() => [{ title: t('全部'), value: 'all' }, { title: t('在线'), value: 'online' }, { title: t('离线'), value: 'offline' }, { title: t('状态未知'), value: 'unknown' }]);
 const deviceLinkKey = computed(() => {
   if (props.phoneId) return JSON.stringify(["phone", props.phoneId]);
@@ -182,10 +191,25 @@ onBeforeUnmount(() => {
       <template v-for="row in deviceRows" :key="row.key">
         <ComputerControlRow v-if="row.kind === 'computer'" v-show="visibleIds.has(row.target.id)" :target="row.target" :latest-version="state.latestVersion" :client="client" :events="events"
           :preview-queue="previewQueue" :preview-manager-id="props.previewManagerId"
-          :settings-open="settingsKey === row.key" :active="props.active !== false && visibleIds.has(row.target.id)" @update:settings-open="setSettings(row.key, $event, row.target)" />
+          :settings-open="settingsKey === row.key" :active="props.active !== false && visibleIds.has(row.target.id)" @update:settings-open="setSettings(row.key, $event, row.target)">
+          <template #deviceInfo><slot v-if="row.deviceId" name="deviceInfo" :id="row.deviceId" /></template>
+        </ComputerControlRow>
         <RabiPhoneControlRow v-else-if="row.kind === 'phone'" :phone="row.phone" :settings-open="settingsKey === row.key"
           :adb-bridges="adbGroups.byPhone.get(row.phone.id)" @refresh-adb="refreshDisplays"
-          :active="props.active !== false" @update:settings-open="setSettings(row.key, $event)" />
+          :active="props.active !== false" @update:settings-open="setSettings(row.key, $event)">
+          <template #deviceInfo><slot name="deviceInfo" :id="row.phone.id" /></template>
+        </RabiPhoneControlRow>
+        <article v-else-if="row.kind === 'glasses'" class="device-control-card">
+          <header class="device-control-card__heading">
+            <span class="device-control-card__icon"><v-icon icon="mdi-glasses" size="17" /></span>
+            <h3 class="device-control-card__name" :title="row.name">{{ row.name }}</h3>
+            <slot name="deviceInfo" :id="row.device.id" />
+          </header>
+          <div class="device-control-card__meta">{{ t('眼镜') }}</div>
+          <div class="device-control-card__tags">
+            <v-chip size="x-small" :color="row.device.online ? 'success' : 'default'">{{ t(row.device.online ? '在线' : '离线') }}</v-chip>
+          </div>
+        </article>
         <AndroidDisplayRow v-else :entry="row.entry" :active="props.active !== false" @refresh="refreshDisplays" />
       </template>
     </div>
