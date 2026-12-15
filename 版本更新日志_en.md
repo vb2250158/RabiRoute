@@ -7,6 +7,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 # Version update
 
 
+## Unreleased
+
+- RabiLink for Android 0.3.146-dev (149) and iOS 0.1.8 (18) adds Settings → Model services. Add, edit, remove and try text APIs directly on the phone or import settings manually from a computer. Android can import keys over a supported paired encrypted connection. On iOS, enter the key on the phone.
+
 ## 0.15.246 - 2026-12-15
 
 - Remote control now defaults to automatic frame rate and width. Windows viewer 1.1.0 adds GPU presentation, monitor selection and video recovery. rabi-agent 0.4.58 adds adaptive hardware streaming for individual displays. Device settings ship in io.rabiroute.manager.core 0.1.194.

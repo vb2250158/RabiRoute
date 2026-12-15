@@ -176,6 +176,7 @@ struct PhoneHomeScreen: View {
     private enum Destination: Hashable {
         case conversation(PhoneConversation.ID)
         case agentServices(String, String, UUID)
+        case models
         case appearance
         case connection
         case location
@@ -194,6 +195,11 @@ struct PhoneHomeScreen: View {
                     case let .agentServices(workerId, workerGuid, connectionId):
                         PhoneAgentServicesScreen(model: model, workerId: workerId, workerGuid: workerGuid, connectionId: connectionId)
                             .toolbar(.visible, for: .navigationBar)
+                    case .models:
+                        PhoneModelsView(model: model) {
+                            if path.last == .models { path.removeLast() }
+                        }
+                        .toolbar(.hidden, for: .navigationBar)
                     case .appearance:
                         appearanceSettings
                             .toolbar(.visible, for: .navigationBar)
@@ -236,6 +242,7 @@ struct PhoneHomeScreen: View {
             ],
             "settings": [
                 ["action": "settings", "label": "连接与电脑", "detail": model.status],
+                ["action": "models", "label": "模型服务"],
                 ["action": "appearance", "label": "皮肤与外观"],
                 ["action": "location", "label": "定位访问"],
             ],
@@ -289,6 +296,7 @@ struct PhoneHomeScreen: View {
                 path.append(.agentServices(workerId, workerGuid, connectionId))
             }
         case "settings": path.append(.connection)
+        case "models": path.append(.models)
         case "appearance": path.append(.appearance)
         case "location": path.append(.location)
         case "query":

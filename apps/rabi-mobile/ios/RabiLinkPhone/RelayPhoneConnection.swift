@@ -175,7 +175,7 @@ struct RelayPhoneConnection {
         }
     }
 
-    private static func makeSession() -> URLSession {
+    nonisolated static func makeSession() -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.waitsForConnectivity = false
         configuration.timeoutIntervalForRequest = 45

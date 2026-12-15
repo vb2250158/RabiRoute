@@ -2,7 +2,11 @@
 
 # RabiLink for iOS
 
-This project targets iOS 16 or later. The tab bar opens Messages and Settings. Messages are grouped by source PC and route and support text chat and Agent questions. Settings provides Relay connection, appearance, and location access.
+This project targets iOS 16 or later. The three tabs are Messages, Agent Services, and Settings. Messages are grouped by source PC and route and support text chat and Agent questions.
+
+Go to **Settings → Model Services → Add API model**. Choose Chat Completions, Responses, or Anthropic Messages. Enter the full HTTPS endpoint, model ID, and API key, then save to the phone. Tap **Try** to send a prompt directly from the iPhone to the provider. This works while the PC is off. Provider charges may apply.
+
+To reuse a configuration, choose **Import from PC** and select a text model on an online computer. iOS reads the public settings only. Check the endpoint and enter the API key on the phone. The key stays in this iPhone’s Keychain. Changing the endpoint or protocol requires entering the key again. Removing the service deletes its key from the phone and leaves the PC configuration intact.
 
 Android and iOS bundle the same conversation list, chat thread, time grouping, and Agent questions. iOS stores the token in Keychain and scopes drafts, messages, answers, and the outgoing queue to the active connection. Text sends retain the original computer, route, and message ID and check the original receipt. [Shared UI](../shared/resources/web/) · [Relay interface](../../../docs/rabilink-relay-server.md)
 

@@ -15,6 +15,9 @@
         52AB72010000000000000009 /* MobileBundledView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52AB7201000000000000001B; };
         52AB7201000000000000000A /* web in Resources */ = {isa = PBXBuildFile; fileRef = 52AB7201000000000000001C; };
         52AB7201000000000000000B /* PhoneVoiceMemo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52AB7201000000000000001D; };
+        52AB7201000000000000000C /* PhoneModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52AB7201000000000000001E; };
+        52AB7201000000000000000D /* PhoneModelsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52AB7201000000000000001F; };
+        52AB7201000000000000000E /* PhoneModelTransfer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52AB72010000000000000023; };
 
         52AB72010000000000000011 /* RabiLinkPhoneApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RabiLinkPhoneApp.swift; sourceTree = "<group>"; };
         52AB72010000000000000012 /* RelayPhoneContract.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RelayPhoneContract.swift; sourceTree = "<group>"; };
@@ -29,6 +32,9 @@
         52AB7201000000000000001B /* MobileBundledView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileBundledView.swift; sourceTree = "<group>"; };
         52AB7201000000000000001C /* web */ = {isa = PBXFileReference; lastKnownFileType = folder; name = web; path = "../shared/resources/web"; sourceTree = SOURCE_ROOT; };
         52AB7201000000000000001D /* PhoneVoiceMemo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneVoiceMemo.swift; sourceTree = "<group>"; };
+        52AB7201000000000000001E /* PhoneModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneModels.swift; sourceTree = "<group>"; };
+        52AB7201000000000000001F /* PhoneModelsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneModelsView.swift; sourceTree = "<group>"; };
+        52AB72010000000000000023 /* PhoneModelTransfer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneModelTransfer.swift; sourceTree = "<group>"; };
 
         52AB72010000000000000020 = {
             isa = PBXGroup;
@@ -37,7 +43,7 @@
         };
         52AB72010000000000000021 /* RabiLinkPhone */ = {
             isa = PBXGroup;
-            children = (52AB72010000000000000011, 52AB72010000000000000012, 52AB72010000000000000013, 52AB72010000000000000014, 52AB72010000000000000019, 52AB7201000000000000001A, 52AB7201000000000000001B, 52AB7201000000000000001D, 52AB72010000000000000015, 52AB72010000000000000017, 52AB72010000000000000018);
+            children = (52AB72010000000000000011, 52AB72010000000000000012, 52AB72010000000000000013, 52AB72010000000000000014, 52AB72010000000000000019, 52AB7201000000000000001A, 52AB7201000000000000001B, 52AB7201000000000000001D, 52AB7201000000000000001E, 52AB7201000000000000001F, 52AB72010000000000000023, 52AB72010000000000000015, 52AB72010000000000000017, 52AB72010000000000000018);
             path = RabiLinkPhone;
             sourceTree = "<group>";
         };
@@ -51,7 +57,7 @@
         52AB72010000000000000031 /* Sources */ = {
             isa = PBXSourcesBuildPhase;
             buildActionMask = 2147483647;
-            files = (52AB72010000000000000001, 52AB72010000000000000002, 52AB72010000000000000003, 52AB72010000000000000004, 52AB72010000000000000007, 52AB72010000000000000008, 52AB72010000000000000009, 52AB7201000000000000000B);
+            files = (52AB72010000000000000001, 52AB72010000000000000002, 52AB72010000000000000003, 52AB72010000000000000004, 52AB72010000000000000007, 52AB72010000000000000008, 52AB72010000000000000009, 52AB7201000000000000000B, 52AB7201000000000000000C, 52AB7201000000000000000D, 52AB7201000000000000000E);
             runOnlyForDeploymentPostprocessing = 0;
         };
         52AB72010000000000000032 /* Frameworks */ = {
@@ -103,9 +109,9 @@
             buildSettings = {
                 ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
                 CODE_SIGN_STYLE = Automatic;
-                CURRENT_PROJECT_VERSION = 17;
+                CURRENT_PROJECT_VERSION = 18;
                 INFOPLIST_FILE = RabiLinkPhone/Info.plist;
-                MARKETING_VERSION = 0.1.7;
+                MARKETING_VERSION = 0.1.8;
                 PRODUCT_BUNDLE_IDENTIFIER = com.rabiroute.ios.phone;
                 PRODUCT_NAME = "$(TARGET_NAME)";
                 SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -118,9 +124,9 @@
             buildSettings = {
                 ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
                 CODE_SIGN_STYLE = Automatic;
-                CURRENT_PROJECT_VERSION = 17;
+                CURRENT_PROJECT_VERSION = 18;
                 INFOPLIST_FILE = RabiLinkPhone/Info.plist;
-                MARKETING_VERSION = 0.1.7;
+                MARKETING_VERSION = 0.1.8;
                 PRODUCT_BUNDLE_IDENTIFIER = com.rabiroute.ios.phone;
                 PRODUCT_NAME = "$(TARGET_NAME)";
                 SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";

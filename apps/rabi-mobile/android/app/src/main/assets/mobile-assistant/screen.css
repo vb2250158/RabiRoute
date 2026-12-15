@@ -155,9 +155,10 @@ header h1 { font-size:var(--layout-text-title); }
 @media (prefers-reduced-motion:reduce) { #ribbons { transform:none; } }
 @keyframes spin { to { transform:rotate(360deg); } }
 #computers.appear li { animation:assistant-menu-in var(--motion-duration-page) var(--motion-ease-enter) both; }
-#computers.appear li:nth-child(2) { animation-delay:45ms; }
-#computers.appear li:nth-child(3) { animation-delay:90ms; }
-#computers.appear li:nth-child(n+4) { animation-delay:135ms; }
+#computers.appear { --row-delay:calc(var(--motion-duration-exit) * .3); }
+#computers.appear li:nth-child(2) { animation-delay:var(--row-delay); }
+#computers.appear li:nth-child(3) { animation-delay:calc(var(--row-delay) * 2); }
+#computers.appear li:nth-child(n+4) { animation-delay:calc(var(--row-delay) * 3); }
 #settingsButton[aria-expanded=true] { color:var(--mab-accent); background:var(--mab-accent-surface); border-radius:50%; }
 #liveModels[open] { max-width:560px; margin:auto; padding-top:var(--layout-space-base); animation:assistant-menu-in var(--motion-duration-enter) var(--motion-ease-enter); }
 #liveModels .actions button { flex:1; display:flex; align-items:center; justify-content:center; gap:var(--layout-space-snug); font-size:var(--layout-text-body); }

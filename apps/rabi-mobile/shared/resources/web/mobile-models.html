@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>模型服务</title>
+  <style>
+    :root { color-scheme:light; font-family:system-ui,sans-serif; --canvas:#f6f8fb; --surface:#fff; --text:#112033; --muted:#52677a; --border:#dbe5ea; --accent:#0b6f72; --input:#fbfdff; --soft:#eaf8f9; --on-accent:#fff; --error:#b42318 }
+    :root[data-theme=dark] { color-scheme:dark; --canvas:#121a22; --surface:#19242e; --text:#e9f2f7; --muted:#c4d3dd; --border:#31414f; --accent:#88edef; --input:#1d2934; --soft:#1b3a40; --on-accent:#000; --error:#fda4af }
+    /* The layout and motion contracts are checked alongside mobile-home. */
+    :root {
+      --motion-duration-press:95ms; --motion-duration-exit:150ms; --motion-duration-enter:220ms;
+      --motion-duration-page:320ms; --motion-duration-ambient:1400ms;
+      --motion-ease-enter:cubic-bezier(0.2, 0.8, 0.2, 1); --motion-ease-exit:cubic-bezier(0.4, 0, 1, 1);
+      --motion-ease-state:cubic-bezier(0.4, 0, 0.2, 1);
+      --motion-distance-enter:10px; --motion-distance-exit:6px; --motion-distance-page:16px;
+      --motion-scale-press:0.94; --motion-scale-sheet:0.96; --motion-scale-pop:1.08;
+      --layout-radius-chip:6px; --layout-radius-control:10px; --layout-radius-field:14px;
+      --layout-radius-card:16px; --layout-radius-pill:999px;
+      --layout-space-tight:4px; --layout-space-compact:6px; --layout-space-snug:8px; --layout-space-base:12px;
+      --layout-space-comfortable:16px; --layout-space-loose:20px;
+      --layout-text-caption:12px; --layout-text-label:13px; --layout-text-body:15px;
+      --layout-text-title:17px; --layout-text-heading:20px; --layout-text-display:24px;
+      --layout-target-min:44px; --layout-target-comfortable:48px;
+      --layout-row-avatar:40px; --layout-row-height:64px; --layout-row-gap:12px;
+      --layout-min-text:12px;
+    }
+    * {box-sizing:border-box; -webkit-tap-highlight-color:transparent}
+    [hidden] {display:none!important}
+    body {margin:0; background:var(--canvas); color:var(--text); font-size:var(--layout-text-body); line-height:1.5; -webkit-text-size-adjust:100%; overflow-wrap:anywhere}
+    header {position:sticky; top:0; z-index:1; background:var(--surface); border-bottom:1px solid var(--border)}
+    header div, main {width:min(100%,680px); margin:auto; padding:var(--layout-space-comfortable)}
+    header div {display:flex; align-items:center; gap:var(--layout-space-tight); padding:var(--layout-space-snug)}
+    main {display:grid; gap:var(--layout-space-base); padding-bottom:40px}
+    section,article,#models {display:grid; gap:var(--layout-space-base); min-width:0}
+    article {background:var(--surface); border-radius:var(--layout-radius-card); padding:var(--layout-space-comfortable)}
+    h1,h2,p {margin:0}
+    h1 {font-size:var(--layout-text-heading); flex:1}
+    h2 {font-size:var(--layout-text-title)}
+    p,small {color:var(--muted); font-size:var(--layout-text-body)}
+    small {display:block; font-size:var(--layout-text-label)}
+    button,input,textarea {font:inherit; border-radius:var(--layout-radius-control); min-height:var(--layout-target-min); border:0; color:inherit}
+    button {cursor:pointer; font-weight:600; color:var(--accent); background:transparent; padding:var(--layout-space-snug) var(--layout-space-base); transition:transform var(--motion-duration-press) var(--motion-ease-state)}
+    button:disabled {opacity:.55}
+    button:active {transform:scale(var(--motion-scale-press))}
+    button.accent {background:var(--accent); color:var(--on-accent)}
+    button.soft, button[aria-pressed=true] {background:var(--soft)}
+    button.line {display:flex; align-items:center; justify-content:space-between; text-align:left; padding:var(--layout-space-comfortable); gap:var(--layout-space-snug); color:var(--text); background:var(--surface); border-radius:var(--layout-radius-card)}
+    button.line::after {content:'›'; color:var(--muted); font-size:var(--layout-text-display)}
+    button.line small {font-weight:400; margin-top:var(--layout-space-tight)}
+    .row {display:flex; gap:var(--layout-space-snug); align-items:center; flex-wrap:wrap}
+    .row>* {flex:1 1 auto}
+    .danger,#notice.error {color:var(--error)}
+    label {display:grid; gap:var(--layout-space-tight); font-weight:600; min-width:0}
+    input,textarea {width:100%; min-width:0; border:1px solid var(--border); background:var(--input); padding:var(--layout-space-snug) var(--layout-space-base); font-size:16px; font-weight:400}
+    :focus-visible {outline:2px solid var(--accent); outline-offset:1px}
+    #protocol {gap:var(--layout-space-tight); border-radius:var(--layout-radius-control); border:1px solid var(--border); padding:var(--layout-space-tight)}
+    #protocol button {padding:var(--layout-space-compact); font-size:var(--layout-text-label); color:var(--muted)}
+    #protocol button[aria-pressed=true] {color:var(--accent)}
+    #back {min-width:var(--layout-target-min); display:grid; place-items:center; padding:0}
+    #notice {color:var(--accent); background:var(--surface); padding:var(--layout-space-base); border-radius:var(--layout-radius-control)}
+    #notice:empty {display:none}
+    #reply {white-space:pre-wrap; user-select:text}
+    @media(prefers-reduced-motion:reduce){button{transition:none} button:active{transform:none}}
+  </style>
+</head>
+<body>
+<header><div>
+  <button id="back" aria-label="返回"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>
+  <h1 id="title">模型服务</h1>
+  <button id="add" hidden>＋ 添加服务</button>
+</div></header>
+<main>
+  <section id="home" hidden>
+    <h2>本机文本模型</h2>
+    <div id="models"></div>
+    <p>服务保存在手机上。手机直接连接模型供应商，电脑关机后也能用。</p>
+  </section>
+  <section id="new" hidden>
+    <button class="line" id="manual"><span>添加 API 模型<small>填写接口地址、模型 ID 和 API Key</small></span></button>
+    <button class="line" id="fromPc"><span>从电脑导入<small>从已连接的 Rabi 电脑选择文本模型</small></span></button>
+  </section>
+  <section id="picker" hidden>
+    <p id="hint"></p>
+    <input id="filter" type="search" aria-label="搜索" autocomplete="off" hidden>
+    <section id="options"></section>
+    <button class="soft" id="retry">刷新</button>
+  </section>
+  <section id="confirm" hidden>
+    <article>
+      <h2 id="selected"></h2><p id="origin"></p>
+      <p>将服务配置和 API Key 加密导入手机。以后电脑上的改动不会自动同步。</p>
+      <button class="accent" id="transfer">导入到手机</button>
+    </article>
+  </section>
+  <section id="editor" hidden>
+    <article>
+      <p id="importHint" hidden>这台电脑只提供配置。核对接口地址后，补填 API Key 即可保存。</p>
+      <label>服务名称<input id="name" placeholder="给服务起个名字" autocomplete="off" maxlength="128"></label>
+      <div><label>接口协议</label><div class="row" id="protocol" role="group" aria-label="接口协议"></div></div>
+      <label>接口地址<input id="endpoint" type="url" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="2048"></label>
+      <small id="example"></small>
+      <label>模型 ID<input id="model" placeholder="填写供应商提供的模型 ID" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="256"></label>
+      <label>API Key<input type="password" id="secret" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+      <small id="keyHint"></small>
+      <button id="save" class="accent">保存到手机</button>
+      <button id="remove" class="danger">删除服务</button>
+    </article>
+  </section>
+  <section id="delete" hidden>
+    <article><h2 id="removeTitle"></h2><p>本机保存的配置和 API Key 将一起删除，电脑上的服务不受影响。</p>
+    <div class="row"><button id="cancel">取消</button><button class="danger" id="removeNow">确认删除</button></div></article>
+  </section>
+  <section id="test" hidden>
+    <article>
+      <h2 id="target"></h2><small id="address"></small>
+      <label>试用模型<textarea id="prompt" rows="4" placeholder="输入想问的问题" autocomplete="off"></textarea></label>
+      <small>每次只发送本次输入，供应商可能按用量计费。</small>
+      <button class="accent" id="send">发送</button>
+    </article>
+    <article id="answer" hidden><h2>模型回复</h2><div id="reply"></div></article>
+  </section>
+  <p id="notice" role="status"></p>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+if (!document.documentElement.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches) {
+  document.documentElement.dataset.theme = 'dark';
+}
+const protocols = {
+  chat: ['OpenAI 兼容', 'https://api.openai.com/v1/chat/completions'],
+  responses: ['Responses', 'https://api.openai.com/v1/responses'],
+  anthropic: ['Anthropic', 'https://api.anthropic.com/v1/messages']
+};
+let page, previous, service, protocol, pc, choice, options, pending, sequence = 0;
+function notice(message = '', error = false) {
+  $('notice').textContent = message;
+  $('notice').classList.toggle('error', error);
+  if (message) $('notice').scrollIntoView({block:'nearest'});
+}
+function show(id, title, back) {
+  for (const section of document.querySelectorAll('main > section')) section.hidden = section.id !== id;
+  if (page === 'editor' && id !== 'delete') $('secret').value = '';
+  if (page === 'test') { $('prompt').value = ''; $('reply').textContent = ''; }
+  page = id;
+  previous = back;
+  $('add').hidden = id !== 'home';
+  $('title').textContent = title;
+  notice();
+  scrollTo(0,0);
+}
+function lock(busy) {
+  for (const el of document.querySelectorAll('main button, input, textarea, #add')) el.disabled = busy;
+}
+function call(action, payload, done, progress) {
+  if (pending) return;
+  const requestId = ++sequence;
+  pending = {requestId, done, action};
+  lock(true);
+  notice(progress);
+  const message = {requestId, action, payload};
+  try {
+    if (window.phoneModels) window.phoneModels.postMessage(JSON.stringify(message));
+    else window.webkit.messageHandlers.phoneModels.postMessage(message);
+  } catch {
+    window.phoneModelResult(requestId, null, '无法连接本机服务，请重新打开设置');
+  }
+}
+window.phoneModelResult = (requestId, data, error) => {
+  if (pending?.requestId !== requestId) return;
+  const {done} = pending;
+  pending = null;
+  lock(false);
+  notice();
+  if (error) notice(error, true);
+  else done(data);
+};
+window.phoneModelBack = () => {
+  if (pending && ['save','remove','import'].includes(pending.action)) return true;
+  pending = null;
+  lock(false);
+  if (previous) previous();
+  else call('close', {}, () => {});
+  return true;
+};
+$('back').onclick = window.phoneModelBack;
+const button = (text, action, style = '') => {
+  const b = document.createElement('button');
+  b.className = style;
+  b.textContent = text;
+  b.onclick = action;
+  return b;
+};
+function text(tag, value) {
+  const el = document.createElement(tag);
+  el.textContent = value;
+  return el;
+}
+function home(message) {
+  show('home','模型服务');
+  $('models').replaceChildren();
+  call('list', {}, rows => {
+    if (!rows.length) {
+      $('models').append(text('p','还没有添加文本模型'));
+      $('new').hidden = false;
+      $('add').hidden = true;
+    }
+    for (const row of rows) {
+      const card = document.createElement('article');
+      const actions = document.createElement('div');
+      actions.className = 'row';
+      actions.append(button('编辑', () => edit(row)),button('试用', () => ask(row),'soft'));
+      card.append(text('h2', row.name),text('p', row.model),text('small', protocols[row.protocol][0] + ' · ' + new URL(row.endpoint).host),actions);
+      $('models').append(card);
+    }
+    notice(message);
+  },'正在读取本机服务…');
+}
+function add() { show('new','添加服务',() => home()); }
+$('add').onclick = add;
+$('manual').onclick = () => edit({});
+$('fromPc').onclick = () => pick();
+function pick(computer) {
+  pc = computer;
+  show('picker', pc ? '选择文本模型' : '选择电脑', pc ? () => pick() : add);
+  $('hint').textContent = pc ? pc.name : '只显示当前连接下的在线电脑。';
+  $('options').replaceChildren();
+  $('filter').value = '';
+  $('filter').hidden = true;
+  $('retry').onclick = () => pick(pc);
+  call(pc ? 'catalog' : 'computers', pc ? {computerId:pc.id} : {}, rows => {
+    options = rows;
+    $('filter').hidden = rows.length < 2;
+    $('filter').placeholder = pc ? '搜索服务或模型' : '搜索电脑';
+    filter();
+  },pc ? '正在读取模型服务…' : '正在查找在线电脑…');
+}
+$('filter').oninput = filter;
+function filter() {
+  $('options').replaceChildren();
+  const query = $('filter').value.trim().toLowerCase();
+  for (const row of options) {
+    if (![row.name,row.model,row.provider].some(x => x?.toLowerCase().includes(query))) continue;
+    const b = button('', () => pc ? choose(row) : pick(row), 'line');
+    const caption = text('span',row.name);
+    if (pc) caption.append(text('small',row.model + (row.encrypted ? ' · 含密钥' : ' · 需填写密钥')));
+    b.append(caption);
+    $('options').append(b);
+  }
+  if (!$('options').childElementCount) {
+    $('options').append(text('p',query ? '没有匹配结果' : pc ? '没有可导入的文本 API 模型' : '没有在线电脑，请检查电脑上的 Rabi 连接'));
+  }
+}
+function choose(row) {
+  if (!row.encrypted) {
+    const path = row.endpoint.replace(/\/+$/, '');
+    const protocol = path.endsWith('/messages') ? 'anthropic' : path.endsWith('/responses') ? 'responses' : 'chat';
+    edit({name:row.name, endpoint:row.endpoint, model:row.model, protocol}, true);
+    return;
+  }
+  choice = row;
+  show('confirm','从电脑导入',() => pick(pc));
+  $('selected').textContent = row.name;
+  $('origin').textContent = pc.name + ' · ' + row.model;
+}
+$('transfer').onclick = () => call('import',{computerId:pc.id,id:choice.id},
+  result => home('已导入「' + result.name + '」'),'正在加密导入…');
+function setProtocol(id) {
+  if (!$('endpoint').value || $('endpoint').value === protocols[protocol]?.[1]) $('endpoint').value = protocols[id][1];
+  protocol = id;
+  for (const b of $('protocol').children) b.setAttribute('aria-pressed',String(b.dataset.id === id));
+  $('example').textContent = '请填完整 HTTPS 地址，例如 ' + protocols[id][1];
+  keyHint();
+}
+function keyHint() {
+  const keep = service.id && $('endpoint').value.trim() === service.endpoint && protocol === service.protocol;
+  $('secret').placeholder = keep ? '留空保留原密钥' : '输入 API Key';
+  $('keyHint').textContent = service.id && !keep ? '更改地址或协议后，请重新填写密钥。' : '密钥仅在本机加密保存。';
+}
+$('endpoint').oninput = keyHint;
+for (const [id,[caption]] of Object.entries(protocols)) {
+  const b = button(caption,() => setProtocol(id));
+  b.dataset.id = id;
+  $('protocol').append(b);
+}
+function edit(row, imported = false) {
+  service = row;
+  show('editor',row.id ? '编辑服务' : '添加 API 模型',imported ? () => pick(pc) : () => home());
+  $('importHint').hidden = !imported;
+  for (const k of ['name','endpoint','model']) $(k).value = row[k] || '';
+  $('secret').value = '';
+  $('remove').hidden = !row.id;
+  protocol = row.protocol || 'chat';
+  setProtocol(protocol);
+}
+$('save').onclick = () => {
+  const payload = {protocol,apiKey:$('secret').value};
+  if (service.id) payload.id = service.id;
+  for (const k of ['name','endpoint','model']) payload[k] = $(k).value.trim();
+  call('save',payload,result => home('已保存「' + result.name + '」'),'正在保存…');
+};
+$('remove').onclick = () => {
+  const back = previous;
+  show('delete','删除服务',() => show('editor','编辑服务',back));
+  $('removeTitle').textContent = '删除「' + service.name + '」？';
+  $('secret').value = '';
+};
+$('cancel').onclick = window.phoneModelBack;
+$('removeNow').onclick = () => call('remove',{id:service.id}, () => home('服务已删除'),'正在删除…');
+function ask(row) {
+  service = row;
+  show('test','试用模型',() => home());
+  $('target').textContent = row.name + ' · ' + row.model;
+  $('address').textContent = row.endpoint;
+  $('answer').hidden = true;
+}
+$('send').onclick = () => {
+  const prompt = $('prompt').value.trim();
+  if (!prompt) { $('prompt').focus(); return; }
+  $('answer').hidden = true;
+  call('ask',{id:service.id,prompt},answer => {
+    $('reply').textContent = answer;
+    $('answer').hidden = false;
+    $('answer').scrollIntoView({block:'nearest'});
+  },'正在等待模型回复…');
+};
+home();
+</script>
+</body>
+</html>

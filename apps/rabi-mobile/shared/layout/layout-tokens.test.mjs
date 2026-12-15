@@ -10,6 +10,7 @@ const mobile = path.resolve(here, '../..');
 const read = relative => fs.readFileSync(path.join(mobile, relative), 'utf8');
 
 const SURFACES = {
+  'shared/resources/web/mobile-models.html': read('shared/resources/web/mobile-models.html'),
   'shared/resources/web/mobile-home.html': read('shared/resources/web/mobile-home.html'),
   'shared/resources/web/mobile-thread.html': read('shared/resources/web/mobile-thread.html'),
   'android/app/src/main/assets/mobile-assistant/screen.css': read('android/app/src/main/assets/mobile-assistant/screen.css'),

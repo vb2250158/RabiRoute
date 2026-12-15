@@ -216,6 +216,8 @@
             </intent-filter>
         </activity>
         <activity android:name=".RabiAppearanceActivity" android:exported="false" />
+        <activity android:name=".models.PhoneModelsActivity" android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
         <activity android:name=".RabiPersonaWebActivity" android:exported="false"
             android:windowSoftInputMode="adjustResize" />
     </application>

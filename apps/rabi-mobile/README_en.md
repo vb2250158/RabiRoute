@@ -2,6 +2,16 @@
 
 # RabiLink Mobile
 
+## Use a text model on your phone
+
+Open **Settings → Model services** and tap **Add API model**. If you already have a service, tap **Add service** first. Select OpenAI compatible, Responses or Anthropic. Enter a name, the full HTTPS endpoint, model ID and API key. Save and tap **Try** to send a single prompt. Provider usage charges may apply.
+
+To import a service, tap **Import from computer** and select an online computer and a service. Android can import an eligible shared text API and its key over a paired encrypted connection when the computer supports mobile export. On iOS or when only settings are available, check the endpoint and enter the API key on your phone. This does not read Codex login files.
+
+Keys are encrypted on the phone. The phone contacts the provider directly, so the computer can be off. Enter the key again after changing the endpoint or protocol. Edits and deletions stay on the phone. They do not sync automatically or change the model for Agent sessions.
+
+## Project structure
+
 This directory is the unified RabiLink mobile project candidate. Android and iOS bundle the same conversation list, settings entry points, chat thread, and question controls from `shared/`. Native hosts own app startup, credentials, local persistence, media, and platform permissions.
 
 Messages from the same sender less than five minutes apart share a portrait and name. A new local day, a different sender or failed delivery starts a new group. Image attachments request a preview when visible. Tap the filename to open originals over 4 MiB. External image links open in the system browser.

@@ -2153,6 +2153,9 @@ class MainActivity : Activity() {
         }
         val entries = listOf(
             RabiMobileUi.actionRow(this, R.drawable.ic_ui_palette, "皮肤与外观", grouped = true) { RabiAppearanceActivity.open(this) },
+            RabiMobileUi.actionRow(this, R.drawable.ic_ui_storage, "模型服务", grouped = true) {
+                startActivity(Intent(this, com.rabi.link.models.PhoneModelsActivity::class.java))
+            },
             RabiMobileUi.actionRow(this, R.drawable.ic_ui_devices, "设备", grouped = true) { openRecordingPage("devices") },
             widgetSettingsRow(),
             RabiMobileUi.actionRow(this, R.drawable.ic_ui_devices, "位置记录", grouped = true) { startActivity(Intent(this, com.rabi.link.location.LocationSettingsActivity::class.java)) },
