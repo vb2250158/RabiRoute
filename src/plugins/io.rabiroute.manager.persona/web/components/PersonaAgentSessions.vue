@@ -194,7 +194,10 @@ function storeOverview() {
 function restoreOverview(roleId: string) {
   const saved = readAgentSessionOverview(personaSource, roleId);
   selection.value = readAgentSessionSelection(personaSource, roleId, saved?.selection);
-  if (saved?.selection && selection.value) writeAgentSessionSelection(personaSource, roleId, selection.value);
+  if (selection.value) {
+    if (saved?.selection) writeAgentSessionSelection(personaSource, roleId, selection.value);
+    opened.add(selection.value.entry.split(SEPARATOR, 1)[0]);
+  }
   if (!saved) return;
   nodes.value = [...saved.nodes];
   for (const page of saved.pages) entries.set(page.key, { ...page, tasks: [...page.tasks], loading: false, error: '', live: false });
@@ -484,7 +487,6 @@ watch(() => [props.roleId, props.active], () => {
     loadedRole = props.roleId;
     nodes.value = [localNode];
     if (!pendingSession) restoreOverview(loadedRole);
-    if (selection.value) opened.add(selection.value.entry.split(SEPARATOR, 1)[0]);
   } else if (currentSessionId.value && !events.value.length) void loadHistory();
   subscription = managerEventSource('/api/events');
   subscription.addEventListener('agent_thread_directory_changed', directoryChanged);

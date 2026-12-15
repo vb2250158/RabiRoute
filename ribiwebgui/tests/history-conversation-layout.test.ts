@@ -89,7 +89,8 @@ function actualLayoutHandlers(hasDetails = () => true) {
     unmount:()=>unmounted.forEach(fn=>fn()),disconnected:()=>disconnected};
 }
 function sfcSetup(name:string,bindings:Record<string,unknown>,expose:string) {
-  bindings={defineExpose(){},onMounted(){},onBeforeUnmount(){},bindChatHistoryScroll:()=>({dispose(){},restorePosition(){}}),...bindings};
+  bindings={defineExpose(){},onMounted(){},onBeforeUnmount(){},useRoute:()=>({query:{}}),
+    bindChatHistoryScroll:()=>({dispose(){},restorePosition(){}}),...bindings};
   const parsed=parse(readFileSync(componentPath(name),'utf8'));assert.deepEqual(parsed.errors,[]);
   const source=ts.createSourceFile('fixture.ts',parsed.descriptor.scriptSetup!.content,ts.ScriptTarget.Latest,true,ts.ScriptKind.TS);
   const body=source.statements.filter(node=>!ts.isImportDeclaration(node)).map(node=>node.getFullText(source)).join('\n');

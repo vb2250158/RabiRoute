@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- io.rabiroute.agent.codex 0.1.73 fixes an asynchronous file inspection incompatibility. If the original executable is missing, discovery continues with the desktop owner. io.rabiroute.manager.persona 0.1.184 fixes type checks for the session count and restored selection.
+
 - RabiLink for Android 0.3.148-dev (151) and iOS 0.1.9 (19) separates API connections from the model library. One service can provide multiple model types. MiniMax supports regional catalogs and trials for text, speech synthesis, images and video tasks. Import a local Codex or DSH login file and reimport at expiry.
 
 - RabiLink for Android 0.3.146-dev (149) and iOS 0.1.8 (18) adds Settings → Model services. Add, edit, remove and try text APIs directly on the phone or import settings manually from a computer. Android can import keys over a supported paired encrypted connection. On iOS, enter the key on the phone.

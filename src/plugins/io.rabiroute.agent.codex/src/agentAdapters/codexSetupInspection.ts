@@ -1,10 +1,16 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 
+async function inspectEntry(file: string) {
+  try { return await fs.lstat(file); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    return undefined;
+  }
+}
+
 async function readFile(file: string) {
-  const stat = await fs.lstat(file).catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== "ENOENT") throw error;
-  });
+  const stat = await inspectEntry(file);
   if (!stat) return "";
   if (!stat.isFile() || stat.size > 1024 * 1024) throw new Error("Invalid Codex setup file");
   return fs.readFile(file, "utf8");
@@ -59,7 +65,7 @@ async function metadataCommand() {
     if (typeof original === "string" && path.isAbsolute(original) &&
         path.relative(root, path.dirname(path.dirname(original))) === "" &&
         /^[a-f0-9]+$/i.test(path.basename(path.dirname(original))) && path.basename(original) === "codex.exe" &&
-        (await fs.lstat(original, { throwIfNoEntry: false }))?.isFile()) return original;
+        (await inspectEntry(original))?.isFile()) return original;
   }
   return (await (await import("./codexDesktopQueue.js")).discoverOwner()).exe;
 }

@@ -40,7 +40,7 @@ export const SESSION_PAGE_SIZE = 30;
 type OverviewSource = {
   sourceId: string; host?: boolean; deviceId?: string; instanceId: string; agentId: string; provider: string;
   computer: string; label: string; state: string; observedAt?: number | null;
-  items?: DirectoryTask[]; hasMore?: boolean; complete?: boolean;
+  items?: DirectoryTask[]; threadCount?: number; hasMore?: boolean; complete?: boolean;
 };
 type DirectoryTask = PersonaAgentTask & { state?: string; rootSession?: boolean; sourceId?: string };
 const directoryPath = '/api/agent/thread-directory';
