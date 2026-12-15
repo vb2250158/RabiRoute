@@ -192,11 +192,13 @@ async function refresh(force = false) {
         const device = devices[index];
         const prior = previous.get(deviceKey(device));
         const recheck = force || prior?.state === "offline";
-        const agentRead = readSnapshot(device, selectedRange, timeZone, signal, recheck).then(reply => {
+        const agentRead = readSnapshot(device, selectedRange, timeZone, signal, recheck, snapshot => {
+          if (!signal.aborted) results.value[index] = { ...results.value[index], snapshot };
+        }).then(reply => {
           if (signal.aborted) return;
           results.value[index] = {
             ...results.value[index], state: reply.state,
-            snapshot: reply.snapshot?.indexedAt ? reply.snapshot : reply.discardPreview ? undefined : prior?.snapshot
+            snapshot: reply.snapshot?.indexedAt ? reply.snapshot : reply.discardPreview ? undefined : results.value[index].snapshot
           };
         });
         const modelRead = readModelUsage(device, selectedRange, timeZone, signal, recheck).then(modelUsage => {

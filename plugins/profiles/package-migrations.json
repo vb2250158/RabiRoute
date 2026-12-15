@@ -46,9 +46,10 @@
       "packageId": "io.rabiroute.manager.agent-usage",
       "fromVersions": [
         "0.1.6",
-        "0.1.7"
+        "0.1.7",
+        "0.1.8"
       ],
-      "toVersion": "0.1.8"
+      "toVersion": "0.1.9"
     },
     {
       "packageId": "io.rabiroute.agent.antigravity",

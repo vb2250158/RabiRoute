@@ -35,12 +35,14 @@ export function createUsageOwner(cacheDirectory, startWorker = (url, options) =>
     if (worker) return worker;
     const owner = startWorker(new URL("./usage-worker.mjs", import.meta.url), { execArgv: [], workerData: { cacheDirectory } });
     owner.on("message", ({ key, snapshot, failed, progress }) => {
-      if (worker !== owner || pending?.key !== key) return;
+      if (worker !== owner) return;
       if (progress) {
+        if (pending?.key !== key && !pending?.previews.has(key)) return;
         const previous = snapshots.get(key);
         if (!previous?.indexedAt || previous.incomplete) store(key, { ...snapshot, incomplete: true });
         return;
       }
+      if (pending?.key !== key) return;
       if (failed) {
         store(key, { ...snapshots.get(key), refreshError: true, checkedAt: new Date().toISOString() });
       } else {
@@ -64,16 +66,26 @@ export function createUsageOwner(cacheDirectory, startWorker = (url, options) =>
   }
 
   function needsRefresh(previous, range, time) {
-    return !previous || (!previous.refreshError && previous.indexedAt !== latestIndexedAt) ||
+    return !previous || (!previous.refreshError && (previous.incomplete || previous.indexedAt !== latestIndexedAt)) ||
       time - Date.parse(previous.checkedAt) >= (previous.refreshError ? 60000 : usageRefreshInterval(range, time));
   }
 
   function read(range, refresh = false) {
     const key = keyForRange(range);
     const previous = snapshots.get(key);
-    if (!stopped && !pending && (refresh || needsRefresh(previous, range, Date.now()))) {
+    const recheck = refresh || needsRefresh(previous, range, Date.now());
+    if (pending && pending.key !== key && recheck) {
+      // The default week may still be scanning when the user selects a month.
+      // Serve an indexed preview without starting another filesystem scan.
+      if (!previous && !pending.previews.has(key) && pending.previews.size < 12) {
+        pending.previews.add(key);
+        worker.postMessage({ key, range, preview: true });
+      }
+      return { ...currentSnapshot(key), state: "collecting" };
+    }
+    if (!stopped && !pending && recheck) {
       try {
-        pending = { key, completion: new EventEmitter().setMaxListeners(0) };
+        pending = { key, previews: new Set(), completion: new EventEmitter().setMaxListeners(0) };
         getWorker().postMessage({ key, range, refresh });
       } catch {
         store(key, { ...previous, refreshError: true, checkedAt: new Date().toISOString() });

@@ -47,9 +47,27 @@ test("abort releases a queued reader, a second range starts after completion, an
   settled(jobs[0]);
   assert.equal((await first).state, "ready");
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(jobs.length, 2);
-  assert.deepEqual(jobs[1].range, anotherRange);
-  assert.equal(jobs[1].refresh, false);
-  settled(jobs[1], true);
+  assert.equal(jobs.length, 3);
+  assert.equal(jobs[1].preview, true);
+  assert.deepEqual(jobs[2].range, anotherRange);
+  assert.equal(jobs[2].refresh, false);
+  settled(jobs[2], true);
   assert.equal((await second).state, "unavailable");
+});
+
+test("a second range previews its own cached days while a scan runs and still obtains final totals", t => {
+  const { owner, worker, jobs, settled } = fixture(t);
+  owner.read(range);
+  owner.read(anotherRange);
+  const indexedAt = new Date().toISOString();
+  worker.emit("message", { key: jobs[1].key, progress: true, snapshot: {
+    indexedAt, checkedAt: indexedAt, rows: [{ input: 7 }], sources: []
+  } });
+  assert.equal(owner.read(anotherRange).rows[0].input, 7);
+  assert.equal(owner.read(range).rows.length, 0);
+  assert.equal(jobs.length, 2);
+  settled(jobs[0]);
+  assert.equal(owner.read(anotherRange).refreshing, true);
+  settled(jobs[2]);
+  assert.equal(owner.read(anotherRange).rows[0].input, 10);
 });

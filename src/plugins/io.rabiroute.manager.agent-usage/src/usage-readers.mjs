@@ -7,7 +7,6 @@ import { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
 import { basename } from "node:path";
 
-const frameMagic = Buffer.from("28b52ffd", "hex");
 const count = value => Number.isSafeInteger(value) && value >= 0 ? value : 0;
 const modelName = value => typeof value === "string" ? value.replace(/[\p{Cc}\p{Cf}]/gu, "").trim().slice(0, 160) : "";
 const moment = value => typeof value === "number" ? value < 1e11 ? value * 1000 : value : Date.parse(value);
@@ -28,21 +27,12 @@ function* zstdFrames(bytes) {
   if (typeof compression.zstdDecompressSync !== "function") throw new Error("ZSTD_UNAVAILABLE");
   let start = 0;
   while (start < bytes.length) {
-    let next = bytes.indexOf(frameMagic, start + frameMagic.length);
-    while (true) {
-      const end = next < 0 ? bytes.length : next;
-      let decoded;
-      try {
-        decoded = compression.zstdDecompressSync(bytes.subarray(start, end));
-      } catch (error) {
-        if (next < 0) throw error;
-        next = bytes.indexOf(frameMagic, next + frameMagic.length);
-        continue;
-      }
-      yield decoded;
-      start = end;
-      break;
-    }
+    // The magic bytes can also occur inside a compressed block. Use the decoder's
+    // consumed byte count, including when a file contains multiple Zstd frames.
+    const { buffer, engine } = compression.zstdDecompressSync(bytes.subarray(start), { info: true });
+    if (!engine.bytesWritten) throw new Error("ZSTD_NO_PROGRESS");
+    start += engine.bytesWritten;
+    yield buffer;
   }
 }
 
@@ -91,7 +81,9 @@ async function* matchingLines(stream, matches) {
 async function* logEvents(file, matches, health, headOnly = false) {
   const stream = /\.(zst|zstd)$/.test(file)
     ? Readable.from(zstdFrames(await readFile(file)))
-    : createReadStream(file, { highWaterMark: 1024 * 1024 });
+    : health.handle
+      ? health.handle.createReadStream({ highWaterMark: 1024 * 1024, start: health.start, end: health.end, autoClose: false })
+      : createReadStream(file, { highWaterMark: 1024 * 1024 });
   if (headOnly) {
     for await (const line of matchingLines(stream, matches)) {
       try { yield JSON.parse(line); }
@@ -116,7 +108,7 @@ async function* logEvents(file, matches, health, headOnly = false) {
     if (failure) throw failure;
   } finally {
     lines.close();
-    stream.destroy();
+    if (!health.handle) stream.destroy();
   }
 }
 
@@ -127,10 +119,7 @@ function codexUsage(keyPrefix, row, usage, model) {
 
 export async function readCodex(file, health) {
   const rows = [];
-  let model = "";
-  let defaultModel = "";
-  let previous;
-  let thread = basename(file).replace(/\.(zst|zstd)$/, "");
+  let { model = "", defaultModel = "", previous, thread = basename(file).replace(/\.(zst|zstd)$/, "") } = health.context ?? {};
   for await (const row of logEvents(file, /"type"\s*:\s*"(session_meta|turn_context|token_count|model_reroute)"/, health, true)) {
     const p = row.payload ?? {};
     if (row.type === "session_meta") {
@@ -167,6 +156,7 @@ export async function readCodex(file, health) {
     if (result) rows.push(result);
     previous = { counters: total };
   }
+  health.context = { model, defaultModel, previous, thread };
   return rows;
 }
 

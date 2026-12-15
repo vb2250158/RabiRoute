@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, realpath, rm, writeFile, appendFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, stat, writeFile, appendFile } from "node:fs/promises";
+import { DatabaseSync } from "node:sqlite";
+import { readLogUpdate } from "./usage-cursor.mjs";
+import { readCodex } from "./usage-readers.mjs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -12,6 +15,105 @@ test("calendar range spans the real local day across daylight saving", () => {
   assert.equal(range.end - range.start, 23 * 3600000);
   assert.equal(parseUsageRange({ from: "2026-02-30", to: "2026-03-03", timeZone: "UTC" }), null);
   assert.equal(parseUsageRange({ from: "2026-01-01", to: "2026-06-30", timeZone: "UTC" }), null);
+});
+
+async function sandbox(t) {
+  const parent = await realpath(tmpdir());
+  const home = await mkdtemp(join(parent, "rabi-usage-replay-"));
+  t.after(async () => {
+    assert.equal(dirname(await realpath(home)), parent);
+    await rm(home, { recursive: true, force: true });
+  });
+  const root = join(home, ".codex", "sessions");
+  await mkdir(root, { recursive: true });
+  return { home, path: join(root, "example.jsonl"), filename: join(home, "usage.sqlite") };
+}
+
+const tokenLine = (input, timestamp = "2026-03-08T08:00:00Z") => JSON.stringify({
+  type: "event_msg", timestamp, payload: { type: "token_count",
+    info: { total_token_usage: { input_tokens: input, output_tokens: 1 } } }
+}) + "\n";
+
+test("a verified append reads only the suffix, a partial or rewritten boundary restarts safely", async t => {
+  const { path } = await sandbox(t);
+  const prefix = '{"type":"turn_context","payload":{"model":"测试"}}\r\n' + tokenLine(20);
+  const offsets = [];
+  const read = async saved => readLogUpdate(path, await stat(path), (file, health) => {
+    offsets.push(health.start);
+    return readCodex(file, health);
+  }, saved);
+  await writeFile(path, prefix);
+  const first = await read();
+  const tail = tokenLine(27);
+  await appendFile(path, tokenLine(20) + tail.slice(0, -4));
+  const partial = await read(first);
+  assert.equal(partial.events.length, 0);
+  assert.equal(partial.invalid, 1);
+  await appendFile(path, tail.slice(-4));
+  const completed = await read(partial);
+  assert.equal(completed.invalid, 0);
+  assert.equal(completed.events[1].input, 7);
+  await writeFile(path, tokenLine(3) + " ".repeat(500) + "\n");
+  assert.equal((await read(completed)).events[0].input, 3);
+  assert.deepEqual(offsets, [0, Buffer.byteLength(prefix), 0, 0]);
+});
+
+test("restart preserves context and day totals, replacement and removal invalidate historical days", async t => {
+  const { home, path, filename } = await sandbox(t);
+  const range = parseUsageRange({ from: "2026-03-08", to: "2026-03-09", timeZone: "America/New_York" });
+  const open = () => createUsageIndex({ home, filename, env: {} });
+  let index = open();
+  try {
+    await writeFile(path, '{"type":"turn_context","payload":{"model":"sample"}}\n' + tokenLine(20));
+    await index.query(range);
+    index.close();
+    const db = new DatabaseSync(filename, { readOnly: true });
+    try {
+      assert.equal(db.prepare("SELECT count(*) AS n FROM usage_days").get().n, 2);
+      assert.equal(db.prepare("SELECT count(*) AS n FROM usage_cursors").get().n, 1);
+    } finally { db.close(); }
+    index = open();
+    await appendFile(path, tokenLine(20) + tokenLine(27, "2026-03-09T04:00:00Z"));
+    const refresh = () => index.query(range, Date.now(), undefined, true);
+    assert.deepEqual((await refresh()).rows.map(r => [r.day, r.input, r.model, r.requests]),
+      [["2026-03-08", 20, "sample", 1], ["2026-03-09", 7, "sample", 1]]);
+    await writeFile(path, tokenLine(9));
+    assert.deepEqual((await refresh()).rows.map(r => r.input), [9]);
+    await rm(path);
+    assert.deepEqual((await refresh()).rows, []);
+  } finally { index.close(); }
+});
+
+test("Zstd magic inside a raw block is data, and subsequent frames still count", async t => {
+  const { path } = await sandbox(t);
+  const body = Buffer.concat([Buffer.from("28b52ffd", "hex"), Buffer.from("\n" + tokenLine(12))]);
+  const header = Buffer.from("28b52ffd2000000000", "hex");
+  header[5] = body.length;
+  header.writeUIntLE(body.length * 8 + 1, 6, 3);
+  await writeFile(path + ".zst", Buffer.concat([header, body, compression.zstdCompressSync(tokenLine(33))]));
+  assert.deepEqual((await readCodex(path + ".zst", { invalid: 0 })).map(r => r.input), [12, 21]);
+});
+
+test("Claude and Buddy update a previous request on append without duplicating it", async t => {
+  const { home } = await sandbox(t);
+  const index = createUsageIndex({ home, env: {} });
+  const range = parseUsageRange({ from: "2026-03-08", to: "2026-03-09", timeZone: "UTC" });
+  try {
+    for (const input of [20, 42]) {
+      const timestamp = input === 20 ? "2026-03-08T23:59:59Z" : "2026-03-09T00:00:01Z";
+      for (const agent of [".claude", ".workbuddy", ".codebuddy"]) {
+        const path = join(home, agent, "projects", "example.jsonl");
+        await mkdir(dirname(path), { recursive: true });
+        await appendFile(path, JSON.stringify({
+          type: "assistant", timestamp, message: { id: "a", usage: { input_tokens: input } },
+          providerData: { conversationRequestId: "a", stepSeq: 1, rawUsage: { prompt_tokens: input } }
+        }) + "\n");
+      }
+      const summary = await index.query(range, Date.now(), undefined, true);
+      assert.equal(summary.rows.length, 3);
+      assert.ok(summary.rows.every(row => row.requests === 1 && row.input === input));
+    }
+  } finally { index.close(); }
 });
 
 test("index deduplicates archived Codex and separates DSH inherited history, cache and actual model", async t => {

@@ -6,7 +6,7 @@ export function usageRefreshInterval(range, now) {
   return range.end > now - RECENT_USAGE_MS ? 60000 : 6 * 3600000;
 }
 
-function dayStart(value, fmt) {
+export function dayStart(value, fmt) {
   const nominal = Date.parse(value + "T00:00:00Z");
   if (!Number.isFinite(nominal) || new Date(nominal).toISOString().slice(0, 10) !== value) return NaN;
   let low = nominal - 2 * DAY_MS;

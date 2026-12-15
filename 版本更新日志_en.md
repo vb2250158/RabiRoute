@@ -9,6 +9,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.240 - 2026-12-15
 
+- Usage statistics (`io.rabiroute.manager.agent-usage` 0.1.9) shows cached totals for the selected dates while checking logs in the background. Codex and DSH reuse daily totals. Plain Codex, Claude Code and Buddy logs resume from verified offsets. Fixed missing usage in some compressed sessions.
 - Agent rule cards show the destination QQ group or friend’s avatar, name and trigger events. Other destinations use channel icons, with distinct icons for replies to the original chat and automatic follow-ups (`io.rabiroute.manager.persona` 0.1.181).
 - Added a [glasses widget troubleshooting guide](docs/rokid-glass-widgets_en.md) covering version checks in Rokid, repeated update prompts and layout acknowledgements.
 - Agent rules in role settings show each Agent’s logo in the list, heading and rule editor (`io.rabiroute.manager.persona` 0.1.180).

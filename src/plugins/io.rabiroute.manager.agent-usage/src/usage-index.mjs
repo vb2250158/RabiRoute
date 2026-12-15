@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { dayFormatter, dayKey, DAY_MS, usageRefreshInterval } from "./usage-range.mjs";
 import { readBuddy, readClaude, readCodex, readDsh, readOpenCode } from "./usage-readers.mjs";
+import { readLogUpdate } from "./usage-cursor.mjs";
+import { createUsageDays } from "./usage-days.mjs";
 
 const ignored = new Set(["artifacts", "attachments", "blobs", "node_modules", ".git", "tool-results"]);
 
@@ -23,18 +25,22 @@ function sources(home, env) {
 }
 
 async function* logFiles(root, match, coverage) {
-  let entries;
-  try {
-    entries = await readdir(root, { withFileTypes: true });
-  } catch (error) {
-    if (error.code !== "ENOENT") coverage.failed++;
-    return;
-  }
-  coverage.present = true;
-  for (const entry of entries) {
-    const path = join(root, entry.name);
-    if (entry.isDirectory() && !ignored.has(entry.name)) yield* logFiles(path, match, coverage);
-    else if (entry.isFile() && match.test(entry.name)) yield path;
+  const pending = [root];
+  while (pending.length) {
+    const dirs = pending.splice(0, 32);
+    const batches = await Promise.allSettled(dirs.map(dir => readdir(dir, { withFileTypes: true })));
+    for (const [i, batch] of batches.entries()) {
+      if (batch.status === "rejected") {
+        if (batch.reason.code !== "ENOENT") coverage.failed++;
+        continue;
+      }
+      coverage.present = true;
+      for (const entry of batch.value) {
+        const path = join(dirs[i], entry.name);
+        if (entry.isDirectory() && !ignored.has(entry.name)) pending.push(path);
+        else if (entry.isFile() && match.test(entry.name)) yield path;
+      }
+    }
   }
 }
 
@@ -42,7 +48,8 @@ export function createUsageIndex({ home = homedir(), env = process.env, filename
   const database = new DatabaseSync(filename, { timeout: 3000 });
   try {
     if (filename !== ":memory:") database.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;");
-    database.exec(`CREATE TABLE IF NOT EXISTS usage (
+    database.exec(`PRAGMA cache_size = -32768;
+  CREATE TABLE IF NOT EXISTS usage (
     path TEXT NOT NULL, agent TEXT NOT NULL, request TEXT NOT NULL, time INTEGER NOT NULL,
     model TEXT NOT NULL, input INTEGER NOT NULL, cached INTEGER NOT NULL,
     output INTEGER NOT NULL, written INTEGER NOT NULL, PRIMARY KEY(path, request)
@@ -51,6 +58,10 @@ export function createUsageIndex({ home = homedir(), env = process.env, filename
   CREATE TABLE IF NOT EXISTS usage_files (
     path TEXT PRIMARY KEY, agent TEXT NOT NULL, signature TEXT NOT NULL, invalid INTEGER NOT NULL, cutoff INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS usage_cursors (
+    path TEXT PRIMARY KEY, signature TEXT NOT NULL, data TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS by_other_usage_time ON usage(time) WHERE agent NOT IN ('Codex', 'DSH');
   CREATE TABLE IF NOT EXISTS usage_scan (
     id INTEGER PRIMARY KEY CHECK(id = 1), scope TEXT NOT NULL, start INTEGER NOT NULL,
     scanned_at INTEGER NOT NULL, statuses TEXT NOT NULL, in_progress INTEGER NOT NULL
@@ -70,22 +81,31 @@ export function createUsageIndex({ home = homedir(), env = process.env, filename
   const savedScan = database.prepare("SELECT start, scanned_at, statuses, in_progress FROM usage_scan WHERE id = 1 AND scope = ?").get(scope);
   const markScanStarted = database.prepare("UPDATE usage_scan SET in_progress = 1 WHERE id = 1");
   const saveScan = database.prepare("INSERT OR REPLACE INTO usage_scan VALUES (1, ?, ?, ?, ?, 0)");
-  const files = new Map(database.prepare("SELECT * FROM usage_files").all().map(file => [file.path, file]));
+  const days = createUsageDays(database);
+  const files = new Map(database.prepare(`SELECT f.*, c.data FROM usage_files f
+    LEFT JOIN usage_cursors c USING(path, signature)`).all().map(({ data, ...file }) =>
+      [file.path, { ...file, cursor: data ? JSON.parse(data) : null }]));
+  const saveCursor = database.prepare("INSERT OR REPLACE INTO usage_cursors VALUES (?, ?, ?)");
+  const removeCursor = database.prepare("DELETE FROM usage_cursors WHERE path = ?");
   const remove = database.prepare("DELETE FROM usage WHERE path = ?");
   const removeFile = database.prepare("DELETE FROM usage_files WHERE path = ?");
   const saveFile = database.prepare("INSERT OR REPLACE INTO usage_files VALUES (?, ?, ?, ?, ?)");
   const insert = database.prepare("INSERT OR REPLACE INTO usage VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
   const select = database.prepare(`SELECT agent, time, MAX(model) AS model, input, cached, output, written
-    FROM usage WHERE time >= ? AND time < ? GROUP BY agent, request`);
+    FROM usage WHERE time >= ? AND time < ? AND agent NOT IN ('Codex', 'DSH') GROUP BY agent, request`);
   const statuses = new Map(savedScan ? JSON.parse(savedScan.statuses) : []);
   let indexedStart = savedScan?.start ?? Infinity;
   let indexedAt = savedScan?.scanned_at ?? 0;
   let interrupted = savedScan?.in_progress === 1;
 
-  function updateFile(path, file, events = []) {
+  function updateFile(path, file, events = [], append = false) {
     database.exec("BEGIN");
     try {
-      remove.run(path);
+      const agent = file?.agent ?? files.get(path)?.agent;
+      if (agent === "Codex" || agent === "DSH") days.invalidate(path, events, append);
+      if (!append) remove.run(path);
+      if (file?.cursor) saveCursor.run(path, file.signature, JSON.stringify(file.cursor));
+      else removeCursor.run(path);
       if (file) {
         for (const row of events) {
           if (row.time < file.cutoff) continue;
@@ -108,10 +128,10 @@ export function createUsageIndex({ home = homedir(), env = process.env, filename
     const coverage = { agent: source.agent, present: false, files: 0, invalid: 0, failed: 0 };
     const seen = new Set();
 
-    async function importFile(path) {
+    async function importFile(path, info) {
       seen.add(path);
       try {
-        const info = await stat(path);
+        info ??= await stat(path);
         coverage.present = true;
         if (!source.database && info.mtimeMs < cutoff && !files.has(path)) return;
         coverage.files++;
@@ -122,10 +142,19 @@ export function createUsageIndex({ home = homedir(), env = process.env, filename
           coverage.invalid += saved.invalid;
           return;
         }
+        // A full log parse already covers its entire history. Keep it when a
+        // later query expands the range. Older indexes still honor their cutoff.
+        const reusable = saved?.cutoff <= cutoff ? saved : undefined;
+        const canResume = path.endsWith(".jsonl") && source.read !== readDsh;
         const health = { invalid: 0 };
-        const events = await source.read(path, health, cutoff);
-        coverage.invalid += health.invalid;
-        updateFile(path, { agent: source.agent, signature, invalid: health.invalid, cutoff }, events);
+        const result = canResume
+          ? await readLogUpdate(path, info, source.read, reusable)
+          : { events: await source.read(path, health, cutoff), invalid: health.invalid };
+        coverage.invalid += result.invalid;
+        updateFile(path, {
+          agent: source.agent, signature, invalid: result.invalid, cursor: result.cursor,
+          cutoff: source.database ? cutoff : result.append ? saved.cutoff : Number.MIN_SAFE_INTEGER
+        }, result.events, result.append);
       } catch (error) {
         if (!source.database || error.code !== "ENOENT") coverage.failed++;
       }
@@ -136,7 +165,20 @@ export function createUsageIndex({ home = homedir(), env = process.env, filename
         await importFile(root);
         continue;
       }
-      for await (const path of logFiles(root, source.match, coverage)) await importFile(path);
+      let batch = [];
+      const flush = async () => {
+        const stats = await Promise.allSettled(batch.map(path => stat(path)));
+        for (const [i, result] of stats.entries()) {
+          if (result.status === "fulfilled") await importFile(batch[i], result.value);
+          else coverage.failed++;
+        }
+        batch = [];
+      };
+      for await (const path of logFiles(root, source.match, coverage)) {
+        batch.push(path);
+        if (batch.length === 64) await flush();
+      }
+      if (batch.length) await flush();
     }
 
     if (!coverage.failed) {
@@ -152,6 +194,10 @@ export function createUsageIndex({ home = homedir(), env = process.env, filename
       const formatter = dayFormatter(range.timeZone);
       const grouped = new Map();
       const observed = new Set();
+      for (const row of days.read(range, formatter)) {
+        grouped.set(JSON.stringify([row.day, row.agent, row.model]), row);
+        observed.add(row.agent);
+      }
       for (const row of select.iterate(range.start, range.end)) {
         const day = dayKey(formatter, row.time);
         const group = JSON.stringify([day, row.agent, row.model]);
@@ -182,23 +228,18 @@ export function createUsageIndex({ home = homedir(), env = process.env, filename
   }
 
   return {
+    preview: range => indexedAt ? summarize(range, indexedAt) : undefined,
     async query(range, now = Date.now(), progress, refresh = false) {
       const scanStart = range.start - DAY_MS;
       if (refresh || interrupted || scanStart < indexedStart || now - indexedAt >= usageRefreshInterval(range, now)) {
         const cutoff = Math.min(indexedStart, scanStart);
-        let lastReport = 0;
-        if (progress && indexedAt && scanStart >= indexedStart) {
-          lastReport = Date.now();
+        if (progress && indexedAt) {
           progress(await summarize(range, indexedAt));
         }
         markScanStarted.run();
         interrupted = true;
         for (const source of catalog) {
           await scan(source, cutoff);
-          if (progress && Date.now() - lastReport > 1500) {
-            lastReport = Date.now();
-            progress(await summarize(range, lastReport));
-          }
         }
         saveScan.run(scope, cutoff, now, JSON.stringify([...statuses]));
         indexedStart = cutoff;

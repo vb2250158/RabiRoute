@@ -33,20 +33,45 @@ export function readDevices(signal: AbortSignal) {
   return read<{ computers: UsageDevice[]; sourceErrors?: unknown[] }>("/api/computers", signal);
 }
 
-export async function readSnapshot(device: UsageDevice, range: DateRange, timeZone: string, signal: AbortSignal, refresh = false) {
+function pause(ms: number, signal: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    signal.throwIfAborted();
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", cancel);
+      resolve();
+    }, ms);
+    function cancel() {
+      clearTimeout(timer);
+      reject(signal.reason);
+    }
+    signal.addEventListener("abort", cancel, { once: true });
+  });
+}
+
+export async function readSnapshot(device: UsageDevice, range: DateRange, timeZone: string, signal: AbortSignal,
+  refresh = false, preview?: (snapshot: UsageSnapshot) => void) {
   const query = new URLSearchParams({ ...range, timeZone });
   const path = peerManagerPath(device.ownerDeviceId || "", `/api/agent-usage/snapshot?${query}`);
   try {
-    const requested = refresh ? `${path}&refresh=1` : path;
-    const snapshot = await read<UsageSnapshot>(`${requested}&wait=1`, signal).catch(error => {
-      if (error instanceof UsageRequestError && error.status === 400) return read<UsageSnapshot>(requested, signal).catch(cause => {
-        if (refresh && cause instanceof UsageRequestError && cause.status === 400) return read<UsageSnapshot>(path, signal);
-        throw cause;
+    // A cold scan may outlive a single HTTP request. Read the worker's latest
+    // snapshot while it runs, without forcing a new scan on each poll.
+    let delay = 250;
+    let shown: string | undefined;
+    for (;;) {
+      const snapshot = await read<UsageSnapshot>(refresh ? `${path}&refresh=1` : path, signal).catch(error => {
+        if (refresh && error instanceof UsageRequestError && error.status === 400) return read<UsageSnapshot>(path, signal);
+        throw error;
       });
-      throw error;
-    });
-    if (!Array.isArray(snapshot.rows) || !Array.isArray(snapshot.sources)) throw new Error("Invalid usage snapshot");
-    return { snapshot, state: snapshot.state } as const;
+      if (!Array.isArray(snapshot.rows) || !Array.isArray(snapshot.sources)) throw new Error("Invalid usage snapshot");
+      if (!snapshot.refreshing && snapshot.state !== "collecting") return { snapshot, state: snapshot.state } as const;
+      if (snapshot.indexedAt && snapshot.indexedAt !== shown) {
+        shown = snapshot.indexedAt;
+        preview?.(snapshot);
+      }
+      if (snapshot.refreshing) refresh = false;
+      await pause(delay, signal);
+      delay = Math.min(delay * 2, 3000);
+    }
   } catch (error) {
     const status = error instanceof UsageRequestError ? error.status : undefined;
     return { snapshot: undefined, state: status === 404 ? "uninstalled" : "unavailable", discardPreview: previewAccessDenied(status) } as const;

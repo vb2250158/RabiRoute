@@ -14,14 +14,19 @@ if (cacheDirectory) {
   }
 }
 index ??= createUsageIndex();
-parentPort.on("message", async ({ key, range, refresh }) => {
+parentPort.on("message", async ({ key, range, refresh, preview }) => {
   try {
+    if (preview) {
+      const snapshot = await index.preview(range);
+      if (snapshot) parentPort.postMessage({ key, snapshot, progress: true });
+      return;
+    }
     const snapshot = await index.query(range, Date.now(), partial => {
       parentPort.postMessage({ key, snapshot: partial, progress: true });
     }, refresh);
     parentPort.postMessage({ key, snapshot });
   } catch {
-    parentPort.postMessage({ key, failed: true });
+    if (!preview) parentPort.postMessage({ key, failed: true });
   }
 });
 parentPort.on("close", () => index.close());
