@@ -250,3 +250,33 @@ test("manual check/update reports an explicit up-to-date result", async () => {
     assert.match(runtime.desktopSummary, /已是最新版本 0\.4\.2/);
   } finally { runtime.stop(); fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+test("Windows Start menu opens the current node without duplicating the owner or enabling startup", { skip: process.platform !== "win32" }, async t => {
+  const f = await ownerFixture(t, { instance: "host-b" });
+  const programs = path.join(f.root, "Start Menu", "Programs");
+  const install = () => __test.installWindowsApplication(f.config, path.join(f.root, "worker.mjs"), programs);
+  const link = await install();
+  assert.equal(path.basename(link), "Rabi 节点端 - host-b.lnk");
+  const before = fs.readFileSync(link);
+  assert.equal(await install(), link);
+  assert.deepEqual(fs.readFileSync(link), before);
+  const vbs = fs.readFileSync(path.join(f.root, "RabiAgent.vbs"), "utf16le");
+  assert.match(vbs, /--open/);
+  assert.doesNotMatch(vbs, /private-fixture-value|nodeCredential/);
+  const open = launch("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", [
+    "$ErrorActionPreference='Stop'",
+    "$link=(New-Object -ComObject WScript.Shell).CreateShortcut($env:TEST_LINK)",
+    "if ($link.TargetPath -notlike '*wscript.exe') { throw 'Unexpected target' }",
+    "$p=Start-Process -FilePath $link.TargetPath -ArgumentList $link.Arguments -WindowStyle Hidden -Wait -PassThru",
+    "if ($p.ExitCode -ne 0) { throw $p.ExitCode }",
+    "for ($i=0;$i -lt 50;$i++) { if ((Get-Process -Id $env:TEST_TRAY).MainWindowHandle -ne 0) {exit 0}; Start-Sleep -Milliseconds 100 }",
+    "throw 'The existing tray did not show the node window.'"
+  ].join("\n")], { env: { ...process.env, TEST_LINK: link, TEST_TRAY: String(f.state.trayPid) } });
+  assert.equal(await open.closed, 0, open.errors());
+  const state = await f.command("status");
+  assert.equal(state.pid, f.state.pid);
+  assert.equal(state.workerPid, f.state.workerPid);
+  assert.equal(state.trayPid, f.state.trayPid);
+  assert.equal(state.startup, false);
+  assert.ok(state.details.includes("托盘 PID：" + state.trayPid));
+});

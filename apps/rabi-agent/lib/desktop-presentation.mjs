@@ -59,6 +59,7 @@ export function createDesktopPresentation({ currentEntry, snapshot, command, onF
   start();
   return {
     publish,
+    show() { if (child?.stdin.writable) child.stdin.write('{"type":"show"}\n'); },
     get pid() { return child?.pid; },
     async close() {
       closing = true; clearTimeout(retry);

@@ -34,7 +34,7 @@ export function createPosixTerminalHost({ spawnTerminal, publish, descendants = 
     if (input.action === "open") {
       if (terminal || !["zsh", "bash", "sh"].includes(input.shell) || typeof input.cwd !== "string" || !path.isAbsolute(input.cwd)) throw new Error("An explicit POSIX shell and absolute working directory are required.");
       const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(RABI_|RABIROUTE_|CODEX_)/i.test(key)));
-      terminal = spawnTerminal(`/bin/${input.shell}`, ["-l"], { name: "xterm-256color", cols: 100, rows: 30, cwd: input.cwd, env });
+      terminal = spawnTerminal(`/bin/${input.shell}`, input.args ?? ["-l"], { name: "xterm-256color", cols: 100, rows: 30, cwd: input.cwd, env });
       terminal.onData(data => {
         if (closing) return;
         // Keep JSON transport lines below the connector's bounded framing budget.
@@ -71,7 +71,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const pty = await import("node-pty");
     const input = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
     const host = createPosixTerminalHost({ spawnTerminal: pty.spawn, publish, onClosed: () => { input.close(); process.stdout.end(); } });
-    input.on("line", line => { try { if (line.length > 65536) throw new Error("Terminal input frame is too large."); host.handle(JSON.parse(line)); } catch (error) { publish({ type: "error", message: error.message }); host.close(); } });
+    input.on("line", line => { try { if (line.length > 131072) throw new Error("Terminal input frame is too large."); host.handle(JSON.parse(line)); } catch (error) { publish({ type: "error", message: error.message }); host.close(); } });
     input.on("close", host.close);
     process.on("SIGTERM", host.close); process.on("SIGINT", host.close);
   } catch {

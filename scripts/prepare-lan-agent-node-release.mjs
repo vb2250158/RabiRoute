@@ -67,6 +67,19 @@ const asset = file => path.join(staging, ...file.path.split("/"));
 const reusable = existing ? [] : (await fs.readdir(releases, { withFileTypes: true }))
   .filter(item => item.isDirectory() && item.name.startsWith(manifest.version + "-") && item.name !== path.basename(staging))
   .map(item => path.join(releases, item.name)).reverse().slice(0, 4);
+// The installed version usually already contains the large runtime assets.
+// Read only a direct release child and verify every byte against the new signature.
+if (!existing) {
+  const current = await fs.readFile(path.join(path.dirname(configPath), "current-release.json"), "utf8")
+    .then(source => JSON.parse(source)).catch(() => null);
+  if (typeof current?.entrypoint === "string") {
+    const directory = path.dirname(current.entrypoint);
+    if (path.dirname(directory) === releases && path.basename(current.entrypoint) === "rabi-agent.mjs" &&
+      !reusable.includes(directory) && await fs.realpath(directory).catch(() => null) === directory) {
+      reusable.unshift(directory);
+    }
+  }
+}
 async function existingBytes(file) {
   for (const directory of reusable) {
     const filename = path.join(directory, ...file.path.split("/"));

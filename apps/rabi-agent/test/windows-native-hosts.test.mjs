@@ -46,7 +46,8 @@ test("native Windows hosts carry product names and icons; failed builds preserve
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "rabi-native-hosts-"));
   try {
     const trackingSpec = JSON.parse(fs.readFileSync(path.join(packageRoot, "desktop/tracking/asset-spec.json"), "utf8"));
-    const inputs = new Set(["package.json", "desktop/tray.ps1", "desktop/computer.ps1", "desktop/computer-native.cs", "desktop/rabi-agent.ico", "terminal/host.ps1", ...trackingSpec.inputs]);
+    const gamepad = JSON.parse(fs.readFileSync(path.join(packageRoot, "desktop/gamepad/asset-spec.json"), "utf8"));
+    const inputs = new Set(["desktop/gamepad/asset-spec.json", "desktop/gamepad/" + gamepad.notice, "package.json", "desktop/tray.ps1", "desktop/computer.ps1", "desktop/computer-native.cs", "desktop/rabi-agent.ico", "terminal/host.ps1", ...trackingSpec.inputs]);
     for (const relative of inputs) {
       fs.mkdirSync(path.dirname(path.join(root, relative)), { recursive: true });
       fs.copyFileSync(path.join(packageRoot, relative), path.join(root, relative));

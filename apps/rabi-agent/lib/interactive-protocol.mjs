@@ -20,7 +20,10 @@ const branch = (action, required, properties = {}) => ({ type: "object", require
     id: { ...text, description: "Agent session ID, paired with agentType." }
   } : {}) }, additionalProperties: true });
 export const terminalRequestSchema = { anyOf: [branch("list", []),
-  branch("open", ["terminalId", "shell"], { terminalId: terminalIdSchema, shell: text, cwd: { description: "A falsey value uses the remote default; otherwise the executor requires an existing absolute directory." } }),
+  branch("open", ["terminalId", "shell"], { terminalId: terminalIdSchema, shell: text,
+    command: { ...text, description: "Node 0.4.55+: run this shell command without an interactive prompt. Omit command and mode for an interactive terminal." },
+    mode: { enum: ["background", "resident", "detached"], description: "With command: default background ends with the command. Resident keeps the managed service until exit or close. Detached returns a launch PID only and survives node exit. Use a fresh terminalId for each distinct launch." },
+    cwd: { description: "A falsey value uses the remote default; otherwise the executor requires an existing absolute directory." } }),
   ...["get", "close"].map(action => branch(action, ["terminalId"], { terminalId: terminalIdSchema })),
   branch("input", ["terminalId", "sequence", "data"], { terminalId: terminalIdSchema, sequence: { ...integer, minimum: 1 }, data: text }),
   branch("resize", ["terminalId", "cols", "rows"], { terminalId: terminalIdSchema,

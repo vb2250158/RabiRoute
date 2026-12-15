@@ -8,7 +8,11 @@
 
 ## Windows process identities and runtime bundle
 
-The formal Windows entry uses `RabiAgent.Runtime.exe` for the main program and connector. The tray, terminal host and computer helper use `RabiAgent.Tray.exe`, `RabiAgent.Terminal.exe` and `RabiAgent.Computer.exe`, each with the Rabi icon and a purpose-specific product name. One main program still owns these processes; independently launched Codex/DSH applications retain their own lifecycles.
+From 0.4.55, use the existing invitation prompt or downloaded installer. A standard installation adds **Rabi 节点端** to the current user's Start menu, with the host identifier for separate instances. Open it again to see the existing node's status and logs. Login startup remains a separate tray setting. Updated nodes create the shortcut the next time the main program starts.
+
+Enrollment, launch and reconnect use the launching user's privileges without requesting elevation. Standard enrollment uses the computer's existing Node.js, so Task Manager can show both the main program and the connector as `node.exe`. The status window lists the process IDs for the main program, connector, tray and terminal host.
+
+The standalone Windows bundle uses `RabiAgent.Runtime.exe` for the main program and connector. The tray, terminal host and computer helper use `RabiAgent.Tray.exe`, `RabiAgent.Terminal.exe` and `RabiAgent.Computer.exe`, each with the Rabi icon and a purpose-specific product name. One main program still owns these processes; independently launched Codex/DSH applications retain their own lifecycles.
 
 The explicit Windows bundle contains the selected Node version/architecture and npm. Developers run the full build first, then:
 
@@ -62,6 +66,24 @@ Native Mac terminals and Desktop IPC still require online-device acceptance. `40
 
 ## Remote terminals (0.2.2, experimental)
 
+### Running commands from an Agent (0.4.55)
+
+Check that the node runs 0.4.55 or later. Older nodes ignore these fields and open an interactive terminal. Call `manager.lan-agent.terminals.execute` with the target in `path.instanceId` and the following example in `body`. Generate a new UUID per task. Optionally set `cwd` to an existing absolute directory.
+
+```json
+{"action":"open","terminalId":"7ac5a2a2-4d8b-4dda-b12c-89b062411971","shell":"powershell","command":"Get-ChildItem -File | Measure-Object"}
+```
+
+| mode | Use | Lifetime |
+| --- | --- | --- |
+| `background` (default) | Hidden batch jobs and builds | Ends with the command. Windows closes remaining descendants in the job. |
+| `resident` | Development servers | Windows retains descendants in the job after its launcher exits. Close by ID or stop the node. |
+| `detached` | Applications that outlive the node | The launch channel reports `exited`, a launcher PID and a null exit code. Verify and stop the application using its own controls. |
+
+Omit both fields for an interactive shell. Use `get` and `close` for managed tasks and `manager.lan-agent.terminals.read` for output and exit status. After a timeout query the original ID. Use a new ID for a different command or mode. Detached launches provide no output and only confirm launcher creation. Detached PowerShell commands accept up to 2900 UTF-16 code units. Use a script file for longer commands. On macOS and Linux run resident services in the foreground.
+
+### Interactive terminals
+
 In the host WebGUI, expand an online computer under **Connectivity Settings → Node management** and choose **Remote terminal**. Windows supports **CMD** and **PowerShell** by default, without another feature switch.
 
 1. Choose a shell, optionally enter an existing absolute directory on the remote computer, and create a terminal.
@@ -69,7 +91,7 @@ In the host WebGUI, expand an online computer under **Connectivity Settings → 
 3. Query terminals to read actual remote sessions and process state. Closing the window retains sessions; reopen it to attach to an existing terminal.
 4. Exit a terminal with its stop button to end that shell and its descendants. Remote main-program exit or connector shutdown ends all terminals. A temporary Manager disconnect or Host generation switch retains terminals, IDs and input receipts in the original connector process. Reconnection authenticates a new channel; after the old viewer stream ends, query the original ID. Commands are never automatically rerun. Output produced while disconnected has no SDK replay cache and may be missing. After a Host switch, query the same terminalId and use the cursor returned by the new Manager; never replay input. Read any business output already redirected to a file through its original file path.
 
-Shells run as the connector's Windows user over the existing authenticated connection, without another management password or per-feature grant. One main program owns the connector, which owns native terminal hosts. Each host uses a Windows Job Object for the shell and its children. ConPTY provides terminal semantics; the browser uses xterm.js. The required OS interface is available on Windows 10 version 1809 and later.
+Shells run as the connector's Windows user over the existing authenticated connection, without another management password or per-feature grant. One main program owns the connector, which starts one shared terminal host on demand. Each shell keeps its own ConPTY and Windows Job Object. Closing a session ends only that shell and its descendants. The host exits with the last session. A host crash ends all terminal sessions on that node. Opening another session starts a new host. ConPTY provides terminal semantics; the browser uses xterm.js. The required OS interface is available on Windows 10 version 1809 and later.
 
 There is no fixed count gate for active terminals or observers. The 64-record hot window is a compaction target for exited sessions. When compaction is needed, confirmed exited records are archived without loss under `terminal-history/` beside the connector configuration. The original ID remains queryable; opening it again returns the previous terminal state without launching a shell. Active, closing and uncertain sessions are retained. Archive failures retain the original record and a diagnostic without blocking independent new/query/close operations. Archived records are not automatically deleted, so disk usage is not capped by the hot-record limit. Manager output replay remains temporary: completed streams without viewers may be evicted, and reopened exited terminals report missing output as a gap rather than complete empty history. Replay retains only the latest 256 KiB in memory; browser scrollback is limited to 2000 lines. Commands and output are not written to logs. After lost responses, query the existing session and input sequence instead of recreating it or replaying input. Exit active terminals before restarting or updating the connector.
 

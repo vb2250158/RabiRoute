@@ -48,7 +48,7 @@ public sealed class RabiAgentPresentation : ApplicationContext {
         var menu = new ContextMenuStrip();
         state.Enabled = false;
         menu.Items.Add(state);
-        menu.Items.Add("状态与日志", null, (s, e) => { window.Show(); window.Activate(); });
+        menu.Items.Add("状态与日志", null, (s, e) => ShowDetails());
         menu.Items.Add(new ToolStripSeparator());
         foreach (var item in new[] { start, pause, restart, reconnect, checkUpdate, manager, startup, exit }) menu.Items.Add(item);
         start.Click += (s,e) => Send("start");
@@ -61,11 +61,20 @@ public sealed class RabiAgentPresentation : ApplicationContext {
         exit.Click += (s,e) => Send("exit");
         tray.Icon = trayIcon; tray.Text = "Rabi 节点端 · 正在启动";
         tray.ContextMenuStrip = menu; tray.Visible = true;
-        tray.DoubleClick += (s,e) => { window.Show(); window.Activate(); };
+        tray.DoubleClick += (s,e) => ShowDetails();
         // Create the dispatch handle before the reader can publish a snapshot.
         var handle = window.Handle;
         var reader = new Thread(ReadOwner); reader.IsBackground = true; reader.Start();
         Emit(new { type = "ready" });
+    }
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern bool ShowWindow(IntPtr handle, int command);
+    void ShowDetails() {
+        window.Show();
+        // A hidden Windows launch can override the first ShowWindow call.
+        // Explicitly restore on a user action, never on a background snapshot.
+        ShowWindow(window.Handle, 9); // SW_RESTORE
+        window.Activate();
     }
     void Emit(object value) { lock(json) { Console.WriteLine(json.Serialize(value)); Console.Out.Flush(); } }
     void Send(string action, bool enabled = false) { Emit(new { type = "command", action, enabled }); }
@@ -76,7 +85,12 @@ public sealed class RabiAgentPresentation : ApplicationContext {
                 if (line.Length > 65536) break;
                 Dictionary<string,object> data;
                 lock(json) { data = json.Deserialize<Dictionary<string,object>>(line); }
-                if (data == null || !data.ContainsKey("type") || Convert.ToString(data["type"]) != "snapshot") continue;
+                if (data == null || !data.ContainsKey("type")) continue;
+                if (Convert.ToString(data["type"]) == "show") {
+                    window.BeginInvoke(new Action(ShowDetails));
+                    continue;
+                }
+                if (Convert.ToString(data["type"]) != "snapshot") continue;
                 window.BeginInvoke(new Action(() => Render(data)));
             }
         } catch { /* Pipe closure ends presentation; no fallback owner. */ }

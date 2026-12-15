@@ -92,7 +92,7 @@ public static class RabiMaintenanceConsole {
     [DllImport("kernel32", CharSet=CharSet.Unicode)] static extern IntPtr CreateFile(string file, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
     [DllImport("kernel32")] static extern bool CloseHandle(IntPtr handle);
     [DllImport("kernel32")] static extern bool GetConsoleScreenBufferInfo(IntPtr handle, out BufferInfo info);
-    [DllImport("kernel32", CharSet=CharSet.Unicode)] static extern bool ReadConsoleOutputCharacter(IntPtr handle, StringBuilder content, uint length, Coord start, out uint read);
+    [DllImport("kernel32", CharSet=CharSet.Unicode)] static extern bool ReadConsoleOutputCharacter(IntPtr handle, [Out] char[] content, uint length, Coord start, out uint read);
     public static bool AtPrompt(uint pid, string shell) {
         FreeConsole();
         if (!AttachConsole(pid)) return false;
@@ -100,11 +100,24 @@ public static class RabiMaintenanceConsole {
         try {
             handle = CreateFile("CONOUT$", 0x80000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
             BufferInfo info;
-            if (handle == new IntPtr(-1) || !GetConsoleScreenBufferInfo(handle, out info) || info.Cursor.X < 2) return false;
-            var text = new StringBuilder(info.Cursor.X + 1);
-            uint read;
-            if (!ReadConsoleOutputCharacter(handle, text, (uint)info.Cursor.X, new Coord { Y = info.Cursor.Y }, out read)) return false;
-            return Regex.IsMatch(text.ToString().TrimEnd(), shell == "cmd" ? @"^[a-z]:[^<>]+>$" : @"^PS [^<>]+>$", RegexOptions.IgnoreCase);
+            if (handle == new IntPtr(-1) || !GetConsoleScreenBufferInfo(handle, out info) || info.Size.X <= 0) return false;
+            // ConPTY wraps the default workspace across rows. Only join full
+            // preceding rows, and require the complete prompt at the cursor.
+            string prompt = "";
+            for (int y = info.Cursor.Y; y >= 0 && prompt.Length < 32768; y--) {
+                int width = y == info.Cursor.Y ? info.Cursor.X : info.Size.X;
+                if (width == 0) continue;
+                // ReadConsoleOutputCharacter returns a count, not a null-terminated string.
+                var line = new char[width];
+                uint read;
+                if (!ReadConsoleOutputCharacter(handle, line, (uint)width, new Coord { Y = (short)y }, out read) || read != width) return false;
+                if (y != info.Cursor.Y && Char.IsWhiteSpace(line[width - 1])) return false;
+                prompt = new string(line) + prompt;
+                string value = prompt.TrimEnd();
+                if (!value.EndsWith(">") || value.Substring(0, value.Length - 1).IndexOfAny(new char[] {'<','>'}) >= 0) return false;
+                if (Regex.IsMatch(value, shell == "cmd" ? @"^[a-z]:\\[^<>]*>$" : @"^PS [a-z]:\\[^<>]*>$", RegexOptions.IgnoreCase)) return true;
+            }
+            return false;
         } finally {
             if (handle != new IntPtr(-1)) CloseHandle(handle);
             FreeConsole();
@@ -130,19 +143,21 @@ async function idleTerminals(api, route, sessions, promptChecks, markProbe) {
         "if ([RabiMaintenanceConsole]::AtPrompt(" + session.pid + ",'" + session.shell + "')) { Write-Output " + session.pid + " }");
       const source = "$ErrorActionPreference='Stop'; Add-Type -TypeDefinition @'\r\n" + consolePromptReader +
         "\r\n'@\r\n" + readChecks.join("\r\n");
-      const encoded = Buffer.from(source, "utf16le").toString("base64");
+      // Keep the interactive line below the Windows console input limit.
+      const encoded = Buffer.from(source, "utf8").toString("base64");
       script += "$ps=Join-Path $env:SystemRoot 'System32\\WindowsPowerShell\\v1.0\\powershell.exe'; " +
-        "$rendered=@(& $ps -NoProfile -NonInteractive -EncodedCommand '" + encoded + "'); " +
+        "$src=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + encoded + "')); " +
+        "$rendered=@(& $ps -NoProfile -NonInteractive -EncodedCommand ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($src)))); " +
         "$confirmed+=@($idle|Where-Object { $rendered -contains [string]$_ }); ";
     }
-    script += "Write-Output ('" + marker.slice(0, 9) + "'+'" + marker.slice(9) + ":'+($confirmed -join ','));";
+    script += "Write-Output ('" + marker.slice(0, 9) + "'+'" + marker.slice(9) + ":'+($confirmed -join ',')+':END');";
     await api(route, { action: "input", terminalId, sequence: 1, data: script + "\r" });
     let after = 0, output = "";
     for (let attempt = 0; attempt < 8; attempt++) {
       const replay = await api(route + "/" + terminalId + "?after=" + after + "&waitMs=2000");
       after = replay.nextOutputSequence;
       output += (replay.outputEvents ?? []).map(event => event.data ?? "").join("");
-      const match = cleanOutput(output).match(new RegExp(marker + ":([0-9,]*)"));
+      const match = cleanOutput(output).match(new RegExp(marker + ":([0-9,]*):END"));
       if (match) return new Set(match[1].split(",").filter(Boolean).map(Number));
       await delay(250);
     }

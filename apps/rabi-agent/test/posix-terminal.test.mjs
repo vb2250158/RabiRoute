@@ -54,3 +54,16 @@ test("native POSIX terminal runs a selected shell and preserves input receipts",
   assert.equal((await service.execute({ action: "input", terminalId, sequence: 1, data })).nextInputSequence, 2);
   assert.equal((await service.execute({ action: "close", terminalId })).state, "exited");
 });
+
+test("POSIX commands pass their shell arguments directly and return an exit receipt", () => {
+  const events = [];
+  let exit;
+  const host = createPosixTerminalHost({ spawnTerminal: (shell, args) => {
+    assert.equal(shell, "/bin/sh");
+    assert.deepEqual(args, ["-c", "echo ok"]);
+    return { pid: 123, onData() {}, onExit(callback) { exit = callback; } };
+  }, publish: event => events.push(event), descendants: () => [], kill: () => {} });
+  host.handle({ action: "open", shell: "sh", args: ["-c", "echo ok"], cwd: os.tmpdir() });
+  exit({ exitCode: 0 });
+  assert.deepEqual(events.map(e => e.type), ["ready", "exit"]);
+});

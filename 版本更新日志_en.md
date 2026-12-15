@@ -7,6 +7,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 # Version update
 
 
+## 0.15.241 - 2026-12-15
+
+- Windows nodes (`rabi-agent` 0.4.55) now open from the Start menu. Opening a running node shows its status. CMD and PowerShell sessions share one terminal host per node, which exits with the last shell. The enrollment prompt stays the same. Commands default to background execution. Agents can also request managed resident or detached launches. The updater reuses verified local files and recognizes idle prompts that wrap across lines.
+
 ## 0.15.240 - 2026-12-15
 
 - Drag desktop widgets across displays. Each remembers its nearest anchor and offset. Configure session clicks independently for Agent activity and completion notifications.

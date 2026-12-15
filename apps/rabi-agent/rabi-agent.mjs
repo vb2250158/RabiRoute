@@ -317,6 +317,54 @@ function launcherPath(configPath) {
 }
 
 // Serialized into the stable launcher: no imports from a replaceable release.
+// Serialized with the launcher. Use the same hidden, current-user entry as
+// login, with an explicit foreground request only for the Start menu.
+function installWindowsApplication(configPath, entrypoint, programs, executable = process.execPath) {
+  const root = path.dirname(configPath);
+  const id = nodeInstanceGuid(configPath);
+  const name = "Rabi 节点端" + (id ? " - " + id : "");
+  const link = path.join(programs, name + ".lnk");
+  const script = path.join(root, "RabiAgent.vbs");
+  const icon = path.join(root, "rabi-agent.ico");
+  const sourceIcon = path.join(path.dirname(entrypoint), "desktop", "rabi-agent.ico");
+  const startup = startupFiles("win32", executable, launcherPath(configPath), configPath,
+    { home: root, foreground: true }).files[0];
+  const content = Buffer.from("\uFEFF" + startup.content, "utf16le");
+  const update = (target, data) => {
+    if (fs.existsSync(target) && fs.readFileSync(target).equals(data)) return;
+    const temporary = target + "." + process.pid + ".tmp";
+    fs.writeFileSync(temporary, data, { flag: "wx", mode: 0o600 });
+    fs.renameSync(temporary, target);
+  };
+  update(icon, fs.readFileSync(sourceIcon));
+  update(script, content);
+  // Never replace an existing user shortcut. Its target is version independent.
+  if (fs.existsSync(link)) return Promise.resolve(link);
+  fs.mkdirSync(programs, { recursive: true });
+  const system = path.join(process.env.SystemRoot, "System32");
+  const command = [
+    "$ErrorActionPreference='Stop'",
+    "$shell=New-Object -ComObject WScript.Shell",
+    "$shortcut=$shell.CreateShortcut($env:RABI_LINK_FILE)",
+    "$shortcut.TargetPath=$env:RABI_LINK_WSCRIPT",
+    "$shortcut.Arguments='//B //NoLogo '+[char]34+$env:RABI_LINK_SCRIPT+[char]34",
+    "$shortcut.IconLocation=$env:RABI_LINK_ICON+',0'",
+    "$shortcut.Save()"
+  ].join("\n");
+  return new Promise((resolve, reject) => {
+    const child = spawn(path.join(system, "WindowsPowerShell/v1.0/powershell.exe"),
+      ["-NoProfile", "-NonInteractive", "-Command", command], {
+        windowsHide: true, stdio: "ignore", timeout: 15000,
+        env: { SystemRoot: process.env.SystemRoot, USERPROFILE: process.env.USERPROFILE,
+          APPDATA: process.env.APPDATA, LOCALAPPDATA: process.env.LOCALAPPDATA, TEMP: process.env.TEMP,
+          RABI_LINK_FILE: link, RABI_LINK_ICON: icon, RABI_LINK_SCRIPT: script,
+          RABI_LINK_WSCRIPT: path.join(system, "wscript.exe") }
+      });
+    child.once("error", reject);
+    child.once("close", code => code === 0 && fs.existsSync(link) ? resolve(link) : reject(new Error("Start menu shortcut unavailable.")));
+  });
+}
+
 async function stableLauncher(defaultConfigPath, policy, nativeSpec) {
   const args = process.argv.slice(2);
   const index = args.indexOf("--config");
@@ -326,7 +374,8 @@ async function stableLauncher(defaultConfigPath, policy, nativeSpec) {
     const value = JSON.parse(fs.readFileSync(configPath, "utf8")).timeoutOverridesCache?.[key];
     return Number.isSafeInteger(value) && value > 0 && value <= 2147483647 ? value : fallback;
   };
-  const forwarded = args.filter((value, i) => value !== "--bootstrap" && i !== index && (index < 0 || i !== index + 1));
+  const foreground = process.platform === "win32" && args.includes("--open");
+  const forwarded = args.filter((value, i) => (!foreground || value !== "--open") && value !== "--bootstrap" && i !== index && (index < 0 || i !== index + 1));
   const currentPath = path.join(path.dirname(configPath), "current-release.json");
   const configHash = createHash("sha256").update(process.platform === "win32" ? configPath.toLowerCase() : configPath).digest("hex");
   const diagnosticPath = path.join(path.dirname(configPath), `launcher-control-${configHash}.json`);
@@ -360,8 +409,8 @@ async function stableLauncher(defaultConfigPath, policy, nativeSpec) {
   const commandIndex = forwarded.indexOf("--command");
   const requestedCommand = commandIndex >= 0 ? forwarded[commandIndex + 1] : undefined;
   if (commandIndex >= 0 && !requestedCommand) throw new Error("Launcher command is required.");
-  if (requestedCommand && !["status", "start", "pause", "restart", "reconnect", "check-update", "enable-startup", "disable-startup"].includes(requestedCommand)) throw new Error("Unsupported launcher command.");
-  if (forwarded.includes("--stop") || requestedCommand) {
+  if (requestedCommand && !["status", "show", "start", "pause", "restart", "reconnect", "check-update", "enable-startup", "disable-startup"].includes(requestedCommand)) throw new Error("Unsupported launcher command.");
+  async function contactOwner(requestedCommand) {
     let diagnostic;
     if (leaseRuntime) {
       let probe;
@@ -416,6 +465,7 @@ async function stableLauncher(defaultConfigPath, policy, nativeSpec) {
     });
     return;
   }
+  if (forwarded.includes("--stop") || requestedCommand) return contactOwner(requestedCommand);
   if (leaseRuntime) ownerLease = leaseRuntime.acquire(configPath, "launcher");
   const token = randomBytes(32).toString("hex");
   const children = new Set(); const sockets = new Set(); const stopWaiters = new Set();
@@ -441,7 +491,8 @@ async function stableLauncher(defaultConfigPath, policy, nativeSpec) {
     summary: publicState.summary, running: Boolean(worker), busy: transitioning || Boolean(candidate) || publicState.busy,
     nodeLabel: [publicState.managerName || (publicState.managerOrigin && new URL(publicState.managerOrigin).host), instanceLabel].filter(Boolean).join(" · "),
     startup: startupEnabled(), canOpenManager: Boolean(publicState.managerOrigin),
-    details: [`状态：${publicState.summary}`, `主程序 PID：${process.pid}`, `连接器 PID：${worker?.pid || "—"}`,
+    details: [`状态：${publicState.summary}`, `主程序 PID：${process.pid}`, `连接器 PID：${worker?.pid || "—"}`, `托盘 PID：${presentation?.pid || "—"}`,
+      `终端宿主 PID：${publicState.terminalHostPid || "—"}`,
       `版本：${publicState.version || "待确认"}`, `主机：${publicState.managerOrigin || "待连接"}`,
       `Agent：${publicState.agents || "待确认"}`, `任务：${publicState.task || "暂无"}`, "", "最近状态记录（最多 120 条）：", ...recentEvents].join("\n")
   });
@@ -464,7 +515,7 @@ async function stableLauncher(defaultConfigPath, policy, nativeSpec) {
           if (released) socket.end("stopped\n");
           else { stopWaiters.add(socket); stop(); }
           return;
-        } else if (nonce && /^command (status|start|pause|restart|reconnect|check-update|enable-startup|disable-startup) [a-f0-9]{64}$/.test(line)) {
+        } else if (nonce && /^command (status|show|start|pause|restart|reconnect|check-update|enable-startup|disable-startup) [a-f0-9]{64}$/.test(line)) {
           const [, action, signature] = line.split(" ");
           if (signature !== proof(token, action, nonce)) { socket.destroy(); return; }
           nonce = undefined;
@@ -573,6 +624,7 @@ async function stableLauncher(defaultConfigPath, policy, nativeSpec) {
         pending.socket.end(JSON.stringify({ ...message.result, requestId: message.requestId }) + "\n");
       } else if (message?.type === "desktopSnapshot") {
         for (const key of ["summary", "version", "agents", "task", "managerName"]) if (typeof message[key] === "string") publicState[key] = message[key].slice(0, 2048);
+        publicState.terminalHostPid = Number.isSafeInteger(message.terminalHostPid) ? message.terminalHostPid : undefined;
         publicState.busy = message.busy === true;
         publicState.canReconnect = typeof message.canReconnect === "boolean" ? message.canReconnect : undefined;
         try {
@@ -611,6 +663,7 @@ async function stableLauncher(defaultConfigPath, policy, nativeSpec) {
       if (stopping) { if (!children.size) finishStop(); return; }
       if (child !== worker) return;
       worker = null;
+      publicState.terminalHostPid = undefined;
       publicState.busy = false;
       publicState.canReconnect = undefined;
       if (paused || transitioning) { publish("连接器已停止"); return; }
@@ -645,6 +698,10 @@ async function stableLauncher(defaultConfigPath, policy, nativeSpec) {
   };
   const desktopCommand = async (action, enabled) => {
     if (stopping) return;
+    if (action === "show") {
+      if (!presentation?.pid) throw new Error("Node tray unavailable.");
+      presentation.show(); return;
+    }
     if (action === "exit") { stop(); return; }
     if (action === "open-manager") {
       if (!publicState.managerOrigin) return;
@@ -708,6 +765,7 @@ async function stableLauncher(defaultConfigPath, policy, nativeSpec) {
   } catch (error) {
     process.removeListener("SIGINT", stop); process.removeListener("SIGTERM", stop);
     ownerLease?.release(); ownerLease = undefined;
+    if (foreground && error.code === "EADDRINUSE") return contactOwner("show");
     if (error.code === "EADDRINUSE") throw new Error("Rabi Agent launcher ownership is busy; no worker started.");
     throw error;
   }
@@ -727,7 +785,19 @@ async function stableLauncher(defaultConfigPath, policy, nativeSpec) {
     enabled: process.platform === "win32" && policy.desktop !== false,
     onFailure: (summary, fatal) => { publish(summary); if (fatal) { process.exitCode = 1; stop(); } }
   });
+  if (foreground) presentation.show();
   startWorker();
+  if (presentation.pid && process.platform === "win32" && process.env.LOCALAPPDATA && process.env.APPDATA) {
+    const root = path.join(process.env.LOCALAPPDATA, "RabiAgent");
+    const id = nodeInstanceGuid(configPath);
+    const expected = path.join(root, ...(id ? ["instances", id] : []), "config.json");
+    if (expected.toLowerCase() === configPath.toLowerCase()) {
+      try {
+        await installWindowsApplication(configPath, currentEntry(),
+          path.join(process.env.APPDATA, "Microsoft/Windows/Start Menu/Programs"));
+      } catch { publish("开始菜单快捷方式创建失败，可继续使用托盘。"); }
+    }
+  }
 }
 
 function writeLauncher(configPath, policy = { baseDelayMs: 1000, maxDelayMs: 30000, maxRestarts: 5, stableMs: 60000 }) {
@@ -747,7 +817,7 @@ function writeLauncher(configPath, policy = { baseDelayMs: 1000, maxDelayMs: 300
   const hookShim = `import fs from "node:fs";\nimport path from "node:path";\nimport { pathToFileURL } from "node:url";\nexport async function requestInstanceHook(input, configPath, fetcher = fetch) {\n const current = JSON.parse(fs.readFileSync(path.join(path.dirname(path.resolve(configPath)), "current-release.json"), "utf8"));\n const module = await import(pathToFileURL(path.join(path.dirname(current.entrypoint), "lib", "instance-hook.mjs")).href);\n return module.requestInstanceHook(input, configPath, fetcher);\n}\n`;
   writeObservedText(path.join(path.dirname(configPath), "hook-client.mjs"), hookShim);
   const launcher = launcherPath(configPath);
-  const code = `// RABI_AGENT_POSIX_OWNER_PROTOCOL:2\nimport fs from "node:fs";\nimport path from "node:path";\nimport net from "node:net";\nimport { createHash } from "node:crypto";\nimport { spawn } from "node:child_process";\nimport { createRequire } from "node:module";\nconst createPosixOwnerLeaseRuntime = ${createPosixOwnerLeaseRuntime.toString()};\nconst requirePosixOwnerProtocol = ${requirePosixOwnerProtocol.toString()};\nconst readLauncherControlDiagnostic = ${readLauncherControlDiagnostic.toString()};\nconst createDesktopPresentation = ${createDesktopPresentation.toString()};\nconst nodeInstanceGuid = ${nodeInstanceGuid.toString()};\nconst startupCommand = ${startupCommand.toString()};\nconst startupFiles = ${startupFiles.toString()};\nconst launcherPath = ${launcherPath.toString()};\n(${stableLauncher.toString()})(${JSON.stringify(path.resolve(configPath))}, ${JSON.stringify(policy)}, ${JSON.stringify(nativeSpec)}).catch(error => { process.stderr.write(error.message + "\\n"); process.exitCode = 1; });\n`;
+  const code = `// RABI_AGENT_POSIX_OWNER_PROTOCOL:2\nimport fs from "node:fs";\nimport path from "node:path";\nimport net from "node:net";\nimport { createHash } from "node:crypto";\nimport { spawn } from "node:child_process";\nimport { createRequire } from "node:module";\nconst createPosixOwnerLeaseRuntime = ${createPosixOwnerLeaseRuntime.toString()};\nconst requirePosixOwnerProtocol = ${requirePosixOwnerProtocol.toString()};\nconst readLauncherControlDiagnostic = ${readLauncherControlDiagnostic.toString()};\nconst createDesktopPresentation = ${createDesktopPresentation.toString()};\nconst nodeInstanceGuid = ${nodeInstanceGuid.toString()};\nconst installWindowsApplication = ${installWindowsApplication.toString()};\nconst startupCommand = ${startupCommand.toString()};\nconst startupFiles = ${startupFiles.toString()};\nconst launcherPath = ${launcherPath.toString()};\n(${stableLauncher.toString()})(${JSON.stringify(path.resolve(configPath))}, ${JSON.stringify(policy)}, ${JSON.stringify(nativeSpec)}).catch(error => { process.stderr.write(error.message + "\\n"); process.exitCode = 1; });\n`;
   writeObservedText(launcher, code);
   return launcher;
 }
@@ -771,7 +841,7 @@ function startupCommand(platform, executable, script, config, serviceName = "com
   return `[Desktop Entry]\nType=Application\nName=Rabi Agent\nExec=${args.map(quote).join(" ")}\nX-GNOME-Autostart-enabled=true\n`;
 }
 
-function startupFiles(platform, executable, script, config, { home, env = {}, uid, stopTimeoutMs = 10000 } = {}) {
+function startupFiles(platform, executable, script, config, { home, env = {}, uid, foreground = false, stopTimeoutMs = 10000 } = {}) {
   const files = [];
   const add = (filename, content) => { files.push({ path: filename, content }); return filename; };
   const guid = nodeInstanceGuid(config);
@@ -782,7 +852,7 @@ function startupFiles(platform, executable, script, config, { home, env = {}, ui
     // Run expands environment variables once. Restore literal % via a dedicated
     // process variable; launch Node directly, without a second cmd expansion.
     const vbsLiteral = value => `"${value.replace(/"/g, '""')}"`;
-    const command = [executable, script, "--config", config].map(value => `"${value.replace(/%/g, "%RABI_LITERAL_PERCENT%")}"`).join(" ");
+    const command = [executable, script, "--config", config, ...(foreground ? ["--open"] : [])].map(value => `"${value.replace(/%/g, "%RABI_LITERAL_PERCENT%")}"`).join(" ");
     add(path.join(startup, `RabiAgent${suffix}.vbs`), `Option Explicit\r\nDim shell\r\nSet shell = CreateObject("WScript.Shell")\r\nshell.Environment("PROCESS")("RABI_LITERAL_PERCENT") = Chr(37)\r\nshell.Run ${vbsLiteral(command)}, 0, False\r\n`);
     files[files.length - 1].encoding = "utf16le"; // WSH reads Unicode only with a UTF-16 BOM.
     return { files, obsolete: guid ? [] : [path.join(startup, "RabiAgent.cmd")], mode: "windows-login-hidden", activation: [] };
@@ -1108,7 +1178,7 @@ class RabiAgentRuntime {
     let managerOrigin = "";
     try { managerOrigin = new URL(this.config.managerUrl).origin; } catch { }
     const payload = {
-      type: "desktopSnapshot", summary, version: AGENT_VERSION, managerOrigin, managerName: this.managerName || "",
+      type: "desktopSnapshot", terminalHostPid: this.terminals.hostPid, summary, version: AGENT_VERSION, managerOrigin, managerName: this.managerName || "",
       agents: instanceAgents(this.config).map(agent => `${agent.provider} · ${this.agentExecutionStatus.get(agent.agentId) || "按请求指定会话"}`).join("\n") || "按请求指定 Agent 类型与完整会话 ID",
       task: `${this.lastDesktopTask}${this.terminals.activeCount ? ` · ${this.terminals.activeCount} 个终端` : ""}`,
       canReconnect: this.canReconnect(),
@@ -2044,4 +2114,4 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   });
 }
 
-export const __test = { releaseDigest, readInstalledDigest, installRelease, safeRelativePath, versionAtLeast, verifyReleaseManifest, manifestPayload, publicKeySha256, bootstrapConfig, readConfig, authorizedFetch, verifyNodeIdentity, writeLauncher, writeCurrentRelease, initializeCurrentRelease, startupCommand, startupFiles, configureCurrentUserStartup, spawnUpdateCandidate, RabiAgentRuntime };
+export const __test = { installWindowsApplication, releaseDigest, readInstalledDigest, installRelease, safeRelativePath, versionAtLeast, verifyReleaseManifest, manifestPayload, publicKeySha256, bootstrapConfig, readConfig, authorizedFetch, verifyNodeIdentity, writeLauncher, writeCurrentRelease, initializeCurrentRelease, startupCommand, startupFiles, configureCurrentUserStartup, spawnUpdateCandidate, RabiAgentRuntime };

@@ -132,3 +132,95 @@ for (const repeatedId of [false, true]) test(`terminal admission accepts 70 queu
   assert.equal(service.pendingOpens, 0);
   if (repeatedId) assert.equal(new Set(results.map(result => result.value.pid)).size, 1, "all retries return the original owner");
 });
+
+test("Windows shares one host, keeps shell output and exits separate, and releases the last host", { skip: process.platform !== "win32" }, async t => {
+  const events = [];
+  const service = new TerminalService({ defaultCwd: os.tmpdir(), emit: e => events.push(e) });
+  t.after(() => service.stop());
+  const ids = [randomUUID(), randomUUID(), randomUUID()];
+  const send = (i, action, options) => service.execute({ terminalId: ids[i], action, ...options });
+  const transcript = i => events.filter(e => e.terminalId === ids[i]).map(e => e.data ?? "").join("");
+  const sessions = await Promise.all(ids.map((_, i) => send(i, "open", { shell: i === 1 ? "powershell" : "cmd" })));
+  const hosts = ids.map(id => service.sessions.get(id).child.pid);
+  assert.equal(new Set(hosts).size, 1);
+  assert.equal(new Set(sessions.map(s => s.pid)).size, 3);
+  await Promise.all(ids.map((_, i) => send(i, "input", { sequence: 1, data: "echo OWN_" + i + "\r" })));
+  await waitFor(() => ids.every((_, i) => transcript(i).includes("OWN_" + i)));
+  await send(0, "input", { sequence: 2, data: "exit 7\r" });
+  await waitFor(() => service.sessions.get(ids[0]).state === "exited");
+  assert.equal((await send(0, "get")).exitCode, 7);
+  await send(2, "close");
+  assert.equal(alive(sessions[2].pid), false);
+  assert.equal(alive(hosts[0]), true);
+  await send(1, "input", { sequence: 2, data: "[Console]::WriteLine(10000 + 231)\r" });
+  await waitFor(() => transcript(1).includes("10231"));
+  for (const i of ids.keys()) assert.doesNotMatch(transcript(i), new RegExp("OWN_[^" + i + "]"));
+  await send(1, "close");
+  assert.equal(alive(hosts[0]), false);
+  assert.equal(service.activeCount, 0);
+  const next = await service.execute({ action: "open", terminalId: randomUUID(), shell: "cmd" });
+  assert.equal(next.state, "running");
+});
+
+test("one-shot background commands exit without a prompt and cannot be replayed under a different mode", { skip: process.platform !== "win32" }, async t => {
+  const events = [];
+  const service = new TerminalService({ emit: event => events.push(event) });
+  t.after(() => service.stop());
+  const request = { action: "open", shell: "cmd", terminalId: randomUUID(), command: "echo TASK_DONE & exit 6" };
+  const started = await service.execute(request);
+  await waitFor(() => service.activeCount === 0);
+  const again = await service.execute({ ...request, mode: "background" });
+  assert.equal(again.pid, started.pid);
+  assert.equal(again.exitCode, 6);
+  assert.match(events.map(e => e.data ?? "").join(""), /TASK_DONE/);
+  assert.equal(events.filter(e => e.type === "exit").length, 1);
+  await assert.rejects(service.execute({ ...request, mode: "resident" }), /identity conflict/);
+  await assert.rejects(service.execute({ ...request, command: "exit 0" }), /identity conflict/);
+  await assert.rejects(service.execute({ ...request, mode: "unknown" }), /Unsupported command mode/);
+});
+
+test("resident mode owns descendants after the launcher exits and closes only its job", { skip: process.platform !== "win32" }, async t => {
+  let output = "";
+  const service = new TerminalService({ emit: event => { output += event.data ?? ""; } });
+  t.after(() => service.stop());
+  const terminalId = randomUUID();
+  const command = "$p=Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile -Command Start-Sleep 60' -PassThru; [Console]::WriteLine('CHILD_'+$p.Id)";
+  const session = await service.execute({ action: "open", terminalId, command, shell: "powershell", mode: "resident" });
+  await waitFor(() => /CHILD_(\d+)/.test(output) && !alive(session.pid));
+  const pid = Number(/CHILD_(\d+)/.exec(output)[1]);
+  assert.ok(alive(pid));
+  assert.equal((await service.execute({ action: "get", terminalId })).state, "running");
+  await service.execute({ action: "close", terminalId });
+  await waitFor(() => !alive(pid));
+});
+
+test("detached process survives the service and its saved launch receipt prevents a second launch", { skip: process.platform !== "win32" }, async t => {
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "rabi-detached-"));
+  const options = { defaultCwd: directory, historyDirectory: directory, emit: () => {} };
+  const request = { action: "open", terminalId: randomUUID(), mode: "detached", shell: "powershell",
+    command: "Set-Content -Path alive.txt -Value $PID; for ($i=0;$i -lt 120 -and !(Test-Path done.txt);$i++){Start-Sleep -Milliseconds 250}" };
+  const done = path.join(directory, "done.txt");
+  t.after(() => { fs.writeFileSync(done, ""); fs.rmSync(directory, { recursive: true, force: true, maxRetries: 5 }); });
+  const entry = new URL("../lib/terminal-service.mjs", import.meta.url).href;
+  const fixture = `import { TerminalService } from ${JSON.stringify(entry)};
+    const service = new TerminalService({ ...${JSON.stringify(options)}, emit: () => {} });
+    console.log(JSON.stringify(await service.execute(${JSON.stringify(request)})));
+    await service.stop();`;
+  const owner = spawn(process.execPath, ["--input-type=module", "-e", fixture], { windowsHide: true });
+  let stdout = "";
+  owner.stdout.on("data", data => { stdout += data; });
+  assert.equal(await new Promise(resolve => owner.once("close", resolve)), 0);
+  const receipt = JSON.parse(stdout);
+  assert.equal(receipt.state, "exited");
+  assert.equal(receipt.exitCode, null);
+  await waitFor(() => fs.existsSync(path.join(directory, "alive.txt")) && alive(Number(fs.readFileSync(path.join(directory, "alive.txt"), "utf8"))));
+  const next = new TerminalService(options);
+  assert.deepEqual(await next.execute(request), receipt);
+  assert.ok(alive(receipt.pid));
+  assert.doesNotMatch(fs.readFileSync(path.join(directory, request.terminalId + ".json"), "utf8"), /Set-Content/);
+  fs.writeFileSync(done, "");
+  await waitFor(() => !alive(receipt.pid));
+  await next.stop();
+});
