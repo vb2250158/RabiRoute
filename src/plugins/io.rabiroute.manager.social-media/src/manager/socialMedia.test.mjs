@@ -468,3 +468,28 @@ test("Dayu article asks only for its own required source, not the video cover se
   assert.match(buildPublishArgs({ platform: "dayu", kind: "article", account: "c",
     title: "文".repeat(55), contentFile: "a.md", source: "AI生成" }).error, /50/);
 });
+
+test("Douyin video refuses --bgm, which only the note subcommand documents", () => {
+  // Verified against `sau douyin upload-video` and `sau douyin upload-note` help output.
+  assert.match(buildPublishArgs({ platform: "douyin", kind: "video", account: "c",
+    title: "标题", file: "a.mp4", bgm: "m.mp3" }).error, /不支持：bgm/);
+  const video = buildPublishArgs({ platform: "douyin", kind: "video", account: "c",
+    title: "标题", file: "a.mp4", desc: "d", tags: ["t"], thumbnail: "c.jpg" });
+  assert.equal(video.error, undefined);
+  const note = buildPublishArgs({ platform: "douyin", kind: "note", account: "c",
+    title: "标题", images: ["a.jpg"], bgm: "m.mp3" });
+  assert.equal(note.error, undefined);
+  assert.equal(note.args[note.args.indexOf("--bgm") + 1], "m.mp3");
+});
+
+test("a missing mandatory media or article file is refused before the CLI starts", () => {
+  // Every subcommand's usage lists --file / --images / --content-file as required.
+  assert.match(buildPublishArgs({ platform: "douyin", kind: "video", account: "c", title: "标题" }).error, /--file/);
+  assert.match(buildPublishArgs({ platform: "bilibili", kind: "video", account: "c", title: "标题",
+    desc: "d", tid: "231" }).error, /--file/);
+  assert.match(buildPublishArgs({ platform: "zhihu", kind: "article", account: "c", title: "标题五字" }).error, /--content-file/);
+  assert.match(buildPublishArgs({ platform: "wechat", kind: "article", account: "c", title: "标题五字" }).error, /--content-file/);
+  // The normal inputs are unaffected.
+  assert.equal(buildPublishArgs({ platform: "douyin", kind: "video", account: "c", title: "标题", file: "a.mp4" }).error, undefined);
+  assert.equal(buildPublishArgs({ platform: "zhihu", kind: "article", account: "c", title: "标题五字", contentFile: "a.md" }).error, undefined);
+});

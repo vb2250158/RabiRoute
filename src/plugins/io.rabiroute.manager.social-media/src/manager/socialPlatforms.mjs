@@ -151,7 +151,9 @@ export const PUBLISH_RULES = Object.freeze({
     titleMax: 80, requires: ["desc", "tid"], numeric: ["tid"],
     flags: ["file", "title", "desc", "tid", "tags", "thumbnail", "schedule"]
   }),
-  douyin: Object.freeze({ titleMax: 80, flags: ["file", "title", "desc", "tags", "thumbnail", "schedule", "bgm"] }),
+  // `--bgm` belongs to `douyin upload-note` only (verified against the CLI help); the video
+  // subcommand rejects it as an unrecognized argument, so it must not be offered here.
+  douyin: Object.freeze({ titleMax: 80, flags: ["file", "title", "desc", "tags", "thumbnail", "schedule"] }),
   xiaohongshu: Object.freeze({ titleMax: 20, flags: ["file", "title", "desc", "tags", "thumbnail", "schedule"] }),
   kuaishou: Object.freeze({ titleMax: 80, flags: ["file", "title", "desc", "tags", "thumbnail", "collection", "schedule"] }),
   tencent: Object.freeze({
@@ -279,6 +281,16 @@ export function buildPublishArgs(input) {
     : (rules.requires ?? []);
   for (const name of required) {
     if (!String(input?.[name] ?? "").trim()) return { error: `${summary.title} 发布需要 ${FLAG_NAMES[name]}。` };
+  }
+
+  // Every subcommand's usage lists one mandatory media/text argument: `--file` for
+  // video, `--images` for a note, `--content-file` for an article. Catch the missing one here
+  // so the caller never starts a browser session only for argparse to refuse later.
+  if (kind === "video" && !String(input?.file ?? "").trim()) {
+    return { error: `${summary.title} 视频发布需要 --file。` };
+  }
+  if (kind === "article" && !String(input?.contentFile ?? "").trim()) {
+    return { error: `${summary.title} 文章发布需要 --content-file。` };
   }
 
   const allowed = allowedFields(platform, kind);

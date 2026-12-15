@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.238 - 2026-12-14
 
+- Douyin video no longer accepts `bgm` (that is a Douyin note argument; the video subcommand does not have it and would reject it as an unrecognized argument). A missing video file or article content file is now refused at argument validation with a clear message instead of waiting until a browser session starts for the CLI to complain. `io.rabiroute.manager.social-media` 0.1.22
+
 - Fixed Zhihu and Dayu article publishing being impossible: the video subcommand's required fields (Zhihu's originality declaration, Dayu's category and cover) were applied to the article form too, so omitting them said "required" and supplying them said "not supported" — no input could pass. Article forms now use only their own required fields and title limits (Zhihu article 100 characters, Dayu article 5–50). `io.rabiroute.manager.social-media` 0.1.21
 
 - Device card previews now go through the same-origin device-control entry (`io.rabiroute.manager.core` 0.1.186). The direct peer path dropped the browser's Origin header during the hop, so the owning Manager could not tell it apart from an Agent and rejected the read; the same-origin entry re-attaches the WebGUI provenance. Reading the display list for a remote desktop now allows a 12-second budget for a cold peer and retries once, so the multi-display switcher is not silently lost.

@@ -86,7 +86,7 @@
     {
       "id": "manager:social-media",
       "package": "io.rabiroute.manager.social-media",
-      "version": "0.1.21",
+      "version": "0.1.22",
       "enabled": true,
       "config": {},
       "grants": []
