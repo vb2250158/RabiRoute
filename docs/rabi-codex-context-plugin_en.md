@@ -8,7 +8,7 @@ English | <a href="./rabi-codex-context-plugin.md">简体中文</a>
 
 ## Hook timing and adapter contract
 
-Portable packages for Codex 0.4.2, WorkBuddy 0.4.3 and Antigravity 0.1.2 declare a one-second command timeout. The command reserves time for process startup and shutdown. Discovery, identity verification, the original request and reading its response share a single deadline. Embedded DSH and enrolled Agent transports have an 800 ms foreground budget. DSH can use previously verified context only when its binding owners permit it.
+Portable packages for Codex 0.4.3, WorkBuddy 0.4.4 and Antigravity 0.1.3 declare a one-second command timeout. The command reserves time for process startup and shutdown. Discovery, identity verification, the original request and reading its response share a single deadline. Embedded DSH and enrolled Agent transports have an 800 ms foreground budget. DSH can use previously verified context only when its binding owners permit it.
 
 A late Stop does not confirm delivery. Check the original session and turn before taking further action. Codex uses the unique bound task and its owner even if the default thread folder differs from the plan execution directory. Fixed-workspace adapters still check the directory.
 
@@ -191,6 +191,10 @@ Completion notifications use only explicit destinations in persona `codexHooks.c
 
 The former business-specific summary sender has been removed. Confirm notification destinations in the relevant persona or plan before upgrading. Private project paths, group IDs and business rules belong only in Git-ignored persona data. Upgrading does not replay historical replies.
 
-Windows WorkBuddy installs the shared launcher when the build machine has x64 MSVC and the Windows SDK. It waits up to 520 ms from process creation. A three-second outer timeout absorbs OS scheduling stalls. Builds without that toolchain invoke Node directly. A slow cold start can miss context for one turn. The client does not replay accepted notifications.
+Windows x64 builds with MSVC and the Windows SDK share a native launcher for Codex, WorkBuddy and Antigravity. Use `node scripts/build-agent-hook-packages.mjs --hooks-only` to build just the Hook packages. Codex selects the launcher through `commandWindows` in the built marketplace. Review the five changed commands in `/hooks` and open a new session. Direct source installs and builds without the toolchain retain the portable Node command.
 
-Adapters can export `processEvent(input, signal)` for `windows-hook-worker.mjs`. The local pipe is scoped by installation, login session and connection settings. The worker expires after five idle minutes. It reuses loaded code and rechecks Manager identity, session and permissions for each event.
+The launcher waits up to 460 ms including startup. The worker has 340 ms to process a request. WorkBuddy keeps a three-second outer timeout for OS scheduling. Slow startup or Manager delays can leave a turn without fresh context. Check the original receipt for late notifications. The client never replays uncertain requests.
+
+Export `processEvent(input, signal)` in an adapter and skip stdin handling in `--rabi-worker` mode. Empty stdin warms the worker without sending an event. Workers expire after 15 idle minutes and isolate installations, logins and endpoint settings. Each event checks Manager identity, bindings and permissions.
+
+A global skills index can opt into `--static-context SessionStart` or `--static-context UserPromptSubmit`. Prepare a UTF-8 text file named `<entry>.index`, up to 64 KiB and less than 24 hours old. The launcher escapes the text as additional context if the worker is late or unavailable. Exclude prompts, project and session data, credentials and decisions. Rabi persona hooks leave this option off.

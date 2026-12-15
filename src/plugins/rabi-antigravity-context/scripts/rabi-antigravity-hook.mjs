@@ -10,15 +10,15 @@ async function readStdin() {
   return text ? JSON.parse(text) : {};
 }
 
-try {
-  const input = await readStdin();
-  // Keep this executable deliberately thin: the Manager owns persona binding,
-  // context construction, and permission decisions. The hook only translates
-  // Antigravity's event names and payload shape.
-  const output = await handleAntigravityHookInput(input, { signal: commandSignal() });
-  if (output) process.stdout.write(`${JSON.stringify(output)}\n`);
-} catch (error) {
-  // Report on stderr so stdout stays valid JSON for the host. The Manager
-  // remains the source of truth for binding state.
-  process.stderr.write(`[rabi-antigravity-context] ${error instanceof Error ? error.message : String(error)}\n`);
+export function processEvent(input, signal) {
+  return handleAntigravityHookInput(input, { signal });
+}
+
+if (process.argv[2] !== "--rabi-worker") {
+  try {
+    const output = await processEvent(await readStdin(), commandSignal());
+    if (output) process.stdout.write(JSON.stringify(output) + "\n");
+  } catch (error) {
+    process.stderr.write(`[rabi-antigravity-context] ${error instanceof Error ? error.message : String(error)}\n`);
+  }
 }

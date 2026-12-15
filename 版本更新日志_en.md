@@ -9,6 +9,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.238 - 2026-12-14
 
+- Codex 0.4.3, WorkBuddy 0.4.4 and Antigravity 0.1.3 reuse a Windows Hook worker. Review the five updated Codex commands in `/hooks`. The native DSH plugin 0.14.10 and rabi-dsh-context 0.1.10 share progress detection and send each lifecycle event once per connection.
 - The Agent directory adds five local session sources and retains execution states from WorkBuddy, OpenHands, Antigravity, Kilo Code and Roo Code. Local session events update the cache when a turn starts, waits for input or ends. (io.rabiroute.manager.agent-thread-control 0.1.25, io.rabiroute.manager.agent-communication 0.1.17, io.rabiroute.agent.claude-code 0.1.3, io.rabiroute.agent.codebuddy 0.1.3, io.rabiroute.agent.workbuddy 0.1.32, io.rabiroute.agent.openhands 0.1.3, io.rabiroute.agent.kilo-code 0.1.3, io.rabiroute.agent.roo-code 0.1.3)
 
 - Drag the bottom-right corner of the expanded Agent overlay to set its width and maximum row count. The overlay remembers both settings. A ring around each check shows how much time remains before the row disappears.

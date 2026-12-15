@@ -1,6 +1,6 @@
 {
   "name": "rabi-workbuddy-context",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "description": "Inject Rabi PC-managed context into WorkBuddy sessions and forward plan-bound turn completions through thin lifecycle hooks.",
   "author": {
     "name": "RabiRoute contributors",

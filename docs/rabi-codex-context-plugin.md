@@ -8,7 +8,7 @@
 
 ## Hook 耗时和接入规范
 
-Codex 0.4.2、WorkBuddy 0.4.3 的便携插件与 Antigravity 0.1.2 的命令超时为 1 秒。命令为启动和退出预留时间，服务发现、身份核对、请求和读取响应共用剩余时间。DSH 内嵌回调与远端 Agent 的前台预算为 800 毫秒。只有绑定方允许，DSH 才会使用已核实的上下文快照。
+Codex 0.4.3、WorkBuddy 0.4.4 的便携插件与 Antigravity 0.1.3 的命令超时为 1 秒。命令为启动和退出预留时间，服务发现、身份核对、请求和读取响应共用剩余时间。DSH 内嵌回调与远端 Agent 的前台预算为 800 毫秒。只有绑定方允许，DSH 才会使用已核实的上下文快照。
 
 Stop 未及时返回时，按原会话和轮次查回执，不重复发送。Codex 按唯一绑定的完整任务 ID 和所属实例识别会话，允许默认目录与计划执行目录不同。固定工作区的处理端继续核对目录。
 
@@ -215,6 +215,10 @@ codex plugin add rabi-codex-context@rabiroute-local
 
 旧的按业务项目自动发送摘要的入口已移除；升级前在相应角色或计划中确认通知目标。私有项目路径、群号与业务规则仅保存在 Git 忽略的角色数据中。升级不会重发历史回复。
 
-Windows WorkBuddy 使用本机命令入口。构建机装有 x64 MSVC 和 Windows SDK 时，安装包会带上共享启动器。启动器从进程创建时起最多等 520 毫秒，宿主配置的 3 秒只用于应对系统调度停顿。没有工具链时直接调用 Node。首次启动太慢时本轮可能缺少上下文。服务端按原请求处理已收到的通知，客户端不重发。
+Windows x64 构建机有 MSVC 和 Windows SDK 时，Codex、WorkBuddy 与 Antigravity 共用本机启动器。单独构建 Hook 包可运行 `node scripts/build-agent-hook-packages.mjs --hooks-only`。Codex 在构建后的市场包里通过 `commandWindows` 选择启动器。更新后在 `/hooks` 审阅五个新命令，再新开会话。直接安装源码或构建机缺少工具链时沿用 Node 入口。
 
-新适配器可以在入口导出 `processEvent(input, signal)`，通过 `windows-hook-worker.mjs` 使用本机命名管道。进程按安装路径、登录会话和连接配置分开，空闲五分钟退出。只复用已加载的代码。每次调用分别核对 Manager、会话和权限。
+启动器从进程创建起最多等待 460 毫秒，后台进程单次处理预算为 340 毫秒。WorkBuddy 另有 3 秒的宿主超时，用于应对系统调度停顿。启动过慢或 Manager 未响应时，本轮可能缺少新上下文。迟到的通知按原请求查回执，客户端不重发。
+
+接入端在入口导出 `processEvent(input, signal)`，在 `--rabi-worker` 模式下跳过标准输入读取。用空输入调用可预热进程，不上报事件。后台进程按安装路径、登录会话和连接配置分开，空闲 15 分钟后退出。每次事件都重新核对 Manager 身份、绑定和权限。
+
+全局技能索引可显式开启 `--static-context SessionStart` 或 `--static-context UserPromptSubmit`。提前生成 `<入口文件名>.index` 纯文本，使用 UTF-8，最多 64 KiB，24 小时后失效。后台进程未按时返回或不可用时，启动器将文本转义后作为附加上下文返回。文件中不得写入提问、项目资料、会话内容、凭据和决策。Rabi 人格 Hook 默认关闭这项回退。

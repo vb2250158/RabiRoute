@@ -130,8 +130,11 @@ export function inspectAntigravityHooks({ configPath, installRoot } = antigravit
     const entry = fs.statSync(script, { throwIfNoEntry: false });
     if (!entry?.isFile() || !entry.size) return result("missing");
     const hooks = readSettingsFile(path.join(installRoot, "hooks.json")).hooks as HookDeclaration | undefined;
+    const native = ["rabi-hook.exe", "windows-hook-worker.mjs"].every(name =>
+      fs.statSync(path.join(installRoot, "scripts", name), { throwIfNoEntry: false })?.isFile());
     return result(hooks?.PreInvocation?.some(group => group.hooks?.some(hook =>
-      hook.type === "command" && hook.command === "node scripts/rabi-antigravity-hook.mjs")) ? "ready" : "missing");
+      hook.type === "command" && (hook.command === "node scripts/rabi-antigravity-hook.mjs" ||
+        (native && hook.command === "scripts\\rabi-hook.exe scripts\\rabi-antigravity-hook.mjs")))) ? "ready" : "missing");
   } catch {
     return result("failed");
   }

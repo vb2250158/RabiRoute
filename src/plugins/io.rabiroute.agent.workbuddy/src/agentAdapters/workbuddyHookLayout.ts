@@ -56,7 +56,7 @@ export function hasWorkbuddyHookMarker(group: HookGroup): boolean {
 export function materializeHookDeclaration(declaration: HookDeclaration, installRoot: string, native = false): HookDeclaration {
   const materialized: HookDeclaration = {};
   // Keep shell quoting out of inline JavaScript. The outer fuse includes shell scheduling,
-  // while the runner bounds the actual hook to 520ms, including Node startup.
+  // while the runner bounds the actual hook to 460ms, including Node startup.
   const quote = (file: string) => JSON.stringify(file.split(path.sep).join("/"));
   const launcher = native ? quote(path.join(installRoot, "scripts", "rabi-hook.exe")) : "node";
   const command = launcher + " " + quote(workbuddyHookEntryPath(installRoot));

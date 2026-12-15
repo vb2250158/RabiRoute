@@ -26,10 +26,30 @@ for (const name of ['rabi-codex-context', 'rabi-dsh-context', 'rabi-workbuddy-co
 }
 const runner = path.join(output, 'plugins/rabi-workbuddy-context/scripts/rabi-hook.exe');
 if (buildWindowsHookRunner(runner)) {
-  await fs.copyFile(path.join(root, "scripts/lib/windows-hook-worker.mjs"), path.join(path.dirname(runner), "windows-hook-worker.mjs"));
+  // Materialize native commands only when their binary and worker ship together.
+  // WorkBuddy needs absolute paths, so its installer resolves the launcher later.
+  for (const name of ["workbuddy", "codex", "antigravity"]) {
+    const dir = path.join(output, "plugins", "rabi-" + name + "-context");
+    if (name !== "workbuddy") await fs.copyFile(runner, path.join(dir, "scripts/rabi-hook.exe"));
+    await fs.copyFile(path.join(root, "scripts/lib/windows-hook-worker.mjs"), path.join(dir, "scripts/windows-hook-worker.mjs"));
+    if (name === "workbuddy") continue;
+    const file = path.join(dir, name === "codex" ? "hooks/hooks.json" : "hooks.json");
+    const manifest = JSON.parse(await fs.readFile(file, "utf8"));
+    for (const group of Object.values(manifest.hooks).flat()) {
+      for (const hook of group.hooks) {
+        if (hook.type !== "command") continue;
+        if (name === "codex" && hook.command.includes("rabi-codex-hook.mjs")) {
+          hook.commandWindows = '"%PLUGIN_ROOT%\\scripts\\rabi-hook.exe" "%PLUGIN_ROOT%\\scripts\\rabi-codex-hook.mjs"';
+        } else if (hook.command === "node scripts/rabi-antigravity-hook.mjs") {
+          hook.command = "scripts\\rabi-hook.exe scripts\\rabi-antigravity-hook.mjs";
+        }
+      }
+    }
+    await fs.writeFile(file, JSON.stringify(manifest, null, 2) + "\n");
+  }
 } else if (process.platform === "win32") {
   console.warn("No native Hook launcher toolchain. Using portable Node commands.");
 }
 console.log('Built Codex, DSH, WorkBuddy and Antigravity Hook installation packages.');
 
-await import("./build-instance-agent-runtime.mjs");
+if (!process.argv.includes("--hooks-only")) await import("./build-instance-agent-runtime.mjs");

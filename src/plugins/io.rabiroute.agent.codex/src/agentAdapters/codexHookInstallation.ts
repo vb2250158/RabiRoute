@@ -138,7 +138,13 @@ export function updateHooks(
     const current = await registeredMarketplace(invoke);
     const stablePath = path.join(fs.realpathSync.native(stateRoot), "data", "codex-hook-marketplace");
     const marketplaceRoot = fs.existsSync(stablePath) ? fs.realpathSync.native(stablePath) : stablePath;
-    const managed = current && isManagedVersionSource(current, stateRoot);
+    // The repository marketplace contains portable source. Only migrate our
+    // own checkout when the matching built package contains the Windows entry.
+    const built = path.join(packageRoot, "dist", "agent-hooks");
+    const localBundle = current && process.platform === "win32" && current === fs.realpathSync.native(packageRoot)
+      && fs.existsSync(path.join(built, "plugins", pluginName, "scripts", "rabi-hook.exe"))
+      && readHookSource(current).version === readHookSource(built).version;
+    const managed = current && (localBundle || isManagedVersionSource(current, stateRoot));
     if (managed) {
       const { marketplace } = readHookSource(current);
       if (marketplace.plugins?.length !== 1) throw new Error("旧 RabiRoute Hook 市场包含其他插件，无法自动迁移。");
@@ -151,7 +157,7 @@ export function updateHooks(
         throw new Error("rabiroute-local 已登记到无法验证的来源，请在 Codex 中核对该市场。", { cause });
       }
     } else {
-      version = publishBundledHook(path.join(packageRoot, "dist", "agent-hooks"), marketplaceRoot);
+      version = publishBundledHook(built, marketplaceRoot);
       if (!current || managed) await registerMarketplace(invoke, fs.realpathSync.native(marketplaceRoot), current);
     }
     let receipt: { pluginId?: string; version?: string };

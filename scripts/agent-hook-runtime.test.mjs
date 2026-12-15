@@ -53,28 +53,39 @@ test("Windows command returns during cold start, reuses a worker and isolates ea
   await copyFile(new URL("./lib/windows-hook-worker.mjs", import.meta.url), path.join(dir, "windows-hook-worker.mjs"));
   await writeFile(script, `
     import { setTimeout as delay } from "node:timers/promises";
+    import { writeFile } from "node:fs/promises";
     await delay(1100);
     export async function processEvent({ id }, signal) {
+      if (id === "cold") await writeFile(new URL("./ready", import.meta.url), "ready");
       if (id === "slow") await delay(1800, null, { signal });
       if (id === "last") setTimeout(() => process.exit(0), 50);
       return { id, pid: process.pid };
     }
   `);
-  const invoke = id => new Promise((resolve, reject) => {
+  const invoke = (id, args = []) => new Promise((resolve, reject) => {
     const started = performance.now();
-    const child = spawn(exe, [script], { windowsHide: true });
+    const child = spawn(exe, [path.basename(script), ...args], { windowsHide: true, cwd: dir });
     let out = "";
     child.stdout.on("data", chunk => out += chunk);
     child.on("error", reject);
     child.on("close", code => resolve({ ms: performance.now() - started, out, code }));
     child.stdin.end(JSON.stringify({ id }));
   });
-  const cold = await invoke("cold");
+  const index = 'Global "skills"\n目录\\example';
+  await writeFile(script + ".index", index);
+  const cold = await invoke("cold", ["--static-context", "SessionStart"]);
   assert.equal(cold.code, 0);
-  assert.equal(cold.out, "");
+  assert.deepEqual(JSON.parse(cold.out), {
+    continue: true, hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: index },
+  });
   assert.ok(cold.ms < 1000, String(cold.ms));
-  await delay(2400);
-  const first = await invoke("first");
+  // Wait for the deliberately slow fixture to signal readiness. This is not
+  // part of any command's wall-clock budget.
+  for (let i = 0; i < 100; i++) {
+    if (await readFile(path.join(dir, "ready"), "utf8").catch(() => "") === "ready") break;
+    await delay(100);
+  }
+  const first = await invoke("first", ["--static-context", "UserPromptSubmit"]);
   const slow = await invoke("slow");
   const last = await invoke("last");
   for (const result of [first, slow, last]) assert.ok(result.ms < 1000, String(result.ms));

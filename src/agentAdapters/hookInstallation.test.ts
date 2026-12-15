@@ -191,7 +191,7 @@ test("WorkBuddy hooks land in the user settings file without dropping the user's
   const { installRoot } = workbuddyHookPaths();
   for (const command of ownCommands(settings)) {
     assert.doesNotMatch(command, /CODEBUDDY_PLUGIN_ROOT/);
-    assert.ok(command.includes(JSON.stringify(installRoot)), `hook must point at ${installRoot}: ${command}`);
+    assert.ok(command.includes(JSON.stringify(path.join(installRoot, "scripts", "rabi-workbuddy-hook.mjs").split(path.sep).join("/"))), `hook must point at ${installRoot}: ${command}`);
   }
   assert.ok(fs.existsSync(path.join(installRoot, "scripts", "rabi-workbuddy-hook.mjs")), "scripts are copied to the stable path");
 });

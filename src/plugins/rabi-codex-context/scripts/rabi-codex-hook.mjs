@@ -8,12 +8,15 @@ async function readStdin() {
   return text ? JSON.parse(text) : {};
 }
 
-try {
-  const input = await readStdin();
-  const output = await handleHookInput(input, { signal: commandSignal() });
-  if (output) process.stdout.write(JSON.stringify(output) + "\n");
-} catch (error) {
-  // Hook failures are reported to stderr so they do not corrupt Codex's JSON
-  // protocol; the Manager remains the source of truth for binding state.
-  process.stderr.write(`[rabi-codex-context] ${error instanceof Error ? error.message : String(error)}\n`);
+export function processEvent(input, signal) {
+  return handleHookInput(input, { signal });
+}
+
+if (process.argv[2] !== "--rabi-worker") {
+  try {
+    const output = await processEvent(await readStdin(), commandSignal());
+    if (output) process.stdout.write(JSON.stringify(output) + "\n");
+  } catch (error) {
+    process.stderr.write(`[rabi-codex-context] ${error instanceof Error ? error.message : String(error)}\n`);
+  }
 }
