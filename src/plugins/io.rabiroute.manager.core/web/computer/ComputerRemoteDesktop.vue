@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import { defaultExitShortcut, frameRates, readRemoteSettings, saveRemoteSettings, screenWidths,
+  shortcutFromEvent, shortcutLabel, type ExitShortcut } from "./remoteDesktopSettings";
 import type { DesktopVideoLink } from "./desktopVideoLink";
 import { rememberDesktopFrame } from "./deviceCardPreview";
 import { DesktopVideoReceiver } from "./desktopVideoReceiver";
@@ -27,18 +29,23 @@ const videoResolution = ref("");
 const videoLink = shallowRef<DesktopVideoLink>({ route: "未知" });
 let lastLinkSampleAt = -Infinity;
 let linkSample: Promise<void> | undefined;
-const frameRates = [5, 10, 15, 24, 30, 60];
-const streamKey = "rabi.remoteDesktop.streamFps." + JSON.stringify([target.ownerDeviceId || "", target.instanceId]);
-function savedTargetFps() {
-  try { const value = Number(localStorage.getItem(streamKey)); return frameRates.includes(value) ? value : 60; }
-  catch { return 60; }
-}
-const targetFps = ref(savedTargetFps());
+const preferences = readRemoteSettings();
+const targetFps = ref(preferences.fps);
+const widthPreference = ref(preferences.maxWidth);
+const maxWidth = computed(() => widthPreference.value || props.quality?.maxWidth || computerRecordingQuality().maxWidth);
+const widthItems = computed(() => [{ title: t("跟随设备"), value: 0 },
+  ...screenWidths.map(value => ({ title: String(value), value }))]);
+const saveFailed = ref(false);
 function setTargetFps(value: number) {
   if (!frameRates.includes(value) || targetFps.value === value) return;
   targetFps.value = value;
-  try { localStorage.setItem(streamKey, String(value)); } catch { /* The active dialog keeps the preference. */ }
+  saveFailed.value = !saveRemoteSettings({ fps: value });
   if (receiver || mp4Receiver) restartVideo();
+}
+function setWidth(value: number) {
+  if (value !== 0 && !screenWidths.includes(value)) return;
+  widthPreference.value = value;
+  saveFailed.value = !saveRemoteSettings({ maxWidth: value });
 }
 function updateVideoLink(candidate: DesktopVideoReceiver | DesktopMp4Receiver, at: number) {
   if (candidate !== (receiver ?? mp4Receiver) || linkSample || at - lastLinkSampleAt < 1000) return;
@@ -113,39 +120,17 @@ const keyboardCapture = ref<"idle" | "requesting" | "active" | "unavailable">("i
 type KeyboardLock = { lock(): Promise<void>; unlock(): void };
 let keyboardLock: { keyboard: KeyboardLock } | undefined;
 
-type ExitShortcut = Pick<KeyboardEvent, "code" | "ctrlKey" | "altKey" | "shiftKey" | "metaKey">;
-const defaultExitShortcut: ExitShortcut = { code: "Enter", ctrlKey: true, altKey: true, shiftKey: false, metaKey: false };
-const exitShortcutStorageKey = "rabi.remoteDesktop.exitShortcut";
-function usableShortcutCode(code: unknown): code is string {
-  return typeof code === "string" && /^[A-Za-z][A-Za-z0-9]+$/.test(code)
-    && !/^(?:Unidentified|(?:Control|Alt|Shift|Meta)(?:Left|Right))$/.test(code);
-}
-function savedExitShortcut(): ExitShortcut {
-  try {
-    const saved = JSON.parse(localStorage.getItem(exitShortcutStorageKey) ?? "null");
-    if (usableShortcutCode(saved?.code) && typeof saved.ctrlKey === "boolean" && typeof saved.altKey === "boolean"
-      && typeof saved.shiftKey === "boolean" && typeof saved.metaKey === "boolean") return saved;
-  } catch { /* The default works without browser storage. */ }
-  return defaultExitShortcut;
-}
-const exitShortcut = ref(savedExitShortcut());
-const exitShortcutLabel = computed(() => {
-  const { ctrlKey, altKey, shiftKey, metaKey, code } = exitShortcut.value;
-  return [ctrlKey && "Ctrl", altKey && "Alt", shiftKey && "Shift", metaKey && "Meta",
-    code.replace(/^(?:Key|Digit)(?=[A-Z0-9]$)/, "")].filter(Boolean).join("+");
-});
+const exitShortcut = ref(preferences.exitShortcut);
+const exitShortcutLabel = computed(() => shortcutLabel(exitShortcut.value));
 function setExitShortcut(shortcut: ExitShortcut) {
   exitShortcut.value = shortcut;
   recordingExit.value = false;
-  try { localStorage.setItem(exitShortcutStorageKey, JSON.stringify(shortcut)); } catch { /* Keep it for this connection. */ }
+  saveFailed.value = !saveRemoteSettings({ exitShortcut: shortcut });
 }
 function recordExitShortcut(event: KeyboardEvent) {
   if (!recordingExit.value) return;
-  event.preventDefault();
-  const { code, ctrlKey, altKey, shiftKey, metaKey } = event;
-  if (!event.repeat && !event.isComposing && !event.getModifierState("AltGraph") && usableShortcutCode(code)) {
-    setExitShortcut({ code, ctrlKey, altKey, shiftKey, metaKey });
-  }
+  const shortcut = shortcutFromEvent(event);
+  if (shortcut) setExitShortcut(shortcut);
 }
 function exitKeyDown(event: KeyboardEvent) {
   if (closing.value || recordingExit.value || event.isComposing || event.getModifierState("AltGraph")) return;
@@ -264,7 +249,7 @@ function retryVideo() {
   if (wasEventDriven) scheduleFrameRefresh(0);
 }
 
-watch([displayId, () => props.quality?.maxWidth], restartVideo, { flush: "sync" });
+watch([displayId, maxWidth], restartVideo, { flush: "sync" });
 watch(desktop, (image, _previous, cleanup) => {
   if (!image) return;
   const observer = new ResizeObserver(([entry]) => {
@@ -419,11 +404,10 @@ async function refresh() {
   let previousHash: string | undefined;
   try {
     const display = displayId.value;
-    const quality = props.quality ?? computerRecordingQuality();
     if (receiver && answerAt && performance.now() - (receiver.lastFrameAt || answerAt) > 6500) retryVideo();
     if (mp4Receiver && performance.now() - mp4Receiver.lastFrameAt > 10000) retryVideo();
     if (!receiver && !mp4Receiver && !document.hidden && performance.now() >= retryVideoAt &&
-      (preferPeerVideo || typeof RTCPeerConnection === "undefined")) tryPeerVideo(display, quality.maxWidth);
+      (preferPeerVideo || typeof RTCPeerConnection === "undefined")) tryPeerVideo(display, maxWidth.value);
     const candidate = !mp4Receiver ? tryVideo() : undefined;
     let offer: string | undefined;
     if (candidate) {
@@ -437,7 +421,7 @@ async function refresh() {
     const captureStarted = performance.now();
     const capture = display ? { scope: "display", displayId: display } : { scope: "virtual" };
     if (!metadataReceiver && !negotiating && !conditionalCaptureDisabled) previousHash = frame.value?.hash;
-    const { image, transportLabels } = await props.client.remoteDesktopFrame(target, webSessionId, { ...capture, maxWidth: quality.maxWidth,
+    const { image, transportLabels } = await props.client.remoteDesktopFrame(target, webSessionId, { ...capture, maxWidth: maxWidth.value,
       desktopImageFormat: "jpeg",
       ...(receiver || mp4Receiver ? { controlSessionId: session.value } : {}),
       ...(previousHash ? { desktopPreviousFrameHash: previousHash } : {}),
@@ -1133,7 +1117,7 @@ onBeforeUnmount(() => {
           </v-btn>
           <v-btn v-if="exitShortcutLabel !== 'Ctrl+Alt+Enter'" size="small" variant="text"
             @click="setExitShortcut(defaultExitShortcut)">{{ t('重置退出快捷键') }}</v-btn>
-          <v-btn v-if="$slots.quality" size="small" variant="text" :aria-expanded="qualityOpen" @click="qualityOpen = !qualityOpen">{{ t('画质设置') }}</v-btn>
+          <v-btn size="small" variant="text" :aria-expanded="qualityOpen" @click="qualityOpen = !qualityOpen">{{ t('画质设置') }}</v-btn>
           <v-btn v-if="phase === 'ended' || phase === 'interrupted'" size="small" color="primary" variant="tonal" :loading="closing" @click="close(true)">{{ t('重新连接') }}</v-btn>
           <v-btn size="small" color="error" variant="tonal" :loading="closing" @click="close()">{{ t('断开连接') }}</v-btn>
         </div>
@@ -1159,10 +1143,13 @@ onBeforeUnmount(() => {
         </dl>
       </header>
       <v-alert v-if="issue || inputIssue" class="remote-desktop-alert" density="compact" type="warning" variant="tonal">{{ issue || inputIssue }}</v-alert>
+      <v-alert v-if="saveFailed" density="compact" type="warning">{{ t('浏览器无法保存远程控制设置。') }}</v-alert>
       <div v-if="qualityOpen" class="remote-desktop-quality">
         <v-autocomplete :model-value="targetFps" :items="frameRates" :label="t('目标帧率 (FPS)')" density="compact"
           variant="outlined" hide-details @update:model-value="setTargetFps" />
-        <slot name="quality" />
+        <v-autocomplete :model-value="widthPreference" :items="widthItems" :label="t('画面最大宽度 (px)')" density="compact"
+          variant="outlined" hide-details @update:model-value="setWidth" />
+        <span class="text-caption">{{ t('适用于当前浏览器连接的所有电脑。') }}</span>
       </div>
       <div v-if="pasteOpen" class="remote-desktop-paste">
         <v-textarea v-model="pasteText" :label="t('发往远端窗口的文字')" rows="2" maxlength="2048" autofocus hide-details />

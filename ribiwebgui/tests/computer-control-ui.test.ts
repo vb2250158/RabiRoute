@@ -169,7 +169,7 @@ test("device previews only use local pixels and the newest disconnect wins even 
  assert.equal("previewFrame" in ComputerControlClient.prototype, false);
 });
 
-test("remote desktop uses saved quality and closes immediately while confirming the original session", async () => {
+test("remote desktop uses saved quality and closes immediately while confirming the original session", async t => {
  const file = new URL("../../src/plugins/io.rabiroute.manager.core/web/computer/ComputerRemoteDesktop.vue", import.meta.url);
  const require = createRequire(file);
  const script = compileScript(parse(fs.readFileSync(file, "utf8")).descriptor, { id: "remote-desktop" });
@@ -181,6 +181,14 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  let videoClosed = 0;
  const previews: unknown[][] = [];
  const preferences = new Map<string, string>();
+ const originalStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+ Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+   getItem: preferences.get.bind(preferences), setItem: preferences.set.bind(preferences)
+ } });
+ t.after(() => {
+   if (originalStorage) Object.defineProperty(globalThis, "localStorage", originalStorage);
+   else Reflect.deleteProperty(globalThis, "localStorage");
+ });
  const fullscreenDocument = { hidden: false, fullscreenElement: undefined as unknown, activeElement: undefined as unknown,
    async exitFullscreen() { this.fullscreenElement = undefined; } };
  const userActivation = { isActive: false };
@@ -206,7 +214,7 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  vm.runInNewContext(transformSync(script.content, { loader: "ts", format: "cjs" }).code, {
    module, exports: module.exports, AbortController, AbortSignal, Date, performance: { now: () => clock },
    document: fullscreenDocument,
-   localStorage: { getItem: (key: string) => preferences.get(key), setItem: preferences.set.bind(preferences) },
+   localStorage: globalThis.localStorage,
    navigator: { userActivation, keyboard: { lock: () => new Promise<void>(resolve => { completeKeyboardLock = resolve; }), unlock: () => unlocks++ } },
    RTCPeerConnection: class {}, ResizeObserver: class { observe() {} disconnect() {} },
    setTimeout: (fn: () => void, wait: number) => {
@@ -653,7 +661,7 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  await stream.refresh();
  assert.equal(mediaRequests.at(-1)?.desktopVideoMetadata, undefined);
 
- const legacyViewer = module.exports.default.setup(streamProps, {expose(){}, emit(){}});
+ const legacyViewer = module.exports.default.setup({ ...streamProps, target: { ...target, instanceId: "another-computer" } }, {expose(){}, emit(){}});
  assert.equal(legacyViewer.targetFps.value, 24);
  legacyViewer.session.value = "older-control";
  legacyViewer.video.value = stream.video.value;

@@ -8,6 +8,7 @@ import { ComputerControlClient } from "./computerControlClient";
 import { createComputerControlState } from "./computerControlState";
 import { computerDeepLink, filterComputers, orderDeviceCards, withRegisteredComputerHosts, type ComputerTarget, type RegisteredComputerHost } from "./computerControlPresentation";
 import { deviceSystemName } from "./deviceSystem";
+import RemoteControlSettings from "./RemoteControlSettings.vue";
 import ComputerControlRow from "./ComputerControlRow.vue";
 import RabiPhoneControlRow from "./RabiPhoneControlRow.vue";
 import AndroidDisplayRow from "./AndroidDisplayRow.vue";
@@ -159,7 +160,10 @@ onBeforeUnmount(() => {
 <template>
   <section ref="section" class="computer-page" aria-labelledby="computer-title">
     <header class="computer-heading">
-      <h2 id="computer-title">{{ t('设备列表') }}</h2>
+      <div class="d-flex align-center flex-wrap ga-3">
+        <h2 id="computer-title">{{ t('设备列表') }}</h2>
+        <RemoteControlSettings />
+      </div>
       <v-btn prepend-icon="mdi-refresh" variant="text" :loading="state.loading" @click="refresh">{{ t('刷新状态') }}</v-btn>
     </header>
     <div v-if="totalDevices > 2" class="computer-filters">

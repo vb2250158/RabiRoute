@@ -14,6 +14,7 @@ import ComputerControlSchemaFields from "./ComputerControlSchemaFields.vue";
 import ComputerRecordingPanel from "./ComputerRecordingPanel.vue";
 import ComputerControlObservation from "./ComputerControlObservation.vue";
 import ComputerControlInput from "./ComputerControlInput.vue";
+import { launchRemote, readRemoteSettings } from "./remoteDesktopSettings";
 import ComputerRemoteDesktop from "./ComputerRemoteDesktop.vue";
 import ComputerControlCanvas from "./ComputerControlCanvas.vue";
 import ComputerControlFiles from "./ComputerControlFiles.vue";
@@ -135,17 +136,15 @@ const previewKey = computed(() => {
 });
 
 const settingSchema = computed(() => draft.value?.saved.schema as ComputerFieldSchema | undefined);
-const recordingQualityFields = computed(() => settingSchema.value?.properties?.recording?.properties);
 const desktopQuality = computed(() => computerRecordingQuality(draft.value?.saved.settings.recording ?? props.target.computerSettings?.recording));
-const draftQuality = computed(() => computerRecordingQuality(draft.value?.value.recording));
-function qualityChoices(values: number[], active: number) {
-  return values.includes(active) ? values : [...values, active].sort((a, b) => a - b);
-}
+const rendererIssue = ref("");
 function openRemoteDesktop() {
-  if (remoteDesktopClosing.value) return;
+  if (remoteDesktopClosing.value || remoteDesktopOpen.value) return;
   remoteDesktopIssue.value = "";
-  remoteDesktopOpen.value = true;
-  if (!draft.value && !loading.value) void loadSettings();
+  const result = launchRemote(props.target, readRemoteSettings(), desktopQuality.value.maxWidth);
+  if (result === "unavailable") rendererIssue.value = t("未检测到桌面渲染模块。请先安装，或选择自动或浏览器渲染。");
+  if (result === "uncertain") rendererIssue.value = t("请检查桌面窗口，尚未确认远控是否打开。");
+  if (result === "browser") remoteDesktopOpen.value = true;
 }
 function closeRemoteDesktop(completion: Promise<boolean>) {
   remoteDesktopOpen.value = false;
@@ -392,7 +391,7 @@ onBeforeUnmount(() => { disposed = true; ++readRevision; ++actionRevision; readC
             </summary>
             <p v-if="featureUnavailable(feature.id)" class="computer-note">{{ t('此执行端尚未声明支持此功能，保存的开关选择仍保留。更新对应客户端后可刷新能力。') }}</p>
             <template v-if="feature.id === 'terminal'"><p class="computer-note">{{ t('Shell、工作目录、尺寸和会话输出使用原终端面板。') }}</p><v-btn variant="tonal" :disabled="!connected || !enabled || features.terminal === false || !available('terminal')" @click="openTerminal">{{ t('打开终端') }}</v-btn></template>
-            <template v-else-if="feature.id === 'files'"><ComputerControlFiles :call="body => client.action(target,body)" :disabled="!connected || !enabled || features.files === false || !available('files')" /></template>
+            <template v-else-if="feature.id === 'files'"><ComputerControlFiles :call="(body: Record<string, unknown>) => client.action(target,body)" :disabled="!connected || !enabled || features.files === false || !available('files')" /></template>
             <template v-else-if="feature.id === 'agentTasks'"><p class="computer-note">{{ t('任务绑定和执行程序继续使用原智能体配置。') }}</p><v-btn variant="tonal" :disabled="!located" :to="{path:'/rabilink',query:{tab:'agents',deviceId:target.ownerDeviceId || undefined,instanceId:target.instanceId}}">{{ t('前往此电脑的智能体任务配置') }}</v-btn></template>
             <template v-else-if="feature.id === 'observation'"><ComputerControlObservation :windows="windows" :displays="displays" :foreground-display-id="foregroundDisplayId" :layout-revision="displayLayoutRevision" :capabilities="target.capabilities" :disabled="!connected || !enabled || features.observation === false" :busy="!!busy" @source-change="invalidateObservation" @submit="run" />
               <ComputerRecordingPanel v-if="observationVisited && target.capabilities?.includes('screenRecording')" :client="client" :target="target"
@@ -440,19 +439,9 @@ onBeforeUnmount(() => { disposed = true; ++readRevision; ++actionRevision; readC
       <span v-if="trackingRows.length" class="current-work">{{ t('最近状态：') }}{{ trackingSummary }}</span>
       <span v-if="remoteDesktopIssue" class="computer-note" role="status">{{ remoteDesktopIssue }}</span>
     </footer>
+    <v-snackbar :model-value="!!rendererIssue" :timeout="6500" @update:model-value="rendererIssue = ''">{{ rendererIssue }}</v-snackbar>
     <ComputerRemoteDesktop v-if="remoteDesktopOpen && active" :key="remoteDesktopRevision" :target="target" :client="client" :events="events"
-      :quality="desktopQuality" :preview-key="previewKey" @close="closeRemoteDesktop" @reconnect="remoteDesktopRevision++">
-      <template #quality>
-        <template v-if="draft && recordingQualityFields?.maxWidth">
-          <v-autocomplete :model-value="draftQuality.maxWidth" :items="qualityChoices([640, 960, 1280, 1440, 1920, 2560, 3840], draftQuality.maxWidth)"
-            :label="t('画面最大宽度 (px)')" density="compact" variant="outlined" hide-details :disabled="!enabled"
-            @update:model-value="value => value != null && edit(['recording', 'maxWidth'], value)" />
-          <span class="computer-note" role="status">{{ saveStatus }}{{ draft.application?.state === 'unconfirmed' ? ` · ${t('设置已保存；执行应用或停止仍待确认。')}` : '' }}</span>
-        </template>
-        <v-btn v-else variant="text" size="small" :loading="loading" @click="loadSettings">{{ t('读取画质设置') }}</v-btn>
-        <span v-if="settingsError" class="computer-note" role="status">{{ settingsError }}</span>
-      </template>
-    </ComputerRemoteDesktop>
+      :quality="desktopQuality" :preview-key="previewKey" @close="closeRemoteDesktop" @reconnect="remoteDesktopRevision++" />
     <RemoteTerminalDialog v-if="terminal" :instance-id="target.instanceId" :owner-device-id="target.ownerDeviceId" :name="target.name" :token="managerAccessToken()" @close="terminal=false" />
   </article>
 </template>

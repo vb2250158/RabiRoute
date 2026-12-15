@@ -47,7 +47,9 @@ Browsers that support keyboard capture try to enter full screen when you open re
 
 Press Ctrl+Alt+Enter to disconnect immediately. To change it, select **Disconnect shortcut** in the toolbar and press a new key or combination. This browser remembers your choice. Select **Reset disconnect shortcut** to restore the default.
 
-Open **Picture quality** to set the maximum image width and target frame rate. The browser remembers the target for each device, with a default of 60 FPS. Video streaming and screenshot refresh use the same target. The target computer encodes recordings at the rate set in its recording options. An Agent can set `fps` for an individual recording.
+Before connecting, choose **Remote control settings** next to **Device list**. Rendering mode, target frame rate, maximum width and exit shortcut apply to every computer you connect to from this browser. **Auto** (default) uses the local desktop renderer when available and opens in the browser otherwise. **Desktop** requires the module. **Browser** always opens in the browser.
+
+Video and screenshot refresh share the same target (60 FPS by default). Width follows the device by default. Changes to picture quality and the exit shortcut in the remote toolbar also update these preferences. Recording still uses the target computer’s recording settings. An Agent can set `fps` for a single recording.
 
 Windows nodes return a screenshot first, then try to stream H.264 video. The video toolbar shows presented and target frame rates, the media connection, and its network round-trip time (RTT). Capture, encoding and browser playout add to the time before an action appears on screen. A direct connection to the device’s registered LAN address is identified as such. A selected relay is shown as a server relay. If video stops, screenshots resume and latency measures the time from requesting a screenshot to receiving its PNG.
 
