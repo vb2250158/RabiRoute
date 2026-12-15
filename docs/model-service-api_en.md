@@ -8,15 +8,17 @@ Name the key, select callable models from the local model library, and choose 7,
 
 ## Add or import a model service
 
-Open **Model services**. The first tab groups models and quota by service. Select **Text models** or another category, then **Add service → Add API model**. Enter the endpoint, model ID and key, then save. **Model library** lists individual models. Select **View** to see the service and its quota on the same computer.
+The first tab, **Model services**, lists each API connection once with its models and quota. Choose **Add service → Add API model**. For an OpenAI-compatible API, enter the complete chat endpoint, default text model ID and key. Save to read the model catalog. Use **Add another model** to supply missing model types and IDs for this connection.
 
-For a one-time copy, open the destination computer's local console. Both PCs must be online, signed into the same RabiLink account and running a version with import support. On the source, enable model sharing for the service. On the destination, choose **Add service → Import from another computer**, select the source and the service or subscription account, and select **Import to this computer**.
+**Model library** lists individual models by output type. One API can provide text, images, video and speech. Select **View** to see the connection and quota on the same computer. Models marked **Official catalog · access unverified** come from the [MiniMax catalog](https://platform.minimax.io/docs/guides/models-intro). Your account controls access. Calling a model also requires a supported protocol in the feature using it.
+
+A PC import includes the saved connection and manually added models. The destination reads the provider catalog independently. For a one-time copy, open the destination computer's local console. Both PCs must be online, signed into the same RabiLink account and running a version with import support. On the source, enable model sharing for the service. On the destination, choose **Add service → Import from another computer**, select the source and the service or subscription account, and select **Import to this computer**.
 
 The destination stores its own encrypted copy of the API key or selected Codex or Grok grant. It can make calls while the source is offline. Changes and removals do not sync. Importing an identical connection or an existing account leaves it unchanged. Provider token rotation may require a new sign-in. Desktop-only logins and local endpoints are unavailable for import. If confirmation is lost, refresh the destination list before retrying.
 
 ## Manage Codex API subscription accounts
 
-Open **Model services → Text models → Add service → Manage Codex accounts** to see connected accounts. Quota appears under each username. For a new account, use **Add account** under **Settings → Subscriptions → Codex** in DSH on the model computer. Then refresh the list in RabiRoute and select the account to add. Removing an account requires confirmation. Its models are removed from RabiRoute and its DSH sign-in remains available.
+Open **Model services → Add service → Manage Codex accounts** to see connected accounts. Quota appears under each username. For a new account, use **Add account** under **Settings → Subscriptions → Codex** in DSH on the model computer. Then refresh the list in RabiRoute and select the account to add. Removing an account requires confirmation. Its models are removed from RabiRoute and its DSH sign-in remains available.
 
 Clients with model settings access can read `GET /api/model-services/codex-subscription-accounts`. The response lists connected accounts in `accounts` and accounts eligible to add in `available`. Add an account by sending `POST` with `{ "id": "…" }` to the same path. Remove it with `DELETE /api/model-services/codex-subscription-accounts/{id}`. For writes, set the `X-RabiRoute-Expected-Application-Generation-Id` and `X-RabiRoute-Expected-Manager-Instance-Id` headers from the list response's `identity`. Read the list to confirm an uncertain result. Responses include account IDs, usernames and whether sign-in is required. Credentials stay on the model computer.
 

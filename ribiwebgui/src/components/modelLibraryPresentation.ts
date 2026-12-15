@@ -18,11 +18,12 @@ export type ModelLibraryRow = {
 };
 
 type CliModelMatches = readonly { id: string; label: string }[];
-type ApiCatalogModel = { id: string; label: string; serviceId: string; abilities: ModelLibraryCapability[]; sourceUrl?: string };
+type ApiCatalogModel = { kind?: string; catalogReference?: boolean; id: string; label: string; serviceId: string; abilities: ModelLibraryCapability[]; sourceUrl?: string };
 export type ModelQuotaSource = "codex-subscription" | "grok-subscription" | "workbuddy-http" | "opencode-go" | "autodl-comfyui" | "volcengine";
 export const isMediaQuotaSource = (source?: ModelQuotaSource) => source === "autodl-comfyui" || source === "volcengine";
 const subscriptionQuotaSources = new Set<ModelQuotaSource>(["codex-subscription", "grok-subscription", "workbuddy-http"]);
 export type ApiModelLibraryRow = ModelLibraryRow & {
+  catalogReference?: boolean;
   modelId?: string;
   modelLabel?: string;
   serviceId?: string;
@@ -33,7 +34,7 @@ export type ApiModelLibraryRow = ModelLibraryRow & {
   quotaSource?: ModelQuotaSource;
   catalog?: { count: string; models: readonly ApiCatalogModel[]; allModels: readonly ApiCatalogModel[]; workflows?: boolean };
 };
-type ApiModelLibraryEntry = ModelLibraryRow & { modelId: string; provider: string; kind?: string; catalogProvider?: string;
+type ApiModelLibraryEntry = ModelLibraryRow & { modelId: string; provider: string; kind?: string; catalogReference?: boolean; catalogProvider?: string;
   connectionId?: string; connectionName?: string; modelLabel?: string };
 
 export function apiModelLibraryRows(entries: readonly ApiModelLibraryEntry[], search: string, isEnglish: boolean): ApiModelLibraryRow[] {
@@ -68,15 +69,18 @@ export function apiModelLibraryRows(entries: readonly ApiModelLibraryEntry[], se
     const matching = matches(name) ? group : group.filter(matchesEntry);
     if (!matching.length) continue;
     const allModels = group.map(row => ({
-      id: row.modelId, label: row.modelLabel || (family && row.name.startsWith(family + " · ") ? row.name.slice(family.length + 3) : row.name),
+      kind: row.kind, catalogReference: row.catalogReference,
+      id: row.modelId, label: row.modelLabel || (family && row.name.startsWith(family + " · ") ? row.name.slice(family.length + 3) : row.catalogProvider === "compatible" ? row.modelId : row.name),
       serviceId: row.id, abilities: row.abilities, sourceUrl: row.sourceUrl
     }));
-    const count = new Set(allModels.map(model => model.id)).size;
+    const modelKey = (model: ApiCatalogModel) => JSON.stringify([model.kind, model.id]);
+    const count = new Set(allModels.map(modelKey)).size;
     const matchingIds = new Set(matching.map(row => row.id));
     const summary = [...new Map(group.flatMap(row => row.abilities).map(ability => [ability.id, ability])).values()];
     grouped.push({
       id,
       name,
+      ...(group[0].catalogProvider === "compatible" ? { connectionId: group[0].connectionId } : {}),
       ...(openCode ? { connectionId: openCode.connectionId, sourceUrl: "https://opencode.ai/docs/console/go/" } : {}),
       abilities: workflows ? summary.map(ability => ({
         ...ability, detail: isEnglish ? "See the workflow for supported inputs and settings." : "适用范围和参数见各工作流。",
@@ -94,7 +98,7 @@ export function apiModelLibraryRows(entries: readonly ApiModelLibraryEntry[], se
           ? (isEnglish ? `${count} ${count === 1 ? "workflow" : "workflows"}` : `${count} 个工作流`)
           : (isEnglish ? `${count} ${count === 1 ? "model" : "models"}` : `${count} 个模型`),
         models: workflows && matching.length === group.length ? []
-          : [...new Map(allModels.filter(model => matchingIds.has(model.serviceId)).map(model => [model.id, model])).values()],
+          : [...new Map(allModels.filter(model => matchingIds.has(model.serviceId)).map(model => [modelKey(model), model])).values()],
         allModels,
         workflows
       }
@@ -109,13 +113,13 @@ export function apiModelIndividualRows(entries: readonly ApiModelLibraryEntry[],
     const { catalog } = service;
     // A workflow group hides its chips when all workflows match. The library still lists each one.
     const models = catalog ? (catalog.models.length ? catalog.models : catalog.allModels)
-      : [{ id: service.modelId, label: service.modelLabel, abilities: service.abilities, sourceUrl: service.sourceUrl }];
+      : [{ id: service.modelId, catalogReference: service.catalogReference, label: service.modelLabel, abilities: service.abilities, sourceUrl: service.sourceUrl }];
     for (const model of models) {
       if (!model.id) continue;
       const id = JSON.stringify([service.id, model.id]);
       if (rows.has(id)) continue;
       rows.set(id, {
-        id, name: model.label || model.id, modelId: model.id,
+        id, name: model.label || model.id, modelId: model.id, catalogReference: model.catalogReference,
         serviceId: service.id, serviceName: service.connectionName || service.name,
         abilities: model.abilities, sourceUrl: model.sourceUrl,
         runtime: service.runtime, runtimeIcon: service.runtimeIcon, size: "—"

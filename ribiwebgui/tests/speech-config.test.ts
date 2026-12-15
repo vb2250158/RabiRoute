@@ -148,7 +148,8 @@ test("Model Services owns the unified model library and legacy address", () => {
   assert.match(library, /v-for="item in capabilityItems"[\s\S]*?@click="selectCapability\(item\.value\)"/);
   assert.match(library, /<v-tab value="settings" aria-controls="model-settings-panel"/);
   assert.match(library, /<section v-if="settings" id="model-settings-panel"[^>]*>\s*<section class="environment-bar"/);
-  assert.match(library, /<template #navigation=[\s\S]*?class="library-actions"[\s\S]*?添加服务[\s\S]*?@click="importApi\(\)"[\s\S]*?<template #toolbar>/);
+  assert.match(library, /<template v-if="!servicesOpen" #navigation>[\s\S]*?class="capability-filter"[\s\S]*?<template #toolbar=[\s\S]*?class="service-actions"[\s\S]*?添加服务[\s\S]*?@click="importApi\(\)"/);
+  assert.match(library, /:kind="servicesOpen \? 'all' : capability"/);
   assert.doesNotMatch(library, /<v-btn[^>]*@click="openCodexAccounts/);
   assert.match(library, /<SpeechDiagnostics v-if="speechDiagnosticsOpen"/);
   assert.match(speechNavigation, /import\("\.\/pages\/LegacySpeechPage\.vue"\)/);

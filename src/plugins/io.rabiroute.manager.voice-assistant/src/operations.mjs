@@ -4,6 +4,7 @@ import {localModelSettingsRequestAllowed} from '@rabiroute/host-api/manager/spee
 import {codexSubscriptionAccountOperations} from './codex-subscription-account-operations.mjs';
 import {mobileModelTransferOperations} from './mobile-model-transfer.mjs';
 import {modelServiceTransferOperations} from './model-service-transfer-operations.mjs';
+import {modelServiceCatalogKinds,modelServiceCatalogLimit} from '../../../../apps/desktop-assistant/src/model-services.mjs';
 
 const object={type:'object'},response={mediaType:'application/json',schema:{type:'object',additionalProperties:true}};
 const mobileSessionId={type:'string',minLength:1,maxLength:128};
@@ -50,9 +51,13 @@ export function createVoiceAssistantOperations(owner,run,identity,modelSharingFo
   }
   function authorizeModel(input, kind, model, requiresSharingPort=true) {
     const allowed=accessPolicy(input, requiresSharingPort);
-    const authorize=()=>{
+    let connection;
+    const authorize=connectionId=>{
       input.signal?.throwIfAborted();
-      if (!allowed(kind, model)) throw Error('MODEL_SERVICE_SHARING_DISABLED');
+      // Retain the resolved parent through the final check before returning model output.
+      if (kind === 'llm' && connectionId) connection = 'api:' + connectionId;
+      if (!allowed(kind, model) || (connection && connection !== model && !allowed(kind, connection)))
+        throw Error('MODEL_SERVICE_SHARING_DISABLED');
     };
     authorize();
     return authorize;
@@ -71,8 +76,11 @@ export function createVoiceAssistantOperations(owner,run,identity,modelSharingFo
       contract:{operationId:'manager.model-services.api-models.'+(write?'save':'read'),contractVersion:'1.0.0',method,
         pathTemplate:'/api/model-services/api-models',exposure:'public',transport:'http',
         description:'Manage named API connections and their write-only credentials on this Manager.',
-        request:{path:object,query:write?object:{...object,properties:{view:{enum:['configured','subscriptions','workbench']}}},headers:object,body:write?{kind:'json',maxBytes:16384,schema:{type:'object',required:['kind','name','provider'],properties:{
+        request:{path:object,query:write?object:{...object,properties:{view:{enum:['configured','subscriptions','workbench']}}},headers:object,body:write?{kind:'json',maxBytes:1_048_576,schema:{type:'object',required:['kind','name','provider'],properties:{
           id:{type:'string',maxLength:64},kind:{enum:['llm','asr','tts','search','speaker','image','video']},name:{type:'string',minLength:1,maxLength:128},provider:{type:'string',maxLength:40},
+          models:{type:'array',maxItems:modelServiceCatalogLimit,items:{type:'object',required:['kind','model'],additionalProperties:false,properties:{
+            kind:{enum:modelServiceCatalogKinds},model:{type:'string',minLength:1,maxLength:256},modelLabel:{type:'string',maxLength:256}
+          }}},
           endpoint:{type:'string',maxLength:2048},model:{type:'string',maxLength:256},resourceId:{type:'string',maxLength:256},voice:{type:'string',maxLength:256},recognitionMode:{type:'string',maxLength:30},apiKey:{type:'string',maxLength:8192,writeOnly:true}
         },additionalProperties:false}}:{kind:'none'}},
         responses:{200:response,400:response,403:response,409:response},

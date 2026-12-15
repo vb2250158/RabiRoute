@@ -4,7 +4,7 @@ import { useI18n } from "../i18n/index";
 import PeerServerSelect from "./PeerServerSelect.vue";
 import { requestApiModel } from "./apiModelCatalog";
 
-type TransferItem = { id: string; name: string; model: string; provider: string };
+type TransferItem = { kind?: string; id: string; name: string; model: string; provider: string };
 type ManagerIdentity = { applicationGenerationId: string; managerInstanceId: string };
 const props = defineProps<{ kind: string }>();
 const emit = defineEmits<{ close: []; imported: [count: number] }>();
@@ -54,7 +54,7 @@ function call<T>(action: "list" | "import", target: ManagerIdentity, signal: Abo
       "x-rabiroute-expected-application-generation-id": target.applicationGenerationId,
       "x-rabiroute-expected-manager-instance-id": target.managerInstanceId
     },
-    body: JSON.stringify({ deviceId: device.value, kind: props.kind, id })
+    body: JSON.stringify({ deviceId: device.value, kind: action === "list" ? props.kind : choice.value?.kind ?? props.kind, id })
   });
 }
 
@@ -75,7 +75,7 @@ async function load(id: string) {
     if (!response.ok || !target.applicationGenerationId || !target.managerInstanceId) throw Error("MODEL_SERVICE_MANAGER_CHANGED");
     const result = await call<{ services: TransferItem[] }>("list", target, signal);
     if (signal.aborted) return;
-    services.value = result.services;
+    services.value = result.services.filter(item => props.kind !== "all" || item.kind);
     identity = target;
   } catch (cause) {
     if (!signal.aborted) error.value = message(cause);
@@ -112,10 +112,10 @@ async function confirm() {
           {{ error }} <v-btn size="small" variant="text" @click="load(device)">{{ label('重新读取', 'Reload') }}</v-btn>
         </v-alert>
         <v-autocomplete v-else-if="services.length" v-model="selected" :items="services" :disabled="importing"
-          :item-title="(item: TransferItem) => [item.name, item.model].filter(Boolean).join(' · ')" item-value="id"
+          :item-title="(item: TransferItem) => [item.name, item.provider.endsWith('-subscription') ? item.model : ''].filter(Boolean).join(' · ')" item-value="id"
           :label="label('选择服务', 'Choose service')" variant="outlined" density="compact" hide-details />
-        <p v-else-if="device">{{ label('这台电脑没有可导入的同类服务。请检查来源电脑的模型共享设置。', 'No matching services. Check model sharing on the source computer.') }}</p>
-        <p class="text-body-2">{{ label('服务和授权将加密保存在本机。导入后可独立调用，不会自动同步。', 'The selected service and its credentials will be stored encrypted on this computer. Calls run independently. Later changes will not sync.') }}</p>
+        <p v-else-if="device">{{ label('这台电脑没有可导入的 API 服务。请检查来源电脑的模型共享设置。', 'No matching services. Check model sharing on the source computer.') }}</p>
+        <p class="text-body-2">{{ label('此 API 的连接和授权将加密保存在本机。模型会按类型加入模型库，后续更改不会自动同步。', 'This computer stores the encrypted connection and credentials. Models appear in the library by type. Later changes will not sync.') }}</p>
       </v-card-text>
       <v-card-actions>
         <v-spacer />

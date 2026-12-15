@@ -4,6 +4,7 @@ const base = '/api/model-services/transfer/';
 const deadlineMs = 120_000;
 const deviceId = {type:'string', pattern:'^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$'};
 const kind = {enum:['llm','tts','asr','speaker','image','video','search']};
+const listKind = {enum:[...kind.enum,'all']};
 const id = {type:'string', pattern:'^[a-zA-Z0-9_-]{1,96}$'};
 const transfer = {kind, id, ticket:{type:'string', pattern:'^[a-f0-9-]{36}$', writeOnly:true}};
 const empty = {type:'object', additionalProperties:false};
@@ -29,7 +30,7 @@ function catalog(rows) {
   return {services:rows.flatMap(row => {
     if (!row || ![row.id,row.name,row.model,row.provider].every(value => typeof value === 'string')) return [];
     const {id,name,model,provider} = row;
-    return [{id,name,model,provider}];
+    return [{id,name,model,provider,...(kind.enum.includes(row.kind) ? {kind:row.kind} : {})}];
   })};
 }
 
@@ -139,9 +140,9 @@ export function modelServiceTransferOperations(owner, run, identity, ports, mode
   }
 
   return [
-    ['list','查看其他电脑可导入的 API 模型',{deviceId,kind},true],
+    ['list','查看其他电脑可导入的 API 模型',{deviceId,kind:listKind},true],
     ['import','从其他电脑导入 API 模型',{deviceId,kind,id},true],
-    ['catalog','列出可转移的模型连接',{kind}],
+    ['catalog','列出可转移的模型连接',{kind:listKind}],
     ['send','向发起导入的电脑发送模型连接',transfer],
     ['claim','核对一次性模型导入请求',transfer],
     ['receive','接收已确认的模型连接',{...transfer,payload:{type:'object',writeOnly:true}}],

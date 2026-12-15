@@ -17,6 +17,8 @@ const providers = {
 };
 
 export const assistantServiceKinds = ['llm', 'search', 'asr', 'tts'];
+export const modelServiceCatalogKinds = Object.freeze(['llm', 'image', 'video', 'tts', 'asr', 'speaker']);
+export const modelServiceCatalogLimit = 256;
 export const defaultModelServiceId = kind => `saved-${kind}`;
 export const modelServiceCredentialKey = id => `model-service:${id}`;
 export const modelServiceIdField = kind => `${kind}ServiceId`;
@@ -60,6 +62,26 @@ function field(request, name, max, required = false) {
   return value.trim();
 }
 
+function manualModels(items) {
+  if (!Array.isArray(items) || items.length > modelServiceCatalogLimit) throw Error('MODEL_SERVICE_INVALID');
+  const catalog = new Map();
+  for (const item of items) {
+    if (!item || typeof item !== 'object' || Array.isArray(item) ||
+        Object.keys(item).some(key => !['kind', 'model', 'modelLabel'].includes(key)) ||
+        !modelServiceCatalogKinds.includes(item.kind) ||
+        (item.modelLabel !== undefined && typeof item.modelLabel !== 'string')) throw Error('MODEL_SERVICE_INVALID');
+    const kind = item.kind;
+    const model = field(item, 'model', 256, true);
+    const modelLabel = field(item, 'modelLabel', 256);
+    const key = kind + ':' + model;
+    const previous = catalog.get(key);
+    if (!previous || (!previous.modelLabel && modelLabel)) {
+      catalog.set(key, { kind, model, ...(modelLabel ? { modelLabel } : {}) });
+    }
+  }
+  return [...catalog.values()];
+}
+
 export function validateModelService(request, id) {
   if (!request || typeof request !== 'object' || Array.isArray(request)) throw Error('MODEL_SERVICE_INVALID');
   const kind = field(request, 'kind', 20, true);
@@ -74,6 +96,10 @@ export function validateModelService(request, id) {
   const model = field(request, 'model', 256, kind !== 'search');
   if (provider === 'autodl-comfyui' && !definition.workflows.some(item => item.id === model)) throw Error('MODEL_SERVICE_WORKFLOW_INVALID');
   const row = { id, kind, provider, name, endpoint, model };
+  if (request.models !== undefined) {
+    if (kind !== 'llm' || provider !== 'compatible') throw Error('MODEL_SERVICE_INVALID');
+    row.models = manualModels(request.models);
+  }
   if (provider === 'volcengine') row.resourceId = field(request, 'resourceId', 256, true);
   if (kind === 'tts' && provider !== 'autodl-comfyui') row.voice = field(request, 'voice', 256, true);
   if (kind === 'asr' && provider === 'volcengine') {

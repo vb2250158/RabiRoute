@@ -60,3 +60,24 @@ test("only service tables mount quota controls, while library actions retain the
   assert.equal(table.match(/@click="emit\('apiDetails', row.serviceId \?\? row.id, row.modelId\)"/g)?.length, 2);
   assert.match(table, /"View" : "查看"/);
 });
+
+test("one mixed API appears once, and its models link back from each library category", () => {
+  const entries = ["llm", "image", "video", "tts", "asr", "speaker"].map(kind => ({
+    ...base, id: "client-" + kind, name: "Studio API", kind, modelId: "multi", catalogProvider: "compatible",
+    connectionId: "studio", connectionName: "Studio API", catalogReference: kind === "image",
+    abilities: [{ id: kind, label: kind, description: kind }]
+  }));
+  const services = apiModelLibraryRows(entries, "", false);
+  assert.equal(services.length, 1);
+  assert.equal(services[0]?.catalog?.count, "6 个模型");
+  assert.equal(services[0]?.abilities.length, 6);
+  assert.equal(services[0]?.connectionId, "studio");
+  for (const entry of entries) {
+    const [child] = apiModelIndividualRows([entry], "", false);
+    assert.equal(child.serviceId, "studio");
+    assert.equal(child.name, "multi");
+    assert.equal(child.serviceName, "Studio API");
+    assert.equal(child.catalogReference, entry.kind === "image");
+  }
+  assert.equal(apiModelLibraryRows([...entries,{...entries[0],id:"second",connectionId:"studio2"}], "", true).length, 2);
+});

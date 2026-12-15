@@ -1,21 +1,15 @@
-/**
- * OpenAI 兼容模型的目录发现。
- *
- * 兼容接口的连接只保存一个默认 `model`，所以不发现时界面永远只列一个模型。
- * 这里按连接的 `/v1/chat/completions` 推导出同源的 `/v1/models`，把该服务真实
- * 提供的聊天模型都列出来。没有密钥也照常尝试：有的兼容服务本身公开目录。
- *
- * 发现失败不能影响已保存的连接：调用方保留原来的单模型行。
- */
+import {createHash} from 'node:crypto';
 
 /** 由 chat/completions 端点推导同源 models 端点；无法推导时返回 undefined。 */
 export function compatibleModelsEndpoint(endpoint) {
   if (typeof endpoint !== 'string') return undefined;
-  const trimmed = endpoint.trim().replace(/\/+$/, '');
-  // Strip the whole trailing completion path; `chat` is part of the suffix, not the base.
-  const match = /^(https?:\/\/.+?)\/(?:chat\/completions|completions)$/i.exec(trimmed);
-  if (!match) return undefined;
-  return `${match[1]}/models`;
+  let url;
+  try { url = new URL(endpoint); } catch { return; }
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) return;
+  const catalog = url.pathname.replace(/\/(?:chat\/)?completions\/*$/i,'/models');
+  if (catalog === url.pathname) return;
+  url.pathname = catalog;
+  return url.href;
 }
 
 /** 该连接是否属于可由 OpenAI /v1/models 发现的兼容接口。 */
@@ -23,22 +17,77 @@ export function isDiscoverableCompatibleConnection(row) {
   return row?.kind === 'llm' && row.provider === 'compatible' && compatibleModelsEndpoint(row.endpoint) !== undefined;
 }
 
-const isChatModel = model => {
-  // Some compatible catalogs label every entry; keep only conversational ones.
-  if (typeof model?.type === 'string' && model.type && model.type !== 'chat') return false;
-  return typeof model?.id === 'string' && model.id.length > 0 && model.id.length <= 256;
-};
+const outputKinds = new Map([
+  ['llm',['chat','llm','text','text-generation','chat-completion','chat-completions','completions','responses']],
+  ['image',['image','images','image-generation','text-to-image','images-generations']],
+  ['video',['video','video-generation','text-to-video','image-to-video','videos']],
+  ['tts',['audio','tts','speech','text-to-speech','speech-synthesis','audio-speech']],
+  ['asr',['asr','speech-to-text','speech-recognition','transcription','audio-transcriptions']],
+  ['speaker',['speaker','speaker-identification']],
+].flatMap(([kind,names])=>names.map(name=>[name,kind])));
 
-export function normalizeCompatibleCatalog(payload) {
+function kindsOf(model,hints) {
+  // Image input on a vision chat model does not establish support for image generation.
+  const output = model.output_modalities ?? model.architecture?.output_modalities ?? model.modalities?.output ??
+    model.outputModalities ?? model.output_type ?? model.type ?? model.model_type;
+  if (output == null || output === '') return hints.get(model.id) ?? ['llm'];
+  const kinds = new Set();
+  for (const value of Array.isArray(output) ? output : [output]) {
+    if (typeof value !== 'string') continue;
+    const kind = outputKinds.get(value.toLowerCase().trim().replace(/[\s_]+/g,'-'));
+    if (kind) kinds.add(kind);
+  }
+  return [...kinds];
+}
+
+export function normalizeCompatibleCatalog(payload, known = []) {
   const list = Array.isArray(payload?.data) ? payload.data : Array.isArray(payload) ? payload : undefined;
   if (!list) throw Error('COMPATIBLE_MODELS_INVALID');
+  // Some /models responses only carry IDs. A known media model must not become a chat model.
+  const hints = new Map();
+  for (const {model,kind} of known) {
+    if (!hints.has(model)) hints.set(model,new Set());
+    hints.get(model).add(kind);
+  }
   const seen = new Set();
   return list.flatMap(model => {
-    if (!isChatModel(model) || seen.has(model.id)) return [];
-    seen.add(model.id);
+    if (typeof model?.id !== 'string' || !model.id.trim() || model.id.length > 256 || /[\x00-\x1f\x7f]/.test(model.id)) return [];
     const label = typeof model.name === 'string' && model.name.trim() ? model.name.trim() : model.id;
-    return [{ model: model.id, modelLabel: label }];
+    return [...kindsOf(model,hints)].flatMap(kind => {
+      const key = kind + ':' + model.id;
+      if (seen.has(key)) return [];
+      seen.add(key);
+      // Keep the existing chat catalog shape for consumers that default to the connection kind.
+      return [{...(kind==='llm'?{}:{kind}), model:model.id, modelLabel:label}];
+    });
   });
+}
+
+const digest = value => createHash('sha256').update(value).digest('hex');
+const childPrefix = connectionId => 'cm-' + digest(connectionId).slice(0,16) + '-';
+export const compatibleChildOf = (id,connectionId) => id?.startsWith(childPrefix(connectionId));
+
+/** The saved default keeps its original binding. Every sibling is scoped to its connection and output kind. */
+export function compatibleModelRows(row, discovered, references = []) {
+  const models = new Map();
+  function add({kind = row.kind,model,modelLabel}, reference = false) {
+    const key = kind + ':' + model;
+    if (!model || models.has(key)) return;
+    const primary = kind === row.kind && model === row.model;
+    const label = modelLabel || model;
+    models.set(key,{
+      id:primary ? row.id : childPrefix(row.id)+digest(key).slice(0,40), kind, model, modelLabel:label,
+      provider:row.provider, endpoint:row.endpoint, configured:row.configured===true,
+      name:primary ? row.name : row.name+' · '+label,
+      catalogProvider:'compatible',connectionId:row.id,connectionName:row.name,
+      ...(reference ? {catalogReference:true} : {}),
+    });
+  }
+  for (const item of discovered) add(item);
+  for (const item of row.models ?? []) add(item);
+  add(row);
+  for (const item of references) add(item,true);
+  return [...models.values()];
 }
 
 /**
@@ -66,7 +115,7 @@ export function createCompatibleCatalog({ signal, fetcher = fetch, now = Date.no
     });
     try {
       if (!response.ok) throw Error('COMPATIBLE_MODELS_HTTP_' + response.status);
-      return normalizeCompatibleCatalog(await response.json());
+      return normalizeCompatibleCatalog(await response.json(),row.catalogHints);
     } finally {
       await response.body?.cancel().catch(() => {});
     }
@@ -75,7 +124,7 @@ export function createCompatibleCatalog({ signal, fetcher = fetch, now = Date.no
   return {
     invalidate(connectionId) { entries.delete(connectionId); },
 
-    /** 返回该连接的全部聊天模型；失败时返回空数组，让调用方保留原单行。 */
+    /** 返回已发现的目录，手工配置和参考目录由调用处合并。 */
     async models(row, resolveKey) {
       const id = row.id;
       let entry = entries.get(id);

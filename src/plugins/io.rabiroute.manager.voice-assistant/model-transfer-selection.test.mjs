@@ -122,3 +122,19 @@ test('OpenCode rejects a stale selection after changing the local account', asyn
   assert.notEqual(next.id, first.id);
   assert.equal((await source.owner.prepareModelTransfer('llm', next.id, allow)).service.apiKey, 'second-fixture');
 });
+
+test('one API keeps its manual catalog across a PC transfer, and selection is bound to catalog changes', async t => {
+  const source = await pc(t);
+  const target = await pc(t);
+  const models = [{kind:'image',model:'draw'}, {kind:'video',model:'video'}, {kind:'tts',model:'speech'}];
+  const saved = await source.models.save({...miniMax, models, apiKey:'fake-source'});
+  const [item] = await source.owner.transferableServices('all', (kind,id) => kind === 'llm' && id === 'api:' + saved.id);
+  assert.equal(item.kind, 'llm');
+  assert.doesNotMatch(JSON.stringify(item), /fake-source|draw|video|speech/);
+  const payload = await source.owner.prepareModelTransfer(item.kind, item.id, allow);
+  assert.deepEqual(await target.owner.receiveModelTransfer(item.kind, item.id, payload, allow), {imported:1});
+  assert.deepEqual(target.models.list().find(row => row.name === miniMax.name).models, models);
+  assert.deepEqual(await target.owner.receiveModelTransfer(item.kind, item.id, payload, allow), {imported:0});
+  await source.models.save({...miniMax, id:saved.id, models:[]});
+  await assert.rejects(source.owner.prepareModelTransfer(item.kind,item.id,allow), /TRANSFER_CHANGED/);
+});

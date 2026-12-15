@@ -22,6 +22,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "../i18n/index";
 import { userFacingError } from "../userFacingError";
 import ModelUsage from "./ModelUsage.vue";
+import { modelLibraryCategories, modelLibraryTabs } from "./modelLibraryCategories";
 import ModelServiceImport from "./ModelServiceImport.vue";
 import CodexSubscriptionAccounts from "./CodexSubscriptionAccounts.vue";
 import { apiModelLibraryCapabilities } from "./apiModelLibraryCapabilities";
@@ -31,8 +32,8 @@ import { previewAccessDenied, readPersistentPreview, writePersistentPreview } fr
 const props = defineProps<{ kind: string; search: string; deviceId: string; library?: boolean; focusedService?: string }>();
 const emit = defineEmits<{ saved: [] }>();
 defineSlots<{
-  navigation?(props: { canAddApi: boolean; addApi: () => void; importApi: () => void; openCodexAccounts: () => void }): unknown;
-  toolbar?(): unknown;
+  navigation?(): unknown;
+  toolbar?(props: { canAddApi: boolean; addApi: () => void; importApi: () => void; openCodexAccounts: () => void }): unknown;
   default(props: { apiRows: ApiModelLibraryRow[]; apiLoading: boolean; editApiModel: (id: string, modelId?: string) => void;
     canAddApi: boolean; addApi: () => void; codexQuotaRevision: number }): unknown;
   "add-model"(props: { canAddApi: boolean; addApi: () => void }): unknown;
@@ -62,27 +63,46 @@ const formError = ref("");
 const controller = new AbortController();
 let loadRevision = 0;
 let subscriptionRevision = 0;
-const providers = computed(() => (catalog.value?.providers[props.kind] || []).filter(item => isApiProvider(item.id, item.credentialMode)));
+const allServices = computed(() => props.kind === "all");
+const defaultKind = computed(() => allServices.value ? "llm" : props.kind);
+const categoryLabel = (kind?: string) => {
+  const item = modelLibraryCategories.find(item => item.value === kind);
+  return item ? label(item.zh, item.en) : kind;
+};
+const providersFor = (kind: string) => (catalog.value?.providers[kind] || []).filter(item => isApiProvider(item.id, item.credentialMode));
+const providers = computed(() => providersFor(draft.value?.kind ?? defaultKind.value));
+const protocols = computed(() => (allServices.value ? modelLibraryTabs.map(item => item.value) : [props.kind])
+  .filter(kind => !original.value || kind === original.value.kind)
+  .flatMap(kind => providersFor(kind).map(item => ({
+    value: kind + ":" + item.id,
+    title: kind === "llm" && item.id === "compatible" ? label("OpenAI 兼容 · 多模型", "OpenAI compatible · multiple models")
+      : item.label + " · " + categoryLabel(kind)
+  }))));
+const modelKinds = computed(() => modelLibraryTabs.map(item => ({ title: categoryLabel(item.value), value: item.value })));
+const selectedCatalogModel = computed(() => catalogDetail.value?.catalog?.allModels.find(model => model.serviceId === catalogModelId.value));
 const provider = computed(() => providers.value.find(item => item.id === draft.value?.provider));
-const showSubscriptions = computed(() => !props.deviceId && props.kind === 'llm' && catalog.value?.view === 'configured');
+const showSubscriptions = computed(() => !props.deviceId && props.kind !== "search" && catalog.value?.view === 'configured');
 const localServices = computed(() => {
   const configured = catalog.value?.services ?? [];
   if (!showSubscriptions.value) return configured;
-  const models = new Map(configured.map(row => [row.id, row]));
-  for (const row of subscriptionRows.value) models.set(row.id, row);
+  const connections = new Set(configured.map(row => row.id));
+  const available = subscriptionRows.value.filter(row => !row.connectionId || connections.has(row.connectionId) || row.catalogProvider !== "compatible");
+  const expanded = new Set(available.map(row => row.connectionId).filter(Boolean));
+  const models = new Map(configured.filter(row => !expanded.has(row.id)).map(row => [row.id, row]));
+  for (const row of available) models.set(row.id, row);
   return [...models.values()];
 });
 const rows = computed<ApiModelLibraryRow[]>(() => {
   const query = props.search.trim().toLocaleLowerCase();
   const source = props.deviceId ? shared.value ?? [] : localServices.value;
-  const autoDlWorkflows = new Map(providers.value.find(item => item.id === "autodl-comfyui")?.workflows?.map(workflow => [workflow.id, workflow]));
   const entries = source.flatMap(row => {
-    if (!row.id || row.kind !== props.kind || !isApiProvider(row.provider, "credentialMode" in row ? row.credentialMode : undefined)) return [];
-    const provider = providerLabel(row.provider);
+    if (!row.id || (allServices.value ? row.kind === "search" : row.kind !== props.kind) || !isApiProvider(row.provider, "credentialMode" in row ? row.credentialMode : undefined)) return [];
+    const definition = providersFor(row.kind).find(item => item.id === row.provider);
+    const provider = definition?.label || row.provider;
     return [{ id: row.id, kind: row.kind, modelId: row.model, name: row.name, provider: row.provider, runtime: provider, runtimeIcon: "mdi-api", size: "—",
-      catalogProvider: row.catalogProvider, connectionId: row.connectionId, connectionName: row.connectionName, modelLabel: row.modelLabel,
+      catalogProvider: row.catalogProvider, connectionId: row.connectionId, connectionName: row.connectionName, modelLabel: row.modelLabel, catalogReference: row.catalogReference,
       ...apiModelLibraryCapabilities({ ...row, endpoint: "endpoint" in row ? row.endpoint : "",
-        workflow: row.provider === "autodl-comfyui" && !props.deviceId ? autoDlWorkflows.get(row.model) : undefined }, isEnglish.value) }];
+        workflow: row.provider === "autodl-comfyui" && !props.deviceId ? definition?.workflows?.find(item => item.id === row.model) : row.workflow }, isEnglish.value) }];
   });
   if (props.library) return apiModelIndividualRows(entries, query, isEnglish.value);
   const groups = apiModelLibraryRows(entries, query, isEnglish.value);
@@ -91,15 +111,14 @@ const rows = computed<ApiModelLibraryRow[]>(() => {
 const hasKey = computed(() => Boolean(original.value?.configured && original.value.provider === draft.value?.provider && original.value.endpoint === draft.value?.endpoint));
 const isAutoDl = computed(() => provider.value?.id === 'autodl-comfyui');
 const usesKey = computed(() => Boolean(provider.value && (!provider.value.credentialMode || isAutoDl.value)));
-const generic = computed(() => providers.value.some(item => item.id === "http-api"));
-const canAddApi = computed(() => !props.deviceId && catalogConfirmed.value && providers.value.length > 0 && !saving.value);
+const generic = computed(() => draft.value?.provider === "http-api");
+const canAddApi = computed(() => !props.deviceId && catalogConfirmed.value && protocols.value.length > 0 && !saving.value);
 const initialLoad = computed(() => loading.value && (props.deviceId ? !shared.value : !catalog.value));
 
 function addApi() {
   if (canAddApi.value) edit();
 }
 
-function providerLabel(id: string) { return providers.value.find(item => item.id === id)?.label || id; }
 function serviceError(cause: unknown) {
   const code = cause instanceof Error ? cause.message : "";
   const messages: Record<string, string> = {
@@ -125,7 +144,11 @@ async function load(refresh = false) {
   error.value = "";
   try {
     if (deviceId) {
-      const value = await readSharedApiModels(deviceId, kind, controller.signal);
+      const kinds = allServices.value ? modelLibraryTabs.map(item => item.value) : [kind];
+      const results = await Promise.allSettled(kinds.map(category => readSharedApiModels(deviceId, category, controller.signal)));
+      const completed = results.filter(result => result.status === "fulfilled");
+      if (!completed.length && results[0]?.status === "rejected") throw results[0].reason;
+      const value = { services: completed.flatMap(result => result.value.services) };
       if (current()) {
         shared.value = value.services;
         writePersistentPreview(sharedPreviewKey(deviceId, kind), value.services);
@@ -222,12 +245,21 @@ function codexAccountsChanged(removed: boolean) {
   void loadSubscriptions(true);
 }
 
+function chooseProtocol(value: string) {
+  if (!draft.value || !value || value === draft.value.kind + ":" + draft.value.provider) return;
+  const [kind, id] = value.split(":");
+  if (providersFor(kind).some(item => item.id === id)) {
+    draft.value.kind = kind;
+    chooseProvider(id);
+  }
+}
+
 function chooseProvider(id: string) {
   if (!draft.value) return;
   const selected = providers.value.find(item => item.id === id);
   if (!selected) return;
   const defaults = selected.defaults;
-  draft.value = { id: draft.value.id, kind: props.kind, provider: id, name: draft.value.name,
+  draft.value = { id: draft.value.id, kind: draft.value.kind, provider: id, name: draft.value.name,
     endpoint: defaults.endpoint || "", model: defaults.model || "", voice: defaults.voice || "", resourceId: defaults.resourceId || "", recognitionMode: defaults.recognitionMode };
   key.value = "";
 }
@@ -244,11 +276,12 @@ function applyRecognitionMode(mode: string) {
 function edit(row?: Service) {
   if (row) {
     original.value = row;
-    draft.value = { ...row };
+    draft.value = { ...row, models: row.models?.map(model => ({ ...model })) };
   } else {
     original.value = undefined;
-    draft.value = { kind: props.kind, provider: "", name: "", endpoint: "", model: "" };
-    chooseProvider(props.kind === "search" ? "tavily" : providers.value.find(item => !item.credentialMode)?.id || providers.value[0]?.id || "");
+    const kind = providersFor(defaultKind.value).length ? defaultKind.value : protocols.value[0]?.value.split(":")[0];
+    draft.value = { kind, provider: "", name: "", endpoint: "", model: "" };
+    chooseProvider(props.kind === "search" ? "tavily" : providers.value.find(item => item.id === "compatible")?.id || providers.value.find(item => !item.credentialMode)?.id || providers.value[0]?.id || "");
   }
   key.value = "";
   formError.value = "";
@@ -271,7 +304,7 @@ function openService(id: string) {
     sharedDetail.value = shared.value?.find(row => row.id === id);
     return;
   }
-  const row = catalog.value?.services.find(row => row.kind === props.kind && row.id === id);
+  const row = catalog.value?.services.find(row => (allServices.value || row.kind === props.kind) && row.id === id);
   if (row && catalogConfirmed.value && !saving.value) edit(row);
 }
 
@@ -290,7 +323,7 @@ async function save() {
     return;
   }
   const { id, kind, provider: providerId, name, endpoint, voice, resourceId, recognitionMode } = draft.value;
-  const value = { id, kind, provider: providerId, name, model, endpoint, voice, resourceId, recognitionMode, ...(key.value ? { apiKey: key.value } : {}) };
+  const value = { id, kind, provider: providerId, name, model, models: draft.value.models, endpoint, voice, resourceId, recognitionMode, ...(key.value ? { apiKey: key.value } : {}) };
   if (isAutoDl.value && kind === 'tts') delete value.voice;
   saving.value = true;
   formError.value = "";
@@ -338,11 +371,11 @@ onBeforeUnmount(() => controller.abort());
 
 <template>
   <div class="model-library-content">
-    <slot name="navigation" v-bind="{ canAddApi, addApi, importApi, openCodexAccounts }" />
+    <slot name="navigation" />
     <ModelServiceImport v-if="importOpen" :kind="kind" @close="importOpen = false" @imported="imported" />
     <v-alert v-if="importResult" type="success" variant="tonal" density="compact" closable @click:close="importResult = ''">{{ importResult }}</v-alert>
     <div v-if="$slots.toolbar || $slots['add-model']" class="model-library-toolbar">
-      <slot name="toolbar" />
+      <slot name="toolbar" v-bind="{ canAddApi, addApi, importApi, openCodexAccounts }" />
       <slot name="add-model" :can-add-api="canAddApi" :add-api="addApi" />
     </div>
     <v-progress-linear v-if="initialLoad || (showSubscriptions && subscriptionLoading && !rows.length)" indeterminate />
@@ -360,7 +393,8 @@ onBeforeUnmount(() => controller.abort());
           <v-list density="compact">
             <template v-for="model in catalogDetail.catalog.allModels" :key="model.serviceId">
               <v-list-item :title="model.label"
-                :subtitle="catalogDetail.catalog.workflows ? model.abilities.slice(1).map(ability => ability.label).join(label('、', ', ')) || model.id : model.id"
+                :subtitle="catalogDetail.catalog.workflows ? model.abilities.slice(1).map(ability => ability.label).join(label('、', ', ')) || model.id
+                  : [categoryLabel(model.kind), model.id, model.catalogReference ? label('官方目录 · 权限待确认', 'Official catalog · access unverified') : ''].filter(Boolean).join(' · ')"
                 :active="catalogModelId === model.serviceId" @click="catalogModelId = model.serviceId" />
               <section v-if="catalogDetail.catalog.workflows && catalogModelId === model.serviceId"
                 class="workflow-details" :aria-label="model.label">
@@ -379,7 +413,7 @@ onBeforeUnmount(() => controller.abort());
             </template>
           </v-list>
           <template v-if="catalogModelId && !catalogDetail.catalog.workflows">
-            <ModelUsage v-if="!deviceId" :key="'usage:' + catalogModelId" :kind="kind" :model-id="catalogModelId" />
+            <ModelUsage v-if="!deviceId" :key="'usage:' + catalogModelId" :kind="selectedCatalogModel?.kind || defaultKind" :model-id="catalogModelId" />
           </template>
         </v-card-text>
         <v-card-actions>
@@ -403,23 +437,33 @@ onBeforeUnmount(() => controller.abort());
       </v-card>
     </v-dialog>
     <v-dialog :model-value="Boolean(draft)" :persistent="saving" max-width="660" @update:model-value="open => { if (!open) cancel(); }">
-      <v-card v-if="draft" :title="original?.name || (kind === 'search' ? label('添加搜索服务', 'Add search service') : label('添加 API 模型', 'Add API model'))">
+      <v-card v-if="draft" :title="original?.name || (draft.kind === 'search' ? label('添加搜索服务', 'Add search service') : label('添加 API 模型', 'Add API model'))">
         <form @submit.prevent="save">
           <v-card-text class="api-form">
             <ModelUsage v-if="original?.id" :kind="original.kind" :model-id="original.id" />
             <p v-if="generic" class="api-note">{{ label('此类别的 API 需要支持相应协议的功能才能调用。', 'Calling this API requires a feature that supports its protocol.') }}</p>
             <v-text-field v-model="draft.name" required :label="label('服务名称', 'Service name')" maxlength="128" :disabled="saving" />
-            <v-autocomplete :model-value="draft.provider" :items="providers" item-title="label" item-value="id" :label="label('接口协议', 'API protocol')" :disabled="saving" @update:model-value="chooseProvider" />
-            <v-text-field v-if="draft.endpoint || kind !== 'search'" v-model="draft.endpoint" :readonly="isAutoDl || kind === 'search' || Boolean(provider?.credentialMode)" :label="label('完整接口地址', 'Full API endpoint')" :disabled="saving" />
+            <v-autocomplete :model-value="draft.kind + ':' + draft.provider" :items="protocols" :label="label('接口协议', 'API protocol')" :disabled="saving" @update:model-value="chooseProtocol" />
+            <v-text-field v-if="draft.endpoint || draft.kind !== 'search'" v-model="draft.endpoint" :readonly="isAutoDl || draft.kind === 'search' || Boolean(provider?.credentialMode)" :label="label('完整接口地址', 'Full API endpoint')" :disabled="saving" />
             <v-autocomplete v-if="isAutoDl" v-model="draft.model" :items="provider?.workflows || []" item-title="name" item-value="id" :label="label('选择工作流', 'Select workflow')" :disabled="saving" />
-            <v-text-field v-else-if="kind !== 'search'" v-model="draft.model" required maxlength="256" :readonly="isAutoDl" :label="isAutoDl ? label('固定工作流', 'Fixed workflow') : label('模型 ID', 'Model ID')" :disabled="saving" />
+            <v-text-field v-else-if="draft.kind !== 'search'" v-model="draft.model" required maxlength="256" :readonly="isAutoDl" :label="draft.kind === 'llm' && draft.provider === 'compatible' ? label('默认文本模型 ID', 'Default text model ID') : label('模型 ID', 'Model ID')" :disabled="saving" />
             <template v-if="draft.provider === 'volcengine'">
               <v-autocomplete v-if="provider?.modes" :model-value="draft.recognitionMode" :items="provider.modes" item-title="label" item-value="id" :label="label('识别模式', 'Recognition mode')" :disabled="saving" @update:model-value="applyRecognitionMode" />
               <v-text-field v-model="draft.resourceId" required :label="label('资源 ID', 'Resource ID')" :disabled="saving" />
             </template>
-            <v-text-field v-if="kind === 'tts' && !isAutoDl" v-model="draft.voice" required :label="label('音色 ID', 'Voice ID')" :disabled="saving" />
+            <v-text-field v-if="draft.kind === 'tts' && !isAutoDl" v-model="draft.voice" required :label="label('音色 ID', 'Voice ID')" :disabled="saving" />
             <v-text-field v-if="usesKey" v-model="key" type="password" autocomplete="new-password" :required="isAutoDl && !hasKey" :label="isAutoDl ? 'AutoDL Token' : 'API Key'" :disabled="saving"
               :placeholder="hasKey ? label('留空保留已保存密钥', 'Leave blank to keep the saved key') : undefined" />
+            <section v-if="draft.kind === 'llm' && draft.provider === 'compatible'" class="d-flex flex-column ga-2">
+              <p class="api-note">{{ label("保存后会读取 API 的模型目录。未列出的模型可以手动补充。", "The API catalog loads after saving. Add any missing models below.") }}</p>
+              <div v-for="(item, index) in draft.models" :key="index" class="additional-model">
+                <v-autocomplete v-model="item.kind" :items="modelKinds" :disabled="saving" :label="label('模型类型', 'Model type')" density="compact" hide-details />
+                <v-text-field v-model="item.model" required maxlength="256" :disabled="saving" :label="label('模型 ID', 'Model ID')" density="compact" hide-details />
+                <v-btn icon="mdi-close" variant="text" size="small" :aria-label="label('移除模型', 'Remove model')" :disabled="saving" @click="draft.models?.splice(index, 1)" />
+              </div>
+              <v-btn class="align-self-start" size="small" variant="text" prepend-icon="mdi-plus" :disabled="saving || (draft.models?.length ?? 0) >= 256"
+                @click="(draft.models ??= []).push({ kind: 'llm', model: '' })">{{ label('补充模型', 'Add another model') }}</v-btn>
+            </section>
             <v-alert v-if="formError" type="error" variant="tonal" density="compact">{{ formError }}</v-alert>
           </v-card-text>
           <v-card-actions>
@@ -436,6 +480,7 @@ onBeforeUnmount(() => controller.abort());
 <style scoped>
 .model-library-content { display: grid; gap: 12px; min-width: 0; }
 .model-library-toolbar { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 12px; }
+.additional-model { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto; align-items: center; gap: 8px; }
 .api-note { margin: 0; color: var(--rr-muted-soft); font-size: 13px; }
 .api-form { display: grid; gap: 2px; }
 .workflow-details { padding: 12px; border: 1px solid var(--rr-border); border-radius: 8px; }

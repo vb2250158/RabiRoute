@@ -18,7 +18,8 @@ import {createModelUsageStore} from '../../../../apps/desktop-assistant/src/mode
 import {createModelCallHistory} from '../../io.rabiroute.manager.video/modelCallStore.mjs';
 import {createTrackedChatModel} from './tracked-chat-model.mjs';
 import {createOpenCodeGoCatalog,isOpenCodeGoConnection,openCodeGoDisplayRow,readLocalOpenCodeCredential,readOpenCodeGoQuota,withOpenCodeGoSession} from './opencode-go.mjs';
-import {createCompatibleCatalog,isDiscoverableCompatibleConnection} from './compatible-model-catalog.mjs';
+import {compatibleChildOf,compatibleModelRows,createCompatibleCatalog,isDiscoverableCompatibleConnection} from './compatible-model-catalog.mjs';
+import {miniMaxReferenceModels} from './minimax-model-catalog.mjs';
 import {readableWave,runAutodlSpeech} from './autodl-speech.mjs';
 import {createVideoModelService} from './video-model-service.mjs';
 import {cliModelService,localCliModelOptions} from '../../../../apps/desktop-assistant/src/cli-model-services.mjs';
@@ -182,40 +183,30 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       },displayWindow,modelServices.credentialRevision(row.id))));
     return catalogs.flat();
   }
-  /**
-   * 展开其余 OpenAI 兼容连接的模型目录。
-   *
-   * 兼容连接只保存一个默认 model，不发现就永远显示一个模型。这里对每个可推导出
-   * /v1/models 的连接取回全部聊天模型，并以稳定 id 展开成多行。发现失败时保留
-   * 原来的单模型行，不影响该连接可用性。
-   */
-  async function listCompatibleModels(modelServices) {
-    // 独立于 configured：有的兼容服务本身公开模型目录，未保存默认模型也值得列出。
-    // OpenCode 专用目录需要密钥，没有密钥时同样用它公开的 /v1/models 兜底。
-    const connections=modelServices.list().filter(row=>isDiscoverableCompatibleConnection(row));
-    // 各连接并行取目录：串行会把总耗时叠加到一个界面请求上。
+  async function listCompatibleModels(modelServices, childId) {
+    const connections=modelServices.list().filter(row=>row.kind==='llm' && row.provider==='compatible'
+      && (!isOpenCodeGoConnection(row)||row.models?.length) && (!childId || compatibleChildOf(childId,row.id)));
     const catalogs=await Promise.all(connections.map(async row=>{
-      try { return {row, models:await compatibleCatalog.models(row,()=>modelServices.resolve(row.id))}; }
-      catch { return {row, models:[]};
-      }
+      if(isOpenCodeGoConnection(row))return compatibleModelRows(row,[]).filter(item=>item.id!==row.id);
+      const revision=modelServices.credentialRevision(row.id);
+      const references=miniMaxReferenceModels(row);
+      const catalogHints=[...row.models??[],...references];
+      const discovered=isDiscoverableCompatibleConnection(row)
+        ? await compatibleCatalog.models({...row,credentialRevision:revision,catalogHints},()=>modelServices.resolve(row.id)) : [];
+      const current=modelServices.get(row.id,'llm');
+      if(current?.endpoint!==row.endpoint || current.provider!==row.provider ||
+          modelServices.credentialRevision(row.id)!==revision)return [];
+      if(!discovered.length&&!current.models?.length&&!references.length)return [];
+      return compatibleModelRows({...current,configured:row.configured},discovered,references);
     }));
-    const expanded=[];
-    for (const {row, models} of catalogs) {
-      // 发现不可用不是连接失效：保留原单模型行，界面照旧可选中和调用。
-      if (!models?.length) continue;
-      for (const model of models) {
-        // 只挑出展示与调用需要的字段：原行可能带 apiKey 等凭据，绝不能整行展开。
-        expanded.push({id:row.id, kind:row.kind, provider:row.provider, name:row.name, endpoint:row.endpoint,
-          model:model.model, configured:row.configured===true, catalogProvider:'compatible',
-          connectionId:row.id, connectionName:row.name, modelLabel:model.modelLabel||model.model});
-      }
-    }
-    return { connections:new Set(expanded.map(row=>row.id)), rows:expanded };
+    return catalogs.flat();
   }
   async function selectedModelService(settings,id,kind){
     const saved=(kind==='llm'?cliModelService(id):undefined)||settings.modelServices.get(id,kind);
-    if(saved||kind!=='llm'||!id.startsWith('oc-go-'))return saved;
-    return (await listOpenCodeGoModels(settings.modelServices)).find(row=>row.id===id);
+    if(saved||kind!=='llm')return saved;
+    if(id.startsWith('oc-go-'))return (await listOpenCodeGoModels(settings.modelServices)).find(row=>row.id===id);
+    if(id.startsWith('cm-'))return (await listCompatibleModels(settings.modelServices,id))
+      .find(row=>row.id===id && withModelServiceInvocation(row).invocation==='generate-text');
   }
   const planServices=chatGPTPlanServices();
   const workBuddyDesktop=await createWorkBuddyDesktopAuthDiscovery({dshHome:hostOptions.workbuddyDshHome||process.env.DSH_HOME?.trim()||join(homedir(),'.dsh')})();
@@ -260,20 +251,21 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
   function listConfiguredModels(modelServices, kind) {
     return modelServices.list().filter(row => row.provider !== 'workbuddy-cli' && (!kind || row.kind === kind));
   }
+  async function discoveredModelRows(modelServices,kind) {
+    const [openCode,compatible]=await Promise.all([
+      !kind||kind==='llm'?listOpenCodeGoModels(modelServices,true):[],
+      listCompatibleModels(modelServices),
+    ]);
+    const dedicated=new Set(openCode.map(row=>row.connectionId+':'+row.model));
+    return [...openCode,...compatible.filter(row=>(!kind||row.kind===kind) &&
+      (row.kind!=='llm'||!dedicated.has(row.connectionId+':'+row.model)))];
+  }
   async function catalogModelRows(modelServices, kind) {
-    const saved=listConfiguredModels(modelServices,kind);
-    if(kind&&kind!=='llm')return saved;
-    const discovered=await listOpenCodeGoModels(modelServices,true);
+    const discovered=await discoveredModelRows(modelServices,kind);
     const expanded=new Set(discovered.map(row=>row.connectionId));
-    // OpenAI 兼容连接同样展开真实模型目录，否则这类服务永远只显示一个模型。
-    const compatible=await listCompatibleModels(modelServices);
-    // 专用目录已覆盖的连接不重复追加，避免同一模型出现两遍。
-    const extra=compatible.rows.filter(row=>!expanded.has(row.connectionId));
-    for (const id of compatible.connections) expanded.add(id);
     return [
-      ...saved.filter(row=>!expanded.has(row.id)).map(row=>isOpenCodeGoConnection(row)?openCodeGoDisplayRow(row):row),
+      ...listConfiguredModels(modelServices,kind).filter(row=>!expanded.has(row.id)),
       ...discovered,
-      ...extra,
     ];
   }
   const cachedSubscriptionModels = createSubscriptionModelCatalogCache({
@@ -983,6 +975,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       const settings=await connectionSettings();
       assertCurrent();
       apiModels=(await catalogModelRows(settings.modelServices,kind))
+        .filter(row=>row.catalogProvider!=='compatible'||row.id===row.connectionId||withModelServiceInvocation(row).invocation)
         .map(row=>({value:row.id,title:row.name,subtitle:row.model}));
       if(kind==='llm'&&group==='host/'){
         const inventory=await call('manager.video.workbench.cli-list').catch(()=>undefined);
@@ -1256,8 +1249,8 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       assertCurrent();
       const {modelServices}=await connectionSettings();
       if (view === 'subscriptions') {
-        const [subscriptions,openCode]=await Promise.all([subscriptionCatalog(),listOpenCodeGoModels(modelServices,true)]);
-        return {view,services:[...subscriptions,...openCode].map(withModelServiceInvocation),providers:{}};
+        const [subscriptions,discovered]=await Promise.all([subscriptionCatalog(),discoveredModelRows(modelServices)]);
+        return {view,services:[...subscriptions,...discovered].map(withModelServiceInvocation),providers:{}};
       }
       const providers=modelServices.definitions();
       providers.llm=providers.llm.filter(row=>row.id!=='workbuddy-cli');
@@ -1334,7 +1327,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       }
       const connectionFingerprint=JSON.stringify(connection);
       const guard=()=>{
-        assertWritable();authorize();abort.throwIfAborted();
+        assertWritable();authorize(connectionId);abort.throwIfAborted();
         if(JSON.stringify(modelServices.get(connectionId,'llm'))!==connectionFingerprint)throw Error('MODEL_SERVICE_CONNECTION_CHANGED');
       };
       guard();
@@ -1452,17 +1445,19 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
         if(!request||typeof request!=='object'||Array.isArray(request))throw Error('MODEL_SERVICE_INVALID');
         const settings=await connectionSettings();
         if(request.provider==='workbuddy-cli'||settings.modelServices.get(request.id)?.provider==='workbuddy-cli')throw Error('MODEL_SERVICE_PROVIDER_INVALID');
-        const selectedLlm=isOpenCodeGoConnection(settings.modelServices.get(request.id,'llm'))
-          ? await selectedModelService(settings,selectedServiceId(profile,'llm'),'llm') : undefined;
-        const active=typeof request.id==='string'&&(selectedLlm?.connectionId===request.id||assistantServiceKinds.some(kind=>selectedServiceId(profile,kind)===request.id));
+        const selectedId=selectedServiceId(profile,'llm');
+        const openCodeChild=isOpenCodeGoConnection(settings.modelServices.get(request.id,'llm'))
+          && (await selectedModelService(settings,selectedId,'llm'))?.connectionId===request.id;
+        const selectedChild=openCodeChild||Boolean(request.id&&compatibleChildOf(selectedId,request.id));
+        const active=typeof request.id==='string'&&(selectedChild||assistantServiceKinds.some(kind=>selectedServiceId(profile,kind)===request.id));
         const current=active?await open():undefined;
         if(current&&(current.conversation.activity().pending||current.host.captureState().phase!=='stopped'||mobileAsr||mobileBatch))throw Error('MODEL_SERVICE_IN_USE');
         const oldCredential=request.id && settings.modelServices.credentialRevision(request.id);
         const result=await settings.modelServices.save(request,()=>{assertWritable();guard()});
         openCodeGoCatalog.invalidate(result.id,isOpenCodeGoConnection(result)&&oldCredential===settings.modelServices.credentialRevision(result.id));
+        compatibleCatalog.invalidate(result.id);
         if(current){
-          const selectedId=selectedServiceId(profile,'llm');
-          const removedSelection=selectedLlm?.connectionId===result.id
+          const removedSelection=selectedChild
             && !await selectedModelService(settings,selectedId,'llm');
           await saveHostProfile(current,removedSelection?{llmServiceId:result.id}:{},{modelBinding:removedSelection});
         }

@@ -25,6 +25,10 @@ export function modelServiceInvocation(kind, provider) {
 }
 
 export function withModelServiceInvocation(row) {
+  // The connection owns a chat endpoint. A catalog entry is not a speech or media endpoint.
+  if (row.catalogProvider === 'compatible' && (row.kind !== 'llm' || !row.configured || row.catalogReference)) {
+    return { ...row, invocation: null };
+  }
   const invocation = modelServiceInvocation(row.kind, row.provider);
   if (invocation !== 'video-workflow') return { ...row, invocation };
   const workflow = videoWorkflows.get(row.model);
@@ -36,9 +40,11 @@ export function sharedApiModelRows(services, kind, allowed) {
   for (const service of services) {
     const { id, kind: category, name, provider, model, configured, catalogProvider, connectionId, connectionName, modelLabel } = service;
     if (!id || provider === 'model-native' || category !== kind || !allowed(kind, 'api:' + id)) continue;
+    if (catalogProvider === 'compatible' && connectionId && connectionId !== id && !allowed(kind, 'api:' + connectionId)) continue;
     const { invocation, workflow } = withModelServiceInvocation(service);
     rows.push({ id, kind, name, provider, model, configured: configured === true,
       ...(catalogProvider ? { catalogProvider, connectionId, connectionName, modelLabel } : {}),
+      ...(service.catalogReference ? { catalogReference:true } : {}),
       ...(workflow ? { workflow } : {}),
       invocation, callable: invocation !== null });
   }

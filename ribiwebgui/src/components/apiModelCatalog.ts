@@ -2,9 +2,10 @@ import { peerManagerPath } from "../peerManagerTarget";
 
 export type AutoDlWorkflow = { id:string; name:string; uuid:string; outputType:string; input_rules:Record<string,{type:string;required?:boolean;default?:unknown;min?:number;max?:number;min_length?:number;max_length?:number;options?:{label:string}[];accept_types?:string[]}> };
 type Provider = { workflows?: AutoDlWorkflow[]; id: string; label: string; credentialMode?: string; modes?: { id: string; label: string; endpoint: string }[]; defaults: { endpoint?: string; model?: string; resourceId?: string; voice?: string; recognitionMode?: string } };
-type ApiModelGrouping = { catalogProvider?: string; connectionId?: string; connectionName?: string; modelLabel?: string };
+export type AdditionalApiModel = { kind: string; model: string; modelLabel?: string };
+type ApiModelGrouping = { catalogReference?: boolean; catalogProvider?: string; connectionId?: string; connectionName?: string; modelLabel?: string };
 export type ApiModelInvocation = "generate-text" | "synthesize" | "autodl-speech" | "transcribe" | "search" | "video-workflow";
-export type ApiModelService = ApiModelGrouping & { id?: string; kind: string; provider: string; name: string; model: string; endpoint: string; voice?: string; resourceId?: string; recognitionMode?: string; configured?: boolean; credentialMode?: string; invocation?: ApiModelInvocation | null; workflow?: AutoDlWorkflow };
+export type ApiModelService = ApiModelGrouping & { id?: string; models?: AdditionalApiModel[]; kind: string; provider: string; name: string; model: string; endpoint: string; voice?: string; resourceId?: string; recognitionMode?: string; configured?: boolean; credentialMode?: string; invocation?: ApiModelInvocation | null; workflow?: AutoDlWorkflow };
 type ApiModelCatalogView = 'configured' | 'subscriptions';
 export type ApiModelCatalog = { services: ApiModelService[]; providers: Record<string, Provider[]>; view?: ApiModelCatalogView };
 export type SharedApiModelService = ApiModelGrouping & Pick<ApiModelService, "kind" | "provider" | "name" | "model" | "configured" | "invocation" | "workflow"> & { id: string; callable: boolean };
@@ -26,8 +27,8 @@ export function readApiModelCatalog(view?: ApiModelCatalogView) {
 }
 
 export function apiModelServicePreviews(services: ApiModelService[]): ApiModelService[] {
-  return services.map(({ id, kind, provider, name, model, credentialMode, catalogProvider, connectionId, connectionName, modelLabel }) => ({
-    id, kind, provider, name, model, credentialMode, catalogProvider, connectionId, connectionName, modelLabel, endpoint: ""
+  return services.map(({ id, kind, provider, name, model, credentialMode, catalogProvider, connectionId, connectionName, modelLabel, catalogReference }) => ({
+    id, kind, provider, name, model, credentialMode, catalogProvider, connectionId, connectionName, modelLabel, catalogReference, endpoint: ""
   }));
 }
 

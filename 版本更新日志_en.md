@@ -13,6 +13,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - The **Model services** tab now comes first. **Model library** lists individual models and links to quota and connection details. Text models no longer show CLI entries. Use **Add service** to add an API or import a service once from another PC on the same account. The destination stores its own encrypted credentials. Updated io.rabiroute.manager.core 0.1.196 and io.rabiroute.manager.voice-assistant 1.1.108.
 
+- Model services now lists each API once. The library separates text, images, video and speech by model. Compatible APIs support catalog discovery, manual entries and importing the connection with those entries from another PC. MiniMax reference models show their access status. Updated io.rabiroute.manager.core 0.1.197, io.rabiroute.manager.voice-assistant 1.1.109 and Desktop Assistant 0.2.10.
+
 ## 0.15.246 - 2026-12-15
 
 - Remote control now defaults to automatic frame rate and width. Windows viewer 1.1.0 adds GPU presentation, monitor selection and video recovery. rabi-agent 0.4.58 adds adaptive hardware streaming for individual displays. Device settings ship in io.rabiroute.manager.core 0.1.194.

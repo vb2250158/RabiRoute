@@ -47,7 +47,7 @@ export async function openSettingsStore(directory, { protect = value => transfor
     if (['workbuddy-cli', 'model-native', 'local-whisper'].includes(row.provider)) return undefined;
     return encrypted[reference(row.kind, row.endpoint, row.provider)];
   };
-  const describeService = row => ({ ...row, configured: Boolean(encryptedServiceKey(row)),
+  const describeService = row => ({ ...row, ...(row.models ? { models: structuredClone(row.models) } : {}), configured: Boolean(encryptedServiceKey(row)),
     credentialMode: row.provider === 'workbuddy-cli' ? 'official-login' : ['model-native', 'local-whisper'].includes(row.provider) ? 'local' : 'key' });
   const listServices = () => [...legacyServices().filter(row => !Object.hasOwn(services, row.id)), ...Object.values(services)].map(describeService);
   return {
@@ -81,6 +81,7 @@ export async function openSettingsStore(directory, { protect = value => transfor
         if (!previous && Object.keys(services).length >= 100) throw Error('MODEL_SERVICE_LIMIT');
         const row = validateModelService(request, previous?.id || randomUUID());
         if (previous && previous.kind !== row.kind) throw Error('MODEL_SERVICE_INVALID');
+        if (row.models === undefined && previous?.models && previous.provider === row.provider) row.models = previous.models;
         const key = request.apiKey ?? '';
         if (typeof key !== 'string' || key.length > 8192 || /[\x00-\x1f\x7f]/.test(key)) throw Error('SPEECH_CREDENTIAL_INVALID');
         const next = { ...encrypted };

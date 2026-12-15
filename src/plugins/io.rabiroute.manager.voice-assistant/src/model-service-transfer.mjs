@@ -3,8 +3,9 @@ import { isOpenCodeGoConnection, readLocalOpenCodeCredential } from './opencode-
 
 const changed = 'MODEL_SERVICE_TRANSFER_CHANGED';
 const fingerprint = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-const settings = ({kind, provider, name, endpoint, model, voice, resourceId, recognitionMode}) =>
-  ({kind, provider, name, endpoint, model, voice, resourceId, recognitionMode});
+const settings = ({kind, provider, name, endpoint, model, voice, resourceId, recognitionMode, models}) =>
+  ({kind, provider, name, endpoint, model, voice, resourceId, recognitionMode,
+    ...(Array.isArray(models) && models.length ? {models:models.map(({kind,model,modelLabel}) => ({kind,model,modelLabel}))} : {})});
 
 function portableEndpoint(row) {
   try {
@@ -36,14 +37,14 @@ export function createModelServiceTransfer({connectionSettings, assertWritable, 
     const {modelServices} = await connectionSettings();
     const entries = [];
     for (const row of modelServices.list()) {
-      if (row.kind !== kind || row.credentialMode !== 'key' || !portableEndpoint(row) ||
-          !allowed(kind, 'api:' + row.id) || (mobile && (row.provider !== 'compatible' || !row.endpoint.startsWith('https://')))) continue;
+      if ((kind === 'all' ? row.kind === 'search' : row.kind !== kind) || row.credentialMode !== 'key' || !portableEndpoint(row) ||
+          !allowed(row.kind, 'api:' + row.id) || (mobile && (row.provider !== 'compatible' || !row.endpoint.startsWith('https://')))) continue;
       const localKey = !row.configured && !mobile && isOpenCodeGoConnection(row) ? openCodeKey() : undefined;
       if (!row.configured && !localKey) continue;
       const id = connectionId(row, modelServices.credentialRevision(row.id), localKey);
-      entries.push({ public: {id, name:row.name, model:row.model, provider:row.provider}, row });
+      entries.push({ public: {id, name:row.name, model:row.model, provider:row.provider, ...(kind === 'all' ? {kind:row.kind} : {})}, row });
     }
-    if (kind !== 'llm' || mobile) return entries;
+    if ((kind !== 'llm' && kind !== 'all') || mobile) return entries;
     const results = await Promise.allSettled(subscriptions.map(async source => {
       const accounts = await source.accounts.transferAccounts();
       if (!accounts.length) return [];
@@ -51,9 +52,9 @@ export function createModelServiceTransfer({connectionSettings, assertWritable, 
       return accounts.flatMap(account => {
         // An account grants access to its whole catalog. Never export it through a single allowed model.
         const rows = models.filter(row => source.belongsTo(row, account));
-        if (!rows.length || !rows.every(row => allowed(kind, 'api:' + row.id))) return [];
+        if (!rows.length || !rows.every(row => allowed('llm', 'api:' + row.id))) return [];
         const id = fingerprint([source.provider, account.id]);
-        return [{public:{id, name:source.name, model:accountLabel(account), provider:source.provider}, account, rows}];
+        return [{public:{id, name:source.name, model:accountLabel(account), provider:source.provider, ...(kind === 'all' ? {kind:'llm'} : {})}, account, rows}];
       });
     }));
     for (const result of results) if (result.status === 'fulfilled') entries.push(...result.value);

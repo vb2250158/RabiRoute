@@ -64,8 +64,8 @@ function restoreFocus() {
       <thead>
         <tr>
           <th scope="col" class="model-column">{{ services ? (isEnglish ? "Service name" : "服务名称") : labels.model }}</th>
-          <th scope="col" class="type-column" :class="{ 'model-provider': !services && apiRows?.length }">{{ isEnglish ? "Model type" : "模型类型" }}</th>
-          <th scope="col" class="capability-column">{{ labels.capability }}</th>
+          <th scope="col" class="type-column" :class="{ 'model-provider': !services && apiRows?.length }">{{ services ? (isEnglish ? "Source" : "来源") : (isEnglish ? "Model type" : "模型类型") }}</th>
+          <th scope="col" class="capability-column">{{ services ? (isEnglish ? "Models and capabilities" : "模型和能力") : labels.capability }}</th>
           <th v-if="showSize" scope="col" class="size-column" :class="{ 'model-size': !services }">{{ services ? (isEnglish ? "Quota" : "额度") : labels.size }}</th>
           <th scope="col" class="action-column">{{ labels.action }}</th>
         </tr>
@@ -83,6 +83,7 @@ function restoreFocus() {
             <td>
               {{ type === "api" ? "API" : type === "cli" ? "CLI" : isEnglish ? "Local" : "本地模型" }}
               <span v-if="type === 'api' && row.serviceName" class="model-service-name">{{ row.serviceName }}</span>
+              <span v-if="type === 'api' && row.catalogReference" class="model-service-name">{{ isEnglish ? "Official catalog · access unverified" : "官方目录 · 权限待确认" }}</span>
             </td>
             <td>
               <ModelLibraryTags :name="row.name" :abilities="row.abilities"

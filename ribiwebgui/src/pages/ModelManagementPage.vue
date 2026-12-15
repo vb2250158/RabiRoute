@@ -662,10 +662,10 @@ watch(needsLocalSpeech, (needsSpeech, _previous, cleanup) => {
 
     <section v-if="!settings && !apiManagement && !callsOpen" :id="servicesOpen ? 'model-services-panel' : 'model-library-panel'"
       class="library-section" role="tabpanel" :aria-label="servicesOpen ? serviceLabel : copy.modelLibrary">
-      <ApiModelServices :key="deviceId + ':' + capability + ':' + servicesOpen" :kind="capability" :search="search ?? ''"
+      <ApiModelServices :key="deviceId + ':' + capability + ':' + servicesOpen" :kind="servicesOpen ? 'all' : capability" :search="search ?? ''"
         :device-id="deviceId" :library="!servicesOpen" :focused-service="focusedService" @saved="serviceSaved">
-        <template #navigation="{ canAddApi, addApi, importApi, openCodexAccounts }">
-          <div class="library-navigation" role="group" :aria-label="servicesOpen ? serviceLabel : copy.modelLibrary">
+        <template v-if="!servicesOpen" #navigation>
+          <div class="library-navigation" role="group" :aria-label="copy.modelLibrary">
             <div class="capability-filter">
               <v-btn
                 v-for="item in capabilityItems"
@@ -679,31 +679,14 @@ watch(needsLocalSpeech, (needsSpeech, _previous, cleanup) => {
                 {{ item.label }}
               </v-btn>
             </div>
-            <div v-if="servicesOpen && !deviceId" class="library-actions">
-              <v-menu location="bottom end">
-                <template #activator="{ props }">
-                  <v-btn v-bind="props" variant="tonal" color="primary" prepend-icon="mdi-plus" append-icon="mdi-chevron-down">
-                    {{ isEnglish ? "Add service" : "添加服务" }}
-                  </v-btn>
-                </template>
-                <v-list density="compact">
-                  <v-list-item prepend-icon="mdi-api" :disabled="!canAddApi" @click="addApi()"
-                    :title="isEnglish ? 'Add API model' : '添加 API 模型'" />
-                  <v-list-item prepend-icon="mdi-import" @click="importApi()"
-                    :title="isEnglish ? 'Import from another computer' : '从其他电脑导入'" />
-                  <v-list-item v-if="capability === 'llm'" prepend-icon="mdi-account-cog-outline" @click="openCodexAccounts()"
-                    :title="isEnglish ? 'Manage Codex accounts' : '管理 Codex 账号'" />
-                </v-list>
-              </v-menu>
-            </div>
-            <div v-else-if="!servicesOpen && (mediaKind || (isSpeechCategory && !deviceId))" class="library-actions">
+            <div v-if="mediaKind || (isSpeechCategory && !deviceId)" class="library-actions">
               <v-btn variant="tonal" color="primary" prepend-icon="mdi-plus" @click="addOpen = true">
                 {{ isEnglish ? "Add model" : "添加模型" }}
               </v-btn>
             </div>
           </div>
         </template>
-        <template #toolbar>
+        <template #toolbar="{ canAddApi, addApi, importApi, openCodexAccounts }">
           <v-text-field
             v-model="search"
             class="model-search"
@@ -717,6 +700,23 @@ watch(needsLocalSpeech, (needsSpeech, _previous, cleanup) => {
             :aria-label="copy.search"
           />
           <PeerServerSelect class="library-device" :model-value="deviceId" @changed="selectModelDevice" />
+          <div v-if="servicesOpen && !deviceId" class="service-actions">
+            <v-menu location="bottom end">
+              <template #activator="{ props }">
+                <v-btn v-bind="props" variant="tonal" color="primary" prepend-icon="mdi-plus" append-icon="mdi-chevron-down">
+                  {{ isEnglish ? "Add service" : "添加服务" }}
+                </v-btn>
+              </template>
+              <v-list density="compact">
+                <v-list-item prepend-icon="mdi-api" :disabled="!canAddApi" @click="addApi()"
+                  :title="isEnglish ? 'Add API model' : '添加 API 模型'" />
+                <v-list-item prepend-icon="mdi-import" @click="importApi()"
+                  :title="isEnglish ? 'Import from another computer' : '从其他电脑导入'" />
+                <v-list-item prepend-icon="mdi-account-cog-outline" @click="openCodexAccounts()"
+                  :title="isEnglish ? 'Manage Codex accounts' : '管理 Codex 账号'" />
+              </v-list>
+            </v-menu>
+          </div>
         </template>
         <template #default="{ apiRows, apiLoading, editApiModel, codexQuotaRevision }">
           <v-alert v-for="(error, index) in remoteCatalogErrors" :key="index" type="warning" variant="tonal" density="compact">{{ error }}</v-alert>
@@ -803,6 +803,7 @@ watch(needsLocalSpeech, (needsSpeech, _previous, cleanup) => {
 .model-search { flex: 1 1 200px; min-width: 120px; max-width: 390px; margin-inline-end: auto; }
 .library-navigation { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; padding: 5px; border: 1px solid var(--rr-border); border-radius: 8px; background: var(--rr-input); }
 .capability-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: 1 1 42rem; min-width: 0; }
+.service-actions { margin-inline-start: auto; }
 .library-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; max-width: 100%; margin-inline-start: auto; }
 @media (max-width: 640px) {
   .model-search { flex-basis: 100%; max-width: none; }
