@@ -21,3 +21,7 @@
 与原生 Agent 插件共用时，可在 DSH PluginManager 中为 `rabi-dsh-context` 保存插件配置 `{"hostExecutable":"C:/path/to/RabiRouteHost.exe"}`，填入原生 Agent 当前连接所对应的 RabiRoute Host 的绝对路径。保存后热重载该插件即可。每次请求都从指定 Host 的 `--command status --json` 获取地址，再用 `/meta` 核对同一个 Manager 实例及应用代际。配置的路径优先于已登记实例和环境变量。该 Host 不可用或身份不符时会报告连接失败，留空则沿用原有发现方式。
 
 「任务过程文本」读取当前轮次公开的助手正文。DSH 确认开始下一步后，插件通过原会话的接入发送该条消息的 ID 和正文。半途加载插件时从下一轮开始接收。
+
+## DSH Hook 分工
+
+加载 dsh-rabiroute-agent 0.14.10 后，原生 Hook 统一接收 SessionStart、UserPromptSubmit、PreToolUse、PostToolUse、AssistantProgress 和 Stop。伴随插件提供所选连接，原生入口不可用时才接管事件。下一步开始后才会在后台投递上一条公开过程文本，推理内容不会发送。最终回复由 Stop 上报。两种模式都使用持久会话 ID。计划摘要、计划材料和运行中会话通过原生插件注册的 DSH 提示词 Hook 读取缓存，各自保留开关，不额外发送生命周期请求。

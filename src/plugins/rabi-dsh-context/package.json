@@ -1,10 +1,11 @@
 {
   "name": "rabi-dsh-context",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "type": "module",
   "main": "index.mjs",
   "files": [
     "index.mjs",
+    "dsh-turn-tracker.mjs",
     "manager-client.mjs",
     "agent-hook-runtime.mjs",
     "timeout-settings.mjs",

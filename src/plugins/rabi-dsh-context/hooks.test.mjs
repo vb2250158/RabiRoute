@@ -335,3 +335,30 @@ test('losing the Manager response after POST retains an uncertain outcome withou
   }), { message: 'lost response', uncertain: true });
   assert.deepEqual(calls, ['GET', 'POST']);
 });
+
+test('native owner handles progress alone and standalone hooks consistently use the session identity', async () => {
+  for (const paired of [false, true]) {
+    const handlers = new Map(), requests = [];
+    const session = { id: 'persistent' }, agent = { id: 'temporary', session };
+    const services = new Map();
+    if (paired) services.set('rabiAgentHooks', { supportsCompanionTransport: true, supportsAssistantProgress: true });
+    apply({ on: (name, cb) => handlers.set(name, cb), get: name => services.get(name),
+      effect: cb => cb(), provide: (name, value) => services.set(name, value) }, {}, async input => { requests.push(input); return {}; });
+    const emit = (type, data) => handlers.get('session/event')(session, { type, data: { turn: 2, ...data }, surfaceOp: 'append' });
+    const text = id => ({ id, role: 'assistant', content: [{ type: 'text', text: id }] });
+    handlers.get('agent/created')({ agent, source: 'new' });
+    const next = () => ({ kind: 'enter', messages: [] });
+    emit('turn/start', {});
+    await handlers.get('agent/pre-step')({ agent, messages: [text('prompt')], turn: 2 }, next);
+    emit('assistant/message', { step: 1, message: text('progress') });
+    emit('step/start', { step: 2 });
+    await handlers.get('tools/pre-execute')({ agent }, next);
+    await handlers.get('tools/post-execute')({ agent }, {}, next);
+    emit('assistant/message', { step: 2, message: text('answer') });
+    await handlers.get('agent/turn-stopping')({ agent, turn: 2 });
+    assert.deepEqual(requests.map(x => x.eventName), paired ? [] :
+      ['SessionStart', 'UserPromptSubmit', 'AssistantProgress', 'PreToolUse', 'PostToolUse', 'Stop']);
+    assert.ok(requests.every(x => x.sessionId === 'persistent'));
+    if (!paired) assert.equal(requests.at(-1).lastAssistantMessage, 'answer');
+  }
+});

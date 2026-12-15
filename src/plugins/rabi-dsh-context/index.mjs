@@ -1,3 +1,4 @@
+import { createDshTurnTracker } from './dsh-turn-tracker.mjs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { hookSignal, withinHook } from './agent-hook-runtime.mjs';
@@ -36,6 +37,7 @@ function sessionWorkingDirectory(ctx, session) {
 
 /** Thin lifecycle adapter: all decisions and context remain owned by Manager. */
 export function apply(ctx, config = {}, request = requestHook) {
+  const sessionId = agent => agent.session?.id ?? agent.id;
   const nativeOwnsEvents = () => ctx.get?.('rabiAgentHooks')?.supportsCompanionTransport === true;
   const hostExecutable = config.hostExecutable?.trim();
   const hasConfiguredRoute = () => hasConfiguredHookRoute(hostExecutable);
@@ -53,58 +55,33 @@ export function apply(ctx, config = {}, request = requestHook) {
       ? { ...input, model: input.model ?? source.model, cwd: input.cwd ?? source.cwd }
       : input, { ...options, signal }));
   };
-  ctx.effect?.(() => ctx.provide('rabiDshHookTransport', { hasConfiguredRoute, request: sendHook }));
-  const progress = new WeakMap();
+  ctx.effect?.(() => ctx.provide('rabiDshHookTransport', { hasConfiguredRoute, request: sendHook, delegatesProgress: true }));
+  const trackTurn = createDshTurnTracker();
   const shutdown = new AbortController();
   ctx.effect?.(() => () => shutdown.abort());
-  const status = { version: '0.1.3', lastError: '' };
   const invoke = async (agent, eventName, fields = {}, signal = shutdown.signal) => {
     // Every lifecycle decision is delegated to Manager; this adapter only
     // translates DSH event fields and keeps the host usable on failures.
     try {
-      const result = await sendHook({ agentType: 'dsh', sessionId: agent.id, eventName, turnId: turns.get(agent.id), ...fields }, { signal });
-      status.lastError = '';
+      const result = await sendHook({ agentType: 'dsh', sessionId: sessionId(agent), eventName, turnId: turns.get(agent.id), ...fields }, { signal });
       return result;
     } catch (error) {
-      status.lastError = error instanceof Error ? error.message : String(error);
-      console.warn('[rabi-dsh-context]', status.lastError);
+      console.warn('[rabi-dsh-context]', error instanceof Error ? error.message : String(error));
       return {};
     }
   };
   // Cache the start reason until DSH opens the first turn for this session.
   ctx.on('agent/created', ({ agent, source }) => { starts.set(agent.id, source); }, { global: true });
   ctx.on('session/event', (session, event) => {
-    // Remember the latest non-interrupted assistant message for Stop.
-    if (event.type === 'assistant/message' && !event.data.interrupted) {
+    const owner = ctx.get?.('rabiAgentHooks');
+    if (owner?.supportsAssistantProgress) return;
+    if (!nativeOwnsEvents() && event.type === 'assistant/message' && !event.data.interrupted) {
       finals.set(session.id, { turn: event.data.turn, text: textContent(event.data.message) });
     }
-    if (event.type === 'turn/start') {
-      progress.set(session, { turn: event.data.turn, message: null });
-      return;
-    }
-    const active = progress.get(session);
-    if (!active || active.turn !== event.data?.turn) return;
-    if (event.type === 'turn/end') {
-      progress.delete(session);
-      return;
-    }
-    if (event.type === 'assistant/message' && event.surfaceOp === 'append' && !event.data.interrupted) {
-      const { step, message } = event.data;
-      const text = message?.role === 'assistant' ? textContent(message) : '';
-      if (Number.isSafeInteger(step) && typeof message?.id === 'string' && message.id.trim() && text.trim()) {
-        active.message = { step, id: message.id, text };
-      }
-      return;
-    }
-    const message = active.message;
-    if (event.type !== 'step/start' || !message || event.data.step <= message.step) return;
-    active.message = null;
-    // A subsequent native step proves the previous public text was not the final answer.
-    // When the native Hook owns routing, use its companion route only if it actually selected one.
-    if (shutdown.signal.aborted || nativeOwnsEvents() && !hasConfiguredRoute()) return;
-    const input = { agentType: 'dsh', sessionId: session.id, eventName: 'AssistantProgress', turnId: String(active.turn),
-      messageId: message.id, observedAt: Date.now(), cwd: sessionWorkingDirectory(ctx, session),
-      lastAssistantMessage: message.text };
+    const message = trackTurn(session, event);
+    if (!message || shutdown.signal.aborted) return;
+    const input = { agentType: 'dsh', sessionId: session.id, eventName: 'AssistantProgress',
+      turnId: String(event.data.turn), cwd: sessionWorkingDirectory(ctx, session), ...message };
     void sendHook(input, { signal: shutdown.signal }).then(result => {
       if (result?.completionDeliveries?.some(item => item.status === 'failed')) {
         console.warn('[rabi-dsh-context] Progress delivery failed; review the Manager receipt.');
@@ -158,13 +135,14 @@ export function apply(ctx, config = {}, request = requestHook) {
   }, { global: true });
   ctx.on('agent/turn-stopping', async ({ agent, turn }) => {
     // Close the lifecycle with the final assistant text, then release it.
-    const final = finals.get(agent.id);
-    if (!nativeOwnsEvents()) await invoke(agent, 'Stop', { turnId: String(turn), lastAssistantMessage: final?.turn === turn ? final.text : '' });
-    finals.delete(agent.id);
+    if (nativeOwnsEvents()) return;
+    const final = finals.get(sessionId(agent));
+    await invoke(agent, 'Stop', { turnId: String(turn), lastAssistantMessage: final?.turn === turn ? final.text : '' });
+    finals.delete(sessionId(agent));
   }, { global: true });
   // Remove all per-session state when DSH disposes the agent.
   ctx.on('agent/disposed', ({ agent }) => {
-    starts.delete(agent.id); finals.delete(agent.id); turns.delete(agent.id);
+    starts.delete(agent.id); finals.delete(sessionId(agent)); turns.delete(agent.id);
     workSources.delete(agent.session?.id ?? agent.id);
   }, { global: true });
 }
