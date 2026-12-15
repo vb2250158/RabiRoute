@@ -14,7 +14,14 @@ Drag the activity strip or a session row, the heading of a question, or the comp
 
 The nine dots represent the four corners, four edge midpoints and center of the current screen's work area. A line shows the nearest matching pair of points on the widget and screen. Each widget saves the display, anchor and offset independently. A bottom-right anchor preserves both margins as content grows. If the monitor is disconnected, the widget uses the primary screen without forgetting its saved position.
 
-Expansion and collapse share the same anchor. At the bottom left, Agent activity opens upward and to the right, showing the bottom rows first. At the center it unfolds symmetrically. The completion capsule expands from its anchor and retracts to it. Questions slide in gently from the anchored direction or fade in place at the center.
+### Anchored layout and motion
+
+Keep the collapsed control near its anchor through expansion, content updates and collapse. Use the same placement rules for the final layout, transitions, arrows, resize handle and hit targets. Recompute the layout when a drag ends.
+
+- At the top three anchors, Agent activity opens down from the strip. At the bottom three, the strip stays at the bottom, sessions open upward and the summary and resize handle sit above the list. Nearby rows appear first. Keep reading and scrolling order consistent. Scroll the list when space runs out.
+- Left anchors expand right and right anchors expand left. Centered axes expand symmetrically. Collapse retraces the same path. Resizing holds the opposite edges in place and preserves the saved anchor.
+- The completion capsule expands from its anchor and returns to it. Questions slide in gently from the anchored direction or fade in place at the center. Preserve the reading order of the question, options, input and submit button. Remote control keeps the anchor across bubble, preview and window modes while preserving image orientation and pointer coordinates.
+- Check collapsed, intermediate and expanded frames at all nine anchors. Verify changes in content, cross-display dragging, resizing, scrolling, clicks and reopening.
 
 In Settings → Desktop widgets, choose the click action separately for Agent activity and Task completion notifications. Clicking a session opens its original conversation by default. Choose the composer to continue with the same recipient preselected.
 

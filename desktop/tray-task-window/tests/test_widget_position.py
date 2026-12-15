@@ -123,6 +123,65 @@ class WidgetPositionTests(unittest.TestCase):
                     expected.moveTopRight(initial.topRight())
                 self.assertEqual(restored.geometry(), expected)
 
+    def test_bottom_strip_stays_put_and_the_visible_rows_and_controls_are_clickable(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from rabiroute_tray.agent_overlay import AgentOverlay
+        from rabiroute_tray.agent_activity import Session
+        import time
+
+        for index in (6, 7, 8):
+            with self.subTest(anchor=index):
+                opened = []
+                view = AgentOverlay(self.directory / str(index), lambda row, _: opened.append(row.key))
+                self.addCleanup(view.stop)
+                view.placement.saved = Placement(self.app.primaryScreen().name(), "", index, 0, -30)
+                rows = [Session("a", str(i), "PC", "codex", "Codex", str(i),
+                                "done" if i == 3 else "running") for i in range(4)]
+                view.received(({r.key: r for r in rows}, False))
+                bottom = view.geometry().bottom()
+                QTest.mouseClick(view, Qt.LeftButton, pos=view.rect().center())
+                view.opened = time.monotonic() - 1
+                self.assertEqual(view.geometry().bottom(), bottom)
+                self.assertTrue(view.summary.bottom() < view.list_rect.top() < view.strip.top())
+                self.assertTrue(view.strip.contains(view.toggle.center()))
+                self.assertTrue(view.strip.contains(view.erase.center()))
+                self.assertTrue(view.summary.contains(view.grip.center()))
+                self.assertEqual(view.grip.left() == 0, index == 8)
+                for j in (0, 3):
+                    QTest.mouseClick(view, Qt.LeftButton, pos=QPoint(57, 37 + 54*j + 25))
+                self.assertEqual(opened, [rows[0].key, rows[3].key])
+                QTest.mouseClick(view, Qt.LeftButton, pos=view.erase.center())
+                view.settle_rows()
+                self.assertEqual(view.done, 0)
+                self.assertEqual(view.geometry().bottom(), bottom)
+                grip = view.grip.center()
+                QTest.mousePress(view, Qt.LeftButton, pos=grip)
+                QTest.mouseMove(view, grip + QPoint(0, 54))
+                QTest.mouseRelease(view, Qt.LeftButton, pos=view.grip.center())
+                self.assertEqual(view.visible_rows, 2)
+                self.assertEqual(view.placement.saved.anchor, index)
+                self.assertEqual(view.geometry().bottom(), bottom)
+                QTest.mouseClick(view, Qt.LeftButton, pos=view.toggle.center())
+                self.assertTrue(view.closing)
+                QTest.qWait(210)
+                self.assertFalse(view.expanded)
+                self.assertEqual(view.geometry().bottom(), bottom)
+
+    def test_bottom_strip_limits_rows_to_the_space_above_it(self):
+        from rabiroute_tray.agent_overlay import AgentOverlay
+        from rabiroute_tray.agent_activity import Session
+        view = AgentOverlay(self.directory)
+        self.addCleanup(view.stop)
+        view.placement.saved = Placement(self.app.primaryScreen().name(), "", 7, 0, -104)
+        view.activity.row_limit = 100
+        rows = [Session("pc", str(i), "PC", "codex", "Codex", str(i)) for i in range(100)]
+        view.expanded = True
+        view.received(({r.key: r for r in rows}, False))
+        self.assertEqual(view.geometry().bottom(), self.area.bottom() - 104)
+        self.assertEqual(view.visible_rows, (self.area.height() - 104 - 90) // 54)
+        self.assertGreaterEqual(view.y(), self.area.top())
+
     def test_only_the_guide_waits_for_a_frame_and_uses_the_last_move(self):
         view = self.surface("agent-overlay")
         view.resize(150, 60)

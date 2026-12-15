@@ -251,11 +251,11 @@ class PositionController:
             self.guide = AnchorGuide(self.view)
         self.guide.display(screen, rect, nearest_anchor(rect, area))
 
-    def save(self, cursor):
+    def save(self, cursor, *, keep_anchor=False):
         screen = QApplication.screenAt(cursor) or self.view.screen()
         area = screen.availableGeometry()
         rect = anchored_rect(self.view.size(), area, 0, self.view.pos() - area.topLeft())
-        index = nearest_anchor(rect, area)
+        index = self.saved.anchor if keep_anchor and self.saved else nearest_anchor(rect, area)
         offset = offset_for(rect, area, index)
         self.saved = Placement(screen.name(), identity(screen), index, offset.x(), offset.y())
         self.view.move(rect.topLeft())

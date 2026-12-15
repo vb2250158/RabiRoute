@@ -264,7 +264,15 @@ class AgentOverlay(DesktopSurface):
         screen = self.placement_screen(default)
         area = screen.availableGeometry()
         width = min(area.width(), max(300, self.activity.width)) if self.expanded else 142
-        self.visible_rows = min(self.activity.row_limit, max(1, (area.height() - 90) // 54))
+        # A long list scrolls before it can push the anchored strip away.
+        room = area.height()
+        saved = self.placement.saved
+        if saved:
+            vertical = self.placement.motion(2).y
+            margin = -vertical * saved.dy if vertical else 2 * abs(saved.dy)
+            if room - margin >= 144:
+                room -= max(0, margin)
+        self.visible_rows = min(self.activity.row_limit, max(1, (room - 90) // 54))
         height = 90 + 54 * max(1, min(len(self.layout_rows), self.visible_rows)) if self.expanded else 50
         if self.row_origins:
             height = round(self.start_height + (height - self.start_height) * self.shift)
@@ -278,10 +286,19 @@ class AgentOverlay(DesktopSurface):
         self.layout_controls()
 
     def layout_controls(self):
-        width = self.width()
-        self.grip = QRect(width - 32, self.height() - 34, 32, 34) if self.expanded else QRect()
-        self.erase = QRect(width - 84, 10, 34, 34)
-        self.toggle = QRect(width - 48, 10, 36, 34)
+        width, height = self.width(), self.height()
+        direction = self.placement.motion(2)
+        self.opens_up = self.expanded and direction.y > 0
+        self.grip_left = bool(self.placement.saved and direction.x > 0)
+        # One coordinate system for drawing, pointer hits and resize handles.
+        self.strip = QRect(0, height - 53 if self.opens_up else 0, width, 53)
+        self.list_rect = QRect(0, 37 if self.opens_up else 53, width, max(0, height - 90))
+        self.summary = QRect(0, 0 if self.opens_up else height - 37, width, 37)
+        self.grip = QRect(0 if self.grip_left else width - 32,
+                          0 if self.opens_up else height - 34, 32, 34) if self.expanded else QRect()
+        control_y = self.strip.y() + (11 if self.opens_up else 10)
+        self.erase = QRect(width - 84, control_y, 34, 34)
+        self.toggle = QRect(width - 48, control_y, 36, 34)
 
     def update_clock(self):
         now = time.monotonic()
@@ -315,19 +332,24 @@ class AgentOverlay(DesktopSurface):
         return self.placement.motion(2).frame(self.rect(), 142, 50, progress)
 
     def row_at(self, point):
-        if not self.expanded or self.closing or self.row_origins or not 53 <= point.y() < self.height()-37:
+        if not self.expanded or self.closing or self.row_origins or not self.list_rect.contains(point):
             return None
+        slot = (point.y() - self.list_rect.top()) // 54
+        y = self.list_rect.top() + slot * 54
         progress = self.fold_progress(time.monotonic())
-        if progress < 1:
-            frame = self.fold_frame(progress)
-            if point.y() < frame.top() + 53 or not frame.contains(point):
-                return None
-        slot = (point.y() - 53) // 54
+        if progress < 1 and self.card_reveal(self.fold_frame(progress), y, progress) <= 0:
+            return None
         index = self.scroll + slot
         if index >= len(self.layout_rows) or slot >= self.visible_rows:
             return None
-        box = QRect(7, 54 + slot * 54, self.width()-14, 48)
+        box = QRect(7, y + 1, self.width()-14, 48)
         return self.layout_rows[index] if box.contains(point) else None
+
+    def card_reveal(self, frame, y, progress):
+        top = frame.top() + (0 if self.opens_up else 53)
+        bottom = frame.bottom() - (53 if self.opens_up else 0)
+        clearance = min(y - top, bottom - y - 50)
+        return max(0., min(1., (clearance + 5) / 5, (progress - .45) * 2))
 
     def set_hover(self, point):
         self.hover = point
@@ -382,12 +404,18 @@ class AgentOverlay(DesktopSurface):
     def resize_from_corner(self, delta):
         origin = self.resize_origin
         area = self.screen().availableGeometry()
-        width = min(area.right() - origin.left() + 1, max(300, origin.width() + delta.x()))
-        capacity = max(1, (area.bottom() - origin.top() + 1 - 90) // 54)
-        rows = min(capacity, max(1, round((origin.height() + delta.y() - 90) / 54)))
+        room_x = origin.right() - area.left() if self.grip_left else area.right() - origin.left()
+        room_y = origin.bottom() - area.top() if self.opens_up else area.bottom() - origin.top()
+        dx = -delta.x() if self.grip_left else delta.x()
+        dy = -delta.y() if self.opens_up else delta.y()
+        width = min(room_x + 1, max(300, origin.width() + dx))
+        capacity = max(1, (room_y + 1 - 90) // 54)
+        rows = min(capacity, max(1, round((origin.height() + dy - 90) / 54)))
         self.visible_rows = rows
         self.scroll = min(self.scroll, max(0, len(self.layout_rows) - rows))
-        self.resize(width, 90 + rows * 54)
+        height = 90 + rows * 54
+        self.setGeometry(origin.right() + 1 - width if self.grip_left else origin.left(),
+                         origin.bottom() + 1 - height if self.opens_up else origin.top(), width, height)
         self.layout_controls()
         self.update()
 
@@ -403,7 +431,7 @@ class AgentOverlay(DesktopSurface):
             return
         self.hover = event.position().toPoint()
         if self.grip.contains(self.hover):
-            self.setCursor(Qt.SizeFDiagCursor)
+            self.setCursor(Qt.SizeBDiagCursor if self.opens_up != self.grip_left else Qt.SizeFDiagCursor)
             QToolTip.hideText()
             self.setToolTip("拖动调整宽度和最多显示的行数")
             self.update()
@@ -420,17 +448,17 @@ class AgentOverlay(DesktopSurface):
             tip = status_tip(row, self.activity)
             if self.hover.x() < self.width() - 62:
                 tip = f"{row.device} · {row.label}\n{row.title}\n" + tip
-        elif self.hover.y() < 53 and self.width()-208 <= self.hover.x() < self.width()-96:
+        elif self.strip.contains(self.hover) and self.width()-208 <= self.hover.x() < self.width()-96:
             tip = f"运行中 {self.running} · 已完成 {self.done}"
         else:
-            tip = "点击收起，拖动换位置" if self.hover.y() < 53 else self.sync_tip()
+            tip = "点击收起，拖动换位置" if self.strip.contains(self.hover) else self.sync_tip()
         self.setToolTip("<qt>" + escape(tip).replace("\n", "<br>") + "</qt>")
-        if self.expanded and (self.hover.y() >= self.height() - 37
-                              or self.hover.x() >= self.width() - 62 and self.hover.y() >= 53):
+        if self.expanded and (self.summary.contains(self.hover)
+                              or self.hover.x() >= self.width() - 62 and self.list_rect.contains(self.hover)):
             QToolTip.showText(event.globalPosition().toPoint(), self.toolTip(), self)
         elif self.toolTip() != QToolTip.text():
             QToolTip.hideText()
-        clickable = not self.expanded or self.hover.y() < 53 or (row is not None and self.activate is not None)
+        clickable = not self.expanded or self.strip.contains(self.hover) or (row is not None and self.activate is not None)
         self.setCursor(Qt.PointingHandCursor if clickable else Qt.ArrowCursor)
         self.update()
 
@@ -453,7 +481,7 @@ class AgentOverlay(DesktopSurface):
                 if self.height() != origin.height():
                     self.activity.row_limit = self.visible_rows
                 self.activity.width = self.width()
-                self.save_position(self.geometry().center())
+                self.placement.save(self.geometry().center(), keep_anchor=True)
                 self.activity.position = [self.geometry().right(), self.y()]
                 self.activity.save()
             self.arrange()
@@ -476,7 +504,7 @@ class AgentOverlay(DesktopSurface):
             if self.done:
                 self.remove_done()
                 return
-        elif not self.expanded or point.y() < 53:
+        elif not self.expanded or self.strip.contains(point):
             self.focus = None
             if self.expanded:
                 self.closing = time.monotonic()
@@ -517,9 +545,12 @@ class AgentOverlay(DesktopSurface):
         cy = 25 + round(2 * progress)
         closing = min(1., max(0., (now-self.closing)*1000/EXIT_MS)) if self.closing else 0.
         header = QRectF(frame.left()+6, cy-19, frame.width()-12, 38)
+        # Match the collapsed strip's center 25 px from the bottom throughout
+        # expansion. Only the list and its far edge travel up the screen.
+        header_y = frame.bottom() - 25 - cy if self.opens_up else frame.top()
         p.save()
-        p.translate(0., frame.top())
-        self.pad(p, header, 19, header.translated(0., frame.top()).contains(self.hover))
+        p.translate(0., header_y)
+        self.pad(p, header, 19, header.translated(0., header_y).contains(self.hover))
         p.setClipRect(header)
         p.save()
         p.translate(frame.left(), 0.)
@@ -568,19 +599,17 @@ class AgentOverlay(DesktopSurface):
         p.restore()
         if not self.expanded or frame.height() <= 53:
             return
-        # Reveal the list behind the travelling header, nearest rows first.
+        # Reveal whole cards from the anchored edge without reversing text order.
         p.save()
-        p.setClipRect(0, 53, width, height - 90)
+        p.setClipRect(self.list_rect)
         count = min(len(self.layout_rows), self.visible_rows)
         for row, i, opacity in self.row_frames().values():
             delay = min(direction.row_distance(i, count), 8) * .022
             enter = max(0., min(1., (now-self.opened-delay)/.25))
             reveal = (1 - (1-enter)**3) * (1-closing**2)
-            y = 53 + round(i * 54)
+            y = self.list_rect.top() + round(i * 54)
             if progress < 1:
-                # Reveal complete cards, never a cropped line of text.
-                clearance = min(y - frame.top() - 53, frame.bottom() - y - 50)
-                reveal *= max(0., min(1., (clearance + 5) / 5, (progress - .45) * 2))
+                reveal *= self.card_reveal(frame, y, progress)
             if reveal <= 0:
                 continue
             p.save()
@@ -598,33 +627,39 @@ class AgentOverlay(DesktopSurface):
             p.save()
             if self.row_origins:
                 p.setOpacity(p.opacity() * self.shift)
-            self.pad(p, QRectF(7, 54, width-14, 48))
-            text(p, QRect(12, 53, width-24, 54), "等待会话同步" if self.activity.partial else "暂无已确认运行的会话", muted, 13, False, True)
+            self.pad(p, QRectF(7, self.list_rect.top()+1, width-14, 48))
+            text(p, QRect(12, self.list_rect.top(), width-24, 54), "等待会话同步" if self.activity.partial else "暂无已确认运行的会话", muted, 13, False, True)
             p.restore()
         if len(self.layout_rows) > self.visible_rows:
             unit = self.visible_rows * 54 / len(self.layout_rows)
             p.setPen(stroke(tint(accent, .85), 2))
-            p.drawLine(width-4, round(53+self.scroll*unit), width-4,
-                       round(53+(self.scroll+self.visible_rows)*unit))
+            p.drawLine(width-4, round(self.list_rect.top()+self.scroll*unit), width-4,
+                       round(self.list_rect.top()+(self.scroll+self.visible_rows)*unit))
+        sy = self.summary.y() + (8 if self.opens_up else 3)
+        sx = 7 if self.grip_left else width-150
         if self.activity.partial or self.activity.save_error:
-            self.pad(p, QRectF(7, height-34, min(149, width-163), 26))
-            text(p, QRect(10, height-34, min(143, width-169), 26), self.note, muted, 12, False, True)
+            note_width = min(149, width-163)
+            note_x = width-7-note_width if self.grip_left else 7
+            self.pad(p, QRectF(note_x, sy, note_width, 26))
+            text(p, QRect(note_x+3, sy, note_width-6, 26), self.note, muted, 12, False, True)
         count = len({r.device for r in self.layout_rows})
         label = f"{count} 台设备 · {len(self.layout_rows)} 项"
         if self.resize_origin is not None and self.height() != self.resize_origin.height():
             label = f"最多显示 {self.visible_rows} 行"
         active = self.grip.contains(self.hover) or self.resize_origin is not None
-        self.pad(p, QRectF(width-150, height-34, 143, 26), 13, active)
-        text(p, QRect(width-147, height-34, 115, 26), label, muted, 12, False, True)
+        self.pad(p, QRectF(sx, sy, 143, 26), 13, active)
+        text(p, QRect(sx+(25 if self.grip_left else 3), sy, 115, 26), label, muted, 12, False, True)
         # Windows passes clicks through transparent parts of a layered window.
         p.fillRect(self.grip, tint(fg, 1 / 255))
         p.setPen(stroke(link if active else tint(fg, .55), 1.6))
+        p.translate(17 if self.grip_left else width-17, sy+(8 if self.opens_up else 18))
+        p.scale(-1 if self.grip_left else 1, -1 if self.opens_up else 1)
         for length in (5, 10):
-            p.drawLine(width-17-length, height-16, width-17, height-16-length)
+            p.drawLine(-length, 0, 0, -length)
 
     def paint_eraser(self, p, fg, accent):
         p.save()
-        p.translate(self.erase.center())
+        p.translate(self.erase.center().x(), 26)
         if self.done and self.erase.contains(self.hover):
             size = .92 if self.drag else 1.15
             p.scale(size, size)
