@@ -51,7 +51,7 @@ export async function sessionOverview(request: typeof fetch, node: AgentNode, si
   let scanned = false;
   try {
     const response = await request('/api/agent/thread-directory?' + params, {
-      signal: AbortSignal.any([signal, AbortSignal.timeout(450)])
+      signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)])
     });
     if (response.status === 401 || response.status === 403) {
       throw Object.assign(new Error('Agent 会话目录访问受限。'), { status: response.status });
@@ -433,8 +433,9 @@ export function createAgentSessionClient(request: typeof fetch, sourceDeviceId =
      * The computer directory is the single source of devices, so this list matches the
      * Device control page: hosts, LAN nodes and phones share its identity, status and platform.
      */
-    async nodes(signal?: AbortSignal): Promise<AgentNode[]> {
-      const response = await request('/api/computers', { signal });
+    async nodes(signal?: AbortSignal, scope: 'local' | 'all' = 'all'): Promise<AgentNode[]> {
+      const url = scope === 'local' ? '/api/computers?scope=local' : '/api/computers';
+      const response = await request(url, { signal });
       const body = await response.json();
       if (!response.ok || body.code !== 0 || !Array.isArray(body.data?.computers)) {
         throw Object.assign(new Error(body.message || '电脑目录读取失败。'), { status: response.status });

@@ -260,7 +260,7 @@ const grouping = computed(() => groupAdjacentMessages(messages.value, message =>
     && sameMessageGroupTime(Date.parse(previous.time) / 1000, Date.parse(next.time) / 1000)));
 const offset = ref<number | null>(null), olderHistory = ref<LoadOlderAgentHistory | null>(null);
 const loadingHistory = ref(false), loadingTasks = computed(() => !entries.size && (nodeLoading.value || deviceLoading.has('local')));
-const taskError = ref(''), historyError = ref(''), partialHistory = ref(false);
+const historyError = ref(''), partialHistory = ref(false);
 
 const composerTarget = computed(() => props.active && selectedEntry.value?.live && agent.value && currentSession.value && !currentSession.value.archived && !currentSession.value.readOnly
   && (!agent.value.services || agent.value.services.sendMessages === true)
@@ -306,7 +306,20 @@ async function loadNodes() {
   nodeRequest?.abort(); const request = new AbortController(); nodeRequest = request;
   nodeLoading.value = true; nodeError.value = '';
   try {
-    const result = await directoryClient.nodes(request.signal);
+    // The full directory waits for every peer. Publish direct nodes first without
+    // treating the partial result as evidence that a remembered peer disappeared.
+    try {
+      const direct = await directoryClient.nodes(AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]), 'local');
+      if (request.signal.aborted) return;
+      const ids = new Set(direct.map(node => node.id));
+      nodes.value = [...direct, ...nodes.value.filter(node => node.deviceId && !ids.has(node.id))];
+      nodeLoading.value = false;
+      if (props.active) void prefetchDevices(direct.filter(node => node.kind !== 'local'));
+    } catch (error) {
+      if (request.signal.aborted || previewAccessDenied((error as { status?: number })?.status)) throw error;
+      // The full directory includes direct nodes and can recover a failed local read.
+    }
+    const result = await directoryClient.nodes(AbortSignal.any([request.signal, AbortSignal.timeout(60_000)]));
     if (request.signal.aborted) return;
     nodes.value = result;
     directoryReady = true;
@@ -325,7 +338,8 @@ async function loadNodes() {
         writeAgentSessionOverview(personaSource, loadedRole, undefined);
         if ((error as { status?: number })?.status !== 404) writeAgentSessionSelection(personaSource, loadedRole, null);
       }
-      nodeError.value = userFacingError(error);
+      if (error instanceof DOMException && error.name === 'TimeoutError') nodeError.value = t('部分电脑加载超时，请刷新重试。');
+      else nodeError.value = userFacingError(error);
     }
   }
   finally { if (nodeRequest === request) nodeLoading.value = false; }
@@ -349,7 +363,7 @@ function loadDevice(node: AgentNode, force = false, background = false): Promise
   const running = force ? undefined : deviceFlights.get(node.id);
   if (running) return running;
   const result = deviceResults.get(node.id);
-  if (!force && (result === 'ready' || result === 'no-agents')) return Promise.resolve();
+  if (!force && !deviceErrors.has(node.id) && (result === 'ready' || result === 'no-agents')) return Promise.resolve();
   if (node.online === false) return Promise.resolve();
   const flight = readDevice(node, background).finally(() => { if (deviceFlights.get(node.id) === flight) deviceFlights.delete(node.id); });
   deviceFlights.set(node.id, flight);
@@ -424,6 +438,7 @@ async function readDevice(node: AgentNode, background: boolean): Promise<void> {
     if (!request.signal.aborted) knownAgents.set(node.id, agents);
     if (!request.signal.aborted) {
       for (const [key, entry] of entries) if (entry.node.id === node.id && !currentKeys.has(key)) entries.delete(key);
+      deviceErrors.delete(node.id);
       deviceResults.set(node.id, issues.length ? 'partial' : currentKeys.size ? 'ready' : 'no-agents');
       storeOverview();
     }
@@ -433,7 +448,8 @@ async function readDevice(node: AgentNode, background: boolean): Promise<void> {
         for (const [key, entry] of entries) if (entry.node.id === node.id) entries.delete(key);
         if (node.kind === 'local') writeAgentSessionOverview(personaSource, loadedRole, undefined);
       }
-      deviceErrors.set(node.id, userFacingError(error));
+      deviceErrors.set(node.id, error instanceof DOMException && error.name === 'TimeoutError'
+        ? t('会话更新超时，请刷新重试。') : userFacingError(error));
     }
   } finally {
     if (deviceRequests.get(node.id) === request) {
@@ -472,7 +488,6 @@ async function loadMore(entry: SessionEntry) {
   }
 }
 async function refreshAll() {
-  taskError.value = '';
   const previouslyRead = new Set([...deviceResults.keys(), ...deviceRequests.keys(), ...deviceErrors.keys()]);
   // Cancel every in-flight node read first: a superseded flight must not write rows after
   // the lists below are cleared.
@@ -590,7 +605,7 @@ watch(() => [props.roleId, props.active], () => {
     // a full network timeout and supplies no local Agent bindings.
     void loadDevice(localNode);
     void loadNodes();
-  } else if (!directoryReady) {
+  } else if (!directoryReady || nodeError.value || deviceErrors.size) {
     void loadDevice(localNode);
     void loadNodes();
   } else if ([...entries.values()].some(entry => entry.error) || !entries.size) {
@@ -632,9 +647,10 @@ onBeforeUnmount(() => {
         <v-btn icon="mdi-refresh" variant="text" size="small" :loading="nodeLoading" :aria-label="t('刷新节点')" :title="t('刷新节点')" @click="nodeLoading || (loadNodes(), refreshAll())" />
       </template>
       <template #list-notice>
-        <v-alert v-if="nodeError" type="warning" variant="tonal" density="compact" class="mx-2 mb-1">{{ nodeError }}</v-alert>
-        <v-alert v-for="[deviceId, message] in [...deviceErrors]" :key="deviceId" type="error" variant="tonal" density="compact" class="mx-2 mb-1">{{ message }}</v-alert>
-        <v-alert v-if="taskError" type="error" variant="tonal" density="compact" class="mx-2 mb-1">{{ taskError }}</v-alert>
+        <div v-if="nodeError || deviceErrors.size" class="session-notices">
+          <v-alert v-if="nodeError" type="warning" variant="tonal" density="compact" class="mx-2 mb-1">{{ nodeError }}</v-alert>
+          <v-alert v-for="[deviceId, message] in deviceErrors" :key="deviceId" type="error" variant="tonal" density="compact" class="mx-2 mb-1">{{ message }}</v-alert>
+        </div>
       </template>
       <template #list-footer>
         <v-btn v-if="selectedEntry?.nextOffset !== null && selectedEntry" block variant="text" size="small" :loading="selectedEntry?.loading" @click="loadMore(selectedEntry!)">{{ t('加载更多会话') }}</v-btn>
@@ -700,6 +716,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.session-notices{flex:none;max-height:25%;overflow:auto;overflow-wrap:anywhere;}
 /* Motion constants of this panel. They live here so the plugin does not depend on a newer Web shell. */
 .agent-session-history{--rr-ease-spring:cubic-bezier(.34,1.56,.64,1);--rr-stagger:24ms;display:flex;flex-direction:column;min-width:0;min-height:0;height:100%;}
 .session-members-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 6px;font-size:13px;}

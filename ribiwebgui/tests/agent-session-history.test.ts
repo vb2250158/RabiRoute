@@ -180,7 +180,7 @@ test('the Agent sessions grid stays within the viewport for long session titles 
 
 test('the Agent capabilities dialog belongs to the shared toolbar, not any tab panel', () => {
   const source = fs.readFileSync(new URL('../../src/plugins/io.rabiroute.manager.persona/web/pages/RoleAgentSessionsPage.vue', import.meta.url), 'utf8');
-  assert.match(source, /<div class="agent-services-toolbar">[\s\S]*?<\/v-tabs>\s*<AgentAdapterCapabilitiesDialog\s*\/\s*>\s*<\/div>/);
+  assert.match(source, /<div class="agent-services-toolbar">[\s\S]*?<\/v-tabs>\s*<AgentAdapterCapabilitiesDialog\b[^>]*\/\s*>\s*<\/div>/);
   assert.equal([...source.matchAll(/<AgentAdapterCapabilitiesDialog\b/g)].length, 1);
 });
 

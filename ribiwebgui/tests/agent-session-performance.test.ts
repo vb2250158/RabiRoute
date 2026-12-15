@@ -227,3 +227,30 @@ test('activity promotes running projects and sessions while preserving recency a
   assert.deepEqual(visible(rows(undefined, options)), ['newer-idle', 'older-newest', 'active-newest']);
   assert.equal(timeReads, 5, 'activity updates and fold changes reuse one timestamp read per session');
 });
+
+test('overview accepts a slow snapshot and still cancels when the page leaves', async () => {
+  const node = {kind:'local' as const, id:'local', name:'Host', online:true};
+  const controller = new AbortController();
+  let firstSignal: AbortSignal | undefined;
+  const read: typeof fetch = async (_url, init) => {
+    firstSignal = init!.signal!;
+    await new Promise(resolve => setTimeout(resolve, 600));
+    firstSignal.throwIfAborted();
+    return Response.json({code:0,data:{ready:true,sources:[]}});
+  };
+  await sessionOverview(read, node, controller.signal);
+  assert.equal(firstSignal?.aborted, false);
+  const pending = sessionOverview(read, node, controller.signal);
+  controller.abort();
+  await assert.rejects(pending, {name:'AbortError'});
+});
+
+test('direct computers can load independently of the full peer directory', async () => {
+  const {request, calls} = recorder(() => ({payload:{code:0,data:{computers:[
+    {kind:'host',local:true,instanceId:'this-host',status:'online'},
+    {kind:'node',instanceId:'direct',status:'online'}
+  ]}}}));
+  const nodes = await createAgentSessionClient(request).nodes(undefined, 'local');
+  assert.deepEqual(nodes.map(node => node.id), ['local','node:direct']);
+  assert.equal(calls[0].url, '/api/computers?scope=local');
+});
