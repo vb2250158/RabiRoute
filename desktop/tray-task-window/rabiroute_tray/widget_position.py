@@ -6,7 +6,7 @@ import logging
 from dataclasses import dataclass
 
 from PySide6.QtCore import QRectF, QPoint, QPointF, QRect, QSize, Qt, QSaveFile, QIODevice, QTimer, QVariantAnimation, QEasingCurve
-from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtGui import QColor, QPainter, QPen, QRegion
 from PySide6.QtWidgets import QApplication, QWidget
 
 
@@ -97,23 +97,62 @@ class AnchorGuide(QWidget):
         self.pulse.setEndValue(1.)
         self.pulse.setEasingCurve(QEasingCurve.OutCubic)
         self.pulse.valueChanged.connect(self.advance)
+        self.frame = QTimer(self)
+        self.frame.setTimerType(Qt.PreciseTimer)
+        self.frame.setSingleShot(True)
+        self.frame.timeout.connect(self.flush)
+        self.pending = None
 
     def advance(self, value):
         self.phase = value
-        self.update()
+        self.update(self.marker)
+        self.update(self.map_rect)
 
     def display(self, screen, rect, anchor):
         area = screen.availableGeometry()
-        if self.geometry() != area:
+        target = rect.translated(-area.topLeft())
+        # Move the widget immediately. Only the last guide position of each
+        # display frame needs to reach the compositor.
+        self.pending = (area, target, anchor)
+        if self.anchor != anchor or not self.isVisible() or self.geometry() != area:
+            self.frame.stop()
+            self.flush()
+        elif not self.frame.isActive():
+            self.frame.start(max(6, round(1000 / (screen.refreshRate() or 60))))
+
+    def flush(self):
+        area, target, anchor = self.pending
+        reset = not self.isVisible() or self.geometry() != area
+        if not reset and self.anchor == anchor and self.target == target:
+            return
+        if reset:
             self.setGeometry(area)
-        self.target = rect.translated(-area.topLeft())
-        if self.anchor != anchor or not self.isVisible():
+            bounds = self.rect().adjusted(24, 24, -24, -24)
+            self.points = [QPointF(x, y) for y in (bounds.top(), bounds.center().y(), bounds.bottom())
+                           for x in (bounds.left(), bounds.center().x(), bounds.right())]
+        self.target = target
+        self.origin = self.points[anchor]
+        self.end = QPointF(_origin(QSize(0, 0), target.adjusted(8, 8, -8, -8), anchor))
+        self.marker = QRect(self.origin.toPoint(), QSize(1, 1)).adjusted(-17, -17, 17, 17)
+        x = min(max(8, target.center().x() - 25), self.width() - 58)
+        y = target.top() - 58 if target.top() >= 66 else target.bottom() + 9
+        self.map_rect = QRect(x, y, 50, 50).adjusted(-2, -2, 2, 2)
+        # Invalidate both ends of the motion so the old tether is erased. Leave
+        # all other screen pixels alone, even on high-DPI displays.
+        line = QRect(self.origin.toPoint(), self.end.toPoint()).normalized().adjusted(-7, -7, 7, 7)
+        dirty = QRegion(line) | self.marker | self.map_rect
+        if reset:
+            # Moving to an equally sized monitor may not trigger a resize.
+            self.update()
+        else:
+            self.update(self.previous | dirty)
+        self.previous = dirty
+        if self.anchor != anchor or reset:
             self.anchor = anchor
             self.pulse.stop()
             self.pulse.start()
         if not self.isVisible():
             self.show()
-        self.update()
 
     def paintEvent(self, event):
         if self.anchor is None:
@@ -121,21 +160,17 @@ class AnchorGuide(QWidget):
         accent = self.parentWidget().colors.accent
         with QPainter(self) as p:
             p.setRenderHint(QPainter.Antialiasing)
-            bounds = self.rect().adjusted(24, 24, -24, -24)
-            points = [QPointF(x, y) for y in (bounds.top(), bounds.center().y(), bounds.bottom())
-                      for x in (bounds.left(), bounds.center().x(), bounds.right())]
-            origin = points[self.anchor]
-            end = QPointF(_origin(QSize(0, 0), self.target.adjusted(8, 8, -8, -8), self.anchor))
+            origin, end = self.origin, self.end
             pen = QPen(accent, 1.5, Qt.DashLine, Qt.RoundCap)
-            p.setOpacity(.78)
+            p.setOpacity(.28)
             p.setPen(pen)
             p.drawLine(origin, end)
             p.setBrush(accent)
             p.setPen(QPen(QColor(0, 0, 0, 140), 1.))
             p.drawEllipse(end, 4., 4.)
-            for i, point in enumerate(points):
+            for i, point in enumerate(self.points):
                 active = i == self.anchor
-                p.setOpacity(.94 if active else .54)
+                p.setOpacity(.49 if active else .21)
                 p.setBrush(QColor(18, 25, 32, 202))
                 p.setPen(QPen(accent if active else QColor(245, 250, 255, 186), 1.4))
                 radius = 11 + 3 * self.phase if active else 7
@@ -145,8 +180,7 @@ class AnchorGuide(QWidget):
                 dot = 5 if active else 2
                 p.drawEllipse(point, dot, dot)
             # Show the selected corner next to the hand even on a large monitor.
-            x = min(max(8, self.target.center().x() - 25), self.width() - 58)
-            y = self.target.top() - 58 if self.target.top() >= 66 else self.target.bottom() + 9
+            x, y = self.map_rect.x() + 2, self.map_rect.y() + 2
             if y + 50 > self.height():
                 return
             p.setOpacity(.94)
@@ -157,6 +191,7 @@ class AnchorGuide(QWidget):
             for i in range(9):
                 point = QPointF(x + 13 + 12 * (i % 3), y + 13 + 12 * (i // 3))
                 active = i == self.anchor
+                p.setOpacity(.60 if active else .46)
                 p.setBrush(accent if active else QColor(245, 250, 255, 170))
                 r = 3.5 + self.phase if active else 1.8
                 p.drawEllipse(point, r, r)
@@ -205,6 +240,7 @@ class PositionController:
         self.press = None
         self.moving = False
         if self.guide:
+            self.guide.frame.stop()
             self.guide.pulse.stop()
             self.guide.close()
             self.guide.deleteLater()

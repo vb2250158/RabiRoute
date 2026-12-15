@@ -89,6 +89,34 @@ class WidgetPositionTests(unittest.TestCase):
                     expected.moveTopRight(initial.topRight())
                 self.assertEqual(restored.geometry(), expected)
 
+    def test_only_the_guide_waits_for_a_frame_and_uses_the_last_move(self):
+        view = self.surface("agent-overlay")
+        view.resize(150, 60)
+        view.show()
+        start = self.area.topLeft() + QPoint(20, 40)
+        view.drag_to(start, start)
+        guide = view.placement.guide
+        for dx in range(1, 36):
+            pos = start + QPoint(dx, 0)
+            view.drag_to(pos, pos)
+            self.assertEqual(view.pos(), pos)
+        self.assertTrue(guide.frame.isActive())
+        self.assertEqual(guide.target.topLeft(), start - self.area.topLeft())
+        guide.frame.stop()
+        guide.flush()
+        self.assertEqual(guide.target.topLeft(), pos - self.area.topLeft())
+        self.assertLess(guide.previous.boundingRect().width(), self.area.width())
+        self.assertLess(guide.previous.boundingRect().height(), self.area.height())
+
+        # Releasing before the next paint must persist the actual view position.
+        final = pos + QPoint(5, 0)
+        view.drag_to(final, final)
+        view.save_position(final)
+        self.assertFalse(guide.frame.isActive())
+        restored = self.surface("agent-overlay")
+        restored.set_placed_geometry(QRect(self.area.center(), view.size()))
+        self.assertEqual(restored.pos(), final)
+
     def test_invalid_position_uses_the_widget_default(self):
         key = "agent-questions"
         (self.directory / (key + "-position.json")).write_text("{", encoding="utf-8")
