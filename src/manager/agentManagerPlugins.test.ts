@@ -28,8 +28,10 @@ test("actual Manager Agent packages publish independent APIs, preserve foreign b
   const catalog = ownedCatalog = new PluginPackageCatalog([path.join(outputDirectory, "packages")]);
   const routes = new ManagerPluginRouteRegistry();
   let scans = 0;
+  // Start real providers read-only so they never project skills into the user's Agent homes.
+  let editingDraft = false;
   const host: AgentManagerHostPorts = {
-    rootDir: root, packageRoot: process.cwd(), readOnly: () => false, managerInstanceId: () => "fixture-manager",
+    rootDir: root, packageRoot: process.cwd(), readOnly: () => !editingDraft, managerInstanceId: () => "fixture-manager",
     getRuntimes: () => [], publishManagerEvent() {},
     registerOperations: (instance, definitions, signal) => routes.registerOperationsAsync(instance, definitions, signal),
     async runScan(task, invocation) {
@@ -55,7 +57,13 @@ test("actual Manager Agent packages publish independent APIs, preserve foreign b
   const codex = providers.find(provider => provider.type === "codex")!;
   const dsh = providers.find(provider => provider.type === "dsh")!;
   const original = { id: "route", gatewayPort: 12345, agentAdapters: ["codex", "dsh", "unknown-old"], codexThreadId: "original-codex", dshSessionId: "original-dsh", unknownSavedField: { keep: true } };
-  const updated = await dsh.invoke<typeof original>("binding.configure", { definition: original, body: { sessionId: "new-dsh", workspace: "fixture-workspace" } });
+  let updated: typeof original;
+  editingDraft = true;
+  try {
+    updated = await dsh.invoke<typeof original>("binding.configure", { definition: original, body: { sessionId: "new-dsh", workspace: "fixture-workspace" } });
+  } finally {
+    editingDraft = false;
+  }
   assert.equal(updated.dshSessionId, "new-dsh");
   assert.equal(updated.codexThreadId, "original-codex");
   assert.deepEqual(updated.unknownSavedField, { keep: true });

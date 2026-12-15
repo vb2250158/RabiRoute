@@ -256,7 +256,8 @@ test("catalog owns aggregate APIs while Agent packages independently own dedicat
     const host = {
       async prepareModules(modules: unknown[]) { assert.deepEqual(modules, []); },
       manager: {
-        rootDir: directory, packageRoot: root, readOnly: () => false,
+        // Publishing scan routes must not install skills in the user's Agent homes.
+        rootDir: directory, packageRoot: root, readOnly: () => true,
         managerInstanceId: () => "fixture-manager", getRuntimes: () => [],
         publishManagerEvent() {},
         runScan() { throw new Error("Route publication must not run discovery."); },
