@@ -1,3 +1,4 @@
+import { xoauth } from "./oauth.js";
 import { config } from "@rabiroute/host-api/config";
 import { normalizeEmailEndpoint, type EmailEndpoint } from "./email.js";
 
@@ -12,6 +13,7 @@ type EmailRouteSettings = {
   emailImapHost?: unknown;
   emailImapPort?: unknown;
   emailUsername?: unknown;
+  emailOAuthRef?: unknown;
   emailPassword?: unknown;
   emailFrom?: unknown;
   emailDisplayName?: unknown;
@@ -40,6 +42,8 @@ export function emailEndpointFromConfig(): EmailEndpoint {
     imapHost: textSetting(settings.emailImapHost),
     imapPort: settings.emailImapPort as number | undefined,
     username: textSetting(settings.emailUsername),
+    oauthRef: textSetting(settings.emailOAuthRef),
+    authorize: xoauth,
     password: typeof settings.emailPassword === "string" ? settings.emailPassword : "",
     from: textSetting(settings.emailFrom),
     displayName: textSetting(settings.emailDisplayName)

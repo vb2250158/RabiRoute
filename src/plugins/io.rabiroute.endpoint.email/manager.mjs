@@ -5,6 +5,11 @@ export const activate = definePlugin({ async activate(context) {
   await host.prepareModules(egressModules);
   const egress = createEgress(host);
   ownMessageEndpointEgress(context, { type: "email", operations: egress, sendVariants: [egress.emailTextVariant], dispose: () => egress.disposeEmailClients() });
+  context.effects.add(async () => {
+    const registration = await host.manager.routes.registerOperationsAsync(context.identity.instanceId,
+      egress.createMailAuthorization(host.manager, context.lifecycle.signal), context.lifecycle.signal);
+    return () => registration.dispose();
+  }, "Mail OAuth");
   ownMessageEndpointScan(context, { type: "email", label: "邮件", maturity: "experimental", mode: "immediate", async scan() {
     const routes = host.routeSnapshots("email");
     const current = routes.map(route => route.status.messageAdapters?.["email"]);

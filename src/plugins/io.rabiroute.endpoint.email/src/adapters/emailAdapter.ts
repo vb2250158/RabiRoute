@@ -95,7 +95,7 @@ export function describeMissingEmailConfig(endpoint: EmailEndpoint): string {
   if (!endpoint.smtpHost) return "邮件消息端缺少 SMTP 服务器地址（emailSmtpHost）。";
   if (!endpoint.imapHost) return "邮件消息端缺少 IMAP 服务器地址（emailImapHost）。";
   if (!endpoint.username) return "邮件消息端缺少邮箱账号（emailUsername）。";
-  if (!endpoint.password) return "邮件消息端缺少邮箱密码或授权码（emailPassword）。";
+  if (!endpoint.password && !endpoint.oauthRef) return "邮件消息端缺少邮箱密码或授权码（emailPassword）。";
   if (!endpoint.from) return "邮件消息端缺少发件人地址（emailFrom）。";
   return "";
 }

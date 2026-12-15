@@ -71,10 +71,12 @@ async function refreshInstances() {
 function selectAdapter(value: unknown) {
   if (typeof value !== 'string') return;
   selectedAdapter.value = value;
-  selectedKey.value = perAdapter.get(value) || '';
+  const first = activeInstances.value[0];
+  selectedKey.value = perAdapter.get(value) || (first ? keyOf(first) : '');
 }
 function selectInstance(value: unknown) {
-  if (typeof value !== 'string') return;
+  // Tabs removed during an adapter change can still emit their old key.
+  if (typeof value !== 'string' || (value && !activeInstances.value.some(item => keyOf(item) === value))) return;
   selectedKey.value = value;
   perAdapter.set(selectedAdapter.value, value);
 }
@@ -129,7 +131,7 @@ async function focusCreatedEndpoint(routeId: string) {
         @click="editor?.openAdd()">{{ t('添加消息端') }}</v-btn>
     </div>
     <div v-if="activeInstances.length" class="message-instance-row">
-      <v-tabs :model-value="selectedKey" class="message-instance-tabs" density="compact" hide-slider show-arrows
+      <v-tabs :key="selectedAdapter" :model-value="selectedKey" class="message-instance-tabs" density="compact" hide-slider show-arrows
         :aria-label="t('消息端实例')" @update:model-value="selectInstance">
         <v-tab v-for="(item, index) in activeInstances" :key="keyOf(item)" :value="keyOf(item)"
           :title="item.name">{{ activeInstances.filter(other => other.name === item.name).length > 1 ? `${item.name} · ${index + 1}` : item.name }}</v-tab>

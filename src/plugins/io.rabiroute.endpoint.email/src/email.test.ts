@@ -549,3 +549,61 @@ test("runSmtpTransaction 可独立驱动协议步骤", async () => {
   assert.ok(fake.commands.includes("MAIL FROM:<me@example.com>"));
   assert.ok(fake.commands.includes("RCPT TO:<you@example.com>"));
 });
+
+
+import { mailProfile, oauthServers, passwordSettings } from "./providers.js";
+
+test("账号登录只采用当前域名的配置，官方授权不接受旧密码", () => {
+  const qq = passwordSettings(" person@QQ.COM ", "code");
+  assert.equal(qq?.emailImapHost, "imap.qq.com");
+  assert.equal(qq?.emailSmtpHost, "smtp.qq.com");
+  assert.equal(qq?.emailOAuthRef, "");
+  assert.equal(passwordSettings("person@gmail.com", "abcd efgh ijkl mnop")?.emailPassword, "abcdefghijklmnop");
+  assert.equal(passwordSettings("person@outlook.com", "code"), undefined);
+  assert.equal(oauthServers("microsoft", "person@outlook.com").emailSmtpPort, 587);
+  assert.equal(oauthServers("microsoft", "person@corp.example").emailSmtpHost, "smtp.office365.com");
+  assert.equal(passwordSettings("person@gmail.com.other", "code"), undefined);
+  assert.equal(passwordSettings("me@custom.example", "code", { ...qq!, emailSmtpPort: 65536 }), undefined);
+  assert.equal(passwordSettings("me@custom.example", "code", { ...qq!, emailSmtpHost: "custom.example" })?.emailSmtpHost, "custom.example");
+  for (const domain of ["foxmail.com","163.com","126.com","yeah.net","icloud.com","yahoo.com","aol.com","gmx.com","zoho.com","fastmail.com","139.com","189.cn"]) {
+    const settings = mailProfile("me@" + domain)?.settings;
+    assert.equal(settings?.emailImapPort, 993);
+    assert.equal(settings?.emailSmtpSecure, settings?.emailSmtpPort === 465);
+  }
+});
+
+test("SMTP 拒绝未提供 STARTTLS 的服务器，绝不继续认证", async () => {
+  const fake = createFakeSmtp();
+  await assert.rejects(runSmtpTransaction({ endpoint: { ...endpoint, smtpSecure: false, smtpPort: 587 },
+    message: "test", to: "you@example.com", socketFactory: fake.factory, timeoutMs: 250 }), /STARTTLS/);
+  assert.deepEqual(fake.commands, ["EHLO rabiroute"]);
+});
+
+test("OAuth 失效不回退密码，拒绝换服务器前发送凭据", async () => {
+  await assert.rejects(runImapPoll({
+    endpoint: { ...endpoint, oauthRef: "invalid", authorize: async () => { throw new Error("private"); } },
+    socketFactory: () => { throw new Error("unexpected socket"); }
+  }), /重新授权/);
+});
+
+test("IMAP 和 SMTP 仅使用 XOAUTH2，不发送旧密码", async () => {
+  const oauth = { ...endpoint, oauthRef: "test", authorize: async () => "test-response" };
+  const imap = new FakeEmailSocket((line, self) => {
+    if (line === "a1 AUTHENTICATE XOAUTH2") self.reply("+ \r\n");
+    if (line === "test-response") self.reply("a1 OK authenticated\r\n");
+    if (line === "a2 SELECT INBOX") self.reply("a2 OK selected\r\n");
+    if (line.startsWith("a3 UID SEARCH")) self.reply("* SEARCH\r\na3 OK done\r\n");
+    if (line === "a4 LOGOUT") self.reply("a4 OK done\r\n");
+  });
+  await runImapPoll({ endpoint: oauth, timeoutMs: 250, socketFactory: () => {
+    queueMicrotask(() => imap.reply("* OK ready\r\n")); return imap;
+  } });
+  assert.ok(!imap.written.join("").includes(endpoint.password));
+  const smtp = new FakeEmailSocket((line, self) => {
+    if (line === "EHLO rabiroute") self.reply("250 AUTH XOAUTH2\r\n");
+    if (line === "AUTH XOAUTH2 test-response") self.reply("535 refused\r\n");
+  });
+  await assert.rejects(runSmtpTransaction({ endpoint: oauth, to: "you@example.com", message: "test", timeoutMs: 250,
+    socketFactory: () => { queueMicrotask(() => smtp.reply("220 ready\r\n")); return smtp; } }), /OAuth/);
+  assert.ok(!smtp.written.join("").includes("AUTH LOGIN"));
+});

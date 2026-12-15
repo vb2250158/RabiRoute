@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MailLogin from "./MailLogin.vue";
 import { computed } from "vue";
 import { useGatewayStore } from "../../../../../ribiwebgui/src/stores/gatewayStore";
 import { applyAdapterDefaults } from "../../../../../ribiwebgui/src/utils/gatewayHelpers";
@@ -10,7 +11,7 @@ const runtime = computed(() => store.selectedRuntime);
 
 const gateway = computed(() => store.selectedGateway);
 
-/** 这九个字段由本端 route-config.json 声明，宿主把它们叠加到路由配置上。 */
+/** 字段由本端 route-config.json 声明，宿主把它们叠加到路由配置上。 */
 type EmailGatewayFields = {
   emailSmtpHost?: string;
   emailSmtpPort?: number;
@@ -19,6 +20,7 @@ type EmailGatewayFields = {
   emailImapPort?: number;
   emailUsername?: string;
   emailPassword?: string;
+  emailOAuthRef?: string;
   emailFrom?: string;
   emailDisplayName?: string;
 };
@@ -48,7 +50,7 @@ const configured = computed(() => Boolean(
   fields.value.emailSmtpHost?.trim()
   && fields.value.emailImapHost?.trim()
   && fields.value.emailUsername?.trim()
-  && fields.value.emailPassword?.trim()
+  && (fields.value.emailOAuthRef || fields.value.emailPassword?.trim())
 ));
 
 const canSend = computed(() => enabled.value && configured.value && transportConnected.value && authenticated.value);
@@ -69,8 +71,9 @@ const endpointProps = defineProps<{ context?: import("../../../../../ribiwebgui/
 const context = computed(() => endpointProps.context);
 </script>
 <template>
-  <div v-if="gateway">
-    <p class="text-body-2 mb-2">使用邮箱的 SMTP 发送、IMAP 接收；当前不支持 STARTTLS，建议使用 465 端口直连 TLS。</p>
+  <MailLogin v-if="context?.loginRequested" :context="context" />
+  <div v-else-if="gateway">
+    <p class="text-body-2 mb-2">SMTP 端口 465 使用直连 TLS，587 请关闭直连以使用 STARTTLS。</p>
     <div class="catalog-param-grid">
       <v-text-field :model-value="fields.emailSmtpHost" label="SMTP 服务器" density="compact" hide-details
         placeholder="smtp.example.com"

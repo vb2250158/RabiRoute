@@ -7,6 +7,7 @@
 
 import { randomBytes } from "node:crypto";
 import net from "node:net";
+import { gmailProxy, openTunnel } from "./mailProxy.js";
 import tls from "node:tls";
 
 export const DEFAULT_EMAIL_SMTP_PORT = 465;
@@ -26,6 +27,8 @@ export type EmailEndpoint = {
   imapPort: number;
   username: string;
   password: string;
+  oauthRef?: string;
+  authorize?: (endpoint: EmailEndpoint) => Promise<string | undefined>;
   from: string;
   displayName?: string;
 };
@@ -81,7 +84,7 @@ function isIpAddress(host: string): boolean {
   return /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(":");
 }
 
-/** TLS 直接连 465；不做 STARTTLS，明文连接只用于用户明确关闭 smtpSecure 的场景。 */
+/** SMTP 非直连模式先建立 TCP，再强制升级 TLS。 */
 export function defaultEmailSocketFactory(target: EmailSocketTarget): EmailSocketLike {
   if (target.secure) {
     return tls.connect({
@@ -92,6 +95,16 @@ export function defaultEmailSocketFactory(target: EmailSocketTarget): EmailSocke
     }) as unknown as EmailSocketLike;
   }
   return net.connect({ host: target.host, port: target.port }) as unknown as EmailSocketLike;
+}
+
+let connections = new AbortController();
+async function mailSocket(target: EmailSocketTarget): Promise<EmailSocketLike> {
+  const signal = connections.signal;
+  const proxy = target.secure ? await gmailProxy(target.host) : undefined;
+  signal.throwIfAborted();
+  if (!proxy) return connectEmailSocket(defaultEmailSocketFactory, target);
+  const socket = await openTunnel(proxy, target.host, target.port, signal);
+  return connectEmailSocket(() => tls.connect({ socket, servername: target.host }) as unknown as EmailSocketLike, target);
 }
 
 const activeEmailSockets = new Set<EmailSocketLike>();
@@ -107,6 +120,8 @@ function connectEmailSocket(factory: EmailSocketFactory, target: EmailSocketTarg
 
 /** 端点停止时统一回收在途套接字；单测可反复调用。 */
 export function disposeEmailClients(): void {
+  connections.abort();
+  connections = new AbortController();
   for (const socket of [...activeEmailSockets]) {
     activeEmailSockets.delete(socket);
     try {
@@ -264,11 +279,13 @@ export function normalizeEmailEndpoint(endpoint: Partial<EmailEndpoint>): EmailE
   return {
     smtpHost: cleanText(endpoint.smtpHost),
     smtpPort,
-    // 默认按 465 直连 TLS；用户把端口改成 587 时必须显式关闭，否则握手会失败。
+    // 465 直连 TLS，587 先协商 STARTTLS。
     smtpSecure: normalizeEmailBoolean(endpoint.smtpSecure, true),
     imapHost: cleanText(endpoint.imapHost),
     imapPort: normalizeEmailPort(endpoint.imapPort, DEFAULT_EMAIL_IMAP_PORT),
     username,
+    oauthRef: endpoint.oauthRef,
+    authorize: endpoint.authorize,
     password: typeof endpoint.password === "string" ? endpoint.password : "",
     from,
     displayName: cleanText(endpoint.displayName) || undefined
@@ -285,7 +302,8 @@ export function assertEmailEndpoint(endpoint: Partial<EmailEndpoint>): asserts e
   if (!cleanText(endpoint.username)) {
     throw new Error("Missing email account username (emailUsername).");
   }
-  if (!cleanText(endpoint.password)) {
+  if (/[\0\r\n]/.test(endpoint.username + (endpoint.password ?? ""))) throw new EmailAuthError("Invalid email credentials.");
+  if (!endpoint.oauthRef && !cleanText(endpoint.password)) {
     throw new Error("Missing email account password (emailPassword).");
   }
 }
@@ -538,6 +556,13 @@ function expectSmtpCode(reply: SmtpReply, accepted: readonly number[], stage: st
   throw new EmailProtocolError(`SMTP ${stage} 失败（${reply.code}）：${detail}`, reply.code);
 }
 
+async function resolveOAuth(endpoint: EmailEndpoint) {
+  if (!endpoint.oauthRef) return;
+  const value = await endpoint.authorize?.(endpoint).catch(() => undefined);
+  if (!value) throw new EmailAuthError("邮箱授权不可用，请重新授权。");
+  return value;
+}
+
 export type SmtpTransactionOptions = {
   endpoint: EmailEndpoint;
   to: string;
@@ -548,7 +573,7 @@ export type SmtpTransactionOptions = {
 
 /**
  * 一次完整的 SMTP 会话：欢迎语 → EHLO → 可选 AUTH LOGIN → MAIL FROM → RCPT TO → DATA → QUIT。
- * 不做 STARTTLS；需要加密就用 465 端口直连 TLS。
+ * 非直连模式必须完成 STARTTLS 后才允许认证。
  */
 export async function runSmtpTransaction(options: SmtpTransactionOptions): Promise<void> {
   const endpoint = options.endpoint;
@@ -556,12 +581,10 @@ export async function runSmtpTransaction(options: SmtpTransactionOptions): Promi
   const to = normalizeEmailAddress(options.to);
   if (!isEmailAddress(to)) throw new Error("Missing email recipient address.");
 
-  const socket = connectEmailSocket(options.socketFactory ?? defaultEmailSocketFactory, {
-    host: endpoint.smtpHost,
-    port: endpoint.smtpPort,
-    secure: endpoint.smtpSecure
-  });
-  const reader = createEmailLineReader(socket, options.timeoutMs);
+  const auth = endpoint.oauthRef ? await resolveOAuth(endpoint) : undefined;
+  const target = { host: endpoint.smtpHost, port: endpoint.smtpPort, secure: endpoint.smtpSecure };
+  let socket = options.socketFactory ? connectEmailSocket(options.socketFactory, target) : await mailSocket(target);
+  let reader = createEmailLineReader(socket, options.timeoutMs);
 
   const write = (line: string): void => {
     socket.write(`${line}${CRLF}`);
@@ -571,9 +594,33 @@ export async function runSmtpTransaction(options: SmtpTransactionOptions): Promi
     expectSmtpCode(await readSmtpReply(reader), [220], "读取欢迎响应");
 
     write("EHLO rabiroute");
-    expectSmtpCode(await readSmtpReply(reader), [250], "EHLO");
+    let hello = await readSmtpReply(reader);
+    expectSmtpCode(hello, [250], "EHLO");
+    if (!endpoint.smtpSecure) {
+      if (!hello.lines.some(line => /^250[ -]STARTTLS\b/i.test(line))) throw new EmailProtocolError("SMTP 服务器不支持 STARTTLS。");
+      write("STARTTLS");
+      expectSmtpCode(await readSmtpReply(reader), [220], "STARTTLS");
+      reader.dispose();
+      const raw = socket;
+      socket = connectEmailSocket(() => tls.connect({
+        socket: raw as net.Socket, host: endpoint.smtpHost,
+        ...(isIpAddress(endpoint.smtpHost) ? {} : { servername: endpoint.smtpHost })
+      }) as unknown as EmailSocketLike, { host: endpoint.smtpHost, port: endpoint.smtpPort, secure: true });
+      reader = createEmailLineReader(socket, options.timeoutMs);
+      write("EHLO rabiroute");
+      hello = await readSmtpReply(reader);
+      expectSmtpCode(hello, [250], "EHLO");
+    }
 
-    if (endpoint.username) {
+    if (auth) {
+      write("AUTH XOAUTH2 " + auth);
+      const reply = await readSmtpReply(reader);
+      if (reply.code !== 235) throw new EmailAuthError("SMTP OAuth 授权失败。", reply.code);
+    } else if (hello.lines.some(line => /^250[ -]AUTH\b.*\bPLAIN\b/i.test(line) && !/\bLOGIN\b/i.test(line))) {
+      write("AUTH PLAIN " + Buffer.from("\0" + endpoint.username + "\0" + endpoint.password).toString("base64"));
+      const reply = await readSmtpReply(reader);
+      if (reply.code !== 235) throw new EmailAuthError("SMTP 认证失败。", reply.code);
+    } else if (endpoint.username) {
       write("AUTH LOGIN");
       let reply = await readSmtpReply(reader);
       if (reply.code === 334) {
@@ -585,9 +632,7 @@ export async function runSmtpTransaction(options: SmtpTransactionOptions): Promi
         reply = await readSmtpReply(reader);
       }
       if (reply.code !== 235) {
-        // 认证失败原文可能包含账号提示，脱敏由调用方的日志层负责。
-        const detail = reply.lines[reply.lines.length - 1] ?? "";
-        throw new EmailAuthError(`SMTP 认证失败（${reply.code}）：${detail}`, reply.code);
+        throw new EmailAuthError("SMTP 认证失败（" + reply.code + "）", reply.code);
       }
     }
 
@@ -715,7 +760,7 @@ function assertImapOk(text: string, tag: string, stage: string, auth = false): v
   if (status === "OK" || status === "PREAUTH") return;
   const detail = String(text ?? "").split(/\r?\n/).filter(Boolean).pop() ?? "";
   const message = `IMAP ${stage} 失败（${status || "无响应状态"}）：${detail}`;
-  if (auth) throw new EmailAuthError(message);
+  if (auth) throw new EmailAuthError("IMAP LOGIN 失败，请检查授权码和收信服务。");
   throw new EmailProtocolError(message);
 }
 
@@ -822,14 +867,12 @@ export type EmailImapPollResult = {
 export async function runImapPoll(options: EmailImapPollOptions): Promise<EmailImapPollResult> {
   const endpoint = options.endpoint;
   assertEmailEndpoint(endpoint);
+  const auth = endpoint.oauthRef ? await resolveOAuth(endpoint) : undefined;
   const mailbox = cleanText(options.mailbox) || DEFAULT_EMAIL_IMAP_MAILBOX;
   const lastUid = Number.isFinite(options.lastUid) && Number(options.lastUid) > 0 ? Math.trunc(Number(options.lastUid)) : 0;
 
-  const socket = connectEmailSocket(options.socketFactory ?? defaultEmailSocketFactory, {
-    host: endpoint.imapHost,
-    port: endpoint.imapPort,
-    secure: true
-  });
+  const target = { host: endpoint.imapHost, port: endpoint.imapPort, secure: true };
+  const socket = options.socketFactory ? connectEmailSocket(options.socketFactory, target) : await mailSocket(target);
   const reader = createEmailLineReader(socket, options.timeoutMs);
   let counter = 0;
   const command = (text: string): string => {
@@ -845,8 +888,25 @@ export async function runImapPoll(options: EmailImapPollOptions): Promise<EmailI
       throw new EmailProtocolError(`IMAP 欢迎响应异常：${greeting}`);
     }
 
-    const loginTag = command(`LOGIN ${quoteImapString(endpoint.username)} ${quoteImapString(endpoint.password)}`);
-    assertImapOk(await readImapResponse(reader, loginTag), loginTag, "LOGIN", true);
+    if (auth) {
+      const tag = command("AUTHENTICATE XOAUTH2");
+      if (!(await reader.readLine()).startsWith("+")) throw new EmailAuthError("IMAP 不支持 OAuth 登录。");
+      socket.write(auth + CRLF);
+      for (;;) {
+        const line = await reader.readLine();
+        if (line.startsWith("+")) socket.write(CRLF);
+        if (!isImapTaggedLine(line, tag)) continue;
+        if (imapResponseStatus(line, tag) !== "OK") throw new EmailAuthError("IMAP OAuth 授权失败。");
+        break;
+      }
+    } else {
+      const loginTag = command("LOGIN " + quoteImapString(endpoint.username) + " " + quoteImapString(endpoint.password));
+      assertImapOk(await readImapResponse(reader, loginTag), loginTag, "LOGIN", true);
+    }
+    if (/^imap\.(163\.com|126\.com|yeah\.net)$/i.test(endpoint.imapHost)) {
+      const id = command('ID ("name" "RabiRoute" "version" "1")');
+      await readImapResponse(reader, id);
+    }
 
     const selectTag = command(`SELECT ${mailbox}`);
     assertImapOk(await readImapResponse(reader, selectTag), selectTag, "SELECT");

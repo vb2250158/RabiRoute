@@ -1,6 +1,10 @@
 {
   "exports": [
     {
+      "source": "src/plugins/io.rabiroute.endpoint.email/src/authorization.ts",
+      "name": "createMailAuthorization"
+    },
+    {
       "source": "src/plugins/io.rabiroute.endpoint.email/src/email.ts",
       "name": "sendEmailMessage"
     },

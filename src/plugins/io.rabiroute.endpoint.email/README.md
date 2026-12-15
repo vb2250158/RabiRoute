@@ -6,23 +6,25 @@
 
 成熟度：`experimental`。SMTP 与 IMAP 的最小协议已完整实现并通过离线单测，但尚未用真实邮箱账号做收发验收。
 
-## 首次接入
+## 0.1.2 · 登录邮箱
 
-1. 在邮箱服务商后台确认 SMTP 与 IMAP 地址，常见的组合：
+打开「消息服务 → 邮件 → 消息端配置」。每个账号单独保存。看到「已登录」表示 IMAP 已连接，SMTP 在发信时验证。
 
-   | 服务 | SMTP | IMAP |
-   | --- | --- | --- |
-   | QQ 邮箱 | `smtp.qq.com:465` | `imap.qq.com:993` |
-   | 163 邮箱 | `smtp.163.com:465` | `imap.163.com:993` |
-   | Gmail | `smtp.gmail.com:465` | `imap.gmail.com:993` |
-   | Outlook | `smtp.office365.com:587` | `outlook.office365.com:993` |
+- **账号登录**。输入完整地址和客户端凭据。QQ、Foxmail 和网易邮箱需先开启 IMAP/SMTP 并生成授权码。Gmail 可在开启两步验证后使用[应用专用密码](https://myaccount.google.com/apppasswords)，部分组织账号不提供此功能。iCloud、Yahoo 等按服务商要求生成应用专用密码。请勿输入 QQ 或 Google 主密码。
+- **官方授权**。在运行 RabiRoute 的电脑上输入地址并选择 Google 或 Microsoft，使用相同账号确认邮件访问权限。Outlook.com 和 Hotmail 使用此方式。两个标签独立提交，切换标签不会发送凭据。
+- 其他域名可在账号页展开「手动设置服务器」。收信使用 IMAP 直连 TLS，默认 993。发信默认使用 465 直连 TLS。587 请关闭直连，客户端要求 STARTTLS 成功才会继续。旧版仅支持明文的 SMTP 中继需要开启加密。
 
-2. 打开 RabiRoute 的路由页，在「邮件」卡片里填 SMTP 服务器、IMAP 服务器和端口。
-3. 「邮箱账号」填完整邮箱地址；「邮箱密码或授权码」填服务商生成的授权码（QQ、163、Gmail 等都要求授权码，不是登录密码）。
-4. 发件人地址可以留空，默认使用邮箱账号；需要时补一个显示名。
-5. 保存并启用该消息端。
+Gmail 支持 HTTPS_PROXY 或 Windows 系统设置中的本机免密 HTTP 代理，遵循 NO_PROXY 排除项，仍校验服务端 TLS 证书。
 
-> **当前不支持 STARTTLS。** `SMTP 直连 TLS` 打开时用 `tls.connect` 直连 465 端口；关闭时是**明文**连接，不做 `STARTTLS` 升级。使用 587 端口的服务商（例如 Outlook）在当前版本**无法直接使用**，请改用支持 465 直连 TLS 的端口或线路。明文传输会暴露账号与正文，只建议在完全可信的内网使用。
+### 配置官方授权
+
+管理员在当前系统用户目录的 `.rabiroute/mail/clients.json` 中填写自有桌面应用注册信息。仅填写使用的服务商。Google 使用桌面客户端和 `https://mail.google.com/` 权限。Microsoft 使用公共客户端、委托的 IMAP.AccessAsUser.All、SMTP.Send 和 offline_access，注册回环重定向 `http://127.0.0.1`（动态端口）。用户或组织须允许对应的邮件协议。应用审核与组织授权由服务商控制。
+
+```json
+{"google":{"clientId":"YOUR_CLIENT_ID","clientSecret":"YOUR_CLIENT_SECRET"},"microsoft":{"clientId":"YOUR_APPLICATION_ID"}}
+```
+
+保护该文件，仅允许当前用户读取。浏览器授权在五分钟内完成。令牌使用本机密钥保护，路由仅保存引用。需要撤销时在对应服务商的账号安全设置移除应用授权。
 
 ## 运行方式
 
@@ -63,14 +65,12 @@
 
 ## 协议取舍
 
-- 自实现最小 SMTP/IMAP 客户端，只用 `node:net`、`node:tls`、`node:crypto`，不引入任何 npm 依赖。
-- SMTP 只支持 `AUTH LOGIN`，不支持 `PLAIN`、`CRAM-MD5` 或 `XOAUTH2`；需要 OAuth2 的账号暂时无法使用。
-- IMAP 只支持 `LOGIN`（明文口令走 TLS 通道），不做 `STARTTLS`，IMAP 始终直连 TLS。
+- SMTP — AUTH LOGIN, PLAIN, XOAUTH2
+- IMAP — LOGIN, XOAUTH2
 - 非 ASCII 的 IMAP 用户名按 UTF-8 直接写进引号字符串，没有实现 IMAP 字面量登录。
 
 ## 限制
 
-- **不支持 STARTTLS**：只能用 465 直连 TLS 或明文。
 - `lastUid` 游标只存在进程内存，不落盘。进程重启后会重新扫描最近一封邮件，靠 `Message-ID` 去重兜底，因此重启后可能出现一次「重扫但被去重」的情况，不会重复投递。
 - 首次连接只取当前邮箱里 UID 最大的一封，避免把整个邮箱历史灌进消息流。
 - 不下载附件，只用 `[image]` / `[file]` 占位。

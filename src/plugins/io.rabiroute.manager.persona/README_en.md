@@ -2,6 +2,8 @@
 
 # io.rabiroute.manager.persona
 
+0.1.176 uses the [Email plugin sign-in card](../io.rabiroute.endpoint.email/README_en.md) for account login and provider sign-in.
+
 The directory shows previous results while refreshing in the background. Cached entries are read-only. Once local checks finish, install or update Hooks and Skills or configure supported MCP servers. The directory checks the result after each action.
 
 The Agent directory shows confirmed installations per computer. A dash means the check is unavailable. Agent capabilities shows the features declared by Rabi plugins without checking any device. Hook and MCP Apps tags describe supported features. The MCP check covers Rabi server configuration. Remaining quota and usage history are separate.
