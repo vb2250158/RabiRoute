@@ -138,6 +138,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- io.rabiroute.endpoint.douyin-personal 0.1.1 / io.rabiroute.endpoint.xiaohongshu-personal 0.1.1 / io.rabiroute.manager.social-media 0.1.26 — Add Douyin and Xiaohongshu personal accounts separately from business and mini program support. Open note or video publishing for the selected account. Forward selected private messages through the local bridge and confirm replies in the original conversation.
+
 - RabiLink Android 0.3.136-dev (139) no longer pins one computer’s connection status at the top of Settings. Expand Connections and computers to see sign-in status and connection guidance.
 
 - The Windows tray fixes unreadable text in the desktop pet's right-click menu and the pinned image window menu. When Windows uses a dark color scheme while Rabi uses the light theme, a native menu drew white labels over the already-light application palette. Every owned menu now follows the same theme as the tray and the task panel, so light, dark and custom themes all paint labels and surfaces from one palette.

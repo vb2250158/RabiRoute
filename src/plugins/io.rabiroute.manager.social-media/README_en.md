@@ -36,16 +36,23 @@ TikTok uses the repository's own Chrome uploader and has no `sau` subcommand, so
 
 **X has no `sau` subcommand.** It is driven by this Manager's browser compose page: the session lives in the login plugin's encrypted store, and posting fills text and media into X's compose page. X's `account` is therefore not a `sau` account name.
 
+## Personal accounts
+
+Open `#/social-publish?platform=douyin&account=creator_1` or `#/social-publish?platform=xiaohongshu&account=creator_1` to preselect a publishing account. Use 1–64 Han characters, Latin letters or digits, with underscores and hyphens allowed after the first character. Switching the account or platform clears the draft, QR code and check result on this page. Opening a link never submits a post.
+
+The `messageEndpoints` array in `GET /api/social-media/capabilities` reports the personal bridge and the official business or mini program endpoint separately. The existing `privateMessages` field still describes the official endpoint. A connected bridge says nothing about the publishing account. For these two platforms, `publishing.toolAvailable` indicates CLI discovery and `publishing.loginAvailable` checks the interpreter and configuration. Verify the account separately.
+
 ## Install
 
-This plugin does not bundle the CLI. Run once in the `social-auto-upload` repository root:
+Clone [social-auto-upload](https://github.com/dreammis/social-auto-upload) into `%LOCALAPPDATA%\RabiRoute\components\sau\src`. Create a sibling `.venv` with Python 3.10–3.12. Run the following commands from the component directory.
 
 ```powershell
-uv pip install -e .
-# Video publishing also needs a browser engine
-$env:PLAYWRIGHT_DOWNLOAD_HOST="https://npmmirror.com/mirrors/playwright"
-patchright install chromium
+py -3.11 -m venv .venv
+uv pip install -e src --python .venv\Scripts\python.exe
+.venv\Scripts\patchright.exe install chromium
 ```
+
+On first install, copy the complete `src/conf.example.py` to `src/conf.py`, including browser and debug settings. Keep `BASE_DIR` pointing at the source directory so login and publishing use the same cookies directory. Preserve existing settings on upgrades. Verify both `sau douyin upload-note --help` and `sau xiaohongshu upload-video --help` in the virtual environment, then refresh the publishing page.
 
 Log in and save a session before the first use of each platform. The single entry is `POST /api/social-media/login` with `platform` and `account`:
 

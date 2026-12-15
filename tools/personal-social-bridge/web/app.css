@@ -1,0 +1,45 @@
+:root {
+  color-scheme: light dark;
+  font: 16px/1.55 system-ui, sans-serif;
+  --surface: light-dark(#fff, #19232b);
+  --border: light-dark(#cdd7dc, #465562);
+  --body: light-dark(#15232c, #e1ebf1);
+  --accent: light-dark(#16615e, #9ce3d8);
+  --on-accent: light-dark(#fff, #122724);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: light-dark(#f3f7f9, #121a21); color: var(--body); }
+main { max-width: 72rem; margin: auto; padding: clamp(1rem, 4vw, 3.5rem); }
+header { margin-bottom: 1.5rem; }
+h1, h2, h3 { line-height: 1.2; margin: 0 0 .65rem; }
+h1 { font-size: clamp(1.7rem, 4vw, 2.35rem); }
+h2 { font-size: 1.2rem; }
+h3 { font-size: 1rem; }
+p { margin: .5rem 0; }
+section, article { background: var(--surface); border: 1px solid var(--border); border-radius: .75rem; padding: 1rem; margin-bottom: 1rem; }
+.connection, .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr)); gap: .8rem; align-items: end; }
+label { display: grid; gap: .25rem; margin-bottom: .55rem; font-weight: 600; }
+input, textarea, select, button { font: inherit; color: inherit; }
+input:not([type=checkbox]), textarea, select {
+  width: 100%; padding: .45rem .65rem; border: 1px solid var(--border); border-radius: .4rem; background: inherit;
+}
+textarea { resize: vertical; }
+button {
+  border-radius: .45rem; background: var(--accent); color: var(--on-accent); border: 1px solid transparent;
+  padding: .43rem .8rem; cursor: pointer; font-weight: 650;
+}
+button.secondary { background: transparent; color: var(--body); border-color: var(--border); }
+button:disabled { opacity: .55; cursor: default; }
+a { color: var(--accent); padding: .55rem 0; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.check { display: flex; gap: .5rem; align-items: baseline; font-weight: 400; }
+.section-heading, .actions { display: flex; gap: .55rem; align-items: center; flex-wrap: wrap; }
+.section-heading { justify-content: space-between; }
+article { margin-top: 1rem; }
+article label { max-width: 28rem; }
+pre { font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; padding: .6rem; border-left: 3px solid var(--border); margin: .7rem 0; }
+.route { overflow-wrap: anywhere; font-size: .9rem; }
+.confirmation { margin-top: .8rem; padding: .65rem; border: 1px solid var(--border); border-radius: .45rem; }
+.confirmation button + button { margin-left: .5rem; }
+#notice { min-height: 1.6em; }
+.error { color: light-dark(#9a2525, #ffa8a8); }

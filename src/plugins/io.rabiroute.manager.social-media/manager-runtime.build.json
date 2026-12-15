@@ -1,0 +1,9 @@
+{
+  "packageId": "io.rabiroute.manager.social-media",
+  "exports": [
+    {
+      "source": "src/plugins/io.rabiroute.manager.social-media/src/manager/socialMediaOperations.mjs",
+      "name": "createSocialMediaOperations"
+    }
+  ]
+}

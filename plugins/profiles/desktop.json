@@ -86,7 +86,7 @@
     {
       "id": "manager:social-media",
       "package": "io.rabiroute.manager.social-media",
-      "version": "0.1.24",
+      "version": "0.1.26",
       "enabled": true,
       "config": {},
       "grants": []
@@ -647,6 +647,14 @@
       "grants": []
     },
     {
+      "id": "endpoint:douyin-personal",
+      "package": "io.rabiroute.endpoint.douyin-personal",
+      "version": "0.1.1",
+      "enabled": true,
+      "config": {},
+      "grants": []
+    },
+    {
       "id": "endpoint:douyin",
       "package": "io.rabiroute.endpoint.douyin",
       "version": "0.1.1",
@@ -665,6 +673,14 @@
     {
       "id": "endpoint:facebook-messenger",
       "package": "io.rabiroute.endpoint.facebook-messenger",
+      "version": "0.1.1",
+      "enabled": true,
+      "config": {},
+      "grants": []
+    },
+    {
+      "id": "endpoint:xiaohongshu-personal",
+      "package": "io.rabiroute.endpoint.xiaohongshu-personal",
       "version": "0.1.1",
       "enabled": true,
       "config": {},

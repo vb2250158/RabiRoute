@@ -1,0 +1,33 @@
+{
+  "endpointType": "douyin-personal",
+  "routeKeys": [
+    "douyinPersonalAccount",
+    "douyinPersonalPort",
+    "douyinPersonalCredentialRef"
+  ],
+  "runtimeFields": {
+    "douyinPersonalAccount": {
+      "paths": [
+        "douyinPersonalAccount"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "douyinPersonalPort": {
+      "paths": [
+        "douyinPersonalPort"
+      ],
+      "default": 0,
+      "format": "number"
+    },
+    "douyinPersonalCredentialRef": {
+      "paths": [
+        "douyinPersonalCredentialRef"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    }
+  }
+}

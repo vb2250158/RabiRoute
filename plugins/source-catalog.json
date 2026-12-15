@@ -276,6 +276,13 @@
       "versionFile": "rabi.plugin.json"
     },
     {
+      "sourceId": "io.rabiroute.endpoint.douyin-personal",
+      "directory": "src/plugins/io.rabiroute.endpoint.douyin-personal",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.endpoint.douyin-personal",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
       "sourceId": "io.rabiroute.endpoint.email",
       "directory": "src/plugins/io.rabiroute.endpoint.email",
       "ecosystem": "rabiroute",
@@ -448,6 +455,13 @@
       "directory": "src/plugins/io.rabiroute.endpoint.xiaohongshu-miniapp",
       "ecosystem": "rabiroute",
       "publicationName": "io.rabiroute.endpoint.xiaohongshu-miniapp",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
+      "sourceId": "io.rabiroute.endpoint.xiaohongshu-personal",
+      "directory": "src/plugins/io.rabiroute.endpoint.xiaohongshu-personal",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.endpoint.xiaohongshu-personal",
       "versionFile": "rabi.plugin.json"
     },
     {

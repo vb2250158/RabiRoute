@@ -126,6 +126,12 @@ export function locateSocialMediaCli(options = {}) {
   return { path: "", source: "" };
 }
 
+// The publishing CLI maps aliases to individual account files. Keep user input a single, exact alias.
+function invalidPersonalAlias(platform, account) {
+  return (platform === "douyin" || platform === "xiaohongshu") &&
+    (typeof account !== "string" || !/^[a-zA-Z0-9\p{Script=Han}][a-zA-Z0-9\p{Script=Han}_-]{0,63}$/u.test(account));
+}
+
 function pushText(args, flag, value) {
   const text = String(value ?? "").trim();
   if (text) args.push(flag, text);
@@ -265,6 +271,7 @@ export function buildPublishArgs(input) {
   if (!supportsKind(platform, kind)) return { error: `${summary.title} 不支持 ${kind} 发布。` };
   const account = String(input?.account ?? "").trim();
   if (!account) return { error: "缺少账号名（--account），该 CLI 每次发布都需要明确账号。" };
+  if (invalidPersonalAlias(platform, input.account)) return { error: "账号别名（--account）格式无效。" };
   const title = String(input?.title ?? "").trim();
   if (!title) return { error: "缺少标题（--title）。" };
 
@@ -372,6 +379,7 @@ export function buildLoginArgs(input) {
   if (!summary) return { error: "未声明该平台。" };
   const account = String(input?.account ?? "").trim();
   if (!account) return { error: "缺少账号名（--account）。" };
+  if (invalidPersonalAlias(platform, input.account)) return { error: "账号别名（--account）格式无效。" };
   const args = [platform, "login", "--account", account];
   const family = LOGIN_FAMILY[platform] ?? "headed";
   if (family === "biliup") {
@@ -401,5 +409,6 @@ export function buildCheckArgs(input) {
   if (!platformSummary(platform)) return { error: "未声明该平台。" };
   const account = String(input?.account ?? "").trim();
   if (!account) return { error: "缺少账号名（--account）。" };
+  if (invalidPersonalAlias(platform, input.account)) return { error: "账号别名（--account）格式无效。" };
   return { args: [platform, "check", "--account", account], command: `${platform} check` };
 }

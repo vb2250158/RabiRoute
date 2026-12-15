@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onMounted, onScopeDispose, ref, watch } from "vue";
+import { useRoute } from "vue-router";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 
 /**
@@ -10,8 +11,9 @@ import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
  * claims a platform feature the CLI does not implement.
  */
 type Platform = { id: string; title: string; notes: string; risk: string; kinds: string[] };
-type Capability = { id: string; title: string;
-  publishing: { kinds: string[]; toolAvailable: boolean; officialKinds?: string[];
+type MessageEndpoint = { accountType: string; transport: string; routes: number; connectedRoutes: number; authenticatedRoutes: number };
+type Capability = { id: string; title: string; messageEndpoints?: MessageEndpoint[];
+  publishing: { kinds: string[]; toolAvailable: boolean; loginAvailable?: boolean; officialKinds?: string[];
     /** Fields each kind accepts on this platform, from the Manager's own capability catalog. */
     fields?: Record<string, string[]> } };
 type LoginState = { state: string; qrCodeDataUrl?: string; scanned?: boolean; hint?: string; message?: string;
@@ -21,7 +23,7 @@ const { t } = useI18n();
 const loading = ref(true);
 const error = ref("");
 const installed = ref(false);
-const toolSource = ref("");
+const route = useRoute();
 const platforms = ref<Platform[]>([]);
 const capabilities = ref<Capability[]>([]);
 
@@ -32,7 +34,8 @@ const checking = ref(false);
 const loginView = ref<LoginState>();
 const loggingIn = ref(false);
 
-const publish = ref({ kind: "video", title: "", file: "", desc: "", tid: "", images: "", contentFile: "", tags: "" });
+const emptyPost = () => ({ kind: "video", title: "", file: "", desc: "", tid: "", images: "", contentFile: "", tags: "", note: "" });
+const publish = ref(emptyPost());
 const publishing = ref(false);
 const publishResult = ref<{ ok: boolean; text: string }>();
 
@@ -73,7 +76,49 @@ watch([selected, kinds], () => {
   const available = kinds.value;
   if (available.length && !available.includes(publish.value.kind)) publish.value.kind = available[0];
 });
+const supportsPersonal = (value: unknown) => value === "douyin" || value === "xiaohongshu";
+const validAlias = (value: unknown): value is string =>
+  typeof value === "string" && /^[a-zA-Z0-9\p{Script=Han}][a-zA-Z0-9\p{Script=Han}_-]{0,63}$/u.test(value);
+const personal = computed(() => supportsPersonal(selected.value));
+const validAccount = computed(() => personal.value ? validAlias(account.value) : !!account.value.trim());
+const toolAvailable = computed(() => !!current.value && !loading.value && (capability.value?.publishing.toolAvailable ?? installed.value));
+const canAct = computed(() => toolAvailable.value && validAccount.value && !publishing.value && !loggingIn.value && !checking.value);
+const endpoints = computed(() => personal.value ? capability.value?.messageEndpoints ?? [] : []);
 let stopStream: (() => void) | undefined;
+let targetRevision = 0;
+
+function clearTarget() {
+  targetRevision++;
+  closeStream();
+  error.value = "";
+  loginView.value = checkResult.value = publishResult.value = undefined;
+  loggingIn.value = checking.value = false;
+  publish.value = emptyPost();
+  if (kinds.value.length) publish.value.kind = kinds.value[0];
+}
+watch(selected, () => { account.value = ""; }, { flush: "sync" });
+watch([selected, account], clearTarget, { flush: "sync" });
+onScopeDispose(clearTarget);
+
+// Reject malformed or repeated query values as a pair. Never attach a URL alias to the default platform.
+function openTarget() {
+  if (!platforms.value.length) return;
+  const { platform, account: alias } = route.query;
+  if (platform === undefined && alias === undefined) {
+    selected.value = platforms.value[0].id;
+    account.value = "";
+    return;
+  }
+  if (typeof platform !== "string" || !supportsPersonal(platform) || !platforms.value.some(p => p.id === platform)
+      || (alias !== undefined && !validAlias(alias))) {
+    selected.value = account.value = "";
+    error.value = t("投稿链接中的平台或账号别名无效，请重新选择。");
+    return;
+  }
+  selected.value = platform;
+  account.value = alias ?? "";
+}
+watch([() => route.query.platform, () => route.query.account], openTarget);
 
 async function request(path: string, init?: RequestInit) {
   const response = await fetch(path, { redirect: "error", ...init });
@@ -83,16 +128,17 @@ async function request(path: string, init?: RequestInit) {
 }
 
 async function load() {
+  const first = !platforms.value.length;
   loading.value = true;
   error.value = "";
   try {
-    const status = await request("/api/social-media/status");
+    const [status, caps] = await Promise.all([
+      request("/api/social-media/status"), request("/api/social-media/capabilities")
+    ]);
     installed.value = status.installed;
-    toolSource.value = status.toolSource;
     platforms.value = status.platforms;
-    const caps = await request("/api/social-media/capabilities");
     capabilities.value = caps.platforms;
-    if (!selected.value && platforms.value.length) selected.value = platforms.value[0].id;
+    if (first) openTarget();
   } catch (problem) {
     error.value = problem instanceof Error ? problem.message : t("无法读取社媒发布能力。");
   } finally { loading.value = false; }
@@ -119,7 +165,11 @@ async function pollLogin(sessionId: string, signal: AbortSignal) {
   while (!signal.aborted) {
     let status: Record<string, any>;
     try {
-      status = await request("/api/social-media/login/status" + query);
+      status = await request("/api/social-media/login/status" + query, { signal });
+      if (signal.aborted) return;
+      if (personal.value && (status.platform !== selected.value || status.account !== account.value)) {
+        throw new Error(t("登录结果与当前账号不符，请重新检查。"));
+      }
     } catch (problem) {
       if (!signal.aborted) {
         error.value = problem instanceof Error ? problem.message : t("登录状态读取失败。");
@@ -135,14 +185,16 @@ async function pollLogin(sessionId: string, signal: AbortSignal) {
     };
     if (status.state === "ready" || status.state === "failed") return;
     await new Promise<void>(resolve => {
-      pollTimer = setTimeout(resolve, 1500);
-      signal.addEventListener("abort", () => resolve(), { once: true });
+      function finish() { signal.removeEventListener("abort", finish); resolve(); }
+      pollTimer = setTimeout(finish, 1500);
+      signal.addEventListener("abort", finish, { once: true });
     });
   }
 }
 
 async function startLogin() {
-  if (!selected.value || loggingIn.value) return;
+  if (!canAct.value || capability.value?.publishing.loginAvailable === false) return;
+  checkResult.value = undefined;
   stopPolling();
   closeStream();
   const control = new AbortController();
@@ -151,12 +203,11 @@ async function startLogin() {
   error.value = "";
   loginView.value = { state: "starting" };
   try {
-    if (!account.value.trim()) { error.value = t("请先填写该平台的账号别名。"); loggingIn.value = false; return; }
+
     const body = await request("/api/social-media/login", { method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ platform: selected.value, account: account.value.trim() }), signal: control.signal });
-    loggingIn.value = false;
-    if (body.code !== 0) { error.value = body.error || t("无法开始登录。"); loginView.value = undefined; return; }
+    if (control.signal.aborted) return;
     const session = body.data ?? body;
     loginView.value = { state: session.state ?? "waiting", qrCodeDataUrl: qrImage(session),
       hint: session.message || "" };
@@ -170,20 +221,28 @@ async function startLogin() {
 }
 
 async function checkSession() {
-  if (!account.value.trim()) { error.value = t("请先填写该平台的账号别名。"); return; }
+  if (!canAct.value) return;
+  const revision = targetRevision;
+  checkResult.value = undefined;
+  loginView.value = undefined;
   checking.value = true;
   error.value = "";
   try {
     const result = await request("/api/social-media/check?platform=" + encodeURIComponent(selected.value)
       + "&account=" + encodeURIComponent(account.value.trim()));
-    checkResult.value = { valid: result.valid, output: result.output };
+    if (revision !== targetRevision) return;
+    if (personal.value && (result.platform !== selected.value || result.account !== account.value)) {
+      throw new Error(t("登录结果与当前账号不符，请重新检查。"));
+    }
+    checkResult.value = { valid: result.valid === true, output: result.output };
   } catch (problem) {
-    error.value = problem instanceof Error ? problem.message : t("登录态检查失败。");
-  } finally { checking.value = false; }
+    if (revision === targetRevision) error.value = problem instanceof Error ? problem.message : t("登录态检查失败。");
+  } finally { if (revision === targetRevision) checking.value = false; }
 }
 
 async function submit() {
-  if (!selected.value || publishing.value) return;
+  if (!canAct.value) return;
+  const revision = targetRevision;
   publishing.value = true;
   error.value = "";
   publishResult.value = undefined;
@@ -191,7 +250,7 @@ async function submit() {
     const body: Record<string, unknown> = {
       platform: selected.value, kind: publish.value.kind, account: account.value.trim(), title: publish.value.title
     };
-    for (const key of ["file", "desc", "tid", "contentFile"] as const) {
+    for (const key of ["file", "desc", "tid", "contentFile", "note"] as const) {
       // Only send a field when this platform + kind accepts it; the Manager refuses anything else.
       if (takes(key) && publish.value[key].trim()) body[key] = publish.value[key].trim();
     }
@@ -201,10 +260,10 @@ async function submit() {
     if (takes("tags") && tags.length) body.tags = tags;
     const result = await request("/api/social-media/publish", { method: "POST",
       headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-    publishResult.value = { ok: true, text: result.output || t("已提交。") };
+    if (revision === targetRevision) publishResult.value = { ok: true, text: result.output || t("已提交。") };
   } catch (problem) {
     const message = problem instanceof Error ? problem.message : t("投稿未完成。");
-    publishResult.value = { ok: false, text: message };
+    if (revision === targetRevision) publishResult.value = { ok: false, text: message };
   } finally { publishing.value = false; }
 }
 
@@ -216,7 +275,7 @@ onMounted(load);
     <header class="head">
       <div>
         <h1>{{ t("社媒投稿") }}</h1>
-        <p class="text-body-2 text-medium-emphasis">
+        <p v-if="!loading && current && selected !== 'x' && selected !== 'bilibili'" class="text-body-2 text-medium-emphasis">
           {{ installed ? t("发布工具已安装，登录态与浏览器由 Rabi 管理。")
             : t("发布工具未安装，先安装后才能投稿。") }}
         </p>
@@ -225,21 +284,33 @@ onMounted(load);
     </header>
 
     <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3">{{ error }}</v-alert>
-    <v-alert v-if="!installed && !loading" type="warning" variant="tonal" density="compact" class="mb-3">
+    <v-alert v-if="!installed && !loading && current && selected !== 'x' && selected !== 'bilibili'" type="warning" variant="tonal" density="compact" class="mb-3">
       {{ t("未找到发布工具。安装后刷新本页即可投稿。") }}
     </v-alert>
 
     <div class="grid">
-      <v-select v-model="selected" :items="platforms.map(p => ({ title: p.title, value: p.id }))"
+      <v-autocomplete v-model="selected" :disabled="publishing" :items="platforms.map(p => ({ title: p.title, value: p.id }))"
         :label="t('平台')" density="compact" hide-details :loading="loading" />
 
-      <v-text-field v-model="account" :label="t('账号别名')" density="compact" hide-details
+      <v-text-field v-model="account" :label="t('账号别名')" density="compact" :disabled="!current || publishing"
+        :error-messages="personal && account && !validAccount ? t('别名限 1–64 位汉字、英文字母或数字，第二位起可用下划线和连字符。') : undefined"
         :hint="t('该工具按账号别名保存登录态。')" persistent-hint />
 
       <div class="actions">
-        <v-btn color="primary" variant="tonal" :loading="loggingIn" :disabled="!installed"
+        <v-btn color="primary" variant="tonal" :loading="loggingIn" :disabled="!canAct || capability?.publishing.loginAvailable === false"
           @click="startLogin">{{ t("打开登录窗口") }}</v-btn>
-        <v-btn variant="tonal" :loading="checking" :disabled="!installed" @click="checkSession">{{ t("检查登录态") }}</v-btn>
+        <v-btn variant="tonal" :loading="checking" :disabled="!canAct" @click="checkSession">{{ t("检查登录态") }}</v-btn>
+      </div>
+    </div>
+
+    <div v-if="personal" class="my-3 text-body-2">
+      <p>{{ t("个人号私信通过桥接接入。投稿使用 sau 的独立登录态，请先核对账号别名。") }}</p>
+      <p v-if="installed && capability?.publishing.loginAvailable === false" class="text-warning">
+        {{ t("未找到投稿登录所需的 Python 或配置文件，请检查 sau 组件。") }}
+      </p>
+      <div v-for="endpoint in endpoints" :key="endpoint.accountType" class="text-medium-emphasis">
+        {{ endpoint.accountType === 'personal' ? t('个人号私信桥接') : endpoint.accountType === 'enterprise' ? t('企业号私信') : t('小程序客服') }}
+        · {{ t('已配置') }} {{ endpoint.routes }} · {{ t('已连接') }} {{ endpoint.connectedRoutes }}
       </div>
     </div>
 
@@ -270,11 +341,12 @@ onMounted(load);
 
     <h2 class="text-subtitle-1 mb-2">{{ t("投稿一个作品") }}</h2>
     <div class="form">
-      <v-select v-model="publish.kind" :items="kinds" :label="t('形态')" density="compact" hide-details />
+      <v-autocomplete v-model="publish.kind" :items="kinds" :label="t('形态')" density="compact" hide-details />
       <v-text-field v-model="publish.title" :label="titleLabel" density="compact" hide-details />
       <v-text-field v-model="publish.file" :label="t('视频文件路径')" density="compact" hide-details
         :disabled="publish.kind !== 'video' || !takes('file')" />
-      <v-text-field v-model="publish.images" :label="isX ? t('媒体文件路径（每行一个，最多 4 个）') : t('图片路径（每行一个）')"
+      <v-textarea v-if="publish.kind === 'note' && takes('note') && personal" v-model="publish.note" :label="t('图文正文')" density="compact" hide-details rows="2" />
+      <v-textarea v-model="publish.images" rows="2" :label="isX ? t('媒体文件路径（每行一个，最多 4 个）') : t('图片路径（每行一个）')"
         density="compact" hide-details :disabled="publish.kind !== 'note' || !takes('images')" />
       <v-text-field v-model="publish.contentFile" :label="t('文章内容文件')" density="compact" hide-details
         :disabled="publish.kind !== 'article' || !takes('contentFile')" />
@@ -284,7 +356,7 @@ onMounted(load);
         :disabled="!takes('tid')" />
       <v-text-field v-model="publish.tags" :label="t('标签（逗号分隔）')" density="compact" hide-details
         :disabled="!takes('tags')" />
-      <v-btn color="primary" :loading="publishing" :disabled="!installed" @click="submit">{{ t("提交投稿") }}</v-btn>
+      <v-btn color="primary" :loading="publishing" :disabled="!canAct" @click="submit">{{ t("提交投稿") }}</v-btn>
     </div>
     <v-alert v-if="publishResult" :type="publishResult.ok ? 'success' : 'error'" variant="tonal" density="compact" class="mt-3">
       {{ publishResult.text }}

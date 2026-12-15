@@ -1,0 +1,33 @@
+{
+  "endpointType": "xiaohongshu-personal",
+  "routeKeys": [
+    "xiaohongshuPersonalAccount",
+    "xiaohongshuPersonalPort",
+    "xiaohongshuPersonalCredentialRef"
+  ],
+  "runtimeFields": {
+    "xiaohongshuPersonalAccount": {
+      "paths": [
+        "xiaohongshuPersonalAccount"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    },
+    "xiaohongshuPersonalPort": {
+      "paths": [
+        "xiaohongshuPersonalPort"
+      ],
+      "default": 0,
+      "format": "number"
+    },
+    "xiaohongshuPersonalCredentialRef": {
+      "paths": [
+        "xiaohongshuPersonalCredentialRef"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
+    }
+  }
+}

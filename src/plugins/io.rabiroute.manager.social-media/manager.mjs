@@ -2,7 +2,7 @@ import { definePlugin } from "@rabiroute/plugin-sdk";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createSocialMediaOperations } from "./src/manager/socialMediaOperations.mjs";
+import { createImplementation } from "./manager-runtime.mjs";
 
 /**
  * Social publishing is an action capability, not a message endpoint: nothing
@@ -30,9 +30,17 @@ function resolveInventoryRoot(config) {
 export const activate = definePlugin({ async activate(context) {
   const host = context.services.require("host.message-endpoints@1");
   context.services.provide("manager.social-media@1", Object.freeze({ instanceId: context.identity.instanceId }));
+  context.contributions.register({
+    kind: "page", id: "social-publish-page",
+    value: {
+      surface: "web.pages", label: { fallback: "社媒投稿" }, routeId: "global.social-publish",
+      rendererId: "builtin.web-page.social-publish.v1", slot: "global", hosts: ["web"], order: 67
+    }
+  });
   if (host.manager.readOnly) return;
   // X publishes through a browser compose page owned by the login-browser plugin. This stays
   // optional so the social-media manager still loads when that plugin is absent.
+  const { createSocialMediaOperations } = createImplementation(host);
   const loginBrowser = context.services.optional("manager.login-browser@1");
   const dataRoot = resolveInventoryRoot(context.config);
   context.effects.add(async () => {

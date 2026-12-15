@@ -24,6 +24,19 @@ const PRIVATE_MESSAGE_ENDPOINTS = new Map([
   ["xiaohongshu", "xiaohongshu-miniapp"],
   ["tiktok", "tiktok-business"]
 ]);
+const PERSONAL_INBOXES = new Map([
+  ["douyin", { endpointType: "douyin-personal", official: "enterprise" }],
+  ["xiaohongshu", { endpointType: "xiaohongshu-personal", official: "miniapp" }]
+]);
+
+function messagingState(routeSnapshots, endpointType) {
+  const routes = endpointType ? routeSnapshots?.(endpointType) ?? [] : [];
+  const connected = routes.map(route => route.status?.messageAdapters?.[endpointType])
+    .filter(runtime => runtime?.connected === true);
+  return { endpointType, routes: routes.length, connectedRoutes: connected.length,
+    authenticatedRoutes: connected.filter(runtime => runtime.authenticated === true).length };
+}
+
 const DATA_OPERATIONS = new Map([
   ["authorized-account", ["manager.bilibili.account.status.read", "manager.bilibili.account.read"]],
   ["authorized-video-metrics", ["manager.douyin.video-metrics.read"]],
@@ -55,7 +68,7 @@ export function createSocialMediaOperations(options = {}) {
   // Signing in waits on a human scanning a QR code, so it needs its own budget.
   const loginTimeoutMs = options.loginTimeoutMs ?? 300_000;
   const run = options.run ?? ((command, args, runOptions = {}) => new Promise(resolve => {
-    execFile(command, args, { windowsHide: runOptions.headed !== true,
+    execFile(command, args, { windowsHide: runOptions.headed !== true, env: { ...process.env, PYTHONIOENCODING: "utf-8" },
       timeout: runOptions.timeoutMs ?? timeoutMs, maxBuffer: MAX_OUTPUT_BYTES, encoding: "utf8" },
       (error, stdout, stderr) => resolve({
         ok: !error,
@@ -86,19 +99,27 @@ export function createSocialMediaOperations(options = {}) {
   const browserAccounts = options.browserAccounts;
   const readBrowserAccount = browserAccounts
     ? platform => browserAccounts.summary?.(platform) : undefined;
-  const located = locate();
-  // `sau.exe` lives in `<component>/.venv/Scripts/`; its source tree, cookies and interpreter
-  // are siblings of that venv. One resolution keeps all three in step with the located CLI.
-  const sauRoot = located.path ? path.resolve(located.path, "..", "..", "..") : "";
+  // Resolve on demand so installing sau while the Manager runs also enables sign-in.
+  const sauRuntime = (located = locate()) => {
+    const bin = located.path ? path.dirname(located.path) : "";
+    const root = bin ? path.resolve(bin, "..", "..") : "";
+    const python = options.loginPython ?? (bin ? path.join(bin, process.platform === "win32" ? "python.exe" : "python") : "");
+    const cookies = options.cookiesDir ?? (root ? path.join(root, "src", "cookies") : "");
+    const loginAvailable = Boolean(options.loginSessions || options.loginPython ||
+      (python && fs.existsSync(python) && fs.existsSync(path.join(root, "src", "conf.py"))));
+    return { python, cookies, loginAvailable };
+  };
   const loginSessions = options.loginSessions ?? createLoginBridge({
     env: options.env,
-    python: options.loginPython ?? (sauRoot && process.platform === "win32"
-      ? path.join(sauRoot, ".venv", "Scripts", "python.exe")
-      : sauRoot ? path.join(sauRoot, ".venv", "bin", "python") : ""),
-    cookiesDir: options.cookiesDir ?? (sauRoot ? path.join(sauRoot, "src", "cookies") : ""),
+    resolvePython: () => {
+      const runtime = sauRuntime();
+      return runtime.loginAvailable ? runtime.python : "";
+    },
+    resolveCookiesDir: () => sauRuntime().cookies,
     sessionLifetimeMs: loginTimeoutMs,
     startProcess: (file, args, input) => {
-      const child = spawn(file, args, { windowsHide: false, stdio: ["pipe", "pipe", "pipe"] });
+      const child = spawn(file, args, { windowsHide: false, stdio: ["pipe", "pipe", "pipe"],
+        env: { ...process.env, PYTHONIOENCODING: "utf-8" } });
       child.stdin?.end(input);
       return child;
     }
@@ -150,12 +171,16 @@ export function createSocialMediaOperations(options = {}) {
   const capability = object({
     id: string, title: string,
     publishing: object({ kinds: { type: "array", items: string }, toolAvailable: bool, officialKinds: { type: "array", items: string }, operationIds: { type: "array", items: string },
+      tool: string, loginAvailable: bool,
       // Per-kind field lists so a caller (the page) can show only the inputs that this
       // platform/kind combination actually accepts, instead of learning from a refusal.
-      fields: { type: "object", additionalProperties: { type: "array", items: string } } }),
+      fields: { type: "object", additionalProperties: { type: "array", items: string } } },
+        ["kinds", "toolAvailable", "officialKinds", "operationIds", "fields"]),
     publicData: object({ methods: { type: "array", items: string }, configured: bool, configuredMethods: { type: "array", items: string }, operationIds: { type: "array", items: string } }),
     interactionOperationIds: { type: "array", items: string },
-    privateMessages: object({ endpointType: { type: ["string", "null"] }, routes: integer, authenticatedRoutes: integer })
+    privateMessages: object({ endpointType: { type: ["string", "null"] }, routes: integer, authenticatedRoutes: integer }),
+    messageEndpoints: { type: "array", items: object({ endpointType: string, accountType: string, transport: string,
+      routes: integer, connectedRoutes: integer, authenticatedRoutes: integer }) }
   });
   const headers = Object.freeze({
     "access-control-allow-headers": "authorization, content-type",
@@ -463,7 +488,7 @@ export function createSocialMediaOperations(options = {}) {
         const valid = result.ok && /\bvalid\b/.test(output) && !/\binvalid\b/.test(output);
         let detail = output;
         if (!valid && account) {
-          const cookiesDir = options.cookiesDir ?? (sauRoot ? path.join(sauRoot, "src", "cookies") : "");
+          const cookiesDir = sauRuntime(located).cookies;
           const accountFile = cookiesDir ? path.join(cookiesDir, `${platform}_${account}.json`) : "";
           if (accountFile && !fs.existsSync(accountFile)) {
             detail = `${output || "invalid"}（本机没有该账号的登录态，请先完成一次登录。）`;
@@ -483,17 +508,24 @@ export function createSocialMediaOperations(options = {}) {
       "List platform-specific video, article, public data, and private messaging capabilities and local prerequisites.",
       { "200": json(object({ code: { const: 0 }, platforms: { type: "array", items: capability } })) },
       () => {
-        const toolAvailable = Boolean(locate().path);
+        const cli = locate();
+        const toolAvailable = Boolean(cli.path);
+        const { loginAvailable } = sauRuntime(cli);
         const collectConfigured = !resolveCollectBaseUrl(collectConfig().baseUrl).error;
         const youtubeConfigured = Boolean(youtubeKey());
         const tiktokConfigured = Boolean(tiktokAccessToken());
         return { code: 0, platforms: [...PLATFORM_CATALOG.values()].map(({ id, title, kinds }) => {
           const endpointType = PRIVATE_MESSAGE_ENDPOINTS.get(id) ?? null;
-          const routes = endpointType ? options.routeSnapshots?.(endpointType) ?? [] : [];
-          const authenticatedRoutes = routes.filter(route => {
-            const runtime = route.status?.messageAdapters?.[endpointType];
-            return runtime?.authenticated === true && runtime.connected === true;
-          }).length;
+          const official = messagingState(options.routeSnapshots, endpointType);
+          const personal = PERSONAL_INBOXES.get(id);
+          const messageEndpoints = endpointType ? [
+            { ...official, accountType: personal?.official ?? "official", transport: "platform" }
+          ] : [];
+          if (personal) {
+            // A bridge connection proves only local transport readiness. It cannot attest a platform login.
+            messageEndpoints.push({ ...messagingState(options.routeSnapshots, personal.endpointType),
+              accountType: "personal", transport: "bridge", authenticatedRoutes: 0 });
+          }
           const methods = [];
           const configuredMethods = [];
           const addMethods = (newMethods, configured) => {
@@ -522,13 +554,15 @@ export function createSocialMediaOperations(options = {}) {
               // X publishes through a browser, not the CLI: "toolAvailable" would read as
               // "cannot publish" when the browser login plugin is what it actually needs.
               toolAvailable: kinds.length > 0 && (isBrowserPlatform(id) ? Boolean(browserAccounts?.postX) : toolAvailable),
+              ...(personal ? { tool: "sau", loginAvailable: toolAvailable && loginAvailable } : {}),
               officialKinds, operationIds: publishOperations,
               // Each kind's accepted fields, so a caller can render only the inputs that
               // this platform/kind actually takes.
               fields: Object.fromEntries(kinds.map(kind => [kind, allowedFields(id, kind) ?? []])) },
             publicData: { methods, configured: configuredMethods.length > 0, configuredMethods, operationIds: methods.flatMap(method => DATA_OPERATIONS.get(id + ":" + method) ?? DATA_OPERATIONS.get(method) ?? []) },
             interactionOperationIds: id === "douyin" ? ["manager.douyin.video-comments.reply"] : [],
-            privateMessages: { endpointType, routes: routes.length, authenticatedRoutes }
+            privateMessages: { endpointType, routes: official.routes, authenticatedRoutes: official.authenticatedRoutes },
+            messageEndpoints
           };
         }) };
       }),

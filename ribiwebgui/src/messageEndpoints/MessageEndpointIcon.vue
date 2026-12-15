@@ -1,7 +1,8 @@
 <script lang="ts">
 // Resolve bundled artwork once for every picker, tab and connector card.
 const files = import.meta.glob<string>("./brands/*.{svg,png}", { eager: true, query: "?inline", import: "default" });
-const aliases = new Map([["xiaomiHome","xiaomi-home"], ["bilibili-inbox","bilibili"]]);
+const aliases = new Map([["xiaomiHome","xiaomi-home"], ["bilibili-inbox","bilibili"],
+  ["douyin-personal","douyin"], ["xiaohongshu-personal","xiaohongshu-miniapp"]]);
 const sources = new Map<string, string>();
 for (const [path, url] of Object.entries(files)) {
   const key = path.slice(path.lastIndexOf("/") + 1, path.lastIndexOf("."));

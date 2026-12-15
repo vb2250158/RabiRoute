@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="rabi-personal-bridge" content="personal-dm-v1">
+  <title>个人号私信桥接</title>
+  <link rel="stylesheet" href="/app.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+<main>
+  <header>
+    <h1>个人号私信桥接</h1>
+    <p>从官方客户端选取私信，在官方客户端发送回复。</p>
+  </header>
+  <section aria-label="会话设置" class="connection">
+    <label>操作员令牌<input id="token" type="password" autocomplete="off" spellcheck="false" required></label>
+    <label>平台
+      <select id="platform">
+        <option value="douyin-personal">抖音个人号</option>
+        <option value="xiaohongshu-personal">小红书个人号</option>
+      </select>
+    </label>
+    <label>账号标识<input id="account" autocomplete="off" placeholder="与 Rabi 消息端配置一致" spellcheck="false" required></label>
+    <a id="official" target="_blank" rel="noopener noreferrer" href="https://www.douyin.com/">打开抖音官网</a>
+  </section>
+  <section aria-labelledby="intake-title">
+    <h2 id="intake-title">导入选中的私信</h2>
+    <p id="selection-source" hidden></p>
+    <form id="inbox-form">
+      <div class="fields">
+        <label>会话标识<input name="conversationId" placeholder="同一会话始终沿用同一标识" spellcheck="false" required></label>
+        <label>发送人标识<input name="senderId" spellcheck="false" required></label>
+        <label>平台消息 ID（选填）<input name="nativeId" spellcheck="false"></label>
+      </div>
+      <label>私信正文<textarea name="text" maxlength="8000" rows="4" placeholder="在本人已登录的官方客户端选择一条消息，复制到这里" required></textarea></label>
+      <label class="check"><input name="isSelf" type="checkbox">这条消息是我发出的</label>
+      <label class="check"><input name="consent" type="checkbox" required>我已核对账号、会话和待导入的正文</label>
+      <button id="import" type="submit">导入给 Rabi</button>
+    </form>
+  </section>
+  <section aria-labelledby="outbox-title">
+    <div class="section-heading">
+      <h2 id="outbox-title">待人工发送及待核对的回复</h2>
+      <button id="refresh" type="button" class="secondary">刷新</button>
+    </div>
+    <p>按账号和会话标识定位对话，在官方客户端发送。界面可见原消息 ID 时才录入。</p>
+    <div id="replies"></div>
+  </section>
+  <p id="notice" aria-live="polite" role="status"></p>
+</main>
+</body>
+</html>

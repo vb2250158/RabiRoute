@@ -1,5 +1,16 @@
 export const pluginTranslations = {
   "en": {
+    "投稿链接中的平台或账号别名无效，请重新选择。": "Invalid platform or account alias in the link. Select them again.",
+    "登录结果与当前账号不符，请重新检查。": "The sign-in result is for a different account. Check again.",
+    "别名限 1–64 位汉字、英文字母或数字，第二位起可用下划线和连字符。": "Use 1–64 Chinese characters, Latin letters or digits. Underscores and hyphens are also allowed after the first character.",
+    "个人号私信通过桥接接入。投稿使用 sau 的独立登录态，请先核对账号别名。": "Personal messages use a bridge. Publishing uses a separate sau login. Verify the account alias before posting.",
+    "未找到投稿登录所需的 Python 或配置文件，请检查 sau 组件。": "Check the sau component for a missing Python interpreter or configuration file.",
+    "个人号私信桥接": "Personal inbox bridge",
+    "企业号私信": "Business inbox",
+    "小程序客服": "Mini program support",
+    "已配置": "Configured",
+    "已连接": "Connected",
+    "图文正文": "Post body",
     "社媒投稿": "Social publishing",
     "发布工具已安装，登录态与浏览器由 Rabi 管理。":
       "The publishing tool is installed; Rabi owns the login session and browser lifetime.",
@@ -44,6 +55,17 @@ export const pluginTranslations = {
     "登录态检查失败。": "Checking the session failed."
   },
   "ja": {
+    "投稿链接中的平台或账号别名无效，请重新选择。": "リンクのプラットフォームまたはアカウント名が無効です。選び直してください。",
+    "登录结果与当前账号不符，请重新检查。": "ログイン結果のアカウントが異なります。再確認してください。",
+    "别名限 1–64 位汉字、英文字母或数字，第二位起可用下划线和连字符。": "漢字と英数字で 1～64 文字。2 文字目以降はアンダースコアとハイフンも使用できます。",
+    "个人号私信通过桥接接入。投稿使用 sau 的独立登录态，请先核对账号别名。": "個人のメッセージはブリッジで受信します。投稿は別の sau ログインを使用するため、アカウント名を確認してください。",
+    "未找到投稿登录所需的 Python 或配置文件，请检查 sau 组件。": "sau コンポーネントの Python または設定ファイルを確認してください。",
+    "个人号私信桥接": "個人アカウントのブリッジ",
+    "企业号私信": "企業アカウントの受信箱",
+    "小程序客服": "ミニアプリサポート",
+    "已配置": "設定済み",
+    "已连接": "接続済み",
+    "图文正文": "投稿本文",
     "社媒投稿": "SNS 投稿",
     "打开登录窗口": "ログイン画面を開く",
     "检查登录态": "ログイン状態を確認",

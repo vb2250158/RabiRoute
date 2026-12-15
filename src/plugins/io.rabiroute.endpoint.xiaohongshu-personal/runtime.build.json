@@ -1,0 +1,20 @@
+{
+  "packageId": "io.rabiroute.endpoint.xiaohongshu-personal",
+  "ownedPrefixes": [
+    "tools/personal-social-bridge/client/"
+  ],
+  "exports": [
+    {
+      "source": "tools/personal-social-bridge/client/runtime.mjs",
+      "name": "registerManager"
+    },
+    {
+      "source": "tools/personal-social-bridge/client/runtime.mjs",
+      "name": "adapter"
+    },
+    {
+      "source": "tools/personal-social-bridge/client/runtime.mjs",
+      "name": "egress"
+    }
+  ]
+}

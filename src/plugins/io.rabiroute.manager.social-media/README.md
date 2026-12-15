@@ -10,6 +10,12 @@
 
 本插件按平台提供视频、图文和文章发布以及公开数据读取。发布账号使用 `sau` 中已登录的账号名，消息账号从对应平台申请权限和配置回调。
 
+抖音与小红书的个人号私信通过各自的消息端桥接。企业号私信和小程序客服沿用独立的官方接入。桥接连接状态只代表桥接可用。投稿页需要单独检查发布账号的登录态。
+
+使用 `#/social-publish?platform=douyin&account=creator_1` 或 `#/social-publish?platform=xiaohongshu&account=creator_1` 打开指定投稿账号。别名由 1–64 个汉字、英文字母或数字组成，第二位起还可用下划线和连字符。打开链接只预选账号。切换平台或账号会清空本页的投稿草稿、二维码和检查结果。
+
+`GET /api/social-media/capabilities` 的 `messageEndpoints` 分开报告个人桥接与官方消息端的连接数。`privateMessages` 保留原官方消息端信息。`publishing.toolAvailable` 表示找到投稿工具，`publishing.loginAvailable` 表示检测到登录解释器和配置。两者都不代表账号已登录。
+
 ## 支持的平台
 
 | 平台 | 视频 | 图文 | 文章 |
@@ -51,12 +57,7 @@ uv pip install -e "$env:LOCALAPPDATA\RabiRoute\components\sau\src" `
 
 该 CLI 必须用 Python `>=3.10,<3.13`。`uv pip install --system` 会挑中系统里恰好可用的解释器（本机曾选中一个没有写权限的 3.13），所以始终显式指定虚拟环境。
 
-`conf.py` 的 `BASE_DIR` 决定登录态存到哪。组件安装要在源码根写入一份，指向组件目录本身；否则登录态落在临时克隆或安装根，重启或升级后账号全部失效：
-
-```python
-from pathlib import Path
-BASE_DIR = Path(__file__).parent.resolve()
-```
+首次安装时将源码目录的 `conf.example.py` 复制为同目录的 `conf.py`，保留模板中的浏览器和调试设置。确认 `BASE_DIR` 指向该源码目录，登录模块与投稿工具均使用其下的 `cookies` 子目录。更新时保留原配置并比对新增字段。安装与组件匹配的浏览器后，先运行虚拟环境里的 `sau douyin upload-note --help` 和 `sau xiaohongshu upload-video --help` 检查依赖，再刷新投稿页。
 
 每个平台首次使用前要先登录并保存会话。统一入口是 `POST /api/social-media/login`（参数 `platform`、`account`）：
 

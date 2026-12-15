@@ -174,11 +174,11 @@ export function createLoginBridge(options = {}) {
       const key = `${platform}:${account}`;
       const existing = sessions.get(key);
       if (existing && !existing.closed) return { started: true, ...snapshot(existing) };
-      const python = options.python ?? "";
+      const python = options.resolvePython?.() ?? options.python ?? "";
       if (!python) return { started: false, error: "未找到 sau 的 Python 解释器。" };
       if (!startProcess) return { started: false, error: "登录执行器不可用。" };
       const job = JSON.stringify({ setup, kind,
-        accountFile: `${options.cookiesDir}/${platform}_${account}.json`,
+        accountFile: `${options.resolveCookiesDir?.() ?? options.cookiesDir}/${platform}_${account}.json`,
         headless: input.headless === true,
         timeoutSec: Number(input.timeoutSec) > 0 ? Number(input.timeoutSec) : undefined });
       let child;

@@ -1,0 +1,25 @@
+{
+  "manifest_version": 3,
+  "name": "Rabi 个人号私信选取",
+  "version": "0.1.0",
+  "description": "将用户在抖音或小红书官方网页明确选中的文字交给本机 Rabi 桥接。",
+  "permissions": [
+    "contextMenus",
+    "storage"
+  ],
+  "background": {
+    "service_worker": "worker.mjs",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://127.0.0.1/*"
+      ],
+      "js": [
+        "handoff.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}
