@@ -16,6 +16,7 @@ export const WEB_RUNTIME_MODULES = Object.freeze([
   { id: 'rabi.page-registration', source: 'ribiwebgui/src/pluginWebContributionApi.ts' },
   { id: 'rabi.route-navigation', source: 'ribiwebgui/src/routeScopedNavigation.ts' },
   { id: 'rabi.page-save', source: 'ribiwebgui/src/pageSaveAction.ts' },
+  { id: 'rabi.confirm-dialog', source: 'ribiwebgui/src/components/ui/confirmDialog.ts' },
   { id: 'rabi.plugin-catalog', source: 'ribiwebgui/src/pluginCatalogStore.ts' },
   { id: 'rabi.role-store', source: 'ribiwebgui/src/stores/roleStore.ts' },
   { id: 'rabi.speech-store', source: 'ribiwebgui/src/stores/speechStore.ts' },

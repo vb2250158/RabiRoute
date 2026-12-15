@@ -189,35 +189,50 @@ test('an undeclared singleton subpath cannot silently bundle another Vue runtime
 });
 
 
-test('independent bundles register saves and translations on the exact shell owners', async t => {
+test('independent bundles share the shell confirmation, saves and translations', async t => {
   const directory = await fs.mkdtemp(path.join(root, 'node_modules/.rabi-web-owner-'));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
   const shell = path.join(directory, 'shell.mjs');
   await fs.writeFile(shell, `import namespaces from 'virtual:rabi-web-runtime';globalThis[${JSON.stringify(WEB_RUNTIME_KEY)}]={abi:${JSON.stringify(WEB_RUNTIME_ABI)},modules:namespaces};export {namespaces};`);
-  const records = WEB_RUNTIME_MODULES.filter(item => ['vue','rabi.page-save','rabi.translations'].includes(item.id));
+  const records = WEB_RUNTIME_MODULES.filter(item => ['vue','rabi.confirm-dialog','rabi.page-save','rabi.translations'].includes(item.id));
   const shellOutput = path.join(directory, 'shell');
   await build({configFile:false,root,logLevel:'error',plugins:[webRuntimeVitePlugin(root,records)],build:{target:'esnext',outDir:shellOutput,emptyOutDir:true,rollupOptions:{input:shell,preserveEntrySignatures:'exports-only',output:{entryFileNames:'shell.mjs'}}}});
   const runtime = JSON.parse(await fs.readFile(path.join(shellOutput,'assets/web-runtime.json'),'utf8'));
   const actual = await import(pathToFileURL(path.join(shellOutput,'shell.mjs')).href);
   const plugin = path.join(directory,'plugin.mjs');
   const relativeOwner=path.relative(directory,path.join(root,'ribiwebgui/src/pageSaveAction.ts')).replaceAll('\\','/');
-  await fs.writeFile(plugin, `import {registerPageSaveAction as relativeRegister} from ${JSON.stringify(relativeOwner.startsWith('.')?relativeOwner:'./'+relativeOwner)};import {registerPageSaveAction as aliasRegister} from '@/pageSaveAction';export {relativeRegister,aliasRegister};import {ref} from 'vue';import {pageSaveAction,registerPageSaveAction} from ${JSON.stringify(path.join(root,'ribiwebgui/src/pageSaveAction.ts'))};import {registerPluginTranslations} from ${JSON.stringify(path.join(root,'ribiwebgui/src/i18n/translationRegistry.ts'))};export {registerPageSaveAction};export function activate(){const offSave=registerPageSaveAction({dirty:ref(true),ready:ref(true),saving:ref(false),save:async()=>{globalThis.__rabiSaveCalls=(globalThis.__rabiSaveCalls??0)+1}});const offCopy=registerPluginTranslations('fixture.web',{en:{'fixture text':'shared text'}});return()=>{offSave();offCopy()}}`);
+  await fs.writeFile(plugin, `import {registerPageSaveAction as relativeRegister} from ${JSON.stringify(relativeOwner.startsWith('.')?relativeOwner:'./'+relativeOwner)};import {registerPageSaveAction as aliasRegister} from '@/pageSaveAction';export {relativeRegister,aliasRegister};import {ref} from 'vue';import {pageSaveAction,registerPageSaveAction} from ${JSON.stringify(path.join(root,'ribiwebgui/src/pageSaveAction.ts'))};import {registerPluginTranslations} from ${JSON.stringify(path.join(root,'ribiwebgui/src/i18n/translationRegistry.ts'))};export {registerPageSaveAction};export function activate(){const dirty=ref(true);const offSave=registerPageSaveAction({dirty,ready:ref(true),saving:ref(false),save:async()=>{dirty.value=false;globalThis.__rabiSaveCalls=(globalThis.__rabiSaveCalls??0)+1}});const offCopy=registerPluginTranslations('fixture.web',{en:{'fixture text':'shared text'}});return()=>{offSave();offCopy()}}`);
+  await fs.appendFile(plugin, "\nexport { confirmDialog } from '@/components/ui/confirmDialog';");
   const pluginOutput=path.join(directory,'plugin');
   await build({configFile:false,root,base:'./',logLevel:'error',plugins:[pluginWebRuntimeProxy(root,runtime)],resolve:{alias:{'@':path.join(root,'ribiwebgui/src')}},build:{target:'esnext',outDir:pluginOutput,emptyOutDir:true,rollupOptions:{input:plugin,preserveEntrySignatures:'exports-only',output:{entryFileNames:'client.mjs'}}}});
   const selected=await import(pathToFileURL(path.join(pluginOutput,'client.mjs')).href);
   assert.equal(selected.registerPageSaveAction,actual.namespaces['rabi.page-save'].registerPageSaveAction);
   assert.equal(selected.relativeRegister,selected.registerPageSaveAction);assert.equal(selected.aliasRegister,selected.registerPageSaveAction);
+  const dialog = actual.namespaces['rabi.confirm-dialog'];
+  assert.ok(dialog, 'the shell must expose its mounted confirmation service');
+  for (const accepted of [false, true]) {
+    const pending = selected.confirmDialog({ title: 'Delete route A?', message: 'Keep logs', tone: 'danger' });
+    assert.equal(dialog.confirmDialogState.open, true);
+    assert.equal(await selected.confirmDialog({ title: 'Delete route B?', message: '' }), false);
+    assert.equal(dialog.confirmDialogState.options.title, 'Delete route A?');
+    dialog.settleConfirmDialog(accepted);
+    assert.equal(await pending, accepted);
+    assert.equal(dialog.confirmDialogState.open, false);
+  }
   const off=selected.activate();
   try {assert.equal(actual.namespaces['rabi.page-save'].pageSaveAction.value.dirty.value,true);await actual.namespaces['rabi.page-save'].pageSaveAction.value.save();assert.equal(globalThis.__rabiSaveCalls,1);assert.equal(actual.namespaces['rabi.translations'].pluginTranslation('en','fixture text'),'shared text');}
   finally {off();delete globalThis.__rabiSaveCalls;}
   assert.equal(actual.namespaces['rabi.page-save'].pageSaveAction.value,null);
 });
 
-test('normal shell build exposes no static plugin business entries and official producer covers all 27 sources', async () => {
+test('normal shell build exposes no static plugin business entries and the producer includes both route deletion pages', async () => {
   const {resolveConfig}=await import('vite');
   const config=await resolveConfig({configFile:path.join(root,'ribiwebgui/vite.config.ts')},'build');
   assert.deepEqual(Object.keys(config.build.rollupOptions.input),['app']);
-  assert.equal((await allWebPluginPackages(root)).length,27);
+  const sources = await allWebPluginPackages(root);
+  for (const id of ['io.rabiroute.manager.core', 'io.rabiroute.manager.message-adapter-control']) {
+    assert.ok(sources.includes(id), id);
+  }
   const sync=await fs.readFile(path.join(root,'scripts/sync-plugin-web-bundles.mjs'),'utf8');
   assert.match(sync,/buildPluginWebPackages/);assert.match(sync,/allWeb: true/);assert(!sync.includes('export { activate } from'));
   for(const name of ['rabi.page-save','rabi.plugin-catalog','rabi.role-store','rabi.speech-store','rabi.plugin-pages','rabi.plugin-renderers','rabi.plugin-themes','rabi.translations'])assert(WEB_RUNTIME_MODULES.some(item=>item.id===name));

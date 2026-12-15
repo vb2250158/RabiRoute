@@ -7,6 +7,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 # Version update
 
 
+## 0.15.242 - 2026-12-15
+
+- The role list and route settings now open the confirmation dialog when you select Delete. Cancel keeps the route. Confirm removes only the selected route configuration and retains message history and logs. (`io.rabiroute.manager.core` 0.1.192, `io.rabiroute.manager.message-adapter-control` 0.1.54)
+
 ## 0.15.241 - 2026-12-15
 
 - The computer executor (`rabi-agent` 0.4.56) recognizes device card thumbnails. List previews keep permission checks and activity records without a live viewing notice. Normal screenshots and remote control retain their notices.

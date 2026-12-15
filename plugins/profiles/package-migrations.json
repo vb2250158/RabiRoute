@@ -760,9 +760,10 @@
         "0.1.187",
         "0.1.188",
         "0.1.189",
-        "0.1.190"
+        "0.1.190",
+        "0.1.191"
       ],
-      "toVersion": "0.1.191"
+      "toVersion": "0.1.192"
     },
     {
       "packageId": "io.rabiroute.manager.desktop",
@@ -908,9 +909,10 @@
         "0.1.49",
         "0.1.50",
         "0.1.51",
-        "0.1.52"
+        "0.1.52",
+        "0.1.53"
       ],
-      "toVersion": "0.1.53"
+      "toVersion": "0.1.54"
     },
     {
       "packageId": "io.rabiroute.manager.message-processing-automation",
