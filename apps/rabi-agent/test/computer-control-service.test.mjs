@@ -802,6 +802,29 @@ test("Agent groups and individual exit survive concurrent WebGUI use", async () 
   await f.owner.execute({ action:"control.end", controlSessionId:opened.controlSessionId }, browser);
 });
 
+test("native feedback is authorized per operation and never needs a follow-up screenshot", async () => {
+  const f = fixture(), a = agent("feedback", f);
+  const native = f.native.request.bind(f.native);
+  f.native.request = async (action, body) => {
+    const result = await native(action, body);
+    if (body.agentFeedback || body.agentSampling) result.capture = { mimeType: "image/jpeg", data: "abc", samples: { atMs: [0, 48] } };
+    return result;
+  };
+  for (const action of ["input.background","windows.activate","input.gamepad"]) {
+    const req = request(action, { windowId:"fixture", pid:5, actions:[{type:"move",x:1,y:2}] });
+    const result = await f.owner.execute(req, a);
+    assert.equal(result.capture.data, "abc");
+    const feedback = f.native.calls.find(call => call.action === action).body.agentFeedback;
+    assert.equal(feedback.action, action === "input.background" ? "screen.capture.background" : "screen.capture");
+    assert.equal(feedback.agentSampling, "fast");
+    assert.equal((await f.owner.execute(req, a)).capture.state, "not-retained");
+  }
+  await f.owner.execute({ ...batch(), captureAfter:false }, a);
+  assert.equal(f.native.calls.find(call => call.action === "input.execute").body.agentSampling, undefined);
+  assert.equal(f.native.calls.some(call => call.action.startsWith("screen.capture")), false);
+  await f.owner.execute({action:"control.end"}, a);
+});
+
 test("Agents share a desktop, release batch input and get fresh frames without separate capture calls", async () => {
   const f = fixture(), a = agent("a", f), b = agent("b", f);
   let running = false, frames = 0;

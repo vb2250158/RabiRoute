@@ -21,6 +21,9 @@ const desktopVideoGeometry = (spec, capture) => JSON.stringify([
 ]);
 const desktopMediaActivityIntervalMs = 1000;
 const recovery = action => /\.(?:status|end|cancel|clear|stop|close)$/.test(action);
+// The native executor samples without a second Agent request or an extra input lease.
+const feedbackMode = input => input.action === "input.gamepad" || input.actions?.every(action => ["move", "text", "scroll", "wheel"].includes(action.type))
+  ? "fast" : "standard";
 const batchInputMode = input => input.inputMode ?? (input.action === "input.perform" ? "shared" : undefined);
 const detachedActions = new Set(["input.background", "input.gamepad", "windows.activate"]);
 const agentControl = context => Boolean(context.taskId && context.sourceId && !context.sourceId.startsWith("webgui:"));
@@ -524,6 +527,8 @@ export class ComputerControlService {
       requestId: input.requestId, controlSessionId: session.controlSessionId, actions: input.actions,
       source: input.source, captureSpec: useFrameScope ? undefined : normalizeComputerCaptureSpec(input),
       maxWidth: input.maxWidth, captureAfter: input.captureAfter === true && !captureIssue,
+      ...(agentControl(context) && input.captureAfter === true && !captureIssue
+        ? {agentSampling: feedbackMode(input), sampleControl: session.controlSessionId} : {}),
       instanceId: this.target(context), settings: this.settings(context, input.action), ...(inputMode === undefined ? {} : { inputMode }),
       ...(input.action === "input.perform" && input.source?.frameId && !context.sourceId?.startsWith("webgui:")
         ? { requireFreshSource: true } : {}),
@@ -537,6 +542,7 @@ export class ComputerControlService {
       captureIssue = { state: "unavailable", reason: "No frame returned by the executor." };
     }
     if (captureIssue) result.capture = captureIssue;
+    if (entry.cancelled && result.capture) result.capture = { state: "cancelled" };
     entry.results = result.results ?? [];
     entry.completedActions = result.completedActions ?? entry.results.filter(item => item.state === "injected").length;
     entry.releaseState = result.releaseState;
@@ -593,7 +599,7 @@ export class ComputerControlService {
     }
     return { ...result, controlCleanup: cleanup };
   }
-  async capture(input, context = {}) {
+  async capture(input, context = {}, agentSampling) {
     const action = input.action === "screen.capture.background" ? input.action : "screen.capture";
     this.check(action, context);
     const normalized = normalizeComputerCaptureSpec(input);
@@ -613,6 +619,7 @@ export class ComputerControlService {
     const readCapture = (omitImage = false) => this.native.request(action, {
       ...captureInput, captureSpec, maxWidth: input.maxWidth, action: undefined, desktopVideoMetadataOnly: omitImage,
       desktopJpeg,
+      agentSampling, sampleControl: agentSampling ? this.session?.controlSessionId : undefined,
       instanceId: this.target(context), settings: this.settings(context, action),
       observerLabel: this.source(context).label, observerOwner: this.gamepadOwner(context), inlineObservation: context.operationInput?.action === "input.perform"
     });
@@ -920,14 +927,25 @@ export class ComputerControlService {
       throw fault("COMPUTER_INPUT_BATCH_INVALID", "Background actions exceed the configured batch limit.");
     }
     entry.state = "running";
-    const result = await this.native.request(action, { ...input, owner: this.gamepadOwner(context), source: this.presentationSource(context),
+    let agentFeedback, captureIssue;
+    if (agentControl(context) && input.captureAfter !== false) {
+      const background = action === "input.background";
+      const observe = background ? "screen.capture.background" : "screen.capture";
+      try {
+        this.check(observe, context);
+        agentFeedback = { action: observe, instanceId: this.target(context), settings: this.settings(context, observe),
+          agentSampling: feedbackMode(input), sampleControl: this.session.controlSessionId,
+          ...(background ? { windowId: input.windowId, pid: input.pid } : {}) };
+      } catch (error) { captureIssue = { state: "unavailable", reason: error.message }; }
+    }
+    const result = await this.native.request(action, { ...input, agentFeedback, owner: this.gamepadOwner(context), source: this.presentationSource(context),
       instanceId: this.target(context), settings: this.settings(context, action) }, { signal: context.signal, beforeSend: () => {
       this.check(action, context);
       if (entry.cancelled) throw fault("COMPUTER_SOURCE_CLOSED", "The original input intent ended before native admission.");
       if (action === "input.gamepad" && !this.gamepadContext) this.gamepadContext = context;
     } });
     if (action === "input.gamepad" && result.connected && result.state !== "busy") this.gamepadContext = context;
-    return result;
+    return captureIssue ? { ...result, capture: captureIssue } : result;
   }
   async withOperationRecording(input, context, entry, run) {
     if (agentControl(context)) {
@@ -970,7 +988,7 @@ export class ComputerControlService {
     for (const field of ["scope", "displayId", "layoutRevision", "region", "windowId", "pid", "captureSpec", "maxWidth"]) {
       if (input[field] !== undefined) captureInput[field] = input[field];
     }
-    try { return { ...result, capture: await this.capture(captureInput, context) }; }
+    try { return { ...result, capture: await this.capture(captureInput, context, agentControl(context) ? (input.action === "control.begin" ? "initial" : feedbackMode(input)) : undefined) }; }
     catch (error) { return { ...result, capture: { state: "unavailable", reason: error.message } }; }
   }
   async clearLayer(id, expected) {
@@ -1099,17 +1117,12 @@ export class ComputerControlService {
           this.checkAutoEnter(context);
           const item = this.session?.webLiveInput ? this.session : this.ownedSession(entry.controlSessionId, context);
           const result = await this.detachedInput(input, context, entry);
-          if (item !== this.session || item.state !== "active" || entry.cancelled || !["completed", "injected", "activated", "posted", "sent", "foreground"].includes(result.state))
-            return { ...result, controlSessionId: entry.controlSessionId };
+          if (item !== this.session || item.state !== "active" || entry.cancelled)
+            return { ...result, controlSessionId: entry.controlSessionId, capture: { state: "cancelled" } };
           this.touch(item);
-          await this.native.request("control.activity", { controlSessionId: item.controlSessionId }).catch(() => {});
-          const receipt = { ...result, controlSessionId: entry.controlSessionId ?? item.controlSessionId };
-          if (input.captureAfter === false) return receipt;
-          if (input.action === "input.background") {
-            try { return { ...receipt, capture: await this.capture({ action: "screen.capture.background", windowId: input.windowId, pid: input.pid }, context) }; }
-            catch (error) { return { ...receipt, capture: { state: "unavailable", reason: error.message } }; }
-          }
-          return this.withCapture(receipt, { captureAfter: true }, context);
+          void this.native.request("control.activity", { controlSessionId: item.controlSessionId }).catch(() => {});
+          if (!result.capture && input.captureAfter !== false) result.capture = { state: "unavailable", reason: "No frame returned by the executor." };
+          return { ...result, controlSessionId: entry.controlSessionId };
         };
         if (!agentControl(context)) return this.withOperationRecording(input, context, entry, run);
         const work = this.inputQueue.then(() => this.withOperationRecording(input, context, entry, run));

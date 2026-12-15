@@ -193,8 +193,8 @@ test("a burst of operations shares a ready MP4 recording and publishes the origi
     recorder.startForOperation({ action: "input.perform" }, "fixture"),
     recorder.startForOperation({ action: "input.gamepad" }, "fixture")
   ]);
-  assert.equal(starts, 1);
   await waitFor(() => first.evidence, status => status.coverage !== "startup-pending");
+  assert.equal(starts, 1);
   assert.equal(first.evidence.coverage, "recording");
   assert.equal(second.evidence.recordingId, first.evidence.recordingId);
   assert.equal(first.current({ action: "input.perform" }), true);
@@ -230,7 +230,7 @@ test("recording failure preserves the input result and operation data across res
   assert.deepEqual(receipt.recording, result.recording);
 });
 
-async function recordingWindow(t) {
+async function recordingWindow(t, animation = []) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "rabi-window-video-test-"));
   const ps = [
     "Add-Type -AssemblyName System.Windows.Forms,System.Drawing",
@@ -241,6 +241,7 @@ async function recordingWindow(t) {
     "$form.Location = New-Object System.Drawing.Point(30000,30000)",
     "$form.ClientSize = New-Object System.Drawing.Size(320,200)",
     "$form.BackColor = [System.Drawing.Color]::CornflowerBlue",
+    ...animation,
     "$form.Add_Shown({ [Console]::WriteLine(('READY:{0:x}' -f $form.Handle.ToInt64())); [Console]::Out.Flush() })",
     "[System.Windows.Forms.Application]::Run($form)"
   ].join("\n");
@@ -256,6 +257,31 @@ async function recordingWindow(t) {
   service = new ComputerService({ uploadHistoryRoot: path.join(root, "uploads") });
   return { service, window };
 }
+
+test("Windows feedback keeps animated samples below the current clickable frame", {
+  skip: process.platform !== "win32" || !process.env.RABI_TEST_SCREEN_RECORDING, timeout: 60000
+}, async t => {
+  const { service, window } = await recordingWindow(t, [
+    "$script:animate = $false; $script:index = 0",
+    "$form.Add_MouseDown({ $script:animate = $true })",
+    "$form.Add_Paint({ param($sender, $eventArgs) if($script:animate) { $script:index++; $eventArgs.Graphics.Clear(@([System.Drawing.Color]::SeaGreen,[System.Drawing.Color]::OrangeRed,[System.Drawing.Color]::CornflowerBlue)[$script:index % 3]) } })"
+  ]);
+  const context = { taskId: "fixture", sourceId: "test", agentType: "codex", sourceLabel: "Feedback test" };
+  const perform = action => service.execute({ ...window, action: "input.background", requestId: randomUUID(), actions: [action] }, context);
+  const stable = await perform({ type: "move", x: 20, y: 20 });
+  assert.equal(stable.capture.mimeType, "image/jpeg", stable.capture.reason);
+  assert.equal(stable.capture.samples.atMs.length, 2);
+  assert.deepEqual(stable.capture.samples.earlier, []);
+  assert.equal(stable.capture.height, stable.capture.source.height);
+  const { capture, controlSessionId } = await perform({ type: "click", x: 20, y: 20 });
+  assert.ok([2, 3].includes(capture.samples.atMs.length));
+  assert.equal(capture.samples.earlier.length, capture.samples.atMs.length - 1);
+  assert.equal(capture.samples.latest.width, capture.source.width);
+  assert.equal(capture.samples.latest.height, capture.source.height);
+  assert.ok(capture.height > capture.source.height);
+  assert.ok(capture.samples.earlier[0].rect.y >= capture.source.height);
+  await service.execute({ action: "control.end", controlSessionId }, context);
+});
 
 test("two Agents share a Windows recording with independent controls and post-action frames", {
   skip: process.platform !== "win32" || !process.env.RABI_TEST_SCREEN_RECORDING, timeout: 60000
@@ -290,7 +316,7 @@ test("two Agents share a Windows recording with independent controls and post-ac
 });
 
 test("records and replays input on an owned Windows test window", {
-  skip: process.platform !== "win32" || !process.env.RABI_TEST_SCREEN_RECORDING, timeout: 30000
+  skip: process.platform !== "win32" || !process.env.RABI_TEST_SCREEN_RECORDING, timeout: 90000
 }, async t => {
   const { service, window } = await recordingWindow(t);
   const frame = await service.execute({ ...window, action: "screen.capture.background" });

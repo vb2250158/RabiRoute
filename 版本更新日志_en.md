@@ -7,6 +7,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 # Version update
 
 
+## 0.15.240 - 2026-12-15
+
+- Computer actions sample the screen automatically. A static screen returns only the latest view. When the screen changes, up to two earlier thumbnails appear below it. The main image fits within 1600 × 1440 by default and keeps its own coordinate space.
+
 ## 0.15.239 - 2026-12-15
 
 - Mail now offers account and provider sign-in. QQ, Gmail and other common providers get automatic server settings. Google and Microsoft sign-in require registered apps. SMTP on port 587 requires STARTTLS. (Email 0.1.2, Persona 0.1.176)

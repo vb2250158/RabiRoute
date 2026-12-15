@@ -140,7 +140,7 @@ public static class RabiComputer {
     // Owned by the UI thread. A result can arrive before a detached row is first painted.
     class AgentPresentation { public string label,icon;public long expires; }
     static readonly Dictionary<string,AgentPresentation> agentPresentations=new Dictionary<string,AgentPresentation>();
-    class Frame : IDisposable { public string id;public Bitmap bitmap;public Rectangle bounds;public Dictionary<string,object> source;public DateTime created;public long physicalEpoch,foregroundEpoch,layoutEpoch;public bool shared;public Dictionary<string,Size> imageItems=new Dictionary<string,Size>(); public void Dispose(){if(!shared)bitmap.Dispose();} }
+    class Frame : IDisposable { public string id;public Bitmap bitmap;public Rectangle bounds;public Dictionary<string,object> source;public DateTime created;public long captureStarted,physicalEpoch,foregroundEpoch,layoutEpoch;public bool shared;public Dictionary<string,Size> imageItems=new Dictionary<string,Size>(); public void Dispose(){if(!shared)bitmap.Dispose();} }
     // Live desktop input keeps geometry only. Observation and annotation still require a cached bitmap.
     class DesktopCoordinateSource {
         public string controlSessionId;
@@ -944,7 +944,7 @@ public static class RabiComputer {
             }
         }
         // Encoding follows native return, outside inputGate. Input success survives encoding failure.
-        if(captured!=null){try{result["capture"]=EncodeFrame(captured,request);}catch(Exception error){result["capture"]=new{state="unavailable",reason=error.Message};}}
+        if(captured!=null){try{result["capture"]=EncodeAction(captured,request,true);}catch(Exception error){result["capture"]=new{state="unavailable",reason=error.Message};}}
         if(Bool(request,"captureAfter")&&!result.ContainsKey("capture"))result["capture"]=new{state="unavailable",reason="input-"+Str(result,"state")};
         return result;
     }
@@ -1307,6 +1307,7 @@ public static class RabiComputer {
         return Str(spec,"scope")+":"+Str(spec,"displayId")+":"+Str(spec,"windowId")+":"+Str(spec,"pid")+":"+Str(spec,"layoutRevision")+":"+Num(region,"x")+","+Num(region,"y")+","+Num(region,"width")+","+Num(region,"height");
     }
     static Frame Capture(Dictionary<string,object> request,Bitmap reusable=null,bool visibleOnly=false){
+        long captureStarted=Stopwatch.GetTimestamp();
         long physicalEpoch=Interlocked.Read(ref physicalInputEpoch),foregroundEpoch=Interlocked.Read(ref foregroundInputEpoch);
         long layoutEpoch=Interlocked.Read(ref desktopLayoutEpoch);
         var spec=CaptureSpec(request);var supplied=Obj(Get(request,"source"));IntPtr target;uint expected;
@@ -1336,7 +1337,7 @@ public static class RabiComputer {
                 if(confirmed==null||confirmed.revision!=client.revision)client=null;
             }
             if(layoutRevision!=LayoutRevision()||layoutEpoch!=Interlocked.Read(ref desktopLayoutEpoch))throw new InvalidOperationException("Display layout changed during capture; query displays.list again.");
-            var result=new Frame{id=Guid.NewGuid().ToString(),bitmap=bitmap,bounds=bounds,created=DateTime.UtcNow,physicalEpoch=physicalEpoch,foregroundEpoch=foregroundEpoch,layoutEpoch=layoutEpoch,source=new Dictionary<string,object>(spec)};
+            var result=new Frame{captureStarted=captureStarted,id=Guid.NewGuid().ToString(),bitmap=bitmap,bounds=bounds,created=DateTime.UtcNow,physicalEpoch=physicalEpoch,foregroundEpoch=foregroundEpoch,layoutEpoch=layoutEpoch,source=new Dictionary<string,object>(spec)};
             result.source["kind"]=target==IntPtr.Zero?"desktop":"window";result.source["coordinateSpace"]="capture";result.source["coordinateVariant"]="raw";result.source["bounds"]=Bounds(bounds);result.source["rawBounds"]=Bounds(bounds);result.source["layoutRevision"]=layoutRevision;
             result.source["instanceId"]=Get(supplied,"instanceId",Get(request,"instanceId"));result.source["frameId"]=result.id;result.source["capturedAt"]=result.created.ToString("o");result.source["width"]=bitmap.Width;result.source["height"]=bitmap.Height;
             if(visibleOnly)result.source["captureMethod"]="visible-desktop";
@@ -1431,7 +1432,7 @@ public static class RabiComputer {
     static object Screen(Dictionary<string,object> request){
         ApplyObservationRequestSettings(request);
         ShowObservation("capturing",request,Obj(Get(request,"captureSpec")));
-        try{var frame=Capture(request);var result=EncodeFrame(frame,request,Bool(request,"desktopVideoMetadataOnly",false));ShowObservation("prepared",request,frame.source);return result;}
+        try{var frame=Capture(request);var result=Bool(request,"desktopVideoMetadataOnly",false)?EncodeFrame(frame,request,true):EncodeAction(frame,request);ShowObservation("prepared",request,frame.source);return result;}
         catch{ShowObservation("failed",request,null);throw;}
     }
     static bool PixelsChanged(byte[] before, byte[] after){
@@ -1514,21 +1515,114 @@ public static class RabiComputer {
     }
     static readonly Lazy<ImageCodecInfo> desktopJpegEncoder=new Lazy<ImageCodecInfo>(()=>
         ImageCodecInfo.GetImageEncoders().First(encoder=>encoder.FormatID==ImageFormat.Jpeg.Guid));
-    static object EncodeFrame(Frame frame,Dictionary<string,object> request,bool metadataOnly=false){
+    // Keep the newest frame at (0,0). The strip is outside the input coordinate space.
+    sealed class SampleStrip : IDisposable {
+        public readonly List<Bitmap> earlier=new List<Bitmap>();
+        public readonly List<int> earlierTimes=new List<int>();
+        public readonly List<int> offsets=new List<int>{0};
+        public void Dispose(){foreach(var image in earlier)image.Dispose();}
+        public Bitmap Compose(Bitmap main, out object info){
+            int count=earlier.Count,width=main.Width,height=main.Height;
+            int available=Math.Max(1,(width-4*(count+1))/Math.Max(1,count));
+            int previewWidth=count==0?0:Math.Min(available,earlier[0].Width);
+            int previewHeight=count==0?0:Math.Max(1,earlier[0].Height*previewWidth/earlier[0].Width);
+            var tiles=new List<object>();
+            Bitmap canvas=null;
+            if(count>0 && previewWidth>=24 && previewHeight>=8){
+                canvas=new Bitmap(width,height+previewHeight+24,PixelFormat.Format24bppRgb);
+                try{
+                    using(var g=Graphics.FromImage(canvas)){
+                        g.Clear(Color.FromArgb(27,31,37));
+                        g.DrawImageUnscaled(main,0,0);
+                        int x=4;
+                        for(int i=0;i<count;i++){
+                            int at=earlierTimes[i];
+                            var rect=new Rectangle(x,height+20,previewWidth,previewHeight);
+                            g.DrawImage(earlier[i],rect);
+                            g.DrawString("Earlier +"+at+" ms",SystemFonts.DefaultFont,Brushes.White,x,height+2);
+                            tiles.Add(new{atMs=at,rect=Bounds(rect)});
+                            x+=previewWidth+4;
+                        }
+                    }
+                }catch{canvas.Dispose();throw;}
+            }
+            info=new{atMs=offsets,latest=new{x=0,y=0,width,height},earlier=tiles,
+                coordinates="Use capture.source on the latest top image only. Earlier previews are not clickable."};
+            return canvas;
+        }
+    }
+    static Bitmap SamplePreview(Bitmap raw){
+        double scale=Math.Min(1,Math.Min(288.0/raw.Width,162.0/raw.Height));
+        return new Bitmap(raw,new Size(Math.Max(1,(int)(raw.Width*scale)),Math.Max(1,(int)(raw.Height*scale))));
+    }
+    static bool PreviewChanged(Bitmap left,Bitmap right){
+        var a=Pixels(left);var b=Pixels(right);
+        int changed=0;
+        for(int i=0;i<a.Length;i+=4){
+            if(Math.Abs(a[i]-b[i])+Math.Abs(a[i+1]-b[i+1])+Math.Abs(a[i+2]-b[i+2])>=36&&++changed>=3)return true;
+        }
+        return false;
+    }
+    static object EncodeAction(Frame frame,Dictionary<string,object> request,bool visibleOnly=false,CancellationToken cancellation=default(CancellationToken)){
+        string mode=Str(request,"agentSampling");
+        if(mode!="fast"&&mode!="standard")return EncodeFrame(frame,request);
+        long started=frame.captureStarted;
+        using(var strip=new SampleStrip()){
+            Bitmap previous=null;
+            try{
+                // Wait only after the input gate has released its keys and pointer.
+                foreach(int target in mode=="fast"?new[]{48,130}:new[]{85,220}){
+                    int wait=target-(int)((Stopwatch.GetTimestamp()-started)*1000/Stopwatch.Frequency);
+                    if(wait>0&&cancellation.WaitHandle.WaitOne(wait))break;
+                    if(cancellation.IsCancellationRequested||stopping||session==null||session!=Str(request,"sampleControl")||
+                        UtcMilliseconds()+40>=Num(request,"deadlineUtcMs",Double.MaxValue))break;
+                    var next=Capture(request,null,visibleOnly);
+                    try{
+                        if(next.bounds!=frame.bounds||next.layoutEpoch!=frame.layoutEpoch)throw new InvalidOperationException("Target changed during feedback.");
+                        if(previous==null)previous=SamplePreview(frame.bitmap);
+                        Bitmap current=SamplePreview(next.bitmap);
+                        bool changed;
+                        try{changed=PreviewChanged(previous,current);}catch{current.Dispose();throw;}
+                        if(changed){strip.earlierTimes.Add(strip.offsets.Last());strip.earlier.Add(previous);previous=null;}
+                        else previous.Dispose();
+                        previous=current;
+                        strip.offsets.Add((int)((next.captureStarted-started)*1000/Stopwatch.Frequency));
+                        frame.Dispose();frame=next;next=null;
+                        if((!changed&&mode=="fast")||strip.offsets.Last()>=220)break;
+                    }finally{if(next!=null)next.Dispose();}
+                }
+            }catch(Exception){/* A failed follow-up must preserve the last successful sample. */}
+            finally{if(previous!=null)previous.Dispose();}
+            return EncodeFrame(frame,request,false,strip);
+        }
+    }
+    static object EncodeFrame(Frame frame,Dictionary<string,object> request,bool metadataOnly=false,SampleStrip strip=null){
         bool cached=false;
         try{
             int maximum=(int)Num(request,"maxWidth",frame.bitmap.Width);if(maximum<1||maximum>3840&&request.ContainsKey("maxWidth"))throw new ArgumentException("maxWidth must be 1..3840.");
+            bool feedback=strip!=null||Str(request,"agentSampling")=="initial";
+            if(feedback&&!request.ContainsKey("maxWidth")){
+                double scale=Math.Min(1,Math.Min(1600.0/frame.bitmap.Width,1440.0/frame.bitmap.Height));
+                maximum=Math.Max(1,(int)(frame.bitmap.Width*scale));
+            }
             int width=Math.Min(maximum,frame.bitmap.Width),height=Math.Max(1,(int)((long)frame.bitmap.Height*width/frame.bitmap.Width));
-            bool jpeg=Bool(request,"desktopJpeg",false);
+            bool jpeg=Bool(request,"desktopJpeg",false)||feedback;
+            int imageHeight=height;object samples=null;
             string data="";
             if(!metadataOnly)using(var scaled=width==frame.bitmap.Width?null:new Bitmap(frame.bitmap,new Size(width,height)))using(var bytes=new MemoryStream()){
-                Bitmap output=scaled??frame.bitmap;
+                Bitmap main=scaled??frame.bitmap;
+                Bitmap composed=null;
+                if(strip!=null)try{composed=strip.Compose(main,out samples);}catch(Exception){samples=null;}
+                using(composed){
+                Bitmap output=composed??main;
+                imageHeight=output.Height;
                 if(jpeg){
                     using(var parameters=new EncoderParameters(1)){
-                        parameters.Param[0]=new EncoderParameter(System.Drawing.Imaging.Encoder.Quality,82L);
+                        parameters.Param[0]=new EncoderParameter(System.Drawing.Imaging.Encoder.Quality,feedback?86L:82L);
                         output.Save(bytes,desktopJpegEncoder.Value,parameters);
                     }
                 }else output.Save(bytes,ImageFormat.Png);
+                }
                 if(bytes.Length>8388608)throw new InvalidOperationException("Screenshot exceeds 8 MiB; select maxWidth or a smaller display region.");
                 data=Convert.ToBase64String(bytes.GetBuffer(),0,(int)bytes.Length);
             }
@@ -1536,7 +1630,7 @@ public static class RabiComputer {
             string imageItemId=Guid.NewGuid().ToString();source["imageItemId"]=imageItemId;source["coordinateVariant"]="image";frame.imageItems[imageItemId]=new Size(width,height);
             lock(frameLock){frames.Add(frame.id,frame);frameOrder.Add(frame.id);EvictFrames(RequestSettings(request));cached=frames.ContainsKey(frame.id);}
             if(!cached)throw new InvalidOperationException("Raw frame exceeds the configured frame cache budget; select a smaller region or increase the saved cache budget.");
-            return new{mimeType=jpeg?"image/jpeg":"image/png",width=width,height=height,bounds=Bounds(frame.bounds),rawBounds=Bounds(frame.bounds),layoutRevision=Get(source,"layoutRevision"),desktopLayoutEpoch=frame.layoutEpoch,capturedAt=frame.created.ToString("o"),frameId=frame.id,imageItemId=imageItemId,source=source,
+            return new{mimeType=jpeg?"image/jpeg":"image/png",width=width,height=imageHeight,samples=samples,bounds=Bounds(frame.bounds),rawBounds=Bounds(frame.bounds),layoutRevision=Get(source,"layoutRevision"),desktopLayoutEpoch=frame.layoutEpoch,capturedAt=frame.created.ToString("o"),frameId=frame.id,imageItemId=imageItemId,source=source,
                 transform=new{viewport=new{x=0,y=0,width=frame.bitmap.Width,height=frame.bitmap.Height},scaleX=(double)width/frame.bitmap.Width,scaleY=(double)height/frame.bitmap.Height},data=data};
         }finally{if(!cached)frame.Dispose();}
     }
@@ -1830,6 +1924,22 @@ public static class RabiComputer {
                 if(action=="input.background")result=BackgroundInput(request,pending.Token);
                 else if(action=="windows.activate")result=ActivateWindow(request,pending.Token);
                 else result=VirtualXboxPad.Perform(request,pending.Token);
+                // Sample after the operation releases its own input locks. Observation
+                // errors never change the already settled input result.
+                var feedback=Obj(Get(request,"agentFeedback"));
+                if(feedback.Count!=0&&!pending.IsCancellationRequested){
+                    var fields=result.GetType().GetProperties().ToDictionary(p=>p.Name,p=>p.GetValue(result,null));
+                    string state=Str(fields,"state");
+                    if(state=="posted"||state=="foreground"||state=="sent"){
+                        try{
+                            feedback["deadlineUtcMs"]=Get(request,"deadlineUtcMs");
+                            if(session==null||session!=Str(feedback,"sampleControl"))throw new OperationCanceledException();
+                            var first=Capture(feedback);
+                            fields["capture"]=EncodeAction(first,feedback,false,pending.Token);
+                        }catch(Exception error){fields["capture"]=new{state="unavailable",reason=error.Message};}
+                        result=fields;
+                    }
+                }
             }
             catch(OperationCanceledException){result=new{state="cancelled"};}
             catch(Exception error){result=new{state="failed",reason=error.GetBaseException().Message};}

@@ -94,7 +94,10 @@ func capture(_ body: JSON) throws -> JSON {
     let layout = try Layout()
     let spec = body["captureSpec"] as? JSON ?? ["scope": "virtual"]
     let bounds = try layout.rect(spec)
-    let scale = min(1, Double(body["maxWidth"] as? Int ?? Int(bounds.width)) / bounds.width)
+    let mode = body["agentSampling"] as? String
+    let limit = body["maxWidth"] as? Int
+    let fit = mode == nil || limit != nil ? 1.0 : min(1600 / bounds.width, 1440 / bounds.height)
+    let scale = min(1, fit, Double(limit ?? Int(bounds.width)) / bounds.width)
     let width = max(1, Int(bounds.width * scale)), height = max(1, Int(bounds.height * scale))
     guard width <= 16384, height <= 16384, width * height <= 16777216,
           let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
@@ -104,27 +107,76 @@ func capture(_ body: JSON) throws -> JSON {
         content = try awaitResult { SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: true, completionHandler: $0) }
         contentRevision = layout.revision
     }
-    for display in layout.displays {
-        let part = bounds.intersection(display.bounds)
-        if part.isEmpty { continue }
-        guard let screen = content?.displays.first(where: { $0.displayID == display.id }) else { content = nil; throw changed }
-        let filter = SCContentFilter(display: screen, excludingWindows: [])
-        let config = SCStreamConfiguration()
-        config.showsCursor = true
-        config.sourceRect = part.offsetBy(dx: -display.bounds.minX, dy: -display.bounds.minY)
-        config.width = max(1, Int((part.width * scale).rounded()))
-        config.height = max(1, Int((part.height * scale).rounded()))
-        let image: CGImage
-        do {
-            image = try awaitResult { SCScreenshotManager.captureImage(contentFilter: filter, configuration: config, completionHandler: $0) }
-        } catch { content = nil; throw error }
-        ctx.draw(image, in: CGRect(x: (part.minX - bounds.minX) * scale, y: (bounds.maxY - part.maxY) * scale,
-                                   width: part.width * scale, height: part.height * scale))
+    func sample() throws -> CGImage {
+        for display in layout.displays {
+            let part = bounds.intersection(display.bounds)
+            if part.isEmpty { continue }
+            guard let screen = content?.displays.first(where: { $0.displayID == display.id }) else { content = nil; throw changed }
+            let filter = SCContentFilter(display: screen, excludingWindows: [])
+            let config = SCStreamConfiguration()
+            config.showsCursor = true
+            config.sourceRect = part.offsetBy(dx: -display.bounds.minX, dy: -display.bounds.minY)
+            config.width = max(1, Int((part.width * scale).rounded()))
+            config.height = max(1, Int((part.height * scale).rounded()))
+            let image: CGImage
+            do {
+                image = try awaitResult { SCScreenshotManager.captureImage(contentFilter: filter, configuration: config, completionHandler: $0) }
+            } catch { content = nil; throw error }
+            ctx.draw(image, in: CGRect(x: (part.minX - bounds.minX) * scale, y: (bounds.maxY - part.maxY) * scale,
+                                       width: part.width * scale, height: part.height * scale))
+        }
+        guard try Layout().revision == layout.revision, let image = ctx.makeImage() else { throw changed }
+        return image
     }
-    guard try Layout().revision == layout.revision, let image = ctx.makeImage() else { throw changed }
-    let jpeg = body["desktopJpeg"] as? Bool == true
+    var image = try sample()
+    var at = [0], tiles = [JSON]()
+    if mode == "fast" || mode == "standard" {
+        let start = ProcessInfo.processInfo.systemUptime
+        let factor = min(1.0, 288.0 / Double(width), 162.0 / Double(height))
+        let w = max(1, Int(Double(width)*factor)), h = max(1, Int(Double(height)*factor))
+        func preview(_ raw: CGImage) -> CGImage? {
+            guard let small = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 4*w,
+                                        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+            else { return nil }
+            small.draw(raw, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return small.makeImage()
+        }
+        var previous = preview(image)
+        var earlier = [(Int, CGImage)]()
+        for offset in (mode == "fast" ? [48,130] : [85,220]) {
+            let wait = start + Double(offset)/1000 - ProcessInfo.processInfo.systemUptime
+            if wait > 0 { Thread.sleep(forTimeInterval: wait) }
+            guard active == (body["sampleControl"] as? String), let before = previous,
+                  let next = try? sample(), let after = preview(next),
+                  let a = before.dataProvider?.data, let b = after.dataProvider?.data else { break }
+            let different = !CFEqual(a,b)
+            if different { earlier.append((at.last ?? 0, before)) }
+            image = next
+            previous = after
+            at.append(Int((ProcessInfo.processInfo.systemUptime-start)*1000))
+            if (!different && mode == "fast") || (at.last ?? 0) >= 220 { break }
+        }
+        if !earlier.isEmpty {
+            let tileWidth = min(w,(width-4*(earlier.count+1))/earlier.count)
+            let tileHeight = max(1,h*tileWidth/w), strip = tileHeight+8
+            if tileWidth >= 24, tileHeight >= 8, let canvas = CGContext(data: nil, width: width, height: height+strip,
+                    bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) {
+                canvas.setFillColor(CGColor(gray: 0.12, alpha: 1))
+                canvas.fill(CGRect(x: 0, y: 0, width: width, height: strip))
+                canvas.draw(image, in: CGRect(x: 0, y: strip, width: width, height: height))
+                for (i, item) in earlier.enumerated() {
+                    let x = 4 + i*(tileWidth+4)
+                    canvas.draw(item.1, in: CGRect(x: x, y: 4, width: tileWidth, height: tileHeight))
+                    tiles.append(["atMs":item.0, "rect":["x":x,"y":height+4,"width":tileWidth,"height":tileHeight]])
+                }
+                if let composed = canvas.makeImage() { image = composed } else { tiles.removeAll() }
+            }
+        }
+    }
+    let jpeg = mode != nil || body["desktopJpeg"] as? Bool == true
     let bitmap = NSBitmapImageRep(cgImage: image)
-    guard let data = bitmap.representation(using: jpeg ? .jpeg : .png, properties: [.compressionFactor: 0.78]),
+    guard let data = bitmap.representation(using: jpeg ? .jpeg : .png, properties: [.compressionFactor: mode == nil ? 0.78 : 0.86]),
           data.count <= 12 * 1024 * 1024 else { throw Failure("请降低画面宽度。") }
     let id = UUID().uuidString
     var source = spec
@@ -142,9 +194,14 @@ func capture(_ body: JSON) throws -> JSON {
     frames = frames.filter { now - $0.value.created < 60 }
     if frames.count >= 256, let key = frames.min(by: { $0.value.created < $1.value.created })?.key { frames.removeValue(forKey: key) }
     frames[id] = Frame(source: source, bounds: bounds, created: now)
-    return ["source": source, "width": width, "height": height, "rawBounds": bounds.json, "bounds": bounds.json, "frameId": id,
+    var result: JSON = ["source": source, "width": width, "height": image.height, "rawBounds": bounds.json, "bounds": bounds.json, "frameId": id,
             "capturedAt": ISO8601DateFormatter().string(from: Date()), "mimeType": jpeg ? "image/jpeg" : "image/png",
             "data": data.base64EncodedString()]
+    if mode == "fast" || mode == "standard" {
+        result["samples"] = ["atMs":at, "latest":["x":0,"y":0,"width":width,"height":height],
+            "earlier":tiles, "coordinates":"Use capture.source on the latest top image only. Earlier previews are not clickable."] as JSON
+    }
+    return result
 }
 
 let codes: [String: CGKeyCode] = [
