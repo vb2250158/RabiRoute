@@ -7,7 +7,7 @@ Built-in Manager plugin. Instance `manager:core` provides `manager.core@1`. Its 
 Advanced connection settings select Rabi-managed Speech or an explicit service URL. Saving unrelated connection settings preserves that mode. Managed mode uses the running Speech owner’s dynamic endpoint.
 ## Visual computer operation
 
-Device cards group the name, status, version, and controls on the left, with the full desktop thumbnail or device cover on the right. When remote control ends, the current tab uses the last displayed frame as the thumbnail for an online computer with screen viewing enabled. Opening the list, scrolling, and refreshing status never request screenshots or trigger viewing notifications. A device icon appears when no thumbnail is available. Phones, Android displays, and offline devices show covers.
+Device cards group the name, status, version, and controls on the left, with the full desktop thumbnail or device cover on the right. When remote control ends, the current tab uses the last displayed frame as the thumbnail for an online computer with screen viewing enabled. Visible cards request one thumbnail on a cache miss. Refresh Status updates previews on demand. There is no periodic capture. Supported computers retain an activity record without showing a live viewing notice for list thumbnails. Older computers show the cached image or device icon. Phones, Android displays, and offline devices show covers.
 
 Online devices sort by name and offline devices by most recent activity. Heartbeats leave online cards in place.
 

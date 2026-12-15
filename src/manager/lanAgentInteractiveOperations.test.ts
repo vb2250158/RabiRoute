@@ -285,3 +285,23 @@ test("terminal exit stops keepalive while accepted output is waiting for its con
   const exit = await iterator.next(); assert.equal((exit.value as { data: { type: string } }).data.type, "exit");
   assert.equal((await iterator.next()).done, true, "Terminal EOF must not be delayed by keepalive frames queued after exit.");
 });
+
+test("device list attribution stays confined to bounded WebGUI captures", async t => {
+  const f = await fixture(t);
+  const calls: string[] = [];
+  t.mock.method(f.computers, "computerExecutionSource", (_request: http.IncomingMessage, body?: Record<string, unknown>) =>
+    ({ sourceId: body?.webSessionToken ? "webgui:fixture" : "manager:fixture" }));
+  t.mock.method(f.computers, "manageAgent", async (...[, , , , , execution]: Parameters<LanAgentRegistry["manageAgent"]>) => {
+    calls.push(execution!.sourceId);
+    return { mimeType: "image/png", data: "aW1hZ2U=", width: 320, height: 180, capturedAt: new Date().toISOString(), bounds: { x: 0, y: 0, width: 320, height: 180 } };
+  });
+  const url = `${f.base}/api/lan-agent/instances/${f.instanceId}/computer`;
+  const card = { action: "screen.capture", webSessionToken: randomUUID(), maxWidth: 320, intent: "设备列表预览" };
+  for (const body of [card, { ...card, intent: "普通截图" }, { ...card, maxWidth: 640 }, { ...card, scope: "virtual" },
+    { ...card, webSessionToken: undefined }]) {
+    const result = await fetch(url, { method: "POST", headers: { "content-type": "application/json", origin: f.base, authorization: "Bearer fixture-link" },
+      body: JSON.stringify(body) });
+    assert.equal(result.status, 200, await result.text());
+  }
+  assert.deepEqual(calls, ["webgui:device-card:fixture", "webgui:fixture", "webgui:fixture", "webgui:fixture", "manager:fixture"]);
+});

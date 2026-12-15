@@ -24,7 +24,7 @@ import DeviceSettingsDialog from "./DeviceSettingsDialog.vue";
 import DeviceCardPreview from "./DeviceCardPreview.vue";
 import { devicePreviewCacheKey } from "./deviceCardPreviewCache";
 const { t } = useI18n();
-const props = defineProps<{ target: ComputerTarget; latestVersion?: string; settingsOpen: boolean; active: boolean; client: ComputerControlClient; events?:ComputerControlEvents; previewManagerId?: string }>();
+const props = defineProps<{ target: ComputerTarget; latestVersion?: string; settingsOpen: boolean; active: boolean; client: ComputerControlClient; events?:ComputerControlEvents; previewRevision?: number; previewManagerId?: string }>();
 const emit = defineEmits<{ "update:settingsOpen": [open: boolean] }>();
 const detailsVisited = ref(false);
 const observationOpen = ref(false);
@@ -302,7 +302,8 @@ onBeforeUnmount(() => { disposed = true; ++readRevision; ++actionRevision; readC
 </script>
 <template>
   <article class="device-control-card" :data-computer-id="target.id">
-    <DeviceCardPreview :icon="systemIcon" :preview-key="previewKey" />
+    <DeviceCardPreview :icon="systemIcon" :preview-key="previewKey" :client="client" :revision="previewRevision"
+      :target="active && !remoteDesktopOpen && target.capabilities?.includes('deviceCardPreview') ? target : undefined" />
     <header class="device-control-card__heading">
       <span class="device-control-card__icon"><v-icon :icon="systemIcon" :title="systemLabel" size="17" /></span>
       <h3 class="device-control-card__name" :title="target.name">{{ target.name }}</h3>

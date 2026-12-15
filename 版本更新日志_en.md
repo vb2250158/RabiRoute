@@ -9,6 +9,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.241 - 2026-12-15
 
+- Device cards (`io.rabiroute.manager.core` 0.1.191) request one thumbnail on a cache miss on supported computers. Refresh Status updates the image on demand. Closing remote control still saves the last frame, with no periodic screenshots.
 - Windows nodes (`rabi-agent` 0.4.55) now open from the Start menu. Opening a running node shows its status. CMD and PowerShell sessions share one terminal host per node, which exits with the last shell. The enrollment prompt stays the same. Commands default to background execution. Agents can also request managed resident or detached launches. The updater reuses verified local files and recognizes idle prompts that wrap across lines.
 
 ## 0.15.240 - 2026-12-15

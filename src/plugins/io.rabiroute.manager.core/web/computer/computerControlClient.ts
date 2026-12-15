@@ -1,3 +1,4 @@
+import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
 import { peerManagerPath } from "../../../../../ribiwebgui/src/peerManagerTarget";
 import type { ComputerTarget, RegisteredComputerHost } from "./computerControlPresentation";
 import type { ComputerDirectorySnapshot, ComputerSettingsSnapshot } from "./computerControlState";
@@ -93,6 +94,15 @@ export class ComputerControlClient {
   async action(target: ComputerTarget, body: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>> {
     const result = await this.json(this.path(target, "/computer"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal });
     return result.body.data;
+  }
+
+  async deviceCardThumbnail(target: ComputerTarget, signal: AbortSignal) {
+    const { body } = await this.json("/api/device-control/execute", {
+      method: "POST", headers: { "content-type": "application/json" }, signal,
+      body: JSON.stringify({ target: { kind: "computer", instanceId: target.instanceId, ownerDeviceId: target.ownerDeviceId || undefined },
+        action: "screen.capture", maxWidth: 320, webSessionToken: browserUuid(), intent: "设备列表预览" })
+    });
+    return body.data as Record<string, unknown>;
   }
 
   async remoteDesktop(target: ComputerTarget, webSessionId: string, command: Record<string, unknown>, signal?: AbortSignal, keepalive = false): Promise<Record<string, unknown>> {

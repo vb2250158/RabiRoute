@@ -23,6 +23,7 @@ const route = useRoute(); const client = new ComputerControlClient(undefined, ma
 const controller = createComputerControlState(reactive); const state = controller.state;
 const query = ref(""); const kind = ref("all"); const status = ref("all");
 const section = ref<HTMLElement>();
+const previewRevision = ref(0);
 const settingsKey = ref<string>();
 const androidDisplays = ref<AndroidDisplayDirectoryEntry[]>([]);
 let displayRead: AbortController | undefined;
@@ -164,7 +165,7 @@ onBeforeUnmount(() => {
         <h2 id="computer-title">{{ t('设备列表') }}</h2>
         <RemoteControlSettings />
       </div>
-      <v-btn prepend-icon="mdi-refresh" variant="text" :loading="state.loading" @click="refresh">{{ t('刷新状态') }}</v-btn>
+      <v-btn prepend-icon="mdi-refresh" variant="text" :loading="state.loading" @click="previewRevision++; refresh()">{{ t('刷新状态') }}</v-btn>
     </header>
     <div v-if="totalDevices > 2" class="computer-filters">
       <v-text-field v-model="query" :label="t('搜索设备名称')" prepend-inner-icon="mdi-magnify" clearable hide-details density="compact" />
@@ -183,7 +184,7 @@ onBeforeUnmount(() => {
     <div class="device-grid">
       <template v-for="row in deviceRows" :key="row.key">
         <ComputerControlRow v-if="row.kind === 'computer'" v-show="visibleIds.has(row.target.id)" :target="row.target" :latest-version="state.latestVersion" :client="client" :events="events"
-          :preview-manager-id="props.previewManagerId"
+          :preview-manager-id="props.previewManagerId" :preview-revision="previewRevision"
           :settings-open="settingsKey === row.key" :active="props.active !== false && visibleIds.has(row.target.id)" @update:settings-open="setSettings(row.key, $event, row.target)">
           <template #deviceInfo><slot v-if="row.deviceId" name="deviceInfo" :id="row.deviceId" /></template>
         </ComputerControlRow>

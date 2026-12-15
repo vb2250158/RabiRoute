@@ -66,6 +66,15 @@ export async function writeDeviceThumbnail(key: string, blob?: Blob, at = Date.n
   };
 }
 
+export async function decodeDeviceThumbnail(frame: Record<string, unknown>) {
+  if (typeof frame.data !== "string" || frame.data.length > 512 * 1024 ||
+      (frame.mimeType !== "image/png" && frame.mimeType !== "image/jpeg")) return;
+  const encoded = Uint8Array.from(atob(frame.data), byte => byte.charCodeAt(0));
+  const image = await createImageBitmap(new Blob([encoded], { type: frame.mimeType }));
+  try { return await makePreviewThumbnail(image, image.width, image.height); }
+  finally { image.close(); }
+}
+
 export async function makePreviewThumbnail(image: CanvasImageSource, width: number, height: number): Promise<Blob | undefined> {
   if (!width || !height) return;
   const scale = Math.min(1, 320 / width, 180 / height);

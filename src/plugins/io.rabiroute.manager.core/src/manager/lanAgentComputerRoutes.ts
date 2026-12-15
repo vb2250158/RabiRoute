@@ -30,6 +30,10 @@ export function createLanAgentComputerOperations(context: InteractiveContext & {
     if (webSessionToken !== undefined && !webGui) {
       return { status: 403, body: { code: -1, errorCode: "COMPUTER_WEB_SESSION_REQUIRED", message: "Open remote control from the authenticated WebGUI.", mutationOutcome: "not_started" } };
     }
+    if (webGui && body.intent === "设备列表预览" && command.action === "screen.capture"
+        && command.maxWidth === 320 && Object.keys(command).length === 2) {
+      execution.sourceId = "webgui:device-card:" + execution.sourceId.slice("webgui:".length);
+    }
     const webGuiInput = webGui && (body.action === "control.begin" || body.action === "input.execute" || body.action === "input.perform");
     if (computerControlRequiresAgent(body.action) && !webGuiInput) {
       const { agentType, taskId } = execution;
