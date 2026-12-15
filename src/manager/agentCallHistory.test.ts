@@ -93,6 +93,34 @@ test("device filter options rebuild from legacy rows and track changes to their 
   assert.equal(finalPage.controllers?.[0]?.agentName, "Delta");
 });
 
+test("consecutive control calls group by Agent and control session across interleaved receipts", async t => {
+  const { history } = await fixture(t);
+  const operation = "manager.lan-agent.computer.execute";
+  const sessions = ["alpha", "beta", "alpha", "alpha"];
+  let step = 0;
+  const server = http.createServer((request, response) => {
+    const index = step++;
+    history.observeHttp(request, response, "batch-" + index, () => operation);
+    observeDeviceControlInput(operation, request, "/api/lan-agent/instances/local/computer", {
+      action: "input.perform", intent: "Check the result", agentType: "codex", id: sessions[index]
+    });
+    response.setHeader("x-rabiroute-control-session", index === 3
+      ? "d7462d08-52af-449b-b6c5-b7bf16fb3740" : "b33a55df-5445-45c9-a08c-9ec06fc5a315");
+    response.end();
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const port = (server.address() as { port: number }).port;
+  for (const _session of sessions) {
+    await fetch("http://127.0.0.1:" + port + "/api/lan-agent/instances/local/computer", { method: "POST" });
+  }
+  const page = await history.list({ deviceControl: "1", grouped: "1" });
+  assert.equal(page.items.length, 3);
+  const group = page.items.find(item => "stepCount" in item && item.stepCount === 2);
+  assert.equal(group?.sessionId, "alpha");
+});
+
 test("control history attaches the resolved session title to its original call after completion", async t => {
   const { history } = await fixture(t);
   const operation = "manager.lan-agent.computer.execute";

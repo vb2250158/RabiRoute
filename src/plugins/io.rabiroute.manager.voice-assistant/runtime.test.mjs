@@ -511,6 +511,23 @@ test('dynamic SDK tools forward arbitrary operation IDs, schemas, original param
     assert.equal(calls.length,1);assert.equal(calls[0].id,'unlisted.future.operation');assert.equal(calls[0].options.headers['idempotency-key'],'original-id');assert.deepEqual(calls[0].options.pathParams,{nodeId:'remote'});assert.equal(backend.toolPolicy.inspectOutcome(result).uncertain,true);
   }finally{await backend.dispose()}
 });
+test('voice Agent sees a post-action frame without requesting a screenshot or storing pixels in text',async()=>{
+  const {toolImageForModel}=await import('@rabilink/assistant-runtime/turn');
+  const data='YWN0aW9uLXJlc3VsdA==';
+  const contract={transport:'http',method:'POST',effects:{mode:'write'},request:{body:{kind:'json',schema:{type:'object'}}},
+    responses:{200:{mediaType:'application/json',schema:{'x-rabiroute-media':[{path:'/data/capture',type:'image'}]}}}};
+  const backend=createRabiOperationTools({sdk:{describe:async id=>({operation:{id,contract}}),
+    invokeOperation:async()=>({ok:true,statusCode:200,bodyJson:{code:0,data:{state:'completed',
+      capture:{mimeType:'image/png',data,imageItemId:'frame',width:1,height:1}}}})}});
+  try {
+    for(const operation of ['manager.lan-agent.computer.execute','manager.device-control.execute']){
+      const result=await backend.executeTool({functionName:'rabi_call',callId:operation,arguments:{operation,input:{body:{action:'input.perform'}}}});
+      assert.equal(result.screenImageAvailable,true);
+      assert.equal(result[toolImageForModel]().data,data);
+      assert.ok(!JSON.stringify(result).includes(data));
+    }
+  }finally{await backend.dispose()}
+});
 test('a voice companion refreshes occluded pixels and reads a static layer when template tracking is disabled',async()=>{
   const images=['aWRlbnRpZmljYXRpb24tb2NjbHVkZWQ=','aWRlbnRpZmljYXRpb24tdmlzaWJsZQ=='];
   const sources=images.map((_,index)=>({frameId:'fixture-frame-'+index,imageItemId:'fixture-image-'+index,

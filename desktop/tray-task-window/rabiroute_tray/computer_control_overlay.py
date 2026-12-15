@@ -464,6 +464,8 @@ class ControlBar(QWidget):
             phase = activity.get("phase")
             if mode == "observation":
                 text = f"{name} 截图未完成" if phase == "failed" else f"{name} 正在看你的屏幕"
+            elif mode == "agent":
+                text = f"{name} 正在操控电脑"
             elif mode == "gamepad":
                 text = f"{name} 正在操作手柄"
             else:
@@ -471,7 +473,7 @@ class ControlBar(QWidget):
                 text = f"{name} {'已发送输入' if phase == 'completed' else '正在操作'} · {target}"
             label.setText(text)
             label.setToolTip(text)
-            button = QPushButton("停止", widget)
+            button = QPushButton("退出" if mode == "agent" else "停止", widget)
             button.setObjectName("controlStop")
             button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             button.setAccessibleName(f"停止 {name} 的操作")

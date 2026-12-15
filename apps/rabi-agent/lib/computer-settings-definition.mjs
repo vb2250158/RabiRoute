@@ -595,7 +595,7 @@ export const COMPUTER_SETTINGS_DEFINITION = freeze({
             "type": "boolean"
           },
           "idleTimeoutSeconds": {
-            "default": 120,
+            "default": 60,
             "minimum": 5e-324,
             "title": "空闲退出时长",
             "type": "number",
@@ -865,4 +865,4 @@ export const COMPUTER_SETTINGS_DEFINITION = freeze({
   },
   "schemaVersion": 1
 });
-export const COMPUTER_SETTINGS_DEFINITION_DIGEST = "d837dcca5c5736d0aeed6ce679f8146fd7a5d0f04eb2bd7d3a0212c33438d23a";
+export const COMPUTER_SETTINGS_DEFINITION_DIGEST = "b6892d3d7a3286aa9f88d1a0a02fab11e1c8e3d9e64b19099090be82ce345ebf";

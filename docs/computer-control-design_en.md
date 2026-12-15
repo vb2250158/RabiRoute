@@ -103,7 +103,7 @@ Enable this computer                 On
 
 ▾ Mouse and keyboard                 On
   [On] Show Agent pointer
-  [On] Exit when idle                120 seconds
+  [On] Exit when idle                60 seconds
   Countdown                          Final [10] seconds
   Exit shortcut                      Ctrl+Alt+Esc
   Shortcut registration              Actual registration result
@@ -182,7 +182,7 @@ Implementation/acceptance checks each row below. A compact drawing cannot excuse
 | Shell/cwd/session/size | Terminal group / original terminal dialog | Per-terminal parameters using original contracts, no parallel default store |
 | Files/target path/progress/checksum | File group | Per-transfer inputs/read-only receipts; original chunk/no-overwrite semantics |
 | Observation source/window/clarity | Windows and screenshots | Implemented capture fields including existing `maxWidth` defaults/ranges |
-| Refresh after action | Windows and screenshots | Per-manual-request `captureAfter`, default false, not background capture |
+| Refresh after action | Windows and screenshots | Agent control batches return a frame by default. Use `captureAfter: false` to omit it. |
 | Agent program/task binding | Agent-task group link | Existing settings; no rebuilt model/session configuration |
 | Pointer/idle/countdown/shortcut/local-input exit | Mouse and keyboard | Persistent experience settings/read-only registration, section 3 defaults |
 | Text/keys/mouse input/cancel | Mouse and keyboard / operation panel | Per-request input following original control entry |
@@ -224,7 +224,7 @@ These first-release defaults are fixed in one shared declaration. Saved user val
 | --- | --- | --- |
 | Master and six features | On | Immediate; preserve existing explicit off |
 | Agent pointer | On | Immediate visual preference |
-| Idle exit | On, 120 seconds | Positive seconds; can turn off; 30/60/120/300 presets and custom |
+| Idle exit | On, 60 seconds | Positive seconds; can turn off; 30/60/120/300 presets and custom |
 | Idle countdown | Final 10 seconds | For shorter timeouts show the remaining interval; no confirmation dialog |
 | Exit shortcut | Ctrl+Alt+Esc | Native registration with real success/conflict; no bare-Esc substitution |
 | Exit on deliberate local input | Off | Applies to Agent input sessions only when enabled |
@@ -298,7 +298,7 @@ Show a compact native control bar on the **controlled computer's real desktop**,
 
 ```text
 Rabi is controlling this computer · Assistant / Task       [Exit control]
-Clicking and typing · Exit after 120 seconds idle          Ctrl+Alt+Esc
+Clicking and typing · Exit after 60 seconds idle          Ctrl+Alt+Esc
 ```
 
 The bar is non-activating and nonmodal, uses Rabi themes, and conveys state with text/icons as well as color. It can be moved away from business controls while retaining a visible exit. On multiple displays, show the bar on the active display and a compact status access point elsewhere. Full-screen work retains a visible exit and native shortcut. Notify once on entry/exit, not on every action.
@@ -439,7 +439,7 @@ Organize Agent entry points around three purposes, reusing section 7's formal op
 
 Reuse a known stable target instead of repeatedly listing computers, scanning Agents or checking unchanged information. Read required capability/operation summaries initially or when contract versions change; use existing dynamic discovery when connection identity becomes invalid. The client manages session/request IDs and ordering rather than making the Agent repeatedly transcribe maintenance fields. Always retain an explicit target reference.
 
-Entry and input batches expose `captureAfter`: when requested and observation is available, return an image in the same response; otherwise do not capture. Disabled observation does not block valid input; report image unavailability separately without enabling it. No screenshot per step, repeated full checks per click or per-frame model call. Compact responses identify actual target/state/result/recovery; cancellation is not a retry.
+Entry and input batches expose `captureAfter`: Agent batches include a frame when observation is available unless the caller opts out. Disabled observation does not block valid input; report image unavailability separately without enabling it. No screenshot per step, repeated full checks per click or per-frame model call. Compact responses identify actual target/state/result/recovery; cancellation is not a retry.
 
 Keep four facts distinct: online/offline/unknown is connectivity; master/features are saved availability; controlling/tracking is active work; submitted/injected/verified is progress. Default-on does not mean currently controlling, and connected does not mean successful execution.
 
@@ -477,7 +477,7 @@ All actions use the same computer POST. Define complete fields in shared `intera
 | `control.status` | Query a session or the computer's current one; real owner/state/time, no renewal or input |
 | `control.end` | Cancel remaining input, release owned keys and return complete/unconfirmed cleanup; leave unrelated tasks running |
 | `input.execute` | `requestId`, current `controlSessionId`, ordered `actions`, coordinate source, `captureAfter`; per-action progress and injected/failed/uncertain results |
-| `input.perform` | Acquires control, runs ordered `actions` and releases control in one request. Read the original `requestId` through `input.status`. The receipt reports input, held-input release and control cleanup separately. |
+| `input.perform` | Opens or reuses this Agent’s control session and runs ordered `actions`. The session stays active across batches. Read the original `requestId` through `input.status`. The receipt reports input, held-input release and control cleanup separately. |
 | `input.status` | Original-request progress/result without replay |
 | `input.cancel` | Cancel unexecuted work; report executed extent/release state, never reverse injected events |
 | `annotation.show` | `requestId`, source, `layerId`, shapes, lifetime; actual display state |
@@ -488,9 +488,9 @@ All actions use the same computer POST. Define complete fields in shared `intera
 | `annotation.track.status` | Original tracking source time/rate/real quality metrics without input-idle renewal |
 | `annotation.track.stop` | Release the selected tracker/capture/compute; last-frame behavior follows section 6.7, leaving unrelated layers/input tasks alone |
 
-`captureAfter` defaults false and captures only when true and observation is available. Image unavailability is separate from an already executed input result. First-release `backend` is `kcf` or `template`, default `kcf`; `rateHz` is a ceiling, not the effective rate. `expiresAt` is UTC or null; null follows the business-task lifecycle. Annotation needs no controlSessionId except an optional cleanup association.
+Agent input batches default to `captureAfter: true` when observation is available. Image unavailability is separate from an already executed input result. First-release `backend` is `kcf` or `template`, default `kcf`; `rateHz` is a ceiling, not the effective rate. `expiresAt` is UTC or null; null follows the business-task lifecycle. Annotation needs no controlSessionId except an optional cleanup association.
 
-`input.perform` defaults to `inputMode: "shared"`. Physical and Agent input can run concurrently in different device groups. Physical input takes over on conflict. Use `press`, `move`, `wait` and `release` for a held pointer gesture, or `keyDown` and `keyUp` for held keys. `wait.durationMs` sets the pause. Completion, cancellation and takeover release the input held by that batch and report the result.
+`input.perform` defaults to `inputMode: "shared"`. Physical and Agent input can run concurrently in different device groups. On conflict the batch yields and the session remains active. Use `press`, `move`, `wait` and `release` for a held pointer gesture, or `keyDown` and `keyUp` for held keys. `wait.durationMs` sets the pause. Completion, cancellation and yielding release the input held by that batch and report the result.
 
 First-release input contains move, click/double/right-click, scroll, complete drag, Unicode text and key combinations. Inject in cancellable segments, without cross-request permanently held keys. Shapes are rectangle, ellipse, arrow, path, plain text and highlight. Sources identify computer/coordinate space; tracking references the original frame. Adding source-frame identity to `screen.capture` also updates its response schema; do not assume current responses contain it.
 
@@ -564,7 +564,7 @@ All checks below remain pending; this document is not implementation or QA evide
 - Concurrency/recovery: sources do not interleave, duplicate IDs do not reinject, disconnect/timeouts/crashes/version changes retain original status, uncertain input is not replayed.
 - Lifecycle: no injection before entry; one entry supports repeated observation, app switching and input; completion/idle expiry allows re-entry under existing authority without another confirmation or manual unlock.
 - Feedback: target/source show owner/task/state; pointer preference affects only the visual marker; no focus theft, blocked business clicks or capture ghosts; cover full-screen, multiple displays and reduced motion.
-- Idle semantics: default 120 seconds and custom/off work; explicit task observations/executed input renew activity, heartbeats/background previews/status/independent tracking do not. Reasoning beyond the timeout exits with an idle reason; later input re-enters under existing authority.
+- Idle semantics: default 60 seconds and custom/off work; explicit task observations/executed input renew activity, heartbeats/background previews/status/independent tracking do not. Reasoning beyond the timeout exits with an idle reason; later input re-enters under existing authority.
 - User exit: local bar, remote WebGUI and target-native shortcut work; bare Esc reaches apps, registration conflicts are visible, stopped work does not auto-reenter, no persistent denial/cooldown remains.
 - Failure exit: network loss, closed page, unresponsive app, native-helper failure and Manager generation changes; old releases do not affect new sessions and slow work cannot queue ahead of stop.
 - Responsiveness: measure real entry, action, pointer and stop latency with percentiles; no per-action process launch/compile/auth/capture, no pointer animation reported as successful execution.

@@ -141,7 +141,7 @@ test("API search and describe expose the computer workflow and control lifecycle
   assert.equal(results[0].items[0].operationId, id);
   for (const { items } of results) {
     const entry = items.find((item: { operationId: string }) => item.operationId === id);
-    assert.match(entry?.summary ?? "", /screen\.capture.*input\.perform.*自动退出控制.*screen\.wait/);
+    assert.match(entry?.summary ?? "", /input\.perform.*自动进入.*capture.*control\.begin.*screen\.wait/);
   }
   const settings = await sdk.search("电脑控制设置");
   assert.match(settings.items[0].operationId, /^manager\.lan-agent\.computer-settings\./);
@@ -152,7 +152,7 @@ test("API search and describe expose the computer workflow and control lifecycle
   assert.equal(data.items[0]?.excerpt, results[0].items[0].summary);
   const { operation } = await sdk.describe(id);
   const description = operation.request.body.schema.description;
-  for (const term of ["imageView", "readable state", "capture that area again", "captureAfter", "task-specific rules", "controlCleanup", "physical takeover"]) {
+  for (const term of ["imageView", "readable state", "capture that area again", "captureAfter", "task-specific rules", "controlCleanup", "30 seconds"]) {
     assert.ok(description.includes(term), term);
   }
   const capture = operation.request.body.schema.anyOf.find((branch: any) => branch.properties?.action?.const === "screen.capture");
@@ -284,10 +284,10 @@ test("change-aware input readback waits after release and preserves the original
   await Promise.race([waiting, original.then(result => { throw new Error("Request returned before observation: " + JSON.stringify(result)); })]);
   const capture = { mimeType: "image/png", frameId: "new-frame", source: { ...source, frameId: "new-frame" } };
   try {
-    assert.deepEqual(calls.filter(action => action !== "recording.presentation"), ["control.begin", "input.execute", "control.end", "screen.wait"]);
+    assert.deepEqual(calls.filter(action => !["recording.presentation", "control.presentation.update"].includes(action)), ["control.begin", "input.execute", "screen.wait"]);
     assert.equal(waits[0].waitMs, 400);
     assert.deepEqual(waits[0].source, source);
-    assert.equal((await post({ action: "control.status" })).body.data.state, "absent");
+    assert.equal((await post({ action: "control.status" })).body.data.state, "active");
     const next = await post({ ...input, requestId: "other-input", captureAfter: false });
     assert.equal(next.body.data.state, "injected");
   } finally {
@@ -296,7 +296,7 @@ test("change-aware input readback waits after release and preserves the original
   const response = await original;
   assert.equal(response.status, 200, JSON.stringify(response.body));
   assert.deepEqual(response.body.data.capture, capture);
-  assert.equal(response.body.data.controlCleanup.state, "ended");
+  assert.equal(response.body.data.controlCleanup.state, "active");
   assert.deepEqual((await post(input)).body.data, response.body.data);
   assert.deepEqual((await post({ action: "input.status", requestId: input.requestId })).body.data.result, response.body.data);
   const unchanged = await post({ ...input, requestId: "unchanged", source, captureAfter: { waitMs: 200 } });
@@ -419,7 +419,7 @@ test("computer control requires identity fields and never waits for its display 
     child: {},
     async request(action: string, body: any) {
       calls.push({ action, body });
-      if (action === "control.presentation.update") native.emit("name-updated", body);
+      if (action === "control.presentation.update" && body.presentationId) native.emit("name-updated", body);
       if (action === "input.execute") return { state: "completed", completedActions: 1, releaseState: "released" };
       return action === "control.begin" ? { state: "active" } : { state: "ended" };
     },
@@ -448,13 +448,13 @@ test("computer control requires identity fields and never waits for its display 
 
   const known = await post(begin, agentHeaders);
   assert.equal(known.status, 200, JSON.stringify(known.body));
-  const presentationId = calls.at(-1)?.body.source.presentationId;
+  const presentationId = calls.filter(call => call.action === "control.begin").at(-1)?.body.source.presentationId;
   const controlSessionId = known.body.data.controlSessionId;
   assert.ok(presentationId);
   assert.equal(known.body.data.source.label, "未知 Agent");
   const batch = await post({ action: "input.execute", controlSessionId, requestId: "while-lookup-pending", actions: [{ type: "text", text: "fixture" }] }, agentHeaders);
   assert.equal(batch.body.data.state, "completed");
-  assert.equal(calls.some(call => call.action === "control.presentation.update"), false);
+  assert.equal(calls.some(call => call.action === "control.presentation.update" && call.body.presentationId), false);
 
   const pushed = once(native, "name-updated", { signal: AbortSignal.timeout(2000) });
   resolveTitle("Fixture Agent");
@@ -465,12 +465,12 @@ test("computer control requires identity fields and never waits for its display 
   assert.equal((await post({ action: "control.end", controlSessionId }, agentHeaders)).status, 200);
 
   const late = await post({ ...begin, requestId: "ends-before-name", agentType: "codex", id: "late-fixture" });
-  const lateTicket = calls.at(-1)?.body.source.presentationId;
+  const lateTicket = calls.filter(call => call.action === "control.begin").at(-1)?.body.source.presentationId;
   assert.equal((await post({ action: "control.end", controlSessionId: late.body.data.controlSessionId })).status, 200);
   const unknown = await post({ ...begin, requestId: "unknown-agent", agentType: "New Adapter!", id: "unresolved" });
   assert.equal(unknown.status, 200, JSON.stringify(unknown.body));
-  assert.equal(calls.at(-1)?.body.source.label, "未知 Agent");
-  assert.equal(calls.at(-1)?.body.source.agentIcon, undefined);
+  assert.equal(calls.filter(call => call.action === "control.begin").at(-1)?.body.source.label, "未知 Agent");
+  assert.equal(calls.filter(call => call.action === "control.begin").at(-1)?.body.source.agentIcon, undefined);
 
   const latePush = once(native, "name-updated", { signal: AbortSignal.timeout(2000) });
   resolveLateTitle("Previous controller");
@@ -504,9 +504,9 @@ test("one input.perform owns shared press, move, hold and release and replays on
  const receipt=response.body.data;
  assert.equal(receipt.requestId,input.requestId);assert.equal(receipt.state,"completed");
  assert.equal(receipt.completedActions,input.actions.length);assert.equal(receipt.releaseState,"released");
- assert.deepEqual(receipt.controlCleanup,{state:"ended",reason:"input-performed"});
- const inputCalls=calls.filter(call=>call.action!=="recording.presentation");
- assert.deepEqual(inputCalls.map(call=>call.action),["control.begin","input.execute","control.end"]);
+ assert.deepEqual(receipt.controlCleanup,{state:"active"});
+ const inputCalls=calls.filter(call=>!["recording.presentation","control.presentation.update"].includes(call.action));
+ assert.deepEqual(inputCalls.map(call=>call.action),["control.begin","input.execute"]);
  const [begin, execute] = inputCalls;
  assert.equal(begin!.body.inputMode,"shared");assert.equal(execute!.body.inputMode,"shared");
  assert.equal(begin!.body.source.label,"未知 Agent");
@@ -514,14 +514,15 @@ test("one input.perform owns shared press, move, hold and release and replays on
  assert.deepEqual(execute!.body.source,source);
  assert.equal(execute!.body.captureSpec,undefined);
  assert.equal(execute!.body.captureAfter,true);
- assert.ok(inputCalls.every(call=>call.body.controlSessionId===receipt.controlSessionId));
+ assert.equal(begin!.body.controlSessionId,execute!.body.controlSessionId);
+ assert.notEqual(receipt.controlSessionId,begin!.body.controlSessionId);
  assert.deepEqual((await post(input)).body.data,receipt);
  const status=await post({action:"input.status",requestId:input.requestId});assert.equal(status.status,200);
  assert.deepEqual(status.body.data.result,receipt);
  const cancel=await post({action:"input.cancel",requestId:input.requestId});assert.equal(cancel.status,200);
  assert.equal(cancel.body.data.state,"completed");
  assert.equal((await post({...input,inputMode:"exclusive"})).status,409);
- assert.equal(calls.filter(call=>call.action!=="recording.presentation").length,3);
+ assert.equal(calls.filter(call=>!["recording.presentation","control.presentation.update"].includes(call.action)).length,2);
 });
 
 test("malformed Manager settings leave accepted status/end/clear/upload metadata usable without changing raw bytes",async t=>{

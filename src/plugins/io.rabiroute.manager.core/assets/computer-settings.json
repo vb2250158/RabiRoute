@@ -117,7 +117,7 @@
           "idleTimeoutSeconds": {
             "type": "number",
             "title": "空闲退出时长",
-            "default": 120,
+            "default": 60,
             "minimum": 5e-324,
             "unit": "秒"
           },

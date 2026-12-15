@@ -557,7 +557,8 @@ export class AgentCallHistory {
       if (completed) return;
       completed = true;
       const control = observedDeviceControlInput(request);
-      const executionKey = deviceExecutionKey(header("x-rabiroute-device-execution"), control);
+      const executionKey = deviceExecutionKey(header("x-rabiroute-device-execution"), control)
+        ?? deviceExecutionKey(response.getHeader("x-rabiroute-control-session"), control);
       if (desktopPoll && control?.webDesktop && !cancelled && response.statusCode === 200
         && (control.controlAction === "screen.capture" || control.controlAction === "control.status")) return;
       const body = bodyValue(responseChunks, String(response.getHeader("content-type") ?? ""), responseBytes > limit);

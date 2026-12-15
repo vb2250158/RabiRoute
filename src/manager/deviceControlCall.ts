@@ -64,7 +64,7 @@ export function observeDeviceControlInput(operationId: string, request: Incoming
     || body.agentType !== undefined || body.id !== undefined;
   metadata.webgui = !declaresAgent && isWebGuiControlRequest(request);
   metadata.webDesktop = metadata.webgui && validWebDesktopToken(body.webSessionToken);
-  if (desktopVideoOperation(operationId) && !metadata.webDesktop) {
+  if (desktopVideoOperation(operationId) && !metadata.webDesktop && !(metadata.agentType && metadata.sessionId && !body.webSessionToken && metadata.intent)) {
     throw new ApiContractError(403, "COMPUTER_WEB_SESSION_REQUIRED", "webSessionToken", operationId, false, "not_started",
       "Open remote desktop from the authenticated WebGUI");
   }

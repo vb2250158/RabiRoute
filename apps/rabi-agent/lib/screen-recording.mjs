@@ -140,17 +140,26 @@ export class ScreenRecording {
     return [...this.jobs.values()].some(job => !isTerminal(job)) ? 1 : 0;
   }
 
+  operationWindows(input) {
+    return input.action === "input.background" && input.windowId && input.pid
+      ? [{ windowId: input.windowId, pid: input.pid }] : [];
+  }
+
   async startForOperation(input, sourceLabel) {
     const group = this.jobs.get(input.recordingGroupId);
     if (group?.groupReplay && !isTerminal(group)) {
       return { evidence: { recordingId: group.id, coverage: group.state === "recording" ? "recording" : "startup-pending" }, release() {} };
     }
-    const windows = input.action === "input.background" && input.windowId && input.pid
-      ? [{ windowId: input.windowId, pid: input.pid }] : [];
+    const windows = this.operationWindows(input);
     const target = JSON.stringify(windows);
     let automatic = this.automatic;
     if (automatic && (automatic.target !== target || this.now() >= automatic.endAt)) {
-      return { evidence: { coverage: "unavailable", reason: "another-recording-target" }, release() {} };
+      if (automatic.users > 0 && this.now() < automatic.endAt)
+        return { evidence: { coverage: "unavailable", reason: "another-recording-target" }, release() {} };
+      const previousId = automatic.recordingId;
+      clearTimeout(automatic.stopTimer);
+      this.automatic = automatic = undefined;
+      void this.execute({ action: "recording.stop", recordingId: previousId }).catch(() => {});
     }
     if (!automatic) {
       const recordingId = randomUUID();
@@ -172,7 +181,11 @@ export class ScreenRecording {
     const current = this.jobs.get(automatic.recordingId);
     const coverage = ready === null ? "startup-pending" : ready && current?.state === "recording" ? "recording" : "unavailable";
     const evidence = { recordingId: automatic.recordingId, coverage };
-    return { evidence, release: () => {
+    if (ready === null) automatic.ready.then(ok => { evidence.coverage = ok ? "recording" : "unavailable"; });
+    const active = next => this.automatic === automatic && this.now() < automatic.endAt &&
+      evidence.coverage !== "unavailable" && this.jobs.has(automatic.recordingId) && !isTerminal(this.jobs.get(automatic.recordingId)) &&
+      JSON.stringify(this.operationWindows(next)) === target;
+    return { evidence, current: active, release: () => {
       if (--automatic.users !== 0 || this.automatic !== automatic) return;
       // Keep a short tail to capture the result or the start of the next batch.
       automatic.stopTimer = setTimeout(() => {

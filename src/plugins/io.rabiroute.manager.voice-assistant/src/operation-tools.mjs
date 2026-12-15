@@ -19,7 +19,9 @@ const desktopMotionInstructions=[
   '桌宠移动使用 manager.desktop-pet.motion.submit，角色 ID 填 input.pathParams.roleId；body 传 requestId、mode:"walk" 和 target:{kind:"position",x,y}。仅传 body.requestId 即可。',
   '受理后用 manager.desktop-pet.motion.receipt 查询原编号，只有 succeeded 才说明到达。没有读到本机主屏就说明原因，保留现有位置。',
 ].join('');
+const computerActions=new Set(['control.begin','input.perform','input.execute','input.background','input.gamepad','windows.activate','screen.capture','screen.capture.background','screen.wait']);
 const commonOperations=[
+  '操作本机或远端电脑时，已知动作合成一次 input.perform，先看画面可用 control.begin。直接使用回执的 capture 和 source 判断下一步，不逐步请求截图。用户退出后的 30 秒内暂停自动进入，告知用户，勿自动改用手动进入。',
   '查询本机正在运行的 Codex 任务使用 agent.providers.codex.activity.read 的活动任务清单。缺少活动状态时说明暂时查不到，禁止按会话更新时间猜测。',
   '新建本机 Codex 任务使用 manager.agent.threads.action，body 传 action=create、agentAdapter=codex 和 title。仅在用户提供或已核实工作目录时传 cwd，空任务不传 prompt。',
   '向已确定的 Codex 任务派发普通工作使用同一个 manager.agent.threads.action，input.body 传 action=send、agentAdapter=codex、完整 threadId、deliveryId、prompt 和 responsePolicy=none。用户明确要 Agent 把正式回复回传至当前语音会话时，使用 rabi_agent_deliver。',
@@ -90,7 +92,7 @@ export function createRabiOperationTools({sdk,assertCurrent=()=>{},dispose=()=>{
       try{
         const result=await tools.call(nameOf(event),args,{signal:event.signal,writeReconciliationRequired:event.writeReconciliationRequired===true,onOperationEffect:value=>{mutation=value===true}});
         const lostReceipt=nameOf(event)==='rabi_call'&&args.operation==='manager.agent.threads.action'&&args.input?.body?.action==='send'&&deliveryUnconfirmed(result?.data);
-        if(nameOf(event)==='rabi_call'&&args.operation==='manager.lan-agent.computer.execute'&&args.input?.body?.action==='screen.capture'){
+        if(nameOf(event)==='rabi_call'&&['manager.lan-agent.computer.execute','manager.device-control.execute'].includes(args.operation)&&computerActions.has(args.input?.body?.action)){
           assertCurrent();
           const image=result.ok && result.media?.find(item=>item.type==='image'&&
             ['image/png','image/jpeg'].includes(item.mimeType)&&typeof item.data==='string'&&item.data.length<=12*1024*1024);

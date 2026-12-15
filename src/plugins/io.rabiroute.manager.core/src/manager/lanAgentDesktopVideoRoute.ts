@@ -9,12 +9,13 @@ const text = { type: "string", minLength: 1, maxLength: 256 };
 const mimeType = "video/mp4";
 export const desktopVideoRequest = {
   type: "object", additionalProperties: false,
-  required: ["webSessionToken", "controlSessionId", "streamId", "fps"],
-  properties: { webSessionToken: uuid, controlSessionId: text, streamId: uuid, displayId: text,
+  required: ["controlSessionId", "streamId", "fps"],
+  anyOf: [{ properties: { webSessionToken: uuid }, required: ["webSessionToken"] }, { properties: { intent: text }, required: ["intent"] }],
+  properties: { intent: { ...text, maxLength: 240 }, agentType: text, id: text, webSessionToken: uuid, controlSessionId: text, streamId: uuid, displayId: text,
     fps: { type: "integer", minimum: 1, maximum: 60 }, maxWidth: { type: "integer", minimum: 1, maximum: 3840 } }
 };
 
-type DesktopVideoRequest = { webSessionToken: string; controlSessionId: string; streamId: string;
+type DesktopVideoRequest = { webSessionToken?: string; intent?: string; agentType?: string; id?: string; controlSessionId: string; streamId: string;
   displayId?: string; fps: number; maxWidth?: number };
 
 const unavailable = { status: 503, headers: { "cache-control": "no-store" }, body: {
@@ -31,14 +32,14 @@ export function createLanAgentDesktopVideoOperation(computer: ApiOperationDefini
 export function createLanAgentDesktopVideoContract(computer: ApiOperationContract): ApiOperationContract {
   return {
       ...computer, operationId: LAN_AGENT_DESKTOP_VIDEO_OPERATION, pathTemplate: desktopVideoPath,
-      description: "Stream fragmented H.264 MP4 from the original WebGUI desktop control session.",
+      description: "Stream fragmented H.264 MP4 from the active Agent or WebGUI desktop control session.",
       request: { ...computer.request, body: { kind: "json", maxBytes: 2048, schema: desktopVideoRequest } },
       responses: { ...computer.responses, "200": { mediaType: mimeType, stream: {
         framing: "bytes", maxFrameBytes: COMPUTER_LIMITS.chunkBytes,
         completion: "EOF when the original video producer ends.",
         cancellation: "Cancel pending reads and close the encoder for the original stream ID."
       } } },
-      effects: { mode: "bounded-subscription", description: "Opens one encoder under an existing WebGUI control lease." },
+      effects: { mode: "bounded-subscription", description: "Opens one encoder under an existing desktop control session." },
       recovery: { strategy: "open-new-stream", description: "Reopen the video under the current control lease with a fresh stream ID." },
       validators: computer.validators.slice(0, 2)
   };

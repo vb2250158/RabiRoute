@@ -248,7 +248,7 @@ test("status polling and slow capture do not block input cancellation or renew i
   const f = fixture({ now: () => now });
   const control = await f.owner.execute(request("control.begin"), f.context);
   now = 10000;
-  assert.equal((await f.owner.execute({ action: "control.status" }, f.context)).remainingMs, 110000);
+  assert.equal((await f.owner.execute({ action: "control.status" }, f.context)).remainingMs, 50000);
   let finishCapture;
   f.native.capture = () => new Promise(resolve => { finishCapture = resolve; });
   const capture = f.owner.capture({ action: "screen.capture", background: true }, f.context);
@@ -782,3 +782,150 @@ for (const scenario of captureAfterCases) {
     }
   });
 }
+
+const agent = (id, fixture) => ({ ...fixture.context, sourceId: "agent:" + id, taskId: id, agentType: "codex", connectionId: "connection:" + id });
+const batch = () => request("input.perform", { actions: [{ type: "key", keys: ["A"] }, { type: "key", keys: ["B"] }] });
+
+test("Agent groups and individual exit survive concurrent WebGUI use", async () => {
+  const f = fixture(), a = agent("a", f), b = agent("b", f);
+  const browser = { ...f.context, sourceId: "webgui:test" };
+  const opened = await f.owner.execute(request("control.begin"), browser);
+  const first = await f.owner.execute(batch(), a);
+  const second = await f.owner.execute(batch(), b);
+  assert.notEqual(first.controlSessionId, second.controlSessionId);
+  assert.notEqual(first.controlSessionId, opened.controlSessionId);
+  f.native.emit("control-ended", {controlSessionId: first.controlSessionId, reason: "user-exit"});
+  await assert.rejects(f.owner.execute(batch(), a), {code:"COMPUTER_USER_EXITED"});
+  assert.equal((await f.owner.execute(batch(), b)).controlSessionId, second.controlSessionId);
+  await f.owner.execute({ action:"control.end", controlSessionId:second.controlSessionId }, b);
+  assert.equal(f.owner.controlStatus(opened.controlSessionId).state, "active");
+  await f.owner.execute({ action:"control.end", controlSessionId:opened.controlSessionId }, browser);
+});
+
+test("Agents share a desktop, release batch input and get fresh frames without separate capture calls", async () => {
+  const f = fixture(), a = agent("a", f), b = agent("b", f);
+  let running = false, frames = 0;
+  f.native.inject = async body => {
+    assert.equal(running, false);
+    running = true;
+    await new Promise(resolve => setImmediate(resolve));
+    running = false;
+    return { state: "injected", releaseState: "released", completedActions: 2,
+      ...(body.captureAfter && { capture: { frameId: ++frames, data: "image" } }) };
+  };
+  const first = batch();
+  const [one, two] = await Promise.all([f.owner.execute(first, a), f.owner.execute(batch(), b)]);
+  assert.notEqual(one.controlSessionId, two.controlSessionId);
+  assert.deepEqual([one.capture.frameId, two.capture.frameId], [1, 2]);
+  assert.equal(f.owner.controlStatus().participantCount, 2);
+  assert.deepEqual(f.native.calls.map(x => x.action).filter(x => x !== "control.presentation.update"), ["control.begin", "input.execute", "input.execute"]);
+  assert.ok(f.native.calls.filter(x => x.action !== "control.presentation.update").every(x => x.body.inputMode === "shared"));
+  assert.equal((await f.owner.execute(first, a)).capture.state, "not-retained");
+  const controlSessionId = one.controlSessionId;
+  await f.owner.execute({ action: "control.end", controlSessionId }, a);
+  await assert.rejects(f.owner.execute({ ...batch(), action: "input.execute", controlSessionId }, a), { code: "COMPUTER_CONTROL_NOT_ACTIVE" });
+  assert.equal(f.owner.controlStatus().participantCount, 1);
+  const next = await f.owner.execute({ ...batch(), captureAfter: false }, b);
+  assert.equal(next.controlSessionId, two.controlSessionId);
+  assert.equal(next.capture, undefined);
+  assert.equal(frames, 2);
+  await f.owner.endTask(b.taskId, b.sourceId);
+  assert.equal(f.owner.controlStatus(controlSessionId).state, "ended");
+});
+
+test("only explicit user exit pauses auto-entry for 30 seconds, manual re-entry is per Agent", async () => {
+  for (const reason of ["user-shortcut", "user-exit", "local-stop"]) {
+    let now = 10;
+    const f = fixture({ now: () => now }), a = agent("a", f), b = agent("b", f);
+    const opened = await f.owner.execute(request("control.begin"), a);
+    assert.equal(opened.capture.frameId, "fixture-frame");
+    f.native.emit("control-ended", { controlSessionId: opened.controlSessionId, reason });
+    const before = f.native.calls.length;
+    for (const action of ["input.perform", "input.execute", "windows.activate", "input.background", "input.gamepad"]) {
+      await assert.rejects(f.owner.execute({ ...batch(), action, controlSessionId: opened.controlSessionId }, a),
+        { code: "COMPUTER_USER_EXITED", message: /用户退出了你的设备操控/, remainingMs: 30000, nextAction: "control.begin" });
+    }
+    assert.equal(f.native.calls.length, before);
+    const manual = await f.owner.execute(request("control.begin"), b);
+    assert.notEqual(manual.controlSessionId, opened.controlSessionId);
+    assert.equal((await f.owner.execute(batch(), b)).controlSessionId, manual.controlSessionId);
+    now += 29999;
+    await assert.rejects(f.owner.execute(batch(), a), { code: "COMPUTER_USER_EXITED", remainingMs: 1 });
+    now++;
+    assert.notEqual((await f.owner.execute(batch(), a)).controlSessionId, manual.controlSessionId);
+    f.native.emit("control-ended", { controlSessionId: manual.controlSessionId, reason: "idle" });
+    assert.notEqual((await f.owner.execute(batch(), b)).controlSessionId, manual.controlSessionId);
+  }
+});
+
+test("user exit invalidates queued input even when a task reopens the desktop", async () => {
+  const f = fixture(), a = agent("a", f);
+  const {controlSessionId} = await f.owner.execute(request("control.begin"), a);
+  let resume;
+  f.owner.inputQueue = new Promise(resolve => { resume = resolve; });
+  const queued = f.owner.execute(batch(), a);
+  await new Promise(resolve => setImmediate(resolve));
+  f.native.emit("control-ended", {controlSessionId, reason:"user-exit"});
+  resume();
+  await assert.rejects(queued, {code:"COMPUTER_USER_EXITED"});
+  assert.equal(f.native.calls.filter(x => x.action === "input.execute").length, 0);
+});
+
+test("an Agent stream does not renew idle, leak to another participant or survive exit", async () => {
+  let stopped;
+  const f = fixture({startMp4: async (_, fps, signal) => { stopped = signal; return {read: async () => Buffer.from("chunk")}; }});
+  const a = agent("a", f), b = agent("b", f);
+  const {controlSessionId} = await f.owner.execute(request("control.begin", { captureAfter: false }), a);
+  await f.owner.execute(batch(), b);
+  f.native.capture = () => ({ width: 320, height: 240, rawBounds: {x:0,y:0,width:320,height:240}, source: {kind:"desktop"} });
+  const streamId = randomUUID();
+  const call = (context, action) => f.owner.capture({action:"screen.capture",controlSessionId,desktopStream:{action,streamId,sequence:0,fps:10}},context);
+  assert.equal((await call(a,"open")).state,"streaming");
+  await assert.rejects(call(b,"read"), {code:"COMPUTER_CONTROL_NOT_ACTIVE"});
+  assert.equal((await call(a,"read")).state,"chunk");
+  assert.equal(f.native.calls.some(x=>x.action==="control.activity"),false);
+  f.native.emit("control-ended", {controlSessionId,reason:"idle"});
+  assert.equal(stopped.aborted,true);
+});
+
+test("Agent exit only closes that Agent's recording and cooldown; explicit begin overrides it", async () => {
+  let now = 0;
+  const recordings = [], released = [];
+  const f = fixture({ now: () => now, startRecording: async () => {
+    const recordingId = randomUUID();
+    recordings.push(recordingId);
+    return { evidence: { recordingId, coverage: "recording" }, release() { released.push(recordingId); } };
+  }});
+  const a = agent("a", f), b = agent("b", f);
+  const first = await f.owner.execute(batch(), a);
+  now = 10000;
+  const other = await f.owner.execute(batch(), b);
+  assert.equal(f.owner.controlStatus(first.controlSessionId).remainingMs, 50000);
+  assert.equal(f.owner.controlStatus(other.controlSessionId).remainingMs, 60000);
+  f.native.emit("control-ended", { controlSessionId: first.controlSessionId, reason: "user-exit" });
+  assert.deepEqual(released, [first.recording.recordingId]);
+  await assert.rejects(f.owner.execute(batch(), a), {code:"COMPUTER_USER_EXITED"});
+  assert.equal((await f.owner.execute(batch(), b)).recording.recordingId, other.recording.recordingId);
+  assert.equal(recordings.length, 2);
+  const opened = await f.owner.execute(request("control.begin"), a);
+  assert.notEqual(opened.controlSessionId, first.controlSessionId);
+  assert.equal((await f.owner.execute(batch(), a)).controlSessionId, opened.controlSessionId);
+  await f.owner.endSource(a.connectionId);
+  assert.equal(f.owner.controlStatus(other.controlSessionId).state,"active");
+  await f.owner.stop();
+  assert.equal(released.length, 3);
+});
+
+test("idle expires each Agent separately without starting user cooldown", async t => {
+  t.mock.timers.enable({apis:["setTimeout"]});
+  let now = 0;
+  const f = fixture({now: () => now}), a = agent("a", f), b = agent("b", f);
+  const first = await f.owner.execute(batch(), a);
+  now += 30000; t.mock.timers.tick(30000);
+  const other = await f.owner.execute(batch(), b);
+  now += 30000; t.mock.timers.tick(30000);
+  assert.equal(f.owner.controlStatus(first.controlSessionId).state, "ended");
+  assert.equal(f.owner.controlStatus(other.controlSessionId).remainingMs, 30000);
+  assert.notEqual((await f.owner.execute(batch(), a)).controlSessionId, first.controlSessionId);
+  await f.owner.stop();
+});

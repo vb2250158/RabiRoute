@@ -194,8 +194,11 @@ test("a burst of operations shares a ready MP4 recording and publishes the origi
     recorder.startForOperation({ action: "input.gamepad" }, "fixture")
   ]);
   assert.equal(starts, 1);
+  await waitFor(() => first.evidence, status => status.coverage !== "startup-pending");
   assert.equal(first.evidence.coverage, "recording");
   assert.equal(second.evidence.recordingId, first.evidence.recordingId);
+  assert.equal(first.current({ action: "input.perform" }), true);
+  assert.equal(first.current({ action: "input.background", windowId: "other", pid: 2 }), false);
   first.release();
   second.release();
   const replay = await waitFor(() => recorder.execute({ action: "recording.status", recordingId: first.evidence.recordingId }),
@@ -227,9 +230,7 @@ test("recording failure preserves the input result and operation data across res
   assert.deepEqual(receipt.recording, result.recording);
 });
 
-test("records and replays input on an owned Windows test window", {
-  skip: process.platform !== "win32" || !process.env.RABI_TEST_SCREEN_RECORDING, timeout: 30000
-}, async t => {
+async function recordingWindow(t) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "rabi-window-video-test-"));
   const ps = [
     "Add-Type -AssemblyName System.Windows.Forms,System.Drawing",
@@ -253,6 +254,45 @@ test("records and replays input on an owned Windows test window", {
   const match = await waitFor(() => output.match(/READY:([0-9a-f]+)/), Boolean);
   const window = { windowId: match[1], pid: helper.pid };
   service = new ComputerService({ uploadHistoryRoot: path.join(root, "uploads") });
+  return { service, window };
+}
+
+test("two Agents share a Windows recording with independent controls and post-action frames", {
+  skip: process.platform !== "win32" || !process.env.RABI_TEST_SCREEN_RECORDING, timeout: 60000
+}, async t => {
+  const { service, window } = await recordingWindow(t);
+  const owner = id => ({ taskId: id, sourceId: "fixture-" + id, sourceLabel: "Test Agent " + id, agentType: "codex" });
+  const a = owner("A"), b = owner("B");
+  const perform = who => service.execute({ ...window, action: "input.background", requestId: randomUUID(),
+    actions: [{ type: "text", text: "fixture " + who.taskId }] }, who);
+  const first = await perform(a);
+  const second = await perform(b);
+  const third = await perform(a);
+  assert.ok(first.controlSessionId);
+  assert.notEqual(first.controlSessionId, second.controlSessionId);
+  assert.equal(third.controlSessionId, first.controlSessionId);
+  await service.execute({ action: "control.end", controlSessionId: first.controlSessionId });
+  await assert.rejects(perform(a), { code: "COMPUTER_USER_EXITED" });
+  const fourth = await perform(b);
+  assert.equal(fourth.controlSessionId, second.controlSessionId);
+  const { recordingId } = first.recording;
+  assert.ok(recordingId);
+  for (const result of [first, second, third, fourth]) {
+    assert.equal(result.state, "posted", result.reason);
+    assert.ok(result.capture?.data, result.capture?.reason);
+    assert.equal(result.recording.recordingId, recordingId);
+  }
+  await service.execute({ action: "control.end", controlSessionId: second.controlSessionId }, b);
+  const replay = await waitFor(() => service.execute({ action: "recording.status", recordingId }),
+    result => ["completed", "failed"].includes(result.state));
+  assert.equal(replay.state, "completed", replay.error);
+  assert.ok((await fs.stat(replay.files[0].path)).size > 0);
+});
+
+test("records and replays input on an owned Windows test window", {
+  skip: process.platform !== "win32" || !process.env.RABI_TEST_SCREEN_RECORDING, timeout: 30000
+}, async t => {
+  const { service, window } = await recordingWindow(t);
   const frame = await service.execute({ ...window, action: "screen.capture.background" });
   const recordingId = randomUUID();
   await service.execute({ action: "recording.start", recordingId, endAt: Date.now() + 4000, windows: [window] });

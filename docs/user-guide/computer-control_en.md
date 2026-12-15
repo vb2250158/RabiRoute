@@ -73,11 +73,11 @@ Use the window handle and PID returned by `windows.list`. Background input takes
 Foreground input arbitrates mouse and keyboard separately. People and Agents can use different channels, with physical input taking priority during a conflict on the same channel. The application still decides which player receives its desktop input. The controller requires ViGEmBus on the Windows target. Assign it to the appropriate player in the game. It returns to neutral after each batch and can be disconnected explicitly.
 
 1. Select a computer and read its windows or capture a frame.
-2. Call `control.begin` from the Agent.
-3. Submit an ordered batch of pointer movement, clicks, scrolling, dragging, Unicode text or shortcuts. Frame coordinates retain their source frame, instance, window and pixel extent. Observe again after a layout change.
-4. End control from the UI or the target's configured shortcut. The default is **Ctrl+Alt+Esc**; bare Esc remains an ordinary application key. Idle control ends after 120 seconds by default, with a countdown during the last 10 seconds. Both are configurable.
+2. Submit a batch with `input.perform` to enter or reuse control automatically. For an initial frame, call `control.begin` explicitly. Use the returned `source` for the next batch. Each Agent gets a separate prompt, history group and idle timer on the target computer. Overlapping desktop operations can share a recording with separate time ranges.
+3. Perform known actions together. Check the returned frame before deciding the next step.
+4. Control exits after 60 idle seconds by default. Adjust this in Device control settings. Dismissing one Agent pauses only its automatic entry for 30 seconds. It receives `COMPUTER_USER_EXITED` and can explicitly call `control.begin`. A new session starts a new group. The default exit shortcut is **Ctrl+Alt+Esc**.
 
-Observation, injected input and application results are reported separately. `captureAfter` defaults to false. A failed post-input capture does not rewrite already injected input as unexecuted. Cancellation preserves the executed prefix and never replays the batch. Closing a preview does not end an Agent's background work.
+Agent actions return the resulting frame by default when observation is available. Set `captureAfter: false` to skip the frame. A missing frame does not undo completed input. Check the original receipt before retrying.
 
 ## Export a window recording as a demo
 

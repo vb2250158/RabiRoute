@@ -7,6 +7,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 # Version update
 
 
+## 0.15.239 - 2026-12-15
+
+- Computer control now groups prompts, actions and recording references by Agent session. Each batch returns a frame by default. Each Agent exits after 60 idle seconds. Dismissing one Agent pauses its automatic entry for 30 seconds.
+
 ## 0.15.238 - 2026-12-14
 
 - MiniMax Code lists conversations from the local index when available. Activity changes update the overlay without waiting for the CLI to start. (io.rabiroute.agent.minimax-code 0.1.12, io.rabiroute.manager.agent-thread-control 0.1.26)

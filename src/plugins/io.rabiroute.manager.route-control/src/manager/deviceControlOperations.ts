@@ -188,7 +188,7 @@ export function createDeviceControlOperations(computer: DeviceComputerPort, owne
     }).map(branch => (branch.properties.action as { const?: string }).const === "input.gamepad"
       ? { ...branch, properties: { ...branch.properties, controlSessionId: identity } } : branch) : [];
   const requests = {
-    description: "Select a target from manager.device-control.targets.list. Agent calls to a computer require body.intent on every request. Retain the original request ID for input status.",
+    description: "Select a target from manager.device-control.targets.list. Agent computer calls require body.intent. Use control.begin for a first frame, or input.perform to join directly. Each computer batch returns capture by default. Reuse its source. User exit blocks auto-entry for 30 seconds, not manual control.begin. Retain the original request ID for input status.",
     anyOf: [...targetBranches(computer.operation, computerTarget), ...targetBranches(phoneLocation, phoneTarget, "targetGuid"), ...phoneScreenBranches,
       ...(computer.androidDisplays ? [...androidDisplayBranches, ...displayGamepadBranches] : [])]
   };
@@ -322,7 +322,7 @@ export function createDeviceControlOperations(computer: DeviceComputerPort, owne
           ...Object.fromEntries(Object.entries(adbActions).map(([name, value]) => [name, value.mode])) } : {})
       } } },
     },
-    discovery: { title: "设备控制", summary: "从设备目录选择 target 后用同一入口查看屏幕、执行输入、打开应用或读取手机定位。screen.wait 与 input.perform 的 captureAfter 可传 condition=matches-reference，只有 matched 表示画面命中已捕获的预期状态。Android 独立屏通过 display.open 返回原目标，用该目标操作并以 display.close 关闭。目标公布 control.begin 时，连续操作沿同一目标和调用身份使用 controlSessionId，完成后 control.end。无独占会话时短操作可单次提交。目标公布 input.gamepad 时可传同一手柄帧合同。保留 appId 和原 requestId，可用 input.status 查询触屏、启动或独立屏手柄回执。已启用 ADB 调试的 Android 桥接目标可查询应用、启动应用、读应用日志，并按原 requestId 上传、安装 APK 和查回执。",
+    discovery: { title: "设备控制", summary: "从设备目录选择 target。电脑用 input.perform 自动进入共享操控，连续动作合批，默认读取返回的 capture，无需另调截图。control.begin 手动进入并取得首帧。手机可查看屏幕、执行输入、打开应用或读取定位。screen.wait 与 input.perform 的 captureAfter 可传 condition=matches-reference，只有 matched 表示画面命中已捕获的预期状态。Android 独立屏通过 display.open 返回原目标，用该目标操作并以 display.close 关闭。Android 独立屏公布 control.begin 时，连续操作沿同一目标和调用身份使用 controlSessionId，完成后 control.end。无独占会话时短操作可单次提交。目标公布 input.gamepad 时可传同一手柄帧合同。保留 appId 和原 requestId，可用 input.status 查询触屏、启动或独立屏手柄回执。已启用 ADB 调试的 Android 桥接目标可查询应用、启动应用、读应用日志，并按原 requestId 上传、安装 APK 和查回执。",
       category, keywords: ["设备控制", "操作设备", "手机控制", "电脑控制", "触屏", "点按", "滑动", "应用目录", "打开手机应用", "跨机", "手柄", "虚拟屏", "gamepad", "phone location", "device control", "ADB", "APK", "安装应用", "调试日志"],
       inputSources: [{ field: "body.target", operationId: targetDirectoryId, resultPath: "/data/targets", valuePath: "/target" }],
       relatedOperations: [targetDirectoryId, desktop.operationId, phoneLocation.contract.operationId] },

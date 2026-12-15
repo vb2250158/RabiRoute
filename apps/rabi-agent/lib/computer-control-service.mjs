@@ -23,6 +23,8 @@ const desktopMediaActivityIntervalMs = 1000;
 const recovery = action => /\.(?:status|end|cancel|clear|stop|close)$/.test(action);
 const batchInputMode = input => input.inputMode ?? (input.action === "input.perform" ? "shared" : undefined);
 const detachedActions = new Set(["input.background", "input.gamepad", "windows.activate"]);
+const agentControl = context => Boolean(context.taskId && context.sourceId && !context.sourceId.startsWith("webgui:"));
+const userExitReasons = new Set(["user-exit", "user-shortcut", "local-stop"]);
 const recordedActions = new Set([...detachedActions, "input.perform", "input.execute"]);
 
 function resolveAnnotationShapes(shapes, defaults) {
@@ -71,6 +73,7 @@ function verifyAnnotationPresentation(receipt) {
 export class ComputerControlService {
   constructor({ native, onChange = () => {}, receiptRoot, instanceId, startRecording, startVideo = startDesktopVideo, startMp4 = startDesktopMp4, now = () => performance.now() } = {}) {
     Object.assign(this, { native, onChange, receiptRoot, instanceId, startRecording, startVideo, startMp4, now });
+    this.exits = new Map();
     this.session = null; this.endedSessions = new Map(); this.receipts = new Map(); this.layers = new Map(); this.trackers = new Map();
     this.activeLayers = new Map(); this.activeTrackers = new Map(); this.notified = new WeakMap();
     this.inputQueue = Promise.resolve(); this.inflight = new Map(); this.agentPresentations = new Map(); this.stopped = false;
@@ -118,7 +121,9 @@ export class ComputerControlService {
       this.closeDesktopVideo();
       this.desktopLayoutChange = undefined;
       if (this.activity) { this.activity = { ...this.activity, phase: "failed", returnState: undefined, observerLabel: undefined, activities: undefined, windowPointers: undefined }; this.notifyItem(this, [this.activity]); }
-      if (this.session?.state === "active") { this.session.state = "uncertain"; this.session.reason = "native-helper-closed"; }
+      if (this.session?.state === "active") {
+        for (const [key, member] of this.session.participants ?? []) this.dropMember(this.session, key, member, "native-helper-closed");
+        this.session.state = "uncertain"; this.session.reason = "native-helper-closed"; }
       for (const requestId of this.inflight.keys()) { const item = this.receipts.get(requestId); if (item && ["running", "submitted"].includes(item.state)) { item.state = "uncertain"; item.uncertain = true; void this.save(item).catch(() => {}); this.notifyItem(item, [item.state, Boolean(item.cancelled)]); } }
       this.notifyControl();
     });
@@ -174,6 +179,12 @@ export class ComputerControlService {
     const { label, agentIcon } = value;
     entry.value = { label, agentIcon };
     const current = this.session;
+    for (const member of current?.participants?.values() ?? []) {
+      if (member.presentation.presentationId !== id) continue;
+      Object.assign(member.presentation, entry.value);
+      member.source.label = label;
+      this.publishParticipants();
+    }
     if (current?.agentPresentationId === id && current.state === "active") {
       current.source.label = label;
       this.notifyControl();
@@ -224,6 +235,7 @@ export class ComputerControlService {
     const current = this.inflight.get(input.requestId);
     if (current) return current.signature === signature ? current.promise : Promise.reject(fault("COMPUTER_REQUEST_CONFLICT", "The original requestId belongs to different content or source."));
     const claim = { signature, action: input.action, sourceId: this.source(context).id, taskId: context.taskId, connectionId: context.connectionId, cancelled: false };
+    context.claim = claim;
     const promise = Promise.resolve().then(() => this.runOnce(input, context, run, claim)); claim.promise = promise;
     this.inflight.set(input.requestId, claim);
     void promise.then(() => this.inflight.delete(input.requestId), () => this.inflight.delete(input.requestId));
@@ -275,22 +287,143 @@ export class ComputerControlService {
     })();
     return entry.promise;
   }
-  controlStatus(id) {
+  controlStatus(id, context) {
+    const group = this.session;
+    const member = id ? this.memberById(id) : group?.participants?.get(this.gamepadOwner(context ?? {}));
+    if (member) {
+      const { controlSessionId, requestId, source, createdAt, lastActivityAt } = member;
+      return { controlSessionId, requestId, source: clone(source), createdAt, lastActivityAt, state: "active",
+        participantCount: group.participants.size, remainingMs: this.remaining(member), presentation: group.presentation };
+    }
+    if (!id && agentControl(context ?? {}) && group?.participants) return {state:"absent"};
     const session = this.session && (!id || this.session.controlSessionId === id) ? this.session : this.endedSessions.get(id);
     const activity = this.activity && (!id || this.activity.controlSessionId === id) ? { activity: clone(this.activity) } : {};
     if (!session) return { state: "absent", ...(id ? { controlSessionId: id } : {}), ...activity };
-    const { lastActivityMono, context, settingsSnapshot, agentPresentationId, browserLease, ...value } = session;
+    const { lastActivityMono, context: _context, settingsSnapshot, agentPresentationId, browserLease, participants, ...value } = session;
     const settings = settingsSnapshot;
     const video = this.desktopVideo;
     const desktopVideoInputEpoch = video?.owner === session && video.ready && video.inputSource ? video.layoutEpoch : undefined;
-    return { ...clone(value), ...activity, ...(desktopVideoInputEpoch === undefined ? {} : { desktopVideoInputEpoch }),
+    return { ...clone(value), ...(participants ? { participantCount: participants.size } : {}), ...activity, ...(desktopVideoInputEpoch === undefined ? {} : { desktopVideoInputEpoch }),
       remainingMs: session.state !== "active" || !settings || !settings.control.idleExitEnabled ? null : Math.max(0, settings.control.idleTimeoutSeconds * 1000 - (this.now() - lastActivityMono)) };
   }
   ownedSession(id, context) {
     const item = this.session;
-    if (!item || item.controlSessionId !== id || item.state !== "active") throw fault("COMPUTER_CONTROL_NOT_ACTIVE", "Enter control before submitting native input.");
+    if (!item || item.state !== "active" || (item.controlSessionId !== id && !this.memberById(id))) throw fault("COMPUTER_CONTROL_NOT_ACTIVE", "Enter control before submitting native input.");
+    if (item.participants && !context.sourceId?.startsWith("webgui:")) {
+      const member = item.participants.get(this.gamepadOwner(context));
+      if (!agentControl(context) || !member || (id !== item.controlSessionId && id !== member.controlSessionId)) throw fault("COMPUTER_CONTROL_NOT_ACTIVE", "Join this computer with control.begin first.");
+      return item;
+    }
     if (item.source.id !== this.source(context).id || item.source.connectionId && context.connectionId && item.source.connectionId !== context.connectionId) throw fault("COMPUTER_CONTROL_BUSY", "Another source currently controls this target.", { current: this.controlStatus() });
     return item;
+  }
+  // One physical keyboard, independent Agent leases. The native ID never authorizes an Agent request.
+  memberById(id) {
+    for (const member of this.session?.participants?.values() ?? []) if (member.controlSessionId === id) return member;
+  }
+  remaining(member) {
+    const settings = this.session.settingsSnapshot.control;
+    return settings.idleExitEnabled ? Math.max(0, settings.idleTimeoutSeconds * 1000 - (this.now() - member.lastActivityMono)) : null;
+  }
+  scheduleIdle(member) {
+    clearTimeout(member.timer);
+    const ms = this.remaining(member);
+    if (ms === null) return;
+    member.timer = setTimeout(() => {
+      if (this.memberById(member.controlSessionId) !== member) return;
+      if (this.remaining(member) > 0) return this.scheduleIdle(member);
+      this.leaveAgents(source => source === member.source, "idle").catch(error => this.native.emit?.("diagnostic", error));
+    }, Math.max(1, Math.min(ms, 2147483647)));
+    member.timer.unref?.();
+  }
+  publishParticipants() {
+    const item = this.session;
+    if (!item?.participants || item.state !== "active") return;
+    const participants = Array.from(item.participants.values(), member => ({
+      controlSessionId: member.controlSessionId, source: member.presentation, remainingMs: this.remaining(member)
+    }));
+    void this.native.request("control.presentation.update", { controlSessionId: item.controlSessionId, participants })
+      .catch(error => this.native.emit?.("diagnostic", error));
+    this.notifyItem(item, [item.controlSessionId, ...participants.map(row => row.controlSessionId)]);
+  }
+  rememberExit(source) {
+    const exit = { until: this.now() + 30000 };
+    this.exits.set(source.id, exit);
+    for (const claim of this.inflight.values()) if (claim.sourceId === source.id) claim.userExited = true;
+    setTimeout(() => { if (this.exits.get(source.id) === exit) this.exits.delete(source.id); }, 30000).unref?.();
+  }
+  checkAutoEnter(context) {
+    const remainingMs = Math.ceil((this.exits.get(context.sourceId)?.until ?? 0) - this.now());
+    if (context.claim?.userExited || remainingMs > 0) {
+      const wait = remainingMs > 0 ? "，" + Math.ceil(remainingMs / 1000) + " 秒后可自动进入" : "，此前的操作已取消";
+      throw fault("COMPUTER_USER_EXITED", "用户退出了你的设备操控" + wait + "。可调用 control.begin 手动进入。", {
+        remainingMs: Math.max(0, remainingMs), nextAction: "control.begin", mutationOutcome: "not_started"
+      });
+    }
+  }
+  async joinAgent(input, context, entry) {
+    const manual = input.action === "control.begin";
+    if (!manual || context.claim?.userExited) this.checkAutoEnter(context);
+    this.check("control.begin", context);
+    let item = this.session;
+    if (!item || item.state === "ended") {
+      const opened = await this.beginControl(input, context, entry);
+      if (opened.state !== "active") throw fault("COMPUTER_CONTROL_NOT_ACTIVE", "Control ended before admission.");
+      item = this.session;
+    }
+    if (item?.webLiveInput) {
+      if (!item.presentation?.sharedWebInput || input.inputMode === "exclusive")
+        throw fault("COMPUTER_CONTROL_BUSY", "This target already has a control source.");
+      item.participants ??= new Map();
+    }
+    if (!item?.participants || item.state !== "active") throw fault("COMPUTER_CONTROL_BUSY", "This target already has a control source.");
+    if (entry.cancelled || context.claim?.cancelled) throw fault("COMPUTER_SOURCE_CLOSED", "Control was cancelled.");
+    const key = this.gamepadOwner(context);
+    let member = item.participants.get(key);
+    if (!member) {
+      member = { controlSessionId: randomUUID(), source: this.source(context), presentation: this.presentationSource(context),
+        requestId: input.requestId, createdAt: new Date().toISOString() };
+      item.participants.set(key, member);
+    }
+    if (manual) {
+      this.exits.delete(context.sourceId);
+      this.touch(item);
+      if (item.requestId !== input.requestId) {
+        void this.native.request("control.activity", { controlSessionId: item.controlSessionId })
+          .catch(error => this.native.emit?.("diagnostic", error));
+      }
+    }
+    this.touch(member);
+    this.scheduleIdle(member);
+    entry.controlSessionId = member.controlSessionId;
+    this.publishParticipants();
+    return item;
+  }
+  dropMember(item, key, member, reason) {
+    clearTimeout(member.timer);
+    member.recording?.release();
+    item.participants.delete(key);
+    if (userExitReasons.has(reason)) this.rememberExit(member.source);
+    if (this.desktopVideo?.participant === key) this.closeDesktopVideo();
+    this.endedSessions.set(member.controlSessionId, { state: "ended", controlSessionId: member.controlSessionId, source: member.source, reason });
+    for (const [requestId, claim] of this.inflight) {
+      if (claim.sourceId !== member.source.id || claim.action === "control.begin") continue;
+      const entry = this.receipts.get(requestId);
+      if (!entry || entry.controlSessionId !== member.controlSessionId || !["submitted", "running"].includes(entry.state)) continue;
+      entry.cancelled = true;
+      if (entry.state === "running") void this.native.request(detachedActions.has(entry.action) ? "input.detached.cancel" : "input.cancel",
+        { requestId, controlSessionId: item.controlSessionId }).catch(error => this.native.emit?.("diagnostic", error));
+    }
+  }
+  async leaveAgents(matches, reason) {
+    const item = this.session;
+    if (!item?.participants || item.state !== "active") return;
+    for (const [key, member] of item.participants) if (matches(member.source)) this.dropMember(item, key, member, reason);
+    if (!item.webLiveInput) {
+      if (!item.participants.size) return this.end(item.controlSessionId, reason);
+      item.source = item.participants.values().next().value.source;
+    }
+    this.publishParticipants();
   }
   touch(item) { item.lastActivityMono = this.now(); item.lastActivityAt = new Date().toISOString(); }
   renewWebDesktop(item) {
@@ -306,10 +439,16 @@ export class ComputerControlService {
     item.browserLease.unref?.();
   }
   nativeEnded(event) {
+    const member = this.memberById(event.controlSessionId);
+    if (member) {
+      void this.leaveAgents(source => source === member.source, event.reason ?? "user-exit").catch(error => this.native.emit?.("diagnostic", error));
+      return;
+    }
     if (this.session?.controlSessionId !== event.controlSessionId || this.session.state === "ended") return;
     this.closeDesktopVideo();
     clearTimeout(this.session.browserLease);
     this.session.state = "ended"; this.session.reason = event.reason ?? "user-exit";
+    for (const [key, member] of this.session.participants ?? []) this.dropMember(this.session, key, member, this.session.reason);
     this.cancelControlInputs(event.controlSessionId);
     this.endedSessions.set(event.controlSessionId, { ...this.session }); this.notifyControl();
   }
@@ -339,10 +478,11 @@ export class ComputerControlService {
     const id = randomUUID(), settings = this.settings(context, "control.begin"); entry.controlSessionId = id;
     const source = this.presentationSource(context);
     const item = { controlSessionId: id, requestId: input.requestId, source: { ...this.source(context), ...(source.label ? { label: source.label } : {}) }, agentPresentationId: context.agentPresentationId, state: "starting", createdAt: new Date().toISOString(), lastActivityAt: new Date().toISOString(), lastActivityMono: this.now(), context, settingsSnapshot: settings };
+    if (agentControl(context)) item.participants = new Map();
     this.session = item;
     const webDesktop = context.sourceId?.startsWith("webgui:");
     try { item.presentation = await this.native.request("control.begin", { requestId: input.requestId, controlSessionId: id, source, settings, owner: this.gamepadOwner(context),
-      ...(webDesktop ? { webDesktop: true } : input.action === "input.perform" ? { inputMode: batchInputMode(input) } : {}) }, { beforeSend: () => { if (this.session !== item || item.state !== "starting" || entry.cancelled) throw fault("COMPUTER_SOURCE_CLOSED", "The original control intent ended before native admission."); this.check("control.begin", context); } }); }
+      ...(webDesktop ? { webDesktop: true } : item.participants ? { inputMode: "shared" } : input.action === "input.perform" ? { inputMode: batchInputMode(input) } : {}) }, { beforeSend: () => { if (this.session !== item || item.state !== "starting" || entry.cancelled) throw fault("COMPUTER_SOURCE_CLOSED", "The original control intent ended before native admission."); this.check("control.begin", context); } }); }
     catch (error) { item.state = error.uncertain ? "uncertain" : "ended"; if (item.state === "ended") this.endedSessions.set(id, { ...item }); throw error; }
     if (item.state === "ended" || entry.cancelled || this.session !== item) return this.controlStatus(id);
     if (item.presentation?.state === "ended") this.nativeEnded({ controlSessionId: id, reason: item.presentation.reason });
@@ -368,7 +508,7 @@ export class ComputerControlService {
         if (this.session !== session || session.state !== "active") {
           throw fault("COMPUTER_CONTROL_NOT_ACTIVE", "The shared desktop closed before this batch could run.");
         }
-      } else this.ownedSession(session.controlSessionId, context);
+      } else this.ownedSession(entry.controlSessionId, context);
     };
     verify();
     let captureIssue;
@@ -376,7 +516,7 @@ export class ComputerControlService {
       try { this.check("screen.capture", context); }
       catch (error) { captureIssue = { state: "unavailable", reason: error.message }; }
     }
-    const inputMode = batchInputMode(input);
+    const inputMode = session.participants && agentControl(context) ? "shared" : batchInputMode(input);
     const webLiveInput = session.webLiveInput === true && input.webLiveInput === true;
     const useFrameScope = isComputerSourceReference(input.source) && input.captureSpec === undefined
       && Object.keys(computerCaptureFields).every(field => input[field] === undefined);
@@ -393,13 +533,24 @@ export class ComputerControlService {
       verify();
       if (entry.cancelled) throw fault("COMPUTER_SOURCE_CLOSED", "The original input intent ended before native admission.");
     } });
+    if (session.participants && agentControl(context) && input.captureAfter === true && !result.capture && !captureIssue && ["completed", "injected"].includes(result.state)) {
+      captureIssue = { state: "unavailable", reason: "No frame returned by the executor." };
+    }
     if (captureIssue) result.capture = captureIssue;
     entry.results = result.results ?? [];
     entry.completedActions = result.completedActions ?? entry.results.filter(item => item.state === "injected").length;
     entry.releaseState = result.releaseState;
     entry.returnState = result.returnState;
     if (result.state === "cancelled" || result.state === "yielded") entry.cancelled = true;
-    if (entry.completedActions && !sharedWithBrowser) this.touch(session);
+    if (entry.completedActions && !sharedWithBrowser) {
+      this.touch(session);
+      const member = this.memberById(entry.controlSessionId);
+      if (member) { this.touch(member); this.scheduleIdle(member); this.publishParticipants(); }
+    }
+    if (session.participants && agentControl(context)) {
+      result.controlSessionId = entry.controlSessionId;
+      if (result.returnState) result.returnState.controlSessionId = entry.controlSessionId;
+    }
     return { ...this.viewReceipt(entry), ...result, state: entry.cancelled ? "cancelled" : result.state };
   }
   async performInput(input, context, entry) {
@@ -408,21 +559,24 @@ export class ComputerControlService {
     context.signal?.addEventListener("abort", cancel, { once: true });
     try {
       const browser = this.session;
+      if (agentControl(context)) this.checkAutoEnter(context);
       if (browser?.state === "active" && browser.source.id.startsWith("webgui:") && batchInputMode(input) === "shared"
         && (!browser.webLiveInput || browser.presentation?.sharedWebInput === true)) {
         entry.sharedControlSessionId = browser.controlSessionId;
         result = await this.injectInput(input, context, entry, browser, true);
       } else {
-        const opened = await this.beginControl(input, context, entry);
+        const opened = agentControl(context) ? this.ownedSession(entry.controlSessionId, context) : await this.beginControl(input, context, entry);
         result = opened.state !== "active" || entry.cancelled
           ? { ...this.viewReceipt(entry), state: "cancelled", reason: opened.reason }
           : await this.injectInput(input, context, entry, this.ownedSession(opened.controlSessionId, context));
       }
-      // Ending this short control lease must not cancel input already settled by the native owner.
+      // Settle the batch before releasing transient non-Agent input.
       entry.state = result.state ?? "completed";
     } finally {
       context.signal?.removeEventListener("abort", cancel);
-      if (entry.controlSessionId) {
+      if (entry.controlSessionId && agentControl(context)) {
+        cleanup = { state: this.controlStatus(entry.controlSessionId).state };
+      } else if (entry.controlSessionId) {
         try {
           const status = this.controlStatus(entry.controlSessionId);
           const ended = status.state === "ended" ? status : await this.end(entry.controlSessionId, "input-performed");
@@ -464,8 +618,15 @@ export class ComputerControlService {
     });
     if (desktopStream) {
       if (process.platform === "darwin") throw fault("COMPUTER_DESKTOP_STREAM_UNAVAILABLE", "Use JPEG frames for this Mac desktop.");
-      if (!ownsVideo() || !["virtual", "display"].includes(normalized.scope)) {
-        throw fault("COMPUTER_DESKTOP_STREAM_OWNER_REQUIRED", "The active WebGUI desktop control session is required.");
+      const agentViewer = agentControl(context) && this.session?.participants?.has(this.gamepadOwner(context));
+      if ((!ownsVideo() && !agentViewer) || !["virtual", "display"].includes(normalized.scope)) {
+        throw fault("COMPUTER_DESKTOP_STREAM_OWNER_REQUIRED", "Join the active desktop control session before starting video.");
+      }
+      if (agentViewer) {
+        if (!this.memberById(input.controlSessionId)) throw fault("COMPUTER_CONTROL_NOT_ACTIVE", "Use your controlSessionId.");
+        this.ownedSession(input.controlSessionId, context);
+        this.check("input.execute", context);
+        if (video && video.participant !== this.gamepadOwner(context)) throw fault("COMPUTER_CONTROL_BUSY", "Another participant is already streaming this desktop.");
       }
       return this.desktopStreamCommand(desktopStream, input.controlSessionId, normalized, readCapture, context);
     }
@@ -557,7 +718,7 @@ export class ComputerControlService {
     if (action === "open" && !matches) {
       this.closeDesktopVideo();
       const owner = this.ownedSession(controlSessionId, context);
-      const video = { abort: new AbortController(), owner, ready: false, stream: { id: streamId, controlSessionId, sequence: 0 } };
+      const video = { abort: new AbortController(), owner, participant: agentControl(context) ? this.gamepadOwner(context) : undefined, ready: false, stream: { id: streamId, controlSessionId, sequence: 0 } };
       this.desktopVideo = video;
       this.renewDesktopVideo();
       video.stream.open = (async () => {
@@ -572,7 +733,7 @@ export class ComputerControlService {
           const single = displays.displays?.length === 1 && displays.displays[0].nativeBounds;
           const singleDisplay = !!single && ["x", "y", "width", "height"].every(field => single[field] === rawBounds[field]);
           video.stream.reader = await this.startMp4({ bounds: rawBounds, width, height, singleDisplay }, command.fps, video.abort.signal);
-          const inputSource = await this.bindDesktopMediaSource(video, capture, context);
+          const inputSource = video.participant ? undefined : await this.bindDesktopMediaSource(video, capture, context);
           context.guard?.(); this.ownedSession(controlSessionId, context); video.abort.signal.throwIfAborted();
           video.key = desktopVideoGeometry(spec, capture);
           video.ready = true;
@@ -652,7 +813,7 @@ export class ComputerControlService {
   }
   desktopLayoutChanged(event) {
     const owner = this.session, epoch = event?.desktopLayoutEpoch;
-    if (!owner?.webLiveInput || owner.state !== "active" || event?.controlSessionId !== owner.controlSessionId ||
+    if (!(owner?.webLiveInput || this.desktopVideo?.participant && owner) || owner.state !== "active" || event?.controlSessionId !== owner.controlSessionId ||
         !Number.isSafeInteger(epoch) || epoch < 0) return;
     const change = this.desktopLayoutChange;
     if (change?.owner === owner && change.epoch >= epoch) return;
@@ -681,6 +842,7 @@ export class ComputerControlService {
     catch { close(); return; }
     video.lastMediaActivityAt = now;
     this.renewDesktopVideo();
+    if (video.participant) return; // Passive viewing never extends an Agent control session.
     this.renewWebDesktop(owner);
     // Compatibility snapshots already touch the same native lease. Renew it
     // here only when a stream has no recent capture or input activity.
@@ -768,8 +930,22 @@ export class ComputerControlService {
     return result;
   }
   async withOperationRecording(input, context, entry, run) {
+    if (agentControl(context)) {
+      if (input.action === "input.execute") {
+        if (!this.memberById(input.controlSessionId)) throw fault("COMPUTER_CONTROL_NOT_ACTIVE", "Use the current Agent control session.");
+        this.ownedSession(input.controlSessionId, context);
+      }
+      await this.joinAgent(input, context, entry);
+    }
     if (!this.startRecording) return run();
-    const capture = await this.startRecording(input, this.source(context).label).catch(() => undefined);
+    const member = this.memberById(entry.controlSessionId);
+    if (member?.recording?.current && !member.recording.current(input)) {
+      member.recording.release();
+      member.recording = undefined;
+    }
+    const capture = (input.recordingGroupId ? undefined : member?.recording) ?? await this.startRecording(input, this.source(context).label).catch(() => undefined);
+    if (member && this.memberById(entry.controlSessionId) === member && !input.recordingGroupId && capture?.evidence?.coverage !== "unavailable")
+      member.recording = capture;
     entry.recording = { ...(capture?.evidence ?? { coverage: "unavailable" }), operationStartedAt: Date.now() };
     try {
       this.check(input.action, context);
@@ -779,7 +955,7 @@ export class ComputerControlService {
       return { ...result, recording: entry.recording };
     } finally {
       entry.recording.operationEndedAt ??= Date.now();
-      capture?.release();
+      if (!member || member.recording !== capture) capture?.release();
     }
   }
   async closeOwnedGamepad(context) {
@@ -826,6 +1002,9 @@ export class ComputerControlService {
   }
   async execute(input, context = {}) {
     context = {...context};
+
+    if (agentControl(context) && ["control.begin", "input.perform", "input.execute"].includes(input.action) && input.captureAfter === undefined)
+      input = { ...input, captureAfter: true };
     context.operationInput=input;
 
     const acceptedIntent = computerActionDefinition(input.action)?.receipt === true;
@@ -841,12 +1020,22 @@ export class ComputerControlService {
     if (!context.desktopInputPeer && ["screen.capture", "control.status", "input.execute"].includes(input.action) && context.sourceId?.startsWith("webgui:")
       && this.session?.state === "active" && this.session.source.id === context.sourceId) this.renewWebDesktop(this.session);
     if (input.action === "displays.list") return this.native.request("displays.list", { instanceId: this.target(context) });
-    if (input.action === "control.status") return this.controlStatus(input.controlSessionId);
+    if (input.action === "control.status") return this.controlStatus(input.controlSessionId, context);
     if (input.action === "control.end") {
-      const id = input.controlSessionId ?? this.session?.controlSessionId;
+      const id = input.controlSessionId ?? (agentControl(context)
+        ? this.session?.participants?.get(this.gamepadOwner(context))?.controlSessionId
+        : this.session?.controlSessionId);
+      if (!id) return { state: "absent" };
       if (context.sourceId?.startsWith("webgui:") && this.session?.controlSessionId === id && this.session?.source.id !== context.sourceId) {
         throw fault("COMPUTER_SOURCE_MISMATCH", "This browser did not open the selected control session.");
       }
+      const member = this.memberById(id);
+      if (member) {
+        if (agentControl(context)) this.ownedSession(id, context);
+        await this.leaveAgents(source => source === member.source, agentControl(context) ? "requested" : "user-exit");
+        return this.controlStatus(id);
+      }
+      if (this.session?.participants && agentControl(context)) return this.controlStatus(id);
       return this.end(id, "requested");
     }
     if (input.action === "input.status") return this.viewReceipt(await this.receipt(input.requestId));
@@ -863,7 +1052,7 @@ export class ComputerControlService {
       const controlSessionId = entry.controlSessionId ?? entry.sharedControlSessionId;
       if (entry.action === "input.perform" && !controlSessionId) return this.viewReceipt(entry);
       if (controlSessionId && this.endedSessions.has(controlSessionId)) { await this.save(entry); return this.viewReceipt(entry); }
-      await this.native.request("input.cancel", { requestId: input.requestId, controlSessionId });
+      await this.native.request("input.cancel", { requestId: input.requestId, controlSessionId: this.memberById(controlSessionId) ? this.session.controlSessionId : controlSessionId });
       return this.viewReceipt(entry);
     }
     if (input.action === "annotation.status") {
@@ -905,11 +1094,37 @@ export class ComputerControlService {
     this.trackAgentPresentation(context);
     return this.once(input, context, async entry => {
       if (detachedActions.has(input.action)) {
-        return this.withOperationRecording(input, context, entry, () => this.detachedInput(input, context, entry));
+        const run = async () => {
+          if (!agentControl(context)) return this.detachedInput(input, context, entry);
+          this.checkAutoEnter(context);
+          const item = this.session?.webLiveInput ? this.session : this.ownedSession(entry.controlSessionId, context);
+          const result = await this.detachedInput(input, context, entry);
+          if (item !== this.session || item.state !== "active" || entry.cancelled || !["completed", "injected", "activated", "posted", "sent", "foreground"].includes(result.state))
+            return { ...result, controlSessionId: entry.controlSessionId };
+          this.touch(item);
+          await this.native.request("control.activity", { controlSessionId: item.controlSessionId }).catch(() => {});
+          const receipt = { ...result, controlSessionId: entry.controlSessionId ?? item.controlSessionId };
+          if (input.captureAfter === false) return receipt;
+          if (input.action === "input.background") {
+            try { return { ...receipt, capture: await this.capture({ action: "screen.capture.background", windowId: input.windowId, pid: input.pid }, context) }; }
+            catch (error) { return { ...receipt, capture: { state: "unavailable", reason: error.message } }; }
+          }
+          return this.withCapture(receipt, { captureAfter: true }, context);
+        };
+        if (!agentControl(context)) return this.withOperationRecording(input, context, entry, run);
+        const work = this.inputQueue.then(() => this.withOperationRecording(input, context, entry, run));
+        this.inputQueue = work.catch(() => {});
+        return work;
       }
       if (input.action === "control.begin") {
         let opening;
-        if (context.sourceId?.startsWith("webgui:")) {
+        if (agentControl(context)) {
+          opening = this.inputQueue.then(async () => {
+            await this.joinAgent(input, context, entry);
+            return { ...this.controlStatus(entry.controlSessionId), requestId: input.requestId };
+          });
+          this.inputQueue = opening.catch(() => {});
+        } else if (context.sourceId?.startsWith("webgui:")) {
           // An existing Agent batch finishes in the same order as other foreground input.
           opening = this.inputQueue.then(() => this.beginControl(input, context, entry));
           this.inputQueue = opening.catch(() => {});
@@ -918,6 +1133,7 @@ export class ComputerControlService {
         return opened.state === "active" ? this.withCapture(opened, input, context) : opened;
       }
       if (input.action === "input.execute" || input.action === "input.perform") {
+        if (agentControl(context) && input.action === "input.execute") this.checkAutoEnter(context);
         const session = input.action === "input.execute" ? this.ownedSession(input.controlSessionId, context) : undefined;
         let observation;
         if (!session && input.captureAfter && typeof input.captureAfter === "object") {
@@ -930,7 +1146,7 @@ export class ComputerControlService {
           }
           observation = { source, waitMs, condition };
         }
-        if (session) entry.controlSessionId = session.controlSessionId;
+        if (session) entry.controlSessionId = input.controlSessionId;
         if (input.source?.instanceId && this.target(context) && input.source.instanceId !== this.target(context)) throw fault("COMPUTER_SOURCE_MISMATCH", "The coordinate source belongs to another computer instance.");
         const maximum = this.settings(context, input.action).input?.maxActions ?? 128;
         if (!Array.isArray(input.actions) || !input.actions.length || input.actions.length > maximum) throw fault("COMPUTER_INPUT_BATCH_INVALID", `Input actions must contain 1..${maximum} entries.`);
@@ -944,7 +1160,7 @@ export class ComputerControlService {
         this.inputQueue = queued.catch(() => {});
         if (session) return queued;
         return queued.then(result => {
-          const sharedWithBrowser = Boolean(entry.sharedControlSessionId);
+          const sharedWithBrowser = Boolean(entry.sharedControlSessionId || result.controlCleanup?.state === "active");
           if (result.errorCode === "COMPUTER_INPUT_SOURCE_STALE") return this.recoverStaleInputSource(result, context, sharedWithBrowser);
           return observation ? this.captureAfterChange(result, observation, context, sharedWithBrowser) : result;
         });
@@ -1047,7 +1263,11 @@ export class ComputerControlService {
         const paths = [...new Set(actions.flatMap(action => definition.actionDefinition(action)?.settingsPaths ?? []))];
         const patch = definition.selectPatch(raw, paths);
         await this.native.request("settings.patch", { patch });
-        if (this.session?.state === "active") this.session.settingsSnapshot = definition.normalizeForAction(raw, "control.begin");
+        if (this.session?.state === "active") {
+          this.session.settingsSnapshot = definition.normalizeForAction(raw, "control.begin");
+          for (const member of this.session.participants?.values() ?? []) this.scheduleIdle(member);
+          this.publishParticipants();
+        }
       } catch (error) { failures.push(error); }
     }
     if (failures.length) {
@@ -1056,9 +1276,10 @@ export class ComputerControlService {
   }
   async endTask(taskId, sourceId) {
     if (!sourceId) return { state: "unknown", reason: "The original sourceId is needed to identify this task's resources without affecting another source." };
-    if (this.session?.source.taskId === taskId && this.session.source.id === sourceId) await this.end(this.session.controlSessionId, "task-ended");
+    if (this.session?.participants) await this.leaveAgents(source => source.taskId === taskId && source.id === sourceId, "task-ended");
+    else if (this.session?.source.taskId === taskId && this.session.source.id === sourceId) await this.end(this.session.controlSessionId, "task-ended");
     const claims = [...this.inflight.values()].filter(claim => claim.taskId === taskId && claim.sourceId === sourceId
-      && (detachedActions.has(claim.action) || claim.action === "input.perform"));
+      && (detachedActions.has(claim.action) || ["control.begin", "input.execute", "input.perform"].includes(claim.action)));
     if (claims.length) await this.retireScope(null, [], claims, "task-ended");
     if (this.gamepadContext?.taskId === taskId && this.source(this.gamepadContext).id === sourceId) await this.closeOwnedGamepad(this.gamepadContext);
     for (const layer of [...this.activeLayers.values()]) if (layer.taskId === taskId && layer.sourceId === sourceId) await this.clearLayer(layer.layerId);
@@ -1074,8 +1295,8 @@ export class ComputerControlService {
       entry.cancelled = true;
       if (entry.state === "running" && detachedActions.has(entry.action)) {
         pendingCancellations.push(this.native.request("input.detached.cancel", { requestId }));
-      } else if (entry.state === "running" && entry.sharedControlSessionId) {
-        pendingCancellations.push(this.native.request("input.cancel", { requestId, controlSessionId: entry.sharedControlSessionId }));
+      } else if (entry.state === "running" && (entry.sharedControlSessionId || entry.controlSessionId)) {
+        pendingCancellations.push(this.native.request("input.cancel", { requestId, controlSessionId: entry.sharedControlSessionId ?? entry.controlSessionId }));
       }
     }
     const outcomes = await Promise.allSettled([
@@ -1098,7 +1319,8 @@ export class ComputerControlService {
   }
   async endSource(connectionId) {
     if (!connectionId) return { state: "absent" };
-    const session = this.session?.source.connectionId === connectionId ? this.session : null;
+    if (this.session?.participants) await this.leaveAgents(source => source.connectionId === connectionId, "source-connection-closed");
+    const session = (!this.session?.participants || this.session.webLiveInput) && this.session?.source.connectionId === connectionId ? this.session : null;
     const layers = [...this.activeLayers.values()].filter(layer => layer.connectionId === connectionId).map(layer => ({ id: layer.layerId, layer, version: layer.version }));
     const claims = [...this.inflight.values()].filter(claim => claim.connectionId === connectionId);
     const result = await this.retireScope(session, layers, claims, "source-connection-closed");

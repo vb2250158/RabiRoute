@@ -65,7 +65,9 @@ export function createLanAgentComputerOperations(context: InteractiveContext & {
     }
     guard();
     if (definition?.readOnly && !definition.recovery) computerDefinition.assertAction(context.registry.getComputerSettingsRaw(instanceId), String(body.action), instanceId);
+    const group = !webGui && execution.taskId && (data as { controlSessionId?: string })?.controlSessionId;
     return { status: 200, headers: { "cache-control": "no-store",
+      ...(group && /^[0-9a-f-]{36}$/.test(group) ? { "x-rabiroute-control-session": group } : {}),
       ...(captureTransport ? { [COMPUTER_CAPTURE_TRANSPORT_HEADER]: captureTransport } : {}) }, body: { code: 0, data } };
   });
   const definition = context.computerSettingsDefinition ?? context.registry.getComputerSettingsDefinition?.() ?? BOOTSTRAP_COMPUTER_SETTINGS_DEFINITION;

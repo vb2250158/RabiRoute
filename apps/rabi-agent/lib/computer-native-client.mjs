@@ -21,7 +21,7 @@ function componentMissing() {
 export class NativeComputerClient extends EventEmitter {
   constructor({ timeout = (_key, fallback) => fallback, children = new Set(), launch = spawn, executable, args, qtPresentation, getPresentationTheme, presentationIssue } = {}) {
     super(); Object.assign(this, { timeout, children, launch, executable, args });
-    this.qt = qtPresentation ? new ComputerQtClient({ ...qtPresentation, timeout, children, getPresentationTheme, onStop: operation => this.stopOperation(operation), onExit: controlSessionId => { void this.request("control.end", { controlSessionId, reason: "user-exit" }).catch(error => this.emit("diagnostic", { code: error.code, message: error.message })); } }) : null;
+    this.qt = qtPresentation ? new ComputerQtClient({ ...qtPresentation, timeout, children, getPresentationTheme, onStop: operation => this.stopOperation(operation), onExit: controlSessionId => this.stopOperation({ action: "control.end", controlSessionId }) }) : null;
     this.qtAvailable = false; this.qtStartup = null; this.pending = new Map(); this.child = null; this.closed = null; this.stopping = false;
     this.presentationIssue = presentationIssue;
   }
@@ -100,6 +100,11 @@ export class NativeComputerClient extends EventEmitter {
     });
   }
   async request(action, body = {}, options = {}) {
+    if (action === "control.presentation.update" && Array.isArray(body.participants)) {
+      this.agentSessions = new Set(body.participants.map(row => row.controlSessionId));
+    } else if (action === "control.begin" || action === "control.end") {
+      this.agentSessions = undefined;
+    }
     if (this.stopping) throw new Error("Computer native owner is stopping.");
     if (!this.available) throw componentMissing();
     const waitingForScreen = action === "screen.wait";
@@ -233,7 +238,16 @@ export class NativeComputerClient extends EventEmitter {
     }[operation.action];
     if (!fields || fields.some(field => typeof operation[field] !== "string" || !operation[field])) return;
     const body = Object.fromEntries(fields.map(field => [field, operation[field]]));
-    void this.request(operation.action, body).catch(error => this.emit("diagnostic", { code: error.code, message: error.message }));
+    if (operation.action === "control.end") {
+      body.reason = "user-exit";
+      if (this.agentSessions?.has(body.controlSessionId)) {
+        this.emit("control-ended", body);
+        return;
+      }
+    }
+    void this.request(operation.action, body).then(() => {
+      if (operation.action === "control.end") this.emit("control-ended", body);
+    }).catch(error => this.emit("diagnostic", { code: error.code, message: error.message }));
   }
   setPresentationTheme(snapshot) { return this.qt?.setTheme(snapshot) ?? Promise.resolve(); }
   warmQt() {

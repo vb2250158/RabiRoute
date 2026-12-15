@@ -185,7 +185,7 @@ func refreshLease() {
 }
 func applySettings(_ settings: JSON?) {
     if let control = settings?["control"] as? JSON {
-        idleSeconds = control["idleExitEnabled"] as? Bool == false ? nil : (control["idleTimeoutSeconds"] as? Double ?? 120)
+        idleSeconds = control["idleExitEnabled"] as? Bool == false ? nil : (control["idleTimeoutSeconds"] as? Double ?? 60)
     }
     refreshLease()
 }
@@ -314,6 +314,25 @@ final class StopButton: NSObject {
             self.item = item
         }
     }
+    func showAgents(_ agents: [JSON]) {
+        guard let item, !agents.isEmpty else { return }
+        let menu = NSMenu()
+        for agent in agents {
+            guard let id = agent["controlSessionId"] as? String else { continue }
+            let source = agent["source"] as? JSON
+            let label = source?["label"] as? String ?? "Agent"
+            let row = menu.addItem(withTitle: "退出 " + label, action: #selector(leaveAgent(_:)), keyEquivalent: "")
+            row.representedObject = id
+            row.target = self
+        }
+        item.button?.title = "Rabi · 设备操控"
+        item.menu = menu
+    }
+    @objc func leaveAgent(_ sender: NSMenuItem) {
+        if let id = sender.representedObject as? String {
+            send(["event":"control-ended", "controlSessionId":id, "reason":"local-stop"])
+        }
+    }
     @objc func stopControl() {
         interrupted.signal()
         queue.async {
@@ -351,7 +370,7 @@ func execute(_ action: String, _ body: JSON) throws -> JSON {
         guard allowed["screen"] as? Bool == true else { throw denied }
         guard allowed["input"] as? Bool == true else { throw noInput }
         active = session
-        idleSeconds = 120
+        idleSeconds = 60
         applySettings(body["settings"] as? JSON)
         DispatchQueue.main.async { stopButton.show(true) }
         return ["state":"active","webLiveInput":true]
@@ -365,7 +384,12 @@ func execute(_ action: String, _ body: JSON) throws -> JSON {
         if active == session { refreshLease() }
         return [:]
     case "settings.patch": applySettings(body["patch"] as? JSON); return [:]
-    case "control.presentation.update", "input.gamepad.close": return [:]
+    case "control.presentation.update":
+        if active == session, let agents = body["participants"] as? [JSON] {
+            DispatchQueue.main.async { stopButton.showAgents(agents) }
+        }
+        return [:]
+    case "input.gamepad.close": return [:]
     case "input.execute":
         guard let session, active == session, let actions = body["actions"] as? [JSON] else { throw Failure("控制会话已结束。") }
         guard CGPreflightScreenCaptureAccess() else { releaseAll(); throw denied }

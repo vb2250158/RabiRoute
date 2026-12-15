@@ -6,7 +6,7 @@ import { computerRequestSchema, computerResponseSchema } from '../lib/interactiv
 test('computer defaults keep public features and dynamic annotation enabled', () => {
  const value=normalizeComputerSettings(); assert.equal(value.enabled,true);
  assert.deepEqual(Object.keys(value.features),Object.keys(COMPUTER_FEATURES)); assert.ok(Object.values(value.features).every(Boolean));
- assert.equal(value.control.idleTimeoutSeconds,120); assert.equal(value.control.exitShortcut,'Ctrl+Alt+Esc'); assert.equal(value.annotation.dynamicEnabled,true);
+ assert.equal(value.control.idleTimeoutSeconds,60); assert.equal(value.control.exitShortcut,'Ctrl+Alt+Esc'); assert.equal(value.annotation.dynamicEnabled,true);
  assert.equal(value.annotation.staticDurationMs,10000); assert.equal(value.annotation.rateHz,10); assert.ok(Object.isFrozen(DEFAULT_COMPUTER_SETTINGS));
 });
 test('partial updates preserve explicit false, saved extensions and unrelated feature choices', () => {
