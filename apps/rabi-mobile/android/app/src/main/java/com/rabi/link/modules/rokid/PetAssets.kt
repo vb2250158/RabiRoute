@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.SystemClock
 import com.rabi.link.*
 import com.rabi.link.protocol.GlassPet
+import com.rabi.link.protocol.GlassTicker
 import com.rabi.link.recording.TargetWorkerIdentity
 import com.rabi.link.transport.RabiManagerHttpTransport
 import com.rabiroute.sdk.RabiLinkPc
@@ -107,7 +108,7 @@ internal object PetAssets {
             val b=role.binding
             val lines=if(brief || !b.optBoolean("bubbleEnabled",true))emptyList() else runCatching {
                 val list=json(role.pc,root(role)+"/dialogue").getJSONObject("dialogue").getJSONArray("idle")
-                (0 until minOf(128,list.length())).map { list.optString(it).trim().lineSequence().first().take(56) }
+                (0 until minOf(128,list.length())).map { GlassTicker.dialogue(list.optString(it)) }
                     .filter { it.isNotBlank() }.distinct()
             }.getOrDefault(emptyList())
             val seconds=b.optJSONObject("bubbleStyle")?.optInt("displaySeconds",12)?:12

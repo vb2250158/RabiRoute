@@ -58,7 +58,7 @@ public class GlassWidgetsTest {
         for(int i=0;i<items.length();i++) {
             assertEquals(24,items.getJSONObject(i).getInt("size"));
             assertEquals(5,items.getJSONObject(i).getInt("seconds"));
-            assertEquals(i==0,items.getJSONObject(i).getBoolean("brief"));
+            assertFalse(items.getJSONObject(i).getBoolean("brief"));
         }
         for(int y:GlassWidgets.ROWS) assertTrue(y+48<=232 || y>=408);
     }

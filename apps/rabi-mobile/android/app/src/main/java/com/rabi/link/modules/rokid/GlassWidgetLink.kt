@@ -11,6 +11,9 @@ import android.os.Looper
 import android.os.SystemClock
 import com.rabi.link.RabiConversationService
 import com.rabi.link.protocol.GlassWidgets
+import com.rabi.link.protocol.WidgetBattery
+import com.rabi.link.protocol.WidgetDelta
+import org.json.JSONArray
 import com.rokid.cxr.link.utils.GlassInfo
 import org.json.JSONObject
 import java.util.UUID
@@ -75,6 +78,8 @@ object GlassWidgetLink {
     private var install = false
     private var profile = ""
     fun displayProfile() = profile
+    fun widgetStatus(): String = current?.statusJson ?: "{}"
+    @JvmStatic fun acceptingVoiceSince(): Long = current?.voiceSince ?: 0L
     fun canPreview() = current?.let { it.live && it.supportsPreview } == true
     fun liveLayout(activity:Activity,raw:String) {
         if(foreground.get()===activity && canPreview()) current?.preview(raw)
@@ -93,7 +98,8 @@ object GlassWidgetLink {
         !enabled(c) -> ""
         !authorized(c) -> "连接眼镜"
         install -> "安装 / 更新"
-        state=="已连接" || state.startsWith("请在眼镜") -> ""
+        state=="已保存 · 等待眼镜确认" -> "重试同步"
+        state.startsWith("已连接") || state.startsWith("正在同步") || state.startsWith("请在眼镜") -> ""
         else -> "重新连接"
     }
     private fun update(text:String) { state=text; observer?.invoke() }
@@ -101,7 +107,7 @@ object GlassWidgetLink {
     fun save(c: Context, text: String): Boolean {
         val checked = GlassWidgets.layout(text).toString()
         if (!prefs(c).edit().putString("widgetLayout",checked).commit()) return false
-        main.post { current?.let { if (it.live) it.sync() } }
+        main.post { current?.let { if (it.live) it.saveChanges() } }
         return true
     }
     fun enable(c: Context,on:Boolean) {
@@ -130,6 +136,7 @@ object GlassWidgetLink {
         open(c.applicationContext)
     }
     fun retry(c:Context) {
+        current?.takeIf { it.live && it.hasPendingLayout() }?.let { it.retryChanges(); return }
         if (install && current?.link?.isLinkReady==true) { current?.upload(); return }
         serviceReady()
         current?.close()
@@ -185,18 +192,26 @@ object GlassWidgetLink {
     }
     @JvmStatic fun activity(account:String,worker:String,route:String,status:String) {
         main.post {
-            if(account!=scope || current?.live!=true)return@post
+            val session=current?.takeIf { it.live }?:return@post
+            // Route events have no native thread identity. They are hints only.
+            session.agents?.refresh()
+            if(account!=scope)return@post
             val key=worker to route
             val label=labels[key]?:return@post
             if(status=="working") working.add(key) else working.remove(key)
-            current?.show("agent",label,status,working.size)
+            if(!session.supportsDirectory)session.show("agent",label,status,working.size)
             val persona=personas[key]?:return@post
             current?.pet?.activity(account,worker,persona,working.any { it.first==worker && personas[it]==persona },status)
         }
     }
     @JvmStatic @JvmOverloads fun event(kind:String, text:String?, state:String="") {
         if (text.isNullOrBlank()) return
-        main.post { current?.show(kind,text,state) }
+        val owner = current ?: return
+        val since = owner.voiceSince
+        main.post {
+            if (current !== owner || (kind=="voice" && (since==0L || since!=owner.voiceSince)))return@post
+            owner.show(kind,text,state)
+        }
     }
 
     private class Session(val context:Context):RokidCxrController.Listener {
@@ -212,31 +227,141 @@ object GlassWidgetLink {
                 if(raw.length>1024)return
                 val rows=runCatching { org.json.JSONArray(raw) }.getOrNull()?:return
                 packet.put("rows",rows)
+                if(!previewing && !showBattery)ping(true)
                 previewing=true
             }else previewing=false
             send("preview",packet)
         }
         var pet:PetSession?=null
-        private fun stopPet(){pet?.close();pet=null}
+        var agents:GlassAgentSession?=null
+        var supportsDirectory=false
+        @Volatile var voiceSince=0L
+        @Volatile var statusJson="{}"
+        private var seconds=0
+        private val status=JSONObject()
+        private var applied=JSONArray()
+        private var revision=0L
+        private var inFlight:JSONArray?=null
+        private var pendingPacket:JSONObject?=null
+        private var sentTimes=0
+        private val resend=Runnable { transmitChanges() }
+
+        fun hasPendingLayout() = inFlight!=null
+        fun retryChanges() { sentTimes=0;transmitChanges() }
+        fun saveChanges(){
+            if(!live || inFlight!=null)return
+            if(!supportsDirectory){sync();return}
+            val next=GlassWidgets.layout(layout(context))
+            val changes=WidgetDelta.diff(applied,next)
+            if(changes.length()==0){update(if(install)"已连接，请更新眼镜端" else "已连接");return}
+            inFlight=next
+            pendingPacket=JSONObject().put("revision",revision+1).put("changes",changes)
+                .put("previewSeq",previewSeq)
+            retryChanges()
+        }
+        private fun transmitChanges() {
+            val packet=pendingPacket?:return
+            if(current!==this || !live)return
+            timer.removeCallbacks(resend)
+            if(++sentTimes>3){
+                update("已保存 · 等待眼镜确认")
+                return
+            }
+            update("正在同步布局…")
+            send("delta",packet)
+            timer.postDelayed(resend,1800)
+        }
+        private fun appliedChanges(number:Long) {
+            val next=inFlight?:return
+            if(!live || number!=revision+1)return
+            timer.removeCallbacks(resend)
+            inFlight=null; pendingPacket=null
+            val before=applied
+            applied=next;revision=number
+            if(com.rabi.link.BuildConfig.DEBUG)android.util.Log.d("RabiWidgets",
+                "Layout applied revision=$revision items="+next.length()+" retainedPet="+WidgetDelta.samePet(before,next))
+            bindWidgets(before)
+            saveChanges()
+        }
+        private fun bindWidgets(before:JSONArray?) {
+            var period=0
+            var voice=false
+            var phone=false
+            var petSlot:JSONObject?=null
+            for(i in 0 until applied.length()) {
+                val item=applied.getJSONObject(i)
+                if(!GlassWidgets.visible(item))continue
+                when(item.optString("k")){
+                    "phoneBattery" -> phone=true
+                    "voice" -> voice=true
+                    "agent" -> if(supportsDirectory)period=item.optInt("seconds",5)
+                    "pet" -> petSlot=item
+                }
+            }
+            if(!voice)voiceSince=0L else if(voiceSince==0L)voiceSince=System.currentTimeMillis()
+            if(before==null || !WidgetDelta.samePet(before,applied)){
+                pet?.close()
+                pet=petSlot?.let { PetSession(context,it,::send).also { session->session.start() } }
+            }
+            if(period!=seconds) {
+                agents?.close();agents=null;seconds=period
+                if(period==0){
+                    for(key in listOf("count","index","text","source","status"))status.remove(key)
+                    statusJson=status.toString()
+                }
+                checkAgents()
+            }
+            if(phone!=showBattery) {
+                showBattery=phone;confirmedBattery=-1
+                if(phone && before!=null)ping()
+            }
+        }
+        private fun stopWidgets(){
+            timer.removeCallbacks(resend)
+            inFlight=null;pendingPacket=null;revision=0L
+            showBattery=false;confirmedBattery=-1
+            voiceSince=0L
+            agents?.close();agents=null
+            pet?.close();pet=null
+            seconds=0
+            status.keys().asSequence().toList().forEach { status.remove(it) }
+            statusJson="{}"
+        }
+        private fun agentFrame(packet:JSONObject) {
+            for (key in listOf("count","index","text","source","status")) status.put(key,packet.get(key))
+            statusJson=status.toString()
+            send("agent", packet)
+        }
+        private fun checkAgents() {
+            if(seconds==0 || agents?.current()==true)return
+            if(agents!=null) {
+                agents?.close()
+                agentFrame(RunningAgentDirectory().packet())
+            }
+            agents=GlassAgentSession(context,seconds,::agentFrame).also { it.start() }
+        }
         private var stage="connect"
         private var id=""
         private var last=0L
         private var attempts=0
         private var showBattery=false
         private var confirmedBattery=-1
-        private fun ping() {
+        private var confirmedCharging=false
+        private fun ping(previewStart:Boolean=false) {
             val ping=JSONObject()
-            if(showBattery) {
-                val level=context.getSystemService(android.os.BatteryManager::class.java)
-                    ?.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
-                if(level!=null && level in 0..100 && level!=confirmedBattery)ping.put("level",level)
+            val power=WidgetBattery.read(context)
+            if(power.level in 0..100) {
+                status.put("level",power.level).put("phoneCharging",power.charging)
+                statusJson=status.toString()
+                if(previewStart || ((showBattery || previewing) && (power.level!=confirmedBattery || power.charging!=confirmedCharging)))
+                    ping.put("level",power.level).put("phoneCharging",power.charging)
             }
             send("ping",ping)
         }
         init { link.disableDiagnosticAudioBuffer() }
         fun close() {
             if(current!==this)return
-            stopPet()
+            stopWidgets()
             current=null
             timer.removeCallbacksAndMessages(null)
             if (id.isNotEmpty()) runCatching { send("stop") }
@@ -247,7 +372,7 @@ object GlassWidgetLink {
         fun lost() {
             if(current!==this)return
             profileChanged("")
-            stopPet()
+            stopWidgets()
             if(recording!=null && link.isLinkReady){
                 live=false;stage="connect";working.clear()
                 update("等待眼镜连接")
@@ -279,7 +404,7 @@ object GlassWidgetLink {
             if (!link.isGlassBtConnected) {
                 // Keep the service bound while the user puts on the glasses.
                 timer.removeCallbacksAndMessages(null)
-                stopPet();stage="bluetooth";live=false;install=false;working.clear()
+                stopWidgets();stage="bluetooth";live=false;install=false;working.clear()
                 profileChanged("")
                 update("乐奇已连接，等待眼镜蓝牙")
                 return
@@ -305,11 +430,17 @@ object GlassWidgetLink {
             }else launch()
         }
         fun upload(){
-            if(stage!="install")return
             if(context.getSystemService(WifiManager::class.java)?.isWifiEnabled == false) {
                 update("请开启手机 WLAN，再点更新")
                 return
             }
+            if(stage=="ready" && install) {
+                stopWidgets()
+                live=false
+                send("stop")
+                stage="install"
+            }
+            if(stage!="install")return
             install=false;stage="upload";waitFor("正在安装，有提示时请在眼镜上确认",120000)
             Thread({
                 val file=runCatching { RokidCxrController.copyBundledGlassApp(context) }
@@ -336,7 +467,8 @@ object GlassWidgetLink {
         private fun send(kind:String,data:JSONObject=JSONObject()):Boolean =
             runCatching { link.sendWidgets(data.put("session",id).put("event",kind).toString()) }.getOrDefault(false)
         fun sync() {
-            stopPet()
+            stopWidgets()
+            applied=GlassWidgets.layout(layout(context))
             id=UUID.randomUUID().toString()
             live=false;supportsPreview=false;previewing=false;stage="sync";attempts=0
             update("等待眼镜确认布局…")
@@ -349,19 +481,21 @@ object GlassWidgetLink {
                 stage="install";install=true;update("未收到眼镜回执，请检查版本")
                 return
             }
-            send("layout",JSONObject().put("profile",profile).put("items",GlassWidgets.layout(layout(context))))
+            send("layout",JSONObject().put("profile",profile).put("items",applied))
             timer.postDelayed({push()},1800)
         }
         private fun heartbeat(){
             if(current!==this||!live)return
             if(SystemClock.elapsedRealtime()-last>35000){lost();return}
+            if(hasPendingLayout() && sentTimes>3)retryChanges()
             pet?.checkAccount()
+            checkAgents()
             ping()
             timer.postDelayed({ heartbeat() },15000)
         }
         fun show(kind:String,text:String,state:String,count:Int=0) {
             if (!live)return
-            val items=GlassWidgets.layout(layout(context))
+            val items=applied
             for(i in 0 until items.length()){
                 val item=items.getJSONObject(i)
                 if(item.getString("k")!=kind)continue
@@ -380,19 +514,32 @@ object GlassWidgetLink {
                     msg.optString("profile").takeIf { it=="mono" || it=="color" }?.let { profileChanged(it) }
                     timer.removeCallbacksAndMessages(null)
                     supportsPreview=msg.optBoolean("preview",false)
-                    live=true;stage="ready";update("已连接")
-                    confirmedBattery=-1;showBattery=false
-                    val items=GlassWidgets.layout(layout(context))
-                    for(i in 0 until items.length()) {
-                        val item=items.getJSONObject(i)
-                        if(!GlassWidgets.visible(item))continue
-                        if(item.optString("k")=="phoneBattery")showBattery=true
-                        if(item.optString("k")=="pet")pet=PetSession(context,item,::send).also { it.start() }
-                    }
+                    supportsDirectory=msg.optInt("widgetApi")>=16
+                    install=msg.optInt("widgetApi")<17
+                    live=true;stage="ready";update(if(install)"已连接，请更新眼镜端" else "已连接")
+                    bindWidgets(null)
                     heartbeat()
+                    // A user can save again while the first full layout is awaiting ready.
+                    if(WidgetDelta.diff(applied,GlassWidgets.layout(layout(context))).length()>0)saveChanges()
                 }
+                "applied" -> appliedChanges(msg.optLong("revision",-1))
                 "previewing" -> if(live && previewing) android.util.Log.d("RabiWidgets","Live layout acknowledged")
-                "alive" -> if(showBattery)confirmedBattery=msg.optInt("level",-1)
+                "alive" -> if(live) {
+                    if(com.rabi.link.BuildConfig.DEBUG && msg.has("drawCount")) {
+                        android.util.Log.d("RabiWidgets","Rendered agents="+msg.optInt("drawCount")+
+                            " index="+msg.optInt("drawIndex")+" phoneCharging="+msg.optBoolean("phoneCharging")+
+                            " glassCharging="+msg.optBoolean("glassCharging"))
+                    }
+                    if(showBattery || previewing) {
+                        confirmedBattery=msg.optInt("level",-1)
+                        confirmedCharging=msg.optBoolean("phoneCharging")
+                    }
+                    val level=msg.optInt("glassLevel",-1)
+                    if(level in 0..100) {
+                        status.put("glassLevel",level).put("glassCharging",msg.optBoolean("glassCharging"))
+                        statusJson=status.toString()
+                    }
+                }
                 "petAck","petMiss" -> if(live)pet?.receipt(msg)
                 "interrupt" -> if(live)RabiConversationService.interruptWidgetPlayback()
             }

@@ -169,16 +169,16 @@ back:'M15 5l-7 7 7 7',undo:'M3 10l6-6m-6 6 6 6M3 10h12a5 5 0 0 1 0 10h-3',
 eye:'M2 12Q12-3 22 12Q12 27 2 12ZM12 9a3 3 0 1 0 .01 0',plus:'M5 12h14M12 5v14',check:'M4 13l5 5L20 6',remove:'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7',close:'M6 6l12 12M18 6L6 18'
 };
 const catalog={
- agent:['Agent 动态','2  测试助手','工作中的 Agent 数量'],
+ agent:['Agent 动态','2','轮播运行中的会话'],
  question:['待我回答','要加测安卓吗？','Agent 提问时显示摘要'],
  reply:['收到回复','登录测试通过  12/12','新回复的第一行'],
  delivery:['发送状态','已提交','提交结果或异常提醒'],
- voice:['语音转写','再跑一次登录测试','手机收到的语音转写'],
+ voice:['语音助手','正在收音','助手状态与最新识别结果'],
  record:['记录状态','手机录音','记录开始或暂停时提示'],
  pet:['桌宠','','跟随电脑上的虚拟形象和台词'],
  clock:['时间','09:41','眼镜本地时间'],
- phoneBattery:['手机电量','64%','手机剩余电量'],
- battery:['眼镜电量','82%','眼镜本机电量']
+ phoneBattery:['手机电量','64%','手机电量与充电状态'],
+ battery:['眼镜电量','82%','眼镜电量与充电状态']
 };
 const pin=k=>k==='clock'||k==='battery'||k==='phoneBattery'||k==='pet';
 const legacy=[80,132,184,408,460,512];
@@ -191,7 +191,7 @@ function width(i){
  return Math.min(456,i.size*11+32);
 }
 function make(k,row=0){
- return {k,x:12,y:legacy[row],size:24,seconds:pin(k)?0:5,brief:['agent','delivery','record'].includes(k)}
+ return {k,x:12,y:legacy[row],size:24,seconds:pin(k)?0:5,brief:['delivery','record'].includes(k)}
 }
 const defaults=()=>[make('agent'),make('question',4),make('reply',5)];
 paths.recover='M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5M8 12h8m-4-4v8';
@@ -328,13 +328,39 @@ function petSettings(i){
  $('refreshPet').onclick=()=>{if(native){pickerOpen=true;loadPets(host);render()}else show()};
  if(!i.binding||pickerOpen)show()
 }
+let readings={};
+function applyStatus(next){
+ readings=next||{};
+ if(!drag)draw()
+}
+function cleanLabel(value,limit){
+ const label=Array.from(String(value||''));
+ return (label.length>limit?label.slice(0,limit-1).join('')+'…':label.join(''))
+  .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+}
 function widget(item,active){
  if(item.k==='pet')return petFigure(item,active);
  const {k,size,brief,x,y}=item,w=width(item);
- const txt=brief&&!pin(k)?(k==='agent'?'2':''):catalog[k][1];
+ const phone=k==='phoneBattery',battery=phone||k==='battery';
+ const level=phone?readings.level:readings.glassLevel;
+ const haveLevel=Number.isInteger(level)&&level>=0&&level<=100;
+ const charging=battery && (haveLevel?(phone?readings.phoneCharging:readings.glassCharging):!native);
+ const count=Number.isSafeInteger(readings.count)?Math.max(0,readings.count):null;
+ const txt=k==='agent'?String(count??(native?'–':2)):battery&&haveLevel?level+'%':brief&&!pin(k)?'':catalog[k][1];
+ const edge=w-10,left=size+16,inside=left+(charging?16:0),half=size*.64;
+ const font=battery?Math.min(size*.86,(edge-inside-7)/(.64*(txt.length-1)+1)):size;
+ const border=battery?'<rect class="cell" x="'+left+'" y="'+(24-half)+'" width="'+(edge-left)+'" height="'+(half*2)+'" rx="5" stroke="currentColor" stroke-width="2" fill="none"/><rect x="'+(edge+2)+'" y="19" width="3" height="10" rx="1" fill="currentColor"/>':'';
+ const spark=charging?'<path class="charge" fill="currentColor" transform="translate('+(left+3)+' 15) scale(.8)" d="M10 0L1 13H7L5 22L16 8H9Z"/>':'';
+ let extra='';
+ if(k==='agent'&&!brief){
+  const x0=Math.ceil(size+30+size*.66*txt.length);
+  const title=count===null?(native?'等待同步':'整理今天的任务'):count===0?(readings.status==='unknown'?'等待同步':'暂无运行会话'):readings.text||'运行中';
+  const line=count===0?'':count===null?(native?'':'1/2  工作电脑 · Codex'):(Number(readings.index)||1)+'/'+count+'  '+(readings.source||'');
+  extra='<g transform="translate('+x0+' 0)"><text y="21" style="font-size:'+Math.min(size,23)+'px">'+cleanLabel(title,Math.floor((w-x0-5)/Math.min(size,23)))+'</text><text y="42" style="font-size:16px;opacity:.78">'+cleanLabel(line,Math.floor((w-x0-5)/16))+'</text></g>';
+ }
  const mark=k==='agent'?[6,14,18,12,6].map((h,i)=>'<path class="mark wave" style="animation-delay:'+i*.08+'s" d="M'+(3+i*4.5)+' '+(12-h/2)+'v'+h+'"/>').join(''):'<path class="mark" d="'+paths[k]+'"/>';
  const pad=txt?9:(w-size)/2;
- return '<g transform="translate('+x+' '+y+')" class="item '+(active?'active':'')+'" style="'+tone(k)+'" data-k="'+k+'"><rect width="'+w+'" height="48" rx="10" fill="transparent" class="'+(guides||drag?.moving?'outline':'')+'"/><g transform="translate('+pad+' '+(24-size/2)+') scale('+(size/24)+')">'+mark+'</g><text x="'+(size+18)+'" y="'+(24+size*.35)+'" style="font-size:'+size+'px">'+txt+'</text></g>';
+ return '<g transform="translate('+x+' '+y+')" class="item '+(active?'active':'')+'" style="'+tone(k)+'" data-k="'+k+'"><rect width="'+w+'" height="48" rx="10" fill="transparent" class="'+(guides||drag?.moving?'outline':'')+'"/><g transform="translate('+pad+' '+(24-size/2)+') scale('+(size/24)+')">'+mark+'</g>'+border+spark+'<text text-anchor="'+(battery?'middle':'start')+'" x="'+(battery?(inside+edge)/2:size+18)+'" y="'+(24+font*.35)+'" style="font-size:'+font+'px">'+txt+'</text>'+extra+'</g>';
 }
 let liveMode=false,available=!native,nextFrame=0,frameTimer,keepAlive,lastFrame='';
 function setLive(on){
@@ -422,7 +448,7 @@ function render(){
  const k=item.k;
  detail.innerHTML='<div class="row"><div class="meta"><b>'+catalog[k][0]+'</b><small>'+catalog[k][2]+'</small></div>'+(extent(item)?'<button id="recover" title="移回屏内" aria-label="移回屏内">'+icon('recover')+'</button>':'')+'<button id="remove" class="danger" aria-label="移除">'+icon('remove')+'</button><button id="close" aria-label="收起">'+icon('close')+'</button></div>'+
  (k==='pet'?'<div class="picker"><button id="role" aria-label="选择人格"></button><button id="refreshPet" aria-label="刷新人格">'+icon("retry")+'</button></div><div id="choices" hidden><input type="search" placeholder="搜索人格或电脑" id="query"><div id="directory"><div id="hosts"></div><div id="matches" aria-live="polite"></div></div></div>'+option(item,'显示','brief',[[false,'同步气泡'],[true,'仅形象']]):option(item,'字号','size',[[20,'小'],[24,'中'],[28,'大']]))+option({...item,align:item.x===12?0:item.x===468-width(item)?2:item.x===240-width(item)/2?1:-1},'对齐','align',[[0,'左'],[1,'中'],[2,'右']])+
- (pin(k)?'':option(item,'停留','seconds',[[3,'3 秒'],[5,'5 秒'],[10,'10 秒']])+option(item,'内容','brief',[[true,k==='agent'?'仅数量':'仅图标'],[false,'摘要']]));
+ (pin(k)?'':option(item,k==='agent'?'轮换':'停留','seconds',[[3,'3 秒'],[5,'5 秒'],[10,'10 秒']])+option(item,'内容','brief',[[true,k==='agent'?'仅数量':'仅图标'],[false,k==='agent'?'会话轮播':'摘要']]));
  if(k==='pet')petSettings(item);else pickerOpen=false;
  if($('recover'))$('recover').onclick=()=>commit(()=>{
   item.x=clamp(item.x,0,480-width(item));item.y=clamp(item.y,0,592)
@@ -440,7 +466,7 @@ function render(){
  $('info').textContent='已添加 '+items.length+' / '+Object.keys(catalog).length;
  document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab));
  const query=$('filter').value.trim().toLowerCase();
- const aliases={pet:'虚拟形象 人格 萌宠',battery:'眼镜电池 glasses',phoneBattery:'手机电池 phone',clock:'时钟',agent:'智能体 任务'};
+ const aliases={pet:'虚拟形象 人格 萌宠',battery:'眼镜电池 glasses',phoneBattery:'手机电池 phone',clock:'时钟',agent:'智能体 任务 会话 运行',voice:'语音转写 识别 助手'};
  const keys=(tab==='all'?Object.keys(catalog):[...items].sort((a,b)=>a.y-b.y||a.x-b.x).map(i=>i.k))
   .filter(k=>[catalog[k][0],k,aliases[k]||''].join(' ').toLowerCase().includes(query));
  $('filter').placeholder=tab==='all'?'搜索组件库':'搜索已添加的组件';
@@ -562,11 +588,12 @@ for(const id of ['back','eye','undo','save','search'])$(id).innerHTML=icon(id);
 $('eye').onclick=()=>{guides=!guides;$('eye').setAttribute('aria-label',guides?'隐藏编辑框':'显示编辑框');draw()};
 $('undo').onclick=()=>{items=JSON.parse(historyList.pop());selected='';render()};
 $('reset').onclick=()=>{if(confirm('恢复默认布局？保存后生效。'))commit(()=>{items=defaults();selected=''})};
-$('save').onclick=()=>{if(items.some(i=>i.k==='pet'&&!i.binding)){pick('pet');notice('先选择一个人格');return}try{if(native){if(!native.save(pack()))throw Error()}else localStorage.setItem('glasses.layout.v1',pack());saved=pack();setLive(false);notice('布局已保存');render()}catch{notice('保存未完成，请重试')}};
+$('save').onclick=()=>{if(items.some(i=>i.k==='pet'&&!i.binding)){pick('pet');notice('先选择一个人格');return}try{if(native){if(!native.save(pack()))throw Error()}else localStorage.setItem('glasses.layout.v1',pack());saved=pack();setLive(false);notice(native?'已保存到手机':'布局已保存');render()}catch{notice('保存未完成，请重试')}};
 function leave(){if(selected){selected='';render();return}if(!$('find').hidden){search(false);return}if(pack()!==saved&&!confirm('放弃未保存的改动？'))return;setLive(false);if(native)native.close();else{items=JSON.parse(saved);selected='';historyList=[];render();notice('已回到保存的布局')}}
 $('back').onclick=leave;
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;selected='';render();shelf.scrollTop=0});
 function connection(on,text,action,profile="",canPreview=false){
+ if($('status').textContent==='正在同步布局…'&&text==='已连接')notice('眼镜已同步');
  available=!native||(on&&canPreview);
  if(!available)setLive(false);
  if(profile!==device){override="";device=profile}

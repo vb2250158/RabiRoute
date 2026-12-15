@@ -4,6 +4,15 @@ English | [简体中文](rokid-glass-widgets.md) · [Rokid development guide](ro
 
 **If installation appears to have failed, check the version of Rabi Glass on the glasses first.** On the phone, open the Rokid app, scroll through the services on Home and select Toolbox → Glasses app management. The installation callback describes one request. Verify the installed version, launch and layout acknowledgement separately.
 
+## Checking a layout change
+
+RabiLink 0.3.141-dev (144) and Rabi Glass 0.3.6 (17) use a complete layout on connection. With ready.widgetApi ≥ 16, subsequent saves send changed items, removed keys and optional drawing order. WidgetDelta validates a copy. The glasses reply with applied and the revision. A repeated revision only gets another acknowledgement. After each reply the phone compares the latest saved layout with the acknowledged one. Moving a widget preserves message deadlines, the running list and the pet. Removing a pet, changing its binding or switching bubble mode resets that pet.
+
+1. Check whether the editor saved locally. A pending acknowledgement means the glasses may still have the previous layout. Retry synchronization while connected.
+2. Filter debug logcat for RabiWidgets. After moving another item check Layout applied with retainedPet=true. Compare Rendered agents across heartbeats. Index 0 indicates count-only mode or no drawn detail. Verify the actual image separately.
+3. Check /api/agent/thread-directory?scope=local&state=running on each online PC. RabiLink requests return local sources on that PC. The phone uses the authenticated HTTP relay with at most two concurrent reads and merges results by computer, source and thread. Check timeouts and HTTP 404 separately. While visible, the phone polls every 15 seconds with work, 30 seconds when empty, with coalesced event refreshes and backoff. Incomplete sources age out after 45 seconds. The glasses receive one row per rotation. No history is fetched.
+4. Check charging independently of the percentage inside each battery outline. Test voice with new results from the active assistant. Calls and stale results are excluded. Pet speech uses the original deadline and a maximum of 240 Unicode code points. Long lines and short deadlines can scroll quickly.
+
 ## Live placement
 
 The 480 × 640 outline marks the visible area. Drag widgets anywhere, including the center, on top of one another or past the outline. The glasses show only what fits inside. To recover a hidden widget, select it in Added and tap Move into view. Tap the trash icon to remove it or Undo to reverse an edit.

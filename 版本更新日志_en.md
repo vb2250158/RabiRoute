@@ -23,6 +23,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.240 - 2026-12-15
 
+- RabiLink Android 0.3.141-dev and Rabi Glass 0.3.6 show percentages within battery outlines. A failed PC lookup no longer hides running sessions from other computers.
+- RabiLink Android 0.3.140-dev and Rabi Glass 0.3.5 update only changed widgets after saving. Agent activity rotates through running sessions. Both batteries indicate charging, long pet lines scroll and Voice assistant now follows phone recognition.
 - Drag desktop widgets across displays. Each remembers its nearest anchor and offset. Configure session clicks independently for Agent activity and completion notifications.
 - **Remote control settings** next to the device list (`io.rabiroute.manager.core` 0.1.190) lets you set rendering mode, target frame rate, maximum width and exit shortcut for every computer before connecting. Auto uses an available local desktop renderer and otherwise keeps browser playback.
 - RabiLink Android 0.3.139-dev and Rabi Glass 0.3.4 add optional live placement. Drag widgets through the center or beyond the display, retrieve hidden widgets from Added, and save when ready.

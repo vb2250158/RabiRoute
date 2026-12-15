@@ -12,7 +12,7 @@ public final class GlassWidgets {
     public static final String PREFIX = "RABI_WIDGETS:";
     public static final int[] ROWS = {80,132,184,408,460,512};
     public static final String[] KEYS = {"agent","question","reply","delivery","voice","record","clock","battery","pet","phoneBattery"};
-    public static final String[] NAMES = {"Agent 动态","待我回答","收到回复","发送状态","语音转写","记录状态","时间","眼镜电量","桌宠","手机电量"};
+    public static final String[] NAMES = {"Agent 动态","待我回答","收到回复","发送状态","语音助手","记录状态","时间","眼镜电量","桌宠","手机电量"};
     public static final String DEFAULT = "[{\"k\":\"agent\",\"row\":0},{\"k\":\"question\",\"row\":4},{\"k\":\"reply\",\"row\":5}]";
 
     // The native SDK has no color capability flag. Match known product names only.
@@ -80,7 +80,7 @@ public final class GlassWidgets {
                     (time != 3 && time != 5 && time != 10 && !(fixed && time == 0)))
                 throw new org.json.JSONException("Invalid widget layout");
             item.put("size",size).put("seconds",time)
-                    .put("brief",item.optBoolean("brief",key.equals("delivery") || key.equals("record") || key.equals("agent")));
+                    .put("brief",item.optBoolean("brief",key.equals("delivery") || key.equals("record")));
             if (!preview && "pet".equals(key)) {
                 if (!item.optString("binding").matches("[0-9a-f]{64}") ||
                         (item.has("computer") && !item.optString("computer").matches("[0-9a-f]{64}")))

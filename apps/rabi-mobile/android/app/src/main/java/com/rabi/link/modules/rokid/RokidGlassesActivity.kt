@@ -26,6 +26,20 @@ class RokidGlassesActivity : Activity() {
             editor.evaluateJavascript("connection(${GlassWidgetLink.enabled(this)},$status,$action,${JSONObject.quote(GlassWidgetLink.displayProfile())},${GlassWidgetLink.canPreview()})",null)
         }
     }
+    private val showWidgetStatus = object : Runnable {
+        private var previous: String? = null
+        override fun run() {
+            if (isFinishing || dead) return
+            if (ready) {
+                val snapshot = GlassWidgetLink.widgetStatus()
+                if (snapshot != previous) {
+                    previous = snapshot
+                    editor.evaluateJavascript("applyStatus(JSON.parse(" + JSONObject.quote(snapshot) + "))", null)
+                }
+            }
+            editor.postDelayed(this, 1000)
+        }
+    }
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         editor = WebView(this).apply {
@@ -52,8 +66,10 @@ class RokidGlassesActivity : Activity() {
     override fun onResume() {
         super.onResume()
         GlassWidgetLink.resumed(this)
+        editor.post(showWidgetStatus)
     }
     override fun onPause() {
+        editor.removeCallbacks(showWidgetStatus)
         GlassWidgetLink.liveLayout(this,"")
         if(ready)editor.evaluateJavascript("setLive(false)",null)
         GlassWidgetLink.paused(this)

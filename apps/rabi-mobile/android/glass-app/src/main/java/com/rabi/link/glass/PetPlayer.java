@@ -4,6 +4,7 @@ import android.graphics.*;
 import android.os.*;
 import android.text.*;
 import com.rabi.link.protocol.GlassPet;
+import com.rabi.link.protocol.GlassTicker;
 import java.io.File;
 import java.util.concurrent.*;
 import org.json.JSONObject;
@@ -24,6 +25,7 @@ final class PetPlayer {
     // IO thread only. Repeated events reuse decoded bitmaps and never read disk on draw.
     private final android.util.LruCache<String,Bitmap> decoded=new android.util.LruCache<>(2);
     private String line="";
+    private float overflow;
     private long until,start;
     private volatile int epoch;
     private GlassPet.Inbox inbox;
@@ -93,7 +95,8 @@ final class PetPlayer {
                         else {
                             if (play!=playGeneration || SystemClock.elapsedRealtime()>=deadline) return;
                             action=strip;until=deadline;start=SystemClock.elapsedRealtime();frameMs=ms;
-                            line=TextUtils.ellipsize(msg.optString("text"),label,186,TextUtils.TruncateAt.END).toString();
+                            line=GlassTicker.dialogue(msg.optString("text"));
+                            overflow=label.measureText(line)-186;
                         }
                         redraw.run();
                     });
@@ -124,7 +127,18 @@ final class PetPlayer {
         int x=left+(left<240 || brief?4:204);
         dest.set(x,y,x+48,y+48);source.set(48*frame,0,48*frame+48,48);
         canvas.drawBitmap(strip,source,dest,sprite);
-        if (playing && !brief && !line.isEmpty()) canvas.drawText(line,left+(left<240?60:10),y+31,label);
-        return Math.min(playing?until-now:Long.MAX_VALUE,motion?delay-age%delay:Long.MAX_VALUE);
+        long next=Math.min(playing?until-now:Long.MAX_VALUE,motion?delay-age%delay:Long.MAX_VALUE);
+        if (playing && !brief && !line.isEmpty()) {
+            int edge=left+(left<240?60:10);
+            boolean animate=android.animation.ValueAnimator.areAnimatorsEnabled();
+            float shift=GlassTicker.offset(overflow,age,until-start,animate,186);
+            canvas.save();
+            if(canvas.clipRect(edge,y,edge+186,y+48)) {
+                canvas.drawText(line,edge-shift,y+31,label);
+                if (shift<overflow) next=Math.min(next,animate?66:150);
+            }
+            canvas.restore();
+        }
+        return next;
     }
 }
