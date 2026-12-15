@@ -4,7 +4,7 @@ English | [简体中文](rokid-glass-widgets.md) · [Rokid development guide](ro
 
 ## Update the glasses app from the phone
 
-RabiLink slim `0.3.143-dev (146)` bundles Rabi Glass `0.3.7 (18)`, which reports `widgetApi=18`.
+RabiLink slim `0.3.145-dev (148)` bundles Rabi Glass `0.3.8 (19)`, which reports `widgetApi=19`.
 
 1. Open Settings → Glasses widgets and save the layout with the checkmark. Turn on phone Wi-Fi, grant access and connect the glasses.
 2. Tap the download icon at the top right of the editor. Check the versions in the dialog, confirm installation or update, and follow any prompts on the glasses. Widgets pause during the update.
@@ -23,6 +23,13 @@ A failure callback can arrive before installation finishes. If this connection a
 - **Placement**. The magnet on the left starts enabled. Guides appear near edges, insets, centers and neighboring widgets. Tap the magnet to fine-tune freely. Guides appear only on the phone.
 
 Widgets use the nearest of nine anchors. A multi-row Agent list at the bottom grows upward with the first entry next to the header. Dragging suppresses entrance animations.
+
+### Near-eye motion
+
+- Keep text, counts, icons and unaffected rows at steady brightness. Page changes replace content in place. Heartbeats do not restart motion or scrolling.
+- Prefer small vector changes with fixed stroke length and width. Agent activity moves the five bars once by at most 1.5 logical pixels over one second. Long titles scroll inside their own bounds. A bottom anchor keeps the header below the list.
+- Avoid rapid fades, blinking and looping brightness pulses. Use a slow, subtle fade only when necessary and check it while wearing the glasses. The phone preview follows the same rules. Respect reduced motion.
+- Verify with 1, 2 and 5 rows, several page changes, unchanged heartbeats, new activity and expiring bubbles. Check that the header remains steady and that returning to an idle screen stops frame requests.
 
 ### Adjust a pet
 

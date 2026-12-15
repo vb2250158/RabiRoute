@@ -50,7 +50,13 @@ class GlassAppUpdateTest {
         app.beginUpload()
         assertTrue(app.recheckAfterFailure())
         app.queried(true)
-        assertFalse(app.ready(18,"0.3.7"))
+        assertTrue(app.ready(18,"0.3.7"))
+        assertTrue(app.supportsScale)
+        assertEquals("failed",app.mode("ready",true))
+        app.beginUpload()
+        assertTrue(app.recheckAfterFailure())
+        app.queried(true)
+        assertFalse(app.ready(19,"0.3.8"))
         assertEquals("current", app.mode("ready",false))
     }
 
@@ -65,7 +71,8 @@ class GlassAppUpdateTest {
         assertNull(app.previewRows(draft(scale = 90)))
         assertNull(app.previewRows(draft(rows = 3)))
         assertNull(app.previewRows(draft(id = "pet-2")))
-        app.ready(18,"0.3.7")
+        assertTrue(app.ready(18,"0.3.7"))
+        assertEquals("update",app.mode("ready",true))
         val full = draft(130,5,"pet-2")
         assertSame(full, app.previewRows(full))
     }

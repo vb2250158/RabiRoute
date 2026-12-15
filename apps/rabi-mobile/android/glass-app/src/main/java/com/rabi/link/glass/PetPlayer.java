@@ -158,15 +158,15 @@ final class PetPlayer {
         if (playing && !brief && !line.isEmpty()) {
             boolean animate=android.animation.ValueAnimator.areAnimatorsEnabled();
             long duration=until-start;
-            float transition=animate?Math.min(WidgetView.ease(age,180),WidgetView.ease(until-now,140)):1;
+            float transition=animate?WidgetView.ease(age,420):1;
             float extra=desktop?paragraph.getHeight()-46:overflow;
             float shift=GlassTicker.dialogueOffset(extra,age,duration,animate,desktop?46:186);
             canvas.save();
             if(desktop){
                 float tail=x+size/2f-left;
-                canvas.translate(left,y+(below?size+16:0)+(below?-6:6)*(1-transition));
+                canvas.translate(left,y+(below?size+16:0)+(below?-3:3)*(1-transition));
                 border.setStyle(Paint.Style.STROKE);border.setStrokeWidth(1.6f);
-                border.setColor(color?outline:Color.WHITE);border.setAlpha(Math.round(255*transition));
+                border.setColor(color?outline:Color.WHITE);
                 canvas.drawRoundRect(2,1,206,55,13,13,border);
                 float base=below?1:55,tip=below?-7:63;
                 canvas.drawLine(tail-7,base,tail,tip,border);
@@ -177,20 +177,17 @@ final class PetPlayer {
                     for(int i=-1;i<=1;i++)canvas.drawCircle(192+4*i,i==0?-1:1,1.5f,border);
                 }
                 body.setColor(color?ink:Color.WHITE);
-                body.setAlpha(Math.round(255*transition));
                 canvas.clipRect(11,5,193,51);
                 canvas.translate(13,Math.max(5,(56-paragraph.getHeight())/2f)-shift);
                 paragraph.draw(canvas);
             }else{
                 int edge=left+(ax>0?10:size+12);
                 canvas.clipRect(edge,y,edge+186,y+size);
-                label.setAlpha(Math.round(255*transition));
-                float drift=(1-transition)*(ax>0?6:-6);
+                float drift=(1-transition)*(ax>0?3:-3);
                 canvas.drawText(line,edge-shift+drift,y+size/2f+7,label);
             }
             canvas.restore();
             if(transition<1)next=Math.min(next,frameDelay);
-            else if(animate)next=Math.min(next,Math.max(1,until-now-139));
             if(shift<extra){
                 long hold=GlassTicker.dialogueHold(duration)-age;
                 next=Math.min(next,hold>0?hold:animate?frameDelay:150);

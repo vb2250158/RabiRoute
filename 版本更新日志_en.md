@@ -9,6 +9,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.243 - 2026-12-15
 
+- RabiLink Android 0.3.145-dev / Rabi Glass 0.3.8 · Agent session pages keep their header and brightness steady. The status icon moves once on activity changes. Widget labels and pet speech no longer fade in and out.
 - RabiLink Android 0.3.143-dev / Rabi Glass 0.3.7 · Glasses widgets support multiple pets, independent avatar sizing, simple or desktop-style bubbles, five widget sizes and drag snapping. Pin the first page of Agent sessions or rotate pages of 1–5 entries. Show widgets while the phone screen is off, or require both a dark phone screen and a selected event. Brightness can follow the phone. Animation speed is capped at 15, 30 or 60 FPS, transitions follow nine anchor positions and pet messages pause before scrolling. The editor includes a glasses app update shortcut and smaller battery indicators.
 - RabiLink Android 0.3.142-dev · Voice assistant lists every PC in the current application. A status light shows connectivity and a waveform indicates shared ASR models. The list refreshes independently and stays visible when the paired PC is offline. Search PCs and models, and reorder only ASR providers.
 - Remote control can open a Windows desktop widget and request up to 240 FPS from compatible nodes. Auto keeps browser rendering when the widget is unavailable. (`io.rabiroute.manager.core` 0.1.193, `rabi-agent` 0.4.57)

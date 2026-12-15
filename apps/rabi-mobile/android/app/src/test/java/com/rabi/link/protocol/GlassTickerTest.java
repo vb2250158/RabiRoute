@@ -4,6 +4,20 @@ import static org.junit.Assert.*;
 import org.junit.Test;
 
 public class GlassTickerTest {
+    @Test public void vectorWaveMovesOnceWithoutChangingItsBaseline() {
+        for(int bar=0;bar<5;bar++){
+            float previous=0;
+            for(long t=-1;t<=GlassTicker.MOTION_MS+1;t++){
+                float shift=GlassTicker.barShift(t,bar);
+                assertTrue(shift>=-1.5f && shift<=0);
+                assertTrue(Math.abs(shift-previous)<.007f);
+                if(t<=bar*60 || t>=760+bar*60)assertEquals(0,shift,0);
+                previous=shift;
+            }
+            assertEquals(-1.5f,GlassTicker.barShift(380+bar*60,bar),.0001f);
+        }
+    }
+
     @Test public void keepsLinesAndUnicodeWithinTransportBudget() {
         assertEquals("前一行 后一行",GlassTicker.dialogue(" 前一行\n 后一行 "));
         String text=new String(new char[100]).replace('\0','字');

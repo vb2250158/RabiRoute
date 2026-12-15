@@ -6,8 +6,8 @@ import com.rabi.link.protocol.GlassWidgets
 /** Facts learned from this glasses connection only. CXR-L's package query has no version. */
 internal class GlassAppUpdate {
     companion object {
-        const val BUNDLED = "0.3.7"
-        const val REQUIRED_API = 18
+        const val BUNDLED = "0.3.8"
+        const val REQUIRED_API = 19
     }
 
     var version = ""
@@ -38,7 +38,7 @@ internal class GlassAppUpdate {
             else -> ""
         } }
         val outdated = api < REQUIRED_API
-        supportsScale = !outdated
+        supportsScale = api >= 18
         failed = verifying && outdated
         verifying = false
         return outdated

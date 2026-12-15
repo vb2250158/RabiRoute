@@ -42,11 +42,10 @@ footer{padding:3px 0;color:var(--muted);font-size:13px}#use{color:var(--accent);
 #connect{min-width:42px;padding:5px}#link{margin-top:10px;padding:6px 12px}#link .meta{min-width:0}
 #link b{font-size:14px}#link small{overflow-wrap:anywhere}#link #signal{color:var(--muted);min-width:28px}
 #link.online #signal{color:var(--accent)}#link.alert #signal{color:var(--red)}
-@keyframes spin{to{transform:rotate(360deg)}}@keyframes bar{50%{transform:scaleY(.38)}}
+@keyframes spin{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:no-preference){
 .busy svg{animation:spin 1.2s linear infinite}
 .item .mark{transform-origin:center;transform-box:fill-box}
-.item .wave{transform-origin:center;transform-box:fill-box;animation:bar .55s ease-in-out infinite}
 }
 @media(max-width:360px){#library{gap:6px}.tile{font-size:11px}.tile span svg{width:12px;height:12px}.tile>svg{width:23px;height:23px}}
 .tile,#canvas{touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;cursor:grab}
@@ -180,9 +179,7 @@ header{position:relative}header h1{position:absolute;left:50%;transform:translat
 #frameHint{margin:0 0 8px}#follow{border-top:1px solid var(--line);border-radius:0;margin-top:6px}
 #canvas .item{opacity:var(--intensity,1)}
 @media(prefers-reduced-motion:no-preference){
- #canvas .item{transition:opacity .12s ease}
  #canvas .blink{animation-timing-function:steps(var(--breathFrames,45),end)}
- #canvas .wave{animation-timing-function:steps(var(--pulseFrames,8),end)}
  #displaySheet .toggle i:after{transition:transform .16s ease}
  #displaySheet .toggle i{transition:background .16s ease}
 }
@@ -453,7 +450,6 @@ function previewDisplay(settings){
  // Keep even the lowest simulated brightness legible while editing.
  canvas.style.setProperty('--intensity',settings.follow||settings.brightness<0?1:.35+.0065*settings.brightness);
  canvas.style.setProperty('--breathFrames',Math.round(settings.fps*1.5));
- canvas.style.setProperty('--pulseFrames',Math.round(settings.fps*.275))
 }
 function showBrightness(d){
  const manual=d.brightness>=0;
@@ -736,7 +732,7 @@ function widget(item,active){
   const more={clock:date,question:'还是只测手机？',reply:'已同步到电脑',voice:'整理刚才的会议'};
   extra='<text x="'+(size+18)+'" y="'+(53+(k==='clock'?16:size)*.35)+'" style="font-size:'+(k==='clock'?16:size)+'px">'+cleanLabel(more[k],11)+'</text>'
  }
- const mark=k==='agent'?[6,14,18,12,6].map((h,i)=>'<path class="mark wave" style="animation-delay:'+i*.08+'s" d="M'+(3+i*4.5)+' '+(12-h/2)+'v'+h+'"/>').join(''):'<path class="mark" d="'+paths[k]+'"/>';
+ const mark=k==='agent'?[6,14,18,12,6].map((h,i)=>'<path class="mark wave" d="M'+(3+i*4.5)+' '+(12-h/2)+'v'+h+'"/>').join(''):'<path class="mark" d="'+paths[k]+'"/>';
  const pad=txt?9:(w-size)/2;
  return shell+'<g transform="translate('+pad+' '+(cy-font/2)+') scale('+(font/24)+')">'+mark+'</g><text x="'+(font+18)+'" y="'+(cy+font*.35)+'" style="font-size:'+font+'px">'+(stacked&&count===null&&!native?'5':txt)+'</text>'+extra+'</g>';
 }
@@ -782,18 +778,13 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)setLive(fal
 canvas.innerHTML='<defs><filter id="green" color-interpolation-filters="sRGB"><feColorMatrix values=".1 .34 .05 0 0 .21 .72 .07 0 0 .12 .4 .04 0 0 0 0 0 1 0"/></filter></defs><defs><clipPath id="visibleArea"><rect width="480" height="640"/></clipPath><mask id="overscan" maskUnits="userSpaceOnUse" x="-1800" y="-64" width="4080" height="768"><rect x="-1800" y="-64" width="4080" height="768" fill="#777"/><rect width="480" height="640" fill="white"/></mask></defs><rect class="screen" width="480" height="640"/><g id="zone"><rect class="focus" y="232" width="480" height="176"/><path class="center" d="M0 232H480M0 408H480M230 320h20M240 310v20"/></g><g id="widgets"></g><g id="guidelines" pointer-events="none"></g>';
 const layer=$('widgets'),nodes=new Map(),reduceMotion=matchMedia('(prefers-reduced-motion: reduce)');
 const scratch=document.createElementNS('http://www.w3.org/2000/svg','g');
-function entrance(node,direction){
+// Move only the five fixed-length strokes. Paging never animates the header or rows.
+function signalChange(node){
  if(reduceMotion.matches||drag?.moving||typeof node.animate!=='function')return;
- function reveal(target,delay,duration){
-  const from='translate('+(direction.x*6)+'px,'+(direction.y*6)+'px)';
-  const a=target.animate([{opacity:0,transform:from},{opacity:1,transform:'translate(0,0)'}],
-   {delay,duration,easing:'cubic-bezier(.22,.61,.36,1)',fill:'backwards'});
-  a.id='widget-enter'
- }
- const rows=node.querySelectorAll('.agentRow');
- if(rows.length){
-  for(const row of rows)reveal(row,Math.abs(Number(row.dataset.row)-(rows.length-1)*(1+direction.y)/2)*22,250)
- }else reveal(node.querySelector('.ink'),0,node.dataset.k==='pet'?180:220)
+ node.querySelectorAll('.wave').forEach((stroke,n)=>{
+  stroke.animate([{transform:'translateY(0)'},{transform:'translateY(-1.5px)'},
+   {transform:'translateY(0)'}],{duration:760,delay:n*60,easing:'ease-in-out'}).id='agent-signal'
+ })
 }
 function previewNode(i,active,edit){
  const id=identity(i),dir=anchor(i),old=nodes.get(id);
@@ -811,8 +802,9 @@ function previewNode(i,active,edit){
   while(node.firstElementChild.nextSibling)ink.append(node.firstElementChild.nextSibling);
   node.append(ink);
   if(old)old.node.replaceWith(node);else layer.append(node);
-  nodes.set(id,{node,signature,image});
-  if(!old||i.k==='agent'||i.k==='pet')entrance(node,dir)
+  const activity=i.k==='agent'?JSON.stringify([readings.count,readings.status]):'';
+  nodes.set(id,{node,signature,image,activity});
+  if(i.k==='agent'&&(!old||old.activity!==activity))signalChange(node)
  }
  node.setAttribute('transform','translate('+i.x+' '+i.y+') scale('+((i.scale??100)/100)+')');
  node.classList.toggle('active',active);
@@ -1097,14 +1089,14 @@ $('companion').onclick=()=>{if(native)native.openCompanion();else{$('upgrade').c
 $('applyUpdate').onclick=()=>{
  $('applyUpdate').disabled=true;
  if(native){native.runUpdate();return}
- updateInfo({mode:'busy',installed:'0.3.6',bundled:'0.3.7'});
- setTimeout(()=>updateInfo({mode:'current',installed:'0.3.7',bundled:'0.3.7'}),900)
+ updateInfo({mode:'busy',installed:'0.3.7',bundled:'0.3.8'});
+ setTimeout(()=>updateInfo({mode:'current',installed:'0.3.8',bundled:'0.3.8'}),900)
 };
 $('connect').onclick=()=>{
  if(/安装|更新/.test($('connect').title)||['install','update','failed'].includes(updateMode))$('updates').click();
  else if(native)native.connect()
 };
-updateInfo({mode:native?'connect':'update',installed:native?'':'0.3.6',bundled:native?'':'0.3.7'});
+updateInfo({mode:native?'connect':'update',installed:native?'':'0.3.7',bundled:native?'':'0.3.8'});
 if(!native)$('updateTitle').textContent='眼镜应用 · 模拟';
 render();connection(false,'已关闭','');if(native){native.ready();if(items.some(i=>i.k==='pet'))loadPets()}
 </script></body></html>

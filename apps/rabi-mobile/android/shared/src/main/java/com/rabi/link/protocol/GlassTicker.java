@@ -4,6 +4,15 @@ package com.rabi.link.protocol;
 public final class GlassTicker {
     private GlassTicker() {}
 
+    public static final int MOTION_MS=1000;
+    /** Single travelling wave. No change in stroke length, width or luminance. */
+    public static float barShift(long age,int bar) {
+        long t=age-bar*60L;
+        if(t<=0 || t>=760)return 0;
+        double wave=Math.sin(Math.PI*t/760);
+        return (float)(-1.5*wave*wave);
+    }
+
     public static String dialogue(String value) {
         String flat = value.replaceAll("\\s+", " ").trim();
         // Bound the CXR message without cutting a surrogate pair.

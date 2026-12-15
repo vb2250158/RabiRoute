@@ -63,7 +63,8 @@ final class WidgetView extends View {
     private int glassLevel=-1,agentCount,agentIndex;
     private String agentTitle="",agentSource="";
     private JSONArray agentTitles=new JSONArray();
-    private long agentWindow;
+    private long agentWindow, pageStarted;
+    private static final int[] BAR_HEIGHTS={6,14,18,12,6};
     private final Path bolt=androidx.core.graphics.PathParser.createPathFromPathData("M10 0L1 13H7L5 22L16 8H9Z");
     private int phoneLevel=-1;
     private String clockText="", dateText="";
@@ -241,9 +242,10 @@ final class WidgetView extends View {
                         }
                         int index=command.optInt("index",1);
                         String title=command.optString("text");
-                        if(!expiry.containsKey(kind) || expiry.get(kind)<=now ||
-                                agentIndex!=index || !agentTitle.equals(title))
-                            started.put(kind,now);
+                        // Scrolling belongs to a page. The glyph only reacts to a new activity snapshot.
+                        boolean fresh=expiry.getOrDefault(kind,0L)<=now || !"working".equals(status.get(kind));
+                        if(fresh || agentIndex!=index || !agentTitle.equals(title))pageStarted=now;
+                        if(fresh || command.optBoolean("changed"))started.put(kind,now);
                         agentWindow=1000L*item.optInt("seconds",5);
                         agentTitles=command.optJSONArray("titles");
                         if(agentTitles==null) agentTitles=new JSONArray().put(title);
@@ -276,7 +278,7 @@ final class WidgetView extends View {
     private void send(String state) { send(state,new JSONObject()); }
     private void send(String state,JSONObject fields) {
         try {
-            if("ready".equals(state))fields.put("preview",true).put("widgetApi",18).put("versionName",BuildConfig.VERSION_NAME);
+            if("ready".equals(state))fields.put("preview",true).put("widgetApi",19).put("versionName",BuildConfig.VERSION_NAME);
             Caps args = new Caps(); args.write("protocol");
             args.write(GlassWidgets.PREFIX+fields.put("session",session).put("state",state).put("profile",profile));
             bridge.sendMessage(GlassWidgets.REPLY,args);
@@ -377,7 +379,6 @@ final class WidgetView extends View {
                     }
                 }
                 String label=TextUtils.ellipsize(text,paint,space,TextUtils.TruncateAt.END).toString();
-                int ax=GlassWidgets.anchor(item.optInt("x"),GlassWidgets.width(item),480);
                 int ay=GlassWidgets.anchor(item.optInt("y"),GlassWidgets.height(item),640);
                 boolean bottom=stacked && ay>0;
                 if(stacked)size=19;
@@ -386,46 +387,29 @@ final class WidgetView extends View {
                 String glyph=symbols.containsKey(state) ? state : key;
                 long age=now-started.getOrDefault(key,now-1600);
                 boolean animate=draft==null && android.animation.ValueAnimator.areAnimatorsEnabled();
-                boolean moving=age<1350 && animate;
-                float opacity=1;
-                if(animate && started.containsKey(key)){
-                    long remaining=expiry.getOrDefault(key,now)-now;
-                    if(age<220 || remaining<140){
-                        boolean exit=remaining<140;
-                        opacity=exit?Math.max(0,remaining/140f):ease(age,220);
-                        float drift=(1-opacity)*(exit?18:6);
-                        canvas.translate(ax*drift,ay*drift);
-                        if(ax==0 && ay==0)canvas.scale(1-.05f*(1-opacity),1-.05f*(1-opacity),
-                                item.optInt("x")+width/2f,item.optInt("y")+GlassWidgets.baseHeight(item)/2f);
-                        wait=Math.min(wait,frameDelay);
-                    }else wait=Math.min(wait,remaining-139);
-                }
-                if (moving) wait=Math.min(wait,frameDelay);
+                boolean moving=animate && age>=0 && age<GlassTicker.MOTION_MS && started.containsKey(key);
+                if(moving)wait=Math.min(wait,frameDelay);
                 boolean color="color".equals(profile);
                 int tint="failed".equals(state) ? 0xffff978f : TINTS[Arrays.asList(GlassWidgets.KEYS).indexOf(key)];
                 paint.setColor(color ? tint : Color.WHITE);
-                paint.setAlpha(Math.round(255*opacity));
                 float y=item.optInt("y")+(bottom?GlassWidgets.baseHeight(item)-12:stacked?12:24);
                 canvas.save();
                 canvas.translate(x,y-size/2f);
                 canvas.scale(size/24f,size/24f);
                 paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(2);paint.setStrokeCap(Paint.Cap.ROUND);
-                if (moving && "agent".equals(glyph)) {
-                    for (int n=0;n<5;n++) {
-                        float h=3+6*(float)Math.abs(Math.sin(age*.006+n*.85));
-                        canvas.drawLine(3+n*4.5f,12-h,3+n*4.5f,12+h,paint);
+                if ("agent".equals(glyph)) {
+                    // Keep the same five strokes at rest and in motion. Never dim the label.
+                    for (int n=0;n<BAR_HEIGHTS.length;n++) {
+                        float cy=12+(moving?GlassTicker.barShift(age,n):0);
+                        float half=BAR_HEIGHTS[n]*.5f;
+                        canvas.drawLine(3+n*4.5f,cy-half,3+n*4.5f,cy+half,paint);
                     }
                 } else {
-                    if (moving && "waiting_connection".equals(state)) canvas.rotate(age*.4f,12,12);
-                    else if (moving) {
-                        float pulse=1f+.12f*(float)Math.sin(Math.PI*age/675);
-                        canvas.scale(pulse,pulse,12,12);
-                    }
+                    if(moving)canvas.translate(0,GlassTicker.barShift(age,2)*(ay>0?-1:1));
                     canvas.drawPath(symbols.get(glyph),paint);
                 }
                 canvas.restore();
                 paint.setColor(Color.WHITE);
-                paint.setAlpha(Math.round(255*opacity));
                 paint.setStyle(Paint.Style.FILL);
                 float tx=x+size+9;
                 canvas.drawText(label,tx,y-(paint.ascent()+paint.descent())/2,paint);
@@ -449,12 +433,6 @@ final class WidgetView extends View {
                     for(int row=0;row<visibleRows;row++){
                         float offset=(bottom?-24:24)*(row+1);
                         canvas.save();
-                        if(stacked && animate && age<380){
-                            float order=ay==0?Math.abs(row-(visibleRows-1)*.5f):row;
-                            float amount=ease(age-Math.round(order*22),250);
-                            paint.setAlpha(Math.round(255*opacity*amount));
-                            canvas.translate(ax*6*(1-amount),ay*6*(1-amount));
-                        }
                         if(stacked){
                             left=item.optInt("x")+9;
                             paint.setTextSize(15);
@@ -464,7 +442,7 @@ final class WidgetView extends View {
                         String title=agentTitles.optString(row);
                         paint.setTextSize(stacked?Math.min(item.optInt("size",24),20):Math.min(size,23));
                         float overflow=paint.measureText(title)-(right-left);
-                        float shift=GlassTicker.offset(overflow,age,agentWindow,animate,right-left);
+                        float shift=GlassTicker.offset(overflow,now-pageStarted,agentWindow,animate,right-left);
                         float baseline=y+(stacked?offset+7:-3);
                         if(canvas.clipRect(left,baseline-21,right,baseline+5)){
                             canvas.drawText(title,left-shift,baseline,paint);

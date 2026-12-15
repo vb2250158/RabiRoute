@@ -82,7 +82,7 @@ com.rabi.link
 
 Open **Settings → Glasses widgets**. Tap the row to edit offline. Enable “随手机启动” to launch the glasses app with RabiLink. Grant access on the phone and keep Wi-Fi on for installation.
 
-RabiLink slim `0.3.143-dev (146)` bundles Rabi Glass `0.3.7 (18)`. Tap the download icon at the top right, review the versions and confirm the update in the dialog. Open Rokid (打开乐奇) launches the app. Go to Home → Toolbox → Glasses app management to check the installed version. See [updates and troubleshooting](../../../docs/rokid-glass-widgets_en.md).
+RabiLink slim `0.3.145-dev (148)` bundles Rabi Glass `0.3.8 (19)`. Tap the download icon at the top right, review the versions and confirm the update in the dialog. Open Rokid (打开乐奇) launches the app. Go to Home → Toolbox → Glasses app management to check the installed version. See [updates and troubleshooting](../../../docs/rokid-glass-widgets_en.md).
 
 - **Add widgets**. Search the library or Added tab. Each uses a scrolling four-column grid. Tap a tile or long-press and drag it into the preview. A layout holds up to 16 widgets.
 - **Arrange**. The 480 × 640 outline marks the visible area. Move widgets past the edge or into the center. Toggle the magnet on the left to disable snapping. Select a hidden widget in Added and use Move into view to recover it.
