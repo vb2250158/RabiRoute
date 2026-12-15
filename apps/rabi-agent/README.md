@@ -48,6 +48,12 @@ Rabi Agent 是远端电脑客户端。Windows 提供托盘和状态窗口，macO
 
 主机电脑的 Rabi 服务承担常驻管理职责，无需另设主控 Agent。普通已鉴权 Agent 也可查询计划、近期与沉淀记忆、Skill；Route 或是否为主角色不构成额外许可。电脑能力按实际平台提供，关联 Codex/DSH 无需启动。使用步骤见[主机与远端电脑客户端](../../docs/remote-computer-client.md)。
 
+## Windows 远程画面
+
+在[远程控制设置](../../docs/user-guide/computer-control.md)里选择自动，桌面组件会按控制端屏幕选择目标帧率和宽度。节点 0.4.58 会匹配被控显示器的设备名与边界，在支持的单屏上用 DXGI、D3D11 和 Media Foundation 采集并编码 H.264。手动设置是上限。发送端根据接收回报和积压调低码率与帧率，连续稳定后逐步恢复。显卡忙、驱动不支持或选择全部显示器时可沿用 FFmpeg。
+
+Windows x64 视频运行包使用 Visual Studio C++ x64 工具链和 Windows 10 SDK 构建。脚本 `scripts/lib/build-agent-video-runtime.ps1` 的 `Build-AgentVideoRuntime` 同时准备 `RabiAgent.DesktopVideo.exe` 和 FFmpeg。原生编码器随节点版本签名校验，只给已建立的远控会话提供画面，不监听网络端口。旧版继续使用原有视频路径。
+
 ## Mac 接入与终端
 
 Codex Desktop IPC 自动按显式 `CODEX_DESKTOP_IPC_PATH`、`$CODEX_HOME/ipc/ipc.sock`（未配置时为 `~/.codex/ipc/ipc.sock`）、旧版临时目录中的 `codex-ipc/ipc-<uid>.sock` 顺序连接。保留旧路径以兼容尚未迁移的 Desktop；以后移除旧版 Desktop 支持时一并删除。连接失败不修改环境、不创建 socket 别名，也不启动或重启 Desktop。

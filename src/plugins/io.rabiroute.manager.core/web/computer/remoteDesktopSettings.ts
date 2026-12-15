@@ -11,7 +11,7 @@ export type RemoteSettings = {
   exitShortcut: ExitShortcut;
 };
 export const defaultExitShortcut: ExitShortcut = { code: "Enter", ctrlKey: true, altKey: true, shiftKey: false, metaKey: false };
-export const defaultSettings: RemoteSettings = { renderer: "auto", fps: 60, maxWidth: 0, exitShortcut: defaultExitShortcut };
+export const defaultSettings: RemoteSettings = { renderer: "auto", fps: 0, maxWidth: 0, exitShortcut: defaultExitShortcut };
 const storageKey = "rabi.remoteDesktop.settings";
 
 function usableShortcutCode(code: unknown): code is string {
@@ -52,7 +52,7 @@ export function saveRemoteSettings(change: Partial<RemoteSettings>) {
 
 // Only a local rendering module can claim a launch. A remote node's capabilities
 // or an installed Manager on another machine say nothing about this browser.
-type Launch = Pick<ComputerTarget, "ownerDeviceId" | "instanceId"> & Omit<RemoteSettings, "renderer">;
+type Launch = Pick<ComputerTarget, "ownerDeviceId" | "instanceId"> & Omit<RemoteSettings, "renderer"> & { autoFps: boolean; autoWidth: boolean };
 export interface DesktopRenderer {
   isAvailable(): boolean;
   open(request: Launch): boolean;
@@ -86,7 +86,7 @@ export async function launchRemote(target: ComputerTarget, settings: RemoteSetti
   if (module || (token !== undefined && await viewerAvailable(token))) {
     try {
       const request = { instanceId: target.instanceId, ownerDeviceId: target.ownerDeviceId,
-        fps, maxWidth: maxWidth || deviceWidth, exitShortcut };
+        fps: fps || 60, maxWidth: maxWidth || deviceWidth, autoFps: !fps, autoWidth: !maxWidth, exitShortcut };
       const accepted = module ? module.open(request) : (await viewerRequest(token!, { ...request, name: target.name })).opened;
       if (accepted === true) return "desktop";
       if (accepted !== false) return "uncertain";

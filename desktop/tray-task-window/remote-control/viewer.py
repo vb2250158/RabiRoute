@@ -12,13 +12,13 @@ from pathlib import Path
 
 from PySide6.QtCore import QPointF, Qt, Signal, QSize, QTimer, QEvent, Slot, QRectF, QRect, QPoint, QVariantAnimation, QEasingCurve
 from PySide6.QtGui import QImage, QPainter, QCursor, QPainterPath, QIcon, QRegion, QRadialGradient, QLinearGradient
-from PySide6.QtWidgets import QApplication, QWidget, QAbstractButton
+from PySide6.QtWidgets import QApplication, QWidget, QAbstractButton, QMenu
 from rabiroute_tray.desktop_widgets import create_session_widget
 from rabiroute_tray.widget_style import (DesktopSurface, ACTION_SIZE, APPEAR_MS, EXIT_MS, PRESS_MS,
                                           stroke, tint, widget_text, mix)
-from rabiroute_tray.theme import apply_rabi_application_theme
+from rabiroute_tray.theme import apply_menu_theme_for_application, apply_rabi_application_theme
 from rabiroute_tray.themes import register_custom_theme
-from session import Session, RATES
+from session import Session, RATES, auto_rate
 from av.video.reformatter import VideoReformatter
 
 
@@ -58,6 +58,10 @@ class Action(QAbstractButton):
         elif self.icon == "bubble":
             p.drawEllipse(QPoint(), 6, 6)
             p.drawEllipse(QPoint(), 1, 1)
+        elif self.icon == "monitors":
+            p.drawRoundedRect(QRectF(-7, -6, 14, 10), 1.8, 1.8)
+            p.drawLine(0, 4, 0, 7)
+            p.drawLine(-4, 7, 4, 7)
         elif self.icon == "mini":
             p.drawRoundedRect(QRectF(-7, -5, 14, 10), 1.5, 1.5)
             p.fillRect(QRectF(0, 0, 5, 3), c.text)
@@ -100,14 +104,35 @@ class Surface(QWidget):
         self.setAttribute(Qt.WA_OpaquePaintEvent)
         self.image = None
         self.paints = 0
+        self.new_frame = False
         self.converter = VideoReformatter()
+        self.layer = None
+        if QApplication.platformName() == "windows":
+            try:
+                from video_layer import VideoLayer
+                self.layer = VideoLayer(self)
+            except (ImportError, OSError, RuntimeError, ValueError):
+                # The CPU path is also used for legacy snapshots and unsupported layouts.
+                pass
+
+    def resizeEvent(self, event):
+        if self.layer:
+            self.layer.setGeometry(self.rect())
+        super().resizeEvent(event)
 
     def display_frame(self, frame):
         self.image = frame
+        self.new_frame = True
+        if self.layer:
+            if not isinstance(frame, str) and self.layer.present(frame):
+                return
+            self.layer.hide()
         if self.isVisible():
             self.update()
 
     def paintEvent(self, event):
+        if self.layer and self.layer.isVisible():
+            return
         p = QPainter(self)
         p.fillRect(self.rect(), Qt.black)
         if self.image is not None:
@@ -125,7 +150,9 @@ class Surface(QWidget):
             box = QRect(QPoint(), image.size().scaled(self.size(), Qt.KeepAspectRatio))
             box.moveCenter(self.rect().center())
             p.drawImage(box, image)
-            self.paints += 1
+            if self.new_frame:
+                self.paints += 1
+                self.new_frame = False
         p.end()
 
     def pointer(self, event, kind, **extra):
@@ -228,17 +255,22 @@ class Viewer(DesktopSurface):
     theme = Signal(str, object)
     ready = Signal()
     rate = Signal(int)
+    monitors = Signal(list, object)
     notice = Signal(str)
 
     def __init__(self, config):
         super().__init__(interactive=True)
         self.setWindowTitle("RabiRoute · 远程控制 · " + (config.get("name") or config["instanceId"]))
-        self.config = config
-        self.session = Session(config, self)
+        self.home = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
+        self.config = dict(config)
+        if config.get("autoFps"):
+            self.config["fps"] = auto_rate(self.home.refreshRate())
+        if config.get("autoWidth"):
+            self.config["maxWidth"] = min(3840, round(self.home.size().width() * self.home.devicePixelRatio()))
+        self.session = Session(self.config, self)
         self.loop = None
         self.closing = self.connected = self.failed = self.exclusive = self.maximized = False
         self.mode = "window"
-        self.home = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
         self.brand = QIcon(str(Path(__file__).with_name("rabiroute-icon.ico"))).pixmap(192, 192)
         shortcut = config["exitShortcut"]
         self.shortcut = "+".join([key for key in ("Ctrl", "Alt", "Shift", "Meta") if shortcut[key.lower()+"Key"]]
@@ -261,6 +293,9 @@ class Viewer(DesktopSurface):
         app.aboutToQuit.connect(self.unlock)
         app.applicationStateChanged.connect(self.application_state)
         self.status = "连接中…"
+        self.screens, self.selected = [], None
+        self.monitor = Action(self, "切换显示器", "monitors", self.choose_monitor)
+        self.monitors.connect(self.set_monitors)
         self.pause = Action(self, "暂停键鼠", "pause", self.toggle_pause)
         self.pause.setCheckable(True)
         self.fold = Action(self, "收起为气泡", "bubble", lambda: self.set_mode("bubble"))
@@ -352,7 +387,9 @@ class Viewer(DesktopSurface):
                     self.actions.append(self.preview)
                     if self.mode == "window":
                         self.actions.extend([self.full, self.pause])
-        for button in (self.disconnect, self.maximize, self.fold, self.preview, self.full, self.pause):
+                        if len(self.screens) > 1:
+                            self.actions.append(self.monitor)
+        for button in (self.disconnect, self.maximize, self.fold, self.preview, self.full, self.pause, self.monitor):
             button.setVisible(button in self.actions)
         for i, button in enumerate(self.actions):
             button.move(self.bar.width()-41-35*i, 3)
@@ -551,6 +588,39 @@ class Viewer(DesktopSurface):
                 self.refresh_buttons()
                 self.settled()
 
+    @Slot(list, object)
+    def set_monitors(self, screens, selected):
+        self.screens, self.selected = screens, selected
+        self.refresh_buttons()
+
+    def choose_monitor(self):
+        if self.mode != "window" or self.exclusive or not self.loop or self.loop.is_closed():
+            return
+        self.release()
+        menu = QMenu(self)
+        apply_menu_theme_for_application(menu)
+        for index, screen in enumerate(self.screens, 1):
+            size = screen.get("nativeBounds", {})
+            label = f"显示器 {index}"
+            if screen.get("primary"):
+                label += " · 主屏"
+            if size:
+                label += f"    {size.get('width')} × {size.get('height')}"
+            entry = menu.addAction(label)
+            entry.setCheckable(True)
+            entry.setChecked(self.selected == screen["displayId"])
+            entry.setData(screen["displayId"])
+        menu.addSeparator()
+        all_displays = menu.addAction("全部显示器")
+        all_displays.setCheckable(True)
+        all_displays.setChecked(self.selected is None)
+        chosen = menu.exec(self.monitor.mapToGlobal(QPoint(0, self.monitor.height() + 4)))
+        if chosen is not None and chosen.data() != self.selected and self.loop and not self.loop.is_closed():
+            self.loop.call_soon_threadsafe(self.session.select, chosen.data())
+            self.hint.display("正在切换显示器…")
+        menu.deleteLater()
+        self.surface.setFocus()
+
     @Slot(int)
     def set_rate(self, value):
         self.negotiated = value
@@ -582,9 +652,13 @@ class Viewer(DesktopSurface):
         elapsed, self.last = now - self.last, now
         frames = self.session.frames
         if self.negotiated is not None and self.connected:
-            mode = f"H.264  协商 {self.negotiated}" if self.negotiated else "截图回退"
-            self.status = (f"{mode}  ·  目标 {self.config['fps']}  ·  接收 {(frames-self.previous)/elapsed:.1f}"
+            renderer = "D3D11" if self.surface.layer and self.surface.layer.isVisible() else "CPU"
+            mode = f"H.264 · {renderer}  ·  上限 {self.negotiated}" if self.negotiated else "截图回退"
+            target = "自动" if self.config.get("autoFps") else f"目标 {self.config['fps']}"
+            self.status = (f"{mode}  ·  {target}  ·  接收 {(frames-self.previous)/elapsed:.1f}"
                                 f"  ·  绘制 {(self.surface.paints-self.submitted)/elapsed:.1f} FPS  ·  屏幕 {self.screen().refreshRate():.0f} Hz")
+            if self.session.input_ms is not None:
+                self.status += f"  ·  输入回执 {self.session.input_ms} ms"
             self.indicator = f"{'H.264' if self.negotiated else '截图'}   ·   {(frames-self.previous)/elapsed:.0f} FPS"
             if self.mode != "bubble":
                 self.bar.setToolTip(self.status)

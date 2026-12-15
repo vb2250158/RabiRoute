@@ -7,6 +7,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 # Version update
 
 
+## 0.15.246 - 2026-12-15
+
+- Remote control now defaults to automatic frame rate and width. Windows viewer 1.1.0 adds GPU presentation, monitor selection and video recovery. rabi-agent 0.4.58 adds adaptive hardware streaming for individual displays. Device settings ship in io.rabiroute.manager.core 0.1.194.
+
 ## 0.15.245 - 2026-12-15
 
 - The persona plugin (io.rabiroute.manager.persona 0.1.183) restores Agent logos in the session list, headings, messages and sub-agent list. Plugin SDK 1.6.1 keeps the Web shell’s plugin catalog shared when builds use linked source directories.

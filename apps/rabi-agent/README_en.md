@@ -48,6 +48,12 @@ Rabi Agent is a remote computer client. Windows provides a tray and status windo
 
 The host computer's Rabi service owns persistent management; a separate controlling Agent is not required. Ordinary authenticated Agents can also query plans, recent and consolidated memory, and skills without a primary-persona or Route grant. Computer capabilities depend on the platform and do not require a running Codex/DSH backend. See [host and remote computer clients](../../docs/remote-computer-client_en.md).
 
+## Windows remote video
+
+With Auto selected in [remote control settings](../../docs/user-guide/computer-control_en.md), the desktop widget chooses a target frame rate and width from the local screen. Agent 0.4.58 matches the remote monitor by device name and bounds. On supported individual monitors it uses DXGI, D3D11 and Media Foundation to capture and encode H.264. Manual settings are ceilings. The sender responds to receiver reports and backlog by reducing bitrate and frame rate, then gradually recovers when stable. FFmpeg remains available for busy or unsupported GPUs and multi-monitor capture.
+
+Building the Windows x64 video runtime requires the Visual Studio C++ x64 toolchain and Windows 10 SDK. The `Build-AgentVideoRuntime` function in `scripts/lib/build-agent-video-runtime.ps1` prepares both `RabiAgent.DesktopVideo.exe` and FFmpeg. The native encoder is verified as part of the signed Agent release. It serves an existing control session through pipes and opens no listening ports. Older versions retain their video path.
+
 ## Mac setup and terminals
 
 Codex Desktop IPC tries explicit `CODEX_DESKTOP_IPC_PATH`, `$CODEX_HOME/ipc/ipc.sock` (default `~/.codex/ipc/ipc.sock`), then the older temporary `codex-ipc/ipc-<uid>.sock` path. The older path remains for Desktop versions using that layout and will leave with support for those versions. A connection failure does not change the environment, create socket aliases, or start or restart Desktop.

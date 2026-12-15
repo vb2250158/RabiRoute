@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -14,9 +14,109 @@ from PySide6.QtTest import QTest
 from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtWidgets import QApplication
 from viewer import Viewer, create_session_widget
-from session import negotiated_fps, offer
+from session import (DesktopBuffer, DirectInput, Session, auto_rate, bound_source, display_request,
+                     negotiated_fps, offer)
 from aiortc import RTCConfiguration, RTCPeerConnection
 from aiortc.rtp import RtpPacket
+
+
+class StreamTest(unittest.IsolatedAsyncioTestCase):
+    def test_auto_profile(self):
+        self.assertEqual([auto_rate(r) for r in (59.94, 90, 119.9, 143.97, 165, 240, 360)],
+                         [60, 90, 120, 144, 165, 240, 240])
+        displays = [{"displayId": "left"}, {"displayId": "right", "primary": True}]
+        self.assertEqual(display_request(displays, "right"), {"scope": "display", "displayId": "right"})
+        self.assertEqual(display_request(displays, None), {"scope": "virtual"})
+        with self.assertRaises(RuntimeError):
+            display_request(displays, "removed")
+
+    def test_bound_coordinates(self):
+        src = dict(kind="desktop", coordinateSpace="capture", coordinateVariant="image", width=1920, height=1080,
+                   frameId="a", imageItemId="image", layoutRevision="1", displayId="display", scope="display")
+        bound = dict(src, desktopCoordinateId="grant")
+        image = dict(source=src, width=1920, height=1080, desktopVideoInputSource=bound, desktopLayoutEpoch=1)
+        self.assertIs(bound_source(image), bound)
+        for key in ("layoutRevision", "scope", "displayId", "frameId", "coordinateSpace", "imageItemId", "width"):
+            self.assertIsNone(bound_source(dict(image, desktopVideoInputSource=dict(bound, **{key: "different"}))))
+        self.assertIsNone(bound_source(dict(image, desktopLayoutEpoch=-1)))
+
+    def test_marker_without_next_frame_and_reordered_sequence_wrap(self):
+        buf = DesktopBuffer()
+        def push(sequence, marker, data, stamp=123):
+            packet = RtpPacket(sequence_number=sequence, timestamp=stamp, marker=marker)
+            packet._data = data
+            return buf.add(packet)[1]
+        self.assertIsNone(push(65534, 0, b"a"))
+        self.assertIsNone(push(0, 1, b"c"))
+        self.assertEqual(push(65535, 0, b"b").data, b"abc")
+        self.assertEqual(push(1, 1, b"next", 456).data, b"next")
+
+    def test_retransmission_deadline_and_keyframe_recovery(self):
+        buf = DesktopBuffer()
+        def push(when, seq, data=b"p", marker=0):
+            packet = RtpPacket(sequence_number=seq, timestamp=123, marker=marker)
+            packet._data = data
+            with patch("session.time") as clock:
+                clock.monotonic.return_value = when
+                return buf.add(packet)
+        push(0, 50)
+        push(.005, 52)
+        push(.012, 51)
+        self.assertEqual(push(.085, 53, marker=1)[1].data, b"pppp")
+        self.assertEqual(push(.100, 55), (False, None))
+        self.assertEqual(push(.162, 56), (True, None))
+        self.assertEqual(push(.170, 54, marker=1), (False, None))
+        self.assertEqual(push(.515, 57), (True, None))
+        sps = b"\0\0\0\1\x67"
+        push(.520, 58, sps)
+        self.assertEqual(push(.522, 59, b"\x65", 1)[1].data, sps + b"\x65")
+        self.assertEqual(push(.525, 57), (False, None))
+
+    async def test_input_ack_and_no_duplicate_on_lost_receipt(self):
+        class Channel:
+            readyState = "open"
+            def __init__(self):
+                self.events, self.sent = {}, []
+            def on(self, name):
+                return lambda fn: self.events.update({name: fn})
+            def send(self, msg):
+                self.sent.append(msg)
+        channel = Channel()
+        session = Session({}, Mock())
+        session.direct = DirectInput(Mock(createDataChannel=Mock(return_value=channel)))
+        session.manager = Mock(call=AsyncMock(return_value={"state": "injected"}))
+        session.source = {"width": 1920, "height": 1080}
+        session.enqueue({"type": "move", "x": 1})
+        session.enqueue({"type": "move", "x": 2})
+        self.assertEqual(session.actions.qsize(), 1)
+        worker = asyncio.create_task(session.inputs())
+        await asyncio.wait_for(session.actions.join(), 1)
+        self.assertEqual(session.manager.call.await_args.kwargs["actions"][0]["x"], 2)
+        channel.events["open"]()
+        channel.events["message"]('{"type":"ready"}')
+        session.enqueue({"type": "press", "button": "left"})
+        await asyncio.sleep(0)
+        self.assertEqual(len(channel.sent), 2)
+        channel.events["close"]()
+        with self.assertRaisesRegex(RuntimeError, "输入回执中断"):
+            await worker
+        session.manager.call.assert_awaited_once()
+
+    async def test_stream_prefers_primary_and_retries_without_second_control_session(self):
+        s = Session({"fps": 144, "maxWidth": 1920}, Mock())
+        s.manager = Mock(call=AsyncMock(return_value={"displays": [
+            {"displayId": "left"}, {"displayId": "right", "primary": True}]}))
+        s.control = "same-session"
+        s.video = AsyncMock(side_effect=["retry", "lost"])
+        async def snapshots(request, _fps):
+            self.assertEqual(request["controlSessionId"], s.control)
+            s.stopped.set()
+        s.screenshots = snapshots
+        await s.stream(True)
+        first, retry = s.video.await_args_list
+        self.assertEqual(first.args[0]["displayId"], "right")
+        self.assertEqual(first.args[1:], (144, True, True))
+        self.assertEqual(retry.args[1:], (60, False, False))
 
 
 class WidgetTest(unittest.TestCase):
@@ -43,6 +143,9 @@ class WidgetTest(unittest.TestCase):
             self.assertFalse(view.bar.isVisible())
             view.hover_at(QPoint(150, 3))
             self.assertTrue(view.bar.isVisible())
+            self.assertNotIn(view.monitor, view.actions)
+            view.set_monitors([{"displayId": "left"}, {"displayId": "main"}], "main")
+            self.assertIn(view.monitor, view.actions)
             self.assertTrue(all(b.toolTip() and b.accessibleName() for b in view.actions))
             view.hover_at(QPoint(150, 70))
             self.assertFalse(view.bar.isVisible())
@@ -58,6 +161,7 @@ class WidgetTest(unittest.TestCase):
             view.hover_at(QPoint(50, 90))
             self.assertTrue(view.bar.isVisible())
             self.assertNotIn(view.full, view.actions)
+            self.assertNotIn(view.monitor, view.actions)
             view.maximize_window()
             QTest.qWait(100)
             win.user32.ClipCursor.assert_not_called()

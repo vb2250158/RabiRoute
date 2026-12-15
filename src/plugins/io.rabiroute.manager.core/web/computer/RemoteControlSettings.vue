@@ -13,7 +13,9 @@ let check = 0;
 const recording = ref(false);
 const failed = ref(false);
 const draft = ref({ ...defaultSettings });
-const widths = computed(() => [{ title: t("跟随设备"), value: 0 },
+const rates = computed(() => [{ title: t("自动"), value: 0 },
+  ...frameRates.map(value => ({ title: String(value), value }))]);
+const widths = computed(() => [{ title: t("自动"), value: 0 },
   ...screenWidths.map(value => ({ title: String(value), value }))]);
 const modes = [
   { value: "auto", label: "自动", icon: "mdi-auto-fix" },
@@ -75,8 +77,11 @@ function save() {
         <p v-if="draft.fps > 60" class="text-body-2 text-medium-emphasis mb-3">
           {{ t('高帧率需要桌面渲染和支持的远端节点。浏览器和旧节点最高 60 FPS，实际显示受屏幕刷新率限制。') }}
         </p>
+        <p v-else-if="!draft.fps || !draft.maxWidth" class="text-body-2 text-medium-emphasis mb-3">
+          {{ t('自动匹配屏幕和网络状况。手动选择的帧率和宽度为上限。') }}
+        </p>
         <div class="quality-fields">
-          <v-autocomplete :model-value="draft.fps" :items="frameRates" :label="t('目标帧率 (FPS)')" density="compact"
+          <v-autocomplete :model-value="draft.fps" :items="rates" :label="t('目标帧率 (FPS)')" density="compact"
             variant="outlined" hide-details @update:model-value="(value: number | null) => { if (value != null) draft.fps = value }" />
           <v-autocomplete :model-value="draft.maxWidth" :items="widths" :label="t('画面最大宽度 (px)')" density="compact"
             variant="outlined" hide-details @update:model-value="(value: number | null) => { if (value != null) draft.maxWidth = value }" />

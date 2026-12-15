@@ -1,7 +1,7 @@
 $ErrorActionPreference = "Stop"
 $root = Join-Path $env:LOCALAPPDATA "RabiRoute\components\remote-viewer"
 $runtime = Join-Path $root "runtime"
-$viewer = Join-Path $root "1.0.0"
+$viewer = Join-Path $root "1.1.0"
 if (!(Test-Path "$runtime\Scripts\python.exe")) {
     python -m venv $runtime
     if ($LASTEXITCODE) { throw "Python 3.13 is required" }
@@ -22,7 +22,15 @@ try {
     & $python -E -s -B -c "import sys; sys.path.append(sys.argv[1]); import viewer" $viewer
     if ($LASTEXITCODE) { throw "Viewer preflight failed" }
     New-Item -ItemType Directory -Force -Path $viewer | Out-Null
-    foreach ($name in "session.py","viewer.py") {
+    $qsb = & $python -E -s -B -c "from pathlib import Path; import PySide6; print(Path(PySide6.__file__).parent / 'qsb.exe')"
+    if ($LASTEXITCODE -or !(Test-Path -LiteralPath $qsb)) { throw "Missing Qt shader tools" }
+    foreach ($shader in "video.vert","video.frag") {
+        $file = Join-Path $viewer "$shader.qsb"
+        & $qsb --hlsl 50 -o "$file.new" "$PSScriptRoot\$shader"
+        if ($LASTEXITCODE) { throw "Shader compilation failed" }
+        Move-Item -LiteralPath "$file.new" -Destination $file -Force
+    }
+    foreach ($name in "session.py","video_layer.py","viewer.py") {
         $file = Join-Path $viewer $name
         Copy-Item -LiteralPath "$PSScriptRoot\$name" -Destination "$file.new"
         Move-Item -LiteralPath "$file.new" -Destination $file -Force

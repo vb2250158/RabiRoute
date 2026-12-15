@@ -1,6 +1,7 @@
 import { computerCaptureFields, normalizeComputerCaptureSpec } from "./interactive-protocol.mjs";
 import { isComputerSourceReference } from "./computer-image-view.mjs";
 import {BOOTSTRAP_COMPUTER_SETTINGS_DEFINITION as bootstrapDefinition} from "./computer-control-contract.mjs";
+import { desktopMediaGeometry } from "./desktop-video-source.mjs";
 import { startDesktopVideo, startDesktopMp4, validDesktopOffer } from "./desktop-video.mjs";
 import { bindDesktopInputChannel } from "./desktop-input-channel.mjs";
 import fs from "node:fs/promises";
@@ -655,7 +656,7 @@ export class ComputerControlService {
     if (action === "screen.capture" && this.session?.state === "active" && this.session.source.id === this.source(context).id
       && context.sourceId?.startsWith("webgui:") && this.session.webLiveInput && (this.desktopVideo || desktopVideoOffer)) {
       const owner = this.ownedSession(this.session.controlSessionId, context);
-      const { width, height, source, rawBounds } = result;
+      const { source, rawBounds } = result;
       const key = desktopVideoGeometry(normalized, result);
       if (this.desktopVideo && (input.controlSessionId !== owner.controlSessionId || desktopVideoOffer
         || (this.desktopVideo.key !== undefined && this.desktopVideo.key !== key))) this.closeDesktopVideo();
@@ -668,8 +669,6 @@ export class ComputerControlService {
         try {
           const displays = await this.native.request("displays.list", { desktopLayoutEpoch: true });
           this.assertDesktopMediaLayout(owner, result, displays);
-          const single = displays.displays?.length === 1 && displays.displays[0].nativeBounds;
-          const singleDisplay = !!single && ["x", "y", "width", "height"].every(field => single[field] === rawBounds[field]);
           let inputChannelBound = false;
           const inputGuard = () => {
             context.guard?.();
@@ -680,7 +679,7 @@ export class ComputerControlService {
             }
           };
           const mediaSent = () => this.noteDesktopMedia(stream, owner, context);
-          const answer = await this.startVideo(desktopVideoOffer, { bounds: rawBounds, width, height, singleDisplay }, abort.signal, mediaSent, channel => {
+          const answer = await this.startVideo(desktopVideoOffer, desktopMediaGeometry(normalized, result, displays), abort.signal, mediaSent, channel => {
             if (!owner.webInputChannel || inputChannelBound) { channel.close(); return; }
             inputChannelBound = bindDesktopInputChannel(channel, owner.controlSessionId, abort.signal,
               command => this.execute(command, { ...context, guard: inputGuard, signal: abort.signal, desktopInputPeer: true }));
@@ -741,9 +740,7 @@ export class ComputerControlService {
           this.assertDesktopMediaLayout(owner, capture, displays);
           video.layoutEpoch = capture.desktopLayoutEpoch;
           context.guard?.(); this.ownedSession(controlSessionId, context); video.abort.signal.throwIfAborted();
-          const single = displays.displays?.length === 1 && displays.displays[0].nativeBounds;
-          const singleDisplay = !!single && ["x", "y", "width", "height"].every(field => single[field] === rawBounds[field]);
-          video.stream.reader = await this.startMp4({ bounds: rawBounds, width, height, singleDisplay }, command.fps, video.abort.signal);
+          video.stream.reader = await this.startMp4(desktopMediaGeometry(spec, capture, displays), command.fps, video.abort.signal);
           const inputSource = video.participant ? undefined : await this.bindDesktopMediaSource(video, capture, context);
           context.guard?.(); this.ownedSession(controlSessionId, context); video.abort.signal.throwIfAborted();
           video.key = desktopVideoGeometry(spec, capture);

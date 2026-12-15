@@ -8,6 +8,8 @@ Use Settings → Desktop widgets to toggle Agent activity, Agent questions and T
 
 [Remote control](../../docs/user-guide/computer-control_en.md) opens a session widget on demand. Its own process shares the tray theme, card and anchor controls. The widget opens at window size with the animated Rabi logo. Hover over the top margin for controls. Mini is a draggable read-only preview with controls on hover. Collapse to a status bubble. Only exclusive full screen confines the pointer. Press Escape twice for a reminder of the exit shortcut.
 
+Open the primary monitor by default. Show the monitor switch only for multi-display sessions. Hover over the status indicator for the rendering path and received and drawn frame rates. Label screenshot fallback separately. Count only actual frames when the screen is still.
+
 ## Position and clicks
 
 Drag the activity strip or a session row, the heading of a question, or the completion capsule. The capsule pauses during dragging and stays for another 3 seconds after release. Dragging never activates the session.

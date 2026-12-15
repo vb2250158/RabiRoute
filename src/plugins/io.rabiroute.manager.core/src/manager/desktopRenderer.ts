@@ -11,7 +11,7 @@ const id = { type: "string", minLength: 1, maxLength: 256 };
 const shortcut = { type: "object", additionalProperties: false, required: ["code", "ctrlKey", "shiftKey", "altKey", "metaKey"],
   properties: { code: { ...id, pattern: "^[A-Za-z][A-Za-z0-9]+$" }, ctrlKey: flag, shiftKey: flag, altKey: flag, metaKey: flag } };
 const body = { type: "object", additionalProperties: false, required: ["action"],
-  properties: { action: { enum: ["probe", "open"] }, instanceId: id, ownerDeviceId: id, name: id, exitShortcut: shortcut,
+  properties: { action: { enum: ["probe", "open"] }, instanceId: id, ownerDeviceId: id, name: id, exitShortcut: shortcut, autoFps: flag, autoWidth: flag,
     fps: { enum: [5, 10, 15, 24, 30, 60, 90, 120, 144, 165, 240] }, maxWidth: { type: "integer", minimum: 1, maximum: 3840 } },
   anyOf: [{ properties: { action: { const: "probe" } } }, { properties: { instanceId: {}, exitShortcut: {}, fps: {}, maxWidth: {} }, required: ["instanceId", "exitShortcut", "fps", "maxWidth"] }] };
 
@@ -61,12 +61,13 @@ export function desktopRendererOperation(context: InteractiveContext, computer: 
     async handler({ request, url, body }) {
       const root = join(process.env.LOCALAPPDATA || "", "RabiRoute", "components", "remote-viewer");
       const exe = join(root, "runtime", "Scripts", "python.exe");
-      const viewer = join(root, "1.0.0", "viewer.py");
+      const installed = ["1.1.0", "1.0.0"].find(version =>
+        existsSync(join(root, version, "viewer.py")) && existsSync(join(root, version, "session.py")));
       const available = process.platform === "win32" && !!process.env.LOCALAPPDATA && sameDesktop(request)
         && (hasAuthenticatedConnectionRequest(request) || context.isManagementRequestAuthorized(request, url))
-        && existsSync(exe) && existsSync(viewer) && existsSync(join(root, "1.0.0", "session.py"));
+        && existsSync(exe) && !!installed;
       const command = body as { action: string };
-      const opened = available && command.action === "open" && await openViewer(exe, viewer, { ...command, port: request.socket.localPort });
+      const opened = available && command.action === "open" && await openViewer(exe, join(root, installed!, "viewer.py"), { ...command, port: request.socket.localPort });
       return { status: 200, headers: { "cache-control": "no-store" }, body: { code: 0, data: { available, opened } } };
     }
   };

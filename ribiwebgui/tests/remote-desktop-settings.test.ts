@@ -24,8 +24,8 @@ test("automatic rendering probes the local renderer at launch; explicit selectio
   assert.equal(await launchRemote(target, { ...defaultSettings, fps: 30, maxWidth: 1920 }, 960), "desktop");
   assert.equal(await launchRemote(target, desktop, 960), "desktop");
   assert.deepEqual(calls, [
-    { ...target, fps: 30, maxWidth: 1920, exitShortcut: defaultSettings.exitShortcut },
-    { ...target, fps: 60, maxWidth: 960, exitShortcut: defaultSettings.exitShortcut }
+    { ...target, fps: 30, maxWidth: 1920, autoFps: false, autoWidth: false, exitShortcut: defaultSettings.exitShortcut },
+    { ...target, fps: 60, maxWidth: 960, autoFps: true, autoWidth: true, exitShortcut: defaultSettings.exitShortcut }
   ]);
   browser.rabiRemoteDesktop.open = () => false;
   assert.equal(await launchRemote(target, defaultSettings, 960), "browser");
@@ -51,6 +51,8 @@ test("all devices share saved remote defaults, preserving the exit shortcut and 
   assert.ok(saveRemoteSettings({ renderer: "browser", fps: 24 }));
   assert.ok(saveRemoteSettings({ maxWidth: 1280 }));
   assert.deepEqual(readRemoteSettings(), { renderer: "browser", maxWidth: 1280, fps: 24, exitShortcut });
+  assert.ok(saveRemoteSettings({ fps: 0, maxWidth: 0, renderer: "auto" }));
+  assert.deepEqual(readRemoteSettings(), { renderer: "auto", fps: 0, maxWidth: 0, exitShortcut });
   data.set("rabi.remoteDesktop.settings", "bad data");
   assert.deepEqual(readRemoteSettings(), defaultSettings);
   Object.defineProperty(globalThis, "localStorage", { get() { throw Error("disabled"); } });
@@ -67,6 +69,8 @@ test("Manager launch passes the requested desktop rate and treats a lost receipt
     actions.push(body.action);
     if (body.action === "open") {
       assert.equal(body.fps, 240);
+      assert.equal(body.autoFps, false);
+      assert.equal(body.autoWidth, true);
       assert.equal(body.maxWidth, 1280);
       assert.equal(body.instanceId, target.instanceId);
     }

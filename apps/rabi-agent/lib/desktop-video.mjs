@@ -1,3 +1,6 @@
+import { existsSync } from "node:fs";
+import { packagedDesktopEncoder } from "./desktop-video-runtime.mjs";
+import { desktopFeedback, nativePictures, sameSubnetOffer } from "./desktop-video-source.mjs";
 import { spawn } from "node:child_process";
 import { createSocket } from "node:dgram";
 import { defaultRecorderExecutable } from "./screen-recording.mjs";
@@ -8,11 +11,18 @@ function desktopBitrate(width, height, fps) {
 
 // FFmpeg's localhost RTP muxer writes a whole encoded picture at once. Only complete
 // H.264 access units enter the paced SRTP sender, so a damaged picture never starts a new GOP.
-export function desktopRtpPacer({ send, fail, kbps, onFrameSent, now = () => performance.now(), schedule = setTimeout, cancel = clearTimeout }) {
+export function desktopRtpPacer({ send, fail, kbps, onFrameSent, onBacklog, local = false, now = () => performance.now(), schedule = setTimeout, cancel = clearTimeout }) {
   // Leave room above the encoder's VBV rate for packet headers and IDR recovery.
-  const bytesPerMs = kbps * 1.25 / 8;
-  const burst = Math.max(2300, bytesPerMs * 12);
-  const maxBytes = Math.max(64 * 1024, bytesPerMs * 220);
+  let bytesPerMs, burst, maxBytes;
+  function setRate(value) {
+    // One Windows timer tick can exceed 15 ms. A bucket smaller than one
+    // tick caps throughput below the configured bitrate even on an idle LAN.
+    // Permit a frame-sized burst, with a hard datagram budget for slow peers.
+    bytesPerMs = value * (local ? 1.9 : 1.35) / 8;
+    burst = Math.max(2300, Math.min(64 * 1024, bytesPerMs * 20));
+    maxBytes = Math.max(64 * 1024, bytesPerMs * 220);
+  }
+  setRate(kbps);
   let frame, lastSeq, outputSeq, broken = false, waitingForIdr = true, closed = false;
   let active, index = 0, busy = false, timer, credit = 2300, updated = now();
   let queued = [], queuedBytes = 0;
@@ -83,7 +93,10 @@ export function desktopRtpPacer({ send, fail, kbps, onFrameSent, now = () => per
     if (broken) { stats.discardedFrames++; return; }
     // Keep the current partially transmitted frame intact. After dropping references
     // only resume on a complete IDR carrying the encoder's repeated parameter sets.
-    if (queuedBytes + complete.size > maxBytes || queued.length && now() - queued[0].at > 140) recover();
+    if (queuedBytes + complete.size > maxBytes || queued.length && now() - queued[0].at > (onBacklog ? 75 : 140)) {
+      recover();
+      if (!complete.idr) onBacklog?.();
+    }
     if (waitingForIdr && !complete.idr) { stats.discardedFrames++; return; }
     waitingForIdr = false;
     queued.push(complete);
@@ -91,7 +104,7 @@ export function desktopRtpPacer({ send, fail, kbps, onFrameSent, now = () => per
     if (timer === undefined) void drain();
     return true;
   }
-  return { push, stats, requestKeyframe() { stats.pli++; recover(); },
+  return { push, stats, setRate, requestKeyframe() { stats.pli++; recover(); },
     close() { closed = true; cancel(timer); recover(); frame = undefined; } };
 }
 
@@ -110,8 +123,8 @@ function containsIdr(packet) {
   return false;
 }
 
-// Use the exact rectangle of the native capture. DXGI output 0 is unambiguous only on a single-display desktop.
-export function desktopEncoderCommands({ bounds, width, height, fps, singleDisplay, port, format = "rtp" }) {
+// The legacy ddagrab command can only address the default adapter and output.
+export function desktopEncoderCommands({ bounds, width, height, fps, singleDisplay, primary, port, format = "rtp" }) {
   const even = n => Math.floor(n / 2) * 2;
   if (![bounds.x, bounds.y, bounds.width, bounds.height, width, height, fps].every(Number.isSafeInteger)
     || width < 2 || height < 2 || width > bounds.width || height > bounds.height || fps < 1 || (fps > 60 && (format !== "rtp" || !nativeRates.includes(fps)))
@@ -140,7 +153,7 @@ export function desktopEncoderCommands({ bounds, width, height, fps, singleDispl
     : ["-f", "rtp", "-rtpflags", "skip_rtcp", "-payload_type", "96", "rtp://127.0.0.1:" + port + "?pkt_size=1150"];
   const codecs = [["h264_nvenc", "-preset", "p1", "-tune", "ull", "-delay", "0", "-zerolatency", "1"], ["h264_qsv", "-async_depth", "1"],
     ["h264_amf", "-usage", "ultralowlatency"], ["h264_mf", "-hw_encoding", "1", "-scenario", "display_remoting", "-rate_control", "cbr"], ["libx264", "-preset", "ultrafast", "-tune", "zerolatency"]];
-  const dxgiCodecs = singleDisplay ? codecs.filter(args => ["h264_nvenc", "h264_mf"].includes(args[0])) : [];
+  const dxgiCodecs = singleDisplay || primary ? codecs.filter(args => ["h264_nvenc", "h264_mf"].includes(args[0])) : [];
   const nativeSize = bounds.width === outWidth && bounds.height === outHeight;
   const attempts = [...dxgiCodecs.flatMap(codecArgs => {
     if (codecArgs[0] !== "h264_nvenc") return [{ dxgi: true, codecArgs }];
@@ -259,8 +272,9 @@ export function validDesktopOffer(offer) {
 export async function startDesktopVideo(offer, geometry, signal, onFrameSent, onInputChannel) {
   const { MediaStreamTrack, RTCPeerConnection, useH264 } = await import("werift");
   signal.throwIfAborted();
+  const local = sameSubnetOffer(offer.sdp);
   const peer = new RTCPeerConnection({
-    iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
+    iceLite: local, iceServers: local ? [] : [{ urls: "stun:stun.l.google.com:19302" }],
     codecs: { video: [useH264()] },
   });
   peer.onDataChannel.subscribe(channel => {
@@ -269,7 +283,7 @@ export async function startDesktopVideo(offer, geometry, signal, onFrameSent, on
   });
   const track = new MediaStreamTrack({ kind: "video" });
   const socket = createSocket("udp4");
-  let closed = false, child, watchdog, mediaIdle, pacer;
+  let closed = false, child, watchdog, mediaIdle, pacer, feedback;
   function close() {
     if (closed) return;
     closed = true;
@@ -296,32 +310,71 @@ export async function startDesktopVideo(offer, geometry, signal, onFrameSent, on
     const candidates = desktopEncoderCommands({ ...geometry, fps, port: socket.address().port });
     const { sender } = peer.addTransceiver(track, { direction: "sendonly" });
     const kbps = desktopBitrate(geometry.width, geometry.height, fps);
-    let next = 0, delivered = false;
+    const native = process.platform === "win32" && process.arch === "x64" && geometry.display &&
+      existsSync(packagedDesktopEncoder);
+    let next = native ? -1 : 0, delivered = false;
+    function complete() {
+      if (delivered) { mediaIdle.refresh(); return; }
+      clearTimeout(watchdog);
+      delivered = true;
+      mediaIdle = setTimeout(close, 3500);
+      mediaIdle.unref();
+    }
+    function startNative() {
+      const { bounds, width, height, display } = geometry;
+      feedback = desktopFeedback({ width, height, fps, apply(rate, frames, key) {
+        if (closed || !child?.stdin?.writable) return;
+        const settings = Buffer.alloc(12);
+        settings.writeUInt32LE(rate);
+        settings.writeUInt32LE(frames, 4);
+        settings.writeUInt32LE(key ? 1 : 0, 8);
+        child.stdin.write(settings);
+        pacer.setRate(rate);
+      } });
+      const args = [bounds.x, bounds.y, bounds.width, bounds.height, width & ~1, height & ~1, fps, feedback.kbps, display];
+      const proc = spawn(packagedDesktopEncoder, args.map(String), { windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
+      pacer = desktopRtpPacer({ kbps: feedback.kbps, local, send: packet => sender.sendRtp(packet), fail: close,
+        onFrameSent, onBacklog: () => feedback.recover(true) });
+      const feed = nativePictures(packet => pacer.push(packet), hz => feedback.display(hz));
+      proc.stdin.on("error", () => proc.kill());
+      proc.stdout.on("error", () => proc.kill());
+      proc.stdout.on("data", chunk => {
+        if (closed || child !== proc) return;
+        try { if (feed(chunk)) complete(); }
+        catch { proc.kill(); }
+      });
+      return proc;
+    }
     function encode() {
       if (closed || delivered || next >= candidates.length) return close();
-      // A new FFmpeg process chooses its own RTP sequence and timestamp.
+      // Never splice a fresh encoder's RTP clock into a live session.
       pacer?.close();
-      pacer = desktopRtpPacer({ kbps, send: packet => sender.sendRtp(packet), fail: close, onFrameSent });
-      const proc = child = spawn(defaultRecorderExecutable(), candidates[next++], { windowsHide: true, stdio: "ignore" });
-      watchdog = setTimeout(() => proc.kill(), 2200);
-      proc.once("error", close);
+      feedback = undefined;
+      if (next === -1) {
+        ++next;
+        child = startNative();
+      } else {
+        pacer = desktopRtpPacer({ kbps, local, send: packet => sender.sendRtp(packet), fail: close, onFrameSent });
+        child = spawn(defaultRecorderExecutable(), candidates[next++], { windowsHide: true, stdio: "ignore" });
+      }
+      const proc = child;
+      watchdog = setTimeout(() => proc.kill(), 2400);
+      proc.once("error", () => { if (!proc.stdout) close(); });
       proc.once("close", () => { clearTimeout(watchdog); encode(); });
     }
     socket.on("message", bytes => {
-      // SPS/PPS or a partial initial picture must not pin a failed encoder.
-      if (closed || !pacer?.push(bytes)) return;
-      if (!delivered) {
-        clearTimeout(watchdog);
-        delivered = true;
-        mediaIdle = setTimeout(close, 3500);
-        mediaIdle.unref();
-      } else {
-        mediaIdle.refresh();
-      }
+      // The native pipe and FFmpeg's localhost socket are mutually exclusive.
+      if (!closed && !feedback && pacer?.push(bytes)) complete();
     });
-    // werift retransmits NACKs from its packet history. On PLI restore decoder
-    // state at the next scheduled IDR, also during sparse desktop updates.
-    sender.onPictureLossIndication.subscribe(() => pacer?.requestKeyframe());
+    sender.onRtcp.subscribe(packet => {
+      if (!feedback || closed) return;
+      const report = packet.reports?.find(item => item.ssrc === sender.ssrc);
+      if (report) feedback.report(report, sender.rtt);
+    });
+    sender.onPictureLossIndication.subscribe(() => {
+      pacer?.requestKeyframe();
+      feedback?.recover();
+    });
     peer.connectionStateChange.subscribe(state => {
       if (state === "connected" && !child && !closed) { clearTimeout(watchdog); encode(); }
       if (["failed", "closed", "disconnected"].includes(state)) close();

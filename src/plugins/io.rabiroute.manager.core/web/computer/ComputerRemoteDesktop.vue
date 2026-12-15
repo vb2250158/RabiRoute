@@ -30,15 +30,19 @@ const videoLink = shallowRef<DesktopVideoLink>({ route: "未知" });
 let lastLinkSampleAt = -Infinity;
 let linkSample: Promise<void> | undefined;
 const preferences = readRemoteSettings();
-const targetFps = ref(Math.min(60, preferences.fps));
+const ratePreference = ref(Math.min(60, preferences.fps));
+const targetFps = computed(() => ratePreference.value || 60);
+const rateItems = computed(() => [{ title: t("自动"), value: 0 },
+  ...frameRates.map(value => ({ title: String(value), value }))]);
 const widthPreference = ref(preferences.maxWidth);
-const maxWidth = computed(() => widthPreference.value || props.quality?.maxWidth || computerRecordingQuality().maxWidth);
-const widthItems = computed(() => [{ title: t("跟随设备"), value: 0 },
+const localWidth = Math.round((globalThis.screen?.width || 0) * (globalThis.devicePixelRatio || 1));
+const maxWidth = computed(() => widthPreference.value || Math.min(3840, localWidth) || props.quality?.maxWidth || computerRecordingQuality().maxWidth);
+const widthItems = computed(() => [{ title: t("自动"), value: 0 },
   ...screenWidths.map(value => ({ title: String(value), value }))]);
 const saveFailed = ref(false);
 function setTargetFps(value: number) {
-  if (!frameRates.includes(value) || targetFps.value === value) return;
-  targetFps.value = value;
+  if ((value !== 0 && !frameRates.includes(value)) || ratePreference.value === value) return;
+  ratePreference.value = value;
   saveFailed.value = !saveRemoteSettings({ fps: value });
   if (receiver || mp4Receiver) restartVideo();
 }
@@ -1145,7 +1149,7 @@ onBeforeUnmount(() => {
       <v-alert v-if="issue || inputIssue" class="remote-desktop-alert" density="compact" type="warning" variant="tonal">{{ issue || inputIssue }}</v-alert>
       <v-alert v-if="saveFailed" density="compact" type="warning">{{ t('浏览器无法保存远程控制设置。') }}</v-alert>
       <div v-if="qualityOpen" class="remote-desktop-quality">
-        <v-autocomplete :model-value="targetFps" :items="frameRates" :label="t('目标帧率 (FPS)')" density="compact"
+        <v-autocomplete :model-value="ratePreference" :items="rateItems" :label="t('目标帧率 (FPS)')" density="compact"
           variant="outlined" hide-details @update:model-value="setTargetFps" />
         <v-autocomplete :model-value="widthPreference" :items="widthItems" :label="t('画面最大宽度 (px)')" density="compact"
           variant="outlined" hide-details @update:model-value="setWidth" />
