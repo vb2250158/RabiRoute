@@ -3209,14 +3209,27 @@ class SystemScreenshotController(QObject):
             return
         self._open_composer(image_path)
 
-    def _open_composer(self, image_path: Path) -> None:
+    def compose_for_completion(self, row):
+        if self._send_task is not None:
+            self._notify("投递至 Agent", "上一条消息正在发送，请稍后再试。", False)
+            return
+        if self._composer is not None:
+            # Never silently retarget an existing draft, attachment or receipt.
+            target = self._composer.delivery_selection or {}
+            self._show_composer(self._composer)
+            if (target.get("sourceId"), target.get("threadId")) != row.key:
+                self._notify("投递至 Agent", "已有投递窗口，已保留原目标和草稿。", False)
+            return
+        self._open_composer(None, completion=row)
+
+    def _open_composer(self, image_path: Path | None, *, completion=None) -> None:
         if self._send_task is not None:
             return
         if self._composer is not None:
             self._composer.append_attachment(image_path)
             return
         targets = self._delivery_targets_provider()
-        composer = ScreenshotComposer(image_path, targets, manager=self._manager,
+        composer = ScreenshotComposer(image_path, targets, manager=self._manager, completion=completion,
                                       app_icon=project_app_icon(self._project_root))
         self._composer = composer
         composer.capture_requested.connect(self.request_capture)
@@ -3251,6 +3264,9 @@ class SystemScreenshotController(QObject):
         if selection is None:
             composer.set_error("请选择投递目标。")
             return
+        if attachments and (selection.get("deviceId") or selection.get("owner") == "instance"):
+            composer.set_error("跨设备投递请先移除本地附件，或在原会话中上传。")
+            return
         frozen_selection = dict(selection)
         delivery_id = str(uuid.uuid4())
         composer.set_sending(True)
@@ -3277,7 +3293,7 @@ class SystemScreenshotController(QObject):
                     label = next((target.label for target in self._delivery_targets_provider()
                                   if target.gateway_id == gateway_id), gateway_id)
                     message = f"已投递至 {label}。"
-                self._notify("系统截图", message, False)
+                self._notify("投递至 Agent" if frozen_selection.get("sourceId") else "系统截图", message, False)
                 if self._composer is not None:
                     self._composer.accept()
             elif self._composer is not None:

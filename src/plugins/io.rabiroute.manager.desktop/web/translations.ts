@@ -1,5 +1,10 @@
 export const pluginTranslations = {
   "en": {
+    "点击通知时": "On click",
+    "跳转到原会话": "Open original session",
+    "打开投递输入框": "Open message composer",
+    "任务完成通知": "Task completion notifications",
+    "每条任务在屏幕顶部显示 3 秒，点击可继续处理。": "Show each completed task at the top for 3 seconds. Click to continue.",
     "Agent 待答": "Agent questions",
     "收到问题时弹出小窗，直接选择或输入回答。": "Choose or type an answer in a desktop popup when a question arrives.",
     "Agent 动态": "Agent activity",
@@ -34,6 +39,11 @@ export const pluginTranslations = {
     "当前主题有未保存修改，确定放弃吗？": "The current theme has unsaved changes. Discard them?"
   },
   "ja": {
+    "点击通知时": "通知をクリックしたとき",
+    "跳转到原会话": "元のセッションを開く",
+    "打开投递输入框": "送信画面を開く",
+    "任务完成通知": "タスク完了通知",
+    "每条任务在屏幕顶部显示 3 秒，点击可继续处理。": "完了したタスクを画面上部に3秒間ずつ表示します。クリックすると作業を続けられます。",
     "Agent 待答": "エージェントの質問",
     "收到问题时弹出小窗，直接选择或输入回答。": "質問が届くと小さなウィンドウで回答を選択または入力できます。",
     "Agent 动态": "Agent の動き",

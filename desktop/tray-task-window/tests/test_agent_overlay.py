@@ -81,28 +81,21 @@ class TestActivity(unittest.TestCase):
             self.assertTrue(partial)
             self.assertEqual([r.state for r in rows.values()], ["running", "running"])
 
-    def test_event_during_read_reloads_once_and_updates_counts(self):
+    def test_completion_updates_counts(self):
         app = QApplication.instance() or QApplication([])
-        with tempfile.TemporaryDirectory() as root, patch("rabiroute_tray.agent_overlay.start_qt_task") as start:
-            view = AgentOverlay(Path(root), None)
+        with tempfile.TemporaryDirectory() as root:
+            view = AgentOverlay(Path(root))
             self.addCleanup(view.stop)
-            view.connected = True
-            view.invalidate()
-            view.invalidate()
-            self.assertTrue(wait_for(lambda: not view.wake.isActive(), 800))
-            self.assertEqual(start.call_count, 1)
-            view.received(None, (sample(), False))
-            self.assertTrue(wait_for(lambda: start.call_count >= 2, 800))
-            self.assertEqual(start.call_count, 2)
-            view.received(None, ({("a", "1"): None, ("a", "2"): replace(sample()["a", "2"], state="done")}, False))
+            view.received((sample(), False))
+            view.received(({("a", "1"): None, ("a", "2"): replace(sample()["a", "2"], state="done")}, False))
             self.assertEqual((view.running, view.done), (0, 2))
             self.assertEqual(view.flash, {("a", "2")})
             view.stop()
 
     def test_sync_warning_tracks_visible_tasks_and_clears_on_recovery(self):
         app = QApplication.instance() or QApplication([])
-        with tempfile.TemporaryDirectory() as root, patch("rabiroute_tray.agent_overlay.start_qt_task"):
-            view = AgentOverlay(Path(root), None)
+        with tempfile.TemporaryDirectory() as root:
+            view = AgentOverlay(Path(root))
             self.addCleanup(view.stop)
             source = dict(sourceId="a", state="ready", activityComplete=True, label="Codex")
             page = dict(ready=True, peerReady=True, nextOffset=None,
@@ -112,7 +105,7 @@ class TestActivity(unittest.TestCase):
                         threads=[dict(id="1", sourceId="a", provider="codex", computer="工作站", state="running")])
 
             def publish():
-                view.received(None, snapshot(lambda _: dict(data=page), view.activity.pending()))
+                view.received(snapshot(lambda _: dict(data=page), view.activity.pending()))
 
             publish()
             self.assertFalse(view.activity.partial)
@@ -192,15 +185,15 @@ class TestActivity(unittest.TestCase):
 
     def test_arrivals_and_directory_removal_animate_without_replaying_updates(self):
         app = QApplication.instance() or QApplication([])
-        with tempfile.TemporaryDirectory() as root, patch("rabiroute_tray.agent_overlay.start_qt_task"):
-            view = AgentOverlay(Path(root), None)
+        with tempfile.TemporaryDirectory() as root:
+            view = AgentOverlay(Path(root))
             self.addCleanup(view.stop)
             old = sample()["a", "1"]
             new = replace(old, source="z", device="远端")
-            view.received(None, ({old.key: old}, False))
+            view.received(({old.key: old}, False))
             view.expanded = True
             view.arrange()
-            view.received(None, ({new.key: new}, False))
+            view.received(({new.key: new}, False))
             self.assertEqual(view.layout_rows, [new, old])
             self.assertEqual(list(Activity(view.activity.file).rows), [new.key, old.key])
             view.row_motion.setCurrentTime(130)
@@ -208,10 +201,10 @@ class TestActivity(unittest.TestCase):
             self.assertEqual(view.row_frames()[old.key], (old, .5, 1.))
             self.assertEqual(view.height(), 171)
             changed = replace(new, title="更新标题")
-            view.received(None, ({old.key: old, new.key: changed}, False))
+            view.received(({old.key: old, new.key: changed}, False))
             self.assertEqual(view.row_frames()[new.key], (changed, -.5, .5))
             view.settle_rows()
-            view.received(None, ({new.key: None}, False))
+            view.received(({new.key: None}, False))
             view.row_motion.setCurrentTime(52)
             self.assertAlmostEqual(view.row_frames()[new.key][2], .5)
             self.assertFalse(view.flash)
@@ -220,11 +213,11 @@ class TestActivity(unittest.TestCase):
             self.assertNotIn(new.key, view.row_frames())
             self.assertTrue(144 < view.height() < 198)
             slot = view.row_frames()[old.key][1]
-            view.received(None, ({new.key: new}, False))
+            view.received(({new.key: new}, False))
             self.assertEqual(view.row_frames()[old.key][1], slot)
             self.assertTrue(wait_for(lambda: not view.row_origins, 900))
             self.assertEqual(view.layout_rows, [new, old])
-            view.received(None, ({new.key: None, old.key: None}, False))
+            view.received(({new.key: None, old.key: None}, False))
             self.assertEqual(len(view.row_frames()), 2)
             self.assertTrue(wait_for(lambda: not view.row_origins, 900))
             self.assertFalse(view.row_frames())
@@ -233,32 +226,32 @@ class TestActivity(unittest.TestCase):
 
     def test_full_viewport_and_scrolled_anchor(self):
         app = QApplication.instance() or QApplication([])
-        with tempfile.TemporaryDirectory() as root, patch("rabiroute_tray.agent_overlay.start_qt_task"):
-            view = AgentOverlay(Path(root), None)
+        with tempfile.TemporaryDirectory() as root:
+            view = AgentOverlay(Path(root))
             self.addCleanup(view.stop)
             view.activity.row_limit = 2
-            view.received(None, (sample(), False))
+            view.received((sample(), False))
             view.expanded = True
             view.arrange()
             first, second = view.visible_slice()
             new = replace(first, thread="new")
-            view.received(None, ({new.key: new}, False))
+            view.received(({new.key: new}, False))
             view.row_motion.setCurrentTime(130)
             self.assertEqual(view.row_frames()[second.key][1], 1.5)
             view.settle_rows()
             view.scroll = 1
             batch = [replace(first, thread=str(i)) for i in (8, 7)]
-            view.received(None, ({r.key: r for r in batch}, False))
+            view.received(({r.key: r for r in batch}, False))
             self.assertEqual(view.layout_rows[:3], [*batch, new])
             self.assertEqual(view.visible_slice(), [first, second])
             self.assertFalse(view.row_origins)
 
     def test_live_retention_and_animation(self):
         app = QApplication.instance() or QApplication([])
-        with tempfile.TemporaryDirectory() as root, patch("rabiroute_tray.agent_overlay.start_qt_task"):
-            view = AgentOverlay(Path(root), None)
+        with tempfile.TemporaryDirectory() as root:
+            view = AgentOverlay(Path(root))
             self.addCleanup(view.stop)
-            view.received(None, (sample(), False))
+            view.received((sample(), False))
             self.assertEqual(view.retention, 180)
             self.assertTrue(view.expiry.isActive())
             view.retention_path.write_text("0", encoding="utf-8")
@@ -268,7 +261,7 @@ class TestActivity(unittest.TestCase):
             QTest.qWait(1050)
             self.assertEqual(view.done, 1)
             recent = replace(sample()["a", "2"], state="done")
-            view.received(None, ({recent.key: recent}, False))
+            view.received(({recent.key: recent}, False))
             view.retention_path.write_text("1", encoding="utf-8")
             view.read_preferences()
             self.assertIn(("c", "3"), view.row_origins)
@@ -283,19 +276,19 @@ class TestActivity(unittest.TestCase):
 
     def test_corner_resize_survives_refresh_collapse_and_restart(self):
         app = QApplication.instance() or QApplication([])
-        with tempfile.TemporaryDirectory() as root, patch("rabiroute_tray.agent_overlay.start_qt_task"):
-            view = AgentOverlay(Path(root), None)
+        with tempfile.TemporaryDirectory() as root:
+            view = AgentOverlay(Path(root))
             self.addCleanup(view.stop)
             view.activity.position = [400, 20]
             view.expanded = True
-            view.received(None, (sample(), False))
+            view.received((sample(), False))
             anchor = view.pos()
             grip = view.grip.center()
             QTest.mouseMove(view, grip)
             self.assertEqual(view.cursor().shape(), Qt.SizeFDiagCursor)
             QTest.mousePress(view, Qt.LeftButton, pos=grip)
             QTest.mouseMove(view, grip + QPoint(90, -108))
-            view.received(None, (sample(), False))
+            view.received((sample(), False))
             self.assertEqual((view.width(), view.height(), view.visible_rows), (440, 198, 2))
             QTest.mouseRelease(view, Qt.LeftButton, pos=view.grip.center())
             self.assertEqual(view.pos(), anchor)
@@ -320,10 +313,10 @@ class TestActivity(unittest.TestCase):
         self.assertEqual([remaining_fraction(row, 180, t) for t in (99, 190, 281)], [1., .5, 0.])
         self.assertIsNone(remaining_fraction(row, 0, 110))
         self.assertIsNone(remaining_fraction(replace(row, state="running"), 180, 110))
-        with tempfile.TemporaryDirectory() as root, patch("rabiroute_tray.agent_overlay.start_qt_task"):
-            view = AgentOverlay(Path(root), None)
+        with tempfile.TemporaryDirectory() as root:
+            view = AgentOverlay(Path(root))
             self.addCleanup(view.stop)
-            view.received(None, ({row.key: row}, False))
+            view.received(({row.key: row}, False))
             self.assertFalse(view.clock.isActive())
             view.expanded = True
             view.arrange()
@@ -350,10 +343,10 @@ class TestActivity(unittest.TestCase):
 
     def test_window(self):
         app = QApplication.instance() or QApplication([])
-        with tempfile.TemporaryDirectory() as root, patch("rabiroute_tray.agent_overlay.start_qt_task"):
-            view = AgentOverlay(Path(root), None)
+        with tempfile.TemporaryDirectory() as root:
+            view = AgentOverlay(Path(root))
             self.addCleanup(view.stop)
-            view.received(None, (sample(), False))
+            view.received((sample(), False))
             self.assertTrue(view.windowFlags() & Qt.WindowStaysOnTopHint)
             self.assertTrue(view.windowFlags() & Qt.WindowDoesNotAcceptFocus)
             QTest.mouseClick(view, Qt.LeftButton, pos=QPoint(30, 24))
@@ -374,17 +367,10 @@ class TestActivity(unittest.TestCase):
                     self.assertTrue(155 < frame.pixelColor(x, y).alpha() < 252)
             change = sample()
             change["a", "2"] = replace(change["a", "2"], state="done")
-            view.received(None, (change, False))
+            view.received((change, False))
             self.assertTrue(view.flash)
-            view.connected = True
-            view.dirty = False
-            view.received(None, (change, False))
+            view.received((change, False))
             self.assertTrue(view.flash)
-            view.tick()
-            self.assertIsNone(view.flight)
-            view.invalidate()
-            QTest.qWait(100)
-            self.assertIsNotNone(view.flight)
             self.assertFalse(view.grab().isNull())
             QTest.mouseClick(view, Qt.LeftButton, pos=view.erase.center())
             self.assertIn(("a", "2"), view.row_origins)

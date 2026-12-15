@@ -22,6 +22,12 @@ class Session:
     checked: int | None = None
     completed_at: float | None = field(default=None, compare=False)
 
+    cwd: str = ""
+    agent_id: str = ""
+    instance_id: str = ""
+    device_id: str = ""
+    owner: str = ""
+
     @property
     def key(self):
         return self.source, self.thread
@@ -72,7 +78,10 @@ def snapshot(request, watched):
             if state == "running":
                 rows[key] = Session(*key, item.get("computer") or "未知设备", item["provider"],
                                     source.get("label") or item["provider"], item.get("title") or key[1],
-                                    reason="" if source.get("state") == "ready" else reasons.get(source.get("state"), "来源未同步"))
+                                    reason="" if source.get("state") == "ready" else reasons.get(source.get("state"), "来源未同步"),
+                                    cwd=item.get("cwd") or "", agent_id=source.get("agentId") or "",
+                                    instance_id=source.get("instanceId") or "", device_id=source.get("deviceId") or "",
+                                    owner="host" if source.get("host") else "instance")
             elif key in pending and source.get("state") == "ready":
                 old = pending[key]
                 if state in ("idle", "waiting"):

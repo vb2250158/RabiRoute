@@ -8,7 +8,7 @@ from functools import lru_cache
 from random import Random
 
 from PySide6.QtCore import QEvent, QSize, Qt
-from PySide6.QtGui import QBrush, QColor, QFont, QImage, QLinearGradient, QPainter, QPen, QPixmap
+from PySide6.QtGui import QBrush, QColor, QFont, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QWidget
 
 from .agent_icon import agent_icon
@@ -159,6 +159,21 @@ def tint(color, opacity):
 
 def stroke(color, width=1.6):
     return QPen(color, width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+
+
+def check(p, x, y, color, phase=1.):
+    p.save()
+    p.translate(x, y)
+    p.setPen(stroke(color, 2.1))
+    path = QPainterPath()
+    path.moveTo(-5, 0)
+    first = min(1., phase * 3)
+    path.lineTo(-5 + 3.5 * first, 3.5 * first)
+    if phase > 1 / 3:
+        t = (phase * 3 - 1) / 2
+        path.lineTo(-1.5 + 7 * t, 3.5 - 7.5 * t)
+    p.drawPath(path)
+    p.restore()
 
 
 def widget_text(p, rect, value, color, size=13, bold=False, center=False):

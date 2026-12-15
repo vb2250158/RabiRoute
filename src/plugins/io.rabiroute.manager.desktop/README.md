@@ -13,6 +13,7 @@
 | `manager.desktop.settings.put` | `PUT /api/desktop/settings` | 保留与 PATCH 相同的原合并语义 |
 | `manager.desktop.config.open` | `POST /open-config-file` | 准备管理的配置文件或目录，再调用原本机打开器 |
 | `manager.desktop.agent-overlay.read/write` | `GET/PUT /api/desktop/agent-overlay` | 显示开关与已完成任务保留秒数 |
+| `manager.desktop.agent-completion.read/write` | `GET/PUT /api/desktop/agent-completion` | 任务完成通知，默认开启。每条在顶部显示 3 秒。clickAction 可选 open（默认跳转原会话）或 compose（打开预选目标的投递输入框）。 |
 | `manager.desktop.agent-questions.read/write` | `GET/PUT /api/desktop/agent-questions` | 桌面待答开关，默认开启。关闭只隐藏桌面提醒，不改变原题。 |
 
 设置写入只对 `screenshot` 做嵌套合并，其他字段遵循原浅合并与共享归一化。保存经过原原子文件入口和变更审计，随后发布 `desktop_settings_changed` 的 `webTheme`。写入结果保留 `autostartConfigured=true`；它表示配置已保存，不能单独证明操作系统自启或桌面界面已应用。只读模式在读取写入 body 前拒绝设置修改。接口保留原宽松 JSON、空 body `{}`、任意 Content-Type 与无应用字节上限的行为。

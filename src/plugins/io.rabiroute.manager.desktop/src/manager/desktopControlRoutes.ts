@@ -172,6 +172,8 @@ export function createDesktopControlOperations(context: DesktopControlOperations
   } });
   // A single presence flag lets the native tray observe opt-out without rewriting Host preferences.
   const directory = path.join(context.rootDir, "data", "desktop");
+  const actionPath = path.join(directory, "agent-completion-action");
+  const readAction = () => fs.existsSync(actionPath) && fs.readFileSync(actionPath, "utf8").trim() === "compose" ? "compose" : "open";
   const retention = path.join(directory, "agent-overlay-retention-seconds");
   const validSeconds = (value: unknown): value is number =>
     typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -181,18 +183,22 @@ export function createDesktopControlOperations(context: DesktopControlOperations
     if (!validSeconds(value)) throw new Error("Invalid overlay retention.");
     return value;
   };
-  for (const widget of ["agent-overlay", "agent-questions"] as const) {
+  for (const widget of ["agent-overlay", "agent-questions", "agent-completion"] as const) {
     const overlay = widget === "agent-overlay";
+    const completion = widget === "agent-completion";
     const disabled = path.join(directory, widget + ".disabled");
     const valueSchema = { type: "object", required: ["enabled"], properties: {
-      enabled: { type: "boolean" }, ...(overlay ? { completedRetentionSeconds: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER } } : {})
+      enabled: { type: "boolean" },
+      ...(completion ? { clickAction: { type: "string", enum: ["open", "compose"] } } : {}),
+      ...(overlay ? { completedRetentionSeconds: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER } } : {})
     }, additionalProperties: false } as const;
     for (const method of ["GET", "PUT"] as const) {
       const reading = method === "GET";
       definitions.push({ contract: {
         operationId: `manager.desktop.${widget}.${reading ? "read" : "write"}`,
         contractVersion: "1.0.0", method, pathTemplate: `/api/desktop/${widget}`, exposure: "public", transport: "http",
-        description: !overlay ? "Show native Agent questions on this desktop." : "Windows Agent overlay. Completed entries remain for 180 seconds by default. Zero keeps them until manually cleared.",
+        description: widget === "agent-completion" ? "Show a three-second notification when an Agent task finishes."
+          : !overlay ? "Show native Agent questions on this desktop." : "Windows Agent overlay. Completed entries remain for 180 seconds by default. Zero keeps them until manually cleared.",
         request: { path: empty, query: ignored, headers: ignored, body: reading ? { kind: "none" }
           : { kind: "json", maxBytes: 1024, allowAnyContentType: true, schema: valueSchema } },
         responses: { "200": { mediaType: "application/json", schema: { type: "object", required: ["code", "data"], properties: { code: { const: 0 }, data: valueSchema } } },
@@ -204,12 +210,18 @@ export function createDesktopControlOperations(context: DesktopControlOperations
         if (!reading && context.readOnly) return readOnlyResult();
         try {
           if (!reading) {
-            const { enabled, completedRetentionSeconds } = (input.body ?? {}) as { enabled?: unknown; completedRetentionSeconds?: unknown };
+            const { enabled, completedRetentionSeconds, clickAction } = (input.body ?? {}) as {
+              enabled?: unknown; completedRetentionSeconds?: unknown; clickAction?: unknown
+            };
+            if (clickAction !== undefined && (!completion || (clickAction !== "open" && clickAction !== "compose"))) {
+              return { status: 400, body: { code: -1, message: "Expected open or compose." } };
+            }
             if (completedRetentionSeconds !== undefined && (!overlay || !validSeconds(completedRetentionSeconds))) {
               return { status: 400, body: { code: -1, message: "Expected non-negative integer completedRetentionSeconds." } };
             }
             if (typeof enabled !== "boolean") return { status: 400, body: { code: -1, message: "Expected boolean enabled." } };
             input.signal?.throwIfAborted();
+            if (typeof clickAction === "string") atomicWriteFileSync(actionPath, clickAction);
             if (completedRetentionSeconds !== undefined) atomicWriteFileSync(retention, String(completedRetentionSeconds));
             if (enabled) fs.rmSync(disabled, { force: true });
             else {
@@ -217,7 +229,8 @@ export function createDesktopControlOperations(context: DesktopControlOperations
               fs.writeFileSync(disabled, "", { flag: "a" });
             }
           }
-          return { status: 200, body: { code: 0, data: { enabled: !fs.existsSync(disabled), ...(overlay ? { completedRetentionSeconds: readSeconds() } : {}) } } };
+          return { status: 200, body: { code: 0, data: { enabled: !fs.existsSync(disabled),
+            ...(completion ? { clickAction: readAction() } : {}), ...(overlay ? { completedRetentionSeconds: readSeconds() } : {}) } } };
         } catch {
           return { status: 500, body: { code: -1, message: "Desktop widget preference unavailable." } };
         }

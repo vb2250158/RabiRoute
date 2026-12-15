@@ -2,7 +2,13 @@
 
 # Desktop widget UI guidelines
 
-Use Settings → Desktop widgets to toggle Agent activity and Agent questions independently. Disabling a widget releases its window, timers and subscriptions. Reopening restores its preferences.
+Use Settings → Desktop widgets to toggle Agent activity, Agent questions and Task completion notifications independently. Disabling a widget releases its window, timers and subscriptions. Reopening restores its preferences.
+
+## Task completion notifications
+
+Under Settings → Desktop widgets, choose **Open original session** or **Open message composer**. Notifications are enabled by default. The first action opens a local Codex thread in Codex Desktop and other sessions in Rabi using the original source and thread IDs. The second opens the screenshot message composer without a screenshot. Check the selected recipient and press Send. An existing draft keeps its recipient. For attachments on another machine, use the original session.
+
+The capsule appears at the top of the screen under the pointer without taking focus. After expanding, it stays for 3 seconds, then retracts. Each task gets a separate turn. Agent activity and notifications share one directory subscription. Only tasks observed running during this subscription and later confirmed idle qualify. Waiting, disconnection, missing entries and restored history never trigger a notification by themselves.
 
 ## Agent questions
 

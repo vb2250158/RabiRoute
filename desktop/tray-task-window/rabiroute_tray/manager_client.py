@@ -409,15 +409,40 @@ class ManagerClient:
     def send_screenshot_to_thread(self, target: dict[str, str], text: str, image_paths: tuple[str, ...], delivery_id: str) -> RolePanelSendResult:
         return self.send_thread_message(target, text or "请查看附上的截图。", image_paths, delivery_id)
 
+    @staticmethod
+    def _thread_endpoint(target: dict[str, str]):
+        default = "local:" + target["provider"]
+        if "sourceId" not in target:
+            return "/api/agent/threads", {"agentTargetId": default}
+        device = target.get("deviceId")
+        if not target["sourceId"] or not target.get("agentId") or not target.get("threadId"):
+            raise ValueError("会话来源不完整，请在原会话中继续。")
+        if target.get("owner") == "instance" and target.get("instanceId"):
+            binding = {"instanceId": target["instanceId"], "agentId": target["agentId"]}
+            if device:
+                binding["ownerDeviceId"] = device
+            return "/api/agent/threads", {"instanceBinding": binding}
+        if target.get("owner") != "host" or device in (".", ".."):
+            raise ValueError("无法确定原会话的设备。")
+        prefix = f"/api/rabilink/peer/http/{quote(device, safe='')}/manager" if device else ""
+        return prefix + "/api/agent/threads", {"agentTargetId": target["agentId"]}
+
     def send_thread_message(self, target: dict[str, str], text: str, image_paths: tuple[str, ...], delivery_id: str,
                             *, prepare_desktop: bool = True, timeout_seconds: float | None = None) -> RolePanelSendResult:
-        if prepare_desktop:
+        try:
+            endpoint, owner = self._thread_endpoint(target)
+        except ValueError as error:
+            return RolePanelSendResult(ok=False, message=str(error))
+        if target.get("deviceId") or "instanceBinding" in owner:
+            if image_paths:
+                return RolePanelSendResult(ok=False, message="请在原会话中上传跨设备附件。")
+        elif prepare_desktop:
             repair_failure = self._prepare_screenshot_delivery(target["provider"])
             if repair_failure is not None:
                 return repair_failure
         try:
-            payload = self._post_json("/api/agent/threads", {"action": "send", "agentAdapter": target["provider"],
-                "agentTargetId": f"local:{target['provider']}", "threadId": target["threadId"], "cwd": target.get("cwd", ""),
+            payload = self._post_json(endpoint, {"action": "send", "agentAdapter": target["provider"],
+                **owner, "threadId": target["threadId"], "cwd": target.get("cwd", ""),
                 "prompt": text, "imagePaths": list(image_paths), "deliveryId": delivery_id, "createIfMissing": False},
                 timeout_seconds=timeout_seconds or get_timeout_seconds("desktop.manager.operation", 120),
                 headers=self._generation_headers())
@@ -447,11 +472,13 @@ class ManagerClient:
 
     def _read_screenshot_delivery(self, target: dict[str, str], delivery_id: str) -> RolePanelSendResult | None:
         try:
-            caller = self._get_json(f"/api/agent/deliveries/caller/{quote(delivery_id, safe='')}", timeout_seconds=2)
+            endpoint, _ = self._thread_endpoint(target)
+            prefix = endpoint.removesuffix("/api/agent/threads")
+            caller = self._get_json(f"{prefix}/api/agent/deliveries/caller/{quote(delivery_id, safe='')}", timeout_seconds=2)
             original_id = (caller.get("data") or {}).get("deliveryId")
             if caller.get("code") != 0 or not isinstance(original_id, str) or not original_id:
                 return None
-            response = self._get_json(f"/api/agent/deliveries/{quote(original_id, safe='')}", timeout_seconds=2)
+            response = self._get_json(f"{prefix}/api/agent/deliveries/{quote(original_id, safe='')}", timeout_seconds=2)
         except (OSError, ValueError):
             return None
         record = response.get("data") or {}
@@ -480,8 +507,9 @@ class ManagerClient:
         if original is not None:
             return original
         try:
-            payload = self._post_json("/api/agent/threads", {"action": "reconcile_delivery", "agentAdapter": target["provider"],
-                "agentTargetId": f"local:{target['provider']}", "threadId": target["threadId"], "deliveryId": delivery_id},
+            endpoint, owner = self._thread_endpoint(target)
+            payload = self._post_json(endpoint, {"action": "reconcile_delivery", "agentAdapter": target["provider"],
+                **owner, "threadId": target["threadId"], "deliveryId": delivery_id},
                 timeout_seconds=get_timeout_seconds("desktop.manager.operation", 120), headers=self._generation_headers())
             return RolePanelSendResult(ok=payload.get("ok") is True and payload.get("code") == 0,
                 message=str(payload.get("message") or payload.get("status") or "原投递仍待核对"), uncertain=True)

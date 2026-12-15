@@ -9,6 +9,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.240 - 2026-12-15
 
+- Task completion notifications appear at the top for 3 seconds each. Choose whether a click opens the original session or a message composer with that session selected.
 - Fixed long stalls when submitting Agent answers from the desktop. Replies go directly to the original session. You can switch questions while waiting and retry after a confirmed failure.
 - The device list (`io.rabiroute.manager.core` 0.1.189) uses the last displayed frame when remote control ends. Browsing the list and refreshing status no longer request screenshots or trigger viewing notifications.
 - Usage statistics (`io.rabiroute.manager.agent-usage` 0.1.9) shows cached totals for the selected dates while checking logs in the background. Codex and DSH reuse daily totals. Plain Codex, Claude Code and Buddy logs resume from verified offsets. Fixed missing usage in some compressed sessions.

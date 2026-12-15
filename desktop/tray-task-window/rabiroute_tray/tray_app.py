@@ -683,7 +683,16 @@ def run(
         execute_command=execute_plugin_handler,
     )
     app.aboutToQuit.connect(system_screenshot.stop)
-    widgets = DesktopWidgets(state_root / "data" / "desktop", manager, companion_manager.events)
+    def activate_completion(row, action):
+        if action == "compose":
+            system_screenshot.compose_for_completion(row)
+        else:
+            from .completion_widget import session_url
+            gateway = _gateway_by_id(state["manager"].gateways, selected_gateway_id) or state["manager"].selected_gateway
+            desktop.open_url(session_url(row, manager.manager_url, role_id_from_gateway(gateway)))
+
+    widgets = DesktopWidgets(state_root / "data" / "desktop", manager, companion_manager.events,
+                             activate=activate_completion)
     app.aboutToQuit.connect(widgets.stop)
     app.aboutToQuit.connect(_wait_for_background_tasks)
     system_screenshot.start()

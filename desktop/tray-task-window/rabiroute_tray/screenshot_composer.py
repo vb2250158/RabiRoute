@@ -64,8 +64,8 @@ class ScreenshotComposer(QDialog):
     send_requested = Signal(str, str)
     capture_requested = Signal()
 
-    def __init__(self, image_path: Path, targets: list[SelectionDeliveryTarget], parent: QWidget | None = None,
-                 *, manager: ManagerClient | None = None, app_icon=None) -> None:
+    def __init__(self, image_path: Path | None, targets: list[SelectionDeliveryTarget], parent: QWidget | None = None,
+                 *, manager: ManagerClient | None = None, app_icon=None, completion=None) -> None:
         super().__init__(parent)
         self.setWindowTitle("投递至 Agent")
         self.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
@@ -223,11 +223,16 @@ class ScreenshotComposer(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(surface, 1)
-        self.resize(664, 246)
+        if completion is not None:
+            self._target.select_completion(completion)
+        self._attachment_strip.setVisible(image_path is not None)
+        self.resize(664, 246 if image_path is not None else 156)
         screen = QGuiApplication.screenAt(QCursor.pos()) or self.screen()
         if screen:
             self.move(screen.availableGeometry().center() - self.rect().center())
-        self.append_attachment(image_path)
+        if image_path is not None:
+            self.append_attachment(image_path)
+        self._update_send_button()
         self._text.setFocus()
         self._text.textChanged.connect(self._update_send_button)
         self._target.selection_changed.connect(self._target_selected)
@@ -404,7 +409,7 @@ class ScreenshotComposer(QDialog):
 
     def _remember_target(self, *_args) -> None:
         selection = self.delivery_selection
-        if selection:
+        if selection and "sourceId" not in selection:
             self._save_preferences({"lastTarget": selection})
 
     def _save_preferences(self, patch: dict[str, Any]) -> None:

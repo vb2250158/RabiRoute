@@ -203,6 +203,15 @@ class ScreenshotTargetPicker(QLineEdit):
         self._label = role.label
         self._show_selection()
 
+    def select_completion(self, row):
+        """Preselect the exact owner without changing the user's saved screenshot default."""
+        self._selected_role = None
+        self.selection = {"kind": "agent", "provider": row.provider, "threadId": row.thread, "cwd": row.cwd,
+                          "sourceId": row.source, "agentId": row.agent_id, "instanceId": row.instance_id,
+                          "deviceId": row.device_id, "owner": row.owner}
+        self._label = f"{row.device} · {row.label} · {row.title or row.thread}"
+        self._show_selection()
+
     def _set_thread(self, provider, thread):
         self._selected_role = None
         self.selection = {"kind": "agent", "provider": provider, "threadId": thread["id"], "cwd": thread.get("cwd") or ""}

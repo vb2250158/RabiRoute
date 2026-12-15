@@ -13,6 +13,7 @@ This built-in Manager plugin reuses desktop settings and managed config-file own
 | `manager.desktop.settings.put` | `PUT /api/desktop/settings` | Preserve the original PATCH-style merge semantics |
 | `manager.desktop.config.open` | `POST /open-config-file` | Prepare a managed config file or directory, then invoke the original local opener |
 | `manager.desktop.agent-overlay.read/write` | `GET/PUT /api/desktop/agent-overlay` | Visibility and completed task retention in seconds |
+| `manager.desktop.agent-completion.read/write` | `GET/PUT /api/desktop/agent-completion` | Task completion notifications, enabled by default. Each appears at the top for 3 seconds. Set clickAction to open (default, original session) or compose (preselected recipient). |
 | `manager.desktop.agent-questions.read/write` | `GET/PUT /api/desktop/agent-questions` | Desktop questions, on by default. Disabling hides reminders and leaves the original requests open. |
 
 Settings writes merge `screenshot` fields recursively by one level; other fields retain the original shallow merge and shared normalization. Persistence uses the original atomic file owner and mutation audit, followed by `desktop_settings_changed` carrying the saved `webTheme`. Successful writes retain `autostartConfigured=true`, which proves saved configuration rather than operating-system startup registration or applied desktop UI state. Read-only mode rejects settings mutations before consuming their bodies. Original permissive JSON, empty-body `{}`, any Content-Type and absence of an application byte limit remain.

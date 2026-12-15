@@ -11,23 +11,7 @@ from PySide6.QtWidgets import QApplication, QToolTip
 
 from .agent_activity import Activity
 from .widget_style import (APPEAR_MS, EXIT_MS, DesktopSurface, agent_mark as overlay_mark,
-                           stroke, tint, widget_text as text)
-from .qt_async import start_qt_task
-
-
-def check(p, x, y, color, phase=1.):
-    p.save()
-    p.translate(x, y)
-    p.setPen(stroke(color, 2.1))
-    path = QPainterPath()
-    path.moveTo(-5, 0)
-    first = min(1., phase * 3)
-    path.lineTo(-5 + 3.5 * first, 3.5 * first)
-    if phase > 1 / 3:
-        t = (phase * 3 - 1) / 2
-        path.lineTo(-1.5 + 7 * t, 3.5 - 7.5 * t)
-    p.drawPath(path)
-    p.restore()
+                           check, stroke, tint, widget_text as text)
 
 
 def remaining_fraction(row, retention, now):
@@ -84,11 +68,10 @@ def status_tip(row, activity):
 
 
 class AgentOverlay(DesktopSurface):
-    def __init__(self, directory, manager):
+    def __init__(self, directory):
         super().__init__()
         self.setWindowTitle("Rabi · Agent 动态")
         self.setMouseTracking(True)
-        self.manager = manager
         self.activity = Activity(directory / "agent-overlay.json")
         self.retention_path = directory / "agent-overlay-retention-seconds"
         self.retention_stamp = None
@@ -107,7 +90,6 @@ class AgentOverlay(DesktopSurface):
         self.icons = {}
         self.expanded = False
         self.stopped = False
-        self.flight = None
         self.drag = None
         self.dragged = False
         self.resize_origin = None
@@ -117,11 +99,6 @@ class AgentOverlay(DesktopSurface):
         self.started = 0.
         self.opened = self.closing = self.focus_time = 0.
         self.focus = None
-        self.dirty = True
-        self.connected = False
-        self.wake = QTimer(self)
-        self.wake.setSingleShot(True)
-        self.wake.timeout.connect(self.tick)
         self.layout_rows = []
         self.clock = QTimer(self)
         self.clock.timeout.connect(self.update)
@@ -144,7 +121,9 @@ class AgentOverlay(DesktopSurface):
                     self.update()
         except (OSError, ValueError):
             pass  # Keep the current preference while a replacement is in progress.
-        self.tick()
+        if not self.isVisible():
+            self.arrange()
+            self.show()
 
     def schedule_expiry(self):
         self.expiry.stop()
@@ -167,34 +146,9 @@ class AgentOverlay(DesktopSurface):
         self.flash.difference_update(removed)
         self.arrange()
 
-    def invalidate(self):
-        self.dirty = True
-        if not self.stopped and not self.wake.isActive():
-            self.wake.start(50)
-
-    def connection_changed(self, connected):
-        self.connected = connected
-        self.invalidate()
-
-    def tick(self):
+    def received(self, result):
         if self.stopped:
             return
-        if not self.isVisible():
-            self.arrange()
-            self.show()
-        if self.flight is None and self.dirty:
-            self.dirty = False
-            watched = self.activity.pending()
-            self.flight = start_qt_task(lambda: self.manager.running_sessions(watched), self.received)
-
-    def received(self, task, result):
-        self.flight = None
-        if self.stopped or not self.isVisible():
-            return
-        if self.dirty:
-            self.invalidate()
-        elif not self.connected or isinstance(result, Exception):
-            self.dirty = True
         finished = self.activity.apply(result)
         if finished:
             self.flash.update(finished)
@@ -208,7 +162,6 @@ class AgentOverlay(DesktopSurface):
         self.clock.stop()
         self.poll.stop()
         self.expiry.stop()
-        self.wake.stop()
         self.close()
 
     def visible_slice(self):

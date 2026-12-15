@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useRoute } from 'vue-router';
 import ChatRow from '../../../../../ribiwebgui/src/components/ChatRow.vue';
 import ChatContent from '../../../../../ribiwebgui/src/components/ChatContent.vue';
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch, type VNodeRef } from 'vue';
@@ -26,6 +27,7 @@ import LoadOlderHistory from './LoadOlderHistory.vue';
 
 const props = defineProps<{ roleId: string; active: boolean }>();
 // Resolved per call so the ambient fetch (and any later replacement) is always the one used.
+const route = useRoute();
 const rawFetch: typeof fetch = (input, init) => fetch(input as RequestInfo, init);
 const { t, locale } = useI18n();
 const { deviceId: personaSource } = usePersonaService();
@@ -287,6 +289,40 @@ function applyDirectory(snapshot: SessionDirectory) {
   for (const id of opened) projectDevice(id);
   storeOverview();
 }
+// A completion links to an owner and a thread, not the last session cached by the browser.
+function requestedSession() {
+  const { sessionSource, thread } = route?.query ?? {};
+  return typeof sessionSource === 'string' && sessionSource && typeof thread === 'string' && thread
+    ? { source: sessionSource, thread } : undefined;
+}
+let pendingSession = requestedSession();
+async function followCompletion(snapshot: SessionDirectory, signal: AbortSignal) {
+  const link = pendingSession;
+  if (!link) return;
+  const owner = [...snapshot.groups.values()].find(group => group.sources.some(source => source.sourceId === link.source));
+  if (owner) {
+    opened.add(owner.node.id);
+    projectDevice(owner.node.id);
+    const entry = [...entries.values()].find(item => item.sourceId === link.source && item.node.id === owner.node.id);
+    if (entry?.live) {
+      if (entry.nextOffset !== null && !entry.tasks.some(task => task.id === link.thread)) {
+        const query = new URLSearchParams({ q: link.thread, provider: entry.agent.provider });
+        const response = await rawFetch('/api/agent/thread-directory?' + query, { signal });
+        const body = response.ok ? await response.json() : undefined;
+        if (signal.aborted || pendingSession !== link) return;
+        const row = body?.data?.threads?.find((item: PersonaAgentTask & { sourceId: string }) =>
+          item.sourceId === link.source && item.id === link.thread);
+        if (row && !entry.tasks.some(task => task.id === row.id)) entry.tasks.push(displayTask(row));
+      }
+      if (entry.tasks.some(task => task.id === link.thread)) {
+        chooseRoot(entry.key + SEPARATOR + link.thread);
+        return;
+      }
+    }
+  }
+  nodeError.value = '原会话暂不可用，请检查设备连接。';
+}
+
 async function syncDirectory() {
   if (!props.active || nodeRequest) return;
   clearTimeout(wake); wake = undefined;
@@ -298,6 +334,7 @@ async function syncDirectory() {
     if (request.signal.aborted) return;
     nodeError.value = '';
     applyDirectory(snapshot);
+    if (pendingSession) await followCompletion(snapshot, request.signal);
   } catch (error) {
     if (request.signal.aborted) return;
     const status = (error as { status?: number })?.status;
@@ -364,6 +401,7 @@ async function loadMembers(more = false) {
 }
 
 function chooseRoot(key: string) {
+  pendingSession = undefined;
   const at = key.lastIndexOf(SEPARATOR);
   const entry = key.slice(0, at), taskId = key.slice(at + 1);
   if (!entries.has(entry)) return;
@@ -428,6 +466,12 @@ async function loadHistory(more = false) {
   finally { if (historyRequest === request) loadingHistory.value = false; }
 }
 
+watch(() => [route?.query.sessionSource, route?.query.thread], () => {
+  pendingSession = requestedSession();
+  if (!pendingSession || !props.active) return;
+  selection.value = undefined;
+  directoryChanged();
+});
 watch(() => [props.roleId, props.active], () => {
   closeDirectory();
   historyRequest?.abort(); memberRequest?.abort();
@@ -439,7 +483,7 @@ watch(() => [props.roleId, props.active], () => {
     selection.value = undefined; events.value = []; members.value = [];
     loadedRole = props.roleId;
     nodes.value = [localNode];
-    restoreOverview(loadedRole);
+    if (!pendingSession) restoreOverview(loadedRole);
     if (selection.value) opened.add(selection.value.entry.split(SEPARATOR, 1)[0]);
   } else if (currentSessionId.value && !events.value.length) void loadHistory();
   subscription = managerEventSource('/api/events');

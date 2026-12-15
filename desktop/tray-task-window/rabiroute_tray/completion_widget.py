@@ -1,0 +1,220 @@
+"""A click targets the exact session displayed on press, never the next completion."""
+from __future__ import annotations
+
+from collections import deque
+from math import sin, pi
+from urllib.parse import quote, urlencode
+
+from PySide6.QtCore import QEasingCurve, QPointF, QRect, QRectF, Qt, QTimer, QVariantAnimation
+from PySide6.QtGui import QCursor, QFont, QFontMetrics, QPainter, QPainterPath, QRadialGradient
+from PySide6.QtWidgets import QApplication
+
+from .widget_style import (APPEAR_MS, EXIT_MS, FONT, PRESS_MS, DesktopSurface, agent_mark,
+                           check, stroke, tint, widget_text)
+
+HOLD_MS = 3000
+
+
+def session_url(row, manager_url, role_id):
+    if (row.provider == "codex" and row.owner == "host" and not row.device_id
+            and row.agent_id == "local:codex" and row.thread not in ("", ".", "..")):
+        return "codex://threads/" + quote(row.thread, safe="")
+    query = urlencode({"sessionSource": row.source, "thread": row.thread})
+    # The generic roles route redirects to the current role and loses query parameters.
+    return manager_url.rstrip("/") + "/#/roles/" + quote(role_id, safe="") + "/agent-sessions?" + query
+
+
+class CompletionWidget(DesktopSurface):
+    def __init__(self, directory, activate):
+        super().__init__()
+        self.setWindowTitle("Rabi · 任务完成通知")
+        self.setCursor(Qt.PointingHandCursor)
+        self.action_path = directory / "agent-completion-action"
+        self.activate = activate
+        self.click_action = "open"
+        self.active = {}
+        self.queue = deque()
+        self.current = None
+        self.pressed = None
+        self.hover = False
+        self.phase = self.shine = self.focus_level = 0.
+        self.hold = QTimer(self)
+        self.hold.setSingleShot(True)
+        self.hold.setTimerType(Qt.PreciseTimer)
+        self.hold.timeout.connect(self.dismiss)
+        self.motion = self.animation("phase")
+        self.motion.finished.connect(self.settled)
+        self.glint = self.animation("shine")
+        self.feedback = self.animation("focus_level")
+
+    def animation(self, field):
+        def advance(value):
+            setattr(self, field, value)
+            self.update()
+        anim = QVariantAnimation(self)
+        anim.valueChanged.connect(advance)
+        return anim
+
+    @staticmethod
+    def animate(anim, start, target, duration, curve=QEasingCurve.OutCubic):
+        anim.stop()
+        anim.setDuration(duration)
+        anim.setEasingCurve(curve)
+        anim.setStartValue(start)
+        anim.setEndValue(target)
+        anim.start()
+
+    def pending(self):
+        return self.active.values()
+
+    def received(self, result):
+        if isinstance(result, Exception):
+            return
+        # A cached history row or an unavailable owner cannot start a live turn.
+        for key, row in result[0].items():
+            if row is None:
+                self.active.pop(key, None)
+            elif row.state == "running" and not row.reason:
+                self.active[key] = row
+            elif row.state == "done" and not row.reason and self.active.pop(key, None):
+                self.queue.append(row)
+        if not self.current and self.queue:
+            self.present()
+
+    def present(self):
+        screen = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
+        if not screen:
+            self.queue.clear()
+            return
+        self.current = self.queue.popleft()
+        row = self.current
+        self.title = " ".join(row.title.split()) or row.label
+        self.setAccessibleName(f"任务完成 · {self.title} · {row.device}")
+        area = screen.availableGeometry()
+        font = QFont(FONT)
+        font.setPixelSize(14)
+        font.setWeight(QFont.DemiBold)
+        width = min(max(198, QFontMetrics(font).horizontalAdvance(self.title) + 108),
+                    404, max(1, area.width() - 24))
+        self.setGeometry(area.x() + (area.width() - width) // 2, area.y() + 12, width, 58)
+        self.phase = self.shine = self.focus_level = 0.
+        self.hover = False
+        self.show()
+        self.animate(self.motion, 0., 1., APPEAR_MS + 100)
+        self.animate(self.glint, 0., 1., 760, QEasingCurve.InOutSine)
+
+    def settled(self):
+        if self.phase == 1.:
+            self.hold.start(HOLD_MS)
+        else:
+            self.hide()
+            self.current = self.pressed = None
+            self.feedback.stop()
+            if self.queue:
+                self.present()
+
+    def dismiss(self):
+        if self.current and not self.pressed:
+            self.glint.stop()
+            self.animate(self.motion, self.phase, 0., EXIT_MS, QEasingCurve.InCubic)
+
+    def read_action(self):
+        try:
+            self.click_action = self.action_path.read_text(encoding="utf-8").strip()
+        except (OSError, UnicodeError):
+            self.click_action = "open"
+
+    def enterEvent(self, event):
+        self.read_action()
+        self.hover = True
+        self.animate(self.feedback, self.focus_level, 1., PRESS_MS)
+
+    def leaveEvent(self, event):
+        self.hover = False
+        self.animate(self.feedback, self.focus_level, 0., PRESS_MS)
+
+    def mousePressEvent(self, event):
+        if (event.button() == Qt.LeftButton and self.current and self.phase > .65
+                and self.motion.endValue() == 1.):
+            self.read_action()
+            self.pressed = self.current
+            self.update()
+
+    def mouseReleaseEvent(self, event):
+        if event.button() != Qt.LeftButton or not self.pressed:
+            return
+        row, self.pressed = self.pressed, None
+        self.update()
+        if self.rect().contains(event.position().toPoint()) and self.current is row:
+            self.hold.stop()
+            self.dismiss()
+            self.activate(row, "compose" if self.click_action == "compose" else "open")
+        elif not self.hold.isActive() and self.phase == 1.:
+            self.dismiss()
+
+    def stop(self):
+        self.motion.stop()
+        self.glint.stop()
+        self.feedback.stop()
+        self.hold.stop()
+        self.active.clear()
+        self.queue.clear()
+        self.current = self.pressed = None
+        self.close()
+
+    def paintEvent(self, event):
+        k = self.phase
+        if k <= 0. or not self.current:
+            return
+        c = self.colors
+        with QPainter(self) as p:
+            p.setRenderHint(QPainter.Antialiasing)
+            p.setOpacity(min(1., k * 2.5))
+            focus = self.focus_level
+            width = 48 + (self.width() - 60) * k + 6 * focus
+            height = 24 + 22 * k + 3 * focus
+            center = 10 + 19 * k
+            if self.pressed:
+                width -= 10
+                height -= 4
+            rect = QRectF((self.width() - width) / 2, center - height / 2, width, height)
+            self.pad(p, rect, height / 2, focus)
+            if 0. < self.shine < 1.:
+                path = QPainterPath()
+                path.addRoundedRect(rect, height / 2, height / 2)
+                glow = QRadialGradient(QPointF(width * self.shine, rect.top()), 80)
+                glow.setColorAt(0, tint(c.accent, .32 * sin(pi * self.shine)))
+                glow.setColorAt(1, tint(c.accent, 0))
+                p.fillPath(path, glow)
+            reveal = max(0., min(1., (k - .71) / .29))
+            if not reveal:
+                return
+            p.setOpacity(reveal)
+            p.setPen(Qt.NoPen)
+            p.setBrush(c.accent)
+            x = self.width() / 2 + (self.width() / 2 - 33) * reveal
+            point = QPointF(x, center)
+            p.drawEllipse(point, 11, 11)
+            if self.hover:
+                p.setPen(stroke(c.ink, 1.8))
+                p.translate(point)
+                if self.click_action == "compose":
+                    p.drawRoundedRect(QRectF(-5.5, -4.5, 11, 8), 2, 2)
+                    p.drawLine(QPointF(-1, 3.5), QPointF(-4, 6))
+                else:
+                    p.drawLine(-4, 4, 4, -4)
+                    p.drawLine(4, -4, -3, -4)
+                    p.drawLine(4, -4, 4, 3)
+                p.translate(-point)
+            else:
+                check(p, x, center, c.ink, reveal)
+            if 0. < self.shine < 1.:
+                ring = min(1., self.shine * 1.7)
+                p.setBrush(Qt.NoBrush)
+                p.setPen(stroke(tint(c.accent, .65 * (1 - ring)), 1.6))
+                p.drawEllipse(point, 10 + 10 * ring, 10 + 10 * ring)
+            p.setOpacity(reveal * reveal)
+            icon = agent_mark(self.current.provider, c.text, self.devicePixelRatioF())
+            if not icon.isNull():
+                p.drawPixmap(QRect(21, 18, 22, 22), icon)
+            widget_text(p, QRect(54, 6, self.width() - 108, 46), self.title, c.text, 14, True, True)

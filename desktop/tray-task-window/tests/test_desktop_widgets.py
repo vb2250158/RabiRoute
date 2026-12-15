@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -8,7 +9,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QApplication
 
-from rabiroute_tray.desktop_widgets import DesktopWidgets
+from rabiroute_tray.desktop_widgets import DesktopWidgets, SessionFeed
 
 
 class Events(QObject):
@@ -31,6 +32,8 @@ class WidgetTests(unittest.TestCase):
     def test_preferences_unload_and_reenable(self):
         disabled = self.directory / "agent-overlay.disabled"
         disabled.touch()
+        (self.directory / "agent-completion.disabled").touch()
+        (self.directory / "agent-questions.disabled").touch()
         widgets = DesktopWidgets(self.directory, Mock(), self.events)
         self.addCleanup(widgets.stop)
         with patch("rabiroute_tray.agent_overlay.AgentOverlay") as factory:
@@ -41,13 +44,11 @@ class WidgetTests(unittest.TestCase):
             widgets.refresh()
             factory.assert_called_once()
             first = factory.return_value
-            first.connection_changed.assert_called_once_with(True)
-            self.events.agent_directory_changed.emit()
-            first.invalidate.assert_called_once()
+            self.assertIn("agent-overlay", widgets.running)
             disabled.touch()
             widgets.refresh()
             self.events.agent_directory_changed.emit()
-            first.invalidate.assert_called_once()
+            self.assertNotIn("agent-overlay", widgets.running)
             first.stop.assert_called_once()
             first.deleteLater.assert_called_once()
             disabled.unlink()
@@ -61,6 +62,35 @@ class WidgetTests(unittest.TestCase):
             widgets.set_available(True)
             self.assertFalse(widgets.timer.isActive())
             self.assertFalse(widgets.running)
+
+    def test_session_feed_coalesces_events_and_tracks_last_subscription(self):
+        feed = SessionFeed(Mock(), self.events)
+        first, second = Mock(), Mock()
+        with patch("rabiroute_tray.desktop_widgets.start_qt_task", side_effect=[object(), object(), object()]) as start, ExitStack() as right:
+            with ExitStack() as left:
+                feed.subscribe(left, lambda: (), first)
+                feed.subscribe(right, lambda: (), second)
+                feed.tick()
+                self.events.agent_directory_changed.emit()
+                self.events.agent_directory_changed.emit()
+                feed.tick()
+                self.assertEqual(start.call_count, 1)
+                feed.received(feed.flight, ({}, False))
+                first.assert_called_once()
+                second.assert_called_once()
+            feed.tick()
+            self.assertEqual(start.call_count, 2)
+            feed.received(feed.flight, ({}, False))
+            feed.tick()
+            self.assertIsNone(feed.flight)
+            self.assertEqual(second.call_count, 2)
+            first.assert_called_once()
+            self.events.connection_changed.emit(True)
+            feed.tick()
+            late = feed.flight
+        feed.received(late, ({}, False))
+        self.assertEqual(second.call_count, 2)
+        self.assertFalse(feed.retry.isActive() or feed.wake.isActive())
 
     def test_partial_start_is_cleaned_and_sibling_keeps_running(self):
         cleaned = []

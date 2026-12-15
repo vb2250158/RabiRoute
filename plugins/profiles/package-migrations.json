@@ -777,9 +777,10 @@
         "0.1.11",
         "0.1.12",
         "0.1.13",
-        "0.1.14"
+        "0.1.14",
+        "0.1.15"
       ],
-      "toVersion": "0.1.15"
+      "toVersion": "0.1.16"
     },
     {
       "packageId": "io.rabiroute.manager.desktop-pet",
@@ -1116,9 +1117,10 @@
         "0.1.177",
         "0.1.178",
         "0.1.179",
-        "0.1.180"
+        "0.1.180",
+        "0.1.181"
       ],
-      "toVersion": "0.1.181"
+      "toVersion": "0.1.182"
     },
     {
       "packageId": "io.rabiroute.manager.plan-feedback-delivery",

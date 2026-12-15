@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, reactive, ref } from "vue";
 import { translateText } from "../../../../../../ribiwebgui/src/i18n/index";
 import { userFacingError } from "../../../../../../ribiwebgui/src/userFacingError";
 
@@ -36,27 +36,33 @@ function commitRetention() {
   if (Number(draft.value) === seconds.value) draft.value = String(seconds.value);
   else void preference(enabled.value, Number(draft.value));
 }
-const questions = ref<boolean>();
-const savingQuestions = ref(false);
-const questionError = ref("");
-async function updateQuestions(enabled?: boolean) {
-  if (savingQuestions.value) return;
-  savingQuestions.value = true;
+type ClickAction = "open" | "compose";
+type Toggle = { clickAction?: ClickAction; id: string; title: string; note: string; icon: string; enabled?: boolean; saving: boolean; error: string };
+const toggles = reactive<Toggle[]>([
+  { id: "agent-questions", title: "Agent 待答", note: "收到问题时弹出小窗，直接选择或输入回答。",
+    icon: "mdi-comment-question-outline", saving: false, error: "" },
+  { id: "agent-completion", title: "任务完成通知", note: "每条任务在屏幕顶部显示 3 秒，点击可继续处理。",
+    icon: "mdi-check-circle-outline", saving: false, error: "" }
+]);
+async function updateToggle(item: Toggle, enabled?: boolean, clickAction?: ClickAction) {
+  if (item.saving) return;
+  item.saving = true;
   try {
-    const response = await fetch("/api/desktop/agent-questions", enabled === undefined ? {} : {
-      method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled })
+    const response = await fetch(`/api/desktop/${item.id}`, enabled === undefined ? {} : {
+      method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled, clickAction })
     });
     const result = await response.json();
     if (!response.ok || typeof result.data?.enabled !== "boolean") throw new Error(result.message || response.statusText);
-    questions.value = result.data.enabled;
-    questionError.value = "";
+    item.enabled = result.data.enabled;
+    item.clickAction = result.data.clickAction;
+    item.error = "";
   } catch (cause) {
-    questionError.value = userFacingError(cause);
+    item.error = userFacingError(cause);
   } finally {
-    savingQuestions.value = false;
+    item.saving = false;
   }
 }
-onMounted(() => { void preference(); void updateQuestions(); });
+onMounted(() => { void preference(); for (const item of toggles) void updateToggle(item); });
 </script>
 
 <template>
@@ -85,19 +91,25 @@ onMounted(() => { void preference(); void updateQuestions(); });
       <v-btn variant="text" :disabled="busy" @click="preference()">重试</v-btn>
     </v-alert>
   </v-card>
-  <v-card class="app-card glass-card section-card" data-settings-anchor="agent-questions"
-    data-label="Agent 待答" data-icon="mdi-comment-question-outline">
+  <v-card v-for="item in toggles" :key="item.id" class="app-card glass-card section-card"
+    :data-settings-anchor="item.id" :data-label="item.title" :data-icon="item.icon">
     <div class="section-title-row compact-row">
       <div>
-        <div class="section-title">{{ translateText('Agent 待答') }}</div>
-        <div class="section-note">{{ translateText('收到问题时弹出小窗，直接选择或输入回答。') }}</div>
+        <div class="section-title">{{ translateText(item.title) }}</div>
+        <div class="section-note">{{ translateText(item.note) }}</div>
       </div>
-      <v-switch :model-value="questions" :aria-label="translateText('Agent 待答')" color="success" inset hide-details
-        :loading="savingQuestions" :disabled="savingQuestions || questions === undefined"
-        @update:model-value="updateQuestions($event === true)" />
+      <v-switch :model-value="item.enabled" :aria-label="translateText(item.title)" color="success" inset hide-details
+        :loading="item.saving" :disabled="item.saving || item.enabled === undefined"
+        @update:model-value="updateToggle(item, $event === true)" />
     </div>
-    <v-alert v-if="questionError" type="error" density="compact">{{ questionError }}
-      <v-btn variant="text" :disabled="savingQuestions" @click="updateQuestions()">重试</v-btn>
+    <v-radio-group v-if="item.id === 'agent-completion'" inline hide-details density="compact"
+      :model-value="item.clickAction" :disabled="item.saving || !item.enabled" :label="translateText('点击通知时')"
+      @update:model-value="value => { if (value === 'open' || value === 'compose') updateToggle(item, item.enabled, value); }">
+      <v-radio value="open" :label="translateText('跳转到原会话')" />
+      <v-radio value="compose" :label="translateText('打开投递输入框')" />
+    </v-radio-group>
+    <v-alert v-if="item.error" type="error" density="compact">{{ item.error }}
+      <v-btn variant="text" :disabled="item.saving" @click="updateToggle(item)">重试</v-btn>
     </v-alert>
   </v-card>
 </template>

@@ -4,26 +4,94 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from contextlib import ExitStack
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QTimer
 
+from .qt_async import start_qt_task
+
 
 WidgetFactory = Callable[[ExitStack, Path, Any, Any], None]
 
 
-def start_agent_overlay(resources: ExitStack, directory: Path, manager, events) -> None:
+class SessionFeed:
+    """One directory read for all subscribed widgets, even when only notifications run."""
+    def __init__(self, manager, events):
+        self.manager = manager
+        self.events = events
+        self.listeners = {}
+        self.flight = None
+        self.dirty = False
+        self.wake = QTimer()
+        self.wake.setSingleShot(True)
+        self.wake.timeout.connect(self.tick)
+        self.retry = QTimer()
+        self.retry.timeout.connect(self.tick)
+
+    def subscribe(self, resources, pending, received):
+        self.listeners[received] = pending
+        resources.callback(self.unsubscribe, received)
+        if len(self.listeners) == 1:
+            self.events.agent_directory_changed.connect(self.invalidate)
+            self.events.connection_changed.connect(self.invalidate)
+            self.retry.start(1000)
+        self.invalidate()
+
+    def unsubscribe(self, received):
+        self.listeners.pop(received)
+        if not self.listeners:
+            self.events.agent_directory_changed.disconnect(self.invalidate)
+            self.events.connection_changed.disconnect(self.invalidate)
+            self.wake.stop()
+            self.retry.stop()
+            self.flight = None
+
+    def invalidate(self, *_):
+        self.dirty = True
+        if not self.wake.isActive():
+            self.wake.start(50)
+
+    def tick(self):
+        if self.flight is not None or not self.dirty or not self.listeners:
+            return
+        self.dirty = False
+        rows = {row.key: row for pending in self.listeners.values() for row in pending()}
+        watched = tuple(rows.values())
+        self.flight = start_qt_task(lambda: self.manager.running_sessions(watched), self.received)
+
+    def received(self, task, result):
+        if task is not self.flight:
+            return
+        self.flight = None
+        if self.dirty:
+            self.invalidate()
+        elif not self.events.connected or isinstance(result, Exception):
+            self.dirty = True
+        for listener in tuple(self.listeners):
+            try:
+                listener(result)
+            except Exception:
+                logging.exception("Desktop session update failed")
+
+
+def start_agent_overlay(resources, directory, manager, events, *, feed):
     from .agent_overlay import AgentOverlay
 
-    view = AgentOverlay(directory, manager)
+    view = AgentOverlay(directory)
     resources.callback(view.deleteLater)
     resources.callback(view.stop)
-    for signal, slot in ((events.agent_directory_changed, view.invalidate),
-                         (events.connection_changed, view.connection_changed)):
-        signal.connect(slot)
-        resources.callback(signal.disconnect, slot)
-    view.connection_changed(events.connected)
+    feed.subscribe(resources, view.activity.pending, view.received)
+
+
+def start_completion(resources, directory, manager, events, *, feed, activate):
+    from .completion_widget import CompletionWidget
+
+    view = CompletionWidget(directory, activate)
+    resources.callback(view.deleteLater)
+    resources.callback(view.stop)
+    feed.subscribe(resources, view.pending, view.received)
 
 
 def start_questions(resources, directory, manager, events):
@@ -31,15 +99,21 @@ def start_questions(resources, directory, manager, events):
     start_agent_questions(resources, directory, manager, events)
 
 
-BUILTIN_WIDGETS: dict[str, WidgetFactory] = {"agent-overlay": start_agent_overlay, "agent-questions": start_questions}
+def builtin_widgets(manager, events, activate) -> dict[str, WidgetFactory]:
+    feed = SessionFeed(manager, events)
+    return {
+        "agent-overlay": partial(start_agent_overlay, feed=feed),
+        "agent-questions": start_questions,
+        "agent-completion": partial(start_completion, feed=feed, activate=activate),
+    }
 
 
 class DesktopWidgets:
-    def __init__(self, directory: Path, manager, events, factories=None):
+    def __init__(self, directory: Path, manager, events, factories=None, *, activate=None):
         self.directory = directory
         self.manager = manager
         self.events = events
-        self.factories = dict(BUILTIN_WIDGETS if factories is None else factories)
+        self.factories = builtin_widgets(manager, events, activate) if factories is None else dict(factories)
         self.running: dict[str, ExitStack] = {}
         self.failed: set[str] = set()
         self.timer = QTimer()
