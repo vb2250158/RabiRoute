@@ -190,6 +190,69 @@ class TestActivity(unittest.TestCase):
             now.return_value = 1180.
             self.assertEqual(Activity(f).clear_done(180), {("pc", "1")})
 
+    def test_arrivals_and_directory_removal_animate_without_replaying_updates(self):
+        app = QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as root, patch("rabiroute_tray.agent_overlay.start_qt_task"):
+            view = AgentOverlay(Path(root), None)
+            self.addCleanup(view.stop)
+            old = sample()["a", "1"]
+            new = replace(old, source="z", device="远端")
+            view.received(None, ({old.key: old}, False))
+            view.expanded = True
+            view.arrange()
+            view.received(None, ({new.key: new}, False))
+            self.assertEqual(view.layout_rows, [new, old])
+            self.assertEqual(list(Activity(view.activity.file).rows), [new.key, old.key])
+            view.row_motion.setCurrentTime(130)
+            self.assertEqual(view.row_frames()[new.key], (new, -.5, .5))
+            self.assertEqual(view.row_frames()[old.key], (old, .5, 1.))
+            self.assertEqual(view.height(), 171)
+            changed = replace(new, title="更新标题")
+            view.received(None, ({old.key: old, new.key: changed}, False))
+            self.assertEqual(view.row_frames()[new.key], (changed, -.5, .5))
+            view.settle_rows()
+            view.received(None, ({new.key: None}, False))
+            view.row_motion.setCurrentTime(52)
+            self.assertAlmostEqual(view.row_frames()[new.key][2], .5)
+            self.assertFalse(view.flash)
+            self.assertEqual(view.height(), 198)
+            view.row_motion.setCurrentTime(170)
+            self.assertNotIn(new.key, view.row_frames())
+            self.assertTrue(144 < view.height() < 198)
+            slot = view.row_frames()[old.key][1]
+            view.received(None, ({new.key: new}, False))
+            self.assertEqual(view.row_frames()[old.key][1], slot)
+            self.assertTrue(wait_for(lambda: not view.row_origins, 900))
+            self.assertEqual(view.layout_rows, [new, old])
+            view.received(None, ({new.key: None, old.key: None}, False))
+            self.assertEqual(len(view.row_frames()), 2)
+            self.assertTrue(wait_for(lambda: not view.row_origins, 900))
+            self.assertFalse(view.row_frames())
+            self.assertEqual(view.height(), 144)
+            self.assertFalse(view.clock.isActive())
+
+    def test_full_viewport_and_scrolled_anchor(self):
+        app = QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as root, patch("rabiroute_tray.agent_overlay.start_qt_task"):
+            view = AgentOverlay(Path(root), None)
+            self.addCleanup(view.stop)
+            view.activity.row_limit = 2
+            view.received(None, (sample(), False))
+            view.expanded = True
+            view.arrange()
+            first, second = view.visible_slice()
+            new = replace(first, thread="new")
+            view.received(None, ({new.key: new}, False))
+            view.row_motion.setCurrentTime(130)
+            self.assertEqual(view.row_frames()[second.key][1], 1.5)
+            view.settle_rows()
+            view.scroll = 1
+            batch = [replace(first, thread=str(i)) for i in (8, 7)]
+            view.received(None, ({r.key: r for r in batch}, False))
+            self.assertEqual(view.layout_rows[:3], [*batch, new])
+            self.assertEqual(view.visible_slice(), [first, second])
+            self.assertFalse(view.row_origins)
+
     def test_live_retention_and_animation(self):
         app = QApplication.instance() or QApplication([])
         with tempfile.TemporaryDirectory() as root, patch("rabiroute_tray.agent_overlay.start_qt_task"):
@@ -208,11 +271,11 @@ class TestActivity(unittest.TestCase):
             view.received(None, ({recent.key: recent}, False))
             view.retention_path.write_text("1", encoding="utf-8")
             view.read_preferences()
-            self.assertEqual(view.removing, {("c", "3")})
-            self.assertTrue(wait_for(lambda: not view.erasing, 900))
+            self.assertIn(("c", "3"), view.row_origins)
+            self.assertTrue(wait_for(lambda: not view.row_origins, 900))
             self.assertEqual(view.done, 1)
             self.assertIn(recent.key, view.activity.rows)
-            self.assertTrue(wait_for(lambda: recent.key not in view.activity.rows and not view.erasing, 2500))
+            self.assertTrue(wait_for(lambda: recent.key not in view.activity.rows and not view.row_origins, 2500))
             self.assertEqual((view.done, view.running), (0, 1))
             self.assertEqual(len(Activity(view.activity.file).pending()), 2)
             self.assertFalse(view.expiry.isActive())
@@ -265,7 +328,20 @@ class TestActivity(unittest.TestCase):
             view.expanded = True
             view.arrange()
             self.assertTrue(view.clock.isActive())
-            self.assertEqual(view.clock.interval(), 1000)
+            self.assertTrue(48 <= view.clock.interval() < 1000)
+            with patch("rabiroute_tray.agent_overlay.time.time") as clock:
+                for theme in ("light", "dark"):
+                    apply_rabi_application_theme(app, theme)
+                    for age in (0, 90, 179):
+                        clock.return_value = view.layout_rows[0].completed_at + age
+                        frame = view.grab().toImage()
+                        width = sum(frame.pixelColor(x, 101) == view.palette().link().color()
+                                    for x in range(view.width()))
+                        self.assertAlmostEqual(width, (view.width()-48) * (1-age/180), delta=1)
+                        if age == 0:
+                            icon = frame.copy(view.width()-47, 65, 28, 28)
+                        else:
+                            self.assertEqual(frame.copy(view.width()-47, 65, 28, 28), icon)
             view.retention_path.write_text("0", encoding="utf-8")
             view.read_preferences()
             view.grab()
@@ -310,7 +386,8 @@ class TestActivity(unittest.TestCase):
             self.assertIsNotNone(view.flight)
             self.assertFalse(view.grab().isNull())
             QTest.mouseClick(view, Qt.LeftButton, pos=view.erase.center())
-            QTest.qWait(260)
+            self.assertIn(("a", "2"), view.row_origins)
+            self.assertTrue(wait_for(lambda: not view.row_origins, 900))
             self.assertEqual((view.running, view.done, len(view.layout_rows)), (1, 0, 2))
             view.disabled_path.touch()
             view.tick()

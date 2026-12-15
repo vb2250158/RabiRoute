@@ -9,6 +9,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.240 - 2026-12-15
 
+- In the desktop Agent activity window, new sessions slide in at the top. Removed rows fade out and the remaining rows close the gap. A thin line at the bottom of each completed card shows the time remaining. Scrolling down keeps the current view in place as sessions arrive.
 - Persona (`io.rabiroute.manager.persona` 0.1.177) fixes premature timeouts on the Agent sessions page for responses over 450 ms. Local and directly connected devices appear first. Temporary failures keep the list visible and the notice clears after a successful refresh.
 - Computer actions sample the screen automatically. A static screen returns only the latest view. When the screen changes, up to two earlier thumbnails appear below it. The main image fits within 1600 × 1440 by default and keeps its own coordinate space.
 

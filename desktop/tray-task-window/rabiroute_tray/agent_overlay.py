@@ -5,7 +5,7 @@ import math
 from html import escape
 import time
 
-from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt, QTimer
+from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt, QTimer, QVariantAnimation
 from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QToolTip, QWidget
 
@@ -76,7 +76,7 @@ def remaining_fraction(row, retention, now):
     return max(0., min(1., 1. - (now - row.completed_at) / retention))
 
 
-def status(p, x, y, state, accent, muted, now, progress=1., remaining=None):
+def status(p, x, y, state, accent, muted, now, progress=1.):
     p.save()
     p.translate(x, y)
     p.setBrush(Qt.NoBrush)
@@ -96,10 +96,6 @@ def status(p, x, y, state, accent, muted, now, progress=1., remaining=None):
         p.drawArc(QRectF(-9, -9, 18, 18), 90 * 16, -int((.45 + .55 * min(1., progress * 4)) * 5760))
         p.setPen(Qt.NoPen)
         p.drawEllipse(QRectF(-9, -9, 18, 18))
-        if remaining:
-            p.setBrush(Qt.NoBrush)
-            p.setPen(QPen(accent, 1.6, Qt.SolidLine, Qt.FlatCap))
-            p.drawArc(QRectF(-11.5, -11.5, 23, 23), 90 * 16, -round(5760 * remaining))
         check(p, 0, 0, accent, min(1., max(0., (progress - .12) * 2.5)))
     else:
         p.setPen(stroke(muted))
@@ -140,7 +136,13 @@ class AgentOverlay(QWidget):
         self.retention_path = directory / "agent-overlay-retention-seconds"
         self.retention_stamp = None
         self.retention = 180
-        self.removing = set()
+        self.row_motion = QVariantAnimation(self)
+        self.row_motion.setDuration(260)
+        self.row_motion.setStartValue(0.)
+        self.row_motion.setEndValue(1.)
+        self.row_motion.valueChanged.connect(self.animate_rows)
+        self.row_origins = {}
+        self.offscreen_slots = {}
         self.expiry = QTimer(self)
         self.expiry.setSingleShot(True)
         self.expiry.setTimerType(Qt.PreciseTimer)
@@ -156,7 +158,7 @@ class AgentOverlay(QWidget):
         self.scroll = 0
         self.flash = set()
         self.started = 0.
-        self.opened = self.closing = self.erasing = self.focus_time = 0.
+        self.opened = self.closing = self.focus_time = 0.
         self.focus = None
         self.dirty = True
         self.connected = False
@@ -206,15 +208,7 @@ class AgentOverlay(QWidget):
         if not removed:
             return
         self.flash.difference_update(removed)
-        if self.expanded and self.isVisible() and not self.closing:
-            self.removing.update(removed)
-            if not self.erasing:
-                self.erasing = time.monotonic()
-                self.motion()
-                QToolTip.hideText()
-                QTimer.singleShot(210, self.finish_erase)
-        else:
-            self.arrange()
+        self.arrange()
 
     def invalidate(self):
         self.dirty = True
@@ -256,22 +250,93 @@ class AgentOverlay(QWidget):
             self.flash.update(finished)
             self.started = time.monotonic()
         self.schedule_expiry()
-        if not self.erasing:
-            self.arrange()
+        self.arrange()
 
     def stop(self):
         self.stopped = True
+        self.row_motion.stop()
         self.clock.stop()
         self.poll.stop()
         self.expiry.stop()
         self.wake.stop()
         self.close()
 
+    def visible_slice(self):
+        return self.layout_rows[self.scroll:self.scroll + self.visible_rows]
+
+    def row_frames(self):
+        """Visible rows in fractional slots, including any still fading out."""
+        visible = self.visible_slice()
+        if not self.row_origins:
+            return {row.key: (row, i, 1.) for i, row in enumerate(visible)}
+        frames = {}
+        fade = max(0., 1 - self.row_motion.currentValue() * 2.5)
+        for key, (row, slot, opacity) in self.row_origins.items():
+            if key in self.offscreen_slots:
+                frames[key] = row, slot + (self.offscreen_slots[key] - slot) * self.shift, opacity
+            elif fade and key not in self.activity.rows:
+                frames[key] = row, slot, opacity * fade
+        for i, row in enumerate(visible):
+            _, slot, opacity = self.row_origins.get(row.key, (row, i, 0.))
+            frames[row.key] = (row, slot + (i - slot) * self.shift,
+                               opacity + (1 - opacity) * self.shift)
+        return frames
+
+    def animate_rows(self, progress):
+        if not self.row_origins:
+            return
+        # Let retired cards fade before the next row crosses their text.
+        t = max(0., (progress - self.delay) / (1 - self.delay))
+        self.shift = t * t * (3 - 2 * t)
+        if progress >= 1:
+            self.row_origins.clear()
+            self.offscreen_slots.clear()
+            self.set_hover(self.hover)
+        self.layout_window()
+        self.update()
+
+    def settle_rows(self):
+        if self.row_origins:
+            self.row_motion.setCurrentTime(self.row_motion.duration())
+
+    def transition_to(self, rows):
+        old = self.visible_slice()
+        offset = self.scroll
+        positions = {row.key: i for i, row in enumerate(rows)}
+        if offset:
+            offset = next((positions[r.key] for r in old if r.key in positions), offset)
+        offset = min(offset, max(0, len(rows) - self.visible_rows))
+        new = rows[offset:offset + self.visible_rows]
+        if [r.key for r in old] == [r.key for r in new]:
+            self.scroll = offset
+            return
+
+        # Resume at the painted positions when another update interrupts us.
+        origins = self.row_frames()
+        self.row_motion.stop()
+        self.row_origins = origins
+        self.start_height = self.height()
+        self.delay = .32 if any(k not in positions for k in origins) else 0.
+        self.shift = 0.
+        self.offscreen_slots = {k: positions[k] - offset for k in origins if k in positions
+                                and not 0 <= positions[k] - offset < self.visible_rows}
+        previous = {r.key: i - self.scroll for i, r in enumerate(self.layout_rows)}
+        added = sum(r.key not in previous for r in new)
+        for i, row in enumerate(new):
+            origins.setdefault(row.key, (row, previous.get(row.key, i - added), 0.))
+        self.focus = None
+        QToolTip.hideText()
+        self.setToolTip("")
+        self.scroll = offset
+        self.row_motion.start()
+
     def arrange(self):
         rows = list(self.activity.rows.values())
         self.running = sum(r.state == "running" for r in rows)
         self.done = sum(r.state == "done" for r in rows)
-        self.layout_rows = sorted(rows, key=lambda r: (r.device, r.source))
+        if self.expanded and self.isVisible() and not self.grip.isEmpty() and not self.closing and not self.drag:
+            self.transition_to(rows)
+        self.layout_rows = rows
         self.note = ("记录未保存" if self.activity.save_error else "同步中 · 上次记录" if self.activity.error
                      else f"{self.activity.coverage.affected} 项沿用上次状态"
                      if self.activity.coverage and self.activity.coverage.affected
@@ -291,6 +356,8 @@ class AgentOverlay(QWidget):
         width = min(area.width(), max(300, self.activity.width)) if self.expanded else 142
         self.visible_rows = min(self.activity.row_limit, max(1, (area.height() - 90) // 54))
         height = 90 + 54 * max(1, min(len(self.layout_rows), self.visible_rows)) if self.expanded else 50
+        if self.row_origins:
+            height = round(self.start_height + (height - self.start_height) * self.shift)
         self.scroll = min(self.scroll, max(0, len(self.layout_rows) - self.visible_rows))
         if not pos:
             pos = [area.right() - 22, area.top() + 72]
@@ -307,13 +374,13 @@ class AgentOverlay(QWidget):
 
     def update_clock(self):
         now = time.monotonic()
-        if self.flash or self.erasing or self.closing or now-self.opened < .5 or now-self.focus_time < .18:
+        if self.flash or self.closing or now-self.opened < .5 or now-self.focus_time < .18:
             interval = 16
         elif self.running and not self.activity.error:
             interval = 48
         elif self.expanded and self.done and self.retention:
-            # About two samples per pixel of arc, even for short retention times.
-            interval = min(1000, max(48, self.retention * 7))
+            # Sample the line twice per pixel, within the normal repaint budget.
+            interval = min(1000, max(48, round(self.retention * 500 / self.countdown_width())))
         else:
             self.clock.stop()
             return
@@ -334,14 +401,8 @@ class AgentOverlay(QWidget):
             self.focus_time = time.monotonic()
             self.motion()
 
-    def finish_erase(self):
-        if self.stopped:
-            return
-        self.erasing = 0.
-        self.removing.clear()
-        self.arrange()
-
     def finish_collapse(self):
+        self.settle_rows()
         self.closing = 0.
         self.expanded = False
         if not self.stopped:
@@ -353,6 +414,7 @@ class AgentOverlay(QWidget):
                 self.resize_origin = self.geometry()
                 QToolTip.hideText()
             self.drag = (event.globalPosition().toPoint(), self.pos())
+            self.settle_rows()
             self.dragged = False
             self.update()
 
@@ -394,13 +456,17 @@ class AgentOverlay(QWidget):
                 else:
                     self.move(self.drag[1] + delta)
             return
-        self.set_hover(event.position().toPoint())
+        self.hover = event.position().toPoint()
         if self.grip.contains(self.hover):
             self.setCursor(Qt.SizeFDiagCursor)
             QToolTip.hideText()
             self.setToolTip("拖动调整宽度和最多显示的行数")
             self.update()
             return
+        if self.row_origins:
+            self.unsetCursor()
+            return
+        self.set_hover(self.hover)
         key = (self.hover.y() - 53) // 54 + self.scroll
         if not self.expanded:
             tip = self.accessibleName() + " · 点击展开，拖动换位置"
@@ -455,7 +521,7 @@ class AgentOverlay(QWidget):
                       max(area.top(), min(self.y(), area.bottom()-self.height()+1)))
             self.activity.position = [self.geometry().right(), self.y()]
             self.activity.save()
-        elif self.closing or self.erasing:
+        elif self.closing:
             return
         elif self.expanded and self.erase.contains(point):
             if self.done:
@@ -475,6 +541,7 @@ class AgentOverlay(QWidget):
 
     def wheelEvent(self, event):
         if self.expanded:
+            self.settle_rows()
             self.scroll = max(0, min(len(self.layout_rows) - self.visible_rows,
                                      self.scroll + (-1 if event.angleDelta().y() > 0 else 1)))
             self.update()
@@ -572,19 +639,25 @@ class AgentOverlay(QWidget):
             return
         self.paint_eraser(p, fg, accent)
         p.restore()
-        for i, row in enumerate(self.layout_rows[self.scroll:self.scroll + self.visible_rows]):
+        p.save()
+        p.setClipRect(0, 53, width, height - 90)
+        for row, i, opacity in self.row_frames().values():
             enter = max(0., min(1., (now-self.opened-min(i, 8)*.026)/.27))
             reveal = (1 - (1-enter)**3) * (1-closing**2)
-            erase = min(1., (now-self.erasing)/.2) if self.erasing and row.key in self.removing else 0.
             p.save()
-            p.setOpacity(max(0., reveal * (1-erase**2)))
-            p.translate(18 * erase**2, -10 * (1-reveal))
-            self.paint_row(p, row, 53 + i * 54, now, phase, fg, muted, accent, link)
+            p.setOpacity(reveal * opacity)
+            p.translate(18 * (1-opacity) if row.key not in self.activity.rows else 0, -10 * (1-reveal))
+            self.paint_row(p, row, 53 + round(i * 54), now, phase, fg, muted, accent, link)
             p.restore()
+        p.restore()
         p.setOpacity(min(1., max(0., (now-self.opened-.12)/.23)) * (1-closing))
         if not self.layout_rows:
+            p.save()
+            if self.row_origins:
+                p.setOpacity(p.opacity() * self.shift)
             self.pad(p, QRectF(7, 54, width-14, 48))
             text(p, QRect(12, 53, width-24, 54), "等待会话同步" if self.activity.partial else "暂无已确认运行的会话", muted, 13, False, True)
+            p.restore()
         if len(self.layout_rows) > self.visible_rows:
             unit = self.visible_rows * 54 / len(self.layout_rows)
             p.setPen(stroke(tint(accent, .85), 2))
@@ -621,18 +694,24 @@ class AgentOverlay(QWidget):
         p.drawLine(-2, -5, -2, 5)
         p.restore()
 
+    def countdown_width(self):
+        return self.width() - 48
+
     def paint_row(self, p, row, y, now, phase, fg, muted, accent, link):
         box = QRect(7, y+1, self.width()-14, 48)
         focus = (1 - (1 - min(1., max(0., (now-self.focus_time)/.17)))**3) if self.focus == row.key else 0.
         self.pad(p, QRectF(box).adjusted(-3*focus, 0, 3*focus, 0), focus=focus)
-        fresh = row.key in self.flash
+        remaining = remaining_fraction(row, self.retention, time.time())
+        if remaining:
+            p.fillRect(QRectF(24, y+47, self.countdown_width() * remaining, 2), link)
+        fresh = row.key in self.flash and row.state == "done"
         if fresh:
             x = 30 + (self.width()-10) * (1 - (1-phase)**2)
             glow = QLinearGradient(x-90, 0, x+20, 0)
             for stop, alpha in [(0, 0), (.78, .95), (1, 0)]:
                 glow.setColorAt(stop, tint(accent, alpha * (1-phase**3)))
             p.setPen(QPen(glow, 2))
-            p.drawLine(64, y+47, self.width()-34, y+47)
+            p.drawLine(24, y+48, self.width()-24, y+48)
         if focus:
             p.setPen(stroke(tint(accent, focus), 2.5))
             p.drawLine(11, y+25-int(8*focus), 11, y+25+int(8*focus))
@@ -658,5 +737,4 @@ class AgentOverlay(QWidget):
         p.drawLine(67, y+40, 72, y+40)
         text(p, QRect(81, y+26, available-17, 19), f"{row.device}  ·  {row.label}", muted, 12)
         status(p, self.width()-33, y+26, row.state, accent if row.state == "running" else link,
-               muted, 0 if self.activity.error else now, phase if fresh else 1.,
-               remaining_fraction(row, self.retention, time.time()))
+               muted, 0 if self.activity.error else now, phase if fresh else 1.)

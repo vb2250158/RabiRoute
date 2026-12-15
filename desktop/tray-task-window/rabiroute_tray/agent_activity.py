@@ -179,6 +179,9 @@ class Activity:
         changes, coverage = result
         self.coverage = coverage if isinstance(coverage, Coverage) else None
         self.partial = bool(coverage)
+        # Keep the directory's order within a new batch. Existing sessions
+        # retain their slots across status changes and saved snapshots.
+        arrivals = {}
         for key, row in changes.items():
             if row is None:
                 self.rows.pop(key, None)
@@ -187,7 +190,10 @@ class Activity:
             completed = None
             if row.state == "done":
                 completed = prior.completed_at if prior and prior.state == "done" else self.last_read
-            self.rows[key] = replace(row, completed_at=completed) if row.completed_at != completed else row
+            target = arrivals if prior is None else self.rows
+            target[key] = replace(row, completed_at=completed) if row.completed_at != completed else row
+        if arrivals:
+            self.rows = arrivals | self.rows
         if self.rows != before or self.save_error:
             self.save()
         return {key for key, r in changes.items()
