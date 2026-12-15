@@ -15,13 +15,13 @@ public final class WidgetDelta {
     private WidgetDelta() {}
 
     private static LinkedHashMap<String, JSONObject> index(JSONArray input) throws JSONException {
-        if (input == null || input.length() > GlassWidgets.KEYS.length)
+        if (input == null || input.length() > GlassWidgets.MAX_ITEMS)
             throw new JSONException("Invalid widget count");
         JSONArray items = GlassWidgets.layout(input.toString());
         LinkedHashMap<String, JSONObject> result = new LinkedHashMap<>();
         for (int i = 0; i < items.length(); i++) {
             JSONObject item = items.getJSONObject(i);
-            result.put(item.getString("k"), item);
+            result.put(GlassWidgets.id(item), item);
         }
         return result;
     }
@@ -80,6 +80,7 @@ public final class WidgetDelta {
             if (removed.contains(key)) throw new JSONException("Conflicting widget changes");
         }
         current.putAll(replacements);
+        if (current.size() > GlassWidgets.MAX_ITEMS) throw new JSONException("Too many widgets");
         if (order == null) return new JSONArray(current.values());
         if (order.length() != current.size()) throw new JSONException("Incomplete widget order");
         JSONArray sorted = new JSONArray();
@@ -91,11 +92,12 @@ public final class WidgetDelta {
         return sorted;
     }
 
-    private static JSONObject visiblePet(JSONArray items) {
+    private static JSONObject visiblePet(JSONArray items, String id) {
         if (items == null) return null;
         for (int i = 0; i < items.length(); i++) {
             JSONObject item = items.optJSONObject(i);
-            if (item != null && "pet".equals(item.optString("k")) && GlassWidgets.visible(item))
+            if (item != null && "pet".equals(item.optString("k"))
+                    && GlassWidgets.id(item).equals(id) && GlassWidgets.visible(item))
                 return item;
         }
         return null;
@@ -103,7 +105,11 @@ public final class WidgetDelta {
 
     /** Moving a visible pet does not invalidate its current animation or dialogue. */
     public static boolean samePet(JSONArray before, JSONArray after) {
-        JSONObject a = visiblePet(before), b = visiblePet(after);
+        return samePet(before, after, "pet");
+    }
+
+    public static boolean samePet(JSONArray before, JSONArray after, String id) {
+        JSONObject a = visiblePet(before, id), b = visiblePet(after, id);
         return a != null && b != null && !a.optString("binding").isEmpty()
                 && a.optString("binding").equals(b.optString("binding"))
                 && a.optString("computer").equals(b.optString("computer"))

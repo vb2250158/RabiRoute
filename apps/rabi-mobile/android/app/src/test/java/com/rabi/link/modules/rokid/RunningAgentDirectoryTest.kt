@@ -18,6 +18,19 @@ class RunningAgentDirectoryTest {
             .put("sources", sources).put("threads", JSONArray(entries.toList()))
     }
 
+    @Test fun onlyRealChangesWakeTheDisplay() {
+        val directory = RunningAgentDirectory()
+        directory.apply(RunningAgentDirectory.load(10) { page(row("1"), row("2")) })
+        assertEquals(1L, directory.changes)
+        directory.packet(true)
+        directory.apply(RunningAgentDirectory.load(20) { page(row("2"), row("1")) })
+        assertEquals(1L, directory.changes)
+        directory.apply(RunningAgentDirectory.load(30) { page(row("2"), row("3")) })
+        assertEquals(2L, directory.changes)
+        directory.apply(RunningAgentDirectory.load(40) { page() })
+        assertEquals(3L, directory.changes)
+    }
+
     @Test fun startsWithExistingThreadsFromEveryPageAndRotatesBySourceId() {
         val directory = RunningAgentDirectory()
         val reads = mutableListOf<Int>()
@@ -33,6 +46,63 @@ class RunningAgentDirectoryTest {
         directory.apply(RunningAgentDirectory.load(20) { page(row("1", "b"), row("1")) })
         assertEquals("b · Codex", directory.packet().getString("source"))
         assertEquals(1, directory.packet(true).getInt("index"))
+    }
+
+    private fun JSONObject.titles(): List<String> {
+        val titles = getJSONArray("titles")
+        return List(titles.length()) { titles.getString(it) }
+    }
+
+    @Test fun eachPageSizeShowsEachRunningThreadOnceBeforeWrapping() {
+        val directory = RunningAgentDirectory()
+        directory.apply(RunningAgentDirectory.load(0) { page(*(1..11).map { row("$it") }.toTypedArray()) })
+        for (limit in 1..5) {
+            val expected = (1..11).map { "Task $it" }.chunked(limit)
+            for ((i, titles) in expected.withIndex()) {
+                val packet = directory.packet(i > 0, limit, true)
+                assertEquals(titles, packet.titles())
+                assertEquals(titles.first(), packet.getString("text"))
+                assertEquals(1 + i * limit, packet.getInt("index"))
+                assertEquals(11, packet.getInt("count"))
+                assertEquals(titles, directory.packet(false, limit, true).titles())
+            }
+            assertEquals(expected.first(), directory.packet(true, limit, true).titles())
+        }
+    }
+
+    @Test fun displaySettingsRefreshFromTheSameSnapshot() {
+        val directory = RunningAgentDirectory()
+        directory.apply(RunningAgentDirectory.load(0) { page(row("1"), row("2"), row("3"), row("4")) })
+        assertEquals(listOf("Task 3", "Task 4"), directory.packet(true, 2, true).titles())
+        repeat(2) {
+            assertEquals(listOf("Task 1", "Task 2"), directory.packet(true, 2, false).titles())
+        }
+        val compact = directory.packet(true, 0, true)
+        assertEquals(4, compact.getInt("count"))
+        assertEquals("working", compact.getString("status"))
+        assertEquals(0, compact.getInt("index"))
+        assertEquals("", compact.getString("text"))
+        assertEquals("", compact.getString("source"))
+        assertTrue(compact.titles().isEmpty())
+        assertEquals(listOf("Task 1", "Task 2", "Task 3"), directory.packet(false, 3, true).titles())
+        assertEquals(listOf("Task 4"), directory.packet(true, 3, true).titles())
+        directory.apply(RunningAgentDirectory.load(1) { page(row("3"), row("2"), row("4")) })
+        assertEquals(listOf("Task 2", "Task 3", "Task 4"), directory.packet(false, 3, true).titles())
+        directory.expire(45_001)
+        assertTrue(directory.packet(true, 3, true).titles().isEmpty())
+    }
+
+    @Test fun fiveTitlesKeepUnicodeIntactAndFitASmallFrame() {
+        val directory = RunningAgentDirectory()
+        val title = "文".repeat(31) + "\uD83D\uDE03" + "文".repeat(23)
+        val entries = (1..5).map { row("$it").put("title", title).put("computer", "机".repeat(18))
+            .put("provider", "端".repeat(18)) }
+        directory.apply(RunningAgentDirectory.load(0) { page(*entries.toTypedArray()) })
+        val packet = directory.packet(false, 5, true)
+        assertEquals(title, packet.getString("text"))
+        assertEquals(List(5) { "文".repeat(31) }, packet.titles())
+        packet.put("session", "0".repeat(36)).put("event", "agent")
+        assertTrue(packet.toString().toByteArray().size <= 1024)
     }
 
     @Test fun partialSourcesAndFailedContinuationsDoNotClearRunningRows() {

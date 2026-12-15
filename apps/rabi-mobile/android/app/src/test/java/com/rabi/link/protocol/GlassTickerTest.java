@@ -11,6 +11,23 @@ public class GlassTickerTest {
         String many=text+text+text.substring(0,38)+"🐈更多";
         assertEquals(text+text+text.substring(0,38)+"🐈…",GlassTicker.dialogue(many));
     }
+    @Test public void bubbleWaitsBeforeScrollingAndSettlesBeforeExpiry(){
+        for(boolean motion:new boolean[]{true,false}) {
+            for(long duration:new long[]{600,3000,5000,10000,30000}){
+                float last=0;
+                for(int t=0;t<duration;t+=10){
+                    float x=GlassTicker.dialogueOffset(420,t,duration,motion,186);
+                    if(t<=Math.min(2100,duration/3))assertEquals(0,x,0);
+                    assertTrue(x>=last && x<=420);
+                    last=x;
+                }
+                assertEquals(420,last,0);
+            }
+        }
+        assertEquals(0,GlassTicker.dialogueOffset(-5,3000,5000,true,186),0);
+        assertEquals(0,GlassTicker.dialogueOffset(200,2000,10000,true,186),0);
+    }
+
     @Test public void scrollHoldsBothEndsAndNeverRewinds() {
         for(boolean motion:new boolean[]{true,false}) {
             assertEquals(0,GlassTicker.offset(0,1500,2000,motion,186),0);

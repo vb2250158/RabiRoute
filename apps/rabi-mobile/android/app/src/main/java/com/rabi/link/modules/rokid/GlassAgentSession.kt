@@ -17,8 +17,10 @@ import org.json.JSONObject
  * online computer, not each thread. Never request messages or thread history. */
 internal class GlassAgentSession(
     private val app: Context,
-    private val seconds: Int,
-    private val emit: (JSONObject) -> Unit
+    private var seconds: Int,
+    private val emit: (JSONObject) -> Unit,
+    private var rows: Int = 1,
+    private var rotate: Boolean = true
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val wake = Channel<Unit>(Channel.CONFLATED)
@@ -29,25 +31,45 @@ internal class GlassAgentSession(
     private var refreshTargetAt = 0L
     private var lastSent = 0L
     private var lastPacket = ""
+    private var sentChanges = 0L
     private var hasSnapshot = false
+    private var ticker: Job? = null
 
     fun current() = config == RabiLinkRelaySettings.load(app)
     fun refresh() { wake.trySend(Unit) }
     fun close() { scope.cancel() }
 
-    fun start() {
-        // An unavailable directory must never look like an empty confirmed list.
+    fun configure(rows: Int, rotate: Boolean, seconds: Int) {
+        if (this.rows == rows && this.rotate == rotate && this.seconds == seconds) return
+        this.rows = rows
+        this.rotate = rotate
+        this.seconds = seconds
+        if (!current()) return
+        directory.expire(SystemClock.elapsedRealtime())
+        lastPacket = ""
         publish(false)
-        if (!config.configured) return
-        // Rotation and expiry stay local even if a Manager request stalls.
-        scope.launch {
+        restartTicker()
+    }
+
+    // Reconfigure local rotation and expiry without interrupting in-flight Manager requests.
+    private fun restartTicker() {
+        ticker?.cancel()
+        if (!config.configured || seconds <= 0) return
+        ticker = scope.launch {
             while (isActive && current()) {
                 delay(seconds * 1000L)
                 if (!current()) break
                 directory.expire(SystemClock.elapsedRealtime())
-                publish(directory.size > 1)
+                publish(true)
             }
         }
+    }
+
+    fun start() {
+        // An unavailable directory must never look like an empty confirmed list.
+        publish(false)
+        if (!config.configured) return
+        restartTicker()
         scope.launch {
             var failures = 0
             // These small read-only snapshots do not need a separate WebRTC handshake.
@@ -113,14 +135,16 @@ internal class GlassAgentSession(
     }
 
     private fun publish(advance: Boolean) {
-        val packet = directory.packet(advance)
+        val packet = directory.packet(advance, rows, rotate)
         if (!hasSnapshot && directory.size == 0) packet.put("status", "unknown")
         val raw = packet.toString()
         val now = SystemClock.elapsedRealtime()
-        if (lastPacket == raw && (directory.size == 0 || now - lastSent < 15_000)) return
+        val changed = directory.changes != sentChanges
+        if (!changed && lastPacket == raw && (directory.size == 0 || now - lastSent < 15_000)) return
         lastPacket = raw
         lastSent = now
-        emit(packet)
+        sentChanges = directory.changes
+        emit(packet.put("changed", changed))
     }
 
     private fun report(stage: String, error: Exception) {

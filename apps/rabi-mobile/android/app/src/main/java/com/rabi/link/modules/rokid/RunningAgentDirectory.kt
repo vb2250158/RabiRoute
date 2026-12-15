@@ -1,5 +1,6 @@
 package com.rabi.link.modules.rokid
 
+import org.json.JSONArray
 import org.json.JSONObject
 
 /** Same (sourceId, thread id) identity and running state as the desktop overlay.
@@ -11,12 +12,17 @@ internal class RunningAgentDirectory {
 
     private val rows = linkedMapOf<Key, Row>()
     private var selected: Key? = null
+    private var pageSize = 1
     private var confirmed = false
+    // Paging, lease renewals and expiry of an unreachable computer are not activity.
+    var changes = 0L
+        private set
     val size get() = rows.size
 
     fun apply(snapshot: Snapshot) {
         val hadRows = rows.isNotEmpty()
-        rows.keys.removeAll { it.source in snapshot.complete && it !in snapshot.rows }
+        val removed = rows.keys.removeAll { it.source in snapshot.complete && it !in snapshot.rows }
+        if (removed || snapshot.rows.any { (k, row) -> rows[k]?.title != row.title }) changes++
         rows.putAll(snapshot.rows)
         if (selected !in rows) selected = rows.keys.firstOrNull()
         confirmed = rows.isNotEmpty() || (snapshot.ready && (!hadRows || snapshot.complete.isNotEmpty()))
@@ -29,13 +35,26 @@ internal class RunningAgentDirectory {
         return changed
     }
 
-    fun packet(advance: Boolean = false): JSONObject {
-        val i = if (advance && rows.isNotEmpty()) (rows.keys.indexOf(selected) + 1) % size
-                else rows.keys.indexOf(selected)
-        if (advance && i >= 0) selected = rows.keys.elementAt(i)
-        val row = rows[selected]
-        return JSONObject().put("running", true).put("count", size).put("index", i + 1)
-            .put("status", if (row != null) "working" else if (confirmed) "idle" else "unknown")
+    fun packet(advance: Boolean = false, limit: Int = 1, rotate: Boolean = true): JSONObject {
+        val count = limit.coerceIn(0, 5)
+        // Re-align the current page after removals. A short last page never wraps in place.
+        var start = 0
+        if (rotate && count > 0 && size > count) {
+            if (count == pageSize) start = rows.keys.indexOf(selected).coerceAtLeast(0) / count * count
+            if (advance) start = if (start + count < size) start + count else 0
+        }
+        pageSize = count
+        val page = rows.entries.asSequence().drop(start).take(count).toList()
+        selected = page.firstOrNull()?.key
+        val row = page.firstOrNull()?.value
+        val titles = JSONArray()
+        for (entry in page) {
+            val title = entry.value.title
+            titles.put(if (count == 1) title else title.display(32))
+        }
+        return JSONObject().put("running", true).put("count", size).put("index", if (row == null) 0 else start + 1)
+            .put("status", if (size > 0) "working" else if (confirmed) "idle" else "unknown")
+            .put("titles", titles)
             .put("text", row?.title.orEmpty()).put("source", row?.source.orEmpty())
     }
 

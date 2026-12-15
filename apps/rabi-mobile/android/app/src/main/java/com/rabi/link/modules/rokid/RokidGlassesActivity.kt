@@ -19,11 +19,15 @@ class RokidGlassesActivity : Activity() {
     private val preferences by lazy { getSharedPreferences("rokid_probe", MODE_PRIVATE) }
     private val token get() = preferences.getString("rokid_token", "").orEmpty()
     private var ready = false
+    private var shownUpdateMode = ""
     private val refresh: () -> Unit = {
         if (ready && !isFinishing) {
             val status = JSONObject.quote(GlassWidgetLink.status(this))
             val action = JSONObject.quote(GlassWidgetLink.action(this))
+            val info = GlassWidgetLink.updateInfo(this)
+            shownUpdateMode = info.getString("mode")
             editor.evaluateJavascript("connection(${GlassWidgetLink.enabled(this)},$status,$action,${JSONObject.quote(GlassWidgetLink.displayProfile())},${GlassWidgetLink.canPreview()})",null)
+            editor.evaluateJavascript("updateInfo($info)",null)
         }
     }
     private val showWidgetStatus = object : Runnable {
@@ -54,7 +58,9 @@ class RokidGlassesActivity : Activity() {
             addJavascriptInterface(EditorBridge(),"GlassEditor")
         }
         setContentView(editor)
+        val alignment = assets.open("glass-alignment.js").bufferedReader().use { it.readText() }
         val html = assets.open("glass-widgets.html").bufferedReader().use { it.readText() }
+            .replace("<!--ALIGN_WIDGET-->", "<script>$alignment</script>")
         editor.loadDataWithBaseURL("https://appassets.androidplatform.net",html,"text/html","UTF-8",null)
     }
     override fun onStart() {
@@ -81,6 +87,7 @@ class RokidGlassesActivity : Activity() {
     }
     override fun onDestroy() {
         dead=true
+        PetAssets.queue.cancel(previewOwner)
         ready = false
         editor.destroy()
         super.onDestroy()
@@ -91,6 +98,7 @@ class RokidGlassesActivity : Activity() {
     }
     @Volatile private var dead=false
     @Volatile private var previewId=""
+    private val previewOwner=Any()
     @Volatile private var directory=emptyMap<String,com.rabiroute.sdk.RabiLinkPc>()
     private val browseId=java.util.concurrent.atomic.AtomicInteger()
     @Volatile private var roster=emptyList<PetAssets.Role>()
@@ -132,7 +140,7 @@ class RokidGlassesActivity : Activity() {
         @JavascriptInterface fun preview(id:String) {
             val role=roster.firstOrNull { it.key==id }?:return
             previewId=id
-            if(!PetAssets.submit {
+            if(!PetAssets.queue.submit(previewOwner) {
                 val data=runCatching {
                     val clip=PetAssets.Reader(applicationContext){!dead && previewId==id}.use {
                         check(it.computerKey(role.pc) in directory)
@@ -147,9 +155,36 @@ class RokidGlassesActivity : Activity() {
             if(!dead && ready && !isFinishing)GlassWidgetLink.liveLayout(this@RokidGlassesActivity,raw)
         }
         @JavascriptInterface fun load() = GlassWidgetLink.layout(applicationContext)
+        @JavascriptInterface fun loadDisplay() = GlassWidgetLink.display(applicationContext).toString()
+        @JavascriptInterface fun saveWithDisplay(layout:String,display:String) = runCatching {
+            GlassWidgetLink.save(applicationContext,layout,display)
+        }.getOrDefault(false)
         @JavascriptInterface fun save(value:String) = runCatching { GlassWidgetLink.save(applicationContext,value) }.getOrDefault(false)
         @JavascriptInterface fun close() = runOnUiThread { finish() }
         @JavascriptInterface fun ready() = runOnUiThread { ready=true;refresh() }
+        @JavascriptInterface fun openCompanion() = runOnUiThread {
+            if (!dead && ready && !isFinishing && hasWindowFocus()) {
+                val result = runCatching { RokidCompanion.open(this@RokidGlassesActivity) }
+                    .getOrDefault("无法打开乐奇 App")
+                if (!result.startsWith("正在")) retry(result)
+            }
+        }
+        @JavascriptInterface fun runUpdate() = runOnUiThread {
+            val activity = this@RokidGlassesActivity
+            if (dead || !ready || isFinishing || !hasWindowFocus()) return@runOnUiThread
+            if (shownUpdateMode == GlassWidgetLink.updateMode(activity)) {
+                when (shownUpdateMode) {
+                    "off" -> {
+                        GlassWidgetLink.enable(activity, true)
+                        if (!GlassWidgetLink.authorized(activity)) requestConnection()
+                    }
+                    "auth" -> requestConnection()
+                    "connect" -> activity.connect()
+                    "install", "failed", "update" -> GlassWidgetLink.retry(activity, allowInstall = true)
+                }
+            }
+            refresh()
+        }
         @JavascriptInterface fun enable(on:Boolean) = runOnUiThread {
             GlassWidgetLink.enable(applicationContext,on)
             if(on && !GlassWidgetLink.authorized(applicationContext)) requestConnection()

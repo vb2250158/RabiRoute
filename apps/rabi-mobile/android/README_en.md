@@ -78,6 +78,22 @@ Users install one phone APK. The project also builds the glasses frontend that t
 com.rabi.link
 ```
 
+## Glasses widgets
+
+Open **Settings → Glasses widgets**. Tap the row to edit offline. Enable “随手机启动” to launch the glasses app with RabiLink. Grant access on the phone and keep Wi-Fi on for installation.
+
+RabiLink slim `0.3.143-dev (146)` bundles Rabi Glass `0.3.7 (18)`. Tap the download icon at the top right, review the versions and confirm the update in the dialog. Open Rokid (打开乐奇) launches the app. Go to Home → Toolbox → Glasses app management to check the installed version. See [updates and troubleshooting](../../../docs/rokid-glass-widgets_en.md).
+
+- **Add widgets**. Search the library or Added tab. Each uses a scrolling four-column grid. Tap a tile or long-press and drag it into the preview. A layout holds up to 16 widgets.
+- **Arrange**. The 480 × 640 outline marks the visible area. Move widgets past the edge or into the center. Toggle the magnet on the left to disable snapping. Select a hidden widget in Added and use Move into view to recover it.
+- **Resize**. Choose Mini, Small, Standard, Large or Detailed and check the preview above. Mini simplifies the content. Increasing the size restores the previous setting.
+- **Brightness and animation**. Tap Display conditions (显示条件) below the preview. Keep the glasses’ system brightness, follow the phone brightness percentage or adjust manually from 0% to 100%. The animation cap is 15, 30 or 60 fps, defaulting to 30. The hardware refresh rate stays unchanged.
+- **Visibility**. Turn off Always visible. Keep widgets on while the screen is off or the phone is locked, with event triggers at other times. To show messages only when the phone screen is off, set Continuous display to Off, choose Screen off only, deselect all events and select questions or replies. Choose 3, 5, 10 or 30 seconds. Check the summary, tap Done and save with the checkmark. The editor preview stays visible. API 17 keeps widgets on continuously.
+- **Anchors**. A multi-row Agent list near the bottom grows upward. Dragging suppresses entrance animations.
+- **Agent activity**. Show the count or one to five running sessions per page. Auto shows two titles at Large and Detailed. Keep the first page or rotate every 3, 5 or 10 seconds.
+- **Pets**. Add pets repeatedly from the library. Select an online computer and a persona with an enabled avatar for each. Choose Avatar only, Simple bubble or Desktop style. Simple shows one line beside the pet. The desktop style places a rounded speech bubble below pets near the top and above pets elsewhere. Both styles use the same speech and expiry time. Avatar size is independently adjustable to 36, 48, 64 or 80, with 48 as the default. Mini preserves the bubble selection. Find individual pets by name and number in Added. The preview uses a sample line and the first frame. Idle speech follows the persona settings and expires independently. Cached animations play on events.
+- **Live preview**. Tap Live at the top right of the preview. Turning it off returns the glasses to the saved layout and keeps the phone draft. Tap the checkmark to save. Offline changes sync on reconnection. API 17 supports the default pet only. Update the glasses before testing additional pets, scaling or multiple rows.
+
 ## Skins and appearance
 
 Open **Settings → Skins and appearance** to choose System, Light (Clear Teal), or Dark (Night Teal). Changes apply immediately, survive restarts, and affect only this phone. Recording, the timeline, messages, settings, platform dialogs, and system bars share the selected skin. Video areas keep a dark background. The current application labels are in Chinese.

@@ -7,6 +7,7 @@ import android.os.SystemClock
 import com.rabi.link.*
 import com.rabi.link.protocol.GlassPet
 import com.rabi.link.protocol.GlassTicker
+import com.rabi.link.protocol.GlassWidgets
 import com.rabi.link.recording.TargetWorkerIdentity
 import com.rabi.link.transport.RabiManagerHttpTransport
 import com.rabiroute.sdk.RabiLinkPc
@@ -16,14 +17,36 @@ import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.*
+import kotlin.math.roundToLong
+
+/** Mirror the desktop idle-line timer's master switch. Companion notices and chat subtitles
+ * have separate switches and are not sources of idle dialogue. */
+internal data class DesktopPetBubble(
+    val enabled:Boolean, val durationMs:Long, val skin:String, val ink:String, val outline:String
+) {
+    fun decorate(packet:JSONObject):JSONObject = packet.put("skin",skin).put("ink",ink).put("outline",outline)
+
+    companion object {
+        private val rgb=Regex("#[0-9a-fA-F]{6}")
+        fun read(binding:JSONObject,brief:Boolean):DesktopPetBubble {
+            val style=binding.optJSONObject("bubbleStyle")?:JSONObject()
+            fun color(name:String, fallback:String)=style.optString(name)
+                .takeIf { rgb.matches(it) }?.uppercase()?:fallback
+            val seconds=style.optDouble("displaySeconds",12.0).takeIf { it.isFinite() }?:12.0
+            return DesktopPetBubble(
+                !brief && binding.optBoolean("bubbleEnabled",true),
+                (seconds.coerceIn(2.0,30.0)*1000).roundToLong(),
+                if(style.optString("skin")=="plain")"plain" else "cat-paw",
+                color("textColor","#504650"),color("borderColor","#A58B98")
+            )
+        }
+    }
+}
 
 /** Serial, demand-driven reads through the same authenticated Manager channel as PC history.
  * Never accept URLs, role names or worker IDs from the WebView. */
 internal object PetAssets {
-    private val io=ThreadPoolExecutor(1,1,20,TimeUnit.SECONDS,ArrayBlockingQueue(5),
-        ThreadFactory { job -> Thread(job,"glass-pet-assets").apply { priority=Thread.MIN_PRIORITY } })
-        .apply { allowCoreThreadTimeOut(true) }
-    fun submit(block:()->Unit):Boolean = try { io.execute(block);true } catch (_:RejectedExecutionException) { false }
+    val queue=PetAssetQueue(GlassWidgets.MAX_ITEMS)
     // A slow target must not hold up changing computers. Never run two frame streams.
     private val chooser=ThreadPoolExecutor(1,2,15,TimeUnit.SECONDS,SynchronousQueue(),
         ThreadFactory { job -> Thread(job,"pet-directory").apply { priority=Thread.MIN_PRIORITY } })
@@ -31,7 +54,7 @@ internal object PetAssets {
     fun browse(block:()->Unit):Boolean = try { chooser.execute(block);true } catch (_:RejectedExecutionException) { false }
     data class Role(val key:String,val id:String,val title:String,val pc:RabiLinkPc,val binding:JSONObject)
     data class Clip(val bytes:ByteArray,val key:String=GlassPet.hash(bytes),val ms:Int=500)
-    data class Info(val role:Role,val lines:List<String>,val seconds:Int,val animated:Boolean)
+    data class Info(val role:Role,val lines:List<String>,val bubble:DesktopPetBubble,val animated:Boolean)
     private fun digest(value:String)=GlassPet.hash(value.toByteArray())
     private var budgetStart=0L
     private var received=0L
@@ -106,13 +129,13 @@ internal object PetAssets {
         }
         fun info(role:Role,brief:Boolean):Info {
             val b=role.binding
-            val lines=if(brief || !b.optBoolean("bubbleEnabled",true))emptyList() else runCatching {
+            val bubble=DesktopPetBubble.read(b,brief)
+            val lines=if(!bubble.enabled)emptyList() else runCatching {
                 val list=json(role.pc,root(role)+"/dialogue").getJSONObject("dialogue").getJSONArray("idle")
-                (0 until minOf(128,list.length())).map { GlassTicker.dialogue(list.optString(it)) }
-                    .filter { it.isNotBlank() }.distinct()
+                (0 until list.length()).asSequence().mapNotNull { list.opt(it) as? String }
+                    .map { GlassTicker.dialogue(it) }.filter { it.isNotBlank() }.distinct().take(20).toList()
             }.getOrDefault(emptyList())
-            val seconds=b.optJSONObject("bubbleStyle")?.optInt("displaySeconds",12)?:12
-            return Info(role,lines,seconds.coerceIn(2,30),b.optBoolean("workAnimationsEnabled",true))
+            return Info(role,lines,bubble,b.optBoolean("workAnimationsEnabled",true))
         }
         private fun root(role:Role)="/api/desktop-pet/roles/"+Uri.encode(role.id)
         fun clip(role:Role,action:String,preview:Boolean=false,first:(Clip)->Unit={}):Clip {

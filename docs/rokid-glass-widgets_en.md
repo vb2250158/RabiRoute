@@ -2,15 +2,104 @@
 
 English | [简体中文](rokid-glass-widgets.md) · [Rokid development guide](rokid-development_en.md)
 
-**If installation appears to have failed, check the version of Rabi Glass on the glasses first.** On the phone, open the Rokid app, scroll through the services on Home and select Toolbox → Glasses app management. The installation callback describes one request. Verify the installed version, launch and layout acknowledgement separately.
+## Update the glasses app from the phone
+
+RabiLink slim `0.3.143-dev (146)` bundles Rabi Glass `0.3.7 (18)`, which reports `widgetApi=18`.
+
+1. Open Settings → Glasses widgets and save the layout with the checkmark. Turn on phone Wi-Fi, grant access and connect the glasses.
+2. Tap the download icon at the top right of the editor. Check the versions in the dialog, confirm installation or update, and follow any prompts on the glasses. Widgets pause during the update.
+3. After reconnecting, check `versionName` and `widgetApi` in the current session’s `ready` reply. Verify the layout acknowledgement and what appears through the lenses.
+4. If installation remains unconfirmed, tap Open Rokid (打开乐奇). This shortcut opens the app. From Home, scroll to Toolbox → Glasses app management (工具箱 → 眼镜应用管理) and check Rabi Glass.
+
+The CXR-L package query only reports whether the app is installed. For older glasses that report just the protocol, the phone displays `0.3.5` for API 16 and `0.3.6` for API 17. Other missing versions remain unknown.
+
+A failure callback can arrive before installation finishes. If this connection already received `ready` and the link is still available, the phone rechecks once after about 1.8 seconds without repeating the upload. For an unconfirmed first install, check the version in Rokid first.
+
+## Configure widgets
+
+- **Size**. Select Mini, Small, Standard, Large or Detailed to update the preview immediately. Mini uses compact content. Larger sizes restore the previous content setting. Font size is separate.
+- **Agent activity**. Show a count or one to five running sessions. Auto shows two titles at Large or Detailed and one at other non-mini sizes. Turn rotation off to keep the first page.
+- **Pets**. Add pets repeatedly from the library. Choose the computer, persona and bubble setting for each. The Added tab identifies them by number and name. A layout supports 16 widgets in total. Only pets can repeat.
+- **Placement**. The magnet on the left starts enabled. Guides appear near edges, insets, centers and neighboring widgets. Tap the magnet to fine-tune freely. Guides appear only on the phone.
+
+Widgets use the nearest of nine anchors. A multi-row Agent list at the bottom grows upward with the first entry next to the header. Dragging suppresses entrance animations.
+
+### Adjust a pet
+
+Set Avatar size to 36, 48, 64 or 80, with 48 as the default. This sets the base side length of the avatar. Size scales the whole widget. Switching to Mini preserves the bubble choice.
+
+| Bubble | Appearance |
+| --- | --- |
+| Avatar only | Hides speech |
+| Simple bubble | The default single line appears to the left of a pet on the right, and to the right elsewhere |
+| Desktop style | A rounded speech bubble points to the avatar. It appears below pets near the top and above pets elsewhere |
+
+Both bubble styles use the same speech and expiry time. The editor uses a sample line. See below for the independent timing of idle lines across devices.
+
+Desktop style follows the paw or plain theme. Glasses use the same idle line collection and duration, with a reading pause of up to 2.1 seconds before scrolling. Lines are selected independently on the phone.
+
+## Choose when widgets appear
+
+Tap Display conditions (显示条件) below the preview on the left. Brightness and animation frame rate are always available. Swipe up in the panel for more options.
+
+- **Brightness**. The default uses the glasses’ system setting. Enable Follow phone to use the phone brightness percentage. Turn it off to choose System default or Manual and drag the slider from 0% to 100%. The phone simulates brightness changes and keeps the preview legible at the minimum.
+- **Animation frame rate**. Choose a cap of 15, 30 or 60 frames per second. The default is 30. The physical display refresh rate stays unchanged.
+- **Always visible**. This starts enabled. Turn it off to configure Continuous display and Brief display. Check the combined rule at the top of the panel.
+
+| Desired effect | Continuous display | Brief display |
+| --- | --- | --- |
+| Stay visible while the screen is off | Screen off | Deselect all |
+| Stay visible while the phone is locked and otherwise show messages for five seconds | Phone locked | Select only questions or replies, then five seconds |
+| Show messages for five seconds only when the phone screen is off | Off | Choose Screen off only, select only questions or replies, then five seconds |
+
+Screen off checks the phone display. Phone locked checks the system lock state. With continuous display off, choose Anytime, Screen off only or Locked only for events. If a continuous condition is selected, events apply at other times.
+
+Pick any combination of events for widgets in the layout. A selected event shows all widgets together for 3, 5, 10 or 30 seconds and restarts the timer. If no active condition remains, the editor warns before saving that the widgets will stay hidden.
+
+Tap Done, then the checkmark at the top right to save. These settings only affect widget visibility. The editor preview stays visible. API 17 keeps widgets on continuously. Update the glasses app to use these conditions.
+
+| Event | Required widget | Protocol value |
+| --- | --- | --- |
+| Running sessions change | Agent activity | `agent` |
+| Question or reply | Pending question or received reply | `message` |
+| Every minute | Clock | `minute` |
+| Pet interaction | Any pet | `pet` |
+| Voice Assistant activity | Voice Assistant | `voice` |
+| Recording state changes | Recording status | `record` |
+| Delivery state changes | Delivery status | `delivery` |
+| Charging state changes | Phone or glasses battery | `battery` |
+
+The phone reads global settings with `loadDisplay()` and saves them alongside the layout with `saveWithDisplay(layout,display)`. Defaults are `always=true`, `seconds=5`, `locked=false`, `screenOff=false`, `gate=any` and all `triggers` selected.
+
+`screenOff` and `locked` are mutually exclusive continuous display settings. Events can use `gate=off` or `gate=locked` only when both settings and `always` are off.
+
+`follow` defaults to `false`. A `brightness` value of `-1` uses the glasses’ system setting. Values from 0 to 100 are manual percentages. Following the phone retains the manual setting. Valid `fps` values are 15, 30 and 60, with 30 as the default.
+
+API 18 receives the policy and current phone `locked` and `off` states in `display` and `ping` messages. `GlassDisplay` uses uptime on the glasses. Heartbeats leave the timer unchanged. Changing the policy clears the previous event timer.
+
+## Layout protocol and older glasses
+
+| Field | Meaning |
+| --- | --- |
+| `scale` | 75, 90, 100, 115 or 130. Defaults to 100. At 75, widgets except pets use compact layout and keep the saved `brief` setting intact. Font `size` remains 20, 24 or 28. |
+| `rows`, `rotate` | Agent only. Zero selects Auto, 1–5 set a fixed row count. Rotation defaults to on with a `seconds` interval of 3, 5 or 10. |
+| `k`, `id` | Widget type and instance ID. The ID defaults to `k`. Extra pets have distinct IDs such as `pet-1`. Events and assets use `petId`, defaulting to `pet`. |
+| Pets | `petSize` defaults to 48. `bubble` defaults to `simple`, with `desktop` for desktop styling. `brief=true` shows only the avatar. |
+| Live preview | Rows contain `[k,x,y,size,brief,scale,rows,id]`. Only pets append a ninth value, the zero-based index into `[36,48,64,80]` plus 4 for `desktop`. Save to apply new persona bindings and rotation settings. |
+
+The initial layout holds back additional pets. After the current session reports `ready.widgetApi ≥ 18`, the phone sends the remaining instances in a delta.
+
+**API 17 limits**. The glasses receive default instances only. Additional pets stay on the phone. Tapping Live opens the update prompt. The compatibility path sends only the first five fields if every widget uses Standard size, rows are Auto or one, and all IDs are defaults. Other layouts stop live preview on the glasses. Update before checking scaling, multiple rows or multiple pets.
 
 ## Checking a layout change
 
-RabiLink 0.3.141-dev (144) and Rabi Glass 0.3.6 (17) use a complete layout on connection. With ready.widgetApi ≥ 16, subsequent saves send changed items, removed keys and optional drawing order. WidgetDelta validates a copy. The glasses reply with applied and the revision. A repeated revision only gets another acknowledgement. After each reply the phone compares the latest saved layout with the acknowledged one. Moving a widget preserves message deadlines, the running list and the pet. Removing a pet, changing its binding or switching bubble mode resets that pet.
+API 16 introduced incremental saves. The phone sends changed instances, removed IDs and any drawing order changes. `WidgetDelta` validates a copy. The glasses reply with `applied` and the revision. A repeated revision only gets another acknowledgement.
+
+After each reply, the phone compares the most recent save with the acknowledged layout. Moving a visible widget within view preserves message deadlines, the running list and animation. Removing a pet, changing its binding or switching bubble mode resets that pet only.
 
 1. Check whether the editor saved locally. A pending acknowledgement means the glasses may still have the previous layout. Retry synchronization while connected.
 2. Filter debug logcat for RabiWidgets. After moving another item check Layout applied with retainedPet=true. Compare Rendered agents across heartbeats. Index 0 indicates count-only mode or no drawn detail. Verify the actual image separately.
-3. Check /api/agent/thread-directory?scope=local&state=running on each online PC. RabiLink requests return local sources on that PC. The phone uses the authenticated HTTP relay with at most two concurrent reads and merges results by computer, source and thread. Check timeouts and HTTP 404 separately. While visible, the phone polls every 15 seconds with work, 30 seconds when empty, with coalesced event refreshes and backoff. Incomplete sources age out after 45 seconds. The glasses receive one row per rotation. No history is fetched.
+3. Check /api/agent/thread-directory?scope=local&state=running on each online PC. RabiLink requests return local sources on that PC. The phone uses the authenticated HTTP relay with at most two concurrent reads and merges results by computer, source and thread. Check timeouts and HTTP 404 separately. While visible, the phone polls every 15 seconds with work, 30 seconds when empty, with coalesced event refreshes and backoff. Incomplete sources age out after 45 seconds. Check the current page of `titles` and the first source. No chat history is fetched.
 4. Check charging independently of the percentage inside each battery outline. Test voice with new results from the active assistant. Calls and stale results are excluded. Pet speech uses the original deadline and a maximum of 240 Unicode code points. Long lines and short deadlines can scroll quickly.
 
 ## Live placement
@@ -19,7 +108,7 @@ The 480 × 640 outline marks the visible area. Drag widgets anywhere, including 
 
 Tap Live in the upper right of the preview to see changes on connected glasses as you drag. Turn it off to return to your saved layout on the glasses while keeping edits on the phone. Tap the checkmark to save. Offline changes sync on the next connection.
 
-RabiLink 0.3.139-dev (142) and Rabi Glass 0.3.4 (15) support free coordinates. Update both before testing. Older glasses can reject a layout that crosses the center or the edges. Live starts off. The phone checks the current session’s `ready.preview` flag. It sends only the widget key, coordinates, size and summary flag, at most once per 125 ms, with a refresh every 2 seconds. Dragging never streams pet frames. The glasses discard stale sequence numbers and draw a temporary layer. Leaving the editor stops preview. If the stop packet is lost, the layer expires 5 seconds after the last update.
+RabiLink 0.3.139-dev (142) and Rabi Glass 0.3.4 (15) support free coordinates. Update both before testing. Older glasses can reject a layout that crosses the center or the edges. Live starts off. The phone checks the current session’s `ready.preview` flag. It sends preview rows at most once per 125 ms, with a refresh every 2 seconds. Dragging never streams pet frames. The glasses discard stale sequence numbers and draw a temporary layer. Leaving the editor stops preview. If the stop packet is lost, the layer expires 5 seconds after the last update.
 
 On 2026-12-15, the phone received `RabiWidgets: Live layout acknowledged` during a live test. We dragged Agent activity to the center and across the left edge, then undid both moves. The acknowledgement confirms entry into preview. Check alignment through the lenses separately. For recording checks, distinguish microphone activity, splitter progress and a new file. Speak for a few seconds and pause, then verify the segment number, timestamp and size. Silence alone may produce no file.
 
@@ -111,13 +200,13 @@ Paths are relative to the [Android project](../apps/rabi-mobile/android/). These
 
 | Change | Entry points |
 | --- | --- |
-| Editing, dragging, search and preview | `app/src/main/assets/glass-widgets.html` and native bridge `RokidGlassesActivity.kt`. Keep the preview above an independently scrolling four-column grid. Each tab has its own search. |
+| Editing, dragging, search and preview | `app/src/main/assets/glass-widgets.html`, snapping logic in `glass-alignment.js` and native bridge `RokidGlassesActivity.kt`. Keep the preview above an independently scrolling four-column grid. Each tab has its own search. |
 | Adding a widget | `shared/src/main/java/com/rabi/link/protocol/GlassWidgets.java` defines keys, sizes, migration and validation. Update the editor, event source, `WidgetView.java` and tests. Use `battery` for glasses and `phoneBattery` for the phone. |
-| Startup, liveness and routing | `RokidCompanion.kt`, `GlassWidgetLink.kt` and `RokidCxrController.java` under `app/src/main/java/com/rabi/link/modules/rokid/`. Coordinate with `RabiConversationService.java` and share one CXR session to avoid disconnecting active capture. |
+| Startup, liveness and routing | `RokidCompanion.kt`, `GlassWidgetLink.kt`, `GlassAppUpdate.kt` and `RokidCxrController.java` under `app/src/main/java/com/rabi/link/modules/rokid/`. Coordinate with `RabiConversationService.java` and share one CXR session to avoid disconnecting active capture. |
 | Rendering | `GlassAudioClientActivity.java` and `WidgetView.java` under `glass-app/src/main/java/com/rabi/link/glass/`. Both sides use 480 × 640 logical coordinates. Keep source colors, prefer the returned `mono` or `color` profile in preview and use the edges for default positions. |
 | Pets | Phone `PetAssets.kt` and `PetSession.kt`, shared `GlassPet.java`, glasses `PetPlayer.java`. Select a computer and a persona with an avatar. |
 
-Prepare assets in the background and cache by hash. Start with `petOffer`, follow the `petAck` offset for `petChunk`, then use `petPlay` for cached clips and handle `petMiss`. Each clip holds up to six 48 × 48 frames within 32 KiB. At 1,152 bytes every 200 ms, the raw chunk limit is 5,760 bytes/s before Base64, framing and other traffic. Check `expires` and `ttl` to discard stale bubbles. Desktop supplies idle lines, with independent selection timing. PNG sequences support multiple frames. Single GIF/WebP files use only the first frame.
+Prepare assets in the background and cache by hash. Start with `petOffer`, follow the `petAck` offset for `petChunk`, then use `petPlay` for cached clips and handle `petMiss`. Each clip holds up to six 48 × 48 frames within 32 KiB. All pets share a single transfer schedule. At 1,152 bytes every 200 ms, the raw chunk limit is 5,760 bytes/s before Base64, framing and other traffic. Check `expires` and `ttl` to discard stale bubbles. Desktop supplies idle lines, with independent selection timing. PNG sequences support multiple frames. Single GIF/WebP files use only the first frame.
 
 ## Regression checklist
 
@@ -125,3 +214,6 @@ Prepare assets in the background and cache by hash. Start with `petOffer`, follo
 2. Save layout and recording state. Keep the phone process running during connection diagnostics. An authorized phone upgrade restarts the app. Save the current recording first, resume afterwards and verify new audio is being written.
 3. Test both searches, drag, move, settings, removal and reopening a saved layout. Check the two battery sources independently. Record query, launch, matching `ready`, heartbeat and real events. Test switch reconnection and phone cold start separately.
 4. Use a test layout for first pet transfer, cache reuse without retransmission, missing assets, work events, expired bubbles and measured bandwidth. Restore the original layout. This run preserved Agent activity, pending questions, received replies and glasses battery. Phone cold start and pet behavior on glasses remain unverified.
+5. On API 17, check the update shortcut, five-field live preview and cancellation of unsupported previews. After upgrading to API 18, check all five sizes, snapping, Agent pages, independent movement of two pets, undo and the identity and position of each pet after reconnection.
+6. Turn off Always visible. Check a selected event, timeout, retriggering, lock and unlock, and the warning for no active conditions. Save and reopen to verify both the layout and its settings.
+7. Check Follow phone, System default and Manual brightness, including both slider endpoints, cancellation, undo and reopening a saved layout. Measure animation update intervals at each frame cap and check brightness through the lenses separately.

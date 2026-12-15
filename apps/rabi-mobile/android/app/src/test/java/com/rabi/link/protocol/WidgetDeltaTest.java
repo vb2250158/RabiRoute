@@ -66,6 +66,48 @@ public class WidgetDeltaTest {
         }
     }
 
+    private static String pet(String id, int x) {
+        return "{k:pet,id:'"+id+"',x:"+x+",y:1,binding:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}";
+    }
+
+    @Test public void individualPetsMoveReorderAndDisappearIndependently() throws Exception {
+        String initial="["+pet("pet",0)+","+pet("pet-1",20)+"]";
+        String moved="["+pet("pet-1",40)+","+pet("pet",0)+"]";
+        String single="["+pet("pet-1",40)+"]";
+        JSONObject patch=roundTrip(initial,moved);
+        assertEquals("pet-1",patch.getJSONArray("order").getString(0));
+        assertEquals(1,patch.getJSONArray("put").length());
+        assertEquals("pet-1",patch.getJSONArray("put").getJSONObject(0).getString("id"));
+        assertEquals("pet",roundTrip(moved,single).getJSONArray("drop").getString(0));
+        JSONArray before=GlassWidgets.layout(initial), after=GlassWidgets.layout(single);
+        assertTrue(WidgetDelta.samePet(before,after,"pet-1"));
+        assertFalse(WidgetDelta.samePet(before,after));
+        assertFalse(WidgetDelta.samePet(before,after,"pet-2"));
+        assertThrows(JSONException.class,()->GlassWidgets.layout("["+pet("pet-1",1)+","+pet("pet-1",2)+"]"));
+    }
+
+    @Test public void petStyleChangesPreservePlaybackAndOnlyUpdateThatPet() throws Exception {
+        String initial="["+pet("pet",0)+","+pet("pet-1",20)+"]";
+        JSONArray target=new JSONArray(initial);
+        JSONObject second=target.getJSONObject(1);
+        second.put("petSize",48).put("bubble","simple");
+        assertEquals(0,roundTrip(initial,target.toString()).length());
+        second.put("petSize",80).put("bubble","desktop").put("scale",75);
+        JSONObject patch=roundTrip(initial,target.toString());
+        assertEquals(1,patch.getJSONArray("put").length());
+        assertEquals("pet-1",patch.getJSONArray("put").getJSONObject(0).getString("id"));
+        assertTrue(WidgetDelta.samePet(GlassWidgets.layout(initial),GlassWidgets.layout(target.toString()),"pet-1"));
+    }
+
+    @Test public void maximumAppliesToCombinedPatchResult() throws Exception {
+        JSONArray before=new JSONArray();
+        for(int i=0;i<GlassWidgets.MAX_ITEMS;i++) before.put(new JSONObject(pet("pet-"+i,i)));
+        JSONObject patch=new JSONObject("{put:[{k:agent,row:0}],drop:[]}");
+        assertThrows(JSONException.class,()->WidgetDelta.apply(before,patch));
+        before.put(new JSONObject("{k:agent,row:0}"));
+        assertThrows(JSONException.class,()->GlassWidgets.layout(before.toString()));
+    }
+
     @Test public void petReuseRequiresVisibleMatchingIdentityAndMode() throws Exception {
         String identity = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
         String other = identity.replace('a', 'b');
