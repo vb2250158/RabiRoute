@@ -2,13 +2,18 @@
 
 # RabiLink Mobile
 
-## Use a text model on your phone
+## Manage API connections and use models on your phone
 
-Open **Settings → Model services** and tap **Add API model**. If you already have a service, tap **Add service** first. Select OpenAI compatible, Responses or Anthropic. Enter a name, the full HTTPS endpoint, model ID and API key. Save and tap **Try** to send a single prompt. Provider usage charges may apply.
+Open **Settings → Model services**. Each service stores one connection and its credentials for multiple models. If you already have a service, tap **Add service**.
 
-To import a service, tap **Import from computer** and select an online computer and a service. Android can import an eligible shared text API and its key over a paired encrypted connection when the computer supports mobile export. On iOS or when only settings are available, check the endpoint and enter the API key on your phone. This does not read Codex login files.
+- **MiniMax** — Select mainland China or the international service and enter the corresponding key once. The library lists the region’s reference models. Actual access depends on your account.
+- **Add API service** — Choose OpenAI compatible, Responses or Anthropic and enter the name, full HTTPS endpoint and API key. Add models manually or save and choose **Fetch models** to read a compatible provider’s model list. Review categories before saving. Each service holds up to 256 models.
+- **Import from computer** — Choose an online computer and an eligible text API. Android can import its key over a supported paired encrypted connection. On iOS or when only settings are available, enter the key on the phone. The computer supplies one initial model. Fetch or add more on the phone.
+- **Codex login file** — Enter an available model ID and select your own Codex or DSH `auth.json` in the system file picker. For multiple DSH accounts, set an enabled default first. The phone stores the access token, account ID and expiry for this session only. When it expires, choose **Edit** and import a fresh file. Treat the file like a password, transfer it securely and remove any plaintext copy on the phone. Compatibility depends on the Codex service accepting the session.
 
-Keys are encrypted on the phone. The phone contacts the provider directly, so the computer can be off. Enter the key again after changing the endpoint or protocol. Edits and deletions stay on the phone. They do not sync automatically or change the model for Agent sessions.
+In **Model library**, filter by text, speech synthesis, speech recognition, speaker recognition, image generation or video generation. Use **Try** to send one prompt or try supported MiniMax speech, image and video models. Long-press a media URL to copy it. Save the video task ID and use **Check video progress** to retrieve the result. Models without a supported trial are marked in the list. Provider charges may apply.
+
+Credentials are encrypted on the phone. Requests go directly to the provider, so the computer can be off. Changing the endpoint or protocol requires re-entering the key. Edits and deletions stay on the phone and leave the model for Agent sessions unchanged.
 
 ## Project structure
 

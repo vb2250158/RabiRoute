@@ -62,6 +62,29 @@
     #notice {color:var(--accent); background:var(--surface); padding:var(--layout-space-base); border-radius:var(--layout-radius-control)}
     #notice:empty {display:none}
     #reply {white-space:pre-wrap; user-select:text}
+    #tabs {background:var(--surface);border-radius:var(--layout-radius-field);padding:var(--layout-space-tight)}
+    #tabs button {flex:1;color:var(--muted)}
+    #tabs button[aria-pressed=true] {background:var(--accent);color:var(--on-accent)}
+    .filters {display:flex;flex-wrap:wrap;gap:var(--layout-space-tight)}
+    .filters button {padding:var(--layout-space-compact) var(--layout-space-snug);font-size:var(--layout-text-label);color:var(--muted)}
+    .filters button[aria-pressed=true] {color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+    .summary {display:flex;align-items:center;justify-content:space-between;gap:var(--layout-space-snug)}
+    .summary>div {min-width:0}
+    .summary>button,.badge {flex:none}
+    .badge {color:var(--accent);background:var(--soft);border-radius:var(--layout-radius-chip);padding:var(--layout-space-tight) var(--layout-space-snug);font-size:var(--layout-text-label)}
+    .entry {display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:var(--layout-space-tight);align-items:center;border-top:1px solid var(--border)}
+    .entry button {padding:var(--layout-space-compact);font-size:var(--layout-text-label)}
+    #draftRows {max-height:42vh;overflow:auto}
+    #new button.line {width:100%}
+    #new .line::before {content:attr(data-mark);color:var(--accent);background:var(--soft);font-size:var(--layout-text-title);border-radius:var(--layout-radius-field);display:grid;place-items:center;min-width:var(--layout-target-min);height:var(--layout-target-min)}
+    #new .line span {flex:1}
+    #new .line[data-mark=M]::before {color:#bc3357;background:#ffedf3}
+    #new .line[data-mark=">_"]::before {color:#115e57;background:#def5e8}
+    details {min-width:0}
+    summary {min-height:var(--layout-target-min);cursor:pointer;font-weight:600;padding:var(--layout-space-snug) 0}
+    #libraryTools,#catalogEdit,#apiFields,#loginFields,#taskQuery {display:grid;gap:var(--layout-space-snug);min-width:0}
+    #modelCount {font-weight:400;color:var(--muted)}
+    .long {user-select:all;overflow-wrap:anywhere}
     @media(prefers-reduced-motion:reduce){button{transition:none} button:active{transform:none}}
   </style>
 </head>
@@ -73,13 +96,23 @@
 </div></header>
 <main>
   <section id="home" hidden>
-    <h2>本机文本模型</h2>
+    <div class="row" id="tabs" role="group" aria-label="模型管理">
+      <button id="servicesTab">模型服务</button><button id="libraryTab">模型库</button>
+    </div>
+    <div id="libraryTools" hidden>
+      <button class="soft" id="clearScope" hidden></button>
+      <input type="search" id="search" aria-label="搜索模型或服务" placeholder="搜索模型或服务" autocomplete="off">
+      <div id="categories" class="filters" role="group" aria-label="模型分类"></div>
+    </div>
+    <small id="count"></small>
     <div id="models"></div>
-    <p>服务保存在手机上。手机直接连接模型供应商，电脑关机后也能用。</p>
+    <small id="localHint">凭据在手机上加密保存，电脑关机后也能用。</small>
   </section>
   <section id="new" hidden>
-    <button class="line" id="manual"><span>添加 API 模型<small>填写接口地址、模型 ID 和 API Key</small></span></button>
-    <button class="line" id="fromPc"><span>从电脑导入<small>从已连接的 Rabi 电脑选择文本模型</small></span></button>
+    <button class="line" id="mini" data-mark="M"><span>MiniMax<small>文本、语音合成、图片和视频生成</small></span></button>
+    <button class="line" id="codex" data-mark=">_"><span>Codex 登录文件<small>选择本机的 Codex 或 DSH 登录文件</small></span></button>
+    <button class="line" id="manual" data-mark="＋"><span>添加 API 服务<small>从接口读取模型，也可以手动添加</small></span></button>
+    <button class="line" id="fromPc" data-mark="⇩"><span>从电脑导入<small>从已连接的电脑选择 API 服务</small></span></button>
   </section>
   <section id="picker" hidden>
     <p id="hint"></p>
@@ -98,28 +131,52 @@
     <article>
       <p id="importHint" hidden>这台电脑只提供配置。核对接口地址后，补填 API Key 即可保存。</p>
       <label>服务名称<input id="name" placeholder="给服务起个名字" autocomplete="off" maxlength="128"></label>
-      <div><label>接口协议</label><div class="row" id="protocol" role="group" aria-label="接口协议"></div></div>
-      <label>接口地址<input id="endpoint" type="url" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="2048"></label>
-      <small id="example"></small>
-      <label>模型 ID<input id="model" placeholder="填写供应商提供的模型 ID" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="256"></label>
-      <label>API Key<input type="password" id="secret" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
-      <small id="keyHint"></small>
+      <div id="apiFields">
+        <div id="regional"><label>服务区域</label><div class="row" id="region" role="group" aria-label="服务区域"></div></div>
+        <div id="generic"><label>接口协议</label><div class="row" id="protocol" role="group" aria-label="接口协议"></div></div>
+        <label id="urlInput">接口地址<input id="endpoint" type="url" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="2048"></label>
+        <small id="example"></small>
+        <label>API Key<input type="password" id="secret" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+        <small id="keyHint"></small>
+        <details id="catalog">
+          <summary>管理模型 <span id="modelCount"></span></summary>
+          <div id="catalogEdit">
+            <small>点击分类可以修改。更改列表后，点下方的保存按钮。</small>
+            <div id="draftRows"></div>
+            <label>模型 ID<input id="model" placeholder="输入要添加的模型 ID" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="256"></label>
+            <div id="kinds" class="filters" role="group" aria-label="添加模型的分类"></div>
+            <button id="append" class="soft">加入列表</button>
+          </div>
+        </details>
+        <small id="catalogHint"></small>
+      </div>
+      <div id="loginFields" hidden>
+        <label>模型 ID<input id="codexModel" placeholder="填写账号可用的 Codex 模型 ID" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="256"></label>
+        <small id="expiry"></small>
+        <p>选择你自己的 auth.json。DSH 将使用已启用的默认 Codex 账号。手机只保存当前访问凭据，过期后请重新导入。</p>
+        <small>登录文件等同于密码。请通过可信方式传输，导入后移除手机上的明文副本。只向 chatgpt.com 发送模型请求。</small>
+        <button id="importCodex" class="accent">选择文件并导入</button>
+      </div>
       <button id="save" class="accent">保存到手机</button>
       <button id="remove" class="danger">删除服务</button>
     </article>
   </section>
   <section id="delete" hidden>
-    <article><h2 id="removeTitle"></h2><p>本机保存的配置和 API Key 将一起删除，电脑上的服务不受影响。</p>
+    <article><h2 id="removeTitle"></h2><p>这条服务的模型和凭据将一起从本机删除，电脑上的服务不受影响。</p>
     <div class="row"><button id="cancel">取消</button><button class="danger" id="removeNow">确认删除</button></div></article>
   </section>
   <section id="test" hidden>
     <article>
       <h2 id="target"></h2><small id="address"></small>
       <label>试用模型<textarea id="prompt" rows="4" placeholder="输入想问的问题" autocomplete="off"></textarea></label>
-      <small>每次只发送本次输入，供应商可能按用量计费。</small>
+      <small id="cost"></small>
       <button class="accent" id="send">发送</button>
+      <div id="taskQuery" hidden>
+        <label>视频任务号<input id="taskId" placeholder="输入之前的任务号" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+        <button class="soft" id="checkTask">查询视频进度</button>
+      </div>
     </article>
-    <article id="answer" hidden><h2>模型回复</h2><div id="reply"></div></article>
+    <article id="answer" hidden><h2 id="resultLabel">模型回复</h2><div id="reply"></div></article>
   </section>
   <p id="notice" role="status"></p>
 </main>
@@ -154,10 +211,10 @@ function show(id, title, back) {
 function lock(busy) {
   for (const el of document.querySelectorAll('main button, input, textarea, #add')) el.disabled = busy;
 }
-function call(action, payload, done, progress) {
+function call(action, payload, done, progress, failed) {
   if (pending) return;
   const requestId = ++sequence;
-  pending = {requestId, done, action};
+  pending = {requestId, done, action, failed};
   lock(true);
   notice(progress);
   const message = {requestId, action, payload};
@@ -170,15 +227,16 @@ function call(action, payload, done, progress) {
 }
 window.phoneModelResult = (requestId, data, error) => {
   if (pending?.requestId !== requestId) return;
-  const {done} = pending;
+  const {done,failed} = pending;
   pending = null;
   lock(false);
   notice();
-  if (error) notice(error, true);
+  if (error && failed) failed(error);
+  else if (error) notice(error, true);
   else done(data);
 };
 window.phoneModelBack = () => {
-  if (pending && ['save','remove','import'].includes(pending.action)) return true;
+  if (pending && ['save','remove','import','importCodex'].includes(pending.action)) return true;
   pending = null;
   lock(false);
   if (previous) previous();
@@ -198,33 +256,164 @@ function text(tag, value) {
   el.textContent = value;
   return el;
 }
+const kinds = {llm:'文本模型', tts:'语音合成', asr:'语音识别', speaker:'说话人识别', image:'图片生成模型', video:'视频生成模型', music:'音乐生成'};
+const regions = {cn:'https://api.minimax.cn/v1/chat/completions', global:'https://api.minimax.io/v1/chat/completions',
+  legacy:'https://api.minimaxi.com/v1/chat/completions'};
+// Match the regional reference catalog in minimax-model-catalog.mjs. Listing does not imply account access.
+const miniCatalog = {
+  llm: ['MiniMax-M4','MiniMax-M4-Highspeed','MiniMax-M3.1-Flash','MiniMax-M3','DeepSeek-Flash'],
+  image: ['MiniMax-H3-Image','MiniMax-H3-Image-Highspeed','image-01','image-01-live'],
+  video: ['MiniMax-H3','MiniMax-Hailuo-2.3','MiniMax-Hailuo-2.3-Fast','MiniMax-Hailuo-02'],
+  tts: ['speech-2.8-hd','speech-2.8-turbo','speech-2.6-hd','speech-2.6-turbo','speech-02-hd','speech-02-turbo']
+};
+function regionOf(row) {
+  return row.protocol === 'chat' && Object.keys(regions).find(k => regions[k] === row.endpoint?.replace(/\/+$/, ''));
+}
+function references(region) {
+  const result = Object.entries(miniCatalog).flatMap(([category,ids]) => ids.map(model => ({model,category})));
+  if (region === 'cn' || region === 'legacy') result.push({model:'MiniMax-Internal-Model',category:'llm'});
+  return result;
+}
+function infer(model) {
+  const known = references('cn').find(item => item.model === model);
+  if (known) return known.category;
+  if (/speaker|diariz/i.test(model)) return 'speaker';
+  if (/asr|whisper|transcrib|speech-to-text/i.test(model)) return 'asr';
+  if (/tts|speech|text-to-speech/i.test(model)) return 'tts';
+  if (/image|dall-e|flux|stable-diffusion/i.test(model)) return 'image';
+  if (/video|sora|hailuo|^minimax-h3|^veo/i.test(model)) return 'video';
+  if (/music/i.test(model)) return 'music';
+  return 'llm';
+}
+const catalogOf = row => row.models || (row.model ? [{model:row.model, category:row.category || 'llm'}] : []);
+function merge(entries, incoming) {
+  const known = new Set(entries.map(x => x.model));
+  return entries.concat(incoming.filter(x => !known.has(x.model) && known.add(x.model)));
+}
+let rows = [], library = false, scope = '', kind = '', draft = [], entryKind = '', mini = false, active;
+const isMini = row => Boolean(regionOf(row));
+const expired = row => row.expiresAt > 0 && row.expiresAt <= Date.now();
+function expiry(row) {
+  if (expired(row)) return '登录已过期，请重新导入';
+  if (row.expiresAt > 0) return '有效期至 ' + new Date(row.expiresAt).toLocaleString('zh-CN');
+  return '有效期以服务端为准';
+}
+function choices(target, labels, selected, onSelect) {
+  const group = typeof target === 'string' ? $(target) : target;
+  group.replaceChildren();
+  for (const [key,label] of Object.entries(labels)) {
+    const b = button(label,() => onSelect(key));
+    b.setAttribute('aria-pressed', String(key === selected));
+    group.append(b);
+  }
+}
 function home(message) {
   show('home','模型服务');
   $('models').replaceChildren();
-  call('list', {}, rows => {
-    if (!rows.length) {
-      $('models').append(text('p','还没有添加文本模型'));
-      $('new').hidden = false;
-      $('add').hidden = true;
-    }
-    for (const row of rows) {
-      const card = document.createElement('article');
-      const actions = document.createElement('div');
-      actions.className = 'row';
-      actions.append(button('编辑', () => edit(row)),button('试用', () => ask(row),'soft'));
-      card.append(text('h2', row.name),text('p', row.model),text('small', protocols[row.protocol][0] + ' · ' + new URL(row.endpoint).host),actions);
-      $('models').append(card);
-    }
+  call('list', {}, result => {
+    rows = result;
+    if (!rows.some(row => row.id === scope)) scope = '';
+    render();
     notice(message);
   },'正在读取本机服务…');
 }
+function view(asLibrary, id = '') {
+  library = asLibrary;
+  scope = id;
+  kind = '';
+  $('search').value = '';
+  notice();
+  render();
+  scrollTo(0,0);
+}
+function canTry(row, item) {
+  if (item.category === 'llm') return row.protocol !== 'custom';
+  if (!isMini(row)) return false;
+  if (item.category === 'video') return item.model !== 'MiniMax-Hailuo-2.3-Fast' && /^(MiniMax-H3(-Highspeed|-Lite|-Max)?|MiniMax-Hailuo-2\.3|MiniMax-Hailuo-02)$/.test(item.model);
+  return item.category === 'tts' || (item.category === 'image' && miniCatalog.image.includes(item.model));
+}
+function render() {
+  $('models').replaceChildren();
+  $('new').hidden = !!rows.length || library;
+  $('add').hidden = !$('new').hidden;
+  $('libraryTools').hidden = !library;
+  $('servicesTab').setAttribute('aria-pressed',String(!library));
+  $('libraryTab').setAttribute('aria-pressed',String(library));
+  $('localHint').hidden = library;
+  if (!library) {
+    $('count').textContent = rows.length ? rows.length + ' 个本机服务' : '添加一个服务，即可在模型库选择模型。';
+    for (const row of rows) {
+      const n = catalogOf(row).length;
+      const card = document.createElement('article');
+      const heading = document.createElement('div');
+      heading.className = 'summary';
+      heading.append(text('h2',row.name),button('编辑', () => edit(row)));
+      const address = (row.protocol === 'codex' ? 'Codex' : isMini(row) ? 'MiniMax' : protocols[row.protocol]?.[0] || 'API') + ' · ' + new URL(row.endpoint).host;
+      card.append(heading,text('small',address));
+      if (row.protocol === 'codex') card.append(text('small',expiry(row)));
+      const actions = document.createElement('div');
+      actions.className = 'row';
+      if (row.protocol !== 'codex') actions.append(button('获取模型',() => discover(row)));
+      if (n) actions.append(button('模型库 · ' + n + ' 个',() => view(true,row.id),'soft'));
+      else actions.append(button('手动添加',() => edit(row,false,true),'soft'));
+      card.append(actions);
+      $('models').append(card);
+    }
+    return;
+  }
+  const selected = rows.find(row => row.id === scope);
+  $('clearScope').hidden = !selected;
+  $('clearScope').textContent = selected ? selected.name + '  ×  显示全部服务' : '';
+  const labels = {'':'全部',...kinds};
+  if (!rows.some(row => catalogOf(row).some(item => item.category === 'music'))) delete labels.music;
+  choices('categories',labels,kind,k => {kind = k; render()});
+  const query = $('search').value.trim().toLowerCase();
+  let n = 0;
+  for (const row of selected ? [selected] : rows) {
+    for (const item of catalogOf(row)) {
+      if (kind && item.category !== kind) continue;
+      if (![item.model,row.name,kinds[item.category]].some(s => s?.toLowerCase().includes(query))) continue;
+      n++;
+      const card = document.createElement('article'), heading = document.createElement('div');
+      heading.className = 'summary';
+      const badge = text('span',kinds[item.category]);
+      badge.className = 'badge';
+      heading.append(text('h2',item.model),badge);
+      card.append(heading,text('small',row.name + ' · ' + new URL(row.endpoint).host));
+      if (isMini(row) && references(regionOf(row)).some(r => r.model === item.model)) card.append(text('small','官方目录 · 账号权限以实际调用为准'));
+      if (expired(row)) card.append(text('small',expiry(row)));
+      const actions = document.createElement('div');
+      actions.className = 'row';
+      actions.append(button('查看服务',() => edit(row)));
+      if (!canTry(row,item)) card.append(text('small','已收录，手机暂不支持试用此模型'));
+      else if (!expired(row)) actions.append(button('试用',() => ask(row,item),'soft'));
+      card.append(actions);
+      $('models').append(card);
+    }
+  }
+  $('count').textContent = n ? n + ' 个模型' : rows.length ? '没有匹配的模型，请检查筛选条件或在服务中添加。' : '添加服务后，模型会显示在这里。';
+}
+$('search').oninput = render;
+$('servicesTab').onclick = () => view(false);
+$('libraryTab').onclick = $('clearScope').onclick = () => view(true);
 function add() { show('new','添加服务',() => home()); }
 $('add').onclick = add;
 $('manual').onclick = () => edit({});
+$('mini').onclick = () => edit({name:'MiniMax',protocol:'chat',endpoint:regions.cn,models:references('cn')});
+$('codex').onclick = () => edit({name:'Codex',protocol:'codex'});
 $('fromPc').onclick = () => pick();
+function discover(row) {
+  call('discover',{id:row.id},ids => {
+    edit(row,false,true);
+    const before = draft.length;
+    draft = merge(draft,ids.map(model => ({model,category:infer(model)})));
+    drawDraft();
+    $('catalogHint').textContent = '从接口读到 ' + ids.length + ' 个模型，新增 ' + (draft.length - before) + ' 个。请核对分类后保存。';
+  },'正在从服务读取模型列表…');
+}
 function pick(computer) {
   pc = computer;
-  show('picker', pc ? '选择文本模型' : '选择电脑', pc ? () => pick() : add);
+  show('picker', pc ? '选择 API 服务' : '选择电脑', pc ? () => pick() : add);
   $('hint').textContent = pc ? pc.name : '只显示当前连接下的在线电脑。';
   $('options').replaceChildren();
   $('filter').value = '';
@@ -250,7 +439,7 @@ function filter() {
     $('options').append(b);
   }
   if (!$('options').childElementCount) {
-    $('options').append(text('p',query ? '没有匹配结果' : pc ? '没有可导入的文本 API 模型' : '没有在线电脑，请检查电脑上的 Rabi 连接'));
+    $('options').append(text('p',query ? '没有匹配结果' : pc ? '此电脑暂无可供手机导入的 API 服务' : '没有在线电脑，请检查电脑上的 Rabi 连接'));
   }
 }
 function choose(row) {
@@ -265,13 +454,26 @@ function choose(row) {
   $('selected').textContent = row.name;
   $('origin').textContent = pc.name + ' · ' + row.model;
 }
-$('transfer').onclick = () => call('import',{computerId:pc.id,id:choice.id},
-  result => home('已导入「' + result.name + '」'),'正在加密导入…');
+function afterImport(row) {
+  library = false;
+  const done = () => home('已导入「' + row.name + '」');
+  if (!isMini(row)) return done();
+  const models = importedCatalog(row);
+  call('save',{...row,models,category:'llm',apiKey:''},done,'正在加入 MiniMax 官方目录…',
+    () => home('服务已导入，官方目录未保存。请点「编辑」核对模型后保存。'));
+}
+function importedCatalog(row) {
+  const known = references(regionOf(row));
+  const initial = catalogOf(row).map(item => known.find(other => other.model === item.model) || item);
+  return merge(initial,known);
+}
+$('transfer').onclick = () => call('import',{computerId:pc.id,id:choice.id},afterImport,'正在加密导入…');
 function setProtocol(id) {
+  if (protocol !== id) $('secret').value = '';
   if (!$('endpoint').value || $('endpoint').value === protocols[protocol]?.[1]) $('endpoint').value = protocols[id][1];
   protocol = id;
-  for (const b of $('protocol').children) b.setAttribute('aria-pressed',String(b.dataset.id === id));
-  $('example').textContent = '请填完整 HTTPS 地址，例如 ' + protocols[id][1];
+  choices('protocol',Object.fromEntries(Object.entries(protocols).map(([key,v]) => [key,v[0]])),id,setProtocol);
+  $('example').textContent = mini ? '' : '请填完整 HTTPS 接口地址，例如 ' + protocols[id][1];
   keyHint();
 }
 function keyHint() {
@@ -279,28 +481,124 @@ function keyHint() {
   $('secret').placeholder = keep ? '留空保留原密钥' : '输入 API Key';
   $('keyHint').textContent = service.id && !keep ? '更改地址或协议后，请重新填写密钥。' : '密钥仅在本机加密保存。';
 }
-$('endpoint').oninput = keyHint;
-for (const [id,[caption]] of Object.entries(protocols)) {
-  const b = button(caption,() => setProtocol(id));
-  b.dataset.id = id;
-  $('protocol').append(b);
+$('endpoint').oninput = () => { $('secret').value = ''; keyHint() };
+function setRegion(region) {
+  const target = regionOf(service) === region ? service.endpoint : regions[region];
+  const changed = $('endpoint').value !== target;
+  if (changed) {
+    $('secret').value = '';
+    const extra = draft.filter(x => !references('cn').some(r => r.model === x.model));
+    draft = merge(references(region),extra);
+    drawDraft();
+  }
+  $('endpoint').value = target;
+  $('example').textContent = new URL(regions[region]).host + ' · 请填写对应地区的密钥';
+  const labels = {cn:'中国大陆',global:'国际'};
+  if (regionOf(service) === 'legacy') labels.legacy = '原国内地址';
+  choices('region',labels,region,setRegion);
+  keyHint();
 }
-function edit(row, imported = false) {
+function entryTypes(id) {
+  entryKind = id;
+  choices('kinds',kinds,entryKind,entryTypes);
+}
+$('model').oninput = () => entryTypes(infer($('model').value.trim()));
+function append() {
+  const model = $('model').value.trim();
+  if (!model) { $('model').focus(); return false; }
+  if (draft.some(item => item.model === model)) { notice('此服务中已有这个模型',true); return false; }
+  draft.push({model, category:entryKind});
+  $('model').value = '';
+  entryTypes('llm');
+  notice();
+  drawDraft();
+  $('draftRows').scrollTop = $('draftRows').scrollHeight;
+  return true;
+}
+$('append').onclick = append;
+function drawDraft() {
+  $('draftRows').replaceChildren();
+  $('modelCount').textContent = '· ' + draft.length + ' 个';
+  draft.forEach((item,i) => {
+    const entry = document.createElement('div'), group = document.createElement('div');
+    entry.className = 'entry';
+    group.className = 'filters';
+    group.hidden = true;
+    const toggle = button(kinds[item.category],() => {
+      group.hidden = !group.hidden;
+      choicesForRow();
+    });
+    function choicesForRow() {
+      choices(group,kinds,item.category,key => {
+        item.category = key;
+        toggle.textContent = kinds[key];
+        group.hidden = true;
+      });
+    }
+    const remove = button('移除',() => { draft.splice(i,1); drawDraft() },'danger');
+    remove.setAttribute('aria-label','移除 ' + item.model);
+    entry.append(text('span',item.model),toggle,remove);
+    $('draftRows').append(entry,group);
+  });
+}
+function edit(row, imported = false, expand = false) {
   service = row;
-  show('editor',row.id ? '编辑服务' : '添加 API 模型',imported ? () => pick(pc) : () => home());
+  const login = row.protocol === 'codex';
+  mini = isMini(row);
+  show('editor',row.id ? '编辑服务' : login ? '导入 Codex' : mini ? '添加 MiniMax' : '添加 API 服务',imported ? () => pick(pc) : () => home());
   $('importHint').hidden = !imported;
-  for (const k of ['name','endpoint','model']) $(k).value = row[k] || '';
-  $('secret').value = '';
+  $('name').value = row.name || '';
+  $('endpoint').value = row.endpoint || '';
+  $('endpoint').readOnly = mini;
+  $('urlInput').hidden = mini;
+  $('model').value = $('secret').value = '';
   $('remove').hidden = !row.id;
+  $('apiFields').hidden = login;
+  $('loginFields').hidden = !login;
+  $('save').hidden = login && !row.id;
   protocol = row.protocol || 'chat';
+  if (login) {
+    $('codexModel').value = row.model || '';
+    $('expiry').textContent = row.id ? expiry(row) : '';
+    $('importCodex').textContent = row.id ? '重新导入登录文件' : '选择文件并导入';
+    return;
+  }
+  draft = catalogOf(row).map(({model,category}) => ({model,category}));
+  if (mini && !row.models) draft = importedCatalog(row);
+  $('regional').hidden = !mini;
+  $('generic').hidden = mini;
+  $('catalog').open = expand || (!mini && !row.id);
+  $('catalogHint').textContent = mini ? '官方目录将加入模型库，权限以账号为准。' : '可以先保存服务，再点「获取模型」读取列表。';
+  entryTypes('llm');
   setProtocol(protocol);
+  if (mini) setRegion(regionOf(row));
+  drawDraft();
 }
-$('save').onclick = () => {
-  const payload = {protocol,apiKey:$('secret').value};
+function save(loginFile) {
+  const name = $('name').value.trim();
+  if (!name) { $('name').focus(); return; }
+  const payload = {protocol,name,category:'llm',endpoint:$('endpoint').value.trim()};
   if (service.id) payload.id = service.id;
-  for (const k of ['name','endpoint','model']) payload[k] = $(k).value.trim();
-  call('save',payload,result => home('已保存「' + result.name + '」'),'正在保存…');
-};
+  if (protocol === 'codex') {
+    if (loginFile) delete payload.endpoint;
+    payload.model = $('codexModel').value.trim();
+    if (!payload.model) { $('codexModel').focus(); notice('请输入账号可用的 Codex 模型 ID',true); return; }
+  } else {
+    if ($('model').value.trim() && !append()) return;
+    const region = regionOf(payload);
+    if (!mini && region) draft = merge(draft,references(region));
+    if (draft.length > 256) {notice('每条服务最多保存 256 个模型，请移除不需要的模型',true);return}
+    payload.apiKey = $('secret').value;
+    payload.models = draft;
+    payload.model = draft[0]?.model || '';
+  }
+  call(loginFile ? 'importCodex' : 'save',payload,result => {
+    if (!service.id) library = false;
+    home('已保存「' + result.name + '」');
+  },loginFile ? '请选择本机登录文件…' : '正在保存…');
+}
+$('save').onclick = () => save(false);
+$('importCodex').onclick = () => save(true);
 $('remove').onclick = () => {
   const back = previous;
   show('delete','删除服务',() => show('editor','编辑服务',back));
@@ -308,23 +606,46 @@ $('remove').onclick = () => {
   $('secret').value = '';
 };
 $('cancel').onclick = window.phoneModelBack;
-$('removeNow').onclick = () => call('remove',{id:service.id}, () => home('服务已删除'),'正在删除…');
-function ask(row) {
+$('removeNow').onclick = () => call('remove',{id:service.id}, () => { library = false; home('服务已删除') },'正在删除…');
+const tasks = new Map();
+function ask(row,item) {
   service = row;
+  active = {id:row.id, model:item.model, category:item.category};
   show('test','试用模型',() => home());
-  $('target').textContent = row.name + ' · ' + row.model;
-  $('address').textContent = row.endpoint;
+  $('target').textContent = item.model;
+  $('address').textContent = row.name + ' · ' + kinds[item.category] + ' · ' + new URL(row.endpoint).host;
   $('answer').hidden = true;
+  const video = item.category === 'video';
+  $('taskQuery').hidden = !video;
+  $('taskId').value = tasks.get(JSON.stringify(active)) || '';
+  $('prompt').placeholder = ({video:'描述想生成的视频',image:'描述想生成的图片',tts:'输入要朗读的文字'})[item.category] || '输入想问的问题';
+  $('send').textContent = ({video:'提交视频任务',tts:'合成语音',image:'生成图片'})[item.category] || '发送';
+  const hint = video ? (item.model.startsWith('MiniMax-H3') ? '生成 5 秒 768P 有声视频。' : '生成 6 秒 768P 视频。') : '';
+  $('cost').textContent = hint + '只发送本次输入，供应商可能按用量计费。';
+}
+function display(answer, label) {
+  $('resultLabel').textContent = label;
+  $('reply').textContent = answer;
+  $('reply').className = active.category === 'llm' ? '' : 'long';
+  $('answer').hidden = false;
+  $('answer').scrollIntoView({block:'nearest'});
 }
 $('send').onclick = () => {
   const prompt = $('prompt').value.trim();
   if (!prompt) { $('prompt').focus(); return; }
   $('answer').hidden = true;
-  call('ask',{id:service.id,prompt},answer => {
-    $('reply').textContent = answer;
-    $('answer').hidden = false;
-    $('answer').scrollIntoView({block:'nearest'});
+  call('ask',{...active,prompt},answer => {
+    if (active.category === 'video') {
+      tasks.set(JSON.stringify(active),answer);
+      $('taskId').value = answer;
+      display(answer,'任务已提交，请保存任务号再查询');
+    } else display(answer,active.category === 'llm' ? '模型回复' : '长按复制临时链接，在浏览器中打开');
   },'正在等待模型回复…');
+};
+$('checkTask').onclick = () => {
+  const taskId = $('taskId').value.trim();
+  if (!/^[a-zA-Z0-9_-]+$/.test(taskId)) { notice('请填写有效的任务号',true);return; }
+  call('videoStatus',{...active,taskId},result => display(result,result.startsWith('https://') ? '长按复制视频链接' : '视频进度'),'正在查询视频进度…');
 };
 home();
 </script>

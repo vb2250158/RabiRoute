@@ -58,17 +58,65 @@ internal class PhoneModelStore(
         JSONArray().apply { for (row in rows) put(publicFields(row)) }
     }
 
+    // A file can only enter here from the native document picker, never via a bridge payload.
+    fun importCodex(input: JSONObject, bytes: ByteArray): JSONObject {
+        val session = PhoneCodex.parse(bytes)
+        return access { rows ->
+            val id = input.string("id")
+            val index = if (id.isBlank()) rows.size else rows.indexOfModel(id)
+            if (index < rows.size && rows[index].getString("protocol") != "codex") {
+                throw Problem("请选择要更新的 Codex 服务")
+            }
+            val row = JSONObject().put("id", id.ifEmpty { UUID.randomUUID().toString() })
+                .put("protocol", "codex").put("category", "llm").put("endpoint", PhoneCodex.ENDPOINT)
+                .put("apiKey", session.getString("accessToken")).put("accountId", session.getString("accountId"))
+                .put("expiresAt", session.getLong("expiresAt"))
+            saveCodex(rows, index, row, input)
+        }
+    }
+
+    private fun saveCodex(rows: MutableList<JSONObject>, index: Int, row: JSONObject, input: JSONObject): JSONObject {
+        for (field in listOf("name", "model")) {
+            val value = input.string(field)
+            if (value.isBlank()) throw Problem("请输入服务名称和模型 ID")
+            if (value.exposes(row.getString("apiKey")) || value.exposes(row.getString("accountId"))) {
+                throw Problem("请勿在服务名称和模型 ID 中填写登录信息")
+            }
+            row.put(field, value)
+        }
+        return write(rows, index, row)
+    }
+
     fun save(input: JSONObject): JSONObject = access { rows ->
         val id = input.string("id")
         val index = if (id.isEmpty()) rows.size else rows.indexOfModel(id)
         val old = rows.getOrNull(index)
         val name = input.string("name")
         val protocol = input.string("protocol")
+        val category = if (input.has("category")) input.string("category") else "llm"
         val endpoint = input.string("endpoint")
         val model = input.string("model")
         if (name.isEmpty()) throw Problem("请输入服务名称")
-        if (model.isEmpty()) throw Problem("请输入模型 ID")
-        if (protocol !in setOf("chat", "responses", "anthropic")) throw Problem("请选择支持的接口协议")
+        val catalog = if (input.has("models")) input.optJSONArray("models") ?: throw Problem("请检查模型列表") else null
+        if (model.isEmpty() && catalog?.length() != 0) throw Problem("请输入模型 ID")
+        if (old?.getString("protocol") == "codex" || protocol == "codex") {
+            if (old == null || old.getString("protocol") != "codex" || protocol != "codex" ||
+                endpoint != PhoneCodex.ENDPOINT || category != "llm" || input.string("apiKey").isNotEmpty()) {
+                throw Problem("请通过登录文件导入 Codex，不能更改授权接口")
+            }
+            return@access saveCodex(rows, index, old, input)
+        }
+        val supported = when (category) {
+            "llm" -> protocol in setOf("chat", "responses", "anthropic")
+            "asr", "speaker" -> protocol == "custom"
+            "tts", "image", "video" -> protocol == "custom" || protocol == "minimax"
+            else -> false
+        }
+        if (!supported) throw Problem("请选择与模型分类匹配的接口协议")
+        if (protocol == "minimax") {
+            PhoneMiniMax.validate(category, endpoint)
+            if (model.startsWith("MiniMax-H3")) throw Problem("请通过 MiniMax 服务添加 H3 模型")
+        }
         val uri = try { URI(endpoint) } catch (_: Exception) { null }
         if (uri == null || !uri.scheme.equals("https", true) || uri.host.isNullOrBlank() ||
             uri.port == 0 || uri.port > 65535 || uri.rawPath.isNullOrBlank() || uri.rawPath == "/") {
@@ -79,22 +127,44 @@ internal class PhoneModelStore(
         }
         val secret = input.string("apiKey").ifEmpty {
             if (old == null) throw Problem("请输入 API Key")
-            if (old.getString("protocol") != protocol || old.getString("endpoint") != endpoint) {
-                throw Problem("更换协议或接口地址后，请重新输入 API Key")
+            if (old.getString("protocol") != protocol || old.getString("endpoint") != endpoint ||
+                old.optString("category", "llm") != category) {
+                throw Problem("更换分类、协议或接口地址后，请重新输入 API Key")
             }
             old.getString("apiKey")
         }
-        if (secret.startsWith('{') || secret.startsWith('[')) throw Problem("请填写 API Key，不能导入登录文件")
+        if (secret.startsWith('{') || secret.startsWith('[')) throw Problem("请填写 API Key，登录文件请从 Codex 入口导入")
         if (secret.any { it !in '!'..'~' }) throw Problem("API Key 中不能包含空格、换行或非英文符号")
         if (listOf(name, model, uri.path, endpoint).any { it.exposes(secret) }) {
             throw Problem("请只在 API Key 中填写密钥")
         }
         val row = JSONObject().put("id", id.ifEmpty { UUID.randomUUID().toString() })
             .put("name", name).put("protocol", protocol).put("endpoint", endpoint)
-            .put("model", model).put("apiKey", secret)
-        if (old == null) rows.add(row) else rows[index] = row
+            .put("model", model).put("apiKey", secret).put("category", category)
+        if (catalog != null) {
+            if (category != "llm" || catalog.length() > 256) throw Problem("每个 API 最多保存 256 个模型")
+            val entries = JSONArray()
+            val unique = mutableSetOf<String>()
+            for (i in 0 until catalog.length()) {
+                val entry = catalog.optJSONObject(i) ?: throw Problem("请检查模型列表")
+                val identifier = entry.string("model")
+                val kind = entry.string("category")
+                if (identifier.isBlank() || identifier.length > 256 || identifier.any { it.isISOControl() } || identifier.exposes(secret) ||
+                    !unique.add(identifier) || kind !in setOf("llm","tts","asr","speaker","image","video","music")) {
+                    throw Problem("请检查模型分类和 ID，不能包含密钥或重复的模型")
+                }
+                entries.put(JSONObject().put("model", identifier).put("category", kind))
+            }
+            if ((entries.optJSONObject(0)?.getString("model") ?: "") != model) throw Problem("请检查首个模型 ID")
+            row.put("models", entries)
+        }
+        write(rows, index, row)
+    }
+
+    private fun write(rows: MutableList<JSONObject>, index: Int, row: JSONObject): JSONObject {
+        if (index == rows.size) rows.add(row) else rows[index] = row
         persist(rows)
-        publicFields(row)
+        return publicFields(row)
     }
 
     fun remove(id: String) = access { rows ->
@@ -102,25 +172,116 @@ internal class PhoneModelStore(
         persist(rows)
     }
 
-    fun ask(id: String, prompt: String): String {
+    fun discover(id: String): JSONArray {
+        val row = access { it[it.indexOfModel(id)] }
+        val protocol = row.getString("protocol")
+        val suffix = when (protocol) {
+            "chat" -> "/chat/completions"
+            "anthropic" -> "/messages"
+            "responses" -> "/responses"
+            else -> throw Problem("此服务不支持读取模型列表")
+        }
+        val endpoint = row.getString("endpoint").trimEnd('/')
+        if (!endpoint.endsWith(suffix)) throw Problem("无法确定模型列表地址，请手动添加模型")
+        val secret = row.getString("apiKey")
+        try {
+            val response = request(endpoint.removeSuffix(suffix) + "/models", protocol, secret, null)
+            val data = JSONObject(response).getJSONArray("data")
+            val names = linkedSetOf<String>()
+            for (i in 0 until data.length()) {
+                val name = (data.optJSONObject(i)?.opt("id") as? String)?.trim() ?: continue
+                if (name.isNotBlank() && name.length <= 256 && name.none { it.isISOControl() } && !name.exposes(secret)) names.add(name)
+                if (names.size >= 256) break
+            }
+            if (names.isEmpty()) throw Problem("接口没有返回可用的模型 ID，请手动添加")
+            return JSONArray(names)
+        } catch (e: Problem) {
+            throw e
+        } catch (_: Exception) {
+            throw Problem("无法读取模型列表，请检查接口或手动添加模型")
+        }
+    }
+
+    private fun selected(row: JSONObject, model: String, category: String): Pair<String, String> {
+        val models = row.optJSONArray("models")
+        val choice = if (model.isBlank() && category.isBlank()) {
+            row.getString("model") to (models?.optJSONObject(0) ?: row).optString("category", "llm")
+        } else model to category
+        val available = models ?: JSONArray().put(row)
+        for (i in 0 until available.length()) {
+            val item = available.getJSONObject(i)
+            if (item.getString("model") == choice.first && item.optString("category", "llm") == choice.second) return choice
+        }
+        throw Problem("此服务中没有该模型，请重新选择")
+    }
+
+    fun ask(id: String, prompt: String, requestedModel: String = "", requestedCategory: String = ""): String {
         if (prompt.isBlank()) throw Problem("请输入要发送的内容")
+        return invokeModel(id) { row, secret ->
+            val protocol = row.getString("protocol")
+            val (model, category) = selected(row, requestedModel, requestedCategory)
+            val endpoint = row.getString("endpoint")
+            if (category != "llm") {
+                val url = when (protocol) {
+                    "minimax" -> endpoint.also { PhoneMiniMax.validate(category, it) }
+                    "chat" -> PhoneMiniMax.mediaEndpoint(endpoint, category, model)
+                    else -> throw Problem("此接口目前仅支持保存配置")
+                }
+                val body = PhoneMiniMax.body(category, model, prompt)
+                return@invokeModel PhoneMiniMax.read(category, JSONObject(request(url, "minimax", secret, body)), model)
+            }
+            when (protocol) {
+                "codex" -> {
+                    val expires = row.getLong("expiresAt")
+                    if (expires > 0 && expires <= System.currentTimeMillis()) throw Problem("Codex 登录已过期，请重新导入")
+                    val account = row.getString("accountId")
+                    val sse = request(PhoneCodex.ENDPOINT, protocol, secret, PhoneCodex.body(model, prompt), PhoneCodex.headers(account))
+                    PhoneCodex.read(sse).also {
+                        if (it.exposes(account)) throw Problem("回复中包含登录信息，已隐藏")
+                    }
+                }
+                "chat", "anthropic", "responses" -> {
+                    val body = JSONObject().put("model", model)
+                    if (protocol == "responses") {
+                        body.put("input", prompt).put("store", false)
+                    } else {
+                        body.put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", prompt)))
+                        if (protocol == "anthropic") body.put("max_tokens", 2048)
+                    }
+                    readText(protocol, JSONObject(request(endpoint, protocol, secret, body)))
+                }
+                else -> throw Problem("此接口目前仅支持保存配置")
+            }
+        }
+    }
+
+    fun videoStatus(id: String, taskId: String, model: String = "", category: String = "") = invokeModel(id) { row, secret ->
+        val (name, kind) = selected(row, model, category)
+        if (kind != "video") throw Problem("请选择 MiniMax 视频服务")
+        val endpoint = row.getString("endpoint")
+        val target = when (row.getString("protocol")) {
+            "minimax" -> endpoint
+            "chat" -> PhoneMiniMax.mediaEndpoint(endpoint, kind, name)
+            else -> throw Problem("请选择 MiniMax 视频服务")
+        }
+        fun get(url: String) = JSONObject(request(url, "minimax", secret, null))
+        if (target.endsWith("/v2/video_generation")) PhoneMiniMax.h3Status(target, taskId, ::get)
+        else PhoneMiniMax.videoStatus(target, taskId, ::get)
+    }
+
+    private fun invokeModel(id: String, action: (JSONObject, String) -> String): String {
         val row = access { it[it.indexOfModel(id)] }
         // Never hold the store lock while waiting for the provider.
         return try {
-            val protocol = row.getString("protocol")
             val secret = row.getString("apiKey")
-            val body = JSONObject().put("model", row.getString("model"))
-            if (protocol == "responses") {
-                body.put("input", prompt).put("store", false)
-            } else {
-                body.put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", prompt)))
-                if (protocol == "anthropic") body.put("max_tokens", 2048)
-            }
-            val response = post(URL(row.getString("endpoint")), protocol, secret, body)
-            val text = readText(protocol, response)
+            val text = action(row, secret)
             if (text.isBlank() || text.exposes(secret)) throw Problem("服务没有返回可显示的文本，请检查接口协议和模型 ID")
             text
         } catch (e: Problem) {
+            throw e
+        } catch (e: CodexProblem) {
+            throw e
+        } catch (e: MiniMaxProblem) {
             throw e
         } catch (_: SocketTimeoutException) {
             throw Problem("等待模型响应超时，服务可能已收到请求")
@@ -143,6 +304,9 @@ internal class PhoneModelStore(
 
     private fun publicFields(row: JSONObject) = JSONObject().apply {
         for (field in listOf("id", "name", "protocol", "endpoint", "model")) put(field, row.getString(field))
+        put("category", row.optString("category", "llm"))
+        row.optJSONArray("models")?.let { put("models", it) }
+        if (row.getString("protocol") == "codex") put("expiresAt", row.getLong("expiresAt"))
     }
 
     private fun <T> access(action: (MutableList<JSONObject>) -> T): T = synchronized(lock) {
@@ -156,6 +320,8 @@ internal class PhoneModelStore(
             }
             action(rows)
         } catch (e: Problem) {
+            throw e
+        } catch (e: MiniMaxProblem) {
             throw e
         } catch (_: Exception) {
             // An unreadable encrypted file must never become an empty list on the next save.
@@ -177,28 +343,32 @@ internal class PhoneModelStore(
         }
     }
 
-    private fun post(url: URL, protocol: String, secret: String, body: JSONObject): JSONObject {
-        val connection = connect(url)
+    private fun request(url: String, protocol: String, secret: String, body: JSONObject?, headers: Map<String, String> = emptyMap()): String {
+        val connection = connect(URL(url))
         try {
             connection.instanceFollowRedirects = false
             connection.useCaches = false
             connection.connectTimeout = 15_000
             connection.readTimeout = 90_000
-            connection.requestMethod = "POST"
-            connection.doOutput = true
-            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            connection.setRequestProperty("Accept", "application/json")
+            connection.requestMethod = if (body == null) "GET" else "POST"
+            connection.setRequestProperty("Accept", if (protocol == "codex") "text/event-stream" else "application/json")
+            headers.forEach { (key, value) -> connection.setRequestProperty(key, value) }
             if (protocol == "anthropic") {
                 connection.setRequestProperty("x-api-key", secret)
                 connection.setRequestProperty("anthropic-version", "2023-06-01")
             } else connection.setRequestProperty("Authorization", "Bearer $secret")
-            val payload = body.toString().toByteArray()
-            connection.setFixedLengthStreamingMode(payload.size)
-            connection.outputStream.use { it.write(payload) }
+            if (body != null) {
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                val payload = body.toString().toByteArray()
+                connection.setFixedLengthStreamingMode(payload.size)
+                connection.outputStream.use { it.write(payload) }
+            }
             when (val status = connection.responseCode) {
                 in 200..299 -> Unit
                 in 300..399 -> throw Problem("接口要求重定向，请直接填写最终的 HTTPS 接口地址")
-                401, 403 -> throw Problem("模型服务拒绝访问，请检查 API Key 和模型权限")
+                401, 403 -> throw Problem(if (protocol == "codex") "Codex 拒绝访问，请检查模型权限或重新导入登录文件"
+                    else "模型服务拒绝访问，请检查 API Key 和模型权限")
                 429 -> throw Problem("请求过于频繁或额度不足，请检查服务额度")
                 else -> throw Problem("模型请求失败（HTTP $status），请检查接口地址和模型 ID")
             }
@@ -212,7 +382,7 @@ internal class PhoneModelStore(
                     result.write(buffer, 0, count)
                 }
             }
-            return JSONObject(result.toString("UTF-8"))
+            return result.toString("UTF-8")
         } finally {
             connection.disconnect()
         }

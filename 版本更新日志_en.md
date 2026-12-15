@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- RabiLink for Android 0.3.148-dev (151) and iOS 0.1.9 (19) separates API connections from the model library. One service can provide multiple model types. MiniMax supports regional catalogs and trials for text, speech synthesis, images and video tasks. Import a local Codex or DSH login file and reimport at expiry.
+
 - RabiLink for Android 0.3.146-dev (149) and iOS 0.1.8 (18) adds Settings → Model services. Add, edit, remove and try text APIs directly on the phone or import settings manually from a computer. Android can import keys over a supported paired encrypted connection. On iOS, enter the key on the phone.
 
 - The **Model services** tab now comes first. **Model library** lists individual models and links to quota and connection details. Text models no longer show CLI entries. Use **Add service** to add an API or import a service once from another PC on the same account. The destination stores its own encrypted credentials. Updated io.rabiroute.manager.core 0.1.196 and io.rabiroute.manager.voice-assistant 1.1.108.
