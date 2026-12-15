@@ -292,7 +292,8 @@ test("device list attribution stays confined to bounded WebGUI captures", async 
   t.mock.method(f.computers, "computerExecutionSource", (_request: http.IncomingMessage, body?: Record<string, unknown>) =>
     ({ sourceId: body?.webSessionToken ? "webgui:fixture" : "manager:fixture" }));
   t.mock.method(f.computers, "manageAgent", async (...[, , , , , execution]: Parameters<LanAgentRegistry["manageAgent"]>) => {
-    calls.push(execution!.sourceId);
+    assert.ok(execution?.sourceId);
+    calls.push(execution.sourceId);
     return { mimeType: "image/png", data: "aW1hZ2U=", width: 320, height: 180, capturedAt: new Date().toISOString(), bounds: { x: 0, y: 0, width: 320, height: 180 } };
   });
   const url = `${f.base}/api/lan-agent/instances/${f.instanceId}/computer`;
