@@ -221,6 +221,8 @@ Install the fixed Host Core through Setup or the local Developer Channel, preser
 
 On first launch, a preflight probe that cannot connect still proceeds through the existing startup path. The startup window continues waiting for an actual response. Preserve the query error and inspect Host logs, then use the formal startup or recovery entry.
 
+When you open RabiRoute from the desktop, the logo lights up as startup progresses. The stars follow the current theme and stay still when Windows animations are off. The launcher embeds `assets/rabi-starlight.json` in its executable. The desktop viewer installs a local copy of the same file.
+
 ## Dynamic Manager endpoint
 
 Developer Channel stages Qt dependencies at the short local `%TEMP%/rabi-qt-<unique-id>` path to avoid Windows PowerShell path limits during dependency pruning. The complete tray is still rebuilt and included in the candidate; installation and business data locations stay unchanged.

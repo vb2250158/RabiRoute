@@ -221,6 +221,8 @@ Sunshine 的固定 base-port 约定不属于这里采用的不变量。RabiRoute
 
 首次启动时，未连接到 Host 的预检仍继续已有启动流程。启动窗口继续等待真实响应。排障时保留查询错误并查看 Host 日志，再使用正式启动或恢复入口。
 
+从桌面打开 RabiRoute 时，启动窗里的标志随启动进度点亮。星轨配色跟随当前主题，关闭 Windows 动画后星光保持静止。启动器和远控桌面组件共用 `assets/rabi-starlight.json`。启动器将它嵌入可执行文件，远控组件安装时将它复制到本地。
+
 ## 动态 Manager 端点
 
 Developer Channel 将 Qt 依赖的临时构建放在本机 `%TEMP%/rabi-qt-<唯一标识>` 短路径中，避免依赖裁剪时触发 Windows PowerShell 长路径限制；完整托盘仍重建并进入候选版本，安装地址和业务数据位置不变。

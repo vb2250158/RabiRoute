@@ -21,6 +21,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Fixed a connection that could stay busy and keep sending video after a viewer crash or network outage. Windows Agent 0.4.59 and the local host now extend the session on video delivery confirmed by the receiver.
 
+## 0.15.247 - 2026-12-16
+
+- The Windows startup window and desktop remote viewer share an animated star field that follows the light or dark theme. The viewer shows the device name while connecting and stops the animation on the first frame. Both windows show a still image when Windows animations are off.
+
 ## 0.15.246 - 2026-12-15
 
 - Remote control now defaults to automatic frame rate and width. Windows viewer 1.1.0 adds GPU presentation, monitor selection and video recovery. rabi-agent 0.4.58 adds adaptive hardware streaming for individual displays. Device settings ship in io.rabiroute.manager.core 0.1.194.

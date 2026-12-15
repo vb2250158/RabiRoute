@@ -19,6 +19,7 @@
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="..\..\assets\rabiroute-icon.ico" LogicalName="RabiRoute.StartupLogo.ico" />
+    <EmbeddedResource Include="..\..\assets\rabi-starlight.json" LogicalName="RabiRoute.Starlight.json" />
     <Compile Include="..\windows-host\HostTimeouts.cs" Link="HostTimeouts.cs" />
     <Compile Remove="RabiRouteBootstrap.Tests\**\*.cs" />
   </ItemGroup>

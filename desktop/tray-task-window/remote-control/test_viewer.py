@@ -11,7 +11,7 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import av
 from PySide6.QtTest import QTest
-from PySide6.QtCore import QEvent, QPoint, Qt
+from PySide6.QtCore import QEvent, QPoint, Qt, QVariantAnimation
 from PySide6.QtWidgets import QApplication
 from viewer import Viewer, create_session_widget
 from session import (DesktopBuffer, DirectInput, Session, auto_rate, bound_source, display_request,
@@ -124,6 +124,25 @@ class WidgetTest(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication([])
 
+    def test_reduced_motion_and_failure(self):
+        with tempfile.TemporaryDirectory() as directory, patch("starlight.motion_enabled", return_value=False):
+            view = create_session_widget("remote-control", Viewer, Path(directory), {
+                "instanceId": "still", "fps": 60, "name": "Test PC",
+                "exitShortcut": dict(code="Enter", ctrlKey=True, altKey=True, shiftKey=False, metaKey=False)
+            })
+            view.open_widget()
+            self.assertEqual(view.windowOpacity(), 1.)
+            self.assertEqual(view.pulse.state(), QVariantAnimation.Stopped)
+            initial = view.grab().toImage()
+            view.pulse.setCurrentTime(1500)
+            self.assertEqual(initial, view.grab().toImage())
+            view.failure("连接中断，请重新连接")
+            self.assertNotEqual(initial, view.grab().toImage())
+            self.assertTrue(view.failed)
+            view.close()
+            QTest.qWait(40)
+            self.assertFalse(view.isVisible())
+
     def test_modes_and_shortcuts(self):
         with tempfile.TemporaryDirectory() as directory, patch("viewer.ctypes.windll") as win:
             view = create_session_widget("remote-control", Viewer, Path(directory), {
@@ -136,10 +155,15 @@ class WidgetTest(unittest.TestCase):
             self.assertEqual(view.mode, "window")
             self.assertGreater(view.width(), 400)
             self.assertTrue(view.pulse.currentTime() > 0)
+            self.assertIsNotNone(view.sky.backdrop)
+            self.assertFalse(view.sky.animation_region.isEmpty())
             view.session.source = {"width": 640, "height": 360}
             view.publish(av.VideoFrame(640, 360, "yuv420p"))
             QTest.qWait(80)
             self.assertTrue(view.surface.isVisible())
+            self.assertIsNone(view.sky.backdrop)
+            self.assertFalse(view.sky.sparks)
+            self.assertEqual(view.pulse.state(), QVariantAnimation.Stopped)
             self.assertFalse(view.bar.isVisible())
             view.hover_at(QPoint(150, 3))
             self.assertTrue(view.bar.isVisible())

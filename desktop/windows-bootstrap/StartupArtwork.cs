@@ -7,7 +7,7 @@ namespace RabiRoute.WindowsBootstrap;
 internal sealed class StartupArtwork : IDisposable
 {
     internal const int Width = 600, Height = 360;
-    private const int LogoSize = 194, LogoInset = 10, LogoX = (Width - LogoSize) / 2, LogoY = 36;
+    private const int LogoSize = 146, LogoInset = 10, LogoX = (Width - LogoSize) / 2, LogoY = Starlight.CenterY - LogoSize / 2;
     private const int SampleSize = LogoSize * 2, GlowRadius = 7;
     private readonly int[] _background = new int[Width * Height];
     private readonly int[] _pixels = new int[Width * Height];
@@ -21,7 +21,7 @@ internal sealed class StartupArtwork : IDisposable
     private readonly IntPtr _bitmap, _previousBitmap, _bits;
     private IntPtr _sampledIcon;
     private StartupTheme? _theme;
-    private bool _lightPalette;
+    private readonly Starlight _sky = new();
 
     internal IntPtr Dc { get; }
 
@@ -63,70 +63,24 @@ internal sealed class StartupArtwork : IDisposable
         return CreateIconFromResourceEx(directory.ReadBytes((int)length), length, true, 0x00030000, widest, widest, 0);
     }
 
-    internal void Render(StartupTheme theme, IntPtr icon, double fill, double beam, bool error, bool customLogo)
+    internal void Render(StartupTheme theme, IntPtr icon, double fill, long elapsedMs, bool still, bool error, bool customLogo)
     {
         if (_theme != theme)
         {
-            DrawBackground(theme);
+            _sky.Background(_background, theme);
             _theme = theme;
             _sampledIcon = IntPtr.Zero;
         }
         if (_sampledIcon != icon) SampleIcon(icon);
         Array.Copy(_background, _pixels, _pixels.Length);
-        var accent = _lightPalette ? Blend(theme.Accent, 0x076375, 0.36) : theme.Accent;
-        if (icon != IntPtr.Zero) LightLogo(error ? 0xf97783u : accent, fill, beam, customLogo && !error);
+        _sky.Paint(_pixels, elapsedMs, theme.Motion == "orbit", still || error);
+        var beam = still || error ? 0 : .56 + .22 * Math.Cos(elapsedMs * Math.Tau / 3200);
+        if (icon != IntPtr.Zero) LightLogo(error ? (_sky.Light ? 0xbe4057u : 0xff94a6u) : _sky.Accent,
+            error ? 1 : fill, beam, customLogo && !error);
 
         // Flush batched GDI work before writing into the surface from managed memory.
         GdiFlush();
         Marshal.Copy(_pixels, 0, _bits, _pixels.Length);
-    }
-
-    private void DrawBackground(StartupTheme theme)
-    {
-        _lightPalette = ((theme.Background >> 8) & 255) > 145;
-        var deep = Blend(theme.Background, _lightPalette ? 0x9eafc8u : 0x020915u, _lightPalette ? 0.27 : 0.50);
-        var glow = Blend(theme.Background, theme.Accent, 0.19);
-        var grid = Blend(theme.Background, theme.Accent, 0.24);
-        for (var y = 0; y < Height; y++)
-        {
-            for (var x = 0; x < Width; x++)
-            {
-                var dx = (x - Width / 2d) / 305;
-                var dy = (y - 133d) / 222;
-                var falloff = Math.Max(0, 1 - dx * dx - dy * dy);
-                var color = Blend(deep, glow, falloff * falloff);
-                var gridLine = (x - Width / 2) % 28 == 0 || (y - 133) % 28 == 0;
-                if (gridLine) color = Blend(color, grid, 0.24 * falloff);
-                _background[y * Width + x] = (int)color;
-            }
-        }
-
-        // Thin conductor traces visually lead into the logo, leaving the name and status clear.
-        var trace = Blend(deep, theme.Accent, 0.37);
-        DrawTrace(trace, [(46, 87), (121, 87), (144, 110), (186, 110)]);
-        DrawTrace(trace, [(65, 173), (103, 173), (129, 147), (177, 147)]);
-        DrawTrace(trace, [(554, 105), (497, 105), (475, 127), (422, 127)]);
-        DrawTrace(trace, [(534, 186), (490, 186), (465, 161), (419, 161)]);
-    }
-
-    private void DrawTrace(uint color, (int X, int Y)[] points)
-    {
-        for (var i = 1; i < points.Length; i++)
-        {
-            var (x, y) = points[i - 1];
-            var (endX, endY) = points[i];
-            while (x != endX || y != endY)
-            {
-                _background[y * Width + x] = (int)color;
-                x += Math.Sign(endX - x);
-                y += Math.Sign(endY - y);
-            }
-        }
-        foreach (var (x, y) in new[] { points[0], points[^1] })
-            for (var row = -2; row <= 2; row++)
-                for (var column = -2; column <= 2; column++)
-                    if (row * row + column * column <= 5)
-                        _background[(y + row) * Width + x + column] = (int)color;
     }
 
     private void SampleIcon(IntPtr icon)
@@ -215,11 +169,11 @@ internal sealed class StartupArtwork : IDisposable
                 var distance = fill - position;
                 var illuminated = Math.Clamp((distance + 0.012) * 55, 0, 1);
                 var flare = Math.Max(0, 1 - Math.Abs(distance) * 12) * beam;
-                var highlight = _lightPalette ? 0x9ee8ecu : 0xe0ffffu;
-                var material = Blend(accent, highlight, Math.Clamp(0.13 + position * 0.38 + flare, 0, 1));
-                if (customLogo && opacity > 0) material = Blend(material, _iconColors[index], 0.80 - 0.35 * flare);
-                var strength = (0.17 + illuminated * 0.78) * opacity
-                    + (0.30 + flare * 0.60) * outline + (0.35 + illuminated * 0.85 + flare * 2.4) * halo;
+                var highlight = _sky.Light ? 0x043b66u : 0xf4ffffu;
+                var material = Blend(accent, highlight, Math.Clamp(.05 + position * .62 + flare, 0, 1));
+                if (customLogo && opacity > 0) material = Blend(material, _iconColors[index], .92 - .30 * flare);
+                var strength = (.72 + illuminated * .28) * opacity
+                    + (.07 + flare * .13) * outline + (.25 + illuminated * .42 + flare * 1.3) * halo;
                 var pixel = (LogoY + y) * Width + LogoX + x;
                 _pixels[pixel] = (int)Blend((uint)_pixels[pixel], material, Math.Min(1, strength));
             }
@@ -232,7 +186,7 @@ internal sealed class StartupArtwork : IDisposable
         {
             var start = (from >> shift) & 255;
             var end = (to >> shift) & 255;
-            return (uint)(start + ((double)end - start) * weight) << shift;
+            return (uint)(start + ((double)end - start) * weight + .5) << shift;
         }
         return Channel(16) | Channel(8) | Channel(0);
     }

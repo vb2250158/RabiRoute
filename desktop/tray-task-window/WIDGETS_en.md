@@ -6,7 +6,9 @@ Use Settings → Desktop widgets to toggle Agent activity, Agent questions and T
 
 ## Remote control
 
-[Remote control](../../docs/user-guide/computer-control_en.md) opens a session widget on demand. Its own process shares the tray theme, card and anchor controls. The widget opens at window size with the animated Rabi logo. Hover over the top margin for controls. Mini is a draggable read-only preview with controls on hover. Collapse to a status bubble. Only exclusive full screen confines the pointer. Press Escape twice for a reminder of the exit shortcut.
+[Remote control](../../docs/user-guide/computer-control_en.md) opens a session widget on demand. Its own process shares the tray theme, card and anchor controls. The widget opens in a regular window with the device name and stars orbiting the Rabi logo. When Windows animations are off, it shows a still image. The first video frame stops the animation and releases the cached background.
+
+Hover over the top margin for controls. Mini is a draggable read-only preview with controls on hover. Collapse to a status bubble. Only exclusive full screen confines the pointer. Press Escape twice for a reminder of the exit shortcut.
 
 Open the primary monitor by default. Show the monitor switch only for multi-display sessions. Hover over the status indicator for the rendering path and received and drawn frame rates. Label screenshot fallback separately. Count only actual frames when the screen is still.
 

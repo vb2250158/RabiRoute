@@ -168,8 +168,8 @@ internal sealed class StartupWindow : IStartupWindow
             _brandIcon = StartupArtwork.LoadBrandIcon();
             _ownsBrandIcon = _brandIcon != IntPtr.Zero;
             if (_brandIcon == IntPtr.Zero) _brandIcon = LoadIcon(IntPtr.Zero, new IntPtr(32512));
-            _titleFont = CreateFont(-42, 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 4, 0, "Segoe UI");
-            _bodyFont = CreateFont(-14, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 4, 0, "Segoe UI");
+            _titleFont = CreateFont(-30, 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 4, 0, "Segoe UI");
+            _bodyFont = CreateFont(-14, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 4, 0, "Microsoft YaHei UI");
             _button = CreateWindowEx(0, "BUTTON", "关闭", 0x4001000b,
                 S(250), S(312), S(100), S(30), _handle, new IntPtr(1), instance, IntPtr.Zero);
             ApplyNativeTheme();
@@ -372,19 +372,17 @@ internal sealed class StartupWindow : IStartupWindow
         var now = _clock.ElapsedMilliseconds;
         var fill = FillAt(now);
         var complete = !display.IsError && display.Stage == StartupStage.Ready && fill >= 1;
-        var pulse = 0.36 + 0.24 * (1 + Math.Sin(now / (theme.Motion == "breathe" ? 230d : 390d)));
-        var beam = Still || display.IsError ? 0 : pulse;
         var icon = _frames?.At(Still || display.IsError ? 0 : now - _framesStartedAt) ?? _icon;
-        artwork.Render(theme, icon, fill, beam, display.IsError, icon != _brandIcon);
+        artwork.Render(theme, icon, fill, now, Still, display.IsError, icon != _brandIcon);
         var buffer = artwork.Dc;
         SetBkMode(buffer, 1);
-        SetTextColor(buffer, ColorRef(StartupArtwork.Blend(theme.Foreground, 0xffffff, 0.08)));
+        SetTextColor(buffer, ColorRef(theme.Foreground));
         var oldFont = SelectObject(buffer, _titleFont);
-        var title = new Rectangle(30, 216, 570, display.IsError ? 265 : 276);
+        var title = new Rectangle(30, 222, 570, display.IsError ? 264 : 272);
         DrawText(buffer, "RabiRoute", -1, ref title, 0x0825);
         SelectObject(buffer, _bodyFont);
-        var status = new Rectangle(40, display.IsError ? 263 : 280, 560, display.IsError ? 308 : 322);
-        SetTextColor(buffer, ColorRef(StartupArtwork.Blend(theme.Foreground, theme.Accent, 0.30)));
+        var status = new Rectangle(40, 267, 560, display.IsError ? 307 : 303);
+        SetTextColor(buffer, ColorRef(StartupArtwork.Blend(theme.Foreground, theme.Background, .20)));
         var statusMessage = display.Stage == StartupStage.Ready && !complete ? "正在完成启动…" : display.Message;
         DrawText(buffer, statusMessage, -1, ref status, display.IsError ? 0x8811u : 0x8825u);
         SelectObject(buffer, oldFont);

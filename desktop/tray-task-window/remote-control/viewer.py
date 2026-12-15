@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, Qt, Signal, QSize, QTimer, QEvent, Slot, QRectF, QRect, QPoint, QVariantAnimation, QEasingCurve
-from PySide6.QtGui import QImage, QPainter, QCursor, QPainterPath, QIcon, QRegion, QRadialGradient, QLinearGradient
+from PySide6.QtGui import QImage, QPainter, QCursor, QPainterPath, QIcon, QRegion
 from PySide6.QtWidgets import QApplication, QWidget, QAbstractButton, QMenu
 from rabiroute_tray.desktop_widgets import create_session_widget
 from rabiroute_tray.widget_style import (DesktopSurface, ACTION_SIZE, APPEAR_MS, EXIT_MS, PRESS_MS,
@@ -19,6 +19,7 @@ from rabiroute_tray.widget_style import (DesktopSurface, ACTION_SIZE, APPEAR_MS,
 from rabiroute_tray.theme import apply_menu_theme_for_application, apply_rabi_application_theme
 from rabiroute_tray.themes import register_custom_theme
 from session import Session, RATES, auto_rate
+from starlight import SCENE, Starlight, artwork_path
 from av.video.reformatter import VideoReformatter
 
 
@@ -271,7 +272,8 @@ class Viewer(DesktopSurface):
         self.loop = None
         self.closing = self.connected = self.failed = self.exclusive = self.maximized = False
         self.mode = "window"
-        self.brand = QIcon(str(Path(__file__).with_name("rabiroute-icon.ico"))).pixmap(192, 192)
+        self.brand = QIcon(str(artwork_path("rabiroute-icon.ico"))).pixmap(256, 256)
+        self.sky = Starlight(self.brand)
         shortcut = config["exitShortcut"]
         self.shortcut = "+".join([key for key in ("Ctrl", "Alt", "Shift", "Meta") if shortcut[key.lower()+"Key"]]
                                  + [shortcut["code"].removeprefix("Key").removeprefix("Digit")])
@@ -307,8 +309,8 @@ class Viewer(DesktopSurface):
         self.motion.setEasingCurve(QEasingCurve.OutCubic)
         self.motion.valueChanged.connect(self.place)
         self.motion.finished.connect(self.settled)
-        self.pulse = QVariantAnimation(self, startValue=0., endValue=1., duration=2300, loopCount=-1)
-        self.pulse.valueChanged.connect(lambda _: self.update(self.rect().adjusted(self.width()//2-90, self.height()//2-94, -self.width()//2+90, -self.height()//2+94)))
+        self.pulse = QVariantAnimation(self, startValue=0., endValue=1., duration=SCENE["period"], loopCount=-1)
+        self.pulse.valueChanged.connect(lambda _: self.update(self.sky.animation_region))
         self.theme.connect(self.apply_theme)
         self.ready.connect(self.present, Qt.QueuedConnection)
         self.rate.connect(self.set_rate)
@@ -325,14 +327,16 @@ class Viewer(DesktopSurface):
         apply_rabi_application_theme(QApplication.instance(), register_custom_theme(custom) or name)
 
     def open_widget(self):
-        self.setWindowOpacity(0.)
+        self.setWindowOpacity(0. if self.sky.motion else 1.)
         self.setGeometry(self.bounds("window"))
         self.show()
         self.refresh_buttons()
-        self.pulse.start()
-        self.fade = QVariantAnimation(self, startValue=0., endValue=1., duration=APPEAR_MS)
+        if self.sky.motion:
+            self.pulse.start()
+        self.fade = QVariantAnimation(self, startValue=0., endValue=1., duration=APPEAR_MS if self.sky.motion else 0)
         self.fade.valueChanged.connect(self.setWindowOpacity)
-        self.fade.start()
+        if self.sky.motion:
+            self.fade.start()
 
     def bounds(self, mode):
         screen = self.placement_screen(self.home if self.home in QApplication.screens() else QApplication.primaryScreen())
@@ -441,49 +445,13 @@ class Viewer(DesktopSurface):
             p.drawEllipse(QPoint(self.width()//2+13, self.height()//2+12), 5, 5)
         else:
             self.pad(p, QRectF(self.rect()).adjusted(.5,.5,-.5,-.5))
-            if not self.connected and self.height() > 160:
+            if not self.connected and self.height() > 160 and self.motion.state() == QVariantAnimation.Stopped:
                 self.startup(p)
         p.end()
 
     def startup(self, p):
-        c = self.colors
-        rect = QRectF(self.surface.geometry())
-        clip = QPainterPath()
-        clip.addRoundedRect(rect, 11, 11)
-        p.setClipPath(clip)
-        center = rect.center() - QPointF(0, 22)
-        p.translate(center)
-        glow = QRadialGradient(0, 0, 315)
-        glow.setColorAt(0, mix(c.surface, c.accent, .16))
-        glow.setColorAt(1, mix(c.surface, c.shadow, .1))
-        p.fillRect(rect.translated(-center), glow)
-        p.setPen(stroke(tint(c.accent, .18), 1))
-        for sign in (-1, 1):
-            for x, y in ((96, -11), (115, 17)):
-                path = QPainterPath(QPointF(sign*x, y))
-                path.lineTo(sign*(x+34), y)
-                path.lineTo(sign*(x+52), y*2.35)
-                path.lineTo(sign*(x+101), y*2.35)
-                p.drawPath(path)
-                p.drawEllipse(path.currentPosition(), 2., 2.)
-        # Windows StartupArtwork lights the logo from bottom-left to top-right.
-        phase = self.pulse.currentValue()
-        image = self.brand.toImage().convertToFormat(QImage.Format_ARGB32_Premultiplied)
-        q = QPainter(image)
-        q.setCompositionMode(QPainter.CompositionMode_SourceIn)
-        side = image.width()
-        beam = QLinearGradient(.036*side, .797*side, 1.2*side, .053*side)
-        edge = .09 + .82 * phase
-        beam.setColorAt(0, c.accent)
-        beam.setColorAt(edge-.07, c.accent)
-        beam.setColorAt(edge, mix(c.accent, c.text, .55))
-        beam.setColorAt(edge+.07, mix(c.surface, c.accent, .34))
-        beam.setColorAt(1, mix(c.surface, c.accent, .34))
-        q.fillRect(image.rect(), beam)
-        q.end()
-        p.drawImage(QRectF(-54, -58, 108, 108), image)
-        widget_text(p, QRect(-155, 63, 310, 26), "RabiRoute", c.text, 16, True, True)
-        widget_text(p, QRect(-270, 93, 540, 26), self.status, c.secondary, 13, center=True)
+        self.sky.draw(p, QRectF(self.surface.geometry()), self.colors, self.pulse.currentValue(),
+                      self.status, self.config.get("name"), self.failed)
 
     def set_mode(self, mode):
         if self.exclusive or self.closing or self.motion.state() == QVariantAnimation.Running:
@@ -497,12 +465,22 @@ class Viewer(DesktopSurface):
         if self.isFullScreen():
             self.showNormal()
         self.mode = mode
+        if not self.connected and not self.failed and self.sky.motion:
+            if mode == "bubble":
+                self.pulse.stop()
+                self.sky.clear()
+            else:
+                self.pulse.start()
         self.surface.setAttribute(Qt.WA_TransparentForMouseEvents, mode == "mini")
         self.setCursor(Qt.OpenHandCursor if mode == "mini" else Qt.ArrowCursor)
         self.maximized = False
         self.destination = self.bounds(mode)
-        self.motion.setDuration(EXIT_MS if self.destination.width() < self.width() else APPEAR_MS)
-        self.motion.start()
+        if self.sky.motion:
+            self.motion.setDuration(EXIT_MS if self.destination.width() < self.width() else APPEAR_MS)
+            self.motion.start()
+        else:
+            self.setGeometry(self.destination)
+            self.settled()
         self.refresh_buttons()
         self.update()
 
@@ -584,6 +562,7 @@ class Viewer(DesktopSurface):
             if not self.connected:
                 self.connected = True
                 self.pulse.stop()
+                self.sky.clear()
                 self.status = "已连接"
                 self.refresh_buttons()
                 self.settled()
@@ -739,7 +718,6 @@ class Viewer(DesktopSurface):
         if self.closing:
             QApplication.instance().quit()
             return super().closeEvent(event)
-        event.ignore()
         self.closing = True
         self.unlock()
         self.surface.hide()
@@ -750,6 +728,10 @@ class Viewer(DesktopSurface):
         self.release()
         if self.loop and not self.loop.is_closed():
             self.loop.call_soon_threadsafe(self.session.stopped.set)
+        if not self.sky.motion:
+            QApplication.instance().quit()
+            return super().closeEvent(event)
+        event.ignore()
         self.fade.setStartValue(self.windowOpacity())
         self.fade.setEndValue(0.)
         self.fade.setDuration(EXIT_MS)
