@@ -302,9 +302,26 @@ class AgentOverlay(DesktopSurface):
         self.clock.start(16)
         self.update()
 
+    def fold_progress(self, now):
+        if not self.expanded:
+            return 0.
+        elapsed = (self.closing or now) - self.opened
+        opened = 1 - (1 - min(1., max(0., elapsed * 1000 / APPEAR_MS))) ** 3
+        if self.closing:
+            return opened * (1 - min(1., (now - self.closing) * 1000 / EXIT_MS) ** 2)
+        return opened
+
+    def fold_frame(self, progress):
+        return self.placement.motion(2).frame(self.rect(), 142, 50, progress)
+
     def row_at(self, point):
         if not self.expanded or self.closing or self.row_origins or not 53 <= point.y() < self.height()-37:
             return None
+        progress = self.fold_progress(time.monotonic())
+        if progress < 1:
+            frame = self.fold_frame(progress)
+            if point.y() < frame.top() + 53 or not frame.contains(point):
+                return None
         slot = (point.y() - 53) // 54
         index = self.scroll + slot
         if index >= len(self.layout_rows) or slot >= self.visible_rows:
@@ -494,20 +511,18 @@ class AgentOverlay(DesktopSurface):
         accent, link = pal.highlight().color(), pal.link().color()
         muted = self.colors.secondary
         width, height = self.width(), self.height()
-        cy = 27 if self.expanded else 25
-        # Keep the right anchor fixed as the compact readout unfolds.
-        opening = min(1., max(0., (now-self.opened)*1000/APPEAR_MS)) if self.expanded else 1.
+        direction = self.placement.motion(2)
+        progress = self.fold_progress(now)
+        frame = self.fold_frame(progress)
+        cy = 25 + round(2 * progress)
         closing = min(1., max(0., (now-self.closing)*1000/EXIT_MS)) if self.closing else 0.
-        slide = (width-142) * max((1-opening)**3, closing**2)
-        header = QRectF(6+slide, cy-19, width-12-slide, 38)
+        header = QRectF(frame.left()+6, cy-19, frame.width()-12, 38)
         p.save()
-        self.pad(p, header, 19, header.contains(self.hover))
-        p.setOpacity(min(1., opening * 2) * (1-closing))
-        if self.expanded:
-            p.setPen(stroke(tint(fg, .18), 1))
-            p.drawLine(width-96, cy-7, width-96, cy+7)
+        p.translate(0., frame.top())
+        self.pad(p, header, 19, header.translated(0., frame.top()).contains(self.hover))
+        p.setClipRect(header)
         p.save()
-        p.translate(slide, 0)
+        p.translate(frame.left(), 0.)
         if phase < 1:
             status(p, 26, cy, "done", link, muted, now, phase)
         else:
@@ -518,43 +533,67 @@ class AgentOverlay(DesktopSurface):
                 p.setPen(stroke(link if self.running else muted, 2.4))
                 p.drawLine(x, cy - round(amp), x, cy + round(amp))
         p.restore()
-        x = 40
-        if self.expanded:
-            p.setOpacity(min(1., max(0., (opening-.35)*2)) * (1-closing))
+        # Keep the compact counters visible until the title has room.
+        detailed = progress > .68
+        p.setOpacity(min(1., abs(progress - .68) * 4))
+        if detailed:
+            p.translate(frame.right() - width, 0.)
+            p.setPen(stroke(tint(fg, .18), 1))
+            p.drawLine(width-96, cy-7, width-96, cy+7)
             title = "Agent 动态" if width >= 334 else "动态"
-            text(p, QRect(x+4, 9, width-254, 36), title, fg, 15, True)
+            room = round(frame.width()) - 254
+            if room >= (78 if width >= 334 else 36):
+                text(p, QRect(width - room - 210, 9, room, 36), title, fg, 15, True)
             status(p, width-193, cy, "running", accent, muted, now if self.running else 0)
             x = width-180
+        else:
+            p.translate(frame.right() - 142, 0.)
+            x = 40
         text(p, QRect(x, cy - 14, 33, 28), str(self.running), fg, 15, True, True)
         check(p, x+41, cy, link if self.done else muted)
         text(p, QRect(x+47, cy-14, 29, 28), str(self.done), link if self.done else muted, 13, True, True)
         p.setPen(stroke(accent if self.toggle.contains(self.hover) else muted, 2))
-        cx = width - 27
-        sign = -1 if self.expanded else 1
+        cx = (width if detailed else 142) - 27
+        sign = (-1 if detailed else 1) * (-1 if direction.y > 0 else 1)
         p.drawLine(cx-4, cy-2*sign, cx, cy+2*sign)
         p.drawLine(cx, cy+2*sign, cx+4, cy-2*sign)
-        if not self.expanded:
+        if not detailed:
             if self.activity.partial or self.activity.save_error:
                 # Distinguish a partial count from a confirmed empty directory.
                 p.setPen(stroke(muted, 1.5))
                 p.drawLine(112, 14, 112, 18)
                 p.drawPoint(112, 21)
-            p.restore()
-            return
-        self.paint_eraser(p, fg, accent)
+        else:
+            self.paint_eraser(p, fg, accent)
         p.restore()
+        if not self.expanded or frame.height() <= 53:
+            return
+        # Reveal the list behind the travelling header, nearest rows first.
         p.save()
         p.setClipRect(0, 53, width, height - 90)
+        count = min(len(self.layout_rows), self.visible_rows)
         for row, i, opacity in self.row_frames().values():
-            enter = max(0., min(1., (now-self.opened-min(i, 8)*.026)/.27))
+            delay = min(direction.row_distance(i, count), 8) * .022
+            enter = max(0., min(1., (now-self.opened-delay)/.25))
             reveal = (1 - (1-enter)**3) * (1-closing**2)
+            y = 53 + round(i * 54)
+            if progress < 1:
+                # Reveal complete cards, never a cropped line of text.
+                clearance = min(y - frame.top() - 53, frame.bottom() - y - 50)
+                reveal *= max(0., min(1., (clearance + 5) / 5, (progress - .45) * 2))
+            if reveal <= 0:
+                continue
             p.save()
             p.setOpacity(reveal * opacity)
-            p.translate(18 * (1-opacity) if row.key not in self.activity.rows else 0, -10 * (1-reveal))
-            self.paint_row(p, row, 53 + round(i * 54), now, phase, fg, muted, accent, link)
+            retired = row.key not in self.activity.rows
+            if retired:
+                p.translate(direction.offset(18 * (1-opacity)))
+            elif reveal < 1:
+                p.translate(direction.offset(6 * (1-reveal)))
+            self.paint_row(p, row, y, now, phase, fg, muted, accent, link)
             p.restore()
         p.restore()
-        p.setOpacity(min(1., max(0., (now-self.opened-.12)/.23)) * (1-closing))
+        p.setOpacity(min(1., max(0., (now-self.opened-.12)/.23)) * (1-closing) * progress)
         if not self.layout_rows:
             p.save()
             if self.row_origins:

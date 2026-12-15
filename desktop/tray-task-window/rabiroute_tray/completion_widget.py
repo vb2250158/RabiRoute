@@ -182,18 +182,20 @@ class CompletionWidget(DesktopSurface):
             p.setRenderHint(QPainter.Antialiasing)
             p.setOpacity(min(1., k * 2.5))
             focus = self.focus_level
-            width = 48 + (self.width() - 60) * k + 6 * focus
-            height = 24 + 22 * k + 3 * focus
-            center = 10 + 19 * k
-            if self.pressed:
-                width -= 10
-                height -= 4
-            rect = QRectF((self.width() - width) / 2, center - height / 2, width, height)
-            self.pad(p, rect, height / 2, focus)
+            direction = self.placement.motion(1)
+            rect = direction.frame(QRectF(self.rect()).adjusted(6, 6, -6, -6), 48, 24, k)
+            dx = 3 * focus - (5 if self.pressed else 0)
+            dy = 1.5 * focus - (2 if self.pressed else 0)
+            rect.adjust(-dx, -dy, dx, dy)
+            center = rect.center().y()
+            self.pad(p, rect, rect.height() / 2, focus)
+            path = QPainterPath()
+            path.addRoundedRect(rect, rect.height() / 2, rect.height() / 2)
+            p.setClipPath(path)
             if 0. < self.shine < 1.:
-                path = QPainterPath()
-                path.addRoundedRect(rect, height / 2, height / 2)
-                glow = QRadialGradient(QPointF(width * self.shine, rect.top()), 80)
+                sweep = 1 - self.shine if direction.x > 0 else self.shine
+                edge = rect.bottom() if direction.y > 0 else rect.top()
+                glow = QRadialGradient(QPointF(rect.left() + rect.width() * sweep, edge), 80)
                 glow.setColorAt(0, tint(c.accent, .32 * sin(pi * self.shine)))
                 glow.setColorAt(1, tint(c.accent, 0))
                 p.fillPath(path, glow)
@@ -203,7 +205,8 @@ class CompletionWidget(DesktopSurface):
             p.setOpacity(reveal)
             p.setPen(Qt.NoPen)
             p.setBrush(c.accent)
-            x = self.width() / 2 + (self.width() / 2 - 33) * reveal
+            # Keep the check in its own trailing slot throughout the reveal.
+            x = rect.right() - 27 - dx
             point = QPointF(x, center)
             p.drawEllipse(point, 11, 11)
             if self.hover:
@@ -224,7 +227,8 @@ class CompletionWidget(DesktopSurface):
                 p.setBrush(Qt.NoBrush)
                 p.setPen(stroke(tint(c.accent, .65 * (1 - ring)), 1.6))
                 p.drawEllipse(point, 10 + 10 * ring, 10 + 10 * ring)
-            p.setOpacity(reveal * reveal)
+            p.setOpacity(reveal * reveal * max(0., 1 - (1 - k) * (self.width() - 60) / 28))
+            p.translate(rect.center().x() - self.width() / 2, center - self.height() / 2)
             icon = agent_mark(self.current.provider, c.text, self.devicePixelRatioF())
             if not icon.isNull():
                 p.drawPixmap(QRect(21, 18, 22, 22), icon)

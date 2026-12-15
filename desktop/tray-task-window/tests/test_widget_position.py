@@ -7,7 +7,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QPoint, QRect, QSize
 from PySide6.QtWidgets import QApplication
 
-from rabiroute_tray.widget_position import anchored_rect, nearest_anchor, offset_for
+from rabiroute_tray.widget_position import Placement, anchored_rect, nearest_anchor, offset_for
 from rabiroute_tray.widget_style import DesktopSurface
 
 
@@ -64,6 +64,40 @@ class WidgetPositionTests(unittest.TestCase):
         self.addCleanup(widget.close)
         widget.configure_position(self.directory, key)
         return widget
+
+    def test_all_motion_frames_preserve_the_same_point_on_both_axes(self):
+        view = self.surface("agent-overlay")
+        for index in range(9):
+            with self.subTest(anchor=index):
+                view.placement.saved = Placement("", "", index, 0, 0)
+                motion = view.placement.motion(2)
+                col, row = index % 3, index // 3
+                self.assertEqual(motion.offset(12), QPoint(12 * (col-1), 12 * (row-1)))
+                self.assertEqual(motion.row_distance(row * 2, 5), 0)
+                for bounds, w, h in ((QRect(0, 0, 350, 252), 142, 50),
+                                     (QRect(6, 6, 271, 46), 48, 24)):
+                    for k in (0., .25, .75, 1., .5):
+                        frame = motion.frame(bounds, w, h, k)
+                        self.assertAlmostEqual(frame.width(), w + (bounds.width()-w) * k)
+                        self.assertAlmostEqual(frame.height(), h + (bounds.height()-h) * k)
+                        self.assertAlmostEqual(frame.x() + frame.width() * col / 2,
+                                               bounds.x() + bounds.width() * col / 2)
+                        self.assertAlmostEqual(frame.y() + frame.height() * row / 2,
+                                               bounds.y() + bounds.height() * row / 2)
+
+    def test_overlay_reverses_from_its_current_frame_and_returns_to_strip(self):
+        from rabiroute_tray.agent_overlay import AgentOverlay
+        view = AgentOverlay(self.directory)
+        self.addCleanup(view.stop)
+        view.resize(350, 252)
+        view.expanded = True
+        view.opened = 10.
+        self.assertEqual(view.fold_frame(0).toRect(), QRect(208, 0, 142, 50))
+        view.placement.saved = Placement("", "", 6, 0, 0)
+        current = view.fold_frame(view.fold_progress(10.08))
+        view.closing = 10.08
+        self.assertEqual(view.fold_frame(view.fold_progress(10.08)), current)
+        self.assertEqual(view.fold_frame(view.fold_progress(10.3)).toRect(), QRect(0, 202, 142, 50))
 
     def test_each_widget_restores_its_own_anchor_after_recreation(self):
         area = self.area

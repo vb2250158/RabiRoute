@@ -10,6 +10,8 @@ Drag the activity strip or a session row, the heading of a question, or the comp
 
 The nine dots represent the four corners, four edge midpoints and center of the current screen's work area. A line shows the nearest matching pair of points on the widget and screen. Each widget saves the display, anchor and offset independently. A bottom-right anchor preserves both margins as content grows. If the monitor is disconnected, the widget uses the primary screen without forgetting its saved position.
 
+Expansion and collapse share the same anchor. At the bottom left, Agent activity opens upward and to the right, showing the bottom rows first. At the center it unfolds symmetrically. The completion capsule expands from its anchor and retracts to it. Questions slide in gently from the anchored direction or fade in place at the center.
+
 In Settings → Desktop widgets, choose the click action separately for Agent activity and Task completion notifications. Clicking a session opens its original conversation by default. Choose the composer to continue with the same recipient preselected.
 
 ## Task completion notifications

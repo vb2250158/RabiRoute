@@ -15,6 +15,29 @@ def _origin(size, area, anchor):
                                    (area.height() - size.height()) * (anchor // 3) // 2)
 
 
+@dataclass(frozen=True)
+class AnchorMotion:
+    """Direction toward the anchor. A zero component grows symmetrically."""
+    x: int
+    y: int
+
+    def frame(self, bounds, width, height, progress):
+        dx = (bounds.width() - width) * (1 - progress)
+        dy = (bounds.height() - height) * (1 - progress)
+        return QRectF(bounds.x() + dx * (1 + self.x) / 2,
+                      bounds.y() + dy * (1 + self.y) / 2,
+                      bounds.width() - dx, bounds.height() - dy)
+
+    def offset(self, distance):
+        return QPoint(round(self.x * distance), round(self.y * distance))
+
+    def row_distance(self, slot, count):
+        return abs(slot - (count - 1) * (1 + self.y) / 2)
+
+
+MOTIONS = tuple(AnchorMotion(i % 3 - 1, i // 3 - 1) for i in range(9))
+
+
 def offset_for(rect, area, anchor):
     return rect.topLeft() - _origin(rect.size(), area, anchor)
 
@@ -214,6 +237,9 @@ class PositionController:
         app.screenRemoved.connect(view.screen_changed)
         for screen in app.screens():
             view.watch_screen(screen)
+
+    def motion(self, default_anchor):
+        return MOTIONS[self.saved.anchor if self.saved else default_anchor]
 
     def drag(self, top_left, cursor):
         screen = QApplication.screenAt(cursor) or self.view.screen()

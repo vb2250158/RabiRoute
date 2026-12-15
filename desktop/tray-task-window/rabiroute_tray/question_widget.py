@@ -395,7 +395,8 @@ class QuestionWidget(DesktopSurface):
         super().mouseReleaseEvent(event)
 
     def reveal(self, value):
-        self.move(self.origin + QPoint(0, round(14 * (1-value))))
+        direction = self.placement.motion(8)
+        self.move(self.origin + direction.offset(12 * (1-value)))
         self.setWindowOpacity(.25+.75*value)
 
     def changed(self, index=None, choice=None):
