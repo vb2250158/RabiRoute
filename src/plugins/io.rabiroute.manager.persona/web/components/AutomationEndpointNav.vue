@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import MessageEndpointIcon from '../../../../../ribiwebgui/src/messageEndpoints/MessageEndpointIcon.vue';
+import AgentAvatar from "../../../../../ribiwebgui/src/components/AgentAvatar.vue";
 import { computed, watch } from "vue";
 import { automationEndpoints } from "../persona/automationEndpoints";
 
@@ -9,7 +10,7 @@ const props = defineProps<{
   configured?: readonly string[];
   additional?: readonly { value: string; title: string; icon: string }[];
   requestedEndpoint?: string;
-  options?: readonly { value: string; title: string; icon: string }[];
+  options?: readonly ({ value: string; title: string } & ({ icon: string } | { agent: true }))[];
   label?: string;
   autoSelect?: boolean;
 }>();
@@ -31,7 +32,8 @@ watch([visibleEndpoints, () => props.modelValue], ([options, selected]) => {
     <button v-for="option in visibleEndpoints" :key="option.value" type="button"
       class="automation-endpoint-tab" :class="{ 'is-selected': modelValue === option.value }"
       :aria-pressed="modelValue === option.value" @click="$emit('update:modelValue', option.value)">
-      <MessageEndpointIcon :endpoint="option.value" :fallback="option.icon" :size="20" />
+      <AgentAvatar v-if="'agent' in option" :provider="option.value" :size="20" aria-hidden="true" />
+      <MessageEndpointIcon v-else :endpoint="option.value" :fallback="option.icon" :size="20" />
       <span class="automation-endpoint-caption">{{ option.title }}
       </span>
       <span v-if="counts" class="automation-endpoint-count">{{ counts[option.value] || 0 }}</span>

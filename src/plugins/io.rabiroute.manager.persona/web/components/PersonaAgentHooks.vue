@@ -6,6 +6,7 @@ import { normalizePlanFollowup, type PlanFollowupSettings as FollowupSettings } 
 import type { AgentAdapterType } from "@shared/agentAdapterCapabilities";
 import { editPersonaAgentRule, personaAgentHookDraft, personaHookAgentOptions, type PersonaAgentRule as Rule } from "@shared/personaAgentHooks";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
+import AgentAvatar from "../../../../../ribiwebgui/src/components/AgentAvatar.vue";
 import RrEmptyState from "../../../../../ribiwebgui/src/components/ui/RrEmptyState.vue";
 import RrStatusBadge from "../../../../../ribiwebgui/src/components/ui/RrStatusBadge.vue";
 import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
@@ -53,7 +54,7 @@ const allAgents = computed(() => personaHookAgentOptions(props.gateways, props.g
 const unavailableAgent = computed(() => allAgents.value.find(option => option.value === props.initialAgent && !option.configured));
 const options = computed(() => allAgents.value
   .filter(option => option.configured)
-  .map(option => ({ ...option, icon: "mdi-robot-outline" })));
+  .map(option => ({ ...option, agent: true as const })));
 const selectedAgent = computed(() => options.value.find(item => item.value === selected.value));
 const editorAgent = computed(() => options.value.find(item => item.value === previewAgent.value));
 const followupDevice = computed(() => {
@@ -266,7 +267,10 @@ function saveRule(remove = false) {
     <AutomationEndpointNav v-model="selected" :options="options" :counts="counts" :label="t('Agent 端')" />
     <section class="automation-rule-content" :aria-label="selectedAgent.title">
       <div class="automation-toolbar flex-wrap">
-        <strong>{{ selectedAgent.title }}</strong>
+        <strong class="d-flex align-center ga-2">
+          <AgentAvatar :provider="selectedAgent.value" :size="20" aria-hidden="true" />
+          {{ selectedAgent.title }}
+        </strong>
         <div class="d-flex align-center flex-wrap ga-2">
           <v-btn variant="text" prepend-icon="mdi-tune-variant" @click="contextDialog = true">触发与上下文</v-btn>
           <v-btn color="secondary" variant="tonal" class="text-none" prepend-icon="mdi-plus" @click="openEditor()">新增 Agent 规则</v-btn>
