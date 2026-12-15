@@ -7,6 +7,7 @@ import com.rabi.link.RabiLinkRelaySettings
 import com.rabi.link.transport.AsrDirectory
 import com.rabi.link.transport.RabiManagerHttpTransport
 import com.rabiroute.sdk.RabiLinkPc
+import com.rabiroute.sdk.RabiHttpException
 import com.rabiroute.sdk.RabiRouteSdk
 import org.json.JSONObject
 import java.util.concurrent.Executors
@@ -26,8 +27,17 @@ class ResidentAssistant(context: Context) : AutoCloseable {
         @Volatile var worker: RabiLinkPc? = null
         @Volatile var error: String? = null
         @Volatile var checkedAt = 0L
+        @Volatile private var completedReads = 0L
 
-        @Synchronized fun refresh(force: Boolean): String {
+        fun refresh(force: Boolean): String = refreshAfter(completedReads, force)
+
+        // If the resident service already fetched while the screen was waiting, both
+        // callers consume that outcome. Even a failed read must not start a second timeout.
+        @Synchronized private fun refreshAfter(previous: Long, force: Boolean): String {
+            if (completedReads != previous) {
+                error?.let { error(it) }
+                state?.let { return it }
+            }
             if (!force && error == null && SystemClock.elapsedRealtime() - checkedAt < 15_000) state?.let { return it }
             try {
                 val target = RabiRouteSdk().getMobileState(account.baseUrl, account.token).workers
@@ -45,8 +55,12 @@ class ResidentAssistant(context: Context) : AutoCloseable {
                 return value
             } catch (failure: Exception) {
                 worker = null
-                error = if (failure.message == "MOBILE_COMPUTER_UNAVAILABLE") failure.message else "MOBILE_COMPUTER_REQUEST_FAILED"
-                throw failure
+                val code = connectionFailure(failure)
+                if (code == "MOBILE_COMPUTER_AUTHORIZATION_CHANGED") state = null
+                error = code
+                throw IllegalStateException(code, failure)
+            } finally {
+                completedReads++
             }
         }
     }
@@ -84,6 +98,16 @@ class ResidentAssistant(context: Context) : AutoCloseable {
     }
 
     companion object {
+        internal fun connectionFailure(failure: Exception): String {
+            val status = (failure as? RabiHttpException)?.statusCode
+                ?: failure.message?.removePrefix("MOBILE_ASSISTANT_HTTP_")?.toIntOrNull()
+            return when {
+                failure.message == "MOBILE_COMPUTER_UNAVAILABLE" -> "MOBILE_COMPUTER_UNAVAILABLE"
+                status == 401 || status == 403 -> "MOBILE_COMPUTER_AUTHORIZATION_CHANGED"
+                failure is java.net.SocketTimeoutException || status == 408 || status == 504 -> "MOBILE_ASSISTANT_TIMEOUT"
+                else -> "MOBILE_COMPUTER_REQUEST_FAILED"
+            }
+        }
         @Volatile private var active: ResidentAssistant? = null
         fun current(account: RabiLinkRelayConfig, computer: String?): Session? =
             active?.session?.takeIf { it.account == account && it.computer == computer }

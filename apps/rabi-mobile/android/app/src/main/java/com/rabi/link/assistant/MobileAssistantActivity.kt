@@ -379,7 +379,11 @@ class MobileAssistantActivity : Activity() {
         val method = if (bytes.isEmpty()) "GET" else "POST"
         val headers = if (contentType.isEmpty()) emptyMap() else mapOf("content-type" to contentType)
         val transport = if (resident != null && lane == 0 && machine == null) resident.transport else transports[lane]
-        val response = transport.request(account.baseUrl, account.token, target, method, path, headers, bytes)
+        // A pinned model accepts the same multipart stream as background transcription.
+        // Keep the assistant-specific session/source endpoint for non-overridden recognition.
+        val response = if (operation == "model-asr") {
+            transport.transcribe(account.baseUrl, account.token, target, contentType, bytes.inputStream(), bytes.size.toLong())
+        } else transport.request(account.baseUrl, account.token, target, method, path, headers, bytes)
         if (operation == "models") check(directory.current()) { "MOBILE_COMPUTER_CHANGED" }
         if ((operation == "tts" || operation == "model-tts" || operation == "assistant-tts") && response.statusCode in 200..299) {
             val responseType = response.headers.entries.firstOrNull { it.key.equals("content-type", ignoreCase = true) }?.value.orEmpty()
@@ -432,7 +436,8 @@ class MobileAssistantActivity : Activity() {
                     request(id, operation, JSONObject(payload))
                 } catch (error: Exception) {
                     val code = error.message.orEmpty().takeIf { it.matches(Regex("[A-Z][A-Z0-9_]{1,100}")) }
-                    resolve(id, false, code ?: "MOBILE_COMPUTER_REQUEST_FAILED")
+                    resolve(id, false, code ?: if (operation == "state") ResidentAssistant.connectionFailure(error)
+                        else "MOBILE_COMPUTER_REQUEST_FAILED")
                 }
             }
         }

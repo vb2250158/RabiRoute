@@ -61,6 +61,8 @@ internal class RabiBufferedManagerTransport {
         val envelope = try { send() } catch (_: javax.net.ssl.SSLHandshakeException) { send() }
         val result = envelope.getJSONObject("data").getJSONObject("structuredContent")
         val status = result.optInt("statusCode")
+        if (method == "GET" && status == 0 && result.optString("code") == "API_TRANSPORT_UNCONFIRMED")
+            throw java.net.SocketTimeoutException("Manager read not confirmed")
         check(!result.optBoolean("uncertain") && status in 100..599) {
             "Manager request unconfirmed; inspect the original request before retrying"
         }

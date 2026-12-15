@@ -941,6 +941,13 @@ public final class RabiConversationService extends Service {
             pendingStarts.add(() -> onStartCommand(deferred, flags, startId));
             if (!initializing) {
                 initializing = true;
+                // The last sample in preferences belongs to the previous process.
+                AllDayRecordingSettings saved = AllDayRecordingSettings.load(this);
+                if (intent != null && saved.running && "audio".equals(saved.mode)) {
+                    getSharedPreferences("rabi_conversation_runtime", MODE_PRIVATE).edit()
+                            .putLong("captureLastReceivedAt", 0L).putString("actualAudioSource", "")
+                            .putString("allDayStatus", "正在恢复录音队列，等待收音").apply();
+                }
                 // The assistant can reconnect while the durable recording spool is recovering.
                 ensureResidentAssistant(AllDayRecordingSettings.load(this));
                 initializationExecutor.execute(() -> {

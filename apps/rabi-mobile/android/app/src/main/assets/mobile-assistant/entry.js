@@ -408,6 +408,7 @@ const backgroundLabels = {
   network: ['网络已断开', '录音已保留，联网后自动继续转写。'],
   handshake: ['转写连接失败', '请检查网络和连接设置，手机会自动重试。', '转写设置'],
   directory: ['转写设置暂时不可用', '录音已保留。可查看各台电脑的状态，确认配对电脑是否在线。', '转写设置'],
+  directoryDenied: ['无法访问转写电脑', '请检查当前账号的电脑授权，或重新选择电脑。', '转写设置'],
   reconnecting: ['正在重连转写电脑', '连接恢复后会继续处理已保存的录音。', '查看电脑'],
   service: ['转写服务异常', '录音已保留。请检查电脑上的语音识别服务。', '查看电脑'],
   missing: ['找不到识别模型', '请在原电脑上恢复模型，或选择其他模型。', '更换模型', 'model'],
@@ -738,6 +739,12 @@ function applyAssistantState(state) {
   return changedSession;
 }
 
+function connectionPhase(code) {
+  if (code === 'MOBILE_COMPUTER_UNAVAILABLE') return '助手电脑离线，自动重试中';
+  if (code === 'MOBILE_ASSISTANT_TIMEOUT' || /^MOBILE_ASSISTANT_HTTP_(408|504)$/.test(code)) return '电脑响应超时，自动重试中';
+  return '助手连接中断，自动重试中';
+}
+
 function restoreAssistant() {
   const cached = native.cachedAssistantState?.();
   if (!cached) return;
@@ -747,7 +754,7 @@ function restoreAssistant() {
   if (error) {
     connected = false;
     profile = null;
-    phase(error === 'MOBILE_COMPUTER_UNAVAILABLE' ? '助手电脑离线，自动重试中' : '助手连接中断，自动重试中');
+    phase(connectionPhase(error));
   }
 }
 
@@ -804,7 +811,7 @@ async function refresh(force = true) {
     localAsrRefresh.stop();
     if (capturing) stopVoice();
     if (recoverableMessageRead(error.message)) {
-      phase(error.message === 'MOBILE_COMPUTER_UNAVAILABLE' ? '助手电脑离线，自动重试中' : '助手连接中断，自动重试中');
+      phase(connectionPhase(error.message));
       reconnectTimer = setTimeout(() => { if (visible) void refresh(false); }, retryDelay);
       retryDelay = Math.min(30000, retryDelay * 2);
     } else {
@@ -819,6 +826,7 @@ async function refresh(force = true) {
 const wait = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
 const replyTimeoutMs = 120_000;
 const recoverableMessageRead = code => code === 'MOBILE_COMPUTER_REQUEST_FAILED' || code === 'MOBILE_COMPUTER_UNAVAILABLE'
+  || code === 'MOBILE_ASSISTANT_TIMEOUT'
   || /^MOBILE_ASSISTANT_HTTP_(408|429|500|502|503|504)$/.test(code);
 
 function appendSpeechText(turn, text, boundaries) {

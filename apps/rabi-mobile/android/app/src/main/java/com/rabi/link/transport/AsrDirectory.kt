@@ -1,6 +1,7 @@
 package com.rabi.link.transport
 
 import com.rabi.link.RabiLinkRelayConfig
+import com.rabiroute.sdk.RabiHttpException
 import com.rabiroute.sdk.RabiLinkAsrSettings
 import com.rabiroute.sdk.RabiRouteSdk
 
@@ -22,7 +23,13 @@ object AsrDirectory {
                 RabiRouteSdk(managerTransport = transport).mobileAsrSettings(relay.baseUrl,relay.token).also { snapshot = it }
             }
         }
-        catch(error: Exception) { snapshot ?: throw error }
+        catch(error: Exception) {
+            if (error is RabiHttpException && error.statusCode in listOf(401,403)) {
+                snapshot = null
+                throw error
+            }
+            snapshot ?: throw error
+        }
     }
     @Synchronized fun update(relay: RabiLinkRelayConfig, value: RabiLinkAsrSettings) {
         scope = relay.baseUrl + "\n" + relay.token

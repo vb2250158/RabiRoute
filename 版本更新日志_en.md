@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- RabiLink for Android 0.3.149-dev (152) shares a pending assistant refresh with the background service. A selected recognition model stays on its original PC. Longer recordings can travel through the speech relay as binary audio. The assistant distinguishes an offline PC, denied access and a timeout. The message list pauses rendering behind the assistant to reduce memory use. After restart the assistant shows when the recording queue is recovering until the microphone resumes.
+
 - Desktop settings plugin `io.rabiroute.manager.desktop` 0.1.18 adds Theme Workshop with GitHub discovery, shared links and local imports. Preview, install and apply separately, or roll back to a previous version. Create themes from images, animated images and sandboxed HTML, sample colors and verify GitHub share links.
 
 - RabiLink for Android 0.3.148-dev (151) and iOS 0.1.9 (19) separates API connections from the model library. One service can provide multiple model types. MiniMax supports regional catalogs and trials for text, speech synthesis, images and video tasks. Import a local Codex or DSH login file and reimport at expiry.
