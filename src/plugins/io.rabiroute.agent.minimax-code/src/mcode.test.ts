@@ -1,3 +1,5 @@
+import { DatabaseSync } from "node:sqlite";
+import { readMiniMaxIndex, watchMiniMaxIndex } from "./sessionIndex.js";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, unlink, writeFile, rmdir } from "node:fs/promises";
 import os from "node:os";
@@ -145,4 +147,45 @@ test("MiniMax Code Desktop needs a real launcher, independently of mcode", async
     await rmdir(path.dirname(dir));
     await rmdir(root);
   }
+});
+
+test("MiniMax uses visible primary conversations and committed native state without launching ACP", async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "rabi-mini-index-"));
+  const file = path.join(root, "runtime-state.sqlite");
+  assert.equal(readMiniMaxIndex(file), undefined);
+  const db = new DatabaseSync(file);
+  let close: (() => void) | undefined;
+  t.after(async () => {
+    close?.();
+    db.close();
+    await unlink(file);
+    await rmdir(root);
+  });
+  assert.equal(readMiniMaxIndex(file), undefined);
+  db.exec(`PRAGMA journal_mode=WAL;
+    CREATE TABLE local_runtime_sessions(session_id, title, workspace_dir, project_workspace_dir, updated_at_ms,
+      status, visibility, archived, session_kind, parent_session_id);`);
+  const insert = db.prepare("INSERT INTO local_runtime_sessions VALUES(?, 'Conversation', ?, NULL, 123456, ?, ?, ?, ?, ?)");
+  insert.run("main", root, "running", "visible", 0, "conversation", null);
+  insert.run("archived", root, "running", "visible", 1, "conversation", null);
+  insert.run("hidden", root, "running", "hidden", 0, "conversation", null);
+  insert.run("child", root, "running", "visible", 0, "task", "main");
+  const ops = createMcodeSessionOperations(new AbortController().signal, () => true,
+    () => { throw new Error("unexpected CLI"); }, () => readMiniMaxIndex(file));
+  const list = async (allowedWorkspaces: string[]) => await ops["threads.list"]({
+    query: "", limit: 20, offset: 0, allowedWorkspaces
+  }) as Array<{id: string; status?: string}>;
+  assert.deepEqual((await list([root])).map(row => [row.id, row.status]), [["main", "running"]]);
+  assert.deepEqual(await list([path.join(root, "other")]), []);
+  const updated = new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("missing WAL notification")), 4000);
+    close = watchMiniMaxIndex(() => { clearTimeout(timer); resolve(); }, file);
+  });
+  db.exec("UPDATE local_runtime_sessions SET status = 'blocked' WHERE session_id = 'main'");
+  await updated;
+  assert.equal((await list([]))[0].status, "waiting");
+  db.exec("UPDATE local_runtime_sessions SET status = 'idle' WHERE session_id = 'main'");
+  assert.equal((await list([]))[0].status, "idle");
+  db.exec("UPDATE local_runtime_sessions SET status = 'unknown' WHERE session_id = 'main'");
+  assert.equal((await list([]))[0].status, undefined);
 });

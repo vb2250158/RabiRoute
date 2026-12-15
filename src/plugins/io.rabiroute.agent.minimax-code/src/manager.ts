@@ -1,3 +1,4 @@
+import { readMiniMaxIndex, watchMiniMaxIndex } from "./sessionIndex.js";
 import { commonManagerOperations, createAgentScanOperations, type AgentOwnedManager } from "@rabiroute/host-api/agentAdapters/managerNativeOperations";
 import type { AgentManagerImplementationOptions } from "@rabiroute/host-api/manager/agentManagerHostPorts";
 import type { AgentManagerDescriptor } from "@rabiroute/host-api/manager/agentManagerProviders";
@@ -6,8 +7,17 @@ import { agentType, miniMaxSkillsDirectory, findMcode, findMiniMaxDesktop } from
 import { createMcodeSessionOperations } from "./sessions.js";
 
 export function createManager(options: AgentManagerImplementationOptions, descriptor: AgentManagerDescriptor, signal: AbortSignal): AgentOwnedManager {
+  let stop: ReturnType<typeof watchMiniMaxIndex>;
+  const close = () => { stop?.(); stop = undefined; };
   const skills = () => ({ packageRoot: options.host.packageRoot, targetRoot: miniMaxSkillsDirectory() });
   return {
+    start() {
+      stop ??= watchMiniMaxIndex(() => {
+        if (!signal.aborted) options.host.publishManagerEvent("minimax_session_index_changed", {});
+      });
+    },
+    unpublish: close,
+    dispose: close,
     operations: {
       "skills.inspect": () => inspectRabiSkills(skills()),
       "skills.sync": payload => {
@@ -16,7 +26,7 @@ export function createManager(options: AgentManagerImplementationOptions, descri
       },
       "setup.inspect": () => ({ installed: !!(findMiniMaxDesktop() || findMcode()) }),
       ...commonManagerOperations(options, descriptor, signal),
-      ...createMcodeSessionOperations(signal, () => options.host.readOnly())
+      ...createMcodeSessionOperations(signal, () => options.host.readOnly(), findMcode, readMiniMaxIndex)
     },
     apiOperations: invoke => createAgentScanOperations(agentType, {}, invoke)
   };

@@ -210,7 +210,7 @@
     {
       "id": "manager:agent-thread-control",
       "package": "io.rabiroute.manager.agent-thread-control",
-      "version": "0.1.25",
+      "version": "0.1.26",
       "enabled": true,
       "config": {},
       "grants": []
@@ -577,7 +577,7 @@
     {
       "id": "agent:minimax-code",
       "package": "io.rabiroute.agent.minimax-code",
-      "version": "0.1.11",
+      "version": "0.1.12",
       "enabled": true,
       "config": {},
       "grants": []

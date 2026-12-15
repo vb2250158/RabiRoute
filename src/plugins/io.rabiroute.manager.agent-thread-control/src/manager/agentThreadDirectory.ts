@@ -49,7 +49,7 @@ export function providerInventory(base: InventoryPorts,
       ? { ...target, supported: true } : target),
     async list(target, offset, signal) {
       const { provider } = target;
-      if (!target.local || !inventoryProviders.has(provider) && provider !== 'antigravity' && provider !== 'qoder')
+      if (!target.local || !inventoryProviders.has(provider) && provider !== 'antigravity' && provider !== 'qoder' && provider !== 'minimaxCode')
         return base.list(target, offset, signal);
       const { invokeAgentOperation: invoke, allowedWorkspaces } = resolve(provider, signal);
       if (!invoke) return base.list(target, offset, signal);
@@ -176,9 +176,9 @@ export function createAgentThreadDirectory(ports: Ports, options: { now?: () => 
     if (!target.online) return unchecked(base, 'offline');
     if (!target.supported) return unchecked({ ...base, threads: [] }, 'unsupported');
     const useCodexActivity = target.local && provider === 'codex';
-    // ACP starts a native CLI and allows 45 s to enumerate sessions. Its deadline is
-    // independent of cache reads, which never wait for a new provider snapshot.
-    const timeout = target.local && provider === 'antigravityCli' ? 45_000
+    // Allow each native ACP fallback its own deadline. Cache readers never wait for it.
+    const timeout = target.local && provider === 'minimaxCode' ? 75_000
+      : target.local && provider === 'antigravityCli' ? 45_000
       : useCodexActivity || provider === 'dsh' || provider === 'qoder' ? 30_000 : 8_000;
     const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(timeout)]);
     try {
@@ -291,6 +291,33 @@ export function createAgentThreadDirectory(ports: Ports, options: { now?: () => 
     codexReady = true;
   }
 
+  // A WAL change must not wait for unrelated providers or start a second ACP process.
+  let miniMaxRead: Promise<void> | undefined, miniMaxDirty = false;
+  function refreshMiniMax(changedIndex = false): Promise<void> {
+    if (miniMaxRead) {
+      miniMaxDirty ||= changedIndex;
+      return miniMaxRead;
+    }
+    miniMaxRead = (async () => {
+      do {
+        miniMaxDirty = false;
+        const target = ports.targets().find(item => item.local && item.provider === 'minimaxCode');
+        if (!target) return;
+        const key = sourceKey(target);
+        const prior = local.find(item => sourceKey(item) === key);
+        if (!prior) return;
+        const result = await refreshTarget(target, prior);
+        if (stop.signal.aborted) return;
+        const index = local.indexOf(prior);
+        if (index >= 0) {
+          if (changed(prior, result)) notify();
+          local[index] = result;
+        }
+      } while (miniMaxDirty);
+    })().finally(() => { miniMaxRead = undefined; });
+    return miniMaxRead;
+  }
+
   async function refreshLocal() {
     const previous = new Map(local.map(source => [sourceKey(source), source]));
     const targets = ports.targets().filter(target => !target.local || target.provider !== 'codex');
@@ -311,6 +338,7 @@ export function createAgentThreadDirectory(ports: Ports, options: { now?: () => 
       .sort((a, b) => Number(b.target.provider === 'codex') - Number(a.target.provider === 'codex'));
     await boundedMap(queue, 4, async ({ target, index }) => {
       if (stop.signal.aborted) return;
+      if (target.local && target.provider === 'minimaxCode') return refreshMiniMax();
       const prior = previous.get(sourceKey(target));
       const result = await refreshTarget(target, target.supported && prior?.provider === target.provider ? prior : undefined);
       if (!stop.signal.aborted) {
@@ -409,7 +437,8 @@ export function createAgentThreadDirectory(ports: Ports, options: { now?: () => 
         if (!stream) return;
         for await (const { event, data } of stream.frames) {
           if (stop.signal.aborted) break;
-          if (event === 'agent_session_activity') applyHook(data);
+          if (event === 'minimax_session_index_changed') void refreshMiniMax(true).catch(() => {});
+          else if (event === 'agent_session_activity') applyHook(data);
           else if (event === 'codex_activity_snapshot') desktop.run();
           else if (event === 'codex_session_activity') {
             const value = data as { threadId?: string; active?: boolean };
@@ -431,7 +460,7 @@ export function createAgentThreadDirectory(ports: Ports, options: { now?: () => 
       clearTimeout(retry);
       clearTimeout(notification);
       stream?.cancel();
-      await Promise.allSettled([desktop.close(), inventory.close(), remote.close()]);
+      await Promise.allSettled([desktop.close(), inventory.close(), remote.close(), miniMaxRead]);
     };
   }
 

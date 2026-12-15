@@ -290,3 +290,36 @@ test('native execution states and local hooks update cached lists without scanni
   assert.ok(changes >= 2);
   assert.equal(reads, 3);
 });
+
+test('MiniMax index events update the shared list and notify the UI without scanning another provider', async t => {
+  const hub = new ManagerEventHub();
+  let other = 0, notifications = 0, status = 'idle';
+  const node = { instanceId: 'host', agentId: 'local:minimaxCode', provider: 'minimaxCode', computer: 'PC',
+    label: 'MiniMax Code', online: true, supported: true, local: true };
+  const owner = createAgentThreadDirectory({
+    events: () => {
+      const stream = hub.open()!;
+      return { frames: stream.frames as AsyncIterable<{ event?: string; data?: unknown }>, cancel: () => stream.cancel(undefined) };
+    },
+    targets: () => [node, { ...node, local: false, instanceId: 'peer' }],
+    list: async target => {
+      if (!target.local) other++;
+      return { threads: [{ id: 'main', title: 'Test', status }] };
+    },
+    activeCodex: async () => ({ activeSessions: [] }), changed: () => { notifications++; },
+    peerScope: () => '', peers: async () => [], peerRead: async () => ({}),
+    read: async () => ({}), authorize: () => true, peerRequest: () => false
+  });
+  t.after(owner.start());
+  await setTimeout(80);
+  for (status of ['running', 'unknown', 'waiting', 'idle']) {
+    hub.publish('minimax_session_index_changed', {});
+    await setTimeout(80);
+    const result = owner.cachedRequest({ action: 'list', agentAdapter: node.provider },
+      { allowedWorkspaces: [], defaultWorkspace: '' });
+    assert.equal((result?.data.threads as {state: string}[])[0].state, status === 'unknown' ? 'running' : status);
+    assert.equal(owner.snapshot().sources[1].threads[0].state, 'idle');
+  }
+  assert.equal(other, 1);
+  assert.ok(notifications >= 4);
+});

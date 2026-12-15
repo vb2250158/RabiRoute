@@ -1,3 +1,4 @@
+import type { readMiniMaxIndex } from "./sessionIndex.js";
 import { filterNativeAgentThreads, pageNativeAgentThreadMessages, type AgentNativeOperation } from "@rabiroute/host-api/agentAdapters/managerNativeOperations";
 import { EndpointDeliveryNotSentError } from "@rabiroute/host-api/agentRequests/deliveryFailure";
 import type { NativeOwnerDelivery } from "@rabiroute/host-api/agentRequests/nativeOwnerDelivery";
@@ -8,7 +9,7 @@ type Invocation = Parameters<AgentNativeOperation>[1];
 type Send = { threadId: string; prompt: string; cwd?: string; imagePaths?: string[] };
 
 export function createMcodeSessionOperations(
-  lifetime: AbortSignal, readOnly: () => boolean, findLaunch = findMcode
+  lifetime: AbortSignal, readOnly: () => boolean, findLaunch = findMcode, readIndex?: typeof readMiniMaxIndex
 ): Record<string, AgentNativeOperation> {
   const signal = (request?: AbortSignal) => request ? AbortSignal.any([lifetime, request]) : lifetime;
   function executable(): Launch {
@@ -51,7 +52,12 @@ export function createMcodeSessionOperations(
     return new EndpointDeliveryNotSentError(error);
   }
   return {
-    "threads.list": async (input, invocation) => filterNativeAgentThreads(await catalog(executable(), invocation), input),
+    "threads.list": async (input, invocation) => {
+      invocation?.assertCurrent?.();
+      signal(invocation?.signal).throwIfAborted();
+      const rows = readIndex?.() ?? await catalog(executable(), invocation);
+      return filterNativeAgentThreads(rows, input);
+    },
     "threads.read": ({ threadId }, invocation) => read(executable(), threadId, invocation),
     async "threads.history"({ sessionId, cursor, limit }, invocation) {
       const launch = executable();

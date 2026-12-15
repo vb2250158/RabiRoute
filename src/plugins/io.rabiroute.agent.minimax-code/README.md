@@ -4,13 +4,13 @@
 
 在端列表点「安装 Skill」或「更新 Skill」，把 Rabi 技能同步到 `~/.minimax/skills`。若已设置 `MINIMAX_DATA_DIR` 或 `MAVIS_DATA_DIR`，使用该目录下的 `skills`。
 
-「Agent 端列表」识别桌面版和命令行版。桌面版单独安装时也会显示。会话读取与续接需要可运行的 `mcode`。
+「Agent 端列表」识别桌面版和命令行版。会话列表优先只读本机 MiniMax v2 索引，只显示当前数据目录中可见、未归档的主对话。索引变化会通知 Rabi 更新运行状态。没有兼容索引时，后台改用 `mcode acp` 列表。读取历史和续接仍需可运行的 `mcode`。
 
 在「角色配置 → 消息连接器 → 添加 Agent」选择「本机 → MiniMax Code」，选中即添加。要让它处理角色消息，在「基础资料」选为主控 Agent。首次绑定时选择在 `mcode` 中已有的会话及其工作目录并保存。也可输入完整会话 ID。安装与登录流程见[官方文档](https://github.com/MiniMax-AI/minimax-code/blob/main/docs/installation.md)。
 
 | 操作 | 所有者与验证方式 |
 | --- | --- |
-| 会话发现 | 官方 `mcode acp`，通过 `session/list` 读取原生记录。 |
+| 会话发现 | 本机 v2 会话索引，或官方 `mcode acp` 的 `session/list`。 |
 | 续接投递 | RabiRoute 将消息通过标准输入交给 `mcode exec`，传递保存的完整会话 ID。以原生结果的会话 ID 和轮次 ID 核验结果。 |
 | 模型、认证与权限 | 使用官方 CLI 的活动配置和无交互 `smart` 权限。通过官方客户端切换配置或完成登录。 |
 | 安装与状态 | 配置卡片提供官方安装入口。npm 版 `mcode` 使用系统 Node.js，版本要求以官方安装说明为准。CLI 可独立于 RabiRoute 启动。 |

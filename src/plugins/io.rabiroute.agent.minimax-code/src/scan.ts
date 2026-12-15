@@ -1,3 +1,4 @@
+import { readMiniMaxIndex } from "./sessionIndex.js";
 import type { AgentManagerApiContext, AgentScanResult } from "@rabiroute/host-api/agentAdapters/managerTypes";
 import { agentType, findMcode, findMiniMaxDesktop, installUrl, label, listMcodeSessions } from "./mcode.js";
 
@@ -13,9 +14,14 @@ export async function scanMiniMaxCode(ctx: Pick<AgentManagerApiContext, "scanSig
     auth: { required: true, loginUrl: installUrl },
     projects: [], sessions: [], warnings: []
   };
+  const index = readMiniMaxIndex();
+  if (index) {
+    agent.sessions = index.map(({ id, title, cwd, updatedAt, status }) =>
+      ({ id, name: title, projectPath: cwd, updatedAt, status }));
+  }
   if (!launch) {
     agent.warnings = [desktop ? "已安装 MiniMax Code 桌面版。读取和续接会话还需要安装 mcode 命令行工具。" : "未找到可运行的 MiniMax Code CLI。请按官方文档安装 mcode 和兼容的 Node.js，再刷新 Agent。"];
-  } else {
+  } else if (!index) {
     try {
       const discovery = await listMcodeSessions(launch, ctx.scanSignal);
       agent.sessions = discovery.sessions.map(session => ({
