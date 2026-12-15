@@ -70,7 +70,13 @@ def check(p, x, y, color, phase=1.):
     p.restore()
 
 
-def status(p, x, y, state, accent, muted, now, progress=1.):
+def remaining_fraction(row, retention, now):
+    if not retention or row.completed_at is None or row.state != "done":
+        return None
+    return max(0., min(1., 1. - (now - row.completed_at) / retention))
+
+
+def status(p, x, y, state, accent, muted, now, progress=1., remaining=None):
     p.save()
     p.translate(x, y)
     p.setBrush(Qt.NoBrush)
@@ -90,6 +96,10 @@ def status(p, x, y, state, accent, muted, now, progress=1.):
         p.drawArc(QRectF(-9, -9, 18, 18), 90 * 16, -int((.45 + .55 * min(1., progress * 4)) * 5760))
         p.setPen(Qt.NoPen)
         p.drawEllipse(QRectF(-9, -9, 18, 18))
+        if remaining:
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(accent, 1.6, Qt.SolidLine, Qt.FlatCap))
+            p.drawArc(QRectF(-11.5, -11.5, 23, 23), 90 * 16, -round(5760 * remaining))
         check(p, 0, 0, accent, min(1., max(0., (progress - .12) * 2.5)))
     else:
         p.setPen(stroke(muted))
@@ -141,6 +151,7 @@ class AgentOverlay(QWidget):
         self.flight = None
         self.drag = None
         self.dragged = False
+        self.resize_origin = None
         self.hover = QPoint(-1, -1)
         self.scroll = 0
         self.flash = set()
@@ -171,6 +182,7 @@ class AgentOverlay(QWidget):
                     self.retention_stamp = stamp
                     self.retention = value
                     self.expire_done()
+                    self.update()
         except (OSError, ValueError):
             pass  # Keep the current preference while a replacement is in progress.
         self.tick()
@@ -217,6 +229,7 @@ class AgentOverlay(QWidget):
         if self.stopped:
             return
         if self.disabled_path.exists():
+            self.drag = self.resize_origin = None
             self.hide()
             self.clock.stop()
             self.expanded = False
@@ -264,27 +277,48 @@ class AgentOverlay(QWidget):
                      if self.activity.coverage and self.activity.coverage.affected
                      else "设备目录同步中" if self.activity.partial else "当前列表已同步")
         self.setAccessibleName(f"Agent 动态，{self.running} 运行中，{self.done} 已完成，{self.note}")
+        if self.resize_origin is None:
+            self.layout_window()
+        else:
+            self.scroll = min(self.scroll, max(0, len(rows) - self.visible_rows))
+        self.update_clock()
+        self.update()
+
+    def layout_window(self):
         pos = self.activity.position
         screen = (QApplication.screenAt(QPoint(*pos)) if pos else None) or QApplication.primaryScreen()
         area = screen.availableGeometry()
-        width = 350 if self.expanded else 142
-        self.visible_rows = min(8, max(1, (area.height() - 110) // 54))
-        height = 90 + 54 * max(1, min(len(rows), self.visible_rows)) if self.expanded else 50
-        self.scroll = min(self.scroll, max(0, len(rows) - self.visible_rows))
+        width = min(area.width(), max(300, self.activity.width)) if self.expanded else 142
+        self.visible_rows = min(self.activity.row_limit, max(1, (area.height() - 90) // 54))
+        height = 90 + 54 * max(1, min(len(self.layout_rows), self.visible_rows)) if self.expanded else 50
+        self.scroll = min(self.scroll, max(0, len(self.layout_rows) - self.visible_rows))
         if not pos:
             pos = [area.right() - 22, area.top() + 72]
         if not self.drag:
             self.setGeometry(max(area.left(), min(area.right() - width + 1, pos[0] - width + 1)),
                              max(area.top(), min(area.bottom() - height + 1, pos[1])), width, height)
+        self.layout_controls()
+
+    def layout_controls(self):
+        width = self.width()
+        self.grip = QRect(width - 32, self.height() - 34, 32, 34) if self.expanded else QRect()
         self.erase = QRect(width - 84, 10, 34, 34)
         self.toggle = QRect(width - 48, 10, 36, 34)
-        if self.flash or self.erasing or self.closing or time.monotonic() - self.opened < .5:
-            self.motion()
+
+    def update_clock(self):
+        now = time.monotonic()
+        if self.flash or self.erasing or self.closing or now-self.opened < .5 or now-self.focus_time < .18:
+            interval = 16
         elif self.running and not self.activity.error:
-            self.clock.start(48)
+            interval = 48
+        elif self.expanded and self.done and self.retention:
+            # About two samples per pixel of arc, even for short retention times.
+            interval = min(1000, max(48, self.retention * 7))
         else:
             self.clock.stop()
-        self.update()
+            return
+        if not self.clock.isActive() or self.clock.interval() != interval:
+            self.clock.start(interval)
 
     def motion(self):
         self.clock.start(16)
@@ -315,6 +349,9 @@ class AgentOverlay(QWidget):
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
+            if self.grip.contains(event.position().toPoint()) and not self.closing:
+                self.resize_origin = self.geometry()
+                QToolTip.hideText()
             self.drag = (event.globalPosition().toPoint(), self.pos())
             self.dragged = False
             self.update()
@@ -335,13 +372,34 @@ class AgentOverlay(QWidget):
             info.append("全部来源中，" + "，".join(gaps))
         return "\n".join(info)
 
+    def resize_from_corner(self, delta):
+        origin = self.resize_origin
+        area = self.screen().availableGeometry()
+        width = min(area.right() - origin.left() + 1, max(300, origin.width() + delta.x()))
+        capacity = max(1, (area.bottom() - origin.top() + 1 - 90) // 54)
+        rows = min(capacity, max(1, round((origin.height() + delta.y() - 90) / 54)))
+        self.visible_rows = rows
+        self.scroll = min(self.scroll, max(0, len(self.layout_rows) - rows))
+        self.resize(width, 90 + rows * 54)
+        self.layout_controls()
+        self.update()
+
     def mouseMoveEvent(self, event):
-        self.set_hover(event.position().toPoint())
         if self.drag:
             delta = event.globalPosition().toPoint() - self.drag[0]
             if self.dragged or delta.manhattanLength() >= QApplication.startDragDistance():
                 self.dragged = True
-                self.move(self.drag[1] + delta)
+                if self.resize_origin is not None:
+                    self.resize_from_corner(delta)
+                else:
+                    self.move(self.drag[1] + delta)
+            return
+        self.set_hover(event.position().toPoint())
+        if self.grip.contains(self.hover):
+            self.setCursor(Qt.SizeFDiagCursor)
+            QToolTip.hideText()
+            self.setToolTip("拖动调整宽度和最多显示的行数")
+            self.update()
             return
         key = (self.hover.y() - 53) // 54 + self.scroll
         if not self.expanded:
@@ -353,7 +411,7 @@ class AgentOverlay(QWidget):
             tip = status_tip(row, self.activity)
             if self.hover.x() < self.width() - 62:
                 tip = f"{row.device} · {row.label}\n{row.title}\n" + tip
-        elif self.hover.y() < 53 and 142 <= self.hover.x() < 225:
+        elif self.hover.y() < 53 and self.width()-208 <= self.hover.x() < self.width()-96:
             tip = f"运行中 {self.running} · 已完成 {self.done}"
         else:
             tip = "点击收起，拖动换位置" if self.hover.y() < 53 else self.sync_tip()
@@ -376,6 +434,20 @@ class AgentOverlay(QWidget):
             return
         point = event.position().toPoint()
         self.drag = None
+        if self.resize_origin is not None:
+            origin = self.resize_origin
+            self.resize_origin = None
+            if self.dragged:
+                if self.height() != origin.height():
+                    self.activity.row_limit = self.visible_rows
+                self.activity.width = self.width()
+                self.activity.position = [self.geometry().right(), self.y()]
+                self.activity.save()
+            self.arrange()
+            self.set_hover(point)
+            if not self.grip.contains(point):
+                self.unsetCursor()
+            return
         if self.dragged:
             screen = QApplication.screenAt(event.globalPosition().toPoint()) or self.screen()
             area = screen.availableGeometry()
@@ -445,12 +517,7 @@ class AgentOverlay(QWidget):
         phase = min(1., (now - self.started) / 1.05) if self.flash else 1.
         if phase >= 1 and self.flash:
             self.flash.clear()
-        moving = self.flash or self.erasing or self.closing or now-self.opened < .5 or now-self.focus_time < .18
-        if not moving:
-            if not self.running or self.activity.error:
-                self.clock.stop()
-            elif self.clock.interval() != 48:
-                self.clock.start(48)
+        self.update_clock()
         pal = self.palette()
         fg = pal.text().color()
         accent, link = pal.highlight().color(), pal.link().color()
@@ -467,7 +534,7 @@ class AgentOverlay(QWidget):
         p.setOpacity(min(1., opening * 2) * (1-closing))
         if self.expanded:
             p.setPen(stroke(tint(fg, .18), 1))
-            p.drawLine(254, cy-7, 254, cy+7)
+            p.drawLine(width-96, cy-7, width-96, cy+7)
         p.save()
         p.translate(slide, 0)
         if phase < 1:
@@ -483,9 +550,10 @@ class AgentOverlay(QWidget):
         x = 40
         if self.expanded:
             p.setOpacity(min(1., max(0., (opening-.35)*2)) * (1-closing))
-            text(p, QRect(x+4, 9, 90, 36), "Agent 动态", fg, 15, True)
-            status(p, 157, cy, "running", accent, muted, now if self.running else 0)
-            x = 170
+            title = "Agent 动态" if width >= 334 else "动态"
+            text(p, QRect(x+4, 9, width-254, 36), title, fg, 15, True)
+            status(p, width-193, cy, "running", accent, muted, now if self.running else 0)
+            x = width-180
         text(p, QRect(x, cy - 14, 33, 28), str(self.running), fg, 15, True, True)
         check(p, x+41, cy, link if self.done else muted)
         text(p, QRect(x+47, cy-14, 29, 28), str(self.done), link if self.done else muted, 13, True, True)
@@ -505,7 +573,7 @@ class AgentOverlay(QWidget):
         self.paint_eraser(p, fg, accent)
         p.restore()
         for i, row in enumerate(self.layout_rows[self.scroll:self.scroll + self.visible_rows]):
-            enter = max(0., min(1., (now-self.opened-i*.026)/.27))
+            enter = max(0., min(1., (now-self.opened-min(i, 8)*.026)/.27))
             reveal = (1 - (1-enter)**3) * (1-closing**2)
             erase = min(1., (now-self.erasing)/.2) if self.erasing and row.key in self.removing else 0.
             p.save()
@@ -523,11 +591,20 @@ class AgentOverlay(QWidget):
             p.drawLine(width-4, round(53+self.scroll*unit), width-4,
                        round(53+(self.scroll+self.visible_rows)*unit))
         if self.activity.partial or self.activity.save_error:
-            self.pad(p, QRectF(7, height-34, 149, 26))
-            text(p, QRect(10, height-34, 143, 26), self.note, muted, 12, False, True)
+            self.pad(p, QRectF(7, height-34, min(149, width-163), 26))
+            text(p, QRect(10, height-34, min(143, width-169), 26), self.note, muted, 12, False, True)
         count = len({r.device for r in self.layout_rows})
-        self.pad(p, QRectF(width-134, height-34, 127, 26))
-        text(p, QRect(width-132, height-34, 123, 26), f"{count} 台设备 · {len(self.layout_rows)} 项", muted, 12, False, True)
+        label = f"{count} 台设备 · {len(self.layout_rows)} 项"
+        if self.resize_origin is not None and self.height() != self.resize_origin.height():
+            label = f"最多显示 {self.visible_rows} 行"
+        active = self.grip.contains(self.hover) or self.resize_origin is not None
+        self.pad(p, QRectF(width-150, height-34, 143, 26), 13, active)
+        text(p, QRect(width-147, height-34, 115, 26), label, muted, 12, False, True)
+        # Windows passes clicks through transparent parts of a layered window.
+        p.fillRect(self.grip, tint(fg, 1 / 255))
+        p.setPen(stroke(link if active else tint(fg, .55), 1.6))
+        for length in (5, 10):
+            p.drawLine(width-17-length, height-16, width-17, height-16-length)
 
     def paint_eraser(self, p, fg, accent):
         p.save()
@@ -550,7 +627,7 @@ class AgentOverlay(QWidget):
         self.pad(p, QRectF(box).adjusted(-3*focus, 0, 3*focus, 0), focus=focus)
         fresh = row.key in self.flash
         if fresh:
-            x = 30 + 340 * (1 - (1-phase)**2)
+            x = 30 + (self.width()-10) * (1 - (1-phase)**2)
             glow = QLinearGradient(x-90, 0, x+20, 0)
             for stop, alpha in [(0, 0), (.78, .95), (1, 0)]:
                 glow.setColorAt(stop, tint(accent, alpha * (1-phase**3)))
@@ -572,8 +649,8 @@ class AgentOverlay(QWidget):
             p.drawPixmap(round(35 - size.width()/2), round(y+25 - size.height()/2), mark)
         explain = box.contains(self.hover) and self.hover.x() >= self.width()-62
         if explain:
-            text(p, QRect(239, y+12, 59, 26), STATUS[row.state][0], link, 12, True, True)
-        available = 171 if explain else 231
+            text(p, QRect(self.width()-111, y+12, 59, 26), STATUS[row.state][0], link, 12, True, True)
+        available = self.width() - (179 if explain else 119)
         text(p, QRect(64, y+4, available, 23), row.title, muted if row.state == "done" and not fresh else fg, 14, True)
         p.setBrush(Qt.NoBrush)
         p.setPen(stroke(muted, 1))
@@ -581,4 +658,5 @@ class AgentOverlay(QWidget):
         p.drawLine(67, y+40, 72, y+40)
         text(p, QRect(81, y+26, available-17, 19), f"{row.device}  ·  {row.label}", muted, 12)
         status(p, self.width()-33, y+26, row.state, accent if row.state == "running" else link,
-               muted, 0 if self.activity.error else now, phase if fresh else 1.)
+               muted, 0 if self.activity.error else now, phase if fresh else 1.,
+               remaining_fraction(row, self.retention, time.time()))

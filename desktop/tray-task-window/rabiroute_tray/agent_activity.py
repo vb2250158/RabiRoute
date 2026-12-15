@@ -130,6 +130,8 @@ class Activity:
         self.file = file
         self.rows = {}
         self.position = None
+        self.width = 350
+        self.row_limit = 8
         self.last_read = 0.
         self.coverage = None
         self.partial = True
@@ -141,6 +143,10 @@ class Activity:
                 pos = saved.get("position")
                 if isinstance(pos, list) and len(pos) == 2 and all(type(v) is int for v in pos):
                     self.position = pos
+                for name in ("width", "row_limit"):
+                    value = saved.get(name)
+                    if type(value) is int and value > 0:
+                        setattr(self, name, value)
                 # Older records have no completion time. Give them one full interval
                 # from upgrade and persist it once so restarting cannot extend it.
                 migrated = False
@@ -204,8 +210,9 @@ class Activity:
         try:
             self.file.parent.mkdir(parents=True, exist_ok=True)
             temp = self.file.with_suffix(".tmp")
-            temp.write_text(json.dumps(dict(position=self.position, rows=[asdict(r) for r in self.rows.values()]),
-                                       ensure_ascii=False), encoding="utf-8")
+            data = dict(position=self.position, width=self.width, row_limit=self.row_limit,
+                        rows=[asdict(r) for r in self.rows.values()])
+            temp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
             temp.replace(self.file)
             self.save_error = False
         except OSError:

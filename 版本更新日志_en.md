@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.238 - 2026-12-14
 
+- Drag the bottom-right corner of the expanded Agent overlay to set its width and maximum row count. The overlay remembers both settings. A ring around each check shows how much time remains before the row disappears.
+
 - The Agent overlay now flags sync issues only while the directory is loading or displayed tasks are affected. Hover over the device count to see how many sources are offline, unavailable or reporting incomplete activity.
 
 - Fixed stale running counts in the Agent overlay after a cache update. The overlay now retires obsolete rows when a source reports a complete activity list and preserves the last state during an outage or partial sync.

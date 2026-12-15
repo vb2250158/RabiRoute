@@ -13,7 +13,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from rabiroute_tray.agent_activity import Activity, Session, snapshot
-from rabiroute_tray.agent_overlay import AgentOverlay
+from rabiroute_tray.agent_overlay import AgentOverlay, remaining_fraction
 from rabiroute_tray.theme import apply_rabi_application_theme
 
 
@@ -217,6 +217,60 @@ class TestActivity(unittest.TestCase):
             self.assertEqual(len(Activity(view.activity.file).pending()), 2)
             self.assertFalse(view.expiry.isActive())
             view.stop()
+
+    def test_corner_resize_survives_refresh_collapse_and_restart(self):
+        app = QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as root, patch("rabiroute_tray.agent_overlay.start_qt_task"):
+            view = AgentOverlay(Path(root), None)
+            self.addCleanup(view.stop)
+            view.activity.position = [400, 20]
+            view.expanded = True
+            view.received(None, (sample(), False))
+            anchor = view.pos()
+            grip = view.grip.center()
+            QTest.mouseMove(view, grip)
+            self.assertEqual(view.cursor().shape(), Qt.SizeFDiagCursor)
+            QTest.mousePress(view, Qt.LeftButton, pos=grip)
+            QTest.mouseMove(view, grip + QPoint(90, -108))
+            view.received(None, (sample(), False))
+            self.assertEqual((view.width(), view.height(), view.visible_rows), (440, 198, 2))
+            QTest.mouseRelease(view, Qt.LeftButton, pos=view.grip.center())
+            self.assertEqual(view.pos(), anchor)
+            saved = Activity(view.activity.file)
+            self.assertEqual((saved.width, saved.row_limit), (440, 2))
+            self.assertEqual(saved.position, [view.geometry().right(), view.y()])
+            view.finish_collapse()
+            self.assertEqual(view.width(), 142)
+            self.assertTrue(view.grip.isEmpty())
+            QTest.mouseClick(view, Qt.LeftButton, pos=QPoint(30, 24))
+            self.assertEqual((view.width(), view.height()), (440, 198))
+            QTest.mousePress(view, Qt.LeftButton, pos=view.grip.center())
+            QTest.mouseMove(view, QPoint(25, 20))
+            QTest.mouseRelease(view, Qt.LeftButton, pos=view.grip.center())
+            self.assertEqual((view.width(), view.height()), (300, 144))
+            self.assertTrue(view.expanded)
+            self.assertEqual(view.done, 1)
+
+    def test_countdown_tracks_completion_and_only_animates_when_visible(self):
+        app = QApplication.instance() or QApplication([])
+        row = replace(sample()["c", "3"], completed_at=100.)
+        self.assertEqual([remaining_fraction(row, 180, t) for t in (99, 190, 281)], [1., .5, 0.])
+        self.assertIsNone(remaining_fraction(row, 0, 110))
+        self.assertIsNone(remaining_fraction(replace(row, state="running"), 180, 110))
+        with tempfile.TemporaryDirectory() as root, patch("rabiroute_tray.agent_overlay.start_qt_task"):
+            view = AgentOverlay(Path(root), None)
+            self.addCleanup(view.stop)
+            view.received(None, ({row.key: row}, False))
+            self.assertFalse(view.clock.isActive())
+            view.expanded = True
+            view.arrange()
+            self.assertTrue(view.clock.isActive())
+            self.assertEqual(view.clock.interval(), 1000)
+            view.retention_path.write_text("0", encoding="utf-8")
+            view.read_preferences()
+            view.grab()
+            self.assertFalse(view.clock.isActive())
+            self.assertEqual(view.done, 1)
 
     def test_window(self):
         app = QApplication.instance() or QApplication([])
