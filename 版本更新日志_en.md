@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.238 - 2026-12-14
 
+- The Agent overlay now flags sync issues only while the directory is loading or displayed tasks are affected. Hover over the device count to see how many sources are offline, unavailable or reporting incomplete activity.
+
 - Fixed stale running counts in the Agent overlay after a cache update. The overlay now retires obsolete rows when a source reports a complete activity list and preserves the last state during an outage or partial sync.
 
 - Bilibili can finally sign in by QR through the unified social entry: `login` used to delegate to the uninstalled biliup interactive terminal and failed with 400 "needs a local interactive terminal" — not even a QR flow. The entry now drives Bilibili's own passport QR API (session state is still read from `login/status` and stopped with `login/cancel`), and after confirmation writes the session into the `bilibili-inventory/credential.json` that duplicate check and submission read, keeping a same-account `buvid3`. `io.rabiroute.manager.social-media` 0.1.24

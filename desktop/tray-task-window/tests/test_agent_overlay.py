@@ -1,6 +1,7 @@
 import json
 import os
 import tempfile
+import time
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -14,6 +15,13 @@ from PySide6.QtWidgets import QApplication
 from rabiroute_tray.agent_activity import Activity, Session, snapshot
 from rabiroute_tray.agent_overlay import AgentOverlay
 from rabiroute_tray.theme import apply_rabi_application_theme
+
+
+def wait_for(predicate, timeout_ms):
+    deadline = time.monotonic() + timeout_ms / 1000
+    while not predicate() and time.monotonic() < deadline:
+        QTest.qWait(15)
+    return predicate()
 
 
 def sample():
@@ -91,6 +99,43 @@ class TestActivity(unittest.TestCase):
             self.assertEqual(view.flash, {("a", "2")})
             view.stop()
 
+    def test_sync_warning_tracks_visible_tasks_and_clears_on_recovery(self):
+        app = QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as root, patch("rabiroute_tray.agent_overlay.start_qt_task"):
+            view = AgentOverlay(Path(root), None)
+            self.addCleanup(view.stop)
+            source = dict(sourceId="a", state="ready", activityComplete=True, label="Codex")
+            page = dict(ready=True, peerReady=True, nextOffset=None,
+                        sources=[source, dict(sourceId="b", state="offline"),
+                                 dict(sourceId="c", state="unavailable"),
+                                 dict(sourceId="d", state="ready", activityComplete=False, threadCount=42)],
+                        threads=[dict(id="1", sourceId="a", provider="codex", computer="工作站", state="running")])
+
+            def publish():
+                view.received(None, snapshot(lambda _: dict(data=page), view.activity.pending()))
+
+            publish()
+            self.assertFalse(view.activity.partial)
+            self.assertIn("1 个离线", view.sync_tip())
+            self.assertIn("1 个暂不可用", view.sync_tip())
+            self.assertIn("1 个运行状态不完整", view.sync_tip())
+            self.assertEqual(view.running, 1)
+            source["state"] = "offline"
+            publish()
+            self.assertTrue(view.activity.partial)
+            self.assertEqual(view.note, "1 项沿用上次状态")
+            self.assertIn("工作站 · Codex · 设备离线", view.sync_tip())
+            self.assertEqual(view.done, 0)
+            source["state"] = "ready"
+            publish()
+            self.assertFalse(view.activity.partial)
+            self.assertNotIn("工作站", view.sync_tip())
+            page["peerReady"] = False
+            publish()
+            self.assertTrue(view.activity.partial)
+            self.assertEqual(view.note, "设备目录同步中")
+            view.stop()
+
     def test_reconnect_clear_restart(self):
         with tempfile.TemporaryDirectory() as root:
             f = Path(root) / "activity.json"
@@ -164,10 +209,10 @@ class TestActivity(unittest.TestCase):
             view.retention_path.write_text("1", encoding="utf-8")
             view.read_preferences()
             self.assertEqual(view.removing, {("c", "3")})
-            QTest.qWait(260)
+            self.assertTrue(wait_for(lambda: not view.erasing, 900))
             self.assertEqual(view.done, 1)
             self.assertIn(recent.key, view.activity.rows)
-            QTest.qWait(1050)
+            self.assertTrue(wait_for(lambda: recent.key not in view.activity.rows and not view.erasing, 2500))
             self.assertEqual((view.done, view.running), (0, 1))
             self.assertEqual(len(Activity(view.activity.file).pending()), 2)
             self.assertFalse(view.expiry.isActive())

@@ -260,7 +260,9 @@ class AgentOverlay(QWidget):
         self.done = sum(r.state == "done" for r in rows)
         self.layout_rows = sorted(rows, key=lambda r: (r.device, r.source))
         self.note = ("记录未保存" if self.activity.save_error else "同步中 · 上次记录" if self.activity.error
-                     else "部分来源未同步" if self.activity.partial else "全部来源已同步")
+                     else f"{self.activity.coverage.affected} 项沿用上次状态"
+                     if self.activity.coverage and self.activity.coverage.affected
+                     else "设备目录同步中" if self.activity.partial else "当前列表已同步")
         self.setAccessibleName(f"Agent 动态，{self.running} 运行中，{self.done} 已完成，{self.note}")
         pos = self.activity.position
         screen = (QApplication.screenAt(QPoint(*pos)) if pos else None) or QApplication.primaryScreen()
@@ -317,6 +319,22 @@ class AgentOverlay(QWidget):
             self.dragged = False
             self.update()
 
+    def sync_tip(self):
+        coverage = self.activity.coverage
+        if self.activity.error or coverage is None:
+            return self.note
+        info = [self.note]
+        if coverage.affected:
+            info.extend(dict.fromkeys(f"{r.device} · {r.label} · {r.reason}" for r in self.layout_rows if r.reason))
+        if coverage.loading and coverage.affected:
+            info.append("设备目录同步中")
+        gaps = [f"{n} 个{label}" for n, label in ((coverage.offline, "离线"),
+                                                (coverage.unavailable, "暂不可用"),
+                                                (coverage.incomplete, "运行状态不完整")) if n]
+        if gaps:
+            info.append("全部来源中，" + "，".join(gaps))
+        return "\n".join(info)
+
     def mouseMoveEvent(self, event):
         self.set_hover(event.position().toPoint())
         if self.drag:
@@ -338,9 +356,10 @@ class AgentOverlay(QWidget):
         elif self.hover.y() < 53 and 142 <= self.hover.x() < 225:
             tip = f"运行中 {self.running} · 已完成 {self.done}"
         else:
-            tip = "点击收起，拖动换位置" if self.hover.y() < 53 else self.note
+            tip = "点击收起，拖动换位置" if self.hover.y() < 53 else self.sync_tip()
         self.setToolTip("<qt>" + escape(tip).replace("\n", "<br>") + "</qt>")
-        if self.expanded and self.hover.x() >= self.width() - 62 and 53 <= self.hover.y() < self.height() - 37:
+        if self.expanded and (self.hover.y() >= self.height() - 37
+                              or self.hover.x() >= self.width() - 62 and self.hover.y() >= 53):
             QToolTip.showText(event.globalPosition().toPoint(), self.toolTip(), self)
         elif self.toolTip() != QToolTip.text():
             QToolTip.hideText()
@@ -497,7 +516,7 @@ class AgentOverlay(QWidget):
         p.setOpacity(min(1., max(0., (now-self.opened-.12)/.23)) * (1-closing))
         if not self.layout_rows:
             self.pad(p, QRectF(7, 54, width-14, 48))
-            text(p, QRect(12, 53, width-24, 54), "等待会话同步" if self.activity.partial else "暂无运行中的会话", muted, 13, False, True)
+            text(p, QRect(12, 53, width-24, 54), "等待会话同步" if self.activity.partial else "暂无已确认运行的会话", muted, 13, False, True)
         if len(self.layout_rows) > self.visible_rows:
             unit = self.visible_rows * 54 / len(self.layout_rows)
             p.setPen(stroke(tint(accent, .85), 2))

@@ -38,15 +38,30 @@ def _unreported(old, source, page, reason):
     return replace(old, reason=reason, checked=source.get("observedAt"))
 
 
+@dataclass(frozen=True)
+class Coverage:
+    loading: bool
+    affected: int
+    offline: int
+    unavailable: int
+    incomplete: int
+
+    def __bool__(self):
+        # The persistent warning is about visible tasks. Other adapters and
+        # offline peers remain discoverable in the device count tooltip.
+        return self.loading or self.affected > 0
+
+
 def snapshot(request, watched):
     """List only cached metadata. Never use /read, which can call the original device."""
     rows, sources = {}, {}
     pending = {row.key: row for row in watched}
-    offset, partial = 0, False
+    reasons = {"stale": "上次同步已过期", "offline": "设备离线", "unavailable": "来源暂时不可用"}
+    offset, loading = 0, False
     while True:
         # The directory ranks running turns first. Most updates need just the first page.
         page = request(f"/api/agent/thread-directory?limit=200&offset={offset}")["data"]
-        partial |= not (page["ready"] and page["peerReady"])
+        loading |= not (page["ready"] and page["peerReady"])
         sources.update((s["sourceId"], s) for s in page["sources"])
         for item in page["threads"]:
             key = item.get("sourceId"), item.get("id")
@@ -57,7 +72,7 @@ def snapshot(request, watched):
             if state == "running":
                 rows[key] = Session(*key, item.get("computer") or "未知设备", item["provider"],
                                     source.get("label") or item["provider"], item.get("title") or key[1],
-                                    reason="" if source.get("state") == "ready" else "来源未同步")
+                                    reason="" if source.get("state") == "ready" else reasons.get(source.get("state"), "来源未同步"))
             elif key in pending and source.get("state") == "ready":
                 old = pending[key]
                 if state in ("idle", "waiting"):
@@ -74,7 +89,6 @@ def snapshot(request, watched):
             raise ValueError("Invalid thread directory offset")
         offset = after
 
-    reasons = {"stale": "上次同步已过期", "offline": "设备离线", "unavailable": "来源暂时不可用"}
     for key, old in pending.items():
         source = sources.get(old.source, {})
         state = source.get("state")
@@ -101,10 +115,14 @@ def snapshot(request, watched):
             except (OSError, URLError, ValueError, KeyError, TypeError):
                 reason = "目录同步中"
         rows[key] = replace(old, reason=reason, checked=source.get("observedAt") if reason == "未收到会话状态" else None)
-    partial |= any(r.reason for r in rows.values() if r is not None)
-    partial |= any(s.get("state") in ("offline", "unavailable", "stale")
-                   or s.get("activityComplete") is False and s.get("threadCount") for s in sources.values())
-    return rows, partial
+    return rows, Coverage(
+        loading=loading,
+        affected=sum(1 for row in rows.values() if row is not None and row.reason and row.state != "done"),
+        offline=sum(s.get("state") == "offline" for s in sources.values()),
+        unavailable=sum(s.get("state") in ("unavailable", "stale") for s in sources.values()),
+        incomplete=sum(1 for s in sources.values() if s.get("state") == "ready"
+                       and s.get("activityComplete") is False and s.get("threadCount")),
+    )
 
 
 class Activity:
@@ -113,6 +131,7 @@ class Activity:
         self.rows = {}
         self.position = None
         self.last_read = 0.
+        self.coverage = None
         self.partial = True
         self.error = False
         self.save_error = False
@@ -151,7 +170,9 @@ class Activity:
             self.partial = True
             return set()
         self.last_read = time.time()
-        changes, self.partial = result
+        changes, coverage = result
+        self.coverage = coverage if isinstance(coverage, Coverage) else None
+        self.partial = bool(coverage)
         for key, row in changes.items():
             if row is None:
                 self.rows.pop(key, None)
