@@ -616,12 +616,16 @@ export class ComputerControlService {
       this.ownedSession(input.controlSessionId, context);
       this.renewDesktopVideo();
     }
+    // Only the WebGUI device list requests this bounded whole-desktop thumbnail.
+    // A normal screenshot, even one with the same width, still announces its viewer.
+    const cardPreview = context.sourceId?.startsWith("webgui:device-card:") === true
+      && input.action === "screen.capture" && input.maxWidth === 320 && Object.keys(input).length === 2;
     const readCapture = (omitImage = false) => this.native.request(action, {
       ...captureInput, captureSpec, maxWidth: input.maxWidth, action: undefined, desktopVideoMetadataOnly: omitImage,
       desktopJpeg,
       agentSampling, sampleControl: agentSampling ? this.session?.controlSessionId : undefined,
       instanceId: this.target(context), settings: this.settings(context, action),
-      observerLabel: this.source(context).label, observerOwner: this.gamepadOwner(context), inlineObservation: context.operationInput?.action === "input.perform"
+      observerLabel: this.source(context).label, observerOwner: this.gamepadOwner(context), inlineObservation: cardPreview || context.operationInput?.action === "input.perform"
     });
     if (desktopStream) {
       if (process.platform === "darwin") throw fault("COMPUTER_DESKTOP_STREAM_UNAVAILABLE", "Use JPEG frames for this Mac desktop.");

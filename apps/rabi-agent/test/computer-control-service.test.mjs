@@ -952,3 +952,23 @@ test("idle expires each Agent separately without starting user cooldown", async 
   assert.notEqual((await f.owner.execute(batch(), a)).controlSessionId, first.controlSessionId);
   await f.owner.stop();
 });
+
+test("only a bounded WebGUI device card capture uses inline observation", async () => {
+  const f = fixture();
+  const card = { action: "screen.capture", maxWidth: 320 };
+  const preview = { ...f.context, sourceId: "webgui:device-card:fixture" };
+  try {
+    for (const [input, context, inline] of [
+      [card, preview, true],
+      [card, f.context, false],
+      [card, { ...f.context, sourceId: "webgui:desktop" }, false],
+      [{ ...card, maxWidth: 640 }, preview, false],
+      [{ ...card, scope: "virtual" }, preview, false],
+    ]) {
+      await f.owner.capture(input, context);
+      assert.equal(f.native.calls.at(-1).body.inlineObservation, inline);
+    }
+    f.settings.features.observation = false;
+    await assert.rejects(f.owner.capture(card, { ...f.context, sourceId: "webgui:device-card:fixture", getSettings: () => f.settings }));
+  } finally { await f.owner.stop(); }
+});
