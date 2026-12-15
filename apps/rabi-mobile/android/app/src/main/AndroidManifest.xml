@@ -52,6 +52,7 @@
 
     <queries>
         <package android:name="com.rokid.sprite.aiapp" />
+        <package android:name="com.rokid.sprite.global.aiapp" />
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>

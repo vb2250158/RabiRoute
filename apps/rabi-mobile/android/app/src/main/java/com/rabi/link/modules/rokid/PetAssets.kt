@@ -1,0 +1,179 @@
+package com.rabi.link.modules.rokid
+
+import android.content.Context
+import android.graphics.*
+import android.net.Uri
+import android.os.SystemClock
+import com.rabi.link.*
+import com.rabi.link.protocol.GlassPet
+import com.rabi.link.recording.TargetWorkerIdentity
+import com.rabi.link.transport.RabiManagerHttpTransport
+import com.rabiroute.sdk.RabiLinkPc
+import com.rabiroute.sdk.RabiRouteSdk
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.concurrent.*
+
+/** Serial, demand-driven reads through the same authenticated Manager channel as PC history.
+ * Never accept URLs, role names or worker IDs from the WebView. */
+internal object PetAssets {
+    private val io=ThreadPoolExecutor(1,1,20,TimeUnit.SECONDS,ArrayBlockingQueue(5),
+        ThreadFactory { job -> Thread(job,"glass-pet-assets").apply { priority=Thread.MIN_PRIORITY } })
+        .apply { allowCoreThreadTimeOut(true) }
+    fun submit(block:()->Unit):Boolean = try { io.execute(block);true } catch (_:RejectedExecutionException) { false }
+    // A slow target must not hold up changing computers. Never run two frame streams.
+    private val chooser=ThreadPoolExecutor(1,2,15,TimeUnit.SECONDS,SynchronousQueue(),
+        ThreadFactory { job -> Thread(job,"pet-directory").apply { priority=Thread.MIN_PRIORITY } })
+        .apply { allowCoreThreadTimeOut(true) }
+    fun browse(block:()->Unit):Boolean = try { chooser.execute(block);true } catch (_:RejectedExecutionException) { false }
+    data class Role(val key:String,val id:String,val title:String,val pc:RabiLinkPc,val binding:JSONObject)
+    data class Clip(val bytes:ByteArray,val key:String=GlassPet.hash(bytes),val ms:Int=500)
+    data class Info(val role:Role,val lines:List<String>,val seconds:Int,val animated:Boolean)
+    private fun digest(value:String)=GlassPet.hash(value.toByteArray())
+    private var budgetStart=0L
+    private var received=0L
+    private const val WINDOW=300000L
+    private const val BUDGET=16*1024*1024
+    @Synchronized private fun reserve(limit:Int) {
+        val now=SystemClock.elapsedRealtime()
+        if(budgetStart==0L || now-budgetStart>=WINDOW){budgetStart=now;received=0}
+        check(received+limit<=BUDGET)
+        received+=limit
+    }
+    @Synchronized private fun account(delta:Int){received=(received+delta).coerceAtLeast(0)}
+    private var lastFrame=0L
+    private data class Catalog(val key:String,val states:JSONObject,val at:Long)
+    private var catalog:Catalog?=null
+
+    class Reader(private val context:Context,private val active:()->Boolean):AutoCloseable {
+        private val config=RabiLinkRelaySettings.load(context)
+        private val transport=RabiManagerHttpTransport(context)
+        private val cache=GlassPet.Cache(File(context.cacheDir,"glass-pet-v1"),64)
+        private val account=AiuiGlassesClient.accountScope(config)
+        private fun checkActive() {
+            check(active() && config.configured && config==RabiLinkRelaySettings.load(context))
+        }
+        private fun get(pc:RabiLinkPc,path:String,frame:Boolean=false):ByteArray {
+            checkActive()
+            val now=SystemClock.elapsedRealtime()
+            val limit=if(frame) 1024*1024 else 2*1024*1024
+            if(frame){
+                val pause=lastFrame+500-now
+                if(pause>0)Thread.sleep(pause)
+                checkActive()
+                lastFrame=SystemClock.elapsedRealtime()
+            }
+            reserve(limit)
+            val reply=try {
+                transport.request(config.baseUrl,config.token,pc,"GET",path,
+                    mapOf("accept" to if(frame)"image/*" else "application/json"),ByteArray(0))
+            }catch(e:Exception){
+                PetAssets.account(-limit)
+                throw e
+            }
+            PetAssets.account(reply.body.size-limit)
+            checkActive()
+            check(reply.statusCode==200 && reply.body.size in 1..limit)
+            return reply.body
+        }
+        private fun json(pc:RabiLinkPc,path:String):JSONObject {
+            val result=JSONObject(String(get(pc,path),Charsets.UTF_8))
+            check(result.optInt("code")==0 && result.optBoolean("ok",true))
+            return result.optJSONObject("data")?:result
+        }
+        fun computerKey(pc:RabiLinkPc)=digest(listOf(account,pc.id,pc.guid).joinToString("\u0000"))
+        fun computers():Map<String,RabiLinkPc> {
+            checkActive()
+            val state=RabiRouteSdk().getMobileState(config.baseUrl,config.token)
+            val selected=TargetWorkerIdentity.load(context,config.baseUrl,config.token).ifBlank { state.selectedTargetDeviceId }
+            checkActive()
+            return state.workers.filter { it.online }.sortedByDescending { it.id==selected }.take(100).associateBy(::computerKey)
+        }
+        fun roles(pc:RabiLinkPc):List<Role> {
+            val bindings=json(pc,"/api/desktop/settings").optJSONObject("pets")?:return emptyList()
+            val roles=json(pc,"/api/personas").getJSONArray("personas")
+            return (0 until roles.length()).mapNotNull {
+                val p=roles.getJSONObject(it)
+                val id=p.optString("personaId")
+                val binding=bindings.optJSONObject(id)?:return@mapNotNull null
+                if(id.isBlank() || !binding.optBoolean("enabled") || binding.optString("packId").isBlank())return@mapNotNull null
+                val key=digest(listOf(account,pc.id,pc.guid,id).joinToString("\u0000"))
+                Role(key,id,p.optString("name").ifBlank { id }.take(80),pc,binding)
+            }.take(100)
+        }
+        fun info(role:Role,brief:Boolean):Info {
+            val b=role.binding
+            val lines=if(brief || !b.optBoolean("bubbleEnabled",true))emptyList() else runCatching {
+                val list=json(role.pc,root(role)+"/dialogue").getJSONObject("dialogue").getJSONArray("idle")
+                (0 until minOf(128,list.length())).map { list.optString(it).trim().lineSequence().first().take(56) }
+                    .filter { it.isNotBlank() }.distinct()
+            }.getOrDefault(emptyList())
+            val seconds=b.optJSONObject("bubbleStyle")?.optInt("displaySeconds",12)?:12
+            return Info(role,lines,seconds.coerceIn(2,30),b.optBoolean("workAnimationsEnabled",true))
+        }
+        private fun root(role:Role)="/api/desktop-pet/roles/"+Uri.encode(role.id)
+        fun clip(role:Role,action:String,preview:Boolean=false,first:(Clip)->Unit={}):Clip {
+            checkActive()
+            val pack=role.binding.getString("packId")
+            val root=root(role)
+            val rev=if(pack=="library")json(role.pc,"$root/library").getString("revision") else pack
+            val key=digest("strip-v1:"+role.key+":"+pack+":"+rev)
+            val slot=digest("$key:$action")
+            val cover=digest("$slot:cover")
+            cache.get(if(preview)cover else slot)?.let { return Clip(it,ms=if(action=="idle")500 else 250) }
+            val now=SystemClock.elapsedRealtime()
+            val states=catalog?.takeIf { it.key==key && now-it.at<WINDOW }?.states?:run {
+                val packs=json(role.pc,"$root/packs?scope=runtime").getJSONArray("packs")
+                val match=(0 until packs.length()).map { packs.getJSONObject(it) }.first { it.optString("id")==pack }
+                match.getJSONObject("states").also { catalog=Catalog(key,it,now) }
+            }
+            val state=states.optJSONObject(action)?:error("动作不可用")
+            val urls=state.getJSONArray("assets")
+            val samples=GlassPet.sample(urls.length())
+            val prefix=if(pack=="library") "$root/library/assets/" else "$root/packs/"+Uri.encode(pack)+"/assets/"
+            val strip=Bitmap.createBitmap(samples.size*48,48,Bitmap.Config.ARGB_8888)
+            val paint=Paint(Paint.FILTER_BITMAP_FLAG)
+            try {
+                val canvas=Canvas(strip)
+                for((index,frame) in samples.withIndex()){
+                    checkActive()
+                    val path=urls.getString(frame)
+                    require(path.startsWith(prefix) && path.length<2048 && path.substring(prefix.length).split('/').all {
+                        val name=Uri.decode(it)
+                        name.isNotBlank() && name!=".." && name!="." && name.none { c->c in "/\\?#%" || c.code<32 }
+                    })
+                    val hit=if(index==0)cache.get(cover) else null
+                    val raw=hit?:get(role.pc,path,true)
+                    val bitmap=ImageDecoder.decodeBitmap(ImageDecoder.createSource(java.nio.ByteBuffer.wrap(raw))) { decoder,info,_->
+                        val w=info.size.width
+                        val h=info.size.height
+                        require(w in 1..4096 && h in 1..4096 && w*h<=8388608)
+                        decoder.allocator=ImageDecoder.ALLOCATOR_SOFTWARE
+                        decoder.setTargetSize(maxOf(1,48*w/maxOf(w,h)),maxOf(1,48*h/maxOf(w,h)))
+                    }
+                    try { canvas.drawBitmap(bitmap,index*48+(48-bitmap.width)/2f,(48-bitmap.height)/2f,paint) }
+                    finally { bitmap.recycle() }
+                    if(index==0){
+                        val bytes=hit?:run {
+                            val image=Bitmap.createBitmap(strip,0,0,48,48)
+                            try { png(image).also { cache.put(cover,it) } } finally { if(image!==strip)image.recycle() }
+                        }
+                        if(preview)return Clip(bytes)
+                        if(samples.size>1 && action=="idle")first(Clip(bytes))
+                    }
+                }
+                checkActive()
+                val bytes=png(strip)
+                cache.put(slot,bytes)
+                return Clip(bytes,ms=if(action=="idle")500 else 250)
+            } finally { strip.recycle() }
+        }
+        private fun png(b:Bitmap):ByteArray=ByteArrayOutputStream().use {
+            check(b.compress(Bitmap.CompressFormat.PNG,100,it) && it.size()<=GlassPet.MAX)
+            it.toByteArray()
+        }
+        override fun close() { transport.close() }
+    }
+}

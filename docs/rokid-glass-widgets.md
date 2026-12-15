@@ -4,6 +4,16 @@
 
 **看到“眼镜端安装未完成”，先打开手机乐奇 App → 首页 → 工具箱 → 眼镜应用管理，查 Rabi Glass 的实际版本。** 首页的应用服务列表可以向下滚动。安装回调只说明本次请求的结果。已装版本、启动结果和布局回执要分开核对。
 
+## 实时摆放
+
+预览框标出眼镜能显示的 480 × 640 区域。中间的标线只作参考，组件可以居中、重叠，也可以拖到框外。眼镜只显示框内部分。找不到组件时，在「已添加」选中它，点「移回屏内」。点垃圾桶可以移除，误操作可撤销。
+
+眼镜连接后，点预览右上角的「实时」，边拖边看眼镜里的位置。关闭「实时」后，眼镜恢复已保存的布局，手机保留当前草稿。满意后点右上角对勾保存。离线保存的布局会在下次连接时同步。
+
+自由坐标对应 RabiLink 0.3.139-dev (142) 和 Rabi Glass 0.3.4 (15)。先更新两端，旧版眼镜可能拒绝居中或越界的布局。「实时」默认关闭。手机检查当前会话的 `ready.preview`，每 125 毫秒最多发送一次组件标识、坐标、大小和摘要开关，每 2 秒刷新一次。拖动不会传输桌宠动画帧。眼镜丢弃旧序号，只在临时图层绘制。退出编辑器时停止预览。即使停止消息丢失，眼镜也会在最后一次更新 5 秒后恢复已保存的布局。
+
+2026-12-15 真机测试收到 `RabiWidgets: Live layout acknowledged`，在手机上将 Agent 动态拖至中央、移出左边界，再撤销两次。回执能确认眼镜进入预览，佩戴时的视觉对齐需另行确认。验证录音时，分开检查麦克风、分段进度和新文件。正常说话几秒再停顿，核对片段编号、时间和大小。安静时可能没有新文件。
+
 ## 先辨认应用
 
 | 位置 | 应用 ID | 用途 |
@@ -95,7 +105,7 @@ adb -s $phone shell run-as com.rabi.link sha256sum cache/rabi-glass-debug.apk
 | 编辑、拖拽、搜索、预览 | `app/src/main/assets/glass-widgets.html`，原生桥 `RokidGlassesActivity.kt`。上方预览，下方四列独立滚动，两页分别搜索。 |
 | 新增组件 | `shared/src/main/java/com/rabi/link/protocol/GlassWidgets.java` 定义键、尺寸、旧布局迁移和校验。同步编辑器、事件源、`WidgetView.java` 与测试。眼镜电量用 `battery`，手机电量用 `phoneBattery`。 |
 | 启动、保活和路由 | `app/src/main/java/com/rabi/link/modules/rokid/` 下的 `RokidCompanion.kt`、`GlassWidgetLink.kt`、`RokidCxrController.java`。录音由 `RabiConversationService.java` 协调，共用一个 CXR 会话，避免新控制器切断当前连接。 |
-| 眼镜渲染 | `glass-app/src/main/java/com/rabi/link/glass/` 下的 `GlassAudioClientActivity.java` 和 `WidgetView.java`。两端共用 480 × 640 逻辑坐标。素材保留彩色，预览优先采用眼镜回执的 `mono` 或 `color`。避免遮挡中心视野。 |
+| 眼镜渲染 | `glass-app/src/main/java/com/rabi/link/glass/` 下的 `GlassAudioClientActivity.java` 和 `WidgetView.java`。两端共用 480 × 640 逻辑坐标。素材保留彩色，预览优先采用眼镜回执的 `mono` 或 `color`。默认靠边，用户可自由移动。 |
 | 桌宠 | 手机 `PetAssets.kt`、`PetSession.kt`，共享 `GlassPet.java`，眼镜 `PetPlayer.java`。配置时先选电脑，再选已有虚拟形象的人格。 |
 
 桌宠通过后台任务准备资源，按哈希缓存。先发 `petOffer`，按 `petAck` 的偏移发送 `petChunk`，命中缓存后用 `petPlay`，缺失时处理 `petMiss`。每个动作最多 6 帧，每帧 48 × 48，动作包上限 32 KiB。每 200 ms 最多 1,152 字节，原始分片上限为 5,760 字节/秒。Base64、协议封装和其他消息另计。过期事件核对 `expires` 和 `ttl`，丢弃过期气泡。桌面提供待机台词，当前抽取时机独立。PNG 序列支持多帧，单文件 GIF/WebP 只取首帧。

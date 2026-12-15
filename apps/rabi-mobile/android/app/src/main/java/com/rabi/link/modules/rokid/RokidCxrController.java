@@ -218,6 +218,14 @@ public final class RokidCxrController {
         cxrLink.appStart(com.rabi.link.protocol.RabiGlassTextProtocol.ENTRY, glassAppCallback());
     }
 
+    boolean sendWidgets(String payload) {
+        Caps caps = new Caps();
+        caps.write("protocol");
+        caps.write(com.rabi.link.protocol.GlassWidgets.PREFIX + payload);
+        Integer result = cxrLink.sendCustomCmd(com.rabi.link.protocol.GlassWidgets.CHANNEL, caps);
+        return result != null && result == 0;
+    }
+
     boolean sendTextCommand(String payload) {
         Caps caps = new Caps(); caps.write("protocol"); caps.write(payload);
         Integer result = cxrLink.sendCustomCmd(com.rabi.link.protocol.RabiGlassTextProtocol.CHANNEL, caps);
@@ -372,7 +380,7 @@ public final class RokidCxrController {
         cxrLink.setCXRCustomCmdCbk(new ICustomCmdCbk() {
             @Override
             public void onCustomCmdResult(String key, byte[] payload) {
-                if (!NATIVE_VOICE_REPLY_KEY.equals(key) && !com.rabi.link.protocol.RabiGlassVideoProtocol.REPLY.equals(key)
+                if (!com.rabi.link.protocol.GlassWidgets.REPLY.equals(key) && !NATIVE_VOICE_REPLY_KEY.equals(key) && !com.rabi.link.protocol.RabiGlassVideoProtocol.REPLY.equals(key)
                         && !com.rabi.link.protocol.RabiGlassTextProtocol.REPLY.equals(key)) {
                     log("ignore custom cmd key=" + key + " bytes=" + (payload == null ? 0 : payload.length));
                     return;

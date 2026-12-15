@@ -4,6 +4,16 @@ English | [简体中文](rokid-glass-widgets.md) · [Rokid development guide](ro
 
 **If installation appears to have failed, check the version of Rabi Glass on the glasses first.** On the phone, open the Rokid app, scroll through the services on Home and select Toolbox → Glasses app management. The installation callback describes one request. Verify the installed version, launch and layout acknowledgement separately.
 
+## Live placement
+
+The 480 × 640 outline marks the visible area. Drag widgets anywhere, including the center, on top of one another or past the outline. The glasses show only what fits inside. To recover a hidden widget, select it in Added and tap Move into view. Tap the trash icon to remove it or Undo to reverse an edit.
+
+Tap Live in the upper right of the preview to see changes on connected glasses as you drag. Turn it off to return to your saved layout on the glasses while keeping edits on the phone. Tap the checkmark to save. Offline changes sync on the next connection.
+
+RabiLink 0.3.139-dev (142) and Rabi Glass 0.3.4 (15) support free coordinates. Update both before testing. Older glasses can reject a layout that crosses the center or the edges. Live starts off. The phone checks the current session’s `ready.preview` flag. It sends only the widget key, coordinates, size and summary flag, at most once per 125 ms, with a refresh every 2 seconds. Dragging never streams pet frames. The glasses discard stale sequence numbers and draw a temporary layer. Leaving the editor stops preview. If the stop packet is lost, the layer expires 5 seconds after the last update.
+
+On 2026-12-15, the phone received `RabiWidgets: Live layout acknowledged` during a live test. We dragged Agent activity to the center and across the left edge, then undid both moves. The acknowledgement confirms entry into preview. Check alignment through the lenses separately. For recording checks, distinguish microphone activity, splitter progress and a new file. Speak for a few seconds and pause, then verify the segment number, timestamp and size. Silence alone may produce no file.
+
 ## Identify the apps
 
 | Device and app | Application ID | Responsibility |
@@ -95,7 +105,7 @@ Paths are relative to the [Android project](../apps/rabi-mobile/android/). These
 | Editing, dragging, search and preview | `app/src/main/assets/glass-widgets.html` and native bridge `RokidGlassesActivity.kt`. Keep the preview above an independently scrolling four-column grid. Each tab has its own search. |
 | Adding a widget | `shared/src/main/java/com/rabi/link/protocol/GlassWidgets.java` defines keys, sizes, migration and validation. Update the editor, event source, `WidgetView.java` and tests. Use `battery` for glasses and `phoneBattery` for the phone. |
 | Startup, liveness and routing | `RokidCompanion.kt`, `GlassWidgetLink.kt` and `RokidCxrController.java` under `app/src/main/java/com/rabi/link/modules/rokid/`. Coordinate with `RabiConversationService.java` and share one CXR session to avoid disconnecting active capture. |
-| Rendering | `GlassAudioClientActivity.java` and `WidgetView.java` under `glass-app/src/main/java/com/rabi/link/glass/`. Both sides use 480 × 640 logical coordinates. Keep source colors, prefer the returned `mono` or `color` profile in preview and keep the center clear. |
+| Rendering | `GlassAudioClientActivity.java` and `WidgetView.java` under `glass-app/src/main/java/com/rabi/link/glass/`. Both sides use 480 × 640 logical coordinates. Keep source colors, prefer the returned `mono` or `color` profile in preview and use the edges for default positions. |
 | Pets | Phone `PetAssets.kt` and `PetSession.kt`, shared `GlassPet.java`, glasses `PetPlayer.java`. Select a computer and a persona with an avatar. |
 
 Prepare assets in the background and cache by hash. Start with `petOffer`, follow the `petAck` offset for `petChunk`, then use `petPlay` for cached clips and handle `petMiss`. Each clip holds up to six 48 × 48 frames within 32 KiB. At 1,152 bytes every 200 ms, the raw chunk limit is 5,760 bytes/s before Base64, framing and other traffic. Check `expires` and `ttl` to discard stale bubbles. Desktop supplies idle lines, with independent selection timing. PNG sequences support multiple frames. Single GIF/WebP files use only the first frame.

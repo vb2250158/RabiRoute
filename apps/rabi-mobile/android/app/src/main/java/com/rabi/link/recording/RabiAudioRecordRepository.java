@@ -13,10 +13,13 @@ public final class RabiAudioRecordRepository {
     private RabiAudioRecordRepository() { }
     private static volatile String cachedRoot = "";
     private static boolean metadataLoaded;
+    private static RecentAudioIndex recentIndex = new RecentAudioIndex();
+    private static volatile RecordingFileChanges recentChanges = new RecordingFileChanges();
     private static volatile RecordingFileChanges changes = new RecordingFileChanges();
     private static android.os.FileObserver metadataObserver, receiptObserver;
     private static void changed(String path, boolean metadata) {
         changes.mark(path,metadata);
+        if (metadata) recentChanges.mark(path,true);
     }
     public static long revision(Context context) {
         String root = segments(context).getAbsolutePath();
@@ -28,6 +31,8 @@ public final class RabiAudioRecordRepository {
                 segments(context).mkdirs();
                 cachedMetadata.clear(); transcriptCache.clear(); metadataLoaded = false;
                 changes = new RecordingFileChanges();
+                recentIndex = new RecentAudioIndex();
+                recentChanges = new RecordingFileChanges();
                 int events = android.os.FileObserver.CLOSE_WRITE | android.os.FileObserver.MOVED_TO | android.os.FileObserver.DELETE | android.os.FileObserver.MOVED_FROM;
                 metadataObserver = new android.os.FileObserver(root, events) {
                     public void onEvent(int event, String path) { changed(path, true); }
@@ -96,19 +101,33 @@ public final class RabiAudioRecordRepository {
     }
 
     /** Recent completed background turns for the assistant's compact view. */
-    public static JSONArray recentBackgroundTranscripts(Context context, int limit) {
-        List<JSONObject> segments = metadata(context);
-        Set<String> seen = new HashSet<>();
+    public static synchronized JSONArray recentBackgroundTranscripts(Context context, int limit) {
+        revision(context);
+        File dir = segments(context);
         JSONArray result = new JSONArray();
-        for (int index = segments.size() - 1; index >= 0 && result.length() < limit; index--) {
-            JSONObject segment = segments.get(index);
+        try {
+            if (!recentIndex.update(dir,recentChanges.takeMetadata())) return result;
+        } catch (IOException | java.nio.file.DirectoryIteratorException unavailable) { return result; }
+        Set<String> seen = new HashSet<>();
+        Set<String> displayed = new HashSet<>();
+        for (int index = recentIndex.size() - 1; index >= 0 && result.length() < limit; index--) {
+            if (Thread.currentThread().isInterrupted()) break;
+            File file = recentIndex.file(dir,index);
+            JSONObject segment;
+            try {
+                if (!file.isFile() || file.length()>65536) continue;
+                segment = new JSONObject(new String(java.nio.file.Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8));
+                if (segment.optString("sha256").isEmpty() || segment.optString("captureId").isEmpty()) continue;
+            } catch (IOException | org.json.JSONException invalid) { continue; }
             String captureId = segment.optString("captureId");
             String id = segment.optString("eventId");
             if (!"transcribe".equals(segment.optString("processingPolicy")) || captureId.startsWith("call_")
-                    || id.isEmpty() || !seen.add(id)) continue;
+                    || id.isEmpty() || displayed.contains(id) || !seen.add(id)) continue;
+            if (seen.size()>1024) { seen.clear(); seen.add(id); }
             JSONObject receipt = transcript(context, id, captureId);
             if (receipt == null || receipt.optString("text").trim().isEmpty()) continue;
             try {
+                displayed.add(id);
                 result.put(new JSONObject().put("text", receipt.getString("text"))
                         .put("time", receipt.optLong("processedAt", segment.optLong("endedAt"))));
             } catch (org.json.JSONException ignored) { /* Ignore an invalid receipt and keep the other turns. */ }

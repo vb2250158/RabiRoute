@@ -5,77 +5,151 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
-import android.util.Log
-import android.view.View
-import android.widget.Button
-import android.widget.LinearLayout
-import android.widget.TextView
-import com.rabi.link.R
-import com.rabi.link.RabiConversationService
-import com.rabi.link.RabiMobileUi
-import com.rokid.cxr.link.utils.GlassInfo
+import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Toast
+import org.json.JSONObject
 
+/** Local editor only. The page has no network, file access or navigation. */
 class RokidGlassesActivity : Activity() {
-    private enum class Stage { CONNECTING, CHECKING, NEEDS_INSTALL, INSTALLING, OPENING, OPEN, IDLE }
-
-    private val main = Handler(Looper.getMainLooper())
     private val authorization = RokidAuthorizationFlow()
-    private var controller: RokidCxrController? = null
-    private val sessionOwner = Any()
-    private var activityStarted = false
-    private var connectionAttempt = 0
-    private var stage = Stage.IDLE
-    private lateinit var status: TextView
-    private lateinit var action: Button
-    private val timeout = Runnable { retry("眼镜未确认操作结果。请检查眼镜连接后重试。") }
+    private lateinit var editor: WebView
     private val preferences by lazy { getSharedPreferences("rokid_probe", MODE_PRIVATE) }
     private val token get() = preferences.getString("rokid_token", "").orEmpty()
-
+    private var ready = false
+    private val refresh: () -> Unit = {
+        if (ready && !isFinishing) {
+            val status = JSONObject.quote(GlassWidgetLink.status(this))
+            val action = JSONObject.quote(GlassWidgetLink.action(this))
+            editor.evaluateJavascript("connection(${GlassWidgetLink.enabled(this)},$status,$action,${JSONObject.quote(GlassWidgetLink.displayProfile())},${GlassWidgetLink.canPreview()})",null)
+        }
+    }
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        status = RabiMobileUi.note(this, "").apply {
-            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        editor = WebView(this).apply {
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
+            settings.blockNetworkLoads = true
+            settings.javaScriptEnabled = true
+            webChromeClient = WebChromeClient()
+            webViewClient = object: WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView,request: android.webkit.WebResourceRequest) = true
+            }
+            addJavascriptInterface(EditorBridge(),"GlassEditor")
         }
-        action = RabiMobileUi.compactAction(this, "连接眼镜", ::requestConnection)
-        val header = LinearLayout(this).apply {
-            gravity = android.view.Gravity.CENTER_VERTICAL
-            addView(RabiMobileUi.iconAction(this@RokidGlassesActivity, R.drawable.ic_ui_back, "返回") {
-                finish()
-            }, LinearLayout.LayoutParams(dp(48), dp(48)))
-            addView(RabiMobileUi.title(this@RokidGlassesActivity, "眼镜", 22f))
-        }
-        setContentView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(4), dp(12), dp(12))
-            setBackgroundColor(RabiMobileUi.background)
-            addView(header)
-            addView(RabiMobileUi.card(this@RokidGlassesActivity).apply {
-                addView(status)
-                addView(action)
-            })
-        })
-        show(Stage.IDLE, "在乐奇 App 配对眼镜后，连接 Rabi。", "连接眼镜", ::requestConnection)
+        setContentView(editor)
+        val html = assets.open("glass-widgets.html").bufferedReader().use { it.readText() }
+        editor.loadDataWithBaseURL("https://appassets.androidplatform.net",html,"text/html","UTF-8",null)
     }
-
     override fun onStart() {
         super.onStart()
-        activityStarted = true
-        if (hasBluetoothPermission() && token.isNotBlank()) connect()
+        GlassWidgetLink.observer = refresh
+        GlassWidgetLink.start(this)
+        refresh()
     }
-
+    override fun onResume() {
+        super.onResume()
+        GlassWidgetLink.resumed(this)
+    }
+    override fun onPause() {
+        GlassWidgetLink.liveLayout(this,"")
+        if(ready)editor.evaluateJavascript("setLive(false)",null)
+        GlassWidgetLink.paused(this)
+        super.onPause()
+    }
     override fun onStop() {
-        activityStarted = false
-        if (controller != null) {
-            closeConnection()
-            show(Stage.IDLE, "连接后可打开眼镜界面。", "连接眼镜", ::requestConnection)
-        }
+        if (GlassWidgetLink.observer === refresh) GlassWidgetLink.observer = null
         super.onStop()
     }
-
-    private fun dp(value: Int) = RabiMobileUi.dp(this, value)
-
+    override fun onDestroy() {
+        dead=true
+        ready = false
+        editor.destroy()
+        super.onDestroy()
+    }
+    @Deprecated("Editor confirms unsaved layout changes")
+    override fun onBackPressed() {
+        if(ready) editor.evaluateJavascript("leave()",null) else finish()
+    }
+    @Volatile private var dead=false
+    @Volatile private var previewId=""
+    @Volatile private var directory=emptyMap<String,com.rabiroute.sdk.RabiLinkPc>()
+    private val browseId=java.util.concurrent.atomic.AtomicInteger()
+    @Volatile private var roster=emptyList<PetAssets.Role>()
+    private fun result(js:String) = runOnUiThread { if(!dead && ready && !isFinishing)editor.evaluateJavascript(js,null) }
+    private inner class EditorBridge {
+        @JavascriptInterface fun pets(requested:String,reload:Boolean) {
+            val epoch=browseId.incrementAndGet()
+            val active={ !dead && browseId.get()==epoch }
+            if(!PetAssets.browse {
+                var computer=""
+                runCatching {
+                    PetAssets.Reader(applicationContext,active).use { reader->
+                        val pcs=if(reload || directory.isEmpty())reader.computers() else directory
+                        if(!active())return@use
+                        directory=pcs
+                        val hosts=org.json.JSONArray()
+                        pcs.forEach { (id,pc)->hosts.put(JSONObject().put("id",id).put("name",pc.name.take(80))) }
+                        computer=requested.ifBlank { pcs.keys.firstOrNull().orEmpty() }
+                        result("petHosts($hosts,"+JSONObject.quote(computer)+")")
+                        val pc=pcs[computer]?:error("offline")
+                        check(reader.computerKey(pc)==computer)
+                        val rows=reader.roles(pc)
+                        if(!active())return@use
+                        roster=rows
+                        val list=org.json.JSONArray()
+                        for(role in rows)list.put(JSONObject().put("id",role.key).put("name",role.title)
+                            .put("pc",role.pc.name.take(80)).put("computer",computer))
+                        result("petOptions($list,'')")
+                    }
+                }.onFailure {
+                    if(active())result("petOptions([],"+JSONObject.quote(when {
+                        directory.isEmpty()->"暂无在线电脑"
+                        computer !in directory->"电脑已离线"
+                        else->"电脑无响应，请切换或刷新"
+                    })+")")
+                }
+            })result("petOptions([],'正在连接，请稍后重试')")
+        }
+        @JavascriptInterface fun preview(id:String) {
+            val role=roster.firstOrNull { it.key==id }?:return
+            previewId=id
+            if(!PetAssets.submit {
+                val data=runCatching {
+                    val clip=PetAssets.Reader(applicationContext){!dead && previewId==id}.use {
+                        check(it.computerKey(role.pc) in directory)
+                        it.clip(role,"idle",true)
+                    }
+                    android.util.Base64.encodeToString(clip.bytes,android.util.Base64.NO_WRAP)
+                }.getOrDefault("")
+                if(previewId==id)result("petImage('$id','$data')")
+            })result("petImage('$id','')")
+        }
+        @JavascriptInterface fun liveLayout(raw:String) = runOnUiThread {
+            if(!dead && ready && !isFinishing)GlassWidgetLink.liveLayout(this@RokidGlassesActivity,raw)
+        }
+        @JavascriptInterface fun load() = GlassWidgetLink.layout(applicationContext)
+        @JavascriptInterface fun save(value:String) = runCatching { GlassWidgetLink.save(applicationContext,value) }.getOrDefault(false)
+        @JavascriptInterface fun close() = runOnUiThread { finish() }
+        @JavascriptInterface fun ready() = runOnUiThread { ready=true;refresh() }
+        @JavascriptInterface fun enable(on:Boolean) = runOnUiThread {
+            GlassWidgetLink.enable(applicationContext,on)
+            if(on && !GlassWidgetLink.authorized(applicationContext)) requestConnection()
+            refresh()
+        }
+        @JavascriptInterface fun connect() = runOnUiThread {
+            if (GlassWidgetLink.enabled(applicationContext)) requestConnection()
+        }
+    }
+    private fun retry(message:String) {
+        Toast.makeText(this,message,Toast.LENGTH_LONG).show()
+        refresh()
+    }
+    private fun connect() {
+        if(GlassWidgetLink.enabled(this)) GlassWidgetLink.retry(this)
+    }
     private fun hasBluetoothPermission() =
         checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
 
@@ -102,7 +176,7 @@ class RokidGlassesActivity : Activity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode != BLUETOOTH_REQUEST) return
         if (hasBluetoothPermission()) requestConnection()
-        else show(Stage.IDLE, "请允许附近设备权限，才能连接眼镜。", "连接眼镜", ::requestConnection)
+        else retry("请允许附近设备权限，才能连接眼镜。")
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -113,139 +187,14 @@ class RokidGlassesActivity : Activity() {
     private fun acceptAuthorization(resultCode: Int, data: Intent?) {
         val granted = authorization.tokenFrom(authorization.parseResult(resultCode, data))
         if (granted.isBlank()) {
-            show(Stage.IDLE, "请在乐奇 App 完成授权。", "重新授权", ::requestConnection)
+            retry("请在乐奇 App 完成授权。")
             return
         }
         preferences.edit().putString("rokid_token", granted).apply()
         connect()
     }
 
-    private fun connect() {
-        if (!activityStarted || isFinishing || stage != Stage.IDLE || controller != null) return
-        val attempt = ++connectionAttempt
-        waitFor(Stage.CONNECTING, "正在连接眼镜…")
-        val listener = object : RokidCxrController.Listener {
-            private fun current(block: () -> Unit) {
-                main.post { if (connectionAttempt == attempt && !isFinishing) block() }
-            }
-
-            override fun onCxrConnectionChanged(connected: Boolean) = current(::updateConnection)
-            override fun onGlassBtConnectionChanged(connected: Boolean) = current(::updateConnection)
-            override fun onGlassAppInstallationChecked(installed: Boolean) = current {
-                if (stage != Stage.CHECKING) return@current
-                if (installed) {
-                    waitFor(Stage.OPENING, "正在打开眼镜界面…")
-                    perform("无法打开眼镜界面。") { controller?.startGlassAsrApp() }
-                } else {
-                    show(Stage.NEEDS_INSTALL, "首次使用需要在眼镜上确认安装。", "安装眼镜端", ::install)
-                }
-            }
-            override fun onGlassAppInstallationFinished(success: Boolean) = current {
-                if (stage != Stage.INSTALLING) return@current
-                if (success) checkInstallation()
-                else retry("安装未完成。请确认眼镜上的提示后重试。")
-            }
-            override fun onGlassAppOpened(success: Boolean) = current {
-                if (stage != Stage.OPENING) return@current
-                if (success) show(Stage.OPEN, "眼镜界面已打开")
-                else retry("眼镜未能打开 Rabi，请重试。")
-            }
-            override fun onGlassAppResult(result: String, summary: String, error: String) {
-                Log.d(TAG, summary)
-            }
-            override fun onLog(line: String) {}
-            override fun onGlassDeviceInfo(info: GlassInfo?) {}
-            override fun onPhoto(data: ByteArray?) {}
-            override fun onNativeVoiceProtocol(payload: String?, channel: String?, clientId: String?) {}
-            override fun onAudioPcm(data: ByteArray?, offset: Int, length: Int) {}
-        }
-        perform("无法连接眼镜。请检查乐奇 App、配对和授权。") {
-            if (!RabiConversationService.acquireGlassesAppSession(sessionOwner)) {
-                retry("另一个眼镜页面正在连接，请返回后重试。")
-                return
-            }
-            val link = RokidCxrController(this, listener)
-            controller = link
-            if (!link.connectGlassAppSession(token)) retry("无法连接眼镜。请检查乐奇 App、配对和授权。")
-        }
-    }
-
-    private fun updateConnection() {
-        when {
-            controller?.isLinkReady() == true -> if (stage == Stage.CONNECTING) checkInstallation()
-            stage != Stage.CONNECTING && stage != Stage.IDLE -> waitFor(Stage.CONNECTING, "眼镜已断开，正在等待重连…")
-        }
-    }
-
-    private fun checkInstallation() {
-        waitFor(Stage.CHECKING, "正在检查眼镜端…")
-        perform("无法读取眼镜端安装状态。") { controller?.queryGlassAsrApp() }
-    }
-
-    private fun install() {
-        val link = controller ?: return
-        val attempt = connectionAttempt
-        waitFor(Stage.INSTALLING, "请在眼镜上确认安装。", 120_000)
-        Thread({
-            val apk = runCatching { RokidCxrController.copyBundledGlassApp(applicationContext) }
-            main.post {
-                if (connectionAttempt == attempt && stage == Stage.INSTALLING && !isFinishing) {
-                    perform("无法提交眼镜端安装。") { link.installGlassAsrApp(apk.getOrThrow().absolutePath) }
-                }
-            }
-        }, "rabi-glasses-install").start()
-    }
-
-    private inline fun perform(message: String, operation: () -> Unit) {
-        try {
-            operation()
-        } catch (error: Exception) {
-            Log.w(TAG, error.javaClass.simpleName)
-            retry(message)
-        }
-    }
-
-    private fun waitFor(next: Stage, message: String, timeoutMs: Long = 20_000) {
-        show(next, message)
-        main.postDelayed(timeout, timeoutMs)
-    }
-
-    private fun retry(message: String) {
-        closeConnection()
-        show(Stage.IDLE, message, "重试", ::requestConnection)
-    }
-
-    private fun closeConnection() {
-        connectionAttempt++
-        val link = controller
-        controller = null
-        try {
-            link?.disconnect()
-        } catch (error: RuntimeException) {
-            Log.w(TAG, "Disconnect failed", error)
-        } finally {
-            RabiConversationService.releaseGlassesAppSession(sessionOwner)
-        }
-    }
-
-    private fun show(next: Stage, message: String, button: String? = null, click: (() -> Unit)? = null) {
-        main.removeCallbacks(timeout)
-        stage = next
-        status.text = message
-        action.visibility = if (button == null) View.GONE else View.VISIBLE
-        action.text = button.orEmpty()
-        action.setOnClickListener { click?.invoke() }
-    }
-
-    override fun onDestroy() {
-        activityStarted = false
-        main.removeCallbacksAndMessages(null)
-        closeConnection()
-        super.onDestroy()
-    }
-
     private companion object {
-        const val TAG = "RokidGlassesActivity"
         const val ROKID_REQUEST = 1
         const val BLUETOOTH_REQUEST = 2
     }

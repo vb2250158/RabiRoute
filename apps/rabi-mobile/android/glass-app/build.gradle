@@ -14,8 +14,8 @@ android {
         applicationId "com.rabi.link.glass"
         minSdk 31
         targetSdk 34
-        versionCode 10
-        versionName "0.2.2"
+        versionCode 15
+        versionName "0.3.4"
         ndk {
             abiFilters "armeabi-v7a"
         }
@@ -44,6 +44,7 @@ android {
 }
 
 dependencies {
+    implementation "androidx.core:core:1.12.0"
     implementation("com.rokid.cxr:cxr-service-bridge:1.8") {
         exclude group: "androidx.test"
         exclude group: "androidx.concurrent"

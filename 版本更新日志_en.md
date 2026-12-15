@@ -9,6 +9,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.240 - 2026-12-15
 
+- RabiLink Android 0.3.139-dev and Rabi Glass 0.3.4 add optional live placement. Drag widgets through the center or beyond the display, retrieve hidden widgets from Added, and save when ready.
 - Codex (`io.rabiroute.agent.codex` 0.1.70) shows the running Windows process, backend, repair directory and affected state files before restarting. The desktop dialog reports progress after confirmation. Ambiguous or changed targets stop the repair. Background delivery never restarts Codex.
 - Task completion notifications appear at the top for 3 seconds each. Choose whether a click opens the original session or a message composer with that session selected.
 - Fixed long stalls when submitting Agent answers from the desktop. Replies go directly to the original session. You can switch questions while waiting and retry after a confirmed failure.
@@ -33,6 +34,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.238 - 2026-12-14
 
+- RabiLink Android 0.3.137-dev limits memory use when reading recent transcripts from large recording histories. It adds an independently scrolling four-column grid and a computer picker for pets. It bundles the 0.3.3 glasses app. When the Rokid service is unavailable, foreground RabiLink opens the matching companion and reconnects. Drag widgets from the library into the preview, arrange them side by side and undo edits. The preview selects green or full color for recognized models. Brief icon animations indicate state changes. Preview, add and arrange ten widgets, including separate phone and glasses batteries, with search in both tabs in Settings → Glasses widgets. Once enabled, the glasses app launches with RabiLink. Agent updates, questions and replies appear at the edges, keeping the center clear. Drag in a pet, select a configured persona, and play cached animations on work events. Idle bubbles use desktop dialogue and duration with independent timing.
 - MiniMax Code lists conversations from the local index when available. Activity changes update the overlay without waiting for the CLI to start. (io.rabiroute.agent.minimax-code 0.1.12, io.rabiroute.manager.agent-thread-control 0.1.26)
 
 - Codex 0.4.3, WorkBuddy 0.4.4 and Antigravity 0.1.3 reuse a Windows Hook worker. Review the five updated Codex commands in `/hooks`. The native DSH plugin 0.14.10 and rabi-dsh-context 0.1.10 share progress detection and send each lifecycle event once per connection.

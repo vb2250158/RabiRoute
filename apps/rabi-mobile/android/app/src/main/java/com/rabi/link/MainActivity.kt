@@ -1,5 +1,7 @@
 package com.rabi.link
 
+import com.rabi.link.modules.rokid.GlassWidgetLink
+
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.BroadcastReceiver
@@ -336,6 +338,7 @@ class MainActivity : Activity() {
     }
 
     private fun openAuthenticatedEntry() {
+        GlassWidgetLink.start(this)
         val state = pendingEntryState
         pendingEntryState = null
         if (RabiConversationServiceState.shouldRestore(this)) {
@@ -562,6 +565,7 @@ class MainActivity : Activity() {
             .setMessage("退出后，这台手机上的 RabiLink 连接和全天记录会停止。")
             .setNegativeButton("取消", null)
             .setPositiveButton("退出登录") { _, _ ->
+                GlassWidgetLink.shutdown()
                 RabiLinkRelaySettings.signOut(this)
                 RabiConversationService.stop(this)
                 accountProfileEditor?.dismiss()
@@ -967,6 +971,7 @@ class MainActivity : Activity() {
             "account" -> openAccountProfile()
             "status" -> if (!accountProfileSaving && pendingAccountStatus == null) chooseAccountStatus()
             "settings" -> showSettings()
+            "widgets" -> startActivity(Intent(this, com.rabi.link.modules.rokid.RokidGlassesActivity::class.java))
             "devices" -> openRecordingPage("devices")
             "history" -> showPcHistory(openList = true)
             "assistant" -> startActivity(Intent(this, com.rabi.link.assistant.MobileAssistantActivity::class.java))
@@ -1333,6 +1338,7 @@ class MainActivity : Activity() {
             .put(action("settings", "连接与电脑", if (relay.configured) "已配置" else "尚未连接"))
             .put(action("appearance", "皮肤与外观"))
             .put(action("devices", "记录设备"))
+            .put(action("widgets", "眼镜小组件", GlassWidgetLink.status(this)))
         val snapshot = JSONObject()
             .put("query", conversationQuery)
             .put("scrollY", listScrollY)
@@ -1376,6 +1382,7 @@ class MainActivity : Activity() {
         workspaceAvatars.keys.retainAll { workspaceRows.containsKey(it.routeId) }
         val conversations = org.json.JSONArray()
         for (row in rows) {
+            chatActivityTarget(row.route, relay)?.let { GlassWidgetLink.route(it.accountScope, it.workerId, it.routeId, row.title, row.route?.agentRoleId.orEmpty()) }
             val result = JSONObject().put("id", row.id).put("title", row.title)
                 .put("destination", conversationDestination(row)).put("preview", preview(row.latest))
                 .put("time", row.latest?.createdAt ?: 0L).put("unread", row.unread)
@@ -2111,6 +2118,22 @@ class MainActivity : Activity() {
         }.onFailure { toast("没有可打开该文件的应用") }
     }
 
+    private var widgetSwitch: android.widget.Switch? = null
+    private fun widgetSettingsRow(): View {
+        fun openEditor() = startActivity(Intent(this, com.rabi.link.modules.rokid.RokidGlassesActivity::class.java))
+        val row = RabiMobileUi.actionRow(this, R.drawable.ic_ui_glasses, "眼镜小组件", chevron = false, grouped = true) { openEditor() }
+        val control = RabiMobileUi.styleSwitch(this, android.widget.Switch(this))
+        control.contentDescription = "使用眼镜"
+        control.isChecked = GlassWidgetLink.enabled(this)
+        control.setOnClickListener {
+            GlassWidgetLink.enable(this, control.isChecked)
+            if (control.isChecked && !GlassWidgetLink.authorized(this)) openEditor()
+        }
+        widgetSwitch = control
+        row.addView(control, LinearLayout.LayoutParams(-2, dp(48)))
+        return row
+    }
+
     private fun buildUi(): View {
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -2120,6 +2143,7 @@ class MainActivity : Activity() {
         val entries = listOf(
             RabiMobileUi.actionRow(this, R.drawable.ic_ui_palette, "皮肤与外观", grouped = true) { RabiAppearanceActivity.open(this) },
             RabiMobileUi.actionRow(this, R.drawable.ic_ui_devices, "设备", grouped = true) { openRecordingPage("devices") },
+            widgetSettingsRow(),
             RabiMobileUi.actionRow(this, R.drawable.ic_ui_devices, "位置记录", grouped = true) { startActivity(Intent(this, com.rabi.link.location.LocationSettingsActivity::class.java)) },
             RabiMobileUi.actionRow(this, R.drawable.ic_ui_devices, "共享手机屏幕", grouped = true) { startActivity(Intent(this, com.rabi.link.phonecontrol.PhoneScreenShareActivity::class.java)) },
             RabiMobileUi.settingsGroup(this, R.drawable.ic_ui_account, "连接与电脑", serverCard(), grouped = true),
@@ -2149,7 +2173,9 @@ class MainActivity : Activity() {
             if (RabiLinkRelaySettings.accountId(this).isNotBlank()) openAuthenticatedEntry()
             return
         }
+        GlassWidgetLink.resumed(this)
         registerRuntime()
+        if (screen == Screen.SETTINGS) widgetSwitch?.isChecked = GlassWidgetLink.enabled(this)
         if (screen == Screen.CONVERSATIONS || screen == Screen.CHAT) loadRouteTargets()
         if (screen == Screen.CHAT) {
             loadChatAgentActivity(refresh = true)
@@ -2193,6 +2219,7 @@ class MainActivity : Activity() {
         }
     }
     override fun onPause() {
+        GlassWidgetLink.paused(this)
         resumed = false
         chatAgentActivity.select(null)
         unregisterRuntime()

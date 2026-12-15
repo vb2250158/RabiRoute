@@ -1,0 +1,411 @@
+package com.rabi.link.modules.rokid
+
+import android.Manifest
+import android.app.Activity
+import java.lang.ref.WeakReference
+import android.net.wifi.WifiManager
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import com.rabi.link.RabiConversationService
+import com.rabi.link.protocol.GlassWidgets
+import com.rokid.cxr.link.utils.GlassInfo
+import org.json.JSONObject
+import java.util.UUID
+
+/** One CUSTOMAPP connection for the phone. Recording can borrow the same CXR callbacks. */
+object GlassWidgetLink {
+    private val main = Handler(Looper.getMainLooper())
+    private val timer = Handler(Looper.getMainLooper())
+    @Volatile private var current: Session? = null
+    @Volatile private var recording: RokidCxrController.Listener? = null
+    private val wake = CompanionWakeGate()
+    private var foreground = WeakReference<Activity>(null)
+    private var wakeRetry: Runnable? = null
+
+    fun resumed(activity:Activity) {
+        foreground = WeakReference(activity)
+        if (!enabled(activity) || !authorized(activity)) return
+        tryWake()
+        if (current == null && wakeRetry == null) reconnect(activity.applicationContext)
+    }
+
+    fun paused(activity:Activity) {
+        if (foreground.get() === activity) foreground.clear()
+    }
+
+    private fun reconnect(c:Context) {
+        if (!enabled(c) || !authorized(c)) return
+        RabiConversationService.widgetPreferenceChanged(true)
+        start(c)
+    }
+
+    private fun serviceReady() {
+        wake.reset()
+        wakeRetry?.let { main.removeCallbacks(it) }
+        wakeRetry = null
+    }
+
+    private fun tryWake() {
+        val activity=foreground.get() ?: return
+        if (activity.isFinishing || activity.isDestroyed || !authorized(activity)) return
+        if (!wake.take(SystemClock.elapsedRealtime(), true, enabled(activity), current?.link?.isCxrConnected==true)) return
+        val context=activity.applicationContext
+        val message=runCatching { RokidCompanion.open(activity) }.getOrDefault("请打开乐奇 App 后重试")
+        update(message)
+        if (!message.startsWith("正在")) return
+        val retry=Runnable {
+            wakeRetry=null
+            if (current?.link?.isCxrConnected == true || !enabled(context)) return@Runnable
+            current?.close()
+            reconnect(context)
+        }
+        wakeRetry=retry
+        main.postDelayed(retry,3000)
+    }
+
+    private val working = mutableSetOf<Pair<String,String>>()
+    private val personas=mutableMapOf<Pair<String,String>,String>()
+    private val labels = mutableMapOf<Pair<String,String>,String>()
+    private var scope = ""
+    var observer: (() -> Unit)? = null
+    private var state = "已关闭"
+    private var install = false
+    private var profile = ""
+    fun displayProfile() = profile
+    fun canPreview() = current?.let { it.live && it.supportsPreview } == true
+    fun liveLayout(activity:Activity,raw:String) {
+        if(foreground.get()===activity && canPreview()) current?.preview(raw)
+    }
+    private fun profileChanged(value:String) {
+        if (value != profile) { profile=value; observer?.invoke() }
+    }
+    private fun prefs(c: Context) = c.getSharedPreferences("rokid_probe",Context.MODE_PRIVATE)
+    @JvmStatic fun enabled(c: Context) = prefs(c).getBoolean("widgetEnabled",false)
+    fun layout(c: Context) = prefs(c).getString("widgetLayout",GlassWidgets.DEFAULT)!!
+    private fun token(c: Context) = prefs(c).getString("rokid_token","").orEmpty()
+    fun authorized(c: Context) = token(c).isNotBlank() &&
+        c.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)==PackageManager.PERMISSION_GRANTED
+    fun status(c: Context) = if (enabled(c)) state else "已关闭"
+    fun action(c: Context) = when {
+        !enabled(c) -> ""
+        !authorized(c) -> "连接眼镜"
+        install -> "安装 / 更新"
+        state=="已连接" || state.startsWith("请在眼镜") -> ""
+        else -> "重新连接"
+    }
+    private fun update(text:String) { state=text; observer?.invoke() }
+
+    fun save(c: Context, text: String): Boolean {
+        val checked = GlassWidgets.layout(text).toString()
+        if (!prefs(c).edit().putString("widgetLayout",checked).commit()) return false
+        main.post { current?.let { if (it.live) it.sync() } }
+        return true
+    }
+    fun enable(c: Context,on:Boolean) {
+        prefs(c).edit().putBoolean("widgetEnabled",on).apply()
+        if (!on) {
+            shutdown()
+            RabiConversationService.widgetPreferenceChanged(false)
+        } else {
+            RabiConversationService.widgetPreferenceChanged(true)
+            start(c)
+        }
+    }
+    fun shutdown() {
+        serviceReady()
+        recording=null
+        timer.removeCallbacksAndMessages(null)
+        current?.close()
+        working.clear(); labels.clear();personas.clear(); scope=""
+        install=false
+        profileChanged("")
+        update("已关闭")
+    }
+    fun start(c:Context) {
+        if (!enabled(c) || current!=null) return
+        if (!authorized(c)) { update("需要在手机授权连接"); return }
+        open(c.applicationContext)
+    }
+    fun retry(c:Context) {
+        if (install && current?.link?.isLinkReady==true) { current?.upload(); return }
+        serviceReady()
+        current?.close()
+        RabiConversationService.widgetPreferenceChanged(true)
+        start(c)
+    }
+    private fun open(c:Context): RokidCxrController? {
+        timer.removeCallbacksAndMessages(null)
+        install=false
+        profileChanged("")
+        val session = runCatching { Session(c) }.getOrNull() ?: run { update("无法启动乐奇服务"); return null }
+        current=session
+        session.waitFor("正在连接乐奇服务…",25000)
+        // The SDK binds with BIND_AUTO_CREATE. Give that silent path priority.
+        timer.postDelayed({
+            if (current===session && !session.link.isCxrConnected) {
+                wake.unavailable()
+                update("等待乐奇服务启动")
+                tryWake()
+            }
+        },4000)
+        if (!runCatching { session.link.connectGlassAppSession(token(c)) }.getOrDefault(false)) {
+            session.lost()
+            wake.unavailable()
+            update("乐奇服务未连接")
+            tryWake()
+            return null
+        }
+        return session.link
+    }
+    @JvmStatic fun borrow(c:Context, listener:RokidCxrController.Listener):RokidCxrController? {
+        recording=listener
+        val session=current
+        if (session!=null) {
+            if (session.link.isLinkReady) listener.onGlassBtConnectionChanged(true)
+            return session.link
+        }
+        val link=open(c.applicationContext)
+        if (link==null) { recording=null; sessionRetry(c.applicationContext) }
+        return link
+    }
+    private fun sessionRetry(c:Context) {
+        timer.postDelayed({ if(enabled(c) && current==null) start(c) },15000)
+    }
+    @JvmStatic fun release(link:RokidCxrController) : Boolean {
+        recording=null
+        return current?.link===link
+    }
+    fun route(account:String,worker:String,route:String,title:String,persona:String) {
+        if(scope!=account){labels.clear();personas.clear();working.clear();scope=account}
+        labels[worker to route]=title
+        personas[worker to route]=persona
+    }
+    @JvmStatic fun activity(account:String,worker:String,route:String,status:String) {
+        main.post {
+            if(account!=scope || current?.live!=true)return@post
+            val key=worker to route
+            val label=labels[key]?:return@post
+            if(status=="working") working.add(key) else working.remove(key)
+            current?.show("agent",label,status,working.size)
+            val persona=personas[key]?:return@post
+            current?.pet?.activity(account,worker,persona,working.any { it.first==worker && personas[it]==persona },status)
+        }
+    }
+    @JvmStatic @JvmOverloads fun event(kind:String, text:String?, state:String="") {
+        if (text.isNullOrBlank()) return
+        main.post { current?.show(kind,text,state) }
+    }
+
+    private class Session(val context:Context):RokidCxrController.Listener {
+        val link=RokidCxrController(context,this)
+        var live=false
+        var supportsPreview=false
+        private var previewSeq=0L
+        private var previewing=false
+        fun preview(raw:String) {
+            if(raw.isEmpty() && !previewing)return
+            val packet=JSONObject().put("seq",++previewSeq)
+            if(raw.isNotEmpty()){
+                if(raw.length>1024)return
+                val rows=runCatching { org.json.JSONArray(raw) }.getOrNull()?:return
+                packet.put("rows",rows)
+                previewing=true
+            }else previewing=false
+            send("preview",packet)
+        }
+        var pet:PetSession?=null
+        private fun stopPet(){pet?.close();pet=null}
+        private var stage="connect"
+        private var id=""
+        private var last=0L
+        private var attempts=0
+        private var showBattery=false
+        private var confirmedBattery=-1
+        private fun ping() {
+            val ping=JSONObject()
+            if(showBattery) {
+                val level=context.getSystemService(android.os.BatteryManager::class.java)
+                    ?.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+                if(level!=null && level in 0..100 && level!=confirmedBattery)ping.put("level",level)
+            }
+            send("ping",ping)
+        }
+        init { link.disableDiagnosticAudioBuffer() }
+        fun close() {
+            if(current!==this)return
+            stopPet()
+            current=null
+            timer.removeCallbacksAndMessages(null)
+            if (id.isNotEmpty()) runCatching { send("stop") }
+            if(stage=="open"||stage=="sync"||live)runCatching { link.stopGlassAsrApp() }
+            live=false
+            runCatching { link.disconnect() }
+        }
+        fun lost() {
+            if(current!==this)return
+            profileChanged("")
+            stopPet()
+            if(recording!=null && link.isLinkReady){
+                live=false;stage="connect";working.clear()
+                update("等待眼镜连接")
+                timer.removeCallbacksAndMessages(null)
+                timer.postDelayed({if(current===this && link.isLinkReady) checkLink()},12000)
+                return
+            }
+            val borrowed=recording!=null
+            close();working.clear();install=false;update("等待眼镜连接")
+            timer.postDelayed({
+                if (borrowed && enabled(context)) RabiConversationService.widgetPreferenceChanged(true)
+                start(context)
+            },15000)
+        }
+        fun waitFor(label:String,timeout:Long=15000) {
+            update(label)
+            timer.removeCallbacksAndMessages(null)
+            timer.postDelayed({lost()},timeout)
+        }
+        private fun callback(task:()->Unit) {
+            main.post {if(current===this)runCatching(task).onFailure { lost() }}
+        }
+        private fun checkLink(){
+            if (!link.isCxrConnected) {
+                if (stage!="connect") lost()
+                return
+            }
+            serviceReady()
+            if (!link.isGlassBtConnected) {
+                // Keep the service bound while the user puts on the glasses.
+                timer.removeCallbacksAndMessages(null)
+                stopPet();stage="bluetooth";live=false;install=false;working.clear()
+                profileChanged("")
+                update("乐奇已连接，等待眼镜蓝牙")
+                return
+            }
+            if(stage=="connect" || stage=="bluetooth") {
+                stage="check";waitFor("正在检查眼镜端…")
+                runCatching { link.getGlassDeviceInfo() }
+                link.queryGlassAsrApp()
+            }
+        }
+        override fun onCxrConnectionChanged(connected:Boolean)=callback {
+            recording?.onCxrConnectionChanged(connected);checkLink()
+        }
+        override fun onGlassBtConnectionChanged(connected:Boolean)=callback {
+            recording?.onGlassBtConnectionChanged(connected);checkLink()
+        }
+        override fun onGlassAppInstallationChecked(installed:Boolean)=callback {
+            if(stage!="check")return@callback
+            // A legacy build starts its own microphone. Never auto-launch it before migration.
+            if(!installed || !prefs(context).getBoolean("widgetInstalled14",false)){
+                timer.removeCallbacksAndMessages(null);stage="install";install=true
+                update(if(installed)"需要更新眼镜端" else "需要安装眼镜端")
+            }else launch()
+        }
+        fun upload(){
+            if(stage!="install")return
+            if(context.getSystemService(WifiManager::class.java)?.isWifiEnabled == false) {
+                update("请开启手机 WLAN，再点更新")
+                return
+            }
+            install=false;stage="upload";waitFor("正在安装，有提示时请在眼镜上确认",120000)
+            Thread({
+                val file=runCatching { RokidCxrController.copyBundledGlassApp(context) }
+                callback { if(stage=="upload")link.installGlassAsrApp(file.getOrThrow().absolutePath) }
+            },"rabi-widgets-install").start()
+        }
+        override fun onGlassAppInstallationFinished(success:Boolean)=callback {
+            if(stage!="upload")return@callback
+            if(!success){
+                stage="install";install=true;timer.removeCallbacksAndMessages(null)
+                update("乐奇已连接，眼镜端安装未完成")
+            }else{
+                prefs(context).edit().putBoolean("widgetInstalled14",true).apply()
+                launch()
+            }
+        }
+        private fun launch(){
+            stage="open";waitFor("正在打开眼镜端…");link.startGlassAsrApp()
+        }
+        override fun onGlassAppOpened(success:Boolean)=callback {
+            if(stage!="open")return@callback
+            if(success)sync() else lost()
+        }
+        private fun send(kind:String,data:JSONObject=JSONObject()):Boolean =
+            runCatching { link.sendWidgets(data.put("session",id).put("event",kind).toString()) }.getOrDefault(false)
+        fun sync() {
+            stopPet()
+            id=UUID.randomUUID().toString()
+            live=false;supportsPreview=false;previewing=false;stage="sync";attempts=0
+            update("等待眼镜确认布局…")
+            timer.removeCallbacksAndMessages(null)
+            push()
+        }
+        private fun push(){
+            if(current!==this || live)return
+            if(++attempts>6){
+                stage="install";install=true;update("未收到眼镜回执，请检查版本")
+                return
+            }
+            send("layout",JSONObject().put("profile",profile).put("items",GlassWidgets.layout(layout(context))))
+            timer.postDelayed({push()},1800)
+        }
+        private fun heartbeat(){
+            if(current!==this||!live)return
+            if(SystemClock.elapsedRealtime()-last>35000){lost();return}
+            pet?.checkAccount()
+            ping()
+            timer.postDelayed({ heartbeat() },15000)
+        }
+        fun show(kind:String,text:String,state:String,count:Int=0) {
+            if (!live)return
+            val items=GlassWidgets.layout(layout(context))
+            for(i in 0 until items.length()){
+                val item=items.getJSONObject(i)
+                if(item.getString("k")!=kind)continue
+                val value=if(item.optBoolean("brief")) "" else text.trim().lineSequence().first().take(56)
+                send(kind,JSONObject().put("text",value).put("status",state).put("count",count))
+                break
+            }
+        }
+        override fun onNativeVoiceProtocol(payload:String,channel:String,clientId:String)=callback {
+            if(clientId!=GlassWidgets.REPLY){recording?.onNativeVoiceProtocol(payload,channel,clientId);return@callback}
+            val msg=runCatching { JSONObject(payload.removePrefix(GlassWidgets.PREFIX)) }.getOrNull()?:return@callback
+            if(id.isEmpty()||msg.optString("session")!=id)return@callback
+            last=SystemClock.elapsedRealtime()
+            when(msg.optString("state")){
+                "ready" -> if(stage=="sync"){
+                    msg.optString("profile").takeIf { it=="mono" || it=="color" }?.let { profileChanged(it) }
+                    timer.removeCallbacksAndMessages(null)
+                    supportsPreview=msg.optBoolean("preview",false)
+                    live=true;stage="ready";update("已连接")
+                    confirmedBattery=-1;showBattery=false
+                    val items=GlassWidgets.layout(layout(context))
+                    for(i in 0 until items.length()) {
+                        val item=items.getJSONObject(i)
+                        if(!GlassWidgets.visible(item))continue
+                        if(item.optString("k")=="phoneBattery")showBattery=true
+                        if(item.optString("k")=="pet")pet=PetSession(context,item,::send).also { it.start() }
+                    }
+                    heartbeat()
+                }
+                "previewing" -> if(live && previewing) android.util.Log.d("RabiWidgets","Live layout acknowledged")
+                "alive" -> if(showBattery)confirmedBattery=msg.optInt("level",-1)
+                "petAck","petMiss" -> if(live)pet?.receipt(msg)
+                "interrupt" -> if(live)RabiConversationService.interruptWidgetPlayback()
+            }
+        }
+        override fun onAudioPcm(data:ByteArray?,offset:Int,length:Int) {
+            if(current===this) recording?.onAudioPcm(data,offset,length)
+        }
+        override fun onPhoto(data:ByteArray?)=callback {recording?.onPhoto(data)}
+        override fun onGlassDeviceInfo(info:GlassInfo?)=callback {
+            recording?.onGlassDeviceInfo(info)
+            if (!live) profileChanged(GlassWidgets.profile(info?.deviceName))
+        }
+        override fun onGlassAppResult(result:String?,summary:String?,error:String?) {}
+        override fun onLog(line:String?) {}
+    }
+}
