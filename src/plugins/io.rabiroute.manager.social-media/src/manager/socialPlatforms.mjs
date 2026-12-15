@@ -196,6 +196,17 @@ const ARTICLE_REQUIRES = Object.freeze({
   dayu: Object.freeze(["source"])
 });
 
+/**
+ * Article titles follow the article subcommand's own limits, which differ from the video
+ * subcommand's (Zhihu article allows 100 characters, video only 50; Dayu article is 5–50).
+ */
+const ARTICLE_TITLE = Object.freeze({
+  zhihu: Object.freeze({ titleMin: 1, titleMax: 100 }),
+  wechat: Object.freeze({ titleMax: 64 }),
+  xueqiu: Object.freeze({ titleMax: 100 }),
+  dayu: Object.freeze({ titleMin: 5, titleMax: 50 })
+});
+
 /** Note (image post) subcommand flags. */
 const NOTE_FLAGS = Object.freeze({
   douyin: Object.freeze(["images", "title", "note", "notef", "tags", "bgm", "schedule"]),
@@ -256,11 +267,15 @@ export function buildPublishArgs(input) {
   if (!title) return { error: "缺少标题（--title）。" };
 
   const rules = PUBLISH_RULES[platform] ?? {};
+  const titleRules = kind === "article" ? { ...rules, ...(ARTICLE_TITLE[platform] ?? {}) } : rules;
   const titleLength = [...title].length;
-  if (rules.titleMin && titleLength < rules.titleMin) return { error: `${summary.title} 标题至少 ${rules.titleMin} 个字。` };
-  if (rules.titleMax && titleLength > rules.titleMax) return { error: `${summary.title} 标题最多 ${rules.titleMax} 个字。` };
+  if (titleRules.titleMin && titleLength < titleRules.titleMin) return { error: `${summary.title} 标题至少 ${titleRules.titleMin} 个字。` };
+  if (titleRules.titleMax && titleLength > titleRules.titleMax) return { error: `${summary.title} 标题最多 ${titleRules.titleMax} 个字。` };
+  // The video `requires` belong to the video subcommand only. An article subcommand has its
+  // own (much smaller) required set: merging them here made zhihu/dayu article impossible —
+  // omitting the field said "required", supplying it said "not supported".
   const required = kind === "article"
-    ? [...(rules.requires ?? []), ...(ARTICLE_REQUIRES[platform] ?? [])]
+    ? (ARTICLE_REQUIRES[platform] ?? [])
     : (rules.requires ?? []);
   for (const name of required) {
     if (!String(input?.[name] ?? "").trim()) return { error: `${summary.title} 发布需要 ${FLAG_NAMES[name]}。` };

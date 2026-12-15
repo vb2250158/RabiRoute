@@ -440,3 +440,31 @@ test("Bilibili video publish routes to the SDK submission, not the CLI", async (
   assert.equal(bad.body.code, -1);
   assert.match(String(bad.body.error), /结果未知/);
 });
+
+test("article publishing is not blocked by the video subcommand's requirements", () => {
+  // Zhihu article has no --originality and allows 100 characters; the video subcommand's
+  // `requires` and 50-character cap used to apply to both, so article could never be built.
+  const zhihu = buildPublishArgs({ platform: "zhihu", kind: "article", account: "c",
+    title: "文".repeat(80), contentFile: "a.md" });
+  assert.equal(zhihu.error, undefined);
+  assert.deepEqual(zhihu.args, ["zhihu", "upload-article", "--account", "c",
+    "--title", "文".repeat(80), "--content-file", "a.md"]);
+  assert.match(buildPublishArgs({ platform: "zhihu", kind: "article", account: "c",
+    title: "文".repeat(101), contentFile: "a.md" }).error, /100/);
+  // The video subcommand still requires originality and still caps at 50.
+  assert.match(buildPublishArgs({ platform: "zhihu", kind: "video", account: "c",
+    title: "早报测试标题", file: "a.mp4" }).error, /--originality/);
+  assert.match(buildPublishArgs({ platform: "zhihu", kind: "video", account: "c",
+    title: "文".repeat(51), file: "a.mp4", originality: "original" }).error, /50/);
+});
+
+test("Dayu article asks only for its own required source, not the video cover set", () => {
+  const dayu = buildPublishArgs({ platform: "dayu", kind: "article", account: "c",
+    title: "测试标题五个字", contentFile: "a.md", source: "AI生成" });
+  assert.equal(dayu.error, undefined);
+  assert.ok(dayu.args.includes("--source"));
+  assert.ok(!dayu.args.includes("--thumbnail"));
+  // Its article title limit is 5–50, not the video subcommand's 5–60.
+  assert.match(buildPublishArgs({ platform: "dayu", kind: "article", account: "c",
+    title: "文".repeat(55), contentFile: "a.md", source: "AI生成" }).error, /50/);
+});
