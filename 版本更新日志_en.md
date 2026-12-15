@@ -7,6 +7,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 # Version update
 
 
+## 0.15.245 - 2026-12-15
+
+- The persona plugin (io.rabiroute.manager.persona 0.1.183) restores Agent logos in the session list, headings, messages and sub-agent list. Plugin SDK 1.6.1 keeps the Web shell’s plugin catalog shared when builds use linked source directories.
+
 ## 0.15.243 - 2026-12-15
 
 - RabiLink Android 0.3.145-dev / Rabi Glass 0.3.8 · Agent session pages keep their header and brightness steady. The status icon moves once on activity changes. Widget labels and pet speech no longer fade in and out.

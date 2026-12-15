@@ -94,6 +94,19 @@ export function pluginWebRuntimeProxy(root, manifest) {
   const imports = new Map();
   return {
     name: 'rabi-plugin-web-runtime-proxy', enforce: 'pre',
+    async buildStart() {
+      // Vite follows linked source directories before resolving a component's relative imports.
+      // Both the original import and the real path must reach the same shell singleton.
+      await Promise.all([...bySource].map(async ([filename, id]) => {
+        try {
+          const real = await fs.realpath(filename);
+          bySource.set(real.replaceAll('\\', '/'), id);
+        } catch (error) {
+          // Standalone SDK consumers can use the manifest without a local shell source tree.
+          if (error.code !== 'ENOENT') throw error;
+        }
+      }));
+    },
     async resolveId(source, importer) {
       let id = bySpecifier.get(source);
       if (!id && importer && (source.startsWith('.') || path.isAbsolute(source))) {

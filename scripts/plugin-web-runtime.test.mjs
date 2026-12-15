@@ -4,6 +4,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { build } from 'vite';
+import vue from '@vitejs/plugin-vue';
 import { WEB_RUNTIME_MODULES, webRuntimeVitePlugin, pluginWebRuntimeProxy, pluginEntryStyles } from './lib/plugin-web-runtime.mjs';
 import { WEB_RUNTIME_KEY, WEB_RUNTIME_ABI, missingWebRuntimeImports } from '../plugins/contracts/plugin-sdk/web-runtime.mjs';
 import { buildPluginWebPackage } from '../plugins/contracts/plugin-sdk/web-builder.mjs';
@@ -12,6 +13,31 @@ import { buildPluginWebPackages, allWebPluginPackages } from './build-plugin-web
 import { createHash } from 'node:crypto';
 const root = path.resolve(import.meta.dirname, '..');
 const hash = value => createHash('sha256').update(value).digest('hex');
+
+test('AgentAvatar reads the shell catalog when Vite follows a linked Web source directory', async t => {
+  const frozen = await fs.mkdtemp(path.join(root, 'node_modules/.rabi-avatar-'));
+  t.after(() => fs.rm(frozen, { recursive: true, force: true }));
+  await fs.symlink(path.join(root, 'ribiwebgui'), path.join(frozen, 'ribiwebgui'), 'junction');
+  const entry = path.join(frozen, 'entry.mjs');
+  await fs.writeFile(entry, `export { default as avatar } from './ribiwebgui/src/components/AgentAvatar.vue';
+    export { pluginCatalogStore } from './ribiwebgui/src/pluginCatalogStore';`);
+  const proxy = pluginWebRuntimeProxy(frozen, {
+    schemaVersion: 1, abi: WEB_RUNTIME_ABI,
+    modules: [
+      { id: 'vue', exports: Object.keys(await import('vue')).filter(name => name !== 'module.exports') },
+      { id: 'rabi.i18n', source: 'ribiwebgui/src/i18n/index.ts', exports: ['useI18n'] },
+      { id: 'rabi.plugin-catalog', source: 'ribiwebgui/src/pluginCatalogStore.ts', exports: ['pluginCatalogStore'] }
+    ]
+  });
+  const result = await build({
+    root: frozen, configFile: false, logLevel: 'error', plugins: [vue(), proxy],
+    resolve: { alias: { '@shared': path.join(root, 'src/shared') } },
+    build: { write: false, target: 'esnext', rollupOptions: { input: entry, preserveEntrySignatures: 'exports-only' } }
+  });
+  const ids = result.output.filter(item => item.type === 'chunk').flatMap(chunk => Object.keys(chunk.modules));
+  assert.deepEqual(ids.filter(id => id.endsWith('/pluginCatalogStore.ts')), [], 'a private store never receives the shell catalog');
+  assert.deepEqual(proxy.requiredImports().imports.find(item => item.id === 'rabi.plugin-catalog')?.exports, ['pluginCatalogStore']);
+});
 
 test('Windows Web publication retries sharing failures and restores the previous package after exhaustion', { skip: process.platform !== 'win32' }, async t => {
   const directory = await fs.mkdtemp(path.join(root, 'node_modules/.rabi-web-rename-'));
