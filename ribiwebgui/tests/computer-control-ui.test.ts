@@ -134,6 +134,41 @@ test("collapsed computer rows use the same release comparison for hosts and node
  assert.equal(f.calls.length, 0);
 });
 
+test("device previews only use local pixels and the newest disconnect wins even if encoding is reordered", async () => {
+ const file = new URL("../../src/plugins/io.rabiroute.manager.core/web/computer/deviceCardPreview.ts", import.meta.url);
+ const require = createRequire(file);
+ const module = { exports: {} as any };
+ const frames: unknown[][] = [];
+ const pending: Array<(blob: Blob) => void> = [];
+ const writes: string[] = [];
+ vm.runInNewContext(transformSync(fs.readFileSync(file, "utf8"), { loader: "ts", format: "cjs" }).code, {
+   module, exports: module.exports,
+   require(name: string) {
+     if (name === "./deviceCardPreviewCache") return {
+       deviceThumbnailLimit: 64,
+       makePreviewThumbnail(...args: unknown[]) { frames.push(args); return new Promise<Blob>(resolve => pending.push(resolve)); },
+       writeDeviceThumbnail(key: string) { writes.push(key); }
+     };
+     return require(name);
+   }
+ });
+ const { rememberDesktopFrame, lastDesktopFrame } = module.exports;
+ const image = { naturalWidth: 640, naturalHeight: 480 };
+ const video = { readyState: 2, videoWidth: 1280, videoHeight: 720 };
+ rememberDesktopFrame("a", { readyState: 0 }, image);
+ rememberDesktopFrame("a", video, image);
+ rememberDesktopFrame("b", undefined, { naturalWidth: 0 });
+ assert.deepEqual(frames, [[image, 640, 480], [video, 1280, 720]]);
+ const latest = new Blob(["latest"]);
+ pending[1]!(latest);
+ pending[0]!(new Blob(["old"]));
+ await new Promise(resolve => setImmediate(resolve));
+ assert.equal(lastDesktopFrame("a"), latest);
+ assert.equal(lastDesktopFrame("b"), undefined);
+ assert.deepEqual(writes, ["a"]);
+ assert.equal("previewFrame" in ComputerControlClient.prototype, false);
+});
+
 test("remote desktop uses saved quality and closes immediately while confirming the original session", async () => {
  const file = new URL("../../src/plugins/io.rabiroute.manager.core/web/computer/ComputerRemoteDesktop.vue", import.meta.url);
  const require = createRequire(file);
@@ -144,6 +179,7 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  const moveCallbacks: Array<() => void> = [];
  let clock = 300;
  let videoClosed = 0;
+ const previews: unknown[][] = [];
  const preferences = new Map<string, string>();
  const fullscreenDocument = { hidden: false, fullscreenElement: undefined as unknown, activeElement: undefined as unknown,
    async exitFullscreen() { this.fullscreenElement = undefined; } };
@@ -184,6 +220,7 @@ test("remote desktop uses saved quality and closes immediately while confirming 
      if (name === "@shared/agentInteractiveProtocol") return { DEFAULT_COMPUTER_SETTINGS };
      if (name === "./computerControlPresentation") return presentation;
      if (name === "./computerControlClient") return { ComputerControlRequestError };
+     if (name === "./deviceCardPreview") return { rememberDesktopFrame(...args: unknown[]) { previews.push(args); } };
      if (name === "./desktopVideoReceiver") return { DesktopVideoReceiver: VideoFixture };
      if (name.endsWith("/browserUuid")) return { browserUuid: () => "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" };
      return require(name);
@@ -228,7 +265,7 @@ test("remote desktop uses saved quality and closes immediately while confirming 
    workChanged = callback;
    return () => { workChanged = undefined; };
  } };
- const remote = module.exports.default.setup({ target, client, events, quality: { maxWidth: 960 } }, {
+ const remote = module.exports.default.setup({ target, client, events, previewKey: "device-a", quality: { maxWidth: 960 } }, {
    expose() {}, emit(event: string, completion: Promise<boolean>) { if (event === "close") confirmation = completion; }
  });
  await remote.refresh();
@@ -275,12 +312,24 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  await staleRefresh;
  assert.equal(remote.frame.value.url, "data:image/png;base64,dGVzdA==", "the retired request must not replace the resumed frame");
  remote.session.value = "original-control";
+ remote.desktop.value = { naturalWidth: 960, naturalHeight: 540 };
+ const beforeClose = captures.length;
  await remote.close();
+ remote.endSession();
+ assert.equal(captures.length, beforeClose);
+ assert.deepEqual(previews, [["device-a", undefined, remote.desktop.value]]);
  assert.ok(confirmation);
  assert.deepEqual(cleanup, [["control.end", "original-control"]]);
  failEnd();
  assert.equal(await confirmation, true);
  assert.deepEqual(cleanup, [["control.end", "original-control"], ["control.status", "original-control"]]);
+
+ const player = module.exports.default.setup({ target, client, previewKey: "device-b" }, { expose() {}, emit() {} });
+ player.videoPlaying.value = true;
+ player.video.value = { videoWidth: 1280, videoHeight: 720, readyState: 2 };
+ await player.close();
+ assert.deepEqual(previews[1], ["device-b", player.video.value, undefined]);
+ assert.equal(captures.length, beforeClose);
 
  const legacyCalls: string[] = [];
  let online = true;

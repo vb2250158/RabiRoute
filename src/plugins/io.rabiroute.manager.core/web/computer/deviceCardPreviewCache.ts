@@ -3,8 +3,9 @@ import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
 const databaseName = "rabiroute-device-card-previews";
 const storeName = "thumbnails";
 const maxBytes = 64 * 1024;
+export const deviceThumbnailLimit = 64;
 const cacheLimits = {
-  device: { retention: 5 * 60_000, maxEntries: 64 },
+  device: { retention: 5 * 60_000, maxEntries: deviceThumbnailLimit },
   modelCall: { retention: 24 * 60 * 60_000, maxEntries: 128 },
 };
 let database: Promise<IDBDatabase> | undefined;
@@ -63,15 +64,6 @@ export async function writeDeviceThumbnail(key: string, blob?: Blob, at = Date.n
     if (Date.now() - Number(entry.key) >= limits.retention || retained[bucket]++ >= limits.maxEntries) store.delete(entry.primaryKey);
     entry.continue();
   };
-}
-
-export async function makeDeviceThumbnail(frame: Record<string, unknown>): Promise<Blob | undefined> {
-  if (typeof frame.data !== "string" || frame.data.length > 512 * 1024 ||
-      (frame.mimeType !== "image/png" && frame.mimeType !== "image/jpeg")) return;
-  const encoded = Uint8Array.from(atob(frame.data), byte => byte.charCodeAt(0));
-  const image = await createImageBitmap(new Blob([encoded], { type: frame.mimeType }));
-  try { return await makePreviewThumbnail(image, image.width, image.height); }
-  finally { image.close(); }
 }
 
 export async function makePreviewThumbnail(image: CanvasImageSource, width: number, height: number): Promise<Blob | undefined> {

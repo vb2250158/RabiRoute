@@ -4,7 +4,7 @@ import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
 import type { ComputerControlEvents } from "./computerControlEvents";
 import type { ComputerControlClient } from "./computerControlClient";
 import { createComputerControlState } from "./computerControlState";
-import { type ComputerTarget, type ComputerFieldSchema, computerRecordingQuality, writeField } from "./computerControlPresentation";
+import { type ComputerTarget, type ComputerFieldSchema, computerTargetKey, computerRecordingQuality, writeField } from "./computerControlPresentation";
 import { deviceSystemIcon, deviceSystemName } from "./deviceSystem";
 import { COMPUTER_ACTIONS, computerActionDefinition, isComputerReadOnlyAction } from "@shared/agentInteractiveProtocol";
 import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
@@ -21,9 +21,9 @@ import ComputerControlActionForm from "./ComputerControlActionForm.vue";
 import RemoteTerminalDialog from "../../../../../ribiwebgui/src/components/RemoteTerminalDialog.vue";
 import DeviceSettingsDialog from "./DeviceSettingsDialog.vue";
 import DeviceCardPreview from "./DeviceCardPreview.vue";
-import type { DeviceCardPreviewQueue } from "./deviceCardPreview";
+import { devicePreviewCacheKey } from "./deviceCardPreviewCache";
 const { t } = useI18n();
-const props = defineProps<{ target: ComputerTarget; latestVersion?: string; settingsOpen: boolean; active: boolean; client: ComputerControlClient; events?:ComputerControlEvents; previewQueue?: DeviceCardPreviewQueue; previewManagerId?: string }>();
+const props = defineProps<{ target: ComputerTarget; latestVersion?: string; settingsOpen: boolean; active: boolean; client: ComputerControlClient; events?:ComputerControlEvents; previewManagerId?: string }>();
 const emit = defineEmits<{ "update:settingsOpen": [open: boolean] }>();
 const detailsVisited = ref(false);
 const observationOpen = ref(false);
@@ -124,11 +124,14 @@ const hasTrackingWork=computed(()=>trackingRows.value.some(value=>typeof value.t
 const trackingSummary=computed(()=>{const labels:Record<string,string>={tracking:"跟踪中",running:"跟踪中",lost:"跟踪目标丢失",ambiguous:"跟踪目标不明确",paused:"跟踪已暂停",stopping:"正在停止跟踪",uncertain:"跟踪状态待确认",failed:"跟踪失败",stopped:"跟踪已停止",expired:"跟踪已到期",absent:"当前没有该工作"};return [...new Set(trackingRows.value.map(value=>t(labels[String(value.state)] || String(value.state))))].join(" / ");});
 const workResult = computed(() => ({injected:"输入已注入；应用效果尚未验证",posted:"输入已发送给窗口，应用效果待确认",activated:"目标窗口已切到前台",denied:"Windows 未允许切到前台",running:"正在执行",cancelled:"剩余动作已取消",uncertain:"结果待确认",failed:"执行失败",visible:"标注已显示",cleared:"标注已清除",stopped:"跟踪已停止",active:"正在控制",ended:"控制已退出",absent:"当前没有该工作"}[String(receipt.value?.state)] || ""));
 function available(feature: string) { if(!located.value)return false;if(feature === "terminal")return props.target.terminalShells?.length !== 0; if(!props.target.capabilities)return ["files","observation"].includes(feature);return Object.values(COMPUTER_ACTIONS).some(definition=>definition.feature === feature && props.target.capabilities!.includes(definition.capability)); }
-const previewTarget = computed(() => {
+const previewKey = computed(() => {
+  if (!props.previewManagerId) return;
   const applied = draft.value?.saved.settings ?? props.target.computerSettings;
   const appliedFeatures = applied?.features as Record<string, unknown> | undefined;
   if (connected.value && available("observation") && enabled.value && features.value.observation !== false &&
-      applied?.enabled !== false && appliedFeatures?.observation !== false) return props.target;
+      applied?.enabled !== false && appliedFeatures?.observation !== false) {
+    return devicePreviewCacheKey(props.previewManagerId, computerTargetKey(props.target));
+  }
 });
 
 const settingSchema = computed(() => draft.value?.saved.schema as ComputerFieldSchema | undefined);
@@ -300,8 +303,7 @@ onBeforeUnmount(() => { disposed = true; ++readRevision; ++actionRevision; readC
 </script>
 <template>
   <article class="device-control-card" :data-computer-id="target.id">
-    <DeviceCardPreview :icon="systemIcon" :target="previewTarget" :client="client"
-      :queue="previewQueue" :manager-id="previewManagerId" />
+    <DeviceCardPreview :icon="systemIcon" :preview-key="previewKey" />
     <header class="device-control-card__heading">
       <span class="device-control-card__icon"><v-icon :icon="systemIcon" :title="systemLabel" size="17" /></span>
       <h3 class="device-control-card__name" :title="target.name">{{ target.name }}</h3>
@@ -439,7 +441,7 @@ onBeforeUnmount(() => { disposed = true; ++readRevision; ++actionRevision; readC
       <span v-if="remoteDesktopIssue" class="computer-note" role="status">{{ remoteDesktopIssue }}</span>
     </footer>
     <ComputerRemoteDesktop v-if="remoteDesktopOpen && active" :key="remoteDesktopRevision" :target="target" :client="client" :events="events"
-      :quality="desktopQuality" @close="closeRemoteDesktop" @reconnect="remoteDesktopRevision++">
+      :quality="desktopQuality" :preview-key="previewKey" @close="closeRemoteDesktop" @reconnect="remoteDesktopRevision++">
       <template #quality>
         <template v-if="draft && recordingQualityFields?.maxWidth">
           <v-autocomplete :model-value="draftQuality.maxWidth" :items="qualityChoices([640, 960, 1280, 1440, 1920, 2560, 3840], draftQuality.maxWidth)"

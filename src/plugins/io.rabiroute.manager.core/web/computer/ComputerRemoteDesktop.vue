@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import type { DesktopVideoLink } from "./desktopVideoLink";
+import { rememberDesktopFrame } from "./deviceCardPreview";
 import { DesktopVideoReceiver } from "./desktopVideoReceiver";
 import { DesktopMp4Receiver } from "./desktopMp4Receiver";
 import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
@@ -10,9 +11,10 @@ import type { ComputerControlEvents } from "./computerControlEvents";
 import { computerRecordingQuality, type ComputerTarget } from "./computerControlPresentation";
 
 const { t } = useI18n();
-const props = defineProps<{ target: ComputerTarget; client: ComputerControlClient; events?: ComputerControlEvents; quality?: { maxWidth: number } }>();
+const props = defineProps<{ previewKey?: string; target: ComputerTarget; client: ComputerControlClient; events?: ComputerControlEvents; quality?: { maxWidth: number } }>();
 const emit = defineEmits<{ close: [completion: Promise<boolean>]; reconnect: [] }>();
 const target = { ...props.target };
+const previewKey = props.previewKey;
 const webSessionId = browserUuid();
 const beginId = browserUuid();
 const stop = new AbortController();
@@ -642,6 +644,10 @@ function releaseControl(id: string) {
 
 function endSession() {
   if (release) return release;
+  // Copy the displayed pixels before aborting the stream. Encoding never delays release.
+  if (!stop.signal.aborted && previewKey && previewKey === props.previewKey) {
+    rememberDesktopFrame(previewKey, videoPlaying.value ? video.value : undefined, desktop.value);
+  }
   releaseKeyboardLock();
   if (viewport.value && document.fullscreenElement === viewport.value) void document.exitFullscreen().catch(() => {});
   stop.abort();

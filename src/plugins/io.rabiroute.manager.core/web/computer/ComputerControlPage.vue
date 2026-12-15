@@ -13,7 +13,7 @@ import RabiPhoneControlRow from "./RabiPhoneControlRow.vue";
 import AndroidDisplayRow from "./AndroidDisplayRow.vue";
 import { readAndroidDisplayDirectory, type AndroidDisplayDirectoryEntry } from "../../../../../ribiwebgui/src/rabiLinkHomeClient";
 import { groupPhoneAdbBridges, type PhoneDevice } from "./phoneDevice";
-import { createDeviceCardPreviewQueue } from "./deviceCardPreview";
+
 const { t } = useI18n();
 const props = defineProps<{ active?: boolean; hosts?: RegisteredComputerHost[]; phones?: PhoneDevice[]; glasses?: PhoneDevice[]; phonesLoading?: boolean; phonesError?: string; phoneId?: string; previewManagerId?: string }>();
 const emit = defineEmits<{ refresh: [] }>();
@@ -23,10 +23,6 @@ const controller = createComputerControlState(reactive); const state = controlle
 const query = ref(""); const kind = ref("all"); const status = ref("all");
 const section = ref<HTMLElement>();
 const settingsKey = ref<string>();
-const previewQueue = createDeviceCardPreviewQueue();
-function updatePreviewActivity() {
-  previewQueue.setActive(props.active !== false && !!props.previewManagerId && !document.hidden);
-}
 const androidDisplays = ref<AndroidDisplayDirectoryEntry[]>([]);
 let displayRead: AbortController | undefined;
 const queriedHosts = reactive(new Map<string, ComputerTarget>());
@@ -152,15 +148,8 @@ function setSettings(key: string, open: boolean, target?: ComputerTarget) {
     settingsKey.value = undefined;
   }
 }
-watch([() => props.active, () => props.previewManagerId], updatePreviewActivity, { flush: "sync" });
-onMounted(() => {
-  document.addEventListener("visibilitychange", updatePreviewActivity);
-  updatePreviewActivity();
-  void refresh();
-});
+onMounted(() => { void refresh(); });
 onBeforeUnmount(() => {
-  document.removeEventListener("visibilitychange", updatePreviewActivity);
-  previewQueue.setActive(false);
   displayRead?.abort();
   clearHostRequests();
   events.dispose();
@@ -190,7 +179,7 @@ onBeforeUnmount(() => {
     <div class="device-grid">
       <template v-for="row in deviceRows" :key="row.key">
         <ComputerControlRow v-if="row.kind === 'computer'" v-show="visibleIds.has(row.target.id)" :target="row.target" :latest-version="state.latestVersion" :client="client" :events="events"
-          :preview-queue="previewQueue" :preview-manager-id="props.previewManagerId"
+          :preview-manager-id="props.previewManagerId"
           :settings-open="settingsKey === row.key" :active="props.active !== false && visibleIds.has(row.target.id)" @update:settings-open="setSettings(row.key, $event, row.target)">
           <template #deviceInfo><slot v-if="row.deviceId" name="deviceInfo" :id="row.deviceId" /></template>
         </ComputerControlRow>
