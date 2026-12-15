@@ -1,0 +1,25 @@
+{
+  "type": "rabiroute-theme-v1",
+  "themeId": "rabi.petal",
+  "version": "1.0.0",
+  "name": "花瓣来信",
+  "author": "RabiRoute",
+  "description": "粉杏与浅紫色的花瓣随光线轻轻转动。",
+  "theme": {
+    "source": "html",
+    "mode": "light",
+    "colors": [
+      "#a43e70",
+      "#ffc08a",
+      "#ec82b1",
+      "#935fc2",
+      "#fcdbbd"
+    ],
+    "auto": true,
+    "motion": true,
+    "opacity": 90,
+    "shade": 5,
+    "strength": 1,
+    "code": "<style>\n.garden{height:100%;position:relative;overflow:hidden;background:linear-gradient(130deg,#ffdbbf,#f8a4bd 56%,#9366bf)}\n.garden i{position:absolute;top:33%;left:18%;width:70vmin;height:70vmin;border-radius:48% 52% 72% 28%;background:linear-gradient(60deg,#9b66c8,#ee81b8 34%,#ffd8a6);box-shadow:inset 0 0 8vmin #fff6c7;opacity:.83;animation:petal 22s ease-in-out alternate infinite}\n.garden i:nth-child(2){left:54%;top:-21%;animation-delay:-8s}.garden i:nth-child(3){left:-18%;top:-12%;animation-delay:-13s;opacity:.52}.garden i:nth-child(4){left:76%;top:58%;animation-delay:-4s}\n@keyframes petal{to{transform:rotate(150deg) translate(3%,24%) scale(.72)}}\n</style>\n<div class=\"garden\"><i></i><i></i><i></i><i></i></div>"
+  }
+}

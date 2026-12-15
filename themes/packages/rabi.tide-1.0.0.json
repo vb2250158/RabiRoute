@@ -1,0 +1,25 @@
+{
+  "type": "rabiroute-theme-v1",
+  "themeId": "rabi.tide",
+  "version": "1.0.0",
+  "name": "青蓝方格",
+  "author": "RabiRoute",
+  "description": "细线随着潮汐平移，配色取自深海和薄荷叶。",
+  "theme": {
+    "source": "html",
+    "mode": "dark",
+    "colors": [
+      "#55ceb3",
+      "#16473e",
+      "#27658e",
+      "#30a486",
+      "#84e2ea"
+    ],
+    "auto": true,
+    "motion": true,
+    "opacity": 87,
+    "shade": 13,
+    "strength": 1,
+    "code": "<style>\n.field{height:100%;background-color:#12473e;background-image:radial-gradient(ellipse at 2% 12%,#30a486,transparent 67%),radial-gradient(ellipse at 80% 98%,#27658e,transparent 70%)}\n.lines{height:100%;background-image:linear-gradient(90deg,#a0fddc44 1px,transparent 1px),linear-gradient(#b5dffc44 1px,transparent 1px);background-size:54px 54px;animation:glide 16s linear infinite}\n@keyframes glide{to{background-position:54px 54px}}\n</style>\n<div class=\"field\"><div class=\"lines\"></div></div>"
+  }
+}

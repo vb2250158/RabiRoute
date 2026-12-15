@@ -1,0 +1,163 @@
+.rr-workshop {
+  --tw-accent: var(--rr-accent-text, var(--rr-accent-strong));
+  --tw-line: var(--rr-border);
+  --tw-radius: var(--rr-card-radius, var(--rr-radius-l, 14px));
+  --tw-pad: clamp(16px, 2.2vw, 32px);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 1480px);
+  height: min(850px, 88dvh);
+  margin-inline: auto;
+  overflow: hidden;
+  color: var(--rr-text);
+  background: var(--rr-surface);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.55;
+  text-align: start;
+  container: workshop / inline-size;
+  isolation: isolate;
+}
+.rr-workshop.tw-standalone { height: auto; --tw-pad: 0px; background: transparent; overflow: visible }
+.rr-workshop :is(h2,h3,h4,p,details,code) { margin: 0; padding: 0; color: inherit; line-height: 1.45; overflow-wrap: anywhere }
+.rr-workshop :is(button, input, textarea) { font: inherit; color: inherit; letter-spacing: normal; text-transform: none; min-width: 0; margin: 0; outline-offset: 2px; accent-color: var(--tw-accent) }
+.rr-workshop :is(button,summary,.tw-upload,.tw-drop) { cursor: pointer }
+.rr-workshop button { background: transparent; padding: 0; border: 0; box-shadow: none; line-height: 1.42; border-radius: 0; min-height: 0; text-align: center; transition: color .16s, background-color .16s, border-color .16s }
+.rr-workshop button:disabled { opacity: .58; cursor: wait }
+.rr-workshop :is(a,button,input,summary,textarea):focus-visible,.rr-workshop .tw-upload:focus-within,.rr-workshop .tw-drop:focus-within { outline: 2px solid var(--tw-accent); outline-offset: 2px }
+.rr-workshop a { display: inline-flex; align-items:center; gap:5px; text-decoration: none; color: var(--tw-accent); overflow-wrap: anywhere }
+.rr-workshop a:hover { text-decoration: underline }
+.tw-glyph { width: 18px; height: 18px; flex: none; display: inline-block; vertical-align: middle; pointer-events: none }
+.tw-bar,.tw-line,.tw-filter,.tw-source,.tw-inline,.tw-alert { display: flex; align-items: center; min-width: 0; gap: 10px }
+.tw-grow { flex: 1 1 auto; min-width: 0 }
+.tw-between,.tw-source,.tw-filter { justify-content: space-between }
+.tw-wrap { flex-wrap: wrap }
+.tw-bar { padding: 22px var(--tw-pad) 18px; flex: none }
+.tw-standalone .tw-bar { padding-top: 4px }
+.rr-workshop .tw-heading { font-size: clamp(19px, 2.4cqw, 26px); color: var(--rr-heading); font-weight: 700; outline: none }
+.tw-body { overflow-y: auto; overflow-x: clip; overscroll-behavior: contain; min-height: 0; flex: 1; padding: 0 var(--tw-pad) 24px; scrollbar-width: thin }
+.tw-standalone .tw-body { overflow: visible; flex: auto }
+.rr-workshop :is(.tw-icon,.tw-btn,.tw-link,.tw-note) { display: inline-flex; align-items: center; justify-content: center; flex: none; gap: 6px; padding: 0; color: var(--tw-accent); font-weight: 550; min-height: 34px; max-width: 100%; font-size: 14px }
+.rr-workshop .tw-icon { border-radius: 9px; width: 34px; color: var(--rr-muted) }
+.rr-workshop .tw-btn { border-radius: 9px; min-height: 38px; background: var(--rr-surface); color: var(--rr-text); border: 1px solid var(--tw-line); padding: 7px 14px; text-align: center }
+.rr-workshop :is(.tw-btn,.tw-icon):hover:not(:disabled),.rr-workshop .tw-btn[aria-pressed=true] { color: var(--tw-accent); background: var(--rr-accent-surface); border-color: var(--rr-accent-border) }
+.rr-workshop .tw-link:hover { text-decoration: underline; text-underline-offset: 3px }
+.rr-workshop .tw-btn.tw-tonal { color: var(--tw-accent); background: var(--rr-accent-surface); border-color: transparent }
+.rr-workshop .tw-btn.tw-primary,.rr-workshop .tw-btn.tw-tonal:hover:not(:disabled),.rr-workshop .tw-btn.tw-primary:hover:not(:disabled) {
+  color: var(--rr-on-accent-strong); background: var(--rr-accent-strong); border-color: var(--rr-accent-strong)
+}
+.rr-workshop .tw-primary:hover:not(:disabled) { filter: brightness(1.07) }
+.tw-filter { border-bottom: 1px solid var(--tw-line); gap: 14px }
+.tw-tabs { display:flex; min-width: 0; gap: 23px; align-self: stretch }
+.rr-workshop .tw-tabs button { display: inline-flex; gap: 6px; align-items: center; justify-content: center; padding: 8px 0 13px; color: var(--rr-muted); white-space: nowrap; min-height: 47px; border-bottom: 2px solid transparent; margin-bottom: -1px }
+.rr-workshop .tw-tabs button[aria-pressed=true] { font-weight: 650; color:var(--tw-accent); border-color: currentColor }
+.rr-workshop .tw-tabs button:hover { color: var(--tw-accent) }
+.tw-tabs small { padding: 0 6px; font-size: 11px; line-height: 1.7; color: inherit; background: var(--rr-subtle); border-radius: 12px }
+.tw-tabs [aria-pressed=true] small { background: var(--rr-accent-surface) }
+.tw-search { background: var(--rr-subtle); padding: 7px 12px; min-height: 36px; border: 1px solid var(--rr-border-soft, var(--tw-line)); border-radius: 10px; color: var(--rr-muted); display: flex; align-items: center; gap: 7px; margin: 0 0 11px; width: min(270px, 38%) }
+.rr-workshop .tw-search input { border: 0; min-height: 0; padding: 0; font-size: 13px; color: var(--rr-text); outline: 0; width: 100%; background: transparent; box-shadow: none }
+.tw-search:focus-within { border-color: var(--tw-accent) }
+.tw-source { min-height: 54px; color: var(--rr-muted); font-size: 13px }
+.tw-source .tw-glyph,.tw-facts .tw-glyph { width: 14px; height: 14px }
+.tw-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--rr-muted); flex: none }
+.tw-dot.tw-online { background: var(--rr-success-text) }
+.tw-dot.tw-offline { background: var(--rr-warning-text) }
+.tw-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(15px, 2cqw, 25px) }
+.tw-card { overflow: hidden; min-width: 0; border: 1px solid var(--tw-line); border-radius: max(12px,var(--tw-radius)); background: var(--rr-surface); transition: border-color .2s, box-shadow .2s }
+.tw-card.tw-current { border-color: var(--tw-accent) }
+.tw-card:hover { border-color: var(--rr-accent-border); box-shadow: var(--rr-shadow-card) }
+.rr-workshop .tw-cover { display: block; position: relative; width: 100%; aspect-ratio: 2.12; overflow: hidden }
+.rr-workshop .tw-cover:focus-visible { outline-offset: -3px }
+.rr-workshop .tw-cover:disabled { opacity: 1 }
+.tw-cover .tw-scene { transition: transform .36s }
+.tw-cover:hover .tw-scene { transform: scale(1.025) }
+.tw-badge { position: absolute; top: 11px; right: 11px; display:inline-flex; align-items:center; gap: 4px; font-size: 11px; padding: 4px 9px; border-radius: 20px; color: var(--rr-heading); background: color-mix(in srgb, var(--rr-surface) 90%, transparent); backdrop-filter: blur(8px) }
+.tw-badge.tw-active { color: var(--rr-on-accent-strong); background: var(--rr-accent-strong) }
+.tw-badge .tw-glyph { width: 14px; height: 14px }
+.tw-caption { padding: 14px 16px 13px }
+.rr-workshop .tw-name { display: block; font-size: 16px; font-weight: 670; color: var(--rr-heading); flex: 1; text-align: start; white-space: nowrap; text-overflow: ellipsis; overflow:hidden }
+.rr-workshop .tw-name:hover { color: var(--tw-accent) }
+.tw-meta,.rr-workshop .tw-meta { line-height: 1.55; margin: 4px 0 0; font-size: 12.5px; color: var(--rr-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.tw-colors { display: flex; align-items: center; flex: none; gap: 4px }
+.tw-colors > :is(span,button) { width: 13px; height: 13px; border-radius: 50%; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--rr-heading) 9%, transparent) }
+.tw-actions { margin-top: 10px; gap: 6px }
+.tw-actions .tw-btn,.tw-actions .tw-link,.tw-actions .tw-note { font-size: 13px; min-height: 33px }
+.tw-actions .tw-btn { padding: 5px 12px }
+.tw-actions .tw-glyph { width: 16px; height: 16px }
+.tw-split { display: grid; grid-template-columns: minmax(0, 1.48fr) minmax(310px, 1fr); gap: 28px; align-items: start; padding: 8px 0 }
+.tw-stage { position: sticky; top: 0; min-width: 0; display:grid; gap: 14px }
+.tw-big { width: 100%; aspect-ratio: 1.55; overflow: hidden; border-radius: var(--tw-radius); box-shadow:var(--rr-shadow-card) }
+.tw-big.tw-drag { touch-action: none; cursor: grab }
+.tw-big.tw-drag:active { cursor: grabbing }
+.tw-stage .tw-swatches { gap: 8px; margin-left: 4px; flex-wrap:wrap; flex-shrink:1 }
+.tw-stage .tw-swatches > :is(span,button) { width: 22px; height: 22px; border-radius: 50%; flex: none }
+.tw-stage .tw-swatches button[aria-pressed=true] { outline: 1px solid var(--rr-text); outline-offset: 3px }
+.tw-form { display: flex; flex-direction: column; gap: 15px; min-width: 0 }
+.tw-form h3,.tw-empty h3 { font-size: 21px; font-weight: 670; color: var(--rr-heading) }
+.tw-form p,.tw-form details,.tw-codebox,.tw-facts { font-size: 14px; color: var(--rr-muted); overflow-wrap:anywhere }
+.tw-facts,.tw-codebox { display: grid; gap: 9px; border-radius: var(--tw-radius); background: var(--rr-subtle); padding: 14px 16px; min-width: 0 }
+.tw-form details[open] > summary,.tw-codebox[open] > summary { margin-bottom: 10px }
+.tw-form details a { display: flex; margin-top: 8px }
+.tw-form code { word-break: break-all; white-space: normal }
+.tw-form label { display: block; font-weight: 550; font-size: 13px }
+.rr-workshop .tw-input,.rr-workshop textarea.tw-input { background: var(--rr-input); display: block; border-radius: 8px; border: 1px solid var(--tw-line); padding: 9px 11px; width: 100%; min-width: 0; font-size: 14px; color:var(--rr-text); font-weight: 400; resize: vertical; word-break: break-all; box-sizing: border-box; min-height: 40px }
+.tw-form label .tw-input,.tw-form details label,.tw-codebox textarea { margin-top: 6px }
+.rr-workshop textarea.tw-code { font-family: var(--rr-font-mono, monospace); font-size: 12px; line-height: 1.6; white-space: pre-wrap }
+.tw-form .tw-check { display: flex; align-items:center; gap:10px; min-height: 26px }
+.rr-workshop .tw-check input { width: 18px; height: 18px; min-height: 0 }
+.rr-workshop .tw-check input[type=color] { width: 44px; height: 28px; padding:0; cursor:pointer }
+.tw-form .tw-slider { display: grid; gap: 12px; grid-template-columns:minmax(78px,auto) minmax(50px,1fr) 54px; align-items:center; min-height:28px }
+.rr-workshop .tw-slider input { width:100%; cursor:pointer; padding: 0; min-height: 0; border:0 }
+.tw-slider output { text-align:end; font-weight:400; font-variant-numeric:tabular-nums; color:var(--rr-muted) }
+.tw-segment { display:flex; padding:4px; background:var(--rr-subtle); border-radius:10px; gap:4px }
+.tw-segment button { flex:1; font-size:13px; padding:7px 5px; border-radius:7px; color:var(--rr-muted) }
+.tw-segment button[aria-pressed=true] { color:var(--tw-accent); background:var(--rr-surface); box-shadow:var(--rr-shadow-card); font-weight:600 }
+.tw-upload,.tw-drop { position: relative; overflow: hidden }
+.rr-workshop input[type=file] { position:absolute; inset:0; opacity:0; cursor:pointer; width:100%; height:100% }
+.tw-import { width:min(100%,650px); margin:4cqw auto 0 }
+.tw-import .tw-link { align-self:start }
+.tw-import .tw-drop { display:grid; place-items:center; gap:10px; padding:30px 18px; background:var(--rr-subtle); border-radius:var(--tw-radius); border:1px dashed var(--rr-border-strong); text-align:center; color:var(--rr-muted); font-weight:400 }
+.tw-drop strong { font-size:16px; color:var(--rr-heading) }
+.tw-import .tw-drop:hover { border-color:var(--tw-accent) }
+.tw-empty { display:grid; justify-items:center; align-content:center; gap:14px; padding:64px 20px }
+.tw-empty .tw-glyph,.tw-drop .tw-glyph { height:32px; width:32px; color:var(--tw-accent) }
+.tw-alert { margin: 0 var(--tw-pad) 12px; padding:10px 14px; border-radius:9px; background:var(--rr-accent-surface); color:var(--tw-accent); overflow-wrap:anywhere }
+.tw-alert .tw-icon { margin-left:auto }
+.tw-error { background:var(--rr-error-surface); color:var(--rr-error-text) }
+.rr-workshop .tw-danger { color:var(--rr-error-text) }
+.tw-toast { position: absolute; z-index: 2; inset: auto 0 16px; margin:auto; width:max-content; max-width:90%; border:1px solid var(--rr-accent-border); background:var(--rr-surface); box-shadow:var(--rr-shadow-raised); pointer-events:none }
+.tw-spin .tw-glyph { animation:tw-spin 1s linear infinite }
+@keyframes tw-spin { to { transform:rotate(360deg) } }
+@container workshop (min-width: 1300px) { .tw-grid { grid-template-columns:repeat(4,minmax(0,1fr)) } }
+@container workshop (max-width: 895px) { .tw-grid { grid-template-columns:repeat(2,minmax(0,1fr)) } .tw-split { gap: 18px } .tw-tabs { gap:16px } }
+@container workshop (max-width: 765px) {
+  .tw-split { grid-template-columns: minmax(0,1fr) }
+  .tw-stage { position: static }
+  .tw-big { max-height: 320px; aspect-ratio:1.85 }
+  .tw-filter { flex-direction:column-reverse; align-items:stretch; gap:4px }
+  .tw-search { width:100%; margin:0 }
+  .tw-tabs { justify-content: start }
+  .tw-tools .tw-btn { padding: 7px 10px }
+  .tw-detail { max-width: 100% }
+}
+@container workshop (max-width: 600px) {
+  .tw-grid { grid-template-columns: minmax(0, 1fr) }
+  .tw-bar { flex-wrap: wrap; gap: 8px; padding-block:14px }
+  .tw-tools { order: 3; width: 100%; gap: 8px }
+  .tw-tools .tw-btn { flex: 1; font-size: 13px; padding-inline: 5px }
+  .tw-inline { flex-direction: column; align-items: stretch }
+  .tw-tabs { gap: 10px; justify-content:space-between; overflow-x:auto; scrollbar-width:none }
+  .rr-workshop .tw-tabs button { font-size: 13px; gap:3px; min-height:44px; padding:10px 0 }
+  .tw-source { font-size: 12px; min-height: 47px; gap:4px }
+  .tw-source .tw-line { gap:5px }
+  .tw-source .tw-link { font-size: 12px }
+  .tw-actions .tw-btn { min-height:38px }
+  .tw-caption { padding:13px }
+  .tw-source div { flex-wrap:wrap }
+  .tw-form .tw-check { min-height:38px }
+  .tw-stage .tw-meta { white-space:normal }
+  .tw-stage .tw-swatches { gap:6px }
+  .tw-stage .tw-swatches > :is(button,span) { width:18px; height:18px }
+}
+@media (prefers-reduced-motion:reduce) { .rr-workshop *, .rr-workshop .tw-spin .tw-glyph { animation: none; transition: none } }

@@ -4,7 +4,10 @@ import { confirmDialog } from "../../../../../../ribiwebgui/src/components/ui/co
 import { browserUuid } from "../../../../../../ribiwebgui/src/browserUuid";
 import { userFacingError } from "../../../../../../ribiwebgui/src/userFacingError";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import type { DesktopTheme } from "@shared/desktopSettingsContract";
+import type { DesktopSettings, DesktopTheme } from "@shared/desktopSettingsContract";
+import ThemeWorkshop from "../../workshop/ThemeWorkshop.vue";
+import { desktopLibrary } from "../../workshop/client";
+import { WORKSHOP_PREFIX } from "../../../src/themePackage";
 import {
   cloneBuiltinInterfaceTheme,
   interfaceThemeContrastFailures,
@@ -51,6 +54,24 @@ const dirty = desktopDirty;
 const error = ref("");
 const themeOptions = computed(() => pluginCatalogStore.themes.value.options);
 const selectedCustomTheme = computed(() => customThemes.value.find(item => item.id === desktopTheme.value));
+const workshopOpen = ref(false);
+const workshopLocked = ref(false);
+watch(workshopOpen, () => { workshopLocked.value = false; });
+const workshop = desktopLibrary(() => persistedWebTheme.value, async (settings: DesktopSettings) => {
+  const wasDirty = desktopDirty.value;
+  hydrating.value = true;
+  try {
+    customThemes.value = [...replaceCustomWebThemeResources(settings.customThemes)];
+    persistedDesktopTheme.value = settings.theme;
+    persistedWebTheme.value = settings.webTheme;
+    desktopTheme.value = settings.webTheme;
+    publishInterfaceTheme(settings.webTheme);
+    await nextTick();
+    desktopDirty.value = wasDirty;
+  } finally {
+    hydrating.value = false;
+  }
+});
 const themeColorFields: readonly { key: InterfaceThemeColorKey; label: string }[] = INTERFACE_THEME_COLOR_KEYS.map(key => ({
   key,
   label: ({
@@ -377,9 +398,17 @@ onBeforeUnmount(() => {
         <v-btn class="theme-action-button" prepend-icon="mdi-palette-plus-outline" variant="outlined" color="secondary" :disabled="!loaded" @click="openCustomThemeEditor('clone')">
           添加自定义主题
         </v-btn>
-        <v-btn v-if="selectedCustomTheme" icon="mdi-pencil-outline" variant="text" color="secondary" aria-label="编辑当前自定义主题" @click="openCustomThemeEditor('edit')" />
+        <v-btn class="theme-action-button" prepend-icon="mdi-palette-swatch-outline" variant="tonal" color="secondary" :disabled="!loaded || saving" @click="workshopOpen = true">
+          主题工坊
+        </v-btn>
+        <v-btn v-if="selectedCustomTheme && !selectedCustomTheme.id.startsWith(WORKSHOP_PREFIX)" icon="mdi-pencil-outline" variant="text" color="secondary" aria-label="编辑当前自定义主题" @click="openCustomThemeEditor('edit')" />
       </div>
     </div>
+    <v-dialog v-model="workshopOpen" max-width="1120" scrollable :persistent="workshopLocked">
+      <v-card>
+        <ThemeWorkshop v-if="workshopOpen" :library="workshop" :translate="translateText" @lock="workshopLocked = $event" @close="workshopOpen = false" />
+      </v-card>
+    </v-dialog>
     <v-dialog v-model="customThemeDialog" max-width="980" persistent scrollable>
       <v-card v-if="customThemeDraft" class="custom-theme-dialog">
         <v-card-title>编辑自定义主题</v-card-title>

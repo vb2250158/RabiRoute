@@ -1,0 +1,119 @@
+{
+  "schemaVersion": 1,
+  "themes": [
+    {
+      "themeId": "rabi.blue-hour",
+      "version": "1.0.0",
+      "name": "蓝调星夜",
+      "author": "RabiRoute",
+      "description": "星空映着层叠的山脊，深蓝底色配上清亮的湖蓝。",
+      "source": "image",
+      "mode": "dark",
+      "colors": [
+        "#62c7f2",
+        "#223863",
+        "#25204e",
+        "#4f6eb4",
+        "#b5d6f4"
+      ],
+      "archive": "https://raw.githubusercontent.com/vb2250158/RabiRoute/main/themes/packages/rabi.blue-hour-1.0.0.json",
+      "bytes": 266158,
+      "sha256": "8e67143f874ed081ff7642e54b6232e4029c5dae851a35fec9069d285f86b0fa"
+    },
+    {
+      "themeId": "rabi.peach-lake",
+      "version": "1.0.0",
+      "name": "落日湖光",
+      "author": "RabiRoute",
+      "description": "暖橘色的天光落进湖里，正文保留浅色底。",
+      "source": "image",
+      "mode": "light",
+      "colors": [
+        "#c76943",
+        "#ffcc96",
+        "#b65574",
+        "#3d5678",
+        "#fac5ae"
+      ],
+      "archive": "https://raw.githubusercontent.com/vb2250158/RabiRoute/main/themes/packages/rabi.peach-lake-1.0.0.json",
+      "bytes": 234118,
+      "sha256": "4dd9bdf27262e58823f98f5b152cafe8b8f3ac086af4f429690a51ac00b54d5f"
+    },
+    {
+      "themeId": "rabi.aurora",
+      "version": "1.0.0",
+      "name": "极光漫游",
+      "author": "RabiRoute",
+      "description": "青紫光带在夜空缓缓移动，适合长时间专注。",
+      "source": "html",
+      "mode": "dark",
+      "colors": [
+        "#72d9da",
+        "#161c47",
+        "#7b64c0",
+        "#a694ff",
+        "#2558ab"
+      ],
+      "archive": "https://raw.githubusercontent.com/vb2250158/RabiRoute/main/themes/packages/rabi.aurora-1.0.0.json",
+      "bytes": 1625,
+      "sha256": "db8c3bb913e33f68e44cc126816233720c341e841c1e2fa7b7315f9216297892"
+    },
+    {
+      "themeId": "rabi.mist",
+      "version": "1.0.0",
+      "name": "山间晨雾",
+      "author": "RabiRoute",
+      "description": "雾中的松林与青绿色湖面，搭配柔和的白色面板。",
+      "source": "image",
+      "mode": "light",
+      "colors": [
+        "#118788",
+        "#69b59e",
+        "#82a597",
+        "#d1e8db",
+        "#226c74"
+      ],
+      "archive": "https://raw.githubusercontent.com/vb2250158/RabiRoute/main/themes/packages/rabi.mist-1.0.0.json",
+      "bytes": 223401,
+      "sha256": "13ed1560d5b58f0647e994705b60ae3d1756e98944fe35ebee5269efc0f2a534"
+    },
+    {
+      "themeId": "rabi.petal",
+      "version": "1.0.0",
+      "name": "花瓣来信",
+      "author": "RabiRoute",
+      "description": "粉杏与浅紫色的花瓣随光线轻轻转动。",
+      "source": "html",
+      "mode": "light",
+      "colors": [
+        "#a43e70",
+        "#ffc08a",
+        "#ec82b1",
+        "#935fc2",
+        "#fcdbbd"
+      ],
+      "archive": "https://raw.githubusercontent.com/vb2250158/RabiRoute/main/themes/packages/rabi.petal-1.0.0.json",
+      "bytes": 1215,
+      "sha256": "9387943e7caef54ee63a00eae9387393166495806f08d434a967104f0699134b"
+    },
+    {
+      "themeId": "rabi.tide",
+      "version": "1.0.0",
+      "name": "青蓝方格",
+      "author": "RabiRoute",
+      "description": "细线随着潮汐平移，配色取自深海和薄荷叶。",
+      "source": "html",
+      "mode": "dark",
+      "colors": [
+        "#55ceb3",
+        "#16473e",
+        "#27658e",
+        "#30a486",
+        "#84e2ea"
+      ],
+      "archive": "https://raw.githubusercontent.com/vb2250158/RabiRoute/main/themes/packages/rabi.tide-1.0.0.json",
+      "bytes": 998,
+      "sha256": "e19ae6289cbb63659ae018bee725168a519b60f9d89ae0a47d6b3526abb39ef7"
+    }
+  ]
+}
