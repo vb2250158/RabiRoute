@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "io.rabiroute.manager.social-media",
-  "version": "0.1.22",
+  "version": "0.1.23",
   "displayName": "社媒发布与数据",
   "description": "查询各社媒平台的发布、公开数据与私信接入能力，管理内容发布和公开数据读取",
   "icon": "mdi-share-variant",

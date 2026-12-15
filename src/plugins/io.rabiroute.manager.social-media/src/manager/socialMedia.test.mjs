@@ -493,3 +493,17 @@ test("a missing mandatory media or article file is refused before the CLI starts
   assert.equal(buildPublishArgs({ platform: "douyin", kind: "video", account: "c", title: "标题", file: "a.mp4" }).error, undefined);
   assert.equal(buildPublishArgs({ platform: "zhihu", kind: "article", account: "c", title: "标题五字", contentFile: "a.md" }).error, undefined);
 });
+
+test("capabilities publish the fields each platform/kind accepts", async () => {
+  const operations = createSocialMediaOperations({ config: {}, locate: () => ({ path: "/fake/sau" }) });
+  const read = operations.find(item => item.contract.operationId === "manager.social-media.capabilities.read");
+  const platforms = new Map((await read.handler({})).body.platforms.map(item => [item.id, item]));
+  // The page uses this to stop sending fields the platform would refuse.
+  assert.ok(platforms.get("douyin").publishing.fields.video.includes("file"));
+  assert.equal(platforms.get("douyin").publishing.fields.video.includes("bgm"), false);
+  assert.ok(platforms.get("douyin").publishing.fields.note.includes("bgm"));
+  assert.ok(platforms.get("zhihu").publishing.fields.article.includes("contentFile"));
+  assert.equal(platforms.get("zhihu").publishing.fields.article.includes("originality"), false);
+  assert.ok(platforms.get("weibo").publishing.fields.video.includes("tags"));
+  assert.deepEqual(platforms.get("x").publishing.fields.note, ["note", "images"]);
+});

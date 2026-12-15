@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   buildCheckArgs, buildLoginArgs, buildPublishArgs, locateSocialMediaCli,
-  PUBLISH_KINDS, SOCIAL_PLATFORMS, SOCIAL_PLATFORM_IDS, supportsKind, isBrowserPlatform
+  allowedFields, PUBLISH_KINDS, SOCIAL_PLATFORMS, SOCIAL_PLATFORM_IDS, supportsKind, isBrowserPlatform
 } from "./socialPlatforms.mjs";
 import {
   COLLECT_PLATFORMS, COLLECT_PLATFORM_IDS, collectPlatformSummary, collectUrlAllowed,
@@ -139,7 +139,10 @@ export function createSocialMediaOperations(options = {}) {
   const integer = { type: "integer", minimum: 0 };
   const capability = object({
     id: string, title: string,
-    publishing: object({ kinds: { type: "array", items: string }, toolAvailable: bool, officialKinds: { type: "array", items: string }, operationIds: { type: "array", items: string } }),
+    publishing: object({ kinds: { type: "array", items: string }, toolAvailable: bool, officialKinds: { type: "array", items: string }, operationIds: { type: "array", items: string },
+      // Per-kind field lists so a caller (the page) can show only the inputs that this
+      // platform/kind combination actually accepts, instead of learning from a refusal.
+      fields: { type: "object", additionalProperties: { type: "array", items: string } } }),
     publicData: object({ methods: { type: "array", items: string }, configured: bool, configuredMethods: { type: "array", items: string }, operationIds: { type: "array", items: string } }),
     interactionOperationIds: { type: "array", items: string },
     privateMessages: object({ endpointType: { type: ["string", "null"] }, routes: integer, authenticatedRoutes: integer })
@@ -492,7 +495,10 @@ export function createSocialMediaOperations(options = {}) {
               // X publishes through a browser, not the CLI: "toolAvailable" would read as
               // "cannot publish" when the browser login plugin is what it actually needs.
               toolAvailable: kinds.length > 0 && (isBrowserPlatform(id) ? Boolean(browserAccounts?.postX) : toolAvailable),
-              officialKinds, operationIds: publishOperations },
+              officialKinds, operationIds: publishOperations,
+              // Each kind's accepted fields, so a caller can render only the inputs that
+              // this platform/kind actually takes.
+              fields: Object.fromEntries(kinds.map(kind => [kind, allowedFields(id, kind) ?? []])) },
             publicData: { methods, configured: configuredMethods.length > 0, configuredMethods, operationIds: methods.flatMap(method => DATA_OPERATIONS.get(id + ":" + method) ?? DATA_OPERATIONS.get(method) ?? []) },
             interactionOperationIds: id === "douyin" ? ["manager.douyin.video-comments.reply"] : [],
             privateMessages: { endpointType, routes: routes.length, authenticatedRoutes }

@@ -11,7 +11,9 @@ import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
  */
 type Platform = { id: string; title: string; notes: string; risk: string; kinds: string[] };
 type Capability = { id: string; title: string;
-  publishing: { kinds: string[]; toolAvailable: boolean; officialKinds?: string[] } };
+  publishing: { kinds: string[]; toolAvailable: boolean; officialKinds?: string[];
+    /** Fields each kind accepts on this platform, from the Manager's own capability catalog. */
+    fields?: Record<string, string[]> } };
 type LoginState = { state: string; qrCodeDataUrl?: string; scanned?: boolean; hint?: string; message?: string;
   methods?: string[]; cookies?: Record<string, string> };
 
@@ -54,6 +56,17 @@ const kinds = computed(() => {
 const isX = computed(() => selected.value === "x");
 const officialKinds = computed(() => capability.value?.publishing.officialKinds ?? []);
 const titleLabel = computed(() => isX.value ? t("正文（X 帖子文字）") : t("标题"));
+/**
+ * Fields the current platform + kind actually accepts, from the Manager's capability catalog.
+ * Submitting a field this platform refuses fails the whole publish, so the page only sends
+ * what is accepted (and disables the inputs that would be refused).
+ */
+const allowed = computed<string[] | undefined>(() => {
+  const map = capability.value?.publishing.fields;
+  if (!map) return undefined;
+  return map[publish.value.kind] ?? [];
+});
+const takes = (name: string) => allowed.value === undefined || allowed.value.includes(name);
 // The form starts on `video`, but WeChat and Xueqiu only publish articles and X only notes.
 // Without this, switching platform leaves a kind the selected platform does not accept.
 watch([selected, kinds], () => {
@@ -179,12 +192,13 @@ async function submit() {
       platform: selected.value, kind: publish.value.kind, account: account.value.trim(), title: publish.value.title
     };
     for (const key of ["file", "desc", "tid", "contentFile"] as const) {
-      if (publish.value[key].trim()) body[key] = publish.value[key].trim();
+      // Only send a field when this platform + kind accepts it; the Manager refuses anything else.
+      if (takes(key) && publish.value[key].trim()) body[key] = publish.value[key].trim();
     }
     const images = publish.value.images.split("\n").map(item => item.trim()).filter(Boolean);
-    if (images.length) body.images = images;
+    if (takes("images") && images.length) body.images = images;
     const tags = publish.value.tags.split(",").map(item => item.trim()).filter(Boolean);
-    if (tags.length) body.tags = tags;
+    if (takes("tags") && tags.length) body.tags = tags;
     const result = await request("/api/social-media/publish", { method: "POST",
       headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     publishResult.value = { ok: true, text: result.output || t("已提交。") };
@@ -259,14 +273,17 @@ onMounted(load);
       <v-select v-model="publish.kind" :items="kinds" :label="t('形态')" density="compact" hide-details />
       <v-text-field v-model="publish.title" :label="titleLabel" density="compact" hide-details />
       <v-text-field v-model="publish.file" :label="t('视频文件路径')" density="compact" hide-details
-        :disabled="publish.kind !== 'video'" />
+        :disabled="publish.kind !== 'video' || !takes('file')" />
       <v-text-field v-model="publish.images" :label="isX ? t('媒体文件路径（每行一个，最多 4 个）') : t('图片路径（每行一个）')"
-        density="compact" hide-details :disabled="publish.kind !== 'note'" />
+        density="compact" hide-details :disabled="publish.kind !== 'note' || !takes('images')" />
       <v-text-field v-model="publish.contentFile" :label="t('文章内容文件')" density="compact" hide-details
-        :disabled="publish.kind !== 'article'" />
-      <v-text-field v-model="publish.desc" :label="t('简介（B站必填）')" density="compact" hide-details />
-      <v-text-field v-model="publish.tid" :label="t('分区 ID（B站必填）')" density="compact" hide-details />
-      <v-text-field v-model="publish.tags" :label="t('标签（逗号分隔）')" density="compact" hide-details />
+        :disabled="publish.kind !== 'article' || !takes('contentFile')" />
+      <v-text-field v-model="publish.desc" :label="t('简介（B站必填）')" density="compact" hide-details
+        :disabled="!takes('desc')" />
+      <v-text-field v-model="publish.tid" :label="t('分区 ID（B站必填）')" density="compact" hide-details
+        :disabled="!takes('tid')" />
+      <v-text-field v-model="publish.tags" :label="t('标签（逗号分隔）')" density="compact" hide-details
+        :disabled="!takes('tags')" />
       <v-btn color="primary" :loading="publishing" :disabled="!installed" @click="submit">{{ t("提交投稿") }}</v-btn>
     </div>
     <v-alert v-if="publishResult" :type="publishResult.ok ? 'success' : 'error'" variant="tonal" density="compact" class="mt-3">
