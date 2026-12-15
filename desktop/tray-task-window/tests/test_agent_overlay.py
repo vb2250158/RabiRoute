@@ -40,6 +40,57 @@ class TestActivity(unittest.TestCase):
         self.assertTrue(partial)
         self.assertEqual([r.state for r in rows.values()], ["running", "running", "done", "waiting"])
 
+    def test_complete_activity_dismisses_unreported_and_archived_without_finishing(self):
+        source = dict(sourceId="a", deviceId="pc", state="ready", activityComplete=True, complete=False)
+        def request(url):
+            threads = [] if "?q=" in url else [dict(id="1", sourceId="a")]
+            return dict(data=dict(threads=threads, sources=[source], nextOffset=None, ready=True, peerReady=True))
+
+        with tempfile.TemporaryDirectory() as root:
+            f = Path(root) / "activity.json"
+            a = Activity(f)
+            a.apply((sample(), False))
+            self.assertFalse(a.apply(snapshot(request, a.pending())))
+            self.assertEqual(set(Activity(f).rows), {("b", "1"), ("c", "3")})
+            self.assertEqual(a.rows["b", "1"].state, "waiting")
+            self.assertEqual(a.rows["c", "3"].state, "done")
+            # A new turn on the same task must immediately show up again.
+            item = dict(id="2", sourceId="a", provider="codex", state="running")
+            page = dict(data=dict(threads=[item], sources=[source], nextOffset=None, ready=True, peerReady=True))
+            a.apply(snapshot(lambda _: page, a.pending()))
+            self.assertEqual(a.rows["a", "2"].state, "running")
+            item["state"] = "idle"
+            self.assertEqual(a.apply(snapshot(lambda _: page, a.pending())), {("a", "2")})
+
+    def test_partial_or_disconnected_source_cannot_retire_tasks(self):
+        for state, complete, ready, peer_ready in [
+                ("ready", False, True, True), ("offline", True, True, True), ("unavailable", True, True, True),
+                ("ready", True, False, True), ("ready", True, True, False)]:
+            source = dict(sourceId="a", deviceId="pc", state=state, activityComplete=complete)
+            page = dict(data=dict(threads=[dict(id="1", sourceId="a")], sources=[source],
+                                  nextOffset=None, ready=ready, peerReady=peer_ready))
+            rows, partial = snapshot(lambda _: page, list(sample().values())[:2])
+            self.assertTrue(partial)
+            self.assertEqual([r.state for r in rows.values()], ["running", "running"])
+
+    def test_event_during_read_reloads_once_and_updates_counts(self):
+        app = QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as root, patch("rabiroute_tray.agent_overlay.start_qt_task") as start:
+            view = AgentOverlay(Path(root), None)
+            self.addCleanup(view.stop)
+            view.connected = True
+            view.invalidate()
+            view.invalidate()
+            QTest.qWait(80)
+            self.assertEqual(start.call_count, 1)
+            view.received(None, (sample(), False))
+            QTest.qWait(100)
+            self.assertEqual(start.call_count, 2)
+            view.received(None, ({("a", "1"): None, ("a", "2"): replace(sample()["a", "2"], state="done")}, False))
+            self.assertEqual((view.running, view.done), (0, 2))
+            self.assertEqual(view.flash, {("a", "2")})
+            view.stop()
+
     def test_reconnect_clear_restart(self):
         with tempfile.TemporaryDirectory() as root:
             f = Path(root) / "activity.json"

@@ -27,6 +27,17 @@ class Session:
         return self.source, self.thread
 
 
+def _unreported(old, source, page, reason):
+    # A complete activity set can exclude a task even when the metadata page
+    # is partial (archived or outside the index window). Retire its display
+    # only. Completion requires an explicit idle state.
+    if (old.state == "running" and source.get("state") == "ready"
+            and source.get("activityComplete") is True and page.get("ready") is True
+            and (not source.get("deviceId") or page.get("peerReady") is True)):
+        return None
+    return replace(old, reason=reason, checked=source.get("observedAt"))
+
+
 def snapshot(request, watched):
     """List only cached metadata. Never use /read, which can call the original device."""
     rows, sources = {}, {}
@@ -52,7 +63,7 @@ def snapshot(request, watched):
                 if state in ("idle", "waiting"):
                     rows[key] = replace(old, state="done" if state == "idle" else state, reason="")
                 else:
-                    rows[key] = replace(old, reason="本次未收到会话状态")
+                    rows[key] = _unreported(old, source, page, "本次未收到会话状态")
             if key in rows:
                 pending.pop(key, None)
         after = page["nextOffset"]
@@ -69,7 +80,7 @@ def snapshot(request, watched):
         state = source.get("state")
         reason = reasons.get(state, "等待来源同步")
         if state == "ready":
-            if old.checked and old.checked == source.get("observedAt"):
+            if old.checked and old.checked == source.get("observedAt") and not source.get("activityComplete"):
                 rows[key] = old
                 continue
             # q searches the in-memory directory only. A miss cannot launch a remote read.
@@ -81,11 +92,16 @@ def snapshot(request, watched):
                 if found and found.get("sourceState") == "ready" and found.get("state") in ("idle", "waiting", "running"):
                     rows[key] = replace(old, state="done" if found["state"] == "idle" else found["state"], reason="")
                     continue
+                exact_source = next((s for s in result.get("sources", ()) if s.get("sourceId") == old.source), {})
+                if (found and found.get("sourceState") == "ready" and not found.get("state")
+                        or not found and result.get("nextOffset") is None):
+                    rows[key] = _unreported(old, exact_source, result, "未收到会话状态")
+                    continue
                 reason = "未收到会话状态"
             except (OSError, URLError, ValueError, KeyError, TypeError):
                 reason = "目录同步中"
         rows[key] = replace(old, reason=reason, checked=source.get("observedAt") if reason == "未收到会话状态" else None)
-    partial |= any(r.reason for r in rows.values())
+    partial |= any(r.reason for r in rows.values() if r is not None)
     partial |= any(s.get("state") in ("offline", "unavailable", "stale")
                    or s.get("activityComplete") is False and s.get("threadCount") for s in sources.values())
     return rows, partial
@@ -137,6 +153,9 @@ class Activity:
         self.last_read = time.time()
         changes, self.partial = result
         for key, row in changes.items():
+            if row is None:
+                self.rows.pop(key, None)
+                continue
             prior = before.get(key)
             completed = None
             if row.state == "done":
@@ -145,7 +164,7 @@ class Activity:
         if self.rows != before or self.save_error:
             self.save()
         return {key for key, r in changes.items()
-                if r.state == "done" and key in before and before[key].state != "done"}
+                if r is not None and r.state == "done" and key in before and before[key].state != "done"}
 
     def clear_done(self, seconds=None):
         """Manual erasure has no cutoff. Zero disables automatic removal."""
