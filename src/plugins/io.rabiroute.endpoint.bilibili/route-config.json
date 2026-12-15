@@ -4,7 +4,8 @@
     "bilibiliLiveAppId",
     "bilibiliLiveCredentialRef",
     "bilibiliInboxInterval",
-    "bilibiliCreatorRef"
+    "bilibiliCreatorRef",
+    "bilibiliPublishUid"
   ],
   "runtimeFields": {
     "bilibiliLiveAppId": {
@@ -29,6 +30,14 @@
       ],
       "default": 60,
       "format": "number"
+    },
+    "bilibiliPublishUid": {
+      "paths": [
+        "bilibiliPublishUid"
+      ],
+      "default": "",
+      "trim": true,
+      "emptyDefault": true
     },
     "bilibiliCreatorRef": {
       "paths": [

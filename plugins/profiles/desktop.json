@@ -86,7 +86,7 @@
     {
       "id": "manager:social-media",
       "package": "io.rabiroute.manager.social-media",
-      "version": "0.1.26",
+      "version": "0.1.27",
       "enabled": true,
       "config": {},
       "grants": []
@@ -697,7 +697,7 @@
     {
       "id": "endpoint:bilibili",
       "package": "io.rabiroute.endpoint.bilibili",
-      "version": "0.1.4",
+      "version": "0.1.5",
       "enabled": true,
       "config": {},
       "grants": []

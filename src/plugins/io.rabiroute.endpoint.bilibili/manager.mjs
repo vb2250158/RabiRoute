@@ -1,4 +1,4 @@
-import { definePlugin, ownMessageEndpointScan } from "@rabiroute/plugin-sdk";
+import { definePlugin, ownMessageEndpointEgress, ownMessageEndpointScan } from "@rabiroute/plugin-sdk";
 
 import { createImplementation as createEgress, hostModules } from "./egress-runtime.mjs";
 
@@ -10,6 +10,8 @@ export const activate = definePlugin({ async activate(context) {
   await host.prepareModules(hostModules);
   const egress = createEgress(host);
   context.services.provide("endpoint.bilibili@1", Object.freeze({ type: "bilibili", instanceId: context.identity.instanceId }));
+  const socialMedia = context.services.optional("manager.social-media@1");
+  ownMessageEndpointEgress(context, egress.createBilibiliVideoEgress(host.manager, socialMedia));
   ownMessageEndpointScan(context, { type: "bilibili", label, maturity: "experimental", mode: "immediate", async scan() {
     const routes = host.routeSnapshots("bilibili");
     const statuses = routes.map(route => route.status.messageAdapters?.bilibili);

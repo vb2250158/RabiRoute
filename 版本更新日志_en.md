@@ -9,6 +9,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- io.rabiroute.endpoint.bilibili 0.1.5 and io.rabiroute.manager.social-media 0.1.27 now support Agent Send submissions with Route-bound account and archive checks, separate 16:9 and 4:3 covers, AI disclosure and a BV receipt. Fixed the SDK dropping the 4:3 cover.
 - io.rabiroute.agent.codex 0.1.73 fixes an asynchronous file inspection incompatibility. If the original executable is missing, discovery continues with the desktop owner. io.rabiroute.manager.persona 0.1.184 fixes type checks for the session count and restored selection.
 
 - RabiLink for Android 0.3.148-dev (151) and iOS 0.1.9 (19) separates API connections from the model library. One service can provide multiple model types. MiniMax supports regional catalogs and trials for text, speech synthesis, images and video tasks. Import a local Codex or DSH login file and reimport at expiry.

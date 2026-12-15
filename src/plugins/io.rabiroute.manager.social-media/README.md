@@ -93,13 +93,15 @@ B 站是唯一一个字段表达力不足的平台：`sau` 转发给 `biliup`，
 
 | 字段 | 说明 |
 | --- | --- |
-| `file`、`title`、`desc`、`tid`、`tags` | 必填；标题 ≤ 80 字，至少一个标签 |
+| `file`、`title`、`desc`、`tid`、`tags` | 标题 ≤ 80 字，简介 ≤ 2000 字，1–10 个标签 |
 | `cover` | 必填，主封面 |
 | `cover43` | 4:3 首页封面（`sau` 无此字段） |
 | `original`、`source` | 原创与转载互斥；转载必须给来源，原创不得带来源 |
 | `noReprint` | 禁止转载，默认开 |
 | `neutralMark` | 创作者声明，AI 合成内容写 `含AI生成内容` |
 | `delayTime` | 定时发布 Unix 秒，需 ≥2 小时且 ≤15 天 |
+
+[B 站消息端的 Agent Send](../io.rabiroute.endpoint.bilibili/README.md#agent-send) 复用同一个投稿服务。它会先核实 UID 并检查全部稿件，清单不完整或命中标题时停止。两张封面分别上传，AI 合成声明写入结构化字段。未标记 AI 时不会自动添加声明。
 
 投稿**不可撤销**。超时、进程异常或返回没有可用 BV 号时一律回 `uncertain: true` 并提示去创作中心
 核对；该接口不会重试，因为稿件可能已经生成。投前应先查 `bilibili/inventory`。

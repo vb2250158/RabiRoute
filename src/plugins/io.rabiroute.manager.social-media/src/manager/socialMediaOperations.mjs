@@ -11,7 +11,7 @@ import {
 } from "./socialCollect.mjs";
 import { readYoutubePublicData } from "./youtubeData.mjs";
 import { readTiktokDisplayData } from "./tiktokData.mjs";
-import { createBilibiliInventory, hasBilibiliCredential } from "./bilibiliInventory.mjs";
+import { createBilibiliInventory, hasBilibiliCredential, runBilibiliSdk } from "./bilibiliInventory.mjs";
 import { createLoginBridge } from "./sauLogin.mjs";
 import { createBilibiliQrLogin } from "./bilibiliQrLogin.mjs";
 import { createBilibiliSubmission } from "./bilibiliSubmission.mjs";
@@ -133,29 +133,37 @@ export function createSocialMediaOperations(options = {}) {
     env: options.env, dataRoot: options.dataRoot ?? process.cwd(), sessionLifetimeMs: loginTimeoutMs,
     request: fetchImpl
   });
-  /**
-   * Submission needs the same interpreter and the same stdin channel as the inventory read, so it
-   * shares the module's bounded runner instead of duplicating a second timeout policy.
-   */
-  const submitBilibili = options.bilibiliSubmission ?? createBilibiliSubmission({
+  const uploadBilibili = options.bilibiliSubmission ?? createBilibiliSubmission({
     env: options.env, dataRoot: options.dataRoot ?? process.cwd(),
-    runScript: (file, args, input) => new Promise(resolve => {
-      const child = spawn(file, args, { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
-      let stdout = "", stderr = "", settled = false, timer;
-      const settle = result => { if (settled) return; settled = true; clearTimeout(timer); resolve(result); };
-      // A real upload can take many minutes; the timeout only bounds a hung process.
-      timer = setTimeout(() => { try { child.kill("SIGKILL"); } catch { /* gone */ }
-        settle({ ok: false, stdout, stderr: stderr + "\n上传超时。" }); }, 30 * 60_000);
-      timer.unref?.();
-      child.stdout.setEncoding("utf8");
-      child.stderr.setEncoding("utf8");
-      child.stdout.on("data", chunk => { if (stdout.length < MAX_OUTPUT_BYTES) stdout += chunk; });
-      child.stderr.on("data", chunk => { if (stderr.length < 8000) stderr += chunk; });
-      child.on("error", error => settle({ ok: false, stdout, stderr: String(error?.message ?? error) }));
-      child.on("close", code => settle({ ok: code === 0, stdout, stderr }));
-      child.stdin.end(input);
-    })
+    runScript: (file, args, input) => runBilibiliSdk(file, args, input, 30 * 60_000)
   });
+  // All three callers share one publisher. Claim the title before checking inventory so two
+  // distinct delivery IDs cannot both pass a check while the first upload is in flight.
+  const pendingTitles = new Set();
+  async function submitBilibili(input, fromEndpoint = false) {
+    const title = String(input.title ?? "").trim();
+    const key = title.toLowerCase();
+    const refuse = error => ({ submitted: false, uncertain: false, error, safeReason: error });
+    if (pendingTitles.has(key)) return refuse("同名稿件正在投稿，请先核对原请求。");
+    pendingTitles.add(key);
+    try {
+      if (fromEndpoint) {
+        const { expectedUid } = input;
+        if (!title || typeof expectedUid !== "string" || !/^[1-9][0-9]{0,15}$/.test(expectedUid)) {
+          return refuse("缺少投稿账号 UID 或标题。");
+        }
+        const inventory = await readBilibiliInventory({ expectedUid, status: "all", page: 1, keyword: title, exhaustive: true });
+        if (!inventory?.available || inventory.accountId !== expectedUid || !inventory.exhaustive
+          || !Number.isSafeInteger(inventory.total) || inventory.total < 0 || inventory.scanned !== inventory.total) {
+          return refuse("无法核实当前投稿账号的完整稿件列表。");
+        }
+        if (inventory.duplicate !== false || inventory.matches !== 0) return refuse("已有匹配标题的稿件，请先到创作中心核对。");
+      }
+      return await uploadBilibili(input);
+    } finally {
+      pendingTitles.delete(key);
+    }
+  }
   const youtubeKey = () => String((options.env ?? process.env).RABIROUTE_YOUTUBE_DATA_API_KEY ?? "").trim();
   const tiktokAccessToken = () => String((options.env ?? process.env).RABIROUTE_TIKTOK_DISPLAY_ACCESS_TOKEN ?? "").trim();
 
@@ -736,5 +744,6 @@ export function createSocialMediaOperations(options = {}) {
    * started it. The manager calls this when the generation is retired.
    */
   operations.shutdown = () => { loginSessions.shutdown(); bilibiliQr.shutdown(); };
+  operations.submitBilibiliVideo = input => submitBilibili(input, true);
   return operations;
 }

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "io.rabiroute.endpoint.bilibili",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "entries": {
     "manager": {
       "execution": "in_process",
@@ -17,12 +17,15 @@
     }
   },
   "provides": [
-    "endpoint.bilibili@1"
+    "endpoint.bilibili@1",
+    "endpoint.bilibili.egress@1"
   ],
   "requires": [
     "host.message-endpoints@1"
   ],
-  "optional": [],
+  "optional": [
+    "manager.social-media@1"
+  ],
   "permissions": [],
   "displayName": "哔哩哔哩",
   "description": "接收 B 站私信、赞、回复、@ 和直播弹幕，支持视频投稿",

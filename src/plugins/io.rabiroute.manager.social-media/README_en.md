@@ -62,6 +62,10 @@ Log in and save a session before the first use of each platform. The single entr
 
 Verify `sau` sessions with `sau <platform> check --account <account>`; `GET /api/social-media/check?platform=&account=` is the unified entry and reads Bilibili's and X's own credential sources. Rabi releases the browser automatically when a session expires or times out.
 
+## Bilibili submissions via Agent Send
+
+The [Bilibili endpoint](../io.rabiroute.endpoint.bilibili/README_en.md#agent-send) shares this plugin's publisher. It checks the account UID and all archive pages before uploading. An unverified inventory or a matching title stops the submission. The publisher uploads `cover` (16:9) and optional `cover43` (4:3) separately. The two AI labels `含AI生成内容` and `作者声明：该视频使用人工智能合成技术` select the structured AI declaration. A BV ID confirms submission, not approval. On timeout check the original delivery receipt and creator inventory; do not resubmit.
+
 ## Risk
 
 - **Not an official channel.** Everything drives a saved browser session.

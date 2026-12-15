@@ -1,5 +1,4 @@
-import { definePlugin } from "@rabiroute/plugin-sdk";
-import fs from "node:fs";
+import { definePlugin, ownPluginAcceptedWork } from "@rabiroute/plugin-sdk";
 import os from "node:os";
 import path from "node:path";
 import { createImplementation } from "./manager-runtime.mjs";
@@ -29,7 +28,7 @@ function resolveInventoryRoot(config) {
 
 export const activate = definePlugin({ async activate(context) {
   const host = context.services.require("host.message-endpoints@1");
-  context.services.provide("manager.social-media@1", Object.freeze({ instanceId: context.identity.instanceId }));
+  const service = { instanceId: context.identity.instanceId };
   context.contributions.register({
     kind: "page", id: "social-publish-page",
     value: {
@@ -37,23 +36,30 @@ export const activate = definePlugin({ async activate(context) {
       rendererId: "builtin.web-page.social-publish.v1", slot: "global", hosts: ["web"], order: 67
     }
   });
-  if (host.manager.readOnly) return;
+  if (host.manager.readOnly) {
+    context.services.provide("manager.social-media@1", Object.freeze(service));
+    return;
+  }
   // X publishes through a browser compose page owned by the login-browser plugin. This stays
   // optional so the social-media manager still loads when that plugin is absent.
   const { createSocialMediaOperations } = createImplementation(host);
   const loginBrowser = context.services.optional("manager.login-browser@1");
   const dataRoot = resolveInventoryRoot(context.config);
+  const operations = createSocialMediaOperations({
+    config: context.config, dataRoot, routeSnapshots: type => host.routeSnapshots(type),
+    browserAccounts: loginBrowser
+      ? { summary: platform => loginBrowser.accountSummary?.(platform),
+          postX: input => loginBrowser.postX?.(input),
+          startLogin: (platform, account) => loginBrowser.startLogin?.(platform, account),
+          loginState: (platform, account) => loginBrowser.loginState?.(platform, account),
+          cancelLogin: (platform, account) => loginBrowser.cancelLogin?.(platform, account) }
+      : undefined
+  });
+  const work = ownPluginAcceptedWork(context, "Bilibili video submissions");
+  context.services.provide("manager.social-media@1", Object.freeze({ ...service,
+    submitBilibiliVideo: input => work.runAcceptedWork(() => operations.submitBilibiliVideo(input))
+  }));
   context.effects.add(async () => {
-    const operations = createSocialMediaOperations({
-      config: context.config, dataRoot, routeSnapshots: type => host.routeSnapshots(type),
-      browserAccounts: loginBrowser
-        ? { summary: platform => loginBrowser.accountSummary?.(platform),
-            postX: input => loginBrowser.postX?.(input),
-            startLogin: (platform, account) => loginBrowser.startLogin?.(platform, account),
-            loginState: (platform, account) => loginBrowser.loginState?.(platform, account),
-            cancelLogin: (platform, account) => loginBrowser.cancelLogin?.(platform, account) }
-        : undefined
-    });
     const registered = await host.manager.routes.registerOperationsAsync(
       context.identity.instanceId, operations, context.lifecycle.signal);
     return () => {

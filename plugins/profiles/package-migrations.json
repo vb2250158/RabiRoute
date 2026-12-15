@@ -38,9 +38,10 @@
         "0.1.22",
         "0.1.23",
         "0.1.24",
-        "0.1.25"
+        "0.1.25",
+        "0.1.26"
       ],
-      "toVersion": "0.1.26"
+      "toVersion": "0.1.27"
     },
     {
       "packageId": "io.rabiroute.manager.agent-usage",
@@ -1819,9 +1820,10 @@
       "fromVersions": [
         "0.1.1",
         "0.1.2",
-        "0.1.3"
+        "0.1.3",
+        "0.1.4"
       ],
-      "toVersion": "0.1.4"
+      "toVersion": "0.1.5"
     },
     {
       "packageId": "io.rabiroute.endpoint.xiaohongshu-miniapp",

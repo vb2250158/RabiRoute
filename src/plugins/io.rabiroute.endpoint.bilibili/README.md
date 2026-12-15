@@ -29,6 +29,20 @@
 
 先配置[投稿账号和专用目录](../io.rabiroute.manager.bilibili/README.md)。在「视频投稿」保存账号引用，核对投稿昵称和 Open ID。Open ID 与私信 UID 属于不同标识，需确认是同一个账号。输入相对文件路径，检查文件并上传，再选分区、填写标题、标签和版权信息。确认后提交审核，保留稿件 ID。结果未确认时先查稿件，避免重复投稿。
 
+## Agent Send
+
+与上面的开放平台投稿不同，`bilibili.video-submit` 使用[社媒插件](../io.rabiroute.manager.social-media/README.md)登录的创作账号。先查 `GET /api/agent/send/capabilities`。目标路由须启用哔哩哔哩并允许文本、文件和图片输出。登录消息端或在路由定义上明确设置 `bilibiliPublishUid`；两者都设置时必须一致。`params.accountId` 填同一个数字 UID 字符串，不填 Open ID。只有已授权的发送者可以投稿。
+
+用正式 `agent.send` 的 `channel: "bilibili"`，每稿一个固定 `deliveryId`。以下为 `payload` 示例，摘要与文件 ID 请替换为真实上传回执：
+
+```json
+{"type":"bilibili.video-submit","data":{"video":{"fileId":"<video-id>","fileSha256":"<video-sha256>"},"cover":{"fileId":"<cover-id>","fileSha256":"<cover-sha256>"},"cover43":{"fileId":"<secondary-id>","fileSha256":"<secondary-sha256>"},"title":"示例视频","desc":"示例简介","tags":["教程"],"tid":231,"original":true,"noReprint":true}}
+```
+
+- 视频、16:9 主封面、可选 4:3 首页封面使用同一种引用。已授权节点使用托管上传回执。本机也可预先把文件放在该路由数据目录的 `bilibili-outbox/<UID>/` 下，用小写 SHA-256 加 `.mp4` 或 `.jpg` 命名，每项只传 `{"stagedSha256":"<sha256>"}`。不接受任意路径、链接或 URL。有发送权限并知道摘要的调用方可引用暂存文件，核对结果后请移出该目录。
+- `original: false` 时必须提供 `source`，自制稿不带此字段。可选 `neutralMark`、`delayTime` 见社媒插件说明。投稿前核对登录 UID 和所有稿件标题。账号不匹配、清单不完整或命中标题均不上传。
+- `sentMessageId` 是送审 BV 号，不代表过审。进程上传时限 30 分钟。超时或结果待确认时，按原编号查 `GET /api/agent/send/receipts/:deliveryId` 和 `GET /api/social-media/bilibili/inventory?keyword=...&exhaustive=true`。不得换编号重投。
+
 ## 旧版配置
 
 原有直播配置继续使用。若使用旧版 bilibili-inbox，请先停用旧接收，再在同一条路由上改选 bilibili，保留原数据目录及账号，复用加密授权和接收进度。核对接收后再停用旧插件。
