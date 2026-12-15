@@ -69,9 +69,10 @@
         "0.1.13",
         "0.1.14",
         "0.1.15",
-        "0.1.16"
+        "0.1.16",
+        "0.1.17"
       ],
-      "toVersion": "0.1.17"
+      "toVersion": "0.1.18"
     },
     {
       "packageId": "io.rabiroute.agent.antigravity-cli",
@@ -173,9 +174,11 @@
         "0.1.66",
         "0.1.67",
         "0.1.68",
-        "0.1.69"
+        "0.1.69",
+        "0.1.70",
+        "0.1.71"
       ],
-      "toVersion": "0.1.70"
+      "toVersion": "0.1.72"
     },
     {
       "packageId": "io.rabiroute.agent.copilot-cli",
@@ -252,9 +255,10 @@
         "0.1.36",
         "0.1.37",
         "0.1.38",
-        "0.1.39"
+        "0.1.39",
+        "0.1.40"
       ],
-      "toVersion": "0.1.40"
+      "toVersion": "0.1.41"
     },
     {
       "packageId": "io.rabiroute.agent.grok-bot",
@@ -316,9 +320,10 @@
         "0.1.28",
         "0.1.29",
         "0.1.30",
-        "0.1.31"
+        "0.1.31",
+        "0.1.32"
       ],
-      "toVersion": "0.1.32"
+      "toVersion": "0.1.33"
     },
     {
       "packageId": "io.rabiroute.endpoint.feishu",

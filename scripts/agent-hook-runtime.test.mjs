@@ -93,3 +93,24 @@ test("Windows command returns during cold start, reuses a worker and isolates ea
   assert.deepEqual(JSON.parse(slow.out), {});
   assert.deepEqual(JSON.parse(last.out), { id: "last", pid: JSON.parse(first.out).pid });
 });
+
+test("business updates leave all four reviewed bridges unchanged and package drift is rejected", async t => {
+  const { hookPackages, checkHookReleases, materializeHookText } = await import("./lib/agent-hook-releases.mjs");
+  const { copyPluginPublicSource } = await import("../plugins/contracts/plugin-sdk/public-source.mjs");
+  const output = await mkdtemp(path.join(tmpdir(), "rabi-reviewed-bridges-"));
+  t.after(() => rm(output, { recursive: true, force: true }));
+  for (const name of hookPackages) {
+    await copyPluginPublicSource(path.resolve("src/plugins", name), path.join(output, "plugins", name), { replace: true });
+  }
+  await materializeHookText(output, false);
+  await checkHookReleases(output, false);
+  await writeFile(path.join(output, "manager.js"), "// Manager only");
+  await checkHookReleases(output, false);
+  const entry = path.join(output, "plugins/rabi-codex-context/scripts/lib/agent-hook-runtime.mjs");
+  const source = await readFile(entry, "utf8");
+  await writeFile(entry, source.replace(/\r?\n/g, "\r\n"));
+  await materializeHookText(output, false);
+  await checkHookReleases(output, false);
+  await writeFile(entry, source + "\n// unexpected change");
+  await assert.rejects(checkHookReleases(output, false), /rabi-codex-context/);
+});

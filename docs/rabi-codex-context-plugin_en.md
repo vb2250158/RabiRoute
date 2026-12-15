@@ -6,6 +6,15 @@ English | <a href="./rabi-codex-context-plugin.md">简体中文</a>
 
 # Rabi Codex Context plugin
 
+### Installation and trust
+
+After the first installation, review the Rabi plugin in Codex with `/hooks`. Rabi checks registration, enablement and trust for all five events. Pending review or disabled entries keep their existing installation. An unavailable check leaves the result unverified. Open conversations can retain earlier settings. Confirm actual events in a conversation using the current configuration.
+
+Codex, WorkBuddy, Google Antigravity and DSH ship event bridges independently of Manager releases. Update delivery conditions, templates and plan processing in Manager or its business plugins. Repeated installation reuses valid registrations. Choose either user settings or a native plugin for WorkBuddy. Check the loaded plugin in the DSH web profile separately. Other adapters retain their native capabilities.
+
+Release a new bridge only for changes to code or declarations loaded by the native application. The build checks the independent package digests in `scripts/agent-hook-releases.json`. Review the event and file changes, update the affected package versions and digests, and follow the native application's review requirements. Rabi never writes trust approvals.
+
+
 ## Hook timing and adapter contract
 
 Portable packages for Codex 0.4.3, WorkBuddy 0.4.4 and Antigravity 0.1.3 declare a one-second command timeout. The command reserves time for process startup and shutdown. Discovery, identity verification, the original request and reading its response share a single deadline. Embedded DSH and enrolled Agent transports have an 800 ms foreground budget. DSH can use previously verified context only when its binding owners permit it.
@@ -178,7 +187,7 @@ codex plugin marketplace add .
 codex plugin add rabi-codex-context@rabiroute-local
 ```
 
-After installation or update, start a new Codex task and review/trust the changed commands through `/hooks`, including the new `Stop` Hook. Verify Manager outages never trigger plugin-local knowledge fallback, unbound sessions emit no context, marker binding injects in the same turn, keyword matches refresh memory `viewedAt`, sessions remain isolated, Rabi PC can bind exact sessions proactively, `SessionStart` reinjects after startup/resume/clear/compaction, Pre/Post reasoning hooks emit only relevant deltas, same-turn duplicates stay silent, and normal message delivery uses the same context manager.
+After first installation or a bridge change, review the affected commands in `/hooks` and verify them in a new task. Verify Manager outages never trigger plugin-local knowledge fallback, unbound sessions emit no context, marker binding injects in the same turn, keyword matches refresh memory `viewedAt`, sessions remain isolated, Rabi PC can bind exact sessions proactively, `SessionStart` reinjects after startup/resume/clear/compaction, Pre/Post reasoning hooks emit only relevant deltas, same-turn duplicates stay silent, and normal message delivery uses the same context manager.
 
 For completion reminders, verify one bound Stop turn reaches only the selected persona Route, repeated turns stay deduplicated, and workspace/persona/gateway conflicts plus a source-equals-target Codex task fail closed. Successful Stop handling must emit no stdout; failures may emit only a non-blocking system warning. Until the reminder is observed between two real Codex Desktop tasks, this capability remains experimental even when local tests pass.
 

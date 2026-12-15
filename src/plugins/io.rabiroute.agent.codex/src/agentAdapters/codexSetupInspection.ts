@@ -39,18 +39,79 @@ async function hookInstalled(home: string) {
   return false;
 }
 
-export async function inspectCodexSetup(home: string) {
+
+// Codex owns both the command hash and the content hash. Never synthesize or
+// persist either value. The Desktop executable understands its own trust format.
+const pluginId = "rabi-codex-context@rabiroute-local";
+const events = ["sessionStart", "userPromptSubmit", "preToolUse", "postToolUse", "stop"];
+type HookRow = { eventName?: string; pluginId?: string; enabled?: boolean; trustStatus?: string; sourcePath?: string };
+export type HookInventory = () => Promise<unknown>;
+
+async function metadataCommand() {
+  // A repaired Desktop delegates app-server to its original Codex binary.
+  // Do not run the repair wrapper for metadata or change queue ownership.
+  const { activeDesktopRepairDirectory } = await import("../windowsDesktopRepairState.js");
+  const directory = await activeDesktopRepairDirectory();
+  if (directory && process.env.LOCALAPPDATA) {
+    const launcher = JSON.parse(await readFile(path.join(directory, "launcher.json")) || "{}");
+    const original = launcher.original;
+    const root = path.join(process.env.LOCALAPPDATA, "OpenAI", "Codex", "bin");
+    if (typeof original === "string" && path.isAbsolute(original) &&
+        path.relative(root, path.dirname(path.dirname(original))) === "" &&
+        /^[a-f0-9]+$/i.test(path.basename(path.dirname(original))) && path.basename(original) === "codex.exe" &&
+        (await fs.lstat(original, { throwIfNoEntry: false }))?.isFile()) return original;
+  }
+  return (await (await import("./codexDesktopQueue.js")).discoverOwner()).exe;
+}
+
+export async function readCodexHooks(home: string, packageRoot: string, dataDir: string, signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  const { CodexAppServerClient } = await import("../codexAppServerClient.js");
+  const owner = process.platform === "win32"
+    ? await metadataCommand()
+    : undefined;
+  signal?.throwIfAborted();
+  const client = new CodexAppServerClient({
+    command: owner ?? process.execPath,
+    commandArgs: owner ? [] : [path.join(packageRoot, "node_modules", "@openai", "codex", "bin", "codex.js")],
+    cwd: home, dataDir, env: { ...process.env, CODEX_HOME: home }, requestTimeoutMs: 10000
+  });
+  const close = () => client.close();
+  signal?.addEventListener("abort", close, { once: true });
+  try { return await client.request("hooks/list", { cwds: [home] }); }
+  finally { signal?.removeEventListener("abort", close); close(); }
+}
+
+async function checkTrust(inventory: HookInventory) {
+  const response = await inventory() as { data?: { hooks?: HookRow[]; errors?: unknown[] }[] };
+  const listing = response.data?.[0];
+  if (!Array.isArray(listing?.hooks) || listing.errors?.length) return { state: "unchecked" };
+  const rows = listing.hooks.filter(row => row.pluginId === pluginId);
+  if (rows.length !== events.length || rows.some(row => !row.sourcePath) || new Set(rows.map(row => row.sourcePath)).size !== 1 ||
+      !events.every(event => rows.some(row => row.eventName?.toLowerCase().replaceAll("_", "") === event.toLowerCase()))) {
+    return { state: "failed", reason: "not_loaded" };
+  }
+  if (rows.some(row => !row.trustStatus)) return { state: "unchecked" };
+  if (rows.some(row => row.trustStatus !== "trusted")) return { state: "approval_required" };
+  if (rows.some(row => row.enabled !== true)) return { state: "failed", reason: "disabled" };
+  return { state: "ready" };
+}
+
+export async function inspectCodexSetup(home: string, inventory?: HookInventory) {
   const failed = { state: "failed" };
   let text: string;
   try {
     text = await readFile(path.join(home, "config.toml"));
     if (/"""|'''/.test(text)) return { hooks: { state: "unchecked" }, mcp: { state: "unchecked" } };
   } catch { return { hooks: failed, mcp: failed }; }
-  let hooks = failed, mcp = failed;
+  let hooks: { state: string; reason?: string } = failed, mcp = failed;
   try {
     const plugin = table(text, "plugins", "rabi-codex-context@rabiroute-local");
     const enabled = /^\s*enabled\s*=\s*true\s*(?:#.*)?$/m.test(plugin);
-    hooks = { state: enabled && await hookInstalled(home) ? "ready" : "missing" };
+    if (!enabled && plugin) hooks = { state: "failed", reason: "disabled" };
+    else if (!enabled || !await hookInstalled(home)) hooks = { state: "missing" };
+    else if (!inventory) hooks = { state: "unchecked" };
+    else hooks = await checkTrust(inventory).catch(() => ({ state: "unchecked" }));
   } catch { /* Keep the other checks independent. */ }
   try {
     const server = table(text, "mcp_servers", "rabiroute");

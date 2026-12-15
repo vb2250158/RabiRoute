@@ -2,6 +2,9 @@ import { getTimeoutMs } from "@rabiroute/host-api/shared/timeoutSettings";
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import { hasNativeWorkbuddyHookPlugin } from "./workbuddyHookLayout.js";
+import { inspectWorkbuddyHooks } from "./workbuddyHookInspection.js";
 import { listWorkbuddySessionDescriptors } from "../workbuddySessionStore.js";
 import {
   preserveOtherHooks, materializeHookDeclaration, workbuddyHookDeclarationPath, workbuddyHookEntryPath,
@@ -190,16 +193,34 @@ export async function installWorkbuddyHooks(rootDir: string, options: { signal?:
   }
 
   const { installRoot, settingsPath } = workbuddyHookPaths();
-  fs.mkdirSync(path.dirname(installRoot), { recursive: true });
-  await fs.promises.cp(packageRoot, installRoot, { recursive: true, force: true });
-
   const settings = readSettingsFile(settingsPath);
+  if (settings.disableAllHooks !== undefined && settings.disableAllHooks !== false) throw new Error("WorkBuddy 已关闭全部 Hook，请先在原端启用。");
+  if (settings.hooks !== undefined && (!settings.hooks || typeof settings.hooks !== "object" || Array.isArray(settings.hooks))) {
+    throw new Error("WorkBuddy hooks 格式无效，已保留原配置。");
+  }
+  if (settings.enabledPlugins && hasNativeWorkbuddyHookPlugin(settings.enabledPlugins as Record<string, unknown>)) {
+    throw new Error("WorkBuddy 已通过原生插件管理 Rabi Hook，请保留一个安装来源，避免重复触发。");
+  }
+  const inspection = await inspectWorkbuddyHooks(rootDir, options);
+  options.signal?.throwIfAborted();
+  if (inspection.hooks.state === "ready") return { message: "WorkBuddy Hook 已安装，沿用现有命令和配置。" };
+  if (inspection.hooks.reason === "script_mismatch") {
+    const manifest = path.join(".codebuddy-plugin", "plugin.json");
+    const bundled = readSettingsFile(path.join(packageRoot, manifest));
+    const installed = readSettingsFile(path.join(installRoot, manifest));
+    if (installed.version && installed.version === bundled.version) {
+      throw new Error("WorkBuddy Hook 同版本脚本有差异，已保留原文件。请核对安装来源。");
+    }
+  }
   const existing = (settings.hooks && typeof settings.hooks === "object" ? settings.hooks : {}) as HookDeclaration;
   const merged = mergeHookDeclaration(existing, materializeHookDeclaration(declaration.hooks, installRoot, fs.existsSync(path.join(packageRoot, "scripts", "rabi-hook.exe"))));
   if (Object.keys(merged).length === 0) {
     throw new Error("WorkBuddy Hook 声明为空，已停止写入。");
   }
-  writeSettingsFile(settingsPath, { ...settings, hooks: merged });
+  fs.mkdirSync(path.dirname(installRoot), { recursive: true });
+  await fs.promises.cp(packageRoot, installRoot, { recursive: true, force: true,
+    filter: (src, dest) => !fs.statSync(src).isFile() || !fs.existsSync(dest) || !fs.readFileSync(src).equals(fs.readFileSync(dest)) });
+  if (!isDeepStrictEqual(existing, merged)) writeSettingsFile(settingsPath, { ...settings, hooks: merged });
 
   const probe = await probeWorkbuddyHook(installRoot, options);
   const installedEvents = Object.keys(merged).filter(event => merged[event]?.length).join("、");

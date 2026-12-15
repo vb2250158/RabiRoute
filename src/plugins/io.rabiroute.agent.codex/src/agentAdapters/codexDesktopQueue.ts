@@ -35,7 +35,7 @@ $owner = $owners[0]
 
 type DesktopOwner = { exe: string; pid: number; started: string };
 type QueueCommand = (exe: string, args: string[], options: { timeout: number; windowsHide: boolean; cwd?: string; env?: NodeJS.ProcessEnv }) => Promise<{ stdout: string }>;
-async function discoverOwner(): Promise<DesktopOwner> {
+export async function discoverOwner(): Promise<DesktopOwner> {
   const shell = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
   const { stdout } = await execute(shell, ["-NoProfile", "-NonInteractive", "-Command", ownerProbe], { timeout: 8_000, windowsHide: true });
   const owner: DesktopOwner = JSON.parse(stdout);

@@ -202,10 +202,13 @@ test("re-running the WorkBuddy installer replaces its own hooks instead of stack
   t.after(restore);
 
   await updateWorkbuddyHooks(root);
+  const touched = [process.env.RABI_WORKBUDDY_SETTINGS_FILE!, path.join(workbuddyHookPaths().installRoot, "scripts", "rabi-workbuddy-hook.mjs")];
+  for (const file of touched) fs.utimesSync(file, 1000, 1000);
   const afterFirst = JSON.parse(fs.readFileSync(process.env.RABI_WORKBUDDY_SETTINGS_FILE as string, "utf8"));
   await updateWorkbuddyHooks(root);
   const afterSecond = JSON.parse(fs.readFileSync(process.env.RABI_WORKBUDDY_SETTINGS_FILE as string, "utf8"));
 
+  for (const file of touched) assert.equal(fs.statSync(file).mtimeMs, 1_000_000);
   assert.equal(ownCommands(afterSecond).length, ownCommands(afterFirst).length);
   assert.deepEqual(ownCommands(afterSecond), ownCommands(afterFirst));
   assert.ok(afterSecond.hooks.SessionStart, "every declared event is materialized");
@@ -383,4 +386,65 @@ test("the WorkBuddy installer reports a failed self-check when the entry script 
     "the installer restores the entry script it depends on"
   );
   assert.ok(result.message.includes(installRoot), "the message names the script directory");
+});
+
+test("Codex leaves trusted, disabled and review-pending registrations to the owner", async t => {
+  const layout = codexFixture(t);
+  for (const hooks of [{ state: "ready" }, { state: "approval_required" }, { state: "failed", reason: "disabled" }]) {
+    let calls = 0;
+    await updateCodexHooks({ ...layout, inspect: async () => ({ hooks }) }, async () => { calls++; return ""; });
+    assert.equal(calls, 0);
+  }
+  await assert.rejects(updateCodexHooks({ ...layout, inspect: async () => ({ hooks: { state: "unchecked" } }) }, async () => assert.fail()));
+});
+
+test("DSH reuses its registered web bridge, while incomplete files require repair", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "rabi-existing-dsh-"));
+  const before = process.env.DSH_HOME;
+  process.env.DSH_HOME = root;
+  t.after(() => {
+    if (before === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = before;
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  const profile = path.join(root, "profiles", "web");
+  const installed = path.join(profile, "node_modules", "rabi-dsh-context");
+  for (const dir of [installed, path.join(root, "dist/agent-hooks/plugins/rabi-dsh-context")]) {
+    fs.cpSync("src/plugins/rabi-dsh-context", dir, { recursive: true });
+  }
+  fs.copyFileSync(path.join(installed, "cordis.patch.yml"), path.join(profile, "cordis.patch.yml"));
+  let calls = 0;
+  const ensure = () => updateDshHooks(root, async () => { calls++; });
+  await ensure();
+  assert.equal(calls, 0);
+  fs.unlinkSync(path.join(installed, "manager-client.mjs"));
+  await ensure();
+  assert.equal(calls, 1);
+});
+
+test("Antigravity preserves user choices and performs no writes on repeat", async t => {
+  const { installAntigravityHooks, antigravityHookPaths, inspectAntigravityHooks } =
+    await import("../plugins/io.rabiroute.agent.antigravity/src/agentAdapters/antigravityHookInstallation.js");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "rabi-existing-ag-"));
+  const before = process.env.RABI_ANTIGRAVITY_CONFIG_DIR;
+  process.env.RABI_ANTIGRAVITY_CONFIG_DIR = root;
+  t.after(() => {
+    if (before === undefined) delete process.env.RABI_ANTIGRAVITY_CONFIG_DIR;
+    else process.env.RABI_ANTIGRAVITY_CONFIG_DIR = before;
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  const { configPath, installRoot } = antigravityHookPaths();
+  fs.cpSync("src/plugins/rabi-antigravity-context", path.join(root, "dist/agent-hooks/plugins/rabi-antigravity-context"), { recursive: true });
+  fs.writeFileSync(configPath, JSON.stringify({ plugins: { other: { enabled: true } } }));
+  await installAntigravityHooks(root);
+  const entry = path.join(installRoot, "hooks.json");
+  const times = () => [configPath, entry].map(f => fs.statSync(f).mtimeMs);
+  for (const f of [configPath, entry]) fs.utimesSync(f, 1000, 1000);
+  const previous = times();
+  await installAntigravityHooks(root);
+  assert.deepEqual(times(), previous);
+  assert.equal(JSON.parse(fs.readFileSync(configPath, "utf8")).plugins.other.enabled, true);
+  assert.equal(inspectAntigravityHooks().hooks.state, "ready");
+  fs.writeFileSync(entry, '{"hooks":{}}');
+  assert.equal(inspectAntigravityHooks().hooks.state, "missing");
 });

@@ -86,10 +86,10 @@ export async function installAntigravityHooks(rootDir: string): Promise<{ messag
   }
 
   const { installRoot, configPath } = antigravityHookPaths();
-  fs.mkdirSync(path.dirname(installRoot), { recursive: true });
-  await fs.promises.cp(packageRoot, installRoot, { recursive: true, force: true });
-
   const config = readSettingsFile(configPath);
+  if (config.plugins !== undefined && (!config.plugins || typeof config.plugins !== "object" || Array.isArray(config.plugins))) {
+    throw new Error("Antigravity plugins 配置无效，已保留原配置。");
+  }
   const existingPlugins = config.plugins && typeof config.plugins === "object" && !Array.isArray(config.plugins)
     ? config.plugins as Record<string, unknown>
     : {};
@@ -97,7 +97,20 @@ export async function installAntigravityHooks(rootDir: string): Promise<{ messag
   const previousEntry = previous && typeof previous === "object" && !Array.isArray(previous)
     ? previous as Record<string, unknown>
     : {};
-  writeSettingsFile(configPath, {
+  const required =
+    fs.readdirSync(packageRoot, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile())
+    .map(entry => path.relative(packageRoot, path.join(entry.parentPath, entry.name)));
+  const changed = required.filter(file => {
+    const dest = path.join(installRoot, file);
+    return !fs.existsSync(dest) || !fs.readFileSync(dest).equals(fs.readFileSync(path.join(packageRoot, file)));
+  });
+  if (!changed.length && previousEntry.enabled === true) return { message: "Antigravity Hook 已安装，沿用现有命令和配置。" };
+  if (changed.length) {
+    fs.mkdirSync(path.dirname(installRoot), { recursive: true });
+    await fs.promises.cp(packageRoot, installRoot, { recursive: true, force: true,
+      filter: src => fs.statSync(src).isDirectory() || changed.includes(path.relative(packageRoot, src)) });
+  }
+  if (previousEntry.enabled !== true) writeSettingsFile(configPath, {
     ...config,
     plugins: {
       ...existingPlugins,
@@ -132,9 +145,12 @@ export function inspectAntigravityHooks({ configPath, installRoot } = antigravit
     const hooks = readSettingsFile(path.join(installRoot, "hooks.json")).hooks as HookDeclaration | undefined;
     const native = ["rabi-hook.exe", "windows-hook-worker.mjs"].every(name =>
       fs.statSync(path.join(installRoot, "scripts", name), { throwIfNoEntry: false })?.isFile());
-    return result(hooks?.PreInvocation?.some(group => group.hooks?.some(hook =>
+    return result(["PreInvocation", "PostToolUse", "Stop"].every(event => {
+      const commands = hooks?.[event]?.flatMap(group => group.hooks ?? []) ?? [];
+      return commands.length === 1 && commands.every(hook =>
       hook.type === "command" && (hook.command === "node scripts/rabi-antigravity-hook.mjs" ||
-        (native && hook.command === "scripts\\rabi-hook.exe scripts\\rabi-antigravity-hook.mjs")))) ? "ready" : "missing");
+        (native && hook.command === "scripts\\rabi-hook.exe scripts\\rabi-antigravity-hook.mjs")));
+    }) ? "ready" : "missing");
   } catch {
     return result("failed");
   }

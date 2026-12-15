@@ -9,7 +9,7 @@ import { promptConfirmsDelivery } from '../agentRequests/rolloutReceipt.js';
 import { activateCodexDesktop, findCodexDesktopStateDatabase, readCodexDesktopOwnerThread, readCodexDesktopThread, readCodexDesktopThreadsByIds, codexDesktopDeepLinkForTest, subscribeCodexDesktopDelivery, openCodexDesktopThread, codexDesktopDeliveryReceiptConfirmed, waitForCodexDesktopOwnerThread } from '../codexDesktopBridge.js';
 import { readCodexTurnImages } from '../manager/completionImages.js';
 import { recoverAgentResponseDeliveryFromRollout } from './codexReceiptRecovery.js';
-import { inspectCodexSetup } from './codexSetupInspection.js';
+import { inspectCodexSetup, readCodexHooks } from './codexSetupInspection.js';
 import { updateHooks } from './codexHookInstallation.js';
 import { installSkills, inspectSkills, codexSkillDirectory } from './codexSkillInstallation.js';
 import { autoSyncRabiSkills } from '@rabiroute/host-api/agentAdapters/agentSkillInstallation';
@@ -59,11 +59,16 @@ export function createManager(options: AgentManagerImplementationOptions, descri
     }
   });
   const quota = createCodexQuotaEvidence(signal);
+  const inspect = (invocationSignal?: AbortSignal) => {
+    const home = path.dirname(codexSkillDirectory());
+    return inspectCodexSetup(home, () => readCodexHooks(home, options.host.packageRoot,
+      path.join(options.host.rootDir, "data"), invocationSignal ? AbortSignal.any([signal, invocationSignal]) : signal));
+  };
   let unsubscribe: (() => void) | undefined;
   let activity: AbortController | undefined;
   return {
     operations: {
-      'setup.inspect': async () => ({ ...quota.inspect(), ...await inspectCodexSetup(path.dirname(codexSkillDirectory())) }),
+      'setup.inspect': async (_, invocation) => ({ ...quota.inspect(), ...await inspect(invocation?.signal) }),
       "binding.lookup": (payload, invocation) => configuredBinding.lookup(payload, bindingInvocation(invocation)),
       "binding.recover": (payload, invocation) => {
         const reserve = Array.isArray(invocation?.nativeArgs) ? invocation.nativeArgs[0] : undefined;
@@ -122,7 +127,7 @@ export function createManager(options: AgentManagerImplementationOptions, descri
         const thread = readCodexDesktopThread(payload.sessionId);
         return thread?.rolloutPath ? readCodexTurnImages(thread.rolloutPath, payload.turnId, invocation?.onError as ((error: Error) => void) | undefined, thread.id) : [];
       },
-      'hooks.update': () => updateHooks({ packageRoot: options.host.packageRoot, stateRoot: options.host.rootDir }),
+      'hooks.update': (_, invocation) => updateHooks({ packageRoot: options.host.packageRoot, stateRoot: options.host.rootDir, inspect: () => inspect(invocation?.signal) }),
       'skills.sync': payload => installSkills(options.host.packageRoot, Array.isArray(payload?.names) ? payload.names : undefined),
       'skills.inspect': () => inspectSkills(options.host.packageRoot)
     },

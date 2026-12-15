@@ -6,6 +6,15 @@
 
 # Rabi Codex Context 插件
 
+### 安装与信任
+
+首次安装后，在 Codex 的 `/hooks` 审阅 Rabi 插件。Rabi 会核对五个事件的注册、启用和信任状态。待审阅或已关闭时，保留原安装。检查无法完成时显示未核验。已打开的对话可能仍使用原配置，需在加载当前配置的会话中核对实际回调。
+
+Codex、WorkBuddy、Google Antigravity 和 DSH 的事件入口独立于 Rabi 业务版本。修改自动投递条件、消息模板和计划处理只更新 Manager 或对应业务插件。重复安装时复用有效入口。WorkBuddy 通过用户配置和原生插件二选一接入。DSH 还需核对 web profile 中插件的加载状态。其它适配器按原生能力提供功能，不代装第三方插件。
+
+只有变更宿主实际加载的代码或声明时才发布新版入口。构建会检查 `scripts/agent-hook-releases.json` 记录的独立分发包摘要。审核入口变化时先核对各端事件和文件差异，更新受影响的包版本与摘要，再按原端要求审阅。Rabi 不代写信任记录。
+
+
 ## Hook 耗时和接入规范
 
 Codex 0.4.3、WorkBuddy 0.4.4 的便携插件与 Antigravity 0.1.3 的命令超时为 1 秒。命令为启动和退出预留时间，服务发现、身份核对、请求和读取响应共用剩余时间。DSH 内嵌回调与远端 Agent 的前台预算为 800 毫秒。只有绑定方允许，DSH 才会使用已核实的上下文快照。
@@ -189,7 +198,7 @@ codex plugin marketplace add .
 codex plugin add rabi-codex-context@rabiroute-local
 ```
 
-安装或更新后新建 Codex 任务，并在 `/hooks` 审阅信任命令。验收要求：
+首次安装或入口变化后，在 `/hooks` 审阅后新建任务验证。
 
 1. Manager 离线时插件不使用本地知识回退。
 2. 未绑定会话收到空上下文。
@@ -202,7 +211,7 @@ codex plugin add rabi-codex-context@rabiroute-local
 9. 同一 turn 的重复命中不会重复注入或重复刷新 `viewedAt`；条目更新后允许重新注入。
 10. 正常 RabiRoute 消息投递与 Codex Hook 共用 `RabiContextManager`，代码中没有第二个 snapshot 调用入口。
 11. 绑定计划的 `Stop` 只向指定角色 Route 投递一次最终回答提醒；计划顶层为 `暂停` 时忽略提醒，未绑定、重复 turn、workspace/角色/gateway 冲突和源目标同会话均失败关闭或忽略。
-12. 完成提醒成功时 Hook stdout 为空；失败只产生非阻塞系统警告。更新插件后必须在 `/hooks` 重新审阅并信任新增的 `Stop` Hook。
+12. 完成提醒成功时 Hook stdout 为空；失败只产生非阻塞系统警告。新增或变更 `Stop` 时在 `/hooks` 审阅该事件。
 
 代码和本地 mock 测试不等于 Desktop 实机验收。未在两个真实 Codex Desktop 任务之间观察到提醒前，本能力保持实验状态。
 

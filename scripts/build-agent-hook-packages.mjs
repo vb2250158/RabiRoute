@@ -3,8 +3,7 @@ import path from 'node:path';
 import { copyPluginPublicSource } from '../plugins/contracts/plugin-sdk/public-source.mjs';
 
 import { buildWindowsHookRunner } from './lib/build-windows-hook-runner.mjs';
-import { syncHookRuntime } from "./sync-agent-hook-runtime.mjs";
-await syncHookRuntime(true);
+import { hookPackages, checkHookReleases, materializeHookText } from "./lib/agent-hook-releases.mjs";
 const root = process.cwd();
 const output = path.join(root, 'dist', 'agent-hooks');
 await fs.mkdir(path.join(output, '.agents', 'plugins'), { recursive: true });
@@ -18,14 +17,13 @@ await fs.mkdir(path.join(output, '.codebuddy-plugin'), { recursive: true });
 const codebuddyMarketplace = JSON.parse(await fs.readFile(path.join(root, '.codebuddy-plugin/marketplace.json'), 'utf8'));
 for (const plugin of codebuddyMarketplace.plugins) if (typeof plugin.source === 'string') plugin.source = plugin.source.replace('./src/plugins/', './plugins/');
 await fs.writeFile(path.join(output, '.codebuddy-plugin/marketplace.json'), JSON.stringify(codebuddyMarketplace, null, 2) + '\n');
-for (const name of ['rabi-codex-context', 'rabi-dsh-context', 'rabi-workbuddy-context', 'rabi-antigravity-context']) {
-  const source = path.join(root, 'src/plugins', name);
-  await copyPluginPublicSource(source, path.join(output, 'plugins', name), { replace: true });
-  if (name !== 'rabi-dsh-context') await fs.copyFile(path.join(root, 'scripts/lib/timeout-settings.mjs'), path.join(output, 'plugins', name, 'scripts/lib/timeout-settings.mjs'));
-  if (name !== 'rabi-dsh-context') await fs.copyFile(path.join(root, 'scripts/lib/windows-host-discovery.mjs'), path.join(output, 'plugins', name, 'scripts/lib/windows-host-discovery.mjs'));
+for (const name of hookPackages) {
+  const source = path.join(root, "src/plugins", name);
+  await copyPluginPublicSource(source, path.join(output, "plugins", name), { replace: true });
 }
 const runner = path.join(output, 'plugins/rabi-workbuddy-context/scripts/rabi-hook.exe');
-if (buildWindowsHookRunner(runner)) {
+const native = buildWindowsHookRunner(runner);
+if (native) {
   // Materialize native commands only when their binary and worker ship together.
   // WorkBuddy needs absolute paths, so its installer resolves the launcher later.
   for (const name of ["workbuddy", "codex", "antigravity"]) {
@@ -50,6 +48,8 @@ if (buildWindowsHookRunner(runner)) {
 } else if (process.platform === "win32") {
   console.warn("No native Hook launcher toolchain. Using portable Node commands.");
 }
+await materializeHookText(output, native);
+await checkHookReleases(output, native);
 console.log('Built Codex, DSH, WorkBuddy and Antigravity Hook installation packages.');
 
 if (!process.argv.includes("--hooks-only")) await import("./build-instance-agent-runtime.mjs");

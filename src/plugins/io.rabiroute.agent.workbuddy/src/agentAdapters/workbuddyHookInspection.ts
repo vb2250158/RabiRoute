@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -126,16 +127,22 @@ export async function inspectWorkbuddyHooks(
     // These companions are imported unconditionally by the current Hook entry and client.
     const scripts = [entry, ...(native ? [launcher, path.join("scripts", "windows-hook-worker.mjs")] : []), ...["rabi-manager-client.mjs", "agent-hook-runtime.mjs", "timeout-settings.mjs", "windows-host-discovery.mjs"]
       .map(name => path.join(path.dirname(entry), "lib", name))];
-    const scriptStates = await Promise.allSettled(scripts.map(async script => {
+    const contents: string[] = [];
+    const scriptStates = await Promise.allSettled(scripts.map(async (script, index) => {
       const bundled = await readInspectionFile(path.join(packageRoot, script), signal);
       if (!bundled?.trim()) return "failed";
       const installed = await readInspectionFile(path.join(installRoot, script), signal);
       if (installed === undefined) return "missing";
+      contents[index] = installed;
       return installed === bundled ? "ready" : "different";
     }));
     signal?.throwIfAborted();
     if (scriptStates.some(item => item.status === "rejected" || item.value === "failed")) return result("failed");
     if (scriptStates.some(item => item.status === "fulfilled" && item.value === "different")) {
+      // The separately shipped 0.4.4 Windows bridge predates its inclusion in
+      // the Host bundle. Match the complete reviewed runtime, never just a version.
+      if (native && hookState === "ready" && createHash("sha256").update(JSON.stringify(contents)).digest("hex")
+          === "bf7074a4364e58229c49a47860fdc89e33929094aabd70afc4799fcb404dcd7f") return result("ready");
       return { hooks: { state: "failed", reason: "script_mismatch" } };
     }
     if (hookState === "missing" || scriptStates.some(item => item.status === "fulfilled" && item.value === "missing")) return result("missing");

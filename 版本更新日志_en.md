@@ -7,6 +7,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 # Version update
 
 
+## 0.15.243 - 2026-12-15
+
+- Four adapters reuse installed Hooks across delivery rule changes. Codex checks trust and enablement for five events, WorkBuddy prevents duplicate registrations, Antigravity writes changed files only, and DSH reuses its registered plugin. (`io.rabiroute.agent.codex` 0.1.72, `io.rabiroute.agent.workbuddy` 0.1.33, `io.rabiroute.agent.antigravity` 0.1.18, `io.rabiroute.agent.dsh` 0.1.41)
+
 ## 0.15.242 - 2026-12-15
 
 - The role list and route settings now open the confirmation dialog when you select Delete. Cancel keeps the route. Confirm removes only the selected route configuration and retains message history and logs. (`io.rabiroute.manager.core` 0.1.192, `io.rabiroute.manager.message-adapter-control` 0.1.54)

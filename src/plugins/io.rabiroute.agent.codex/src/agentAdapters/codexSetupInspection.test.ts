@@ -21,9 +21,20 @@ test("Codex checks enabled Hook files and the exact Rabi MCP table independently
   await fs.writeFile(path.join(cache, "hooks/hooks.json"), JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ command: "node rabi-codex-hook.mjs" }] }] } }));
   await fs.writeFile(path.join(cache, "scripts/rabi-codex-hook.mjs"), "throw Error()");
   await fs.writeFile(file, plugin + mcp + "enabled = false\n");
-  assert.deepEqual(await inspect(), { hooks: { state: "ready" }, mcp: { state: "missing" } });
+  assert.deepEqual(await inspect(), { hooks: { state: "unchecked" }, mcp: { state: "missing" } });
+  const rows = ["sessionStart", "userPromptSubmit", "preToolUse", "postToolUse", "stop"].map(eventName =>
+    ({ eventName, pluginId: "rabi-codex-context@rabiroute-local", enabled: true, trustStatus: "trusted", sourcePath: "hooks.json" }));
+  const check = async () => (await inspectCodexSetup(root, async () => ({ data: [{ hooks: rows }] }))).hooks;
+  assert.deepEqual(await check(), { state: "ready" });
+  rows[4].trustStatus = "modified";
+  assert.deepEqual(await check(), { state: "approval_required" });
+  rows[4].trustStatus = "trusted";
+  rows[4].enabled = false;
+  assert.deepEqual(await check(), { state: "failed", reason: "disabled" });
+  rows.pop();
+  assert.deepEqual(await check(), { state: "failed", reason: "not_loaded" });
   await fs.writeFile(file, plugin.replace("true", "false") + mcp.replace("rabiroute", "rabiroute_other"));
-  assert.deepEqual(await inspect(), { hooks: { state: "missing" }, mcp: { state: "missing" } });
+  assert.deepEqual(await inspect(), { hooks: { state: "failed", reason: "disabled" }, mcp: { state: "missing" } });
   await fs.writeFile(file, plugin + mcp);
   await fs.writeFile(path.join(cache, "hooks/hooks.json"), "{");
   assert.deepEqual(await inspect(), { hooks: { state: "failed" }, mcp: { state: "ready" } });

@@ -126,10 +126,17 @@ async function registerMarketplace(invoke: RunCodex, root: string, previous?: st
 }
 
 export function updateHooks(
-  { packageRoot, stateRoot }: { packageRoot: string; stateRoot: string },
+  { packageRoot, stateRoot, inspect }: { packageRoot: string; stateRoot: string; inspect?: () => Promise<{ hooks: { state: string; reason?: string } }> },
   run?: RunCodex
 ): Promise<{ message: string }> {
   return runHookInstallation(stateRoot, "codex", async () => {
+    if (inspect) {
+      const { hooks } = await inspect();
+      if (hooks.state === "ready") return { message: "Codex 的五项 Rabi Hook 已启用并获信任，已保留现有安装。" };
+      if (hooks.state === "approval_required") return { message: "请在 Codex /hooks 审阅 Rabi Hook，现有插件已保留。" };
+      if (hooks.reason === "disabled") return { message: "请在 Codex /hooks 核对已关闭的 Rabi Hook，现有设置已保留。" };
+      if (hooks.state !== "missing") throw new Error("未确认 Codex Hook 注册和信任状态，已保留原插件。请在 /hooks 检查。");
+    }
     const cli = path.join(packageRoot, "node_modules", "@openai", "codex", "bin", "codex.js");
     if (!run && !fs.existsSync(cli)) throw new Error("当前 RabiRoute 安装包缺少 Codex CLI，无法更新 Hook。");
     const invoke = run ?? (async (args: string[]) => (await execute(process.execPath, [cli, ...args], {

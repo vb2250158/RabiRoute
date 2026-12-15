@@ -361,7 +361,7 @@
     {
       "id": "agent:codex",
       "package": "io.rabiroute.agent.codex",
-      "version": "0.1.70",
+      "version": "0.1.72",
       "enabled": true,
       "config": {},
       "grants": []
@@ -393,7 +393,7 @@
     {
       "id": "agent:dsh",
       "package": "io.rabiroute.agent.dsh",
-      "version": "0.1.40",
+      "version": "0.1.41",
       "enabled": true,
       "config": {},
       "grants": []
@@ -401,7 +401,7 @@
     {
       "id": "agent:workbuddy",
       "package": "io.rabiroute.agent.workbuddy",
-      "version": "0.1.32",
+      "version": "0.1.33",
       "enabled": true,
       "config": {},
       "grants": []
@@ -409,7 +409,7 @@
     {
       "id": "agent:antigravity",
       "package": "io.rabiroute.agent.antigravity",
-      "version": "0.1.17",
+      "version": "0.1.18",
       "enabled": true,
       "config": {},
       "grants": []

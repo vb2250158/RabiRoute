@@ -1,0 +1,54 @@
+{
+  "rabi-codex-context": {
+    "portable": "6aed8d7efbad017e025fb8db0fd65530007b8989d7c2b6052fbb69f5b337f76e",
+    "windows": "ff806c8a7046ccccd4f4f14e20c3bcbd893fe8004f14b800bc2acfaea57354a4",
+    "crlf": [
+      ".gitignore",
+      "hooks/hooks.json",
+      "scripts/lib/rabi-manager-client.mjs",
+      "scripts/lib/timeout-settings.mjs",
+      "scripts/lib/windows-host-discovery.mjs",
+      "scripts/rabi-context.mjs",
+      "skills/use-rabi-codex-context/SKILL.md",
+      "skills/use-rabi-codex-context/agents/openai.yaml",
+      "test/completion-deliveries.test.mjs",
+      "test/rabi-manager-client.test.mjs",
+      "test/timeout-settings.test.mjs"
+    ]
+  },
+  "rabi-workbuddy-context": {
+    "portable": "cdfd43bf9aa9947779c70c04210e7229340db435fbfa0d14504955943e9a137a",
+    "windows": "1d86b61783b2de0230093a21faac0913089163fe3bea2c078741922bcc223c27",
+    "crlf": [
+      ".gitignore",
+      "hooks.test.mjs",
+      "hooks/hooks.json",
+      "scripts/lib/rabi-manager-client.mjs",
+      "scripts/lib/timeout-settings.mjs",
+      "scripts/lib/windows-host-discovery.mjs"
+    ]
+  },
+  "rabi-antigravity-context": {
+    "portable": "51c3f82e07482878efee67c601cbbbe0dbc13abed7baa3a0622661e12aa0af1b",
+    "windows": "8ece7e17115809f4fe379e47020b0c698d578ce50399815bee8f5610591b1c76",
+    "crlf": [
+      ".gitignore",
+      "hooks.json",
+      "hooks.test.mjs",
+      "scripts/lib/rabi-manager-client.mjs",
+      "scripts/lib/timeout-settings.mjs",
+      "scripts/lib/windows-host-discovery.mjs"
+    ]
+  },
+  "rabi-dsh-context": {
+    "portable": "ac4a5ea9b7e9787fa8ac6251b7eddd8fd509c0d85694c9d389eea5e8b33dfbb5",
+    "crlf": [
+      ".gitignore",
+      "cordis.patch.yml",
+      "locale/en.json",
+      "locale/zh.json",
+      "manager-client.mjs",
+      "timeout-settings.mjs"
+    ]
+  }
+}
