@@ -201,18 +201,22 @@ test("overlay defaults on, persists locally and respects read-only mode", async 
   assert.deepEqual((await f.send(completion)).body.data, { enabled: true, clickAction: "open" });
   assert.equal((await f.send(completion, "PUT", { enabled: true, clickAction: "compose" })).status, 200);
   assert.equal((await f.send(completion, "PUT", { enabled: true, clickAction: "invalid" })).status, 400);
-  assert.equal((await f.send(url, "PUT", { enabled: true, clickAction: "open" })).status, 400);
+  assert.equal((await f.send(url, "PUT", { enabled: true, clickAction: "invalid" })).status, 400);
   assert.equal((await f.send(completion, "PUT", { enabled: false })).status, 200);
   assert.deepEqual((await f.send(completion)).body.data, { enabled: false, clickAction: "compose" });
   assert.equal((await f.send(completion, "PUT", { enabled: true, completedRetentionSeconds: 3 })).status, 400);
   assert.equal((await (await fixture(t, { readOnly: true })).send(completion, "PUT", { enabled: true })).status, 403);
   const questions = "/api/desktop/agent-questions";
   assert.deepEqual((await f.send(questions)).body.data, { enabled: true });
+  assert.equal((await f.send(questions, "PUT", { enabled: true, clickAction: "open" })).status, 400);
   assert.equal((await f.send(questions, "PUT", { enabled: false })).status, 200);
   assert.deepEqual((await f.send(questions)).body.data, { enabled: false });
   assert.equal((await f.send(questions, "PUT", { enabled: true, completedRetentionSeconds: 0 })).status, 400);
   assert.equal((await (await fixture(t, { readOnly: true })).send(questions, "PUT", { enabled: true })).status, 403);
-  assert.deepEqual((await f.send(url)).body.data, { enabled: true, completedRetentionSeconds: 180 });
+  assert.deepEqual((await f.send(url)).body.data, { enabled: true, clickAction: "open", completedRetentionSeconds: 180 });
+  assert.equal((await f.send(url, "PUT", { enabled: true, clickAction: "compose" })).status, 200);
+  assert.equal((await f.send(completion, "PUT", { enabled: true, clickAction: "open" })).status, 200);
+  assert.equal((await f.send(url)).body.data.clickAction, "compose");
   for (const completedRetentionSeconds of [45, 0]) {
     assert.equal((await f.send(url, "PUT", { enabled: true, completedRetentionSeconds })).status, 200);
     assert.equal((await f.send(url)).body.data.completedRetentionSeconds, completedRetentionSeconds);
@@ -220,10 +224,12 @@ test("overlay defaults on, persists locally and respects read-only mode", async 
   for (const completedRetentionSeconds of [-1, 1.5, "0", null, Number.MAX_SAFE_INTEGER + 1]) {
     assert.equal((await f.send(url, "PUT", { enabled: false, completedRetentionSeconds })).status, 400);
   }
-  assert.deepEqual((await f.send(url)).body.data, { enabled: true, completedRetentionSeconds: 0 });
+  assert.deepEqual((await f.send(url)).body.data, { enabled: true, clickAction: "compose", completedRetentionSeconds: 0 });
   assert.equal((await f.send(url, "PUT", { enabled: false })).status, 200);
   assert.equal((await f.send(url)).body.data.completedRetentionSeconds, 0);
   assert.equal((await f.send(url)).body.data.enabled, false);
+  assert.equal((await f.send(url)).body.data.clickAction, "compose");
+  assert.equal((await f.send(completion)).body.data.clickAction, "open");
   assert.equal((await f.send(url, "PUT", { enabled: "yes" })).status, 400);
   assert.equal((await f.send(url, "PUT", { enabled: true })).body.data.enabled, true);
   assert.equal((await f.send()).body.data.autostartConfigured, false);

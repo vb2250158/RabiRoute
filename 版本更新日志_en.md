@@ -9,6 +9,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.240 - 2026-12-15
 
+- Drag desktop widgets across displays. Each remembers its nearest anchor and offset. Configure session clicks independently for Agent activity and completion notifications.
 - **Remote control settings** next to the device list (`io.rabiroute.manager.core` 0.1.190) lets you set rendering mode, target frame rate, maximum width and exit shortcut for every computer before connecting. Auto uses an available local desktop renderer and otherwise keeps browser playback.
 - RabiLink Android 0.3.139-dev and Rabi Glass 0.3.4 add optional live placement. Drag widgets through the center or beyond the display, retrieve hidden widgets from Added, and save when ready.
 - Codex (`io.rabiroute.agent.codex` 0.1.70) shows the running Windows process, backend, repair directory and affected state files before restarting. The desktop dialog reports progress after confirmation. Ambiguous or changed targets stop the repair. Background delivery never restarts Codex.

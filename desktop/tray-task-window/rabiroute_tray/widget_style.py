@@ -99,6 +99,85 @@ class DesktopSurface(QWidget):
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.colors = WidgetColors.current()
+        self.placement = None
+
+    def configure_position(self, directory, key):
+        from .widget_position import PositionController
+        self.placement = PositionController(self, directory, key)
+
+    def watch_screen(self, screen):
+        screen.availableGeometryChanged.connect(self.screen_changed)
+        screen.geometryChanged.connect(self.screen_changed)
+        screen.logicalDotsPerInchChanged.connect(self.screen_changed)
+        self.screen_changed()
+
+    def screen_changed(self, *_):
+        if self.placement and self.isVisible() and not self.placement.moving:
+            self.placement.refresh.start(75)
+
+    def placement_screen(self, default_screen):
+        saved = self.placement.saved
+        return saved.screen() if saved else default_screen
+
+    def set_placed_geometry(self, default):
+        if not self.placement.moving:
+            saved = self.placement.saved
+            self.setGeometry(saved.geometry(default.size()) if saved else default)
+
+    def reposition(self):
+        if self.placement.saved:
+            self.set_placed_geometry(self.geometry())
+
+    def drag_to(self, top_left, cursor):
+        self.placement.drag(top_left, cursor)
+
+    def save_position(self, cursor):
+        self.placement.save(cursor)
+
+    def click_action(self):
+        try:
+            if self.placement.action_path.read_text(encoding="utf-8").strip() == "compose":
+                return "compose"
+        except (OSError, UnicodeError):
+            pass
+        return "open"
+
+    def mousePressEvent(self, event):
+        if self.placement and event.button() == Qt.LeftButton:
+            self.placement.press = event.globalPosition().toPoint() - self.pos()
+            event.accept()
+        else:
+            super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        state = self.placement
+        if state and state.press is not None and event.buttons() & Qt.LeftButton:
+            cursor = event.globalPosition().toPoint()
+            target = cursor - state.press
+            if state.moving or (target - self.pos()).manhattanLength() >= QApplication.startDragDistance():
+                self.drag_to(target, cursor)
+            event.accept()
+        else:
+            super().mouseMoveEvent(event)
+
+    def finish_drag(self, event):
+        if self.placement.moving:
+            self.save_position(event.globalPosition().toPoint())
+            return True
+        self.placement.press = None
+        return False
+
+    def mouseReleaseEvent(self, event):
+        if self.placement and event.button() == Qt.LeftButton:
+            self.finish_drag(event)
+        else:
+            super().mouseReleaseEvent(event)
+
+    def hideEvent(self, event):
+        if self.placement:
+            self.placement.refresh.stop()
+            self.placement.cancel()
+        super().hideEvent(event)
 
     def event(self, event):
         if event.type() == QEvent.ApplicationPaletteChange and hasattr(self, "colors"):

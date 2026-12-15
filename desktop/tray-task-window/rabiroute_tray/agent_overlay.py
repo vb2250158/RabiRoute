@@ -68,8 +68,11 @@ def status_tip(row, activity):
 
 
 class AgentOverlay(DesktopSurface):
-    def __init__(self, directory):
+    def __init__(self, directory, activate=None):
         super().__init__()
+        self.configure_position(directory, "agent-overlay")
+        self.activate = activate
+        self.pressed_row = None
         self.setWindowTitle("Rabi · Agent 动态")
         self.setMouseTracking(True)
         self.activity = Activity(directory / "agent-overlay.json")
@@ -252,9 +255,13 @@ class AgentOverlay(DesktopSurface):
         self.update_clock()
         self.update()
 
+    def reposition(self):
+        self.layout_window()
+
     def layout_window(self):
         pos = self.activity.position
-        screen = (QApplication.screenAt(QPoint(*pos)) if pos else None) or QApplication.primaryScreen()
+        default = (QApplication.screenAt(QPoint(*pos)) if pos else None) or QApplication.primaryScreen()
+        screen = self.placement_screen(default)
         area = screen.availableGeometry()
         width = min(area.width(), max(300, self.activity.width)) if self.expanded else 142
         self.visible_rows = min(self.activity.row_limit, max(1, (area.height() - 90) // 54))
@@ -265,8 +272,9 @@ class AgentOverlay(DesktopSurface):
         if not pos:
             pos = [area.right() - 22, area.top() + 72]
         if not self.drag:
-            self.setGeometry(max(area.left(), min(area.right() - width + 1, pos[0] - width + 1)),
-                             max(area.top(), min(area.bottom() - height + 1, pos[1])), width, height)
+            x = max(area.left(), min(area.right() + 1, pos[0] + 1) - width)
+            y = max(area.top(), min(area.bottom() - height + 1, pos[1]))
+            self.set_placed_geometry(QRect(x, y, width, height))
         self.layout_controls()
 
     def layout_controls(self):
@@ -294,15 +302,29 @@ class AgentOverlay(DesktopSurface):
         self.clock.start(16)
         self.update()
 
+    def row_at(self, point):
+        if not self.expanded or self.closing or self.row_origins or not 53 <= point.y() < self.height()-37:
+            return None
+        slot = (point.y() - 53) // 54
+        index = self.scroll + slot
+        if index >= len(self.layout_rows) or slot >= self.visible_rows:
+            return None
+        box = QRect(7, 54 + slot * 54, self.width()-14, 48)
+        return self.layout_rows[index] if box.contains(point) else None
+
     def set_hover(self, point):
         self.hover = point
-        index = (point.y() - 53) // 54 + self.scroll
-        key = (self.layout_rows[index].key if self.expanded and 53 <= point.y() < self.height()-37
-               and 0 <= index < len(self.layout_rows) else None)
+        row = self.row_at(point)
+        key = row.key if row else None
         if self.focus != key:
             self.focus = key
             self.focus_time = time.monotonic()
             self.motion()
+        return row
+
+    def row_action(self, row):
+        # Legacy records know the directory key but not the delivery binding.
+        return self.click_action() if row.owner and row.agent_id else "open"
 
     def finish_collapse(self):
         self.settle_rows()
@@ -313,7 +335,10 @@ class AgentOverlay(DesktopSurface):
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
-            if self.grip.contains(event.position().toPoint()) and not self.closing:
+            point = event.position().toPoint()
+            # Keep the pressed session, not its slot. Never target a moving card.
+            self.pressed_row = self.row_at(point)
+            if self.grip.contains(point) and not self.closing:
                 self.resize_origin = self.geometry()
                 QToolTip.hideText()
             self.drag = (event.globalPosition().toPoint(), self.pos())
@@ -357,7 +382,7 @@ class AgentOverlay(DesktopSurface):
                 if self.resize_origin is not None:
                     self.resize_from_corner(delta)
                 else:
-                    self.move(self.drag[1] + delta)
+                    self.drag_to(self.drag[1] + delta, event.globalPosition().toPoint())
             return
         self.hover = event.position().toPoint()
         if self.grip.contains(self.hover):
@@ -369,14 +394,12 @@ class AgentOverlay(DesktopSurface):
         if self.row_origins:
             self.unsetCursor()
             return
-        self.set_hover(self.hover)
-        key = (self.hover.y() - 53) // 54 + self.scroll
+        row = self.set_hover(self.hover)
         if not self.expanded:
             tip = self.accessibleName() + " · 点击展开，拖动换位置"
         elif self.erase.contains(self.hover):
             tip = "清除所有已完成的显示记录" if self.done else "暂无已完成的会话"
-        elif 53 <= self.hover.y() < self.height() - 37 and key < len(self.layout_rows):
-            row = self.layout_rows[key]
+        elif row:
             tip = status_tip(row, self.activity)
             if self.hover.x() < self.width() - 62:
                 tip = f"{row.device} · {row.label}\n{row.title}\n" + tip
@@ -390,7 +413,8 @@ class AgentOverlay(DesktopSurface):
             QToolTip.showText(event.globalPosition().toPoint(), self.toolTip(), self)
         elif self.toolTip() != QToolTip.text():
             QToolTip.hideText()
-        self.setCursor(Qt.PointingHandCursor if not self.expanded or self.hover.y() < 53 else Qt.ArrowCursor)
+        clickable = not self.expanded or self.hover.y() < 53 or (row is not None and self.activate is not None)
+        self.setCursor(Qt.PointingHandCursor if clickable else Qt.ArrowCursor)
         self.update()
 
     def leaveEvent(self, event):
@@ -402,6 +426,8 @@ class AgentOverlay(DesktopSurface):
         if not self.drag or event.button() != Qt.LeftButton:
             return
         point = event.position().toPoint()
+        pressed, self.pressed_row = self.pressed_row, None
+        moved = (event.globalPosition().toPoint() - self.drag[0]).manhattanLength()
         self.drag = None
         if self.resize_origin is not None:
             origin = self.resize_origin
@@ -410,6 +436,7 @@ class AgentOverlay(DesktopSurface):
                 if self.height() != origin.height():
                     self.activity.row_limit = self.visible_rows
                 self.activity.width = self.width()
+                self.save_position(self.geometry().center())
                 self.activity.position = [self.geometry().right(), self.y()]
                 self.activity.save()
             self.arrange()
@@ -418,14 +445,16 @@ class AgentOverlay(DesktopSurface):
                 self.unsetCursor()
             return
         if self.dragged:
-            screen = QApplication.screenAt(event.globalPosition().toPoint()) or self.screen()
-            area = screen.availableGeometry()
-            self.move(max(area.left(), min(self.x(), area.right()-self.width()+1)),
-                      max(area.top(), min(self.y(), area.bottom()-self.height()+1)))
+            self.save_position(event.globalPosition().toPoint())
             self.activity.position = [self.geometry().right(), self.y()]
             self.activity.save()
-        elif self.closing:
+        elif self.closing or moved >= QApplication.startDragDistance():
+            self.arrange()
             return
+        elif pressed:
+            released = self.row_at(point)
+            if released and released.key == pressed.key and self.activate:
+                self.activate(pressed, self.row_action(pressed))
         elif self.expanded and self.erase.contains(point):
             if self.done:
                 self.remove_done()
@@ -575,6 +604,9 @@ class AgentOverlay(DesktopSurface):
     def paint_row(self, p, row, y, now, phase, fg, muted, accent, link):
         box = QRect(7, y+1, self.width()-14, 48)
         focus = (1 - (1 - min(1., max(0., (now-self.focus_time)/.17)))**3) if self.focus == row.key else 0.
+        if self.pressed_row and self.pressed_row.key == row.key and not self.dragged:
+            box.adjust(3, 1, -3, -1)
+            focus = 1.
         self.pad(p, QRectF(box).adjusted(-3*focus, 0, 3*focus, 0), focus=focus)
         remaining = remaining_fraction(row, self.retention, time.time())
         if remaining:

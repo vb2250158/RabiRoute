@@ -29,9 +29,10 @@ class CompletionWidget(DesktopSurface):
         super().__init__()
         self.setWindowTitle("Rabi · 任务完成通知")
         self.setCursor(Qt.PointingHandCursor)
-        self.action_path = directory / "agent-completion-action"
+        self.configure_position(directory, "agent-completion")
+        self.action_path = self.placement.action_path
         self.activate = activate
-        self.click_action = "open"
+        self.action = "open"
         self.active = {}
         self.queue = deque()
         self.current = None
@@ -90,18 +91,24 @@ class CompletionWidget(DesktopSurface):
         row = self.current
         self.title = " ".join(row.title.split()) or row.label
         self.setAccessibleName(f"任务完成 · {self.title} · {row.device}")
+        self.reposition()
+        self.phase = self.shine = self.focus_level = 0.
+        self.hover = False
+        self.show()
+        self.animate(self.motion, 0., 1., APPEAR_MS + 100)
+        self.animate(self.glint, 0., 1., 760, QEasingCurve.InOutSine)
+
+    def reposition(self):
+        if not self.current:
+            return
+        screen = self.placement_screen(QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen())
         area = screen.availableGeometry()
         font = QFont(FONT)
         font.setPixelSize(14)
         font.setWeight(QFont.DemiBold)
         width = min(max(198, QFontMetrics(font).horizontalAdvance(self.title) + 108),
                     404, max(1, area.width() - 24))
-        self.setGeometry(area.x() + (area.width() - width) // 2, area.y() + 12, width, 58)
-        self.phase = self.shine = self.focus_level = 0.
-        self.hover = False
-        self.show()
-        self.animate(self.motion, 0., 1., APPEAR_MS + 100)
-        self.animate(self.glint, 0., 1., 760, QEasingCurve.InOutSine)
+        self.set_placed_geometry(QRect(area.x() + (area.width() - width) // 2, area.y() + 12, width, 58))
 
     def settled(self):
         if self.phase == 1.:
@@ -118,14 +125,8 @@ class CompletionWidget(DesktopSurface):
             self.glint.stop()
             self.animate(self.motion, self.phase, 0., EXIT_MS, QEasingCurve.InCubic)
 
-    def read_action(self):
-        try:
-            self.click_action = self.action_path.read_text(encoding="utf-8").strip()
-        except (OSError, UnicodeError):
-            self.click_action = "open"
-
     def enterEvent(self, event):
-        self.read_action()
+        self.action = self.click_action()
         self.hover = True
         self.animate(self.feedback, self.focus_level, 1., PRESS_MS)
 
@@ -136,19 +137,29 @@ class CompletionWidget(DesktopSurface):
     def mousePressEvent(self, event):
         if (event.button() == Qt.LeftButton and self.current and self.phase > .65
                 and self.motion.endValue() == 1.):
-            self.read_action()
+            self.action = self.click_action()
+            super().mousePressEvent(event)
             self.pressed = self.current
             self.update()
+
+    def drag_to(self, top_left, cursor):
+        self.hold.stop()
+        super().drag_to(top_left, cursor)
 
     def mouseReleaseEvent(self, event):
         if event.button() != Qt.LeftButton or not self.pressed:
             return
         row, self.pressed = self.pressed, None
+        if self.finish_drag(event):
+            self.hold.start(HOLD_MS)
+            self.reposition()
+            self.update()
+            return
         self.update()
         if self.rect().contains(event.position().toPoint()) and self.current is row:
             self.hold.stop()
             self.dismiss()
-            self.activate(row, "compose" if self.click_action == "compose" else "open")
+            self.activate(row, "compose" if self.action == "compose" else "open")
         elif not self.hold.isActive() and self.phase == 1.:
             self.dismiss()
 
@@ -198,7 +209,7 @@ class CompletionWidget(DesktopSurface):
             if self.hover:
                 p.setPen(stroke(c.ink, 1.8))
                 p.translate(point)
-                if self.click_action == "compose":
+                if self.action == "compose":
                     p.drawRoundedRect(QRectF(-5.5, -4.5, 11, 8), 2, 2)
                     p.drawLine(QPointF(-1, 3.5), QPointF(-4, 6))
                 else:

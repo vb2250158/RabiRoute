@@ -12,7 +12,7 @@
 | `manager.desktop.settings.patch` | `PATCH /api/desktop/settings` | 合并、归一化并保存设置 |
 | `manager.desktop.settings.put` | `PUT /api/desktop/settings` | 保留与 PATCH 相同的原合并语义 |
 | `manager.desktop.config.open` | `POST /open-config-file` | 准备管理的配置文件或目录，再调用原本机打开器 |
-| `manager.desktop.agent-overlay.read/write` | `GET/PUT /api/desktop/agent-overlay` | 显示开关与已完成任务保留秒数 |
+| `manager.desktop.agent-overlay.read/write` | `GET/PUT /api/desktop/agent-overlay` | 显示开关、已完成任务保留秒数与点击行为。clickAction 可选 open（默认）或 compose。 |
 | `manager.desktop.agent-completion.read/write` | `GET/PUT /api/desktop/agent-completion` | 任务完成通知，默认开启。每条在顶部显示 3 秒。clickAction 可选 open（默认跳转原会话）或 compose（打开预选目标的投递输入框）。 |
 | `manager.desktop.agent-questions.read/write` | `GET/PUT /api/desktop/agent-questions` | 桌面待答开关，默认开启。关闭只隐藏桌面提醒，不改变原题。 |
 
@@ -24,7 +24,7 @@
 
 ## 桌面小组件
 
-打开「设置 → 桌面小组件」，点击左侧的「Agent 动态」定位到同页设置。开关和保留时间自动保存。原位置、尺寸和任务记录保留在本机。
+打开「设置 → 桌面小组件」，点击左侧的「Agent 动态」定位到同页设置。点击任务默认打开原会话。选择「打开投递输入框」即可直接向该会话继续提问。Agent 动态和任务完成通知的点击行为分别保存，互不影响。原位置、尺寸和任务记录保留在本机。
 
 新增小组件时选定唯一且稳定的 ID。在 `createDesktopControlOperations` 注册设置读写操作，在 `manager.mjs` 和 `web/contributions.ts` 注册对应的 Web 设置区。使用 `desktop-widgets` 插槽、`global.settings.sections` 位置以及一致的 schema 和操作 ID。渲染器根节点用 `data-settings-anchor` 标明组件 ID，并提供 `data-label`、`data-icon`。页面根据已挂载的设置区生成导航。
 

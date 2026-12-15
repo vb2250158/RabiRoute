@@ -274,6 +274,44 @@ class TestActivity(unittest.TestCase):
             self.assertFalse(view.expiry.isActive())
             view.stop()
 
+    def test_click_routes_the_pressed_session_and_skips_drag_or_reorder(self):
+        app = QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as root:
+            opened = []
+            view = AgentOverlay(Path(root), lambda row, action: opened.append((row.key, action)))
+            self.addCleanup(view.stop)
+            view.activity.position = [400, 20]
+            view.expanded = True
+            rows = sample()
+            first = rows["a", "1"] = replace(rows["a", "1"], owner="host", agent_id="local:codex")
+            second = rows["b", "1"] = replace(rows["b", "1"], owner="instance",
+                                               agent_id="claude", instance_id="remote")
+            view.received((rows, False))
+            top, third = QPoint(85, 79), QPoint(85, 187)
+            QTest.mouseClick(view, Qt.LeftButton, pos=top)
+            self.assertEqual(opened, [(first.key, "open")])
+            with patch.object(view, "click_action", return_value="compose"):
+                QTest.mouseMove(view, third)
+                self.assertEqual(view.cursor().shape(), Qt.PointingHandCursor)
+                QTest.mouseClick(view, Qt.LeftButton, pos=third)
+                # Restored records without a full owner binding must not silently target local.
+                QTest.mouseClick(view, Qt.LeftButton, pos=QPoint(85, 133))
+                self.assertEqual(opened[1:], [(second.key, "compose"), (("a", "2"), "open")])
+            opened.clear()
+            QTest.mouseClick(view, Qt.LeftButton, pos=QPoint(85, 105))
+            QTest.mousePress(view, Qt.LeftButton, pos=top)
+            fresh = replace(first, thread="new")
+            view.received(({fresh.key: fresh}, False))
+            QTest.mouseRelease(view, Qt.LeftButton, pos=top)
+            self.assertFalse(opened)
+            QTest.mousePress(view, Qt.LeftButton, pos=top)
+            QTest.mouseMove(view, top + QPoint(50, 30))
+            QTest.mouseRelease(view, Qt.LeftButton, pos=top)
+            self.assertFalse(opened)
+            self.assertTrue(view.expanded)
+            QTest.mouseClick(view, Qt.LeftButton, pos=top)
+            self.assertEqual(opened, [(fresh.key, "open")])
+
     def test_corner_resize_survives_refresh_collapse_and_restart(self):
         app = QApplication.instance() or QApplication([])
         with tempfile.TemporaryDirectory() as root:

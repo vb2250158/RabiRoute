@@ -76,10 +76,10 @@ class SessionFeed:
                 logging.exception("Desktop session update failed")
 
 
-def start_agent_overlay(resources, directory, manager, events, *, feed):
+def start_agent_overlay(resources, directory, manager, events, *, feed, activate):
     from .agent_overlay import AgentOverlay
 
-    view = AgentOverlay(directory)
+    view = AgentOverlay(directory, activate)
     resources.callback(view.deleteLater)
     resources.callback(view.stop)
     feed.subscribe(resources, view.activity.pending, view.received)
@@ -102,7 +102,7 @@ def start_questions(resources, directory, manager, events):
 def builtin_widgets(manager, events, activate) -> dict[str, WidgetFactory]:
     feed = SessionFeed(manager, events)
     return {
-        "agent-overlay": partial(start_agent_overlay, feed=feed),
+        "agent-overlay": partial(start_agent_overlay, feed=feed, activate=activate),
         "agent-questions": start_questions,
         "agent-completion": partial(start_completion, feed=feed, activate=activate),
     }

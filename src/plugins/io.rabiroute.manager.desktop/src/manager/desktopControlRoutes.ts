@@ -172,8 +172,6 @@ export function createDesktopControlOperations(context: DesktopControlOperations
   } });
   // A single presence flag lets the native tray observe opt-out without rewriting Host preferences.
   const directory = path.join(context.rootDir, "data", "desktop");
-  const actionPath = path.join(directory, "agent-completion-action");
-  const readAction = () => fs.existsSync(actionPath) && fs.readFileSync(actionPath, "utf8").trim() === "compose" ? "compose" : "open";
   const retention = path.join(directory, "agent-overlay-retention-seconds");
   const validSeconds = (value: unknown): value is number =>
     typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -185,11 +183,13 @@ export function createDesktopControlOperations(context: DesktopControlOperations
   };
   for (const widget of ["agent-overlay", "agent-questions", "agent-completion"] as const) {
     const overlay = widget === "agent-overlay";
-    const completion = widget === "agent-completion";
+    const hasClickAction = overlay || widget === "agent-completion";
+    const actionPath = path.join(directory, widget + "-action");
+    const readAction = () => fs.existsSync(actionPath) && fs.readFileSync(actionPath, "utf8").trim() === "compose" ? "compose" : "open";
     const disabled = path.join(directory, widget + ".disabled");
     const valueSchema = { type: "object", required: ["enabled"], properties: {
       enabled: { type: "boolean" },
-      ...(completion ? { clickAction: { type: "string", enum: ["open", "compose"] } } : {}),
+      ...(hasClickAction ? { clickAction: { type: "string", enum: ["open", "compose"] } } : {}),
       ...(overlay ? { completedRetentionSeconds: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER } } : {})
     }, additionalProperties: false } as const;
     for (const method of ["GET", "PUT"] as const) {
@@ -198,7 +198,7 @@ export function createDesktopControlOperations(context: DesktopControlOperations
         operationId: `manager.desktop.${widget}.${reading ? "read" : "write"}`,
         contractVersion: "1.0.0", method, pathTemplate: `/api/desktop/${widget}`, exposure: "public", transport: "http",
         description: widget === "agent-completion" ? "Show a three-second notification when an Agent task finishes."
-          : !overlay ? "Show native Agent questions on this desktop." : "Windows Agent overlay. Completed entries remain for 180 seconds by default. Zero keeps them until manually cleared.",
+          : !overlay ? "Show native Agent questions on this desktop." : "Windows Agent overlay. Clicking a task opens its session by default or a composer for that task. Completed entries remain for 180 seconds by default. Zero keeps them until manually cleared.",
         request: { path: empty, query: ignored, headers: ignored, body: reading ? { kind: "none" }
           : { kind: "json", maxBytes: 1024, allowAnyContentType: true, schema: valueSchema } },
         responses: { "200": { mediaType: "application/json", schema: { type: "object", required: ["code", "data"], properties: { code: { const: 0 }, data: valueSchema } } },
@@ -213,7 +213,7 @@ export function createDesktopControlOperations(context: DesktopControlOperations
             const { enabled, completedRetentionSeconds, clickAction } = (input.body ?? {}) as {
               enabled?: unknown; completedRetentionSeconds?: unknown; clickAction?: unknown
             };
-            if (clickAction !== undefined && (!completion || (clickAction !== "open" && clickAction !== "compose"))) {
+            if (clickAction !== undefined && (!hasClickAction || (clickAction !== "open" && clickAction !== "compose"))) {
               return { status: 400, body: { code: -1, message: "Expected open or compose." } };
             }
             if (completedRetentionSeconds !== undefined && (!overlay || !validSeconds(completedRetentionSeconds))) {
@@ -230,7 +230,7 @@ export function createDesktopControlOperations(context: DesktopControlOperations
             }
           }
           return { status: 200, body: { code: 0, data: { enabled: !fs.existsSync(disabled),
-            ...(completion ? { clickAction: readAction() } : {}), ...(overlay ? { completedRetentionSeconds: readSeconds() } : {}) } } };
+            ...(hasClickAction ? { clickAction: readAction() } : {}), ...(overlay ? { completedRetentionSeconds: readSeconds() } : {}) } } };
         } catch {
           return { status: 500, body: { code: -1, message: "Desktop widget preference unavailable." } };
         }

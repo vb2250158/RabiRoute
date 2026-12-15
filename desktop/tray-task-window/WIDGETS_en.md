@@ -4,6 +4,14 @@
 
 Use Settings → Desktop widgets to toggle Agent activity, Agent questions and Task completion notifications independently. Disabling a widget releases its window, timers and subscriptions. Reopening restores its preferences.
 
+## Position and clicks
+
+Drag the activity strip or a session row, the heading of a question, or the completion capsule. The capsule pauses during dragging and stays for another 3 seconds after release. Dragging never activates the session.
+
+The nine dots represent the four corners, four edge midpoints and center of the current screen's work area. A line shows the nearest matching pair of points on the widget and screen. Each widget saves the display, anchor and offset independently. A bottom-right anchor preserves both margins as content grows. If the monitor is disconnected, the widget uses the primary screen without forgetting its saved position.
+
+In Settings → Desktop widgets, choose the click action separately for Agent activity and Task completion notifications. Clicking a session opens its original conversation by default. Choose the composer to continue with the same recipient preselected.
+
 ## Task completion notifications
 
 Under Settings → Desktop widgets, choose **Open original session** or **Open message composer**. Notifications are enabled by default. The first action opens a local Codex thread in Codex Desktop and other sessions in Rabi using the original source and thread IDs. The second opens the screenshot message composer without a screenshot. Check the selected recipient and press Send. An existing draft keeps its recipient. For attachments on another machine, use the original session.

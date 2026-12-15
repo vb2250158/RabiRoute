@@ -1,6 +1,7 @@
 export const pluginTranslations = {
   "en": {
-    "点击通知时": "On click",
+    "点击任务时": "When clicking a task",
+    "点击通知时": "When clicking a notification",
     "跳转到原会话": "Open original session",
     "打开投递输入框": "Open message composer",
     "任务完成通知": "Task completion notifications",
@@ -39,6 +40,7 @@ export const pluginTranslations = {
     "当前主题有未保存修改，确定放弃吗？": "The current theme has unsaved changes. Discard them?"
   },
   "ja": {
+    "点击任务时": "タスクをクリックしたとき",
     "点击通知时": "通知をクリックしたとき",
     "跳转到原会话": "元のセッションを開く",
     "打开投递输入框": "送信画面を開く",

@@ -12,7 +12,7 @@ This built-in Manager plugin reuses desktop settings and managed config-file own
 | `manager.desktop.settings.patch` | `PATCH /api/desktop/settings` | Merge, normalize and persist settings |
 | `manager.desktop.settings.put` | `PUT /api/desktop/settings` | Preserve the original PATCH-style merge semantics |
 | `manager.desktop.config.open` | `POST /open-config-file` | Prepare a managed config file or directory, then invoke the original local opener |
-| `manager.desktop.agent-overlay.read/write` | `GET/PUT /api/desktop/agent-overlay` | Visibility and completed task retention in seconds |
+| `manager.desktop.agent-overlay.read/write` | `GET/PUT /api/desktop/agent-overlay` | Visibility, completed task retention in seconds and clickAction (open by default, or compose). |
 | `manager.desktop.agent-completion.read/write` | `GET/PUT /api/desktop/agent-completion` | Task completion notifications, enabled by default. Each appears at the top for 3 seconds. Set clickAction to open (default, original session) or compose (preselected recipient). |
 | `manager.desktop.agent-questions.read/write` | `GET/PUT /api/desktop/agent-questions` | Desktop questions, on by default. Disabling hides reminders and leaves the original requests open. |
 
@@ -24,7 +24,7 @@ Authenticated remote connections use the same public contracts, existing explici
 
 ## Desktop widgets
 
-In Settings, choose Desktop widgets and select Agent activity. The left navigation jumps to sections on the same page. Changes to visibility and retention save immediately. Position, size and existing history stay on this PC.
+In Settings, choose Desktop widgets and select Agent activity. The left navigation jumps to sections on the same page. Changes to visibility and retention save immediately. Position, size and existing history stay on this PC. Clicking a task opens its original session by default. Choose Open message composer to follow up with the session already selected. Agent activity and completion notifications save their click actions independently.
 
 To add a widget to this plugin, choose a unique stable ID. Register its settings operations through `createDesktopControlOperations` and its Web settings section in `manager.mjs` and `web/contributions.ts`. Use slot `desktop-widgets`, placement `global.settings.sections`, matching schema and operation IDs, and a renderer root with `data-settings-anchor` equal to the widget ID, `data-label` and `data-icon`. The page builds the navigation from mounted sections.
 

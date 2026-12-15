@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from html import escape
-from PySide6.QtCore import QRectF, Qt, QTimer, QVariantAnimation, QPropertyAnimation, QEasingCurve, QSize
+from PySide6.QtCore import QPoint, QRect, QRectF, Qt, QTimer, QVariantAnimation, QPropertyAnimation, QEasingCurve, QSize
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout,
                                QLabel, QLineEdit, QScrollArea, QToolButton, QVBoxLayout, QWidget)
@@ -96,6 +96,7 @@ class QuestionWidget(DesktopSurface):
         super().__init__(interactive=True)
         self.setWindowTitle("Rabi · Agent 待答")
         self.inbox = inbox
+        self.configure_position(inbox.directory.parent, "agent-questions")
         self.items = {}
         self.polling = set()
         self.states = {}
@@ -132,6 +133,8 @@ class QuestionWidget(DesktopSurface):
         self.session.setObjectName("session")
         self.session.setMinimumWidth(0)
         head.addWidget(self.session, 1)
+        for label in (self.mark, self.session):
+            label.setCursor(Qt.OpenHandCursor)
         self.prev = self.button("prev", "上一条", lambda: self.advance(-1))
         self.counter = plain()
         self.next = self.button("next", "下一条", lambda: self.advance(1))
@@ -360,20 +363,39 @@ class QuestionWidget(DesktopSurface):
         if request.key not in self.states and self.inbox.receipt(request).exists():
             self.states[request.key] = "waiting"
         self.show_state()
-        screen = QApplication.primaryScreen().availableGeometry()
-        self.setFixedWidth(min(410, screen.width()))
-        page.ensurePolished()
-        height = layout.totalHeightForWidth(self.width()-54)
-        self.scroll.setFixedHeight(min(max(60, height+3), max(100, screen.height()-180), 440))
-        self.setFixedHeight(self.outer.sizeHint().height())
-        self.origin = screen.bottomRight() - self.rect().bottomRight()
+        self.reposition()
         self.animation.stop()
         self.reveal(0.)
         self.show()
         self.animation.start()
 
+    def reposition(self):
+        if not self.page:
+            return
+        screen = self.placement_screen(QApplication.primaryScreen()).availableGeometry()
+        self.setFixedWidth(min(410, screen.width()))
+        self.page.ensurePolished()
+        height = self.page.layout().totalHeightForWidth(self.width()-54)
+        self.scroll.setFixedHeight(min(max(60, height+3), max(100, screen.height()-180), 440))
+        self.setFixedHeight(self.outer.sizeHint().height())
+        default = screen.bottomRight() - self.rect().bottomRight() - QPoint(14, 14)
+        self.set_placed_geometry(QRect(default, self.size()))
+        self.origin = self.pos()
+
+    def drag_to(self, top_left, cursor):
+        if not self.placement.moving:
+            self.animation.stop()
+            self.setWindowOpacity(1.)
+        super().drag_to(top_left, cursor)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton and self.finish_drag(event):
+            self.reposition()
+            return
+        super().mouseReleaseEvent(event)
+
     def reveal(self, value):
-        self.move(self.origin.x()-14, self.origin.y()-14+round(14*(1-value)))
+        self.move(self.origin + QPoint(0, round(14 * (1-value))))
         self.setWindowOpacity(.25+.75*value)
 
     def changed(self, index=None, choice=None):
