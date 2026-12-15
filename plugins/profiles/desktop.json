@@ -38,7 +38,7 @@
     {
       "id": "manager:persona",
       "package": "io.rabiroute.manager.persona",
-      "version": "0.1.184",
+      "version": "0.1.185",
       "enabled": true,
       "config": {},
       "grants": []
@@ -649,7 +649,7 @@
     {
       "id": "endpoint:douyin-personal",
       "package": "io.rabiroute.endpoint.douyin-personal",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "enabled": true,
       "config": {},
       "grants": []
@@ -681,7 +681,7 @@
     {
       "id": "endpoint:xiaohongshu-personal",
       "package": "io.rabiroute.endpoint.xiaohongshu-personal",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "enabled": true,
       "config": {},
       "grants": []

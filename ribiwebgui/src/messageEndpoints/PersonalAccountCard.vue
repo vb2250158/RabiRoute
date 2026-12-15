@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import { useI18n } from "../i18n/index";
 import { useGatewayStore } from "../stores/gatewayStore";
 import type { MessageEndpointCardContext } from "./messageEndpointCardContext";
@@ -8,7 +8,10 @@ import MessageEndpointDependencyPanel from "./MessageEndpointDependencyPanel.vue
 const props = defineProps<{ platform: "douyin" | "xiaohongshu"; context?: MessageEndpointCardContext }>();
 const { t } = useI18n();
 const store = useGatewayStore();
-const gateway = computed(() => store.selectedGateway as Record<string, unknown> | undefined);
+const gateway = computed(() => (props.context?.routeId
+  ? store.gateways.find(item => item.id === props.context!.routeId)
+  : store.selectedGateway) as Record<string, unknown> | undefined);
+const saving = ref(false);
 function field(name: string) {
   const key = computed(() => props.platform + "Personal" + name);
   return computed({
@@ -24,11 +27,18 @@ const account = field("Account");
 const port = field("Port");
 const alias = field("CredentialRef");
 const valid = computed(() => /^[a-zA-Z0-9\u4e00-\u9fff][a-zA-Z0-9\u4e00-\u9fff_-]{0,63}$/u.test(account.value));
-const connected = computed(() => store.selectedRuntime.gatewayStatus?.messageAdapters?.[props.platform + "-personal"]?.connected);
+const connected = computed(() => (props.context?.routeId ? store.runtimeFor(props.context.routeId) : store.selectedRuntime).gatewayStatus?.messageAdapters?.[props.platform + "-personal"]?.connected);
 const link = computed(() => valid.value ? "#/social-publish?" + new URLSearchParams({
   platform: props.platform, account: account.value
 }).toString() : undefined);
 const useBridge = computed(() => !!(port.value || alias.value));
+const canSave = computed(() => valid.value && (!useBridge.value ||
+  (Number.isInteger(+port.value) && +port.value >= 1024 && +port.value <= 65535 && /^[A-Z][A-Z0-9_]{0,47}$/.test(alias.value))));
+async function save() {
+  if (!gateway.value || saving.value || !canSave.value || !props.context?.connectionReady) return;
+  saving.value = true;
+  try { await props.context.connectionReady(); } finally { saving.value = false; }
+}
 </script>
 
 <template>
@@ -55,6 +65,8 @@ const useBridge = computed(() => !!(port.value || alias.value));
         placeholder="MYNAME" maxlength="48" density="compact"
         :rules="[() => !useBridge || /^[A-Z][A-Z0-9_]{0,47}$/.test(alias) || t('以大写字母开头，最多 48 位大写字母、数字和下划线。')]" />
     </div>
+    <v-btn v-if="context?.loginRequested && context.connectionReady" color="primary" class="my-3"
+      :disabled="!canSave || store.saving" :loading="saving" @click="save">{{ t("保存") }}</v-btn>
     <MessageEndpointDependencyPanel :scan="context?.scan" :loading="context?.scanLoading"
       :error="context?.scanError" @refresh="context?.refreshScan?.()" />
   </div>

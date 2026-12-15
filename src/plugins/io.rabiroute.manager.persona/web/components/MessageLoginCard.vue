@@ -20,7 +20,7 @@ const busy = computed(() => preparing.value || store.saving);
 const adapter = computed(() => selected.value.adapter);
 const gateway = computed(() => store.gateways.find(item => item.id === selected.value.gatewayId));
 const needsSavedRoute = computed(() => adapter.value === 'bilibili-inbox');
-const nativeLogin = computed(() => needsSavedRoute.value || ['email', 'bilibili', 'napcat', 'qqbot', 'weixin', 'xiaomiHome'].includes(adapter.value));
+const nativeLogin = computed(() => needsSavedRoute.value || ['douyin-personal', 'xiaohongshu-personal', 'email', 'bilibili', 'napcat', 'qqbot', 'weixin', 'xiaomiHome'].includes(adapter.value));
 const fields = computed(() => loginFields[adapter.value] ?? []);
 const disabled = computed(() => gateway.value && entry.value && isAdapterDisabled(gateway.value, entry.value.type));
 const routeProfile = computed(() => gateway.value && accountLabel(adapter.value, gateway.value, store.runtimeFor(gateway.value.id).gatewayStatus));
