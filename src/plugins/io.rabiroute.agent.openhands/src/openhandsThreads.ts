@@ -4,9 +4,10 @@ import { normalizeComparablePath } from "@rabiroute/host-api/agentAdapters/manag
 import { OpenHandsServerError, type OpenHandsAgentServerClient } from "./openhandsAgentServer.js";
 import { buildOpenHandsMessageBody, type OpenHandsConversation } from "./openhandsContract.js";
 
-function toThread(conversation: OpenHandsConversation): AgentThreadSummary {
+function toThread(conversation: OpenHandsConversation): AgentThreadSummary & { status?: string } {
   return {
     id: conversation.id,
+    ...(conversation.executionStatus ? { status: conversation.executionStatus } : {}),
     title: conversation.name,
     updatedAt: conversation.updatedAt,
     cwd: conversation.workspacePath

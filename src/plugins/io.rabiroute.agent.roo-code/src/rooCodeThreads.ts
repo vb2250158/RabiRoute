@@ -45,7 +45,7 @@ export function createRooCodeThreads(options: { tasksDir?: string; notify?: type
       return [...tasks.values()].filter(task => !workspaces.size || workspaces.has(normalizeRooCodePath(task.workspace)))
         .filter(task => `${task.sessionId}\n${task.name}\n${task.workspace}`.toLowerCase().includes(needle))
         .sort((a, b) => b.updatedAtMs - a.updatedAtMs).slice(offset, offset + limit)
-        .map(task => ({ id: task.sessionId, title: task.name || task.sessionId, cwd: task.workspace, updatedAt: task.updatedAt }));
+        .map(task => ({ id: task.sessionId, title: task.name || task.sessionId, cwd: task.workspace, updatedAt: task.updatedAt, status: task.status }));
     },
     read,
     async history({ sessionId, cursor, limit }: { sessionId: string; cursor?: string; limit?: number }) {

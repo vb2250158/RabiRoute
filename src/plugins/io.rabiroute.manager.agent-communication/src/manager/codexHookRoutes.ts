@@ -86,6 +86,16 @@ async function runCodexHookOperation(key: CodexHookOperationKey, request: http.I
           }
           const event = desktopPetWorkEvent(hook, result, Boolean(routeWork));
           if (event) publishWork(event, hook);
+          if (hook.agentType && hook.agentType !== "codex" && hook.agentType !== "dsh" &&
+              !hook.sourceInstance && !hook.trustedRemoteSource && publish) {
+            const activity = event ?? desktopPetWorkEvent(hook, result, true);
+            if (activity) publish("agent_session_activity", {
+              provider: hook.agentType, sessionKey: activity.sessionKey, turnKey: activity.turnKey,
+              start: hook.eventName === "UserPromptSubmit",
+              state: activity.phase === "waiting" ? "waiting" :
+                activity.phase === "completed" || activity.phase === "cleared" ? "idle" : "running"
+            });
+          }
         }
         data = result;
         break;

@@ -298,3 +298,19 @@ test("the packaged Codex Hook injects context produced by the Manager service", 
   assert.equal(output.hookSpecificOutput.hookEventName, "UserPromptSubmit");
   assert.match(output.hookSpecificOutput.additionalContext, /由 Rabi Manager 管理/);
 });
+
+test("local adapter hooks publish hashed session activity without a persona binding", async t => {
+  const events: unknown[] = [];
+  const app = await fixture(undefined, undefined, (name, event) => {
+    if (name === "agent_session_activity") events.push(event);
+  });
+  t.after(async () => { await app.close(); fs.rmSync(app.root, { recursive: true, force: true }); });
+  for (const eventName of ["UserPromptSubmit", "Stop"]) {
+    await json(await fetch(app.baseUrl + "/api/codex-hook/context", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ agentType: "claudeCode", sessionId: "private-id", turnId: "private-turn", eventName })
+    }));
+  }
+  assert.deepEqual(events.map(item => (item as {state: string}).state), ["running", "idle"]);
+  assert.doesNotMatch(JSON.stringify(events), /private/);
+});

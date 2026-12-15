@@ -34,7 +34,8 @@ export function createKiloThreads(deps = { exportSession: exportKiloSession, lis
       return result.records.filter(item => !workspaces.size || workspaces.has(normalizeKiloPath(item.workspace)))
         .filter(item => `${item.sessionId}\n${item.name}\n${item.workspace}`.toLowerCase().includes(needle))
         .slice(offset, offset + limit)
-        .map(item => ({ id: item.sessionId, title: item.name || item.sessionId, cwd: item.workspace, updatedAt: item.updatedAt }));
+        .map(item => ({ id: item.sessionId, title: item.name || item.sessionId, cwd: item.workspace, updatedAt: item.updatedAt,
+          status: item.status === "busy" ? "running" : item.status }));
     },
     async read(threadId: string) { return (await readNative(threadId)).thread; },
     async history({ sessionId, cursor, limit }: { sessionId: string; cursor?: string; limit?: number }) {

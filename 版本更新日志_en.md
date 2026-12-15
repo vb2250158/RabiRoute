@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.238 - 2026-12-14
 
+- The Agent directory adds five local session sources and retains execution states from WorkBuddy, OpenHands, Antigravity, Kilo Code and Roo Code. Local session events update the cache when a turn starts, waits for input or ends. (io.rabiroute.manager.agent-thread-control 0.1.25, io.rabiroute.manager.agent-communication 0.1.17, io.rabiroute.agent.claude-code 0.1.3, io.rabiroute.agent.codebuddy 0.1.3, io.rabiroute.agent.workbuddy 0.1.32, io.rabiroute.agent.openhands 0.1.3, io.rabiroute.agent.kilo-code 0.1.3, io.rabiroute.agent.roo-code 0.1.3)
+
 - Drag the bottom-right corner of the expanded Agent overlay to set its width and maximum row count. The overlay remembers both settings. A ring around each check shows how much time remains before the row disappears.
 
 - The Agent overlay now flags sync issues only while the directory is loading or displayed tasks are affected. Hover over the device count to see how many sources are offline, unavailable or reporting incomplete activity.

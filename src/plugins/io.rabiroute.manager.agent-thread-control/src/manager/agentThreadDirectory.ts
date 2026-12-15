@@ -1,3 +1,4 @@
+import { desktopPetWorkSessionKey } from "@rabiroute/host-api/shared/desktopPetWorkIdentity";
 import { createHash } from 'node:crypto';
 import type { AgentThreadRequest, AgentThreadRequestOptions, AgentThreadRequestResult } from '@rabiroute/host-api/agentThreads';
 import type { IncomingMessage } from 'node:http';
@@ -36,6 +37,54 @@ const sourceKey = ({ deviceId, instanceId, agentId }: Pick<Source, 'deviceId' | 
   createHash('sha256').update(JSON.stringify([deviceId ?? null, instanceId, agentId])).digest('hex').slice(0, 32);
 const str = (value: unknown, limit = 4096) => typeof value === 'string' && value.length <= limit ? value : undefined;
 
+// Some owners expose a native list without advertising the full managed-task contract.
+// Keep that distinction local to discovery. Writes, history and LAN routes retain their guards.
+const inventoryProviders = new Set(['claudeCode', 'codebuddy', 'antigravityCli', 'opencode', 'iflow']);
+type InventoryPorts = Pick<Ports, 'targets' | 'list'>;
+export function providerInventory(base: InventoryPorts,
+  resolve: (provider: string, signal: AbortSignal) => Pick<AgentThreadRequestOptions, 'invokeAgentOperation' | 'allowedWorkspaces'>
+): InventoryPorts {
+  return {
+    targets: () => base.targets().map(target => target.local && inventoryProviders.has(target.provider)
+      ? { ...target, supported: true } : target),
+    async list(target, offset, signal) {
+      const { provider } = target;
+      if (!target.local || !inventoryProviders.has(provider) && provider !== 'antigravity' && provider !== 'qoder')
+        return base.list(target, offset, signal);
+      const { invokeAgentOperation: invoke, allowedWorkspaces } = resolve(provider, signal);
+      if (!invoke) return base.list(target, offset, signal);
+      const guard = { signal, assertCurrent: () => signal.throwIfAborted() };
+      if (provider === 'antigravity') {
+        if (allowedWorkspaces.length) return base.list(target, offset, signal);
+        type Session = { id: string; title: string; updatedAt?: string; workspaceUris: string[]; status?: string };
+        const page = await invoke<{ sessions: Session[]; hasMore: boolean }>(provider, 'native.listAntigravitySessions',
+          {}, { ...guard, nativeArgs: [{ offset, limit: 200 }] });
+        return { threads: page.sessions.map(({ id, title, updatedAt, workspaceUris, status }) =>
+          ({ id, title, updatedAt, cwd: workspaceUris[0], status })),
+          nextOffset: page.hasMore ? offset + page.sessions.length : null };
+      }
+      const input = { query: '', allowedWorkspaces, offset, limit: 800 };
+      if (provider === 'claudeCode' || provider === 'codebuddy')
+        return invoke<Awaited<ReturnType<Ports['list']>>>(provider, 'directory.list', input, guard);
+      // These providers rebuild a native index on each request. Take one extra row to detect truncation.
+      const rows = await invoke<unknown[]>(provider, 'threads.list', { ...input, limit: input.limit + 1 }, guard);
+      return { threads: rows.slice(0, input.limit), complete: rows.length <= input.limit };
+    }
+  };
+}
+
+function executionState(value: unknown): ThreadState | undefined {
+  if (typeof value !== 'string') return;
+  switch (value.trim().toLowerCase().replace(/[- ]/g, '_')) {
+    case 'running': case 'working': case 'in_progress': case 'cascade_run_status_running':
+    case 'cascade_run_status_active': return 'running';
+    case 'awaiting_user_input': case 'waiting_for_input': case 'waiting_for_approval': case 'waiting': return 'waiting';
+    case 'idle': case 'finished': case 'completed': case 'stopped': case 'terminated':
+    case 'failed': case 'error': case 'cancelled': case 'canceled': case 'interrupted':
+    case 'cascade_run_status_idle': case 'cascade_run_status_completed': return 'idle';
+  }
+}
+
 function thread(value: unknown, includeArchived = false): Thread | undefined {
   if (!value || typeof value !== 'object') return;
   const raw = value as Record<string, unknown>;
@@ -46,7 +95,7 @@ function thread(value: unknown, includeArchived = false): Thread | undefined {
   const state = ['running', 'idle', 'waiting'].includes(String(raw.state)) ? raw.state as ThreadState
     : Array.isArray(flags) && flags.some(flag => flag === 'waitingOnApproval' || flag === 'waitingOnUserInput') ? 'waiting'
     : raw.active === true || type === 'active' ? 'running'
-    : type === 'idle' || type == null && raw.active === false ? 'idle' : undefined;
+    : executionState(type ?? raw.status) ?? (type == null && raw.active === false ? 'idle' : undefined);
   return { id, title: title || id, cwd: str(raw.cwd), updatedAt: str(raw.updatedAt, 64), ...(state ? { state } : {}),
     ...(typeof raw.rootSession === 'boolean' ? { rootSession: raw.rootSession } : {}),
     ...(raw.readOnly === true ? { readOnly: true } : {}),
@@ -88,6 +137,38 @@ export function createAgentThreadDirectory(ports: Ports, options: { now?: () => 
   let scope: string | undefined;
   let localReady = false, codexReady = false, peerReady = false;
 
+  // Match only a locally indexed session of the same provider. Hooks never create rows.
+  type Activity = { provider: string; sessionKey: string; turnKey: string; state: ThreadState; start?: boolean };
+  const turns = new Map<string, Activity>();
+  const keys = new WeakMap<Thread, string>();
+  function activityKey(row: Thread) {
+    let key = keys.get(row);
+    if (!key) {
+      key = desktopPetWorkSessionKey({ sessionId: row.id });
+      keys.set(row, key);
+    }
+    return key;
+  }
+  function applyHook(data: unknown) {
+    const event = data as Activity;
+    if (!str(event?.provider, 128) || event.provider === 'codex' || event.provider === 'dsh' ||
+        !str(event.sessionKey, 64) || !str(event.turnKey, 64) || !['idle', 'running', 'waiting'].includes(event.state)) return;
+    const key = event.provider + ':' + event.sessionKey;
+    const last = turns.get(key);
+    if (last && !event.start && (last.turnKey !== event.turnKey && last.state !== 'idle' ||
+        last.turnKey === event.turnKey && last.state === 'idle')) return;
+    if (last?.turnKey === event.turnKey && last.state === event.state) return;
+    turns.delete(key);
+    turns.set(key, event);
+    if (turns.size > 2048) turns.delete(turns.keys().next().value!);
+    const source = local.find(item => item.host && item.provider === event.provider);
+    const row = source?.threads.find(item => activityKey(item) === event.sessionKey);
+    if (row && row.state !== event.state) {
+      row.state = event.state;
+      notify();
+    }
+  }
+
   async function refreshTarget(target: Target, prior?: Source): Promise<Source> {
     const { instanceId, agentId, provider, computer, label } = target;
     const base: Source = { instanceId, agentId, provider, computer, label, host: target.local, state: 'ready',
@@ -95,7 +176,11 @@ export function createAgentThreadDirectory(ports: Ports, options: { now?: () => 
     if (!target.online) return unchecked(base, 'offline');
     if (!target.supported) return unchecked({ ...base, threads: [] }, 'unsupported');
     const useCodexActivity = target.local && provider === 'codex';
-    const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(useCodexActivity || provider === 'dsh' ? 30_000 : 8_000)]);
+    // ACP starts a native CLI and allows 45 s to enumerate sessions. Its deadline is
+    // independent of cache reads, which never wait for a new provider snapshot.
+    const timeout = target.local && provider === 'antigravityCli' ? 45_000
+      : useCodexActivity || provider === 'dsh' || provider === 'qoder' ? 30_000 : 8_000;
+    const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(timeout)]);
     try {
       const rows = new Map<string, Thread>();
       let offset = 0, complete = false, activityComplete = false;
@@ -152,6 +237,12 @@ export function createAgentThreadDirectory(ports: Ports, options: { now?: () => 
       // Index pages and activity have different coverage. Missing IDs cannot end a turn.
       if (!complete || useCodexActivity) for (const row of prior?.threads ?? []) {
         if (!rows.has(row.id) && (row.state === 'running' || row.state === 'waiting')) rows.set(row.id, row);
+      }
+      if (target.local && !useCodexActivity && provider !== 'dsh' && turns.size) {
+        for (const row of rows.values()) {
+          const event = turns.get(provider + ':' + activityKey(row));
+          if (!row.state && event) row.state = event.state;
+        }
       }
       const threads = retainKnown([...rows.values()], prior);
       return { ...base, observedAt: now(), complete, threads,
@@ -318,7 +409,8 @@ export function createAgentThreadDirectory(ports: Ports, options: { now?: () => 
         if (!stream) return;
         for await (const { event, data } of stream.frames) {
           if (stop.signal.aborted) break;
-          if (event === 'codex_activity_snapshot') desktop.run();
+          if (event === 'agent_session_activity') applyHook(data);
+          else if (event === 'codex_activity_snapshot') desktop.run();
           else if (event === 'codex_session_activity') {
             const value = data as { threadId?: string; active?: boolean };
             if (value?.threadId && typeof value.active === 'boolean') applyActivity(value.threadId, value.active);

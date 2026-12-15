@@ -382,6 +382,7 @@ export type ClaudeSessionScanOptions = Readonly<{
   offset?: number;
   query?: string;
   maxTranscripts?: number;
+  signal?: AbortSignal;
 }>;
 
 /**
@@ -404,6 +405,7 @@ export async function readClaudeSessions(projectsRoot: string, options: ClaudeSe
   }
   const files: Array<{ filePath: string; mtimeMs: number; projectDir: string }> = [];
   for (const directory of directories) {
+    options.signal?.throwIfAborted();
     let entries: string[];
     try {
       entries = await fsp.readdir(directory);
@@ -425,6 +427,7 @@ export async function readClaudeSessions(projectsRoot: string, options: ClaudeSe
   const scanned = files.slice(0, maxTranscripts);
   const sessions: ClaudeSessionRecord[] = [];
   for (const file of scanned) {
+    options.signal?.throwIfAborted();
     const id = path.basename(file.filePath, path.extname(file.filePath));
     let facts: ClaudeTranscriptFacts = {};
     try {

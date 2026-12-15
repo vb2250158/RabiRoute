@@ -1,3 +1,4 @@
+import { desktopPetWorkSessionKey } from '../../../../shared/desktopPetWorkIdentity.js';
 import { ManagerEventHub } from '../../../../manager/managerEvents.js';
 import assert from 'node:assert/strict';
 import { createServer, IncomingMessage } from 'node:http';
@@ -6,7 +7,7 @@ import { Socket, type AddressInfo } from 'node:net';
 import { setTimeout } from 'node:timers/promises';
 import test from 'node:test';
 import { ManagerPluginRouteRegistry } from '../../../../manager/managerPluginRouteRegistry.js';
-import { createAgentThreadDirectory, createAgentThreadDirectoryOperations } from './agentThreadDirectory.js';
+import { providerInventory, createAgentThreadDirectory, createAgentThreadDirectoryOperations } from './agentThreadDirectory.js';
 
 test('Rabi reads cached running tasks across owners, retains exact identity, and fences stale status', async t => {
   let clock = 100_000, scope = 'account-one', offline = false, pages = 0, wrongHistory = false;
@@ -223,4 +224,69 @@ test('activity is applied by exact ID without waiting for source IO or convertin
   assert.equal(reads, 1);
   await setTimeout(70);
   assert.ok(changed);
+});
+
+test('local native catalogs do not require managed tasks or alter remote and unsupported providers', async () => {
+  const providers = ['claudeCode', 'codebuddy', 'iflow', 'opencode', 'antigravityCli', 'aider', 'marvis'];
+  const nodes = providers.map(provider => ({ provider, agentId: 'local:' + provider, instanceId: 'host',
+    computer: 'PC', label: provider, supported: false, online: true, local: true }));
+  const calls: string[] = [];
+  const inventory = providerInventory({
+    targets: () => [...nodes, { ...nodes[0], local: false }],
+    list: async () => ({ threads: ['remote'] })
+  }, () => ({ allowedWorkspaces: ['scope'], invokeAgentOperation: async <T>(provider: string, op: string, input: unknown) => {
+    assert.deepEqual((input as {allowedWorkspaces: string[]}).allowedWorkspaces, ['scope']);
+    calls.push(provider + '/' + op);
+    return (op === 'directory.list' ? { threads: [provider] } : [provider]) as T;
+  }}));
+  const targets = inventory.targets();
+  assert.deepEqual(targets.filter(t => t.supported).map(t => t.provider), providers.slice(0, 5));
+  for (const target of targets.filter(t => t.supported))
+    assert.deepEqual((await inventory.list(target, 0, new AbortController().signal)).threads, [target.provider]);
+  assert.deepEqual(calls, ['claudeCode/directory.list', 'codebuddy/directory.list', 'iflow/threads.list',
+    'opencode/threads.list', 'antigravityCli/threads.list']);
+  assert.deepEqual((await inventory.list(targets[7], 0, new AbortController().signal)).threads, ['remote']);
+});
+
+test('native execution states and local hooks update cached lists without scanning or crossing owners', async t => {
+  const hub = new ManagerEventHub();
+  let reads = 0, changes = 0;
+  const node = { instanceId: 'host', agentId: 'local:claudeCode', provider: 'claudeCode', computer: 'PC',
+    label: 'local', online: true, supported: true, local: true };
+  const directory = createAgentThreadDirectory({
+    events: () => {
+      const stream = hub.open()!;
+      return { frames: stream.frames as AsyncIterable<{ event?: string; data?: unknown }>, cancel: () => stream.cancel(undefined) };
+    },
+    targets: () => [node, { ...node, local: false, instanceId: 'other' }, { ...node, agentId: 'local:iflow', provider: 'iflow' }],
+    list: async () => {
+      reads++;
+      return { threads: ['active', 'running', 'completed', 'CASCADE_RUN_STATUS_IDLE', 'awaiting_user_input', 'inactive']
+        .map((status, i) => ({ id: String(i), title: 'Title', status })) };
+    },
+    activeCodex: async () => ({ activeSessions: [] }), changed: () => { changes++; },
+    peerScope: () => '', peers: async () => [], peerRead: async () => ({}),
+    read: async () => ({}), authorize: () => true, peerRequest: () => false
+  });
+  t.after(directory.start());
+  await setTimeout(70);
+  const source = () => directory.snapshot().sources.find(row => row.host && row.provider === node.provider)!;
+  assert.deepEqual(source().threads.map(row => row.state), [undefined, 'running', 'idle', 'idle', 'waiting', undefined]);
+  const send = async (turnKey: string, state: string, start = false) => {
+    hub.publish('agent_session_activity', { provider: node.provider, sessionKey: desktopPetWorkSessionKey({ sessionId: '0' }),
+      turnKey, state, start });
+    await new Promise<void>(resolve => setImmediate(resolve));
+  };
+  await send('one', 'running', true);
+  assert.deepEqual(directory.snapshot().sources.map(row => row.threads[0].state), ['running', undefined, undefined]);
+  await send('two', 'running', true);
+  await send('one', 'idle');
+  assert.equal(source().threads[0].state, 'running');
+  await send('two', 'waiting');
+  assert.equal(source().threads[0].state, 'waiting');
+  await send('two', 'idle');
+  assert.equal(source().threads[0].state, 'idle');
+  await setTimeout(80);
+  assert.ok(changes >= 2);
+  assert.equal(reads, 3);
 });

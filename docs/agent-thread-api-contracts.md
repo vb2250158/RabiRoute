@@ -16,6 +16,8 @@ Windows 置顶浮窗与 WebGUI 订阅 `agent_thread_directory_changed`，收到�
 
 启动时各来源异步读取，单个来源完成后即可查询。即使 `ready=false`，也可使用状态为 `ready` 的来源。WebGUI 用 `GET /api/agent/thread-directory?view=overview&scope=local` 读取相同缓存。每个来源按原顺序返回最多 30 条 `items` 和 `hasMore`。Codex 主机只列已确认的主会话。缺少 `items` 表示该来源尚无可用首页，已显示的状态继续保留。搜索、运行状态筛选和跨来源分页使用默认视图。
 
+Claude Code、CodeBuddy、Antigravity CLI、OpenCode 和 iFlow 的本机会话可通过目录查询。能列出会话并不授予发送或控制权限。WorkBuddy、OpenHands、Antigravity、Kilo Code 和 Roo Code 提供的明确执行状态会写入目录。其他接入本机生命周期事件的端可按会话和轮次更新状态。缺少执行信号时保留上次已知状态，不用会话更新时间或客户端在线状态推断运行中。
+
 拿到 `sourceId` 和 `threadId` 后，用 `manager.agent.read_thread`（`GET /api/agent/thread-directory/read`）读取同一任务。默认只读缓存元数据，未命中返回 404。需要原聊天内容时传 `historyLimit`，后续按原历史游标传 `historyCursor`。名称相同的会话仍按来源和原 ID 区分。
 
 Manager 启动后独立刷新本机 Codex，其他本机来源和已授权 RabiLink 电脑各自最多并发读取 4 个来源。Codex 的桌面事件按会话 ID 更新状态。其他来源和漏掉的事件由后台约每 15 秒核对一次。本机 Codex 列表和活动查询各有 30 秒时限，任一路失败仍保留另一路的本次结果。列表、搜索和默认详情直接读内存。Codex 补入活动目录中超出普通列表页的任务，DSH 使用原会话状态，其他适配器按现有能力返回。后台每个来源最多读 4 页，分页覆盖不足会使 `complete=false`。查看 `ready`、`peerReady` 和 `sources`。离线、读取失败或超过 60 秒只影响来源覆盖信息。会话保留最近一次确认的状态，从未观测到状态的会话省略 `state`。本机缓存读取的性能目标为 500 毫秒以内。

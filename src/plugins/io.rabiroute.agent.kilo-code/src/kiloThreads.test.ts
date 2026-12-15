@@ -9,7 +9,7 @@ test("Agent Sessions uses the same Kilo Code owner for list, paged history and e
   const threads = createKiloThreads({
     async listSessions() {
       return { ok: true, records: [{ sessionId: threadId, name: "Owner", workspace: cwd, updatedAt: "", updatedAtMs: 0,
-        createdMs: 0, status: "", projectId: "", projectName: "" }] };
+        createdMs: 0, status: "busy", projectId: "", projectName: "" }] };
     },
     async exportSession(id) {
       if (id !== threadId) return undefined;
@@ -26,6 +26,7 @@ test("Agent Sessions uses the same Kilo Code owner for list, paged history and e
   });
   const [listed] = await threads.list({ query: "owner", limit: 10, offset: 0, allowedWorkspaces: [cwd] });
   assert.equal(listed.id, threadId);
+  assert.equal(listed.status, "running");
   assert.equal((await threads.read(listed.id)).cwd, cwd);
   const latest = await threads.history({ sessionId: listed.id, limit: 1 });
   assert.equal(latest.entries[0].record.content, "answer");

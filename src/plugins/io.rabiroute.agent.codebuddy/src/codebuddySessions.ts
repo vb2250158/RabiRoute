@@ -208,6 +208,19 @@ function listTranscriptFiles(home: string, maxFiles: number): Array<{ filePath: 
   return files.slice(0, Math.max(1, maxFiles));
 }
 
+/** Yield between transcript batches so a large profile cannot starve Manager requests. */
+export async function readCodebuddyDirectory(home: string, limit: number, signal?: AbortSignal) {
+  const files = listTranscriptFiles(home, limit + 1);
+  const sessions: CodebuddySessionSummary[] = [];
+  for (const [index, file] of files.slice(0, limit).entries()) {
+    if (index % 8 === 0) await new Promise<void>(resolve => setImmediate(resolve));
+    signal?.throwIfAborted();
+    const session = readCodebuddySession(file.filePath);
+    if (session) sessions.push(session);
+  }
+  return { sessions, complete: files.length <= limit };
+}
+
 export type CodebuddySessionListing = Readonly<{
   sessions: CodebuddySessionSummary[];
   /** Total transcripts found before the parse cap. */

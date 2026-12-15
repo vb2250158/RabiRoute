@@ -11,7 +11,7 @@ test("Agent Sessions reads the Roo Code CLI transcript and resumes the exact ori
   const id = "ee4c47f5-54b6-4f80-96d7-078090ca43b5";
   const taskDir = path.join(root, id);
   await fs.mkdir(taskDir);
-  const task = { id, task: "test task", ts: 1000, workspace: "/work" };
+  const task = { id, task: "test task", status: "completed", ts: 1000, workspace: "/work" };
   await fs.writeFile(path.join(root, "_index.json"), JSON.stringify({ entries: [task] }));
   await fs.writeFile(path.join(taskDir, "history_item.json"), JSON.stringify(task));
   await fs.writeFile(path.join(taskDir, "ui_messages.json"), JSON.stringify([
@@ -26,6 +26,7 @@ test("Agent Sessions reads the Roo Code CLI transcript and resumes the exact ori
   } });
   const [thread] = await threads.list({ query: "test", limit: 3, offset: 0, allowedWorkspaces: ["/work"] });
   assert.equal(thread.id, id);
+  assert.equal(thread.status, "completed");
   assert.equal((await threads.read(id)).cwd, "/work");
   const recent = await threads.history({ sessionId: id, limit: 1 });
   assert.equal(recent.entries[0].record.content, "answer");

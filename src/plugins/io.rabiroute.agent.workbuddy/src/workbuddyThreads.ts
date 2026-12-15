@@ -22,9 +22,10 @@ import {
 import type { AgentThreadSummary } from "@rabiroute/host-api/agentThreads";
 
 /** Project one task onto the bridge's summary shape. */
-function toThreadSummary(task: WorkbuddyTask): AgentThreadSummary {
+function toThreadSummary(task: WorkbuddyTask): AgentThreadSummary & { status: string } {
   return {
     id: task.id,
+    status: task.status,
     title: task.name || task.autoTitle || task.id,
     updatedAt: task.updatedAt,
     cwd: task.workspace,
