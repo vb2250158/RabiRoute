@@ -2,9 +2,9 @@
 
 # io.rabiroute.manager.desktop
 
-This built-in Manager plugin reuses desktop settings and managed config-file owners through `host.manager.desktop@1`, and provides `manager.desktop@1`. Existing settings sections, hotkeys, system commands and tray entries remain plugin contributions.
+This built-in Manager plugin reuses desktop settings and managed config-file owners through `host.manager.desktop@2`, and provides `manager.desktop@1`. Existing settings sections, hotkeys, system commands and tray entries remain plugin contributions.
 
-`createDesktopControlOperations` installs four public operations from the same executable contracts:
+`createDesktopControlOperations` installs six public operations from the same executable contracts:
 
 | Operation ID | HTTP endpoint | Result |
 | --- | --- | --- |
@@ -12,9 +12,19 @@ This built-in Manager plugin reuses desktop settings and managed config-file own
 | `manager.desktop.settings.patch` | `PATCH /api/desktop/settings` | Merge, normalize and persist settings |
 | `manager.desktop.settings.put` | `PUT /api/desktop/settings` | Preserve the original PATCH-style merge semantics |
 | `manager.desktop.config.open` | `POST /open-config-file` | Prepare a managed config file or directory, then invoke the original local opener |
+| `manager.desktop.agent-overlay.read/write` | `GET/PUT /api/desktop/agent-overlay` | Visibility and completed task retention in seconds |
+| `manager.desktop.agent-questions.read/write` | `GET/PUT /api/desktop/agent-questions` | Desktop questions, on by default. Disabling hides reminders and leaves the original requests open. |
 
 Settings writes merge `screenshot` fields recursively by one level; other fields retain the original shallow merge and shared normalization. Persistence uses the original atomic file owner and mutation audit, followed by `desktop_settings_changed` carrying the saved `webTheme`. Successful writes retain `autostartConfigured=true`, which proves saved configuration rather than operating-system startup registration or applied desktop UI state. Read-only mode rejects settings mutations before consuming their bodies. Original permissive JSON, empty-body `{}`, any Content-Type and absence of an application byte limit remain.
 
 Opening configuration uses query parameters `type`, `gatewayId` and `roleId`; the first repeated value wins, missing values become `null`, and the body is ignored. Supported types are manager, role/persona, role-folder, role-message-config, xiaomi-recordings/xiaomi-media/camera-clips, routes and route-folder. Original role/route sanitization and file transactions remain authoritative. Preparation may create or write configuration. HTTP success proves preparation and opener dispatch returned, not that an application window became visible. Native transaction failures retain their HTTP status and stable error code.
 
 Authenticated remote connections use the same public contracts, existing explicit user disables and native object rules, without a new local-origin requirement. There is no request-level idempotency key. Read back the original settings or file after an error or disconnect; do not assume no effect occurred or automatically replay the action. Retirement stops admission and joins accepted file preparation and opener dispatch without closing user applications.
+
+## Desktop widgets
+
+In Settings, choose Desktop widgets and select Agent activity. The left navigation jumps to sections on the same page. Changes to visibility and retention save immediately. Position, size and existing history stay on this PC.
+
+To add a widget to this plugin, choose a unique stable ID. Register its settings operations through `createDesktopControlOperations` and its Web settings section in `manager.mjs` and `web/contributions.ts`. Use slot `desktop-widgets`, placement `global.settings.sections`, matching schema and operation IDs, and a renderer root with `data-settings-anchor` equal to the widget ID, `data-label` and `data-icon`. The page builds the navigation from mounted sections.
+
+Register a trusted Qt factory in `BUILTIN_WIDGETS` in `desktop_widgets.py`. The tray observes `data/desktop/<id>.disabled` once a second while the desktop plugin is active. Register each cleanup with the supplied ExitStack as resources are acquired. Disable, unload and shutdown release resources in reverse order. A failed start rolls back just that widget. Toggle it off and on to retry. Ship the matching tray with new native factories.

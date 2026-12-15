@@ -19,7 +19,9 @@
       "name": "Kilo Code CLI",
       "required": true
     },
-    "capabilities": { "sessionOperations": {}, "managedTasks": { "agentThreads": true } }
+    "capabilities": {
+      "desktopQuestions": "server",
+      "sessionOperations": {}, "managedTasks": { "agentThreads": true } }
   },
   "sessionBinding": {
     "sessionId": "kiloSessionId",

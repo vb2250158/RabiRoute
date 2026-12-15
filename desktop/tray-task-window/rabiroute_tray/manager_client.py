@@ -407,13 +407,16 @@ class ManagerClient:
             return RolePanelSendResult(ok=False, message=f"新建会话结果待核对（{delivery_id}）：{error}", uncertain=True)
 
     def send_screenshot_to_thread(self, target: dict[str, str], text: str, image_paths: tuple[str, ...], delivery_id: str) -> RolePanelSendResult:
+        return self.send_thread_message(target, text or "请查看附上的截图。", image_paths, delivery_id)
+
+    def send_thread_message(self, target: dict[str, str], text: str, image_paths: tuple[str, ...], delivery_id: str) -> RolePanelSendResult:
         repair_failure = self._prepare_screenshot_delivery(target["provider"])
         if repair_failure is not None:
             return repair_failure
         try:
             payload = self._post_json("/api/agent/threads", {"action": "send", "agentAdapter": target["provider"],
                 "agentTargetId": f"local:{target['provider']}", "threadId": target["threadId"], "cwd": target.get("cwd", ""),
-                "prompt": text or "请查看附上的截图。", "imagePaths": list(image_paths), "deliveryId": delivery_id, "createIfMissing": False},
+                "prompt": text, "imagePaths": list(image_paths), "deliveryId": delivery_id, "createIfMissing": False},
                 timeout_seconds=get_timeout_seconds("desktop.manager.operation", 120), headers=self._generation_headers())
             return RolePanelSendResult(ok=payload.get("code") == 0 and payload.get("ok") is True,
                 message=str(payload.get("message") or payload.get("status") or "请核对原投递回执后再发送"),

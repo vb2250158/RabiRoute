@@ -33,6 +33,8 @@ export type ManagedTaskAgentFeature =
   | "deliveryReceiptRecovery";
 
 export type AgentAdapterCapabilities = {
+  /** Desktop replies target a native async question or a local question server. */
+  desktopQuestions?: "async" | "server";
   /** Agent 会话/服务公开的是原 owner 已接好的功能。 */
   agentServices?: Partial<Record<"listSessions" | "readMessageHistory" | "sendMessages" | "viewSubagents" | "usageStatistics", true>>;
   /**

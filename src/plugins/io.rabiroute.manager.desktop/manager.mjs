@@ -8,6 +8,16 @@ export const activate = definePlugin({
         context.services.provide("manager.desktop@1", Object.freeze({ instanceId: context.identity.instanceId }));
         for (const contribution of [
             {
+                kind: "settings-section", id: "agent-overlay",
+                value: {
+                    surface: "shared.settings", label: { fallback: "Agent 动态" },
+                    rendererId: "builtin.agent-overlay.v1", schemaId: "desktop.agent-overlay.v1",
+                    readCommandId: "manager.desktop.agent-overlay.read",
+                    writeCommandId: "manager.desktop.agent-overlay.write",
+                    icon: "mdi-waveform", slot: "desktop-widgets", hosts: ["web"], order: 41
+                }
+            },
+            {
                 "kind": "settings-section",
                 "id": "desktop-settings",
                 "value": {

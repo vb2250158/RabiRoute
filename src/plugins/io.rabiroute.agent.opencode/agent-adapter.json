@@ -19,7 +19,9 @@
       "protocol": "process",
       "mode": "opencode-cli"
     },
-    "capabilities": {}
+    "capabilities": {
+      "desktopQuestions": "server"
+    }
   },
   "sessionBinding": {
     "sessionId": "opencodeThreadId",

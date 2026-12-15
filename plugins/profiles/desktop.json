@@ -30,7 +30,7 @@
     {
       "id": "manager:core",
       "package": "io.rabiroute.manager.core",
-      "version": "0.1.187",
+      "version": "0.1.188",
       "enabled": true,
       "config": {},
       "grants": []
@@ -242,7 +242,7 @@
     {
       "id": "manager:desktop",
       "package": "io.rabiroute.manager.desktop",
-      "version": "0.1.13",
+      "version": "0.1.15",
       "enabled": true,
       "config": {},
       "grants": []
@@ -361,7 +361,7 @@
     {
       "id": "agent:codex",
       "package": "io.rabiroute.agent.codex",
-      "version": "0.1.68",
+      "version": "0.1.69",
       "enabled": true,
       "config": {},
       "grants": []
@@ -481,7 +481,7 @@
     {
       "id": "agent:opencode",
       "package": "io.rabiroute.agent.opencode",
-      "version": "0.1.5",
+      "version": "0.1.6",
       "enabled": true,
       "config": {},
       "grants": []
@@ -617,7 +617,7 @@
     {
       "id": "agent:kilo-code",
       "package": "io.rabiroute.agent.kilo-code",
-      "version": "0.1.3",
+      "version": "0.1.4",
       "enabled": true,
       "config": {},
       "grants": []

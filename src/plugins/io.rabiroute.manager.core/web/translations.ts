@@ -1,5 +1,13 @@
 export const pluginTranslations = {
   "en": {
+    "桌面设置暂不可用": "Desktop settings are currently unavailable",
+    "桌面小组件": "Desktop widgets",
+    "交互": "Interaction",
+    "系统": "System",
+    "页内导航": "On this page",
+    "暂无可用的桌面小组件": "No desktop widgets available",
+    "聊天与输入": "Chat and input",
+    "划词与朗读": "Selection and speech",
     "聊天": "Chat",
     "原有消息记录": "Earlier messages",
     "打开消息记录页": "Open message history",
@@ -719,6 +727,14 @@ export const pluginTranslations = {
     "通过此电脑查看和管理手机上的文件。": "Browse and manage files on the phone from this computer."
   },
   "ja": {
+    "桌面设置暂不可用": "デスクトップ設定は現在利用できません",
+    "桌面小组件": "デスクトップウィジェット",
+    "交互": "操作",
+    "系统": "システム",
+    "页内导航": "ページ内ナビゲーション",
+    "暂无可用的桌面小组件": "利用可能なウィジェットはありません",
+    "聊天与输入": "チャットと入力",
+    "划词与朗读": "選択と読み上げ",
     "聊天": "チャット",
     "原有消息记录": "以前のメッセージ",
     "打开消息记录页": "メッセージ履歴を開く",

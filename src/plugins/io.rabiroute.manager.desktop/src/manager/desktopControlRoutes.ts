@@ -171,8 +171,8 @@ export function createDesktopControlOperations(context: DesktopControlOperations
     }
   } });
   // A single presence flag lets the native tray observe opt-out without rewriting Host preferences.
-  const disabled = path.join(context.rootDir, "data", "desktop", "agent-overlay.disabled");
-  const retention = path.join(path.dirname(disabled), "agent-overlay-retention-seconds");
+  const directory = path.join(context.rootDir, "data", "desktop");
+  const retention = path.join(directory, "agent-overlay-retention-seconds");
   const validSeconds = (value: unknown): value is number =>
     typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
   const readSeconds = () => {
@@ -181,44 +181,48 @@ export function createDesktopControlOperations(context: DesktopControlOperations
     if (!validSeconds(value)) throw new Error("Invalid overlay retention.");
     return value;
   };
-  const valueSchema = { type: "object", required: ["enabled"], properties: {
-    enabled: { type: "boolean" }, completedRetentionSeconds: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER }
-  }, additionalProperties: false } as const;
-  for (const method of ["GET", "PUT"] as const) {
-    const reading = method === "GET";
-    definitions.push({ contract: {
-      operationId: reading ? "manager.desktop.agent-overlay.read" : "manager.desktop.agent-overlay.write",
-      contractVersion: "1.0.0", method, pathTemplate: "/api/desktop/agent-overlay", exposure: "public", transport: "http",
-      description: "Windows Agent overlay. Completed entries remain for 180 seconds by default. Zero keeps them until manually cleared.",
-      request: { path: empty, query: ignored, headers: ignored, body: reading ? { kind: "none" }
-        : { kind: "json", maxBytes: 1024, allowAnyContentType: true, schema: valueSchema } },
-      responses: { "200": { mediaType: "application/json", schema: { type: "object", required: ["code", "data"], properties: { code: { const: 0 }, data: valueSchema } } },
-        default: { mediaType: "application/json", schema: settingsErrorSchema } },
-      effects: { mode: reading ? "read" : "native-settings-write", description: "Local desktop display preference only." },
-      recovery: { strategy: "repeatable-read", description: "GET the preference to confirm the saved state." },
-      validators: [{ id: "agent-overlay-enabled", description: "Writes require enabled and optionally a non-negative integer completedRetentionSeconds." }]
-    }, handler: input => {
-      if (!reading && context.readOnly) return readOnlyResult();
-      try {
-        if (!reading) {
-          const { enabled, completedRetentionSeconds } = (input.body ?? {}) as { enabled?: unknown; completedRetentionSeconds?: unknown };
-          if (completedRetentionSeconds !== undefined && !validSeconds(completedRetentionSeconds)) {
-            return { status: 400, body: { code: -1, message: "Expected non-negative integer completedRetentionSeconds." } };
+  for (const widget of ["agent-overlay", "agent-questions"] as const) {
+    const overlay = widget === "agent-overlay";
+    const disabled = path.join(directory, widget + ".disabled");
+    const valueSchema = { type: "object", required: ["enabled"], properties: {
+      enabled: { type: "boolean" }, ...(overlay ? { completedRetentionSeconds: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER } } : {})
+    }, additionalProperties: false } as const;
+    for (const method of ["GET", "PUT"] as const) {
+      const reading = method === "GET";
+      definitions.push({ contract: {
+        operationId: `manager.desktop.${widget}.${reading ? "read" : "write"}`,
+        contractVersion: "1.0.0", method, pathTemplate: `/api/desktop/${widget}`, exposure: "public", transport: "http",
+        description: !overlay ? "Show native Agent questions on this desktop." : "Windows Agent overlay. Completed entries remain for 180 seconds by default. Zero keeps them until manually cleared.",
+        request: { path: empty, query: ignored, headers: ignored, body: reading ? { kind: "none" }
+          : { kind: "json", maxBytes: 1024, allowAnyContentType: true, schema: valueSchema } },
+        responses: { "200": { mediaType: "application/json", schema: { type: "object", required: ["code", "data"], properties: { code: { const: 0 }, data: valueSchema } } },
+          default: { mediaType: "application/json", schema: settingsErrorSchema } },
+        effects: { mode: reading ? "read" : "native-settings-write", description: "Local desktop display preference only." },
+        recovery: { strategy: "repeatable-read", description: "GET the preference to confirm the saved state." },
+        validators: [{ id: widget + "-enabled", description: "Writes require a boolean enabled flag." }]
+      }, handler: input => {
+        if (!reading && context.readOnly) return readOnlyResult();
+        try {
+          if (!reading) {
+            const { enabled, completedRetentionSeconds } = (input.body ?? {}) as { enabled?: unknown; completedRetentionSeconds?: unknown };
+            if (completedRetentionSeconds !== undefined && (!overlay || !validSeconds(completedRetentionSeconds))) {
+              return { status: 400, body: { code: -1, message: "Expected non-negative integer completedRetentionSeconds." } };
+            }
+            if (typeof enabled !== "boolean") return { status: 400, body: { code: -1, message: "Expected boolean enabled." } };
+            input.signal?.throwIfAborted();
+            if (completedRetentionSeconds !== undefined) atomicWriteFileSync(retention, String(completedRetentionSeconds));
+            if (enabled) fs.rmSync(disabled, { force: true });
+            else {
+              fs.mkdirSync(path.dirname(disabled), { recursive: true });
+              fs.writeFileSync(disabled, "", { flag: "a" });
+            }
           }
-          if (typeof enabled !== "boolean") return { status: 400, body: { code: -1, message: "Expected boolean enabled." } };
-          input.signal?.throwIfAborted();
-          if (completedRetentionSeconds !== undefined) atomicWriteFileSync(retention, String(completedRetentionSeconds));
-          if (enabled) fs.rmSync(disabled, { force: true });
-          else {
-            fs.mkdirSync(path.dirname(disabled), { recursive: true });
-            fs.writeFileSync(disabled, "", { flag: "a" });
-          }
+          return { status: 200, body: { code: 0, data: { enabled: !fs.existsSync(disabled), ...(overlay ? { completedRetentionSeconds: readSeconds() } : {}) } } };
+        } catch {
+          return { status: 500, body: { code: -1, message: "Desktop widget preference unavailable." } };
         }
-        return { status: 200, body: { code: 0, data: { enabled: !fs.existsSync(disabled), completedRetentionSeconds: readSeconds() } } };
-      } catch {
-        return { status: 500, body: { code: -1, message: "Desktop overlay preference unavailable." } };
-      }
-    } });
+      } });
+    }
   }
   return definitions;
 }

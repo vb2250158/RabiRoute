@@ -1,5 +1,10 @@
 export const pluginTranslations = {
   "en": {
+    "桌面待答": "Desktop replies",
+    "异步提问": "Async",
+    "本地服务": "Local server",
+    "仅支持本机桌面会话的异步提问": "Async questions in local desktop sessions only",
+    "需配置本机问题服务端口": "Requires a local question server port",
     "系统注入": "System adds",
     "系统处理": "System action",
     "用户可设置": "You can configure",
@@ -1428,6 +1433,11 @@ export const pluginTranslations = {
     "WebGUI 只读取安全摘要，不显示真实 voice ID 或 API key；改配置请直接编辑 voice-profile.json。": "The WebGUI reads only a safe summary and never shows real voice IDs or API keys. Edit voice-profile.json to change the settings."
   },
   "ja": {
+    "桌面待答": "デスクトップ回答",
+    "异步提问": "非同期",
+    "本地服务": "ローカルサーバー",
+    "仅支持本机桌面会话的异步提问": "この端末のデスクトップセッションの非同期質問のみ",
+    "需配置本机问题服务端口": "ローカルの質問サーバーのポート設定が必要です",
     "系统注入": "システムが追加",
     "系统处理": "システムの処理",
     "用户可设置": "ユーザー設定",

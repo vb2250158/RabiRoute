@@ -9,7 +9,7 @@ import TimeoutSettings from "../components/TimeoutSettings.vue";
 import ResourceCacheSettings from "../components/ResourceCacheSettings.vue";
 import SelectionSpeechSettings from "../components/SelectionSpeechSettings.vue";
 import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useGatewayStore } from "../../../../../ribiwebgui/src/stores/gatewayStore";
 import { routeScopedKnowledgeUrl, routeScopedOverviewUrl } from "../../../../../ribiwebgui/src/routeScopedNavigation";
 import { configNameFor } from "../../../../../ribiwebgui/src/utils/gatewayHelpers";
@@ -27,19 +27,104 @@ import {
 } from "../../../../../ribiwebgui/src/chatComposerShortcuts";
 
 const store = useGatewayStore();
-const settingsTabs = [
-  { value: "desktop", label: "桌面与外观", note: "主题、截图、登录启动", icon: "mdi-monitor-dashboard" },
-  { value: "selection", label: "划词与朗读", note: "滑词菜单与 TTS 模型参数", icon: "mdi-format-color-highlight" },
-  { value: "chat", label: "聊天与输入", note: "发送与换行快捷键", icon: "mdi-keyboard-outline" },
-  { value: "storage", label: "存储与目录", note: "缓存与数据目录", icon: "mdi-folder-cog-outline" },
-  { value: "lan", label: "局域网访问", note: "手机与其它电脑接入", icon: "mdi-lan-connect" },
-  { value: "timeouts", label: "超时设置", note: "请求与等待时限", icon: "mdi-timer-sand" }
+const groups = [
+  { id: "desktop", label: "桌面" },
+  { id: "widgets", label: "桌面小组件" },
+  { id: "interaction", label: "交互" },
+  { id: "system", label: "系统" }
 ] as const;
+type Group = typeof groups[number]["id"];
 const tabPreviewKey = ["settings", "tab"];
-const savedTab = readPersistentPreview(tabPreviewKey);
-const activeSettingsTab = ref(settingsTabs.find(tab => tab.value === savedTab)?.value ?? "desktop");
-watch(activeSettingsTab, tab => writePersistentPreview(tabPreviewKey, tab));
+const saved = readPersistentPreview(tabPreviewKey);
+const previousGroups: Record<string, Group> = {
+  selection: "interaction", chat: "interaction", storage: "system", lan: "system", timeouts: "system"
+};
+const group = ref<Group>(groups.find(item => item.id === saved)?.id ??
+  (typeof saved === "string" && Object.hasOwn(previousGroups, saved) ? previousGroups[saved] : "desktop"));
 const settingsRenderers = computed(() => webRenderersAt(pluginCatalogStore.settingsRenderers.value, "global.settings.sections"));
+const desktopRenderers = computed(() => settingsRenderers.value.filter(item => item.slot !== "desktop-widgets"));
+const widgetRenderers = computed(() => settingsRenderers.value.filter(item => item.slot === "desktop-widgets"));
+
+const content = ref<HTMLElement>();
+const navigation = ref<HTMLElement>();
+const current = ref("");
+const anchors = shallowRef<HTMLElement[]>([]);
+const remembered = new Map<Group, string>();
+if (typeof saved === "string" && Object.hasOwn(previousGroups, saved)) remembered.set(group.value, saved);
+
+function offset() {
+  const nav = navigation.value;
+  return nav && window.matchMedia("(max-width: 860px)").matches ? nav.offsetHeight + 64 : 60;
+}
+
+// Short sections near the end cannot always reach the sticky header.
+let clickedAt: number | undefined;
+function navigate(anchor: HTMLElement) {
+  current.value = anchor.dataset.settingsAnchor!;
+  anchor.scrollIntoView({ block: "start", behavior: "instant" });
+  clickedAt = window.scrollY;
+}
+
+let frame = 0;
+function trackScroll() {
+  if (frame) return;
+  frame = requestAnimationFrame(() => {
+    frame = 0;
+    const list = anchors.value;
+    if (!list.length) return;
+    if (clickedAt === window.scrollY) return;
+    clickedAt = undefined;
+    const top = offset();
+    const active = list.filter(item => item.getBoundingClientRect().top <= top + 8).pop();
+    const last = list[list.length - 1];
+    const bottom = last.getBoundingClientRect().bottom;
+    const firstTop = list[0].getBoundingClientRect().top;
+    if (firstTop < top - 8 && bottom <= window.innerHeight + 4) current.value = last.dataset.settingsAnchor!;
+    else current.value = (active ?? list[0]).dataset.settingsAnchor!;
+  });
+}
+
+// A plugin can contribute anchors after its lazy renderer mounts.
+function collectAnchors() {
+  if (!content.value) return;
+  const list = Array.from(content.value.querySelectorAll<HTMLElement>("[data-settings-anchor]"))
+    .filter(item => item.closest("[data-group]")?.getAttribute("data-group") === group.value);
+  if (list.length === anchors.value.length && list.every((item, index) => item === anchors.value[index])) return;
+  clickedAt = undefined;
+  anchors.value = list;
+  const target = list.find(item => item.dataset.settingsAnchor === remembered.get(group.value));
+  current.value = (target ?? list[0])?.dataset.settingsAnchor ?? "";
+  if (target && target !== list[0]) navigate(target);
+}
+
+function selectGroup(next: Group) {
+  if (next === group.value) return;
+  remembered.set(group.value, current.value);
+  group.value = next;
+  writePersistentPreview(tabPreviewKey, next);
+  nextTick(() => {
+    collectAnchors();
+    if (!anchors.value.length || anchors.value[0].dataset.settingsAnchor === current.value) {
+      content.value?.scrollIntoView({ block: "start", behavior: "instant" });
+    }
+  });
+}
+
+watch(content, (element, _, cleanup) => {
+  if (!element) return;
+  const observer = new MutationObserver(collectAnchors);
+  observer.observe(element, { childList: true, subtree: true });
+  window.addEventListener("scroll", trackScroll, true);
+  window.addEventListener("resize", trackScroll);
+  collectAnchors();
+  cleanup(() => {
+    observer.disconnect();
+    window.removeEventListener("scroll", trackScroll, true);
+    window.removeEventListener("resize", trackScroll);
+    cancelAnimationFrame(frame);
+    frame = 0;
+  });
+}, { flush: "post" });
 const chatShortcuts = ref(readChatComposerShortcuts());
 const chatShortcutError = ref(false);
 
@@ -278,33 +363,38 @@ onBeforeUnmount(() => { stopDirectorySave(); stopLanSave(); });
       </div>
     </header>
 
+    <v-tabs :model-value="group" class="settings-groups" color="primary" show-arrows
+      :aria-label="translateText('设置分类')" @update:model-value="selectGroup">
+      <v-tab v-for="item in groups" :key="item.id" :value="item.id">{{ translateText(item.label) }}</v-tab>
+    </v-tabs>
     <div class="settings-layout">
-      <nav class="settings-nav" :aria-label="translateText('设置分类')">
-        <button v-for="tab in settingsTabs" :key="tab.value" :id="`settings-tab-${tab.value}`" type="button" class="settings-nav-item"
-          :class="{ active: activeSettingsTab === tab.value }"
-          :aria-current="activeSettingsTab === tab.value ? 'page' : undefined"
-          @click="activeSettingsTab = tab.value">
-          <v-icon :icon="tab.icon" size="20" />
+      <nav v-show="anchors.length" ref="navigation" class="settings-nav" :aria-label="translateText('页内导航')">
+        <button v-for="item in anchors" :key="item.dataset.settingsAnchor" type="button" class="settings-nav-item"
+          :class="{ active: current === item.dataset.settingsAnchor }"
+          :aria-current="current === item.dataset.settingsAnchor ? 'location' : undefined" @click="navigate(item)">
+          <v-icon :icon="item.dataset.icon" size="20" />
           <span class="settings-nav-copy">
-            <strong>{{ translateText(tab.label) }}</strong>
-            <small>{{ translateText(tab.note) }}</small>
+            <strong>{{ translateText(item.dataset.label!) }}</strong>
+            <small v-if="item.dataset.note">{{ translateText(item.dataset.note) }}</small>
           </span>
         </button>
       </nav>
-
-      <div class="settings-content">
-        <section v-show="activeSettingsTab === 'desktop'" id="settings-panel-desktop" role="tabpanel"
-          aria-labelledby="settings-tab-desktop" class="rr-panel-enter">
-          <TrustedWebRendererHost :renderers="settingsRenderers" />
+      <div ref="content" class="settings-content" :class="{ 'settings-empty': !anchors.length }">
+        <section v-show="group === 'desktop'" data-group="desktop" id="settings-panel-desktop">
+          <TrustedWebRendererHost :renderers="desktopRenderers" />
+          <v-alert v-if="!desktopRenderers.length" type="info" variant="tonal">{{ translateText('桌面设置暂不可用') }}</v-alert>
         </section>
-
-        <section v-show="activeSettingsTab === 'selection'" id="settings-panel-selection" role="tabpanel"
-          aria-labelledby="settings-tab-selection" class="rr-panel-enter">
+        <section v-show="group === 'widgets'" data-group="widgets" class="settings-stack">
+          <TrustedWebRendererHost :renderers="widgetRenderers" />
+          <v-alert v-if="!widgetRenderers.length" type="info" variant="tonal">{{ translateText('暂无可用的桌面小组件') }}</v-alert>
+        </section>
+        <section v-show="group === 'interaction'" data-group="interaction" id="settings-panel-selection"
+          data-settings-anchor="selection" data-label="划词与朗读" data-icon="mdi-format-color-highlight">
           <SelectionSpeechSettings />
         </section>
 
-        <section v-show="activeSettingsTab === 'chat'" id="settings-panel-chat" role="tabpanel"
-          aria-labelledby="settings-tab-chat" class="rr-panel-enter">
+        <section v-show="group === 'interaction'" data-group="interaction" id="settings-panel-chat"
+          data-settings-anchor="chat" data-label="聊天与输入" data-icon="mdi-keyboard-outline">
           <v-card class="app-card glass-card section-card">
             <div class="section-title-row">
               <div>
@@ -320,8 +410,8 @@ onBeforeUnmount(() => { stopDirectorySave(); stopLanSave(); });
           </v-card>
         </section>
 
-        <section v-show="activeSettingsTab === 'storage'" id="settings-panel-storage" role="tabpanel"
-          aria-labelledby="settings-tab-storage" class="rr-panel-enter">
+        <section v-show="group === 'system'" data-group="system" id="settings-panel-storage"
+          data-settings-anchor="storage" data-label="存储与目录" data-icon="mdi-folder-cog-outline">
           <div class="settings-stack">
             <ResourceCacheSettings />
             <v-card class="app-card glass-card section-card">
@@ -340,8 +430,8 @@ onBeforeUnmount(() => { stopDirectorySave(); stopLanSave(); });
           </div>
         </section>
 
-        <section v-show="activeSettingsTab === 'lan'" id="settings-panel-lan" role="tabpanel"
-          aria-labelledby="settings-tab-lan" class="rr-panel-enter">
+        <section v-show="group === 'system'" data-group="system" id="settings-panel-lan"
+          data-settings-anchor="lan" data-label="局域网访问" data-icon="mdi-lan">
           <v-card class="app-card glass-card section-card">
             <div class="section-title-row compact-row mb-2">
               <div>
@@ -442,8 +532,8 @@ onBeforeUnmount(() => { stopDirectorySave(); stopLanSave(); });
           </v-card>
         </section>
 
-        <section v-show="activeSettingsTab === 'timeouts'" id="settings-panel-timeouts" role="tabpanel"
-          aria-labelledby="settings-tab-timeouts" class="rr-panel-enter">
+        <section v-show="group === 'system'" data-group="system" id="settings-panel-timeouts"
+          data-settings-anchor="timeouts" data-label="超时设置" data-icon="mdi-timer-sand">
           <TimeoutSettings />
         </section>
       </div>
@@ -456,6 +546,18 @@ onBeforeUnmount(() => { stopDirectorySave(); stopLanSave(); });
   display: none;
 }
 
+.settings-groups {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  background: var(--rr-surface);
+  border-bottom: 1px solid var(--rr-border-soft);
+}
+
+.settings-content, .settings-content :deep([data-settings-anchor]) {
+  scroll-margin-top: 60px;
+}
+
 .settings-layout {
   display: grid;
   grid-template-columns: minmax(200px, 236px) minmax(0, 1fr);
@@ -466,7 +568,9 @@ onBeforeUnmount(() => { stopDirectorySave(); stopLanSave(); });
 
 .settings-nav {
   position: sticky;
-  top: 12px;
+  top: 60px;
+  max-height: calc(100dvh - 76px);
+  overflow-y: auto;
   display: grid;
   gap: 2px;
   min-width: 0;
@@ -483,7 +587,7 @@ onBeforeUnmount(() => { stopDirectorySave(); stopLanSave(); });
   width: 100%;
   min-width: 0;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--rr-card-radius);
   padding: 10px 12px;
   background: transparent;
   color: var(--rr-text);
@@ -541,6 +645,8 @@ onBeforeUnmount(() => { stopDirectorySave(); stopLanSave(); });
   min-width: 0;
 }
 
+.settings-empty { grid-column: 1 / -1; }
+
 .settings-stack {
   display: grid;
   gap: 16px;
@@ -554,12 +660,15 @@ onBeforeUnmount(() => { stopDirectorySave(); stopLanSave(); });
   }
 
   .settings-nav {
-    position: static;
+    top: 48px;
+    z-index: 3;
     grid-auto-flow: column;
     grid-auto-columns: minmax(150px, 1fr);
     overflow-x: auto;
     padding: 6px;
   }
+
+  .settings-content, .settings-content :deep([data-settings-anchor]) { scroll-margin-top: 124px; }
 
   .settings-nav-copy small {
     display: none;

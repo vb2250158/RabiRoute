@@ -15,7 +15,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from .app_paths import project_dir_from_gateway, role_dir_from_gateway, role_id_from_gateway, runtime_dir_from_gateway
 from .desktop_adapter import DesktopAdapter
-from .agent_overlay import AgentOverlay
+from .desktop_widgets import DesktopWidgets
 from .desktop_companion_manager import DesktopCompanionManager
 from .desktop_feature_runtime import (
     DesktopFeatureContext,
@@ -569,6 +569,8 @@ def run(
                     return
                 try:
                     state["plugin_catalog"] = catalog
+                    widgets.set_available(any(section.renderer_id == "builtin.desktop-settings.v1"
+                                              for section in catalog.settings_sections))
                     if desktop_extensions.lifecycle_capability_active(catalog, "desktop.system-selection"):
                         system_selection.start()
                     else:
@@ -681,11 +683,8 @@ def run(
         execute_command=execute_plugin_handler,
     )
     app.aboutToQuit.connect(system_screenshot.stop)
-    overlay = AgentOverlay(state_root / "data" / "desktop", manager)
-    companion_manager.events.agent_directory_changed.connect(overlay.invalidate)
-    companion_manager.events.connection_changed.connect(overlay.connection_changed)
-    overlay.connection_changed(companion_manager.events.connected)
-    app.aboutToQuit.connect(overlay.stop)
+    widgets = DesktopWidgets(state_root / "data" / "desktop", manager, companion_manager.events)
+    app.aboutToQuit.connect(widgets.stop)
     app.aboutToQuit.connect(_wait_for_background_tasks)
     system_screenshot.start()
 

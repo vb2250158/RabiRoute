@@ -1,0 +1,26 @@
+[简体中文](WIDGETS.md) · English
+
+# Desktop widget UI guidelines
+
+Use Settings → Desktop widgets to toggle Agent activity and Agent questions independently. Disabling a widget releases its window, timers and subscriptions. Reopening restores its preferences.
+
+## Agent questions
+
+Check the Agent icon and session title. Use the arrows to move between questions with separate drafts. Select a row or type an answer, then press the up arrow. The clock snoozes for five minutes. The × button or Esc in the window dismisses the local reminder permanently. The original question remains in the session. Dismissing sends no answer or approval.
+
+| Capability | Availability |
+| --- | --- |
+| Async | Local Codex Desktop root sessions using request_user_input_async. The tray starts with the last hour and up to 4 MiB from the end of each log, then reads appended records. Use the original window for approvals and blocking questions. |
+| Local server | For OpenCode or Kilo Code, set RABIROUTE_OPENCODE_QUESTION_PORT or RABIROUTE_KILO_QUESTION_PORT in the tray process environment to the trusted server port. Optionally set QUESTION_DIRECTORY with the same prefix for the workspace. Restart the tray. This requires an unauthenticated service on 127.0.0.1 with /question and native reply support. CLI-only sessions lack this endpoint. |
+| — | This adapter has no desktop question declaration. |
+
+While confirmation is pending, check the original session. Submission and dismissal markers in data/desktop/question-receipts contain only hashed question identities. Switching sessions and reopening the widget do not resend answers.
+
+## Shared visual design
+
+- Derive widgets from DesktopSurface in [widget_style.py](rabiroute_tray/widget_style.py). Call pad for each rounded card. Register factories in [desktop_widgets.py](rabiroute_tray/desktop_widgets.py). Share fonts, colors, opacity, edges and motion timing.
+- Follow the Rabi application palette for light, dark and custom themes. Use an 18 px radius or half the height for pills. Use a 1 px edge, 12–18 px padding and 8–12 px group spacing in logical pixels. Reserve accents for selection, primary actions and progress.
+- Keep the host transparent and avoid window-wide blur. Apply a gradient at 84–89% opacity and subtle static grain inside each card. Use solid surfaces with Windows transparency off or high contrast on. Keep text and icons clear and leave gaps between cards.
+- Use 15–16 px headings, 14 px body text and 12–13 px metadata. Give icons tooltips, accessible names and targets of at least 30 × 30 px. Wrap questions and answers. Scroll only overflowing content and keep actions in reach.
+- Open without taking focus. Use about 170 ms for selection, 220 ms for entry and 140 ms for collapse. Preserve position, drafts and focus on unchanged refreshes. Indicate pending submissions and allow retries after confirmed failures.
+- Check both themes, long text, paging, external replies, repeated clicks, reopening and shutdown. Compare the composited window against a striped background. Check for unchanged pixels between cards, outside corners and beside footer controls. Check readability and button targets.

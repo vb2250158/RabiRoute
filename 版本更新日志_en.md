@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.240 - 2026-12-15
 
+- Agent questions and Agent activity share a frosted finish on individual cards with clear gaps. Reply to local Codex async questions or configured OpenCode and Kilo Code servers, snooze or dismiss. The Agent capability table shows supported modes.
+- Settings now groups options under Desktop, Desktop widgets, Interaction and System. The side navigation follows scrolling and jumps to sections on the same page. Agent activity moved to Desktop widgets and keeps its previous visibility, retention and layout. Turning it off releases the window and subscriptions. Updated `io.rabiroute.manager.core` 0.1.188, `io.rabiroute.manager.desktop` 0.1.14 and the Windows tray.
 - Agent sessions (`io.rabiroute.manager.persona` 0.1.179) displays the local preview first and refreshes on directory changes. Temporary failures keep the list visible while the page retries. The page and Windows tray activity count use the same Manager session cache as MCP, HTTP API and CLI.
 - In the desktop Agent activity window, new sessions slide in at the top. Removed rows fade out and the remaining rows close the gap. A thin line at the bottom of each completed card shows the time remaining. Scrolling down keeps the current view in place as sessions arrive.
 - Persona (`io.rabiroute.manager.persona` 0.1.177) fixes premature timeouts on the Agent sessions page for responses over 450 ms. Local and directly connected devices appear first. Temporary failures keep the list visible and the notice clears after a successful refresh.

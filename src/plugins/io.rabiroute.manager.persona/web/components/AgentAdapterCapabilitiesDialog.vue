@@ -39,6 +39,7 @@ const columns = [
   { feature: "readMessageHistory", label: "消息历史" },
   { feature: "sendMessages", label: "发送消息" },
   { feature: "viewRunningState", label: "运行状态" },
+  { feature: "desktopQuestions", label: "桌面待答" },
   { feature: "usageStatistics", label: "用量统计" },
 ] as const;
 type Feature = (typeof columns)[number]["feature"];
@@ -71,6 +72,14 @@ const adapters = shallowRef<AdapterRow[]>([]);
  * tooltip 里说明，避免把「部分支持」画成「完全支持」。
  */
 function statusOf(adapter: AdapterRow, feature: Feature): CellStatus {
+  if (feature === "desktopQuestions") {
+    const mode = adapter.manifest.capabilities.desktopQuestions;
+    if (mode !== "async" && mode !== "server") {
+      return { kind: "none", icon: "—", text: "", label: t("未声明"), title: t("未声明") };
+    }
+    const title = mode === "async" ? t("仅支持本机桌面会话的异步提问") : t("需配置本机问题服务端口");
+    return { kind: "partial", icon: "○", text: mode === "async" ? t("异步提问") : t("本地服务"), label: title, title };
+  }
   if (feature === "viewRunningState") {
     if (adapter.manifest.agentStateReporting !== true) {
       return { kind: "none", icon: "—", text: "", label: t("未声明"), title: t("未声明") };

@@ -89,10 +89,10 @@ class TestActivity(unittest.TestCase):
             view.connected = True
             view.invalidate()
             view.invalidate()
-            QTest.qWait(80)
+            self.assertTrue(wait_for(lambda: not view.wake.isActive(), 800))
             self.assertEqual(start.call_count, 1)
             view.received(None, (sample(), False))
-            QTest.qWait(100)
+            self.assertTrue(wait_for(lambda: start.call_count >= 2, 800))
             self.assertEqual(start.call_count, 2)
             view.received(None, ({("a", "1"): None, ("a", "2"): replace(sample()["a", "2"], state="done")}, False))
             self.assertEqual((view.running, view.done), (0, 2))
@@ -368,7 +368,8 @@ class TestActivity(unittest.TestCase):
                 frame = view.grab().toImage()
                 self.assertFalse(frame.isNull())
                 self.assertEqual(frame.pixelColor(5, 60).alpha(), 0)
-                self.assertEqual(frame.pixelColor(280, 105).alpha(), 0)
+                for y in (49, 105, 159, frame.height() - 18):
+                    self.assertTrue(all(frame.pixelColor(x, y).alpha() == 0 for x in range(0, 150)))
                 for x, y in ((130, 27), (270, 74), (270, 128), (223, 282)):
                     self.assertTrue(155 < frame.pixelColor(x, y).alpha() < 252)
             change = sample()
@@ -389,14 +390,9 @@ class TestActivity(unittest.TestCase):
             self.assertIn(("a", "2"), view.row_origins)
             self.assertTrue(wait_for(lambda: not view.row_origins, 900))
             self.assertEqual((view.running, view.done, len(view.layout_rows)), (1, 0, 2))
-            view.disabled_path.touch()
-            view.tick()
+            view.stop()
             self.assertFalse(view.isVisible())
             self.assertFalse(view.clock.isActive())
-            view.disabled_path.unlink()
-            view.tick()
-            self.assertTrue(view.isVisible())
-            view.stop()
 
 
 if __name__ == "__main__":

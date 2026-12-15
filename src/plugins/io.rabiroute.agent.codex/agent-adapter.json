@@ -29,6 +29,7 @@
       "required": true
     },
     "capabilities": {
+      "desktopQuestions": "async",
       "managedTasks": {
         "messageProcessingAgent": true,
         "planAssistantSessions": true,

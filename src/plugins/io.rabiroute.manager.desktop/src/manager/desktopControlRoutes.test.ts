@@ -123,7 +123,7 @@ async function fixture(t: test.TestContext, options: { readOnly?: boolean; open?
 
 test("Desktop operations share the native persistent settings owner", async t => {
   const f = await fixture(t);
-  assert.deepEqual(f.definitions.map(value => value.contract.operationId), ["manager.desktop.settings.read", "manager.desktop.settings.patch", "manager.desktop.settings.put", "manager.desktop.config.open", "manager.desktop.agent-overlay.read", "manager.desktop.agent-overlay.write"]);
+  assert.deepEqual(f.definitions.map(value => value.contract.operationId), ["manager.desktop.settings.read", "manager.desktop.settings.patch", "manager.desktop.settings.put", "manager.desktop.config.open", "manager.desktop.agent-overlay.read", "manager.desktop.agent-overlay.write", "manager.desktop.agent-questions.read", "manager.desktop.agent-questions.write"]);
   const initial = await f.send(); assert.equal(initial.status, 200); assert.equal(initial.body.data.autostartConfigured, false);
   const patch = await f.send(undefined, "PATCH", { screenshot: { enabled: true, shortcut: " F3 ", autoCopy: false }, autostart: true, theme: "dark" });
   assert.equal(patch.status, 200); assert.equal(patch.body.data.autostartConfigured, true); assert.equal(patch.body.data.screenshot.shortcut, "F3"); assert.deepEqual(f.events, ["system"]);
@@ -197,6 +197,12 @@ test("Desktop retirement joins original file preparation after HTTP disconnect w
 test("overlay defaults on, persists locally and respects read-only mode", async t => {
   const url = "/api/desktop/agent-overlay";
   const f = await fixture(t);
+  const questions = "/api/desktop/agent-questions";
+  assert.deepEqual((await f.send(questions)).body.data, { enabled: true });
+  assert.equal((await f.send(questions, "PUT", { enabled: false })).status, 200);
+  assert.deepEqual((await f.send(questions)).body.data, { enabled: false });
+  assert.equal((await f.send(questions, "PUT", { enabled: true, completedRetentionSeconds: 0 })).status, 400);
+  assert.equal((await (await fixture(t, { readOnly: true })).send(questions, "PUT", { enabled: true })).status, 403);
   assert.deepEqual((await f.send(url)).body.data, { enabled: true, completedRetentionSeconds: 180 });
   for (const completedRetentionSeconds of [45, 0]) {
     assert.equal((await f.send(url, "PUT", { enabled: true, completedRetentionSeconds })).status, 200);

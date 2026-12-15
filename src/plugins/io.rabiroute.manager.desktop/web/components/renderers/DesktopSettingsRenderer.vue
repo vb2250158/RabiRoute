@@ -92,41 +92,6 @@ const customThemePreviewButtonStyle = computed(() => {
 const ready = computed(() => loaded.value);
 let unregisterSaveAction: (() => void) | undefined;
 
-const overlayEnabled = ref(true);
-const overlayBusy = ref(false);
-const overlayError = ref("");
-
-const retentionSeconds = ref(180);
-const retentionDraft = ref("180");
-const retentionInvalid = computed(() => !/^\d+$/.test(retentionDraft.value) || !Number.isSafeInteger(Number(retentionDraft.value)));
-
-function commitRetention() {
-  if (overlayBusy.value || retentionInvalid.value) return;
-  const value = Number(retentionDraft.value);
-  if (value === retentionSeconds.value) retentionDraft.value = String(value);
-  else void overlayPreference(overlayEnabled.value, value);
-}
-
-async function overlayPreference(enabled?: boolean, completedRetentionSeconds?: number) {
-  overlayBusy.value = true;
-  try {
-    const response = await fetch("/api/desktop/agent-overlay", enabled === undefined ? {} : {
-      method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled, completedRetentionSeconds })
-    });
-    const result = await response.json();
-    if (!response.ok || typeof result.data?.enabled !== "boolean") throw new Error(result.message || response.statusText);
-    overlayEnabled.value = result.data.enabled;
-    retentionSeconds.value = result.data.completedRetentionSeconds ?? 180;
-    retentionDraft.value = String(retentionSeconds.value);
-    overlayError.value = "";
-  } catch (cause) {
-    overlayError.value = userFacingError(cause);
-  } finally {
-    overlayBusy.value = false;
-  }
-}
-onMounted(() => void overlayPreference());
-
 async function loadDesktopSettings(): Promise<void> {
   try {
     const settings = await desktopSettingsClient.read();
@@ -397,37 +362,10 @@ onBeforeUnmount(() => {
 
 <template>
   <v-card class="app-card glass-card section-card">
-    <div class="section-title-row">
-      <div>
-        <div class="section-title">RabiRoute 桌面功能</div>
-        <div class="section-note">RabiRoute 在 Windows 中提供界面主题、系统截图和登录启动设置；划词与朗读在“划词与朗读”分类中配置。</div>
-      </div>
-    </div>
-    <div class="section-title-row compact-row mb-2">
-      <div>
-        <div class="section-title small-title"><v-icon icon="mdi-monitor-eye" size="small" /> Agent 置顶悬浮窗</div>
-        <div class="section-note">显示各设备正在运行的会话。点击橡皮擦清除已完成的显示记录。</div>
-      </div>
-      <v-switch :model-value="overlayEnabled" aria-label="Agent 置顶悬浮窗" color="success" inset hide-details
-        :loading="overlayBusy" :disabled="overlayBusy" @update:model-value="overlayPreference($event === true)" />
-    </div>
-    <div class="section-title-row compact-row mb-3">
-      <div>
-        <div class="section-title small-title"><v-icon icon="mdi-timer-outline" size="small" /> 完成后保留时间</div>
-        <div class="section-note">默认 180 秒（3 分钟）。设为 0 时，已完成的任务会一直保留，直到手动清除。</div>
-      </div>
-      <v-text-field v-model="retentionDraft" type="text" inputmode="numeric" aria-label="完成后保留时间"
-        :suffix="translateText('秒')" density="compact" variant="outlined" hide-details="auto" width="144" class="flex-grow-0 flex-shrink-0"
-        :disabled="overlayBusy" :error-messages="retentionInvalid ? translateText('请输入非负整数') : ''"
-        @blur="commitRetention" @keydown.enter.prevent="commitRetention" @keydown.esc.prevent="retentionDraft = String(retentionSeconds)" />
-    </div>
-    <v-alert v-if="overlayError" type="error" density="compact">{{ overlayError }}
-      <v-btn variant="text" @click="overlayPreference()">重试</v-btn>
-    </v-alert>
     <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3">{{ error }}</v-alert>
-    <div class="section-title-row compact-row mb-2">
+    <div data-settings-anchor="desktop" data-label="界面主题" data-icon="mdi-palette-outline" class="section-title-row compact-row mb-2">
       <div>
-        <div class="section-title small-title">界面主题</div>
+        <div class="section-title">界面主题</div>
         <div class="section-note">自定义主题从当前选择复制；保存后同步到 WebGUI 与 Windows 桌面。</div>
       </div>
       <div class="theme-actions">
@@ -525,9 +463,9 @@ onBeforeUnmount(() => {
       </v-card>
     </v-dialog>
     <v-divider class="my-4" />
-    <div class="section-title-row compact-row mb-2">
+    <div data-settings-anchor="screenshots" data-label="系统级截图" data-icon="mdi-crop-free" class="section-title-row compact-row mb-2">
       <div>
-        <div class="section-title small-title">系统级截图</div>
+        <div class="section-title">系统级截图</div>
         <div class="section-note">框选截图后可复制到剪贴板、贴到屏幕或发送给已激活角色；在截图窗口按 F2 发送，按 &lt; / &gt; 切换上一张和下一张。</div>
       </div>
       <v-switch v-model="desktopScreenshotEnabled" label="启用截图" color="success" density="compact" inset hide-details :disabled="!loaded" />
@@ -564,9 +502,9 @@ onBeforeUnmount(() => {
       @blur="desktopScreenshotClipboardShortcutCapturing = false; normalizeScreenshotClipboardShortcut()"
     />
     <v-divider class="my-4" />
-    <div class="section-title-row compact-row">
+    <div data-settings-anchor="startup" data-label="Windows 登录启动" data-icon="mdi-power" class="section-title-row compact-row">
       <div>
-        <div class="section-title small-title">Windows 登录启动</div>
+        <div class="section-title">Windows 登录启动</div>
         <div class="section-note">登录 Windows 后自动启动 RabiRoute Desktop；后台运行时保留系统托盘入口。</div>
       </div>
       <v-switch v-model="desktopAutostart" label="登录后启动" color="success" density="compact" inset hide-details :disabled="!loaded" />

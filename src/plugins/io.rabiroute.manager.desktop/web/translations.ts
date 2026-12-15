@@ -1,5 +1,9 @@
 export const pluginTranslations = {
   "en": {
+    "Agent 待答": "Agent questions",
+    "收到问题时弹出小窗，直接选择或输入回答。": "Choose or type an answer in a desktop popup when a question arrives.",
+    "Agent 动态": "Agent activity",
+    "在桌面置顶显示各设备的会话进度，点击波形展开列表。": "Keep sessions from all devices on top of the desktop. Click the waveform to expand the list.",
     "Agent 置顶悬浮窗": "Always-on-top Agent window",
     "完成后保留时间": "Keep completed tasks for",
     "默认 180 秒（3 分钟）。设为 0 时，已完成的任务会一直保留，直到手动清除。": "The default is 180 seconds (3 minutes). Enter 0 to keep completed tasks until you clear them.",
@@ -30,6 +34,10 @@ export const pluginTranslations = {
     "当前主题有未保存修改，确定放弃吗？": "The current theme has unsaved changes. Discard them?"
   },
   "ja": {
+    "Agent 待答": "エージェントの質問",
+    "收到问题时弹出小窗，直接选择或输入回答。": "質問が届くと小さなウィンドウで回答を選択または入力できます。",
+    "Agent 动态": "Agent の動き",
+    "在桌面置顶显示各设备的会话进度，点击波形展开列表。": "全デバイスのセッションを最前面に表示します。波形をクリックして一覧を開きます。",
     "Agent 置顶悬浮窗": "Agent を常に最前面に表示",
     "完成后保留时间": "完了後の表示時間",
     "默认 180 秒（3 分钟）。设为 0 时，已完成的任务会一直保留，直到手动清除。": "初期値は180秒（3分）です。0にすると手動で消すまで完了したタスクを表示します。",

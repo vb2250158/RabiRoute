@@ -5,54 +5,14 @@ import math
 from html import escape
 import time
 
-from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt, QTimer, QVariantAnimation
-from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import QApplication, QToolTip, QWidget
+from PySide6.QtCore import QPoint, QRect, QRectF, Qt, QTimer, QVariantAnimation
+from PySide6.QtGui import QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import QApplication, QToolTip
 
 from .agent_activity import Activity
-from .agent_icon import agent_icon
+from .widget_style import (APPEAR_MS, EXIT_MS, DesktopSurface, agent_mark as overlay_mark,
+                           stroke, tint, widget_text as text)
 from .qt_async import start_qt_task
-
-
-def tint(color, opacity):
-    result = QColor(color)
-    result.setAlphaF(max(0., min(1., opacity)))
-    return result
-
-
-def stroke(color, width=1.6):
-    return QPen(color, width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
-
-
-def text(p, rect, value, color, size=13, bold=False, center=False):
-    font = QFont("Microsoft YaHei UI")
-    font.setPixelSize(size)
-    font.setWeight(QFont.DemiBold if bold else QFont.Normal)
-    p.setFont(font)
-    p.setPen(color)
-    p.drawText(rect, Qt.AlignCenter if center else Qt.AlignVCenter | Qt.AlignLeft,
-               p.fontMetrics().elidedText(value, Qt.ElideRight, rect.width()))
-
-
-def overlay_mark(provider, foreground, scale):
-    # Some bundled application icons include their own white tile. Extract
-    # the ink once per palette and DPI, without changing the shared artwork.
-    side = {"codex": 26, "dsh": 30, "antigravity": 32}.get(provider, 24)
-    mark = agent_icon(provider).pixmap(QSize(side, side), scale)
-    if mark.isNull() or provider not in ("codex", "dsh", "antigravity"):
-        return mark
-    image = mark.toImage()
-    for y in range(image.height()):
-        for x in range(image.width()):
-            pixel = image.pixelColor(x, y)
-            if provider == "antigravity":
-                coverage = min(1., pixel.saturationF() * 2.2)
-                pixel.setAlphaF(pixel.alphaF() * coverage)
-            else:
-                coverage = max(0., min(1., (242 - pixel.lightness()) / 180))
-                pixel = tint(foreground, pixel.alphaF() * coverage)
-            image.setPixelColor(x, y, pixel)
-    return QPixmap.fromImage(image)
 
 
 def check(p, x, y, color, phase=1.):
@@ -123,15 +83,12 @@ def status_tip(row, activity):
     return label + "\n" + detail
 
 
-class AgentOverlay(QWidget):
+class AgentOverlay(DesktopSurface):
     def __init__(self, directory, manager):
-        super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus)
-        self.setAttribute(Qt.WA_TranslucentBackground)
-        self.setAttribute(Qt.WA_ShowWithoutActivating)
+        super().__init__()
         self.setWindowTitle("Rabi · Agent 动态")
         self.setMouseTracking(True)
         self.manager = manager
-        self.disabled_path = directory / "agent-overlay.disabled"
         self.activity = Activity(directory / "agent-overlay.json")
         self.retention_path = directory / "agent-overlay-retention-seconds"
         self.retention_stamp = None
@@ -221,13 +178,6 @@ class AgentOverlay(QWidget):
 
     def tick(self):
         if self.stopped:
-            return
-        if self.disabled_path.exists():
-            self.drag = self.resize_origin = None
-            self.hide()
-            self.clock.stop()
-            self.expanded = False
-            self.dirty = True
             return
         if not self.isVisible():
             self.arrange()
@@ -532,7 +482,7 @@ class AgentOverlay(QWidget):
             if self.expanded:
                 self.closing = time.monotonic()
                 self.motion()
-                QTimer.singleShot(145, self.finish_collapse)
+                QTimer.singleShot(EXIT_MS + 5, self.finish_collapse)
             else:
                 self.expanded = True
                 self.opened = time.monotonic()
@@ -551,34 +501,6 @@ class AgentOverlay(QWidget):
             p.setRenderHint(QPainter.Antialiasing)
             self.paint_projection(p)
 
-    def pad(self, p, rect, radius=16, focus=0.):
-        """Translucent ends, denser behind the text, with a fine lit top edge."""
-        pal = self.palette()
-        surface, light, accent = pal.button().color(), pal.brightText().color(), pal.highlight().color()
-        p.save()
-        p.setPen(Qt.NoPen)
-        shadow = rect.translated(0, 1)
-        for spread in (1, 2):
-            p.setBrush(tint(pal.shadow().color(), .055))
-            p.drawRoundedRect(shadow.adjusted(-spread, 0, spread, spread), radius, radius)
-        fill = QLinearGradient(rect.topLeft(), rect.topRight())
-        for stop, alpha in ((0, .69), (.18, .87), (.64, .87), (1, .72)):
-            fill.setColorAt(stop, tint(surface, alpha + focus * .08))
-        p.setBrush(fill)
-        p.drawRoundedRect(rect, radius, radius)
-        wash = QLinearGradient(rect.topLeft(), rect.bottomRight())
-        wash.setColorAt(0, tint(accent, .14 + .14 * focus))
-        wash.setColorAt(.35, tint(accent, .012 + .05 * focus))
-        wash.setColorAt(1, tint(accent, .055 + .1 * focus))
-        edge = QLinearGradient(rect.topLeft(), rect.bottomLeft())
-        edge.setColorAt(0, tint(light, .37))
-        edge.setColorAt(.55, tint(accent, .16 + .51 * focus))
-        edge.setColorAt(1, tint(pal.text().color(), .12))
-        p.setBrush(wash)
-        p.setPen(QPen(edge, 1.))
-        p.drawRoundedRect(rect, radius, radius)
-        p.restore()
-
     def paint_projection(self, p):
         now = time.monotonic()
         phase = min(1., (now - self.started) / 1.05) if self.flash else 1.
@@ -588,12 +510,12 @@ class AgentOverlay(QWidget):
         pal = self.palette()
         fg = pal.text().color()
         accent, link = pal.highlight().color(), pal.link().color()
-        muted = tint(fg, .88)
+        muted = self.colors.secondary
         width, height = self.width(), self.height()
         cy = 27 if self.expanded else 25
         # Keep the right anchor fixed as the compact readout unfolds.
-        opening = min(1., max(0., (now-self.opened)/.21)) if self.expanded else 1.
-        closing = min(1., max(0., (now-self.closing)/.14)) if self.closing else 0.
+        opening = min(1., max(0., (now-self.opened)*1000/APPEAR_MS)) if self.expanded else 1.
+        closing = min(1., max(0., (now-self.closing)*1000/EXIT_MS)) if self.closing else 0.
         slide = (width-142) * max((1-opening)**3, closing**2)
         header = QRectF(6+slide, cy-19, width-12-slide, 38)
         p.save()
