@@ -42,11 +42,21 @@ def offset_for(rect, area, anchor):
     return rect.topLeft() - _origin(rect.size(), area, anchor)
 
 
-def nearest_anchor(rect, area):
-    def distance(index):
-        delta = offset_for(rect, area, index)
-        return QPoint.dotProduct(delta, delta)
-    return min(range(9), key=distance)
+def nearest_anchor(rect, area, previous=None):
+    # Squared distance separates into two axes. Keeping an axis stable near
+    # its boundary must not prevent the other one from switching.
+    def axis(position, travel, old):
+        offsets = (0, travel // 2, travel)
+        distances = tuple(abs(position - offset) for offset in offsets)
+        closest = distances.index(min(distances))
+        # Up to four logical pixels of hysteresis on either side of a seam.
+        if old is not None and distances[old] - distances[closest] <= min(8, travel // 4):
+            return old
+        return closest
+
+    row, col = divmod(previous, 3) if previous is not None else (None, None)
+    return (3 * axis(rect.y() - area.y(), area.height() - rect.height(), row)
+            + axis(rect.x() - area.x(), area.width() - rect.width(), col))
 
 
 def anchored_rect(size, area, anchor, offset):
@@ -226,6 +236,8 @@ class PositionController:
         self.path = directory / (key + "-position.json")
         self.action_path = directory / (key + "-action")
         self.saved = Placement.read(self.path)
+        self.preview = None
+        self.preview_area = None
         self.guide = None
         self.press = None
         self.moving = False
@@ -238,24 +250,43 @@ class PositionController:
         for screen in app.screens():
             view.watch_screen(screen)
 
+    @property
+    def anchor(self):
+        if self.preview is not None:
+            return self.preview
+        return self.saved.anchor if self.saved else None
+
     def motion(self, default_anchor):
-        return MOTIONS[self.saved.anchor if self.saved else default_anchor]
+        index = self.anchor
+        return MOTIONS[index if index is not None else default_anchor]
 
     def drag(self, top_left, cursor):
         screen = QApplication.screenAt(cursor) or self.view.screen()
         area = screen.availableGeometry()
         rect = anchored_rect(self.view.size(), area, 0, top_left - area.topLeft())
         self.moving = True
+        previous = self.anchor
+        same_area = (self.preview_area == area if self.preview is not None
+                     else self.saved is not None and self.saved.name == screen.name())
+        self.preview = nearest_anchor(rect, area, previous if same_area else None)
+        self.preview_area = area
         self.view.move(rect.topLeft())
+        if previous != self.preview:
+            self.view.anchor_changed()
         if not self.guide:
             self.guide = AnchorGuide(self.view)
-        self.guide.display(screen, rect, nearest_anchor(rect, area))
+        self.guide.display(screen, rect, self.preview)
 
     def save(self, cursor, *, keep_anchor=False):
         screen = QApplication.screenAt(cursor) or self.view.screen()
         area = screen.availableGeometry()
         rect = anchored_rect(self.view.size(), area, 0, self.view.pos() - area.topLeft())
-        index = self.saved.anchor if keep_anchor and self.saved else nearest_anchor(rect, area)
+        if keep_anchor and self.saved:
+            index = self.saved.anchor
+        elif self.preview is not None and self.preview_area == area:
+            index = self.preview
+        else:
+            index = nearest_anchor(rect, area)
         offset = offset_for(rect, area, index)
         self.saved = Placement(screen.name(), identity(screen), index, offset.x(), offset.y())
         self.view.move(rect.topLeft())
@@ -263,8 +294,12 @@ class PositionController:
         self.saved.save(self.path)
 
     def cancel(self):
+        preview = self.preview
+        self.preview = self.preview_area = None
         self.press = None
         self.moving = False
+        if preview is not None and preview != self.anchor:
+            self.view.anchor_changed()
         if self.guide:
             self.guide.frame.stop()
             self.guide.pulse.stop()

@@ -46,6 +46,15 @@ class AnchorTests(unittest.TestCase):
                     actual = anchored_rect(size, area, 4, QPoint(x, y))
                     self.assertEqual(actual, QRect(QPoint(left, top), size))
 
+    def test_drag_threshold_stabilizes_each_axis_independently(self):
+        area = QRect(-1000, 40, 1000, 800)
+        rect = QRect(-848, 492, 400, 200)  # 2 px beyond both seams
+        self.assertEqual(nearest_anchor(rect, area), 7)
+        self.assertEqual(nearest_anchor(rect, area, 3), 3)
+        self.assertEqual(nearest_anchor(rect.translated(10, 0), area, 3), 4)
+        self.assertEqual(nearest_anchor(rect.translated(0, 10), area, 3), 6)
+        self.assertEqual(nearest_anchor(rect.translated(10, 10), area, 3), 7)
+
 
 class WidgetPositionTests(unittest.TestCase):
     @classmethod
@@ -164,7 +173,9 @@ class WidgetPositionTests(unittest.TestCase):
                 self.assertEqual(view.geometry().bottom(), bottom)
                 QTest.mouseClick(view, Qt.LeftButton, pos=view.toggle.center())
                 self.assertTrue(view.closing)
-                QTest.qWait(210)
+                deadline = time.monotonic() + 1.
+                while view.expanded and time.monotonic() < deadline:
+                    QTest.qWait(15)
                 self.assertFalse(view.expanded)
                 self.assertEqual(view.geometry().bottom(), bottom)
 
@@ -181,6 +192,61 @@ class WidgetPositionTests(unittest.TestCase):
         self.assertEqual(view.geometry().bottom(), self.area.bottom() - 104)
         self.assertEqual(view.visible_rows, (self.area.height() - 104 - 90) // 54)
         self.assertGreaterEqual(view.y(), self.area.top())
+
+    def test_expanded_drag_reflows_before_release_and_commits_the_preview(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from unittest.mock import Mock
+        from rabiroute_tray.agent_overlay import AgentOverlay
+        from rabiroute_tray.agent_activity import Session
+
+        activate = Mock()
+        view = AgentOverlay(self.directory, activate)
+        self.addCleanup(view.stop)
+        view.expanded = True
+        row = Session("pc", "id", "PC", "codex", "Codex", "Test")
+        view.received(({row.key: row}, False))
+        view.move(self.area.topLeft() + QPoint(15, 15))
+        view.save_position(view.geometry().center())
+        original = view.placement.path.read_bytes()
+        size = view.size()
+        grab = QPoint(45, 26)
+        QTest.mousePress(view, Qt.LeftButton, pos=grab)
+        travel = self.area.height() - size.height()
+        seam = (travel + travel // 2) // 2
+        right = self.area.width() - size.width() - 15
+        for x, y, index in ((15, seam - 12, 3), (15, seam + 12, 6),
+                            (right, seam + 12, 8), (right, seam - 12, 5),
+                            (right, seam + 12, 8), (right, seam - 1, 8)):
+            target = self.area.topLeft() + QPoint(x, y)
+            QTest.mouseMove(view, view.mapFromGlobal(target + grab))
+            self.assertEqual(view.geometry(), QRect(target, size))
+            self.assertEqual(view.placement.guide.anchor, index)
+            self.assertEqual(view.placement.anchor, index)
+            self.assertEqual(view.strip.y() > view.list_rect.y(), index >= 6)
+            self.assertEqual(view.grip.left() == 0, index % 3 == 2)
+            self.assertEqual(view.row_at(view.list_rect.center()), row)
+            self.assertEqual(view.placement.path.read_bytes(), original)
+        QTest.mouseRelease(view, Qt.LeftButton, pos=grab)
+        self.assertTrue(view.expanded and view.opens_up)
+        self.assertIsNone(view.placement.preview)
+        self.assertEqual(Placement.read(view.placement.path).anchor, 8)
+        self.assertEqual(view.pos(), target)
+        activate.assert_not_called()
+
+    def test_cancelling_a_drag_drops_the_live_anchor(self):
+        from rabiroute_tray.agent_overlay import AgentOverlay
+        view = AgentOverlay(self.directory)
+        self.addCleanup(view.stop)
+        view.expanded = True
+        view.received(({}, False))
+        dest = self.area.bottomRight() - view.rect().bottomRight()
+        view.drag_to(dest, dest)
+        self.assertTrue(view.opens_up and view.grip_left)
+        view.placement.cancel()
+        self.assertFalse(view.opens_up or view.grip_left)
+        self.assertIsNone(view.placement.anchor)
+        self.assertFalse(view.placement.path.exists())
 
     def test_only_the_guide_waits_for_a_frame_and_uses_the_last_move(self):
         view = self.surface("agent-overlay")

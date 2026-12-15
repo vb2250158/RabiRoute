@@ -18,7 +18,7 @@ The nine dots represent the four corners, four edge midpoints and center of the 
 
 ### Anchored layout and motion
 
-Keep the collapsed control near its anchor through expansion, content updates and collapse. Use the same placement rules for the final layout, transitions, arrows, resize handle and hit targets. Recompute the layout when a drag ends.
+Keep the collapsed control near its anchor through expansion, content updates and collapse. During a drag, crossing an anchor boundary immediately updates the layout, transitions, arrows, resize handle and hit targets to match the highlighted dot. Preserve the expanded state and the pointer offset within the window. A small buffer prevents flicker near a boundary. Releasing the pointer saves the previewed anchor and position.
 
 - At the top three anchors, Agent activity opens down from the strip. At the bottom three, the strip stays at the bottom, sessions open upward and the summary and resize handle sit above the list. Nearby rows appear first. Keep reading and scrolling order consistent. Scroll the list when space runs out.
 - Left anchors expand right and right anchors expand left. Centered axes expand symmetrically. Collapse retraces the same path. Resizing holds the opposite edges in place and preserves the saved anchor.

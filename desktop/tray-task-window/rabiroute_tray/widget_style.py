@@ -131,6 +131,10 @@ class DesktopSurface(QWidget):
     def drag_to(self, top_left, cursor):
         self.placement.drag(top_left, cursor)
 
+    def anchor_changed(self):
+        """Refresh anchor-dependent visuals without moving the grabbed window."""
+        self.update()
+
     def save_position(self, cursor):
         self.placement.save(cursor)
 

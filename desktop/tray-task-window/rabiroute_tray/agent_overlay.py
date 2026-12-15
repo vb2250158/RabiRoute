@@ -101,6 +101,7 @@ class AgentOverlay(DesktopSurface):
         self.flash = set()
         self.started = 0.
         self.opened = self.closing = self.focus_time = 0.
+        self.anchor_time = 0.
         self.focus = None
         self.layout_rows = []
         self.clock = QTimer(self)
@@ -268,7 +269,7 @@ class AgentOverlay(DesktopSurface):
         room = area.height()
         saved = self.placement.saved
         if saved:
-            vertical = self.placement.motion(2).y
+            vertical = saved.anchor // 3 - 1
             margin = -vertical * saved.dy if vertical else 2 * abs(saved.dy)
             if room - margin >= 144:
                 room -= max(0, margin)
@@ -285,11 +286,21 @@ class AgentOverlay(DesktopSurface):
             self.set_placed_geometry(QRect(x, y, width, height))
         self.layout_controls()
 
+    def anchor_changed(self):
+        # Reflow inside the existing window. Moving or resizing the window here
+        # would change the very geometry used to select the drag anchor.
+        self.hover = QPoint(-1, -1)
+        self.focus = None
+        if self.placement.moving:
+            self.anchor_time = time.monotonic()
+        self.layout_controls()
+        self.update()
+
     def layout_controls(self):
         width, height = self.width(), self.height()
         direction = self.placement.motion(2)
         self.opens_up = self.expanded and direction.y > 0
-        self.grip_left = bool(self.placement.saved and direction.x > 0)
+        self.grip_left = self.placement.anchor is not None and direction.x > 0
         # One coordinate system for drawing, pointer hits and resize handles.
         self.strip = QRect(0, height - 53 if self.opens_up else 0, width, 53)
         self.list_rect = QRect(0, 37 if self.opens_up else 53, width, max(0, height - 90))
@@ -302,7 +313,7 @@ class AgentOverlay(DesktopSurface):
 
     def update_clock(self):
         now = time.monotonic()
-        if self.flash or self.closing or now-self.opened < .5 or now-self.focus_time < .18:
+        if self.flash or self.closing or now-self.opened < .5 or now-max(self.focus_time, self.anchor_time) < .18:
             interval = 16
         elif self.running and not self.activity.error:
             interval = 48
@@ -550,7 +561,8 @@ class AgentOverlay(DesktopSurface):
         header_y = frame.bottom() - 25 - cy if self.opens_up else frame.top()
         p.save()
         p.translate(0., header_y)
-        self.pad(p, header, 19, header.translated(0., header_y).contains(self.hover))
+        highlight = max(0., 1 - (now - self.anchor_time) / .18) ** 2
+        self.pad(p, header, 19, max(highlight, header.translated(0., header_y).contains(self.hover)))
         p.setClipRect(header)
         p.save()
         p.translate(frame.left(), 0.)
