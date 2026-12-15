@@ -14,7 +14,7 @@
 
 Windows 置顶浮窗与 WebGUI 订阅 `agent_thread_directory_changed`，收到变化或重连时只读目录缓存。Codex 后台在原有活动扫描中同时返回已确认空闲的 `idleSessionIds`。只有明确的空闲状态会触发完成动效。未命中、离线和状态未知均不代表完成。
 
-启动时各来源异步读取，单个来源完成后即可查询。即使 `ready=false`，也可使用状态为 `ready` 的来源。WebGUI 用 `GET /api/agent/thread-directory?view=overview&scope=local` 读取相同缓存。每个来源按原顺序返回最多 30 条 `items` 和 `hasMore`。Codex 主机只列已确认的主会话。缺少 `items` 表示该来源尚无可用首页，已显示的状态继续保留。搜索、运行状态筛选和跨来源分页使用默认视图。
+启动时各来源异步读取，单个来源完成后即可查询。即使 `ready=false`，也可使用状态为 `ready` 的来源。Agent 会话页先显示已保存的本机预览，再用 `GET /api/agent/thread-directory?view=overview` 读取所有已授权来源。展开电脑时直接使用该快照。短暂失败时保留列表并自动重试。MCP、CLI 和 Windows 托盘也读取这份 Manager 缓存。只查本机时加 `scope=local`。每个来源按原顺序返回最多 30 条 `items` 和 `hasMore`。Codex 主机只列已确认的主会话。缺少 `items` 表示该来源尚无可用首页，已显示的状态继续保留。搜索、运行状态筛选和跨来源分页使用默认视图。
 
 Claude Code、CodeBuddy、Antigravity CLI、OpenCode 和 iFlow 的本机会话可通过目录查询。能列出会话并不授予发送或控制权限。WorkBuddy、OpenHands、Antigravity、Kilo Code 和 Roo Code 提供的明确执行状态会写入目录。其他接入本机生命周期事件的端可按会话和轮次更新状态。缺少执行信号时保留上次已知状态，不用会话更新时间或客户端在线状态推断运行中。
 

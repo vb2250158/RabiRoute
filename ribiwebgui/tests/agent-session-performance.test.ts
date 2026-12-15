@@ -3,7 +3,7 @@ import test from 'node:test';
 import fs from 'node:fs';
 import { createAgentSessionClient, remoteAgentProviders, SESSION_PAGE_SIZE } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionClient';
 import { createHistoryDeviceRows, type HistoryConversationItem } from '../src/historyConversationPresentation';
-import { sessionOverview } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionClient';
+import { sessionOverview, moreDirectoryTasks } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionClient';
 
 /** A fetch double that records every URL and body the session client issues. */
 function recorder(handler: (url: string, body: any) => { ok?: boolean; payload: unknown }) {
@@ -116,15 +116,10 @@ test('the provider list stays the single source for probe candidates', () => {
   assert.doesNotMatch(source, /providerHasSessions|providers\/codex\/activity/);
 });
 
-test('local first paint and preview do not wait for peers, slow adapters or an older selection', () => {
+test('session list uses the Manager directory for both previews and pagination', () => {
   const source = fs.readFileSync(new URL('../../src/plugins/io.rabiroute.manager.persona/web/components/PersonaAgentSessions.vue', import.meta.url), 'utf8');
-  const startup = source.slice(source.indexOf('restoreOverview(loadedRole)'), source.indexOf('}, { immediate: true })'));
-  assert.match(startup, /void loadDevice\(localNode\);\s+void loadNodes\(\);/);
-  const page = source.slice(source.indexOf('const first = overview?.(item)'), source.indexOf('await Promise.all(pages)'));
-  assert.match(page, /entries\.set\(key,[\s\S]*?storeOverview\(\);[\s\S]*?await client\.session\(/);
-  assert.match(page, /request\.signal\.aborted \|\| entries\.get\(key\) !== entry/);
-  const denial = source.slice(source.indexOf('if (previewAccessDenied'), source.indexOf('nodeError.value = userFacingError'));
-  assert.match(denial, /read\.abort\(\)[\s\S]*?entries\.clear\(\)[\s\S]*?writeAgentSessionOverview\(personaSource, loadedRole, undefined\)/);
+  assert.doesNotMatch(source, /\.(?:tasks|agentsStream|session|nodes)\(|codex_session_activity/);
+  assert.ok(source.includes('moreDirectoryTasks('));
 });
 
 test('one Agent API overview supplies fresh pages only for the exact local or bound owner', async () => {
@@ -153,12 +148,21 @@ test('one Agent API overview supplies fresh pages only for the exact local or bo
   await assert.rejects(sessionOverview(denied, {kind:'local',id:'local',name:'Host',online:true},signal), {status:403});
 });
 
-test('a forced refresh supersedes an in-flight node read instead of joining it', () => {
-  const source = fs.readFileSync(new URL('../../src/plugins/io.rabiroute.manager.persona/web/components/PersonaAgentSessions.vue', import.meta.url), 'utf8');
-  // Joining an older flight would let pre-clear rows land after the list was emptied.
-  assert.match(source, /const running = force \? undefined : deviceFlights\.get\(node\.id\)/);
-  assert.match(source, /for \(const request of deviceRequests\.values\(\)\) request\.abort\(\)/);
-  assert.match(source, /deviceFlights\.clear\(\)/);
+test('ranked continuation retains only root sessions from the requested owner', async () => {
+  const page = await moreDirectoryTasks(async input => {
+    const url = new URL(String(input), 'http://localhost');
+    assert.equal(url.pathname, '/api/agent/thread-directory');
+    assert.equal(url.searchParams.get('deviceId'), 'host');
+    assert.equal(url.searchParams.get('scope'), 'local');
+    assert.equal(url.searchParams.get('offset'), '0');
+    return Response.json({ code: 0, data: { sources: [], nextOffset: 200, threads: [
+      {sourceId:'a', id:'root', rootSession:true, state:'running'},
+      {sourceId:'b', id:'other', rootSession:true}, {sourceId:'a', id:'child', rootSession:false},
+    ] } });
+  }, {id:'local', name:'local', kind:'local', instanceId:'host', online:true}, 'codex', 'a', 0, new AbortController().signal);
+  assert.deepEqual(page.items.map(row => row.id), ['root']);
+  assert.equal(page.items[0].active, true);
+  assert.equal(page.nextOffset, 200);
 });
 
 test('continuation pages are cancellable and never land in a replaced entry', () => {
@@ -171,14 +175,6 @@ test('continuation pages are cancellable and never land in a replaced entry', ()
 test('no dead helper survives the device-directory rework', () => {
   const source = fs.readFileSync(new URL('../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionClient.ts', import.meta.url), 'utf8');
   assert.doesNotMatch(source, /nodeReadsInstances/);
-});
-
-test('a cancelled read is retried when the tab becomes visible again', () => {
-  const source = fs.readFileSync(new URL('../../src/plugins/io.rabiroute.manager.persona/web/components/PersonaAgentSessions.vue', import.meta.url), 'utf8');
-  // Leaving the tab aborts; returning must re-enter the read instead of waiting for a user refresh.
-  assert.match(source, /if \(!props\.active\) \{ nodeRequest\?\.abort\(\); historyRequest\?\.abort\(\); memberRequest\?\.abort\(\)/);
-  assert.match(source, /some\(entry => entry\.error\) \|\| !entries\.size/);
-  assert.match(source, /void prefetchDevices\(nodes\.value\)/);
 });
 
 test('a session without a title never breaks search or selection', () => {

@@ -10,7 +10,7 @@ import type { PersonaChatReply } from '../../src/shared/personaChatHistory';
 import type { MessageContextRecord } from '../../src/messageContextStore';
 import { qqConfiguredRoute, qqConversationIdentity } from '../src/qqMessagePresentation';
 import { conversationListWidth, conversationPaneWidths, HISTORY_DEFAULT_WIDTH, HISTORY_DETAILS_WIDTH_KEY } from '../src/historyConversationLayout';
-import { agentNodeLabel, agentSessionProject, agentSessionMembersAvailable, agentSessionRunning, publishedSessionManifests } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionClient';
+import { readSessionDirectory, directoryAgent, displayTask, agentNodeLabel, agentSessionProject, agentSessionMembersAvailable, agentSessionRunning, publishedSessionManifests } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionClient';
 import { peerManagerPath } from '../src/peerManagerTarget';
 
 test('adjacent Agent deliveries join by source task within five minutes on the same day', () => {
@@ -97,48 +97,72 @@ function sfcSetup(name:string,bindings:Record<string,unknown>,expose:string) {
   return new Function(...Object.keys(bindings),emitted+`;return {${expose}};`)(...Object.values(bindings));
 }
 
-test('Agent session rows restore the timestamp when their own Desktop turn finishes', async () => {
-  const cleanup: (() => void)[] = [];
-  const events = new EventTarget();
-  let closed = false;
-  let taskReads = 0;
-  let finishPage!: (value: unknown) => void;
-  const page = new Promise(resolve => { finishPage = resolve; });
-  const scope = effectScope();
+test('Agent sessions render cached rows, coalesce changes, recover and discard denied or late results', async () => {
+  const scope = effectScope(), props = reactive({ roleId:'fixture', active:false }), events = new EventTarget();
+  const calls:string[] = [], pending:Array<(r:Response)=>void> = [], snapshots:unknown[] = [];
+  const node = {id:'local', kind:'local', name:'local', online:true};
+  const agent = {key:'local:codex', provider:'codex', id:'local:local:codex', routes:[]};
+  const cached = {key:'local\u0000local:codex', node, agent, tasks:[{id:'old',title:'cached'}], nextOffset:null, readAt:Date.now()};
   const state = scope.run(() => sfcSetup('PersonaAgentSessions', {
-    reactive, computed, ref, watch, defineProps: () => ({ roleId: 'fixture', active: false }),
-    onBeforeUnmount: (fn: () => void) => cleanup.push(fn), useI18n: () => ({ t: (text: string) => text, locale: ref('zh') }),
-    usePersonaService: () => ({ deviceId: '' }),
-    managerEventSource: () => Object.assign(events, { close: () => { closed = true; } }),
-    createAgentSessionClient: () => ({ tasks: () => { taskReads++; return page; } }),
-    pluginCatalogStore: { currentCatalog: () => null },
-    agentNodeLabel, agentSessionProject, agentSessionMembersAvailable, agentSessionRunning, peerManagerPath, publishedSessionManifests,
-    deviceSystemIcon: () => ''
-  }, 'entries,items,readTaskPage'))!;
-  const node = { id: 'local', kind: 'local', name: 'Local', online: true };
-  const agent = { id: 'codex', key: 'codex', provider: 'codex', routes: [] };
-  const notify = (threadId: string, active: boolean) => events.dispatchEvent(new MessageEvent('codex_session_activity', {
-    data: JSON.stringify({ threadId, active })
-  }));
+    reactive, computed, ref, watch, defineProps:()=>props, onBeforeUnmount:()=>{},
+    fetch:(url:string)=>{ calls.push(url); return new Promise<Response>(d=>pending.push(d)); },
+    useI18n:()=>({t:(s:string)=>s,locale:ref('zh')}), usePersonaService:()=>({deviceId:''}),
+    managerEventSource:()=>Object.assign(events,{close(){}}), pluginCatalogStore:{currentCatalog:()=>null},
+    readSessionDirectory, directoryAgent, displayTask, publishedSessionManifests, agentSessionMembersAvailable,
+    agentSessionRunning, agentNodeLabel, agentSessionProject, deviceSystemIcon:()=>'',
+    readAgentSessionSelection:()=>undefined, writeAgentSessionSelection(){},
+    readAgentSessionOverview:()=>({nodes:[node],pages:[cached]}),
+    writeAgentSessionOverview:(_s:string,_r:string,v:unknown)=>snapshots.push(v),
+    previewAccessDenied:(s:number)=>s===403, userFacingError:()=> 'denied',
+  }, 'items,nodeLoading,nodeError,expandDevice,syncDirectory,closeDirectory'))!;
+  const flush = () => new Promise<void>(d=>setImmediate(d));
+  const data = {ready:true, peerReady:true, sources:[
+    {sourceId:'a', host:true, instanceId:'host', agentId:'local:codex', provider:'codex', state:'ready',
+      items:[{id:'new',title:'updated',state:'running'}]},
+    {sourceId:'b', host:false, instanceId:'node', agentId:'default', provider:'codex', state:'ready',
+      items:[{id:'remote',title:'remote'}]},
+  ]};
   try {
-    const pending = state.readTaskPage(node, agent, 0, new AbortController().signal);
-    notify('task', true);
-    finishPage({ items: [{ id: 'task', title: 'Task', updatedAt: '2026-11-30T05:45:00Z', active: false }], nextOffset: null });
-    state.entries.set('local', { node, agent, tasks: (await pending).items });
-    assert.equal(state.items.value[0].running, true);
-    events.dispatchEvent(new MessageEvent('codex_session_activity', { data: JSON.stringify({ threadId: null, active: false }) }));
-    assert.equal(state.items.value[0].running, true);
-    notify('another-task', false);
-    assert.equal(state.items.value[0].running, true);
-    notify('task', false);
-    assert.equal(state.items.value[0].running, false);
-    assert.equal(state.items.value[0].time, '2026-11-30T05:45:00Z');
-    assert.equal(taskReads, 1, 'Activity events update the existing row without querying sessions again');
+    props.active = true;
+    await nextTick();
+    assert.equal(state.items.value[0].title,'cached');
+    assert.equal(state.nodeLoading.value,false);
+    events.dispatchEvent(new Event('agent_thread_directory_changed'));
+    events.dispatchEvent(new Event('agent_thread_directory_changed'));
+    assert.equal(calls.length,1);
+    pending.shift()!(new Response(null,{status:503}));
+    await flush();
+    assert.equal(state.nodeError.value,'');
+    assert.equal(state.items.value[0].title,'cached');
+    await new Promise(r=>setTimeout(r,120));
+    assert.equal(calls.length,2);
+    pending.shift()!(Response.json({code:0,data}));
+    await flush();
+    assert.equal(state.items.value[0].title,'updated');
+    assert.equal(state.items.value[0].running,true);
+    state.expandDevice('node:node');
+    assert.equal(state.items.value.length,2);
+    assert.equal(calls.length,2);
+    assert.ok(calls.every(path=>path.startsWith('/api/agent/thread-directory?view=overview')));
+    const denied = state.syncDirectory();
+    pending.shift()!(new Response(null,{status:403}));
+    await denied;
+    assert.equal(state.items.value.length,0);
+    assert.equal(snapshots.at(-1),undefined);
+    props.active = false;
+    await nextTick();
+    props.roleId = 'second';
+    props.active = true;
+    await nextTick();
+    props.active = false;
+    await nextTick();
+    pending.shift()!(Response.json({code:0,data}));
+    await flush();
+    assert.equal(state.items.value[0].title,'cached');
   } finally {
-    cleanup.forEach(close => close());
+    state.closeDirectory();
     scope.stop();
   }
-  assert.ok(closed);
 });
 
 test('returning from a child through its original session row keeps the new history read active', async () => {

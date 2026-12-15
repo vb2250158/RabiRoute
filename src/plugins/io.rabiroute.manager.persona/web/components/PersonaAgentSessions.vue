@@ -5,7 +5,7 @@ import { computed, nextTick, onBeforeUnmount, reactive, ref, watch, type VNodeRe
 import { createAgentSessionClient, agentSessionProject, agentSessionMembersAvailable, agentNodeLabel, agentSessionRunning, publishedSessionManifests, type AgentNode, type PersonaSessionAgent, type PersonaAgentTask } from '../persona/agentSessionClient';
 import { readAgentSessionOverview, readAgentSessionSelection, writeAgentSessionOverview, writeAgentSessionSelection, type SessionSelection } from '../persona/agentSessionCache';
 import { usePersonaService } from '../persona/personaServiceClient';
-import { sessionOverview } from '../persona/agentSessionClient';
+import { readSessionDirectory, directoryAgent, displayTask, moreDirectoryTasks, type SessionDirectory } from '../persona/agentSessionClient';
 import { previewAccessDenied } from '../../../../../ribiwebgui/src/readPreviewCache';
 import type { HistoryConversationDevice, HistoryConversationItem } from '../../../../../ribiwebgui/src/historyConversationPresentation';
 import { groupAdjacentMessages, sameMessageGroupTime } from '../../../../../ribiwebgui/src/historyConversationPresentation';
@@ -40,7 +40,7 @@ function renderInstructionMarkdown(text: string): string {
 
 /** One loaded Agent endpoint: its page of sessions and continuation offset. */
 type SessionEntry = { key: string; node: AgentNode; agent: PersonaSessionAgent; tasks: PersonaAgentTask[]; nextOffset: number | null;
-  loading: boolean; error: string; readAt: number; live: boolean };
+  loading: boolean; error: string; readAt: number; live: boolean; sourceId?: string; paged?: boolean };
 const SEPARATOR = '\u0000';
 const entryKey = (nodeId: string, agentKey: string) => nodeId + SEPARATOR + agentKey;
 
@@ -48,15 +48,9 @@ const localNode: AgentNode = { id: 'local', kind: 'local', name: '本机', onlin
 const nodes = ref<AgentNode[]>([localNode]);
 const nodeLoading = ref(false), nodeError = ref('');
 const entries = reactive(new Map<string, SessionEntry>());
-const deviceLoading = reactive(new Set<string>());
-const deviceErrors = reactive(new Map<string, string>());
 const deviceResults = reactive(new Map<string, 'ready' | 'no-agents' | 'partial'>());
 /** Every node keeps its own client so a read can never borrow another computer's owner. */
 const clients = new Map<string, ReturnType<typeof createAgentSessionClient>>();
-const deviceRequests = new Map<string, AbortController>();
-const activitySources = new Map<string, EventSource>();
-const knownAgents = new Map<string, PersonaSessionAgent[]>();
-const directoryClient = createAgentSessionClient(rawFetch);
 const localSessionManifests = computed(() => publishedSessionManifests(pluginCatalogStore.currentCatalog()));
 function clientFor(node: AgentNode) {
   let client = clients.get(node.id);
@@ -68,95 +62,6 @@ function clientFor(node: AgentNode) {
     clients.set(node.id, client);
   }
   return client;
-}
-
-function isNativeCodex(agent: PersonaSessionAgent) {
-  return agent.provider === 'codex' && agentSessionMembersAvailable(agent);
-}
-
-function readActivityEvent(event: Event): { threadId: string | null; active: boolean } | undefined {
-  try {
-    const { threadId, active } = JSON.parse((event as MessageEvent).data);
-    if ((typeof threadId === 'string' || threadId === null) && typeof active === 'boolean') return { threadId, active };
-  } catch { /* A malformed notification leaves the current rows intact. */ }
-}
-
-function activitySource(node: AgentNode) {
-  let source = activitySources.get(node.id);
-  if (source) return source;
-  source = managerEventSource(peerManagerPath(node.kind === 'peer' ? node.deviceId || '' : '', '/api/events'));
-  activitySources.set(node.id, source);
-  if (node.kind === 'local') {
-    source.addEventListener('agent_thread_directory_changed', directoryChanged);
-    source.addEventListener('ready', directoryChanged);
-  }
-  function update(threadId: string, active: boolean) {
-    for (const entry of entries.values()) {
-      if (entry.node.id !== node.id || !isNativeCodex(entry.agent)) continue;
-      for (const task of entry.tasks) {
-        if (task.id === threadId && agentSessionRunning(task) !== active) task.active = active;
-      }
-    }
-  }
-  source.addEventListener('codex_session_activity', event => {
-    const change = readActivityEvent(event);
-    if (change?.threadId) update(change.threadId, change.active);
-  });
-  return source;
-}
-
-async function readTaskPage(node: AgentNode, agent: PersonaSessionAgent, offset: number, signal: AbortSignal) {
-  const client = clientFor(node);
-  if (!isNativeCodex(agent)) return client.tasks(agent, '', offset, signal);
-  const source = activitySource(node);
-  const changes = new Map<string, boolean>();
-  const observe = (event: Event) => {
-    const change = readActivityEvent(event);
-    if (!change) return;
-    if (change.threadId !== null) changes.set(change.threadId, change.active);
-  };
-  source.addEventListener('codex_session_activity', observe);
-  try {
-    const page = await client.tasks(agent, '', offset, signal, false);
-    for (const task of page.items) {
-      const change = changes.get(task.id);
-      if (change !== undefined) task.active = change;
-    }
-    return page;
-  } finally {
-    source.removeEventListener('codex_session_activity', observe);
-  }
-}
-
-// All nodes use the current Manager's authorized directory. One subscription
-// survives page reads, and a burst causes one trailing read, never parallel scans.
-let updating = false, dirty = false;
-let wake: ReturnType<typeof setTimeout> | undefined;
-function directoryChanged() {
-  if (!props.active) return;
-  dirty = true;
-  if (wake || updating) return;
-  wake = setTimeout(async () => {
-    wake = undefined;
-    if (!props.active) return;
-    dirty = false;
-    updating = true;
-    try {
-      await Promise.all([...deviceFlights.values()]);
-      if (!props.active) return;
-      await Promise.all(nodes.value.filter(node => node.kind === 'local' || deviceResults.has(node.id))
-        .map(node => loadDevice(node, true, true)));
-    } finally {
-      updating = false;
-      if (dirty) directoryChanged();
-    }
-  }, 70);
-}
-function closeDirectory() {
-  clearTimeout(wake);
-  wake = undefined;
-  for (const source of activitySources.values()) source.close();
-  activitySources.clear();
 }
 
 const devices = computed<HistoryConversationDevice[]>(() => nodes.value.map(node => ({
@@ -216,8 +121,7 @@ const deviceStatus = computed(() => {
   for (const { id, online } of nodes.value) {
     if (!online) continue;
     const result = deviceResults.get(id);
-    if (deviceLoading.has(id)) status.set(id, '正在读取会话…');
-    else if (deviceErrors.has(id) || result === 'partial') status.set(id, '会话读取未完成');
+    if (result === 'partial') status.set(id, '会话读取未完成');
     else if (result === 'no-agents') status.set(id, '暂无可读取的 Agent');
     else if (result === 'ready') status.set(id, withSessions.has(id) ? '没有匹配的会话。' : '暂无会话。');
   }
@@ -259,7 +163,7 @@ const grouping = computed(() => groupAdjacentMessages(messages.value, message =>
   !previous.instructionHeading && !next.instructionHeading && previous.role === next.role
     && sameMessageGroupTime(Date.parse(previous.time) / 1000, Date.parse(next.time) / 1000)));
 const offset = ref<number | null>(null), olderHistory = ref<LoadOlderAgentHistory | null>(null);
-const loadingHistory = ref(false), loadingTasks = computed(() => !entries.size && (nodeLoading.value || deviceLoading.has('local')));
+const loadingHistory = ref(false), loadingTasks = computed(() => !entries.size && nodeLoading.value);
 const historyError = ref(''), partialHistory = ref(false);
 
 const composerTarget = computed(() => props.active && selectedEntry.value?.live && agent.value && currentSession.value && !currentSession.value.archived && !currentSession.value.readOnly
@@ -281,16 +185,8 @@ let nodeRequest: AbortController | undefined, historyRequest: AbortController | 
 /** One continuation per Agent endpoint; a refresh or a newer page cancels the previous one. */
 const moreRequests = new Map<string, AbortController>();
 let loadedRole = '';
-let directoryReady = false;
-
 function storeOverview() {
-  // Until discovery finishes, persist only pages confirmed by this Manager.
-  const pages = [...entries.values()];
-  if (!directoryReady && !pages.some(page => page.live && page.node.kind === 'local')) return;
-  writeAgentSessionOverview(personaSource, loadedRole, {
-    nodes: directoryReady ? nodes.value : [localNode],
-    pages: directoryReady ? pages : pages.filter(page => page.live)
-  });
+  writeAgentSessionOverview(personaSource, loadedRole, { nodes: nodes.value, pages: [...entries.values()] });
 }
 
 function restoreOverview(roleId: string) {
@@ -302,184 +198,149 @@ function restoreOverview(roleId: string) {
   for (const page of saved.pages) entries.set(page.key, { ...page, tasks: [...page.tasks], loading: false, error: '', live: false });
 }
 
-async function loadNodes() {
-  nodeRequest?.abort(); const request = new AbortController(); nodeRequest = request;
-  nodeLoading.value = true; nodeError.value = '';
-  try {
-    // The full directory waits for every peer. Publish direct nodes first without
-    // treating the partial result as evidence that a remembered peer disappeared.
-    try {
-      const direct = await directoryClient.nodes(AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]), 'local');
-      if (request.signal.aborted) return;
-      const ids = new Set(direct.map(node => node.id));
-      nodes.value = [...direct, ...nodes.value.filter(node => node.deviceId && !ids.has(node.id))];
-      nodeLoading.value = false;
-      if (props.active) void prefetchDevices(direct.filter(node => node.kind !== 'local'));
-    } catch (error) {
-      if (request.signal.aborted || previewAccessDenied((error as { status?: number })?.status)) throw error;
-      // The full directory includes direct nodes and can recover a failed local read.
+let directory: SessionDirectory | undefined;
+const opened = new Set<string>();
+let wake: ReturnType<typeof setTimeout> | undefined;
+let dirty = false;
+let subscription: EventSource | undefined;
+
+function directoryChanged() {
+  if (!props.active) return;
+  if (nodeRequest) { dirty = true; return; }
+  clearTimeout(wake);
+  wake = setTimeout(() => { wake = undefined; void syncDirectory(); }, 70);
+}
+function closeDirectory() {
+  clearTimeout(wake);
+  wake = undefined;
+  dirty = false;
+  nodeRequest?.abort();
+  nodeRequest = undefined;
+  nodeLoading.value = false;
+  subscription?.close();
+  subscription = undefined;
+  for (const request of moreRequests.values()) request.abort();
+  moreRequests.clear();
+}
+
+function projectDevice(id: string) {
+  const group = directory?.groups.get(id);
+  if (!group) return;
+  const { node, sources } = group;
+  const retained = new Set<string>();
+  let partial = false;
+  for (const source of sources) {
+    const agent = directoryAgent(node, source, localSessionManifests.value);
+    if (!agent || source.state === 'unsupported') continue;
+    // A host provider can only be addressed directly when its binding is unique.
+    if (node.kind !== 'instance' && sources.some(other => other !== source && other.provider === source.provider)) continue;
+    const key = entryKey(id, agent.key);
+    retained.add(key);
+    const previous = entries.get(key);
+    const cached = previous?.sourceId && previous.sourceId !== source.sourceId ? undefined : previous;
+    if (!Array.isArray(source.items) || (!source.items.length && source.hasMore)) {
+      partial = true;
+      if (cached) cached.live = false;
+      else entries.delete(key);
+      continue;
     }
-    const result = await directoryClient.nodes(AbortSignal.any([request.signal, AbortSignal.timeout(60_000)]));
-    if (request.signal.aborted) return;
-    nodes.value = result;
-    directoryReady = true;
-    const currentNodes = new Set(result.map(node => node.id));
-    for (const [key, entry] of entries) if (!currentNodes.has(entry.node.id)) entries.delete(key);
-    // The local Manager already started reading. Only a remembered remote needs discovery.
-    if (props.active) void prefetchDevices(result.filter(node => node.kind !== 'local'));
-    storeOverview();
-  } catch (error) {
-    if (!request.signal.aborted) {
-      if (previewAccessDenied((error as { status?: number })?.status)) {
-        directoryReady = false;
-        for (const read of deviceRequests.values()) read.abort();
-        deviceFlights.clear(); deviceResults.clear();
-        entries.clear(); nodes.value = [localNode]; selection.value = undefined;
-        writeAgentSessionOverview(personaSource, loadedRole, undefined);
-        if ((error as { status?: number })?.status !== 404) writeAgentSessionSelection(personaSource, loadedRole, null);
+    const tasks = source.items.map(displayTask);
+    let nextOffset = source.hasMore ? 0 : null;
+    if (cached && source.hasMore) {
+      const ids = new Set(tasks.map(row => row.id));
+      const selectedId = selection.value?.entry === key ? selection.value.taskId : undefined;
+      for (const row of cached.tasks) {
+        if (!ids.has(row.id) && (cached.paged || row.id === selectedId)) tasks.push(row);
       }
-      if (error instanceof DOMException && error.name === 'TimeoutError') nodeError.value = t('部分电脑加载超时，请刷新重试。');
-      else nodeError.value = userFacingError(error);
+      if (cached.paged) nextOffset = cached.nextOffset;
     }
+    if (!tasks.length) { entries.delete(key); continue; }
+    const live = source.state === 'ready';
+    partial ||= !live;
+    entries.set(key, { key, agent, node, tasks, sourceId: source.sourceId, live,
+      paged: cached?.paged && source.hasMore, nextOffset, readAt: source.observedAt ?? 0, loading: false, error: '' });
   }
-  finally { if (nodeRequest === request) nodeLoading.value = false; }
+  const complete = node.deviceId ? directory?.peerReady : directory?.ready;
+  for (const [key, entry] of entries) {
+    if (entry.node.id !== id || retained.has(key)) continue;
+    if (complete) entries.delete(key);
+    else entry.live = false;
+  }
+  deviceResults.set(id, partial || !complete ? 'partial' : retained.size ? 'ready' : 'no-agents');
 }
 
-/**
- * This Manager reads on first paint. Every other computer waits for the user to open it,
- * because a closed device only needs its name, status and icon — reading a dozen endpoints
- * on nine idle computers would spend the user's bandwidth for rows nobody has opened.
- */
-async function prefetchDevices(list: readonly AgentNode[], force = false) {
-  const selectedNode = selection.value?.entry.split(SEPARATOR, 1)[0];
-  await Promise.all(list.filter(node => node.kind === 'local' || node.id === selectedNode).map(node => loadDevice(node, force)));
+function applyDirectory(snapshot: SessionDirectory) {
+  directory = snapshot;
+  const fresh = [...snapshot.groups.values()].map(group => group.node);
+  if (!snapshot.groups.has('local')) fresh.unshift(localNode);
+  for (const old of nodes.value) {
+    if (old.id === 'local' || snapshot.groups.has(old.id)) continue;
+    if (!(old.deviceId ? snapshot.peerReady : snapshot.ready)) fresh.push(old);
+    else { opened.delete(old.id); deviceResults.delete(old.id); }
+  }
+  nodes.value = fresh;
+  const visible = new Set(fresh.map(node => node.id));
+  for (const [key, entry] of entries) {
+    if (!visible.has(entry.node.id)) entries.delete(key);
+    else if (!snapshot.groups.has(entry.node.id)) entry.live = false;
+  }
+  for (const id of opened) projectDevice(id);
+  storeOverview();
 }
-
-/** Reading a node loads its Agent endpoints once and their first session page. */
-const deviceFlights = new Map<string, Promise<void>>();
-function loadDevice(node: AgentNode, force = false, background = false): Promise<void> {
-  // A forced refresh supersedes an in-flight read instead of joining it, so the rows it
-  // returns are always the ones produced after the caller cleared the list.
-  const running = force ? undefined : deviceFlights.get(node.id);
-  if (running) return running;
-  const result = deviceResults.get(node.id);
-  if (!force && !deviceErrors.has(node.id) && (result === 'ready' || result === 'no-agents')) return Promise.resolve();
-  if (node.online === false) return Promise.resolve();
-  const flight = readDevice(node, background).finally(() => { if (deviceFlights.get(node.id) === flight) deviceFlights.delete(node.id); });
-  deviceFlights.set(node.id, flight);
-  return flight;
-}
-async function readDevice(node: AgentNode, background: boolean): Promise<void> {
-  deviceRequests.get(node.id)?.abort();
+async function syncDirectory() {
+  if (!props.active || nodeRequest) return;
+  clearTimeout(wake); wake = undefined;
   const request = new AbortController();
-  deviceRequests.set(node.id, request);
-  if (!background) { deviceResults.delete(node.id); deviceLoading.add(node.id); deviceErrors.delete(node.id); }
+  nodeRequest = request;
+  nodeLoading.value = !entries.size;
   try {
-    const client = clientFor(node);
-    if (node.kind === 'local') activitySource(node);
-    const overview = await sessionOverview(rawFetch, node, request.signal);
-    if (request.signal.aborted || !props.active) return;
-    const pages: Promise<void>[] = [];
-    let savedFirstPage = false;
-    const currentKeys = new Set<string>();
-    const issues: { key: string; provider: string; message: string }[] = [];
-    const agents: PersonaSessionAgent[] = [];
-    const known = background && knownAgents.get(node.id);
-    for await (const item of known || client.agentsStream(props.roleId, request.signal)) {
-      agents.push(item);
-      if (request.signal.aborted || !props.active) return;
-      const key = entryKey(node.id, item.key);
-      currentKeys.add(key);
-      const cached = entries.get(key);
-      const first = overview?.(item);
-      if (!first) {
-        if (first === null) issues.push({ key: item.key, provider: item.label || item.provider, message: '会话读取未完成' });
-        continue;
-      }
-      pages.push(Promise.resolve(first).then(async page => {
-        if (request.signal.aborted) return;
-        if (cached) {
-          const previous = new Map(cached.tasks.map(task => [task.id, task]));
-          for (const task of page.items) task.active ??= previous.get(task.id)?.active;
-          if (background && page.nextOffset != null && cached.tasks.length > page.items.length) {
-            const ids = new Set(page.items.map(row => row.id));
-            page.items.push(...cached.tasks.filter(row => !ids.has(row.id)));
-            page.nextOffset = cached.nextOffset;
-          }
-        }
-        const remembered = selection.value;
-        const restore = remembered?.entry === key && !page.items.some(task => task.id === remembered.taskId);
-        if (!page.items.length && !restore) { entries.delete(key); return; }
-        entries.set(key, { key, node, agent: item, tasks: page.items, nextOffset: page.nextOffset, loading: false, error: '', readAt: Date.now(), live: true });
-        // A slow adapter must not prevent the next visit from showing the first page.
-        if (node.kind === 'local' && page.items.length && !savedFirstPage) {
-          savedFirstPage = true;
-          storeOverview();
-        }
-        if (isNativeCodex(item)) activitySource(node);
-        // Looking up an older selection must not hold back the new first page.
-        if (restore && remembered) {
-          const entry = entries.get(key)!;
-          const signal = AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]);
-          const task = await client.session(item, remembered.taskId, signal).catch(() => undefined);
-          if (request.signal.aborted || entries.get(key) !== entry) return;
-          if (task && selection.value === remembered && !entry.tasks.some(row => row.id === task.id)) entry.tasks.push(task);
-          if (!entry.tasks.length) entries.delete(key);
-        }
-      }, error => {
-        if (request.signal.aborted) return;
-        const message = userFacingError(error);
-        issues.push({ key: item.key, provider: item.label || item.provider, message });
-        if (!cached || previewAccessDenied((error as { status?: number })?.status)) { entries.delete(key); return; }
-        entries.set(key, { ...cached, node, agent: item, live: false, loading: false, error: message });
-      }));
-    }
-    await Promise.all(pages);
-    if (!request.signal.aborted) knownAgents.set(node.id, agents);
-    if (!request.signal.aborted) {
-      for (const [key, entry] of entries) if (entry.node.id === node.id && !currentKeys.has(key)) entries.delete(key);
-      deviceErrors.delete(node.id);
-      deviceResults.set(node.id, issues.length ? 'partial' : currentKeys.size ? 'ready' : 'no-agents');
-      storeOverview();
-    }
+    const snapshot = await readSessionDirectory(rawFetch, request.signal);
+    if (request.signal.aborted) return;
+    nodeError.value = '';
+    applyDirectory(snapshot);
   } catch (error) {
-    if (!request.signal.aborted) {
-      if (previewAccessDenied((error as { status?: number })?.status)) {
-        for (const [key, entry] of entries) if (entry.node.id === node.id) entries.delete(key);
-        if (node.kind === 'local') writeAgentSessionOverview(personaSource, loadedRole, undefined);
-      }
-      deviceErrors.set(node.id, error instanceof DOMException && error.name === 'TimeoutError'
-        ? t('会话更新超时，请刷新重试。') : userFacingError(error));
+    if (request.signal.aborted) return;
+    const status = (error as { status?: number })?.status;
+    if (previewAccessDenied(status)) {
+      directory = undefined;
+      entries.clear(); nodes.value = [localNode]; deviceResults.clear(); selection.value = undefined;
+      writeAgentSessionOverview(personaSource, loadedRole, undefined);
+      if (status !== 404) writeAgentSessionSelection(personaSource, loadedRole, null);
     }
+    if (status !== 401 && status !== 403) {
+      // A missed invalidation must recover even if the next snapshot stays unchanged.
+      wake = setTimeout(() => { wake = undefined; void syncDirectory(); }, 5000);
+    }
+    if (!entries.size) nodeError.value = error instanceof DOMException && error.name === 'TimeoutError'
+      ? t('会话更新超时，请刷新重试。') : userFacingError(error);
   } finally {
-    if (deviceRequests.get(node.id) === request) {
-      deviceRequests.delete(node.id);
-      deviceLoading.delete(node.id);
+    if (nodeRequest === request) {
+      nodeRequest = undefined;
+      nodeLoading.value = false;
+      if (dirty) { dirty = false; directoryChanged(); }
     }
   }
 }
 function expandDevice(id: string) {
-  const node = nodes.value.find(item => item.id === id);
-  if (node) void loadDevice(node);
+  opened.add(id);
+  projectDevice(id);
 }
-watch(() => localSessionManifests.value.map(item => {
-  const services = item.capabilities.agentServices;
-  return services?.listSessions ? `${item.type}:${Object.keys(services).sort().join(',')}` : '';
-}).filter(Boolean).sort().join('|'), () => {
-  if (props.active) void loadDevice(nodes.value.find(node => node.kind === 'local') ?? localNode, true);
+watch(localSessionManifests, () => {
+  if (props.active && directory) projectDevice('local');
 });
 
 async function loadMore(entry: SessionEntry) {
-  if (entry.loading || entry.nextOffset === null) return;
+  if (!entry.sourceId || entry.loading || entry.nextOffset === null) return;
   entry.loading = true; entry.error = '';
   const key = entry.key, offset = entry.nextOffset;
   const request = new AbortController();
   moreRequests.set(key, request);
   try {
-    const page = await readTaskPage(entry.node, entry.agent, offset, request.signal);
+    const page = await moreDirectoryTasks(rawFetch, entry.node, entry.agent.provider, entry.sourceId, offset, request.signal);
     // A refresh, a role change or a newer page read replaces the entry; late rows must not land there.
     if (request.signal.aborted || entries.get(key) !== entry) return;
     entry.tasks = [...new Map([...entry.tasks, ...page.items].map(task => [task.id, task])).values()];
+    entry.paged = true;
     entry.nextOffset = page.nextOffset;
   } catch (error) { if (!request.signal.aborted) entry.error = userFacingError(error); }
   finally {
@@ -487,22 +348,6 @@ async function loadMore(entry: SessionEntry) {
     entry.loading = false;
   }
 }
-async function refreshAll() {
-  const previouslyRead = new Set([...deviceResults.keys(), ...deviceRequests.keys(), ...deviceErrors.keys()]);
-  // Cancel every in-flight node read first: a superseded flight must not write rows after
-  // the lists below are cleared.
-  for (const request of deviceRequests.values()) request.abort();
-  deviceRequests.clear();
-  deviceFlights.clear();
-  deviceLoading.clear();
-  for (const request of moreRequests.values()) request.abort();
-  moreRequests.clear();
-  deviceResults.clear(); deviceErrors.clear();
-  const selectedNode = selection.value?.entry.split(SEPARATOR, 1)[0];
-  await Promise.all(nodes.value.filter(node => node.kind === 'local' || node.id === selectedNode || previouslyRead.has(node.id))
-    .map(node => loadDevice(node, true)));
-}
-
 async function loadMembers(more = false) {
   const owner = agent.value, sessionId = selection.value?.taskId;
   if (!owner || !sessionId || !membersAvailable.value || !selectedEntry.value?.live) return;
@@ -584,37 +429,23 @@ async function loadHistory(more = false) {
 }
 
 watch(() => [props.roleId, props.active], () => {
-  if (!props.active) { nodeRequest?.abort(); historyRequest?.abort(); memberRequest?.abort();
-    for (const request of deviceRequests.values()) request.abort();
-    closeDirectory();
-    deviceRequests.clear(); deviceFlights.clear(); deviceLoading.clear(); return;
-  }
-  activitySource(localNode);
+  closeDirectory();
+  historyRequest?.abort(); memberRequest?.abort();
+  if (!props.active) return;
   if (loadedRole !== props.roleId) {
-    for (const request of deviceRequests.values()) request.abort();
-    knownAgents.clear();
-    deviceRequests.clear(); deviceFlights.clear();
-    deviceLoading.clear();
-    entries.clear(); deviceResults.clear(); deviceErrors.clear();
+    directory = undefined;
+    opened.clear(); opened.add('local');
+    entries.clear(); deviceResults.clear(); nodeError.value = '';
     selection.value = undefined; events.value = []; members.value = [];
     loadedRole = props.roleId;
-    directoryReady = false;
     nodes.value = [localNode];
     restoreOverview(loadedRole);
-    // Local providers come from the Manager's plugin catalog. Peer discovery can take
-    // a full network timeout and supplies no local Agent bindings.
-    void loadDevice(localNode);
-    void loadNodes();
-  } else if (!directoryReady || nodeError.value || deviceErrors.size) {
-    void loadDevice(localNode);
-    void loadNodes();
-  } else if ([...entries.values()].some(entry => entry.error) || !entries.size) {
-    // Reconnect and reread the directory after the tab was hidden.
-    void prefetchDevices(nodes.value);
-    if (currentSessionId.value && !events.value.length) void loadHistory();
-  } else if (currentSessionId.value && !events.value.length) {
-    void loadHistory();
-  }
+    if (selection.value) opened.add(selection.value.entry.split(SEPARATOR, 1)[0]);
+  } else if (currentSessionId.value && !events.value.length) void loadHistory();
+  subscription = managerEventSource('/api/events');
+  subscription.addEventListener('agent_thread_directory_changed', directoryChanged);
+  subscription.addEventListener('ready', directoryChanged);
+  void syncDirectory();
 }, { immediate: true });
 watch([() => selection.value?.entry, () => selection.value?.taskId, () => selectedEntry.value?.live], () => {
   memberRequest?.abort();
@@ -629,27 +460,23 @@ watch([() => selection.value?.entry, currentSessionId, () => selectedEntry.value
   if (currentSessionId.value && selectedEntry.value?.live) void loadHistory();
 });
 onBeforeUnmount(() => {
-  nodeRequest?.abort(); historyRequest?.abort(); memberRequest?.abort();
-  for (const request of deviceRequests.values()) request.abort();
   closeDirectory();
-  for (const request of moreRequests.values()) request.abort();
-  deviceRequests.clear(); moreRequests.clear(); deviceFlights.clear();
+  historyRequest?.abort(); memberRequest?.abort();
 });
 </script>
 
 <template>
   <section class="agent-session-history">
-    <HistoryConversationLayout :items="visibleItems" :devices="devices" :device-loading="deviceLoading" :device-status="deviceStatus"
+    <HistoryConversationLayout :items="visibleItems" :devices="devices" :device-status="deviceStatus"
       :compact="true" :project-preview-limit="5" reveal-selected :selected="selection ? selection.entry + '\u0000' + selection.taskId : ''"
       v-model:search="query" :loading="loadingTasks" :detail-open="Boolean(selected)" :has-details="membersAvailable&&Boolean(selected)"
       details-title="子 Agent" v-model:info-open="membersOpen" @details-visible="membersVisible=$event" @select="chooseRoot" @back="back" @expand-device="expandDevice">
       <template #list-actions>
-        <v-btn icon="mdi-refresh" variant="text" size="small" :loading="nodeLoading" :aria-label="t('刷新节点')" :title="t('刷新节点')" @click="nodeLoading || (loadNodes(), refreshAll())" />
+        <v-btn icon="mdi-refresh" variant="text" size="small" :loading="nodeLoading" :aria-label="t('刷新节点')" :title="t('刷新节点')" @click="syncDirectory()" />
       </template>
       <template #list-notice>
-        <div v-if="nodeError || deviceErrors.size" class="session-notices">
-          <v-alert v-if="nodeError" type="warning" variant="tonal" density="compact" class="mx-2 mb-1">{{ nodeError }}</v-alert>
-          <v-alert v-for="[deviceId, message] in deviceErrors" :key="deviceId" type="error" variant="tonal" density="compact" class="mx-2 mb-1">{{ message }}</v-alert>
+        <div v-if="nodeError" class="session-notices">
+          <v-alert type="warning" variant="tonal" density="compact" class="mx-2 mb-1">{{ nodeError }}</v-alert>
         </div>
       </template>
       <template #list-footer>

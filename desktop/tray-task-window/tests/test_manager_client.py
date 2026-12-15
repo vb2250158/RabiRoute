@@ -33,8 +33,12 @@ class _RecordingManagerClient(ManagerClient):
             }
         if path.endswith("/plans"):
             return {"code": 0, "data": [{"id": "plan-1"}]}
-        if path == "/api/agent/providers/codex/activity":
-            return {"code": 0, "data": {"activeCount": 5}}
+        if path == "/api/agent/thread-directory?scope=local&provider=codex&state=running&limit=200":
+            return {"code": 0, "data": {
+                "sources": [{"sourceId": "self", "host": True, "state": "ready", "activityComplete": True},
+                            {"sourceId": "lan", "host": False, "state": "ready"}],
+                "threads": [{"sourceId": "self"}] * 5 + [{"sourceId": "lan"}],
+            }}
         if path.endswith("/memory"):
             return {"code": 0, "data": {"recent": [], "consolidated": []}}
         if path == "/api/speech/selection-reader/settings":
@@ -133,16 +137,23 @@ class ManagerSnapshotTest(unittest.TestCase):
 
         snapshot = client.snapshot()
 
-        self.assertEqual(client.paths, ["/meta", "/api/agent/providers/codex/activity", "/gateways?summary=1"])
+        self.assertEqual(client.paths, ["/meta", "/api/agent/thread-directory?scope=local&provider=codex&state=running&limit=200", "/gateways?summary=1"])
         self.assertEqual(snapshot.gateways, [{"id": "route-1"}])
         self.assertEqual(snapshot.active_session_count, 5)
+
+    def test_incomplete_directory_does_not_report_zero(self) -> None:
+        client = _RecordingManagerClient()
+        for state, complete, offset in [("stale", True, None), ("ready", False, None), ("ready", True, 200)]:
+            client._get_json = lambda _: {"data": {"sources": [dict(host=True, state=state, activityComplete=complete, sourceId="self")],
+                                                   "threads": [], "nextOffset": offset}}  # type: ignore[method-assign]
+            self.assertIsNone(client._active_codex_session_count())
 
     def test_activity_failure_keeps_manager_connected(self) -> None:
         client = _RecordingManagerClient()
         original = client._get_json
 
         def get_json(path: str) -> dict:
-            if path == "/api/agent/providers/codex/activity":
+            if path == "/api/agent/thread-directory?scope=local&provider=codex&state=running&limit=200":
                 raise HTTPError(path, 503, "unavailable", None, None)
             return original(path)
 

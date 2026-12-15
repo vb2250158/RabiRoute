@@ -212,13 +212,21 @@ class ManagerClient:
             )
 
     def _active_codex_session_count(self) -> int | None:
+        # Use the same authorized snapshot as Agent activity. Local scope also includes LAN nodes.
         try:
-            payload = self._get_json("/api/agent/providers/codex/activity")
+            payload = self._get_json("/api/agent/thread-directory?scope=local&provider=codex&state=running&limit=200")
         except (OSError, URLError, TimeoutError, json.JSONDecodeError):
             return None
         data = payload.get("data")
-        count = data.get("activeCount") if isinstance(data, dict) else None
-        return count if type(count) is int and count >= 0 else None
+        if not isinstance(data, dict) or not isinstance(data.get("sources"), list) or not isinstance(data.get("threads"), list):
+            return None
+        hosts = [row for row in data["sources"] if isinstance(row, dict) and row.get("host") is True]
+        if len(hosts) != 1 or hosts[0].get("state") != "ready" or not hosts[0].get("activityComplete"):
+            return None
+        source_id = hosts[0].get("sourceId")
+        if not source_id or data.get("nextOffset") is not None:
+            return None
+        return sum(1 for row in data["threads"] if isinstance(row, dict) and row.get("sourceId") == source_id)
 
     def manual_trigger(
         self,

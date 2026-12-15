@@ -38,33 +38,82 @@ export const historyCapableProviders = ['codex', 'dsh', 'grokBot', 'workbuddy', 
 /** One page covers a node's first screen; older sessions stay available through continuation. */
 export const SESSION_PAGE_SIZE = 30;
 type OverviewSource = {
-  host?: boolean; deviceId?: string; instanceId: string; agentId: string; provider: string;
-  state: string; threadCount?: number; observedAt?: number | null; items?: (PersonaAgentTask & { state?: string })[]; hasMore?: boolean;
+  sourceId: string; host?: boolean; deviceId?: string; instanceId: string; agentId: string; provider: string;
+  computer: string; label: string; state: string; observedAt?: number | null;
+  items?: DirectoryTask[]; hasMore?: boolean; complete?: boolean;
 };
+type DirectoryTask = PersonaAgentTask & { state?: string; rootSession?: boolean; sourceId?: string };
+const directoryPath = '/api/agent/thread-directory';
+export function displayTask(row: DirectoryTask): PersonaAgentTask {
+  return { ...row, active: row.state ? row.state === 'running' : undefined };
+}
+async function directoryData(request: typeof fetch, params: URLSearchParams, signal: AbortSignal) {
+  const response = await request(directoryPath + '?' + params, {
+    signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)])
+  });
+  if (!response.ok) throw Object.assign(new Error(response.status === 401 || response.status === 403
+    ? 'Agent 会话目录访问受限。' : 'Agent 会话目录暂时不可用。'), { status: response.status });
+  const body = await response.json();
+  if (body.code !== 0 || !Array.isArray(body.data?.sources)) throw new Error('Agent 会话目录暂时不可用。');
+  return body.data as { ready: boolean; peerReady: boolean; sources: OverviewSource[]; threads?: DirectoryTask[]; nextOffset?: number | null };
+}
 
-/** Use the same authorized snapshot as list_threads. A provider name alone is not an owner. */
+/** Same snapshot as list_threads. Expanding a node only projects rows already returned. */
+export async function readSessionDirectory(request: typeof fetch, signal: AbortSignal) {
+  const data = await directoryData(request, new URLSearchParams({ view: 'overview', limit: String(SESSION_PAGE_SIZE) }), signal);
+  const groups = new Map<string, { node: AgentNode; sources: OverviewSource[] }>();
+  for (const source of data.sources) {
+    const peer = source.deviceId;
+    const host = source.host === true || !source.agentId;
+    const id = host ? peer ? 'peer:' + peer : 'local'
+      : peer ? 'peer-node:' + JSON.stringify([peer, source.instanceId]) : 'node:' + source.instanceId;
+    let group = groups.get(id);
+    if (!group) {
+      group = { node: { id, name: source.computer || source.instanceId,
+        kind: host ? peer ? 'peer' : 'local' : 'instance', instanceId: source.instanceId,
+        deviceId: peer, online: false, status: 'offline' }, sources: [] };
+      groups.set(id, group);
+    }
+    if (source.state !== 'offline') {
+      group.node.online = true;
+      group.node.status = 'online';
+    }
+    if (source.provider && source.agentId) group.sources.push(source);
+  }
+  return { groups, ready: data.ready, peerReady: data.peerReady };
+}
+export type SessionDirectory = Awaited<ReturnType<typeof readSessionDirectory>>;
+
+export function directoryAgent(node: AgentNode, source: OverviewSource, manifests: readonly AgentAdapterManifest[]): PersonaSessionAgent | undefined {
+  const { provider, agentId, instanceId } = source;
+  const bound = node.kind === 'instance';
+  if (bound && !bindableInstanceAgent(agentId)) return;
+  if (!bound && agentId !== 'local:' + provider && !(provider === 'dsh' && agentId.startsWith('local:dsh:'))) return;
+  const key = bound ? 'instance:' + node.id + ':' + agentId : node.id + ':' + provider;
+  const manifest = node.kind === 'local' ? manifests.find(item => item.type === provider) : undefined;
+  return { key, id: bound ? key : node.kind + ':' + key, provider, routes: [], nodeId: node.id,
+    nodeKind: node.kind, nodeName: node.name, label: source.label, ...sessionProviderDetails(manifest),
+    ...(bound ? { binding: { instanceId, agentId, ...(node.deviceId ? { ownerDeviceId: node.deviceId } : {}) } } : {}) };
+}
+
+/** Ranked pages and provider-ordered previews have different offsets. Deduplicate by ID at the caller. */
+export async function moreDirectoryTasks(request: typeof fetch, node: AgentNode, provider: string, sourceId: string,
+  offset: number, signal: AbortSignal) {
+  const params = new URLSearchParams({ provider, deviceId: node.deviceId || node.instanceId!, limit: '200', offset: String(offset) });
+  if (!node.deviceId) params.set('scope', 'local');
+  const data = await directoryData(request, params, signal);
+  if (!Array.isArray(data.threads)) throw new Error('Agent 会话目录暂时不可用。');
+  const roots = node.kind !== 'instance' && provider === 'codex';
+  const items = data.threads.filter(row => row.sourceId === sourceId && (!roots || row.rootSession)).map(displayTask);
+  return { items, nextOffset: data.nextOffset ?? null };
+}
+
+/** Single-owner lookup for the endpoint picker, also backed by the directory. */
 export async function sessionOverview(request: typeof fetch, node: AgentNode, signal: AbortSignal) {
   const params = new URLSearchParams({ view: 'overview', limit: String(SESSION_PAGE_SIZE) });
   if (node.deviceId) params.set('deviceId', node.deviceId);
   else params.set('scope', 'local');
-  let sources: OverviewSource[] = [];
-  let scanned = false;
-  try {
-    const response = await request('/api/agent/thread-directory?' + params, {
-      signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)])
-    });
-    if (response.status === 401 || response.status === 403) {
-      throw Object.assign(new Error('Agent 会话目录访问受限。'), { status: response.status });
-    }
-    if (!response.ok) throw Object.assign(new Error('Agent 会话目录暂时不可用。'), { status: response.status });
-    const body = await response.json();
-    if (body.code !== 0 || !Array.isArray(body.data?.sources)) throw new Error('Agent 会话目录暂时不可用。');
-    sources = body.data.sources;
-    scanned = body.data.ready === true;
-  } catch (error) {
-    signal.throwIfAborted();
-    throw error;
-  }
+  const { sources, ready: scanned } = await directoryData(request, params, signal);
   return (agent: PersonaSessionAgent) => {
     if (agent.dshBaseUrl) return;
     const matches = sources.filter(source => source?.deviceId === node.deviceId && source?.provider === agent.provider &&
