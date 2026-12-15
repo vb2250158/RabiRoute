@@ -87,6 +87,11 @@ class MobileUxInstrumentation : Instrumentation() {
             val main = activity as MainActivity
             runOnMainSync {
                 check(texts(main).any { it.text.toString() == "连接与电脑" })
+                val guidance = MainActivity::class.java.getDeclaredField("status").apply { isAccessible = true }.get(main) as TextView
+                check(!guidance.isShown)
+                clickAction(main,"连接与电脑")
+                check(guidance.isShown)
+                clickAction(main,"连接与电脑")
                 clickAction(main,"语音与消息")
                 check(texts(main).any { it.isShown && it.text.toString() == "自动播放语音回复" })
                 check(texts(main).any { it.isShown && it.text.toString() == "主动联系偏好" })

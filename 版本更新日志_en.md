@@ -137,6 +137,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- RabiLink Android 0.3.136-dev (139) no longer pins one computer’s connection status at the top of Settings. Expand Connections and computers to see sign-in status and connection guidance.
+
 - The Windows tray fixes unreadable text in the desktop pet's right-click menu and the pinned image window menu. When Windows uses a dark color scheme while Rabi uses the light theme, a native menu drew white labels over the already-light application palette. Every owned menu now follows the same theme as the tray and the task panel, so light, dark and custom themes all paint labels and surfaces from one palette.
 
 - Thread control plugin `io.rabiroute.manager.agent-thread-control` 0.1.20 refreshes local Codex independently. A slow session index no longer hides confirmed running tasks, and an activity timeout keeps the session list available.

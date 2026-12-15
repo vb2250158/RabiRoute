@@ -45,14 +45,12 @@ class MainActivity : Activity() {
     private val managerTransport = lazy { com.rabi.link.transport.RabiManagerHttpTransport(applicationContext) }
     private val sdk by lazy { RabiRouteSdk(managerTransport = managerTransport.value) }
     private val discoverySdk = RabiRouteSdk(timeoutMs = 160, discoveryTimeout = { key, fallback -> com.rabi.link.transport.ScopedManagerTimeouts.active(this).get(key,fallback) })
-    private val pcs = mutableListOf<RabiLinkPc>()
     private val discoveredManagers = mutableListOf<RabiInstance>()
     private lateinit var relayUrl: EditText
     private lateinit var relayToken: EditText
     private lateinit var relayUrlHelp: TextView
     private lateinit var relayTokenHelp: TextView
     private lateinit var status: TextView
-    private var statusIcon: ImageView? = null
     private lateinit var connectButton: Button
     private lateinit var discoveredPcAction: Button
     private lateinit var runtimeStatus: TextView
@@ -92,7 +90,6 @@ class MainActivity : Activity() {
     private data class WorkspaceAvatarKey(val routeId: String, val workerId: String, val version: String)
     private class WorkspaceAvatar(val requestedAt: Long) { var uri: String? = null }
 
-    private var selectedPc: RabiLinkPc? = null
     private var busy = false
     private var showingSettings = false
     private var screen = Screen.LOGIN
@@ -2120,19 +2117,6 @@ class MainActivity : Activity() {
             setPadding(dp(16), dp(16), dp(16), dp(28))
             setBackgroundColor(RabiMobileUi.background)
         }
-        status = TextView(this).apply {
-            textSize = 13f; setTextColor(RabiMobileUi.muted)
-            setLineSpacing(dp(3).toFloat(), 1f)
-        }
-        val connection = row().apply {
-            minimumHeight = dp(80); setPadding(dp(18), dp(16), dp(18), dp(16))
-            background = panel(RabiMobileUi.surface, android.graphics.Color.TRANSPARENT, 20)
-            statusIcon = RabiMobileUi.icon(this@MainActivity, R.drawable.ic_ui_connection, RabiMobileUi.secondary)
-            addView(statusIcon, LinearLayout.LayoutParams(dp(28), dp(28)).apply { marginEnd = dp(14) })
-            addView(status, LinearLayout.LayoutParams(0, -2, 1f))
-        }
-        content.addView(connection, full(0, 0, 0, 20))
-        showGuidance(RabiSetupGuidance("正在检查连接…", "", ""))
         val entries = listOf(
             RabiMobileUi.actionRow(this, R.drawable.ic_ui_palette, "皮肤与外观", grouped = true) { RabiAppearanceActivity.open(this) },
             RabiMobileUi.actionRow(this, R.drawable.ic_ui_devices, "设备", grouped = true) { openRecordingPage("devices") },
@@ -2268,6 +2252,8 @@ class MainActivity : Activity() {
     }
 
     private fun serverCard(): View = card().apply {
+        status = note("正在检查连接…")
+        addView(status, full(0, 0, 0, 8))
         addView(secondary(currentComputerLabel()) { chooseComputer() },full(0,0,0,8))
         relayUrl = input("例如：http://192.168.1.10:8794/rabilink")
         relayToken = input("从 Rabi PC 复制的移动端登录码").apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }
@@ -2491,7 +2477,7 @@ class MainActivity : Activity() {
             showGuidance(RabiSetupGuidance(
                 "已找到上次的连接",
                 "App 正在自动验证登录状态和在线 Rabi PC。",
-                "验证通过后，只有一个在线 PC 时会自动选择。",
+                "",
             ))
             connectRelay()
         } else {
@@ -2625,8 +2611,7 @@ class MainActivity : Activity() {
             RabiConversationService.start(this) // Message transport only.
             setUrlHelp("服务器地址验证通过，已保存到本机。", RabiGuidanceTone.SUCCESS)
             setTokenHelp("登录码验证通过，已安全保存到本机。", RabiGuidanceTone.SUCCESS)
-            pcs.clear(); pcs.addAll(state.workers); selectedPc = state.selectedWorker
-            if (pcs.isEmpty()) {
+            if (state.workers.isEmpty()) {
                 showGuidance(RabiSetupGuidance(
                     "RabiLink 已登录，但没有在线 PC",
                     "服务器接受了登录码，当前却没有 Rabi PC worker 在线。",
@@ -2634,13 +2619,7 @@ class MainActivity : Activity() {
                     RabiGuidanceTone.WARNING,
                 ))
             } else {
-                val pc = selectedPc
-                showGuidance(RabiSetupGuidance(
-                    "连接完成",
-                    "已登录 RabiLink，${pc?.name ?: "Rabi PC"} ${if (pc?.online == true) "在线" else "当前离线"}。",
-                    "点“选择电脑”切换目标，或点“打开消息”开始聊天。",
-                    RabiGuidanceTone.SUCCESS,
-                ))
+                showGuidance(RabiSetupGuidance("已登录 RabiLink", "", "", RabiGuidanceTone.SUCCESS))
             }
         }, complete = { setBusy(false) }, error = { error ->
             if (token == active.token && error is RabiHttpException && error.statusCode == 401) {
@@ -2656,37 +2635,16 @@ class MainActivity : Activity() {
         startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("$url/manage")))
     }
 
-    private fun refreshStatus(message: String) {
-        if (!::status.isInitialized || busy) return
-        val saved = RabiLinkRelaySettings.load(this)
-        if (saved.configured && selectedPc != null) {
-            showGuidance(RabiSetupGuidance(
-                "连接已就绪",
-                "RabiLink 已登录，当前使用 ${selectedPc?.name}。",
-                message,
-                RabiGuidanceTone.SUCCESS,
-            ))
-        }
-    }
     private fun showGuidance(value: RabiSetupGuidance) {
         if (!::status.isInitialized) return
-        val pc = selectedPc
-        val displayed = if (screen == Screen.SETTINGS && value.tone == RabiGuidanceTone.SUCCESS && pc != null) {
-            value.copy(title = if (pc.online) "已连接" else "电脑离线", reason = "${pc.name} · ${if (pc.online) "在线" else "离线"}", action = "")
-        } else value
-        val text = android.text.SpannableString(displayed.displayText()).apply {
-            setSpan(android.text.style.StyleSpan(Typeface.BOLD), 0, displayed.title.length, 0)
-            setSpan(android.text.style.AbsoluteSizeSpan(16, true), 0, displayed.title.length, 0)
-            setSpan(android.text.style.ForegroundColorSpan(RabiMobileUi.text), 0, displayed.title.length, 0)
+        val titleColor = when (value.tone) {
+            RabiGuidanceTone.ERROR -> RabiMobileUi.error
+            RabiGuidanceTone.WARNING -> RabiMobileUi.warning
+            else -> RabiMobileUi.text
         }
-        status.text = text
-        statusIcon?.apply {
-            setImageResource(if (value.tone == RabiGuidanceTone.SUCCESS && pc?.online == true) R.drawable.ic_ui_check_circle else R.drawable.ic_ui_connection)
-            imageTintList = android.content.res.ColorStateList.valueOf(when (value.tone) {
-                RabiGuidanceTone.ERROR -> RabiMobileUi.error
-                RabiGuidanceTone.WARNING -> RabiMobileUi.warning
-                else -> RabiMobileUi.secondary
-            })
+        status.text = android.text.SpannableString(value.displayText()).apply {
+            setSpan(android.text.style.StyleSpan(Typeface.BOLD), 0, value.title.length, 0)
+            setSpan(android.text.style.ForegroundColorSpan(titleColor), 0, value.title.length, 0)
         }
     }
 
