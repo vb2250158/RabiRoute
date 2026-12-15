@@ -108,6 +108,19 @@ def builtin_widgets(manager, events, activate) -> dict[str, WidgetFactory]:
     }
 
 
+# Session widgets are explicitly launched and disposed by their session owner.
+# Do not start them when restoring the user's always-on tray preferences.
+def create_session_widget(key, factory, directory, config):
+    if key != "remote-control":
+        raise KeyError(key)
+    from .widget_style import DesktopSurface
+    if not issubclass(factory, DesktopSurface):
+        raise TypeError("Expected a desktop surface")
+    view = factory(config)
+    view.configure_position(directory, key)
+    return view
+
+
 class DesktopWidgets:
     def __init__(self, directory: Path, manager, events, factories=None, *, activate=None):
         self.directory = directory

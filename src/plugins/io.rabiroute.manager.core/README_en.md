@@ -13,6 +13,8 @@ Online devices sort by name and offline devices by most recent activity. Heartbe
 
 0.1.8 provides display discovery, display and region captures, source-bound images, input batches and operation feedback. Registered image responses ship with generic media support in Host 0.15.0. WebGUI reads actual images and activity phases through the same contract.
 
+The same-machine WebGUI can probe or launch the Windows session widget via the local Manager. The optional [viewer installer](../../../desktop/tray-task-window/remote-control/install.ps1) installs the widget and its shared tray styles for this Windows account. The browser integration takes precedence when present.
+
 All computers share [remote control settings](../../../docs/user-guide/computer-control_en.md) in the current browser. The optional local renderer exposes synchronous `isAvailable()` and `open({ ownerDeviceId, instanceId, fps, maxWidth, exitShortcut })` methods on `window.rabiRemoteDesktop`. It uses its own authorized local connection. Return true for an accepted launch and false only when no launch started. Check the desktop window if the result is unknown to avoid opening two sessions. Neither a remote executor nor a local tray app indicates renderer availability.
 
 The remote desktop status strip shows the transport protocol, active video route, actual and target frame rates, receive bitrate, round-trip time, frame processing time, packet loss, and resolution. Browser frame processing time runs from receipt of the first packet of a frame to completion of its decode. Encoder paths with duplicate-frame suppression usually send about two frames per second on a still desktop and send changed frames immediately. Screenshot mode reuses the preceding image when consecutive captures match.

@@ -49,7 +49,13 @@ Press Ctrl+Alt+Enter to disconnect immediately. To change it, select **Disconnec
 
 Before connecting, choose **Remote control settings** next to **Device list**. Rendering mode, target frame rate, maximum width and exit shortcut apply to every computer you connect to from this browser. **Auto** (default) uses the local desktop renderer when available and opens in the browser otherwise. **Desktop** requires the module. **Browser** always opens in the browser.
 
-Video and screenshot refresh share the same target (60 FPS by default). Width follows the device by default. Changes to picture quality and the exit shortcut in the remote toolbar also update these preferences. Recording still uses the target computer’s recording settings. An Agent can set `fps` for a single recording.
+On the controlling Windows PC, use Python 3.13 and run the [installer](../../desktop/tray-task-window/remote-control/install.ps1) from the source tree. Select Remote control in the local Manager web page. The window shows the Rabi startup animation while connecting. Move to the top margin to reveal the toolbar and hover over icons for details.
+
+- Window and full-size window modes allow control without trapping the pointer. Click the picture to focus input.
+- Mini shows a read-only preview, small or full-size. Hover to show its toolbar and drag anywhere on the picture to reposition it. Click a collapsed bubble to restore the window.
+- Exclusive full screen hides controls and confines the pointer. Entering shows your exit shortcut, Ctrl+Alt+Enter by default. Press Escape twice to see the hint again. Use the shortcut to disconnect. Switching to another application releases the pointer.
+
+The default is 60 FPS. The desktop widget can request 90, 120, 144, 165 or 240 FPS from compatible nodes (rabi-agent 0.4.57 or later). Browsers and older nodes are limited to 60 FPS. Capture, encoding, network, decoding and display refresh can limit performance. The widget labels screenshot fallback and limits it to 15 FPS. Width follows the device by default. Changes to picture quality and the exit shortcut in the remote toolbar also update these preferences. Recording still uses the target computer’s recording settings. An Agent can set `fps` for a single recording.
 
 Windows nodes return a screenshot first, then try to stream H.264 video. The video toolbar shows presented and target frame rates, the media connection, and its network round-trip time (RTT). Capture, encoding and browser playout add to the time before an action appears on screen. A direct connection to the device’s registered LAN address is identified as such. A selected relay is shown as a server relay. If video stops, screenshots resume and latency measures the time from requesting a screenshot to receiving its PNG.
 

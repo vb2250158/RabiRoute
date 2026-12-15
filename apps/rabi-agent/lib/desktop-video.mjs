@@ -3,7 +3,7 @@ import { createSocket } from "node:dgram";
 import { defaultRecorderExecutable } from "./screen-recording.mjs";
 
 function desktopBitrate(width, height, fps) {
-  return Math.max(500, Math.min(14000, Math.round(width * height * fps / 18000)));
+  return Math.max(500, Math.min(fps > 60 ? 32000 : 14000, Math.round(width * height * fps / 18000)));
 }
 
 // FFmpeg's localhost RTP muxer writes a whole encoded picture at once. Only complete
@@ -114,7 +114,7 @@ function containsIdr(packet) {
 export function desktopEncoderCommands({ bounds, width, height, fps, singleDisplay, port, format = "rtp" }) {
   const even = n => Math.floor(n / 2) * 2;
   if (![bounds.x, bounds.y, bounds.width, bounds.height, width, height, fps].every(Number.isSafeInteger)
-    || width < 2 || height < 2 || width > bounds.width || height > bounds.height || fps < 1 || fps > 60
+    || width < 2 || height < 2 || width > bounds.width || height > bounds.height || fps < 1 || (fps > 60 && (format !== "rtp" || !nativeRates.includes(fps)))
     || (format !== "rtp" && format !== "mp4")
     || (format === "rtp" && (!Number.isSafeInteger(port) || port < 1 || port > 65535))) {
     throw new Error("Invalid desktop video dimensions, frame rate or transport.");
@@ -236,6 +236,15 @@ export async function startDesktopMp4(geometry, fps, signal) {
   throw new Error("No fragmented MP4 desktop encoder produced a complete media fragment.");
 }
 
+// The JSON field remains compatible with nodes that implement the 60 FPS contract.
+const nativeRates = [90, 120, 144, 165, 240];
+export function desktopOfferFps({ fps, sdp }) {
+  if (fps !== 60) return fps;
+  const rates = [...sdp.matchAll(/^a=x-rabi-desktop-fps:(.*)$/gm)];
+  const value = Number(rates[0]?.[1]);
+  return rates.length === 1 && nativeRates.includes(value) && String(value) === rates[0][1] ? value : fps;
+}
+
 export function validDesktopOffer(offer) {
   if (!offer || !Number.isSafeInteger(offer.fps) || offer.fps < 1 || offer.fps > 60
     || typeof offer.sdp !== "string" || offer.sdp.length > 60000 || !offer.sdp.startsWith("v=0")) return false;
@@ -283,9 +292,10 @@ export async function startDesktopVideo(offer, geometry, signal, onFrameSent, on
     // Windows defaults to a small UDP buffer. An IDR frame can arrive as hundreds of back-to-back datagrams.
     socket.setRecvBufferSize(4 * 1024 * 1024);
     socket.on("error", close);
-    const candidates = desktopEncoderCommands({ ...geometry, fps: offer.fps, port: socket.address().port });
+    const fps = desktopOfferFps(offer);
+    const candidates = desktopEncoderCommands({ ...geometry, fps, port: socket.address().port });
     const { sender } = peer.addTransceiver(track, { direction: "sendonly" });
-    const kbps = desktopBitrate(geometry.width, geometry.height, offer.fps);
+    const kbps = desktopBitrate(geometry.width, geometry.height, fps);
     let next = 0, delivered = false;
     function encode() {
       if (closed || delivered || next >= candidates.length) return close();
@@ -323,6 +333,6 @@ export async function startDesktopVideo(offer, geometry, signal, onFrameSent, on
     signal.throwIfAborted();
     if (!/^a=sendonly\s*$/m.test(peer.localDescription.sdp) || !/^a=rtpmap:\d+ H264\/90000\s*$/im.test(peer.localDescription.sdp))
       throw new Error("The desktop receiver did not negotiate H.264.");
-    return { sdp: peer.localDescription.sdp };
+    return { sdp: peer.localDescription.sdp + (fps > 60 ? "a=x-rabi-desktop-fps:" + fps + "\r\n" : "") };
   } catch (error) { close(); throw error; }
 }

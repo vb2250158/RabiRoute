@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { computed, ref, useId } from "vue";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
-import { defaultSettings, desktopRenderer, frameRates, readRemoteSettings, saveRemoteSettings,
+import { managerAccessToken } from "../../../../../ribiwebgui/src/managerApi";
+import { defaultSettings, viewerAvailable, frameRates, readRemoteSettings, saveRemoteSettings,
   screenWidths, shortcutFromEvent, shortcutLabel } from "./remoteDesktopSettings";
 
 const { t } = useI18n();
 const titleId = useId();
 const visible = ref(false);
-const installed = ref(false);
+const installed = ref<boolean>();
+let check = 0;
 const recording = ref(false);
 const failed = ref(false);
 const draft = ref({ ...defaultSettings });
@@ -21,7 +23,9 @@ const modes = [
 function toggle(open: boolean) {
   if (open) {
     draft.value = readRemoteSettings();
-    installed.value = !!desktopRenderer();
+    const current = ++check;
+    installed.value = undefined;
+    void viewerAvailable(managerAccessToken() ?? "").then(value => { if (current === check) installed.value = value; });
     failed.value = false;
   }
   recording.value = false;
@@ -63,9 +67,13 @@ function save() {
         </v-btn-toggle>
         <p class="text-body-2 text-medium-emphasis mt-2 mb-6" role="status">
           <template v-if="draft.renderer === 'browser'">{{ t('始终在浏览器中打开远程桌面。') }}</template>
+          <template v-else-if="installed === undefined">{{ t('正在检测桌面渲染模块…') }}</template>
           <template v-else-if="installed">{{ t('已检测到桌面渲染模块，将使用桌面渲染。') }}</template>
           <template v-else-if="draft.renderer === 'auto'">{{ t('未检测到桌面渲染模块，将使用浏览器。安装后自动切换。') }}</template>
           <span v-else class="text-warning">{{ t('未检测到桌面渲染模块。请先安装，或选择自动或浏览器渲染。') }}</span>
+        </p>
+        <p v-if="draft.fps > 60" class="text-body-2 text-medium-emphasis mb-3">
+          {{ t('高帧率需要桌面渲染和支持的远端节点。浏览器和旧节点最高 60 FPS，实际显示受屏幕刷新率限制。') }}
         </p>
         <div class="quality-fields">
           <v-autocomplete :model-value="draft.fps" :items="frameRates" :label="t('目标帧率 (FPS)')" density="compact"

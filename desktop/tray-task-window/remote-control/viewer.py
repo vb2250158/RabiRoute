@@ -1,0 +1,715 @@
+"""Windows desktop viewer. A single queued notification owns the newest decoded frame."""
+import asyncio
+import ctypes
+from ctypes import wintypes
+import base64
+import json
+import sys
+import threading
+import time
+
+from pathlib import Path
+
+from PySide6.QtCore import QPointF, Qt, Signal, QSize, QTimer, QEvent, Slot, QRectF, QRect, QPoint, QVariantAnimation, QEasingCurve
+from PySide6.QtGui import QImage, QPainter, QCursor, QPainterPath, QIcon, QRegion, QRadialGradient, QLinearGradient
+from PySide6.QtWidgets import QApplication, QWidget, QAbstractButton
+from rabiroute_tray.desktop_widgets import create_session_widget
+from rabiroute_tray.widget_style import (DesktopSurface, ACTION_SIZE, APPEAR_MS, EXIT_MS, PRESS_MS,
+                                          stroke, tint, widget_text, mix)
+from rabiroute_tray.theme import apply_rabi_application_theme
+from rabiroute_tray.themes import register_custom_theme
+from session import Session, RATES
+from av.video.reformatter import VideoReformatter
+
+
+class Action(QAbstractButton):
+    def __init__(self, owner, label, icon, handler):
+        super().__init__(owner.bar)
+        self.owner = owner
+        self.icon = icon
+        self.setAccessibleName(label)
+        self.setToolTip(label)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.NoFocus)
+        self.setFixedSize(ACTION_SIZE + 4, ACTION_SIZE + 4)
+        self.clicked.connect(handler)
+        self.feedback = QVariantAnimation(self, duration=PRESS_MS, startValue=1., endValue=0.)
+        self.feedback.valueChanged.connect(self.update)
+        self.pressed.connect(self.feedback.start)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        c = self.owner.colors
+        p.translate(self.rect().center() + QPoint(1, 1))
+        active = self.isChecked() or self.underMouse()
+        if active or self.feedback.state() == QVariantAnimation.Running:
+            p.setPen(Qt.NoPen)
+            p.setBrush(tint(c.accent if self.isChecked() else c.text, .12 + .11 * self.feedback.currentValue()))
+            p.drawEllipse(QPoint(), 15, 15)
+        p.setPen(stroke(c.accent if self.isChecked() else c.text, 1.25))
+        p.setBrush(Qt.NoBrush)
+        if self.icon == "pause":
+            if self.isChecked():
+                p.drawPolygon([QPoint(-4, -6), QPoint(5, 0), QPoint(-4, 6)])
+            else:
+                for x in (-3, 3):
+                    p.drawLine(x, -5, x, 5)
+        elif self.icon == "bubble":
+            p.drawEllipse(QPoint(), 6, 6)
+            p.drawEllipse(QPoint(), 1, 1)
+        elif self.icon == "mini":
+            p.drawRoundedRect(QRectF(-7, -5, 14, 10), 1.5, 1.5)
+            p.fillRect(QRectF(0, 0, 5, 3), c.text)
+        elif self.icon == "max":
+            if self.owner.maximized:
+                p.drawRoundedRect(QRectF(-3, -6, 9, 9), 1, 1)
+                p.setBrush(c.surface)
+                p.drawRoundedRect(QRectF(-6, -3, 9, 9), 1, 1)
+            else:
+                p.drawRoundedRect(QRectF(-5.5, -5.5, 11, 11), 1, 1)
+        elif self.icon == "full":
+            for _ in range(4):
+                p.drawLine(-6, -6, -6, -2)
+                p.drawLine(-6, -6, -2, -6)
+                p.rotate(90)
+        else:
+            p.drawLine(-5, -5, 5, 5)
+            p.drawLine(-5, 5, 5, -5)
+        p.end()
+
+KEYS = {8: "Backspace", 9: "Tab", 13: "Enter", 16: "Shift", 17: "Control", 18: "Alt", 27: "Escape",
+        32: "Space", 33: "PageUp", 34: "PageDown", 35: "End", 36: "Home", 37: "ArrowLeft", 38: "ArrowUp",
+        39: "ArrowRight", 40: "ArrowDown", 46: "Delete", 91: "Meta", 92: "Meta", 186: "Semicolon",
+        187: "Equal", 188: "Comma", 189: "Minus", 190: "Period", 191: "Slash", 192: "Backquote",
+        219: "BracketLeft", 220: "Backslash", 221: "BracketRight", 222: "Quote",
+        **{i: "Key" + chr(i) for i in range(65, 91)}, **{i: "Digit" + chr(i) for i in range(48, 58)},
+        **{i: "F" + str(i - 111) for i in range(112, 136)}}
+NAMES = {"Control": "Ctrl", "Meta": "Win", "Backquote": "OEM3", "Minus": "OEM_MINUS", "Equal": "OEM_PLUS",
+         "BracketLeft": "OEM4", "BracketRight": "OEM6", "Backslash": "OEM5", "Semicolon": "OEM1",
+         "Quote": "OEM7", "Comma": "OEM_COMMA", "Period": "OEM_PERIOD", "Slash": "OEM2"}
+BUTTONS = {Qt.LeftButton: "left", Qt.RightButton: "right", Qt.MiddleButton: "middle"}
+
+
+class Surface(QWidget):
+    def __init__(self, owner):
+        super().__init__(owner)
+        self.owner = owner
+        self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setAttribute(Qt.WA_OpaquePaintEvent)
+        self.image = None
+        self.paints = 0
+        self.converter = VideoReformatter()
+
+    def display_frame(self, frame):
+        self.image = frame
+        if self.isVisible():
+            self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.fillRect(self.rect(), Qt.black)
+        if self.image is not None:
+            frame = self.image
+            if isinstance(frame, str):
+                image = QImage.fromData(base64.b64decode(frame))
+            else:
+                # Convert only the latest visible frame. Keep the AV plane alive through drawImage.
+                scale = min(1., self.devicePixelRatioF()*min(self.width()/frame.width, self.height()/frame.height))
+                pixels = self.converter.reformat(frame, width=max(2, round(frame.width*scale)),
+                                                  height=max(2, round(frame.height*scale)),
+                                                  format="bgra", interpolation="FAST_BILINEAR")
+                plane = pixels.planes[0]
+                image = QImage(plane, pixels.width, pixels.height, plane.line_size, QImage.Format_RGB32)
+            box = QRect(QPoint(), image.size().scaled(self.size(), Qt.KeepAspectRatio))
+            box.moveCenter(self.rect().center())
+            p.drawImage(box, image)
+            self.paints += 1
+        p.end()
+
+    def pointer(self, event, kind, **extra):
+        source = self.owner.session.source
+        if not source or self.owner.mode != "window" or self.owner.pause.isChecked():
+            return
+        width, height = source["width"], source["height"]
+        scale = min(self.width() / width, self.height() / height)
+        x = (event.position().x() - self.width() / 2) / scale + width / 2
+        y = (event.position().y() - self.height() / 2) / scale + height / 2
+        if 0 <= x < width and 0 <= y < height:
+            self.owner.send(type=kind, x=int(x), y=int(y), **extra)
+            return True
+
+    def mouseMoveEvent(self, event):
+        self.owner.hover_at(self.mapToParent(event.position()))
+        if self.hasFocus() and not self.owner.bar.isVisible():
+            self.pointer(event, "move")
+
+    def mousePressEvent(self, event):
+        self.setFocus()
+        button = BUTTONS.get(event.button())
+        if button and self.pointer(event, "press", button=button):
+            self.owner.buttons.add(button)
+
+    mouseDoubleClickEvent = mousePressEvent
+
+    def mouseReleaseEvent(self, event):
+        button = BUTTONS.get(event.button())
+        if button in self.owner.buttons:
+            self.owner.buttons.remove(button)
+            self.owner.send(type="release", button=button)
+
+    def wheelEvent(self, event):
+        delta = event.angleDelta()
+        self.pointer(event, "scroll", deltaX=delta.x() / 120, deltaY=delta.y() / 120)
+
+    def focusOutEvent(self, event):
+        self.owner.release()
+        super().focusOutEvent(event)
+
+    def event(self, event):
+        if event.type() in (QEvent.KeyPress, QEvent.KeyRelease):
+            return self.owner.key(event)
+        return super().event(event)
+
+
+class Toolbar(QWidget):
+    """A floating child leaves the video size and its input coordinates unchanged."""
+    def __init__(self, owner):
+        super().__init__(owner)
+        self.owner = owner
+        self.setMouseTracking(True)
+        self.hide()
+
+    def paintEvent(self, event):
+        view = self.owner
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        view.pad(p, QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 15)
+        p.drawPixmap(13, 11, 18, 18, view.brand)
+        right = self.width()-35*len(view.actions)-16
+        label = "只读" if view.mode == "mini" else view.indicator
+        reserve = 46 if view.mode == "mini" else 138
+        if right > reserve+126:
+            widget_text(p, QRect(right-reserve, 0, reserve, 40), label, view.colors.secondary, 12, center=True)
+            right -= reserve
+        name = view.config.get("name") or view.config["instanceId"]
+        widget_text(p, QRect(39, 0, max(0, right-41), 40), name, view.colors.text, 14, True)
+        p.end()
+
+
+class Hint(QWidget):
+    def __init__(self, owner):
+        super().__init__(owner)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.dismiss = QTimer(self, interval=3500, singleShot=True)
+        self.dismiss.timeout.connect(self.hide)
+        self.hide()
+
+    def display(self, text):
+        self.text = text
+        width = min(self.parent().width()-16, max(304, len(text)*14+32))
+        self.setGeometry((self.parent().width()-width)//2, 54 if self.parent().bar.isVisible() else 14, width, 36)
+        self.show()
+        self.raise_()
+        self.update()
+        self.dismiss.start()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        self.parent().pad(p, QRectF(self.rect()).adjusted(.5,.5,-.5,-.5), 18)
+        widget_text(p, self.rect(), self.text, self.parent().colors.text, 13, True, True)
+        p.end()
+
+
+class Viewer(DesktopSurface):
+    theme = Signal(str, object)
+    ready = Signal()
+    rate = Signal(int)
+    notice = Signal(str)
+
+    def __init__(self, config):
+        super().__init__(interactive=True)
+        self.setWindowTitle("RabiRoute · 远程控制 · " + (config.get("name") or config["instanceId"]))
+        self.config = config
+        self.session = Session(config, self)
+        self.loop = None
+        self.closing = self.connected = self.failed = self.exclusive = self.maximized = False
+        self.mode = "window"
+        self.home = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
+        self.brand = QIcon(str(Path(__file__).with_name("rabiroute-icon.ico"))).pixmap(192, 192)
+        shortcut = config["exitShortcut"]
+        self.shortcut = "+".join([key for key in ("Ctrl", "Alt", "Shift", "Meta") if shortcut[key.lower()+"Key"]]
+                                 + [shortcut["code"].removeprefix("Key").removeprefix("Digit")])
+        self.indicator = ""
+        self.lock = threading.Lock()
+        self.latest = None
+        self.keys, self.buttons = set(), set()
+        self.previous, self.submitted, self.negotiated = 0, 0, None
+        self.last = time.monotonic()
+        self.surface = Surface(self)
+        self.surface.hide()
+        self.setMouseTracking(True)
+        self.bar = Toolbar(self)
+        self.hint = Hint(self)
+        self.locked = False
+        self.last_escape = 0.
+        self.exit_hint = f"按 {self.shortcut} 退出完全全屏并断开远控"
+        app = QApplication.instance()
+        app.aboutToQuit.connect(self.unlock)
+        app.applicationStateChanged.connect(self.application_state)
+        self.status = "连接中…"
+        self.pause = Action(self, "暂停键鼠", "pause", self.toggle_pause)
+        self.pause.setCheckable(True)
+        self.fold = Action(self, "收起为气泡", "bubble", lambda: self.set_mode("bubble"))
+        self.preview = Action(self, "Mini 只读预览", "mini", lambda: self.set_mode("window" if self.mode == "mini" else "mini"))
+        self.maximize = Action(self, "窗口全屏", "max", self.maximize_window)
+        self.full = Action(self, f"完全全屏 · 按 {self.shortcut} 退出远控", "full", self.fullscreen)
+        self.disconnect = Action(self, "断开连接", "close", self.close)
+        self.motion = QVariantAnimation(self, startValue=0., endValue=1., duration=APPEAR_MS)
+        self.motion.setEasingCurve(QEasingCurve.OutCubic)
+        self.motion.valueChanged.connect(self.place)
+        self.motion.finished.connect(self.settled)
+        self.pulse = QVariantAnimation(self, startValue=0., endValue=1., duration=2300, loopCount=-1)
+        self.pulse.valueChanged.connect(lambda _: self.update(self.rect().adjusted(self.width()//2-90, self.height()//2-94, -self.width()//2+90, -self.height()//2+94)))
+        self.theme.connect(self.apply_theme)
+        self.ready.connect(self.present, Qt.QueuedConnection)
+        self.rate.connect(self.set_rate)
+        self.notice.connect(self.failure)
+        self.stats = QTimer(self, interval=1000)
+        self.stats.timeout.connect(self.report)
+        self.stats.start()
+        keepalive = QTimer(self, interval=600)
+        keepalive.timeout.connect(self.hold)
+        keepalive.start()
+
+    @Slot(str, object)
+    def apply_theme(self, name, custom):
+        apply_rabi_application_theme(QApplication.instance(), register_custom_theme(custom) or name)
+
+    def open_widget(self):
+        self.setWindowOpacity(0.)
+        self.setGeometry(self.bounds("window"))
+        self.show()
+        self.refresh_buttons()
+        self.pulse.start()
+        self.fade = QVariantAnimation(self, startValue=0., endValue=1., duration=APPEAR_MS)
+        self.fade.valueChanged.connect(self.setWindowOpacity)
+        self.fade.start()
+
+    def bounds(self, mode):
+        screen = self.placement_screen(self.home if self.home in QApplication.screens() else QApplication.primaryScreen())
+        area = screen.availableGeometry()
+        if self.maximized and mode != "bubble":
+            return screen.geometry()
+        if mode == "bubble":
+            size = QSize(54, 54)
+        else:
+            width = min(396 if mode == "mini" else 1280, area.width()-24, round((area.height()-76)*16/9))
+            size = QSize(width, round((width-16)*9/16)+16)
+        if self.placement.saved:
+            return self.placement.saved.geometry(size)
+        rect = QRect(QPoint(), size)
+        rect.moveCenter(area.center())
+        return rect
+
+    def reposition(self):
+        if not self.exclusive:
+            self.setGeometry(self.bounds(self.mode))
+
+    def place(self, phase):
+        if not self.placement.moving and not self.exclusive:
+            rect = self.placement.motion(4).frame(self.destination, self.initial.width(), self.initial.height(), phase)
+            # Keep the same logical anchor even if clamping moved it at a work-area edge.
+            rect.moveTopLeft(self.initial.topLeft() * (1-phase) + self.destination.topLeft() * phase)
+            self.setGeometry(rect.toRect())
+
+    def resizeEvent(self, event):
+        self.layout_surface()
+
+    def layout_surface(self):
+        if self.exclusive:
+            self.surface.setGeometry(self.rect())
+            self.surface.clearMask()
+        else:
+            self.surface.setGeometry(8, 8, max(1, self.width()-16), max(1, self.height()-16))
+            clip = QPainterPath()
+            clip.addRoundedRect(QRectF(self.surface.rect()), 11, 11)
+            self.surface.setMask(QRegion(clip.toFillPolygon().toPolygon()))
+        self.refresh_buttons()
+
+    def refresh_buttons(self):
+        width = min(self.width()-16, 680)
+        self.bar.setGeometry((self.width()-width)//2, 5, max(1, width), 40)
+        self.actions = []
+        if self.mode != "bubble" and not self.exclusive:
+            self.actions = [self.disconnect]
+            if not self.failed:
+                self.actions.extend([self.maximize, self.fold])
+                if self.connected:
+                    self.actions.append(self.preview)
+                    if self.mode == "window":
+                        self.actions.extend([self.full, self.pause])
+        for button in (self.disconnect, self.maximize, self.fold, self.preview, self.full, self.pause):
+            button.setVisible(button in self.actions)
+        for i, button in enumerate(self.actions):
+            button.move(self.bar.width()-41-35*i, 3)
+        for button, label in ((self.preview, "恢复远程控制" if self.mode == "mini" else "Mini 只读预览"),
+                              (self.maximize, "还原窗口" if self.maximized else "全屏预览" if self.mode == "mini" else "窗口全屏"),
+                              (self.pause, "恢复键鼠" if self.pause.isChecked() else "暂停键鼠")):
+            button.setToolTip(label)
+            button.setAccessibleName(label)
+            button.update()
+        self.setToolTip("展开远程控制" if self.mode == "bubble" else "")
+        self.bar.setToolTip(self.status)
+        self.bar.update()
+        if self.exclusive or self.mode == "bubble":
+            self.bar.hide()
+
+    def hover_at(self, point):
+        if self.exclusive or self.locked or self.mode == "bubble" or self.closing or self.placement.moving:
+            return
+        reveal = self.mode == "mini" or point.y() < 8 or (self.bar.isVisible() and point.y() <= self.bar.geometry().bottom()+2)
+        if reveal != self.bar.isVisible():
+            self.bar.setVisible(reveal)
+            if reveal:
+                self.bar.raise_()
+
+    def enterEvent(self, event):
+        self.hover_at(event.position())
+        super().enterEvent(event)
+
+    def mouseMoveEvent(self, event):
+        self.hover_at(event.position())
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event):
+        self.bar.hide()
+        super().leaveEvent(event)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        c = self.colors
+        if self.exclusive:
+            p.fillRect(self.rect(), Qt.black)
+        elif self.mode == "bubble":
+            self.pad(p, QRectF(self.rect()).adjusted(.5,.5,-.5,-.5), min(self.width(),self.height())/2)
+            p.drawPixmap(self.width()//2-14, self.height()//2-14, 28, 28, self.brand)
+            p.setPen(stroke(c.surface, 2))
+            p.setBrush(c.accent)
+            p.drawEllipse(QPoint(self.width()//2+13, self.height()//2+12), 5, 5)
+        else:
+            self.pad(p, QRectF(self.rect()).adjusted(.5,.5,-.5,-.5))
+            if not self.connected and self.height() > 160:
+                self.startup(p)
+        p.end()
+
+    def startup(self, p):
+        c = self.colors
+        rect = QRectF(self.surface.geometry())
+        clip = QPainterPath()
+        clip.addRoundedRect(rect, 11, 11)
+        p.setClipPath(clip)
+        center = rect.center() - QPointF(0, 22)
+        p.translate(center)
+        glow = QRadialGradient(0, 0, 315)
+        glow.setColorAt(0, mix(c.surface, c.accent, .16))
+        glow.setColorAt(1, mix(c.surface, c.shadow, .1))
+        p.fillRect(rect.translated(-center), glow)
+        p.setPen(stroke(tint(c.accent, .18), 1))
+        for sign in (-1, 1):
+            for x, y in ((96, -11), (115, 17)):
+                path = QPainterPath(QPointF(sign*x, y))
+                path.lineTo(sign*(x+34), y)
+                path.lineTo(sign*(x+52), y*2.35)
+                path.lineTo(sign*(x+101), y*2.35)
+                p.drawPath(path)
+                p.drawEllipse(path.currentPosition(), 2., 2.)
+        # Windows StartupArtwork lights the logo from bottom-left to top-right.
+        phase = self.pulse.currentValue()
+        image = self.brand.toImage().convertToFormat(QImage.Format_ARGB32_Premultiplied)
+        q = QPainter(image)
+        q.setCompositionMode(QPainter.CompositionMode_SourceIn)
+        side = image.width()
+        beam = QLinearGradient(.036*side, .797*side, 1.2*side, .053*side)
+        edge = .09 + .82 * phase
+        beam.setColorAt(0, c.accent)
+        beam.setColorAt(edge-.07, c.accent)
+        beam.setColorAt(edge, mix(c.accent, c.text, .55))
+        beam.setColorAt(edge+.07, mix(c.surface, c.accent, .34))
+        beam.setColorAt(1, mix(c.surface, c.accent, .34))
+        q.fillRect(image.rect(), beam)
+        q.end()
+        p.drawImage(QRectF(-54, -58, 108, 108), image)
+        widget_text(p, QRect(-155, 63, 310, 26), "RabiRoute", c.text, 16, True, True)
+        widget_text(p, QRect(-270, 93, 540, 26), self.status, c.secondary, 13, center=True)
+
+    def set_mode(self, mode):
+        if self.exclusive or self.closing or self.motion.state() == QVariantAnimation.Running:
+            return
+        self.release()
+        self.surface.hide()
+        self.initial = self.geometry()
+        self.unlock()
+        self.hint.hide()
+        self.bar.hide()
+        if self.isFullScreen():
+            self.showNormal()
+        self.mode = mode
+        self.surface.setAttribute(Qt.WA_TransparentForMouseEvents, mode == "mini")
+        self.setCursor(Qt.OpenHandCursor if mode == "mini" else Qt.ArrowCursor)
+        self.maximized = False
+        self.destination = self.bounds(mode)
+        self.motion.setDuration(EXIT_MS if self.destination.width() < self.width() else APPEAR_MS)
+        self.motion.start()
+        self.refresh_buttons()
+        self.update()
+
+    def maximize_window(self):
+        self.unlock()
+        self.hint.hide()
+        self.maximized = not self.maximized
+        if self.maximized:
+            self.showFullScreen()
+        else:
+            self.showNormal()
+            self.reposition()
+        self.layout_surface()
+
+    def unlock(self):
+        if self.locked:
+            ctypes.windll.user32.ClipCursor(None)
+            self.locked = False
+
+    def lock_pointer(self):
+        if (sys.platform != "win32" or not self.connected or self.mode != "window" or self.closing
+                or not self.isActiveWindow() or not self.exclusive):
+            return
+        # The native client origin is in physical pixels even on mixed-DPI monitors.
+        pos = wintypes.POINT()
+        user = ctypes.windll.user32
+        hwnd = wintypes.HWND(int(self.winId()))
+        if not user.ClientToScreen(hwnd, ctypes.byref(pos)):
+            return
+        ratio = self.devicePixelRatioF()
+        box = self.surface.geometry()
+        rect = wintypes.RECT(pos.x + round(box.x()*ratio), pos.y + round(box.y()*ratio),
+                             pos.x + round((box.x()+box.width())*ratio), pos.y + round((box.y()+box.height())*ratio))
+        self.bar.hide()
+        self.locked = bool(user.ClipCursor(ctypes.byref(rect)))
+
+    def application_state(self, state):
+        if state != Qt.ApplicationActive:
+            self.unlock()
+            self.release()
+        elif self.exclusive:
+            QTimer.singleShot(80, self.lock_pointer)
+
+    def changeEvent(self, event):
+        if event.type() == QEvent.ActivationChange and not self.isActiveWindow() and hasattr(self, "locked"):
+            self.unlock()
+            self.release()
+        elif event.type() == QEvent.ActivationChange and getattr(self, "exclusive", False):
+            QTimer.singleShot(80, self.lock_pointer)
+        super().changeEvent(event)
+
+    def settled(self):
+        if not self.placement.moving and not self.exclusive and self.motion.state() == QVariantAnimation.Stopped:
+            self.reposition()
+        if self.connected and not self.closing and self.mode != "bubble":
+            self.surface.show()
+        self.update()
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton and self.placement.press is not None:
+            if not self.finish_drag(event) and self.mode == "bubble":
+                self.set_mode("window")
+        else:
+            super().mouseReleaseEvent(event)
+
+    def publish(self, image):
+        with self.lock:
+            notify = self.latest is None
+            self.latest = image
+        if notify:
+            self.ready.emit()
+
+    @Slot()
+    def present(self):
+        with self.lock:
+            image, self.latest = self.latest, None
+        if not self.closing and not self.failed:
+            self.surface.display_frame(image)
+            if not self.connected:
+                self.connected = True
+                self.pulse.stop()
+                self.status = "已连接"
+                self.refresh_buttons()
+                self.settled()
+
+    @Slot(int)
+    def set_rate(self, value):
+        self.negotiated = value
+
+    @Slot(str)
+    def failure(self, message):
+        self.unlock()
+        self.maximized = False
+        self.hint.hide()
+        self.stats.stop()
+        self.pulse.stop()
+        self.status = message
+        self.bar.setToolTip(message)
+        self.failed = True
+        self.connected = False
+        self.surface.hide()
+        self.motion.stop()
+        self.exclusive = False
+        self.showNormal()
+        self.mode = "window"
+        self.surface.setAttribute(Qt.WA_TransparentForMouseEvents, False)
+        self.reposition()
+        self.refresh_buttons()
+        self.update()
+        self.pause.setEnabled(False)
+
+    def report(self):
+        now = time.monotonic()
+        elapsed, self.last = now - self.last, now
+        frames = self.session.frames
+        if self.negotiated is not None and self.connected:
+            mode = f"H.264  协商 {self.negotiated}" if self.negotiated else "截图回退"
+            self.status = (f"{mode}  ·  目标 {self.config['fps']}  ·  接收 {(frames-self.previous)/elapsed:.1f}"
+                                f"  ·  绘制 {(self.surface.paints-self.submitted)/elapsed:.1f} FPS  ·  屏幕 {self.screen().refreshRate():.0f} Hz")
+            self.indicator = f"{'H.264' if self.negotiated else '截图'}   ·   {(frames-self.previous)/elapsed:.0f} FPS"
+            if self.mode != "bubble":
+                self.bar.setToolTip(self.status)
+            self.bar.update()
+        self.previous, self.submitted = frames, self.surface.paints
+
+    def send(self, **action):
+        if self.loop and not self.loop.is_closed():
+            self.loop.call_soon_threadsafe(self.session.enqueue, action)
+
+    def release(self):
+        while self.keys:
+            self.send(type="keyUp", keys=[self.keys.pop()])
+        while self.buttons:
+            self.send(type="release", button=self.buttons.pop())
+
+    def hold(self):
+        if self.keys or self.buttons:
+            self.send(type="wait", durationMs=0)
+
+    def toggle_pause(self, paused):
+        self.release()
+        if paused:
+            self.unlock()
+        self.refresh_buttons()
+        self.surface.setFocus()
+
+    def fullscreen(self):
+        if self.mode != "window" or not self.connected:
+            return
+        if self.config["exitShortcut"]["code"] not in KEYS.values():
+            self.hint.display("请先在远程控制设置中更换退出快捷键")
+            return
+        self.release()
+        self.bar.hide()
+        self.pause.setChecked(False)
+        self.exclusive = True
+        self.showFullScreen()
+        self.layout_surface()
+        self.activateWindow()
+        self.surface.setFocus()
+        self.hint.display(self.exit_hint)
+        QTimer.singleShot(80, self.lock_pointer)
+
+    def key(self, event):
+        code = KEYS.get(event.nativeVirtualKey())
+        if not code or event.isAutoRepeat():
+            return True
+        shortcut = self.config["exitShortcut"]
+        if event.type() == QEvent.KeyPress and code == shortcut["code"] and all(
+                bool(event.modifiers() & mask) == shortcut[key] for key, mask in
+                (("ctrlKey", Qt.ControlModifier), ("shiftKey", Qt.ShiftModifier),
+                 ("altKey", Qt.AltModifier), ("metaKey", Qt.MetaModifier))):
+            self.exclusive = False
+            self.close()
+            return True
+        down = event.type() == QEvent.KeyPress
+        if down and self.exclusive and code == "Escape":
+            now = time.monotonic()
+            if now - self.last_escape < .85:
+                self.hint.display(self.exit_hint)
+                return True
+            self.last_escape = now
+        if self.mode == "window" and not self.pause.isChecked() and self.session.source:
+            name = NAMES.get(code, code.removeprefix("Key").removeprefix("Digit").removeprefix("Arrow"))
+            if event.type() == QEvent.KeyPress and name not in self.keys and len(self.keys) < 16:
+                self.keys.add(name)
+                self.send(type="keyDown", keys=[name])
+            elif event.type() == QEvent.KeyRelease and name in self.keys:
+                self.keys.remove(name)
+                self.send(type="keyUp", keys=[name])
+        return True
+
+    def closeEvent(self, event):
+        if self.exclusive:
+            event.ignore()
+            return
+        if self.closing:
+            QApplication.instance().quit()
+            return super().closeEvent(event)
+        event.ignore()
+        self.closing = True
+        self.unlock()
+        self.surface.hide()
+        self.motion.stop()
+        self.stats.stop()
+        self.pulse.stop()
+        self.fade.stop()
+        self.release()
+        if self.loop and not self.loop.is_closed():
+            self.loop.call_soon_threadsafe(self.session.stopped.set)
+        self.fade.setStartValue(self.windowOpacity())
+        self.fade.setEndValue(0.)
+        self.fade.setDuration(EXIT_MS)
+        self.fade.finished.connect(self.close)
+        self.fade.start()
+
+    def run(self):
+        async def work():
+            self.loop = asyncio.get_running_loop()
+            if not self.closing:
+                await self.session.run()
+        try:
+            asyncio.run(work())
+        except Exception as error:
+            self.notice.emit(str(error) if isinstance(error, RuntimeError) else "连接中断，请重新连接")
+        finally:
+            self.loop = None
+
+
+def main():
+    config = json.load(sys.stdin.buffer)
+    if config["fps"] not in RATES:
+        raise ValueError("Unsupported rate")
+    app = QApplication([])
+    directory = Path(__file__).resolve().parents[4] / "Programs/RabiRoute/data/desktop"
+    apply_rabi_application_theme(app, "system")
+    view = create_session_widget("remote-control", Viewer, directory, config)
+    view.open_widget()
+    print("READY", flush=True)
+    worker = threading.Thread(target=view.run)
+    worker.start()
+    app.exec()
+    worker.join()
+
+
+if __name__ == "__main__":
+    main()

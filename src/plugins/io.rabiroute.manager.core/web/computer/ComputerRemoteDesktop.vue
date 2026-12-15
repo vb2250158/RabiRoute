@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
-import { defaultExitShortcut, frameRates, readRemoteSettings, saveRemoteSettings, screenWidths,
+import { defaultExitShortcut, browserFrameRates as frameRates, readRemoteSettings, saveRemoteSettings, screenWidths,
   shortcutFromEvent, shortcutLabel, type ExitShortcut } from "./remoteDesktopSettings";
 import type { DesktopVideoLink } from "./desktopVideoLink";
 import { rememberDesktopFrame } from "./deviceCardPreview";
@@ -30,7 +30,7 @@ const videoLink = shallowRef<DesktopVideoLink>({ route: "未知" });
 let lastLinkSampleAt = -Infinity;
 let linkSample: Promise<void> | undefined;
 const preferences = readRemoteSettings();
-const targetFps = ref(preferences.fps);
+const targetFps = ref(Math.min(60, preferences.fps));
 const widthPreference = ref(preferences.maxWidth);
 const maxWidth = computed(() => widthPreference.value || props.quality?.maxWidth || computerRecordingQuality().maxWidth);
 const widthItems = computed(() => [{ title: t("跟随设备"), value: 0 },

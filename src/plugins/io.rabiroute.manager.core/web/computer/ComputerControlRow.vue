@@ -138,10 +138,13 @@ const previewKey = computed(() => {
 const settingSchema = computed(() => draft.value?.saved.schema as ComputerFieldSchema | undefined);
 const desktopQuality = computed(() => computerRecordingQuality(draft.value?.saved.settings.recording ?? props.target.computerSettings?.recording));
 const rendererIssue = ref("");
-function openRemoteDesktop() {
+async function openRemoteDesktop() {
   if (remoteDesktopClosing.value || remoteDesktopOpen.value) return;
   remoteDesktopIssue.value = "";
-  const result = launchRemote(props.target, readRemoteSettings(), desktopQuality.value.maxWidth);
+  rendererIssue.value = "";
+  remoteDesktopClosing.value = true;
+  const result = await launchRemote(props.target, readRemoteSettings(), desktopQuality.value.maxWidth, managerAccessToken() ?? "");
+  remoteDesktopClosing.value = false;
   if (result === "unavailable") rendererIssue.value = t("未检测到桌面渲染模块。请先安装，或选择自动或浏览器渲染。");
   if (result === "uncertain") rendererIssue.value = t("请检查桌面窗口，尚未确认远控是否打开。");
   if (result === "browser") remoteDesktopOpen.value = true;

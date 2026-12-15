@@ -3,6 +3,7 @@ import { assertTrustedLanAgentPrincipal } from "@rabiroute/host-api/manager/lanA
 import type { ApiOperationContract, ApiOperationDefinition, ApiOperationResult } from "@rabiroute/host-api/manager/apiOperationContract";
 import { COMPUTER_CAPTURE_TRANSPORT_HEADER, type ComputerCaptureTransport } from "@rabiroute/host-api/shared/peerTunnelContract";
 import { LAN_AGENT_INTERACTIVE_ROUTES, interactiveApiContract, interactiveOperation, type InteractiveContext } from "./lanAgentInteractiveContract.js";
+import { desktopRendererOperation } from "./desktopRenderer.js";
 import { createLanAgentDesktopVideoOperation } from "./lanAgentDesktopVideoRoute.js";
 
 export function computerAgentIdentityRequired(): ApiOperationResult {
@@ -76,7 +77,7 @@ export function createLanAgentComputerOperations(context: InteractiveContext & {
   });
   const definition = context.computerSettingsDefinition ?? context.registry.getComputerSettingsDefinition?.() ?? BOOTSTRAP_COMPUTER_SETTINGS_DEFINITION;
   const computer = { ...operation, contract: createLanAgentComputerContract(definition) };
-  return [computer, createLanAgentDesktopVideoOperation(computer)];
+  return [computer, createLanAgentDesktopVideoOperation(computer), desktopRendererOperation(context, computer)];
 }
 
 /** The aggregate API can compose the stable contract without constructing a second handler. */

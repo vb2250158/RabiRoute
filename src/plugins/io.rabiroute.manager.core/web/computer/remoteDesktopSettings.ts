@@ -1,6 +1,7 @@
 import type { ComputerTarget } from "./computerControlPresentation";
 
-export const frameRates = [5, 10, 15, 24, 30, 60];
+export const browserFrameRates = [5, 10, 15, 24, 30, 60];
+export const frameRates = [...browserFrameRates, 90, 120, 144, 165, 240];
 export const screenWidths = [640, 960, 1280, 1440, 1920, 2560, 3840];
 export type ExitShortcut = Pick<KeyboardEvent, "code" | "ctrlKey" | "altKey" | "shiftKey" | "metaKey">;
 export type RemoteSettings = {
@@ -62,14 +63,31 @@ export function desktopRenderer(): DesktopRenderer | undefined {
     if (typeof module?.open === "function" && module.isAvailable() === true) return module;
   } catch { /* The local integration is unavailable. */ }
 }
-export function launchRemote(target: ComputerTarget, settings: RemoteSettings, deviceWidth: number) {
+async function viewerRequest(token: string, launch?: Launch & { name: string }) {
+  const response = await fetch("/api/lan-agent/desktop-renderer", {
+    method: "POST", headers: { "Content-Type": "application/json", ...(token ? { "x-rabiroute-webgui-token": token } : {}) },
+    body: JSON.stringify(launch ? { action: "open", ...launch } : { action: "probe" }),
+    signal: AbortSignal.timeout(launch ? 18000 : 3000)
+  });
+  if (!response.ok) throw new Error("Viewer unavailable");
+  return (await response.json()).data;
+}
+
+export async function viewerAvailable(token: string) {
+  if (desktopRenderer()) return true;
+  try { return (await viewerRequest(token)).available === true; }
+  catch { return false; }
+}
+
+export async function launchRemote(target: ComputerTarget, settings: RemoteSettings, deviceWidth: number, token?: string) {
   const { renderer, fps, maxWidth, exitShortcut } = settings;
   if (renderer === "browser") return "browser";
   const module = desktopRenderer();
-  if (module) {
+  if (module || (token !== undefined && await viewerAvailable(token))) {
     try {
-      const accepted = module.open({ instanceId: target.instanceId, ownerDeviceId: target.ownerDeviceId,
-        fps, maxWidth: maxWidth || deviceWidth, exitShortcut });
+      const request = { instanceId: target.instanceId, ownerDeviceId: target.ownerDeviceId,
+        fps, maxWidth: maxWidth || deviceWidth, exitShortcut };
+      const accepted = module ? module.open(request) : (await viewerRequest(token!, { ...request, name: target.name })).opened;
       if (accepted === true) return "desktop";
       if (accepted !== false) return "uncertain";
     } catch { return "uncertain"; }

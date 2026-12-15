@@ -4,11 +4,25 @@ import { EventEmitter } from "node:events";
 import { syncBuiltinESMExports } from "node:module";
 import { Readable } from "node:stream";
 import { mock, test } from "node:test";
-import { desktopEncoderCommands, desktopRtpPacer, startDesktopMp4, validDesktopOffer } from "../lib/desktop-video.mjs";
+import { desktopOfferFps, desktopEncoderCommands, desktopRtpPacer, startDesktopMp4, validDesktopOffer } from "../lib/desktop-video.mjs";
 import { ComputerControlService } from "../lib/computer-control-service.mjs";
 
 const bounds = { x: 0, y: 0, width: 1920, height: 1080 };
 const offer = { sdp: "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=recvonly\r\na=rtpmap:96 H264/90000\r\n", fps: 60 };
+test("native frame rates require an explicit, unambiguous video offer and stay out of MP4", () => {
+  const request = fps => ({ ...offer, sdp: offer.sdp + "a=x-rabi-desktop-fps:" + fps + "\r\n" });
+  assert.equal(desktopOfferFps(offer), 60);
+  assert.equal(desktopOfferFps(request(999)), 60);
+  assert.equal(desktopOfferFps({ ...request(240), fps: 30 }), 30);
+  assert.equal(desktopOfferFps(request("90\r\na=x-rabi-desktop-fps:120")), 60);
+  for (const fps of [90, 120, 144, 165, 240]) {
+    assert.equal(desktopOfferFps(request(fps)), fps);
+    const geometry = { bounds, width: 1920, height: 1080, singleDisplay: true, fps, port: 5000 };
+    assert.ok(desktopEncoderCommands(geometry)[0].some(arg => arg.includes("framerate=" + fps + ":")));
+    assert.throws(() => desktopEncoderCommands({ ...geometry, format: "mp4" }));
+  }
+});
+
 test("fragmented MP4 tries another encoder when the first exits after its init segment", async () => {
   const box = (kind, payload = Buffer.alloc(0)) => {
     const header = Buffer.alloc(8);
