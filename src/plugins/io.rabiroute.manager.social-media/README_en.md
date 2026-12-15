@@ -51,7 +51,7 @@ Log in and save a session before the first use of each platform. The single entr
 
 - The eight `sau` platforms (Douyin, Xiaohongshu, Kuaishou, WeChat Channels, Weibo, Baijiahao, Alipay, Hupu) run as an asynchronous session: read the QR code through `GET /api/social-media/login/status?sessionId=` instead of holding one HTTP request open for the whole scan.
 - **X** uses the shared browser login host (`manager.login-browser@1`) and has no QR code: `x.com/i/flow/login` offers only phone, Google, Apple, or email + password, and the card says so instead of pretending a QR exists.
-- **Bilibili** login is owned by `biliup`, which accepts only `--account` and needs a local interactive terminal. Its duplicate check and submission use the SDK path below, so they do not depend on a `sau` login.
+- **Bilibili**'s `sau login` delegates to `biliup` (a local interactive terminal, not always installed), so the unified entry uses Bilibili's own passport QR API instead: `POST /api/social-media/login` returns the QR code and, after a phone scan, writes the session into the `bilibili-inventory/credential.json` that duplicate check and submission read (same-account `buvid3` is preserved).
 
 Verify `sau` sessions with `sau <platform> check --account <account>`; `GET /api/social-media/check?platform=&account=` is the unified entry and reads Bilibili's and X's own credential sources. Rabi releases the browser automatically when a session expires or times out.
 

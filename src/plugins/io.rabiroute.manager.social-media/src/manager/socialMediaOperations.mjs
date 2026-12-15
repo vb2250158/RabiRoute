@@ -13,6 +13,7 @@ import { readYoutubePublicData } from "./youtubeData.mjs";
 import { readTiktokDisplayData } from "./tiktokData.mjs";
 import { createBilibiliInventory, hasBilibiliCredential } from "./bilibiliInventory.mjs";
 import { createLoginBridge } from "./sauLogin.mjs";
+import { createBilibiliQrLogin } from "./bilibiliQrLogin.mjs";
 import { createBilibiliSubmission } from "./bilibiliSubmission.mjs";
 
 const MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
@@ -101,6 +102,15 @@ export function createSocialMediaOperations(options = {}) {
       child.stdin?.end(input);
       return child;
     }
+  });
+  /**
+   * Bilibili's `sau login` shells out to biliup's interactive terminal, which is not installed
+   * here and is not a QR flow. Its own passport QR API is driven directly so the unified login
+   * entry can actually sign a Bilibili account in and save the credential check/submission use.
+   */
+  const bilibiliQr = options.bilibiliQrLogin ?? createBilibiliQrLogin({
+    env: options.env, dataRoot: options.dataRoot ?? process.cwd(), sessionLifetimeMs: loginTimeoutMs,
+    request: fetchImpl
   });
   /**
    * Submission needs the same interpreter and the same stdin channel as the inventory read, so it
@@ -327,6 +337,16 @@ export function createSocialMediaOperations(options = {}) {
         }
         const built = buildLoginArgs(body);
         if (built.error) return { code: -1, error: built.error };
+        // Bilibili has no QR flow in the CLI (it delegates to biliup's interactive terminal).
+        // Its own passport QR API runs here instead, so the unified entry really signs in.
+        if (platform === "bilibili") {
+          const session = bilibiliQr.start({ account });
+          if (!session.started) return { code: -1, platform, command: "bilibili qr login", output: "",
+            error: session.error ?? "无法开始 B 站扫码登录。" };
+          return { code: 0, platform, sessionId: session.sessionId, state: session.state,
+            qrcode: session.qrcode, message: session.message, accountFile: session.accountFile,
+            command: "bilibili qr login", output: "", error: "" };
+        }
         // Long sign-in runs as a session: a synchronous call would hit the 30-second HTTP
         // budget before the user has time to scan the QR.
         const session = loginSessions.start({ platform, account,
@@ -371,6 +391,12 @@ export function createSocialMediaOperations(options = {}) {
           return { code: 0, platform: prefix, account: rest.join(":"), state: state.state ?? "waiting",
             qrcode: null, message: state.message ?? state.hint ?? "", accountFile: "" };
         }
+        if (prefix === "bilibili") {
+          const status = bilibiliQr.status(sessionId);
+          if (!status) return { code: -1, error: "登录会话已结束，请重新开始。" };
+          return { code: 0, platform: status.platform, account: status.account, state: status.state,
+            qrcode: status.qrcode, message: status.message, accountFile: status.accountFile };
+        }
         const status = loginSessions.status(sessionId);
         if (!status) return { code: -1, error: "登录会话已结束，请重新开始。" };
         return { code: 0, platform: status.platform, account: status.account, state: status.state,
@@ -387,6 +413,7 @@ export function createSocialMediaOperations(options = {}) {
         if (isBrowserPlatform(prefix) && browserAccounts?.cancelLogin) {
           return { code: 0, cancelled: await browserAccounts.cancelLogin(prefix, rest.join(":")) };
         }
+        if (prefix === "bilibili") return { code: 0, cancelled: bilibiliQr.cancel(sessionId) };
         return { code: 0, cancelled: loginSessions.cancel(sessionId) };
       },
       { query: object({ sessionId: { type: "string", minLength: 1, maxLength: 200 } }, ["sessionId"]) }),
@@ -674,6 +701,6 @@ export function createSocialMediaOperations(options = {}) {
    * A sign-in session owns a child process, so it must not outlive the plugin generation that
    * started it. The manager calls this when the generation is retired.
    */
-  operations.shutdown = () => loginSessions.shutdown();
+  operations.shutdown = () => { loginSessions.shutdown(); bilibiliQr.shutdown(); };
   return operations;
 }

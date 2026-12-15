@@ -62,7 +62,7 @@ BASE_DIR = Path(__file__).parent.resolve()
 
 - 8 个 `sau` 平台（抖音、小红书、快手、视频号、微博、百家号、支付宝、虎扑）以异步会话运行，二维码通过 `GET /api/social-media/login/status?sessionId=` 读取，不用一个 HTTP 请求等到扫码结束。
 - **X** 走共享的浏览器登录宿主（`manager.login-browser@1`），没有二维码：`x.com/i/flow/login` 只提供手机号、Google、Apple 或邮箱+密码，卡片会如实提示在弹窗里完成登录。
-- **哔哩哔哩** 的 `login` 由 `biliup` 接管，只接受 `--account`，需要本地交互终端；它的查重与投稿走下面的 SDK 通道，不依赖 `sau` 登录。
+- **哔哩哔哩** 的 `sau login` 会转给 `biliup`（需要本地交互终端，不一定装了），所以统一入口改用 B 站自己的通行证扫码接口：`POST /api/social-media/login` 直接出二维码，手机扫码确认后把会话写入查重与投稿读取的 `bilibili-inventory/credential.json`（同账号的 `buvid3` 会保留）。
 
 用 `sau <平台> check --account <账号>` 验证 `sau` 平台的会话；`GET /api/social-media/check?platform=&account=` 是统一入口，对 B站 与 X 分别读它们自己的凭据来源。会话失效或超时由 Rabi 自动释放浏览器。
 
