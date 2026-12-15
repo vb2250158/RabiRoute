@@ -20,6 +20,10 @@
   isolation: isolate;
 }
 .rr-workshop.tw-standalone { height: auto; --tw-pad: 0px; background: transparent; overflow: visible }
+@media (min-width: 840px) {
+  .rr-workshop.tw-startup-pane:not(.tw-standalone) { height: auto; max-height: 88dvh }
+  .tw-startup-pane .tw-body { flex: auto }
+}
 .rr-workshop :is(h2,h3,h4,p,details,code) { margin: 0; padding: 0; color: inherit; line-height: 1.45; overflow-wrap: anywhere }
 .rr-workshop :is(button, input, textarea) { font: inherit; color: inherit; letter-spacing: normal; text-transform: none; min-width: 0; margin: 0; outline-offset: 2px; accent-color: var(--tw-accent) }
 .rr-workshop :is(button,summary,.tw-upload,.tw-drop) { cursor: pointer }

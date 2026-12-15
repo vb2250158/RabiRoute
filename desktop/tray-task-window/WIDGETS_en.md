@@ -12,6 +12,8 @@ Hover over the top margin for controls. Mini is a draggable read-only preview wi
 
 Open the primary monitor by default. Show the monitor switch only for multi-display sessions. Hover over the status indicator for the rendering path and received and drawn frame rates. Label screenshot fallback separately. Count only actual frames when the screen is still.
 
+Choose an icon and effect under [Theme Workshop → Startup screen](../../docs/user-guide/interface-theme_en.md) and preview Remote connection. The next session uses the saved design. The first video frame stops the animation and releases the background. Still and system reduced motion both disable animation.
+
 ## Position and clicks
 
 Drag the activity strip or a session row, the heading of a question, or the completion capsule. The capsule pauses during dragging and stays for another 3 seconds after release. Dragging never activates the session.

@@ -327,15 +327,15 @@ class Viewer(DesktopSurface):
         apply_rabi_application_theme(QApplication.instance(), register_custom_theme(custom) or name)
 
     def open_widget(self):
-        self.setWindowOpacity(0. if self.sky.motion else 1.)
+        self.setWindowOpacity(0. if self.sky.animate else 1.)
         self.setGeometry(self.bounds("window"))
         self.show()
         self.refresh_buttons()
-        if self.sky.motion:
+        if self.sky.animate:
             self.pulse.start()
-        self.fade = QVariantAnimation(self, startValue=0., endValue=1., duration=APPEAR_MS if self.sky.motion else 0)
+        self.fade = QVariantAnimation(self, startValue=0., endValue=1., duration=APPEAR_MS if self.sky.animate else 0)
         self.fade.valueChanged.connect(self.setWindowOpacity)
-        if self.sky.motion:
+        if self.sky.animate:
             self.fade.start()
 
     def bounds(self, mode):
@@ -465,7 +465,7 @@ class Viewer(DesktopSurface):
         if self.isFullScreen():
             self.showNormal()
         self.mode = mode
-        if not self.connected and not self.failed and self.sky.motion:
+        if not self.connected and not self.failed and self.sky.animate:
             if mode == "bubble":
                 self.pulse.stop()
                 self.sky.clear()
@@ -759,6 +759,7 @@ def main():
     directory = Path(__file__).resolve().parents[4] / "Programs/RabiRoute/data/desktop"
     apply_rabi_application_theme(app, "system")
     view = create_session_widget("remote-control", Viewer, directory, config)
+    view.sky.load_design(directory)
     view.open_widget()
     print("READY", flush=True)
     worker = threading.Thread(target=view.run)

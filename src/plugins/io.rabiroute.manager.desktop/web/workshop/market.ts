@@ -1,12 +1,15 @@
 import { sha256 as sha256Bytes } from "@noble/hashes/sha256";
 import {
   THEME_INDEX, THEME_LIMIT, compareThemeVersion, describeTheme, parseThemeIndex, parseThemeText, themeLink,
-  type ThemeEntry, type ThemePack
+  type ThemeEntry, type ThemePack, type StartupDesign
 } from "../../src/themePackage";
 export * from "../../src/themePackage";
 
 export type VerifiedTheme = { entry: ThemeEntry; pack: ThemePack; text: string };
+export type StartupSettings = { personal: StartupDesign | null; inherited: StartupDesign | null; revision: string };
 export type ThemeLibrary = {
+  startup?(): Promise<StartupSettings>;
+  customize?(personal: StartupDesign | null, previous: string): Promise<StartupSettings>;
   list(): Promise<ThemeEntry[]>;
   read(entry: ThemeEntry): Promise<VerifiedTheme>;
   install(file: VerifiedTheme): Promise<void>;

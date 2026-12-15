@@ -142,6 +142,8 @@ internal static class StartupPresentationTests
             check(selected.Background == 0x010203 && selected.Foreground == 0x040506 && selected.Accent == 0x070809
                 && selected.Motion == "none", "native surface consumes the selected static theme without Manager or Qt");
             check(File.ReadAllText(file) == themeJson, "theme projection is read-only to the bootstrap");
+            File.WriteAllText(file, themeJson.Replace("\"none\"", "\"aurora\""));
+            check(StartupTheme.Load(root).Motion == "aurora", "theme workshop aurora is understood before the Manager starts");
             File.WriteAllText(file, "{\"schemaVersion\":999}");
             check(StartupTheme.Load(root) == defaults, "future optional presentation schema does not block Host startup");
             foreach (var malformedSchema in new[] { "\"1\"", "null", "{}" })
@@ -241,6 +243,13 @@ internal static class StartupPresentationTests
         check(!scene.Light && !start.SequenceEqual(sky), "embedded dark artwork adds stars over the cached sky");
         check(!start.SequenceEqual(Frame(1600)) && start.SequenceEqual(Frame(6400)), "stars move and loop seamlessly");
         check(Frame(0, true).SequenceEqual(Frame(1600, true)), "reduced motion freezes both the orbit and the glints");
+        foreach (var effect in new[] { "aurora", "breathe" })
+        {
+            scene.Background(sky, StartupTheme.Default with { Background = 0x101C24, Motion = effect });
+            check(!start.SequenceEqual(Frame(0)) && !Frame(0).SequenceEqual(Frame(1600)), effect + " has distinct motion");
+            check(Frame(0).SequenceEqual(Frame(6400)), effect + " loops without a jump");
+            check(Frame(0, true).SequenceEqual(Frame(1600, true)), effect + " respects reduced motion");
+        }
         scene.Background(sky, StartupTheme.Default with { Background = 0xFAFCFF });
         check(scene.Light && sky[0] != start[0], "switching to a light theme rebuilds the backdrop");
     }

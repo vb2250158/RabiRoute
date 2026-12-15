@@ -13,7 +13,45 @@ const ranges = {
   size: [12, 18], codeSize: [11, 18], width: [0, 100], face: [0, 6], codeFace: [0, 6]
 } as const;
 
+export type StartupDesign = {
+  motion: "orbit" | "aurora" | "breathe" | "none";
+  icon?: string;
+};
+
+// Portable startup art contains a normalized, square PNG. Never accept a file path or a URL.
+export function parseStartupDesign(value: unknown): StartupDesign {
+  const row = object(value);
+  const { motion, icon } = row;
+  if (motion !== "orbit" && motion !== "aurora" && motion !== "breathe" && motion !== "none") {
+    throw new Error("请选择支持的启动特效。");
+  }
+  if (icon === undefined) return { motion };
+  if (typeof icon !== "string" || icon.length > 400_000 || !/^data:image\/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEA[A-Za-z0-9+/]+={0,2}$/.test(icon)) {
+    throw new Error("启动图标无效，请重新选择图片。");
+  }
+  let bytes: string;
+  try { bytes = atob(icon.slice(22)); } catch { throw new Error("启动图标无效，请重新选择图片。"); }
+  const header = new DataView(Uint8Array.from(bytes, c => c.charCodeAt(0)).buffer);
+  let data = false;
+  for (let i = 8; i + 12 <= bytes.length;) {
+    const length = header.getUint32(i);
+    const kind = bytes.slice(i + 4, i + 8);
+    const end = i + length + 12;
+    if (end > bytes.length || ["acTL", "fcTL", "fdAT"].includes(kind) || (i > 8 && kind === "IHDR")) break;
+    if (i === 8 && (length !== 13 || header.getUint8(24) !== 8 || ![2, 6].includes(header.getUint8(25))
+      || header.getUint16(26) !== 0 || header.getUint8(28) !== 0)) break;
+    if (kind === "IDAT" && length > 0) data = true;
+    if (kind === "IEND") {
+      if (data && !length && end === bytes.length) return { motion, icon };
+      break;
+    }
+    i = end;
+  }
+  throw new Error("启动图标无效，请重新选择图片。");
+}
+
 export type ThemeData = {
+  startup?: StartupDesign;
   source: "off" | "image" | "html";
   mode: "dark" | "light" | "auto";
   colors: string[];
@@ -90,6 +128,7 @@ export function parseThemePack(value: unknown): ThemePack {
   if (row.type !== THEME_FORMAT) throw new Error("请选择 RabiRoute 主题包。");
   const raw = object(row.theme);
   const theme: ThemeData = appearance(raw);
+  if (raw.startup !== undefined) theme.startup = parseStartupDesign(raw.startup);
   if (theme.source === "image") {
     if (typeof raw.image !== "string" || raw.image.length > THEME_LIMIT
       || !/^data:image\/(?:png|jpeg|webp|gif|avif|apng);base64,[A-Za-z0-9+/]+={0,2}$/.test(raw.image)) {

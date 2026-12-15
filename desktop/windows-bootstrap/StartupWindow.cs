@@ -58,7 +58,7 @@ internal sealed record StartupTheme(uint Background, uint Foreground, uint Accen
                         frames.Add(new StartupIconFrame(image.GetString()!, milliseconds));
             }
             return new(Color("background", defaults.Background), Color("foreground", defaults.Foreground),
-                Color("accent", defaults.Accent), motion is "none" or "breathe" or "orbit" ? motion : defaults.Motion, logo, frames);
+                Color("accent", defaults.Accent), motion is "none" or "breathe" or "orbit" or "aurora" ? motion : defaults.Motion, logo, frames);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
         {

@@ -8,6 +8,8 @@ This built-in Manager plugin reuses desktop settings and managed config-file own
 
 | Operation ID | HTTP endpoint | Result |
 | --- | --- | --- |
+| `manager.desktop.theme-packages.startup` | `GET /api/desktop/theme-packages/startup` | Read personal artwork, theme defaults and revision. |
+| `manager.desktop.theme-packages.customize` | `PUT /api/desktop/theme-packages/startup` | Supply `previous` revision and `personal`. Use `null` to follow the theme. |
 | `manager.desktop.theme-packages.read` | `GET /api/desktop/theme-packages` | List versions or read verified contents by sha256 or resource. |
 | `manager.desktop.theme-packages.install` | `PUT /api/desktop/theme-packages` | Verify and save a version without changing the current theme. |
 | `manager.desktop.theme-packages.apply` | `POST /api/desktop/theme-packages/apply` | Check the previous selection and palette, update shared settings and publish the event. |

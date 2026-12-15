@@ -8,6 +8,8 @@
 
 | 操作 ID | HTTP 入口 | 结果 |
 | --- | --- | --- |
+| `manager.desktop.theme-packages.startup` | `GET /api/desktop/theme-packages/startup` | 读取本机设置、主题默认值和修订值。 |
+| `manager.desktop.theme-packages.customize` | `PUT /api/desktop/theme-packages/startup` | 提交 `previous` 修订值和 `personal`。将 `personal` 设为 `null` 恢复跟随主题。 |
 | `manager.desktop.theme-packages.read` | `GET /api/desktop/theme-packages` | 列出已安装版本。按 sha256 或 resource 读取校验后的正文。 |
 | `manager.desktop.theme-packages.install` | `PUT /api/desktop/theme-packages` | 校验并保存一个版本，保留当前主题。 |
 | `manager.desktop.theme-packages.apply` | `POST /api/desktop/theme-packages/apply` | 核对上次选中项和配色后更新共享设置，发布设置变更事件。 |

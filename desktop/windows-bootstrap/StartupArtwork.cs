@@ -160,6 +160,12 @@ internal sealed class StartupArtwork : IDisposable
             {
                 var index = y * LogoSize + x;
                 var opacity = _mask[index] / 255d;
+                var pixel = (LogoY + y) * Width + LogoX + x;
+                if (customLogo)
+                {
+                    if (opacity > 0) _pixels[pixel] = (int)Blend((uint)_pixels[pixel], _iconColors[index], opacity);
+                    continue;
+                }
                 var outline = _contour[index] / 255d;
                 var halo = _halo[index] / 255d;
                 if (opacity == 0 && outline == 0 && halo == 0) continue;
@@ -171,10 +177,8 @@ internal sealed class StartupArtwork : IDisposable
                 var flare = Math.Max(0, 1 - Math.Abs(distance) * 12) * beam;
                 var highlight = _sky.Light ? 0x043b66u : 0xf4ffffu;
                 var material = Blend(accent, highlight, Math.Clamp(.05 + position * .62 + flare, 0, 1));
-                if (customLogo && opacity > 0) material = Blend(material, _iconColors[index], .92 - .30 * flare);
                 var strength = (.72 + illuminated * .28) * opacity
                     + (.07 + flare * .13) * outline + (.25 + illuminated * .42 + flare * 1.3) * halo;
-                var pixel = (LogoY + y) * Width + LogoX + x;
                 _pixels[pixel] = (int)Blend((uint)_pixels[pixel], material, Math.Min(1, strength));
             }
         }

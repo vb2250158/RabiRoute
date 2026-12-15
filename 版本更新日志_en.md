@@ -23,6 +23,11 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Fixed a connection that could stay busy and keep sending video after a viewer crash or network outage. Windows Agent 0.4.59 and the local host now extend the session on video delivery confirmed by the receiver.
 
+## 0.15.249 - 2026-12-16
+
+- Customize the Windows startup screen and desktop remote connection in Settings → Interface theme → Theme Workshop → Startup screen. Choose an image and preview Orbit, Aurora, Pulse or Still. A local save takes effect on the next launch or connection.
+- Desktop settings plugin `io.rabiroute.manager.desktop` 0.1.20 also lets theme creators include an icon and effect in an exported theme. Personal settings stay on this PC. Select Use theme settings and save to restore the theme defaults.
+
 ## 0.15.247 - 2026-12-16
 
 - The Windows startup window and desktop remote viewer share an animated star field that follows the light or dark theme. The viewer shows the device name while connecting and stops the animation on the first frame. Both windows show a still image when Windows animations are off.

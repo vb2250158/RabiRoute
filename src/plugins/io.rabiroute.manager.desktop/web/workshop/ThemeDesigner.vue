@@ -4,6 +4,8 @@ import { parseThemePack, parseThemeText, THEME_FORMAT, validateWallpaperCode, ve
 import { sampleCode, sampleImage } from "./visual";
 import { localTemplates } from "./featured";
 import ThemePreview from "./ThemePreview.vue";
+import StartupEditor from "./StartupEditor.vue";
+import StartupPreview from "./StartupPreview.vue";
 import Icon from "./WorkshopIcon.vue";
 
 const props = defineProps<{ t: (value: string) => string; initial?: ThemePack | null; busy: boolean }>();
@@ -19,6 +21,8 @@ const advanced = ref(false);
 const problem = ref("");
 const waiting = ref(false);
 const plain = ref(false);
+const startupTab = ref(false);
+const loadingIcon = ref(false);
 const base = parseThemeText(Object.values(localTemplates)[0]);
 const d = ref<ThemeData>({
   ...base.theme, x: .5, y: .5, zoom: 1, blur: 0, sat: 100, shade: 9, manual: original?.colors[0] ?? base.theme.colors[0],
@@ -125,6 +129,7 @@ function end() {
   void resample();
 }
 async function save() {
+  if (loadingIcon.value || waiting.value || props.busy) return;
   waiting.value = true;
   problem.value = "";
   try {
@@ -145,6 +150,12 @@ onBeforeUnmount(() => { sequence++; });
 <template>
   <div class="tw-split">
     <div class="tw-stage">
+      <div class="tw-segment">
+        <button type="button" :aria-pressed="!startupTab" @click="startupTab = false">{{ t('界面预览') }}</button>
+        <button type="button" :aria-pressed="startupTab" @click="startupTab = true">{{ t('启动画面') }}</button>
+      </div>
+      <StartupPreview v-if="startupTab" choose-scene :t="t" :design="d.startup" :pack="preview" />
+      <template v-else>
       <div class="tw-big" :class="{ 'tw-drag': !!d.image }" @pointerdown="start" @pointermove="move" @pointerup="end" @pointercancel="end" @lostpointercapture="end">
         <ThemePreview :pack="preview" :plain="plain" :t="t" />
       </div>
@@ -167,9 +178,13 @@ onBeforeUnmount(() => { sequence++; });
         <textarea v-model="code" class="tw-input tw-code" :aria-label="t('背景代码')" rows="6" spellcheck="false"></textarea>
         <button class="tw-link" @click="applyCode">{{ t('更新预览') }}</button>
       </details>
+      </template>
     </div>
     <form class="tw-form" @submit.prevent="save">
       <label>{{ t('主题名称') }}<input v-model.trim="title" maxlength="40" class="tw-input" required></label>
+      <StartupEditor v-if="startupTab" embedded :t="t" :model-value="d.startup" :busy="busy || waiting"
+        @update:model-value="d.startup = $event ?? undefined" @loading="loadingIcon = $event" />
+      <template v-else>
       <label>{{ t('作者') }}<input v-model.trim="author" class="tw-input" maxlength="60" :placeholder="t('匿名作者')"></label>
       <div class="tw-segment">
         <button v-for="item in modes" :key="item.key" type="button" :aria-pressed="d.mode === item.key" @click="d.mode = item.key">
@@ -187,6 +202,7 @@ onBeforeUnmount(() => { sequence++; });
         <output>{{ d[item.key] }}{{ item.unit }}</output>
       </label>
       <label v-if="d.source === 'html'" class="tw-check"><input v-model="d.motion" type="checkbox">{{ t('播放背景动效') }}</label>
+      </template>
       <details :open="advanced" @toggle="advanced = ($event.target as HTMLDetailsElement).open">
         <summary>{{ t('发布信息与版本') }}</summary>
         <button v-if="initial && !initial.themeId.startsWith('rabi.')" class="tw-link" type="button" @click="nextVersion">{{ t('沿用主题 ID 并递增版本') }}</button>
@@ -195,7 +211,7 @@ onBeforeUnmount(() => { sequence++; });
         <label>{{ t('简介') }}<input v-model.trim="description" class="tw-input" maxlength="200"></label>
       </details>
       <p v-if="problem" role="alert" class="tw-danger">{{ problem }}</p>
-      <button class="tw-btn tw-primary" type="submit" :disabled="busy || waiting">{{ t('保存到已安装') }}</button>
+      <button class="tw-btn tw-primary" type="submit" :disabled="busy || waiting || loadingIcon">{{ t('保存到已安装') }}</button>
     </form>
   </div>
 </template>

@@ -9,6 +9,9 @@ import { nativeTheme, sampleImage } from "./visual";
 import Icon from "./WorkshopIcon.vue";
 import ThemePreview from "./ThemePreview.vue";
 import ThemeDesigner from "./ThemeDesigner.vue";
+import StartupEditor from "./StartupEditor.vue";
+import StartupPreview from "./StartupPreview.vue";
+import type { StartupDesign, StartupSettings } from "./market";
 import "./workshop.css";
 
 const props = defineProps<{
@@ -20,7 +23,10 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ close: []; lock: [locked: boolean]; customize: [pack: ThemePack] }>();
 const t = (value: string) => props.translate?.(value) ?? value;
-const pane = ref<"browse" | "import" | "detail" | "share" | "create">("browse");
+const pane = ref<"browse" | "import" | "detail" | "share" | "create" | "startup">("browse");
+const startup = shallowRef<StartupSettings>();
+const personal = ref<StartupDesign | null>(null);
+const previewStartup = ref(false);
 const section = ref<"discover" | "installed" | "updates">("discover");
 const q = ref("");
 const status = ref<"loading" | "online" | "offline">("loading");
@@ -52,7 +58,7 @@ function leave(action: "close" | "back", confirmed = false) {
 const controller = new AbortController();
 let indexController: AbortController | undefined;
 let feedback: ReturnType<typeof setTimeout> | undefined;
-const title = computed(() => ({ browse: "主题工坊", import: "导入主题", detail: "主题预览", share: "分享主题", create: "制作主题" })[pane.value]);
+const title = computed(() => ({ browse: "主题工坊", import: "导入主题", detail: "主题预览", share: "分享主题", create: "制作主题", startup: "启动画面" })[pane.value]);
 const rows = computed(() => marketRows(catalog.value, installed.value));
 const updates = computed(() => rows.value.filter(item => item.update));
 const tabs = computed(() => [
@@ -88,6 +94,7 @@ function showError(error: unknown) {
     ? t("下载或读取失败，请检查网络和文件后重试。") : t(error instanceof Error ? error.message : String(error));
 }
 function open(view: typeof pane.value) {
+  previewStartup.value = false;
   pane.value = view;
   changed.value = false;
   leaving.value = undefined;
@@ -116,6 +123,30 @@ async function act(task: () => Promise<void>, id = "action") {
 async function reloadLibrary() {
   installed.value = await props.library.list();
   current.value = props.library.current();
+}
+function editStartup() {
+  return act(async () => {
+    const [options, active] = await Promise.all([props.library.startup!(), props.library.draft()]);
+    startup.value = options;
+    personal.value = options.personal;
+    draft.value = active;
+    open("startup");
+  });
+}
+function changeStartup(next: StartupDesign | null) {
+  personal.value = next;
+  changed.value = JSON.stringify(next) !== JSON.stringify(startup.value?.personal);
+  leaving.value = undefined;
+}
+function saveStartup() {
+  return act(async () => {
+    if (!startup.value || !changed.value) return;
+    const result = await props.library.customize!(personal.value, startup.value.revision);
+    startup.value = result;
+    personal.value = result.personal;
+    changed.value = false;
+    notice("已保存，下次启动或连接时生效。");
+  });
 }
 async function refresh() {
   indexController?.abort();
@@ -263,7 +294,7 @@ onBeforeUnmount(() => { clearTimeout(feedback); controller.abort(); indexControl
 </script>
 
 <template>
-  <section ref="root" class="rr-workshop" :class="{ 'tw-standalone': standalone }" :aria-label="t('主题工坊')" :aria-busy="!!busy">
+  <section ref="root" class="rr-workshop" :class="{ 'tw-standalone': standalone, 'tw-startup-pane': pane === 'startup' }" :aria-label="t('主题工坊')" :aria-busy="!!busy">
     <header class="tw-bar">
       <div class="tw-line tw-grow">
         <button v-if="pane !== 'browse'" class="tw-icon" type="button" :aria-label="t('返回')" :disabled="!!busy" @click="leave('back')"><Icon name="back" /></button>
@@ -271,13 +302,14 @@ onBeforeUnmount(() => { clearTimeout(feedback); controller.abort(); indexControl
         <button v-if="pane === 'browse'" class="tw-icon" type="button" :title="t('刷新主题目录')" :aria-label="t('刷新主题目录')" :class="{ 'tw-spin': status === 'loading' }" @click="refresh(); act(reloadLibrary)"><Icon name="refresh" /></button>
       </div>
       <div v-if="pane === 'browse'" class="tw-line tw-tools">
+        <button v-if="library.startup && library.customize" type="button" class="tw-btn" :disabled="!!busy" @click="editStartup"><Icon name="pulse" />{{ t('启动画面') }}</button>
         <button class="tw-btn" :disabled="!!busy" @click="open('import')"><Icon name="download" />{{ t('导入主题') }}</button>
         <button class="tw-btn tw-primary" :disabled="!!busy" @click="create()"><Icon name="plus" />{{ t('制作主题') }}</button>
       </div>
       <button v-if="!standalone" class="tw-icon tw-x" :aria-label="t('关闭')" :disabled="!!busy" @click="leave('close')"><Icon name="close" /></button>
     </header>
     <div v-if="leaving" role="alert" class="tw-alert tw-wrap">
-      <span class="tw-grow">{{ t('放弃未保存的主题修改？') }}</span>
+      <span class="tw-grow">{{ t(pane === 'startup' ? '放弃未保存的启动画面修改？' : '放弃未保存的主题修改？') }}</span>
       <button class="tw-btn" @click="leaving = undefined">{{ t('取消') }}</button>
       <button class="tw-btn tw-danger" @click="leave(leaving, true)">{{ t('放弃修改') }}</button>
     </div>
@@ -350,13 +382,20 @@ onBeforeUnmount(() => { clearTimeout(feedback); controller.abort(); indexControl
           <input type="file" :disabled="!!busy" accept=".json,application/json" @change="fromFile">
         </label>
       </div>
+      <StartupEditor v-else-if="pane === 'startup' && startup" :t="t" :busy="!!busy" :theme="current" :pack="draft"
+        :model-value="personal" :inherited="startup.inherited" :dirty="changed" @update:model-value="changeStartup" @save="saveStartup" />
       <ThemeDesigner v-else-if="pane === 'create'" :initial="draft" :t="t" :busy="!!busy" @dirty="changed = true; leaving = undefined" @save="install($event, true)" />
       <div v-else-if="selected && (pane === 'detail' || pane === 'share')" class="tw-split">
         <div class="tw-stage">
-          <div class="tw-big"><ThemePreview :pack="selected.pack" :entry="selected.entry" :t="t" :plain="plain" /></div>
+          <div v-if="selected.pack.theme.startup" class="tw-segment">
+            <button :aria-pressed="!previewStartup" @click="previewStartup = false">{{ t('界面预览') }}</button>
+            <button :aria-pressed="previewStartup" @click="previewStartup = true">{{ t('启动画面') }}</button>
+          </div>
+          <StartupPreview v-if="previewStartup" :t="t" :design="selected.pack.theme.startup" :pack="selected.pack" />
+          <div v-else class="tw-big"><ThemePreview :pack="selected.pack" :entry="selected.entry" :t="t" :plain="plain" /></div>
           <div class="tw-line tw-between">
             <div class="tw-colors tw-swatches"><span v-for="(color, i) in selected.entry.colors" :key="i" :title="color" :style="{ background: color }"></span></div>
-            <button class="tw-link" @click="plain = !plain"><Icon name="eye" />{{ t(plain ? '显示界面' : '只看背景') }}</button>
+            <button v-if="!previewStartup" class="tw-link" @click="plain = !plain"><Icon name="eye" />{{ t(plain ? '显示界面' : '只看背景') }}</button>
           </div>
         </div>
         <div class="tw-form">

@@ -55,6 +55,10 @@ Regression checks cover normal shutdown, deadlines/cancellation, crashes, root e
 
 See [Rabi Agent](../apps/rabi-agent/README_en.md) for the Windows branded bundle, fixed runtime path and startup entry. It explicitly adopts a verified matching Node/npm version and architecture, without editing the system interpreter or adding architecture-specific binaries to the generic Node source release.
 
+### Startup artwork
+
+[Theme Workshop](user-guide/interface-theme_en.md) configures an icon and effect for this PC or for a theme. The Manager reads local and selected theme designs from `data/desktop/startup-designs` and publishes `data/desktop/startup-theme.json` with a local icon under `startup-theme-assets`. The Windows launcher and desktop remote viewer read the cache directly. Missing or unreadable artwork falls back to the Rabi icon. Taskbar, shortcut and executable icons stay unchanged.
+
 ## Load on demand at startup
 
 When opening the application, Bootstrap uses `current.json` to locate the local version and Host Core. It does not read the release manifest, enumerate the complete package, or hash every file. A missing, malformed or stale manifest, an extra backup file, or changes to unrelated resources do not block the whole application from starting.

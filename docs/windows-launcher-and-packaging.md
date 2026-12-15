@@ -55,6 +55,10 @@ Windows 共用进程租约在创建前先建立独立 Job。受信 Node 启动�
 
 远端 Windows 品牌运行包的构建、固定运行路径与自启入口见 [Rabi Agent](../apps/rabi-agent/README.md)。它显式采用已验证的同版本、同架构 Node 与 npm，不修改系统解释器，也不把架构专用二进制混入通用 Node 源码发行包。
 
+### 启动画面
+
+在[主题工坊](user-guide/interface-theme.md)为本机或主题设置启动图标和特效。Manager 从 `data/desktop/startup-designs` 读取本机设置与已选主题，将有效外观写入 `data/desktop/startup-theme.json`，并将图标发布到 `startup-theme-assets`。Windows 启动窗与桌面远控连接窗直接读取本机缓存。缺少或损坏的图标回退到 Rabi 图标。任务栏、快捷方式与程序文件图标保持原样。
+
 ## 启动按需加载
 
 打开应用时，Bootstrap 根据 `current.json` 定位本机版本和 Host Core，不读取发布清单、不扫描整包文件，也不逐文件计算哈希。清单缺失、损坏、过期，额外备份文件或不相关资源变化，都不会成为整个应用的启动阻断条件。

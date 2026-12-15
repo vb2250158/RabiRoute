@@ -13,6 +13,7 @@ internal sealed class Starlight
     private readonly double _period;
     private readonly uint[] _dark, _day;
     private readonly uint[] _ink = new uint[5];
+    private string _motion = "orbit";
     private int[] _canvas = [];
     internal bool Light { get; private set; }
     internal uint Accent => _ink[1];
@@ -39,6 +40,7 @@ internal sealed class Starlight
     internal void Background(int[] target, StartupTheme theme)
     {
         _canvas = target;
+        _motion = theme.Motion;
         var rgb = theme.Background;
         Light = (rgb >> 16) * 299 + ((rgb >> 8) & 255) * 587 + (rgb & 255) * 114 > 143000;
         var palette = Light ? _day : _dark;
@@ -65,6 +67,12 @@ internal sealed class Starlight
             if (intensity > .91 && quiet > .45) Spark(x, y, 2.1, color, .46 * quiet);
             Point(x, y, color, (.13 + .87 * intensity * intensity) * quiet);
         }
+        if (_motion == "breathe")
+        {
+            Glow(0, 0, 106, 106, _ink[1], .18);
+            return;
+        }
+        if (_motion == "aurora") return;
         foreach (var ring in _rings)
             Arc(ring, ring[3], ring[4], ring[5], _ink[(int)ring[6]], ring[7], false);
 
@@ -88,7 +96,19 @@ internal sealed class Starlight
             var shimmer = still ? .8 : .75 + .25 * Math.Cos(Math.Tau * (s[4] + phase * 2));
             Spark(s[0], s[1], s[2] * shimmer, _ink[(int)s[3]], shimmer);
         }
-        // A quiet pair of fixed stars in breathe / reduced motion mode.
+        if (_motion == "aurora")
+        {
+            Aurora(phase, 0, _ink[1]);
+            Aurora(phase, 1, _ink[2]);
+            return;
+        }
+        if (_motion == "breathe")
+        {
+            var strength = still ? .5 : .5 - .5 * Math.Cos(phase * Math.Tau * 2);
+            Glow(0, 0, 139 + 27 * strength, 139 + 27 * strength, _ink[1], .09 + .32 * strength);
+            return;
+        }
+        // The static star field retains the two bright points on the orbit.
         for (var i = 0; i < 2; ++i)
         {
             var degrees = 4 + 180 * i + (travel && !still ? phase * 360 : 0);
@@ -98,6 +118,22 @@ internal sealed class Starlight
             if (travel && !still) Arc(_orbit, degrees - 52, 52, 1.05, color, 1, true);
             if (opacity < .01) continue;
             Spark(x, y, (i == 0 ? 9 : 5.5) * (.68 + opacity * .32), color, opacity);
+        }
+    }
+
+    private void Aurora(double phase, int band, uint color)
+    {
+        var time = Math.Tau * phase * (band == 0 ? 1 : -1);
+        for (var x = -CenterX; x < Width - CenterX; x++)
+        {
+            var crest = (band == 0 ? 10 : -14) - x * .11 + 29 * Math.Sin(x / 72d + time + 2 * band)
+                + 9 * Math.Sin(x / 34d - time);
+            var power = Math.Min(1, Math.Abs(x) / 104d) * (.70 + .30 * Math.Cos(x / 84d + time));
+            for (var row = -51; row <= 18; row++)
+            {
+                var falloff = 1 - Math.Abs(row) / (row < 0 ? 52d : 19d);
+                Point(x, crest + row, color, (.32 * falloff * falloff + (row == 0 ? .28 : 0)) * power);
+            }
         }
     }
 

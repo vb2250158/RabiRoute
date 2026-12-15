@@ -28,6 +28,43 @@ function fixture(t: { after(fn: () => void): void }) {
   const read = () => JSON.parse(fs.readFileSync(startupPresentationPath(root), "utf8"));
   return { root, packages, colors, definition, add, projector, read };
 }
+test("startup icons use a local content-addressed ICO and restore the previous theme on reset", async t => {
+  const { root, projector, read, colors } = fixture(t);
+  const folder = path.join(root, "data", "desktop", "startup-designs");
+  fs.mkdirSync(folder, { recursive: true });
+  const file = (id: string) => path.join(folder, createHash("sha256").update(id).digest("hex") + ".json");
+  const webTheme = "custom:workshop-1234";
+  const refresh = () => projector.refresh(async () => ({ webTheme, profile: { instances: [] } }));
+  fs.writeFileSync(file(webTheme), JSON.stringify({ schemaVersion: 1, themeId: webTheme, palette: colors, design: { motion: "breathe" } }));
+  // 256-square PNG with a transparent background.
+  const image = "iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAYAAABccqhmAAABFUlEQVR42u3BMQEAAADCoPVP7WsIoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAeAMBPAAB2ClDBAAAAABJRU5ErkJggg==";
+  fs.writeFileSync(file("*"), JSON.stringify({ schemaVersion: 1, themeId: "*", design: {
+    motion: "aurora", icon: "data:image/png;base64," + image
+  } }));
+  assert.equal((await refresh()).state, "selected");
+  const result = read();
+  assert.deepEqual(result.dark, colors);
+  assert.equal(result.motion, "aurora");
+  const ico = fs.readFileSync(result.logoPath);
+  assert.equal(path.basename(result.logoPath), createHash("sha256").update(ico).digest("hex") + ".ico");
+  assert.equal(ico.subarray(0, 6).toString("hex"), "000001000100");
+  assert.equal(ico.readUInt32LE(18), 22);
+  assert.equal(ico.readUInt32LE(14), ico.length - 22);
+  assert.equal(ico.subarray(22).toString("base64"), image);
+  fs.unlinkSync(file("*"));
+  await refresh();
+  assert.equal(read().motion, "breathe");
+  assert.equal(read().logoPath, undefined);
+  assert.equal(fs.existsSync(result.logoPath), false);
+  fs.writeFileSync(file("*"), "{broken");
+  await refresh();
+  assert.equal(read().motion, "breathe");
+  assert.equal(fs.readFileSync(file("*"), "utf8"), "{broken");
+  fs.writeFileSync(file("*"), JSON.stringify({ schemaVersion: 1, themeId: "*", design: { motion: "none", icon: "../image.ico" } }));
+  await refresh();
+  assert.equal(read().motion, "none");
+  assert.equal(read().logoPath, undefined);
+});
 test("selected installed declarative theme publishes exact static local logo without changing source", async t => {
   const f = fixture(t), instance = f.add("io.test.theme"), source = path.join(f.packages, instance.id, "assets/theme.json"), before = fs.readFileSync(source);
   assert.equal(parseStartupTheme(f.definition())?.motion, "breathe");

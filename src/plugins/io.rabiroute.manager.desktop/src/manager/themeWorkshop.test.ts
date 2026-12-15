@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { crc32, deflateSync } from "node:zlib";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -63,6 +64,68 @@ function fixture(dir: string, readOnly = false) {
   };
   return { settings, events, call };
 }
+
+function testIcon() {
+  function chunk(tag: string, data: Buffer) {
+    const row = Buffer.alloc(data.length + 12);
+    row.writeUInt32BE(data.length, 0);
+    row.write(tag, 4, "ascii");
+    data.copy(row, 8);
+    row.writeUInt32BE(crc32(row.subarray(4, -4)), row.length - 4);
+    return row;
+  }
+  const bytes = Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"),
+    chunk("IHDR", Buffer.from("00000100000001000806000000", "hex")),
+    chunk("IDAT", deflateSync(Buffer.alloc(256 * 1025))), chunk("IEND", Buffer.alloc(0))]);
+  return "data:image/png;base64," + bytes.toString("base64");
+}
+
+test("personal startup design is local, revision checked and independent of exported themes", async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rabi-startup-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const { settings, events, call } = fixture(dir);
+  const before = settings.read(), initial = (await call("startup")).data;
+  assert.deepEqual(initial, { personal: null, inherited: null, revision: sha("null") });
+  const icon = testIcon();
+  const body = { personal: { motion: "aurora", icon }, previous: initial.revision };
+  assert.equal((await fixture(dir, true).call("customize", body)).status, 403);
+  for (const personal of [{ motion: "script" }, { motion: "none", icon: "https://example.com/x.ico" },
+    { motion: "breathe", icon: "../x.ico" }, { motion: "orbit", icon: icon.slice(0, -18) },
+    { motion: "orbit", icon: icon.slice(0, 93) + "!" + icon.slice(94) }]) {
+    assert.equal((await call("customize", { personal, previous: initial.revision })).status, 400);
+  }
+  const corrupt = Buffer.from(icon.slice(22), "base64");
+  corrupt[45] ^= 1;
+  const badDesign = { motion: "none", icon: "data:image/png;base64," + corrupt.toString("base64") };
+  assert.equal((await call("customize", { personal: badDesign, previous: initial.revision })).status, 400);
+  const saved = await call("customize", body);
+  assert.equal(saved.status, 200);
+  assert.deepEqual(saved.data.personal, body.personal);
+  assert.deepEqual(settings.read(), before);
+  assert.deepEqual((await fixture(dir).call("startup")).data, saved.data);
+  assert.equal((await call("customize", { ...body, personal: null })).status, 400);
+  assert.deepEqual(events, [before.webTheme]);
+
+  const pack = JSON.parse(content);
+  const install = async (design: unknown) => {
+    pack.theme.startup = design;
+    const text = JSON.stringify(pack);
+    return call("install", { text, sha256: sha(text) });
+  };
+  assert.equal((await install(badDesign)).status, 400);
+  const inherited = { motion: "breathe" };
+  assert.equal((await install(inherited)).status, 200);
+  const sha256 = sha(JSON.stringify(pack));
+  const palette = { colors: {}, styles: {}, baseTheme: "dark" };
+  assert.equal((await call("apply", { palette, previous: before.webTheme, sha256 })).status, 200);
+  assert.deepEqual((await call("startup")).data, { ...saved.data, inherited });
+  const exported = (await call("read", undefined, { sha256 })).data.text;
+  assert.deepEqual(parseThemeText(exported).theme.startup, inherited);
+  assert.ok(!exported.includes(icon));
+  const clear = await call("customize", { previous: saved.data.revision, personal: null });
+  assert.deepEqual(clear.data, { ...initial, inherited });
+  assert.equal(settings.read().webTheme, themeResourceId(sha256));
+});
 
 test("install, update, apply, roll back and remove preserve unrelated desktop preferences", async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "rabi-themes-"));

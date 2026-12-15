@@ -1,8 +1,11 @@
 """Rabi startup scene. The Windows launcher reads the same logo-centred drawing."""
 import ctypes
+import hashlib
 import json
 import math
+import re
 import sys
+from functools import lru_cache
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt
@@ -101,11 +104,78 @@ def spark(p, x, y, radius, image, opacity):
     p.setOpacity(1.)
 
 
+@lru_cache(maxsize=1)
+def aurora_profiles():
+    # One small table for subpixel crests. Color and position vary per frame.
+    def attenuation(row):
+        feather = max(0, 1 - abs(row) / (52 if row < 0 else 19))
+        return .32 * feather**2 + .28 * max(0, 1 - abs(row))
+
+    return tuple(bytes(round(255 * level / 32 * attenuation(y - offset / 8))
+                       for y in range(-52, 20))
+                 for level in range(33) for offset in range(8))
+
+
+def aurora(p, phase, band, color):
+    # A column of indexed alpha replaces a stack of wide, antialiased path strokes.
+    # Slice assignment fills the entire column in native code.
+    time = math.tau * phase * (1 if band == 0 else -1)
+    width, height = 800, 272
+    alpha = bytearray(width * height)
+    profiles = aurora_profiles()
+    for column in range(width):
+        x = column - width // 2
+        y = (10 if band == 0 else -14) - x*.11 + 29*math.sin(x/72+time+2*band) + 9*math.sin(x/34-time)
+        crest, offset = divmod(round(y*8), 8)
+        strength = min(1., abs(x)/104)*(.70+.30*math.cos(x/84+time))
+        profile = profiles[8*round(32*strength) + offset]
+        top = (150 + crest - 52)*width + column
+        alpha[top:top + width*len(profile):width] = profile
+    layer = QImage(alpha, width, height, width, QImage.Format_Indexed8)
+    rgb = color.rgb() & 0xffffff
+    layer.setColorTable([rgb | (value << 24) for value in range(256)])
+    p.drawImage(-width // 2, -150, layer)
+
+
 class Starlight:
     def __init__(self, brand):
         self.motion = motion_enabled()
+        self.effect = "orbit"
+        self.custom = False
         self.logo = brand.toImage().convertToFormat(QImage.Format_ARGB32_Premultiplied)
         self.clear()
+
+    @property
+    def animate(self):
+        return self.motion and self.effect != "none"
+
+    def load_design(self, directory):
+        # Read only the launcher's published local cache, never a user-supplied URL.
+        try:
+            path = directory / "startup-theme.json"
+            if path.stat().st_size > 1024*1024:
+                return
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(data, dict) or data.get("schemaVersion") != 1:
+                return
+            if data.get("motion") in ("orbit", "aurora", "breathe", "none"):
+                self.effect = data["motion"]
+            if not isinstance(data.get("logoPath"), str):
+                return
+            icon = Path(data["logoPath"])
+            if icon.parent != directory / "startup-theme-assets" or not re.fullmatch(r"[0-9a-f]{64}\.ico", icon.name):
+                return
+            if icon.stat().st_size > 1024*1024 or icon.is_symlink():
+                return
+            content = icon.read_bytes()
+            if hashlib.sha256(content).hexdigest() != icon.stem:
+                return
+            image = QImage.fromData(content, "ICO")
+            if not image.isNull():
+                self.logo = image.convertToFormat(QImage.Format_ARGB32_Premultiplied)
+                self.custom = True
+        except (OSError, ValueError, RecursionError):
+            return
 
     def clear(self):
         self.backdrop = self.cache_key = None
@@ -156,11 +226,14 @@ class Starlight:
                 if intensity > .91 and quiet > .45:
                     spark(p, x, y, 2.1, self.sparks[color], .46*quiet)
                 dust(x, y, color, (.13+.87*intensity**2)*quiet)
-            for ring in SCENE["rings"]:
-                arc(p, ring, ring[3], ring[4], ring[5], self.ink[ring[6]], ring[7])
-            for i in range(360):
-                point = orbit(SCENE["orbit"], sample()*math.tau, (sample()+sample()-1)*21)
-                dust(point.x(), point.y(), 3 if i % 4 == 0 else 1, fade(point)*sample()*.82)
+            if self.effect == "breathe":
+                glow(p, 0, 0, 106, 106, self.ink[1], .18)
+            elif self.effect != "aurora":
+                for ring in SCENE["rings"]:
+                    arc(p, ring, ring[3], ring[4], ring[5], self.ink[ring[6]], ring[7])
+                for i in range(360):
+                    point = orbit(SCENE["orbit"], sample()*math.tau, (sample()+sample()-1)*21)
+                    dust(point.x(), point.y(), 3 if i % 4 == 0 else 1, fade(point)*sample()*.82)
             for (color, level), points in dots.items():
                 p.setPen(stroke(tint(self.ink[color], level/16), 1.05))
                 p.drawPoints(points)
@@ -168,6 +241,9 @@ class Starlight:
             p.end()
         # Invalidate only the moving part of the scene, not a full-screen pixmap.
         region = QRegion(QRectF(-196*scale, -95*scale, 392*scale, 190*scale).translated(self.origin).toAlignedRect())
+        if self.effect in ("aurora", "breathe"):
+            width = 405 if self.effect == "aurora" else 168
+            region += QRectF(-width*scale, -168*scale, 2*width*scale, 336*scale).translated(self.origin).toAlignedRect()
         for x, y, radius, *_ in SCENE["stars"]:
             r = radius*2.5
             region += QRectF((x-r)*scale, (y-r)*scale, 2*r*scale, 2*r*scale).translated(self.origin).toAlignedRect()
@@ -176,7 +252,7 @@ class Starlight:
     def draw(self, p, rect, colors, phase, status, device, failed):
         # Limit the cached background size on high-DPI / maximized displays.
         ratio = min(p.device().devicePixelRatioF(), 2560/rect.width(), 1600/rect.height())
-        key = (rect, ratio, colors.surface.rgba(), colors.accent.rgba(), colors.text.rgba())
+        key = (rect, ratio, self.effect, colors.surface.rgba(), colors.accent.rgba(), colors.text.rgba())
         if self.cache_key != key:
             self.background(rect, colors, ratio)
             self.cache_key = key
@@ -187,12 +263,26 @@ class Starlight:
         p.drawPixmap(rect.topLeft(), self.backdrop)
         p.translate(self.origin)
         p.scale(self.scale, self.scale)
-        moving = self.motion and not failed
+        moving = self.animate and not failed
         if not moving:
             phase = 0.
         for x, y, size, shade, offset in SCENE["stars"]:
             strength = .75 + .25*math.cos(math.tau*(offset+2*phase)) if moving else .8
             spark(p, x, y, size*strength, self.sparks[shade], strength)
+        if self.effect == "aurora":
+            aurora(p, phase, 0, self.ink[1])
+            aurora(p, phase, 1, self.ink[2])
+        elif self.effect == "breathe":
+            strength = .5 - .5*math.cos(phase*math.tau*2) if moving else .5
+            radius = 139 + 27*strength
+            glow(p, 0, 0, radius, radius, self.ink[1], .09+.32*strength)
+        else:
+            self.draw_orbit(p, phase, moving)
+        self.draw_logo(p, phase, moving, failed)
+        p.restore()
+        self.caption(p, rect, colors, status, device, failed)
+
+    def draw_orbit(self, p, phase, moving):
         path = SCENE["orbit"]
         for i in range(2):
             angle = 4+180*i+phase*360
@@ -204,11 +294,10 @@ class Starlight:
             if alpha < .01:
                 continue
             spark(p, point.x(), point.y(), (9 if i == 0 else 5.5)*(.68+.32*alpha), self.sparks[shade], alpha)
-        self.draw_logo(p, phase, moving, failed)
-        p.restore()
-        self.caption(p, rect, colors, status, device, failed)
-
     def draw_logo(self, p, phase, moving, failed):
+        if self.custom:
+            p.drawImage(QRectF(-63, -63, 126, 126), self.logo)
+            return
         accent = self.ink[1]
         if failed:
             accent = QColor("#be4057" if self.light else "#ff94a6")

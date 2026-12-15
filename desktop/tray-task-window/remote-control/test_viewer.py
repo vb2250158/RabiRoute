@@ -1,5 +1,7 @@
 """Run with the installed viewer interpreter. No real controls or cursor confinement."""
 import os
+import hashlib
+import json
 import asyncio
 import sys
 import tempfile
@@ -11,6 +13,7 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import av
 from PySide6.QtTest import QTest
+from PySide6.QtGui import QImage
 from PySide6.QtCore import QEvent, QPoint, Qt, QVariantAnimation
 from PySide6.QtWidgets import QApplication
 from viewer import Viewer, create_session_widget
@@ -123,6 +126,42 @@ class WidgetTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication([])
+
+    def test_workshop_startup_design(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            assets = folder / "startup-theme-assets"
+            assets.mkdir()
+            image = QImage(256, 256, QImage.Format_ARGB32)
+            image.fill(0xffff9911)
+            source = folder / "logo.ico"
+            self.assertTrue(image.save(str(source), "ICO"))
+            icon = assets / (hashlib.sha256(source.read_bytes()).hexdigest() + ".ico")
+            source.rename(icon)
+            for effect, custom in [("aurora", True), ("breathe", True), ("none", True), ("invalid", False)]:
+                path = icon if custom else folder / icon.name
+                if not custom:
+                    path.write_bytes(icon.read_bytes())
+                (folder / "startup-theme.json").write_text(json.dumps({
+                    "schemaVersion": 1, "motion": effect, "logoPath": str(path)
+                }), encoding="utf-8")
+                view = create_session_widget("remote-control", Viewer, folder, {
+                    "instanceId": "workshop", "fps": 60, "name": "Test PC",
+                    "exitShortcut": dict(code="Enter", ctrlKey=True, altKey=True, shiftKey=False, metaKey=False)
+                })
+                view.sky.load_design(folder)
+                self.assertEqual(view.sky.custom, custom)
+                self.assertEqual(view.sky.effect, effect if custom else "orbit")
+                if custom:
+                    self.assertEqual(view.sky.logo.pixelColor(1, 1).name(), "#ff9911")
+                view.open_widget()
+                if effect == "none":
+                    self.assertEqual(view.pulse.state(), QVariantAnimation.Stopped)
+                    self.assertEqual(view.windowOpacity(), 1.)
+                    self.assertEqual(view.fade.state(), QVariantAnimation.Stopped)
+                self.assertFalse(view.grab().isNull())
+                view.close()
+                QTest.qWait(30)
 
     def test_reduced_motion_and_failure(self):
         with tempfile.TemporaryDirectory() as directory, patch("starlight.motion_enabled", return_value=False):

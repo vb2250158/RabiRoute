@@ -1,7 +1,7 @@
 /** Static startup appearance. The installed theme is the source; this local view is rebuildable. */
 export type StartupPalette = Readonly<{ background: string; foreground: string; accent: string }>;
 export type StartupFrame = Readonly<{ logoPath: string; durationMs: number }>;
-export type StartupMotion = "none" | "breathe" | "orbit";
+export type StartupMotion = "none" | "breathe" | "orbit" | "aurora";
 export type StartupPresentation = Readonly<{
   schemaVersion: 1; themeId: string; light: StartupPalette; dark: StartupPalette;
   motion: StartupMotion; logoPath?: string; frames?: readonly StartupFrame[];
@@ -23,7 +23,7 @@ export function parseStartupTheme(value: unknown): StartupThemeDefinition | unde
     || typeof value.themeId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(value.themeId)
     || !record(value.startup)) return undefined;
   const raw = value.startup, light = palette(raw.light), dark = palette(raw.dark);
-  if (raw.schemaVersion !== 1 || !light || !dark || !["none", "breathe", "orbit"].includes(String(raw.motion))) return undefined;
+  if (raw.schemaVersion !== 1 || !light || !dark || !["none", "breathe", "orbit", "aurora"].includes(String(raw.motion))) return undefined;
   if (raw.logo !== undefined && (typeof raw.logo !== "string" || !raw.logo.startsWith("./")
     || !/\.ico$/i.test(raw.logo))) return undefined;
   let frames: Array<{ logo: string; durationMs: number }> | undefined;

@@ -1,6 +1,10 @@
 <script setup lang="ts">
 defineProps<{ name: string }>();
 const paths: Record<string, string> = {
+  orbit: "M19 12a7 7 0 1 1-14 0 7 7 0 0 1 14 0ZM4 11c-6 6 0 8 9 4S26 5 18 7",
+  waves: "M2 8c6 0 9-8 14-3s5 3 6 3M2 14c6 0 9-8 14-3s5 3 6 3M2 20c6 0 9-8 14-3s5 3 6 3",
+  pulse: "M12 2q0 10 10 10-10 0-10 10 0-10-10-10 10 0 10-10ZM19 2v5m-2.5-2.5h5",
+  still: "M7 3h10q4 0 4 4v10q0 4-4 4H7q-4 0-4-4V7q0-4 4-4ZM10 9v6m4-6v6",
   back: "M20 12H4m7 7-7-7 7-7",
   close: "M6 6l12 12M18 6 6 18",
   check: "m4.5 12.5 5 5 10-11",

@@ -1,7 +1,7 @@
 import type { DesktopSettings } from "@shared/desktopSettingsContract";
 import { desktopSettingsClient } from "../../../../../ribiwebgui/src/desktopSettingsClient";
 import { nativeTheme } from "./visual";
-import { verifyTheme, themeResourceId, type ThemeEntry, type ThemeLibrary, type ThemePack } from "./market";
+import { verifyTheme, themeResourceId, type ThemeEntry, type ThemeLibrary, type ThemePack, type StartupSettings } from "./market";
 
 const endpoint = "/api/desktop/theme-packages";
 type ReadResult = { entry: ThemeEntry; text: string };
@@ -27,6 +27,8 @@ export function desktopLibrary(
 ): ThemeLibrary {
   return {
     current,
+    startup() { return request<StartupSettings>("/startup"); },
+    customize(personal, previous) { return request<StartupSettings>("/startup", "PUT", { personal, previous }); },
     async list() { return (await request<{ themes: ThemeEntry[] }>()).themes; },
     async read(entry) {
       const { text } = await request<ReadResult>("?sha256=" + entry.sha256);
