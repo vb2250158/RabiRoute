@@ -14,7 +14,7 @@
 | 本地服务 | OpenCode 或 Kilo Code 的本机问题服务。将托盘进程的 RABIROUTE_OPENCODE_QUESTION_PORT 或 RABIROUTE_KILO_QUESTION_PORT 设为本机可信服务端口，按需用同前缀的 QUESTION_DIRECTORY 指定工作目录，然后重启托盘。仅访问 127.0.0.1 上提供 /question 列表和原请求回复的无需认证服务。纯 CLI 会话不包含这个入口。 |
 | — | 当前端未声明桌面答题支持。 |
 
-等待原会话确认时，原题暂时锁定。可在原会话查看结果。提交与跳过标记写入 data/desktop/question-receipts，只包含问题身份的摘要，不保存答案。切换 Agent 或重新打开小组件不会再次提交。
+回答直接发往原会话，不触发 Codex Desktop 的安装或重启。等待确认时可以切换问题、稍后查看或关闭提醒。关闭提醒不会撤回已发出的请求。组件按原投递编号查询进度，明确未送达后可重试。切换 Agent 或重开组件不会重发。data/desktop/question-receipts 保存问题标识摘要和投递编号，不保存答案。
 
 ## 所有组件共用的外观
 

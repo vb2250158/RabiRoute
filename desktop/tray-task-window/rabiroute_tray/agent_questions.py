@@ -6,13 +6,15 @@ import hashlib
 from http.client import HTTPConnection
 import json
 import os
+import re
 from pathlib import Path
 import sqlite3
+from threading import Lock
 import time
 from contextlib import suppress
 from typing import Protocol
 from urllib.parse import quote, urlencode
-from uuid import uuid5, NAMESPACE_URL
+from uuid import uuid4, uuid5, NAMESPACE_URL
 
 
 @dataclass(frozen=True)
@@ -85,6 +87,8 @@ class Rollout:
         elif self.active and p.get("type") == "message" and p.get("role") == "user":
             text = "".join(x.get("text", "") for x in p["content"]).strip().split("\n## My request:\n")[-1]
             text = text.removeprefix("## My request:\n").strip()
+            # The Desktop adapter may append its transport marker after the reply.
+            text = re.sub(r"\n\n\[投递编号\]\ndeliveryId: [0-9a-fA-F-]{36}\Z", "", text)
             if text.startswith(OPEN) and text.endswith(CLOSE):
                 result = json.loads(text[len(OPEN):-len(CLOSE)])
                 for answer in result if isinstance(result, list) else [result]:
@@ -120,10 +124,16 @@ class CodexQuestions:
         self.manager = manager
         self.home = Path(home or os.environ.get("CODEX_HOME") or Path.home() / ".codex").resolve()
         self.files = {}
+        self._scan = Lock()
         self.since = int(time.time()) - 3600
         self.cutoff = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(self.since))
 
     def pending(self):
+        # Polling continues while a reply is in flight. Only serialize the local reader.
+        with self._scan:
+            return self._pending()
+
+    def _pending(self):
         database = self.home / "state_5.sqlite"
         if not database.exists():
             return []
@@ -154,10 +164,23 @@ class CodexQuestions:
 
     def reply(self, request, answers, delivery_id):
         target = dict(provider="codex", threadId=request.thread, cwd=request.cwd)
-        receipt = self.manager.send_thread_message(target, codex_prompt(request, answers), (), delivery_id)
+        receipt = self.manager.send_thread_message(target, codex_prompt(request, answers), (), delivery_id,
+                                                   prepare_desktop=False, timeout_seconds=self.manager.timeout_seconds)
+        if receipt.queued is True:
+            return "queued"
         if receipt.ok or receipt.uncertain or receipt.queued:
             return "waiting"
         return "failed"
+
+    def status(self, request, delivery_id):
+        receipt = self.manager.read_thread_delivery(dict(provider="codex", threadId=request.thread), delivery_id)
+        if receipt is None:
+            return "waiting"
+        if receipt.ok:
+            return "sent"
+        if receipt.queued:
+            return "queued"
+        return "waiting" if receipt.uncertain else "failed"
 
 
 class ServerQuestions:
@@ -231,6 +254,20 @@ class Inbox:
     def visible(self, source):
         return [item for item in source.pending() if not self.receipt(item).with_suffix(".skip").exists()]
 
+    def check(self, request):
+        path = self.receipt(request)
+        token = path.read_text(encoding="ascii")
+        # Empty reservations from older trays used a deterministic caller ID.
+        delivery_id = token or str(uuid5(NAMESPACE_URL, path.name))
+        state = self.sources[request.provider].status(request, delivery_id)
+        if state in ("failed", "sent") and path.read_text(encoding="ascii") == token:
+            if state == "failed":
+                path.unlink()
+            else:
+                self.skip(request)
+            return state
+        return "queued" if state == "queued" else "waiting"
+
     def submit(self, request, answers):
         source = self.sources[request.provider]
         if not request.questions or len(request.questions) != len(answers):
@@ -248,11 +285,13 @@ class Inbox:
         path = self.receipt(request)
         path.parent.mkdir(parents=True, exist_ok=True)
         try:
-            path.touch(exist_ok=False)
+            delivery_id = str(uuid4())
+            with path.open("x", encoding="ascii") as marker:
+                marker.write(delivery_id)
         except FileExistsError:
             return "waiting"
         try:
-            state = source.reply(request, answers, str(uuid5(NAMESPACE_URL, path.name)))
+            state = source.reply(request, answers, delivery_id)
         except Exception:
             return "waiting"
         if state == "failed":

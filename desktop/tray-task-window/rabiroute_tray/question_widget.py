@@ -98,10 +98,11 @@ class QuestionWidget(DesktopSurface):
         self.inbox = inbox
         self.items = {}
         self.polling = set()
-        self.deferred = None
+        self.states = {}
+        self.checking = set()
         self.snoozed = set()
         self.current = None
-        self.sending = False
+        self.finishing = False
         self.stopped = False
         self.controls = []
         self.page = None
@@ -192,7 +193,7 @@ class QuestionWidget(DesktopSurface):
             button.setIcon(glyph(name, muted))
         for label, name in ((self.session, "session"), (self.note, "note"), (self.counter, "counter")):
             label.setObjectName(name)
-        if self.current and not self.sending:
+        if self.current and not self.finishing:
             self.render(self.current)
 
     def button(self, name, tooltip, action):
@@ -217,20 +218,27 @@ class QuestionWidget(DesktopSurface):
         self.hide()
 
     def poll(self):
+        if self.stopped or self.finishing:
+            return
         for key, source in self.inbox.sources.items():
-            if key in self.polling or self.sending and key == self.current.provider:
+            if key in self.polling:
                 continue
             self.polling.add(key)
             start_qt_task(lambda source=source: self.inbox.visible(source), lambda _, rows, key=key: self.refresh(key, rows))
+        request = self.current
+        if (request and request.provider == "codex" and request.key not in self.checking
+                and self.states.get(request.key) in ("waiting", "queued")):
+            self.checking.add(request.key)
+            start_qt_task(lambda: self.inbox.check(request), lambda _, result: self.checked(request, result))
+
+    def checked(self, request, result):
+        self.checking.discard(request.key)
+        if not isinstance(result, Exception):
+            self.result(request, result)
 
     def refresh(self, provider, rows):
         self.polling.discard(provider)
         if self.stopped:
-            return
-        if self.deferred and provider == self.deferred[0].provider:
-            request, answers = self.deferred
-            self.deferred = None
-            self.deliver(request, answers)
             return
         if isinstance(rows, Exception):
             return
@@ -239,18 +247,19 @@ class QuestionWidget(DesktopSurface):
             if key[0] == provider and key not in fresh:
                 self.items.pop(key)
                 self.drafts.pop(key, None)
+                self.states.pop(key, None)
                 self.snoozed.discard(key)
         if (self.current and self.current.provider == provider and self.current.key not in fresh
-                and not self.sending and self.inbox.receipt(self.current).exists()):
+                and not self.finishing and self.inbox.receipt(self.current).exists()
+                and self.current.key not in self.snoozed):
             self.items.update(fresh)
-            self.result("sent")
+            self.complete("原问题已关闭")
             return
         self.items.update(fresh)
-        if not self.sending:
-            self.advance(0)
+        self.advance(0)
 
     def advance(self, step):
-        if self.sending or self.stopped:
+        if self.finishing or self.stopped:
             return
         keys = [k for k in self.items if k not in self.snoozed]
         if not keys:
@@ -267,7 +276,7 @@ class QuestionWidget(DesktopSurface):
             self.render(request)
 
     def dismiss(self):
-        if self.sending or not self.current:
+        if self.finishing or not self.current:
             return
         key = self.current.key
         try:
@@ -348,8 +357,9 @@ class QuestionWidget(DesktopSurface):
         self.scroll.setWidget(page)
         self.page = page
         self.changed()
-        if self.inbox.receipt(request).exists():
-            self.result("waiting")
+        if request.key not in self.states and self.inbox.receipt(request).exists():
+            self.states[request.key] = "waiting"
+        self.show_state()
         screen = QApplication.primaryScreen().availableGeometry()
         self.setFixedWidth(min(410, screen.width()))
         page.ensurePolished()
@@ -386,55 +396,59 @@ class QuestionWidget(DesktopSurface):
                 for field, (selected, custom) in zip(self.current.questions, self.drafts[self.current.key].values())]
 
     def submit(self):
-        if self.sending or not self.send.isEnabled():
+        if self.finishing or not self.send.isEnabled():
             return
         if not self.current or self.stopped:
             return
-        self.sending = True
-        self.card.setEnabled(False)
-        self.send.setIcon(glyph("wait", self.muted))
         request, answers = self.current, self.answers()
-        if request.provider in self.polling:
-            self.deferred = request, answers
+        if self.states.get(request.key) not in (None, "failed"):
             return
-        self.deliver(request, answers)
+        self.states[request.key] = "sending"
+        self.show_state()
+        start_qt_task(lambda: self.inbox.submit(request, answers), lambda _, result: self.result(request, result))
 
-    def deliver(self, request, answers):
-        start_qt_task(lambda: self.inbox.submit(request, answers), lambda _, result: self.result(result))
-
-    def result(self, state):
-        if self.stopped:
+    def show_state(self):
+        state = self.states.get(self.current.key)
+        if not state:
             return
-        self.card.setEnabled(True)
-        self.sending = False
+        busy = state != "failed"
+        self.page.setEnabled(not busy)
+        self.controls[0][1].setVisible(not busy and self.current.questions[0].custom)
+        self.send.setEnabled(not busy and all(self.answers()))
+        self.send.setIcon(glyph("wait" if busy else "retry", self.muted if busy else self.ink))
+        message = {"sending": "正在发送到原会话…", "queued": "已排队，等待原会话接收",
+                   "waiting": "等待原会话确认，可稍后查看", "failed": "未送达，请重试"}[state]
+        self.send.setToolTip(message)
+        self.note.setText(message)
+        self.note.show()
+
+    def result(self, request, state):
+        if self.stopped or request.key not in self.items:
+            return
+        if isinstance(state, Exception):
+            state = "waiting" if self.inbox.receipt(request).exists() else "failed"
         if state in ("sent", "expired"):
-            self.items.pop(self.current.key, None)
-            self.drafts.pop(self.current.key, None)
-            self.sending = True
-            self.card.setEnabled(False)
-            self.send.setIcon(glyph("done", self.muted))
-            self.controls[0][1].hide()
-            self.note.setText("已提交")
-            self.note.show()
-            if state == "expired":
-                self.note.setText("原问题已更新")
-                self.note.show()
-            QTimer.singleShot(550, self, self.finish)
-        elif state == "waiting":
-            self.page.setEnabled(False)
-            self.send.setEnabled(False)
-            self.send.setIcon(glyph("wait", self.muted))
-            self.controls[0][1].hide()
-            self.note.setText("等待原会话确认")
-            self.note.show()
-            self.poll()
-        else:
-            self.send.setIcon(glyph("retry", self.ink))
-            self.note.setText("提交失败")
-            self.note.show()
+            self.items.pop(request.key, None)
+            self.drafts.pop(request.key, None)
+            self.states.pop(request.key, None)
+            if self.current and self.current.key == request.key:
+                self.complete("已送达" if state == "sent" else "原问题已更新")
+            return
+        self.states[request.key] = state
+        if self.current and self.current.key == request.key:
+            self.show_state()
+
+    def complete(self, message):
+        self.finishing = True
+        self.card.setEnabled(False)
+        self.send.setIcon(glyph("done", self.muted))
+        self.controls[0][1].hide()
+        self.note.setText(message)
+        self.note.show()
+        QTimer.singleShot(550, self, self.finish)
 
     def finish(self):
-        self.sending = False
+        self.finishing = False
         self.card.setEnabled(True)
         self.current = None
         self.advance(0)

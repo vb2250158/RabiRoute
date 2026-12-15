@@ -14,7 +14,7 @@ Check the Agent icon and session title. Use the arrows to move between questions
 | Local server | For OpenCode or Kilo Code, set RABIROUTE_OPENCODE_QUESTION_PORT or RABIROUTE_KILO_QUESTION_PORT in the tray process environment to the trusted server port. Optionally set QUESTION_DIRECTORY with the same prefix for the workspace. Restart the tray. This requires an unauthenticated service on 127.0.0.1 with /question and native reply support. CLI-only sessions lack this endpoint. |
 | — | This adapter has no desktop question declaration. |
 
-While confirmation is pending, check the original session. Submission and dismissal markers in data/desktop/question-receipts contain only hashed question identities. Switching sessions and reopening the widget do not resend answers.
+Replies go directly to the original session without installing or restarting Codex Desktop. While waiting, you can switch questions, snooze, or dismiss the reminder. Dismissing does not cancel an outgoing request. The widget checks the original delivery ID and allows a retry after confirmed failure. Switching sessions and reopening the widget do not resend answers. The files in data/desktop/question-receipts store hashed question identities and delivery IDs only.
 
 ## Shared visual design
 

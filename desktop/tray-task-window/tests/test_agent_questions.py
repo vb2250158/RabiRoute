@@ -5,7 +5,7 @@ import sqlite3
 import tempfile
 import time
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication
@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QApplication
 from rabiroute_tray.agent_questions import (CodexQuestions, Inbox, Question, Request, ServerQuestions,
                                            codex_prompt, OPEN, CLOSE)
 from rabiroute_tray.question_widget import QuestionWidget
+from rabiroute_tray.manager_client import ManagerClient, RolePanelSendResult
 
 
 class Questions(unittest.TestCase):
@@ -86,6 +87,75 @@ class Questions(unittest.TestCase):
         self.assertEqual(self.inbox.submit(a, [["x"]]), "waiting")
         self.assertEqual(Inbox(self.root, {"codex":self.source}).submit(a, [["y"]]), "waiting")
         self.manager.send_thread_message.assert_called_once()
+
+    def test_direct_send_timeout_checks_original_without_repair_or_replay(self):
+        a, _ = self.ask()
+        client = ManagerClient("http://127.0.0.1:1234", application_generation_id="generation",
+                               manager_instance_id="manager", timeout_seconds=3)
+        self.source.manager = client
+        with patch.object(client, "_post_json", side_effect=TimeoutError()) as post:
+            self.assertEqual(self.inbox.submit(a, [["x"]]), "waiting")
+            post.assert_called_once()
+            endpoint, body = post.call_args.args
+            self.assertEqual(endpoint, "/api/agent/threads")
+            self.assertEqual(post.call_args.kwargs["timeout_seconds"], 3)
+            self.assertEqual(body["threadId"], a.thread)
+            self.assertFalse(body["createIfMissing"])
+            token = body["deliveryId"]
+            self.assertEqual(self.inbox.receipt(a).read_text(), token)
+            restarted = Inbox(self.root, {"codex": self.source})
+            for status, expected in (("queued", "queued"), ("received", "sent")):
+                with patch.object(client, "_get_json", side_effect=[
+                    {"code": 0, "data": {"deliveryId": "original"}},
+                    {"code": 0, "data": {"intentId": token, "state": status,
+                                        "target": {"provider": "codex", "sessionId": a.thread}}}
+                ]) as read:
+                    self.assertEqual(restarted.check(a), expected)
+                    self.assertTrue(read.call_args_list[0].args[0].endswith("/caller/" + token))
+            self.assertNotIn(a, restarted.visible(self.source))
+            post.assert_called_once()
+
+    def test_marker_and_explicit_retry(self):
+        a, b = self.ask()
+        self.manager.send_thread_message.side_effect = TimeoutError()
+        self.inbox.submit(a, [["x"]])
+        original = self.inbox.receipt(a).read_text()
+        self.manager.read_thread_delivery.return_value = None
+        self.assertEqual(self.inbox.check(a), "waiting")
+        self.assertTrue(self.inbox.receipt(a).exists())
+        self.manager.read_thread_delivery.return_value = RolePanelSendResult(ok=False)
+        self.assertEqual(self.inbox.check(a), "failed")
+        self.assertFalse(self.inbox.receipt(a).exists())
+        self.inbox.submit(a, [["y"]])
+        token = self.inbox.receipt(a).read_text()
+        self.assertNotEqual(original, token)
+        prompt = codex_prompt(a, [["y"]]) + "\n\n[投递编号]\ndeliveryId: " + token
+        self.append(dict(type="message", role="user", content=[dict(text=prompt)]))
+        self.assertEqual(self.source.pending(), [b])
+
+    def test_busy_question_does_not_lock_other_cards_or_lose_draft(self):
+        a, b = self.ask()
+        view = QuestionWidget(self.inbox)
+        self.addCleanup(view.deleteLater)
+        self.addCleanup(view.stop)
+        view.refresh("codex", [a, b])
+        view.controls[0][0][1].click()
+        with patch("rabiroute_tray.question_widget.start_qt_task") as task:
+            view.send.click()
+            view.submit()
+            task.assert_called_once()
+            self.assertFalse(view.send.isEnabled())
+            self.assertTrue(view.note.isVisible())
+            self.assertTrue(view.later.isEnabled() and view.skip.isEnabled())
+            view.next.click()
+            self.assertEqual(view.current, b)
+            view.controls[0][1].insert("draft")
+            task.call_args.args[1](None, "failed")
+            self.assertEqual(view.answers(), [["draft"]])
+            view.prev.click()
+            self.assertEqual(view.answers(), [["y"]])
+            self.assertTrue(view.send.isEnabled())
+            self.assertIn("重试", view.note.text())
 
     def test_explicit_failure_releases_lock(self):
         a, b = self.ask()
