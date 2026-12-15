@@ -4,7 +4,7 @@ import { managerEventSource } from "../managerApi";
 import { speechServerOptions } from "../../../src/plugins/io.rabiroute.manager.speech/web/speech/peerServerPresentation";
 import type { PeerConnectionStatus, SpeechServerDirectory } from "@shared/peerTunnelContract";
 defineOptions({ inheritAttrs: false });
-const props = withDefaults(defineProps<{ modelValue?: string; persistSelection?: boolean; label?: string; disabled?: boolean }>(), {
+const props = withDefaults(defineProps<{ modelValue?: string; remoteOnly?: boolean; persistSelection?: boolean; label?: string; disabled?: boolean }>(), {
   modelValue: "", persistSelection: false, label: "模型服务电脑", disabled: false
 });
 const emit = defineEmits<{ changed: [deviceId: string] }>();
@@ -20,7 +20,10 @@ let events: EventSource | undefined;
 let disposed = false;
 let requestSequence = 0;
 let expiration: ReturnType<typeof setTimeout> | undefined;
-const options = computed(() => speechServerOptions(peers.value, selected.value, now.value));
+const options = computed(() => {
+  const items = speechServerOptions(peers.value, selected.value, now.value);
+  return props.remoteOnly ? items.filter(item => item.value) : items;
+});
 const error = computed(() => selectionError.value || directoryWarning.value);
 const fieldError = computed(() => selectionError.value || (selected.value ? directoryWarning.value : ""));
 async function api<T>(path: string, init?: RequestInit): Promise<T> {

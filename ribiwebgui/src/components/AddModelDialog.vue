@@ -11,7 +11,7 @@ const { isEnglish } = useI18n();
   <v-dialog v-model="open" max-width="1080" scrollable :aria-label="isEnglish ? 'Add model' : '添加模型'">
     <v-card :title="isEnglish ? 'Add model' : '添加模型'">
       <v-card-text class="d-flex flex-column ga-4">
-        <div v-if="showApi">
+        <div v-if="showApi && canAddApi">
           <v-btn variant="tonal" color="primary" prepend-icon="mdi-api" :disabled="!canAddApi" @click="emit('addApi')">
             {{ isEnglish ? "Add API model" : "添加 API 模型" }}
           </v-btn>

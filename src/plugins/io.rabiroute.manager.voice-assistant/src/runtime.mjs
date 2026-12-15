@@ -1,5 +1,6 @@
 import {chatGPTPlanServices} from './chatgpt-plan-services.mjs';
 import {workBuddyHttpServices} from './workbuddy-http-services.mjs';
+import {createModelServiceTransfer} from './model-service-transfer.mjs';
 import {codexSubscriptionServices} from './codex-subscription-services.mjs';
 import {createDshSubscriptionAccountSource} from './dsh-subscription-import.mjs';
 import {grokSubscriptionServices} from './grok-subscription-services.mjs';
@@ -233,7 +234,8 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
     assertWritable:()=>!closed&&!readOnly()&&!signal?.aborted});
   const codexAccounts=importAccounts('codex');
   const codexServices=codexSubscriptionServices({lifecycleSignal:signal,importedAccounts:codexAccounts,snapshots:quotaSnapshots,catalogSnapshots});
-  const grokServices=grokSubscriptionServices({lifecycleSignal:signal,importedAccounts:importAccounts('grok'),snapshots:quotaSnapshots});
+  const grokAccounts=importAccounts('grok');
+  const grokServices=grokSubscriptionServices({lifecycleSignal:signal,importedAccounts:grokAccounts,snapshots:quotaSnapshots});
   const subscriptionServices=[['plan-',planServices],['wb-http-',workBuddyServices],['codex-sub-',codexServices],['grok-sub-',grokServices]];
   async function registeredChatModel(id) {
     assertWritable();
@@ -1116,6 +1118,12 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
   }
   return {
     refreshWakePersonas,
+    ...createModelServiceTransfer({connectionSettings, assertWritable, withModelSelection, subscriptions:[
+      {provider:'codex-subscription', name:'Codex API', accounts:codexAccounts, catalog:codexServices.displayList,
+        belongsTo:codexServices.belongsTo, invalidate:codexServices.invalidate},
+      {provider:'grok-subscription', name:'Grok API', accounts:grokAccounts, catalog:grokServices.list,
+        belongsTo:grokServices.belongsTo, invalidate() { grokServices.invalidate(); cachedSubscriptionModels.invalidate(); }},
+    ]}),
     startCompanion: (personaId,guard)=>startOrConfigure({action:'start-for-persona',personaId},guard),
     async observeCompanion(personaId,review,assertReview){
       const current=runtime,epoch=profileRevision;

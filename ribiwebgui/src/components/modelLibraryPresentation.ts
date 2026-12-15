@@ -24,7 +24,11 @@ export const isMediaQuotaSource = (source?: ModelQuotaSource) => source === "aut
 const subscriptionQuotaSources = new Set<ModelQuotaSource>(["codex-subscription", "grok-subscription", "workbuddy-http"]);
 export type ApiModelLibraryRow = ModelLibraryRow & {
   modelId?: string;
+  modelLabel?: string;
+  serviceId?: string;
+  serviceName?: string;
   connectionId?: string;
+  connectionName?: string;
   quotaUrl?: string;
   quotaSource?: ModelQuotaSource;
   catalog?: { count: string; models: readonly ApiCatalogModel[]; allModels: readonly ApiCatalogModel[]; workflows?: boolean };
@@ -33,8 +37,9 @@ type ApiModelLibraryEntry = ModelLibraryRow & { modelId: string; provider: strin
   connectionId?: string; connectionName?: string; modelLabel?: string };
 
 export function apiModelLibraryRows(entries: readonly ApiModelLibraryEntry[], search: string, isEnglish: boolean): ApiModelLibraryRow[] {
-  const matches = (value: string) => value.toLocaleLowerCase().includes(search);
-  const matchesEntry = (entry: ApiModelLibraryEntry) => [entry.name, entry.modelId, entry.runtime].some(matches)
+  const query = search.trim().toLocaleLowerCase();
+  const matches = (value: string) => value.toLocaleLowerCase().includes(query);
+  const matchesEntry = (entry: ApiModelLibraryEntry) => [entry.name, entry.modelId, entry.runtime, entry.modelLabel ?? "", entry.connectionName ?? ""].some(matches)
     || (entry.provider === "autodl-comfyui" && entry.abilities.some(ability => matches(ability.label)));
   const groups = new Map<string, ApiModelLibraryEntry[]>();
   const rows: ApiModelLibraryRow[] = [];
@@ -96,6 +101,28 @@ export function apiModelLibraryRows(entries: readonly ApiModelLibraryEntry[], se
     });
   }
   return [...grouped, ...rows];
+}
+
+export function apiModelIndividualRows(entries: readonly ApiModelLibraryEntry[], search: string, isEnglish: boolean): ApiModelLibraryRow[] {
+  const rows = new Map<string, ApiModelLibraryRow>();
+  for (const service of apiModelLibraryRows(entries, search, isEnglish)) {
+    const { catalog } = service;
+    // A workflow group hides its chips when all workflows match. The library still lists each one.
+    const models = catalog ? (catalog.models.length ? catalog.models : catalog.allModels)
+      : [{ id: service.modelId, label: service.modelLabel, abilities: service.abilities, sourceUrl: service.sourceUrl }];
+    for (const model of models) {
+      if (!model.id) continue;
+      const id = JSON.stringify([service.id, model.id]);
+      if (rows.has(id)) continue;
+      rows.set(id, {
+        id, name: model.label || model.id, modelId: model.id,
+        serviceId: service.id, serviceName: service.connectionName || service.name,
+        abilities: model.abilities, sourceUrl: model.sourceUrl,
+        runtime: service.runtime, runtimeIcon: service.runtimeIcon, size: "—"
+      });
+    }
+  }
+  return [...rows.values()];
 }
 
 export type CliModelLibraryRow = ModelLibraryRow & { modelCount: string } & (

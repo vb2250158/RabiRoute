@@ -8,6 +8,7 @@ export const activate=definePlugin({async activate(context){
   const api=context.services.require('host.manager.operations@1');
   const speech=context.services.require('manager.speech@1');
   const managerPort=context.services.require('host.manager.voice-assistant@2');
+  const peerPorts=context.services.optional('host.manager.rabilink-relay@2');
   const managerEndpoint=managerPort.endpoint;let agentSender;
   const implementation=createImplementation(host);
   const owner=await implementation.createVoiceAssistantOwner({identity:context.identity,stateRoot:host.environment.RABIROUTE_STATE_ROOT,speech,managerEndpoint,signal:context.lifecycle.signal,readOnly:host.manager.readOnly,
@@ -43,7 +44,7 @@ export const activate=definePlugin({async activate(context){
     search: (request, signal) => provider.runAcceptedWork(() => owner.searchWorkbench(request, signal))}));
   context.contributions.register({kind:'page',id:'voice-assistant-page',value:{surface:'web.pages',label:{fallback:'语音助手'},routeId:'global.voice-assistant',rendererId:'builtin.web-page.voice-assistant.v1',slot:'route',hosts:['web'],order:51}});
   context.contributions.register({kind:'navigation',id:'voice-assistant',value:{surface:'web.navigation',label:{fallback:'语音助手'},routeId:'global.voice-assistant',icon:'mdi-microphone-message',slot:'utility',hosts:['web'],order:51}});
-  context.effects.add(async()=>{const registration=await api.registerOperationsAsync(implementation.createVoiceAssistantOperations(owner,operation=>provider.runAcceptedWork(operation),context.identity,managerPort.modelSharingForRequest),context.lifecycle.signal);return()=>registration.dispose()},'register voice assistant operations');
+  context.effects.add(async()=>{const registration=await api.registerOperationsAsync(implementation.createVoiceAssistantOperations(owner,operation=>provider.runAcceptedWork(operation),context.identity,managerPort.modelSharingForRequest,peerPorts),context.lifecycle.signal);return()=>registration.dispose()},'register voice assistant operations');
   context.publication.add({
     publish(){}, rollback(){},
     async afterPublish({previousRetirement,signal}){

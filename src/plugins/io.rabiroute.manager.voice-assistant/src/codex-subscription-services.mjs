@@ -182,6 +182,6 @@ export function codexSubscriptionServices({ lifecycleSignal, importedAccounts = 
     throw failure ?? Error(signInRequired);
   }
 
-  return { list, quota, generate, search, listSearch, searchPool, invalidate, displayList, displaySnapshot: () =>
+  return { belongsTo: (row, account) => row.id === idFor(account.id, row.model), list, quota, generate, search, listSearch, searchPool, invalidate, displayList, displaySnapshot: () =>
     cache.expires > Date.now() ? cache.rows : restored?.expires > Date.now() ? restored.rows : [] };
 }

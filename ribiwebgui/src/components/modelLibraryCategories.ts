@@ -3,7 +3,7 @@ import { rabiLinkModelCategories, type RabiLinkModelCategory } from "@shared/rab
 export type ModelLibraryCategory = RabiLinkModelCategory;
 
 const categoryPresentation = {
-  llm: { zh: "大语言模型", en: "Language models", icon: "mdi-chat-processing-outline" },
+  llm: { zh: "文本模型", en: "Text models", icon: "mdi-chat-processing-outline" },
   tts: { zh: "语音合成", en: "Text to speech", icon: "mdi-account-voice" },
   asr: { zh: "语音识别", en: "Speech recognition", icon: "mdi-waveform" },
   speaker: { zh: "说话人识别", en: "Speaker recognition", icon: "mdi-account-search-outline" },

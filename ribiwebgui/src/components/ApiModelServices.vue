@@ -22,16 +22,16 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "../i18n/index";
 import { userFacingError } from "../userFacingError";
 import ModelUsage from "./ModelUsage.vue";
-import ModelQuota from "./ModelQuota.vue";
+import ModelServiceImport from "./ModelServiceImport.vue";
 import CodexSubscriptionAccounts from "./CodexSubscriptionAccounts.vue";
 import { apiModelLibraryCapabilities } from "./apiModelLibraryCapabilities";
-import { apiModelLibraryRows, videoWorkflowApiUsage, type ApiModelLibraryRow } from "./modelLibraryPresentation";
+import { apiModelIndividualRows, apiModelLibraryRows, videoWorkflowApiUsage, type ApiModelLibraryRow } from "./modelLibraryPresentation";
 import { previewAccessDenied, readPersistentPreview, writePersistentPreview } from "../readPreviewCache";
 
-const props = defineProps<{ kind: string; search: string; deviceId: string }>();
+const props = defineProps<{ kind: string; search: string; deviceId: string; library?: boolean; focusedService?: string }>();
 const emit = defineEmits<{ saved: [] }>();
 defineSlots<{
-  navigation?(props: { canManageCodexAccounts: boolean; openCodexAccounts: () => void }): unknown;
+  navigation?(props: { canAddApi: boolean; addApi: () => void; importApi: () => void; openCodexAccounts: () => void }): unknown;
   toolbar?(): unknown;
   default(props: { apiRows: ApiModelLibraryRow[]; apiLoading: boolean; editApiModel: (id: string, modelId?: string) => void;
     canAddApi: boolean; addApi: () => void; codexQuotaRevision: number }): unknown;
@@ -44,6 +44,8 @@ const subscriptionRows = ref<Service[]>(props.deviceId ? [] : readPersistentPrev
 const shared = ref(props.deviceId ? readPersistentPreview<SharedApiModelService[]>(sharedPreviewKey(props.deviceId, props.kind)) : undefined);
 const sharedDetail = ref<SharedApiModelService>();
 const catalogDetail = ref<ApiModelLibraryRow>();
+const importOpen = ref(false);
+const importResult = ref("");
 const codexAccountsOpen = ref(false);
 const codexQuotaRevision = ref(0);
 const catalogModelId = ref("");
@@ -82,7 +84,9 @@ const rows = computed<ApiModelLibraryRow[]>(() => {
       ...apiModelLibraryCapabilities({ ...row, endpoint: "endpoint" in row ? row.endpoint : "",
         workflow: row.provider === "autodl-comfyui" && !props.deviceId ? autoDlWorkflows.get(row.model) : undefined }, isEnglish.value) }];
   });
-  return apiModelLibraryRows(entries, query, isEnglish.value);
+  if (props.library) return apiModelIndividualRows(entries, query, isEnglish.value);
+  const groups = apiModelLibraryRows(entries, query, isEnglish.value);
+  return props.focusedService ? groups.filter(row => row.id === props.focusedService) : groups;
 });
 const hasKey = computed(() => Boolean(original.value?.configured && original.value.provider === draft.value?.provider && original.value.endpoint === draft.value?.endpoint));
 const isAutoDl = computed(() => provider.value?.id === 'autodl-comfyui');
@@ -132,7 +136,7 @@ async function load(refresh = false) {
       catalog.value = cachedCatalog = value;
       catalogConfirmed.value = true;
       writePersistentPreview(catalogPreviewKey, apiModelCatalogPreview(value));
-      void loadSubscriptions();
+      void loadSubscriptions(refresh);
     }
   }
   catch (cause) {
@@ -188,6 +192,22 @@ async function loadSubscriptions(force = false) {
   }
 }
 
+function importApi() {
+  importResult.value = "";
+  importOpen.value = true;
+}
+
+async function imported(count: number) {
+  importOpen.value = false;
+  importResult.value = count ? label("已导入本机，可独立使用。", "Imported for use on this computer.")
+    : label("本机已有该服务，原配置已保留。", "Already on this computer. Your settings were kept.");
+  cachedCatalog = undefined;
+  writePersistentPreview(catalogPreviewKey, undefined);
+  codexQuotaRevision.value++;
+  await load(true);
+  emit("saved");
+}
+
 function openCodexAccounts() {
   catalogDetail.value = undefined;
   codexAccountsOpen.value = true;
@@ -237,7 +257,7 @@ function edit(row?: Service) {
 function editApiModel(id: string, modelId?: string) {
   const group = rows.value.find(row => row.id === id && row.catalog);
   if (group) {
-    const models = group.catalog?.models ?? [];
+    const models = group.catalog?.allModels ?? [];
     catalogModelId.value = (modelId ? models.find(model => model.id === modelId) : group.catalog?.workflows && models.length === 1 ? models[0] : undefined)?.serviceId ?? "";
     catalogDetail.value = group;
     return;
@@ -269,9 +289,9 @@ async function save() {
     formError.value = label("请选择列表中的工作流。", "Select a workflow from the list.");
     return;
   }
-  const { configured, credentialMode, catalogProvider, connectionId, connectionName, modelLabel, ...fields } = draft.value;
-  const value = { ...fields, ...(key.value ? { apiKey: key.value } : {}) };
-  if (isAutoDl.value && fields.kind === 'tts') delete value.voice;
+  const { id, kind, provider: providerId, name, endpoint, voice, resourceId, recognitionMode } = draft.value;
+  const value = { id, kind, provider: providerId, name, model, endpoint, voice, resourceId, recognitionMode, ...(key.value ? { apiKey: key.value } : {}) };
+  if (isAutoDl.value && kind === 'tts') delete value.voice;
   saving.value = true;
   formError.value = "";
   try {
@@ -318,7 +338,9 @@ onBeforeUnmount(() => controller.abort());
 
 <template>
   <div class="model-library-content">
-    <slot name="navigation" v-bind="{ canManageCodexAccounts: kind === 'llm' && !deviceId, openCodexAccounts }" />
+    <slot name="navigation" v-bind="{ canAddApi, addApi, importApi, openCodexAccounts }" />
+    <ModelServiceImport v-if="importOpen" :kind="kind" @close="importOpen = false" @imported="imported" />
+    <v-alert v-if="importResult" type="success" variant="tonal" density="compact" closable @click:close="importResult = ''">{{ importResult }}</v-alert>
     <div v-if="$slots.toolbar || $slots['add-model']" class="model-library-toolbar">
       <slot name="toolbar" />
       <slot name="add-model" :can-add-api="canAddApi" :add-api="addApi" />
@@ -357,7 +379,6 @@ onBeforeUnmount(() => controller.abort());
             </template>
           </v-list>
           <template v-if="catalogModelId && !catalogDetail.catalog.workflows">
-            <ModelQuota :key="catalogModelId" />
             <ModelUsage v-if="!deviceId" :key="'usage:' + catalogModelId" :kind="kind" :model-id="catalogModelId" />
           </template>
         </v-card-text>
@@ -377,7 +398,6 @@ onBeforeUnmount(() => controller.abort());
           {{ sharedDetail.callable
             ? label('由所选电脑提供', 'Provided by the selected computer')
             : label('此连接暂无可用的远程调用', 'Remote inference is unavailable for this connection') }}
-          <ModelQuota />
         </v-card-text>
         <v-card-actions><v-spacer /><v-btn variant="text" @click="sharedDetail = undefined">{{ label('关闭', 'Close') }}</v-btn></v-card-actions>
       </v-card>
@@ -386,7 +406,6 @@ onBeforeUnmount(() => controller.abort());
       <v-card v-if="draft" :title="original?.name || (kind === 'search' ? label('添加搜索服务', 'Add search service') : label('添加 API 模型', 'Add API model'))">
         <form @submit.prevent="save">
           <v-card-text class="api-form">
-            <ModelQuota v-if="original?.id" :key="original.id" />
             <ModelUsage v-if="original?.id" :kind="original.kind" :model-id="original.id" />
             <p v-if="generic" class="api-note">{{ label('此类别的 API 需要支持相应协议的功能才能调用。', 'Calling this API requires a feature that supports its protocol.') }}</p>
             <v-text-field v-model="draft.name" required :label="label('服务名称', 'Service name')" maxlength="128" :disabled="saving" />

@@ -230,7 +230,7 @@ Agent 先用 `manager.workbench.canvas-read` 读取当前画布，再调用 `man
 
 支持流式输出的 API 模型会在卡片上逐段显示正文。生成成功后，完整结果才会保存到节点并供连线使用。
 
-在「模型服务 → 大语言模型」中，WorkBuddy API、Codex API 和 Grok API 各显示一行，打开「详情」可查看该服务发现的模型。已登录的 WorkBuddy 桌面账号可自动接入。Codex 和 Grok 可从本机 DSH 订阅插件中已启用的账号导入授权，后续调用和续期由 Rabi 管理。回到工作台，在文本节点的模型选择器里选择具体模型。
+在「模型服务 → 文本模型」中，WorkBuddy API、Codex API 和 Grok API 各显示一行，打开「详情」可查看该服务发现的模型。已登录的 WorkBuddy 桌面账号可自动接入。Codex 和 Grok 可从本机 DSH 订阅插件中已启用的账号导入授权，后续调用和续期由 Rabi 管理。回到工作台，在文本节点的模型选择器里选择具体模型。
 
 WorkBuddy API 通过 `/v2/chat/completions` 流式生成正文，随请求发送默认的系统消息 `You are a helpful assistant.`。Codex API 和 Grok API 使用各自的 `/responses` 接口。
 

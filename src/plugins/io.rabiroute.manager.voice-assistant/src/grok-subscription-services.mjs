@@ -23,7 +23,7 @@ export function normalizeGrokQuota(payload) {
 
 export function grokSubscriptionServices({ lifecycleSignal, importedAccounts, request = withSubscriptionResponse, snapshots }) {
   const deadline = (ms, signal) => AbortSignal.any([AbortSignal.timeout(ms),lifecycleSignal,signal].filter(Boolean));
-  let cache = { rows:[], accountByService:new Map(), expires:0 }, flight;
+  let cache = { rows:[], accountByService:new Map(), expires:0 }, flight, revision = 0;
   async function discover(account, index) {
     const labels = new Map(account.models.map(model=>[model.id,model.name]));
     const ids = await request('GROK',origin+'/models',account,deadline(18000),async response=>{
@@ -39,7 +39,7 @@ export function grokSubscriptionServices({ lifecycleSignal, importedAccounts, re
       modelLabel: labels.get(model) || model, accountUsername: account.username,
       kind:'llm',provider:'grok-subscription',configured:true,credentialMode:'subscription',endpoint:'grok://subscription-api'}));
   }
-  async function refresh() {
+  async function refresh(current) {
     const accounts=await importedAccounts();
     const result=await Promise.allSettled(accounts.map(discover));
     const rows=[],accountByService=new Map();
@@ -50,12 +50,14 @@ export function grokSubscriptionServices({ lifecycleSignal, importedAccounts, re
         accountByService.set(row.id,accounts[index].id);
       }
     }
+    if (current !== revision) return list();
     cache={rows,accountByService,expires:Date.now()+(rows.length?60000:10000)};
     return rows;
   }
   async function list() {
     if(cache.expires>Date.now())return cache.rows;
-    flight??=refresh().finally(()=>{flight=undefined;});
+    const current = revision;
+    flight??=refresh(current).finally(()=>{if(current === revision) flight=undefined;});
     return flight;
   }
   async function generate(id,prompt,parts,signal,onPreview,onUsage) {
@@ -74,5 +76,7 @@ export function grokSubscriptionServices({ lifecycleSignal, importedAccounts, re
       request('GROK', billing, account, requestSignal, async response => normalizeGrokQuota(await readSubscriptionCatalog(response)),
         undefined, { 'x-xai-token-auth': 'xai-grok-cli' }), signal, lifecycleSignal, { snapshots, provider: 'grok', preview });
   }
-  return {list,generate,quota};
+  return {list,generate,quota, belongsTo: (row, account) => row.id === modelId(account, row.model),
+    invalidate() { revision++; cache.expires = 0; flight = undefined; }};
+
 }

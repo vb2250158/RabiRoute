@@ -2,6 +2,8 @@ import {mobileAsrAudioLimit,mobileAsrDurationMs} from './mobile-asr-stream.mjs';
 import {mobileTtsAudioLimit,mobileTtsTextLimit} from './mobile-tts.mjs';
 import {localModelSettingsRequestAllowed} from '@rabiroute/host-api/manager/speechModelSettingsAccess';
 import {codexSubscriptionAccountOperations} from './codex-subscription-account-operations.mjs';
+import {mobileModelTransferOperations} from './mobile-model-transfer.mjs';
+import {modelServiceTransferOperations} from './model-service-transfer-operations.mjs';
 
 const object={type:'object'},response={mediaType:'application/json',schema:{type:'object',additionalProperties:true}};
 const mobileSessionId={type:'string',minLength:1,maxLength:128};
@@ -39,7 +41,7 @@ function modelReplyError(error, fallback) {
   return {status,headers:modelHeaders,body:{code:-1,message}};
 }
 
-export function createVoiceAssistantOperations(owner,run,identity,modelSharingForRequest){
+export function createVoiceAssistantOperations(owner,run,identity,modelSharingForRequest,peerPorts){
   function accessPolicy(input, requiresSharingPort) {
     input.signal?.throwIfAborted();
     if (!localModelSettingsRequestAllowed(input.request)) throw Error('MODEL_SERVICE_ACCESS_DENIED');
@@ -98,6 +100,10 @@ export function createVoiceAssistantOperations(owner,run,identity,modelSharingFo
     });
   }
   operations.push(...codexSubscriptionAccountOperations(owner,run,identity,input=>accessPolicy(input,false)));
+  if (peerPorts) operations.push(
+    ...modelServiceTransferOperations(owner, run, identity, peerPorts, modelSharingForRequest, localModelSettingsRequestAllowed),
+    ...mobileModelTransferOperations(owner, run, identity, peerPorts, modelSharingForRequest),
+  );
   operations.push({
     discovery:{...modelDiscovery,title:'读取 Codex API 订阅额度',keywords:['Codex','额度','usage','quota']},
     contract:{operationId:'manager.model-services.codex-subscription-quota.read',contractVersion:'1.0.0',method:'GET',

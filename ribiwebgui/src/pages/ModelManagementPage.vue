@@ -19,12 +19,11 @@ import ApiModelServices from "../components/ApiModelServices.vue";
 import AddModelDialog from "../components/AddModelDialog.vue";
 import LocalCliCatalog from "../components/LocalCliCatalog.vue";
 import AntigravityCliCatalog from "../components/AntigravityCliCatalog.vue";
-import { antigravityCliProviderId, readPeerAntigravityCliProvider } from "../antigravityCliModelService";
-import { localCliProviderPreview, readPeerCliProviders, type LocalCliProvider } from "../localCliCatalog";
+import { antigravityCliProviderId } from "../antigravityCliModelService";
 import { readPeerModelCatalogScope, scopedPeerModelCatalog } from "../peerModelCatalog";
 import PeerServerSelect from "../components/PeerServerSelect.vue";
 import { createSpeechControlClient, speechControlClient } from "../../../src/plugins/io.rabiroute.manager.speech/web/speech/speechControlClient";
-import { speechLibraryAbilities, type CliModelLibraryRow, type ModelLibraryRow } from "../components/modelLibraryPresentation";
+import { speechLibraryAbilities, type ModelLibraryRow } from "../components/modelLibraryPresentation";
 import { modelLibraryTabs } from "../components/modelLibraryCategories";
 import { speechModelManagementClient, SpeechModelManagementRequestError } from "../../../src/plugins/io.rabiroute.manager.speech/web/speech/speechModelManagementClient";
 
@@ -38,14 +37,19 @@ const router = useRouter();
 const settings = computed(() => route.query.settings === "1");
 const apiManagement = computed(() => !settings.value && route.query.view === "api");
 const callsOpen = computed(() => !settings.value && !apiManagement.value && (route.query.view === "calls" || route.query.tab === "calls"));
+const servicesOpen = computed(() => !settings.value && !apiManagement.value && !callsOpen.value &&
+  (route.query.view === "services" || (!route.query.view && !route.query.tab)));
+const serviceLabel = computed(() => isEnglish.value ? "Model services" : "模型服务");
+const focusedService = computed(() => servicesOpen.value && typeof route.query.service === "string" ? route.query.service : "");
 const apiManagementLabel = computed(() => isEnglish.value ? "API management" : "API 管理");
 function selectView(view: unknown) {
-  if (view !== "api" && view !== "library" && view !== "calls" && view !== "settings") return;
+  if (view !== "services" && view !== "api" && view !== "library" && view !== "calls" && view !== "settings") return;
   const location = { query: { ...route.query,
-    view: view === "api" || view === "calls" ? view : undefined,
+    view: view === "settings" ? undefined : view,
+    service: undefined,
     settings: view === "settings" ? "1" : undefined,
     section: undefined,
-    tab: route.query.tab === "calls" ? undefined : route.query.tab
+    tab: route.query.tab === "calls" ? undefined : route.query.tab ?? (servicesOpen.value ? capability.value : undefined)
   } };
   if (view === "settings") void router.push(location);
   else void router.replace(location);
@@ -58,6 +62,7 @@ type CapabilityFilter = (typeof modelLibraryTabs)[number]["value"];
 const capability = computed<CapabilityFilter>(() => {
   const tab = route.query.tab;
   if (tab === "workbench") return "video";
+  if (servicesOpen.value && !tab) return "llm";
   return modelLibraryTabs.find(item => item.value === tab)?.value ?? "tts";
 });
 watch(() => route.query.tab, tab => {
@@ -66,7 +71,14 @@ watch(() => route.query.tab, tab => {
 const mediaKind = computed(() => capability.value === "image" || capability.value === "video" ? capability.value : undefined);
 const isSpeechCategory = computed(() => ["asr", "tts", "speaker"].includes(capability.value));
 function selectCapability(tab: CapabilityFilter) {
-  void router.replace({ query: { ...route.query, tab, section: undefined } });
+  void router.replace({ query: { ...route.query, tab, service: undefined, section: undefined } });
+}
+function serviceSaved() {
+  search.value = "";
+  if (focusedService.value) selectView("services");
+}
+function viewService(id: string) {
+  void router.push({ query: { ...route.query, view: "services", tab: capability.value, service: id, section: undefined } });
 }
 const snapshot = ref<SpeechModelManagementSnapshot>();
 const speechPreviewKey = ["speech-model-library", "installed"];
@@ -102,7 +114,7 @@ const copy = computed(() => isEnglish.value ? {
   modelLibrary: "Model library",
   model: "Model",
   capability: "Model capabilities",
-  size: "Size / Quota",
+  size: "Size",
   runtime: "Runtime",
   action: "Action",
   close: "Close",
@@ -141,7 +153,7 @@ const copy = computed(() => isEnglish.value ? {
   modelLibrary: "模型库",
   model: "模型",
   capability: "模型能力",
-  size: "大小 / 额度",
+  size: "大小",
   runtime: "运行环境",
   action: "操作",
   close: "关闭",
@@ -173,31 +185,28 @@ const settingsLabel = computed(() => isEnglish.value ? "Model service settings" 
 const models = computed(() => (snapshot.value?.models ?? speechPreview.value ?? []).filter(model => model.capability === capability.value));
 const deviceId = computed(() => typeof route.query.deviceId === "string" ? route.query.deviceId : "");
 const callDeviceId = computed(() => typeof route.query.callDeviceId === "string" ? route.query.callDeviceId : "*");
-watch([deviceId, capability, callsOpen, settings, apiManagement], () => { addOpen.value = false; });
-watch(() => route.query.section, section => {
-  if (section === "local-cli" && capability.value === "llm" && !deviceId.value && !settings.value) addOpen.value = true;
-}, { immediate: true, flush: "post" });
-watch(addOpen, open => {
-  if (!open && route.query.section === "local-cli") {
-    void router.replace({ query: { ...route.query, section: undefined } });
-  }
+watch([deviceId, capability, callsOpen, settings, apiManagement, servicesOpen], () => { addOpen.value = false; search.value = ""; });
+watch(search, value => {
+  if (value && focusedService.value) void router.replace({ query: { ...route.query, service: undefined } });
 });
+// The workbench still links directly to the local CLI inspector.
+const cliInspector = computed(() => route.query.section === "local-cli" && !deviceId.value);
+function closeCliInspector() {
+  void router.replace({ query: { ...route.query, section: undefined } });
+}
 type SpeechCatalogEntry = Pick<Awaited<ReturnType<typeof speechControlClient.models>>["models"][number], "id" | "name" | "installed" | "capability">;
 const remoteSpeech = ref<SpeechCatalogEntry[]>([]);
-const remoteCliProviders = ref<LocalCliProvider[]>([]);
-const remoteAntigravity = ref<LocalCliProvider>();
 const remoteCatalogErrors = ref<string[]>([]);
 const remoteCatalogLoading = ref(false);
 const remoteRefresh = ref(0);
 const remoteAuthorityRevision = ref(0);
 let activeRemoteScope: string | undefined;
 const remoteKind = computed(() => {
-  if (!deviceId.value || settings.value || apiManagement.value || callsOpen.value) return "";
-  if (isSpeechCategory.value) return "speech";
-  return capability.value === "llm" && addOpen.value ? "llm" : "";
+  if (!deviceId.value || settings.value || apiManagement.value || callsOpen.value || servicesOpen.value) return "";
+  return isSpeechCategory.value ? "speech" : "";
 });
 function selectModelDevice(value: string) {
-  void router.replace({ query: { ...route.query, deviceId: value || undefined } });
+  void router.replace({ query: { ...route.query, deviceId: value || undefined, service: undefined } });
 }
 function selectCallDevice(value: string) {
   void router.replace({ query: { ...route.query, callDeviceId: value === "*" ? undefined : value } });
@@ -207,8 +216,6 @@ watch([deviceId, remoteKind, remoteRefresh, remoteAuthorityRevision], async ([de
   onCleanup(() => controller.abort());
   function clearRows() {
     remoteSpeech.value = [];
-    remoteCliProviders.value = [];
-    remoteAntigravity.value = undefined;
   }
   if (!previous || previous[0] !== device || previous[1] !== kind || previous[3] !== revision) {
     activeRemoteScope = undefined;
@@ -244,18 +251,13 @@ watch([deviceId, remoteKind, remoteRefresh, remoteAuthorityRevision], async ([de
     if (!transientScopeFailure && activeRemoteScope !== scope) {
       clearRows();
       activeRemoteScope = scope;
-      if (scope && kind === "llm") {
-        remoteCliProviders.value = readPersistentPreview<LocalCliProvider[]>(key(scope, "cli")) ?? [];
-        remoteAntigravity.value = readPersistentPreview<LocalCliProvider>(key(scope, "antigravity"));
-      }
       if (scope && kind === "speech") remoteSpeech.value = readPersistentPreview<SpeechCatalogEntry[]>(key(scope, "speech")) ?? [];
     }
     async function loadCatalog<T>(
-      source: "cli" | "antigravity" | "speech",
+      source: "speech",
       read: (fetchImpl?: typeof fetch) => Promise<T>,
       apply: (value?: T) => void,
-      preview: (value: T) => unknown,
-      temporary = (_value: T) => false
+      preview: (value: T) => unknown
     ) {
       try {
         let verified = Boolean(scope);
@@ -278,7 +280,7 @@ watch([deviceId, remoteKind, remoteRefresh, remoteAuthorityRevision], async ([de
         }
         if (signal.aborted || (verified && activeRemoteScope !== scope)) return;
         apply(value);
-        if (scope && verified && !temporary(value)) writePersistentPreview(key(scope, source), value === undefined ? undefined : preview(value));
+        if (scope && verified) writePersistentPreview(key(scope, source), value === undefined ? undefined : preview(value));
       } catch (error) {
         if (signal.aborted) return;
         const status = (error as { status?: number } | null)?.status;
@@ -293,30 +295,15 @@ watch([deviceId, remoteKind, remoteRefresh, remoteAuthorityRevision], async ([de
         remoteCatalogErrors.value.push(userFacingError(error));
       }
     }
-    if (kind === "llm") {
-      await Promise.all([
-        loadCatalog("cli", fetchImpl => readPeerCliProviders(device, signal, fetchImpl),
-          value => { remoteCliProviders.value = value ?? []; }, providers => providers.map(localCliProviderPreview)),
-        loadCatalog("antigravity", fetchImpl => readPeerAntigravityCliProvider(device, signal, fetchImpl),
-          value => {
-            if (value?.catalogState && !value.models.length) return;
-            remoteAntigravity.value = value;
-          }, value => value && localCliProviderPreview(value), value => Boolean(value?.catalogState)),
-      ]);
-    } else {
-      await loadCatalog("speech", fetchImpl => fetchImpl
-        ? createSpeechControlClient(fetchImpl).models({ signal })
-        : speechControlClient.models({ computeDeviceId: device, signal }),
+    await loadCatalog("speech", fetchImpl => fetchImpl
+      ? createSpeechControlClient(fetchImpl).models({ signal })
+      : speechControlClient.models({ computeDeviceId: device, signal }),
       value => { remoteSpeech.value = value?.models ?? []; },
       value => value.models.filter(model => model.installed).map(({ id, name, installed, capability }) => ({ id, name, installed, capability })));
-    }
   } finally {
     if (!signal.aborted) remoteCatalogLoading.value = false;
   }
 }, { immediate: true });
-const remoteProviders = computed(() => remoteAntigravity.value
-  ? [...remoteCliProviders.value.filter(provider => provider.id !== antigravityCliProviderId), remoteAntigravity.value]
-  : remoteCliProviders.value);
 function refreshRemoteCatalog(): void {
   if (remoteKind.value) remoteRefresh.value++;
 }
@@ -334,18 +321,6 @@ watch(() => Boolean(remoteKind.value), (active, _previous, cleanup) => {
 }, { immediate: true });
 onMounted(() => window.addEventListener(pageRefreshEvent, refreshRemoteCatalog));
 onBeforeUnmount(() => window.removeEventListener(pageRefreshEvent, refreshRemoteCatalog));
-const remoteCliRows = computed<CliModelLibraryRow[]>(() =>
-  remoteProviders.value.flatMap(provider => provider.models
-    .map(model => ({
-      id: `cli:${provider.id}:${model.id}`, name: model.label, modelId: model.id,
-      size: "—", runtime: provider.label, runtimeIcon: "mdi-console", sourceUrl: provider.installUrl,
-      modelCount: "", models: [], matchingModels: [],
-      abilities: [{
-        id: "dialogue", icon: "mdi-chat-processing-outline",
-        label: isEnglish.value ? "Text dialogue" : "文字对话",
-        description: isEnglish.value ? "Model listed by the selected computer." : "由所选电脑提供的模型。"
-      }]
-    }))));
 const localSpeechRows = computed(() => models.value.map(model => {
   const abilities = speechLibraryAbilities(model, capabilityLabel(model.capability), capabilityIcon(model.capability), isEnglish.value);
   return { model, id: model.alias, name: model.name, family: model.family, size: sizeLabel(model), runtime: runtimeLabel(model),
@@ -552,7 +527,7 @@ function connectEvents() {
   return managerEvents;
 }
 
-const needsLocalSpeech = computed(() => settings.value || (!deviceId.value && !apiManagement.value && !callsOpen.value && isSpeechCategory.value));
+const needsLocalSpeech = computed(() => settings.value || (!deviceId.value && !apiManagement.value && !servicesOpen.value && !callsOpen.value && isSpeechCategory.value));
 function refreshModelPage() {
   if (needsLocalSpeech.value) void loadSnapshot();
 }
@@ -577,8 +552,9 @@ watch(needsLocalSpeech, (needsSpeech, _previous, cleanup) => {
 
 <template>
   <div class="page-shell model-management-page">
-    <v-tabs :model-value="settings ? 'settings' : apiManagement ? 'api' : callsOpen ? 'calls' : 'library'" color="primary" show-arrows
+    <v-tabs :model-value="settings ? 'settings' : apiManagement ? 'api' : callsOpen ? 'calls' : servicesOpen ? 'services' : 'library'" color="primary" show-arrows
       :aria-label="isEnglish ? 'Model services' : '模型服务'" @update:model-value="selectView">
+      <v-tab value="services" aria-controls="model-services-panel" prepend-icon="mdi-server-outline">{{ serviceLabel }}</v-tab>
       <v-tab value="library" aria-controls="model-library-panel" prepend-icon="mdi-cube-outline">{{ copy.modelLibrary }}</v-tab>
       <v-tab value="api" aria-controls="model-api-panel" prepend-icon="mdi-api">{{ apiManagementLabel }}</v-tab>
       <v-tab value="calls" aria-controls="model-calls-panel" prepend-icon="mdi-history">{{ t('调用记录') }}</v-tab>
@@ -589,11 +565,11 @@ watch(needsLocalSpeech, (needsSpeech, _previous, cleanup) => {
     <ModelCallHistory v-if="callsOpen" id="model-calls-panel" role="tabpanel" :aria-label="t('调用记录')"
       :device-id="callDeviceId" @changed="selectCallDevice" />
 
-    <v-alert v-if="!apiManagement && actionError && !callsOpen && !addOpen" type="error" variant="tonal" closable @click:close="actionError = ''">
+    <v-alert v-if="!apiManagement && !servicesOpen && actionError && !callsOpen && !addOpen" type="error" variant="tonal" closable @click:close="actionError = ''">
       {{ actionError }}
     </v-alert>
 
-    <section v-if="!apiManagement && displayedJob && (settings || (!callsOpen && !mediaKind && activeJob?.kind === 'model'))" class="job-row" role="status" aria-live="polite" aria-atomic="true">
+    <section v-if="!apiManagement && displayedJob && !servicesOpen && (settings || (!callsOpen && !mediaKind && activeJob?.kind === 'model'))" class="job-row" role="status" aria-live="polite" aria-atomic="true">
       <span>{{ activeJob ? copy.currentTask : copy.lastTask }}</span>
       <v-chip size="small" :color="jobPresentation(displayedJob).color" variant="tonal" :prepend-icon="jobPresentation(displayedJob).icon">
         {{ jobPresentation(displayedJob).label }}
@@ -684,10 +660,12 @@ watch(needsLocalSpeech, (needsSpeech, _previous, cleanup) => {
       <WorkbenchModels settings :labels="copy" :english="isEnglish" />
     </section>
 
-    <section v-if="!settings && !apiManagement && !callsOpen" id="model-library-panel" class="library-section" role="tabpanel" :aria-label="copy.modelLibrary">
-      <ApiModelServices :key="deviceId ? deviceId + ':' + capability : ''" :kind="capability" :search="search ?? ''" :device-id="deviceId">
-        <template #navigation="{ canManageCodexAccounts, openCodexAccounts }">
-          <div class="library-navigation" role="group" :aria-label="copy.modelLibrary">
+    <section v-if="!settings && !apiManagement && !callsOpen" :id="servicesOpen ? 'model-services-panel' : 'model-library-panel'"
+      class="library-section" role="tabpanel" :aria-label="servicesOpen ? serviceLabel : copy.modelLibrary">
+      <ApiModelServices :key="deviceId + ':' + capability + ':' + servicesOpen" :kind="capability" :search="search ?? ''"
+        :device-id="deviceId" :library="!servicesOpen" :focused-service="focusedService" @saved="serviceSaved">
+        <template #navigation="{ canAddApi, addApi, importApi, openCodexAccounts }">
+          <div class="library-navigation" role="group" :aria-label="servicesOpen ? serviceLabel : copy.modelLibrary">
             <div class="capability-filter">
               <v-btn
                 v-for="item in capabilityItems"
@@ -701,12 +679,26 @@ watch(needsLocalSpeech, (needsSpeech, _previous, cleanup) => {
                 {{ item.label }}
               </v-btn>
             </div>
-            <div v-if="canManageCodexAccounts || !deviceId || mediaKind || capability === 'llm'" class="library-actions">
-              <v-btn v-if="canManageCodexAccounts" variant="text" prepend-icon="mdi-account-cog-outline" @click="openCodexAccounts">
-                {{ isEnglish ? "Codex accounts" : "Codex 账号" }}
-              </v-btn>
-              <v-btn v-if="!deviceId || mediaKind || capability === 'llm'" variant="tonal" color="primary" prepend-icon="mdi-plus" @click="addOpen = true">
-                {{ deviceId && capability === 'llm' ? (isEnglish ? "CLI models" : "CLI 模型") : (isEnglish ? "Add model" : "添加模型") }}
+            <div v-if="servicesOpen && !deviceId" class="library-actions">
+              <v-menu location="bottom end">
+                <template #activator="{ props }">
+                  <v-btn v-bind="props" variant="tonal" color="primary" prepend-icon="mdi-plus" append-icon="mdi-chevron-down">
+                    {{ isEnglish ? "Add service" : "添加服务" }}
+                  </v-btn>
+                </template>
+                <v-list density="compact">
+                  <v-list-item prepend-icon="mdi-api" :disabled="!canAddApi" @click="addApi()"
+                    :title="isEnglish ? 'Add API model' : '添加 API 模型'" />
+                  <v-list-item prepend-icon="mdi-import" @click="importApi()"
+                    :title="isEnglish ? 'Import from another computer' : '从其他电脑导入'" />
+                  <v-list-item v-if="capability === 'llm'" prepend-icon="mdi-account-cog-outline" @click="openCodexAccounts()"
+                    :title="isEnglish ? 'Manage Codex accounts' : '管理 Codex 账号'" />
+                </v-list>
+              </v-menu>
+            </div>
+            <div v-else-if="!servicesOpen && (mediaKind || (isSpeechCategory && !deviceId))" class="library-actions">
+              <v-btn variant="tonal" color="primary" prepend-icon="mdi-plus" @click="addOpen = true">
+                {{ isEnglish ? "Add model" : "添加模型" }}
               </v-btn>
             </div>
           </div>
@@ -726,16 +718,20 @@ watch(needsLocalSpeech, (needsSpeech, _previous, cleanup) => {
           />
           <PeerServerSelect class="library-device" :model-value="deviceId" @changed="selectModelDevice" />
         </template>
-        <template #default="{ apiRows, apiLoading, editApiModel, addApi, canAddApi, codexQuotaRevision }">
+        <template #default="{ apiRows, apiLoading, editApiModel, codexQuotaRevision }">
           <v-alert v-for="(error, index) in remoteCatalogErrors" :key="index" type="warning" variant="tonal" density="compact">{{ error }}</v-alert>
-          <WorkbenchModels v-if="mediaKind" v-model:add-open="addOpen" :kind="mediaKind" :labels="copy" :english="isEnglish" :search="search ?? ''"
-            :api-rows="apiRows" :api-loading="apiLoading" :can-add-api="canAddApi" @api-details="editApiModel" @add-api="addOpen = false; addApi()" />
+          <template v-if="servicesOpen">
+            <v-btn v-if="focusedService" style="justify-self: start" variant="text" size="small" prepend-icon="mdi-arrow-left"
+              @click="selectView('services')">{{ isEnglish ? "All services" : "全部服务" }}</v-btn>
+            <ModelLibraryTable services :rows="[]" :api-rows="apiRows" :labels="{ ...copy, modelLibrary: serviceLabel }"
+              :loading="apiLoading" :device-id="deviceId" :codex-quota-revision="codexQuotaRevision" @api-details="editApiModel" />
+          </template>
+          <WorkbenchModels v-else-if="mediaKind" v-model:add-open="addOpen" :kind="mediaKind" :labels="copy" :english="isEnglish" :search="search ?? ''"
+            :api-rows="apiRows" :api-loading="apiLoading" @api-details="viewService" />
           <ModelLibraryTable v-else :rows="isSpeechCategory ? speechRows : []" :api-rows="apiRows" :labels="copy"
             :loading="apiLoading || remoteCatalogLoading || (isSpeechCategory && !deviceId && loading)" :usage-kind="capability" :device-id="deviceId"
-            :codex-quota-revision="codexQuotaRevision"
-            @api-details="editApiModel" />
-          <AddModelDialog v-if="!mediaKind" v-model="addOpen" :show-api="!deviceId" :can-add-api="canAddApi"
-            @add-api="addOpen = false; addApi()">
+            @api-details="viewService" />
+          <AddModelDialog v-if="!servicesOpen && isSpeechCategory && !deviceId" v-model="addOpen" :show-api="false" :can-add-api="false">
             <template v-if="isSpeechCategory && !deviceId">
               <h3>{{ copy.downloads }}</h3>
               <v-alert v-if="actionError" type="error" variant="tonal" density="compact">{{ actionError }}</v-alert>
@@ -752,26 +748,28 @@ watch(needsLocalSpeech, (needsSpeech, _previous, cleanup) => {
                 </template>
               </ModelLibraryTable>
             </template>
-            <template v-if="capability === 'llm'">
-              <h3>{{ isEnglish ? "CLI models" : "CLI 模型" }}</h3>
-              <AntigravityCliCatalog v-if="!deviceId" search="">
-                <template #default="{ rows: antigravityRows, loading: antigravityLoading, details: antigravityDetails }">
-                  <LocalCliCatalog :focus-on-open="route.query.section === 'local-cli'" search="">
-                    <template #default="{ rows, loading: cliLoading, details }">
-                      <ModelLibraryTable :rows="[]" :cli-rows="[...rows.filter(row => row.id !== antigravityCliProviderId), ...antigravityRows]"
-                        :labels="copy" :loading="cliLoading || antigravityLoading" usage-kind="llm"
-                        @cli-details="(id, modelId) => id === antigravityCliProviderId ? antigravityDetails(modelId) : details(id, modelId)" />
-                    </template>
-                  </LocalCliCatalog>
-                </template>
-              </AntigravityCliCatalog>
-              <ModelLibraryTable v-else :rows="[]" :cli-rows="remoteCliRows" :labels="copy"
-                :loading="remoteCatalogLoading" usage-kind="llm" :device-id="deviceId" />
-            </template>
           </AddModelDialog>
         </template>
       </ApiModelServices>
     </section>
+    <v-dialog v-if="cliInspector" :model-value="true" max-width="1080" scrollable @update:model-value="closeCliInspector">
+      <v-card :title="isEnglish ? 'Local CLI' : '本机 CLI'">
+        <v-card-text>
+          <AntigravityCliCatalog search="">
+            <template #default="{ rows: antigravityRows, loading: antigravityLoading, details: antigravityDetails }">
+              <LocalCliCatalog focus-on-open search="">
+                <template #default="{ rows, loading: cliLoading, details }">
+                  <ModelLibraryTable :rows="[]" :cli-rows="[...rows.filter(row => row.id !== antigravityCliProviderId), ...antigravityRows]"
+                    :labels="copy" :loading="cliLoading || antigravityLoading" usage-kind="llm"
+                    @cli-details="(id, modelId) => id === antigravityCliProviderId ? antigravityDetails(modelId) : details(id, modelId)" />
+                </template>
+              </LocalCliCatalog>
+            </template>
+          </AntigravityCliCatalog>
+        </v-card-text>
+        <v-card-actions><v-spacer /><v-btn @click="closeCliInspector">{{ copy.close }}</v-btn></v-card-actions>
+      </v-card>
+    </v-dialog>
   </div>
 </template>
 

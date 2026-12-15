@@ -23,7 +23,7 @@ First and last images may differ from the output dimensions and from each other.
 
 ## Use AutoDL cloud workflows
 
-In **Model Services → Model Library**, choose **Add model → Add API model**, select AutoDL ComfyUI and a workflow, enter a ComfyUI-group token in the password field, and save. Select one of the 27 video workflows in Media Workbench, or use IndexTTS2 on the Speech page. No local CUDA installation is required and existing local models are unchanged.
+In **Model services → Video generation**, choose **Add service → Add API model**, select AutoDL ComfyUI and a workflow, enter a ComfyUI-group token in the password field, and save. Select one of the 27 video workflows in Media Workbench, or use IndexTTS2 on the Speech page. No local CUDA installation is required and existing local models are unchanged.
 
 Fill in the required fields for the saved workflow. Use reference media URLs that AutoDL can access and that you agree to share with the provider; local paths are not uploaded automatically. Generation may incur charges. If a submission is unconfirmed, check the original task with AutoDL before starting another one. Provider result links expire after 24 hours.
 

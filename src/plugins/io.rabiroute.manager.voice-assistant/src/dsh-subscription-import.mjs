@@ -7,6 +7,33 @@ import { refreshSubscriptionAccount, subscriptionTokenUsername } from './subscri
 const record = value => value && typeof value === 'object' && !Array.isArray(value);
 const live = session => session?.expiresAt > Date.now() + 60_000;
 const digest = value => createHash('sha256').update(value).digest('hex');
+const text = value => typeof value === 'string' && value.trim() && !/[\0\r\n]/.test(value);
+
+function catalogModels(models) {
+  return Array.isArray(models) ? models.flatMap(model => {
+    if (!record(model) || !text(model.id)) return [];
+    return [{ id: model.id, name: text(model.name) ? model.name : model.id }];
+  }) : [];
+}
+
+// Only the private, sealed transfer may carry this shape. In particular, the
+// source machine's proxy and any future local settings must never travel.
+function portableAccount(provider, account) {
+  if (!record(account) || typeof account.id !== 'string' || !/^[a-f0-9]{64}$/.test(account.id) ||
+      !text(account.accessToken) || !Number.isFinite(account.expiresAt) || !live(account) ||
+      (provider === 'codex' && !text(account.accountId))) return undefined;
+  return {
+    id: account.id,
+    ...(provider === 'codex' ? { accountId: account.accountId } : {}),
+    ...(provider === 'grok' && text(account.subject) ? { subject: account.subject } : {}),
+    ...(text(account.username) ? { username: account.username.trim() } : {}),
+    accessToken: account.accessToken,
+    ...(text(account.refreshToken) ? { refreshToken: account.refreshToken } : {}),
+    expiresAt: account.expiresAt,
+    plan: text(account.plan) ? account.plan : null,
+    models: catalogModels(account.models),
+  };
+}
 
 async function readDocument(path) {
   try {
@@ -43,19 +70,16 @@ function providerAccounts(provider, document, catalog) {
         .find(value => typeof value === 'string' && value.trim())
       : session.account;
     const snapshot = catalog?.accounts?.[provider]?.[key] ?? (key === defaultKey ? catalog?.[provider] : undefined);
-    const models = Array.isArray(snapshot?.models) ? snapshot.models.flatMap(model => {
-      if (!record(model) || typeof model.id !== 'string' || !model.id) return [];
-      return [{ id: model.id, name: typeof model.name === 'string' && model.name ? model.name : model.id }];
-    }) : [];
     accounts.push({
       id: digest(identity + '\0' + key),
       ...(typeof username === 'string' && username.trim() ? { username: username.trim() } : {}),
       ...(provider === 'codex' ? { accountId: session.accountId } : {}),
+      ...(provider === 'grok' && text(session.subject) ? { subject: session.subject } : {}),
       accessToken: session.accessToken,
       ...(typeof session.refreshToken==='string'&&session.refreshToken?{refreshToken:session.refreshToken}:{}),
       expiresAt: session.expiresAt,
       plan: typeof session.planType === 'string' ? session.planType : null,
-      models,
+      models: catalogModels(snapshot?.models),
     });
   }
   return accounts;
@@ -71,7 +95,7 @@ export function createDshSubscriptionAccountSource({
   const source = join(dshHome, 'plugins', 'subscriptions');
   let flight, committed, tail = Promise.resolve();
   const refreshBackoff=new Map();
-  async function readSnapshot() {
+  async function readSnapshot(strict) {
     if (!snapshotFile) return { accounts: [], exists: false };
     const snapshot = await readDocument(snapshotFile);
     if (snapshot === undefined) return { accounts: [], exists: false };
@@ -86,7 +110,7 @@ export function createDshSubscriptionAccountSource({
         return [{...metadata,accessToken:unprotect(encrypted)}];
       } catch { return []; }
     }).filter(account => record(account) && typeof account.id === 'string');
-    if (manage && accounts.length !== snapshot.accounts.length) throw Error('MODEL_SERVICE_DSH_SUBSCRIPTION_SNAPSHOT_INVALID');
+    if (strict && accounts.length !== snapshot.accounts.length) throw Error('MODEL_SERVICE_DSH_SUBSCRIPTION_SNAPSHOT_INVALID');
     return { accounts, exists: true };
   }
 
@@ -116,9 +140,9 @@ export function createDshSubscriptionAccountSource({
     return result;
   }
 
-  async function readAccounts() {
+  async function readAccounts(strict = manage) {
     const [snapshot,auth,catalog,proxy]=await Promise.all([
-      manage ? readSnapshot() : readSnapshot().catch(()=>({ accounts: [], exists: false })),
+      strict ? readSnapshot(true) : readSnapshot(false).catch(()=>({ accounts: [], exists: false })),
       readDocument(join(source,'auth.json')).catch(()=>undefined),
       readDocument(join(source,'models.json')).catch(()=>undefined),readDocument(join(source,'proxy.json')).catch(()=>undefined)
     ]);
@@ -170,6 +194,40 @@ export function createDshSubscriptionAccountSource({
     return flight;
   };
   read.catalogAccounts = async () => [...(await readAccounts()).accounts.values()].filter(live);
+  read.transferAccounts = () => enqueue(async () => {
+    const { accounts } = await readAccounts(true);
+    return [...accounts.values()].flatMap(account => {
+      const grant = portableAccount(provider, account);
+      return grant ? [{ provider, ...grant }] : [];
+    });
+  });
+  read.importAccounts = (incoming, authorize) => enqueue(async () => {
+    authorize();
+    if (!snapshotFile || !assertWritable()) throw Error('MODEL_SERVICE_SUBSCRIPTION_MANAGEMENT_UNAVAILABLE');
+    if (!Array.isArray(incoming) || !incoming.length) throw Error('MODEL_SERVICE_SUBSCRIPTION_TRANSFER_INVALID');
+    // Validate the entire envelope before committing a single atomic update.
+    const grants = incoming.map(entry => {
+      const grant = entry?.provider === provider && portableAccount(provider, entry);
+      if (!grant) throw Error('MODEL_SERVICE_SUBSCRIPTION_TRANSFER_INVALID');
+      return grant;
+    });
+    const { accounts } = await readAccounts(true);
+    const identity = account => provider === 'codex' ? account.accountId : account.subject || account.username;
+    const known = new Set([...accounts.values()].map(identity).filter(Boolean));
+    let imported = 0;
+    for (const grant of grants) {
+      const key = identity(grant);
+      if (accounts.has(grant.id) || (key && known.has(key))) continue;
+      if (key) known.add(key);
+      accounts.set(grant.id, grant);
+      imported++;
+    }
+    authorize();
+    if (imported && !await persist([...accounts.values()], authorize)) {
+      throw Error('MODEL_SERVICE_SUBSCRIPTION_MANAGEMENT_UNAVAILABLE');
+    }
+    return imported;
+  });
   if (manage) {
     function summarize(account) {
       return {

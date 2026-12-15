@@ -34,6 +34,7 @@ async function activateReadOnlyPackage(directory: string, packageRoot: string) {
       async prepareModules(ids: string[]) { assert.deepEqual(ids, ["manager/speechModelSettingsAccess"]); },
       module(id: string) { assert.equal(id, "manager/speechModelSettingsAccess"); return { localModelSettingsRequestAllowed }; },
       manager: { readOnly: () => true, publishManagerEvent() {} } },
+    "host.manager.rabilink-relay@2": { managerReadOnly: true, activePeerRuntime: undefined },
     "host.manager.operations@1": { async registerOperationsAsync(items: any[]) { registrations++; operations.push(...items); return { dispose() { disposedRegistrations++; } }; } },
     "host.manager.voice-assistant@2": { deliveryAuthorityId: access.deliveryAuthorityId, bindAgentSender: sender.bind, endpoint() { endpointCalls++; throw Error("unexpected manager access"); } }
   };
@@ -60,12 +61,25 @@ async function activateReadOnlyPackage(directory: string, packageRoot: string) {
       "manager.model-services.api-models.save",
       "manager.model-services.assistant-selection.save",
       "manager.model-services.autodl-speech",
+      "manager.model-services.codex-subscription-accounts.add",
+      "manager.model-services.codex-subscription-accounts.read",
+      "manager.model-services.codex-subscription-accounts.remove",
+      "manager.model-services.codex-subscription-quota.read",
       "manager.model-services.generate-text",
       "manager.model-services.models.read",
+      "manager.model-services.provider-quota.read",
       "manager.model-services.search",
       "manager.model-services.shared.read",
       "manager.model-services.synthesize",
       "manager.model-services.transcribe",
+      "manager.model-services.transfer.catalog",
+      "manager.model-services.transfer.claim",
+      "manager.model-services.transfer.import",
+      "manager.model-services.transfer.list",
+      "manager.model-services.transfer.mobile.list",
+      "manager.model-services.transfer.mobile.send",
+      "manager.model-services.transfer.receive",
+      "manager.model-services.transfer.send",
       "manager.model-services.usage.read",
       "manager.voice-assistant.command",
       "manager.voice-assistant.messages",
@@ -76,6 +90,14 @@ async function activateReadOnlyPackage(directory: string, packageRoot: string) {
       "manager.voice-assistant.state",
     ]);
     const untouchedAudio = { [Symbol.asyncIterator]() { assert.fail("read-only activation consumed audio"); } };
+    const transfer = operations.find(item => item.contract.operationId === "manager.model-services.transfer.import");
+    const blockedTransfer = await transfer.handler({ request: {
+      socket: { remoteAddress: "127.0.0.1" },
+      headers: { host: "localhost", "x-rabiroute-expected-application-generation-id": applicationIdentity.applicationGenerationId,
+        "x-rabiroute-expected-manager-instance-id": applicationIdentity.managerInstanceId }
+    }, body: { kind: "llm", deviceId: "test-pc", id: "fixture" } });
+    assert.equal(blockedTransfer.status, 503, JSON.stringify(blockedTransfer.body));
+    assert.equal(blockedTransfer.body.message, "MODEL_SERVICE_TRANSFER_UNAVAILABLE");
     for (const [name, body] of [["mobile-asr", untouchedAudio], ["mobile-transcribe", Buffer.alloc(0)]] as const) {
       const operation = operations.find(item => item.contract.operationId === `manager.voice-assistant.${name}`);
       const blocked = await operation.handler({

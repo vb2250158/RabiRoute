@@ -6,9 +6,17 @@ Open **Model services → API management** and select the computer that runs the
 
 Name the key, select callable models from the local model library, and choose 7, 30, 90, 180, or 365 days or no expiry. The default is 30 days. CLI entries are excluded. The duration starts when you save. Copy the key when you create it, since the full value is displayed once. Deleting a key ends access to inference and existing results for that key. Jobs already accepted continue running. API keys grant access to model inference only.
 
+## Add or import a model service
+
+Open **Model services**. The first tab groups models and quota by service. Select **Text models** or another category, then **Add service → Add API model**. Enter the endpoint, model ID and key, then save. **Model library** lists individual models. Select **View** to see the service and its quota on the same computer.
+
+For a one-time copy, open the destination computer's local console. Both PCs must be online, signed into the same RabiLink account and running a version with import support. On the source, enable model sharing for the service. On the destination, choose **Add service → Import from another computer**, select the source and the service or subscription account, and select **Import to this computer**.
+
+The destination stores its own encrypted copy of the API key or selected Codex or Grok grant. It can make calls while the source is offline. Changes and removals do not sync. Importing an identical connection or an existing account leaves it unchanged. Provider token rotation may require a new sign-in. Desktop-only logins and local endpoints are unavailable for import. If confirmation is lost, refresh the destination list before retrying.
+
 ## Manage Codex API subscription accounts
 
-Open **Model services → Model library → Large language models → Codex accounts** to see connected accounts. Quota appears under each username. For a new account, use **Add account** under **Settings → Subscriptions → Codex** in DSH on the model computer. Then refresh the list in RabiRoute and select the account to add. Removing an account requires confirmation. Its models are removed from RabiRoute and its DSH sign-in remains available.
+Open **Model services → Text models → Add service → Manage Codex accounts** to see connected accounts. Quota appears under each username. For a new account, use **Add account** under **Settings → Subscriptions → Codex** in DSH on the model computer. Then refresh the list in RabiRoute and select the account to add. Removing an account requires confirmation. Its models are removed from RabiRoute and its DSH sign-in remains available.
 
 Clients with model settings access can read `GET /api/model-services/codex-subscription-accounts`. The response lists connected accounts in `accounts` and accounts eligible to add in `available`. Add an account by sending `POST` with `{ "id": "…" }` to the same path. Remove it with `DELETE /api/model-services/codex-subscription-accounts/{id}`. For writes, set the `X-RabiRoute-Expected-Application-Generation-Id` and `X-RabiRoute-Expected-Manager-Instance-Id` headers from the list response's `identity`. Read the list to confirm an uncertain result. Responses include account IDs, usernames and whether sign-in is required. Credentials stay on the model computer.
 
@@ -18,11 +26,11 @@ The Workbench **Web search** node lists each Codex model once. If an account rea
 
 ## View remote model catalogs
 
-When you reopen a remote model library, the page verifies the current connection and target computer, shows the saved CLI or speech catalog, and refreshes it in the background. Signing out, changing computers, or losing read access clears the old catalog from view. Older computers without identity verification still load their catalogs live.
+When you reopen a remote model library, the page verifies the current connection and target computer, shows the saved speech catalog, and refreshes it in the background. Signing out, changing computers, or losing read access clears the old catalog from view. Older computers without identity verification still load their catalogs live.
 
 ## View media model quota
 
-The model library's Size / quota column reads the AutoDL wallet balance and remaining Doubao TTS package characters from the selected model host. Packages with an expiry show a countdown. The model host uses separate quota credentials and keeps using the existing API keys for inference.
+The Quota column in Model services reads the AutoDL wallet balance and remaining Doubao TTS package characters from the selected model host. Packages with an expiry show a countdown. The model host uses separate quota credentials and keeps using the existing API keys for inference.
 
 Set `RABIROUTE_AUTODL_DEVELOPER_TOKEN` in the private environment for the model host's Manager service. For Doubao, set `RABIROUTE_VOLCENGINE_ACCESS_KEY_ID` and `RABIROUTE_VOLCENGINE_SECRET_ACCESS_KEY` with permission to read speech packages. Set `RABIROUTE_VOLCENGINE_SPEECH_PROJECT` to the project's name for that speech connection. The default is `default`. The browser never receives these credentials.
 

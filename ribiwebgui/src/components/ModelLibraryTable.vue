@@ -1,13 +1,14 @@
 <script setup lang="ts" generic="T extends ModelLibraryRow">
-import { computed, ref, shallowRef } from "vue";
+import { computed, defineAsyncComponent, ref, shallowRef } from "vue";
 import ModelUsage from "./ModelUsage.vue";
 import ModelLibraryTags from "./ModelLibraryTags.vue";
-import ModelQuota from "./ModelQuota.vue";
 import { useI18n } from "../i18n/index";
-import { isMediaQuotaSource, videoWorkflowApiUsage } from "./modelLibraryPresentation";
+import { videoWorkflowApiUsage } from "./modelLibraryPresentation";
 import type { ApiModelLibraryRow, CliModelLibraryRow, ModelLibraryRow, ModelLibraryCapability, ModelLibraryLabels } from "./modelLibraryPresentation";
 
+const ModelQuota = defineAsyncComponent(() => import("./ModelQuota.vue"));
 const props = defineProps<{
+  services?: boolean;
   codexQuotaRevision?: number;
   rows: readonly T[];
   labels: ModelLibraryLabels;
@@ -18,6 +19,7 @@ const props = defineProps<{
   cliRows?: readonly CliModelLibraryRow[];
 }>();
 type RowEntry = { type: "local"; row: T } | { type: "api"; row: ApiModelLibraryRow } | { type: "cli"; row: CliModelLibraryRow };
+const showSize = computed(() => props.services || props.rows.length > 0);
 const entries = computed<RowEntry[]>(() => [
   ...props.rows.map(row => ({ type: "local" as const, row })),
   ...(props.cliRows ?? []).map(row => ({ type: "cli" as const, row })),
@@ -61,10 +63,10 @@ function restoreFocus() {
     <table class="model-table">
       <thead>
         <tr>
-          <th scope="col" class="model-column">{{ labels.model }}</th>
-          <th scope="col" class="type-column">{{ isEnglish ? "Model type" : "模型类型" }}</th>
+          <th scope="col" class="model-column">{{ services ? (isEnglish ? "Service name" : "服务名称") : labels.model }}</th>
+          <th scope="col" class="type-column" :class="{ 'model-provider': !services && apiRows?.length }">{{ isEnglish ? "Model type" : "模型类型" }}</th>
           <th scope="col" class="capability-column">{{ labels.capability }}</th>
-          <th scope="col" class="size-column">{{ labels.size }}</th>
+          <th v-if="showSize" scope="col" class="size-column" :class="{ 'model-size': !services }">{{ services ? (isEnglish ? "Quota" : "额度") : labels.size }}</th>
           <th scope="col" class="action-column">{{ labels.action }}</th>
         </tr>
       </thead>
@@ -72,24 +74,27 @@ function restoreFocus() {
         <template v-for="{ type, row } in entries" :key="type + ':' + row.id">
           <tr class="model-row">
             <td><div class="model-table-name">
-              <button v-if="type === 'api'" type="button" class="model-name-button" aria-haspopup="dialog" @click="emit('apiDetails', row.id)">{{ row.name }}</button>
+              <button v-if="type === 'api'" type="button" class="model-name-button" aria-haspopup="dialog" @click="emit('apiDetails', row.serviceId ?? row.id, row.modelId)">{{ row.name }}</button>
               <button v-else-if="type === 'cli'" type="button" class="model-name-button" aria-haspopup="dialog" @click="row.modelId ? showUsage(row, $event) : emit('cliDetails', row.id)">{{ row.name }}</button>
               <button v-else-if="usageKind || row.workflows" type="button" class="model-name-button" aria-haspopup="dialog" @click="showUsage(row, $event)">{{ row.name }}</button>
               <strong v-else>{{ row.name }}</strong>
               <code v-if="!row.workflows && (type === 'local' ? row.id : row.modelId)">{{ type === 'local' ? row.id : row.modelId }}</code>
             </div></td>
-            <td>{{ type === "api" ? "API" : type === "cli" ? "CLI" : isEnglish ? "Local" : "本地模型" }}</td>
+            <td>
+              {{ type === "api" ? "API" : type === "cli" ? "CLI" : isEnglish ? "Local" : "本地模型" }}
+              <span v-if="type === 'api' && row.serviceName" class="model-service-name">{{ row.serviceName }}</span>
+            </td>
             <td>
               <ModelLibraryTags :name="row.name" :abilities="row.abilities"
                 :cli="type === 'api' ? row.catalog : type === 'cli' && !row.modelId ? { count: row.modelCount, models: row.matchingModels }
                   : row.workflows ? { count: row.workflows.count, models: row.workflows.matches } : undefined"
                 @ability="(ability, event) => showAbility(row, ability, event)"
-                @cli-details="(modelId, event) => type === 'api' ? emit('apiDetails', row.id, modelId)
+                @cli-details="(modelId, event) => type === 'api' ? emit('apiDetails', row.serviceId ?? row.id, modelId)
                   : row.workflows ? showUsage(row, event, modelId) : emit('cliDetails', row.id, modelId)" />
             </td>
-            <td class="model-table-size">
-              <template v-if="type === 'api'">
-                <ModelQuota v-if="row.quotaSource && (!deviceId || isMediaQuotaSource(row.quotaSource))"
+            <td v-if="showSize" class="model-table-size">
+              <template v-if="services && type === 'api'">
+                <ModelQuota v-if="row.quotaSource"
                   :key="row.quotaSource === 'codex-subscription' ? codexQuotaRevision : `${deviceId ?? ''}:${row.connectionId ?? ''}`"
                   :source="row.quotaSource" :connection-id="row.connectionId" :device-id="deviceId" :fallback-url="row.quotaUrl" />
                 <a v-else-if="row.quotaUrl" :href="row.quotaUrl" target="_blank" rel="noreferrer" class="model-quota-link">
@@ -100,13 +105,13 @@ function restoreFocus() {
               <template v-else>{{ row.size }}</template>
             </td>
             <td>
-              <v-btn v-if="type === 'api'" variant="text" size="small" @click="emit('apiDetails', row.id)">{{ isEnglish ? "Details" : "详情" }}</v-btn>
+              <v-btn v-if="type === 'api'" variant="text" size="small" aria-haspopup="dialog" @click="emit('apiDetails', row.serviceId ?? row.id, row.modelId)">{{ services ? (isEnglish ? "Details" : "详情") : (isEnglish ? "View" : "查看") }}</v-btn>
               <v-btn v-else-if="type === 'cli'" variant="text" size="small" @click="row.modelId ? showUsage(row, $event) : emit('cliDetails', row.id)">{{ isEnglish ? "Details" : "详情" }}</v-btn>
               <v-btn v-else-if="row.workflows" variant="text" size="small" @click="showUsage(row, $event)">{{ isEnglish ? "Details" : "详情" }}</v-btn>
               <slot v-else name="action" :row="row" />
             </td>
           </tr>
-          <tr v-if="row.error"><td colspan="5"><v-alert type="error" density="compact" variant="tonal">{{ row.error }}</v-alert></td></tr>
+          <tr v-if="row.error"><td :colspan="showSize ? 5 : 4"><v-alert type="error" density="compact" variant="tonal">{{ row.error }}</v-alert></td></tr>
         </template>
       </tbody>
     </table>
@@ -164,8 +169,11 @@ function restoreFocus() {
 .model-row:hover { background: var(--rr-subtle); }
 .model-column { width: 18%; }
 .type-column { width: 11%; }
+.type-column.model-provider { width: 20%; }
+.model-service-name { display: block; overflow-wrap: anywhere; color: var(--rr-muted); }
 .capability-column { width: 34%; }
 .size-column { width: 26%; }
+.size-column.model-size { width: 14%; }
 .action-column { width: 11%; }
 .model-table-name { display: grid; min-width: 0; gap: 3px; }
 .model-table-name strong { color: var(--rr-heading); font-size: 15px; line-height: 1.3; overflow-wrap: anywhere; }
@@ -180,4 +188,14 @@ function restoreFocus() {
 .model-table td:last-child, .model-table th:last-child { text-align: right; }
 .model-ability-detail { margin-top: 10px; overflow-wrap: anywhere; }
 .model-ability-description, .model-ability-detail { white-space: pre-line; line-height: 1.6; }
+@media (max-width: 720px) {
+  .model-table, .model-table tbody { display: block; min-width: 0; }
+  .model-table thead { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
+  .model-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 7px 12px; padding: 14px; }
+  .model-row + .model-row { border-top: 1px solid var(--rr-border); }
+  .model-row td { grid-column: 1 / -1; min-width: 0; padding: 0; border-top: 0; }
+  .model-row td:first-child { grid-column: 1; }
+  .model-row td:last-child { grid-area: 1 / 2; align-self: center; }
+  .model-row .model-service-name { display: inline; margin-inline-start: 8px; }
+}
 </style>

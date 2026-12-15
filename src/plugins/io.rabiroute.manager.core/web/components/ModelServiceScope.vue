@@ -119,7 +119,7 @@ onMounted(load);
   <section>
     <div class="d-flex align-center justify-space-between flex-wrap ga-2">
       <h3 class="section-title">{{ label("按模型提供", "Share individual models") }}</h3>
-      <v-btn to="/model-services" variant="text" size="small" prepend-icon="mdi-cube-outline">{{ label("打开模型库", "Open model library") }}</v-btn>
+      <v-btn :to="{ path: '/model-services', query: { view: 'library', tab: 'llm' } }" variant="text" size="small" prepend-icon="mdi-cube-outline">{{ label("打开模型库", "Open model library") }}</v-btn>
     </div>
     <p v-if="!providing" class="section-note mt-1">{{ label("总开关已关闭。重新开启后应用这里保存的设置。", "Sharing is off. These preferences apply when it is turned back on.") }}</p>
     <nav class="d-flex ga-1 flex-wrap my-3" :aria-label="label('模型类别', 'Model categories')">

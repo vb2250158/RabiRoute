@@ -8,11 +8,11 @@ test("model management renders the catalog as a table instead of cards", () => {
   const source = fs.readFileSync(new URL("../src/pages/ModelManagementPage.vue", import.meta.url), "utf8");
 
   const table = fs.readFileSync(new URL("../src/components/ModelLibraryTable.vue", import.meta.url), "utf8");
-  assert.match(source, /<ModelLibraryTable v-else[^>]*:api-rows="apiRows"[^>]*@api-details="editApiModel"/);
+  assert.match(source, /<ModelLibraryTable v-else[^>]*:api-rows="apiRows"[^>]*@api-details="viewService"/);
   assert.match(table, /<table class="model-table">/);
-  assert.match(table, /<th scope="col" class="model-column">\{\{ labels\.model \}\}<\/th>/);
+  assert.match(table, /<th scope="col" class="model-column">\{\{ services \? .* : labels\.model \}\}<\/th>/);
   assert.match(table, /<template v-for="\{ type, row \} in entries"/);
-  assert.match(table, /<td colspan="5">/);
+  assert.match(table, /<td :colspan="showSize \? 5 : 4">/);
   assert.doesNotMatch(table, /class="(?:runtime|source)-column"/);
   assert.ok(table.indexOf("props.apiRows ?? []") > table.indexOf("props.rows.map"));
   assert.match(table, /<ModelLibraryTags :name="row.name" :abilities="row.abilities"/);
@@ -87,7 +87,7 @@ test("compact controls retain accessible names, selection and theme tokens", () 
 
   assert.match(source, /:aria-label="copy\.search"/);
   assert.match(source, /:aria-label="copy\.refresh"/);
-  assert.match(source, /<section v-if="!settings && !apiManagement && !callsOpen" id="model-library-panel"[^>]*>[\s\S]*?:aria-pressed="capability === item\.value"/);
+  assert.match(source, /<section v-if="!settings && !apiManagement && !callsOpen" \:id="servicesOpen \? 'model-services-panel' : 'model-library-panel'"[^>]*>[\s\S]*?:aria-pressed="capability === item\.value"/);
   const table = fs.readFileSync(new URL("../src/components/ModelLibraryTable.vue", import.meta.url), "utf8");
   assert.match(table, /class="model-table-shell" tabindex="0" role="region"/);
   assert.match(source, /summary:focus-visible/);
@@ -102,10 +102,23 @@ test("call history has a deep link and loads separately from the catalog", () =>
   assert.match(source, /route\.query\.tab === "calls"/);
   assert.match(source, /<v-tab\b[^>]*\bvalue="calls"[^>]*\baria-controls="model-calls-panel"[^>]*>/);
   assert.match(source, /<ModelCallHistory v-if="callsOpen" id="model-calls-panel" role="tabpanel"/);
-  assert.match(source, /const remoteKind = computed\(\(\) => \{\s*if \(!deviceId\.value \|\| settings\.value \|\| apiManagement\.value \|\| callsOpen\.value\) return ""/);
-  assert.match(source, /return capability\.value === "llm" && addOpen\.value \? "llm" : ""/);
+  assert.match(source, /const remoteKind = computed\(\(\) => \{\s*if \(!deviceId\.value \|\| settings\.value \|\| apiManagement\.value \|\| callsOpen\.value \|\| servicesOpen\.value\) return ""/);
+  assert.match(source, /return isSpeechCategory\.value \? "speech" : ""/);
   const watchStart = source.indexOf("watch([deviceId, remoteKind,");
   const skipCatalog = source.indexOf("if (!kind) return;", watchStart);
   const fetchCatalog = source.indexOf("await readPeerModelCatalogScope(device, signal)", watchStart);
   assert.ok(watchStart >= 0 && skipCatalog > watchStart && fetchCatalog > skipCatalog);
+});
+
+test("the services tab leads the page, with individual text models linking back to their service", () => {
+  const page = fs.readFileSync(new URL("../src/pages/ModelManagementPage.vue", import.meta.url), "utf8");
+  const api = fs.readFileSync(new URL("../src/components/ApiModelServices.vue", import.meta.url), "utf8");
+  assert.match(page, /<v-tab value="services"[\s\S]*?<v-tab value="library"/);
+  assert.match(page, /!route.query.view && !route.query.tab/);
+  assert.match(page, /view: "services", tab: capability.value, service: id/);
+  assert.match(page, /<ModelLibraryTable services/);
+  assert.match(api, /if \(props.library\) return apiModelIndividualRows/);
+  assert.match(api, /groups.filter\(row => row.id === props.focusedService\)/);
+  assert.equal(modelLibraryTabs.find(item => item.value === "llm")?.zh, "文本模型");
+  assert.doesNotMatch(page, /readPeerCliProviders|remoteCliRows|大小 \/ 额度|CLI 模型|canManageCodexAccounts/);
 });
