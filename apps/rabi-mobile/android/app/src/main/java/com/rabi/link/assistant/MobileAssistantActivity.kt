@@ -21,7 +21,6 @@ import com.rabi.link.recording.RabiRecordingHubActivity
 import com.rabi.link.transport.RabiManagerHttpTransport
 import com.rabi.link.transport.RabiSpeechTunnel
 import com.rabiroute.sdk.RabiRouteSdk
-import com.rabiroute.sdk.RabiHttpException
 import org.json.JSONObject
 import org.json.JSONArray
 import java.io.ByteArrayInputStream
@@ -36,6 +35,7 @@ class MobileAssistantActivity : Activity() {
     private lateinit var browser: WebView
     private val executor = Executors.newFixedThreadPool(3)
     private val account by lazy { RabiLinkRelaySettings.load(this) }
+    private val directory by lazy { VoiceComputerDirectory(this, account) }
     private val computerId by lazy {
         ResidentAssistant.selectedComputer(this)
     }
@@ -105,7 +105,7 @@ class MobileAssistantActivity : Activity() {
         super.onCreate(savedInstanceState)
         if (RabiLinkRelaySettings.requireSignIn(this)) return
         // Freeze the selected computer for the life of this screen.
-        account
+        directory
         computerId
         browser = WebView(this).apply {
             settings.javaScriptEnabled = true
@@ -271,27 +271,12 @@ class MobileAssistantActivity : Activity() {
     }
 
     private fun request(id: String, operation: String, body: JSONObject) {
-        if (operation == "model-machines-cached") {
-            check(currentComputer()) { "MOBILE_COMPUTER_CHANGED" }
-            val workers = RabiComputerDirectoryCache.read(this, account).orEmpty()
+        if (operation == "model-machines-cached" || operation == "model-machines") {
+            val workers = if (operation == "model-machines-cached") directory.preview()
+                else RabiComputerDirectoryCache.display(directory.refresh().workers)
+            check(directory.current()) { "MOBILE_COMPUTER_CHANGED" }
             resolve(id, true, JSONArray(workers.map {
-                JSONObject().put("id", it.id).put("name", it.name)
-            }).toString())
-            return
-        }
-        if (operation == "model-machines") {
-            check(currentComputer()) { "MOBILE_COMPUTER_CHANGED" }
-            val workers = try {
-                RabiRouteSdk().getMobileState(account.baseUrl, account.token).workers
-            } catch (error: RabiHttpException) {
-                if (error.statusCode !in listOf(401, 403)) throw error
-                RabiComputerDirectoryCache.clear(this, account)
-                throw IllegalStateException("MOBILE_COMPUTER_AUTHORIZATION_CHANGED")
-            }
-            check(currentComputer()) { "MOBILE_COMPUTER_CHANGED" }
-            RabiComputerDirectoryCache.save(this, account, workers)
-            resolve(id, true, JSONArray(workers.map {
-                JSONObject().put("id", it.id).put("name", it.name).put("online", it.online)
+                JSONObject().put("id", it.id).put("name", it.name).put("online", it.online).put("asr", it.asr)
             }).toString())
             return
         }
@@ -309,9 +294,11 @@ class MobileAssistantActivity : Activity() {
         val machine = if (operation == "models") body.getString("machine") else choice?.getString("machine")
         val target = if (machine == null) targetComputer() else {
             require(machine.length in 1..200)
-            check(currentComputer()) { "MOBILE_COMPUTER_CHANGED" }
-            RabiRouteSdk().getMobileState(account.baseUrl, account.token).workers
-                .singleOrNull { it.id == machine } ?: error("MOBILE_COMPUTER_UNAVAILABLE")
+            val state = if (operation == "models") directory.refresh() else {
+                check(currentComputer()) { "MOBILE_COMPUTER_CHANGED" }
+                RabiRouteSdk().getMobileState(account.baseUrl, account.token)
+            }
+            state.workers.singleOrNull { it.id == machine } ?: error("MOBILE_COMPUTER_UNAVAILABLE")
         }
         val (path, bytes, contentType, lane) = when (operation) {
             "models" -> Request("/api/speech/models?computeDeviceId=")
@@ -393,6 +380,7 @@ class MobileAssistantActivity : Activity() {
         val headers = if (contentType.isEmpty()) emptyMap() else mapOf("content-type" to contentType)
         val transport = if (resident != null && lane == 0 && machine == null) resident.transport else transports[lane]
         val response = transport.request(account.baseUrl, account.token, target, method, path, headers, bytes)
+        if (operation == "models") check(directory.current()) { "MOBILE_COMPUTER_CHANGED" }
         if ((operation == "tts" || operation == "model-tts" || operation == "assistant-tts") && response.statusCode in 200..299) {
             val responseType = response.headers.entries.firstOrNull { it.key.equals("content-type", ignoreCase = true) }?.value.orEmpty()
             val validAudio = if (operation == "assistant-tts") {
@@ -518,7 +506,7 @@ class MobileAssistantActivity : Activity() {
             startActivity(Intent(this@MobileAssistantActivity, RabiRecordingHubActivity::class.java))
         }
         @JavascriptInterface fun openAsrSettings() = runOnUiThread {
-            if (closed || !inForeground) return@runOnUiThread
+            if (closed || !inForeground || !directory.current()) return@runOnUiThread
             AsrSettingsDialog.show(this@MobileAssistantActivity, voiceModel("asr") != null) {
                 if (!closed && inForeground) browser.evaluateJavascript("window.mobileOpenAsrModel?.()", null)
             }

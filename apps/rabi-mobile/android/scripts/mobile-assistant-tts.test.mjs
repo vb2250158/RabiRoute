@@ -16,10 +16,10 @@ async function open(state, selectedModels = {}, initiallyEnabled = true, bridge 
   const handlers = new Map();
   const nodes = Object.fromEntries(Array.from(markup.matchAll(/\bid="([^"]+)"/g), ([, id]) => [id, {
     id, value: '', textContent: '', hidden: false, dataset: {}, appendChild: node => node,
-    setAttribute() {}, focus() {}, scrollIntoView() {},
-    closest: () => null,
+    setAttribute(key, value) { this[key] = value; }, focus() {}, scrollIntoView() {},
+    closest: () => null, querySelector: () => null, classList: { toggle() {}, add() {}, remove() {} },
     append() {},
-    replaceChildren() {},
+    replaceChildren(...items) { this.children = items; },
     addEventListener(type, callback) { handlers.set(id+':'+type, callback); },
   }]));
   let player;
@@ -32,7 +32,11 @@ async function open(state, selectedModels = {}, initiallyEnabled = true, bridge 
     setTimeout(callback, delay) { if (bridge.timer) bridge.timer(callback, delay); return 1; },
     setInterval: () => 1,
     clearInterval() {},
-    document: { querySelectorAll: () => Object.values(nodes), createElement: () => ({}) },
+    document: { querySelectorAll: () => Object.values(nodes), createElementNS: () => ({setAttribute() {}, append() {}}), createElement: () => ({
+      dataset: {},
+      setAttribute(key, value) { this[key] = value; }, append(child) { this.detail = child; },
+      addEventListener(event, handler) { this[event] = handler; },
+    }) },
     newRequestId: () => `test-${++uuid}`,
     Blob,
     URL: { createObjectURL: () => 'blob:fixture', revokeObjectURL: () => playerEvents.push('release') },
@@ -78,6 +82,13 @@ async function open(state, selectedModels = {}, initiallyEnabled = true, bridge 
           }
         }
         requests.push({ operation, body: JSON.parse(body) });
+        if (['model-machines', 'model-machines-cached', 'models'].includes(operation)) {
+          const response = bridge[operation]?.(JSON.parse(body)) ?? [];
+          Promise.resolve(response).then(
+            result => window.mobileReply(id, true, JSON.stringify(result)),
+            error => window.mobileReply(id, false, error.message));
+          return;
+        }
         const payload = operation === 'state' ? JSON.stringify(state)
           : operation === 'messages' ? JSON.stringify({ sessionId: state.sessionId, messages: [] })
             : 'AA==';
@@ -89,6 +100,7 @@ async function open(state, selectedModels = {}, initiallyEnabled = true, bridge 
   await new Promise(resolve => setImmediate(resolve));
   return { nodes, requests, ...context.testVoice, playerEvents, capturePolicies,
     click: id => handlers.get(id+':click')(),
+    trigger: (id, event) => handlers.get(id+':'+event)(),
     setEnabled(value) { nodes.enabled.checked = value; handlers.get('enabled:change')(); },
     callActive: active => window.mobileTranscriptionChanged(true, '', '', !active),
     wake: () => capture.onWake('测试角色', []), get player() { return player; } };
@@ -120,13 +132,72 @@ test('model errors and a pinned offline PC lead directly to recognition, even af
     const { nodes, click } = await open(custom, {asr:{machine:'pc', model:'a'}}, true, {
       phase, selectModel: () => assert.fail('navigation must not change settings')
     });
-    nodes.modelKind.value = 'tts';
+    click('ttsTab');
     assert.equal(nodes.backgroundAction.textContent, '更换模型');
     click('backgroundAction');
     assert.equal(nodes.liveModels.open, true);
     assert.equal(nodes.modelSettings.open, true);
-    assert.equal(nodes.modelKind.value, 'asr');
+    assert.equal(nodes.asrTab['aria-pressed'], 'true');
   }
+});
+
+test('all PCs are visible before pairing, with independent ASR, offline and retry states', async () => {
+  const bridge = {
+    failure: 'MOBILE_COMPUTER_REQUIRED',
+    selectModel: () => assert.fail('no model changes during discovery'),
+    'model-machines': () => [
+      {id:'a', name:'Laptop', online:true, asr:false},
+      {id:'b', name:'Desktop', online:false, asr:true},
+      {id:'c', name:'Other', online:true},
+    ],
+  };
+  const {nodes, trigger, click} = await open(custom, {}, false, bridge);
+  assert.equal(nodes.computerCount.textContent, '2/3');
+  assert.equal(nodes.computers.children.length, 3);
+  nodes.modelSettings.open = true;
+  trigger('modelSettings', 'toggle');
+  await new Promise(resolve => setImmediate(resolve));
+  const [, laptop, desktop, other] = nodes.modelMachines.children;
+  assert.match(laptop['aria-label'], /在线 · 未提供 ASR 模型/);
+  assert.match(desktop['aria-label'], /离线 · 提供 ASR 模型/);
+  assert.equal(desktop.disabled, true);
+  assert.match(other['aria-label'], /在线 · ASR 状态待确认/);
+  bridge['model-machines'] = () => Promise.reject(new Error('timeout'));
+  click('refresh');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(nodes.modelMachines.children.length, 4);
+  assert.ok(nodes.modelMachines.children.every(node => node.disabled));
+  assert.match(nodes.modelMachines.children[1]['aria-label'], /状态待确认/);
+  bridge['model-machines'] = () => Promise.reject(new Error('MOBILE_COMPUTER_AUTHORIZATION_CHANGED'));
+  click('modelRetry');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(nodes.modelMachines.children.length, 1);
+  assert.match(nodes.modelStatus.textContent, /重新登录/);
+});
+
+test('an old response cannot replace a different PC selection or clear a working model', async () => {
+  let late, saved;
+  const bridge = {
+    selectModel: (...args) => { saved = args; return true; },
+    'model-machines': () => ['one', 'two'].map(id => ({id, name:id, online:true, asr:true})),
+    models: ({machine}) => machine === 'one' ? new Promise(resolve => { late = resolve; })
+      : {models:[null, {id:'model2', capability:'asr', available:true}]},
+  };
+  const {nodes, trigger, click} = await open(custom, {}, false, bridge);
+  nodes.modelSettings.open = true;
+  trigger('modelSettings', 'toggle');
+  await new Promise(resolve => setImmediate(resolve));
+  nodes.modelMachines.children[1].click();
+  await nodes.modelMachines.children[2].click();
+  late({models:[]});
+  await new Promise(resolve => setImmediate(resolve));
+  nodes.modelFilter.value = 'MODEL2';
+  trigger('modelFilter', 'input');
+  assert.equal(nodes.modelMachines.children.length, 1);
+  assert.match(nodes.modelMachines.children[0]['aria-label'], /^two/);
+  nodes.modelChoices.children[0].click();
+  click('applyModel');
+  assert.deepEqual(saved, ['asr','two','model2']);
 });
 
 const base = {

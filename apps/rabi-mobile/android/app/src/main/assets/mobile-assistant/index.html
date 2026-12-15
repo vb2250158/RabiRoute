@@ -13,24 +13,59 @@
   <div class="heading"><h1>语音助手</h1><p id="source" hidden></p></div>
   <label class="switch"><input type="checkbox" id="enabled" role="switch" aria-label="语音助手"><span aria-hidden="true"></span></label>
   <button id="refresh" class="icon-button" title="刷新连接" aria-label="刷新连接"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6m2-12v6h-6"/></svg></button>
+  <button id="settingsButton" class="icon-button" aria-label="设置" aria-controls="liveModels" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></svg></button>
 </header>
 <section class="control">
   <details id="liveModels">
-    <summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-6 2v4"/></svg>设置</summary>
-    <div class="actions"><button id="asrSettings">转写电脑</button><button id="recordings">转写记录</button><button id="clearContext" hidden>清除上下文</button></div>
+    <summary hidden>设置</summary>
+    <div class="actions">
+      <button id="orderSettings"><svg viewBox="0 0 24 24"><path d="M4 6h11M4 12h8M4 18h5M18 10v11m-4-4 4 4 4-4"/></svg>转写顺序</button>
+      <button id="recordings"><svg viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 4v7h7M12 7v6l3 2"/></svg>转写记录</button>
+      <button id="clearContext" hidden>清除上下文</button></div>
     <p id="aliases" hidden></p>
     <details id="modelSettings">
-      <summary>语音识别与播报模型</summary>
-      <label class="voice-mode">功能<select id="modelKind"><option value="asr">语音识别（含后台转写）</option><option value="tts">实时播报</option></select></label>
-      <label class="voice-mode">电脑<select id="modelMachine"></select></label>
-      <label class="voice-mode">模型<select id="modelChoice"></select></label>
-      <button id="applyModel" disabled>使用所选模型</button>
+      <summary>语音模型</summary>
+      <div class="actions" role="group" aria-label="功能">
+        <button id="asrTab" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4"/></svg>识别</button>
+        <button id="ttsTab" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 9a4 4 0 0 1 0 6m2-9a8 8 0 0 1 0 12"/></svg>播报</button>
+      </div>
+      <input type="search" id="modelFilter" placeholder="搜索电脑或模型" aria-label="搜索电脑或已加载的模型">
+      <div class="model-picker">
+        <div id="modelMachines" role="group" aria-label="电脑"></div>
+        <div id="modelChoices" role="group" aria-label="模型"></div>
+      </div>
       <p id="modelStatus" role="status"></p>
+      <button id="applyModel" disabled>使用所选模型</button>
       <button id="modelRetry" hidden>重新读取</button>
     </details>
   </details>
   <p id="issue" role="alert" hidden></p>
 </section>
+<div class="lobby">
+<section id="voiceLobby" aria-label="发起语音">
+  <div class="voice-stage">
+    <svg id="ribbons" viewBox="0 0 420 154" preserveAspectRatio="none" aria-hidden="true"></svg>
+    <button id="start" aria-label="开始语音" disabled>
+      <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="11" y="3" rx="5" width="10" height="17"/><path d="M6 14a10 10 0 0 0 20 0M16 24v5m-5 0h10"/></svg>
+    </button>
+  </div>
+  <details id="personaPicker" hidden>
+    <summary id="personaSelected">选择角色</summary>
+    <div class="persona-options">
+      <input id="personaFilter" type="search" aria-label="搜索角色" placeholder="搜索角色">
+      <div id="personaOptions"></div>
+    </div>
+  </details>
+</section>
+<section id="computerPanel" aria-labelledby="computerTitle">
+  <div class="computer-heading"><h2 id="computerTitle">电脑</h2><span id="computerCount"></span>
+    <button id="asrSettings" type="button" class="icon-button" aria-label="电脑与转写顺序" title="电脑与转写顺序"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h12M3 12h8M3 18h5M18 9v12m-4-4 4 4 4-4"/></svg></button>
+  </div>
+  <ul id="computers"></ul>
+  <p id="computerNotice" role="status"></p>
+  <button id="computerRetry" hidden>重新读取</button>
+</section>
+</div>
 <main id="messages" aria-label="对话" hidden>
   <div id="activeCanvas" hidden></div>
   <button id="older" hidden>加载更早消息</button>
@@ -59,16 +94,6 @@
   <p id="tool" role="status" hidden></p>
   <p id="playing" role="status" hidden>正在播报 · 字幕跟随</p>
   <div id="waveform" aria-label="收音波形" hidden></div>
-  <section id="voiceLobby" aria-label="发起语音">
-    <details id="personaPicker" hidden>
-      <summary id="personaSelected">选择角色</summary>
-      <div class="persona-options">
-        <input id="personaFilter" type="search" aria-label="搜索角色" placeholder="搜索角色">
-        <div id="personaOptions"></div>
-      </div>
-    </details>
-    <button id="start" disabled>开始语音</button>
-  </section>
   <div class="actions" id="voiceActions" hidden><button id="endVoice" class="icon-button" title="结束语音" aria-label="结束语音"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6h12v12H6z"/></svg></button><button id="interrupt" hidden>停止播报</button><button id="mute" class="icon-button" aria-label="播报静音" aria-pressed="false" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z"/><path id="muteWave" d="M16 9a4 4 0 0 1 0 6m2-9a8 8 0 0 1 0 12"/><path id="muteCross" d="M16 9l5 6m0-6-5 6"/></svg></button></div>
   <div class="actions composer" id="composer" hidden><input id="messageText" aria-label="消息" placeholder="输入消息"><button id="sendText" disabled>发送</button></div>
 </footer>

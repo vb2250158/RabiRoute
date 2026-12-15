@@ -9,6 +9,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.243 - 2026-12-15
 
+- RabiLink Android 0.3.142-dev · Voice assistant lists every PC in the current application. A status light shows connectivity and a waveform indicates shared ASR models. The list refreshes independently and stays visible when the paired PC is offline. Search PCs and models, and reorder only ASR providers.
 - Remote control can open a Windows desktop widget and request up to 240 FPS from compatible nodes. Auto keeps browser rendering when the widget is unavailable. (`io.rabiroute.manager.core` 0.1.193, `rabi-agent` 0.4.57)
 - Four adapters reuse installed Hooks across delivery rule changes. Codex checks trust and enablement for five events, WorkBuddy prevents duplicate registrations, Antigravity writes changed files only, and DSH reuses its registered plugin. (`io.rabiroute.agent.codex` 0.1.72, `io.rabiroute.agent.workbuddy` 0.1.33, `io.rabiroute.agent.antigravity` 0.1.18, `io.rabiroute.agent.dsh` 0.1.41)
 

@@ -266,6 +266,7 @@ class MainActivity : Activity() {
             }
         }) { state ->
             RabiLinkRelaySettings.confirmExisting(this, saved, state.ownerAccountId)
+            RabiComputerDirectoryCache.save(this, saved, state.workers)
             if (resumed) openAuthenticatedEntry()
         }
     }
@@ -302,6 +303,7 @@ class MainActivity : Activity() {
                 RabiLinkRelaySettings.rememberComputer(this, it.name, it.id, url, app.token)
             }
             RabiLinkRelaySettings.saveAuthenticated(this, url, app.token, accountId)
+            RabiComputerDirectoryCache.save(this, RabiLinkRelaySettings.load(this), state.workers)
             if (account.username.isNotBlank() && RabiMobileAccountCache.load(this, url, accountId) == null) {
                 RabiMobileAccountCache.save(this, url, RabiLinkMobileAccount(accountId, account.username, "", null))
             }
@@ -1242,7 +1244,16 @@ class MainActivity : Activity() {
                     renderChat()
                 }
             }
-            val workers = sdk.getMobileState(relay.baseUrl, relay.token).workers
+            val workers = try {
+                sdk.getMobileState(relay.baseUrl, relay.token).workers
+            } catch (error: com.rabiroute.sdk.RabiHttpException) {
+                if (error.statusCode in listOf(401, 403) && routeRequest === request && matchesConnection()) {
+                    RabiComputerDirectoryCache.clear(this, relay)
+                }
+                throw error
+            }
+            // Publish the directory before waiting for any individual PC's chat catalog.
+            if (routeRequest === request && matchesConnection()) RabiComputerDirectoryCache.save(this, relay, workers)
             val online = workers.filter { it.online }
             val pool = java.util.concurrent.Executors.newFixedThreadPool(online.size.coerceIn(1, 4))
             val catalogs = try {

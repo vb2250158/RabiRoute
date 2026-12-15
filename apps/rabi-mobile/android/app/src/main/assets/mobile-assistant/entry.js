@@ -46,9 +46,30 @@ const pending = new Map();
 const rows = new Map();
 let playingCue = null;
 const bars = Array.from({ length: 26 }, () => ui.waveform.appendChild(document.createElement('i')));
+function svgPart(name, attributes) {
+  const element = document.createElementNS('http://www.w3.org/2000/svg', name);
+  for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, value);
+  return element;
+}
+function glyph(path, type) {
+  const svg = svgPart('svg', {viewBox:'0 0 24 24', class:type, 'aria-hidden':'true'});
+  svg.append(svgPart('path', {d:path}));
+  return svg;
+}
+// Draw once. Only two group transforms animate while the lobby is on screen.
+for (const direction of [1, -1]) {
+  const ribbon = svgPart('g', {});
+  for (let i = 0; i < 22; i++) {
+    const y = (i - 10.5) * direction;
+    const d = `M-12 ${78+y} C 54 ${76-y*2} 66 ${78-direction*86+y*3} 128 ${79+y*1.8} S 212 ${82+direction*68-y*4} 276 ${70+y*1.3} S 352 ${88-direction*59+y*4} 434 ${78-y}`;
+    ribbon.append(svgPart('path', {d}));
+  }
+  ui.ribbons.append(ribbon);
+}
 const label = { MOBILE_COMPUTER_REQUIRED: '请返回消息页，选择一台已连接的电脑。',
   ASSISTANT_OTHER_PERSONA_ACTIVE: '另一场语音正在使用这个助手。结束后可切换角色。',
   MOBILE_COMPUTER_CHANGED: '已切换电脑。请重新打开语音助手。',
+  MOBILE_COMPUTER_AUTHORIZATION_CHANGED: '当前连接已失效，请重新登录。',
   MOBILE_COMPUTER_UNAVAILABLE: '选中的电脑未在线。', MOBILE_COMPUTER_REQUEST_FAILED: '连接电脑失败，请检查 RabiLink 后重试。',
   MOBILE_MICROPHONE_IN_USE: '手机正在录音或通话。结束后再开始实时语音。',
   MOBILE_ASR_BACKLOG: '识别服务处理较慢，语音已暂停。',
@@ -143,7 +164,11 @@ function observationOf(result) {
 
 const levels = new Float32Array(bars.length);
 function waveform(value) {
-  if (!capturing || ui.waveform.hidden) return;
+  if (!capturing) return;
+  if (ui.waveform.hidden) {
+    if (!running) ui.ribbons.style.setProperty('--energy', Math.min(1, value * 8));
+    return;
+  }
   levels.copyWithin(0, 1);
   levels[levels.length - 1] = value;
   bars.forEach((bar, index) => { bar.style.setProperty('--level', Math.min(1, levels[index] * 8)); });
@@ -345,6 +370,7 @@ function renderControls() {
   ui.enabled.checked = pendingSwitch ?? enabled;
   ui.enabled.disabled = pendingSwitch !== undefined;
   ui.voiceLobby.hidden = running;
+  ui.computerPanel.hidden = running || typeof native.selectModel !== 'function';
   ui.messages.hidden = !running;
   ui.voiceActions.hidden = !running;
   ui.source.hidden = !running || !ui.source.textContent;
@@ -381,7 +407,7 @@ const backgroundLabels = {
   offline: ['转写电脑离线', '电脑上线后会自动继续，也可以改用其他电脑。', '换电脑'],
   network: ['网络已断开', '录音已保留，联网后自动继续转写。'],
   handshake: ['转写连接失败', '请检查网络和连接设置，手机会自动重试。', '转写设置'],
-  directory: ['无法读取转写电脑列表', '录音已保留。确认配对电脑在线后，请重新读取列表。', '转写设置'],
+  directory: ['转写设置暂时不可用', '录音已保留。可查看各台电脑的状态，确认配对电脑是否在线。', '转写设置'],
   reconnecting: ['正在重连转写电脑', '连接恢复后会继续处理已保存的录音。', '查看电脑'],
   service: ['转写服务异常', '录音已保留。请检查电脑上的语音识别服务。', '查看电脑'],
   missing: ['找不到识别模型', '请在原电脑上恢复模型，或选择其他模型。', '更换模型', 'model'],
@@ -451,7 +477,11 @@ function renderConversationControls() {
   ui.composer.hidden = !running || capabilities.mobileTextSubmit !== true;
   ui.messageText.disabled = sendingText || clearingContext || Boolean(pendingText);
   ui.sendText.disabled = !connected || sendingText || clearingContext || (!pendingText && !ui.messageText.value.trim());
-  ui.sendText.textContent = pendingText && !sendingText ? '核对并重试' : sendingText ? '发送中' : '发送';
+  const retry = pendingText && !sendingText;
+  ui.sendText.setAttribute('aria-label', retry ? '核对并重试' : sendingText ? '发送中' : '发送');
+  ui.sendText.classList.toggle('refreshing', sendingText);
+  if (retry) ui.sendText.textContent = '核对并重试';
+  else ui.sendText.replaceChildren(glyph(sendingText ? 'M21 12a9 9 0 1 1-9-9' : 'M12 20V4m-7 7 7-7 7 7', 'send-icon'));
   ui.clearContext.hidden = !running || capabilities.contextManagement !== true;
   ui.clearContext.disabled = !connected || clearingContext || conversationBusy || submitted.size > 0 || sendingText;
   ui.confirmClear.disabled = ui.clearContext.disabled;
@@ -1053,10 +1083,9 @@ function ensureWake() {
 window.mobileOpenAsrModel = () => {
   ui.backgroundDock.open = false;
   ui.liveModels.open = true;
-  ui.modelKind.value = 'asr';
-  if (ui.modelSettings.open) void listModelMachines();
-  else ui.modelSettings.open = true;
-  ui.modelKind.focus();
+  setModelKind('asr');
+  ui.modelSettings.open = true;
+  ui.asrTab.focus();
   ui.modelSettings.scrollIntoView({ block:'start' });
 };
 function openAsrSettings() {
@@ -1068,93 +1097,275 @@ ui.backgroundAction.addEventListener('click', () => {
   else openAsrSettings();
 });
 ui.asrSettings.addEventListener('click', openAsrSettings);
+ui.orderSettings.addEventListener('click', openAsrSettings);
+ui.settingsButton.addEventListener('click', () => {
+  ui.liveModels.open = !ui.liveModels.open;
+});
+ui.liveModels.addEventListener('toggle', () => {
+  ui.settingsButton.setAttribute('aria-expanded', String(ui.liveModels.open));
+  if (ui.liveModels.open) ui.personaPicker.open = false;
+  else ui.modelSettings.open = false;
+});
 ui.recordings.addEventListener('click', () => native.openRecordingHistory?.());
 ui.modelSettings.hidden = typeof native.selectModel !== 'function';
 
-const setModelOptions = (select, items) => {
-  select.replaceChildren(...items.map(({id, name, disabled}) => {
-    const option = document.createElement('option');
-    option.value = id; option.textContent = name; option.disabled = Boolean(disabled);
-    return option;
-  }));
-};
+let modelKind = 'asr', machine = '', choice = '';
+let machines = [], models = [], directoryReady = false;
+let directoryVersion = 0, modelVersion = 0;
+let directoryTimer;
+function scheduleDirectoryUpdate() {
+  clearTimeout(directoryTimer);
+  if (!visible || ui.modelSettings.hidden) return;
+  directoryTimer = setTimeout(async () => {
+    if (!visible) return;
+    if (running || ui.liveModels.open || ui.personaPicker.open) return scheduleDirectoryUpdate();
+    const version = directoryVersion;
+    try {
+      const next = await request('model-machines');
+      if (version !== directoryVersion || !visible || running || ui.liveModels.open) return;
+      if (directoryReady && JSON.stringify(next) === JSON.stringify(machines)) return;
+      machines = next;
+      directoryReady = true;
+      renderDirectory(machines.length ? '' : '当前应用还没有连接电脑。', !machines.length);
+    } catch (error) {
+      if (version === directoryVersion && visible && (authChanged(error) || !ui.liveModels.open)) directoryFailure(error);
+    } finally { scheduleDirectoryUpdate(); }
+  }, 30_000);
+}
+const authChanged = error => ['MOBILE_COMPUTER_CHANGED', 'MOBILE_COMPUTER_AUTHORIZATION_CHANGED'].includes(error.message);
+const connectionLabel = pc => pc.online == null ? '状态待确认' : pc.online ? '在线' : '离线';
+const asrLabel = pc => pc.asr == null ? 'ASR 状态待确认' : pc.asr ? '提供 ASR 模型' : '未提供 ASR 模型';
+function asrGlyph(pc) {
+  const path = pc.asr == null ? 'M4 12h1m6 0h1m6 0h1' :
+    pc.asr ? 'M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4' :
+      'M3 10v4m4-4v8m5-15v5m0 6v7m5-14v6m4-3v4M3 3l18 18';
+  return glyph(path, pc.asr ? 'asr yes' : 'asr');
+}
+function pcGlyph(pc) {
+  const wrap = document.createElement('span');
+  wrap.className = pc.online == null ? 'pc unknown' : pc.online ? 'pc online' : 'pc';
+  wrap.append(glyph('M4 4h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM12 18v3m-4 0h8', 'monitor'));
+  return wrap;
+}
 
-let modelLists = 0;
-async function listMachineModels() {
-  const id = ++modelLists, selected = selectedModel(ui.modelKind.value);
-  const machine = ui.modelMachine.value;
+function renderDirectory(notice = '', retry = false) {
+  const online = machines.filter(pc => pc.online === true).length;
+  ui.computerCount.textContent = directoryReady ? `${online}/${machines.length}` : machines.length || '';
+  ui.computerCount.setAttribute('aria-label', directoryReady ? `${machines.length} 台电脑，${online} 台在线` : '正在确认状态');
+  ui.refresh.classList.toggle('refreshing', !directoryReady && !retry);
+  ui.computerNotice.textContent = notice;
+  ui.computerRetry.hidden = !retry;
+  const expanded = ui.computers.querySelector('details[open]')?.dataset.pc;
+  ui.computers.classList.toggle('appear', !ui.computers.childElementCount);
+  ui.computers.replaceChildren(...machines.map(pc => {
+    const row = document.createElement('li');
+    const detail = document.createElement('details');
+    detail.dataset.pc = pc.id;
+    detail.open = pc.id === expanded;
+    const summary = document.createElement('summary');
+    const name = document.createElement('strong');
+    name.textContent = pc.name;
+    const description = connectionLabel(pc) + ' · ' + asrLabel(pc);
+    summary.setAttribute('aria-label', pc.name + '，' + description);
+    summary.append(pcGlyph(pc), name, asrGlyph(pc), glyph('M6 9l6 6 6-6', 'chevron'));
+    const line = document.createElement('div');
+    line.textContent = description;
+    if (directoryReady && pc.online) {
+      const edit = document.createElement('button');
+      edit.setAttribute('aria-label', '查看' + pc.name + '的识别模型');
+      edit.append(glyph('M4 12h15m-6-6 6 6-6 6', 'arrow'));
+      edit.addEventListener('click', () => {
+        ui.liveModels.open = true;
+        setModelKind('asr', pc.id);
+        ui.modelSettings.open = true;
+        ui.modelSettings.scrollIntoView({block:'start'});
+      });
+      line.append(edit);
+    }
+    detail.append(summary, line);
+    row.append(detail);
+    return row;
+  }));
+  renderMachines();
+}
+
+function renderMachines() {
+  if (!ui.modelSettings.open) return;
+  const query = ui.modelFilter.value.trim().toLowerCase();
+  const matches = name => name.toLowerCase().includes(query);
+  const pcMatches = machines.some(pc => pc.id === machine && matches(pc.name));
+  const matchingModels = models.filter(row => pcMatches || matches(row.name || row.id));
+  function option(name, details, selected, disabled, select, pc) {
+    const button = document.createElement('button');
+    if (pc) {
+      button.setAttribute('aria-label', name + '，' + details);
+      const title = document.createElement('span');
+      title.textContent = name;
+      button.append(pcGlyph(pc), title, asrGlyph(pc));
+    } else button.textContent = name;
+    button.disabled = disabled;
+    button.setAttribute('aria-pressed', String(selected));
+    if (details && !pc) {
+      const small = document.createElement('small');
+      small.textContent = details;
+      button.append(small);
+    }
+    button.addEventListener('click', select);
+    return button;
+  }
+  const computers = [];
+  const follow = '跟随配对电脑设置';
+  if (matches(follow)) computers.push(option(follow, '', !machine, !directoryReady, () => listMachineModels('')));
+  for (const pc of machines) {
+    if (!matches(pc.name) && !(pc.id === machine && matchingModels.length)) continue;
+    const status = connectionLabel(pc), asr = asrLabel(pc);
+    computers.push(option(pc.name, status + ' · ' + asr, pc.id === machine, !directoryReady || !pc.online,
+      () => listMachineModels(pc.id), pc));
+  }
+  ui.modelMachines.replaceChildren(...computers);
+  if (!computers.length && query) ui.modelMachines.textContent = '没有匹配的电脑或模型';
+  ui.modelChoices.replaceChildren(...matchingModels.map(row =>
+    option(row.name || row.id, row.available ? '' : '暂不可用', row.id === choice, !row.available, () => {
+      choice = row.id;
+      ui.applyModel.disabled = false;
+      renderMachines();
+    })));
+}
+
+function directoryFailure(error) {
+  directoryReady = false;
+  ui.modelChoices.setAttribute('aria-busy', 'false');
+  ++modelVersion;
+  models = [];
+  machines = authChanged(error) ? [] : machines.map(({id, name}) => ({id, name}));
   ui.applyModel.disabled = true;
-  ui.modelChoice.disabled = true;
+  ui.modelStatus.textContent = authChanged(error) ? label[error.message] :
+    machines.length ? '暂时无法更新，已保留上次读取的电脑。' : '暂时无法连接 RabiLink，请检查网络后重试。';
+  renderDirectory(ui.modelStatus.textContent, true);
+  ui.modelRetry.dataset.list = 'machines';
+  ui.modelRetry.hidden = false;
+}
+
+async function listMachineModels(id) {
+  const version = ++modelVersion;
+  ui.modelChoices.setAttribute('aria-busy', 'false');
+  const selected = selectedModel(modelKind);
+  machine = id;
+  models = [];
+  choice = '';
+  ui.modelFilter.value = '';
   ui.modelRetry.hidden = true;
-  ui.modelStatus.textContent = '正在读取模型';
+  ui.applyModel.disabled = true;
+  renderMachines();
+  if (!machine) {
+    ui.modelStatus.textContent = machines.length ? '' : '当前应用还没有连接电脑。';
+    ui.applyModel.disabled = !directoryReady || !selected;
+    return;
+  }
+  if (!machines.some(pc => pc.id === machine && pc.online)) {
+    ui.modelStatus.textContent = '已选电脑离线或不在列表中，可改用其他电脑。';
+    return;
+  }
+  ui.modelStatus.textContent = '';
+  ui.modelChoices.setAttribute('aria-busy', 'true');
   try {
-    const result = machine ? await request('models', {machine}) : {models:[]};
-    if (id !== modelLists) return;
-    const models = result.models.filter(row => row.capability === ui.modelKind.value && row.enabled !== false);
-    setModelOptions(ui.modelChoice, [{id:'', name:machine ? '请选择模型' : '跟随配对电脑设置'},
-      ...models.map(row => ({id:row.id, name:row.name || row.id, disabled:!row.available}))]);
-    if (selected?.machine === machine && models.some(row => row.id === selected.model && row.available)) ui.modelChoice.value = selected.model;
-    ui.modelStatus.textContent = machine && models.length === 0 ? '这台机器还没有提供此类模型' : '';
-    ui.modelChoice.disabled = false;
-    ui.applyModel.disabled = Boolean(machine && !ui.modelChoice.value);
-  } catch(error) {
-    if (id !== modelLists) return;
-    ui.modelStatus.textContent = label[error.message] || '无法读取这台电脑的模型，请确认电脑在线。';
+    const result = await request('models', {machine});
+    if (version !== modelVersion) return;
+    models = result.models.filter(row => typeof row?.id === 'string' && row.id && row.capability === modelKind && row.enabled !== false)
+      .map(row => ({...row, name: typeof row.name === 'string' ? row.name : row.id}));
+    if (selected?.machine === machine && models.some(row => row.id === selected.model && row.available)) choice = selected.model;
+    ui.modelStatus.textContent = models.length ? '' : '这台电脑暂未提供此类模型。';
+    ui.applyModel.disabled = !choice;
+    renderMachines();
+  } catch (error) {
+    if (version !== modelVersion) return;
+    if (authChanged(error)) return directoryFailure(error);
+    ui.modelStatus.textContent = '暂时无法读取这台电脑的模型，可重试或选择其他电脑。';
     ui.modelRetry.dataset.list = 'models';
     ui.modelRetry.hidden = false;
+  } finally {
+    if (version === modelVersion) ui.modelChoices.setAttribute('aria-busy', 'false');
   }
 }
+
 async function listModelMachines() {
-  const id = ++modelLists;
+  if (ui.modelSettings.hidden) return;
+  clearTimeout(directoryTimer);
+  ui.modelChoices.setAttribute('aria-busy', 'false');
+  const version = ++directoryVersion;
+  ++modelVersion;
+  directoryReady = false;
+  models = [];
+  machine = selectedModel(modelKind)?.machine || '';
+  ui.modelFilter.value = '';
   ui.applyModel.disabled = true;
-  ui.modelMachine.disabled = true;
-  ui.modelChoice.disabled = true;
   ui.modelRetry.hidden = true;
-  ui.modelStatus.textContent = '正在读取已授权电脑';
-  let settled = false;
-  const showMachines = (workers, cached) => {
-    setModelOptions(ui.modelMachine, [{id:'',name:'跟随配对电脑设置'},
-      ...workers.map(worker => ({id:worker.id,name:(worker.name || worker.id) + (!cached && !worker.online ? '（离线）' : ''),disabled:cached || !worker.online}))]);
-    const machine = selectedModel(ui.modelKind.value)?.machine;
-    if (workers.some(worker => worker.id === machine && (cached || worker.online))) ui.modelMachine.value = machine;
-  };
-  void request('model-machines-cached').then(workers => {
-    if (settled || id !== modelLists || !workers.length) return;
-    showMachines(workers, true);
-    ui.modelStatus.textContent = '正在更新，已显示上次读取的机器';
-  }).catch(() => {});
+  ui.modelStatus.textContent = '';
+  renderDirectory(ui.modelStatus.textContent);
+  // The local preview is independent of speech, the paired PC and the assistant session.
+  try {
+    const preview = await request('model-machines-cached');
+    if (version !== directoryVersion) return;
+    if (Array.isArray(preview) && preview.length) {
+      machines = preview;
+      renderDirectory(ui.modelStatus.textContent);
+    }
+  } catch (error) {
+    if (version !== directoryVersion) return;
+    if (authChanged(error)) return directoryFailure(error);
+  }
   try {
     const workers = await request('model-machines');
-    if (id !== modelLists) return;
-    settled = true;
-    showMachines(workers, false);
-    ui.modelMachine.disabled = false;
-    await listMachineModels();
-  } catch(error) {
-    settled = true;
-    if (id === modelLists) {
-      if (['MOBILE_COMPUTER_CHANGED', 'MOBILE_COMPUTER_AUTHORIZATION_CHANGED'].includes(error.message)) showMachines([], true);
-      ui.modelStatus.textContent = label[error.message] || '无法读取电脑列表，请检查网络和电脑连接。';
-      ui.modelRetry.dataset.list = 'machines';
-      ui.modelRetry.hidden = false;
-    }
+    if (version !== directoryVersion) return;
+    machines = workers;
+    directoryReady = true;
+    renderDirectory(machines.length ? '' : '当前应用还没有连接电脑。', !machines.length);
+    if (ui.liveModels.open && ui.modelSettings.open) await listMachineModels(machine);
+  } catch (error) {
+    if (version === directoryVersion) directoryFailure(error);
+  } finally {
+    if (version === directoryVersion) scheduleDirectoryUpdate();
   }
 }
+function setModelKind(kind, target) {
+  modelKind = kind;
+  ui.asrTab.setAttribute('aria-pressed', String(kind === 'asr'));
+  ui.ttsTab.setAttribute('aria-pressed', String(kind === 'tts'));
+  machine = target || selectedModel(kind)?.machine || '';
+  models = [];
+  if (ui.modelSettings.open) {
+    if (directoryReady) void listMachineModels(machine);
+    else void listModelMachines();
+  }
+}
+ui.asrTab.addEventListener('click', () => setModelKind('asr'));
+ui.ttsTab.addEventListener('click', () => setModelKind('tts'));
+ui.modelFilter.addEventListener('input', renderMachines);
+ui.computerRetry.addEventListener('click', listModelMachines);
 ui.modelRetry.addEventListener('click', () => {
-  if (ui.modelRetry.dataset.list === 'models') void listMachineModels();
+  if (ui.modelRetry.dataset.list === 'models') void listMachineModels(machine);
   else void listModelMachines();
 });
-ui.modelSettings.addEventListener('toggle', () => { if (ui.modelSettings.open) void listModelMachines(); });
-ui.modelKind.addEventListener('change', listModelMachines);
-ui.modelMachine.addEventListener('change', listMachineModels);
-ui.modelChoice.addEventListener('change', () => { ui.applyModel.disabled = !ui.modelChoice.value; });
+ui.modelSettings.addEventListener('toggle', () => {
+  if (!ui.modelSettings.open) return;
+  if (!directoryReady) void listModelMachines();
+  else void listMachineModels(machine);
+});
 ui.applyModel.addEventListener('click', () => {
-  if (!native.selectModel(ui.modelKind.value,ui.modelMachine.value,ui.modelChoice.value)) {
-    ui.modelStatus.textContent = '无法保存模型选择';
+  if (!directoryReady || ui.applyModel.disabled) return;
+  if (!native.selectModel(modelKind, machine, choice)) {
+    ui.modelStatus.textContent = '无法保存模型选择，请确认已选择配对电脑。';
     return;
   }
   if (capturing) stopVoice();
-  ui.modelStatus.textContent = '模型选择已保存';
+  ui.modelStatus.textContent = '';
+  ui.applyModel.disabled = true;
+  ui.applyModel.classList.add('saved');
+  ui.applyModel.setAttribute('aria-label', '模型选择已保存');
+  setTimeout(() => {
+    ui.applyModel.classList.remove('saved');
+    ui.applyModel.removeAttribute('aria-label');
+  }, 1600);
   void refresh();
 });
 
@@ -1164,6 +1375,8 @@ ui.endVoice.addEventListener('click', returnToWake);
 ui.start.addEventListener('click', () => {
   if (running || selectingPersona) return;
   if (!canCapture()) return;
+  ui.liveModels.open = false;
+  ui.personaPicker.open = false;
   ui.issue.hidden = true;
   enterRealtime();
   if (capturing) asr.setPolicy(activePolicy());
@@ -1188,12 +1401,14 @@ ui.messageText.addEventListener('keydown', event => {
 ui.sendText.addEventListener('click', () => void sendText());
 ui.refresh.addEventListener('click', () => {
   if (capturing) stopVoice();
+  void listModelMachines();
   void refresh();
 });
 ui.back.addEventListener('click', () => { localAsrRefresh.stop(); stopVoice(); native.close(); });
 ui.canvasZoomClose.addEventListener('click', () => ui.canvasZoom.close());
 window.mobileHidden = () => {
   visible = false;
+  clearTimeout(directoryTimer);
   clearTimeout(reconnectTimer);
   syncBackground();
   if (sharedConversationPoll) clearTimeout(sharedConversationPoll);
@@ -1208,10 +1423,12 @@ window.mobileVisible = () => {
   visible = true;
   renderControls();
   syncBackground();
+  void listModelMachines();
   void refresh(false).then(readOutstandingTurns);
 };
-window.addEventListener('pagehide', () => { clearTimeout(reconnectTimer); clearInterval(backgroundTimer); localAsrRefresh.stop(); voice.dispose(); runtime.dispose(); });
+window.addEventListener('pagehide', () => { clearTimeout(directoryTimer); clearTimeout(reconnectTimer); clearInterval(backgroundTimer); localAsrRefresh.stop(); voice.dispose(); runtime.dispose(); });
 restoreAssistant();
 renderControls();
 syncBackground();
+void listModelMachines();
 void refresh(false);
