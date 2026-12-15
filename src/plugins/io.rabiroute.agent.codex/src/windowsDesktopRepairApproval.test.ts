@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createDesktopRepairApproval, type DesktopRepairTarget } from "./windowsDesktopRepairApproval.js";
 
-const target: DesktopRepairTarget = { packageId: "fixture-store-package", processId: 421, started: "original", backendDigest: "fixture-digest", needsRestart: true };
+const target: DesktopRepairTarget = { desktop: "desktop", original: "original", backendPid: 13, backendStarted: "start", packageId: "fixture-store-package", processId: 421, started: "original", backendDigest: "fixture-digest", needsRestart: true };
 
 test("Codex repair does not install or restart until both actions are confirmed", async () => {
   const calls: string[] = [];
   const approval = createDesktopRepairApproval({
+    confirmOnDesktop: (_, proceed) => proceed(),
     currentTarget: async () => target,
     install: async () => { calls.push("install"); return "fixture-install"; },
     activate: async () => { calls.push("restart"); return "ready"; }
@@ -27,6 +28,7 @@ test("dismissing an offer or changing the Desktop owner cannot restart another p
   let current = target;
   let activations = 0;
   const approval = createDesktopRepairApproval({
+    confirmOnDesktop: (_, proceed) => proceed(),
     currentTarget: async () => current,
     install: async () => { current = { ...current, processId: current.processId + 1 }; },
     activate: async () => { activations++; }
@@ -44,6 +46,7 @@ test("concurrent delivery clicks share one repair and a connected Desktop is not
   let installs = 0;
   let restarts = 0;
   const approval = createDesktopRepairApproval({
+    confirmOnDesktop: (_, proceed) => proceed(),
     currentTarget: async () => available ? undefined : target,
     install: async () => { installs++; },
     activate: async () => { restarts++; available = true; return "connected"; }
@@ -54,4 +57,25 @@ test("concurrent delivery clicks share one repair and a connected Desktop is not
   assert.equal(await approval.repairForDelivery(), undefined);
   assert.equal(installs, 1);
   assert.equal(restarts, 1);
+});
+
+test("delivery cancellation and changed process identities block all installation writes", async () => {
+  for (const change of [null, { backendPid: 99 }, { backendStarted: "later" }, { processId: 99 },
+    { started: "later" }, { original: "other" }, { desktop: "other" }, { packageId: "other" }, { backendDigest: "other" }]) {
+    let current = target;
+    let writes = 0;
+    const approval = createDesktopRepairApproval({
+      currentTarget: async () => current,
+      confirmOnDesktop: async (shown, proceed) => {
+        assert.equal(shown, target);
+        if (!change) throw new Error("cancelled");
+        current = { ...target, ...change };
+        return proceed();
+      },
+      install: async () => { writes++; },
+      activate: async () => { writes++; }
+    });
+    await assert.rejects(approval.repairForDelivery(), /cancelled|changed before installation/);
+    assert.equal(writes, 0);
+  }
 });

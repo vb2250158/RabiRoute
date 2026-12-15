@@ -5,6 +5,10 @@ export type DesktopRepairTarget = Readonly<{
   processId: number;
   started: string;
   backendDigest: string;
+  backendPid: number;
+  backendStarted: string;
+  desktop: string;
+  original: string;
   needsRestart: boolean;
 }>;
 
@@ -12,12 +16,15 @@ type RepairOffer = Readonly<{ id: string; target: DesktopRepairTarget }>;
 
 function sameTarget(left: DesktopRepairTarget | undefined, right: DesktopRepairTarget): boolean {
   return left?.packageId === right.packageId && left.processId === right.processId && left.started === right.started
+    && left.backendPid === right.backendPid && left.backendStarted === right.backendStarted
+    && left.desktop === right.desktop && left.original === right.original
     && left.backendDigest === right.backendDigest && left.needsRestart === right.needsRestart;
 }
 
 /** The confirmation belongs to one observed Desktop process and one package. */
 export function createDesktopRepairApproval<Installation, Result>(operations: {
   currentTarget: () => Promise<DesktopRepairTarget | undefined>;
+  confirmOnDesktop: (target: DesktopRepairTarget, proceed: () => Promise<Result>) => Promise<Result>;
   install: (target: DesktopRepairTarget) => Promise<Installation>;
   activate: (installation: Installation, target: DesktopRepairTarget) => Promise<Result>;
 }) {
@@ -25,9 +32,12 @@ export function createDesktopRepairApproval<Installation, Result>(operations: {
   let dispatch: { id: string; result: Promise<Result | undefined> } | undefined;
 
   async function repair(target: DesktopRepairTarget): Promise<Result> {
-    const installation = await operations.install(target);
-    if (!sameTarget(await operations.currentTarget(), target)) throw new Error("Codex Desktop changed before activation.");
-    return operations.activate(installation, target);
+    return operations.confirmOnDesktop(target, async () => {
+      if (!sameTarget(await operations.currentTarget(), target)) throw new Error("Codex Desktop changed before installation.");
+      const installation = await operations.install(target);
+      if (!sameTarget(await operations.currentTarget(), target)) throw new Error("Codex Desktop changed before activation.");
+      return operations.activate(installation, target);
+    });
   }
 
   function dispatchRepair<T extends Result | undefined>(id: string, execute: () => Promise<T>): Promise<T> {
@@ -65,10 +75,7 @@ export function createDesktopRepairApproval<Installation, Result>(operations: {
       if (offer.target.needsRestart && input.restart !== true) {
         return Promise.reject(new Error("Confirm restarting Codex Desktop before installing this repair."));
       }
-      return dispatchRepair(input.id, async () => {
-        if (!sameTarget(await operations.currentTarget(), offer.target)) throw new Error("Codex Desktop changed before installation.");
-        return repair(offer.target);
-      });
+      return dispatchRepair(input.id, () => repair(offer.target));
     },
 
     repairForDelivery(): Promise<Result | undefined> {

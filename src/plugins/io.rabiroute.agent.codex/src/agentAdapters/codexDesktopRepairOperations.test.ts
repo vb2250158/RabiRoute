@@ -52,8 +52,9 @@ test("automatic repair only accepts a native loopback caller", () => {
 test("tray repair checks the lifecycle identity from its own Manager listener", { skip: process.platform !== "win32" }, async () => {
   const identity = { applicationGenerationId: "generation-current", managerInstanceId: "manager-current",
     localInstanceId: "device-not-manager" };
+  let readOnly = true;
   const automatic = createCodexDesktopRepairOperations({ pluginDirectory: ".", signal: new AbortController().signal,
-    desktopReady: async () => { throw new Error("Read-only requests must not probe Desktop"); }, readOnly: () => true })
+    desktopReady: async () => { throw new Error("Read-only requests must not probe Desktop"); }, readOnly: () => readOnly })
     .find(operation => operation.contract.operationId.endsWith(".before-delivery"))!;
   const server = createServer(async (request, response) => {
     if (request.url === "/meta") {
@@ -61,7 +62,7 @@ test("tray repair checks the lifecycle identity from its own Manager listener", 
       response.end(JSON.stringify(identity));
       return;
     }
-    const result = await automatic.handler!({ request, response, url: new URL(request.url!, baseUrl), path: {}, query: {}, body: {} });
+    const result = await automatic.handler!({ request, response, url: new URL(request.url!, baseUrl), path: {}, query: {}, body: { automatic: request.headers["x-test-background"] === "yes" } });
     response.writeHead(result.status, { "content-type": "application/json" }).end(JSON.stringify(result.body));
   });
   server.listen(0, "127.0.0.1");
@@ -70,13 +71,17 @@ test("tray repair checks the lifecycle identity from its own Manager listener", 
   assert.ok(address && typeof address !== "string");
   const baseUrl = `http://127.0.0.1:${address.port}`;
   const endpoint = new URL(automatic.contract.pathTemplate, baseUrl);
-  const prepare = (generation: string, manager: string) => fetch(endpoint, { method: "POST",
-    headers: { "x-rabiroute-expected-application-generation-id": generation,
+  const prepare = (generation: string, manager: string, background = false) => fetch(endpoint, { method: "POST",
+    headers: { "x-test-background": background ? "yes" : "no", "x-rabiroute-expected-application-generation-id": generation,
       "x-rabiroute-expected-manager-instance-id": manager } });
   try {
     const current = await prepare(identity.applicationGenerationId, identity.managerInstanceId);
     assert.equal(current.status, 200);
     assert.deepEqual(await current.json(), { code: 0, data: null });
+    readOnly = false;
+    const background = await prepare(identity.applicationGenerationId, identity.managerInstanceId, true);
+    assert.equal(background.status, 200);
+    assert.deepEqual(await background.json(), { code: 0, data: { state: "waiting_for_recovery" } });
     for (const [generation, manager] of [["previous", identity.managerInstanceId],
       [identity.applicationGenerationId, identity.localInstanceId]]) {
       const stale = await prepare(generation, manager);

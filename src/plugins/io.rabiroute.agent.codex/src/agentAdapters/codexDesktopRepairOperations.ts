@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { ApiOperationDefinition, ApiOperationInput } from "@rabiroute/host-api/manager/apiOperationContract";
 import { createDesktopRepairApproval } from "../windowsDesktopRepairApproval.js";
-import { installWindowsDesktopRepair } from "../windowsDesktopRepairInstall.js";
+import { openRepairDialog } from "../windowsDesktopRepairDialog.js";
+import { installWindowsDesktopRepair, planWindowsDesktopRepair, type CodexDesktopRepairInstallation } from "../windowsDesktopRepairInstall.js";
 import { closeConfirmedWindowsCodexDesktop, discoverWindowsCodexDesktopForRepair, launchAndWaitForRepairedCodexDesktop, recoverWindowsCodexDesktop,
   type WindowsCodexDesktopTarget } from "../windowsDesktopRepairLifecycle.js";
 import { desktopRepairStateDirectory, reconcileDesktopRepairActivation, stageDesktopRepairActivation } from "../windowsDesktopRepairState.js";
@@ -64,21 +65,43 @@ export function createCodexDesktopRepairOperations(options: {
 }): ApiOperationDefinition[] {
   if (process.platform !== "win32") return [];
   const stateDirectory = desktopRepairStateDirectory();
-  let latestTarget: WindowsCodexDesktopTarget | undefined;
-  const approval = createDesktopRepairApproval({
+  let dialog: ReturnType<typeof openRepairDialog> | undefined;
+  let approvedDirectory: string | undefined;
+  const installationInput = (target: WindowsCodexDesktopTarget) => ({
+    stateDirectory, pluginDirectory: options.pluginDirectory, runtime: process.execPath,
+    original: target.original, backendDigest: target.backendDigest
+  });
+  type Prepared = { original: WindowsCodexDesktopTarget; installation: CodexDesktopRepairInstallation };
+  const approval = createDesktopRepairApproval<Prepared, { state: string; revision: string }>({
     async currentTarget() {
       options.signal.throwIfAborted();
       if (options.readOnly() || await options.desktopReady()) return undefined;
-      latestTarget = await discoverWindowsCodexDesktopForRepair();
-      return latestTarget;
+      return discoverWindowsCodexDesktopForRepair();
     },
-    async install(target) {
-      const original = latestTarget;
-      if (!original || original.processId !== target.processId || original.backendDigest !== target.backendDigest || original.started !== target.started) {
-        throw new Error("Codex Desktop changed before installation.");
+    async confirmOnDesktop(target, proceed) {
+      const plan = await planWindowsDesktopRepair(installationInput(target));
+      options.signal.throwIfAborted();
+      dialog = openRepairDialog(target, plan.directory, options.signal);
+      approvedDirectory = plan.directory;
+      try {
+        await dialog.consent;
+        options.signal.throwIfAborted();
+        const result = await proceed();
+        dialog.progress(5, "已验证新进程和直连。消息发送结果请查看原窗口。", "Codex 直连已生效");
+        return result;
+      } catch (error) {
+        const reason = error instanceof Error ? error.message.split(/\r?\n/)[0] : "请检查 Codex 窗口。";
+        dialog.progress(0, reason, "未能确认补丁生效");
+        throw error;
+      } finally {
+        dialog = undefined;
+        approvedDirectory = undefined;
       }
-      const installation = await installWindowsDesktopRepair({ stateDirectory, pluginDirectory: options.pluginDirectory,
-        runtime: process.execPath, original: original.original, backendDigest: target.backendDigest }, () => options.signal.throwIfAborted());
+    },
+    async install(original) {
+      dialog?.progress(2, "正在校验并准备启动器…");
+      const installation = await installWindowsDesktopRepair(installationInput(original),
+        () => options.signal.throwIfAborted(), approvedDirectory);
       return { original, installation };
     },
     async activate({ original, installation }) {
@@ -86,10 +109,12 @@ export function createCodexDesktopRepairOperations(options: {
       if (options.readOnly()) throw new Error("This RabiRoute installation is read-only.");
       const launchId = randomUUID();
       await stageDesktopRepairActivation(stateDirectory, { revision: installation.revision, launchId, packageId: original.packageId });
-      await closeConfirmedWindowsCodexDesktop(original);
       try {
+        dialog?.progress(3, "正在等待已确认的 Codex 退出…");
+        await closeConfirmedWindowsCodexDesktop(original);
+        dialog?.progress(4, "正在启动 Codex 并验证直连…");
         await launchAndWaitForRepairedCodexDesktop(original.desktop, installation.directory,
-          { launcher: installation.launcher, launchId }, options.signal);
+          { launcher: installation.launcher, launchId, onlyIfStopped: true }, options.signal);
         const revision = await reconcileDesktopRepairActivation(stateDirectory, () => {
           options.signal.throwIfAborted();
           if (options.readOnly()) throw new Error("This RabiRoute installation is read-only.");
@@ -99,11 +124,12 @@ export function createCodexDesktopRepairOperations(options: {
       } catch (error) {
         const reason = error instanceof Error ? error.message.split(/\r?\n/)[0] : "Unknown startup error.";
         try {
+          dialog?.progress(4, "修复未完成，正在通过 Windows 恢复 Codex 窗口…");
           await recoverWindowsCodexDesktop();
         } catch (recoveryError) {
-          throw new Error(`Codex Desktop repair failed. ${reason} Windows could not confirm that the window reopened.`, { cause: recoveryError });
+          throw new Error(`无法确认 Codex 窗口已恢复，请从开始菜单打开。 ${reason}`, { cause: recoveryError });
         }
-        throw new Error(`Codex Desktop reopened. The repair did not complete. ${reason}`, { cause: error });
+        throw new Error(`Codex 窗口已恢复，补丁未通过验证。 ${reason}`, { cause: error });
       }
     }
   });
@@ -139,7 +165,6 @@ export function createCodexDesktopRepairOperations(options: {
       }
     }
   }));
-  let lastAutomaticRepairAt: number | undefined;
   return [...manual, {
     contract: {
       operationId: "agent.providers.codex.desktop-repair.before-delivery", contractVersion: "1.0.0",
@@ -150,7 +175,7 @@ export function createCodexDesktopRepairOperations(options: {
           type: "object", additionalProperties: false, properties: { automatic: { type: "boolean" } }
         } } },
       responses: { "200": response, "403": response, "409": response, "503": response },
-      effects: { mode: "installation-write", description: "May install the repair and restart the identified local Desktop before any delivery is sent." },
+      effects: { mode: "installation-write", description: "Requires a local confirmation for the running Desktop before installation and restart. Background retries never restart Desktop." },
       recovery: { strategy: "owner-read", description: "Read the current Desktop state after a lost response. Do not replay the restart." },
       validators: []
     },
@@ -165,11 +190,8 @@ export function createCodexDesktopRepairOperations(options: {
         }
         input.signal?.throwIfAborted();
         if ((input.body as { automatic?: boolean } | undefined)?.automatic === true) {
-          const now = Date.now();
-          if (lastAutomaticRepairAt !== undefined && now - lastAutomaticRepairAt < 120_000) {
-            return { status: 200, body: { code: 0, data: { state: "waiting_for_recovery" } } };
-          }
-          lastAutomaticRepairAt = now;
+          // A background mobile retry cannot authorize a local Desktop restart.
+          return { status: 200, body: { code: 0, data: { state: "waiting_for_recovery" } } };
         }
         const result = await approval.repairForDelivery();
         return { status: 200, body: { code: 0, data: result ?? null } };

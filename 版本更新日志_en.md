@@ -9,6 +9,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.240 - 2026-12-15
 
+- Codex (`io.rabiroute.agent.codex` 0.1.70) shows the running Windows process, backend, repair directory and affected state files before restarting. The desktop dialog reports progress after confirmation. Ambiguous or changed targets stop the repair. Background delivery never restarts Codex.
 - Task completion notifications appear at the top for 3 seconds each. Choose whether a click opens the original session or a message composer with that session selected.
 - Fixed long stalls when submitting Agent answers from the desktop. Replies go directly to the original session. You can switch questions while waiting and retry after a confirmed failure.
 - The device list (`io.rabiroute.manager.core` 0.1.189) uses the last displayed frame when remote control ends. Browsing the list and refreshing status no longer request screenshots or trigger viewing notifications.

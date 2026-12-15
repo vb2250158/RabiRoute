@@ -51,7 +51,9 @@ Before launching Desktop for a repair, RabiRoute saves the approved revision and
 
 On the computer running Codex Desktop, open the WebGUI through a loopback address or that computer's LAN IP to confirm the repair. The repair uses the current Windows user's permissions and installs into that user's directory.
 
-When you click Send in the local tray's screenshot composer, RabiRoute checks the Codex connection. If repair is needed, it installs the patch, restarts Codex Desktop, verifies the connection, and submits the same draft and attachments. Restarting interrupts active Codex turns. If repair fails, the composer keeps the draft.
+Desktop question cards submit replies to the original conversation without requesting repair. Tray screenshot sends first check the connection. When repair requires a restart, both tray and WebGUI requests require a second confirmation on the local desktop. Check the running Codex and backend PIDs, paths, repair directory and activation records before confirming. Cancelling, timing out or detecting ambiguous processes prevents restart. Background delivery cannot restart Codex.
+
+The window reports process checks, launcher preparation, shutdown and startup verification. A changed process or file stops the repair. The active version changes only after connection verification. The tray then continues the original delivery. Check its result in the original window. A failed repair preserves the screenshot draft.
 
 The repair preserves the Store package. The override applies to this Desktop process tree. Desktop's existing stdio client and RabiRoute's authenticated local connection share the App Server launched by Desktop. Steering checks the original conversation and active turn. Queued messages can use the verified repair connection and start the next turn after the original conversation becomes idle, with the requested model, reasoning effort, and attachments. If the connection closes while waiting, delivery can resume under the original delivery ID.
 

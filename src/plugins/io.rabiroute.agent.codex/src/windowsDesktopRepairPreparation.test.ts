@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createWindowsDesktopRepairPreparation } from "./windowsDesktopRepairPreparation.js";
 
-const target = { processId: 1, started: "start", packageId: "package", backendDigest: "hash", original: "original", desktop: "desktop", needsRestart: true };
+const target = { backendPid: 13, backendStarted: "start", processId: 1, started: "start", packageId: "package", backendDigest: "hash", original: "original", desktop: "desktop", needsRestart: true };
 const candidate = { directory: "candidate", launcher: "launcher", revision: "revision" };
 
 function fixture() {

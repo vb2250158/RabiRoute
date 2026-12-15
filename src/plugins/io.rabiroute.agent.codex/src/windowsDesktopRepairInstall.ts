@@ -11,28 +11,38 @@ const entryName = "windows-desktop-repair.mjs";
 
 async function digest(file: string): Promise<string> {
   const hash = createHash("sha256");
-  for await (const chunk of createReadStream(file)) hash.update(chunk);
+  for await (const chunk of createReadStream(file, { highWaterMark: 2 * 1024 * 1024 })) hash.update(chunk);
   return hash.digest("hex");
 }
 
 export type CodexDesktopRepairInstallation = Readonly<{ directory: string; launcher: string; revision: string }>;
 
 /** Build the approved repair alongside the original Store package. */
-export async function installWindowsDesktopRepair(options: {
+type RepairInput = {
   stateDirectory: string; pluginDirectory: string; runtime: string; original: string; backendDigest: string;
-}, validateCurrent: () => void | Promise<void>): Promise<CodexDesktopRepairInstallation> {
+};
+
+export async function planWindowsDesktopRepair(options: RepairInput) {
   if (process.platform !== "win32" || ![options.stateDirectory, options.pluginDirectory, options.runtime, options.original].every(value => path.isAbsolute(value))) {
     throw new Error("Codex Desktop repair requires verified Windows installation paths.");
   }
-  const [nativeSource, entry, originalDigest] = await Promise.all([
+  const [nativeSource, entry] = await Promise.all([
     readFile(path.join(options.pluginDirectory, "assets", "windows", sourceName)),
-    readFile(path.join(options.pluginDirectory, "workers", entryName)),
-    digest(options.original)
+    readFile(path.join(options.pluginDirectory, "workers", entryName))
   ]);
-  if (originalDigest !== options.backendDigest.toLowerCase()) throw new Error("The approved Codex App Server file changed.");
+  const originalDigest = options.backendDigest.toLowerCase();
   const config = JSON.stringify({ runtime: options.runtime, entry: entryName, original: options.original });
   const revision = createHash("sha256").update(originalDigest).update(nativeSource).update(entry).update(config).digest("hex");
   const directory = path.join(options.stateDirectory, `repair-${revision}`);
+  return { directory, revision, nativeSource, entry, config };
+}
+
+export async function installWindowsDesktopRepair(options: RepairInput,
+  validateCurrent: () => void | Promise<void>, approvedDirectory?: string): Promise<CodexDesktopRepairInstallation> {
+  const [plan, digestNow] = await Promise.all([planWindowsDesktopRepair(options), digest(options.original)]);
+  if (digestNow !== options.backendDigest.toLowerCase()) throw new Error("The approved Codex App Server file changed.");
+  const { directory, revision, nativeSource, entry, config } = plan;
+  if (approvedDirectory && directory !== approvedDirectory) throw new Error("The approved Codex repair files changed.");
   const launcher = path.join(directory, "codex.exe");
   const install = { directory, launcher, revision };
   const exec = (file: string, args: string[]) => run(file, args, { windowsHide: true, timeout: 30_000, maxBuffer: 64 * 1024 });

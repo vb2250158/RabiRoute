@@ -13,43 +13,50 @@ import { activeDesktopRepairDirectory } from "./windowsDesktopRepairState.js";
 const run = promisify(execFile);
 const shell = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
 
-export type WindowsCodexDesktopTarget = DesktopRepairTarget & Readonly<{
-  desktop: string;
-  original: string;
-}>;
+export type WindowsCodexDesktopTarget = DesktopRepairTarget;
 
 const discoverDesktop = String.raw`
 $ErrorActionPreference = 'Stop'
 $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-$package = Get-AppxPackage -Name OpenAI.Codex | Where-Object { $_.PackageFamilyName -eq 'OpenAI.Codex_2p2nqsd0c76g0' -and $_.SignatureKind -eq 'Store' } | Select-Object -First 1
-if (!$package -or $session -eq 0) { return }
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$packages = @(Get-AppxPackage -Name OpenAI.Codex | Where-Object { $_.PackageFamilyName -eq 'OpenAI.Codex_2p2nqsd0c76g0' -and $_.SignatureKind -eq 'Store' })
+if (!$packages.Count -or $session -eq 0) { return }
+if ($packages.Count -ne 1) { throw 'Cannot identify a unique Codex Desktop package.' }
+$package = $packages[0]
 $app = Join-Path $package.InstallLocation 'app'
 $rows = @(Get-CimInstance Win32_Process -Filter "Name='ChatGPT.exe' OR Name='Codex.exe'")
 $desktops = @($rows | Where-Object { $_.SessionId -eq $session -and $_.ExecutablePath -in (Join-Path $app 'ChatGPT.exe'),(Join-Path $app 'Codex.exe') })
 $roots = @($desktops | Where-Object { $_.ParentProcessId -notin $desktops.ProcessId -and $_.CommandLine -notmatch '(?:^|\s)--type=' })
-if ($roots.Count -ne 1) { return }
+if ($roots.Count -gt 1) { [Console]::Write('multiple'); return }
+if (!$roots.Count) { return }
 $desktop = $roots[0]
 $owner = Invoke-CimMethod -InputObject $desktop -MethodName GetOwnerSid
 if ($owner.ReturnValue -ne 0 -or $owner.Sid -ne $sid) { return }
 $bin = Join-Path $env:LOCALAPPDATA 'OpenAI\Codex\bin'
-$backends = @(Get-CimInstance Win32_Process -Filter "Name='codex.exe'" | Where-Object {
+$backends = @($rows | Where-Object {
   $_.SessionId -eq $session -and $_.ParentProcessId -in $desktops.ProcessId -and $_.CommandLine -match '\bapp-server\b' -and
   $_.ExecutablePath -and ((Split-Path -Parent (Split-Path -Parent $_.ExecutablePath)) -eq $bin -or $_.ExecutablePath -eq (Join-Path $app 'resources\codex.exe'))
 })
-if ($backends.Count -ne 1) { return }
-[pscustomobject]@{packageId=$package.PackageFullName; processId=$desktop.ProcessId; started=$desktop.CreationDate.ToUniversalTime().ToString('o'); desktop=$desktop.ExecutablePath; original=$backends[0].ExecutablePath; bundled=(Join-Path $app 'resources\codex.exe'); needsRestart=$true} | ConvertTo-Json -Compress
+if ($backends.Count -gt 1) { [Console]::Write('multiple'); return }
+if (!$backends.Count) { return }
+$parent = $desktops | Where-Object { $_.ProcessId -eq $backends[0].ParentProcessId }
+if (!$parent -or $parent.CreationDate -lt $desktop.CreationDate -or $backends[0].CreationDate -lt $parent.CreationDate) { return }
+$backendOwner = Invoke-CimMethod -InputObject $backends[0] -MethodName GetOwnerSid
+if ($backendOwner.ReturnValue -ne 0 -or $backendOwner.Sid -ne $sid) { return }
+[pscustomobject]@{packageId=$package.PackageFullName; processId=$desktop.ProcessId; started=$desktop.CreationDate.ToUniversalTime().ToString('o'); desktop=$desktop.ExecutablePath; backendPid=$backends[0].ProcessId; backendStarted=$backends[0].CreationDate.ToUniversalTime().ToString('o'); original=$backends[0].ExecutablePath; bundled=(Join-Path $app 'resources\codex.exe'); needsRestart=$true} | ConvertTo-Json -Compress
 `;
 
 async function sha256(file: string): Promise<string> {
   const hash = createHash("sha256");
-  for await (const chunk of createReadStream(file)) hash.update(chunk);
+  for await (const chunk of createReadStream(file, { highWaterMark: 2 * 1024 * 1024 })) hash.update(chunk);
   return hash.digest("hex");
 }
 
 export async function discoverWindowsCodexDesktopForRepair(): Promise<WindowsCodexDesktopTarget | undefined> {
   if (process.platform !== "win32") return undefined;
   const { stdout } = await run(shell, ["-NoProfile", "-NonInteractive", "-Command", discoverDesktop], { timeout: 10_000, windowsHide: true });
+  if (stdout.trim() === "multiple") throw new Error("检测到多个运行中的 Codex 实例或后端，无法确定目标，已停止修复。");
   if (!stdout.trim()) return undefined;
   const { bundled, ...target } = JSON.parse(stdout) as Omit<WindowsCodexDesktopTarget, "backendDigest"> & { bundled: string };
   const [bundledHash, backendDigest] = await Promise.all([sha256(bundled), sha256(target.original)]);
@@ -84,6 +91,9 @@ $proc = [Diagnostics.Process]::GetProcessById([int]$target.processId)
 $verifiedTicks = $row.CreationDate.ToUniversalTime().ToFileTimeUtc()
 $actualTicks = $proc.StartTime.ToUniversalTime().ToFileTimeUtc()
 if ([Math]::Abs($verifiedTicks - $actualTicks) -gt 100) { throw 'The confirmed Codex Desktop process was replaced.' }
+$backend = Get-CimInstance Win32_Process -Filter ('ProcessId=' + [uint32]$target.backendPid)
+if (!$backend -or $backend.SessionId -ne $session -or $backend.ExecutablePath -ne $target.original -or
+    $backend.CreationDate.ToUniversalTime().ToString('o') -ne $target.backendStarted) { throw 'The confirmed Codex backend changed.' }
 $identity = [Rabi.CodexDesktopRestart+ProcessIdentity]::new()
 $identity.id = $proc.Id
 $started = [Runtime.InteropServices.ComTypes.FILETIME]::new()
