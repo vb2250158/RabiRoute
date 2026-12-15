@@ -6,7 +6,21 @@ English | <a href="./interface-theme.md">简体中文</a> | <a href="./interface
 
 # Interface theme
 
+## Install and share themes
+
+Open Theme Workshop under Interface theme in Settings. Choose a theme in the GitHub catalog, preview it and install it. Apply theme changes the active appearance. WebGUI uses the background and palette. Windows desktop surfaces share the palette. Installed keeps older versions for rollback. Switch to another theme before removing the active version.
+
+Choose Create theme to import an image, animated image or HTML. Drag to position the artwork or adjust automatic color matching. Save it and use Share to export JSON. Upload the file to a public GitHub repository you control and verify its link in the share panel. Recipients can paste the link or choose a local file in Import theme. See the [author and submission guide](../../themes/README_en.md).
+
 **Current guide.** The Settings page, WebGUI, tray menus, role panel, selected-text action bar, and screenshot windows use the same theme choice.
+
+## Customize the startup screen
+
+In Settings → Interface theme → Theme Workshop → Startup screen, choose or drop a PNG, JPG, WebP or ICO file up to 9 MB. A transparent PNG preserves the silhouette. The editor fits the image onto a transparent 256 × 256 canvas without stretching it. Choose Orbit, Aurora, Pulse or Still and preview both PC startup and Remote connection.
+
+- Save on this PC applies to the next Windows app launch or desktop remote session. Your choice survives theme changes and stays out of theme exports.
+- Restore default icon keeps the effect. Select Use theme settings and save to restore both. Themes without a startup design use the Rabi icon and Orbit. System reduced motion pauses animation.
+- To share artwork, set it separately under Create theme → Startup screen, then save and export the theme.
 
 ## Use it
 

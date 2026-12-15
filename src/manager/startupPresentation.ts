@@ -21,6 +21,7 @@ async function packageFile(root: string, relative: string): Promise<string> {
 }
 async function publishFile(target: string, bytes: string | Buffer): Promise<void> {
   await fs.mkdir(path.dirname(target), { recursive: true });
+  if ((await fs.lstat(path.dirname(target))).isSymbolicLink()) throw new Error("Invalid presentation folder.");
   const temporary = path.join(path.dirname(target), `.${path.basename(target)}.${randomUUID()}.tmp`);
   try {
     const handle = await fs.open(temporary, "wx", 0o600);
@@ -39,6 +40,41 @@ async function removePublishedFile(target: string): Promise<void> {
   recordDataMutationAudit({ group: "desktop", event: "startup_presentation_removed", owner: "startup-presentation",
     action: "remove", target: { type: "startup-presentation", id: path.basename(target) },
     dataSource: { kind: "file", id: target }, outcome: "committed" });
+}
+
+/** Optional data-only designs from the desktop theme library. The '*' slot
+ * belongs to this installation. It never becomes part of a portable theme. */
+async function readStartupDesign(folder: string, id: string) {
+  const name = createHash("sha256").update(id).digest("hex") + ".json";
+  try {
+    if (!(await fs.lstat(folder)).isDirectory()) return;
+    const source = await packageFile(folder, name);
+    if ((await fs.stat(source)).size > 410000) return;
+    const row = JSON.parse(await fs.readFile(source, "utf8"));
+    const motion = row?.design?.motion;
+    if (row?.schemaVersion !== 1 || row.themeId !== id ||
+      (motion !== "orbit" && motion !== "aurora" && motion !== "breathe" && motion !== "none")) return;
+    const p = row.palette;
+    const palette = p && [p.background, p.foreground, p.accent].every(v => typeof v === "string" && /^#[a-f0-9]{6}$/i.test(v))
+      ? { background: String(p.background), foreground: String(p.foreground), accent: String(p.accent) } : undefined;
+    return { motion: motion as StartupPresentation["motion"], palette, icon: row.design.icon as unknown };
+  } catch { return; }
+}
+
+// Win32 supports a PNG-backed ICO. Wrap one 256 px image without resampling it.
+function startupIcon(data: unknown): Buffer | undefined {
+  if (typeof data !== "string" || data.length > 400000 ||
+      !/^data:image\/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEA[A-Za-z0-9+/]+={0,2}$/.test(data)) return;
+  const png = Buffer.from(data.slice(22), "base64");
+  if (png.length < 57 || !png.subarray(-12).equals(Buffer.from("0000000049454e44ae426082", "hex"))) return;
+  const header = Buffer.alloc(22);
+  header.writeUInt16LE(1, 2);
+  header.writeUInt16LE(1, 4);
+  header.writeUInt16LE(1, 10);
+  header.writeUInt16LE(32, 12);
+  header.writeUInt32LE(png.length, 14);
+  header.writeUInt32LE(header.length, 18);
+  return Buffer.concat([header, png]);
 }
 
 /** One presentation owner, rebuilt from the effective profile and current desktop setting. No plugin activation. */
@@ -68,6 +104,24 @@ export function createStartupPresentationProjector(options: Readonly<{
   const project = async (read: () => Promise<StartupPresentationInputs>): Promise<StartupPresentationResult> => {
     try {
       const input = await read();
+      const folder = path.join(options.stateRoot, "data", "desktop", "startup-designs");
+      const [personal, inherited] = await Promise.all([readStartupDesign(folder, "*"), readStartupDesign(folder, input.webTheme)]);
+      const design = personal ?? inherited;
+      if (design) {
+        const base = builtinStartupPresentation(input.webTheme === "dark" ? "dark" : "light");
+        const palette = inherited?.palette;
+        const icon = startupIcon(design.icon);
+        const logoPath = icon ? path.join(assetRoot, createHash("sha256").update(icon).digest("hex") + ".ico") : undefined;
+        if (icon && logoPath) await publishFile(logoPath, icon);
+        const value: StartupPresentation = {
+          schemaVersion: 1, themeId: input.webTheme, motion: design.motion,
+          light: palette ?? base.light, dark: palette ?? base.dark, logoPath
+        };
+        await publishFile(target, JSON.stringify(value) + "\n");
+        const clean = await cleanupAssets(new Set(logoPath ? [logoPath] : []));
+        return { state: "selected", themeId: input.webTheme,
+          ...(!clean ? { diagnostic: "Some previous startup images could not be removed; the new appearance remains available." } : {}) };
+      }
       if (input.webTheme === "system" || input.webTheme === "light" || input.webTheme === "dark") {
         if (input.webTheme === "system") await removePublishedFile(target);
         else await publishFile(target, JSON.stringify(builtinStartupPresentation(input.webTheme)) + "\n");

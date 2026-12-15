@@ -31,7 +31,8 @@ class RabiSpeechTunnel @JvmOverloads constructor(private val context: Context, p
     private var cipher: TunnelCrypto.SessionCipher? = null
     var transport: String = ""; private set
     internal val delegatedManagerGeneration: String? get()=delegation?.grant()?.managerGeneration
-    internal class PeerDescriptionRejected : IllegalStateException("RabiLink peer description rejected (HTTP 400)")
+    internal class PeerDescriptionUnavailable(val status: Int, cause: Throwable? = null) :
+        IllegalStateException("Peer description unavailable ($status)", cause)
 
     private fun signal(capability: String,operation: String,input: JSONObject): JSONObject {
         val id = UUID.randomUUID().toString()
@@ -45,9 +46,13 @@ class RabiSpeechTunnel @JvmOverloads constructor(private val context: Context, p
             connection.setRequestProperty("X-RabiLink-Token",relay.token); connection.setRequestProperty("Content-Type","application/json")
             val bytes=payload.toString().toByteArray(); connection.doOutput=true; connection.setFixedLengthStreamingMode(bytes.size); connection.outputStream.use { it.write(bytes) }
             val status = connection.responseCode
-            if (status == 400 && capability == "system" && operation == "describe") throw PeerDescriptionRejected()
+            if (capability == "system" && operation == "describe" && status in listOf(400, 408, 502, 503, 504))
+                throw PeerDescriptionUnavailable(status)
             check(status == 200) { "RabiLink handshake unavailable (HTTP $status)" }
             JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
+        } catch (timeout: java.net.SocketTimeoutException) {
+            if (capability != "system" || operation != "describe") throw timeout
+            throw PeerDescriptionUnavailable(408, timeout)
         } finally { connection.disconnect() }
         val response=TunnelCrypto.openPeer(packet,relay.token); val identity=response.getJSONObject("identity")
         check(response.getString("requestId")==id && identity.getString("deviceId")==worker.id)

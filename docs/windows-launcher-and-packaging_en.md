@@ -55,6 +55,10 @@ Regression checks cover normal shutdown, deadlines/cancellation, crashes, root e
 
 See [Rabi Agent](../apps/rabi-agent/README_en.md) for the Windows branded bundle, fixed runtime path and startup entry. It explicitly adopts a verified matching Node/npm version and architecture, without editing the system interpreter or adding architecture-specific binaries to the generic Node source release.
 
+### Startup artwork
+
+[Theme Workshop](user-guide/interface-theme_en.md) configures an icon and effect for this PC or for a theme. The Manager reads local and selected theme designs from `data/desktop/startup-designs` and publishes `data/desktop/startup-theme.json` with a local icon under `startup-theme-assets`. The Windows launcher and desktop remote viewer read the cache directly. Missing or unreadable artwork falls back to the Rabi icon. Taskbar, shortcut and executable icons stay unchanged.
+
 ## Load on demand at startup
 
 When opening the application, Bootstrap uses `current.json` to locate the local version and Host Core. It does not read the release manifest, enumerate the complete package, or hash every file. A missing, malformed or stale manifest, an extra backup file, or changes to unrelated resources do not block the whole application from starting.
@@ -220,6 +224,8 @@ Install the fixed Host Core through Setup or the local Developer Channel, preser
 `RabiRouteHost.exe --command status --json` reads the Host control pipe directly. Host answers valid `status` requests before inspecting the peer. Lifecycle commands retain actor verification and durable auditing. A timeout, disconnected pipe, denied access or damaged response returns `ok:false`, `state:"unknown"` and exit code 2. Without a response, Host presence remains unconfirmed. An existing Host reports its actual `faulted` state through its response.
 
 On first launch, a preflight probe that cannot connect still proceeds through the existing startup path. The startup window continues waiting for an actual response. Preserve the query error and inspect Host logs, then use the formal startup or recovery entry.
+
+When you open RabiRoute from the desktop, the logo lights up as startup progresses. The stars follow the current theme and stay still when Windows animations are off. The launcher embeds `assets/rabi-starlight.json` in its executable. The desktop viewer installs a local copy of the same file.
 
 ## Dynamic Manager endpoint
 

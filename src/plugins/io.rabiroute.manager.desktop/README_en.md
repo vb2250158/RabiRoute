@@ -4,10 +4,16 @@
 
 This built-in Manager plugin reuses desktop settings and managed config-file owners through `host.manager.desktop@2`, and provides `manager.desktop@1`. Existing settings sections, hotkeys, system commands and tray entries remain plugin contributions.
 
-`createDesktopControlOperations` installs six public operations from the same executable contracts:
+`createDesktopControlOperations` registers the following public operations.
 
 | Operation ID | HTTP endpoint | Result |
 | --- | --- | --- |
+| `manager.desktop.theme-packages.startup` | `GET /api/desktop/theme-packages/startup` | Read personal artwork, theme defaults and revision. |
+| `manager.desktop.theme-packages.customize` | `PUT /api/desktop/theme-packages/startup` | Supply `previous` revision and `personal`. Use `null` to follow the theme. |
+| `manager.desktop.theme-packages.read` | `GET /api/desktop/theme-packages` | List versions or read verified contents by sha256 or resource. |
+| `manager.desktop.theme-packages.install` | `PUT /api/desktop/theme-packages` | Verify and save a version without changing the current theme. |
+| `manager.desktop.theme-packages.apply` | `POST /api/desktop/theme-packages/apply` | Check the previous selection and palette, update shared settings and publish the event. |
+| `manager.desktop.theme-packages.remove` | `DELETE /api/desktop/theme-packages?sha256=…` | Remove an inactive version. |
 | `manager.desktop.settings.read` | `GET /api/desktop/settings` | Original settings and whether explicit autostart configuration exists |
 | `manager.desktop.settings.patch` | `PATCH /api/desktop/settings` | Merge, normalize and persist settings |
 | `manager.desktop.settings.put` | `PUT /api/desktop/settings` | Preserve the original PATCH-style merge semantics |

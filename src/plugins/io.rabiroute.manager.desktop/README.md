@@ -4,10 +4,16 @@
 
 内置 Manager 插件，通过 `host.manager.desktop@2` 复用桌面设置与配置文件拥有者，提供 `manager.desktop@1`。原设置区、快捷键、系统命令和托盘菜单继续以插件贡献注册。
 
-`createDesktopControlOperations` 从同一可执行合同安装 6 个公共操作：
+`createDesktopControlOperations` 注册以下公共操作。
 
 | 操作 ID | HTTP 入口 | 结果 |
 | --- | --- | --- |
+| `manager.desktop.theme-packages.startup` | `GET /api/desktop/theme-packages/startup` | 读取本机设置、主题默认值和修订值。 |
+| `manager.desktop.theme-packages.customize` | `PUT /api/desktop/theme-packages/startup` | 提交 `previous` 修订值和 `personal`。将 `personal` 设为 `null` 恢复跟随主题。 |
+| `manager.desktop.theme-packages.read` | `GET /api/desktop/theme-packages` | 列出已安装版本。按 sha256 或 resource 读取校验后的正文。 |
+| `manager.desktop.theme-packages.install` | `PUT /api/desktop/theme-packages` | 校验并保存一个版本，保留当前主题。 |
+| `manager.desktop.theme-packages.apply` | `POST /api/desktop/theme-packages/apply` | 核对上次选中项和配色后更新共享设置，发布设置变更事件。 |
+| `manager.desktop.theme-packages.remove` | `DELETE /api/desktop/theme-packages?sha256=…` | 移除一个未使用的版本。 |
 | `manager.desktop.settings.read` | `GET /api/desktop/settings` | 原设置与是否存在明确的自启配置 |
 | `manager.desktop.settings.patch` | `PATCH /api/desktop/settings` | 合并、归一化并保存设置 |
 | `manager.desktop.settings.put` | `PUT /api/desktop/settings` | 保留与 PATCH 相同的原合并语义 |

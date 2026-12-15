@@ -12,6 +12,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - io.rabiroute.endpoint.bilibili 0.1.5 and io.rabiroute.manager.social-media 0.1.27 now support Agent Send submissions with Route-bound account and archive checks, separate 16:9 and 4:3 covers, AI disclosure and a BV receipt. Fixed the SDK dropping the 4:3 cover.
 - io.rabiroute.agent.codex 0.1.73 fixes an asynchronous file inspection incompatibility. If the original executable is missing, discovery continues with the desktop owner. io.rabiroute.manager.persona 0.1.184 fixes type checks for the session count and restored selection.
 
+- RabiLink for Android 0.3.149-dev (152) shares a pending assistant refresh with the background service. A selected recognition model stays on its original PC. Longer recordings can travel through the speech relay as binary audio. The assistant distinguishes an offline PC, denied access and a timeout. The message list pauses rendering behind the assistant to reduce memory use. After restart the assistant shows when the recording queue is recovering until the microphone resumes.
+
+- Desktop settings plugin `io.rabiroute.manager.desktop` 0.1.18 adds Theme Workshop with GitHub discovery, shared links and local imports. Preview, install and apply separately, or roll back to a previous version. Create themes from images, animated images and sandboxed HTML, sample colors and verify GitHub share links.
+
 - RabiLink for Android 0.3.148-dev (151) and iOS 0.1.9 (19) separates API connections from the model library. One service can provide multiple model types. MiniMax supports regional catalogs and trials for text, speech synthesis, images and video tasks. Import a local Codex or DSH login file and reimport at expiry.
 
 - RabiLink for Android 0.3.146-dev (149) and iOS 0.1.8 (18) adds Settings → Model services. Add, edit, remove and try text APIs directly on the phone or import settings manually from a computer. Android can import keys over a supported paired encrypted connection. On iOS, enter the key on the phone.
@@ -21,6 +25,15 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - Model services now lists each API once. The library separates text, images, video and speech by model. Compatible APIs support catalog discovery, manual entries and importing the connection with those entries from another PC. MiniMax reference models show their access status. Updated io.rabiroute.manager.core 0.1.197, io.rabiroute.manager.voice-assistant 1.1.109 and Desktop Assistant 0.2.10.
 
 - Fixed a connection that could stay busy and keep sending video after a viewer crash or network outage. Windows Agent 0.4.59 and the local host now extend the session on video delivery confirmed by the receiver.
+
+## 0.15.249 - 2026-12-16
+
+- Customize the Windows startup screen and desktop remote connection in Settings → Interface theme → Theme Workshop → Startup screen. Choose an image and preview Orbit, Aurora, Pulse or Still. A local save takes effect on the next launch or connection.
+- Desktop settings plugin `io.rabiroute.manager.desktop` 0.1.20 also lets theme creators include an icon and effect in an exported theme. Personal settings stay on this PC. Select Use theme settings and save to restore the theme defaults.
+
+## 0.15.247 - 2026-12-16
+
+- The Windows startup window and desktop remote viewer share an animated star field that follows the light or dark theme. The viewer shows the device name while connecting and stops the animation on the first frame. Both windows show a still image when Windows animations are off.
 
 ## 0.15.246 - 2026-12-15
 

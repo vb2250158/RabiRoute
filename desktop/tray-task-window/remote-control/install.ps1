@@ -16,7 +16,7 @@ foreach ($part in "__init__", "desktop_widgets", "widget_style", "widget_positio
     New-Item -ItemType Directory -Force -Path (Split-Path $file) | Out-Null
     Copy-Item -LiteralPath "$shared\$part.py" -Destination $file
 }
-Copy-Item -LiteralPath "$PSScriptRoot\..\..\..\assets\rabiroute-icon.ico" -Destination $viewer
+$assets = Join-Path $PSScriptRoot "..\..\..\assets"
 Push-Location $PSScriptRoot
 try {
     & $python -E -s -B -c "import sys; sys.path.append(sys.argv[1]); import viewer" $viewer
@@ -30,11 +30,13 @@ try {
         if ($LASTEXITCODE) { throw "Shader compilation failed" }
         Move-Item -LiteralPath "$file.new" -Destination $file -Force
     }
-    foreach ($name in "session.py","video_layer.py","viewer.py") {
+    # The launcher checks viewer.py. Publish its drawing and modules before this entry point.
+    foreach ($name in "rabiroute-icon.ico","rabi-starlight.json","session.py","video_layer.py","starlight.py","viewer.py") {
         $file = Join-Path $viewer $name
-        Copy-Item -LiteralPath "$PSScriptRoot\$name" -Destination "$file.new"
+        $source = if ($name.EndsWith(".py")) { Join-Path $PSScriptRoot $name } else { Join-Path $assets $name }
+        Copy-Item -LiteralPath $source -Destination "$file.new"
         Move-Item -LiteralPath "$file.new" -Destination $file -Force
-        if ((Get-FileHash $file).Hash -ne (Get-FileHash "$PSScriptRoot\$name").Hash) { throw "Viewer verification failed" }
+        if ((Get-FileHash $file).Hash -ne (Get-FileHash -LiteralPath $source).Hash) { throw "Viewer verification failed: $name" }
     }
 } finally {
     Pop-Location

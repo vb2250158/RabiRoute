@@ -113,7 +113,8 @@ async function fixture(t: test.TestContext, options: { readOnly?: boolean; open?
   t.after(async () => { await registration.dispose(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); assert.equal(path.dirname(path.resolve(root)), path.resolve(os.tmpdir())); await fs.rm(root, { recursive: true, force: true }); });
   const base = `http://127.0.0.1:${(server.address() as import("node:net").AddressInfo).port}`;
   const send = (url = "/api/desktop/settings", method = "GET", body?: unknown, authenticated = true, signal?: AbortSignal) => new Promise<{ status: number; body: any }>((resolve, reject) => {
-    const request = http.request(base + url, { method, signal, headers: { "content-type": "text/plain", ...(authenticated ? { authorization: "Bearer fixture" } : {}) } }, response => {
+    const contentType = url.startsWith("/api/desktop/theme-packages") ? "application/json" : "text/plain";
+    const request = http.request(base + url, { method, signal, headers: { "content-type": contentType, ...(authenticated ? { authorization: "Bearer fixture" } : {}) } }, response => {
       const chunks: Buffer[] = []; response.on("data", chunk => chunks.push(Buffer.from(chunk))); response.on("error", reject);
       response.on("end", () => { const raw = Buffer.concat(chunks).toString(); resolve({ status: response.statusCode!, body: raw ? JSON.parse(raw) : null }); });
     }); request.on("error", reject); request.setTimeout(10000, () => request.destroy(new Error("Owned Desktop fixture timed out."))); request.end(body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body));
@@ -121,9 +122,28 @@ async function fixture(t: test.TestContext, options: { readOnly?: boolean; open?
   return { root, file, settings, registry, definitions, registration, events, opens, send };
 }
 
+test("desktop startup settings accept a local override and explicit reset through the HTTP contract", async t => {
+  const f = await fixture(t);
+  const url = "/api/desktop/theme-packages/startup";
+  const first = await f.send(url);
+  assert.equal(first.status, 200);
+  const previous = first.body.data.revision;
+  const personal = { motion: "aurora" };
+  const saved = await f.send(url, "PUT", { previous, personal });
+  assert.equal(saved.status, 200);
+  assert.deepEqual((await f.send(url)).body.data.personal, personal);
+  assert.equal((await f.send(url, "PUT", { previous, personal: null })).status, 400);
+  const reset = await f.send(url, "PUT", { previous: saved.body.data.revision, personal: null });
+  assert.equal(reset.status, 200);
+  assert.deepEqual(reset.body.data, first.body.data);
+});
+
 test("Desktop operations share the native persistent settings owner", async t => {
   const f = await fixture(t);
-  assert.deepEqual(f.definitions.map(value => value.contract.operationId), ["manager.desktop.settings.read", "manager.desktop.settings.patch", "manager.desktop.settings.put", "manager.desktop.config.open", "manager.desktop.agent-overlay.read", "manager.desktop.agent-overlay.write", "manager.desktop.agent-questions.read", "manager.desktop.agent-questions.write", "manager.desktop.agent-completion.read", "manager.desktop.agent-completion.write"]);
+  assert.deepEqual(f.definitions.map(value => value.contract.operationId), ["manager.desktop.settings.read", "manager.desktop.settings.patch", "manager.desktop.settings.put", "manager.desktop.config.open", "manager.desktop.agent-overlay.read", "manager.desktop.agent-overlay.write", "manager.desktop.agent-questions.read", "manager.desktop.agent-questions.write", "manager.desktop.agent-completion.read", "manager.desktop.agent-completion.write",
+    "manager.desktop.theme-packages.startup", "manager.desktop.theme-packages.customize",
+    "manager.desktop.theme-packages.read", "manager.desktop.theme-packages.install",
+    "manager.desktop.theme-packages.apply", "manager.desktop.theme-packages.remove"]);
   const initial = await f.send(); assert.equal(initial.status, 200); assert.equal(initial.body.data.autostartConfigured, false);
   const patch = await f.send(undefined, "PATCH", { screenshot: { enabled: true, shortcut: " F3 ", autoCopy: false }, autostart: true, theme: "dark" });
   assert.equal(patch.status, 200); assert.equal(patch.body.data.autostartConfigured, true); assert.equal(patch.body.data.screenshot.shortcut, "F3"); assert.deepEqual(f.events, ["system"]);

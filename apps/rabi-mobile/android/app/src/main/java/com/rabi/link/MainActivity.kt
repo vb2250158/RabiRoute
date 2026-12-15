@@ -1324,7 +1324,9 @@ class MainActivity : Activity() {
     }
 
     private fun renderConversationList() {
-        if (screen != Screen.CONVERSATIONS) return
+        // A catalog request can finish after the assistant covers this Activity.
+        // registerRuntime renders the latest catalog when the list resumes.
+        if (!resumed || isFinishing || isDestroyed || screen != Screen.CONVERSATIONS) return
         val workspace = mobileWorkspace ?: return
         val relay = RabiLinkRelaySettings.load(this)
         fun action(id: String, name: String, detail: String = "") =
@@ -1424,12 +1426,15 @@ class MainActivity : Activity() {
         RabiPersonaAvatarCache.loadBitmap(this, "${relay.baseUrl}\u0000${relay.token}\u0000$worker", role, version,
             { readPersonaAvatar(relay, worker, role, version) }) { bitmap ->
             if (mobileWorkspace === workspace && workspaceAvatars[key] === entry) {
+                if (!resumed || screen != Screen.CONVERSATIONS) {
+                    workspaceAvatars.remove(key)
+                    return@loadBitmap
+                }
                 val uri = MobileWorkspaceView.avatarUri(bitmap)
                 if (entry.uri != uri) {
                     entry.uri = uri
-                    if (screen == Screen.CONVERSATIONS) {
-                        workspace.post { if (mobileWorkspace === workspace) renderConversationList() }
-                    }
+                    runtimeHandler.removeCallbacks(refreshFromChatStore)
+                    runtimeHandler.post(refreshFromChatStore)
                 }
             }
         }
@@ -1483,7 +1488,7 @@ class MainActivity : Activity() {
     private fun renderChat() {
         val thread = mobileThread ?: return
         val scope = messageViewScope ?: return
-        if (screen != Screen.CHAT || isFinishing || isDestroyed || chatReader.isShutdown) return
+        if (!resumed || screen != Screen.CHAT || isFinishing || isDestroyed || chatReader.isShutdown) return
         val route = availableRoutes.firstOrNull { it.id == activeRouteId }
         val canSend = route?.let(::isRouteChatCapable) ?: !routesLoaded
         chatSendHint?.visibility = if (canSend) View.GONE else View.VISIBLE
@@ -1500,7 +1505,7 @@ class MainActivity : Activity() {
             runOnUiThread {
                 if (chatRead !== request) return@runOnUiThread
                 chatRead = null
-                if (isDestroyed || isFinishing || screen != Screen.CHAT || mobileThread !== request.thread ||
+                if (!resumed || isDestroyed || isFinishing || screen != Screen.CHAT || mobileThread !== request.thread ||
                     activeRouteId != request.routeId || messageViewScope != request.scope) return@runOnUiThread
                 val relay = RabiLinkRelaySettings.load(this)
                 if (Triple(relay.baseUrl, relay.token, RabiLinkRelaySettings.accountId(this)) != request.scope) return@runOnUiThread
@@ -2015,7 +2020,7 @@ class MainActivity : Activity() {
 
     private fun preview(message: RabiChatStore.Message?): String = when {
         message == null -> "还没有消息"
-        message.text.isNotBlank() -> message.text.replace('\n', ' ')
+        message.text.isNotBlank() -> conversationListPreview(message.text)
         message.kind == "tts" -> "语音"
         message.fileName.isNotBlank() -> "${messageKindLabel(message.kind).ifBlank { "附件" }} · ${message.fileName}"
         else -> messageKindLabel(message.kind).ifBlank { "新消息" }
@@ -2235,6 +2240,7 @@ class MainActivity : Activity() {
     override fun onPause() {
         GlassWidgetLink.paused(this)
         resumed = false
+        workspaceSummaries = null
         chatAgentActivity.select(null)
         unregisterRuntime()
         super.onPause()
@@ -2758,4 +2764,15 @@ class MainActivity : Activity() {
         if(managerTransport.isInitialized()) managerTransport.value.close()
         super.onDestroy()
     }
+}
+
+/** Only the one-line list preview is bounded. The thread retains the full message. */
+internal fun conversationListPreview(text: String): String {
+    val limit = 160
+    var end = 0
+    while (end < text.length && end < limit) {
+        end += Character.charCount(text.codePointAt(end))
+    }
+    return text.substring(0, end).replace('\n', ' ').replace('\r', ' ') +
+        if (end < text.length) "…" else ""
 }

@@ -6,7 +6,9 @@ import com.rabi.link.RabiLinkRelaySettings;
 import com.rabi.link.transport.RabiManagerHttpTransport;
 import com.rabiroute.sdk.RabiLinkManagerHttpResponse;
 import com.rabiroute.sdk.RabiLinkPc;
+import com.rabiroute.sdk.RabiHttpException;
 import com.rabi.link.assistant.ResidentAssistant;
+import com.rabi.link.assistant.VoiceComputerDirectory;
 import com.rabi.link.transport.AsrDirectory;
 import android.os.SystemClock;
 import org.json.JSONObject;
@@ -14,8 +16,10 @@ import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 /** Transcription-only events use ASR priority; Agent audio keeps its existing explicit message owner. */
 public final class RabiEventAsrUploader implements AutoCloseable {
@@ -37,6 +41,7 @@ public final class RabiEventAsrUploader implements AutoCloseable {
     private static volatile Snapshot snapshot;
     private long lastUse;
     private boolean pendingFailure;
+    private final TargetDirectory directory = new TargetDirectory();
 
     private void publish(RabiLinkRelayConfig relay, String state) {
         snapshot = new Snapshot(AsrDirectory.accountIdentity(relay.getBaseUrl(), relay.getToken()), state);
@@ -48,27 +53,76 @@ public final class RabiEventAsrUploader implements AutoCloseable {
         if (SystemClock.elapsedRealtime() - current.checkedAt > ("processing".equals(current.phase) ? 200000 : 75000)) return "reconnecting";
         return current.phase;
     }
-    void offline() { publish(relayConfiguration.get(), "network"); }
+    void offline() { directory.clear(); publish(relayConfiguration.get(), "network"); }
+
+    // The owner orders automatic transcription only. A pinned model may start a stopped
+    // engine, so resolve its exact PC from the signed-in application, even without an ASR ad.
+    static final class TargetDirectory {
+        private String scope;
+        private long checkedAt;
+        private volatile RabiLinkPc selected;
+
+        void clear() { selected = null; }
+
+        List<RabiLinkPc> load(String account, JSONObject choice, long now,
+                             Supplier<List<RabiLinkPc>> authenticated, Supplier<List<RabiLinkPc>> ordered) {
+            if (choice == null) {
+                clear();
+                return ordered.get();
+            }
+            Object machine = choice.opt("machine");
+            RabiLinkPc recent = selected;
+            if (recent != null && account.equals(scope) && recent.getId().equals(machine)
+                    && now >= checkedAt && now - checkedAt < 15_000) return Collections.singletonList(recent);
+            clear();
+            if (!(machine instanceof String) || ((String) machine).trim().isEmpty())
+                throw new IllegalStateException("MOBILE_MODEL_CHANGED");
+            RabiLinkPc match = null;
+            for (RabiLinkPc worker : authenticated.get()) {
+                if (!machine.equals(worker.getId())) continue;
+                if (match != null) throw new IllegalStateException("MOBILE_DIRECTORY_INVALID");
+                match = worker;
+            }
+            if (match == null) throw new IllegalStateException("MOBILE_COMPUTER_AUTHORIZATION_CHANGED");
+            if (!match.getOnline()) return Collections.emptyList();
+            scope = account;
+            checkedAt = now;
+            selected = match;
+            return Collections.singletonList(match);
+        }
+    }
+
+    private static boolean denied(Exception failure) {
+        int status = failure instanceof RabiHttpException ? ((RabiHttpException) failure).getStatusCode() : 0;
+        return status == 401 || status == 403 || "MOBILE_COMPUTER_AUTHORIZATION_CHANGED".equals(failure.getMessage());
+    }
+    static String directoryFailure(Exception failure) {
+        return denied(failure) ? "directoryDenied" : "directory";
+    }
+
     private List<RabiLinkPc> targets(RabiLinkRelayConfig relay, JSONObject choice) throws Exception {
-        if (!relay.getConfigured()) { publish(relay, "unconfigured"); return java.util.Collections.emptyList(); }
+        if (!relay.getConfigured()) { close(); publish(relay, "unconfigured"); return Collections.emptyList(); }
         List<RabiLinkPc> workers;
         try {
-            workers = AsrDirectory.INSTANCE.load(context, relay).getWorkers();
+            String account = AsrDirectory.accountIdentity(relay.getBaseUrl(), relay.getToken());
+            RabiLinkRelayConfig active = RabiLinkRelaySettings.load(context);
+            if (choice != null) {
+                String accountId = RabiLinkRelaySettings.accountId(context);
+                if (accountId.isEmpty() || !active.getBaseUrl().equals(relay.getBaseUrl()) || !active.getToken().equals(relay.getToken()))
+                    throw new IllegalStateException("MOBILE_COMPUTER_AUTHORIZATION_CHANGED");
+                account += ":" + accountId;
+            }
+            workers = directory.load(account, choice, SystemClock.elapsedRealtime(),
+                () -> new VoiceComputerDirectory(context, active).refresh().getWorkers(),
+                () -> AsrDirectory.INSTANCE.load(context, relay).getWorkers());
         } catch (Exception error) {
-            publish(relay, "directory");
+            close();
+            publish(relay, directoryFailure(error));
             throw error;
         }
         List<RabiLinkPc> candidates = new java.util.ArrayList<>();
         for (RabiLinkPc worker : workers) {
-            if (choice != null && !worker.getId().equals(choice.optString("machine"))) continue;
             if (worker.getOnline()) candidates.add(worker);
-        }
-        if (choice != null && candidates.isEmpty()) {
-            // A stopped engine can disappear from the ASR directory. The saved selection still
-            // names exactly one authenticated PC. A real request may start its managed engine.
-            for (RabiLinkPc pc : new com.rabiroute.sdk.RabiRouteSdk().getMobileState(relay.getBaseUrl(), relay.getToken()).getWorkers()) {
-                if (pc.getOnline() && pc.getId().equals(choice.optString("machine"))) candidates.add(pc);
-            }
         }
         if (candidates.isEmpty()) {
             boolean known = choice != null || context.getSharedPreferences("mobile_assistant", Context.MODE_PRIVATE)
@@ -83,7 +137,7 @@ public final class RabiEventAsrUploader implements AutoCloseable {
     private void select(RabiLinkRelayConfig relay, RabiLinkPc worker) {
         String identity = worker.getId() + ":" + worker.getGuid() + ":" + worker.getRawJson().optString("peerUrls");
         if (tunnel != null && activeWorker.equals(identity) && activeUrl.equals(relay.getBaseUrl()) && activeToken.equals(relay.getToken())) return;
-        close();
+        closeTransport();
         tunnel = new RabiManagerHttpTransport(context);
         activeWorker = identity; activeUrl = relay.getBaseUrl(); activeToken = relay.getToken();
     }
@@ -99,7 +153,8 @@ public final class RabiEventAsrUploader implements AutoCloseable {
                 RabiLinkManagerHttpResponse response = tunnel.request(activeUrl, activeToken, worker, "GET",
                     "/api/speech/models?computeDeviceId=", java.util.Collections.emptyMap(), new byte[0]);
                 if (response.getStatusCode() != 200) {
-                    publish(relay, "service"); close(); continue;
+                    int status = response.getStatusCode();
+                    publish(relay, status == 401 || status == 403 ? "denied" : "service"); close(); continue;
                 }
                 org.json.JSONArray models = new JSONObject(new String(response.getBody(), StandardCharsets.UTF_8)).getJSONObject("data").getJSONArray("models");
                 boolean found = false;
@@ -114,7 +169,10 @@ public final class RabiEventAsrUploader implements AutoCloseable {
                     }
                 }
                 publish(relay, !found && choice != null ? "missing" : "unavailable");
-            } catch (Exception failure) { publish(relay, "reconnecting"); close(); }
+            } catch (Exception failure) {
+                publish(relay, denied(failure) ? "denied" : "reconnecting");
+                close();
+            }
         }
     }
 
@@ -241,5 +299,6 @@ public final class RabiEventAsrUploader implements AutoCloseable {
             .put("data".getBytes(StandardCharsets.US_ASCII)).putInt((int)length);
         return b.array();
     }
-    @Override public void close() { if (tunnel != null) tunnel.close(); tunnel = null; activeWorker = ""; activeUrl = ""; activeToken = ""; }
+    private void closeTransport() { if (tunnel != null) tunnel.close(); tunnel = null; activeWorker = ""; activeUrl = ""; activeToken = ""; }
+    @Override public void close() { directory.clear(); closeTransport(); }
 }

@@ -47,8 +47,7 @@ class RabiManagerHttpTransport @JvmOverloads constructor(context: Context,privat
             candidate?.apply { connect() }
         } catch (error: Throwable) {
             if (candidate != null && tunnels.remove(connection, candidate)) candidate.close()
-            if (closed || delegatedFactory != null || error !is RabiSpeechTunnel.PeerDescriptionRejected) throw error
-            bufferedTargets[connection] = android.os.SystemClock.elapsedRealtime() + 60_000
+            if (closed || delegatedFactory != null || error !is RabiSpeechTunnel.PeerDescriptionUnavailable) throw error
             null
         }
         val settings = timeouts.computeIfAbsent(scope) {
@@ -87,7 +86,11 @@ class RabiManagerHttpTransport @JvmOverloads constructor(context: Context,privat
             }
             val inputHeaders = headers.toMutableMap()
             val before = if(mutation) meta() else null
-            if (!mutation && (!timeoutCache.contains(scope) || (tunnel == null && !bufferedTargets.containsKey(connection)))) meta()
+            if (!mutation && (!timeoutCache.contains(scope) || (tunnel == null && candidate != null))) meta()
+            // A cached timeout is not proof of a new relay route's device identity.
+            if (tunnel == null && candidate != null) {
+                bufferedTargets[connection] = android.os.SystemClock.elapsedRealtime() + 60_000
+            }
             val operationId = if (mutation && tunnel == null) {
                 inputHeaders.entries.firstOrNull { it.key.equals("idempotency-key", ignoreCase = true) }?.value ?: UUID.randomUUID().toString()
             } else null
