@@ -678,8 +678,8 @@ export class ComputerControlService {
               throw fault("COMPUTER_SOURCE_CLOSED", "The original desktop input stream has ended.");
             }
           };
-          const mediaSent = () => this.noteDesktopMedia(stream, owner, context);
-          const answer = await this.startVideo(desktopVideoOffer, desktopMediaGeometry(normalized, result, displays), abort.signal, mediaSent, channel => {
+          const receiverProgress = () => this.noteDesktopMedia(stream, owner, context);
+          const answer = await this.startVideo(desktopVideoOffer, desktopMediaGeometry(normalized, result, displays), abort.signal, receiverProgress, channel => {
             if (!owner.webInputChannel || inputChannelBound) { channel.close(); return; }
             inputChannelBound = bindDesktopInputChannel(channel, owner.controlSessionId, abort.signal,
               command => this.execute(command, { ...context, guard: inputGuard, signal: abort.signal, desktopInputPeer: true }));

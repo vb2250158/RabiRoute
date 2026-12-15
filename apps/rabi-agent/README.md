@@ -52,6 +52,8 @@ Rabi Agent 是远端电脑客户端。Windows 提供托盘和状态窗口，macO
 
 在[远程控制设置](../../docs/user-guide/computer-control.md)里选择自动，桌面组件会按控制端屏幕选择目标帧率和宽度。节点 0.4.58 会匹配被控显示器的设备名与边界，在支持的单屏上用 DXGI、D3D11 和 Media Foundation 采集并编码 H.264。手动设置是上限。发送端根据接收回报和积压调低码率与帧率，连续稳定后逐步恢复。显卡忙、驱动不支持或选择全部显示器时可沿用 FFmpeg。
 
+从 0.4.59 起，远控窗口意外关闭或网络中断后，如果约 20 秒都没有收到新的控制请求或视频接收确认，被控电脑会自动结束会话。此时可从设备列表重新连接。
+
 Windows x64 视频运行包使用 Visual Studio C++ x64 工具链和 Windows 10 SDK 构建。脚本 `scripts/lib/build-agent-video-runtime.ps1` 的 `Build-AgentVideoRuntime` 同时准备 `RabiAgent.DesktopVideo.exe` 和 FFmpeg。原生编码器随节点版本签名校验，只给已建立的远控会话提供画面，不监听网络端口。旧版继续使用原有视频路径。
 
 ## Mac 接入与终端

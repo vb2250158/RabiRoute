@@ -11,7 +11,7 @@ function desktopBitrate(width, height, fps) {
 
 // FFmpeg's localhost RTP muxer writes a whole encoded picture at once. Only complete
 // H.264 access units enter the paced SRTP sender, so a damaged picture never starts a new GOP.
-export function desktopRtpPacer({ send, fail, kbps, onFrameSent, onBacklog, local = false, now = () => performance.now(), schedule = setTimeout, cancel = clearTimeout }) {
+export function desktopRtpPacer({ send, fail, kbps, onBacklog, local = false, now = () => performance.now(), schedule = setTimeout, cancel = clearTimeout }) {
   // Leave room above the encoder's VBV rate for packet headers and IDR recovery.
   let bytesPerMs, burst, maxBytes;
   function setRate(value) {
@@ -66,7 +66,6 @@ export function desktopRtpPacer({ send, fail, kbps, onFrameSent, onBacklog, loca
           stats.sentFrames++;
           if (active.idr) stats.sentKeyframes++;
           active = undefined;
-          onFrameSent?.();
         }
       }
     } catch (error) { if (!closed) fail(error); }
@@ -269,7 +268,27 @@ export function validDesktopOffer(offer) {
     && media.some(section => /^application \d+ UDP\/DTLS\/SCTP webrtc-datachannel\r?\n/.test(section)));
 }
 
-export async function startDesktopVideo(offer, geometry, signal, onFrameSent, onInputChannel) {
+// Sending UDP can succeed long after the viewer disappears. Only a receiver
+// report advancing this stream's RTP sequence proves delivery.
+export function observeDesktopReceiver(sender, onProgress) {
+  let highest;
+  return sender.onRtcp.subscribe(packet => {
+    const report = packet.reports?.find(item => item.ssrc === sender.ssrc);
+    if (!Number.isInteger(report?.highestSequence)) return;
+    const next = report.highestSequence >>> 0;
+    if (highest !== undefined) {
+      // aiortc sends max_seq without its cycle count. Browsers can send the
+      // full 32-bit extended sequence. Compare in the receiver's number space.
+      const short = highest <= 0xffff && next <= 0xffff;
+      const advance = short ? (next - highest) & 0xffff : (next - highest) >>> 0;
+      if (!advance || advance >= (short ? 0x8000 : 0x80000000)) return;
+    }
+    highest = next;
+    onProgress(report);
+  });
+}
+
+export async function startDesktopVideo(offer, geometry, signal, onReceiverProgress, onInputChannel) {
   const { MediaStreamTrack, RTCPeerConnection, useH264 } = await import("werift");
   signal.throwIfAborted();
   const local = sameSubnetOffer(offer.sdp);
@@ -334,7 +353,7 @@ export async function startDesktopVideo(offer, geometry, signal, onFrameSent, on
       const args = [bounds.x, bounds.y, bounds.width, bounds.height, width & ~1, height & ~1, fps, feedback.kbps, display];
       const proc = spawn(packagedDesktopEncoder, args.map(String), { windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
       pacer = desktopRtpPacer({ kbps: feedback.kbps, local, send: packet => sender.sendRtp(packet), fail: close,
-        onFrameSent, onBacklog: () => feedback.recover(true) });
+        onBacklog: () => feedback.recover(true) });
       const feed = nativePictures(packet => pacer.push(packet), hz => feedback.display(hz));
       proc.stdin.on("error", () => proc.kill());
       proc.stdout.on("error", () => proc.kill());
@@ -354,7 +373,7 @@ export async function startDesktopVideo(offer, geometry, signal, onFrameSent, on
         ++next;
         child = startNative();
       } else {
-        pacer = desktopRtpPacer({ kbps, local, send: packet => sender.sendRtp(packet), fail: close, onFrameSent });
+        pacer = desktopRtpPacer({ kbps, local, send: packet => sender.sendRtp(packet), fail: close });
         child = spawn(defaultRecorderExecutable(), candidates[next++], { windowsHide: true, stdio: "ignore" });
       }
       const proc = child;
@@ -366,10 +385,10 @@ export async function startDesktopVideo(offer, geometry, signal, onFrameSent, on
       // The native pipe and FFmpeg's localhost socket are mutually exclusive.
       if (!closed && !feedback && pacer?.push(bytes)) complete();
     });
-    sender.onRtcp.subscribe(packet => {
-      if (!feedback || closed) return;
-      const report = packet.reports?.find(item => item.ssrc === sender.ssrc);
-      if (report) feedback.report(report, sender.rtt);
+    observeDesktopReceiver(sender, report => {
+      if (closed) return;
+      feedback?.report(report, sender.rtt);
+      onReceiverProgress?.();
     });
     sender.onPictureLossIndication.subscribe(() => {
       pacer?.requestKeyframe();

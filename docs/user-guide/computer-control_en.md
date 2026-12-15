@@ -59,6 +59,8 @@ Frame rate and width default to Auto. Windows desktop widget 1.1.0 starts with t
 
 On Windows, rabi-agent 0.4.58 can capture, scale and encode a single display on the GPU. It adapts to the display refresh rate, packet loss, delay and queued frames. A still screen needs fewer frames. If the driver or display is unsupported, other video encoders are tried. The widget retries interrupted video, labels screenshot fallback at up to 15 FPS and periodically tries video again. Hover over the status area to check the rendering path and received and drawn frame rates. Input acknowledgement time excludes the time to capture, encode, transfer, decode and draw the result.
 
+On Windows Agent 0.4.59 or later, if the viewer closes unexpectedly or loses its connection, the remote computer ends the session after about 20 seconds without a new control request or confirmation of video delivery. You can then reconnect from the device list.
+
 Changes to picture quality and the exit shortcut in the browser toolbar also update these preferences. Recording still uses the target computer’s recording settings. An Agent can set `fps` for a single recording.
 
 In a browser, Windows nodes return a screenshot first, then try to stream H.264 video. The video toolbar shows presented and target frame rates, the media connection, and its network round-trip time (RTT). Capture, encoding and browser playout add to the time before an action appears on screen. A direct connection to the device’s registered LAN address is identified as such. A selected relay is shown as a server relay. If video stops, screenshots resume and latency measures the time from requesting a screenshot to receiving its PNG.

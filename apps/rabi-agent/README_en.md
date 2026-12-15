@@ -52,6 +52,8 @@ The host computer's Rabi service owns persistent management; a separate controll
 
 With Auto selected in [remote control settings](../../docs/user-guide/computer-control_en.md), the desktop widget chooses a target frame rate and width from the local screen. Agent 0.4.58 matches the remote monitor by device name and bounds. On supported individual monitors it uses DXGI, D3D11 and Media Foundation to capture and encode H.264. Manual settings are ceilings. The sender responds to receiver reports and backlog by reducing bitrate and frame rate, then gradually recovers when stable. FFmpeg remains available for busy or unsupported GPUs and multi-monitor capture.
 
+Starting with 0.4.59, if the viewer closes unexpectedly or loses its connection, the remote computer ends the session after about 20 seconds without a new control request or confirmation of video delivery. You can then reconnect from the device list.
+
 Building the Windows x64 video runtime requires the Visual Studio C++ x64 toolchain and Windows 10 SDK. The `Build-AgentVideoRuntime` function in `scripts/lib/build-agent-video-runtime.ps1` prepares both `RabiAgent.DesktopVideo.exe` and FFmpeg. The native encoder is verified as part of the signed Agent release. It serves an existing control session through pipes and opens no listening ports. Older versions retain their video path.
 
 ## Mac setup and terminals

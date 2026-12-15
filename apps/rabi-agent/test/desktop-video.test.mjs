@@ -4,7 +4,7 @@ import { EventEmitter } from "node:events";
 import { syncBuiltinESMExports } from "node:module";
 import { Readable } from "node:stream";
 import { mock, test } from "node:test";
-import { desktopOfferFps, desktopEncoderCommands, desktopRtpPacer, startDesktopMp4, validDesktopOffer } from "../lib/desktop-video.mjs";
+import { desktopOfferFps, desktopEncoderCommands, desktopRtpPacer, observeDesktopReceiver, startDesktopMp4, validDesktopOffer } from "../lib/desktop-video.mjs";
 import { ComputerControlService } from "../lib/computer-control-service.mjs";
 
 const bounds = { x: 0, y: 0, width: 1920, height: 1080 };
@@ -105,7 +105,8 @@ function pacerFixture() {
   const sent = [], sentFrames = [];
   const pacer = desktopRtpPacer({kbps:500, now:() => tick, send:async packet => {
     sent.push({seq:packet.readUInt16BE(2), ts:packet.readUInt32BE(4), at:tick});
-  }, onFrameSent: () => sentFrames.push(sent.at(-1).ts),
+    if (packet[1] & 0x80) sentFrames.push(sent.at(-1).ts);
+  },
   fail:assert.fail, schedule(fn, wait) { timer = {fn, wait}; return timer; }, cancel() { timer = undefined; }});
   const packet = (seq, ts, marker, payload) => {
     const bytes = Buffer.alloc(1000);
@@ -295,7 +296,38 @@ test("native layout events retire only the media bound to the original session a
   control.nativeEnded({ controlSessionId: "one" });
 });
 
-test("sent WebRTC frames renew only the original authorized desktop lease without requiring another snapshot", async () => {
+test("only advancing RTCP reports for the desktop sender establish receiver progress", () => {
+  const events = new EventEmitter(), received = [];
+  const sender = { ssrc: 42, onRtcp: { subscribe: fn => events.on("rtcp", fn) } };
+  observeDesktopReceiver(sender, report => received.push(report.highestSequence));
+  const report = (highestSequence, ssrc = 42) =>
+    events.emit("rtcp", { reports: [{ ssrc, highestSequence }] });
+  events.emit("rtcp", {});
+  report(500, 41);
+  report(undefined);
+  assert.deepEqual(received, []);
+  report(0xfffffff0);
+  report(0xfffffff0);
+  report(0xffffffef);
+  report(0);
+  report(0xfffffff2);
+  report(0);
+  events.emit("rtcp", { reports: [{ ssrc: 41, highestSequence: 100 }, { ssrc: 42, highestSequence: 105 }] });
+  assert.deepEqual(received, [0xfffffff0, 0, 105]);
+});
+
+test("desktop viewer reports keep progressing through a 16-bit wrap and reject a delayed prior cycle", () => {
+  const received = [];
+  let emit;
+  observeDesktopReceiver({ ssrc: 7, onRtcp: { subscribe(fn) { emit = fn; } } },
+    report => received.push(report.highestSequence));
+  for (const highestSequence of [64950, 65535, 0, 65535, 0, 10, 4, 3200, 65537, 65536, 65600]) {
+    emit({ reports: [{ ssrc: 7, highestSequence }] });
+  }
+  assert.deepEqual(received, [64950, 65535, 0, 10, 3200, 65537, 65600]);
+});
+
+test("WebRTC receiver progress renews only the original authorized desktop lease without requiring another snapshot", async () => {
   const pulses = [], activity = [];
   let now = 0, allowed = true, connected = true;
   const native = { request: async (action, body, options) => {
@@ -308,7 +340,7 @@ test("sent WebRTC frames renew only the original authorized desktop lease withou
     return {};
   } };
   const control = new ComputerControlService({ native, now: () => now,
-    startVideo: async (_offer, _geometry, signal, frameSent) => { pulses.push({ frameSent, signal }); return { sdp: "answer" }; } });
+    startVideo: async (_offer, _geometry, signal, progress) => { pulses.push({ progress, signal }); return { sdp: "answer" }; } });
   const captureRequest = new AbortController();
   const context = {
     sourceId: "webgui:one",
@@ -325,7 +357,7 @@ test("sent WebRTC frames renew only the original authorized desktop lease withou
   const originalLease = control.session.browserLease;
   const originalEncoderDeadline = control.desktopVideo.timer;
   now = 1200;
-  pulses[0].frameSent();
+  pulses[0].progress();
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(activity.splice(0), [id]);
   assert.notEqual(control.session.browserLease, originalLease);
@@ -333,7 +365,7 @@ test("sent WebRTC frames renew only the original authorized desktop lease withou
 
   const sampledLease = control.session.browserLease;
   now = 1500;
-  pulses[0].frameSent();
+  pulses[0].progress();
   assert.equal(control.session.browserLease, sampledLease);
   assert.deepEqual(activity, []);
 
@@ -342,18 +374,18 @@ test("sent WebRTC frames renew only the original authorized desktop lease withou
   activity.length = 0;
   now = 3000;
   const replacementLease = control.session.browserLease;
-  pulses[0].frameSent();
+  pulses[0].progress();
   assert.equal(control.session.browserLease, replacementLease);
   assert.deepEqual(activity, []);
   allowed = false;
-  pulses[1].frameSent();
+  pulses[1].progress();
   assert.equal(pulses[1].signal.aborted, true);
   assert.equal(control.session.browserLease, replacementLease);
 
   allowed = true;
   await control.capture(capture, context);
   connected = false;
-  pulses[2].frameSent();
+  pulses[2].progress();
   assert.equal(pulses[2].signal.aborted, true);
   control.nativeEnded({ controlSessionId: id });
   assert.equal(control.session.state, "ended");
