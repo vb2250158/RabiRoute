@@ -2,6 +2,8 @@
 
 English | [简体中文](rokid-development.md)
 
+**For glasses widgets, start with [maintenance and troubleshooting](rokid-glass-widgets_en.md).** The device test on 2026-12-15 confirmed launch and layout acknowledgement. The September installation record below covers the separate video app.
+
 For RabiLink maintainers. Checked on 2026-09-08. This page records route constraints and evidence, not acceptance of unfinished features.
 
 The historical native voice bridge assigns an available local port for TTS playback by default. Supply the configured webhook address through `-WebhookUrl` or `RABIROUTE_WEBHOOK_URL` when starting `Start-RokidNativeVoiceStack.ps1`, then configure consumers with the `ttsPlaybackUrl` published in its manifest. An explicit `-TtsPort` requests a fixed port and fails if it is occupied. The bridge still requires real-device validation.
@@ -62,7 +64,7 @@ The official [GlassesBareDevSample.zip](https://rokid-ota.oss-cn-hangzhou.aliyun
 
 The current 2026-09-08 `adb devices` check shows only the phone. Continue checking CXR-L installation queries, file readability, package, entry Activity and SDK pairing on the phone. Supplement with glasses ADB and the official minimal sample if needed for installation error evidence. The wireless installation failure remains unresolved; this documentation update does not change installation behavior.
 
-## Evidence from this installation attempt
+## Separate video app installation on 2026-09-08
 
 - Updating the phone APK succeeded and preserved app data. This does not establish glasses signing or installation compatibility.
 - The CXR-L CUSTOMAPP target was `com.rabi.link.glass.video`; both service and glasses Bluetooth connections returned true.

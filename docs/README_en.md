@@ -136,6 +136,7 @@ The [capability matrix](current-capabilities_en.md) lists platform verification.
 - [Remote Agent setup and updates](lan-rabi-agent-bootstrap_en.md) — **Experimental integration**. Connect another computer under **Connectivity Settings → Node management**, then select its Agent in **Message connectors**.
 - [Mobile recording interface](rabilink-mobile-recording-ui_en.md) — Four-page navigation, capture modes, offline storage, session replay and compatibility boundaries.
 - [Offline glasses recording and live preview](rabilink-offline-recording_en.md): record glasses streams on the phone and watch locally; device acceptance is in progress.
+- [Glasses widget maintenance and troubleshooting](rokid-glass-widgets_en.md) — Check the installed version in Rokid Toolbox, diagnose repeated updates and verify reconnection and pet caching.
 - [Rokid development sources and troubleshooting](rokid-development_en.md) — SDK route, official-source reading status, installation evidence and development skill; CXR-M is excluded.
 - [Local YeYu Gamer Manager integration](yeyu-gamer-manager-integration_en.md) — **Experimental integration**. Fixed local port 8877, typed health/meta/snapshot/capability reads, and plan-only Agent work-item creation through a dedicated `rabiroute.token`; disabled by default pending live installation acceptance.
 - [Installation-file recovery and offline dialogue extraction](yeyu-install-file-recovery_en.md) — Maintainer compatibility entry point, script arguments, and candidate-data limitations; no installation operations.

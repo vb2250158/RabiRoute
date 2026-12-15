@@ -1,0 +1,108 @@
+# RabiLink 眼镜小组件维护与真机排障
+
+[English](rokid-glass-widgets_en.md) | 简体中文 · [乐奇开发指南](rokid-development.md)
+
+**看到“眼镜端安装未完成”，先打开手机乐奇 App → 首页 → 工具箱 → 眼镜应用管理，查 Rabi Glass 的实际版本。** 首页的应用服务列表可以向下滚动。安装回调只说明本次请求的结果。已装版本、启动结果和布局回执要分开核对。
+
+## 先辨认应用
+
+| 位置 | 应用 ID | 用途 |
+| --- | --- | --- |
+| 手机 RabiLink | `com.rabi.link` | 设置、布局、事件、资源和连接管理 |
+| 手机乐奇 | `com.rokid.sprite.aiapp` | 连接眼镜、管理眼镜应用、转发 CXR 请求 |
+| 眼镜 Rabi Glass | `com.rabi.link.glass` | 小组件，入口 `com.rabi.link.glass.GlassAudioClientActivity` |
+| 眼镜 Rabi 录像 | `com.rabi.link.glass.video` | 独立录像应用，另做验收 |
+
+手机在「设置 → 眼镜小组件」编辑布局。先保存未提交的改动，再切换应用或更新。确认「随手机启动」已开。已授权时，手机优先静默连接，必要时在前台唤起乐奇。眼镜负责显示和轻交互，配置留在手机。
+
+## 安装失败时怎么查
+
+1. 核实乐奇首页当前连接的眼镜。记录固件、手机和眼镜应用版本。确认乐奇服务、眼镜蓝牙和目标包的 `CUSTOMAPP` 会话分别就绪。电脑的历史配对名可能属于另一副眼镜。
+2. 打开「眼镜应用管理」。详情页可能只有大小和权限。此时从手机 ADB 读取乐奇刚返回的应用清单，见下节。按包名核对 `versionCode` 和 `versionName`。清单缺失时把版本记为未知。
+3. 按下表选下一步。每次保留同一次尝试的查询、上传、启动和布局回执。避免多次点击更新后把不同尝试的日志拼在一起。
+
+| 观察结果 | 下一步 |
+| --- | --- |
+| 未安装，或版本低于目标 | 校验随手机包分发的眼镜 APK、签名、ABI、可用空间和路径。用 RabiLink 更新。必要时通过乐奇「安装新应用」选同一 APK 做对照，保留原数据。 |
+| `onInstallAppResult=false` 或 `Sys_Apk_Install_Failed` | 刷新应用清单。记录 Wi-Fi 直连建组、传输和断开时间。有眼镜 ADB 时取 PackageInstaller 错误码。单凭回调无法判断签名冲突或传输是否完成。 |
+| 已装目标版本，手机仍要求更新 | 查 `GlassWidgetLink.onGlassAppInstallationChecked` 和手机安装记录。旧版可能启动麦克风，先确认当前眼镜的兼容版本。下方有本次修复的前提。 |
+| 启动成功，仍未连接 | 查 `onOpenAppResult(true)` 或 `onGlassAppResume(true)` 后的 `layout`、本次 `session` 和 `ready`。检查新旧回包是否串线。 |
+| 已连接，某个组件没显示 | 查已保存布局的组件键、数据来源和过期时间。检查心跳与对应事件。桌宠另查资源回执。 |
+
+### 从手机读取证据
+
+在 PowerShell 运行。用 `adb devices -l` 列出的小米或其他目标手机序列号替换占位符。以下读取不停止录音。不要公开完整日志、偏好文件、令牌或设备标识。
+
+```powershell
+adb devices -l
+$phone = '<phone-serial>'
+adb -s $phone shell dumpsys package com.rabi.link | Select-String 'versionCode=|versionName='
+adb -s $phone shell cmd appops get com.rabi.link RECORD_AUDIO
+
+# 先在乐奇打开眼镜应用管理。仅输出目标应用的版本。
+$rokidPid = (adb -s $phone shell pidof -s com.rokid.sprite.aiapp)
+if ($rokidPid) {
+    adb -s $phone logcat -d --pid=$rokidPid -t 6000 | ForEach-Object {
+        if ($_ -match '"packageName":"com\.rabi\.link\.glass"[^}]*"versionCode":(\d+)[^}]*"versionName":"([^"]+)"') {
+            "Rabi Glass $($Matches[2]) ($($Matches[1]))"
+        }
+    }
+}
+```
+
+上面的字段顺序来自乐奇 1.18.0.1127。日志可能轮转，也可能包含旧记录。切换设备时先重新打开清单，按本次时间核对。手机上的 `dumpsys package` 只能查手机本机的包。
+
+```powershell
+# 操作前取手机时间。操作后再运行日志过滤。
+$since = adb -s $phone shell 'date "+%m-%d %H:%M:%S.000"'
+# 在手机上重连一次，或执行一次已确认的更新。
+adb -s $phone logcat -d -T "$since" |
+    Select-String 'onQueryAppResult:com\.rabi\.link\.glass\s*,\s*install:\w+|uploadAndInstall|on(InstallAppResult|OpenAppResult|GlassAppResume)[:=]\w+|Sys_Apk_Install_Failed|P2P-GROUP-[A-Z]+' |
+    Where-Object { $_.Line -notmatch 'adbd\s*:' } |
+    ForEach-Object { $_.Line.Substring(0,18) + " " + $_.Matches[0].Value }
+
+# 仅限可调试的 RabiLink。只读开关、版本标记和待发送 APK 的摘要。
+adb -s $phone shell 'run-as com.rabi.link grep -o -E "widget(Installed14|Enabled).{0,22}" shared_prefs/rokid_probe.xml'
+adb -s $phone shell run-as com.rabi.link sha256sum cache/rabi-glass-debug.apk
+```
+
+缓存可能尚未生成。比较同一构建的 `assets/rabi-glass-debug.apk` 与手机缓存的 SHA-256。匹配只能证明手机备好的文件一致。用 Android SDK 的 `apksigner verify --print-certs` 和 `aapt dump badging` 分别核对证书、版本及 ABI。
+
+### 什么时候用眼镜 ADB
+
+- **查已装版本或安装 APK**。先用[乐奇工具箱](https://forum.rokid.com/post/detail/3585)。手机 CXR-L 安装与 USB 调试各有入口。
+- **查眼镜系统错误**。在乐奇「眼镜设置 → 开发者」确认「眼镜 ADB 调试」。按[官方开发环境](https://custom.rokid.com/prod/rokid_web/84feb39f8ef141b0ad0326f902ab881f/pc/cn/fa92e9303bc848e6b4a20c062f2c792b.html?documentId=945bb1daed634365a5e8801724654f0f)使用磁吸开发数据线，确认眼镜独立列为 `device`。随附充电线只充电。用眼镜序列号运行 `adb -s <glasses-serial> shell dumpsys package com.rabi.link.glass`，复现时查眼镜侧 `PackageInstaller`、`PackageManager` 和 `INSTALL_FAILED_*`。
+- **手机直连眼镜**。乐奇「眼镜设置 → 设备 → 眼镜 Wi-Fi 联网」里确认实际连接和 IP。手机可以做客户端。眼镜需要提供可用的调试服务。按[Android 无线调试](https://developer.android.com/tools/adb?hl=zh-cn#wireless)核对配对端口与连接端口。只有 Wi-Fi 开关、能 ping 通或 `adb mdns services` 为空都不足以判定服务状态。此次 5555 拒绝连接，眼镜端也没有可见的无线调试菜单。版本核对和恢复均通过手机完成。
+
+## 2026-12-15 真机复盘
+
+手机 RabiLink `0.3.137-dev (140)`，眼镜 Rabi Glass `0.3.3 (14)`，大陆版 YodaOS-Sprite `1.31.012`。从乐奇清单确认目标包已存在。15:58 的上传返回失败，具体哪次安装生效、哪一步失败仍未知。
+
+手机在查询到已安装后还会检查 `rokid_probe` 中的 `widgetInstalled14`。它是手机本地的旧版兼容保护，只在安装成功回调后写入。此次缺少标记，手机停在 `install`，没有发送启动请求。
+
+维护者先核实目标包和版本，再用可调试手机包调用现有 `GlassWidgetLink.Session.launch()`。16:37 收到启动成功及当前会话的 `ready`，随后才通过应用设置补记本机的版本标记。16:47 在编辑页关闭再开启「随手机启动」，查询已安装后直接启动，回读 `stage=ready`、`live=true`、`pending=false`，录音服务和麦克风仍在运行。
+
+**这是单机恢复。** 未重装手机或眼镜，也未实现通用自动修复。不要按包名、文件大小或安装失败回调直接写标记。换眼镜时重新验证。后续设计应将兼容确认绑定到当前设备和版本，并用真实布局回执确认可用性。
+
+[新版 CXR-L 自定义应用文档](https://custom.rokid.com/prod/rokid_web/84feb39f8ef141b0ad0326f902ab881f/pc/cn/fa92e9303bc848e6b4a20c062f2c792b.html?documentId=02d67861458e47ad8eef5536105a7173)介绍 `SessionConfig` 和 `connect(token)`。本次核对的 `client-l:1.1.2` 在已安装时可能直接启动现有应用。迁移时要单独验证旧版覆盖，保留旧麦克风保护。旧接口的布尔失败无法直接映射到新版错误 5003。
+
+## 下次改哪里
+
+以下路径相对 [Android 工程](../apps/rabi-mobile/android/)。按本次开发版列出，部分小组件源码尚未合入主线。先核对当前分支与实际构建。
+
+| 改动 | 入口 |
+| --- | --- |
+| 编辑、拖拽、搜索、预览 | `app/src/main/assets/glass-widgets.html`，原生桥 `RokidGlassesActivity.kt`。上方预览，下方四列独立滚动，两页分别搜索。 |
+| 新增组件 | `shared/src/main/java/com/rabi/link/protocol/GlassWidgets.java` 定义键、尺寸、旧布局迁移和校验。同步编辑器、事件源、`WidgetView.java` 与测试。眼镜电量用 `battery`，手机电量用 `phoneBattery`。 |
+| 启动、保活和路由 | `app/src/main/java/com/rabi/link/modules/rokid/` 下的 `RokidCompanion.kt`、`GlassWidgetLink.kt`、`RokidCxrController.java`。录音由 `RabiConversationService.java` 协调，共用一个 CXR 会话，避免新控制器切断当前连接。 |
+| 眼镜渲染 | `glass-app/src/main/java/com/rabi/link/glass/` 下的 `GlassAudioClientActivity.java` 和 `WidgetView.java`。两端共用 480 × 640 逻辑坐标。素材保留彩色，预览优先采用眼镜回执的 `mono` 或 `color`。避免遮挡中心视野。 |
+| 桌宠 | 手机 `PetAssets.kt`、`PetSession.kt`，共享 `GlassPet.java`，眼镜 `PetPlayer.java`。配置时先选电脑，再选已有虚拟形象的人格。 |
+
+桌宠通过后台任务准备资源，按哈希缓存。先发 `petOffer`，按 `petAck` 的偏移发送 `petChunk`，命中缓存后用 `petPlay`，缺失时处理 `petMiss`。每个动作最多 6 帧，每帧 48 × 48，动作包上限 32 KiB。每 200 ms 最多 1,152 字节，原始分片上限为 5,760 字节/秒。Base64、协议封装和其他消息另计。过期事件核对 `expires` 和 `ttl`，丢弃过期气泡。桌面提供待机台词，当前抽取时机独立。PNG 序列支持多帧，单文件 GIF/WebP 只取首帧。
+
+## 改完怎样验收
+
+1. 在 Android 工程运行 `.\gradlew.bat -PmobileSlim :app:testDebugUnitTest :app:assembleDebug`。导出沿用[精简包脚本](../apps/rabi-mobile/android/scripts/Export-RabiLinkMobileSlimApk.ps1)。核对最终手机 APK 内嵌的眼镜 APK，分别记录两端版本。
+2. 保存布局和录音状态。仅排查连接时保留手机进程。覆盖安装手机会重启应用，按授权先保存录音，完成后恢复并验证录音持续写入。
+3. 验证编辑器两页搜索、拖入、移动、参数、移除、保存后重进。检查两种电量各取各的数据。连接按查询、启动、同会话 `ready`、心跳和真实事件依次记录。分别测开关重连和手机冷启动。
+4. 用测试布局验证桌宠首包、缓存命中免重传、缺包补发、工作事件、过期气泡和实际流量。完成后恢复原布局。本次保留了 Agent 动态、待我回答、收到回复、眼镜电量四项。冷启动和桌宠眼镜端实测仍待完成。

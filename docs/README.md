@@ -135,6 +135,7 @@
 - [远端 Agent 接入与更新](lan-rabi-agent-bootstrap.md) — **实验集成**。在「互联设置 → 节点管理」接入其他电脑，再到「消息连接器」选择目标 Agent。
 - [移动端记录界面](rabilink-mobile-recording-ui.md) — 四页导航、三档采集、离线保存、会话回看与兼容边界。
 - [眼镜离线录像与实时预览](rabilink-offline-recording.md)：把眼镜直播保存在手机并实时查看；真机验收进行中。
+- [眼镜小组件维护与真机排障](rokid-glass-widgets.md) — 用乐奇工具箱核对已装版本，排查反复提示更新、重连和桌宠缓存。
 - [乐奇开发依据与排障](rokid-development.md) — SDK 路线、官方资料读取状态、安装证据及对应开发 Skill；当前不采用 CXR-M。
 - [YeYu Gamer Manager 本机接入](yeyu-gamer-manager-integration.md) — **实验集成**。固定连接本机 8877，只读 health/meta/snapshot/capabilities，并用独立 `rabiroute.token` 创建 plan-only Agent work item；默认关闭，真实安装联调待验收。
 - [安装目录文件恢复与离线台词提取](yeyu-install-file-recovery.md) — 维护者使用的兼容入口、脚本参数及候选数据限制；不包含安装操作。
