@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { agentHookSettingsFor, type CodexHookSettings, type GatewayDefinition, type PersonaAutomationRuleDefinition } from "@shared/gatewayConfigModel";
-import { AGENT_HOOK_EVENTS, agentHookRuleErrors, agentHookRuleEvents, type AgentHookSession } from "@shared/agentHookAutomation";
+import { AGENT_HOOK_EVENTS, agentHookRuleErrors, agentHookRuleEvents, originalChatChannel, type AgentHookSession } from "@shared/agentHookAutomation";
 import { normalizePlanFollowup, type PlanFollowupSettings as FollowupSettings } from "@shared/planFollowup";
 import type { AgentAdapterType } from "@shared/agentAdapterCapabilities";
 import { editPersonaAgentRule, personaAgentHookDraft, personaHookAgentOptions, type PersonaAgentRule as Rule } from "@shared/personaAgentHooks";
@@ -12,7 +12,9 @@ import RrStatusBadge from "../../../../../ribiwebgui/src/components/ui/RrStatusB
 import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
 import { personaMessagesLocation } from "../persona/personaMessageRoutes";
 import { createAgentCompletionRule, createTtsCompletionRule } from "../persona/agentCompletionRules";
-import { completionTargetChoices, completionTargetLabel } from "../persona/agentCompletionTargets";
+import { completionTargetChoices, completionTargetPresentation } from "../persona/agentCompletionTargets";
+import MessageEndpointIcon from "../../../../../ribiwebgui/src/messageEndpoints/MessageEndpointIcon.vue";
+import QqAvatar from "./QqAvatar.vue";
 import type { AutomationQqDirectory } from "../persona/automationRuleConversation";
 import AutomationEndpointNav from "./AutomationEndpointNav.vue";
 import PlanFollowupSettings from "./PlanFollowupSettings.vue";
@@ -132,19 +134,6 @@ function ruleLabel(rule: Rule) {
   if (rule.kind === "followup") return "自动追问";
   return rule.value.destination.channel === "speech" ? "TTS 播报" : "事件投递";
 }
-function ruleTitle(rule: Rule) {
-  if (rule.value.name?.trim()) return rule.value.name.trim();
-  if (rule.kind === "followup") return rule.value.prompt.trim().split(/\r?\n/, 1)[0] || ruleLabel(rule);
-  return rule.value.destination.gatewayId
-    ? completionTargetLabel(rule.value.destination, props.gateways, props.qqDirectories)
-    : ruleLabel(rule);
-}
-function ruleSummary(rule: Rule) {
-  if (rule.kind === "followup") return "计划任务结束";
-  const events = agentHookRuleEvents(rule.value).map(value => t(AGENT_HOOK_EVENTS.find(event => event.value === value)?.title ?? value));
-  const destination = rule.value.destination.gatewayId ? completionTargetLabel(rule.value.destination, props.gateways, props.qqDirectories) : "";
-  return [...events, destination].filter(Boolean).join(" · ");
-}
 function ruleErrors(rule: Rule, agentType?: AgentAdapterType): string[] {
   if (rule.kind === "delivery") return agentHookRuleErrors(rule.value, agentType);
   return rule.value.statusKeys.length && rule.value.prompt.trim() ? [] : ["选择状态并填写内容后，这条规则才会生效。"];
@@ -156,7 +145,17 @@ const saveDisabled = computed(() => !editorAgent.value?.configured
   || ((moving.value || (creating.value && draft.value?.kind === "delivery")) && draftErrors.value.length > 0));
 const cards = computed(() => rules.value.map(rule => {
   const errors = ruleErrors(rule, selectedAgent.value?.value);
-  return { rule, errors, enabled: rule.value.enabled && !errors.length && (rule.kind !== "followup" || followup.value.enabled) };
+  const enabled = rule.value.enabled && !errors.length && (rule.kind !== "followup" || followup.value.enabled);
+  const name = rule.value.name?.trim();
+  if (rule.kind === "followup") {
+    const title = name || rule.value.prompt.trim().split(/\r?\n/, 1)[0] || ruleLabel(rule);
+    return { rule, errors, enabled, title, summary: t("计划任务结束"), target: undefined };
+  }
+  const target = completionTargetPresentation(rule.value.destination, props.gateways, props.qqDirectories);
+  const title = name || (target.contact ? target.routeLabel : target.label) || ruleLabel(rule);
+  const events = agentHookRuleEvents(rule.value).map(value => t(AGENT_HOOK_EVENTS.find(event => event.value === value)?.title ?? value));
+  const summary = [...events, name && !target.contact ? target.label : ""].filter(Boolean).join(" · ");
+  return { rule, errors, enabled, title, summary, target };
 }));
 
 const ruleTypes = [
@@ -278,17 +277,24 @@ function saveRule(remove = false) {
       </div>
       <RrEmptyState v-if="!cards.length" compact icon="mdi-robot-outline" title="还没有 Agent 规则" />
       <TransitionGroup v-else name="rr-list" tag="div" class="automation-card-grid agent-rule-grid">
-        <button v-for="{ rule, errors, enabled } in cards" :key="`${rule.kind}:${rule.value.id}`" type="button"
+        <button v-for="{ rule, errors, enabled, title, summary, target } in cards" :key="`${rule.kind}:${rule.value.id}`" type="button"
           class="automation-card" :class="{ disabled: !enabled, warning: errors.length > 0 }"
-          :title="errors[0] || ruleTitle(rule)" @click="openEditor(rule)">
+          :title="errors[0] || [rule.value.name, target?.label].filter(Boolean).join(' · ') || title" @click="openEditor(rule)">
           <span class="automation-card-topline">
-            <strong :data-no-i18n="rule.value.name ? '' : undefined">{{ ruleTitle(rule) }}</strong>
+            <strong :data-no-i18n="rule.value.name ? '' : undefined">{{ title }}</strong>
             <RrStatusBadge size="small" :label="ruleLabel(rule)" :tone="rule.kind === 'followup' ? 'info' : 'neutral'" :dot="false" />
           </span>
           <span class="automation-card-bottomline">
             <span class="automation-card-source">
-              <v-icon size="15" icon="mdi-lightning-bolt-outline" />
-              <span class="text-truncate">{{ t(ruleSummary(rule)) }}</span>
+              <QqAvatar v-if="target?.contact" :kind="target.contact.kind" :id="target.contact.target"
+                :name="target.contact.name" :size="28" />
+              <v-icon v-else-if="!target" icon="mdi-comment-question-outline" size="20" />
+              <v-icon v-else-if="target.channel === originalChatChannel" icon="mdi-reply" size="20" />
+              <MessageEndpointIcon v-else :endpoint="target.channel" fallback="mdi-send-outline" :size="24" />
+              <span class="agent-rule-details">
+                <strong v-if="target?.contact" class="text-truncate" data-no-i18n>{{ target.contact.name }}</strong>
+                <span class="text-truncate">{{ summary }}</span>
+              </span>
             </span>
             <v-icon v-if="errors.length" size="14" color="warning" class="automation-card-warning-icon"
               :title="errors[0]" icon="mdi-alert-circle-outline" />
@@ -394,6 +400,8 @@ function saveRule(remove = false) {
 
 <style scoped>
 .agent-rule-grid { grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); }
+.automation-card-source { gap: 8px; }
+.agent-rule-details { display: grid; gap: 2px; min-width: 0; }
 .agent-setting-row { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 12px 0; border-top: 1px solid var(--rr-border-faint); }
 .agent-setting-row p { margin: 4px 0; font-weight: 400; }
 .agent-event-details { font-size: .75rem; color: var(--rr-muted); }

@@ -9,6 +9,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.240 - 2026-12-15
 
+- Agent rule cards show the destination QQ group or friend’s avatar, name and trigger events. Other destinations use channel icons, with distinct icons for replies to the original chat and automatic follow-ups (`io.rabiroute.manager.persona` 0.1.181).
 - Added a [glasses widget troubleshooting guide](docs/rokid-glass-widgets_en.md) covering version checks in Rokid, repeated update prompts and layout acknowledgements.
 - Agent rules in role settings show each Agent’s logo in the list, heading and rule editor (`io.rabiroute.manager.persona` 0.1.180).
 - Agent questions and Agent activity share a frosted finish on individual cards with clear gaps. Reply to local Codex async questions or configured OpenCode and Kilo Code servers, snooze or dismiss. The Agent capability table shows supported modes.

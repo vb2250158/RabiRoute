@@ -11,6 +11,11 @@ export function completionTargetKey(destination: AgentHookDestination): string {
 
 export function completionTargetLabel(destination: AgentHookDestination, routes: readonly GatewayDefinition[],
   directories: readonly AutomationQqDirectory[]): string {
+  return completionTargetPresentation(destination, routes, directories).label;
+}
+
+export function completionTargetPresentation(destination: AgentHookDestination, routes: readonly GatewayDefinition[],
+  directories: readonly AutomationQqDirectory[]) {
   const { gatewayId, channel, params } = destination;
   const platform = AGENT_HOOK_DESTINATIONS.find(item => item.value === channel)?.title ?? channel;
   const route = routes.find(route => route.id === gatewayId);
@@ -20,7 +25,8 @@ export function completionTargetLabel(destination: AgentHookDestination, routes:
     : params.targetId || params[completionConversationFields[channel]?.field ?? "sessionId"];
   const account = channel === "napcat" && route?.napcatInstances?.length && route.napcatInstances.length > 1
     ? route.napcatInstances.find(instance => instance.id === params.instanceId)?.name || params.instanceId : "";
-  return [target, platform, account, route?.name || route?.configName || gatewayId].filter(Boolean).join(" · ");
+  const routeLabel = [platform, account, route?.name || route?.configName || gatewayId].filter(Boolean).join(" · ");
+  return { channel, contact, routeLabel, label: [target, routeLabel].filter(Boolean).join(" · ") };
 }
 
 export function completionTargetChoices(gateway: GatewayDefinition, gateways: readonly GatewayDefinition[],

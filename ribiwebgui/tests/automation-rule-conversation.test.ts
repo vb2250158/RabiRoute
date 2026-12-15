@@ -7,7 +7,7 @@ import { parse } from "@vue/compiler-sfc";
 import { computed, ref } from "vue";
 import type { PersonaAutomationRuleDefinition } from "../src/types";
 import type { GatewayDefinition } from "../../src/shared/gatewayConfigModel";
-import { completionTargetChoices } from "../../src/plugins/io.rabiroute.manager.persona/web/persona/agentCompletionTargets";
+import { completionTargetChoices, completionTargetPresentation } from "../../src/plugins/io.rabiroute.manager.persona/web/persona/agentCompletionTargets";
 
 const route = { routeId: "route-a", instanceId: "napcat-a", name: "A" };
 function rule(kinds: string[], fields: Record<string, unknown> = {}): PersonaAutomationRuleDefinition {
@@ -27,6 +27,21 @@ test("only one explicit QQ conversation is eligible for an avatar", () => {
     rule(["wecom_message"], { targetGroupId: "20001" }), rule(["private"], { allowedSpeakerNames: ["30001"] }),
     rule(["private"], { regex: "30001" }), rule(["private"], { targetUserId: "Friend A" }),
     rule(["private"], { targetUserId: "30001", targetGroupId: "20001" })]) assert.equal(automationQqTarget(value), undefined);
+});
+
+test("Agent cards resolve a group or friend only for the exact delivery channel, route, account and target", () => {
+  const group = { channel: "napcat", gatewayId: route.routeId, params: { instanceId: route.instanceId, target: "group", targetId: "20001" } };
+  const present = (destination: typeof group) => completionTargetPresentation(destination, [], [directory()]);
+  assert.deepEqual(present(group).contact, directory().entries[0]);
+  assert.deepEqual(present({ ...group, params: { ...group.params, target: "private", targetId: "30001" } }).contact, directory().entries[1]);
+  assert.equal(present(group).label, "Group A (20001) · NapCat（QQ） · route-a");
+  for (const other of [{ ...group, channel: "qqbot" }, { ...group, gatewayId: "other" },
+    { ...group, params: { ...group.params, instanceId: "other" } }, { ...group, params: { ...group.params, target: "private" } },
+    { ...group, params: { ...group.params, targetId: "29999" } }]) {
+    assert.equal(present(other).contact, undefined);
+    assert.equal(present(other).channel, other.channel);
+  }
+  assert.equal(completionTargetPresentation(group, [], []).contact, undefined);
 });
 
 test("Agent delivery selects bound conversations on the owning role and enabled account", () => {
