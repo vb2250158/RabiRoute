@@ -14,6 +14,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.239 - 2026-12-15
 
+- RabiLink Android 0.3.138-dev adds setup actions beside transcription errors in Voice assistant. Retry loading the PC list, open connection settings, or switch recognition models directly from a model error.
+
 - Mail now offers account and provider sign-in. QQ, Gmail and other common providers get automatic server settings. Google and Microsoft sign-in require registered apps. SMTP on port 587 requires STARTTLS. (Email 0.1.2, Persona 0.1.176)
 - Computer control now groups prompts, actions and recording references by Agent session. Each batch returns a frame by default. Each Agent exits after 60 idle seconds. Dismissing one Agent pauses its automatic entry for 30 seconds.
 

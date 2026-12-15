@@ -7,7 +7,7 @@ const assets = new URL('../app/src/main/assets/mobile-assistant/', import.meta.u
 const entry = await readFile(new URL('entry.js', assets), 'utf8');
 const markup = await readFile(new URL('index.html', assets), 'utf8');
 // Execute the actual WebView entry point with the Android bridge and browser audio replaced.
-const app = new vm.Script(entry.replace(/^import\s.*;\r?\n/gm, '') + '\nglobalThis.testVoice = { tts, appendSpeechText };');
+const app = new vm.Script(entry.replace(/^import\s.*;\r?\n/gm, '') + '\nglobalThis.testVoice = { tts, appendSpeechText, refreshBackground };');
 
 async function open(state, selectedModels = {}, initiallyEnabled = true, bridge = {}) {
   const requests = [];
@@ -16,7 +16,7 @@ async function open(state, selectedModels = {}, initiallyEnabled = true, bridge 
   const handlers = new Map();
   const nodes = Object.fromEntries(Array.from(markup.matchAll(/\bid="([^"]+)"/g), ([, id]) => [id, {
     id, value: '', textContent: '', hidden: false, dataset: {}, appendChild: node => node,
-    setAttribute() {},
+    setAttribute() {}, focus() {}, scrollIntoView() {},
     closest: () => null,
     append() {},
     replaceChildren() {},
@@ -61,6 +61,8 @@ async function open(state, selectedModels = {}, initiallyEnabled = true, bridge 
     createLocalAsrAvailabilityRefresh: () => ({ stop() {}, sync() {} }),
     matchWakeWord() {},
     RabiMobile: {
+      openAsrSettings: bridge.openAsrSettings,
+      selectModel: bridge.selectModel,
       voiceEnabled: () => initiallyEnabled,
       microphoneAvailable: () => true,
       setVoiceEnabled() {},
@@ -91,6 +93,41 @@ async function open(state, selectedModels = {}, initiallyEnabled = true, bridge 
     callActive: active => window.mobileTranscriptionChanged(true, '', '', !active),
     wake: () => capture.onWake('测试角色', []), get player() { return player; } };
 }
+
+test('transcription status opens setup without expanding history and clears on recovery', async () => {
+  let opened = 0;
+  const bridge = { phase:'directory', openAsrSettings: () => opened++ };
+  const { nodes, click, refreshBackground, setEnabled } = await open(custom, {}, true, bridge);
+  assert.equal(nodes.backgroundAction.hidden, false);
+  assert.equal(nodes.backgroundAction.textContent, '转写设置');
+  assert.match(nodes.backgroundIssue.textContent, /配对电脑/);
+  for (bridge.phase of ['directory', 'offline', 'unconfigured', 'handshake', 'service']) {
+    refreshBackground();
+    click('backgroundAction');
+    assert.equal(nodes.backgroundDock.open, false);
+  }
+  assert.equal(opened, 5);
+  bridge.phase = 'ready';
+  refreshBackground();
+  assert.equal(nodes.backgroundAction.hidden, true);
+  assert.equal(nodes.backgroundIssue.hidden, true);
+  setEnabled(false);
+  assert.equal(nodes.backgroundPanel.hidden, true);
+});
+
+test('model errors and a pinned offline PC lead directly to recognition, even after selecting TTS', async () => {
+  for (const phase of ['offline', 'missing', 'denied', 'modelError', 'unavailable']) {
+    const { nodes, click } = await open(custom, {asr:{machine:'pc', model:'a'}}, true, {
+      phase, selectModel: () => assert.fail('navigation must not change settings')
+    });
+    nodes.modelKind.value = 'tts';
+    assert.equal(nodes.backgroundAction.textContent, '更换模型');
+    click('backgroundAction');
+    assert.equal(nodes.liveModels.open, true);
+    assert.equal(nodes.modelSettings.open, true);
+    assert.equal(nodes.modelKind.value, 'asr');
+  }
+});
 
 const base = {
   sessionId: 'current-session', capabilities: { mobileVoiceSubmit: true }, settings: { voiceEnabled: true },
@@ -240,7 +277,7 @@ test('a returning assistant paints the resident state before reading the network
     cached: {state:custom}, phase:'service',
     onRead: nodes => { initial = [nodes.status.hidden, nodes.source.textContent, nodes.background.textContent]; },
   });
-  assert.deepEqual(initial, [true, '测试角色', 'ASR 服务异常，自动重试中']);
+  assert.deepEqual(initial, [true, '测试角色', '转写服务异常']);
   assert.equal(fixture.requests[0].body.force, false);
 });
 
@@ -249,7 +286,7 @@ test('first load distinguishes missing setup from an unavailable service and rec
   const bridge = {phase:'unconfigured', failure:'MOBILE_COMPUTER_UNAVAILABLE',
     timer: (fn, delay) => { if (delay === 2000) reconnect = fn; }};
   const fixture = await open(custom, {}, true, bridge);
-  assert.equal(fixture.nodes.background.textContent, '未配置 ASR');
+  assert.equal(fixture.nodes.background.textContent, '还没设置转写电脑');
   assert.match(fixture.nodes.status.textContent, /离线/);
   bridge.failure = null;
   reconnect();

@@ -362,6 +362,7 @@ function renderControls() {
     ? '正在检查电脑的本机语音识别…' : aliases.length === 0 ? '请在电脑上的人格设置中添加唤醒词。' : wakeAvailable(profile)
     ? `唤醒词：${aliases.join('、')}`
     : '关键词识别暂不可用，可以手动开始实时语音。';
+  ui.backgroundPanel.hidden = !enabled;
   ui.backgroundDock.hidden = !enabled;
   if (!enabled) ui.backgroundDock.open = false;
   ui.waveform.hidden = !running || streaming(profile) && !fallback;
@@ -376,27 +377,34 @@ const backgroundLabels = {
   active: ['转写中'],
   processing: ['正在识别录音'],
   paused: ['等待收音'],
-  unconfigured: ['未配置 ASR', '请在设置中选择提供语音识别的电脑。'],
-  offline: ['ASR 电脑离线', '录音已保留，电脑上线后自动继续。'],
-  network: ['网络已断开', '联网后自动继续转写。'],
-  handshake: ['ASR 安全连接失败，自动重试中', '录音已保留，请检查网络或中转服务。'],
-  directory: ['无法获取 ASR 电脑', '正在重新获取可用电脑，录音已保留。'],
-  reconnecting: ['ASR 连接中断，自动重试中', '重新连接后会继续处理已保存的录音。'],
-  service: ['ASR 服务异常，自动重试中', '电脑未能完成转写，录音已保留。'],
-  missing: ['所选 ASR 模型不存在', '请在原电脑恢复模型，或在设置中重新选择。'],
-  unavailable: ['ASR 模型不可用', '请检查电脑上的语音模型是否已安装并启用。'],
-  modelError: ['ASR 请求被拒绝', '请检查所选模型及电脑上的识别设置。'],
-  denied: ['ASR 未获授权', '请检查电脑是否允许共享该识别模型。'],
+  unconfigured: ['还没设置转写电脑', '选择一台提供语音识别的电脑，保存后自动转写。', '去设置'],
+  offline: ['转写电脑离线', '电脑上线后会自动继续，也可以改用其他电脑。', '换电脑'],
+  network: ['网络已断开', '录音已保留，联网后自动继续转写。'],
+  handshake: ['转写连接失败', '请检查网络和连接设置，手机会自动重试。', '转写设置'],
+  directory: ['无法读取转写电脑列表', '录音已保留。确认配对电脑在线后，请重新读取列表。', '转写设置'],
+  reconnecting: ['正在重连转写电脑', '连接恢复后会继续处理已保存的录音。', '查看电脑'],
+  service: ['转写服务异常', '录音已保留。请检查电脑上的语音识别服务。', '查看电脑'],
+  missing: ['找不到识别模型', '请在原电脑上恢复模型，或选择其他模型。', '更换模型', 'model'],
+  unavailable: ['识别模型不可用', '请在电脑上启用识别模型，或选择其他模型。', '更换模型', 'model'],
+  modelError: ['识别请求被拒绝', '请检查电脑上的语音识别设置，或选择其他模型。', '更换模型', 'model'],
+  denied: ['识别模型未授权', '请在电脑上允许共享该模型，或选择其他模型。', '更换模型', 'model'],
 };
 function refreshBackground() {
   if (!visible || !enabled) return;
   const phase = native.backgroundTranscriptionPhase?.() ?? 'starting';
-  const [status, detail] = backgroundLabels[phase] ?? backgroundLabels.reconnecting;
+  const [status, detail, action, target] = backgroundLabels[phase] ?? backgroundLabels.reconnecting;
+  const pinned = phase === 'offline' && selectedModel('asr');
+  const useModel = (pinned || target === 'model') && typeof native.selectModel === 'function';
   if (ui.background.textContent !== status) ui.background.textContent = status;
   ui.backgroundDock.dataset.phase = phase;
   const issue = phase === 'paused' ? transcriptionStatus : detail || '';
   ui.backgroundIssue.hidden = !issue;
   if (ui.backgroundIssue.textContent !== issue) ui.backgroundIssue.textContent = issue;
+  const button = ui.backgroundAction;
+  button.hidden = !action || (!useModel && typeof native.openAsrSettings !== 'function');
+  button.dataset.target = useModel ? 'model' : 'computer';
+  const title = useModel ? '更换模型' : action || '';
+  if (button.textContent !== title) button.textContent = title;
   if (ui.backgroundDock.open) native.readBackgroundTranscripts?.();
 }
 
@@ -1042,7 +1050,24 @@ function ensureWake() {
   startCapture();
 }
 
-ui.asrSettings.addEventListener('click', () => native.openAsrSettings?.());
+window.mobileOpenAsrModel = () => {
+  ui.backgroundDock.open = false;
+  ui.liveModels.open = true;
+  ui.modelKind.value = 'asr';
+  if (ui.modelSettings.open) void listModelMachines();
+  else ui.modelSettings.open = true;
+  ui.modelKind.focus();
+  ui.modelSettings.scrollIntoView({ block:'start' });
+};
+function openAsrSettings() {
+  ui.backgroundDock.open = false;
+  native.openAsrSettings?.();
+}
+ui.backgroundAction.addEventListener('click', () => {
+  if (ui.backgroundAction.dataset.target === 'model') window.mobileOpenAsrModel();
+  else openAsrSettings();
+});
+ui.asrSettings.addEventListener('click', openAsrSettings);
 ui.recordings.addEventListener('click', () => native.openRecordingHistory?.());
 ui.modelSettings.hidden = typeof native.selectModel !== 'function';
 
@@ -1060,6 +1085,7 @@ async function listMachineModels() {
   const machine = ui.modelMachine.value;
   ui.applyModel.disabled = true;
   ui.modelChoice.disabled = true;
+  ui.modelRetry.hidden = true;
   ui.modelStatus.textContent = '正在读取模型';
   try {
     const result = machine ? await request('models', {machine}) : {models:[]};
@@ -1067,12 +1093,15 @@ async function listMachineModels() {
     const models = result.models.filter(row => row.capability === ui.modelKind.value && row.enabled !== false);
     setModelOptions(ui.modelChoice, [{id:'', name:machine ? '请选择模型' : '跟随配对电脑设置'},
       ...models.map(row => ({id:row.id, name:row.name || row.id, disabled:!row.available}))]);
-    if (selected?.machine === machine && models.some(row => row.id === selected.model)) ui.modelChoice.value = selected.model;
+    if (selected?.machine === machine && models.some(row => row.id === selected.model && row.available)) ui.modelChoice.value = selected.model;
     ui.modelStatus.textContent = machine && models.length === 0 ? '这台机器还没有提供此类模型' : '';
     ui.modelChoice.disabled = false;
     ui.applyModel.disabled = Boolean(machine && !ui.modelChoice.value);
   } catch(error) {
-    if (id === modelLists) ui.modelStatus.textContent = label[error.message] || '无法读取该机器的模型';
+    if (id !== modelLists) return;
+    ui.modelStatus.textContent = label[error.message] || '无法读取这台电脑的模型，请确认电脑在线。';
+    ui.modelRetry.dataset.list = 'models';
+    ui.modelRetry.hidden = false;
   }
 }
 async function listModelMachines() {
@@ -1080,13 +1109,14 @@ async function listModelMachines() {
   ui.applyModel.disabled = true;
   ui.modelMachine.disabled = true;
   ui.modelChoice.disabled = true;
-  ui.modelStatus.textContent = '正在读取已授权机器';
+  ui.modelRetry.hidden = true;
+  ui.modelStatus.textContent = '正在读取已授权电脑';
   let settled = false;
   const showMachines = (workers, cached) => {
     setModelOptions(ui.modelMachine, [{id:'',name:'跟随配对电脑设置'},
-      ...workers.map(worker => ({id:worker.id,name:worker.name || worker.id,disabled:cached || !worker.online}))]);
+      ...workers.map(worker => ({id:worker.id,name:(worker.name || worker.id) + (!cached && !worker.online ? '（离线）' : ''),disabled:cached || !worker.online}))]);
     const machine = selectedModel(ui.modelKind.value)?.machine;
-    if (workers.some(worker => worker.id === machine)) ui.modelMachine.value = machine;
+    if (workers.some(worker => worker.id === machine && (cached || worker.online))) ui.modelMachine.value = machine;
   };
   void request('model-machines-cached').then(workers => {
     if (settled || id !== modelLists || !workers.length) return;
@@ -1104,10 +1134,16 @@ async function listModelMachines() {
     settled = true;
     if (id === modelLists) {
       if (['MOBILE_COMPUTER_CHANGED', 'MOBILE_COMPUTER_AUTHORIZATION_CHANGED'].includes(error.message)) showMachines([], true);
-      ui.modelStatus.textContent = label[error.message] || '无法读取机器';
+      ui.modelStatus.textContent = label[error.message] || '无法读取电脑列表，请检查网络和电脑连接。';
+      ui.modelRetry.dataset.list = 'machines';
+      ui.modelRetry.hidden = false;
     }
   }
 }
+ui.modelRetry.addEventListener('click', () => {
+  if (ui.modelRetry.dataset.list === 'models') void listMachineModels();
+  else void listModelMachines();
+});
 ui.modelSettings.addEventListener('toggle', () => { if (ui.modelSettings.open) void listModelMachines(); });
 ui.modelKind.addEventListener('change', listModelMachines);
 ui.modelMachine.addEventListener('change', listMachineModels);

@@ -517,7 +517,12 @@ class MobileAssistantActivity : Activity() {
         @JavascriptInterface fun openRecordingHistory() = runOnUiThread {
             startActivity(Intent(this@MobileAssistantActivity, RabiRecordingHubActivity::class.java))
         }
-        @JavascriptInterface fun openAsrSettings() = runOnUiThread { AsrSettingsDialog.show(this@MobileAssistantActivity) }
+        @JavascriptInterface fun openAsrSettings() = runOnUiThread {
+            if (closed || !inForeground) return@runOnUiThread
+            AsrSettingsDialog.show(this@MobileAssistantActivity, voiceModel("asr") != null) {
+                if (!closed && inForeground) browser.evaluateJavascript("window.mobileOpenAsrModel?.()", null)
+            }
+        }
 
         @JavascriptInterface fun selectedModel(kind: String): String =
             if (kind in listOf("asr", "tts")) voiceModel(kind)?.toString().orEmpty() else ""

@@ -26,9 +26,11 @@ import java.util.concurrent.atomic.AtomicInteger
 /** Verifies the real Android Activity/WebView/permission and SDK loop with generated test audio and a fake RabiLink endpoint. */
 class MobileAssistantInstrumentation : Instrumentation() {
     private var canvasOnly = false
+    private var asrSetupOnly = false
     override fun onCreate(arguments: Bundle) {
         super.onCreate(arguments)
         canvasOnly = arguments.getString("canvasOnly") == "true"
+        asrSetupOnly = arguments.getString("asrSetupOnly") == "true"
         start()
     }
 
@@ -78,6 +80,30 @@ class MobileAssistantInstrumentation : Instrumentation() {
             await("unpaired connection hint") { eval(view, "document.getElementById('issue')?.textContent").contains("选择一台") }
             report.putString("entry", "passed")
             report.putString("unpaired", "passed")
+
+            if (asrSetupOnly) {
+                fun control(label: String) = uiAutomation.rootInActiveWindow
+                    ?.findAccessibilityNodeInfosByText(label)?.firstOrNull { it.text?.toString() == label }
+                eval(view, "document.getElementById('asrSettings').click()")
+                fun assertFailure() {
+                    await("ASR recovery actions") {
+                        control("重新读取")?.isEnabled == true && control("连接设置")?.isEnabled == true &&
+                            control("保存")?.isEnabled == false
+                    }
+                }
+                assertFailure()
+                check(control("重新读取")?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true)
+                waitForIdleSync()
+                assertFailure()
+                val settings = addMonitor(MainActivity::class.java.name, null, false)
+                check(control("连接设置")?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true)
+                val opened = waitForMonitorWithTimeout(settings, 8000) ?: error("Connection settings did not open")
+                check(opened.intent.getBooleanExtra("open_settings", false))
+                removeMonitor(settings)
+                runOnMainSync { opened.finish() }
+                report.putString("asrSetup", "passed")
+                return
+            }
 
             if (canvasOnly) {
                 uiAutomation.grantRuntimePermission(targetContext.packageName, android.Manifest.permission.RECORD_AUDIO)

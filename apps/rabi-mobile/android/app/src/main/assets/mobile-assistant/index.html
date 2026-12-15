@@ -17,15 +17,16 @@
 <section class="control">
   <details id="liveModels">
     <summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-6 2v4"/></svg>设置</summary>
-    <div class="actions"><button id="asrSettings">后台转写设置</button><button id="recordings">转写记录</button><button id="clearContext" hidden>清除上下文</button></div>
+    <div class="actions"><button id="asrSettings">转写电脑</button><button id="recordings">转写记录</button><button id="clearContext" hidden>清除上下文</button></div>
     <p id="aliases" hidden></p>
     <details id="modelSettings">
-      <summary>实时语音模型</summary>
+      <summary>语音识别与播报模型</summary>
       <label class="voice-mode">功能<select id="modelKind"><option value="asr">语音识别（含后台转写）</option><option value="tts">实时播报</option></select></label>
-      <label class="voice-mode">机器<select id="modelMachine"></select></label>
+      <label class="voice-mode">电脑<select id="modelMachine"></select></label>
       <label class="voice-mode">模型<select id="modelChoice"></select></label>
       <button id="applyModel" disabled>使用所选模型</button>
       <p id="modelStatus" role="status"></p>
+      <button id="modelRetry" hidden>重新读取</button>
     </details>
   </details>
   <p id="issue" role="alert" hidden></p>
@@ -37,19 +38,22 @@
   <ol id="history"></ol>
 </main>
 <footer>
-  <details id="backgroundDock" hidden>
-    <summary>
-      <svg viewBox="0 0 24 24" class="writing-icon" aria-hidden="true"><path d="M4 5h9a2 2 0 0 1 2 2v13H6a2 2 0 0 1-2-2zm3 1v13m2-9h3m-3 4h3"/><path class="writing-pen" d="m16 13 4-5 2 2-4 5-3 1z"/></svg>
-      <span id="background" role="status"></span>
-      <svg viewBox="0 0 16 16" class="transcript-arrow" aria-hidden="true"><path d="m4 10 4-4 4 4"/></svg>
-    </summary>
-    <section class="background-sheet" aria-label="最近后台转写">
-      <h2>最近转写</h2>
-      <p id="backgroundEmpty">暂无完成的转写</p>
-      <ol id="backgroundRows"></ol>
-      <p id="backgroundIssue" hidden></p>
-    </section>
-  </details>
+  <div id="backgroundPanel" hidden>
+    <details id="backgroundDock" hidden>
+      <summary>
+        <svg viewBox="0 0 24 24" class="writing-icon" aria-hidden="true"><path d="M4 5h9a2 2 0 0 1 2 2v13H6a2 2 0 0 1-2-2zm3 1v13m2-9h3m-3 4h3"/><path class="writing-pen" d="m16 13 4-5 2 2-4 5-3 1z"/></svg>
+        <span id="background" role="status"></span>
+        <svg viewBox="0 0 16 16" class="transcript-arrow" aria-hidden="true"><path d="m4 10 4-4 4 4"/></svg>
+      </summary>
+      <section class="background-sheet" aria-label="最近后台转写">
+        <h2>最近转写</h2>
+        <p id="backgroundEmpty">暂无完成的转写</p>
+        <ol id="backgroundRows"></ol>
+      </section>
+    </details>
+    <button id="backgroundAction" aria-describedby="backgroundIssue" hidden></button>
+    <p id="backgroundIssue" hidden></p>
+  </div>
   <p id="status" role="status" hidden></p>
   <p id="transcript" aria-live="polite" hidden></p>
   <p id="tool" role="status" hidden></p>
