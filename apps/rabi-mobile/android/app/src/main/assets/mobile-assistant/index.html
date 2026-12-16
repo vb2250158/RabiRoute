@@ -11,9 +11,9 @@
 <body>
 <header>
   <button id="back" class="icon-button" aria-label="返回"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button>
-  <div class="heading"><div class="title-line"><h1>语音助手</h1><label class="switch"><input type="checkbox" id="enabled" role="switch" aria-label="语音助手"><span aria-hidden="true"></span></label></div>
-    <p id="voiceState" role="status">正在读取语音状态</p><p id="source" hidden></p></div>
-  <button id="agentMenu" class="icon-button" aria-label="本机会话与设置" hidden><svg class="" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h12m-12 6h12M8 18h12M4 6h.1M4 12h.1M4 18h.1"/></svg></button>
+  <div class="heading"><div class="title-line"><h1>语音助手</h1><label class="switch"><input type="checkbox" id="enabled" role="switch" aria-label="语音助手" aria-describedby="voiceState"><span aria-hidden="true"></span></label></div>
+    <p id="voiceState" role="status" aria-live="polite">正在读取语音状态</p><p id="source" hidden></p></div>
+  <button id="agentMenu" class="icon-button" aria-label="本机会话与设置" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h12m-12 6h12M8 18h12M4 6h.1M4 12h.1M4 18h.1"/></svg></button>
   <button id="historyButton" class="icon-button" title="转写记录" aria-label="转写记录"><svg viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 4v7h7M12 7v6l3 2"/></svg></button>
   <button id="settingsButton" class="icon-button" aria-label="设置" aria-controls="liveModels" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></svg></button>
 </header>
@@ -30,7 +30,7 @@
     <div class="settings-heading"><h2>语音设置</h2><button id="settingsDone">完成</button></div>
     <button id="currentModeSettings" class="mode-section" hidden><svg class="mode-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h4m4 0h8M4 17h8m4 0h4M10 4v6m4 4v6"/></svg><span id="currentModeLabel">投递模式设置</span><svg class="rr-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
     <h3 class="settings-caption">全局设置</h3>
-    <p class="voice-explainer">常驻转写由顶部开关控制，所有角色共用。关闭后，已保存的记录仍可查看。</p>
+    <p class="voice-explainer">顶部开关控制所有设备的常驻转写。关掉后，已保存的记录仍可查看。</p>
     <button id="contextSetting" aria-haspopup="dialog"><span id="contextSettingText">唤醒前文</span><svg class="rr-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
     <div class="actions">
       <button id="orderSettings"><svg viewBox="0 0 24 24"><path d="M4 6h11M4 12h8M4 18h5M18 10v11m-4-4 4 4 4-4"/></svg>转写顺序</button>
@@ -80,24 +80,29 @@
       </section>
     </details>
     <button id="contextButton" aria-haspopup="dialog"><span id="contextSummary">唤醒前文</span><strong id="contextAmount">6 条</strong><svg class="rr-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
-    <button id="backgroundAction" aria-describedby="backgroundIssue" hidden></button>
-    <p id="backgroundIssue" hidden></p>
+    <div class="background-notice">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.1"/></svg>
+      <p id="backgroundIssue" hidden></p>
+      <button id="backgroundAction" aria-describedby="backgroundIssue" hidden></button>
+    </div>
   </div>
 <div class="lobby">
 <section id="voiceLobby" aria-label="发起语音">
-  <div class="voice-stage">
-    <div class="orbit" aria-hidden="true">
-      <span class="spark"></span><span class="spark"></span>
-      <svg id="ribbons" viewBox="0 0 120 120"><path d="M32 55v10m11-25v40m11-51v62m12-44v26m12-34v42m11-27v12"/></svg>
+  <div class="voice-focus">
+    <div class="voice-stage">
+      <div class="orbit" aria-hidden="true">
+        <span class="spark"></span><span class="spark"></span>
+        <svg id="ribbons" viewBox="0 0 120 120"><path d="M32 55v10m11-25v40m11-51v62m12-44v26m12-34v42m11-27v12"/></svg>
+      </div>
     </div>
-  </div>
-  <div class="wake-caption">
-    <h2 id="wakeTitle">语音助手</h2>
-    <p id="wakeHint"></p>
+    <div class="wake-caption">
+      <h2 id="wakeTitle">语音助手</h2>
+      <p id="wakeHint"></p>
+    </div>
   </div>
   <div id="lobbyActions">
     <button id="speaker" class="icon-button" aria-label="播报静音" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 9a4 4 0 0 1 0 6m2-9a8 8 0 0 1 0 12"/></svg></button>
-    <button id="start" aria-label="开始语音" disabled>
+    <button id="start" aria-label="开始语音" aria-describedby="wakeTitle wakeHint" disabled>
       <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="11" y="3" rx="5" width="10" height="17"/><path d="M6 14a10 10 0 0 0 20 0M16 24v5m-5 0h10"/></svg>
     </button>
     <button id="directOptions" class="icon-button" aria-label="选择音色" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h1m3-4v8m4-13v18m4-14v10m4-7v4"/></svg></button>
@@ -105,13 +110,13 @@
   </div>
   <div class="voice-options">
   <details id="personaPicker" hidden>
-    <summary id="personaSelected"><svg class="role-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16.5 8A4.5 4.5 0 1 1 7.5 8a4.5 4.5 0 0 1 9 0ZM4 21c0-4 3-6 8-6s8 2 8 6"/></svg><span id="personaChoice">选择角色</span><svg class="rr-chevron rr-down" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></summary>
+    <summary id="personaSelected" aria-controls="personaOptions"><svg class="role-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16.5 8A4.5 4.5 0 1 1 7.5 8a4.5 4.5 0 0 1 9 0ZM4 21c0-4 3-6 8-6s8 2 8 6"/></svg><span id="personaChoice">选择角色</span><svg class="rr-chevron rr-down" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></summary>
     <div class="persona-options">
       <input id="personaFilter" type="search" aria-label="搜索角色" placeholder="搜索角色">
       <div id="personaOptions"></div>
     </div>
   </details>
-  <button id="modeSettings" hidden><svg class="mode-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h4m4 0h8M4 17h8m4 0h4M10 4v6m4 4v6"/></svg><span>模式设置</span><svg class="rr-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
+  <button id="modeSettings" aria-haspopup="dialog" aria-controls="agentSheet" hidden><svg class="mode-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h4m4 0h8M4 17h8m4 0h4M10 4v6m4 4v6"/></svg><span id="modeSettingsLabel">模式设置</span><svg class="rr-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
   </div>
 </section>
 
@@ -121,11 +126,12 @@
   <button id="older" hidden>加载更早消息</button>
   <p id="empty" hidden></p>
   <section id="agentStart" aria-label="开始本机对话" hidden>
+    <svg class="chat-mark" viewBox="0 0 60 60" aria-hidden="true"><path class="chat-tile" d="M10 18a10 10 0 0 1 10-10h20a10 10 0 0 1 10 10v16a10 10 0 0 1-10 10h-9L18 53v-9a10 10 0 0 1-8-10Z"/><path d="M20 24v4m5-8v12m5-16v20m5-14v8m5-6v4"/></svg>
     <h2 id="greeting">想让我做什么？</h2>
-    <p>直接打字，或试试下面的说法。</p>
-    <button id="tryFile">把今天的待办整理成清单，保存到工作区</button>
-    <button id="tryGlasses">看看我的眼镜现在有哪些组件</button>
-    <button id="addRecognition">设置语音识别</button>
+    <p>输入消息，或选一句试试</p>
+    <button id="tryFile"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18V6a2 2 0 0 1 2-2h4l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2ZM4 10h17"/></svg>把今天的待办整理成清单，保存到工作区</button>
+    <button id="tryGlasses"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 11h8v4a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3Zm12 0h8v4a3 3 0 0 1-3 3h-2a3 3 0 0 1-3-3Zm-4 2h4M2 11l2-5h2m16 5-2-5h-2"/></svg>看看我的眼镜现在有哪些组件</button>
+    <button id="addRecognition"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="2" width="8" height="13" rx="4"/><path d="M5 11a7 7 0 0 0 14 0m-7 7v4M9 22h6"/></svg>设置语音识别</button>
   </section>
   <ol id="history"></ol>
 </main>
@@ -137,7 +143,7 @@
   <p id="playing" role="status" hidden>正在播报 · 字幕跟随</p>
   <div id="waveform" aria-label="收音波形" hidden></div>
   <div class="actions" id="voiceActions" hidden><button id="endVoice" class="icon-button" title="结束语音" aria-label="结束语音"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6h12v12H6z"/></svg></button><button id="interrupt" hidden>停止播报</button><button id="mute" class="icon-button" aria-label="播报静音" aria-pressed="false" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z"/><path id="muteWave" d="M16 9a4 4 0 0 1 0 6m2-9a8 8 0 0 1 0 12"/><path id="muteCross" d="M16 9l5 6m0-6-5 6"/></svg></button></div>
-  <div class="actions composer" id="composer" hidden><button id="voiceReturn" class="icon-button" hidden aria-label="返回语音"><svg viewBox="0 0 24 24"><path d="M4 10v4m4-8v12m4-15v18m4-15v12m4-8v4"/></svg></button><input id="messageText" aria-label="消息" placeholder="输入消息"><button id="sendText" disabled>发送</button></div>
+  <div class="actions composer" id="composer" hidden><button id="voiceReturn" class="icon-button" hidden aria-label="返回语音"><svg viewBox="0 0 24 24"><path d="M4 10v4m4-8v12m4-15v18m4-15v12m4-8v4"/></svg></button><input id="messageText" aria-label="消息" placeholder="输入消息" enterkeyhint="send" autocomplete="off"><button id="sendText" disabled>发送</button></div>
 </footer>
 <dialog id="contextDialog" aria-labelledby="contextTitle">
   <h2 id="contextTitle">唤醒前文</h2>

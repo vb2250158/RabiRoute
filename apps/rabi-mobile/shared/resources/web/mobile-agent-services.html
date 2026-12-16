@@ -18,10 +18,10 @@
     <div class="filter">
       <label class="search">
         <span data-icon="search"></span>
-        <input id="query" type="search" autocomplete="off" placeholder="搜索任务、设备或 Agent" aria-label="搜索任务、设备或 Agent">
+        <input id="query" type="search" autocomplete="off" placeholder="搜索任务或 Agent" aria-label="搜索任务、设备或 Agent">
         <button class="icon" id="clear" aria-label="清空搜索" data-icon="close" hidden></button>
       </label>
-      <button id="devices" class="link" aria-haspopup="dialog"><span data-icon="monitor"></span><span class="cut" id="deviceName">全部设备</span><span data-icon="down"></span></button>
+      <button id="devices" class="link" aria-haspopup="dialog"><span id="deviceIcon" data-icon="devices"></span><span class="cut" id="deviceName">全部设备</span><span data-icon="down"></span></button>
     </div>
     <nav id="states" aria-label="会话状态">
       <button value="all" aria-pressed="true">全部</button>
@@ -31,7 +31,7 @@
     </nav>
     <div class="scroll" id="feed">
       <div id="notice" role="status"></div>
-      <div id="rows"></div>
+      <div id="rows" aria-label="会话列表"></div>
       <div id="footer" class="tools"></div>
     </div>
   </section>
@@ -51,14 +51,24 @@
   </section>
   <section id="new" hidden>
     <header><button class="icon back" data-icon="back" aria-label="返回"></button><h1>新建会话</h1></header>
-    <div class="scroll">
-      <h2>选择设备与 Agent</h2>
-      <button class="item outlined" id="target" aria-haspopup="dialog"></button>
-      <div class="tools" id="workspaces"></div>
-      <label class="first">第一条消息<textarea maxlength="12000" aria-describedby="createNote" id="draft" rows="5" placeholder="想让 Agent 做什么？"></textarea></label>
-      <button class="primary wide" id="create" disabled><span data-icon="up"></span><span id="createLabel">下一步</span></button>
-      <p class="hint" id="createNote" role="status"></p>
-      <div id="receipt" role="status"></div>
+    <div class="scroll compose-form">
+      <h2 id="targetLabel">设备与 Agent</h2>
+      <div class="destination">
+        <button class="item" id="target" aria-haspopup="dialog" aria-labelledby="targetLabel target"></button>
+        <div class="tools" id="workspaces"></div>
+      </div>
+      <div class="editor">
+        <label class="first" for="draft">第一条消息<span id="optional">选填</span></label>
+        <div class="draft-box">
+          <textarea maxlength="12000" aria-describedby="createNote" id="draft" rows="4" placeholder="例如，整理今天的工作记录，列出明天要跟进的事。"></textarea>
+          <span id="draftMeter" aria-hidden="true"></span>
+        </div>
+      </div>
+      <div class="send-zone">
+        <div id="receipt" role="status"></div>
+        <p class="hint" id="createNote"></p>
+        <button class="primary wide" id="create" disabled><span id="createLabel">下一步</span><span id="createIcon" aria-hidden="true"></span></button>
+      </div>
     </div>
   </section>
 </main>

@@ -98,6 +98,9 @@ class MobileAssistantActivity : Activity() {
     }
     private val recording by lazy { getSharedPreferences(AllDayRecordingSettings.PREFS, MODE_PRIVATE) }
     @Volatile private var pcmId: String? = null
+    // Main-thread only. Wake detection and streaming never register a whole-utterance request.
+    private var utteranceObserver: String? = null
+    private var utteranceRequest: String? = null
     private val finalSpeech = AssistantSpeech.Listener { model, start, end, result ->
         val id = pcmId ?: return@Listener
         runOnUiThread {
@@ -159,9 +162,34 @@ class MobileAssistantActivity : Activity() {
 
     private fun stopPcm(id: String? = null) {
         if (id != null && id != pcmId) return
+        val previous = pcmId
         pcmId = null
+        if (previous != null) runOnUiThread { endUtteranceMode(previous) }
         AssistantSpeech.release(finalSpeech)
         RabiConversationService.releaseAssistantPcm(pcm)
+    }
+
+    private fun canProjectUtterance(observer: String) = observer == pcmId && inForeground && !closed &&
+        !runtime.getBoolean("callActive", false) && transcriptionEnabled() && sameSelectionScope()
+
+    private fun endUtteranceMode(observer: String) {
+        if (utteranceObserver != observer) return
+        utteranceObserver = null
+        utteranceRequest = null
+        RabiConversationService.setAssistantUtterance(pcm, observer, false)
+    }
+
+    private fun projectUtterance(id: String, started: Boolean, text: String? = null) {
+        val observer = utteranceObserver ?: return
+        if (!started && id != utteranceRequest) return
+        if (!canProjectUtterance(observer)) {
+            endUtteranceMode(observer)
+            return
+        }
+        // A microphone lease can be opened before the service has finished starting capture.
+        if (started) RabiConversationService.setAssistantUtterance(pcm, observer, true)
+        utteranceRequest = if (started) id else null
+        RabiConversationService.assistantUtterance(pcm, observer, id, started, text?.takeIf { it.length <= 16_000 })
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -424,15 +452,15 @@ class MobileAssistantActivity : Activity() {
                 }
             }
             assertSelected()
-            val result = if (modelKind == "asr") {
+            val recognized = if (modelKind == "asr") {
                 val wave = Base64.decode(body.getString("audio"), Base64.NO_WRAP)
                 require(wave.size in 44..2_100_000)
-                phoneSpeech.transcribe(selected, wave.inputStream(), wave.size.toLong()).toString()
-            } else {
-                Base64.encodeToString(phoneSpeech.synthesize(selected, body.getString("input")), Base64.NO_WRAP)
-            }
+                phoneSpeech.transcribe(selected, wave.inputStream(), wave.size.toLong())
+            } else null
+            val result = recognized?.toString()
+                ?: Base64.encodeToString(phoneSpeech.synthesize(selected, body.getString("input")), Base64.NO_WRAP)
             assertSelected()
-            resolve(id, true, result)
+            resolve(id, true, result, recognized?.opt("text") as? String)
             return
         }
         val target = if (machine == null) targetComputer() else {
@@ -555,7 +583,8 @@ class MobileAssistantActivity : Activity() {
                 !closed && inForeground
             }
         }
-        resolve(id, true, if (directAsr) text else document!!.get("data").toString())
+        resolve(id, true, if (directAsr) text else document!!.get("data").toString(),
+            if (directAsr) document?.opt("text") as? String else null)
     }
 
     private data class Request(val path: String, val body: ByteArray = ByteArray(0), val contentType: String = "", val lane: Int = 0)
@@ -567,8 +596,9 @@ class MobileAssistantActivity : Activity() {
         return runCatching { JSONObject(raw) }.getOrNull()
     }
 
-    private fun resolve(id: String, success: Boolean, payload: String) {
+    private fun resolve(id: String, success: Boolean, payload: String, recognized: String? = null) {
         runOnUiThread {
+            if (id == utteranceRequest) projectUtterance(id, false, recognized)
             if (!closed) browser.evaluateJavascript(
                 "window.mobileReply?.(" + JSONObject.quote(id) + "," + success + "," + JSONObject.quote(payload) + ")", null
             )
@@ -578,11 +608,13 @@ class MobileAssistantActivity : Activity() {
     private inner class Backend {
         @JavascriptInterface fun send(id: String, operation: String, payload: String) {
             if (closed || !id.matches(Regex("[a-zA-Z0-9-]{1,80}"))) return
-            val limit = if (operation == "asr" || operation == "model-asr") 2_850_000 else 30_000
+            val isAsr = operation == "asr" || operation == "model-asr"
+            val limit = if (isAsr) 2_850_000 else 30_000
             if (payload.length > limit) {
                 resolve(id, false, "MOBILE_REQUEST_TOO_LARGE")
                 return
             }
+            if (isAsr) runOnUiThread { projectUtterance(id, true) }
             val revision = direct.epoch
             val isDirect = operation.startsWith("direct-")
             val queue = if (isDirect || operation.startsWith("agent-") || operation == "phone-models") agentExecutor else executor
@@ -667,6 +699,15 @@ class MobileAssistantActivity : Activity() {
             AssistantSpeech.observe(finalSpeech)
             RabiConversationService.observeAssistantPcm(pcm)
             true
+        }
+
+        @JavascriptInterface fun utteranceMode(id: String, active: Boolean) {
+            runOnUiThread {
+                if (active && canProjectUtterance(id)) {
+                    utteranceObserver = id
+                    RabiConversationService.setAssistantUtterance(pcm, id, true)
+                } else endUtteranceMode(id)
+            }
         }
 
         @JavascriptInterface fun releasePcm(id: String) = stopPcm(id)

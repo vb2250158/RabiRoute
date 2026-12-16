@@ -3,6 +3,7 @@
   'use strict';
   const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(node => [node.id, node]));
   const paths = {
+    devices:'M14 17H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v1M9 17v3m-3 0h6M16 9h5a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-5a1 1 0 0 1-1-1V10a1 1 0 0 1 1-1Zm3 9h.1',
     chart:'M3 3v16a2 2 0 0 0 2 2h16M8 17v-4m5 4V5m5 12V9',
     compose:'M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7M16 5l3 3m-9 9-4 1 1-4L18 3a2.1 2.1 0 0 1 3 3Z',
     monitor:'M4 3h16q2 0 2 2v11q0 2-2 2H4q-2 0-2-2V5Q2 3 4 3ZM12 18v4m-4 0h8',
@@ -10,7 +11,9 @@
     bot:'M12 8V4H9M6 8h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2ZM2 14h2m16 0h2M9 13v2m6-2v2',
     search:'M19 11a8 8 0 1 1-16 0 8 8 0 0 1 16 0Zm-2.4 5.6L21 21',
     close:'M6 6l12 12M18 6 6 18', back:'m15 5-7 7 7 7', next:'m9 5 7 7-7 7', down:'m5 9 7 7 7-7',
-    up:'M12 20V4m-7 7 7-7 7 7', check:'m4 12 5 5L20 6',
+    arrow:'M4 12h16m-7-7 7 7-7 7', send:'m3 4 18 8-18 8 3-8Zm3 8h15',
+    reply:'M21 13a5 5 0 0 1-5 5h-5l-5 3v-4a5 5 0 0 1-3-4V9a5 5 0 0 1 5-5h8a5 5 0 0 1 5 5Zm-13-2h.1m3.9 0h.1m3.9 0h.1',
+    activity:'M3 12h5l3-8 4 16 3-8h3', check:'m4 12 5 5L20 6',
     refresh:'M3 11a9 9 0 0 1 15-6l3 3m0-5v5h-5m5 5a9 9 0 0 1-15 6l-3-3m0 5v-5h5',
     folder:'M3 18V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM3 10h18',
     history:'M3 11a9 9 0 1 1 2 7M3 4v7h7M12 7v6l3 2',
@@ -47,11 +50,13 @@
     return needle.trim().toLocaleLowerCase().split(/\s+/u).every(word => value.includes(word));
   };
   const numeric = value => Number(value).toLocaleString('zh-CN');
+  const clock = new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false});
   const when = ms => {
     if (!Number.isFinite(ms) || ms <= 0) return '';
     const date = new Date(ms), today = new Date(), yesterday = new Date();
+    if (!Number.isFinite(date.getTime())) return '';
     yesterday.setDate(today.getDate()-1);
-    const time = date.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false});
+    const time = clock.format(date);
     return date.toDateString() === today.toDateString() ? time :
       date.toDateString() === yesterday.toDateString() ? '昨天 ' + time :
       (date.getFullYear() === today.getFullYear() ? '' : date.getFullYear() + '/') + (date.getMonth()+1) + '/' + date.getDate();
@@ -120,7 +125,7 @@
       if (parent.children[index] !== node) parent.insertBefore(node, parent.children[index] || null);
     });
   }
-  let trigger, sheetSignature, composeSignature, usageSignature;
+  let trigger, sheetSignature, composeSignature, usageSignature, sheetTask;
   function pageTo(key) {
     closeSheet();
     if (page === 'usage' && key !== 'usage') send('closeUsage');
@@ -140,7 +145,8 @@
     else return false;
     return true;
   };
-  function popup(title, render, placeholder, source) {
+  function popup(title, render, placeholder, source, taskKey) {
+    sheetTask = taskKey;
     trigger?.setAttribute('aria-expanded','false');
     trigger = source;
     trigger?.setAttribute('aria-expanded','true');
@@ -151,17 +157,20 @@
     ui.sheetQuery.placeholder = placeholder || '';
     ui.options.scrollTop = 0;
     updateSheet();
-    if (!ui.sheet.open) ui.sheet.showModal();
+    if (sheet && !ui.sheet.open) ui.sheet.showModal();
   }
   function closeSheet() {
     sheet = null;
+    sheetTask = null;
     trigger?.setAttribute('aria-expanded','false');
     trigger = null;
     if (ui.sheet.open) ui.sheet.close();
   }
   function updateSheet(refresh = false) {
     if (!sheet) return;
-    const next = JSON.stringify(state.devices.map(pc=>[pc.key,pc.name,pc.online,pc.offline,pc.agents]));
+    const entry = tasks.get(sheetTask);
+    if (sheetTask && !entry) return closeSheet();
+    const next = JSON.stringify([entry?.row,state.devices.map(pc=>[pc.key,pc.name,pc.online,pc.offline,pc.agents,pc.issue])]);
     if (refresh === true && next === sheetSignature) return;
     sheetSignature = next;
     const prior = ui.options.querySelectorAll?.('.groups .scroll');
@@ -171,7 +180,7 @@
     }
   }
   function phoneTools() {
-    return [link('phone','本机会话',()=>{closeSheet();send('phoneSessions')}),
+    return [link('history','本机会话',()=>{closeSheet();send('phoneSessions')}),
       link('folder','工作区',()=>{closeSheet();send('phoneFiles')})];
   }
   function chooseDevice(stats = false) {
@@ -190,7 +199,7 @@
         }
         enter(stats ? ui.trend : ui.rows);
       }
-      if (!stats && matches(query,'全部设备')) entries.push(item(logo('','monitor'),'全部设备','',()=>choose(''),!current));
+      if (!stats && matches(query,'全部设备')) entries.push(item(logo('','devices'),'全部设备','',()=>choose(''),!current));
       for (const pc of stats ? computers() : state.devices) {
         if (!matches(query,pc.name,pc.phone ? '手机 本机 Agent' : '电脑')) continue;
         const note = pc.phone ? '本机 Agent' : pc.online ? '在线' : pc.offline ? '离线' : '等待连接';
@@ -203,16 +212,32 @@
   }
   function openRow(row,pc) {
     if (row.live) send('open',{key:row.key});
-    else popup(pc.name,()=>[
-      label(row.title,pc.offline ? '电脑离线，连接后可继续这个会话。' : '正在核对会话来源。更新后可继续。'),
-      link('refresh','更新列表',()=>{closeSheet();send('refresh')}),
-    ]);
+    else popup(pc.name,()=>{
+      const current = tasks.get(row.key);
+      const note = current.row.live ? '连接已恢复。' : current.pc.offline ? '电脑上线后即可继续。' : '更新列表后即可核对会话来源。';
+      return [
+        label(current.row.title,note),
+        current.row.live ? link('history','打开原会话',()=>{closeSheet();openRow(current.row,current.pc)}) :
+          link('refresh','更新列表',()=>{closeSheet();send('refresh')}),
+      ];
+    },null,null,row.key);
   }
   const tasks = new Map();
+  const statusIcons = {running:'activity',waiting:'reply',completed:'check'};
+  const counts = new Map();
+  for (const tab of ui.states.children) {
+    if (tab.value !== 'running' && tab.value !== 'waiting') continue;
+    const count = span('count');
+    count.hidden = true;
+    tab.append(count);
+    counts.set(tab.value,count);
+  }
   function task(row,pc) {
     let entry = tasks.get(row.key);
     if (!entry) {
-      const title = span('title cut'), time = span('time'), tag = span('tag'), who = span('who cut');
+      const title = span('title'), time = span('time'), tag = span('tag');
+      const deviceName = span('device-title cut'), agentName = span('agent-name cut');
+      const who = span('who',deviceName,agentName);
       const pin = svg('pin'), avatar = logo(row.provider);
       const body = span('grow',span('split',title,time),span('details',who,pin,tag));
       const node = button('task',()=>openRow(entry.row,entry.pc),avatar,body);
@@ -227,19 +252,25 @@
             ...(row.live ? [item(logo('','pin'),row.pinned?'取消置顶':'置顶会话','',()=>{closeSheet();send('pin',{key:row.key})})] : []),
             item(logo('','history'),'打开原会话',pc.name+' · '+row.agent,()=>{closeSheet();openRow(row,pc)}),
           ];
-        });
+        },null,node,row.key);
       });
-      entry = {title,time,tag,who,pin,avatar,node,provider:row.provider,src:state.brands?.[row.provider]};
+      entry = {title,time,tag,deviceName,agentName,pin,avatar,node,provider:row.provider,src:state.brands?.[row.provider]};
       tasks.set(row.key,entry);
     }
     entry.row = row;
     entry.pc = pc;
-    const {title,time,tag,who,pin,node} = entry;
+    const {title,time,tag,deviceName,agentName,pin,node} = entry;
     const kind = row.live ? row.state : pc.offline ? 'offline' : 'cached';
     write(title,row.title);
     write(time,when(row.updated));
-    write(tag,status[kind] || status.ready);
-    write(who,pc.name + '  ·  ' + row.agent);
+    write(deviceName,pc.name);
+    write(agentName,row.agent);
+    const stateName = status[kind] || status.ready;
+    if (tag.dataset.kind !== kind) {
+      tag.dataset.kind = kind;
+      const icon = statusIcons[kind];
+      tag.replaceChildren(...(icon ? [svg(icon)] : []),stateName);
+    }
     if (entry.provider !== row.provider || entry.src !== state.brands?.[row.provider]) {
       const avatar = logo(row.provider);
       entry.avatar.replaceWith(avatar);
@@ -247,13 +278,12 @@
       entry.provider = row.provider;
       entry.src = state.brands?.[row.provider];
     }
-    if (tag.dataset.kind !== kind) tag.dataset.kind = kind;
     if (entry.pinned !== !!row.pinned) {
       node.className = row.pinned ? 'task pinned' : 'task';
       pin.style.display = row.pinned ? '' : 'none';
       entry.pinned = !!row.pinned;
     }
-    const desc = [row.title,pc.name,row.agent,tag.textContent].join('，');
+    const desc = [row.title,pc.name,row.agent,stateName].join('，');
     if (entry.desc !== desc) node.setAttribute('aria-label',entry.desc = desc);
     return node;
   }
@@ -264,40 +294,63 @@
     ui.feed.scrollTop = 0;
     renderFeed();
   }
-  function renderFeed() {
+  function renderFeed(refresh = false) {
     const chosen = selected(device);
     if (!chosen && !state.loading) device = '';
     const pcs = chosen ? [chosen] : state.devices;
-    const q = ui.query.value;
-    ui.clear.hidden = !q;
+    const q = ui.query.value.trim();
+    ui.clear.hidden = !ui.query.value;
     write(ui.deviceName,chosen?.name || '全部设备');
-    for (const button of ui.states.children) button.setAttribute('aria-pressed',String(button.value === filter));
+    const icon = !chosen ? 'devices' : chosen.phone ? 'phone' : 'monitor';
+    if (ui.deviceIcon.dataset.icon !== icon) {
+      ui.deviceIcon.dataset.icon = icon;
+      ui.deviceIcon.replaceChildren(svg(icon));
+    }
     const list = [];
+    const totals = {running:0,waiting:0};
     for (const pc of pcs) {
       for (const row of pc.rows) {
-        if (filter !== 'all' && row.state !== filter) continue;
-        if (!matches(q,pc.name,row.title,row.agent,row.provider,row.project,row.preview)) continue;
+        if (q && !matches(q,pc.name,row.title,row.agent,row.provider,row.project,row.preview)) continue;
+        if (row.live && counts.has(row.state)) totals[row.state]++;
+        if (filter !== 'all' && (!row.live || row.state !== filter)) continue;
         list.push({pc,row});
       }
     }
+    for (const button of ui.states.children) {
+      button.setAttribute('aria-pressed',String(button.value === filter));
+      const badge = counts.get(button.value);
+      if (!badge) continue;
+      const n = totals[button.value];
+      badge.hidden = !n;
+      write(badge,n > 99 ? '99+' : String(n));
+    }
     list.sort((a,b)=>Number(!!b.row.pinned)-Number(!!a.row.pinned)||b.row.updated-a.row.updated);
-    const notices = [];
-    const query = q.trim() || filter !== 'all' || !!device;
-    const failed = !chosen && !list.length && !query && computers().find(pc=>pc.issue);
+    const query = !!q || filter !== 'all' || !!device;
+    const failures = computers().filter(pc=>pc.issue && !pc.offline);
+    const failed = !list.length && !q && !chosen && failures[0];
     const alert = chosen?.issue || (chosen?.offline ?
       (chosen.rows.length ? '电脑离线，显示上次的记录。' : '电脑重新连接后，可以继续查看会话。') :
       chosen?.phone ? '' : state.notice || (failed ? failed.name+' · '+failed.issue : ''));
+    // Keep the task under the reader's finger still when a newer task appears above it.
+    const anchor = refresh && ui.feed.scrollTop > 0 && [...ui.rows.children].find(node =>
+      node.dataset.key && node.offsetTop + node.offsetHeight > ui.feed.scrollTop);
+    const top = anchor && anchor.offsetTop;
+    const scroll = ui.feed.scrollTop;
+    const notices = [];
     if (list.length && alert) notices.push(span('',alert),link('refresh','刷新',()=>send('refresh')));
     ui.notice.replaceChildren(...notices);
-    const scroll = ui.feed.scrollTop;
     const focus = document.activeElement?.dataset.key;
     const contents = list.map(({row,pc})=>task(row,pc));
     if (!list.length) {
-      if (state.loading && !query) contents.push(blank('history','正在读取会话','本机和在线电脑的会话会陆续显示。'));
+      if (state.loading && !query) contents.push(blank('history','正在读取会话','会话会按最近活动时间排列。'));
       else if (state.signIn) contents.push(blank('monitor','连接 RabiLink','先登录并连接你的设备。',link('monitor','打开设置',()=>send('settings'))));
       else if (alert) contents.push(blank('cloud',chosen?.offline?'电脑已离线':'会话暂时不可用',alert,
         link('refresh','重新读取',()=>send('refresh')),...(query?[link('close','清除筛选',clearFilters)]:[])));
-      else if (query) contents.push(blank('search','没有匹配的会话','换个筛选条件试试',button('soft',clearFilters,'清除筛选')));
+      else if (query) {
+        const heading = !q && filter !== 'all' ? '暂无'+status[filter]+'的会话' : '没有匹配的会话';
+        const hint = q ? '试试任务名、设备名或 Agent 名。' : '可以切换设备或查看全部会话。';
+        contents.push(blank('search',heading,hint,button('soft',clearFilters,'清除筛选')));
+      }
       else contents.push(blank('bot','还没有会话','选择一台设备，和 Agent 开始对话。',link('compose','新建会话',compose)));
     }
     const actions = [];
@@ -307,14 +360,13 @@
       actions.push(more);
     }
     if (chosen?.phone) actions.push(...phoneTools());
-    if (chosen?.online && !chosen.phone) actions.push(link('bot','Agent 端列表',()=>send('agents',{device:chosen.key})));
-    if (!chosen && !state.loading) {
-      const failures = computers().filter(pc=>pc.issue && !pc.offline);
-      if (failures.length) actions.push(link('refresh',failures.length+' 台电脑待更新',()=>send('refresh')));
+    if (chosen?.online && !chosen.phone) actions.push(link('bot','查看 Agent',()=>send('agents',{device:chosen.key})));
+    if (!chosen && !state.loading && failures.length && !alert) {
+      actions.push(link('refresh',failures.length+' 台电脑待更新',()=>send('refresh')));
     }
     reconcile(ui.rows,contents);
     ui.footer.replaceChildren(...actions);
-    ui.feed.scrollTop = scroll;
+    ui.feed.scrollTop = anchor?.isConnected ? scroll + anchor.offsetTop - top : scroll;
     if (focus && document.activeElement?.dataset.key !== focus) contents.find(node=>node.dataset.key===focus)?.focus({preventScroll:true});
   }
 
@@ -390,7 +442,14 @@
       const pcs = state.devices.filter(pc=>matchesPc(pc)||options(pc).length);
       if (!pcs.length) return [blank('search','没有匹配的 Agent','试试设备名或 Agent 名')];
       const current = pcs.find(pc=>pc.key===pcKey) || pcs[0];
-      const left = el('div','scroll'), right = el('div','scroll');
+      const column = heading => {
+        const node = el('div','scroll');
+        node.dataset.heading = heading;
+        node.setAttribute('role','group');
+        node.setAttribute('aria-label',heading);
+        return node;
+      };
+      const left = column('设备'), right = column('Agent');
       for (const pc of pcs) left.append(item(logo(pc.phone?'phone':'','monitor'),pc.name,pc.offline?'离线':'',()=>{
         if (pc.key === current.key) return;
         const top = left.scrollTop;
@@ -411,8 +470,12 @@
         btn.disabled = !a.available || !current.online;
         right.append(btn);
       }
-      if (!right.childElementCount) right.append(el('p','hint',current.offline?'电脑离线':'没有可用于新建会话的 Agent'));
-      if (!current.phone && current.online) right.append(link('bot','Agent 端列表',()=>{closeSheet();send('agents',{device:current.key})}));
+      if (!right.childElementCount) {
+        const note = current.offline ? '设备上线后即可新建会话。' : current.issue ? '暂时读不到 Agent 列表。' :
+          state.loading ? '正在读取…' : '这台设备暂无可用的 Agent。';
+        right.append(el('p','hint',note));
+      }
+      if (!current.phone && current.online) right.append(link('bot','查看 Agent',()=>{closeSheet();send('agents',{device:current.key})}));
       return [el('div','groups',left,right)];
     },'搜索设备或 Agent',ui.target);
   }
@@ -443,16 +506,21 @@
     const a = target();
     const changed = workspaceKey && !a?.workspaces?.some(row=>row.key===workspaceKey);
     const draft = ui.draft.value.trim();
-    const tooLong = a?.pc.phone && draft.length > 6000;
-    ui.create.disabled = creating || pending === signature() || !a?.available || !a.pc.online || !!changed || !!tooLong || (!a.pc.phone && !draft);
+    const phone = a?.pc.phone;
+    const tooLong = phone && draft.length > 6000;
+    ui.optional.hidden = !phone;
+    write(ui.draftMeter,a ? numeric(draft.length) + (phone ? ' / 6,000' : ' / 12,000') : '');
+    ui.draftMeter.className = tooLong ? 'problem' : '';
+    ui.create.disabled = creating || pending === signature() || !a?.available || !a.pc.online || !!changed || !!tooLong || (!phone && !draft);
     ui.create.setAttribute('aria-busy',String(creating));
-    write(ui.createLabel,creating ? '正在新建…' : a?.pc.phone ? '下一步 · 新建会话' : '新建并发送');
+    write(ui.createLabel,creating ? '正在新建…' : phone ? '下一步' : '新建并发送');
     ui.createNote.className = tooLong ? 'hint problem' : 'hint';
-    write(ui.createNote,!a ? '选择要执行任务的设备与 Agent。' :
+    write(ui.createNote,!a ? '请选择可用的设备与 Agent。' :
       !a.available || !a.pc.online ? '当前 Agent 暂不可用，请重新选择。' :
-      tooLong ? '本机首条消息最多 6000 字，请缩短内容。草稿已保留。' :
-      a.pc.phone ? '已有角色时沿用当前角色，首条消息确认后再发送。' :
-      '将在「'+a.pc.name+'」的 '+a.name+' 新建会话并发送第一条消息。');
+      changed ? '原工作区已变更，请重新选择。' :
+      tooLong ? '本机首条消息最多 6000 字。草稿已保留，请缩短内容。' :
+      phone ? '可沿用当前角色，确认后再发送。' :
+      '首条消息会直接发送到所选电脑。');
   }
   function renderCompose() {
     const a = target();
@@ -461,14 +529,16 @@
       a?.workspaces?.find(w=>w.key===workspaceKey)?.name,!!state.brands?.[a?.provider]]);
     if (composeSignature === next) return;
     composeSignature = next;
-    ui.target.replaceChildren(logo(a?.provider),label(a?.name || '选择 Agent',a?.pc.name),svg('down'));
+    ui.createIcon.replaceChildren(svg(a?.pc.phone ? 'arrow' : 'send'));
+    ui.target.replaceChildren(logo(a?.provider),label(a?.name || '选择 Agent',a?.pc.phone ? '' : a?.pc.name),svg('down'));
     ui.target.disabled = creating;
     ui.draft.disabled = creating;
     ui.workspaces.replaceChildren();
     if (a?.pc.phone) ui.workspaces.append(...phoneTools());
     else if (a) {
       const w = a.workspaces?.find(row=>row.key===workspaceKey);
-      const picker = link('folder',w?.name || (workspaceKey ? '工作区已变更，重新选择':'默认工作区'),chooseWorkspace);
+      const picker = link('folder',span('project',w?.name || (workspaceKey ? '重新选择工作区':'默认工作区')),chooseWorkspace);
+      picker.append(svg('down'));
       picker.disabled = creating;
       ui.workspaces.append(picker);
     }
@@ -485,8 +555,8 @@
     renderCompose();
     send('create',{key:targetKey,workspace:workspaceKey,prompt});
   }
-  function render() {
-    if (page==='sessions') renderFeed();
+  function render(refresh = false) {
+    if (page==='sessions') renderFeed(refresh);
     if (page==='usage') renderUsage();
     if (page==='new') renderCompose();
     updateSheet(true);
@@ -553,14 +623,19 @@
   window.renderAgentServices = data => {
     const prior = selected(usageKey)?.online;
     state = data;
-    const present = new Set(state.devices.flatMap(pc=>pc.rows.map(row=>row.key)));
+    const present = new Set();
+    for (const pc of state.devices) for (const row of pc.rows) {
+      present.add(row.key);
+      // Refresh open details even if a state change removes the row from this filter.
+      if (row.key === sheetTask && tasks.has(row.key)) Object.assign(tasks.get(row.key),{row,pc});
+    }
     for (const key of tasks.keys()) if (!present.has(key)) tasks.delete(key);
     const root = document.documentElement;
     root.dataset.dark = String(data.dark === true);
     for (const [name,value] of Object.entries(data.palette || {})) root.style.setProperty('--'+name,value);
     if (data.allowSubmitAgain) creating = false;
     if (page==='usage' && (!usageKey || (!prior && selected(usageKey)?.online)) && computers().some(pc=>pc.online)) getUsage();
-    render();
+    render(true);
   };
   render();
 })();

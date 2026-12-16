@@ -17,14 +17,19 @@ async function open(state, selectedModels = {}, initiallyEnabled = true, bridge 
   const playerEvents = [];
   const capturePolicies = [];
   const handlers = new Map();
+  const style = () => ({ setProperty() {}, removeProperty() {} });
   const nodes = Object.fromEntries(Array.from(markup.matchAll(/\bid="([^"]+)"/g), ([, id]) => [id, {
-    id, value: '', textContent: '', hidden: false, dataset: {}, appendChild: node => node,
+    id, value: '', textContent: '', hidden: false, dataset: {}, style: style(), getAttribute(key) { return this[key] ?? null; }, appendChild: node => node,
     setAttribute(key, value) { this[key] = value; }, focus() {}, scrollIntoView() {},
     closest: () => null, querySelector: () => null, classList: { toggle() {}, add() {}, remove() {} },
     append() {},
     replaceChildren(...items) { this.children = items; },
     addEventListener(type, callback) { handlers.set(id+':'+type, callback); },
   }]));
+  nodes.backgroundDock.querySelector = selector => selector === '.writing-icon' ? {
+    cloneNode: deep => ({ deep, remove() { if (nodes.status.icon === this) delete nodes.status.icon; } }),
+  } : null;
+  nodes.status.prepend = icon => { nodes.status.icon = icon; };
   let player;
   let uuid = 0;
   const window = { addEventListener() {} };
@@ -35,8 +40,8 @@ async function open(state, selectedModels = {}, initiallyEnabled = true, bridge 
     setTimeout(callback, delay) { if (bridge.timer) bridge.timer(callback, delay); return 1; },
     setInterval: () => 1,
     clearInterval() {},
-    document: { documentElement: {dataset:{theme:'light'}}, querySelectorAll: () => Object.values(nodes), createElementNS: () => ({setAttribute() {}, append() {}}), createElement: () => ({
-      dataset: {},
+    document: { addEventListener() {}, documentElement: {dataset:{theme:'light'}}, querySelectorAll: () => Object.values(nodes), createElementNS: () => ({setAttribute() {}, append() {}}), createElement: () => ({
+      dataset: {}, style: style(),
       setAttribute(key, value) { this[key] = value; }, append(child) { this.detail = child; },
       addEventListener(event, handler) { this[event] = handler; },
     }) },
@@ -111,9 +116,35 @@ async function open(state, selectedModels = {}, initiallyEnabled = true, bridge 
     click: id => handlers.get(id+':click')(),
     trigger: (id, event) => handlers.get(id+':'+event)(),
     setEnabled(value) { nodes.enabled.checked = value; handlers.get('enabled:change')(); },
+    settingsChanged: value => window.mobileVoiceSettingsChanged(value),
     callActive: active => window.mobileTranscriptionChanged(true, '', '', !active),
     wake: (recent = [], before = Date.now()) => capture.onWake('测试角色', recent, before), get player() { return player; } };
 }
+
+test('background refresh preserves text nodes under a press and updates a changed wake limit once', async () => {
+  const { nodes, refreshBackground, settingsChanged } = await open(custom, {}, true, {
+    phase:'offline', openAsrSettings() {}, voiceSettings: () => '{"limit":0}',
+  });
+  const writes = [];
+  for (const node of [nodes.contextAmount, nodes.contextSettingText, nodes.backgroundAction, nodes.background]) {
+    let value = node.textContent;
+    // Assigning textContent recreates the pressed text node and cancels WebKit's click.
+    Object.defineProperty(node, 'textContent', {
+      get: () => value,
+      set(text) { writes.push(node.id); value = text; },
+    });
+  }
+  assert.equal(nodes.contextAmount.textContent, '不带入');
+  refreshBackground();
+  settingsChanged({limit:0});
+  assert.deepEqual(writes, []);
+  settingsChanged({limit:12});
+  refreshBackground();
+  assert.deepEqual(writes, ['contextAmount', 'contextSettingText']);
+  assert.equal(nodes.contextAmount.textContent, '12 条');
+  assert.equal(nodes.contextSettingText.textContent, '唤醒前文 · 最多 12 条');
+  assert.equal(nodes.contextButton.getAttribute('aria-label'), nodes.contextSettingText.textContent);
+});
 
 test('transcription status opens setup without expanding history and clears on recovery', async () => {
   let opened = 0;
@@ -261,6 +292,32 @@ test('phone choices stay usable without the PC directory and search by API name'
   assert.equal(saved.tts,undefined);
 });
 
+test('the writing pen follows only active ASR requests and leaves on completion or cancellation', async () => {
+  const bridge = { phase:'active' };
+  const { nodes, capture, refreshBackground } = await open(custom, {asr:{machine:'@phone',model:'recognizer'}}, true, bridge);
+  const css = await readFile(new URL('screen.css', assets), 'utf8');
+  assert.match(css, /#backgroundDock\[data-phase="processing"\] \.writing-pen, #status \.writing-pen \{ animation:assistant-write 1\.5s ease-in-out infinite;/);
+  assert.doesNotMatch(css, /\[data-phase="active"\][^{]*\.writing-pen/);
+  for (bridge.phase of ['active', 'processing', 'ready']) {
+    refreshBackground();
+    assert.equal(nodes.backgroundDock.dataset.phase, bridge.phase);
+  }
+  const send = (kind, signal) => capture.transcribe(new Uint8Array([1,2,3]), signal, {kind});
+  const wake = send('wake');
+  assert.equal(nodes.status.icon, undefined);
+  await wake;
+  const spoken = send('utterance');
+  assert.equal(nodes.status.icon.deep, true);
+  assert.equal((await spoken).text, '模拟转写');
+  assert.equal(nodes.status.icon, undefined);
+  const controller = new AbortController();
+  const cancelled = send('utterance', controller.signal);
+  assert.ok(nodes.status.icon);
+  controller.abort();
+  await assert.rejects(cancelled, { name:'AbortError' });
+  assert.equal(nodes.status.icon, undefined);
+});
+
 test('phone recognition and synthesis are independent of the host speech engines', async () => {
   const selected = { asr:{machine:'@phone',model:'recognizer'}, tts:{machine:'@phone',model:'reader'} };
   const state = {...base,hostSettings:{...base.hostSettings, asrIssue:'offline',ttsIssue:'offline',
@@ -280,6 +337,27 @@ test('phone recognition and synthesis are independent of the host speech engines
   assert.equal(noWake.capture.getPolicy().model,'recognizer');
   await noWake.capture.transcribe(new Uint8Array([5]),null,{kind:'wake'});
   assert.equal(noWake.requests.at(-1).body.machine,'@phone');
+});
+
+test('standby shows a usable alternative during remote ASR failure and restores the same wake phrase on recovery', async () => {
+  const state = { ...custom, capabilities:{...custom.capabilities,mobileTextSubmit:true}, hostSettings:{...custom.hostSettings, mobileAudio:{
+    ...custom.hostSettings.mobileAudio, wakeAliases:['测试角色'], passiveModel:'fixture',
+  }}};
+  const bridge = {phase:'active'};
+  const { nodes, refreshBackground, capturePolicies } = await open(state, {}, true, bridge);
+  assert.equal(nodes.voiceState.dataset.state,'active');
+  assert.match(nodes.wakeTitle.textContent,/测试角色/);
+  const before = [...capturePolicies];
+  bridge.phase = 'offline';
+  refreshBackground();
+  assert.equal(nodes.voiceState.dataset.state,'notice');
+  assert.match(nodes.wakeTitle.textContent,/打字/);
+  assert.equal(nodes.backgroundIssue.hidden,false);
+  bridge.phase = 'ready';
+  refreshBackground();
+  assert.equal(nodes.voiceState.dataset.state,'ready');
+  assert.match(nodes.wakeTitle.textContent,/测试角色/);
+  assert.deepEqual(capturePolicies,before);
 });
 
 test('during recording recovery the lobby waits for the microphone before showing the wake phrase', async () => {
@@ -386,11 +464,12 @@ test('native service audio follows the same recognizer and releases its lease at
   const source = await readFile(new URL('capture.js', assets), 'utf8');
   const {createPhoneCapture} = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
   let pcm, closed = 0, browserMic = 0;
+  const modes = [];
   const oldGetUserMedia = Object.getOwnPropertyDescriptor(navigator,'mediaDevices');
   Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{ async getUserMedia() { browserMic++; } }});
   try {
     const recognizer = createPhoneCapture({
-      openPcm: callbacks => { pcm = callbacks; return { close() { closed++; } }; },
+      openPcm: callbacks => { pcm = callbacks; return { setUtterance: active => modes.push(active), close() { closed++; } }; },
       mayRecord: () => true, waveform() {}, phase() {},
       transcribe: async wav => ({text:'fixture', bytes:wav.length}),
     });
@@ -402,6 +481,9 @@ test('native service audio follows the same recognizer and releases its lease at
     await round.queue;
     assert.equal(commands[0].text,'fixture');
     assert.equal(browserMic,0);
+    recognizer.setPolicy({kind:'wake'});
+    recognizer.setPolicy({kind:'utterance'});
+    assert.deepEqual(modes, [true, false, true]);
     recognizer.stop(round);
     assert.equal(closed,1);
   } finally {

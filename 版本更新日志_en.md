@@ -9,6 +9,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- RabiLink Android 0.3.152-dev (155) separates continuous transcription from message playback settings. Home controls have larger touch targets and the Agent list keeps your place on refresh. Jump to new messages in chat and set up recognition, playback or duplex voice separately. Recording recovery uses fewer file scans and preserves integrity checks and recovery order. iOS build 21 includes the updated Home and Model services views.
+
+- Rabi Glass 0.3.11 (22) adds task completion notices. Agent questions show the prompt and options, with answers on the phone. Voice assistant shows the microphone and live input level during capture, uses the desktop and phone pen animation during transcription, then types out the result.
+
 - Home now refreshes its time labels when the greeting or date changes. Reordering the home page or sidebar shows the drop target and keeps keyboard focus on the moved item.
 - io.rabiroute.manager.desktop 0.1.23 refreshes only visible clocks and calendar countdowns. Pinning, toggling or saving a widget highlights the affected card on success.
 - Windows question cards retain the editing position when the theme changes. Retry a failed reply in place and see confirmation once the delivery receipt arrives.

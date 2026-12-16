@@ -15,24 +15,21 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 
 internal enum class SettingsTone {
-    TEAL, BLUE, PURPLE, RED, GREEN, ORANGE, GRAY;
+    TEAL, INFO, RED, GREEN, WARM, GRAY;
 
     fun colors(): Pair<Int, Int> = when (this) {
         TEAL -> RabiMobileUi.secondary to RabiMobileUi.accentSurface
+        INFO -> RabiMobileTheme.color("info-text") to RabiMobileTheme.color("info-surface")
         RED -> RabiMobileUi.error to RabiMobileTheme.color("error-surface")
         GREEN -> RabiMobileTheme.color("success-text") to RabiMobileTheme.color("success-surface")
-        ORANGE -> RabiMobileUi.warning to RabiMobileTheme.color("warning-surface")
+        WARM -> RabiMobileUi.warning to RabiMobileTheme.color("warning-surface")
         GRAY -> RabiMobileUi.muted to RabiMobileTheme.color("subtle")
-        // The two decorative hues in the mobile preview have no semantic WebGUI token.
-        BLUE -> if (RabiMobileTheme.isDark()) 0xff95bcff.toInt() to 0xff1c3452.toInt()
-                else 0xff306ccd.toInt() to 0xffe5efff.toInt()
-        PURPLE -> if (RabiMobileTheme.isDark()) 0xffbca4ff.toInt() to 0xff342f52.toInt()
-                  else 0xff7352c9.toInt() to 0xffeeeaff.toInt()
     }
 }
 
@@ -43,14 +40,30 @@ internal class MobileSettingsPage(context: Context, onAccount: () -> Unit) : Lin
     private val title = RabiMobileUi.title(context, "设置", 23f).apply { isAccessibilityHeading = true }
     private val query = RabiMobileUi.input(context, "搜索设置")
     private val search = RabiMobileUi.iconAction(context, R.drawable.ic_ui_search, "搜索设置") { toggleSearch() }
+    private val clear = RabiMobileUi.iconAction(context, R.drawable.ic_ui_close, "清空搜索") {
+        query.text.clear()
+        focusSearch()
+    }.apply { visibility = GONE }
+    private val searchField = FrameLayout(context)
+    private val cancel = RabiMobileUi.title(context, "取消", RabiLayoutTokens.BODY_TEXT).apply {
+        gravity = Gravity.CENTER
+        visibility = GONE
+        minimumWidth = dp(56)
+        minimumHeight = dp(48)
+        isFocusable = true
+        setTextColor(RabiMobileUi.secondary)
+        stateListAnimator = RabiMotion.press(this)
+        setOnClickListener { closeSearch() }
+    }
+    private var previousScrollY = 0
     private val scroll = ScrollView(context).apply { isVerticalScrollBarEnabled = false }
     private val body = LinearLayout(context).apply { orientation = VERTICAL }
-    private val empty = RabiMobileUi.note(context, "没有找到相关设置，请换个关键词试试").apply {
+    private val empty = RabiMobileUi.note(context, "没找到相关设置\n试试「唤醒」「模型」或「设备」").apply {
         gravity = Gravity.CENTER
         accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
         visibility = GONE
     }
-    private val footer = RabiMobileUi.note(context, "RabiLink").apply {
+    private val footer = RabiMobileUi.note(context, "RabiLink  ${BuildConfig.VERSION_NAME}  ·  ${BuildConfig.VERSION_CODE}").apply {
         gravity = Gravity.CENTER
         textSize = 13f
     }
@@ -88,7 +101,11 @@ internal class MobileSettingsPage(context: Context, onAccount: () -> Unit) : Lin
         orientation = VERTICAL
         setBackgroundColor(RabiMobileUi.background)
         query.apply {
-            visibility = GONE
+            setPaddingRelative(dp(14), 0, dp(48), 0)
+            setOnFocusChangeListener { _, focused ->
+                background = RabiMobileUi.panel(context, RabiMobileUi.inputSurface,
+                    if (focused) RabiMobileUi.secondary else RabiMobileUi.borderStrong)
+            }
             imeOptions = EditorInfo.IME_ACTION_SEARCH
             setOnEditorActionListener { _, action, _ ->
                 if (action == EditorInfo.IME_ACTION_SEARCH) hideKeyboard()
@@ -97,7 +114,11 @@ internal class MobileSettingsPage(context: Context, onAccount: () -> Unit) : Lin
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-                override fun afterTextChanged(s: Editable?) { filter(); scroll.scrollTo(0, 0) }
+                override fun afterTextChanged(s: Editable?) {
+                    clear.visibility = if (s.isNullOrEmpty()) GONE else VISIBLE
+                    filter()
+                    scroll.scrollTo(0, 0)
+                }
             })
         }
         addView(LinearLayout(context).apply {
@@ -105,7 +126,13 @@ internal class MobileSettingsPage(context: Context, onAccount: () -> Unit) : Lin
             minimumHeight = dp(64)
             setPaddingRelative(dp(20), dp(6), dp(8), dp(6))
             addView(title, LayoutParams(0, -2, 1f))
-            addView(query, LayoutParams(0, -2, 1f))
+            searchField.apply {
+                visibility = GONE
+                addView(query, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER_VERTICAL))
+                addView(clear, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.END or Gravity.CENTER_VERTICAL))
+            }
+            addView(searchField, LayoutParams(0, -2, 1f))
+            addView(cancel, LayoutParams(-2, -2))
             addView(search, LayoutParams(dp(48), dp(48)))
         }, full())
         scroll.addView(body, android.widget.FrameLayout.LayoutParams(-1, -2))
@@ -134,7 +161,7 @@ internal class MobileSettingsPage(context: Context, onAccount: () -> Unit) : Lin
 
     fun group(label: String) {
         val heading = label.takeIf { it.isNotEmpty() }?.let {
-            RabiMobileUi.title(context, it, 18f).apply {
+            RabiMobileUi.title(context, it, RabiLayoutTokens.TITLE_TEXT).apply {
                 isAccessibilityHeading = true
                 gravity = Gravity.CENTER_VERTICAL
                 minimumHeight = dp(44)
@@ -143,7 +170,7 @@ internal class MobileSettingsPage(context: Context, onAccount: () -> Unit) : Lin
         val card = LinearLayout(context).apply {
             orientation = VERTICAL
             clipToOutline = true
-            background = RabiMobileUi.panel(context, RabiMobileUi.surface, radius = 16)
+            background = RabiMobileUi.panel(context, RabiMobileUi.surface, radius = RabiLayoutTokens.CARD_RADIUS.toInt())
         }
         if (heading != null) body.addView(heading, body.indexOfChild(footer), full().apply {
             topMargin = dp(12)
@@ -166,7 +193,7 @@ internal class MobileSettingsPage(context: Context, onAccount: () -> Unit) : Lin
         require((action != null) xor (panel != null))
         val (ink, tint) = tone.colors()
         val tile = RabiMobileUi.icon(context, icon, ink).apply {
-            background = RabiMobileUi.panel(context, tint, Color.TRANSPARENT, 13)
+            background = RabiMobileUi.panel(context, tint, Color.TRANSPARENT, RabiLayoutTokens.CONTROL_RADIUS.toInt())
             setPadding(dp(9), dp(9), dp(9), dp(9))
         }
         row(label, tile, keywords, detail, panel, control, action)
@@ -182,8 +209,8 @@ internal class MobileSettingsPage(context: Context, onAccount: () -> Unit) : Lin
             visibility = if (group.rows.isEmpty()) GONE else VISIBLE
         }
         group.card.addView(divider, LayoutParams(-1, 1))
-        val name = RabiMobileUi.title(context, label, if (person) 19f else 15f).apply {
-            typeface = Typeface.create(Typeface.DEFAULT, if (person) 650 else 580, false)
+        val name = RabiMobileUi.title(context, label, if (person) 19f else 16f).apply {
+            typeface = Typeface.create(Typeface.DEFAULT, if (person) 650 else 540, false)
             includeFontPadding = false
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
@@ -195,10 +222,12 @@ internal class MobileSettingsPage(context: Context, onAccount: () -> Unit) : Lin
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
         }
-        val chevron = RabiMobileUi.icon(context, R.drawable.ic_ui_chevron, RabiMobileUi.muted)
+        val chevron = RabiMobileUi.icon(context, R.drawable.ic_ui_chevron, RabiMobileUi.muted).apply {
+            if (panel != null) rotation = 90f
+        }
         val header = LinearLayout(context).apply {
             gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dp(if (person) 86 else 59)
+            minimumHeight = dp(if (person) 86 else 60)
             val vertical = dp(if (person) 18 else if (control != null) 5 else 11)
             val side = dp(if (person) 18 else 15)
             setPaddingRelative(side, vertical, side, vertical)
@@ -233,7 +262,8 @@ internal class MobileSettingsPage(context: Context, onAccount: () -> Unit) : Lin
                 entry.describe(entry.caption.text.toString())
                 panel.animate().cancel()
                 panel.visibility = if (entry.expanded) VISIBLE else GONE
-                chevron.animate().rotation(if (entry.expanded) 90f else 0f)
+                entry.name.setTextColor(if (entry.expanded) RabiMobileUi.secondary else RabiMobileUi.primary)
+                chevron.animate().rotation(if (entry.expanded) -90f else 90f)
                     .setDuration(if (RabiMotion.reduced(context)) 0L else RabiMotionTokens.DURATION_ENTER).start()
                 if (entry.expanded) {
                     RabiMotion.expand(panel, context)
@@ -244,7 +274,9 @@ internal class MobileSettingsPage(context: Context, onAccount: () -> Unit) : Lin
         group.card.addView(header, full())
         if (panel != null) {
             panel.visibility = GONE
-            group.card.addView(panel, full().apply { setMargins(dp(8), 0, dp(8), dp(8)) })
+            panel.background = null
+            panel.setPadding(dp(16), 0, dp(16), dp(16))
+            group.card.addView(panel, full())
         }
         group.rows += entry
         return entry
@@ -273,12 +305,16 @@ internal class MobileSettingsPage(context: Context, onAccount: () -> Unit) : Lin
     }
 
     private fun toggleSearch() {
-        if (closeSearch()) return
+        previousScrollY = scroll.scrollY
         title.visibility = GONE
-        query.visibility = VISIBLE
-        search.setImageResource(R.drawable.ic_ui_close)
-        search.contentDescription = "关闭搜索"
-        search.tooltipText = search.contentDescription
+        search.visibility = GONE
+        cancel.visibility = VISIBLE
+        searchField.visibility = VISIBLE
+        RabiMotion.expand(searchField, context)
+        focusSearch()
+    }
+
+    private fun focusSearch() {
         query.requestFocus()
         query.post {
             if (query.isShown && query.hasFocus())
@@ -287,19 +323,19 @@ internal class MobileSettingsPage(context: Context, onAccount: () -> Unit) : Lin
     }
 
     fun closeSearch(): Boolean {
-        if (query.visibility != VISIBLE) return false
+        if (searchField.visibility != VISIBLE) return false
         hideKeyboard()
         query.setText("")
-        query.visibility = GONE
+        searchField.visibility = GONE
+        cancel.visibility = GONE
         title.visibility = VISIBLE
-        search.setImageResource(R.drawable.ic_ui_search)
-        search.contentDescription = "搜索设置"
-        search.tooltipText = search.contentDescription
+        search.visibility = VISIBLE
+        scroll.post { if (searchField.visibility != VISIBLE) scroll.scrollTo(0, previousScrollY) }
         return true
     }
 
     private fun hideKeyboard() {
-        if (query.visibility == VISIBLE) {
+        if (searchField.visibility == VISIBLE) {
             context.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(windowToken, 0)
             query.clearFocus()
         }

@@ -72,9 +72,9 @@ public class GlassWidgetsTest {
     }
 
     @Test public void compactSizePreservesDetailsAndLargeSizeAddsOnlySupportedRows() throws Exception {
-        int[] compact={40,40,40,40,40,40,40,36,48,36};
-        int[] detailed={210,90,90,64,90,64,66,52,48,52};
-        int[] brief={40,40,40,40,40,40,66,52,48,52};
+        int[] compact={40,40,40,40,40,40,40,36,48,36,40};
+        int[] detailed={210,120,90,64,90,64,66,52,48,52,90};
+        int[] brief={40,40,40,40,40,40,66,52,48,52,40};
         for (int n=0;n<GlassWidgets.KEYS.length;n++) {
             String key=GlassWidgets.KEYS[n];
             JSONObject item=GlassWidgets.preview(new JSONArray("[["+key+",0,0,24,false,75]]")).getJSONObject(0);

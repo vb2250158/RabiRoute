@@ -4,7 +4,7 @@ English | [简体中文](rokid-glass-widgets.md) · [Rokid development guide](ro
 
 ## Update the glasses app from the phone
 
-RabiLink slim `0.3.151-dev (154)` bundles Rabi Glass `0.3.10 (21)`, which reports `widgetApi=21`.
+RabiLink slim `0.3.152-dev (155)` bundles Rabi Glass `0.3.11 (22)`, which reports `widgetApi=22`.
 
 1. Open Settings → Glasses widgets and save the layout with the checkmark. Turn on phone Wi-Fi, grant access and connect the glasses.
 2. Tap the download icon at the top right of the editor. Check the versions in the dialog, confirm installation or update, and follow any prompts on the glasses. Widgets pause during the update.
@@ -21,10 +21,20 @@ Select a widget and tap the question mark at the top right of its settings. The 
 
 - **Size**. Select Mini, Small, Standard, Large or Detailed to update the preview immediately. Mini uses compact content. Larger sizes restore the previous content setting. Font size is separate.
 - **Agent activity**. Show a count or one to five running sessions. Auto shows one row at Small or Standard, two at Large and three at Detailed. Each session has its own title, computer and agent. Provider icons are bundled. Unavailable metadata is never copied from another row. Turn rotation off to keep the first page.
+- **Agent questions**. New questions delivered to RabiLink show the prompt and the first two choices. A plus sign shows how many more choices are available. Answer or skip on the phone. The notice closes on successful submission. Prompts available only on a computer stay on that computer.
+- **Task completion**. Add this widget on its own. A checkmark and session title appear for five seconds by default. Larger sizes include the computer and agent. Simultaneous completions appear in sequence. Agent activity is optional.
+- **Voice assistant**. A microphone and a live level meter appear during audio capture for transcription, even in the background or before wake-up. The pen moves when a new recording is sent for transcription. The result replaces the icon with text alone. Longer results page within the chosen duration. Mini and icon-only layouts hide transcripts.
 - **Pets**. Add pets repeatedly from the library. Choose the computer, persona and bubble setting for each. The Added tab identifies them by number and name. A layout supports 16 widgets in total. Only pets can repeat.
 - **Placement**. The magnet on the left starts enabled. Guides appear near edges, insets, centers and neighboring widgets. Tap the magnet to fine-tune freely. Guides appear only on the phone.
 
 Widgets use the nearest of nine anchors. A multi-row Agent list at the bottom grows upward with the header below the rows, which retain their reading order. Dragging suppresses entrance animations.
+
+### Check events and display behavior
+
+- The phone sends changed levels up to four times per second. Silence shortens the bars. Stopping capture hides the meter. A heartbeat refreshes the level every 15 seconds. The meter expires after 23 seconds without an update. Global event mode still respects its configured duration. The desktop, phone and glasses use the same notebook and pen. The nib follows a 1.5-second cycle. The first character appears immediately. Each following character takes about 32 ms, capped at 480 ms or one third of the page duration. Duplicate updates preserve progress. With animations disabled, the full page appears immediately. Errors and a 15-second timeout clear the pen.
+- Only live assistant state changes travel to the glasses. Foreground utterances take precedence over background results for the same interval. History uploads, calls and wake words stay hidden. Transcripts use a single 1 KiB frame. Whitespace is collapsed and text is shortened at 240 code points or the byte budget.
+- Task completion shares the running directory with Agent activity. The phone first observes a running turn, then confirms an explicit idle state from the same ready computer, source and session. Waiting, missing rows and offline devices do not trigger a notice. A turn that starts and ends between polls may be missed.
+- After the glasses confirm protocol 22, a delta adds the completion widget. Earlier versions retain compatible widgets and receive question titles and nonempty final transcripts. Check repeated heartbeats, phone screen-off conditions, icon-only mode, consecutive questions and simultaneous completions.
 
 ### Near-eye motion
 

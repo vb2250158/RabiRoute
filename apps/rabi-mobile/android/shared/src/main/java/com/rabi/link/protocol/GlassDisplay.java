@@ -174,7 +174,7 @@ public final class GlassDisplay {
             boolean gateOff = "event".equals(nextMode) && Boolean.TRUE.equals(display.opt("onlyOff"));
             if (!nextMode.equals(mode) || gateOff != onlyOff) active.clear();
             // A rule edit retires just that slot, not another pet or a currently visible reply.
-            active.keySet().removeIf(id -> rule(id) != next.getOrDefault(id, DEFAULT_RULE));
+            active.keySet().removeIf(id -> rule(id) != next.getOrDefault(id, defaultRule(id)));
             rules = next;
             mode = nextMode;
             onlyOff = gateOff;
@@ -227,6 +227,7 @@ public final class GlassDisplay {
             return;
         }
         if ("question".equals(trigger) || "reply".equals(trigger)) trigger = "message";
+        else if ("completed".equals(trigger)) trigger = "agent";
         else if ("phoneBattery".equals(trigger)) trigger = "battery";
         else if ("clock".equals(trigger)) trigger = "minute";
         else if (trigger.startsWith("pet-")) trigger = "pet";
@@ -234,11 +235,20 @@ public final class GlassDisplay {
             lastEvent = Math.max(lastEvent, now);
     }
 
+    // The writing glyph runs until the reply or timeout. The result gets its full reading window.
+    public void voiceStarted(long now,boolean writing) {
+        trigger("voice",now);
+        if(writing && mode!=null && active.containsKey("voice"))active.put("voice",now+GlassVoice.TIMEOUT);
+    }
+
     private boolean allowed() {
         return phoneOff || !("off".equals(mode) || onlyOff);
     }
 
-    private int rule(String id) { return rules.getOrDefault(id, DEFAULT_RULE); }
+    private static int defaultRule(String id) {
+        return "completed".equals(id) || "voice".equals(id) || "question".equals(id) ? 5 : DEFAULT_RULE;
+    }
+    private int rule(String id) { return rules.getOrDefault(id,defaultRule(id)); }
     private boolean pinned(String id) { return (rule(id) & PIN) != 0; }
 
     public void setVisibleItems(Set<String> ids) {
@@ -247,6 +257,11 @@ public final class GlassDisplay {
     }
 
     public void forget(String id) { active.remove(id); }
+
+    /** Ongoing capture is visible under a continuous global gate. Event mode still has a deadline. */
+    public boolean showsCapture() {
+        return mode==null ? continuous() : allowed() && !"event".equals(mode);
+    }
 
     public boolean showsItem(String id, long now) {
         // Called only after the global gate has allowed this frame.

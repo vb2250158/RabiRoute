@@ -22,6 +22,82 @@ class RunningAgentDirectoryTest {
             .put("sources", sources).put("threads", JSONArray(entries.toList()))
     }
 
+    private fun confirmed(id: String, state: String = "idle", source: String = "a") =
+        page(row(id, source, state).put("sourceState", "ready"))
+
+    @Test fun onlyObservedRunningTurnsCanCompleteOnceWithExactIdentity() {
+        val feed = GlassCompletions()
+        fun observe(vararg entries: JSONObject) = feed.observe(RunningAgentDirectory.load(1, "pc") { page(*entries) }, 1)
+        assertTrue(observe(row("one", state = "idle")).isEmpty())
+        assertTrue(observe(row("one")).isEmpty())
+        val check = observe().single()
+        assertTrue(observe().isEmpty())
+        val done = feed.confirm(check, JSONObject().put("code", 0).put("data", confirmed("one")), 10)!!
+        assertEquals("Task one", done.title)
+        assertNull(feed.confirm(check, confirmed("one"), 11))
+        assertTrue(observe().isEmpty())
+        observe(row("one"))
+        assertNotNull(feed.confirm(observe().single(), confirmed("one"), 12))
+    }
+
+    @Test fun disappearanceOfflineAndOldResultsNeverCountAsCompletions() {
+        val feed = GlassCompletions()
+        fun observe(payload: JSONObject, at: Long) =
+            feed.observe(RunningAgentDirectory.load(at, "pc") { payload }, at)
+        for (bad in listOf(null, page(), confirmed("other"), confirmed("one", source = "b"),
+            confirmed("one").put("code", 403), confirmed("one").put("ready", false),
+            confirmed("one").put("peerReady", false), page(row("one", state = "idle")),
+            confirmed("one").apply { getJSONArray("sources").getJSONObject(0).put("state", "offline") })) {
+            observe(page(row("one")), 1)
+            assertNull(feed.confirm(observe(page(), 2).single(), bad, 3))
+        }
+        observe(page(row("one")), 4)
+        val old = observe(page(), 5).single()
+        observe(page(row("one")), 6)
+        assertNull(feed.confirm(old, confirmed("one"), 7))
+        assertTrue(observe(page().put("sources", JSONArray()), 8).isEmpty())
+        assertTrue(observe(page(), 9).isEmpty())
+        observe(page(row("one")), 10)
+        assertTrue(observe(page(), 10 + RunningAgentDirectory.LEASE).isEmpty())
+    }
+
+    @Test fun waitingRetainsTheTurnWithoutPollingTheSameObservation() {
+        val feed = GlassCompletions()
+        val id = "a &?/#"
+        fun state(stamp: Long, vararg entries: JSONObject) = page(*entries).apply {
+            getJSONArray("sources").getJSONObject(0).put("provider", "tool+name").put("observedAt", stamp)
+        }
+        fun observe(at: Long, vararg rows: JSONObject) = feed.observe(RunningAgentDirectory.load(at) { state(at, *rows) }, at)
+        observe(1, row(id))
+        val check = observe(2).single()
+        assertEquals("/api/agent/thread-directory?scope=local&q=a+%26%3F%2F%23&provider=tool%2Bname", check.path())
+        assertNull(feed.confirm(check, state(2, row(id, state = "waiting").put("sourceState", "ready")), 3))
+        assertTrue(observe(2).isEmpty())
+        val idle = state(3, row(id, state = "idle").put("sourceState", "ready"))
+        assertEquals("Task $id", feed.confirm(observe(3).single(), idle, 4)?.title)
+    }
+
+    @Test fun simultaneousCompletionsPreserveEachObservedComputerAndIcon() {
+        val feed = GlassCompletions()
+        feed.observe(RunningAgentDirectory.load(1) { page(row("1"), row("1","b").put("provider","dsh")) }, 1)
+        val checks = feed.observe(RunningAgentDirectory.load(2) { page() }, 2)
+        assertEquals(2, checks.size)
+        for ((index, check) in checks.withIndex()) {
+            val source = if (index == 0) "a" else "b"
+            val row = feed.confirm(check, confirmed("1", source = source), 3)!!
+            assertEquals(2, GlassCompletions.packet(row, index+1L, brief=true).length())
+            val frame = GlassCompletions.packet(row, index+1L)
+            val parsed = com.rabi.link.protocol.GlassCompletion.EMPTY.receive(frame, 50, 5000, false)
+            assertEquals(source, parsed.row.pc)
+            assertEquals(if (index == 0) "codex" else "dsh", parsed.row.provider)
+            assertEquals("Task 1", parsed.row.title)
+            assertEquals(index + 1L, parsed.sequence)
+            assertEquals(5050L, parsed.end)
+            assertSame(parsed, parsed.receive(frame, 51, 5000, false))
+        }
+        assertTrue(feed.observe(RunningAgentDirectory.load(4) { page() }, 4).isEmpty())
+    }
+
     @Test fun onlyRealChangesWakeTheDisplay() {
         val directory = RunningAgentDirectory()
         directory.apply(RunningAgentDirectory.load(10) { page(row("1"), row("2")) })

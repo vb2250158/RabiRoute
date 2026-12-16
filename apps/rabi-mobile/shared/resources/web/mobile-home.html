@@ -64,6 +64,7 @@
     input::placeholder { color:var(--muted); }
     main { background:var(--surface); min-height:calc(100vh - 106px); padding-bottom:calc(74px + env(safe-area-inset-bottom)); }
     body.native-navigation main { padding-bottom:0; }
+    body.native-navigation { background:var(--surface); }
     .list { list-style:none; margin:0; padding:0; }
     .row { display:flex; align-items:center; border-bottom:1px solid var(--border); }
     .row.pinned { background:color-mix(in srgb, var(--surface) 94%, var(--accent)); transition:background-color var(--motion-duration-enter) var(--motion-ease-state); }
@@ -184,6 +185,8 @@
     const tabs = [...navigation.querySelectorAll("[data-tab]")];
     navigation.style.setProperty("--tab-count", tabs.length);
     const icons = {
+      box:"M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z M3.3,7 L12,12 L20.7,7 M12 22V12",
+      check:"m5 12 4 4L19 6",
       home: "M3 10 12 3l9 7v10H3ZM9 20v-7h6v7", back: "m15 5-7 7 7 7", add:"M12 5v14M5 12h14M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0",
       search: "M21 21l-5-5M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0",
       sliders:"M3 6h4m5 0h9M3 18h9m5 0h4M12 6a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M17 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0",
@@ -319,6 +322,7 @@
 
     function showStatus(status) {
       const view = element("div", "state");
+      view.setAttribute("role","status");
       if (status.loading === true) {
         view.setAttribute("aria-busy", "true");
         const skeleton = element("div", "skeleton");
@@ -391,14 +395,15 @@
         pin.append(icon("pin"));
         heading.append(pin);
       }
-      if (conversation.source) {
-        const source = element("span", showSource ? "source" : "source accessible", conversation.source);
-        source.setAttribute("aria-label", `角色来源电脑：${conversation.source}`);
-        heading.append(source);
-      }
       if (timeLabel) heading.append(element("time", "meta", timeLabel));
       const summary = element("span", "summary");
-      summary.append(element("span", "preview", conversation.preview || conversation.source || conversation.destination || ""));
+      if (conversation.source) {
+        const source = element("span", showSource ? "source" : "source accessible", conversation.source);
+        source.setAttribute("aria-label", "角色来源电脑：" + conversation.source);
+        summary.append(source);
+      }
+      summary.append(element("span", "preview", conversation.preview ||
+        (showSource ? "" : conversation.source) || conversation.destination || ""));
       if (conversation.unread > 0) {
         const unread = element("span", unreadGrew ? "unread is-new" : "unread", conversation.unread > 99 ? "99+" : String(conversation.unread));
         unread.setAttribute("aria-label", `${conversation.unread} 条未读消息`);
@@ -550,7 +555,8 @@
         nextFocus.focus({preventScroll:true});
       }
       if (!rows.length) {
-        const status = query ? {title:"未找到会话"} : snapshot.status ?? {title:"暂无会话"};
+        const status = query ? {title:"未找到会话",detail:"试试角色名、电脑名或消息中的关键词"} :
+          snapshot.status ?? {title:"暂无会话",detail:"点右上角的加号开始聊天。"};
         if (!sameItem(renderedStatus, status)) {
           messageStatus.replaceChildren(showStatus(status));
           renderedStatus = status;

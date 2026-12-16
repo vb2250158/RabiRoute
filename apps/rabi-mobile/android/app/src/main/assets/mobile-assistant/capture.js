@@ -69,6 +69,7 @@ export function createPhoneCapture({
       return;
     }
     round.policy = { kind:'utterance', local:true };
+    round.pcmSession?.setUtterance?.(true);
     round.backup = undefined;
     round.streamSession?.close();
     round.streamSession = undefined;
@@ -206,6 +207,7 @@ export function createPhoneCapture({
     round.wakeSession?.close();
     round.wakeSession = undefined;
     round.policy = policy;
+    round.pcmSession?.setUtterance?.(policy.kind === 'utterance');
     round.restoreAfterFinal = keepKeywordAudio;
     round.recentSpeech = [];
     round.backup = policy.kind === 'streaming' && (policy.fallbackModel || policy.fallbackWhileChecking)

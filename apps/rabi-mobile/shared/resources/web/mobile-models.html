@@ -6,8 +6,8 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
   <title>模型服务</title>
   <style>
-    :root { color-scheme:light; font-family:system-ui,sans-serif; --canvas:#f6f8fb; --surface:#fff; --text:#112033; --muted:#52677a; --border:#dbe5ea; --accent:#0b6f72; --input:#fbfdff; --soft:#eaf8f9; --on-accent:#fff; --error:#b42318 }
-    :root[data-theme=dark] { color-scheme:dark; --canvas:#121a22; --surface:#19242e; --text:#e9f2f7; --muted:#c4d3dd; --border:#31414f; --accent:#88edef; --input:#1d2934; --soft:#1b3a40; --on-accent:#000; --error:#fda4af }
+    :root { color-scheme:light; font-family:system-ui,sans-serif; --canvas:#f6f8fb; --surface:#fff; --text:#112033; --muted:#52677a; --border:#dbe5ea; --accent:#0b6f72; --input:#fbfdff; --soft:#eaf8f9; --on-accent:#fff; --error:#b42318; --heading:#0c2a4a; --subtle:#f5f8fa; --accent-border:#bde4e6 }
+    :root[data-theme=dark] { color-scheme:dark; --canvas:#121a22; --surface:#19242e; --text:#e9f2f7; --muted:#c4d3dd; --border:#31414f; --accent:#88edef; --input:#1d2934; --soft:#1b3a40; --on-accent:#000; --error:#fda4af; --heading:#f0f8fc; --subtle:#202c37; --accent-border:#3e6c73 }
     /* The layout and motion contracts are checked alongside mobile-home. */
     :root {
       --motion-duration-press:95ms; --motion-duration-exit:150ms; --motion-duration-enter:220ms;
@@ -30,9 +30,17 @@
     [hidden] {display:none!important}
     body {margin:0; background:var(--canvas); color:var(--text); font-size:var(--layout-text-body); line-height:1.5; -webkit-text-size-adjust:100%; overflow-wrap:anywhere}
     header {position:sticky; top:0; z-index:1; background:var(--surface); border-bottom:1px solid var(--border)}
-    header div, main {width:min(100%,680px); margin:auto; padding:var(--layout-space-comfortable)}
-    header div {display:flex; align-items:center; gap:var(--layout-space-tight); padding:var(--layout-space-snug)}
-    main {display:grid; gap:var(--layout-space-base); padding-bottom:40px}
+    header div, main {width:min(100%,640px); margin:auto; padding:var(--layout-space-loose)}
+    header div {display:flex; align-items:center; gap:var(--layout-space-tight); padding:var(--layout-space-snug) var(--layout-space-base)}
+    main {display:grid; gap:var(--layout-space-comfortable); padding-top:var(--layout-space-comfortable); padding-bottom:calc(32px + env(safe-area-inset-bottom))}
+    h1,h2 {color:var(--heading);font-weight:650;line-height:1.4}
+    :is(button,input,textarea,summary) {scroll-margin-block:5rem 1rem}
+    :is(button,input,textarea):focus-visible {outline-offset:-2px}
+    #back {color:var(--heading)}
+    #add {padding-inline:var(--layout-space-snug);font-size:var(--layout-text-body)}
+    article {border:1px solid var(--border)}
+    main > section {animation:page-in var(--motion-duration-enter) var(--motion-ease-enter)}
+    @keyframes page-in {from{opacity:0;transform:translateY(var(--motion-distance-enter))} to{opacity:1;transform:none}}
     section,article,#models {display:grid; gap:var(--layout-space-base); min-width:0}
     article {background:var(--surface); border-radius:var(--layout-radius-card); padding:var(--layout-space-comfortable)}
     h1,h2,p {margin:0}
@@ -41,10 +49,10 @@
     p,small {color:var(--muted); font-size:var(--layout-text-body)}
     small {display:block; font-size:var(--layout-text-label)}
     button,input,textarea {font:inherit; border-radius:var(--layout-radius-control); min-height:var(--layout-target-min); border:0; color:inherit}
-    button {cursor:pointer; font-weight:600; color:var(--accent); background:transparent; padding:var(--layout-space-snug) var(--layout-space-base); transition:transform var(--motion-duration-press) var(--motion-ease-state)}
+    button {cursor:pointer; font-weight:600; color:var(--accent); background:transparent; padding:var(--layout-space-snug) var(--layout-space-base); transition:transform var(--motion-duration-press) var(--motion-ease-state),color var(--motion-duration-exit) var(--motion-ease-state),background-color var(--motion-duration-exit) var(--motion-ease-state)}
     button:disabled {opacity:.55}
-    button:active {transform:scale(var(--motion-scale-press))}
-    button.accent {background:var(--accent); color:var(--on-accent)}
+    button:active:not(:disabled) {transform:scale(var(--motion-scale-press))}
+    button.accent {background:var(--accent); color:var(--on-accent); min-height:var(--layout-target-comfortable); font-size:1rem; border-radius:var(--layout-radius-field)}
     button.soft, button[aria-pressed=true] {background:var(--soft)}
     button.line {display:flex; align-items:center; justify-content:space-between; text-align:left; padding:var(--layout-space-comfortable); gap:var(--layout-space-snug); color:var(--text); background:var(--surface); border-radius:var(--layout-radius-card)}
     svg.service-icon,svg.chevron,svg.add-icon {display:block;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
@@ -53,7 +61,7 @@
     #add {display:flex;align-items:center;gap:4px}
     summary {display:flex;gap:6px;align-items:center;list-style:none}
     summary::-webkit-details-marker {display:none}
-    summary .chevron {transform:rotate(90deg)}
+    summary .chevron {transform:rotate(90deg);transition:transform var(--motion-duration-enter) var(--motion-ease-enter)}
     details[open] summary .chevron {transform:rotate(-90deg)}
     button.line small {font-weight:400; margin-top:var(--layout-space-tight)}
     .row {display:flex; gap:var(--layout-space-snug); align-items:center; flex-wrap:wrap}
@@ -62,16 +70,51 @@
     label {display:grid; gap:var(--layout-space-tight); font-weight:600; min-width:0}
     input,textarea {width:100%; min-width:0; border:1px solid var(--border); background:var(--input); padding:var(--layout-space-snug) var(--layout-space-base); font-size:16px; font-weight:400}
     :focus-visible {outline:2px solid var(--accent); outline-offset:1px}
-    #protocol {gap:var(--layout-space-tight); border-radius:var(--layout-radius-control); border:1px solid var(--border); padding:var(--layout-space-tight)}
-    #protocol button {padding:var(--layout-space-compact); font-size:var(--layout-text-label); color:var(--muted)}
-    #protocol button[aria-pressed=true] {color:var(--accent)}
+    input, textarea {min-height:var(--layout-target-comfortable);caret-color:var(--accent);transition:border-color var(--motion-duration-exit) var(--motion-ease-state)}
+    input::placeholder,textarea::placeholder {color:var(--muted);opacity:.85}
+    input:focus, textarea:focus {border-color:var(--accent)}
+    input:not(:focus) {text-overflow:ellipsis}
+    input[aria-invalid=true] {border-color:var(--error);outline-color:var(--error)}
+    #example {word-break:break-all;font-variant-numeric:tabular-nums}
+    .field-error {color:var(--error);font-weight:500}
+    :is(#protocol,#voiceKinds,#region,#tabs) {gap:var(--layout-space-tight);background:var(--subtle);border-radius:var(--layout-radius-field);padding:var(--layout-space-tight)}
+    :is(#protocol,#voiceKinds,#region,#tabs) button {padding:var(--layout-space-compact) var(--layout-space-tight);font-size:var(--layout-text-label);color:var(--muted)}
+    :is(#protocol,#voiceKinds,#region,#tabs) button[aria-pressed=true] {color:var(--accent);background:var(--surface);box-shadow:0 1px 4px -1px var(--border), inset 0 0 0 1px var(--border)}
+    :is(#voiceKinds,#region,#tabs) button {flex:1;min-width:0}
+    #protocol,#region {margin-top:var(--layout-space-compact)}
     #back {min-width:var(--layout-target-min); display:grid; place-items:center; padding:0}
     #notice {color:var(--accent); background:var(--surface); padding:var(--layout-space-base); border-radius:var(--layout-radius-control)}
     #notice:empty {display:none}
     #reply {white-space:pre-wrap; user-select:text}
-    #tabs {background:var(--surface);border-radius:var(--layout-radius-field);padding:var(--layout-space-tight)}
-    #tabs button {flex:1;color:var(--muted)}
-    #tabs button[aria-pressed=true] {background:var(--accent);color:var(--on-accent)}
+    #tabs {border:1px solid var(--border);background:var(--subtle)}
+    #tabs button {font-size:var(--layout-text-body)}
+    #models:empty, #count:empty, #catalogHint:empty, #example:empty, #draftRows:empty {display:none}
+    #count {font-variant-numeric:tabular-nums}
+    #localHint {display:flex;align-items:center;gap:var(--layout-space-snug);font-size:var(--layout-text-label);line-height:1.6}
+    #localHint svg {flex:none;width:18px;height:18px;color:var(--accent)}
+    #models .summary h2 {min-width:0}
+    #models .summary button {padding-inline:var(--layout-space-snug)}
+    #models article {gap:var(--layout-space-snug)}
+    #models .row {padding-top:var(--layout-space-snug);border-top:1px solid var(--border)}
+    #libraryEmpty {align-content:center;text-align:center;justify-items:center;padding-block:var(--layout-space-loose)}
+    #libraryEmpty svg {width:48px;height:48px;color:var(--accent);margin-bottom:var(--layout-space-tight)}
+    #libraryEmpty p {max-width:23em}
+    #libraryEmpty button {padding-inline:var(--layout-space-loose)}
+    #categories button {flex:0 1 auto}
+    .filters button {overflow-wrap:anywhere}
+    #editor article {gap:var(--layout-space-comfortable)}
+    #editor small {line-height:1.55}
+    #editor label {color:var(--heading)}
+    #editor label input {color:var(--text)}
+    #catalog {padding-block:var(--layout-space-tight);border-block:1px solid var(--border)}
+    #catalogEdit {padding-bottom:var(--layout-space-base)}
+    #catalogEdit > small {color:var(--muted)}
+    #voiceHint,#importHint {border-radius:var(--layout-radius-control);padding:var(--layout-space-base);background:var(--soft);color:var(--accent)}
+    #voiceHint {font-size:var(--layout-text-label)}
+    #voiceGuide #voiceKinds {align-items:stretch}
+    #voiceGuide #voiceKinds button {min-width:4.6em}
+    #remove {justify-self:center}
+    #notice {margin-bottom:var(--layout-space-base)}
     .filters {display:flex;flex-wrap:wrap;gap:var(--layout-space-tight)}
     .filters button {padding:var(--layout-space-compact) var(--layout-space-snug);font-size:var(--layout-text-label);color:var(--muted)}
     .filters button[aria-pressed=true] {color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
@@ -84,18 +127,41 @@
     #draftRows {max-height:42vh;overflow:auto}
     #new button.line {width:100%}
     #new .line .service-icon {width:40px;height:40px;color:var(--accent);background:var(--soft);padding:9px;border-radius:var(--layout-radius-control)}
-    #new .line span {flex:1;min-width:0;overflow-wrap:anywhere}
-    #new {gap:0;background:var(--surface);border-radius:var(--layout-radius-card);overflow:hidden}
+    #new .line span {flex:1;min-width:0;overflow-wrap:anywhere;color:var(--heading);font-size:1rem;line-height:1.4}
+    #new {gap:var(--layout-space-base)}
+    #intro {display:flex;align-items:center;gap:var(--layout-space-base);padding:var(--layout-space-comfortable);border-radius:var(--layout-radius-card);background:linear-gradient(120deg,var(--soft),var(--surface))}
+    #intro small {line-height:1.65;margin-top:var(--layout-space-tight)}
+    #intro svg {width:76px;flex:none;color:var(--accent)}
+    .methods {overflow:hidden;background:var(--surface);border:1px solid var(--border);border-radius:var(--layout-radius-card)}
+    #new h2 {font-size:var(--layout-text-title)}
+    #new .section-heading {margin-top:var(--layout-space-tight);font-size:var(--layout-text-body)}
+    #new .line {position:relative;min-height:72px;padding:var(--layout-space-base) var(--layout-space-comfortable)}
+    #new .line:active:not(:disabled) {background:var(--subtle);transform:none}
+    #new .line:focus-visible {outline-offset:-3px}
+    #new .line .service-icon {transition:transform var(--motion-duration-press) var(--motion-ease-enter)}
+    #new .line:active .service-icon {transform:scale(var(--motion-scale-press))}
     #new .line {border-radius:0;gap:12px}
-    #new .line+.line {border-top:1px solid var(--border)}
-    #voiceSection {display:grid;gap:var(--layout-space-base);min-width:0}
-    #mini .service-icon {color:var(--error);background:color-mix(in srgb,var(--error) 9%,var(--surface))}
+    #new .line:not(:last-child)::after {content:"";position:absolute;bottom:0;height:1px;inset-inline:68px var(--layout-space-comfortable);background:var(--border)}
+    #new .line .chevron {width:18px;height:18px}
+    #voiceSection,#voiceGuide {display:grid;gap:var(--layout-space-base);min-width:0}
+    #new #mini .service-icon {color:var(--heading);background:var(--subtle)}
     details {min-width:0}
     summary {min-height:var(--layout-target-min);cursor:pointer;font-weight:600;padding:var(--layout-space-snug) 0}
     #libraryTools,#catalogEdit,#apiFields,#loginFields,#taskQuery {display:grid;gap:var(--layout-space-snug);min-width:0}
     #modelCount {font-weight:400;color:var(--muted)}
     .long {user-select:all;overflow-wrap:anywhere}
-    @media(prefers-reduced-motion:reduce){button{transition:none} button:active{transform:none}}
+    @media(max-width:360px) {
+      main {padding-inline:var(--layout-space-base)}
+      #add {padding-inline:var(--layout-space-tight)}
+      #editor article {padding:var(--layout-space-base)}
+      #intro svg {width:54px}
+      #protocol {gap:0}
+      #protocol button {padding-inline:var(--layout-space-tight)}
+    }
+    @media(prefers-reduced-motion:reduce){
+      *,*::before,*::after {transition:none!important;animation:none!important}
+      button:active:not(:disabled),#new .line:active .service-icon {transform:none}
+    }
   </style>
 </head>
 <body>
@@ -114,16 +180,48 @@
       <input type="search" id="search" aria-label="搜索模型或服务" placeholder="搜索模型或服务" autocomplete="off">
       <div id="categories" class="filters" role="group" aria-label="模型分类"></div>
     </div>
-    <small id="count"></small>
+    <small id="count" role="status"></small>
     <div id="models"></div>
-    <small id="localHint">凭据在手机上加密保存，电脑关机后也能用。</small>
+    <article id="libraryEmpty" hidden>
+      <svg viewBox="0 0 48 48" aria-hidden="true" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none">
+        <path fill="var(--soft)" d="m4 15 20-10 20 10-20 10z"/><path d="m4 24 20 10 20-10M4 33l20 10 20-10"/>
+      </svg>
+      <h2 id="emptyTitle"></h2>
+      <p id="emptyNote"></p>
+      <button class="soft" id="emptyAction"></button>
+    </article>
+    <small id="localHint" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M12 2 4 5v6c0 5 3 9 8 11 5-2 8-6 8-11V5l-8-3Z"/><path d="m8 12 3 3 5-6"/></svg>
+      服务凭据加密保存在手机上。
+    </small>
   </section>
   <section id="new" hidden>
-    <button class="line" id="mini"><svg class="service-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 15V9m4 10V5m5 15V4m5 15V5m4 10V9"/></svg><span>MiniMax<small>文本、语音合成、图片和视频生成</small></span><svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
-    <button class="line" id="codex"><svg class="service-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM7 9l3 3-3 3m6 0h4"/></svg><span>Codex 登录文件<small>选择本机的 Codex 或 DSH 登录文件</small></span><svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
-    <button class="line" id="manual"><svg class="service-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg><span>添加 API 服务<small>从接口读取模型，也可以手动添加</small></span><svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
-    <button class="line" id="voiceApi" hidden><svg class="service-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4m5-9v14m4-17v20m4-16v12m5-8v4"/></svg><span>添加语音服务<small>语音识别、播报或双工语音</small></span><svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
-    <button class="line" id="fromPc"><svg class="service-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 15V4h18v11M12 11v10m-4-4 4 4 4-4"/></svg><span>从电脑导入<small>从已连接的电脑选择 API 服务</small></span><svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
+    <div id="intro">
+      <div><h2>在手机上使用模型</h2><small>手机直连服务，电脑离线也能用。<br>登录凭据在手机上加密保存。</small></div>
+      <svg viewBox="0 0 84 76" aria-hidden="true" fill="none">
+        <ellipse cx="43" cy="66" rx="34" ry="5" fill="var(--accent-border)" opacity=".45"/>
+        <g stroke-linejoin="round" stroke-linecap="round" stroke-width="1.8" stroke="currentColor">
+          <rect x="17" y="7" width="35" height="57" rx="9" fill="var(--surface)"/>
+          <path d="M30 13h9M31 58h7"/>
+          <path d="m35 43 20 10 20-10v6L55 59 35 49Z" fill="var(--accent-border)"/>
+          <path d="m35 34 20 10 20-10v6L55 50 35 40Z" fill="var(--soft)"/>
+          <path d="M35 31 55 21 75 31 55 41Z" fill="var(--surface)"/>
+          <path d="m49 31 6-3 6 3-6 3Z" fill="currentColor"/>
+          <path d="M66 5v10m-5-5h10M8 30v6m-3-3h6"/>
+        </g>
+      </svg>
+    </div>
+    <h2 class="section-heading">添加服务</h2>
+    <div class="methods">
+      <button class="line" id="voiceApi" hidden><svg class="service-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4m5-9v14m4-17v20m4-16v12m5-8v4"/></svg><span>添加语音服务<small>语音识别、回复播报、双工语音</small></span><svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
+      <button class="line" id="manual"><svg class="service-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg><span>添加 API 服务<small>填写接口地址和 API Key</small></span><svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
+      <button class="line" id="fromPc"><svg class="service-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 15V4h18v11M12 11v10m-4-4 4 4 4-4"/></svg><span>从电脑导入<small>复用已配对电脑上的服务配置</small></span><svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
+    </div>
+    <h2 class="section-heading">快速配置</h2>
+    <div class="methods">
+      <button class="line" id="mini"><svg class="service-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 15V9m4 10V5m5 15V4m5 15V5m4 10V9"/></svg><span>MiniMax<small>文本、语音合成、图片和视频生成</small></span><svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
+      <button class="line" id="codex"><svg class="service-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM7 9l3 3-3 3m6 0h4"/></svg><span>Codex 登录文件<small>选择本机的 Codex 或 DSH 登录文件</small></span><svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
+    </div>
   </section>
   <section id="picker" hidden>
     <p id="hint"></p>
@@ -141,11 +239,13 @@
   <section id="editor" hidden>
     <article>
       <p id="importHint" hidden>这台电脑只提供配置。核对接口地址后，补填 API Key 即可保存。</p>
+      <div id="voiceGuide" hidden>
+        <div id="voiceKinds" class="row" role="group" aria-label="语音服务类型"></div>
+        <small id="voiceHint"></small>
+      </div>
       <label>服务名称<input id="name" placeholder="给服务起个名字" autocomplete="off" maxlength="128"></label>
       <div id="voiceSection" hidden>
-        <div id="voiceKinds" class="row" role="group" aria-label="语音服务类型"></div>
         <label>模型 ID<input id="voiceId" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="256" placeholder="服务商提供的模型名称"></label>
-        <small id="voiceHint"></small>
       </div>
       <div id="apiFields">
         <div id="regional"><label>服务区域</label><div class="row" id="region" role="group" aria-label="服务区域"></div></div>
@@ -157,7 +257,7 @@
         <details id="catalog">
           <summary>管理模型 <span id="modelCount"></span><svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></summary>
           <div id="catalogEdit">
-            <small>点击分类可以修改。更改列表后，点下方的保存按钮。</small>
+            <small>点模型右侧可改分类，保存后生效。</small>
             <div id="draftRows"></div>
             <label>模型 ID<input id="model" placeholder="输入要添加的模型 ID" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="256"></label>
             <div id="kinds" class="filters" role="group" aria-label="添加模型的分类"></div>
@@ -213,7 +313,33 @@ function notice(message = '', error = false) {
   $('notice').classList.toggle('error', error);
   if (message) $('notice').scrollIntoView({block:'nearest'});
 }
+function clearFieldError() {
+  const note = $('fieldError');
+  if (!note) return;
+  const field = $(note.dataset.for);
+  field.removeAttribute('aria-invalid');
+  field.removeAttribute('aria-describedby');
+  note.remove();
+}
+function invalid(id, message) {
+  clearFieldError();
+  const field = $(id);
+  const note = text('small',message);
+  note.id = 'fieldError';
+  note.className = 'field-error';
+  note.dataset.for = id;
+  note.setAttribute('role','alert');
+  field.setAttribute('aria-invalid','true');
+  field.setAttribute('aria-describedby',note.id);
+  field.after(note);
+  field.focus();
+  field.scrollIntoView({block:'center'});
+}
+$('editor').addEventListener('input',event => {
+  if (event.target.hasAttribute('aria-invalid')) clearFieldError();
+});
 function show(id, title, back) {
+  clearFieldError();
   for (const section of document.querySelectorAll('main > section')) section.hidden = section.id !== id;
   if (page === 'editor' && id !== 'delete') $('secret').value = '';
   if (page === 'test') { $('prompt').value = ''; $('reply').textContent = ''; }
@@ -226,6 +352,7 @@ function show(id, title, back) {
 }
 function lock(busy) {
   for (const el of document.querySelectorAll('main button, input, textarea, #add')) el.disabled = busy;
+  document.querySelector('main').setAttribute('aria-busy',String(busy));
 }
 function call(action, payload, done, progress, failed) {
   if (pending) return;
@@ -330,6 +457,8 @@ function choices(target, labels, selected, onSelect) {
 function home(message) {
   show('home','模型服务');
   $('models').replaceChildren();
+  $('count').textContent = '';
+  $('libraryEmpty').hidden = $('localHint').hidden = true;
   call('list', {}, result => {
     rows = result;
     if (!rows.some(row => row.id === scope)) scope = '';
@@ -356,12 +485,13 @@ function render() {
   $('models').replaceChildren();
   $('new').hidden = !!rows.length || library;
   $('add').hidden = !$('new').hidden;
-  $('libraryTools').hidden = !library;
+  $('libraryTools').hidden = !library || !rows.length;
+  $('libraryEmpty').hidden = true;
   $('servicesTab').setAttribute('aria-pressed',String(!library));
   $('libraryTab').setAttribute('aria-pressed',String(library));
-  $('localHint').hidden = library;
+  $('localHint').hidden = library || !rows.length;
   if (!library) {
-    $('count').textContent = rows.length ? rows.length + ' 个本机服务' : '添加一个服务，即可在模型库选择模型。';
+    $('count').textContent = rows.length ? rows.length + ' 个本机服务' : '';
     for (const row of rows) {
       const n = catalogOf(row).length;
       const card = document.createElement('article');
@@ -384,8 +514,11 @@ function render() {
   const selected = rows.find(row => row.id === scope);
   $('clearScope').hidden = !selected;
   $('clearScope').textContent = selected ? selected.name + ' · 显示全部服务' : '';
-  const labels = {'':'全部',...kinds};
-  if (!rows.some(row => catalogOf(row).some(item => item.category === 'music'))) delete labels.music;
+  const available = new Set((selected ? [selected] : rows).flatMap(row => catalogOf(row).map(item => item.category)));
+  if (!available.has(kind)) kind = '';
+  const labels = {'':'全部'};
+  for (const [key,label] of Object.entries(kinds)) if (available.has(key)) labels[key] = label;
+  $('categories').hidden = available.size < 2;
   choices('categories',labels,kind,k => {kind = k; render()});
   const query = $('search').value.trim().toLowerCase();
   let n = 0;
@@ -417,7 +550,16 @@ function render() {
       $('models').append(card);
     }
   }
-  $('count').textContent = n ? n + ' 个模型' : rows.length ? '没有匹配的模型，请检查筛选条件或在服务中添加。' : '添加服务后，模型会显示在这里。';
+  $('count').textContent = n ? n + ' 个模型' : '';
+  if (!n) {
+    const filtered = Boolean(query || kind);
+    $('libraryEmpty').hidden = false;
+    $('emptyTitle').textContent = filtered ? '没有匹配的模型' : '模型库还是空的';
+    $('emptyNote').textContent = filtered ? '换个关键词，或清除当前筛选。' : rows.length
+      ? '在模型服务里获取模型列表，或手动填写模型 ID。' : '添加服务后，这里会列出可用的模型。';
+    $('emptyAction').textContent = filtered ? '清除筛选' : rows.length ? '查看模型服务' : '添加服务';
+    $('emptyAction').onclick = () => filtered ? view(true,scope) : rows.length ? view(false) : add();
+  }
 }
 $('search').oninput = render;
 $('servicesTab').onclick = () => view(false);
@@ -430,15 +572,16 @@ function addVoice(category) { edit({protocol:'custom',category}); }
 let directKind;
 const voiceExamples = {asr:'https://api.openai.com/v1/audio/transcriptions', tts:'https://api.openai.com/v1/audio/speech', realtime:'https://api.openai.com/v1/realtime'};
 function voiceFields(kind) {
+  clearFieldError();
   if (directKind && directKind !== kind) { $('secret').value=''; $('voiceId').value=''; $('endpoint').value=''; }
   directKind = kind;
   choices('voiceKinds',directKinds,kind,voiceFields);
   $('voiceKinds').hidden = !!service.id;
   $('voiceId').placeholder = {asr:'例如 whisper-1',tts:'例如 gpt-4o-mini-tts',realtime:'例如 gpt-realtime'}[kind];
-  $('voiceHint').textContent = {asr:'选择后，实时语音和新的常驻录音都会使用此服务。',tts:'用于朗读角色回复。请填写兼容语音合成的接口。',realtime:'填写兼容 OpenAI Realtime 的服务。接通后模型可以直接听和说。'}[kind];
+  $('voiceHint').textContent = {asr:'保存后，在语音助手里选择「本机」，用于识别说话内容和常驻转写。',tts:'保存后，在语音助手的「播报」中选择本机模型，朗读角色回复。',realtime:'用于双工模式。请填写兼容 OpenAI Realtime 的接口，接通后就能直接和角色对话。'}[kind];
   $('title').textContent = (service.id ? '编辑' : '添加') + directKinds[kind];
-  $('endpoint').placeholder = voiceExamples[kind];
-  $('example').textContent = '请填完整的 HTTPS 地址，保存时不会发起通话。';
+  $('endpoint').placeholder = '填写完整的 HTTPS 接口地址';
+  $('example').textContent = '示例 ' + voiceExamples[kind] + (kind === 'realtime' ? '。保存时不会发起通话。' : '');
   keyHint();
 }
 $('mini').onclick = () => edit({name:'MiniMax',protocol:'chat',endpoint:regions.cn,models:references('cn')});
@@ -463,7 +606,7 @@ function pick(computer) {
   $('retry').onclick = () => pick(pc);
   call(pc ? 'catalog' : 'computers', pc ? {computerId:pc.id} : {}, rows => {
     options = rows;
-    $('filter').hidden = rows.length < 2;
+    $('filter').hidden = !rows.length;
     $('filter').placeholder = pc ? '搜索服务或模型' : '搜索电脑';
     filter();
   },pc ? '正在读取模型服务…' : '正在查找在线电脑…');
@@ -589,7 +732,9 @@ function edit(row, imported = false, expand = false) {
   service = row;
   const login = row.protocol === 'codex';
   mini = isMini(row);
-  show('editor',row.id ? '编辑服务' : login ? '导入 Codex' : mini ? '添加 MiniMax' : '添加 API 服务',imported ? () => pick(pc) : () => home());
+  // Keep the source list in the back stack when it was opened from the library or add action.
+  const back = imported ? () => pick(pc) : page === 'new' ? add : () => home();
+  show('editor',row.id ? '编辑服务' : login ? '导入 Codex' : mini ? '添加 MiniMax' : '添加 API 服务',back);
   $('importHint').hidden = !imported;
   $('name').value = row.name || '';
   $('endpoint').value = row.endpoint || '';
@@ -600,7 +745,7 @@ function edit(row, imported = false, expand = false) {
   $('apiFields').hidden = login;
   directKind = '';
   const single = supportsVoice && row.protocol === 'custom' && Object.hasOwn(directKinds,row.category);
-  $('voiceSection').hidden = !single;
+  $('voiceGuide').hidden = $('voiceSection').hidden = !single;
   $('catalog').hidden = $('catalogHint').hidden = single;
   $('endpoint').placeholder = '';
   $('loginFields').hidden = !login;
@@ -622,8 +767,8 @@ function edit(row, imported = false, expand = false) {
   if (mini && !row.models) draft = importedCatalog(row);
   $('regional').hidden = !mini;
   $('generic').hidden = mini;
-  $('catalog').open = expand || (!mini && !row.id);
-  $('catalogHint').textContent = mini ? '官方目录将加入模型库，权限以账号为准。' : '可以先保存服务，再点「获取模型」读取列表。';
+  $('catalog').open = expand;
+  $('catalogHint').textContent = mini ? '官方目录会加入模型库，能否调用取决于账号权限。' : '可展开后手动添加，也可先保存，再点「获取模型」。';
   entryTypes('llm');
   setProtocol(protocol);
   if (mini) setRegion(regionOf(row));
@@ -631,20 +776,21 @@ function edit(row, imported = false, expand = false) {
 }
 function save(loginFile) {
   const name = $('name').value.trim();
-  if (!name) { $('name').focus(); return; }
+  if (!name) return invalid('name','请填写服务名称，方便稍后选择。');
   const payload = {protocol,name,category:'llm',endpoint:$('endpoint').value.trim()};
   if (service.id) payload.id = service.id;
   if (directKind) {
     payload.category = directKind;
     payload.model = $('voiceId').value.trim();
     payload.apiKey = $('secret').value;
-    if (!payload.model) { $('voiceId').focus();notice('填写服务商提供的模型 ID',true);return; }
-    if (!payload.endpoint) { $('endpoint').focus();notice('请填写服务接口地址',true);return; }
+    if (!payload.model) return invalid('voiceId','请填写服务商提供的模型 ID。');
+    if (!payload.endpoint) return invalid('endpoint','请填写服务接口地址。');
   } else if (protocol === 'codex') {
     if (loginFile) delete payload.endpoint;
     payload.model = $('codexModel').value.trim();
-    if (!payload.model) { $('codexModel').focus(); notice('请输入账号可用的 Codex 模型 ID',true); return; }
+    if (!payload.model) return invalid('codexModel','请填写账号可用的 Codex 模型 ID。');
   } else {
+    if (!payload.endpoint) return invalid('endpoint','请填写服务接口地址。');
     if ($('model').value.trim() && !append()) return;
     const region = regionOf(payload);
     if (!mini && region) draft = merge(draft,references(region));
@@ -662,8 +808,8 @@ function save(loginFile) {
 $('save').onclick = () => save(false);
 $('importCodex').onclick = () => save(true);
 $('remove').onclick = () => {
-  const back = previous;
-  show('delete','删除服务',() => show('editor','编辑服务',back));
+  const back = previous, title = $('title').textContent;
+  show('delete','删除服务',() => show('editor',title,back));
   $('removeTitle').textContent = '删除「' + service.name + '」？';
   $('secret').value = '';
 };
@@ -710,8 +856,10 @@ $('checkTask').onclick = () => {
   call('videoStatus',{...active,taskId},result => display(result,result.startsWith('https://') ? '长按复制视频链接' : '视频进度'),'正在查询视频进度…');
 };
 const setupKind = supportsVoice && window.phoneModels.voiceCategory?.();
-if (Object.hasOwn(directKinds,setupKind)) addVoice(setupKind);
-else home();
+if (Object.hasOwn(directKinds,setupKind)) {
+  addVoice(setupKind);
+  previous = undefined;
+} else home();
 </script>
 </body>
 </html>

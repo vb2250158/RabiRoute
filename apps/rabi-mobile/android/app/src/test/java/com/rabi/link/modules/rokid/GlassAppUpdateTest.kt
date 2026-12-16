@@ -29,7 +29,7 @@ class GlassAppUpdateTest {
         assertFalse(restricted.getBoolean("always"))
         assertFalse(restricted.getBoolean("screenOff"))
         assertEquals(0,restricted.getJSONArray("triggers").length())
-        for (api in listOf(20,21)) {
+        for (api in listOf(20,21,22)) {
             app.ready(api,"")
             val modern = app.compatibleDisplay(settings)
             assertEquals("always",modern.getString("mode"))
@@ -44,6 +44,22 @@ class GlassAppUpdateTest {
             .map { it.resolve("glass-app/build.gradle") }.first { it.isFile }.readText()
         assertTrue(project.contains("versionName \"${GlassAppUpdate.BUNDLED}\""))
         assertTrue(project.contains("versionCode ${GlassAppUpdate.REQUIRED_API}"))
+    }
+
+    @Test fun completionWaitsForCapableGlassesWithoutLosingOtherWidgets() {
+        val app = GlassAppUpdate()
+        val items = JSONArray("[{k:completed},{k:agent},{k:pet,id:'pet-2'}]")
+        val preview = JSONArray("[[completed,0,0,24,false],[agent,0,0,24,false]]")
+        assertEquals(1,app.compatibleLayout(items).length())
+        app.ready(21,"0.3.10")
+        assertEquals(2,app.compatibleLayout(items).length())
+        assertEquals("agent",app.previewRows(preview)!!.getJSONArray(0).getString(0))
+        app.ready(22,"0.3.11")
+        assertEquals(3,app.compatibleLayout(items).length())
+        assertEquals(2,app.previewRows(preview)!!.length())
+        app.queried(false)
+        assertEquals(1,app.compatibleLayout(items).length())
+        assertEquals(3,items.length())
     }
 
     @Test fun distinguishesInstalledFromConfirmedAndAvoidsDowngrades() {
@@ -90,7 +106,8 @@ class GlassAppUpdateTest {
         app.beginUpload()
         assertTrue(app.recheckAfterFailure())
         app.queried(true)
-        assertFalse(app.ready(21,"0.3.10"))
+        assertTrue(app.ready(21,"0.3.10"))
+        assertFalse(app.ready(22,"0.3.11"))
         assertEquals("current", app.mode("ready",false))
     }
 

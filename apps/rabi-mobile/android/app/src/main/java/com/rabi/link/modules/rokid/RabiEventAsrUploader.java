@@ -190,12 +190,29 @@ public final class RabiEventAsrUploader implements AutoCloseable {
     interface TranscriptListener { void finalTranscript(String captureId, String eventId, String text, long endedAt); }
     private TranscriptListener transcriptListener;
     void setTranscriptListener(TranscriptListener listener) { transcriptListener = listener; }
+    interface RequestListener { void request(String captureId, String eventId, long endedAt, boolean started); }
+    private RequestListener requestListener;
+    void setRequestListener(RequestListener listener) { requestListener = listener; }
+
+    private static long endedAt(List<RabiDurableAudioSpool.Segment> event) {
+        long end = 0;
+        for (RabiDurableAudioSpool.Segment part : event) end = Math.max(end, part.endedAt);
+        return end;
+    }
+
+    private void request(List<RabiDurableAudioSpool.Segment> event, boolean started) {
+        RabiDurableAudioSpool.Segment head = event.get(0);
+        if (requestListener != null && AssistantSpeech.isCapture(head.captureId))
+            requestListener.request(head.captureId, head.eventId, endedAt(event), started);
+    }
+
     boolean process(RabiDurableAudioSpool spool, RabiDurableAudioSpool.Segment head, java.util.function.BooleanSupplier current) throws Exception {
         List<RabiDurableAudioSpool.Segment> event = spool.transcriptionEvent(head);
         if (event.isEmpty()) return false;
         try {
             return processEvent(spool, head, current, event);
         } catch (Exception error) {
+            request(event, false);
             com.rabi.link.transport.AsrEventProgress.retry(head.eventId);
             throw error;
         }
@@ -251,9 +268,7 @@ public final class RabiEventAsrUploader implements AutoCloseable {
         }
         RabiRecordingEventSync.enqueue(context, receipt, event);
         if (transcriptListener != null) {
-            long endedAt = 0;
-            for (RabiDurableAudioSpool.Segment part : event) endedAt = Math.max(endedAt, part.endedAt);
-            transcriptListener.finalTranscript(head.captureId, head.eventId, receipt.optString("text"), endedAt);
+            transcriptListener.finalTranscript(head.captureId, head.eventId, receipt.optString("text"), endedAt(event));
         }
         for (RabiDurableAudioSpool.Segment part : event) {
             if (!current.getAsBoolean()) throw new IllegalStateException("ASR processing context changed");
@@ -302,6 +317,7 @@ public final class RabiEventAsrUploader implements AutoCloseable {
         com.rabi.link.transport.AsrEventProgress.processing(head.eventId);
         publish(relay, "processing");
         try (AsrUpload audio = upload(wavHeader(pcmBytes), new byte[0], event, spool, active)) {
+            request(event, true);
             JSONObject result = deviceSpeech().transcribe(model, audio, pcmBytes + 44L);
             if (!active.getAsBoolean()) throw new IllegalStateException("MOBILE_MODEL_CHANGED");
             // No timelineWorker here. The phone's recording stays in its local archive.
@@ -362,6 +378,7 @@ public final class RabiEventAsrUploader implements AutoCloseable {
         byte[] trailer = ("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8);
         RabiLinkManagerHttpResponse response;
         try (AsrUpload upload = upload(body.toByteArray(), trailer, event, spool, current)) {
+            request(event, true);
             response = tunnel.transcribe(activeUrl, activeToken, worker, "multipart/form-data; boundary=" + boundary,
                 upload, body.size() + pcmBytes + trailer.length);
         }

@@ -10,6 +10,10 @@ import com.rokid.cxr.Caps;
 import com.rabi.link.protocol.GlassWidgets;
 import com.rabi.link.protocol.GlassDisplay;
 import com.rabi.link.protocol.GlassTicker;
+import com.rabi.link.protocol.GlassVoice;
+import com.rabi.link.protocol.GlassVoiceMeter;
+import com.rabi.link.protocol.GlassCompletion;
+import com.rabi.link.protocol.GlassQuestion;
 import com.rabi.link.protocol.GlassSessionRows;
 import com.rabi.link.protocol.GlassAgentState;
 import com.rabi.link.protocol.WidgetDelta;
@@ -33,7 +37,8 @@ final class WidgetView extends View {
         if(!visible.contains("clock"))minute=-1;
     }
     private boolean shouldDraw(JSONObject item) {
-        return draft!=null || policy.showsItem(GlassWidgets.id(item),frameAt);
+        return draft!=null || policy.showsItem(GlassWidgets.id(item),frameAt) ||
+                ("voice".equals(item.optString("k")) && policy.showsCapture() && meter.active(frameAt));
     }
     private int fps=30,frameDelay=33,brightness=-1;
     private void configureDisplay(JSONObject command,JSONObject settings) {
@@ -94,6 +99,8 @@ final class WidgetView extends View {
         super(activity);
         setBackgroundColor(Color.BLACK);
         for (int i=0;i<ICONS.length;i++) symbol(GlassWidgets.KEYS[i],ICONS[i]);
+        symbol("writingPage",GlassVoice.PAGE);
+        symbol("writingPen",GlassVoice.PEN);
         symbol("pet","M5 10L3 3L10 6H14L21 3L19 10Q24 21 12 21Q0 21 5 10ZM9 12v1m6-1v1");
         // A half-height device badge masks the lower-left edge of the upright cell.
         symbol("phoneBattery","M10.5 11H15Q16.5 11 16.5 12.5V21.5Q16.5 23 15 23H10.5Q9 23 9 21.5V12.5Q9 11 10.5 11ZM12 20.5H13.5");
@@ -175,7 +182,7 @@ final class WidgetView extends View {
             revision=0;
             try { items = GlassWidgets.layout(command.getJSONArray("items").toString()); }
             catch (JSONException invalid) { return; }
-            phoneLevel=-1;phoneCharging=false;resetAgent();readBattery();lines.clear(); expiry.clear(); status.clear(); started.clear(); session = id;
+            phoneLevel=-1;phoneCharging=false;resetAgent();meter.reset();setVoice(GlassVoice.EMPTY);completion=GlassCompletion.EMPTY;question=GlassQuestion.EMPTY;readBattery();lines.clear(); expiry.clear(); status.clear(); started.clear(); session = id;
             profile = GlassWidgets.profile(Build.MODEL);
             if (profile.isEmpty()) profile = GlassWidgets.profile(Build.PRODUCT);
             if (profile.isEmpty() && "color".equals(command.optString("profile"))) profile = "color";
@@ -201,6 +208,9 @@ final class WidgetView extends View {
                     }
                     reconcilePets(next);
                     if(!retain.contains("agent"))resetAgent();
+                    if(!retain.contains("question"))question=GlassQuestion.EMPTY;
+                    if(!retain.contains("completed"))completion=GlassCompletion.EMPTY;
+                    if(!retain.contains("voice")){meter.reset();setVoice(GlassVoice.EMPTY);}
                     if(!retain.contains("phoneBattery")){phoneLevel=-1;phoneCharging=false;}
                     lines.keySet().retainAll(retain);status.keySet().retainAll(retain);
                     expiry.keySet().retainAll(retain);started.keySet().retainAll(retain);
@@ -251,6 +261,15 @@ final class WidgetView extends View {
             } catch (JSONException ignored) {}
             send("alive",result);
         }
+        else if ("voiceLevel".equals(kind)) {
+            long now=SystemClock.elapsedRealtime();
+            int level=command.optInt("level",-2);
+            boolean starting=!meter.active(now);
+            if(meter.receive(level,now) && voice.end<=now){
+                if(level<0)policy.forget("voice");
+                else if(starting || level>0)policy.trigger("voice",now);
+            }
+        }
         else if (kind.startsWith("pet")) {
             PetPlayer player=pets.get(command.optString("petId","pet"));
             if(player==null)return;
@@ -263,6 +282,29 @@ final class WidgetView extends View {
                 JSONObject item = items.optJSONObject(i);
                 if (!kind.equals(item.optString("k")) || !GlassWidgets.visible(item)) continue;
                 long eventAt=SystemClock.elapsedRealtime();
+                if("question".equals(kind)){
+                    long duration=1000L*policy.contentSeconds(kind,item.optInt("seconds",5));
+                    GlassQuestion next=question.receive(command,eventAt,duration,GlassWidgets.isBrief(item));
+                    if(next!=question){
+                        question=next;
+                        if(question.end>eventAt)policy.trigger(kind,eventAt);
+                        else policy.forget(kind);
+                    }
+                    break;
+                }
+                if("completed".equals(kind)){
+                    long duration=1000L*policy.contentSeconds(kind,item.optInt("seconds",5));
+                    GlassCompletion next=completion.receive(command,eventAt,duration,GlassWidgets.isBrief(item));
+                    if(next!=completion){
+                        completion=next;
+                        policy.trigger(kind,eventAt);
+                    }
+                    break;
+                }
+                if("voice".equals(kind)){
+                    updateVoice(command,item,eventAt);
+                    break;
+                }
                 if("agent".equals(kind)){
                     updateAgent(command,item,eventAt);
                     break;
@@ -353,6 +395,14 @@ final class WidgetView extends View {
         handler.removeCallbacks(tick);
         renderedCount=renderedIndex=0;
         renderedAgent="hidden";
+        question=question.expired(now);
+        if(question.end>now)wait=Math.min(wait,question.end-now);
+        completion=completion.expired(now);
+        if(completion.end>now)wait=Math.min(wait,completion.end-now);
+        GlassVoice currentVoice=voice.expired(now);
+        if(currentVoice!=voice)setVoice(currentVoice);
+        if(voice.end>now)wait=Math.min(wait,voice.end-now);
+        wait=Math.min(wait,meter.remaining(now));
         long remaining=awaitDisplay?0:policy.remaining(now);
         drawn=draft!=null || remaining>0;
         // Black is transparent on the optical display. Stay subscribed, with no animation loop.
@@ -388,6 +438,15 @@ final class WidgetView extends View {
                     int dx=ax>0?width-side-4:desktop&&ax==0?(width-side)/2:4;
                     int dy=desktop&&GlassWidgets.anchor(item.optInt("y"),GlassWidgets.height(item),640)>=0?72:0;
                     glyph(canvas,key,item.optInt("x")+dx,item.optInt("y")+dy,side,tint(key));
+                    continue;
+                } else if ("question".equals(key)) {
+                    if(question.end>now)drawQuestion(canvas,item);
+                    continue;
+                } else if ("completed".equals(key)) {
+                    wait=Math.min(wait,drawCompletion(canvas,item,now));
+                    continue;
+                } else if ("voice".equals(key)) {
+                    wait=Math.min(wait,drawVoice(canvas,item,now));
                     continue;
                 } else if ("clock".equals(key)) {
                     if(now>=clockDue){
@@ -610,7 +669,7 @@ final class WidgetView extends View {
         }
         // Non-directory events have no provider metadata. Use their own glyph and actual content.
         glyph(c,icon,12,mid-13+shift,26,color);
-        boolean audio="voice".equals(key)||"record".equals(key);
+        boolean audio="record".equals(key);
         if(audio && key.equals(icon)){
             stroke(color,2);
             for(int n=0;n<LEVELS.length;n++){
@@ -637,6 +696,208 @@ final class WidgetView extends View {
             offset=end;
         }
     }
+    private GlassQuestion question=GlassQuestion.EMPTY;
+    private int firstLine(String text,int room) {
+        int end=paint.breakText(text,true,room,null);
+        return end>0 && Character.isHighSurrogate(text.charAt(end-1))?end-1:end;
+    }
+    private float answerLabel(Canvas c,String text,float x,int h,float room,int color) {
+        font(16,false);
+        float w=Math.max(54,Math.min(room,paint.measureText(text)+22));
+        paint.setColor(color);
+        paint.setAlpha(41);
+        c.drawRoundRect(x,h-31,x+w,h-7,8,8,paint);
+        font(16,false);
+        String visible=fit(text,w-12);
+        c.drawText(visible,x+(w-paint.measureText(visible))/2,h-13,paint);
+        return x+w+8;
+    }
+    private void drawQuestion(Canvas c,JSONObject item) {
+        int w=GlassWidgets.baseWidth(item),h=GlassWidgets.baseHeight(item);
+        int size=item.optInt("size",24)-4,color=tint("question");
+        c.translate(item.optInt("x"),item.optInt("y"));
+        c.clipRect(0,0,w,h);
+        if(GlassWidgets.isBrief(item) || question.title.isEmpty()){
+            glyph(c,"question",w/2f-13,h/2f-13,26,color);
+            return;
+        }
+        boolean choices=h>=64 && !question.first.isEmpty(),inline=h<64 || (h==64 && choices);
+        card(c,w,1,h-2,16,color);
+        glyph(c,"question",12,h==44?11:6,22,color);
+        if(!inline)label(c,"Agent 待答",42,23,16,w-56,true);
+        int x=inline?42:14,room=w-x-14;
+        font(size,false);
+        String text=question.title;
+        int end=h==120?firstLine(text,room):text.length();
+        if(end<text.length()){
+            c.drawText(text,0,end,x,48,paint);
+            label(c,text.substring(end),x,72,size,room,false);
+        }else{
+            int y=h==44?29:inline?24:h==64?50:(h+(choices?6:36))/2;
+            label(c,text,x,y,size,room,false);
+        }
+        if(choices){
+            int limit=question.second.isEmpty()?w-28:(w-36-(question.extra>0?34:0))/2;
+            float left=answerLabel(c,question.first,14,h,limit,color);
+            if(!question.second.isEmpty())left=answerLabel(c,question.second,left,h,limit,color);
+            if(question.extra>0)label(c,"+"+question.extra,left,h-13,16,30,true);
+        }
+    }
+
+    private GlassCompletion completion=GlassCompletion.EMPTY;
+    private final Path checkPath=new Path();
+
+    private long drawCompletion(Canvas c,JSONObject item,long now) {
+        if(completion.end<=now)return Long.MAX_VALUE;
+        int w=GlassWidgets.baseWidth(item), h=GlassWidgets.baseHeight(item), color=tint("completed");
+        float mid=h/2f;
+        boolean brief=GlassWidgets.isBrief(item) || completion.row==null;
+        boolean motion=draft==null && android.animation.ValueAnimator.areAnimatorsEnabled();
+        c.translate(item.optInt("x"),item.optInt("y"));
+        c.clipRect(0,0,w,h);
+        if(!brief){
+            GlassSessionRows row=completion.row;
+            card(c,w,1,h-2,h==44?21:18,color);
+            int size=item.optInt("size",24)-4, room=w-58;
+            boolean source=!row.pc.isEmpty() || !row.label.isEmpty();
+            float y=mid+(source?-2:7);
+            String title=row.title.isEmpty()?"会话完成":row.title;
+            font(size,false);
+            if(h>=90 && paint.measureText(title)>room){
+                int end=firstLine(title,room);
+                y+=(size+3)/2f;
+                c.drawText(title,0,end,44,y-size-3,paint);
+                title=title.substring(end);
+            }
+            label(c,title,44,y,size,room,false);
+            if(source){
+                if(providers.containsKey(row.provider)){
+                    c.save();
+                    c.translate(44,y+4);
+                    c.scale(18f/28,18f/28);
+                    provider(c,row.provider,0,14,color);
+                    c.restore();
+                }else glyph(c,"monitor",44,y+5,16,color);
+                font(15,true);
+                c.drawText(sourceLine(row,w-80),66,y+18,paint);
+            }
+        }
+        // Reveal the two strokes once. No halo or brightness pulse on the near-eye display.
+        c.translate((brief?w*.5f:22)-12,mid-12);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(color);
+        c.drawCircle(12,12,12,paint);
+        float t=motion?Math.min(1,(now-completion.start)/320f):1;
+        checkPath.rewind();
+        checkPath.moveTo(4,12);
+        float first=Math.min(1,t*3);
+        checkPath.lineTo(4+5*first,12+5*first);
+        if(t>1f/3){
+            float second=(t*3-1)*.5f;
+            checkPath.lineTo(9+11*second,17-11*second);
+        }
+        stroke(Color.BLACK,2.4f);
+        paint.setStrokeJoin(Paint.Join.ROUND);
+        c.drawPath(checkPath,paint);
+        paint.setStrokeJoin(Paint.Join.MITER);
+        return t<1?Math.min(frameDelay,completion.end-now):completion.end-now;
+    }
+
+    private final GlassVoiceMeter meter=new GlassVoiceMeter();
+    private GlassVoice voice=GlassVoice.EMPTY, measuredVoice;
+    private int[] voiceBreaks;
+    private float[] voiceWidths;
+    private int voiceLines, voiceWidth, voiceSize;
+
+    private void setVoice(GlassVoice next) {
+        voice=next;
+        measuredVoice=null;
+        voiceBreaks=null;
+        voiceWidths=null;
+        policy.forget("voice");
+    }
+    private void updateVoice(JSONObject command,JSONObject item,long now) {
+        long duration=1000L*policy.contentSeconds("voice",item.optInt("seconds",5));
+        GlassVoice next=voice.receive(command,now,duration,GlassWidgets.isBrief(item));
+        if(next==voice)return;
+        setVoice(next);
+        if(voice.end>now)policy.voiceStarted(now,voice.writing);
+    }
+
+    // Measure whole lines just once so that the visible prefix never changes its anchor.
+    private void measureVoice(int width,int size) {
+        if(measuredVoice==voice && voiceWidth==width && voiceSize==size)return;
+        voiceWidth=width;
+        voiceSize=size;
+        measuredVoice=voice;
+        voiceBreaks=new int[voice.length()+1];
+        voiceWidths=new float[voice.length()];
+        voiceLines=0;
+        while(voiceBreaks[voiceLines]<voice.length()){
+            int first=voiceBreaks[voiceLines],start=voice.offset(first);
+            int count=paint.breakText(voice.text,start,voice.text.length(),true,width-12,null);
+            int last=voice.fit(first,count);
+            voiceWidths[voiceLines]=paint.measureText(voice.text,start,voice.offset(last));
+            voiceBreaks[++voiceLines]=last;
+        }
+    }
+    private long drawVoice(Canvas c,JSONObject item,long now) {
+        long wait=voice.end-now;
+        if(wait<=0 && !meter.active(now))return Long.MAX_VALUE;
+        int w=GlassWidgets.baseWidth(item),h=GlassWidgets.baseHeight(item);
+        boolean motion=draft==null && android.animation.ValueAnimator.areAnimatorsEnabled();
+        c.translate(item.optInt("x"),item.optInt("y"));
+        c.clipRect(0,0,w,h);
+        // Foreground and background use the same meter. A pending request or a readable
+        // result owns this slot until its deadline, even when more PCM arrives.
+        if(wait<=0){
+            float cx=w*.5f,cy=h*.5f,level=meter.levelAt(now,motion);
+            int color=tint("voice");
+            glyph(c,"voice",cx-23,cy-12,24,color);
+            stroke(color,2.2f);
+            for(int n=0;n<5;n++){
+                float x=cx+4+4*n,half=GlassVoiceMeter.height(n,level)*.5f;
+                c.drawLine(x,cy-half,x,cy+half,paint);
+            }
+            return motion && meter.moving(now)?Math.max(33,frameDelay):Long.MAX_VALUE;
+        }
+        long age=now-voice.start;
+        if(voice.writing){
+            int side=Math.min(32,h);
+            c.translate((w-side)/2f,(h-side)/2f);
+            c.scale(side/24f,side/24f);
+            stroke(tint("voice"),1.5f);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+            c.drawPath(symbols.get("writingPage"),paint);
+            if(motion)c.translate(GlassVoice.penX(age),GlassVoice.penY(age));
+            c.drawPath(symbols.get("writingPen"),paint);
+            paint.setStrokeJoin(Paint.Join.MITER);
+            return motion?Math.min(wait,Math.max(33,frameDelay)):wait;
+        }
+        if(GlassWidgets.isBrief(item) || voice.text.isEmpty())return wait;
+        int size=Math.max(18,Math.min(26,item.optInt("size",24)-2)),pitch=size+4;
+        font(size,false);
+        measureVoice(w,size);
+        int rows=Math.max(1,Math.min(3,h/pitch));
+        int pages=(voiceLines+rows-1)/rows;
+        long span=Math.max(1,(voice.end-voice.start)/pages);
+        int page=(int)Math.min(pages-1,age/span);
+        int from=page*rows,to=Math.min(voiceLines,from+rows);
+        int length=voiceBreaks[to]-voiceBreaks[from];
+        long elapsed=age-page*span;
+        int shown=GlassVoice.shown(length,elapsed,span,motion);
+        int limit=voiceBreaks[from]+shown;
+        int ax=GlassWidgets.anchor(item.optInt("x"),GlassWidgets.width(item),480);
+        float y=(h-(to-from)*pitch+pitch-paint.ascent()-paint.descent())/2f;
+        for(int line=from;line<to && voiceBreaks[line]<limit;line++,y+=pitch){
+            float x=ax<0?6:ax>0?w-6-voiceWidths[line]:(w-voiceWidths[line])/2;
+            c.drawText(voice.text,voice.offset(voiceBreaks[line]),
+                    voice.offset(Math.min(limit,voiceBreaks[line+1])),x,y,paint);
+        }
+        if(page+1<pages)wait=Math.min(wait,span-elapsed);
+        return shown<length?Math.min(wait,frameDelay):wait;
+    }
+
     private long drawBattery(Canvas canvas,JSONObject item,String key,int level,boolean charging) {
         float f=item.optInt("size",24)/24f;
         int width=GlassWidgets.baseWidth(item);
@@ -705,7 +966,7 @@ final class WidgetView extends View {
         }
         return next;
     }
-    private static final int[] TINTS={0xff59e1ec,0xffffcc74,0xff99aaff,0xff64e6ac,0xffc7a2ff,0xffff938d,0xff85c6ff,0xffc0e786,0xffffb2d5,0xff67ddc7};
+    private static final int[] TINTS={0xff59e1ec,0xffffcc74,0xff99aaff,0xff64e6ac,0xffc7a2ff,0xffff938d,0xff85c6ff,0xffc0e786,0xffffb2d5,0xff67ddc7,0xff64e6ac};
     private static final String[] ICONS={"M3 9v6m4-10v14m5-16v18m5-15v12m4-9v6",
         "M3 4h18v13H10l-5 4v-4H3zM10 9a2 2 0 1 1 3 2l-1 1m0 2h.01",
         "M21 6H9V2L2 9l7 7v-4c6 0 9 3 12 9z",

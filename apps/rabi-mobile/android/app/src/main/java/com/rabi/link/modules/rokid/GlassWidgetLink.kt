@@ -19,6 +19,8 @@ import android.os.SystemClock
 import android.provider.Settings
 import com.rabi.link.RabiConversationService
 import com.rabi.link.protocol.GlassDisplay
+import com.rabi.link.protocol.GlassTicker
+import com.rabi.link.protocol.GlassVoice
 import com.rabi.link.protocol.GlassWidgets
 import com.rabi.link.protocol.WidgetBattery
 import com.rabi.link.protocol.WidgetDelta
@@ -30,6 +32,11 @@ import java.util.UUID
 /** One CUSTOMAPP connection for the phone. Recording can borrow the same CXR callbacks. */
 object GlassWidgetLink {
     private val main = Handler(Looper.getMainLooper())
+    private var voiceSequence = 0L
+    // The recorder owns liveness independently of the currently connected glasses.
+    private var captureLevel = -1
+    private var completionSequence = 0L
+    private var questionSequence = 0L
     private val timer = Handler(Looper.getMainLooper())
     @Volatile private var current: Session? = null
     @Volatile private var recording: RokidCxrController.Listener? = null
@@ -87,7 +94,15 @@ object GlassWidgetLink {
     private var install = false
     private var profile = ""
     fun displayProfile() = profile
-    fun widgetStatus(): String = current?.statusJson ?: "{}"
+    fun widgetStatus(): String = current?.editorStatus() ?: "{}"
+    @JvmStatic fun voiceLevel(level: Int) {
+        if (level !in -1..10) return
+        main.post {
+            if (captureLevel == level) return@post
+            captureLevel = level
+            current?.syncVoiceLevel()
+        }
+    }
     @JvmStatic fun acceptingVoiceSince(): Long = current?.voiceSince ?: 0L
     fun canPreview() = current?.let { it.live && it.supportsPreview } == true
     fun liveLayout(activity:Activity,raw:String) {
@@ -241,8 +256,21 @@ object GlassWidgetLink {
             session.pets.values.forEach { it.activity(account,worker,persona,busy,status) }
         }
     }
+    @JvmStatic fun question(messageId:String, text:String, envelope:JSONObject) {
+        val owner=current ?: return
+        if (envelope.optBoolean("questionAnswered")) {
+            dismissQuestion(messageId)
+            return
+        }
+        val item=GlassQuestions.parse(messageId,text,envelope) ?: return
+        main.post { if (current===owner && owner.live) owner.offerQuestion(item) }
+    }
+    @JvmStatic fun dismissQuestion(questionId:String) {
+        val owner=current ?: return
+        main.post { if (current===owner && owner.live) owner.dismissQuestion(questionId) }
+    }
     @JvmStatic @JvmOverloads fun event(kind:String, text:String?, state:String="") {
-        if (text.isNullOrBlank()) return
+        if (text == null || (kind != "voice" && text.isBlank())) return
         val owner = current ?: return
         val since = owner.voiceSince
         main.post {
@@ -281,6 +309,27 @@ object GlassWidgetLink {
         var agents:GlassAgentSession?=null
         var supportsDirectory=false
         @Volatile var voiceSince=0L
+        private var supportsEventFrames=false
+        private val levels=GlassVoiceLevel()
+        private val pendingLevel=Runnable { syncVoiceLevel() }
+        @Volatile private var editorLevel = -1
+        private var questionItem:JSONObject?=null
+        private val questions=GlassQuestions()
+        private var questionAttempt=0
+        private val retryQuestion=Runnable { showQuestion() }
+        private val expireQuestion=Runnable {
+            questions.first?.let { questions.dismiss(it.id) }
+            showQuestion()
+        }
+        private var completed:JSONObject?=null
+        private val completedQueue=java.util.ArrayDeque<RunningAgentDirectory.Row>()
+        private var completionAttempt=0
+        private val retryCompletion=Runnable { showCompletion() }
+        private val advanceCompletion=Runnable {
+            completedQueue.pollFirst()
+            showCompletion()
+        }
+        private val expireVoice=Runnable { clearVoicePreview() }
         @Volatile var statusJson="{}"
         private var seconds=0
         private var agentRows=1
@@ -336,6 +385,8 @@ object GlassWidgetLink {
             var rows=1
             var rotate=true
             var voice=false
+            var completedItem:JSONObject?=null
+            var question:JSONObject?=null
             var phone=false
             val petSlots=mutableMapOf<String,JSONObject>()
             for(i in 0 until applied.length()) {
@@ -343,7 +394,13 @@ object GlassWidgetLink {
                 if(!GlassWidgets.visible(item))continue
                 when(item.optString("k")){
                     "phoneBattery" -> phone=true
-                    "voice" -> voice=true
+                    "completed" -> if (supportsEventFrames) completedItem=item
+                    "question" -> question=item
+                    "voice" -> {
+                        voice=true
+                        if (GlassWidgets.isBrief(item) && status.optString("voiceStatus")=="final")
+                            showVoice(item, "", "clear")
+                    }
                     "agent" -> if(supportsDirectory) {
                         period=item.optInt("seconds",5)
                         rows=GlassWidgets.agentRows(item)
@@ -352,7 +409,11 @@ object GlassWidgetLink {
                     "pet" -> petSlots[GlassWidgets.id(item)]=item
                 }
             }
-            if(!voice)voiceSince=0L else if(voiceSince==0L)voiceSince=System.currentTimeMillis()
+            if (!voice) {
+                voiceSince=0L
+                clearVoicePreview()
+            } else if (voiceSince==0L) voiceSince=System.currentTimeMillis()
+            syncVoiceLevel()
             for(petId in pets.keys.toList()) {
                 if(!WidgetDelta.samePet(before,applied,petId))pets.remove(petId)?.close()
             }
@@ -362,16 +423,30 @@ object GlassWidgetLink {
                 pets[petId]=pet
                 pet.start()
             }
-            if(period!=seconds || rows!=agentRows || rotate!=rotateAgents) {
+            val oldQuestion=questionItem
+            questionItem=question
+            if (question==null) clearQuestions()
+            else if (oldQuestion!=null && questions.first!=null &&
+                GlassWidgets.isBrief(oldQuestion)!=GlassWidgets.isBrief(question)) {
+                questionAttempt=0
+                showQuestion()
+            }
+            val watchCompletions=completedItem!=null
+            val subscriptionsChanged=watchCompletions!=(completed!=null)
+            completed=completedItem
+            if (!watchCompletions && subscriptionsChanged) clearCompletions()
+            if(period!=seconds || rows!=agentRows || rotate!=rotateAgents || subscriptionsChanged) {
                 seconds=period
                 agentRows=rows
                 rotateAgents=rotate
                 if(period==0){
-                    agents?.close();agents=null
                     for(key in agentFields)status.remove(key)
                     statusJson=status.toString()
+                }
+                if(period==0 && !watchCompletions){
+                    agents?.close();agents=null
                 }else{
-                    agents?.configure(rows,rotate,period)
+                    agents?.configure(rows,rotate,period,watchCompletions)
                     checkAgents()
                 }
             }
@@ -391,6 +466,12 @@ object GlassWidgetLink {
             inFlight=null;pendingPacket=null;revision=0L
             showBattery=false;confirmedBattery=-1
             voiceSince=0L
+            resetVoiceLevel()
+            main.removeCallbacks(expireVoice)
+            questionItem=null
+            clearQuestions()
+            completed=null
+            clearCompletions()
             agents?.close();agents=null
             pets.values.forEach { it.close() }
             pets.clear()
@@ -409,10 +490,101 @@ object GlassWidgetLink {
             statusJson=status.toString()
             return send("agent", packet)
         }
+        fun offerQuestion(value:GlassQuestions.Item) {
+            if (questionItem!=null && questions.offer(value)) showQuestion()
+        }
+        fun dismissQuestion(id:String) {
+            if (questionItem==null || !questions.dismiss(id)) return
+            questionAttempt=0
+            if (questions.first==null && supportsEventFrames) {
+                send("question",JSONObject().put("status","clear").put("seq",++questionSequence))
+            }
+            showQuestion()
+        }
+        private fun clearQuestions() {
+            questions.reset()
+            clearQuestionPreview()
+        }
+        private fun clearQuestionPreview() {
+            main.removeCallbacks(expireQuestion)
+            main.removeCallbacks(retryQuestion)
+            questionAttempt=0
+            if (!status.has("questionSeq")) return
+            for (field in listOf("questionText","questionOptions","questionSeq","questionExpiresAt")) status.remove(field)
+            statusJson=status.toString()
+        }
+        private fun showQuestion() {
+            val slot=questionItem
+            val item=questions.first
+            if (slot==null || item==null || current!==this || !live) {
+                clearQuestionPreview()
+                return
+            }
+            main.removeCallbacks(expireQuestion)
+            main.removeCallbacks(retryQuestion)
+            if (questionAttempt==0) questionSequence++
+            val frame=item.packet(questionSequence,GlassWidgets.isBrief(slot))
+            // Older glasses render the title only. Never send a separate clear that would wake them.
+            val wire=if (supportsEventFrames) frame else JSONObject()
+                .put("text",frame.optString("text").take(56).dropLastWhile { it.isHighSurrogate() })
+                .put("status","").put("count",0)
+            if (!send("question",wire) && ++questionAttempt<3) {
+                main.postDelayed(retryQuestion,400L)
+                return
+            }
+            questionAttempt=0
+            val duration=GlassDisplay().apply { configure(policy,false) }
+                .contentSeconds("question",slot.optInt("seconds",5))*1000L
+            status.put("questionText",frame.optString("text")).put("questionOptions",frame.optJSONArray("options"))
+                .put("questionSeq",questionSequence).put("questionExpiresAt",System.currentTimeMillis()+duration)
+            statusJson=status.toString()
+            main.postDelayed(expireQuestion,duration)
+        }
+        private fun clearCompletions() {
+            main.removeCallbacks(advanceCompletion)
+            main.removeCallbacks(retryCompletion)
+            completionAttempt=0
+            completedQueue.clear()
+            if (!status.has("completedSeq")) return
+            for (field in listOf("completedTitle","completedSource","completedProvider","completedSeq","completedExpiresAt"))
+                status.remove(field)
+            statusJson=status.toString()
+        }
+        private fun queueCompletion(row:RunningAgentDirectory.Row) {
+            if (completed==null || current!==this || !live) return
+            completedQueue.addLast(row)
+            if (completedQueue.size==1) showCompletion()
+        }
+        private fun showCompletion() {
+            val item=completed
+            val row=completedQueue.peekFirst()
+            if (item==null || row==null || current!==this || !live || agents?.current()!=true) {
+                clearCompletions()
+                return
+            }
+            val duration=GlassDisplay().apply { configure(policy,false) }
+                .contentSeconds("completed",item.optInt("seconds",5))*1000L
+            if (completionAttempt==0) completionSequence++
+            val brief=GlassWidgets.isBrief(item)
+            val frame=GlassCompletions.packet(row,completionSequence,brief)
+            if (!send("completed",frame) && ++completionAttempt<3) {
+                main.postDelayed(retryCompletion,400L)
+                return
+            }
+            completionAttempt=0
+            status.put("completedTitle",if (brief) "" else row.title)
+                .put("completedSource",if (brief) "" else row.source.description())
+                .put("completedProvider",if (brief) "" else row.source.icon).put("completedSeq",completionSequence)
+                .put("completedExpiresAt",System.currentTimeMillis()+duration)
+            statusJson=status.toString()
+            main.postDelayed(advanceCompletion,duration)
+        }
         private fun checkAgents() {
-            if(seconds==0 || agents?.current()==true)return
+            if((seconds==0 && completed==null) || agents?.current()==true)return
             agents?.close()
-            agents=GlassAgentSession(context,seconds,::agentFrame,agentRows,rotateAgents).also { it.start() }
+            clearCompletions()
+            agents=GlassAgentSession(context,seconds,::agentFrame,agentRows,rotateAgents,
+                completed!=null,::queueCompletion).also { it.start() }
         }
         private var stage="connect"
         private var id=""
@@ -663,8 +835,51 @@ object GlassWidgetLink {
             if(hasPendingLayout() && sentTimes>3)retryChanges()
             for(entry in pets.entries)entry.setValue(entry.value.checkAccount())
             checkAgents()
+            syncVoiceLevel(renew=true)
             ping()
             timer.postDelayed({ heartbeat() },15000)
+        }
+        // Compose the level only when the foreground editor reads its snapshot. Audio does not
+        // serialize the whole widget directory or trigger a connection/UI refresh on each change.
+        fun editorStatus(): String {
+            val level=editorLevel
+            val snapshot=statusJson
+            return if (level<0) snapshot else JSONObject(snapshot).put("voiceLevel",level).toString()
+        }
+        private fun resetVoiceLevel() {
+            main.removeCallbacks(pendingLevel)
+            levels.reset()
+            editorLevel = -1
+        }
+        fun syncVoiceLevel(renew:Boolean=false) {
+            if (current!==this || !live || !supportsEventFrames || voiceSince==0L) {
+                resetVoiceLevel()
+                return
+            }
+            main.removeCallbacks(pendingLevel)
+            editorLevel=captureLevel
+            val delay=levels.forward(captureLevel,SystemClock.elapsedRealtime(),renew) { value ->
+                send("voiceLevel",JSONObject().put("level",value))
+            }
+            if (delay>0L) main.postDelayed(pendingLevel,delay)
+        }
+        private fun clearVoicePreview() {
+            main.removeCallbacks(expireVoice)
+            if (!status.has("voiceStatus")) return
+            for (field in listOf("voiceStatus", "voiceText", "voiceSeq", "voiceExpiresAt")) status.remove(field)
+            statusJson=status.toString()
+        }
+        private fun showVoice(item:JSONObject, text:String, state:String) {
+            val frame=GlassVoiceFrame(item,policy,state,text)
+            if (frame.state=="clear" && status.optLong("voiceExpiresAt",0)<=0) return
+            val seq=++voiceSequence
+            main.removeCallbacks(expireVoice)
+            status.put("voiceStatus",frame.state).put("voiceText",frame.text).put("voiceSeq",seq)
+                .put("voiceExpiresAt",if (frame.durationMs>0) System.currentTimeMillis()+frame.durationMs else 0L)
+            statusJson=status.toString()
+            if (frame.durationMs>0) main.postDelayed(expireVoice,frame.durationMs)
+            // Older glasses interpret an empty event as listening and wake even on a clear.
+            if (supportsEventFrames || frame.state=="final") send("voice",frame.packet(seq))
         }
         fun show(kind:String,text:String,state:String,count:Int=0) {
             if (!live)return
@@ -672,6 +887,10 @@ object GlassWidgetLink {
             for(i in 0 until items.length()){
                 val item=items.getJSONObject(i)
                 if(item.getString("k")!=kind)continue
+                if (kind=="voice") {
+                    if (GlassWidgets.visible(item)) showVoice(item,text,state)
+                    return
+                }
                 val value=if(item.optBoolean("brief")) "" else text.trim().lineSequence().first().take(56)
                 send(kind,JSONObject().put("text",value).put("status",state).put("count",count))
                 break
@@ -688,6 +907,7 @@ object GlassWidgetLink {
                     timer.removeCallbacksAndMessages(null)
                     supportsPreview=msg.optBoolean("preview",false)
                     supportsDirectory=msg.optInt("widgetApi")>=16
+                    supportsEventFrames=msg.optInt("widgetApi")>=22
                     install=appUpdate.ready(msg.optInt("widgetApi"),msg.optString("versionName"))
                     live=true;stage="ready";update(if(install)"已连接，请更新眼镜端" else "已连接")
                     refreshDisplay()
@@ -732,5 +952,60 @@ object GlassWidgetLink {
         }
         override fun onGlassAppResult(result:String?,summary:String?,error:String?) {}
         override fun onLog(line:String?) {}
+    }
+}
+
+/** The editor and the glasses receive exactly the same redacted voice frame. */
+internal class GlassVoiceFrame(item: JSONObject, policy: JSONObject?, status: String, transcript: String) {
+    val text = if (status=="final" && !GlassWidgets.isBrief(item)) {
+        val line = GlassTicker.dialogue(transcript)
+        // Keep the JSON plus session, event and sequence within the CXR 1 KiB frame.
+        if (JSONObject.quote(line).toByteArray().size <= 880) line
+        else line.take(140).dropLastWhile { it.isHighSurrogate() } + "…"
+    } else ""
+    val state = when {
+        status=="transcribing" -> "transcribing"
+        text.isNotBlank() -> "final"
+        else -> "clear"
+    }
+    val durationMs = when (state) {
+        "transcribing" -> GlassVoice.TIMEOUT
+        "final" -> GlassDisplay().apply { configure(policy,false) }
+            .contentSeconds("voice",item.optInt("seconds",5)) * 1000L
+        else -> 0L
+    }
+
+    fun packet(seq: Long): JSONObject = JSONObject().put("status",state).put("text",text).put("seq",seq)
+}
+
+/** CXR level updates are independent of transcription text and its sequence. Zero means quiet
+ * audio. A stop (-1) bypasses the sampling interval and cancels any queued level. */
+internal class GlassVoiceLevel {
+    private var sent = -1
+    private var attemptedAt = -250L
+    private var failures = 0
+
+    fun reset() {
+        sent = -1
+        attemptedAt = -250L
+        failures = 0
+    }
+
+    /** Positive result schedules one retry, always against the newest recorder value. */
+    fun forward(level: Int, now: Long, renew: Boolean, send: (Int) -> Boolean): Long {
+        if (level !in -1..10) return 0
+        val wait = 250L - (now - attemptedAt)
+        if (sent == level && (!renew || level < 0 || wait > 0)) return 0
+        if (level >= 0 && wait > 0) return wait
+        attemptedAt = now
+        if (send(level)) {
+            sent = level
+            failures = 0
+        } else {
+            sent = Int.MIN_VALUE
+            if (++failures < 3) return 250L
+            failures = 0
+        }
+        return 0
     }
 }

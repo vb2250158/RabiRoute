@@ -175,3 +175,77 @@ test('motion parameters track the shared tokens and never require animation to c
   assert.equal(ids.rows.children[0].dataset.key,'desktop');
   assert.equal(ids.states.children[2].data['aria-pressed'],'true');
 });
+
+test('filter totals reflect current search and live states, never stale activity',()=>{
+  const {ids,events,pc,phone,render}=workspace();
+  const [all,running,waiting]=ids.states.children;
+  assert.equal(running.children[0].textContent,'1');
+  assert.equal(waiting.children[0].textContent,'1');
+  ids.query.input('工作电脑');
+  assert.equal(running.children[0].hidden,true);
+  assert.equal(waiting.children[0].hidden,false);
+  ids.query.input('');
+  pc.rows[0].live=false;
+  render();
+  assert.equal(waiting.children[0].hidden,true);
+  waiting.click();
+  assert.equal(ids.rows.children[0].className,'blank');
+  all.click();
+  assert.deepEqual(ids.rows.children.map(node=>node.dataset.key),['desktop','mobile']);
+  running.click();
+  ids.rows.children[0].click();
+  assert.deepEqual(events,[{action:'open',key:phone.rows[0].key}]);
+});
+
+test('a failed initial directory has one retry, cached details update or close on revocation',()=>{
+  const {ids,pc,render,events}=workspace();
+  const initial={...pc,rows:[],agents:[],issue:'电脑暂时不可用'};
+  render({devices:[initial]});
+  assert.equal(ids.footer.children.length,0);
+  ids.rows.children[0].children.at(-1).children[0].click();
+  assert.deepEqual(events,[{action:'refresh'}]);
+  render({devices:[{...initial,rows:[{...pc.rows[0],live:false}]}]});
+  ids.rows.children[0].click();
+  assert.equal(ids.sheet.open,true);
+  render({devices:[pc]});
+  ids.options.children[1].click();
+  assert.deepEqual(events.at(-1),{action:'open',key:'desktop'});
+  ids.rows.children[0].listeners.contextmenu({preventDefault(){}});
+  assert.equal(ids.sheet.open,true);
+  render({devices:[]});
+  assert.equal(ids.sheet.open,false);
+});
+
+test('the two columns keep search, draft, workspace and target separate when availability changes',()=>{
+  const {ids,render,pc,phone,events}=workspace();
+  const agent=pc.agents[0];
+  agent.workspaces=[{key:'workspace',name:'LongFolder'.repeat(30)}];
+  ids.compose.click();
+  assert.equal(ids.draftMeter.textContent,'0 / 6,000');
+  ids.draft.input('草稿');
+  assert.equal(ids.optional.hidden,false);
+  assert.match(ids.draftMeter.textContent,/2 .*6,000/);
+  ids.target.click();
+  ids.sheetQuery.input('CodeX');
+  const [devices,agents]=ids.options.children[0].children;
+  assert.equal(devices.data['aria-label'],'设备');
+  assert.equal(agents.data['aria-label'],'Agent');
+  assert.equal(devices.children.length,1);
+  agents.children[0].click();
+  assert.equal(ids.sheet.open,false);
+  assert.equal(ids.optional.hidden,true);
+  assert.match(ids.draftMeter.textContent,/2 .*12,000/);
+  ids.workspaces.children[0].click();
+  ids.options.children[1].click();
+  render({devices:[phone,{...pc,agents:[]}]});
+  assert.equal(ids.create.disabled,true);
+  assert.equal(ids.draft.value,'草稿');
+  render();
+  assert.equal(ids.create.disabled,false);
+  agent.workspaces=[];
+  render();
+  assert.equal(ids.create.disabled,true);
+  assert.match(ids.createNote.textContent,/工作区/);
+  ids.create.click();
+  assert.deepEqual(events,[]);
+});

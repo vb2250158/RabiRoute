@@ -12,14 +12,14 @@ function dashboard() {
   function element(tag, className, label = "") {
     const children = [], listeners = {}, attributes = {};
     return {
-      tag, className, children, attributes, label, style: {}, classList: { add() {} },
+      tag, tagName:tag.toUpperCase(), className, children, attributes, label, style: {}, classList: { add() {} },
       append: (...items) => children.push(...items),
       prepend: (...items) => children.unshift(...items),
       replaceChildren: (...items) => children.splice(0, children.length, ...items),
       addEventListener: (name, fn) => { listeners[name] = fn; },
       setAttribute: (name, value) => { attributes[name] = value; },
       click: () => listeners.click(),
-      querySelector: () => null,
+      querySelector: selector => selector==="img"?children.find(item=>item.tag==="img"):null,
     };
   }
   const head = element("header"), panel = element("main");
@@ -31,6 +31,7 @@ function dashboard() {
   });
   const render = create({
     element, icon: name => element("svg", name), avatarView: () => element("img"),
+    showStatus: status => element("div","state",status.title),
     navigate: page => events.push({ action: "navigate", page }),
     emit: (action, fields) => events.push({ action, ...fields }),
   });
@@ -81,7 +82,7 @@ test("home prioritizes voice tasks and persona chats and shows the conversation 
     voice: { enabled: true }, launchActions: ["records", "roles", "voiceTask", "devices"],
     conversations: [{ id: "demo", title: "示例角色", source: "开发电脑", destination: "开发电脑 · 示例角色" }],
   });
-  assert.equal(content().find(item => item.className === "byline").label, "开发电脑");
+  assert.equal(content().find(item => item.className === "origin").label, "开发电脑");
   const shortcuts = content().filter(item => item.className === "quick");
   assert.deepEqual(shortcuts.map(item => item.label), ["语音任务", "角色聊天", "全天记录", "全部功能"]);
   for (const shortcut of shortcuts) shortcut.click();
@@ -196,4 +197,89 @@ test("the inbox heading and shortcuts use only capabilities declared by the host
   assert.equal(shortcuts.children.length,1);
   assert.equal(items.children.length,1);
   assert.equal(items.children[0].children[0],"messages");
+});
+
+test("home voice feedback distinguishes a live transcript from waiting, disabled and offline",()=>{
+  const {render,head,events}=dashboard();
+  for(const [label,enabled,phase] of [
+    ["转写电脑离线",true,"attention"],["等待收音",true,"waiting"],["常驻转写已就绪",true,"live"],
+    ["常驻转写中",true,"live"],["语音助手已关闭",false,"off"],["检查转写设置",true,"attention"]
+  ]){
+    render("home",{voice:{label,enabled}});
+    const status=head.children[0].children[1];
+    assert.equal(status.className,"voice-state "+phase);
+    assert.equal(status.children[0].label,label);
+    status.click();
+    assert.deepEqual(events.pop(),{action:"assistant"});
+  }
+});
+
+test("paired hero titles keep the subject intact and switching themes updates every cover",()=>{
+  const {render,content,events}=dashboard();
+  const item={id:"one",title:"项目简报 · 表格与群消息",time:100,source:"办公室",unread:120};
+  const view={conversations:[item],voice:{label:"等待收音",enabled:true}};
+  const current=()=>content().find(node=>node.className==="dash-hero");
+  const themes=[];
+  for(const dark of [false,true]){
+    render("custom",{...view,dark});
+    const title=current().children[2];
+    assert.equal(title.attributes["aria-label"],item.title);
+    assert.deepEqual(title.children.map(x=>x.label),["项目简报","表格与群消息"]);
+    assert.equal(content().find(node=>node.className==="hero-unread").label,"120 条未读");
+    const choices=content().filter(node=>node.className==="cover-choice");
+    assert.equal(choices.length,6);
+    const urls=choices.map(node=>node.children[0].src);
+    assert.equal(new Set(urls).size,6);
+    assert.ok(urls.every(url=>decodeURIComponent(url).includes('<svg xmlns=')));
+    themes.push(urls);
+    choices[2].click();
+    assert.equal(current().children[0].src,urls[2]);
+    assert.equal(choices[2].attributes["aria-pressed"],"true");
+    current().children.at(-1).click();
+    assert.deepEqual(events.pop(),{action:"open",id:item.id});
+  }
+  assert.ok(themes[0].every((day,i)=>day!==themes[1][i]));
+});
+
+test("changing home shortcuts in place preserves order, card choice and the save payload",()=>{
+  const {render,content,events}=dashboard();
+  const view={voice:{enabled:true},nativeNavigation:true,launchActions:["roles","voiceTask","records","history"],
+    conversations:[{id:"a",title:"首个"},{id:"b",title:"第二个"}]};
+  render("custom",view);
+  const group=content().find(node=>node.className==="quick-select");
+  const [roles,voice,records,history]=group.children;
+  assert.equal(history.disabled,true);
+  roles.click();
+  assert.equal(history.disabled,false);
+  assert.equal(records.children[0].textContent,"2");
+  history.click();
+  assert.equal(history.children[0].textContent,"3");
+  assert.equal(voice.children[0].textContent,"1");
+  assert.ok(content().includes(group));
+  content().filter(node=>node.className==="cover-choice")[3].click();
+  const pins=content().find(node=>node.className==="hero-options").children;
+  pins[2].click();
+  assert.equal(pins[2].attributes["aria-pressed"],"true");
+  assert.equal(pins[0].attributes["aria-pressed"],"false");
+  const hero=content().find(node=>node.className==="dash-hero");
+  assert.equal(hero.children[2].label,"第二个");
+  content().find(node=>node.label==="保存首页").click();
+  assert.deepEqual(JSON.parse(JSON.stringify(events.pop())),{action:"saveHome",options:{
+    shortcuts:["voiceTask","records","history"],cover:3,hero:"b",hidePending:false,hideRecent:false
+  }});
+});
+
+test("an offline PC offers a single connection action and empty directory remains navigable",()=>{
+  const {render,content,events}=dashboard();
+  render("devices",{agentComputers:[{id:"a",label:"电脑",online:false,statusKnown:true,active:true}]});
+  const actions=content().find(node=>node.className==="dash-actions").children;
+  assert.equal(actions.length,1);
+  actions[0].click();
+  assert.deepEqual(events.pop(),{action:"manageDevices"});
+  for(const pending of [false,true]){
+    render("devices",{directoryPending:pending,agentComputers:[]});
+    assert.equal(content().find(node=>node.className==="state").label,pending?"正在更新电脑列表":"还没有可用电脑");
+    content().find(node=>node.label==="管理").click();
+    assert.deepEqual(events.pop(),{action:"manageDevices"});
+  }
 });

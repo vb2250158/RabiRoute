@@ -56,6 +56,7 @@ export function createPhoneAgent({ ui, native, request, selectedModel, newReques
     ui.duplexMode.setAttribute('aria-pressed', String(direct));
     ui.currentModeSettings.hidden = false;
     ui.modeSettings.hidden = false;
+    ui.modeSettingsLabel.textContent = direct ? '双工设置' : active ? 'Agent 设置' : '投递设置';
     ui.currentModeLabel.textContent = direct ? '双工模式设置' : active ? 'Agent 模式设置' : '投递模式设置';
     ui.agentMenu.setAttribute('aria-label', active ? '会话与设置' : '本机会话与设置');
   }
@@ -112,6 +113,7 @@ export function createPhoneAgent({ ui, native, request, selectedModel, newReques
     const copy = el('span');
     copy.append(el('strong','',title));
     if (detail) copy.append(el('small','',detail));
+    item.dataset.symbol = glyph;
     item.append(mark,copy,icon(selected ? 'check' : 'next'));
     if (selected) item.setAttribute('aria-pressed','true');
     return item;
@@ -283,6 +285,7 @@ export function createPhoneAgent({ ui, native, request, selectedModel, newReques
   function showSessions() {
     page('本机 Agent');
     if (snapshot.sessions.length) {
+      heading('本机会话');
       searchable(snapshot.sessions.map(item => row('chat', item.title,
         item.name + ' · ' + new Date(item.updated).toLocaleDateString('zh-CN'), () => select(item.id), item.id === active)), '搜索本机会话');
     } else {
@@ -291,7 +294,7 @@ export function createPhoneAgent({ ui, native, request, selectedModel, newReques
     }
     if (active) content.append(row('model','对话模型',byId(active)?.provider,() => navigate('replace')));
     heading('本机工具');
-    content.append(row('files','工作区','查看在这台手机上保存的文件',() => navigate('files')));
+    content.append(row('files','工作区','查看本机 Agent 保存的文件',() => navigate('files')));
     content.append(row('phone','控制手机',snapshot.control ? '已授权，操作前会向你确认' : '设置屏幕共享和无障碍服务',() => navigate('control')));
     const glasses = snapshot.glasses || {};
     const status = glasses.wearing === true ? '正在佩戴' : glasses.wearing === false ? '已摘下' :
@@ -309,12 +312,12 @@ export function createPhoneAgent({ ui, native, request, selectedModel, newReques
         : choice ? '电脑 · ' + choice.model : '跟随配对电脑';
       content.append(row(glyph,name,detail,()=> { fromServices = false; close(); setVoiceModel(kind); }));
     }
-    hint('识别出插话时会暂停播报。识别模型也用于新的常驻转写。');
+    hint('插话时会暂停播报。新的常驻转写也使用这里的识别模型。');
   }
   function showDelivery() {
     page('投递模式设置');
     const current = roleById(snapshot.role);
-    lead(current ? '和' + current.label + '继续聊' : '在电脑上继续会话', '语音转成文字后，交给配对电脑上的角色。回复和上下文留在原会话里。');
+    lead(current ? '继续和 ' + current.label + ' 聊天' : '在电脑上继续会话', '语音转成文字后，发到配对电脑上的原会话，保留之前的聊天记录。');
     showSpeech();
     primary('完成',close,'check');
   }
@@ -329,8 +332,8 @@ export function createPhoneAgent({ ui, native, request, selectedModel, newReques
       silenceMs:prior?.silenceMs ?? 600,interrupt:prior?.interrupt ?? true,subtitles:prior?.subtitles ?? true};
     const stream = models.find(item=>item.id === draft.model);
     const current = activeRole()?.label;
-    lead(current ? '和' + current + '实时交谈' : '直接用语音和角色对话',
-      '由实时语音模型直接听和说，可以随时插话。常驻转写继续用全局设置。');
+    lead(current ? '与 ' + current + ' 实时交谈' : '直接用语音和角色对话',
+      '实时语音模型直接收听和回答。常驻转写仍使用全局设置。');
     if (!current) hint('在语音助手底部选好角色，再切换到双工模式。');
     if (!models.length) {
       heading('添加实时语音模型');
@@ -361,7 +364,7 @@ export function createPhoneAgent({ ui, native, request, selectedModel, newReques
       option.append(el('span'));
       content.append(option);
     }
-    hint('开始后，语音、角色和唤醒前文会发给所选服务。实时对话和字幕可能收费。戴耳机可减少回声。');
+    hint('语音、角色信息和唤醒前文会发给所选服务。实时对话和字幕可能收费。戴耳机可减少回声。');
     const submit = primary(direct ? '保存设置' : '使用双工模式',()=>switchTo('agent-duplex',{...draft},false),'check');
     submit.disabled = !stream || !current;
   }
@@ -387,10 +390,10 @@ export function createPhoneAgent({ ui, native, request, selectedModel, newReques
     const model = modelById(draft.model);
     const available = usable().length;
     const start = !!existing || !!model;
-    lead('和' + role.label + (existing ? '继续聊' : '在手机上聊'),
+    lead('和 ' + role.label + (existing ? ' 继续聊' : ' 在手机上聊'),
       existing ? '继续「' + existing.title + '」，保留已有聊天记录和工作区。' :
       !available ? '添加一个文本模型后，就可以先打字聊天。语音可以稍后设置。' :
-      '沿用当前角色。会话和工作区保存在手机上，电脑关机后也能继续聊。');
+      '会话和工作区保存在手机上，电脑离线也能继续聊。');
     if (snapshot.modelReadFailed) hint('暂时无法读取已保存的模型，请检查模型服务。');
     if (!existing) {
       content.append(row('model','文本模型', model ? model.service + ' · ' + model.name :
@@ -404,7 +407,10 @@ export function createPhoneAgent({ ui, native, request, selectedModel, newReques
     } else {
       if (!existing) {
         heading('开始前请确认');
-        hint('对话、人格和任务所需资料会发给选中的模型服务，可能产生费用。Agent 可按需查询更早的常驻转写，手机操作和眼镜布局修改会另行确认。');
+        const notes = el('ul','agent-disclosure');
+        notes.append(el('li','','模型服务会收到对话、人格和任务资料，可能收费。'),
+          el('li','','Agent 可查询更早的常驻转写。操作手机或修改眼镜布局前会单独征求同意。'));
+        content.append(notes);
         if (draft.force && snapshot.sessions.length) hint('新会话不会清空之前的对话。');
       }
       const action = primary(existing ? '继续会话' : '开始对话', () => {
@@ -465,17 +471,22 @@ export function createPhoneAgent({ ui, native, request, selectedModel, newReques
     }
     if (key === 'files' || key === 'file') {
       page(key === 'files' ? '工作区' : next.name);
-      hint('正在读取…');
+      content.append(el('p','agent-loading','正在读取…'));
       try {
         const data = await request(key === 'files' ? 'agent-files' : 'agent-file', key === 'files' ? {} : {name:next.name});
         if (route !== next || !sheet.open) return;
         content.replaceChildren();
         if (key === 'file') content.append(el('pre','',data.text));
         else {
+          if (data.files.length) {
+            const summary = el('div','agent-files-heading');
+            summary.append(icon('files'),el('span','', data.files.length + ' 个文件'));
+            content.append(summary);
+          }
           if (!data.files.length) lead('这里还没有文件', '对本机 Agent 说「把今天的待办整理成一份清单，保存到工作区」。');
           else searchable(data.files.map(item => row('files', item.name, new Date(item.updated).toLocaleDateString('zh-CN') + ' · ' +
-            Math.ceil(item.bytes/1024) + ' KB',()=>navigate('file',{name:item.name}))), '搜索文件');
-          hint('本机 Agent 的不同会话共用这个目录。文件保存在当前账号的应用私有空间。');
+            (item.bytes < 1024 ? item.bytes + ' B' : Math.ceil(item.bytes/1024) + ' KB'),()=>navigate('file',{name:item.name}))), '搜索文件');
+          hint('当前账号的本机会话共用这里的文件。文件保存在应用私有空间。');
           primary('打开本机会话', () => navigate('sessions'), 'chat');
         }
       } catch (error) { content.replaceChildren(); failure(error); }

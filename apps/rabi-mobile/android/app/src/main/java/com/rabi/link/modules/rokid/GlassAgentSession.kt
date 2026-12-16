@@ -20,7 +20,9 @@ internal class GlassAgentSession(
     private var seconds: Int,
     private val emit: (JSONObject) -> Boolean,
     private var rows: Int = 1,
-    private var rotate: Boolean = true
+    private var rotate: Boolean = true,
+    private var completed: Boolean = false,
+    private val onCompletion: (RunningAgentDirectory.Row) -> Unit = {}
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val config = RabiLinkRelaySettings.load(app)
@@ -28,6 +30,8 @@ internal class GlassAgentSession(
     private val reader = GlassDirectoryReader(app, config)
     private val workers = linkedMapOf<String, Poll>()
     private val reads = Semaphore(2)
+    // Reserve at least one directory slot for running-state updates during a burst of completions.
+    private val confirmations = Semaphore(1)
     private val frames = AgentFrames()
     private var ticker: Job? = null
     private var nextSlot = 1
@@ -43,12 +47,21 @@ internal class GlassAgentSession(
         if (current() && frames.needsSync(state, count)) publish(false, force = true)
     }
 
-    fun configure(rows: Int, rotate: Boolean, seconds: Int) {
+    fun configure(rows: Int, rotate: Boolean, seconds: Int, completed: Boolean) {
+        if (this.completed != completed) {
+            this.completed = completed
+            for (worker in workers.values) {
+                worker.completions = if (completed) GlassCompletions() else null
+                if (completed) worker.wake.trySend(Unit)
+            }
+        }
         if (this.rows == rows && this.rotate == rotate && this.seconds == seconds) return
         this.rows = rows
         this.rotate = rotate
         this.seconds = seconds
+        if (seconds == 0) directory.clear()
         if (!current()) return
+        if (seconds > 0 && directory.size == 0) refresh()
         publish(false, force = true)
         restartTicker()
     }
@@ -119,12 +132,14 @@ internal class GlassAgentSession(
         lateinit var job: Job
         val wake = Channel<Unit>(Channel.CONFLATED)
         var ready = false
+        var completions = if (completed) GlassCompletions() else null
         private var previousCount = -1
         private var failures = 0
 
         suspend fun run() {
             while (currentCoroutineContext().isActive && current()) {
                 val currentJob = currentCoroutineContext().job
+                val tracking = completions
                 val started = SystemClock.elapsedRealtime()
                 var unsupported = false
                 val snapshot = try {
@@ -141,8 +156,15 @@ internal class GlassAgentSession(
                 ready = snapshot?.ready == true
                 failures = if (snapshot == null) failures + 1 else 0
                 if (snapshot != null) {
-                    directory.apply(snapshot, SystemClock.elapsedRealtime())
+                    val received = SystemClock.elapsedRealtime()
+                    if (seconds > 0) directory.apply(snapshot, received)
                     previousCount = snapshot.rows.size
+                    if (tracking != null && completions === tracking) {
+                        val checks = tracking.observe(snapshot, received)
+                        if (checks.isNotEmpty()) CoroutineScope(currentCoroutineContext()).launch {
+                            for (watch in checks) confirm(tracking, watch)
+                        }
+                    }
                 }
                 publish(false)
                 val interval = when {
@@ -156,6 +178,30 @@ internal class GlassAgentSession(
                 delay((started + 5_000L - SystemClock.elapsedRealtime()).coerceAtLeast(0))
                 wake.tryReceive()
             }
+        }
+
+        private suspend fun confirm(tracker: GlassCompletions, watch: GlassCompletions.Watch) {
+            fun active() = completions === tracker && tracker.current(watch) && current()
+            val result = try {
+                confirmations.withPermit {
+                    reads.withPermit {
+                        if (!active()) return
+                        runInterruptible(Dispatchers.IO) {
+                            val reply = reader.get(pc, watch.path())
+                            if (reply.statusCode != 200) throw RequestFailed(reply.statusCode)
+                            check(reply.body.size in 1..2_097_152)
+                            JSONObject(String(reply.body, Charsets.UTF_8))
+                        }
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                report("completion pc#$slot", error)
+                null
+            }
+            currentCoroutineContext().ensureActive()
+            if (active()) tracker.confirm(watch, result, SystemClock.elapsedRealtime())?.let(onCompletion)
         }
 
         private fun read(worker: RabiLinkPc, slot: Int, context: Job): RunningAgentDirectory.Snapshot {
@@ -179,6 +225,7 @@ internal class GlassAgentSession(
     }
 
     private fun publish(advance: Boolean, force: Boolean = false) {
+        if (seconds == 0) return
         val now = SystemClock.elapsedRealtime()
         directory.expire(now)
         val packet = directory.packet(advance, rows, rotate)

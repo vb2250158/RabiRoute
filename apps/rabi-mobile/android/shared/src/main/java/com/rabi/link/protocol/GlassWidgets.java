@@ -14,8 +14,8 @@ public final class GlassWidgets {
     public static final int MAX_ITEMS = 16;
     private static final int[] PET_SIZES = {36,48,64,80};
     public static final int[] ROWS = {80,132,184,408,460,512};
-    public static final String[] KEYS = {"agent","question","reply","delivery","voice","record","clock","battery","pet","phoneBattery"};
-    public static final String[] NAMES = {"Agent 动态","待我回答","收到回复","发送状态","语音助手","记录状态","时间","眼镜电量","桌宠","手机电量"};
+    public static final String[] KEYS = {"agent","question","reply","delivery","voice","record","clock","battery","pet","phoneBattery","completed"};
+    public static final String[] NAMES = {"Agent 动态","Agent 待答","收到回复","发送状态","语音助手","记录状态","时间","眼镜电量","桌宠","手机电量","任务完成通知"};
     public static final String DEFAULT = "[{\"k\":\"agent\",\"row\":0},{\"k\":\"question\",\"x\":12,\"y\":448},{\"k\":\"reply\",\"x\":12,\"y\":520}]";
 
     // The native SDK has no color capability flag. Match known product names only.
@@ -105,7 +105,9 @@ public final class GlassWidgets {
             default:
                 if(isBrief(item))return 40;
                 if(scale<100)return 44;
-                return scale==130 && ("question".equals(key)||"reply".equals(key)||"voice".equals(key))?90:64;
+                if("question".equals(key))return scale==130?120:scale==115?98:64;
+                if("completed".equals(key))return scale==130?90:scale==115?64:44;
+                return scale==130 && ("reply".equals(key)||"voice".equals(key))?90:64;
         }
     }
 

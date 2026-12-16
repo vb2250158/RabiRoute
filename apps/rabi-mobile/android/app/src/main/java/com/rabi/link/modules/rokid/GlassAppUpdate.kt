@@ -8,14 +8,15 @@ import com.rabi.link.protocol.GlassWidgets
 /** Facts learned from this glasses connection only. CXR-L's package query has no version. */
 internal class GlassAppUpdate {
     companion object {
-        const val BUNDLED = "0.3.10"
-        const val REQUIRED_API = 21
+        const val BUNDLED = "0.3.11"
+        const val REQUIRED_API = 22
     }
 
     var version = ""
         private set
     var supportsScale = false
         private set
+    private var supportsCompletion = false
     private var supportsDisplayRules = false
     private var present = false
     private var acknowledged = false
@@ -27,6 +28,7 @@ internal class GlassAppUpdate {
         if (!installed) {
             version = ""
             supportsScale = false
+            supportsCompletion = false
             supportsDisplayRules = false
             acknowledged = false
         }
@@ -43,6 +45,7 @@ internal class GlassAppUpdate {
         } }
         val outdated = api < REQUIRED_API
         supportsScale = api >= 18
+        supportsCompletion = api >= 22
         supportsDisplayRules = api >= 20
         failed = verifying && outdated
         verifying = false
@@ -67,27 +70,30 @@ internal class GlassAppUpdate {
 
     /** A legacy renderer rejects extra fields. Don't pretend an unsupported size is live. */
     fun previewRows(rows: JSONArray): JSONArray? {
-        if (supportsScale) return rows
+        if (supportsCompletion) return rows
         val legacy = JSONArray()
         for (i in 0 until rows.length()) {
             val row = rows.optJSONArray(i) ?: return null
+            if (row.optString(0)=="completed") continue
+            if (supportsScale) { legacy.put(row); continue }
             if (row.length() !in 5..8 || row.optInt(5,100) != 100 || row.optInt(6,0) > 1 ||
                 row.optString(7,row.optString(0)) != row.optString(0)) return null
             legacy.put(JSONArray().apply { for (j in 0..4) put(row.get(j)) })
         }
-        return legacy
+        return if (supportsScale && legacy.length()==rows.length()) rows else legacy
     }
 
     /** A duplicate key would prevent the first ready reply on old glasses. Once negotiated,
      * the normal layout delta adds every remaining pet without restarting the first one. */
     fun compatibleLayout(items: JSONArray): JSONArray {
-        if (supportsScale) return items
+        if (supportsCompletion) return items
         val legacy = JSONArray()
         for (i in 0 until items.length()) {
             val item = items.getJSONObject(i)
-            if (GlassWidgets.id(item) == item.getString("k")) legacy.put(item)
+            if (item.optString("k")=="completed") continue
+            if (supportsScale || GlassWidgets.id(item)==item.getString("k")) legacy.put(item)
         }
-        return legacy
+        return if (legacy.length()==items.length()) items else legacy
     }
 
     fun beginUpload() {

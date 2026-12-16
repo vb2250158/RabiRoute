@@ -11,7 +11,9 @@ internal class RunningAgentDirectory {
         fun description() = listOf(computer, label).filter { it.isNotBlank() }.joinToString(" · ")
     }
     data class Row(val title: String, val source: Source, val seen: Long)
-    data class Snapshot(val rows: Map<Key, Row>, val complete: Set<String>, val ready: Boolean)
+    data class Observation(val provider: String, val at: Long)
+    data class Snapshot(val rows: Map<Key, Row>, val complete: Set<String>, val ready: Boolean,
+                        val observed: Map<String, Observation> = emptyMap())
 
     private val rows = linkedMapOf<Key, Row>()
     private var selected: Key? = null
@@ -122,6 +124,7 @@ internal class RunningAgentDirectory {
             val rows = linkedMapOf<Key, Row>()
             val complete = mutableSetOf<String>()
             val labels = mutableMapOf<String, String>()
+            val observed = mutableMapOf<String, Observation>()
             // Different local directories can use the same source and thread IDs.
             fun scoped(id: String) = if (worker.isEmpty()) id else "$worker\u0000$id"
             var ready = true
@@ -137,6 +140,7 @@ internal class RunningAgentDirectory {
                     val id = source.optString("sourceId")
                     if (id.isBlank() || source.optString("state") != "ready") continue
                     labels[id] = source.optString("label")
+                    observed[scoped(id)] = Observation(source.optString("provider"), source.optLong("observedAt"))
                     if (source.optBoolean("activityComplete")) complete.add(scoped(id))
                 }
                 val threads = page.getJSONArray("threads")
@@ -159,7 +163,8 @@ internal class RunningAgentDirectory {
             } while (true)
             // A warming directory can include an old "complete" flag. The desktop only
             // retires missing rows when the owning directory is actually ready.
-            return Snapshot(rows, if (ready) complete else emptySet(), ready && (rows.isNotEmpty() || complete.isNotEmpty()))
+            return Snapshot(rows, if (ready) complete else emptySet(), ready && (rows.isNotEmpty() || complete.isNotEmpty()),
+                if (ready) observed else emptyMap())
         }
     }
 }

@@ -606,20 +606,17 @@ public final class RabiConversationService extends Service {
         backend = new RabiGlassPcBackend(this, new RabiGlassPcBackend.Listener() {
             @Override public void onStatus(String status) { updateStatus(status); if (glassBridge != null) glassBridge.sendGlassAudioStatus(status); }
             @Override public void onTranscript(String text, String routeProfileId) { chatStore.append(null, "user", "voice", text, "", "audio/pcm", routeProfileId); updateRuntime("transcript", text); if (glassBridge != null) glassBridge.sendGlassTranscript(text); updateStatus("识别 · " + shortText(text)); }
+            @Override public void onRecordingAsrRequest(String captureId, String eventId, long endedAt, boolean started) {
+                notificationHandler.post(() -> assistantVoice(captureId, eventId, endedAt, started, null));
+            }
             @Override public void onFinalRecordingTranscript(String captureId, String eventId, String text, long endedAt) {
                 notificationHandler.post(() -> {
                     RabiVoiceCallSession call = voiceCall;
-                    if (text == null || text.trim().isEmpty()) return;
                     if (call == null) {
-                        if (shutdownComplete || captureTransition || !voiceServiceActive || !assistantFeed.active()) return;
-                        AllDayRecordingSettings settings = recordingSettings();
-                        if (settings.running && settings.isAssistantAudioTranscription()
-                                && assistantFeed.admit(GlassWidgetLink.acceptingVoiceSince(), captureId, eventId,
-                                    endedAt, System.currentTimeMillis())) {
-                            GlassWidgetLink.event("voice", text, "final");
-                        }
+                        assistantVoice(captureId, eventId, endedAt, false, text);
                         return;
                     }
+                    if (text == null || text.trim().isEmpty()) return;
                     String id = call.admit(captureId, eventId, endedAt, System.currentTimeMillis());
                     if (id.isEmpty()) return;
                     chatStore.append(id, "user", "voice", text, "", "audio/pcm", call.routeId);
@@ -666,9 +663,14 @@ public final class RabiConversationService extends Service {
             }
             @Override public RabiGlassPcBackend.ReplyDeliveryResult onQuestion(String messageId, String routeProfileId, String text, org.json.JSONObject question) {
                 chatStore.appendQuestion(messageId, routeProfileId, text, question);
-                GlassWidgetLink.event("question", text);
+                if (!shutdownComplete && currentInstance == RabiConversationService.this)
+                    GlassWidgetLink.question(messageId, text, question);
                 showAgentMessage(messageId, routeProfileId, text);
                 return new RabiGlassPcBackend.ReplyDeliveryResult(true, false, false, RabiGlassPcBackend.SOURCE_PHONE, "");
+            }
+            @Override public void onQuestionSubmitted(String questionId) {
+                if (!shutdownComplete && currentInstance == RabiConversationService.this)
+                    GlassWidgetLink.dismissQuestion(questionId);
             }
             @Override public boolean onRoleChatNotice(String workerId, String routeId, String messageId) {
                 if (workerId.isEmpty() || routeId.isEmpty()) return false;
@@ -1178,11 +1180,39 @@ public final class RabiConversationService extends Service {
         updateStatus(backend.configured() ? "消息连接已启动" : "未配置电脑 · 本地记录仍可使用");
     }
 
+    private volatile AssistantMeter assistantMeter;
+
+    private final class AssistantMeter implements Runnable {
+        private final GlassAssistantFeed.Meter meter =
+                new GlassAssistantFeed.Meter(com.rabi.link.recording.AudioLevels.INSTANCE::snapshot);
+        private int shown = -1;
+
+        void accept(long elapsed) {
+            if (meter.accept(elapsed)) notificationHandler.post(this);
+        }
+
+        @Override public void run() {
+            if (assistantMeter != this || shutdownComplete || voiceCall != null) return;
+            // Collapse queued levels and the old expiry callback into one current reading.
+            notificationHandler.removeCallbacks(this);
+            long elapsed = android.os.SystemClock.elapsedRealtime();
+            int level = meter.current(elapsed);
+            if (shown != level) {
+                shown = level;
+                GlassWidgetLink.voiceLevel(level);
+            }
+            if (level >= 0) notificationHandler.postDelayed(this, meter.expiresIn(elapsed));
+        }
+    }
+
     private void captureReceived(byte[] pcm) {
         if (pcm == null || pcm.length == 0) return;
+        AssistantMeter meter = assistantMeter;
         java.util.function.Consumer<byte[]> listener = assistantPcm;
         if (listener != null && voiceCall == null && voiceServiceActive) listener.accept(pcm);
-        com.rabi.link.recording.AudioLevels.accept(pcm, android.os.SystemClock.elapsedRealtime());
+        long elapsed = android.os.SystemClock.elapsedRealtime();
+        com.rabi.link.recording.AudioLevels.accept(pcm, elapsed);
+        if (meter != null && voiceCall == null) meter.accept(elapsed);
         boolean signal = false;
         for (byte value : pcm) { if (value != 0) { signal = true; break; } }
         final boolean hasSignal = signal;
@@ -1195,14 +1225,6 @@ public final class RabiConversationService extends Service {
             if (shutdownComplete || generation != captureGeneration || !recordId.equals(captureRecordId)) return;
             AllDayRecordingSettings settings = recordingSettings();
             if (!settings.running) return;
-            if (voiceCall == null && settings.isAssistantAudioTranscription() && assistantFeed.active() && !captureTransition) {
-                long since = GlassWidgetLink.acceptingVoiceSince();
-                if (since > 0) {
-                    String phase = com.rabi.link.modules.rokid.RabiEventAsrUploader.status(RabiLinkRelaySettings.load(this));
-                    GlassAssistantFeed.State state = assistantFeed.changedState(since, phase);
-                    if (state != null) GlassWidgetLink.event("voice", state.text, state.status);
-                }
-            }
             getSharedPreferences("rabi_conversation_runtime", MODE_PRIVATE).edit()
                     .putLong("captureLastReceivedAt", now).putBoolean("captureHasSignal", hasSignal).apply();
             setCaptureStatus(("glasses".equals(activeCaptureSource) ? "眼镜" : "手机") + (hasSignal ? " · 正在接收声音" : " · 收到静音数据，请检查麦克风占用"));
@@ -1233,6 +1255,52 @@ public final class RabiConversationService extends Service {
     }
 
     private final GlassAssistantFeed assistantFeed = new GlassAssistantFeed();
+
+    private long assistantVoiceSince() {
+        if (voiceCall != null || shutdownComplete || captureTransition || !voiceServiceActive || !assistantFeed.active()) return 0;
+        long since = GlassWidgetLink.acceptingVoiceSince();
+        if (since <= 0) return 0;
+        AllDayRecordingSettings settings = recordingSettings();
+        return settings.running && settings.isAssistantAudioTranscription() ? since : 0;
+    }
+
+    /** Called on the main thread by the WebView that currently borrows the recorder's PCM. */
+    public static void setAssistantUtterance(java.util.function.Consumer<byte[]> listener, String observer, boolean active) {
+        RabiConversationService service = currentInstance;
+        if (service == null || (active && assistantPcm != listener)) return;
+        if (service.assistantFeed.selectUtterance(observer, active, System.currentTimeMillis()))
+            GlassWidgetLink.event("voice", "", "clear");
+    }
+
+    public static void assistantUtterance(java.util.function.Consumer<byte[]> listener, String observer, String requestId,
+                                           boolean started, String text) {
+        RabiConversationService service = currentInstance;
+        if (service == null || assistantPcm != listener) return;
+        long since = service.assistantVoiceSince();
+        if (since <= 0) return;
+        long now = System.currentTimeMillis();
+        if (started) {
+            if (service.assistantFeed.startUtterance(since, observer, requestId, now))
+                GlassWidgetLink.event("voice", "", "transcribing");
+        } else {
+            String state = service.assistantFeed.finishUtterance(since, observer, requestId, now, text);
+            if (state != null) GlassWidgetLink.event("voice", "final".equals(state) ? text : "", state);
+        }
+    }
+
+    private void assistantVoice(String captureId, String eventId, long endedAt, boolean started, String text) {
+        long since = assistantVoiceSince();
+        if (since <= 0) return;
+        long now = System.currentTimeMillis();
+        if (started) {
+            if (assistantFeed.start(since, captureId, eventId, endedAt, now))
+                GlassWidgetLink.event("voice", "", "transcribing");
+        } else {
+            String state = assistantFeed.finish(since, captureId, eventId, endedAt, now, text);
+            if (state != null) GlassWidgetLink.event("voice", "final".equals(state) ? text : "", state);
+        }
+    }
+
     private com.rabi.link.assistant.ResidentAssistant residentAssistant;
 
     private void ensureResidentAssistant(AllDayRecordingSettings settings) {
@@ -1356,7 +1424,10 @@ public final class RabiConversationService extends Service {
             } else {
                 captureRecordId = backend.beginCapture(source, s.routeProfileId, s.processingPolicy);
             }
-            if (call == null && s.isAssistantAudioTranscription()) assistantFeed.begin(captureRecordId);
+            if (call == null && s.isAssistantAudioTranscription()) {
+                assistantFeed.begin(captureRecordId);
+                assistantMeter = new AssistantMeter();
+            }
             updateRuntime("recordId", captureRecordId);
             updateRuntime("actualAudioSource", source);
             if (call == null) GlassWidgetLink.event("record", ("glasses".equals(source) ? "眼镜" : "手机") +
@@ -1390,6 +1461,7 @@ public final class RabiConversationService extends Service {
         if (next.equals(activeCaptureSource)) return;
         backend.recordAudioGap("automatic_source_switch", 0, activeCaptureSource);
         backend.queueDiagnostic("conversation.source_switch", "info", activeCaptureSource + " -> " + next);
+        clearAssistantVoice();
         captureTransition = true;
         setInputMode(RabiConversationSettings.InputMode.PAUSED);
         phoneAudioCapture.pause();
@@ -1431,14 +1503,21 @@ public final class RabiConversationService extends Service {
     }
 
     private Runnable afterCaptureStopped;
-    private void pauseRecordingInternal(Runnable after) {
+    private void clearAssistantVoice() {
+        AssistantMeter meter = assistantMeter;
+        assistantMeter = null;
+        if (meter != null) {
+            notificationHandler.removeCallbacks(meter);
+            GlassWidgetLink.voiceLevel(-1);
+        }
         if (assistantFeed.active()) {
             assistantFeed.begin("");
-            if (GlassWidgetLink.acceptingVoiceSince() > 0) {
-                boolean failed = !terminalCaptureError.isEmpty();
-                GlassWidgetLink.event("voice", failed ? "收音异常" : "已暂停", failed ? "failed" : "paused");
-            }
+            GlassWidgetLink.event("voice", "", "clear");
         }
+    }
+
+    private void pauseRecordingInternal(Runnable after) {
+        clearAssistantVoice();
         stopResidentAssistant();
         if (locationController != null) locationController.stop();
         // Keep acquired foreground eligibility across a user-requested mode transition.
@@ -1503,6 +1582,7 @@ public final class RabiConversationService extends Service {
     }
 
     private void pauseAllCaptureModes() {
+        clearAssistantVoice();
         if (locationController != null) locationController.stop();
         locationForegroundActive = false;
         if (phoneAudioCapture != null) phoneAudioCapture.pause();
@@ -2038,6 +2118,7 @@ public final class RabiConversationService extends Service {
     private void shutdown(boolean explicitStop) {
         if (shutdownComplete) return;
         shutdownComplete = true;
+        clearAssistantVoice();
         stopResidentAssistant();
         RabiVoiceCallSession call = voiceCall;
         if (call != null) { endCallPlayback(call); voiceCall = null; voiceCallRelay = null; callStatus("ended", "服务已退出，通话已结束；回复仍可保留"); }

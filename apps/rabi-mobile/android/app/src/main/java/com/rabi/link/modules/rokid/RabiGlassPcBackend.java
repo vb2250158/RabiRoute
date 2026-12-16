@@ -61,6 +61,7 @@ public final class RabiGlassPcBackend {
     public interface Listener {
         void onStatus(String status);
         void onTranscript(String text, String routeProfileId);
+        default void onRecordingAsrRequest(String captureId, String eventId, long endedAt, boolean started) { }
         default void onFinalRecordingTranscript(String captureId, String eventId, String text, long endedAt) { }
         default boolean acceptsLiveInput(String clientMessageId) { return false; }
         default void onLiveInputAccepted(String clientMessageId, String taskId) { }
@@ -81,6 +82,7 @@ public final class RabiGlassPcBackend {
         default ReplyDeliveryResult onQuestion(String messageId, String routeProfileId, String text, JSONObject question) {
             return onReply(messageId, routeProfileId, text, new byte[0], null);
         }
+        default void onQuestionSubmitted(String questionId) {}
         void onPersonaAvatarChanged(String roleId, String avatarVersion, String avatarUrl);
         default void onAccountProfileChanged() {}
         default void onComputerDirectoryChanged() {}
@@ -380,6 +382,7 @@ public final class RabiGlassPcBackend {
                 return new com.rabi.link.RabiLinkRelayConfig(baseUrl, token, true);
             }
         });
+        eventAsr.setRequestListener(listener::onRecordingAsrRequest);
         eventAsr.setTranscriptListener(listener::onFinalRecordingTranscript);
         this.context = context.getApplicationContext();
         this.phoneFiles = new com.rabi.link.RabiPhoneFileConnection(this.context);
@@ -1470,6 +1473,9 @@ public final class RabiGlassPcBackend {
                                 ? "配置请求已提交"
                                  : "消息已提交");
                 listener.onDeliveryState(clientMessageId, routeProfileId, questionAnswer ? "submitted" : "sent", "");
+                // The durable queue retains the original delivery id across retries and service restarts.
+                if (questionAnswer && !scope.isEmpty() && scope.equals(replyScope()))
+                    listener.onQuestionSubmitted(queued.getString("questionId"));
             } catch (Throwable error) {
                 boolean reconnecting = error instanceof java.io.IOException
                         || error instanceof RelayHttpFailure && ((RelayHttpFailure) error).canRetry();

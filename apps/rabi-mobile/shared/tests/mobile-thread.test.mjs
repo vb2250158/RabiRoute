@@ -46,3 +46,16 @@ test("checkmark only represents acknowledged receipt, never unconfirmed, queued 
   rows.at(-1).find(item=>item.tag==="button").click();
   assert.deepEqual(events,[{action:"delivery",id:"5"}]);
 });
+
+test("the latest-message control counts only the suffix after the last read message",()=>{
+  const context=vm.createContext({window:{},document:{getElementById(){return {addEventListener(){}};}}});
+  vm.runInContext(renderer,context);
+  const label=vm.runInContext("tailLabel",context);
+  const rows=Array.from({length:106},(_,i)=>({id:i}));
+  assert.equal(label([],null),"回到最新");
+  assert.equal(label(rows,105),"回到最新");
+  assert.equal(label(rows,104),"1 条新消息");
+  assert.equal(label(rows.slice(94),99),"6 条新消息");
+  assert.equal(label(rows,0),"99+ 条新消息");
+  assert.equal(label(rows.slice(5),1),"有新消息");
+});

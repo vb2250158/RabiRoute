@@ -30,15 +30,25 @@ let limit = voiceSettings.limit;
 let waitingForGlobalEnable = false;
 function contextLabel() { return '唤醒前文 · ' + (limit ? '最多 ' + limit + ' 条' : '不带入'); }
 function renderPreferences() {
-  ui.contextAmount.textContent = limit ? limit + ' 条' : '不带入';
-  ui.contextButton.setAttribute('aria-label',contextLabel());
-  ui.contextSettingText.textContent = contextLabel();
-  ui.syncNotice.hidden = !voiceSettings.notice;
-  ui.syncNotice.textContent = voiceSettings.notice || '';
-  const status = enabled ? (ui.background.textContent || '等待收音') : voiceSettings.shared && voiceSettings.global ? '已开启，本机未收音' : '已关闭';
-  ui.voiceState.textContent = (voiceSettings.shared ? '全局 · ' : '本机 · ') +
-    (status === '转写中' ? '常驻转写中' : status);
-  ui.voiceState.classList.toggle('off', !enabled);
+  // WebKit can drop a click if a background refresh replaces the pressed text node.
+  const amount = limit ? limit + ' 条' : '不带入';
+  const context = contextLabel();
+  if (ui.contextAmount.textContent !== amount) ui.contextAmount.textContent = amount;
+  if (ui.contextButton.getAttribute('aria-label') !== context) ui.contextButton.setAttribute('aria-label',context);
+  if (ui.contextSettingText.textContent !== context) ui.contextSettingText.textContent = context;
+  const notice = voiceSettings.notice || '';
+  ui.syncNotice.hidden = !notice;
+  if (ui.syncNotice.textContent !== notice) ui.syncNotice.textContent = notice;
+  const current = ui.backgroundDock.dataset.phase;
+  const state = !enabled ? 'off' : !canReceive ? 'notice'
+    : current === 'active' || current === 'processing' ? 'active'
+    : current === 'ready' ? 'ready'
+    : current === 'starting' || !current ? 'starting' : 'notice';
+  const status = enabled ? !canReceive ? '麦克风占用中' : ui.background.textContent || '等待收音'
+    : voiceSettings.shared && voiceSettings.global ? '已开启，本机未收音' : '已关闭';
+  const text = (voiceSettings.shared ? '全局 · ' : '本机 · ') + (status === '转写中' ? '常驻转写中' : status);
+  if (ui.voiceState.textContent !== text) ui.voiceState.textContent = text;
+  if (ui.voiceState.dataset.state !== state) ui.voiceState.dataset.state = state;
 }
 window.mobileVoiceSettingsChanged = value => {
   const joined = waitingForGlobalEnable && value.shared && value.global && !value.notice;
@@ -268,10 +278,13 @@ function observePcm(handlers) {
   const id = newRequestId();
   if (!native.observePcm(id)) throw new Error('MOBILE_MICROPHONE_IN_USE');
   pcmObservation = { id, ...handlers };
-  return { close() {
-    if (pcmObservation?.id === id) pcmObservation = undefined;
-    native.releasePcm(id);
-  } };
+  return {
+    setUtterance(active) { native.utteranceMode?.(id, active); },
+    close() {
+      if (pcmObservation?.id === id) pcmObservation = undefined;
+      native.releasePcm(id);
+    },
+  };
 }
 window.mobilePcmEvent = (id, encoded) => {
   if (pcmObservation?.id !== id) return;
@@ -295,8 +308,12 @@ const asr = createPhoneCapture({
   transcribe: (bytes, signal, policy) => {
     const local = policy.kind === 'wake' || policy.local;
     const choice = !local || profile?.asrOverride?.machine === phoneMachine ? profile?.asrOverride : null;
-    return request(choice ? 'model-asr' : 'asr', { sessionId:connection, source:local ? 'local' : 'active', audio:encode(bytes),
+    const result = request(choice ? 'model-asr' : 'asr', { sessionId:connection, source:local ? 'local' : 'active', audio:encode(bytes),
       ...(choice ? {machine:choice.machine, selectedModel:choice.model} : {}) }, signal);
+    if (policy.kind !== 'utterance' || signal?.aborted) return result;
+    const icon = ui.backgroundDock.querySelector('.writing-icon').cloneNode(true);
+    ui.status.prepend(icon);
+    return result.finally(() => icon.remove());
   },
   waveform, phase, mayRecord: () => native.microphoneAvailable(),
   getPolicy: () => running ? activePolicy() : wakePolicy(),
@@ -483,6 +500,43 @@ function renderVoiceHint() {
   ui.empty.hidden = welcome || !(running || typing) || rows.size > 0;
 }
 
+// Presentation only. A background outage can leave manual input or on-device wake available.
+function standbyPrompt() {
+  if (!enabled) return voiceSettings.shared && voiceSettings.global
+    ? ['本机还未收音', '常驻转写已开启，请检查手机的麦克风权限']
+    : ['语音助手已关闭', '打开顶部开关，开启常驻转写'];
+  if (!canReceive) return ['麦克风正在使用中', '其他应用释放麦克风后会自动重试'];
+  if (ui.backgroundDock.dataset.phase === 'paused') return ['等待手机收音', '麦克风就绪后即可开始对话'];
+  const role = profile?.personaLabel || ui.source.textContent;
+  const aliases = profile?.mobileAudio?.wakeAliases || [];
+  const phase = ui.backgroundDock.dataset.phase;
+  const unavailable = ui.voiceState.dataset.state === 'notice' && !edgeWakeConfig(profile) && profile?.asrOverride?.machine !== phoneMachine;
+  if (agent?.direct) {
+    if (!agent.stream) return ['先选择双工模型', '在双工设置里添加或重新选择服务'];
+    if (!role) return ['请先选择对话角色', '点下方的角色图标，选择聊天对象'];
+    return [wakeAvailable(profile) && !unavailable ? '说「'+aliases[0]+'」唤醒' : '和'+role+'实时交谈',
+      agent.stream.name + ' · ' + agent.config.voice + ' · ' + (agent.config.interrupt ? '可随时插话' : '完整播放回复')];
+  }
+  if (!connected) return [agent?.active ? '正在打开本机会话' : '正在连接助手电脑',
+    !ui.status.hidden && ui.status.textContent !== '首次连接助手电脑' ? ui.status.textContent : '连接后即可开始对话'];
+  if (selectingPersona) return ['正在切换角色', '选好后就能继续对话'];
+  if (personaState?.roles.length && !personaState.id) return ['先选择对话角色', '点下方的角色图标，选择聊天对象'];
+  if (!profile) return agent?.active ? ['先设置语音识别', '也可以点键盘，先打字聊天'] : ['等待语音服务', '在语音设置里检查电脑和模型'];
+  if (unavailable) {
+    if (!ui.keyboard.disabled) return ['可以先打字聊天', '点右侧键盘，继续当前对话'];
+    return ['等待语音识别', phase === 'network' ? '联网后会自动恢复转写' : '在语音设置里检查识别模型'];
+  }
+  if (!wakeAvailable(profile)) return ['点麦克风开始说话', '可在电脑的角色设置里添加唤醒词'];
+  return ['说「'+aliases[0]+'」唤醒', limit ? '唤醒后，首句会带上最近的前文' : '唤醒后不自动带入前文'];
+}
+
+function renderStandby() {
+  if (ui.voiceLobby.hidden) return;
+  const [title, hint] = standbyPrompt();
+  if (ui.wakeTitle.textContent !== title) ui.wakeTitle.textContent = title;
+  if (ui.wakeHint.textContent !== hint) ui.wakeHint.textContent = hint;
+}
+
 function renderControls() {
   ui.enabled.checked = pendingSwitch ?? enabled;
   ui.enabled.disabled = pendingSwitch !== undefined;
@@ -520,22 +574,8 @@ function renderControls() {
   ui.directOptions.hidden = !agent?.direct;
   ui.speaker.setAttribute('aria-pressed',String(muted));
   ui.speaker.setAttribute('aria-label',muted?'恢复播报':'播报静音');
-  ui.wakeTitle.textContent = !enabled ? '语音助手已关闭' : !canReceive ? '麦克风正在使用中'
-    : waiting ? '等待手机收音' : !connected ? agent?.active ? '正在打开本机会话' : '正在连接助手电脑'
-    : !profile ? agent?.active ? '先设置语音识别' : '等待语音服务'
-    : wakeAvailable(profile) ? '说「'+aliases[0]+'」唤醒' : '点击麦克风开始说话';
-  ui.wakeHint.textContent = !enabled ? '打开顶部开关，开始常驻转写'
-    : waiting ? '收到麦克风声音后即可开始对话' : !profile ? agent?.active ? '也可以先点键盘，打字聊天' : '可在设置里查看电脑和模型'
-    : wakeAvailable(profile) ? limit ? '唤醒后，首句会带上最近的前文' : '唤醒后直接对话，不自动带入前文'
-    : '可在电脑的人格设置中添加唤醒词';
-  if (agent?.direct && enabled && !waiting && canReceive) {
-    const name = profile?.personaLabel || ui.source.textContent;
-    ui.wakeTitle.textContent = !agent.stream ? '先选择双工模型' : !name ? '请先选择对话角色'
-      : wakeAvailable(profile) ? '说「'+aliases[0]+'」唤醒' : '和'+name+'实时交谈';
-    ui.wakeHint.textContent = !agent.stream ? '在模式设置里添加或重新选择服务'
-      : agent.stream.name + ' · ' + agent.config.voice + ' · ' + (agent.config.interrupt ? '可随时插话' : '完整播放回复');
-  }
   renderPreferences();
+  renderStandby();
   ui.waveform.hidden = !running || Boolean(directCall) || streaming(profile) && !fallback;
 
   if (!running) ui.playing.hidden = true;
@@ -553,7 +593,7 @@ const backgroundLabels = {
   processing: ['正在识别录音'],
   paused: ['等待收音'],
   unconfigured: ['还没设置转写电脑', '选择一台提供语音识别的电脑，保存后自动转写。', '去设置'],
-  offline: ['转写电脑离线', '电脑上线后会自动继续，也可以改用其他电脑。', '换电脑'],
+  offline: ['转写电脑离线', '电脑上线后会自动恢复转写。', '换电脑'],
   network: ['网络已断开', '录音已保留，联网后自动继续转写。'],
   handshake: ['转写连接失败', '请检查网络和连接设置，手机会自动重试。', '转写设置'],
   directory: ['转写设置暂时不可用', '录音已保留。可查看各台电脑的状态，确认配对电脑是否在线。', '转写设置'],
@@ -579,10 +619,13 @@ function refreshBackground() {
   const pinned = phase === 'offline' && selectedModel('asr');
   const useModel = (pinned || target === 'model') && typeof native.selectModel === 'function';
   if (ui.background.textContent !== status) ui.background.textContent = status;
-  const wasWaiting = ui.backgroundDock.dataset.phase === 'paused';
+  const previous = ui.backgroundDock.dataset.phase;
   ui.backgroundDock.dataset.phase = phase;
-  if (wasWaiting !== (phase === 'paused')) renderControls();
-  else renderPreferences();
+  if ((previous === 'paused') !== (phase === 'paused')) renderControls();
+  else {
+    renderPreferences();
+    if (previous !== phase) renderStandby();
+  }
   const issue = phase === 'paused' ? transcriptionStatus : detail || '';
   ui.backgroundIssue.hidden = !issue;
   if (ui.backgroundIssue.textContent !== issue) ui.backgroundIssue.textContent = issue;
@@ -1059,7 +1102,7 @@ async function refresh(force = true) {
     } else if (agent?.active && !state.modelAvailable) {
       report(new Error('PHONE_AGENT_MODEL_MISSING'));
     } else if (agent?.active && enabled && !typing && !profile) {
-      ui.issue.textContent = '选择语音识别模型后就能开口说话。点右上角的设置，打开「语音模型」。';
+      ui.issue.textContent = '打开语音设置，在「语音模型」里选择识别服务。';
       ui.issue.hidden = false;
     } else if (!agent?.active && enabled && !profile) {
       ui.issue.textContent = state.settings?.voiceEnabled === false && !state.capabilities?.mobileIndependentVoice ? label.ASSISTANT_VOICE_DISABLED

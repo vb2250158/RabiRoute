@@ -1276,13 +1276,17 @@ final class RabiDurableAudioSpool {
         recoverArchiveCandidates();
         totalStoredBytes = 0;
         long maximumSequence = 0L;
-        File[] files = segmentsDirectory.listFiles();
-        if (files == null) files = new File[0];
-        Arrays.sort(files, Comparator.comparing(File::getName));
-        for (File file : files) {
-            long sequence = sequenceFromName(file.getName());
-            maximumSequence = Math.max(maximumSequence, sequence);
-            if (!file.getName().endsWith(".pcm.partial")) continue;
+        // Every filename reserves its sequence. Only partials have ordered recovery side effects.
+        String[] names = segmentsDirectory.list();
+        List<String> partials = new ArrayList<>();
+        if (names != null) for (String name : names) {
+            maximumSequence = Math.max(maximumSequence, sequenceFromName(name));
+            if (name.endsWith(".pcm.partial")) partials.add(name);
+        }
+        partials.sort(Comparator.naturalOrder());
+        for (String name : partials) {
+            File file = new File(segmentsDirectory, name);
+            long sequence = sequenceFromName(name);
             File partialMetadata = partialMetadataFor(file);
             JSONObject ownership = readPartialOwnershipOrNull(partialMetadata);
             String source = ownership == null ? "unknown" : ownership.optString("source", "unknown");
@@ -1386,7 +1390,9 @@ final class RabiDurableAudioSpool {
         measureQuarantine();
         reconcileQuarantineAccounting();
         totalStoredBytes = quarantineBytes;
-        for (File pcm : pcmFiles()) totalStoredBytes += pcm.length();
+        // Repairs may have moved files. Count the surviving PCM without sorting a fresh snapshot.
+        File[] retainedPcm = segmentsDirectory.listFiles((dir, name) -> name.endsWith(".pcm"));
+        if (retainedPcm != null) for (File pcm : retainedPcm) totalStoredBytes += pcm.length();
         reconcileCapturedAccounting();
         persistState();
         completeRecoveredCleanupTransactions();
@@ -1617,15 +1623,17 @@ final class RabiDurableAudioSpool {
     private void recoverAckJournal() throws Exception {
         RabiReliableQueueFiles.cleanupTemporaryFiles(ackJournalDirectory);
         RabiReliableQueueFiles.cleanupTemporaryFiles(cleanupTombstoneDirectory);
+        // First prune always measures the retained records before returning.
         pruneAckJournal();
-        measureAckJournal();
     }
 
     private void recoverAckReceipts() throws Exception {
+        File[] receipts = journalFiles();
+        if (receipts.length == 0) return;
         // Recovery holds the sole spool owner. Index once instead of scanning every file for each receipt.
         java.util.Map<Long, File> recoveredPcm = new java.util.HashMap<>();
         for (File file : pcmFiles()) recoveredPcm.putIfAbsent(sequenceFromName(file.getName()), file);
-        for (File receiptFile : journalFiles()) {
+        for (File receiptFile : receipts) {
             JSONObject receipt = readAckJournalRecord(receiptFile);
             long sequence = receipt.getLong("sourceSequence");
             File metadataFile = metadataForSequence(sequence);
@@ -2072,8 +2080,8 @@ final class RabiDurableAudioSpool {
     }
 
     private void recoverQuarantineTransactions() throws Exception {
-        File[] transactions = root.listFiles(file -> file.isDirectory()
-                && file.getName().startsWith(QUARANTINE_TXN_PREFIX));
+        File[] transactions = root.listFiles((dir, name) -> name.startsWith(QUARANTINE_TXN_PREFIX)
+                && new File(dir, name).isDirectory());
         if (transactions != null) {
             Arrays.sort(transactions, Comparator.comparing(File::getName));
             for (File transaction : transactions) finishQuarantineRecord(resumeQuarantineTransaction(transaction));

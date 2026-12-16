@@ -32,7 +32,7 @@
     html, body { height: 100%; margin: 0; }
     body { display: flex; flex-direction: column; background: var(--surface); color: var(--text); -webkit-text-size-adjust: 100%; }
     [hidden] { display: none !important; }
-    #viewport { flex: 1; min-height: 0; overflow-y: auto; }
+    #viewport { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; overflow-anchor: none; }
     main { width: min(100%, 44rem); margin-inline: auto; padding: var(--layout-space-tight) var(--layout-space-loose) 18px; }
     .row {
       --avatar-size: 32px;
@@ -95,39 +95,58 @@
     button { min-height: var(--layout-target-comfortable); border: 1px solid var(--border); border-radius: var(--layout-radius-control); padding: 6px var(--layout-space-base); color: var(--accent); background: var(--surface); transition:transform var(--motion-duration-press) var(--motion-ease-enter), background-color var(--motion-duration-press) var(--motion-ease-state), opacity var(--motion-duration-exit) var(--motion-ease-state); }
     button:active:not(:disabled) { transform: scale(var(--motion-scale-press)); }
     button:disabled { opacity: .5; }
-    .status button { font-size: inherit; border: 0; background: transparent; color: var(--error, #a53337); min-height: 32px; padding: 2px var(--layout-space-snug); }
-    #empty, #error { color: var(--muted); text-align: center; margin-block: 2rem; }
-    #unread { align-self: center; margin: var(--layout-space-tight); }
-    #unread.is-new { animation: chat-float-in var(--motion-duration-page) var(--motion-ease-enter) both; }
+    .status button { font-size: inherit; border: 0; background: transparent; color: var(--error, #a53337); min-height: var(--layout-target-min); padding: 2px var(--layout-space-snug); text-decoration: underline; text-underline-offset: 3px; }
+    #error { margin-block: var(--layout-space-base); padding: var(--layout-space-base);
+      font-size: var(--layout-text-label); color: var(--muted); border-radius: var(--layout-radius-control);
+      background: var(--input); text-align: center; overflow-wrap: anywhere; }
+    #empty { margin: clamp(1rem, 20vh, 12rem) auto var(--layout-space-base); text-align: center;
+      max-width: 21rem; overflow-wrap: anywhere; }
+    #empty svg { display: block; width: 80px; height: 68px; margin: 0 auto var(--layout-space-base); color: var(--accent); }
+    #empty strong { font-size: var(--layout-text-title); font-weight: 620; text-wrap: balance; }
+    #empty p { margin: var(--layout-space-compact) 0 0; color: var(--muted); line-height: 1.6; font-size: var(--layout-text-body); }
+    #tail { display: flex; flex-shrink: 0; justify-content: flex-end;
+      width: min(calc(100% - 2 * var(--layout-space-comfortable)), 42rem); margin-inline: auto; }
+    #unread { display: inline-flex; align-items: center; gap: var(--layout-space-compact); min-height: var(--layout-target-min);
+      border-radius: var(--layout-radius-pill); box-shadow: 0 3px 12px -5px var(--border);
+      font-size: var(--layout-text-label); font-weight: 600; }
+    #unread svg { width: 18px; height: 18px; }
+    #unread[data-unseen="true"] { background: var(--outgoing, var(--surface)); border-color: transparent; }
+    #unread.is-new { animation: chat-float-in var(--motion-duration-enter) var(--motion-ease-enter) both; }
     @keyframes chat-float-in { 0% { opacity: 0; transform: translateY(var(--motion-distance-enter)) scale(var(--motion-scale-sheet)); } 100% { opacity: 1; transform: none; } }
     #compose, .question-actions { display: flex; align-items: flex-end; gap: var(--layout-space-compact); }
-    #compose { flex-wrap: wrap; align-items: center; gap: 0;
-      width: min(calc(100% - 2 * var(--layout-space-loose)), 41.5rem); margin: 8px auto calc(12px + env(safe-area-inset-bottom));
-      border: 1px solid var(--border); border-radius: var(--layout-radius-card); background: var(--surface);
-      box-shadow: 0 0 0 var(--layout-space-compact) var(--incoming, var(--input)); }
-    #compose:focus-within { border-color: var(--accent); }
-    #compose textarea { flex: 1 1 0; min-width: 0; }
-    #file-draft { flex: 1 0 100%; min-width: 0; overflow: hidden; text-align: start; text-overflow: ellipsis; white-space: nowrap; }
-    #tools-toggle, #send { display: grid; place-items: center; flex: 0 0 var(--layout-target-min);
-      min-height: var(--layout-target-min); padding: 0; color: var(--muted); background: transparent; border: 0; border-radius: var(--layout-radius-pill); }
+    #compose { flex-shrink: 0; flex-wrap: wrap; align-items: flex-end; gap: 0;
+      width: min(calc(100% - 2 * var(--layout-space-comfortable)), 42rem);
+      margin: var(--layout-space-snug) auto calc(var(--layout-space-base) + env(safe-area-inset-bottom));
+      padding: 2px; border: 1px solid var(--border); border-radius: var(--layout-radius-card);
+      background: var(--input, var(--surface)); box-shadow: 0 3px 14px -7px var(--border);
+      transition: border-color var(--motion-duration-enter) var(--motion-ease-state), box-shadow var(--motion-duration-enter) var(--motion-ease-state); }
+    #compose:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--outgoing, var(--input)); }
+    #compose textarea { flex: 1 1 0; min-width: 0; caret-color: var(--accent); }
+    #file-draft { flex: 1 0 100%; min-width: 0; overflow: hidden; text-align: start; text-overflow: ellipsis;
+      white-space: nowrap; font-size: var(--layout-text-label); border: 0; background: var(--outgoing, var(--surface)); }
+    #tools-toggle, #send { display: grid; place-items: center; flex: 0 0 var(--layout-target-comfortable);
+      min-height: var(--layout-target-comfortable); padding: 0; color: var(--muted); background: transparent; border: 0; border-radius: var(--layout-radius-pill); }
     #tools-toggle svg { width: 22px; height: 22px; transition:transform var(--motion-duration-enter) var(--motion-ease-enter); }
-    #tools-toggle[aria-expanded="true"] { background: var(--input); }
+    #tools-toggle[aria-expanded="true"] { color: var(--accent); }
     #tools-toggle[aria-expanded="true"] svg { transform: rotate(45deg); }
     #compose-actions { flex: 1 0 100%; display: flex; gap: var(--layout-space-snug); padding: var(--layout-space-snug); border-block-start: 1px solid var(--border); transform-origin: top center; }
     #compose-actions.is-open { animation: chat-tools-in var(--motion-duration-enter) var(--motion-ease-enter) both; }
     @keyframes chat-tools-in { from { opacity: 0; transform: translateY(var(--motion-distance-enter)) scale(var(--motion-scale-sheet)); } to { opacity: 1; transform: none; } }
-    #compose-actions button { flex: 1; display: grid; justify-items: center; align-content: center; gap: var(--layout-space-tight); min-height: 68px; padding-inline: var(--layout-space-tight); background: var(--input); font-size: var(--layout-text-label); }
+    #compose-actions button { flex: 1; display: grid; justify-items: center; align-content: center; gap: var(--layout-space-tight); min-height: 72px; padding-inline: var(--layout-space-tight); background: var(--surface); border-color: var(--border); font-size: var(--layout-text-label); }
     #compose-actions svg { width: 24px; height: 24px; }
-    /* The visible send circle sits inside a 44 px button. */
-    #send { margin-inline-end: 2px; border: 5px solid transparent; background: var(--accent); background-clip: padding-box; color: var(--surface); }
+    #compose-actions button:active:not(:disabled) { background: var(--outgoing, var(--surface)); }
+    /* The visible send circle sits inside the full touch target. */
+    #send { border: var(--layout-space-compact) solid transparent; background: var(--accent); background-clip: padding-box; color: var(--surface); }
     #send svg { width: 21px; height: 21px; }
-    #send:disabled { opacity: .6; }
+    #send:disabled { opacity: 1; background-color: var(--incoming, var(--input)); color: var(--muted); }
+    #send:not(:disabled) svg { animation: chat-status-in var(--motion-duration-enter) var(--motion-ease-enter); }
     .question input { width: 100%; resize: none; min-height: var(--layout-target-comfortable); padding: 10px var(--layout-space-base); border: 1px solid var(--border); border-radius: var(--layout-radius-control); color: var(--text); background: var(--input); transition:border-color var(--motion-duration-exit) var(--motion-ease-state); }
     .question input:focus-visible { border-color: var(--accent); }
     #compose textarea { max-height: 8rem; min-height: var(--layout-target-comfortable); resize: none; margin: 0; padding: var(--layout-space-base) 0;
       border: 0; color: var(--text); background: transparent; line-height: 1.5; font-size: 1rem; outline: none; }
     #compose textarea::placeholder { color: var(--muted); opacity: .92; }
     #tools-toggle[hidden] + textarea { margin-inline-start: var(--layout-space-base); }
+    @media (max-height: 420px) { #compose textarea { max-height: 26vh; } }
     @media (max-width: 350px) {
       main { padding-inline: var(--layout-space-base); }
       #compose { width: calc(100% - 2 * var(--layout-space-comfortable)); }
@@ -149,8 +168,30 @@
   </style>
 </head>
 <body>
-  <div id="viewport"><main id="thread" aria-label="聊天记录"><p id="error" role="status" hidden></p><p id="empty" hidden>暂无消息</p></main></div>
-  <button id="unread" type="button" hidden>有新消息 · 查看</button>
+  <div id="viewport">
+    <main id="thread" aria-label="聊天记录">
+      <p id="error" role="status" hidden></p>
+      <div id="empty" hidden>
+        <svg viewBox="0 0 80 68" fill="none" aria-hidden="true">
+          <rect x="5" y="5" width="62" height="60" rx="28" fill="var(--outgoing, var(--input))"/>
+          <g stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.8">
+            <path d="M49 16H24a8 8 0 0 0-8 8v13a8 8 0 0 0 8 8h2v8l10-8h13a8 8 0 0 0 8-8V24a8 8 0 0 0-8-8Z" fill="var(--surface)"/>
+            <path d="M26 27h20M26 34h12"/>
+            <path d="M61 3c1 7 3 9 10 10-7 1-9 3-10 10-1-7-3-9-10-10 7-1 9-3 10-10Z" fill="var(--surface)"/>
+          </g>
+          <circle cx="57" cy="52" r="3" fill="currentColor"/>
+        </svg>
+        <strong id="empty-title">暂无消息</strong>
+        <p id="empty-note" hidden>发条消息，开始这段对话。</p>
+      </div>
+    </main>
+  </div>
+  <div id="tail">
+    <button id="unread" type="button" hidden>
+      <svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none" aria-hidden="true"><path d="M12 4v15m-6-6 6 6 6-6"/></svg>
+      <span id="unread-text" aria-live="polite">回到最新</span>
+    </button>
+  </div>
   <form id="compose" hidden>
     <button id="file-draft" type="button" aria-label="移除附件" hidden></button>
     <button id="tools-toggle" type="button" aria-label="聊天附件与工具" aria-expanded="false" aria-controls="compose-actions" hidden>
@@ -222,6 +263,7 @@
     let state = {};
     let sending = false;
     let lastSeen = null;
+    let pinToTail = true;
     const nodes = new Map();
 
     const MOTION_PROPERTIES = ["duration", "ease", "distance"];
@@ -447,6 +489,8 @@
     function leaveNode(node) {
       if (!node || typeof node.remove !== "function") return;
       stopPreview(node);
+      node.style.pointerEvents = "none";
+      node.setAttribute("aria-hidden", "true");
       const leave = motion("exit");
       if (!leave || typeof node.animate !== "function" || reducedMotion()) { node.remove(); return; }
       const animation = node.animate(
@@ -465,15 +509,63 @@
     }
 
     function seen() {
+      pinToTail = true;
       get("unread").hidden = true;
       const latest = latestId(state.messages);
-      if (latest !== undefined && latest !== lastSeen) {
+      if (latest === undefined) lastSeen = null;
+      else if (latest !== lastSeen) {
         lastSeen = latest;
         emit("read", { id: latest });
       }
     }
 
-    viewport.addEventListener("scroll", () => { if (isAtBottom()) seen(); }, { passive: true });
+    function tailLabel(messages, seenId) {
+      if (!messages.length || latestId(messages) === seenId) return "回到最新";
+      const at = messages.findIndex(message => message.id === seenId);
+      if (at < 0) return "有新消息";
+      const count = messages.length - at - 1;
+      return (count > 99 ? "99+" : count) + " 条新消息";
+    }
+
+    function updateTail(refresh = false) {
+      if (isAtBottom()) { seen(); return; }
+      pinToTail = false;
+      const unread = get("unread");
+      const messages = state.messages || [];
+      const hasNew = messages.length > 0 && latestId(messages) !== lastSeen;
+      const distance = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+      if (!hasNew && distance < viewport.clientHeight) { unread.hidden = true; return; }
+      const changed = unread.hidden || unread.dataset.unseen !== String(hasNew);
+      if (!changed && !refresh) return;
+      const label = tailLabel(messages, lastSeen);
+      unread.dataset.unseen = String(hasNew);
+      if (get("unread-text").textContent !== label) get("unread-text").textContent = label;
+      unread.hidden = false;
+      unread.classList.toggle("is-new", hasNew);
+    }
+
+    // Keep the first visible, retained message at its previous offset across a prepend or a capped history refresh.
+    function readingAnchor(messages) {
+      const kept = new Set(messages.map(item => item.id));
+      for (const message of state.messages || []) {
+        if (!kept.has(message.id)) continue;
+        const node = nodes.get(message.id)?.node;
+        const rect = node?.getBoundingClientRect();
+        if (rect && rect.bottom > 0) return { id: message.id, top: rect.top };
+      }
+      return null;
+    }
+
+    // The host can resize for the keyboard and previews can load after the timeline render.
+    if (typeof ResizeObserver !== "undefined") {
+      const size = new ResizeObserver(() => {
+        if (pinToTail) viewport.scrollTop = viewport.scrollHeight;
+        else updateTail();
+      });
+      size.observe(viewport);
+      size.observe(thread);
+    }
+    viewport.addEventListener("scroll", () => updateTail(), { passive: true });
     get("unread").addEventListener("click", () => { viewport.scrollTop = viewport.scrollHeight; seen(); });
 
     function updateControls(composer = state) {
@@ -516,9 +608,11 @@
     }
 
     function updateSend() {
+      const following = isAtBottom();
       updateControls();
       draft.style.height = "auto";
       draft.style.height = Math.max(48, draft.scrollHeight) + "px";
+      if (following) viewport.scrollTop = viewport.scrollHeight;
     }
     bindTool(chooseImage, "chooseImage");
     bindTool(chooseFile, "chooseAttachment");
@@ -543,11 +637,12 @@
 
     window.renderMobileThread = next => {
       const messages = next.messages || [];
-      const newLatest = latestId(messages);
       const previousLatest = latestId(state.messages);
       const submitted = next.sentRevision !== state.sentRevision;
       const following = state.messages === undefined || (submitted && next.sentRevision > 0) || isAtBottom();
       const scroll = viewport.scrollTop;
+      const anchor = following ? null : readingAnchor(messages);
+      const previousEnd = previousLatest === undefined ? -1 : messages.findIndex(message => message.id === previousLatest);
       const resize = !state.canSend || submitted || next.allowSubmitAgain;
       if (state.messages === undefined || submitted || next.allowSubmitAgain) {
         if (state.messages === undefined || submitted) draft.value = next.draft || "";
@@ -564,7 +659,12 @@
       if (fileDraft.textContent !== fileLabel) fileDraft.textContent = fileLabel;
       if (resize && next.canSend) updateSend();
       updateControls(next);
-      get("empty").hidden = messages.length > 0;
+      get("empty").hidden = messages.length > 0 || Boolean(next.error);
+      if (!get("empty").hidden) {
+        const name = next.peer?.title;
+        get("empty-title").textContent = next.canSend ? (name ? "和 " + name + " 聊聊" : "开始聊天") : "暂无消息";
+        get("empty-note").hidden = !next.canSend;
+      }
       get("error").hidden = !next.error;
       get("error").textContent = next.error || "";
       for (const [name, value] of Object.entries(next.palette || {})) document.documentElement.style.setProperty("--" + name, value);
@@ -587,7 +687,9 @@
           const deliveryChanged = Boolean(rendered) && rendered.delivery !== message.delivery
             && Object.prototype.hasOwnProperty.call(labels, rendered.delivery)
             && Object.prototype.hasOwnProperty.call(labels, message.delivery);
-          node = draw(message, placement, next, !rendered, deliveryChanged);
+          const arrives = !rendered && state.messages !== undefined &&
+            (submitted || (previousEnd >= 0 && index > previousEnd) || state.messages?.length === 0);
+          node = draw(message, placement, next, arrives, deliveryChanged);
           const focused = rendered?.node.contains(document.activeElement) ? document.activeElement : null;
           const selection = focused && focused.tagName === "INPUT" ? [focused.value, focused.selectionStart, focused.selectionEnd] : null;
           if (rendered) { stopPreview(rendered.node); rendered.node.replaceWith(node); }
@@ -603,20 +705,20 @@
         remaining.delete(message.id);
       }
       for (const id of remaining) {
-        leaveNode(nodes.get(id).node);
+        const removed = nodes.get(id).node;
+        if (following) leaveNode(removed);
+        else { stopPreview(removed); removed.remove(); }
         nodes.delete(id);
       }
       state = next;
       if (following) { viewport.scrollTop = viewport.scrollHeight; seen(); }
       else {
-        viewport.scrollTop = scroll;
-        const unread = get("unread");
-        if (newLatest !== previousLatest) {
-          unread.classList.remove("is-new");
-          unread.hidden = false;
-          if (!reducedMotion()) void unread.offsetWidth;
-          unread.classList.add("is-new");
-        }
+        const kept = anchor && nodes.get(anchor.id)?.node;
+        // WebKit truncates fractional scroll offsets. Round the destination to the nearest device pixel.
+        const scale = window.devicePixelRatio || 1;
+        const top = kept ? viewport.scrollTop + kept.getBoundingClientRect().top - anchor.top : scroll;
+        viewport.scrollTop = Math.round(top * scale) / scale;
+        updateTail(true);
       }
     };
   </script>

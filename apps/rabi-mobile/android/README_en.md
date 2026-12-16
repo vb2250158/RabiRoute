@@ -28,6 +28,12 @@ The bottom bar opens Home, Messages, Voice, Agent and Settings. From Home, start
 
 Open Devices from All features or Settings. Select an online computer to view its sessions. Tap + to add glasses, a watch or a wristband. The top-left arrow and Android Back both take you to the screen you came from.
 
+Open **Settings → Voice and chat**. Choose **Voice assistant** to manage continuous transcription, wake context and voice models. Choose **Messages and playback** to change how often the persona reaches out, automatic playback and recording retention. Cancel a settings search to return to your previous position.
+
+To use a voice service from your phone, open **Model services**. If a service is already saved, tap **Add service** first. Choose **Add voice service**, select recognition, reply playback or duplex voice, enter the connection details and save. For recognition and playback, choose **This phone** separately under **Voice assistant → Voice models**. Select a duplex voice service in **Duplex mode**. You can also import from a computer, then search the model library by service name or model ID.
+
+When new messages arrive while you are reading earlier ones, the conversation keeps your place. Tap the new message count or **Jump to latest** above the composer to catch up. Your unsent draft stays in place.
+
 ## Agent services
 
 Tap **Agent** to see sessions from this phone and your computers in **Agent services**. Search by task, computer or Agent, or filter by **Running**, **Waiting for reply** or **Completed**. The chart opens usage for the selected PC. Offline entries show the last synced state.
@@ -112,7 +118,11 @@ Open **Settings → Glasses widgets**. Tap the row to edit offline. Enable “�
 
 Use the grid icon to compare widget sizes. Use Display conditions above the canvas to set global and individual rules. Each running session has its own source.
 
-RabiLink slim `0.3.151-dev (154)` bundles Rabi Glass `0.3.10 (21)`. Tap the download icon at the top right, review the versions and confirm the update in the dialog. Open Rokid (打开乐奇) launches the app. Go to Home → Toolbox → Glasses app management to check the installed version. See [updates and troubleshooting](../../../docs/rokid-glass-widgets_en.md).
+- **Agent questions**. New questions delivered to RabiLink show the prompt and the first two choices. A plus sign shows how many more choices are available. Answer or skip on the phone. The notice closes on successful submission. Prompts available only on a computer stay on that computer.
+- **Task completion**. Add this widget on its own. A checkmark and session title appear for five seconds by default. Larger sizes include the computer and agent. Simultaneous completions appear in sequence. Agent activity is optional.
+- **Voice assistant**. A microphone and a live level meter appear during audio capture for transcription, even in the background or before wake-up. The pen moves when a new recording is sent for transcription. The result replaces the icon with text alone. Longer results page within the chosen duration. Mini and icon-only layouts hide transcripts.
+
+RabiLink slim `0.3.152-dev (155)` bundles Rabi Glass `0.3.11 (22)`. Tap the download icon at the top right, review the versions and confirm the update in the dialog. Open Rokid (打开乐奇) launches the app. Go to Home → Toolbox → Glasses app management to check the installed version. See [updates and troubleshooting](../../../docs/rokid-glass-widgets_en.md).
 
 - **Add widgets**. Search the library or Added tab. Each uses a scrolling four-column grid. Tap a tile or long-press and drag it into the preview. A layout holds up to 16 widgets.
 - **Arrange**. The 480 × 640 outline marks the visible area. Move widgets past the edge or into the center. Toggle the magnet on the left to disable snapping. Select a hidden widget in Added and use Move into view to recover it.

@@ -66,7 +66,7 @@ class MainActivity : Activity() {
     private lateinit var runtimeQueue: TextView
     private lateinit var runtimeError: TextView
     private val runtimeHandler = Handler(Looper.getMainLooper())
-    private lateinit var proactivityPreference: Spinner
+    private lateinit var proactivityPreference: RadioGroup
     private lateinit var autoPlayAgentVoice: Switch
     private lateinit var ttsModel: EditText
     private lateinit var ttsVoice: EditText
@@ -2164,18 +2164,32 @@ class MainActivity : Activity() {
         val page = MobileSettingsPage(this) {
             if (RabiLinkRelaySettings.accountId(this).isBlank()) showLogin(restore = false) else openAccountProfile()
         }
-        page.group("个性化")
-        page.item("皮肤与外观", R.drawable.ic_ui_palette, SettingsTone.PURPLE, keywords = "主题 字号 字体 浅色 深色 夜间") {
-            RabiAppearanceActivity.open(this)
+        page.group("语音与对话")
+        page.item("语音助手", R.drawable.ic_ui_voice, detail = "常驻转写、唤醒前文与语音模型",
+            keywords = "语音设置 后台转写 唤醒词 投递 Agent 双工 录音 麦克风 识别 播报 ASR TTS") {
+            openVoice("voiceSettings")
         }
-        page.item("自定义首页", R.drawable.ic_settings_panels, SettingsTone.BLUE, keywords = "主页 快捷入口 排序") {
-            navigateWorkspace("custom")
+        page.item("模型服务", R.drawable.ic_settings_box, SettingsTone.INFO, "在本机添加，或从电脑导入",
+            keywords = "本机模型 模型库 语音识别 语音合成 ASR TTS API 双工") {
+            startActivity(Intent(this, com.rabi.link.models.PhoneModelsActivity::class.java))
         }
-        page.item("语音与消息", R.drawable.ic_ui_volume, keywords = "主动联系偏好 自动播放 语音回复 声音 存储 TTS 音色",
+        page.item("角色聊天", R.drawable.ic_settings_messages, SettingsTone.GREEN, keywords = "会话 人格") {
+            navigateWorkspace("roles")
+        }
+        page.item("消息与播报", R.drawable.ic_ui_volume, detail = "主动联系与自动播放",
+            keywords = "语音与消息 主动联系偏好 语音回复 声音 存储 TTS 音色 声线 保活",
             panel = conversationCard())
 
-        page.group("连接与服务")
-        page.item("设备", R.drawable.ic_ui_devices, SettingsTone.BLUE, "电脑、手机与穿戴设备") { navigateWorkspace("devices") }
+        page.group("外观与首页")
+        page.item("皮肤与外观", R.drawable.ic_ui_palette, SettingsTone.WARM, keywords = "主题 字号 字体 浅色 深色 夜间") {
+            RabiAppearanceActivity.open(this)
+        }
+        page.item("自定义首页", R.drawable.ic_settings_panels, SettingsTone.INFO, keywords = "主页 快捷入口 排序") {
+            navigateWorkspace("custom")
+        }
+
+        page.group("设备与连接")
+        page.item("设备", R.drawable.ic_ui_devices, SettingsTone.INFO, "电脑、手机与穿戴设备") { navigateWorkspace("devices") }
         val computers = RabiComputerDirectoryCache.preview(this, saved)
         val connection = when {
             !saved.configured -> "填写服务器地址和登录码"
@@ -2184,27 +2198,18 @@ class MainActivity : Activity() {
         }
         page.item("连接与电脑", R.drawable.ic_ui_connection, detail = connection,
             keywords = "登录码 服务器地址 选择电脑 自动检测 配对 Rabi PC", panel = serverCard())
-        page.item("模型服务", R.drawable.ic_settings_box, SettingsTone.BLUE, keywords = "本机模型 语音识别 语音合成 ASR TTS API 双工") {
-            startActivity(Intent(this, com.rabi.link.models.PhoneModelsActivity::class.java))
-        }
-        page.item("角色聊天", R.drawable.ic_settings_messages, SettingsTone.PURPLE, keywords = "会话 人格") {
-            navigateWorkspace("roles")
-        }
-        page.item("语音设置", R.drawable.ic_ui_voice, keywords = "语音助手 常驻转写 后台转写 唤醒 前文 投递 Agent 双工") {
-            openVoice("voiceSettings")
-        }
 
         page.group("手机与穿戴")
         page.item("全天记录", R.drawable.ic_ui_mic, SettingsTone.RED, keywords = "录音 采集 转写记录") { openRecordingPage("records") }
-        page.item("眼镜小组件", R.drawable.ic_settings_grid, SettingsTone.BLUE, keywords = "桌面 布局 Rokid",
+        page.item("眼镜小组件", R.drawable.ic_settings_grid, SettingsTone.INFO, keywords = "桌面 布局 Rokid",
             control = widgetSettingsControl(), action = ::openWidgetSettings)
         page.item("位置记录", R.drawable.ic_settings_location, SettingsTone.GREEN, keywords = "定位 轨迹") {
             startActivity(Intent(this, com.rabi.link.location.LocationSettingsActivity::class.java))
         }
-        page.item("共享手机屏幕", R.drawable.ic_settings_screen_share, SettingsTone.BLUE, keywords = "屏幕共享 远控 投屏") {
+        page.item("共享手机屏幕", R.drawable.ic_settings_screen_share, SettingsTone.INFO, keywords = "屏幕共享 远控 投屏") {
             startActivity(Intent(this, com.rabi.link.phonecontrol.PhoneScreenShareActivity::class.java))
         }
-        page.item("文件操作", R.drawable.ic_settings_folder, SettingsTone.ORANGE, keywords = "访问权限 文件夹") {
+        page.item("文件操作", R.drawable.ic_settings_folder, SettingsTone.WARM, keywords = "访问权限 文件夹") {
             showPhoneFileSettings()
         }
 
@@ -2218,7 +2223,7 @@ class MainActivity : Activity() {
             addView(note("3. 粘贴登录码，点「连接 Rabi」。连接成功后，就能在「设备」里看到电脑。"))
             addView(primary("前往连接与电脑") { page.openPanel("连接与电脑") })
         })
-        page.item("全部功能", R.drawable.ic_settings_layout_grid, SettingsTone.PURPLE) { navigateWorkspace("all") }
+        page.item("全部功能", R.drawable.ic_settings_layout_grid, SettingsTone.TEAL) { navigateWorkspace("all") }
         return page
     }
 
@@ -2370,17 +2375,27 @@ class MainActivity : Activity() {
     }
 
     private fun conversationCard(): View = card().apply {
-        addView(title("语音与消息"))
-        proactivityPreference = RabiMobileUi.spinner(this@MainActivity, Spinner(this@MainActivity).apply {
-            adapter = ArrayAdapter(
-                this@MainActivity,
-                android.R.layout.simple_spinner_item,
-                listOf("由角色决定", "偏安静", "均衡", "偏主动"),
-            ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+        addView(label("主动联系偏好"))
+        addView(note("选择角色主动联系你的频率。"))
+        proactivityPreference = RadioGroup(this@MainActivity).apply {
+            orientation = RadioGroup.VERTICAL
+            RabiConversationSettings.ProactivityPreference.values().forEach { preference ->
+                val option = RadioButton(this@MainActivity).apply {
+                    id = View.generateViewId()
+                    tag = preference
+                    text = proactivityLabel(preference)
+                    setTextColor(RabiMobileUi.text)
+                    textSize = RabiLayoutTokens.BODY_TEXT
+                    minHeight = dp(48)
+                    setPaddingRelative(dp(8), 0, dp(8), 0)
+                }
+                addView(option, RadioGroup.LayoutParams(-1, -2))
+            }
+        }
+        addView(proactivityPreference, full(0, 0, 0, 6))
+        autoPlayAgentVoice = RabiMobileUi.styleSwitch(this@MainActivity, Switch(this@MainActivity).apply {
+            text = "自动播放语音回复"
         })
-        autoPlayAgentVoice = RabiMobileUi.styleSwitch(this@MainActivity, Switch(this@MainActivity).apply { text = "自动播放语音回复" })
-        addView(label("主动联系偏好")); addView(proactivityPreference, full(0, 0, 0, 6))
-        addView(note("角色会结合当前情景决定何时联系你。"))
         addView(autoPlayAgentVoice)
         ttsModel = input("local-tts/gpt-sovits")
         ttsVoice = input("Rabi")
@@ -2390,8 +2405,8 @@ class MainActivity : Activity() {
             addView(note("使用电脑上已配置的模型与声线标识。"))
             addView(label("语音模型")); addView(ttsModel,full(0,0,0,6))
             addView(label("声线")); addView(ttsVoice,full(0,0,0,6))
-            addView(label("已确认录音保留（小时，0–168）")); addView(audioRetentionHours,full(0,0,0,6))
-            addView(label("设备剩余空间水位（MiB，至少 256）")); addView(audioReserveFreeMb,full(0,0,0,6))
+            addView(label("已归档录音保留时长（小时，0–168）")); addView(audioRetentionHours,full(0,0,0,6))
+            addView(label("手机预留空间（MiB，至少 256）")); addView(audioReserveFreeMb,full(0,0,0,6))
             addView(note("电脑归档并核验可回放后，才允许清理手机原件。手机空间不足时暂停采集，已有记录保留。"))
         }))
         addView(primary("保存设置") { saveConversationSettings() }, full(0, 0, 0, 8))
@@ -2403,13 +2418,7 @@ class MainActivity : Activity() {
     private fun loadConversationSettings() {
         val value = RabiConversationSettings.load(this)
 
-        proactivityPreference.setSelection(when (value.proactivityPreference) {
-            RabiConversationSettings.ProactivityPreference.AGENT_DECIDES -> 0
-            RabiConversationSettings.ProactivityPreference.QUIET -> 1
-            RabiConversationSettings.ProactivityPreference.BALANCED -> 2
-            RabiConversationSettings.ProactivityPreference.PROACTIVE -> 3
-            else -> 0
-        })
+        proactivityPreference.check(proactivityPreference.findViewWithTag<RadioButton>(value.proactivityPreference).id)
         autoPlayAgentVoice.isChecked = value.autoPlayAgentVoice
         ttsModel.setText(value.ttsModel)
         ttsVoice.setText(value.ttsVoice)
@@ -2421,12 +2430,8 @@ class MainActivity : Activity() {
         val previous = RabiConversationSettings.load(this)
         val next = RabiConversationSettings(
             RabiConversationSettings.InputMode.PAUSED,
-            when (proactivityPreference.selectedItemPosition) {
-                1 -> RabiConversationSettings.ProactivityPreference.QUIET
-                2 -> RabiConversationSettings.ProactivityPreference.BALANCED
-                3 -> RabiConversationSettings.ProactivityPreference.PROACTIVE
-                else -> RabiConversationSettings.ProactivityPreference.AGENT_DECIDES
-            },
+            proactivityPreference.findViewById<RadioButton>(proactivityPreference.checkedRadioButtonId)?.tag
+                as? RabiConversationSettings.ProactivityPreference ?: previous.proactivityPreference,
             false, // Retired auto-start preference never grants microphone consent.
             autoPlayAgentVoice.isChecked,
             ttsModel.text.toString(),
@@ -2439,7 +2444,8 @@ class MainActivity : Activity() {
         if (previous.proactivityPreference != next.proactivityPreference) {
             RabiConversationService.updateProactivityPreference(this, next.proactivityPreference.wireValue)
         }
-        toast("语音服务设置已保存")
+        RabiMotion.haptic(this, RabiMotion.Haptic.LIGHT)
+        toast("消息与播报设置已保存")
     }
 
     private fun openRecordingPage(page: String) {
@@ -2448,7 +2454,7 @@ class MainActivity : Activity() {
     }
 
     private fun proactivityLabel(value: RabiConversationSettings.ProactivityPreference): String = when (value) {
-        RabiConversationSettings.ProactivityPreference.AGENT_DECIDES -> "由 Agent 决定"
+        RabiConversationSettings.ProactivityPreference.AGENT_DECIDES -> "由角色决定"
         RabiConversationSettings.ProactivityPreference.QUIET -> "偏安静"
         RabiConversationSettings.ProactivityPreference.BALANCED -> "均衡"
         RabiConversationSettings.ProactivityPreference.PROACTIVE -> "偏主动"
