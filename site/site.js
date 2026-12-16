@@ -1360,7 +1360,15 @@ function applyTheme(dark) {
   document.querySelector('meta[name="theme-color"]').content = getComputedStyle(document.documentElement).getPropertyValue("--rr-surface").trim();
   syncHero();
 }
-applyTheme(document.documentElement.dataset.theme === "dark");
+// 正式站只允许运行同源脚本，主题的读取与写入都留在这个模块。
+function savedDarkMode() {
+  try {
+    return localStorage.getItem("rabiroute-theme") === "dark";
+  } catch {
+    return false;
+  }
+}
+applyTheme(savedDarkMode());
 themeToggle.addEventListener("click", () => {
   applyTheme(document.documentElement.dataset.theme !== "dark");
   try {
