@@ -32,6 +32,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - io.rabiroute.manager.desktop 0.1.22 fixes the event-driven architecture check failure during builds: the widget library clock now documents its local display clock exception, and the Home time display uses a one-shot timer rearmed on demand without changing business state or user behavior.
 
+- RabiSpeech (`rabi-speech` 0.1.12) now sends local synthesis requests and status checks directly to the speech worker, so an unavailable environment proxy no longer interrupts read-aloud.
+
 - Fixed a Windows packaging failure caused by the stale migration target for io.rabiroute.manager.persona. Version 0.1.184 is now a migration source and the target matches the bundled version, 0.1.185.
 
 - Home now offers separate resets for the card, section layout and sidebar menu. Resetting one keeps the others intact. The last visible Home section stays on.

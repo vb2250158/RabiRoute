@@ -92,7 +92,7 @@ class LocalTtsProvider:
             payload["instructions"] = request.instructions
 
         timeout = httpx.Timeout(get_timeout_seconds("speech.localTts.request", self.settings.timeout_seconds), connect=get_timeout_seconds("speech.localTts.connect", 10))
-        async with httpx.AsyncClient(timeout=timeout) as client:
+        async with httpx.AsyncClient(timeout=timeout, trust_env=False) as client:
             response = await client.post(f"{worker_url}/speak", json=payload)
             response.raise_for_status()
             status = response.json()
