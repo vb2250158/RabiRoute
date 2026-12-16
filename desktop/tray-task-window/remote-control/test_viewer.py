@@ -231,6 +231,94 @@ class StreamTest(unittest.IsolatedAsyncioTestCase):
             worker.cancel()
             await asyncio.gather(worker, return_exceptions=True)
 
+    async def test_stalled_video_finishes_gesture_once_on_its_original_source(self):
+        session, channel, worker = self.input_session()
+        session.control = "one-lease"
+        original = session.source
+        session.last_frame = 100
+        session.manager.call = AsyncMock(return_value={"state": "injected"})
+        try:
+            with patch("session.time", Mock(monotonic=Mock(return_value=101))):
+                session.enqueue({"type": "press", "button": "left"})
+                session.enqueue({"type": "keyDown", "keys": ["A"]})
+                for index in range(2):
+                    await channel.wait_sent(index + 1)
+                    channel.reply(index)
+                await asyncio.wait_for(session.actions.join(), 1)
+            with patch("session.time", Mock(monotonic=Mock(return_value=103))):
+                session.enqueue({"type": "wait", "durationMs": 0})
+                session.enqueue({"type": "move", "x": 5, "y": 6})
+                self.assertTrue(session.actions.empty())
+                await asyncio.wait_for(session.retire_source(), 1)
+                await session.retire_source()
+            self.assertEqual(len(channel.sent), 2)
+            key, button = session.manager.call.await_args_list
+            self.assertEqual(key.kwargs["actions"], [{"type": "keyUp", "keys": ["A"]}])
+            self.assertEqual(button.kwargs["actions"], [{"type": "release", "button": "left"}])
+            self.assertIs(button.kwargs["source"], original)
+            self.assertEqual(key.kwargs["controlSessionId"], session.control)
+            self.assertEqual(button.kwargs["controlSessionId"], session.control)
+            session.view.input_reset.emit.assert_called_once_with(1)
+            self.assertIsNone(session.source)
+            self.assertFalse(session.held_keys or session.held_buttons)
+        finally:
+            worker.cancel()
+            await asyncio.gather(worker, return_exceptions=True)
+
+    async def test_short_stall_rejects_new_presses_until_the_next_picture(self):
+        session, channel, worker = self.input_session()
+        source = session.source
+        frames = asyncio.Queue()
+        track = Mock()
+        track.recv = frames.get
+        receiver = asyncio.create_task(session.receive(track, [source]))
+        try:
+            session.last_frame = 100
+            with patch("session.time", Mock(monotonic=Mock(return_value=102))):
+                self.assertTrue(session.input_stalled())
+                for action in ({"type": "press", "button": "left"}, {"type": "release", "button": "left"},
+                               {"type": "keyDown", "keys": ["A"]}, {"type": "keyUp", "keys": ["A"]}):
+                    session.enqueue(action)
+                self.assertTrue(session.actions.empty())
+                await session.retire_source()
+                frames.put_nowait(object())
+                await asyncio.sleep(0)
+                self.assertFalse(session.input_stalled())
+                self.assertIs(session.source, source)
+                session.enqueue({"type": "move", "x": 14, "y": 15}, 0)
+                session.enqueue({"type": "move", "x": 21, "y": 30}, 1)
+                await channel.wait_sent(1)
+                self.assertEqual(channel.sent[0]["actions"][0]["x"], 21)
+                channel.reply(0)
+                await asyncio.wait_for(session.actions.join(), 1)
+        finally:
+            worker.cancel()
+            receiver.cancel()
+            await asyncio.gather(worker, receiver, return_exceptions=True)
+
+    async def test_stalled_release_waits_for_previously_accepted_move(self):
+        session, channel, worker = self.input_session()
+        session.manager.call = AsyncMock(return_value={"state": "injected"})
+        try:
+            session.enqueue({"type": "press", "button": "left"})
+            await channel.wait_sent(1)
+            channel.reply(0)
+            session.enqueue({"type": "move", "x": 21, "y": 33})
+            await channel.wait_sent(2)
+            session.last_frame = 100
+            with patch("session.time", Mock(monotonic=Mock(return_value=103))):
+                session.enqueue({"type": "release", "button": "left"})
+                await asyncio.sleep(.01)
+                session.manager.call.assert_not_awaited()
+                channel.reply(1)
+                await asyncio.wait_for(session.actions.join(), 1)
+            session.manager.call.assert_awaited_once()
+            self.assertEqual(len(channel.sent), 2)
+            self.assertEqual(session.manager.call.await_args.kwargs["actions"][0]["type"], "release")
+        finally:
+            worker.cancel()
+            await asyncio.gather(worker, return_exceptions=True)
+
     async def test_reconnect_finishes_held_gesture_only_on_original_screen(self):
         session, channel, worker = self.input_session()
         previous = session.source
@@ -433,6 +521,77 @@ class StreamTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first.args[0]["displayId"], "right")
         self.assertEqual(first.args[1:], (144, True, True))
         self.assertEqual(retry.args[1:], (60, False, False))
+
+    async def test_video_interruption_retries_once_with_original_input_and_rate(self):
+        for direct, fps in ((True, 144), (True, 60), (False, 165)):
+            with self.subTest(direct=direct, fps=fps):
+                s = Session({"fps": fps, "maxWidth": 1920}, Mock())
+                s.manager = Mock(call=AsyncMock(return_value={}))
+                s.control = "same-session"
+                calls = []
+
+                async def video(request, rate, channel, fast):
+                    self.assertEqual(request["controlSessionId"], s.control)
+                    calls.append((rate, channel, fast))
+                    self.assertLessEqual(len(calls), 3)
+                    s.frames += 1
+                    return "lost"
+
+                async def screenshots(request, target):
+                    self.assertEqual(request["controlSessionId"], s.control)
+                    self.assertEqual(target, fps)
+                    s.stopped.set()
+
+                s.video, s.screenshots = video, screenshots
+                await s.stream(direct)
+                self.assertEqual(calls, [(fps, direct, True), (fps, direct, True), (60, False, False)])
+
+    async def test_recovery_requires_a_frame_and_a_fast_path_to_preserve(self):
+        for direct, fps, frames in ((True, 144, 0), (False, 60, 10)):
+            with self.subTest(direct=direct, fps=fps, frames=frames):
+                s = Session({"fps": fps, "maxWidth": 1920}, Mock())
+                s.manager = Mock(call=AsyncMock(return_value={}))
+                calls = []
+
+                async def video(_request, rate, channel, fast):
+                    calls.append((rate, channel, fast))
+                    s.frames += frames
+                    if len(calls) == 1:
+                        return "lost"
+                    s.stopped.set()
+                    return "switch"
+
+                s.video = video
+                await s.stream(direct)
+                self.assertEqual(calls, [(fps, direct, True), (60, False, False)])
+
+    async def test_switch_or_stop_during_cleanup_cancels_recovery_of_the_old_display(self):
+        for changing in (True, False):
+            with self.subTest(changing=changing):
+                s = Session({"fps": 144, "maxWidth": 1920}, Mock())
+                s.manager = Mock(call=AsyncMock(return_value={"displays": [
+                    {"displayId": "old", "primary": True}, {"displayId": "new"}]}))
+                calls = []
+
+                async def video(request, rate, channel, fast):
+                    calls.append((request["displayId"], rate, channel, fast))
+                    if len(calls) > 1:
+                        s.stopped.set()
+                        return "switch"
+                    s.frames += 1
+                    if changing:
+                        s.selected = "new"
+                        s.switch.set()
+                    else:
+                        s.stopped.set()
+                    return "lost"
+
+                s.video = video
+                await s.stream(True)
+                expected = [("old", 144, True, True)]
+                if changing:
+                    expected.append(("new", 144, True, True))
+                self.assertEqual(calls, expected)
 
 
 class WidgetTest(unittest.TestCase):

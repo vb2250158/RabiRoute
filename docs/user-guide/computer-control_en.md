@@ -67,6 +67,8 @@ On Windows, rabi-agent 0.4.58 can capture, scale and encode a single display on 
 
 If the pointer moves but the picture freezes after switching windows, check the received frame rate at the top. Even when packet loss is zero, the sender may have dropped a whole frame before transmission. On the Windows computer being controlled, Rabi Agent 0.4.61 allows extra time to send a large keyframe after the bitrate falls. It still drops stale frames if congestion persists.
 
+On the fast input channel, the viewer pauses input after two seconds without a new picture. It shows a notice and releases held keys and mouse buttons. Once the picture returns, press the keys again or start a new drag. If an established video connection drops, the viewer tries the original target frame rate and input mode once before switching to compatibility mode.
+
 On Windows Agent 0.4.59 or later, if the viewer closes unexpectedly or loses its connection, the remote computer ends the session after about 20 seconds without a new control request or confirmation of video delivery. You can then reconnect from the device list.
 
 Changes to picture quality and the exit shortcut in the browser toolbar also update these preferences. Recording still uses the target computer’s recording settings. An Agent can set `fps` for a single recording.

@@ -324,6 +324,7 @@ class Viewer(DesktopSurface):
         self.setMouseTracking(True)
         self.bar = Toolbar(self)
         self.hint = Hint(self)
+        self.stall_hint = "画面停顿，键鼠已暂停"
         self.locked = False
         self.last_escape = 0.
         self.exit_hint = f"按 {self.shortcut} 退出完全全屏并断开远控"
@@ -688,6 +689,8 @@ class Viewer(DesktopSurface):
             image, self.latest = self.latest, None
         if not self.closing and not self.failed:
             self.surface.display_frame(image)
+            if self.hint.isVisible() and self.hint.text == self.stall_hint and self.session.source is not None:
+                self.hint.hide()
             if not self.connected:
                 self.connected = True
                 self.pulse.stop()
@@ -799,6 +802,11 @@ class Viewer(DesktopSurface):
         self.keys.clear()
         self.buttons.clear()
         self.surface.last_drag_point = None
+        if (self.mode == "window" and self.connected and not self.closing and not self.pause.isChecked()
+                and not self.hint.isVisible() and self.session.source is None and self.session.input_stalled()
+                and not self.session.switch.is_set() and not self.session.stopped.is_set()):
+            self.hint.display(self.stall_hint)
+            self.hint.dismiss.stop()
 
     def send(self, **action):
         if self.loop and not self.loop.is_closed():

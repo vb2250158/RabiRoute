@@ -321,11 +321,22 @@ class Session:
             self.selected = display_id
             self.switch.set()
 
+    def input_stalled(self):
+        # Even a static desktop normally refreshes twice a second. The input
+        # channel can still report open after its video sender has disappeared.
+        return self.direct is not None and self.last_frame and time.monotonic() - self.last_frame >= 2
+
     def enqueue(self, action, epoch=None):
         if (self.source is None or self.switch.is_set() or self.stopped.is_set()
                 or (epoch is not None and epoch != self.input_epoch)):
             return
         kind = action["type"]
+        if self.input_stalled():
+            # Never extend a hold, or start a new gesture on a frozen picture.
+            button_up = kind == "release" and action["button"] in self.held_buttons
+            keys_up = kind == "keyUp" and self.held_keys.issuperset(action["keys"])
+            if not (button_up or keys_up):
+                return
         immediate = kind == "move" and "durationMs" not in action
         if immediate and self.pending_move is not None and self.pending_move[1] is self.source:
             self.pending_move[0].update(action)
@@ -367,7 +378,10 @@ class Session:
             if action["type"] not in ("keyDown", "keyUp", "text", "wait"):
                 payload["source"] = source
             start = time.monotonic()
-            result = await self.direct.send(payload) if self.direct else None
+            # This is the first send of a release, after the move barrier.
+            # Never resend an action that was already sent on the data channel.
+            release = action["type"] in ("release", "keyUp") and self.input_stalled()
+            result = await self.direct.send(payload) if self.direct and not release else None
             if result is None:
                 if windowed:
                     # Never let HTTP overtake an outstanding data-channel move.
@@ -466,6 +480,8 @@ class Session:
                 await self.wait(1)
                 if self.switch.is_set() or self.stopped.is_set():
                     break
+                if self.source is not None and self.input_stalled():
+                    await self.retire_source()
                 state = peer.connectionState
                 timed_out = time.monotonic() - (self.last_frame or first) > (5 if fast else 8)
                 # A late first poll or a picture still decoding can cost the fast path.
@@ -543,13 +559,22 @@ class Session:
             request = dict(**display_request(self.displays, self.selected), maxWidth=self.config["maxWidth"],
                            desktopImageFormat="jpeg", controlSessionId=self.control)
             fps = self.config["fps"]
-            state = await self.video(request, fps, direct, True)
-            if state == "switch":
+            # A working fast path can survive a temporary interruption. Give it
+            # one fresh offer on the same lease before giving up input or FPS.
+            for _ in range(2):
+                before = self.frames
+                state = await self.video(request, fps, direct, True)
+                if self.stopped.is_set():
+                    return
+                if (self.switch.is_set() or state != "lost" or self.frames == before
+                        or not (direct or fps > 60)):
+                    break
+            if state == "switch" or self.switch.is_set():
                 continue
             if state != "unsupported" or direct:
-                # The retry uses regular ICE, no data channel and at most 60 fps.
+                # Compatibility path uses regular ICE, no data channel and at most 60 fps.
                 state = await self.video(request, min(fps, 60), False, False)
-            if state != "switch":
+            if state != "switch" and not self.switch.is_set() and not self.stopped.is_set():
                 await self.screenshots(request, fps)
 
     async def run(self):

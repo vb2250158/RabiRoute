@@ -65,6 +65,46 @@ class WindowTest(unittest.TestCase):
         with patch("viewer.QApplication", start):
             self.assertIs(create_viewer_application(), self.app)
 
+    def test_stalled_input_hint_yields_to_shortcuts_and_clears_with_a_fresh_frame(self):
+        view = self.open()
+        view.session.source = None
+        with patch.object(view.session, "input_stalled", return_value=True):
+            view.clear_input(1)
+            self.assertTrue(view.hint.isVisible())
+            self.assertIn("键鼠已暂停", view.hint.text)
+            self.assertFalse(view.hint.dismiss.isActive())
+            self.assertTrue(view.hint.testAttribute(Qt.WA_TransparentForMouseEvents))
+            with patch.object(view.surface, "display_frame"):
+                view.publish(object())
+                self.app.processEvents()
+                self.assertIsNone(view.latest)
+                self.assertTrue(view.hint.isVisible())
+                view.session.source = dict(width=1920, height=1080)
+                view.publish(object())
+                self.app.processEvents()
+                self.assertIsNone(view.latest)
+                self.assertFalse(view.hint.isVisible())
+                view.session.source = None
+                view.hint.display(view.exit_hint)
+                view.clear_input(2)
+                view.session.source = dict(width=1920, height=1080)
+                view.publish(object())
+                self.app.processEvents()
+                self.assertIsNone(view.latest)
+                self.assertEqual(view.hint.text, view.exit_hint)
+                self.assertTrue(view.hint.isVisible())
+
+    def test_stall_does_not_cover_the_preview_or_a_screen_change(self):
+        view = self.open()
+        view.session.source = None
+        with patch.object(view.session, "input_stalled", return_value=True):
+            for index, mode in enumerate(("mini", "bubble", "window")):
+                view.mode = mode
+                if mode == "window":
+                    view.session.switch.set()
+                view.clear_input(index + 1)
+                self.assertFalse(view.hint.isVisible())
+
     def test_high_rate_coalesces_on_screen_clock_and_flushes_the_last_frame(self):
         view = self.open()
         view.set_rate(240)

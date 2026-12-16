@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- The Windows remote viewer tries to restore the original frame rate target and fast input after a stream interruption. Fixed a timeout that could end a session when video froze during a drag. The viewer shows a pause notice, releases held keys and buttons and resumes without replaying earlier input.
+
 - Rabi Agent 0.4.61 fixes a Windows remote desktop freeze that could occur after a bitrate drop. The controlled computer now reserves space and time for a large keyframe and still drops stale frames when congestion persists.
 
 - RabiLink Android 0.3.155-dev (158) distinguishes pending recognition, timeouts and retries on Home and in Voice. Background transcription is shown as active only after the phone saves a result. If an interruption leaves a recording partly acknowledged, the phone verifies the saved result and original audio, then finishes the remaining acknowledgements so later recordings can proceed.
