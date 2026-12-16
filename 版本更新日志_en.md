@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Social publishing plugin `io.rabiroute.manager.social-media` 0.1.28 opens a dedicated Chrome profile for each YouTube alias. Sign in, choose a channel and close the window. Rabi verifies and displays the channel ID and stops submission if the channel changes.
+
 - The Windows remote viewer tries to restore the original frame rate target and fast input after a stream interruption. Fixed a timeout that could end a session when video froze during a drag. The viewer shows a pause notice, releases held keys and buttons and resumes without replaying earlier input.
 
 - Rabi Agent 0.4.61 fixes a Windows remote desktop freeze that could occur after a bitrate drop. The controlled computer now reserves space and time for a large keyframe and still drops stale frames when congestion persists.

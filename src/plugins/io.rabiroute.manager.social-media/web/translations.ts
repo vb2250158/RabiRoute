@@ -1,5 +1,11 @@
 export const pluginTranslations = {
   "en": {
+    "每个别名使用独立的 Chrome 资料。": "Each alias has its own Chrome profile.",
+    "打开专属 Chrome": "Open Chrome for this account",
+    "请在运行 Rabi 的电脑上安装 Google Chrome 并检查 sau 组件。": "Install Google Chrome and check the sau component on the computer running Rabi.",
+    "在运行 Rabi 的电脑上登录 YouTube Studio，选好频道后关闭专属窗口。Rabi 会核对频道。": "Sign in to YouTube Studio on the computer running Rabi. Select your channel and close that window so Rabi can verify it.",
+    "正在核对 YouTube Studio 频道。": "Verifying your YouTube Studio channel.",
+    "已核验 YouTube 频道": "Verified YouTube channel",
     "投稿链接中的平台或账号别名无效，请重新选择。": "Invalid platform or account alias in the link. Select them again.",
     "登录结果与当前账号不符，请重新检查。": "The sign-in result is for a different account. Check again.",
     "别名限 1–64 位汉字、英文字母或数字，第二位起可用下划线和连字符。": "Use 1–64 Chinese characters, Latin letters or digits. Underscores and hyphens are also allowed after the first character.",
@@ -55,6 +61,12 @@ export const pluginTranslations = {
     "登录态检查失败。": "Checking the session failed."
   },
   "ja": {
+    "每个别名使用独立的 Chrome 资料。": "アカウント名ごとに専用の Chrome プロフィールを使用します。",
+    "打开专属 Chrome": "専用の Chrome を開く",
+    "请在运行 Rabi 的电脑上安装 Google Chrome 并检查 sau 组件。": "Rabi を実行しているパソコンに Google Chrome をインストールし、sau コンポーネントを確認してください。",
+    "在运行 Rabi 的电脑上登录 YouTube Studio，选好频道后关闭专属窗口。Rabi 会核对频道。": "Rabi を実行しているパソコンで YouTube Studio にログインし、チャンネルを選んで専用ウィンドウを閉じてください。Rabi がチャンネルを確認します。",
+    "正在核对 YouTube Studio 频道。": "YouTube Studio のチャンネルを確認しています。",
+    "已核验 YouTube 频道": "確認済みの YouTube チャンネル",
     "投稿链接中的平台或账号别名无效，请重新选择。": "リンクのプラットフォームまたはアカウント名が無効です。選び直してください。",
     "登录结果与当前账号不符，请重新检查。": "ログイン結果のアカウントが異なります。再確認してください。",
     "别名限 1–64 位汉字、英文字母或数字，第二位起可用下划线和连字符。": "漢字と英数字で 1～64 文字。2 文字目以降はアンダースコアとハイフンも使用できます。",

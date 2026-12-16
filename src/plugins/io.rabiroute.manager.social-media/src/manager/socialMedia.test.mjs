@@ -147,7 +147,7 @@ test("publish runs the external CLI with the built argv", async () => {
   let captured;
   const operations = createSocialMediaOperations({
     locate: () => ({ path: "/fake/sau", source: "test" }),
-    run: async (command, args) => { captured = { command, args }; return { ok: true, killed: false, stdout: "done", stderr: "" }; }
+    run: async (command, args, options) => { captured = { command, args, options }; return { ok: true, killed: false, stdout: "done", stderr: "" }; }
   });
   const publish = operations.find(item => item.contract.operationId === "manager.social-media.publish");
   // Use a platform that is still served by the CLI: Bilibili moved to the SDK submission path.
@@ -155,6 +155,7 @@ test("publish runs the external CLI with the built argv", async () => {
   assert.equal(result.status, 200);
   assert.equal(result.body.code, 0);
   assert.equal(captured.command, "/fake/sau");
+  assert.equal(captured.options.timeoutMs, 30 * 60_000);
   assert.deepEqual(captured.args,
     ["douyin", "upload-video", "--account", "creator", "--title", "t", "--file", "a.mp4", "--desc", "d"]);
 });

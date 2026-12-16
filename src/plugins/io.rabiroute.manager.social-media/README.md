@@ -65,7 +65,17 @@ uv pip install -e "$env:LOCALAPPDATA\RabiRoute\components\sau\src" `
 - **X** 走共享的浏览器登录宿主（`manager.login-browser@1`），没有二维码：`x.com/i/flow/login` 只提供手机号、Google、Apple 或邮箱+密码，卡片会如实提示在弹窗里完成登录。
 - **哔哩哔哩** 的 `sau login` 会转给 `biliup`（需要本地交互终端，不一定装了），所以统一入口改用 B 站自己的通行证扫码接口：`POST /api/social-media/login` 直接出二维码，手机扫码确认后把会话写入查重与投稿读取的 `bilibili-inventory/credential.json`（同账号的 `buvid3` 会保留）。
 
-用 `sau <平台> check --account <账号>` 验证 `sau` 平台的会话；`GET /api/social-media/check?platform=&account=` 是统一入口，对 B站 与 X 分别读它们自己的凭据来源。会话失效或超时由 Rabi 自动释放浏览器。
+统一使用 `GET /api/social-media/check?platform=&account=` 检查账号。B 站、X 和 YouTube 分别核验对应的本机登录资料。其他使用 `sau` 的平台也可以运行 `sau <平台> check --account <账号>`。
+
+## 在 YouTube Studio 登录
+
+1. 在社媒投稿页选择 YouTube，填写账号别名并点击「打开专属 Chrome」。也可以用 `#/social-publish?platform=youtube&account=creator_1` 预选账号。每个别名使用一份独立的 Chrome 资料。请在运行 Rabi 的电脑上操作。
+2. 在新打开的系统 Chrome 中手动登录 Google，进入 YouTube Studio，确认要投稿的频道，再关闭该专属窗口。Rabi 不接收 Google 密码，也不会导入日常浏览器的登录资料。
+3. Rabi 重新打开这份资料并核验频道。看到登录成功后，点击检查登录态可核对频道 ID。关窗时尚未登录、没有频道或网络故障都会提示具体原因。
+
+本机会话由 Chrome 保管，Rabi 仅在该别名的资料目录旁记录已核验的频道 ID。取消登录会停止本次核验，保留已打开的窗口和本机登录资料。需退出 Google 时，在专属窗口中退出。切换频道后请重新登录并确认。核验时频道不一致会停止投稿。
+
+`GET /api/social-media/capabilities` 中的 `publishing.loginMethod` 为 `chrome-profile`。登录、检查和投稿使用相同的别名。没有启用过专属资料的旧账号可继续使用原有 `sau` 会话。使用专属资料时请在 Studio 内安排定时发布。投稿未收到视频链接时，先到 Studio 的「内容」列表核对，避免重复提交。
 
 ## 投稿前查重（仅哔哩哔哩）
 

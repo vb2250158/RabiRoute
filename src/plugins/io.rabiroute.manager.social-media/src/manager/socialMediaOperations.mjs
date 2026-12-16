@@ -15,6 +15,7 @@ import { createBilibiliInventory, hasBilibiliCredential, runBilibiliSdk } from "
 import { createLoginBridge } from "./sauLogin.mjs";
 import { createBilibiliQrLogin } from "./bilibiliQrLogin.mjs";
 import { createBilibiliSubmission } from "./bilibiliSubmission.mjs";
+import { createYoutubeProfiles } from "./youtubeProfiles.mjs";
 
 const MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
 const PRIVATE_MESSAGE_ENDPOINTS = new Map([
@@ -67,6 +68,9 @@ export function createSocialMediaOperations(options = {}) {
   const timeoutMs = options.timeoutMs ?? 180_000;
   // Signing in waits on a human scanning a QR code, so it needs its own budget.
   const loginTimeoutMs = options.loginTimeoutMs ?? 300_000;
+  // Browser uploads include verification, transcoding and cover processing. Do not
+  // apply the short metadata/check deadline after the platform may already have accepted a post.
+  const uploadTimeoutMs = options.uploadTimeoutMs ?? options.timeoutMs ?? 30 * 60_000;
   const run = options.run ?? ((command, args, runOptions = {}) => new Promise(resolve => {
     execFile(command, args, { windowsHide: runOptions.headed !== true, env: { ...process.env, PYTHONIOENCODING: "utf-8" },
       timeout: runOptions.timeoutMs ?? timeoutMs, maxBuffer: MAX_OUTPUT_BYTES, encoding: "utf8" },
@@ -109,6 +113,13 @@ export function createSocialMediaOperations(options = {}) {
       (python && fs.existsSync(python) && fs.existsSync(path.join(root, "src", "conf.py"))));
     return { python, cookies, loginAvailable };
   };
+  const youtube = options.youtubeProfiles ?? createYoutubeProfiles({
+    env: options.env, dataRoot: options.dataRoot,
+    resolvePython: () => {
+      const runtime = sauRuntime();
+      return runtime.loginAvailable ? runtime.python : "";
+    }
+  });
   const loginSessions = options.loginSessions ?? createLoginBridge({
     env: options.env,
     resolvePython: () => {
@@ -179,7 +190,7 @@ export function createSocialMediaOperations(options = {}) {
   const capability = object({
     id: string, title: string,
     publishing: object({ kinds: { type: "array", items: string }, toolAvailable: bool, officialKinds: { type: "array", items: string }, operationIds: { type: "array", items: string },
-      tool: string, loginAvailable: bool,
+      tool: string, loginAvailable: bool, loginMethod: string,
       // Per-kind field lists so a caller (the page) can show only the inputs that this
       // platform/kind combination actually accepts, instead of learning from a refusal.
       fields: { type: "object", additionalProperties: { type: "array", items: string } } },
@@ -308,7 +319,22 @@ export function createSocialMediaOperations(options = {}) {
         if (built.error) return { code: -1, error: built.error };
         const located = locate();
         if (!located.path) return { code: -1, error: "未找到 social-auto-upload CLI，请先在仓库根目录安装。" };
-        const result = await run(located.path, built.args);
+        if (platform === "youtube" && youtube.managed(String(body.account ?? "").trim())) {
+          if (String(body.schedule ?? "").trim()) return { code: -1, error: "专属 Chrome 频道暂不支持定时发布，请在 YouTube Studio 设置时间。" };
+          if (body.tags != null && (!Array.isArray(body.tags) || body.tags.some(tag => typeof tag !== "string"))) {
+            return { code: -1, error: "YouTube 标签应为文字列表。" };
+          }
+          const post = { title: String(body.title).trim(), desc: String(body.desc ?? "").trim(),
+            file: String(body.file).trim(), tags: body.tags ?? [], thumbnail: String(body.thumbnail ?? "").trim(),
+            playlist: String(body.playlist ?? "").trim(), visibility: String(body.visibility || "public") };
+          if (!["public", "private", "unlisted"].includes(post.visibility)) return { code: -1, error: "YouTube 可见性无效。" };
+          const uploaded = await youtube.publish(String(body.account).trim(), post);
+          const info = { platform, command: "youtube studio publish" };
+          return uploaded.ok
+            ? { code: 0, ...info, output: "https://youtu.be/" + uploaded.videoId, channelId: uploaded.channelId }
+            : { code: -1, ...info, output: "", error: uploaded.message, uncertain: uploaded.reason === "uncertain" };
+        }
+        const result = await run(located.path, built.args, { timeoutMs: uploadTimeoutMs });
         const output = [result.stdout, result.stderr].filter(Boolean).join("\n").trim();
         if (result.ok) return { code: 0, platform, command: built.command, output };
         return {
@@ -316,6 +342,7 @@ export function createSocialMediaOperations(options = {}) {
           platform,
           command: built.command,
           output,
+          ...(result.killed ? { uncertain: true } : {}),
           error: result.killed
             ? "发布超时，结果未知；请到该平台账号确认是否已经发出，不要直接重试。"
             : "发布失败，见 output。"
@@ -382,6 +409,12 @@ export function createSocialMediaOperations(options = {}) {
         }
         // Long sign-in runs as a session: a synchronous call would hit the 30-second HTTP
         // budget before the user has time to scan the QR.
+        if (platform === "youtube") {
+          if (body.headless === true) return { code: -1, error: "YouTube 登录需要在系统 Chrome 窗口中手动完成。" };
+          if (!youtube.available()) return { code: -1, error: "请检查本机 Google Chrome、社媒组件和数据目录。" };
+          const active = youtube.start(account.trim());
+          return { code: 0, ...active, command: "youtube studio login", output: "", error: "" };
+        }
         const session = loginSessions.start({ platform, account,
           headless: body.headless === true });
         if (session.started) {
@@ -424,6 +457,10 @@ export function createSocialMediaOperations(options = {}) {
           return { code: 0, platform: prefix, account: rest.join(":"), state: state.state ?? "waiting",
             qrcode: null, message: state.message ?? state.hint ?? "", accountFile: "" };
         }
+        if (prefix === "youtube") {
+          const active = youtube.status(rest.join(":"));
+          return active ? { code: 0, ...active } : { code: -1, error: "登录窗口已结束，请检查已保存的频道。" };
+        }
         if (prefix === "bilibili") {
           const status = bilibiliQr.status(sessionId);
           if (!status) return { code: -1, error: "登录会话已结束，请重新开始。" };
@@ -446,6 +483,7 @@ export function createSocialMediaOperations(options = {}) {
         if (isBrowserPlatform(prefix) && browserAccounts?.cancelLogin) {
           return { code: 0, cancelled: await browserAccounts.cancelLogin(prefix, rest.join(":")) };
         }
+        if (prefix === "youtube") return { code: 0, cancelled: youtube.cancel(rest.join(":")) };
         if (prefix === "bilibili") return { code: 0, cancelled: bilibiliQr.cancel(sessionId) };
         return { code: 0, cancelled: loginSessions.cancel(sessionId) };
       },
@@ -486,6 +524,11 @@ export function createSocialMediaOperations(options = {}) {
         }
         const built = buildCheckArgs(query);
         if (built.error) return { code: -1, error: built.error };
+        if (platform === "youtube" && youtube.managed(account.trim())) {
+          const state = await youtube.check(account.trim());
+          return { code: 0, platform, account, valid: state.ok, output: state.message,
+            ...(state.ok ? { channelId: state.channelId } : { reason: state.reason }) };
+        }
         const located = locate();
         if (!located.path) return { code: -1, error: "未找到 social-auto-upload CLI。" };
         const result = await run(located.path, built.args);
@@ -563,6 +606,7 @@ export function createSocialMediaOperations(options = {}) {
               // "cannot publish" when the browser login plugin is what it actually needs.
               toolAvailable: kinds.length > 0 && (isBrowserPlatform(id) ? Boolean(browserAccounts?.postX) : toolAvailable),
               ...(personal ? { tool: "sau", loginAvailable: toolAvailable && loginAvailable } : {}),
+              ...(id === "youtube" ? { tool: "sau", loginAvailable: youtube.available(), loginMethod: "chrome-profile" } : {}),
               officialKinds, operationIds: publishOperations,
               // Each kind's accepted fields, so a caller can render only the inputs that
               // this platform/kind actually takes.
@@ -743,7 +787,7 @@ export function createSocialMediaOperations(options = {}) {
    * A sign-in session owns a child process, so it must not outlive the plugin generation that
    * started it. The manager calls this when the generation is retired.
    */
-  operations.shutdown = () => { loginSessions.shutdown(); bilibiliQr.shutdown(); };
+  operations.shutdown = () => { loginSessions.shutdown(); bilibiliQr.shutdown(); youtube.shutdown(); };
   operations.submitBilibiliVideo = input => submitBilibili(input, true);
   return operations;
 }

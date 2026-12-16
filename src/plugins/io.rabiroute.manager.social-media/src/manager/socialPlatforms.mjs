@@ -128,7 +128,7 @@ export function locateSocialMediaCli(options = {}) {
 
 // The publishing CLI maps aliases to individual account files. Keep user input a single, exact alias.
 function invalidPersonalAlias(platform, account) {
-  return (platform === "douyin" || platform === "xiaohongshu") &&
+  return (platform === "douyin" || platform === "xiaohongshu" || platform === "youtube") &&
     (typeof account !== "string" || !/^[a-zA-Z0-9\p{Script=Han}][a-zA-Z0-9\p{Script=Han}_-]{0,63}$/u.test(account));
 }
 

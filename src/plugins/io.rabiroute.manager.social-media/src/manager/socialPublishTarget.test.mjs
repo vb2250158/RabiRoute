@@ -29,8 +29,8 @@ test("personal inbox bridge state is distinct from official and publishing accou
   }
 });
 
-test("sau personal aliases are validated as one exact name for login, check and post", () => {
-  for (const platform of ["douyin", "xiaohongshu"]) {
+test("publishing aliases are validated as one exact name for login, check and post", () => {
+  for (const platform of ["douyin", "xiaohongshu", "youtube"]) {
     for (const build of [buildCheckArgs, buildLoginArgs, buildPublishArgs]) {
       const input = { platform, title: "fixture", kind: "video", file: "fixture.mp4" };
       for (const account of ["../x", " a", "a ", "A:B", "a/b", "a\\b", "-n", ["ab"], "a".repeat(65)]) {
@@ -49,8 +49,9 @@ test("deep links reject mixed identities and discard stale checks, QR codes and 
   const code = transformSync(compileScript(descriptor, { id }).content, { format: "cjs", loader: "ts" }).code;
   const vue = createRequire(import.meta.url)("vue");
   const route = vue.reactive({ query: { platform: "xiaohongshu", account: "本人_1" } });
-  const platforms = ["bilibili", "douyin", "xiaohongshu"].map(id => ({
-    id, kinds: ["video"], publishing: { kinds: ["video"], toolAvailable: true }
+  const platforms = ["bilibili", "douyin", "xiaohongshu", "youtube"].map(id => ({
+    id, kinds: ["video"], publishing: { kinds: ["video"], toolAvailable: true,
+      ...(id === "youtube" ? { loginMethod: "chrome-profile" } : {}) }
   }));
   const check = Promise.withResolvers(), login = Promise.withResolvers();
   let mounted;
@@ -60,7 +61,7 @@ test("deep links reject mixed identities and discard stale checks, QR codes and 
     require: name => name === "vue" ? { ...vue, onMounted: callback => { mounted = callback; } }
       : name === "vue-router" ? { useRoute: () => route } : { useI18n: () => ({ t: text => text }) },
     async fetch(path) {
-      if (path.startsWith("/api/social-media/check?")) return check.promise;
+      if (path.startsWith("/api/social-media/check?")) return (await check.promise).clone();
       if (path === "/api/social-media/login") return login.promise;
       assert.ok(["/api/social-media/status", "/api/social-media/capabilities"].includes(path));
       return Response.json({ code: 0, platforms, installed: true });
@@ -88,7 +89,19 @@ test("deep links reject mixed identities and discard stale checks, QR codes and 
   await signingIn;
   assert.equal(state.loginView.value, undefined);
   assert.equal(state.account.value, "");
+  route.query = { platform: "youtube", account: "studio_1" };
+  await vue.nextTick();
+  assert.equal(state.selected.value, "youtube");
+  assert.equal(state.account.value, "studio_1");
+  assert.equal(state.studio.value, true);
+  assert.equal(state.personal.value, false);
+  assert.equal(state.canAct.value, true);
+  assert.equal(state.loginView.value, undefined);
+  await state.checkSession();
+  assert.equal(state.checkResult.value, undefined);
+  assert.match(state.error.value, /账号不符/);
   for (const query of [{ platform: "unknown", account: "a" }, { platform: "douyin", account: "../a" },
+    { platform: "youtube", account: "../channel" },
     { platform: "douyin", account: ["first", "second"] }, { account: "a" }]) {
     route.query = query;
     await vue.nextTick();

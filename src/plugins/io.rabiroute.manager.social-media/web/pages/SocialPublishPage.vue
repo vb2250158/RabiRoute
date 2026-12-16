@@ -13,11 +13,11 @@ import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 type Platform = { id: string; title: string; notes: string; risk: string; kinds: string[] };
 type MessageEndpoint = { accountType: string; transport: string; routes: number; connectedRoutes: number; authenticatedRoutes: number };
 type Capability = { id: string; title: string; messageEndpoints?: MessageEndpoint[];
-  publishing: { kinds: string[]; toolAvailable: boolean; loginAvailable?: boolean; officialKinds?: string[];
+  publishing: { kinds: string[]; toolAvailable: boolean; loginAvailable?: boolean; loginMethod?: string; officialKinds?: string[];
     /** Fields each kind accepts on this platform, from the Manager's own capability catalog. */
     fields?: Record<string, string[]> } };
 type LoginState = { state: string; qrCodeDataUrl?: string; scanned?: boolean; hint?: string; message?: string;
-  methods?: string[]; cookies?: Record<string, string> };
+  channelId?: string; verifying?: boolean };
 
 const { t } = useI18n();
 const loading = ref(true);
@@ -29,7 +29,7 @@ const capabilities = ref<Capability[]>([]);
 
 const selected = ref("");
 const account = ref("");
-const checkResult = ref<{ valid: boolean; output: string }>();
+const checkResult = ref<{ valid: boolean; output: string; channelId?: string }>();
 const checking = ref(false);
 const loginView = ref<LoginState>();
 const loggingIn = ref(false);
@@ -77,10 +77,12 @@ watch([selected, kinds], () => {
   if (available.length && !available.includes(publish.value.kind)) publish.value.kind = available[0];
 });
 const supportsPersonal = (value: unknown) => value === "douyin" || value === "xiaohongshu";
+const supportsAlias = (value: unknown) => supportsPersonal(value) || value === "youtube";
 const validAlias = (value: unknown): value is string =>
   typeof value === "string" && /^[a-zA-Z0-9\p{Script=Han}][a-zA-Z0-9\p{Script=Han}_-]{0,63}$/u.test(value);
 const personal = computed(() => supportsPersonal(selected.value));
-const validAccount = computed(() => personal.value ? validAlias(account.value) : !!account.value.trim());
+const studio = computed(() => selected.value === "youtube" && capability.value?.publishing.loginMethod === "chrome-profile");
+const validAccount = computed(() => supportsAlias(selected.value) ? validAlias(account.value) : !!account.value.trim());
 const toolAvailable = computed(() => !!current.value && !loading.value && (capability.value?.publishing.toolAvailable ?? installed.value));
 const canAct = computed(() => toolAvailable.value && validAccount.value && !publishing.value && !loggingIn.value && !checking.value);
 const endpoints = computed(() => personal.value ? capability.value?.messageEndpoints ?? [] : []);
@@ -109,7 +111,7 @@ function openTarget() {
     account.value = "";
     return;
   }
-  if (typeof platform !== "string" || !supportsPersonal(platform) || !platforms.value.some(p => p.id === platform)
+  if (typeof platform !== "string" || !supportsAlias(platform) || !platforms.value.some(p => p.id === platform)
       || (alias !== undefined && !validAlias(alias))) {
     selected.value = account.value = "";
     error.value = t("投稿链接中的平台或账号别名无效，请重新选择。");
@@ -167,7 +169,7 @@ async function pollLogin(sessionId: string, signal: AbortSignal) {
     try {
       status = await request("/api/social-media/login/status" + query, { signal });
       if (signal.aborted) return;
-      if (personal.value && (status.platform !== selected.value || status.account !== account.value)) {
+      if (supportsAlias(selected.value) && (status.platform !== selected.value || status.account !== account.value)) {
         throw new Error(t("登录结果与当前账号不符，请重新检查。"));
       }
     } catch (problem) {
@@ -179,6 +181,8 @@ async function pollLogin(sessionId: string, signal: AbortSignal) {
     }
     loginView.value = {
       state: status.state ?? "waiting",
+      channelId: status.channelId,
+      verifying: status.verifying === true,
       qrCodeDataUrl: qrImage(status),
       hint: status.message || "",
       message: status.message || ""
@@ -231,10 +235,10 @@ async function checkSession() {
     const result = await request("/api/social-media/check?platform=" + encodeURIComponent(selected.value)
       + "&account=" + encodeURIComponent(account.value.trim()));
     if (revision !== targetRevision) return;
-    if (personal.value && (result.platform !== selected.value || result.account !== account.value)) {
+    if (supportsAlias(selected.value) && (result.platform !== selected.value || result.account !== account.value)) {
       throw new Error(t("登录结果与当前账号不符，请重新检查。"));
     }
-    checkResult.value = { valid: result.valid === true, output: result.output };
+    checkResult.value = { valid: result.valid === true, output: result.output, channelId: result.channelId };
   } catch (problem) {
     if (revision === targetRevision) error.value = problem instanceof Error ? problem.message : t("登录态检查失败。");
   } finally { if (revision === targetRevision) checking.value = false; }
@@ -293,14 +297,21 @@ onMounted(load);
         :label="t('平台')" density="compact" hide-details :loading="loading" />
 
       <v-text-field v-model="account" :label="t('账号别名')" density="compact" :disabled="!current || publishing"
-        :error-messages="personal && account && !validAccount ? t('别名限 1–64 位汉字、英文字母或数字，第二位起可用下划线和连字符。') : undefined"
-        :hint="t('该工具按账号别名保存登录态。')" persistent-hint />
+        :error-messages="supportsAlias(selected) && account && !validAccount ? t('别名限 1–64 位汉字、英文字母或数字，第二位起可用下划线和连字符。') : undefined"
+        :hint="studio ? t('每个别名使用独立的 Chrome 资料。') : t('该工具按账号别名保存登录态。')" persistent-hint />
 
       <div class="actions">
         <v-btn color="primary" variant="tonal" :loading="loggingIn" :disabled="!canAct || capability?.publishing.loginAvailable === false"
-          @click="startLogin">{{ t("打开登录窗口") }}</v-btn>
+          @click="startLogin">{{ studio ? t("打开专属 Chrome") : t("打开登录窗口") }}</v-btn>
         <v-btn variant="tonal" :loading="checking" :disabled="!canAct" @click="checkSession">{{ t("检查登录态") }}</v-btn>
       </div>
+    </div>
+
+    <div v-if="studio && !loggingIn && !checkResult && !loginView" class="my-3 text-body-2">
+      <p v-if="capability?.publishing.loginAvailable === false" class="text-warning">
+        {{ t("请在运行 Rabi 的电脑上安装 Google Chrome 并检查 sau 组件。") }}
+      </p>
+      <p v-else>{{ t("在运行 Rabi 的电脑上登录 YouTube Studio，选好频道后关闭专属窗口。Rabi 会核对频道。") }}</p>
     </div>
 
     <div v-if="personal" class="my-3 text-body-2">
@@ -323,18 +334,24 @@ onMounted(load);
 
     <div v-if="loginView && (loginView.state === 'starting' || loginView.state === 'waiting')" class="login">
       <img v-if="loginView.qrCodeDataUrl" :src="loginView.qrCodeDataUrl" :alt="t('登录二维码')" width="196" height="196" />
-      <p role="status">{{ loginView.scanned ? t("已扫码，请在手机上确认。") : (loginView.hint || t("请在弹出的窗口中完成登录。")) }}</p>
+      <p v-if="studio" role="status">{{ loginView.verifying ? t("正在核对 YouTube Studio 频道。") : t("在运行 Rabi 的电脑上登录 YouTube Studio，选好频道后关闭专属窗口。Rabi 会核对频道。") }}</p>
+      <p v-else role="status">{{ loginView.scanned ? t("已扫码，请在手机上确认。") : (loginView.hint || t("请在弹出的窗口中完成登录。")) }}</p>
     </div>
     <v-alert v-else-if="loginView?.state === 'ready'" type="success" variant="tonal" density="compact" class="mb-3">
-      {{ t("登录成功，凭据已保存到本机。") }}
+      <span v-if="studio && loginView.channelId" class="channel">{{ t("已核验 YouTube 频道") }} · {{ loginView.channelId }}</span>
+      <span v-else>{{ t("登录成功，凭据已保存到本机。") }}</span>
     </v-alert>
     <v-alert v-else-if="loginView?.state === 'failed'" type="warning" variant="tonal" density="compact" class="mb-3">
       {{ loginView.message }}
     </v-alert>
 
     <v-alert v-if="checkResult" :type="checkResult.valid ? 'success' : 'warning'" variant="tonal" density="compact" class="mb-3">
-      {{ checkResult.valid ? t("登录态有效。") : t("登录态无效或已过期。") }}
-      <div v-if="checkResult.output" class="text-caption">{{ checkResult.output }}</div>
+      <span v-if="studio && checkResult.valid && checkResult.channelId" class="channel">{{ t("已核验 YouTube 频道") }} · {{ checkResult.channelId }}</span>
+      <span v-else-if="studio && checkResult.output">{{ checkResult.output }}</span>
+      <template v-else>
+        {{ checkResult.valid ? t("登录态有效。") : t("登录态无效或已过期。") }}
+        <div v-if="checkResult.output" class="text-caption">{{ checkResult.output }}</div>
+      </template>
     </v-alert>
 
     <v-divider class="my-4" />
@@ -372,5 +389,6 @@ onMounted(load);
 .facts { display: flex; flex-wrap: wrap; gap: 12px; margin: 12px 0; color: rgba(var(--v-theme-on-surface), 0.7); }
 .login { display: grid; justify-items: center; gap: 8px; margin: 12px 0; }
 .login img { border-radius: 8px; background: #fff; }
+.channel { overflow-wrap: anywhere; }
 .form { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; align-items: start; }
 </style>

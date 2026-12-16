@@ -27,15 +27,14 @@ export const LOGIN_SETUPS = Object.freeze({
  * request must not wait minutes for a sign-in), they just have no QR to show.
  *
  * `login` signatures differ per platform: Zhihu/WeChat/Xueqiu take `(account_file, timeout)`,
- * Dayu adds `expected_name`, and YouTube uses `youtube_setup(account_file, handle, return_detail,
- * headless)`. The bridge below calls each shape explicitly instead of guessing keyword names.
+ * Dayu adds `expected_name`. Google sign-in is handled by youtubeProfiles in a normal
+ * Chrome window. Never launch the uploader's automated sign-in for that account.
  */
 export const WINDOW_LOGINS = Object.freeze({
   zhihu: Object.freeze({ module: "uploader.zhihu_uploader.session", fn: "login_zhihu_account" }),
   wechat: Object.freeze({ module: "uploader.wechat_uploader.session", fn: "login_wechat_account" }),
   dayu: Object.freeze({ module: "uploader.dayu_uploader.session", fn: "login_dayu_account" }),
-  xueqiu: Object.freeze({ module: "uploader.xueqiu_uploader.session", fn: "login_xueqiu_account" }),
-  youtube: Object.freeze({ module: "uploader.youtube_uploader.main", fn: "youtube_setup" })
+  xueqiu: Object.freeze({ module: "uploader.xueqiu_uploader.session", fn: "login_xueqiu_account" })
 });
 
 /**

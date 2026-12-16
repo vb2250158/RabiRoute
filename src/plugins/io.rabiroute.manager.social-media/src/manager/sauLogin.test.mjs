@@ -151,11 +151,12 @@ test("the QR payload normalises the image field every platform names differently
 });
 
 test("a window-login platform is a session too, not one long HTTP call", () => {
-  // Zhihu/WeChat/Dayu/Xueqiu/YouTube open a visible window and return only when the user
+  // Zhihu/WeChat/Dayu/Xueqiu open a visible window and return only when the user
   // finishes. Driving them synchronously would hit the 30-second HTTP budget.
   const child = fakeChild();
   const bridge = bridgeWith(child);
-  for (const platform of ["zhihu", "wechat", "dayu", "xueqiu", "youtube"]) {
+  assert.equal(bridge.start({ platform: "youtube", account: "main" }).started, false);
+  for (const platform of ["zhihu", "wechat", "dayu", "xueqiu"]) {
     const started = bridge.start({ platform, account: "main" });
     assert.equal(started.started, true, `${platform} must start a session`);
     const status = bridge.status(`${platform}:main`);

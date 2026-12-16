@@ -60,7 +60,17 @@ Log in and save a session before the first use of each platform. The single entr
 - **X** uses the shared browser login host (`manager.login-browser@1`) and has no QR code: `x.com/i/flow/login` offers only phone, Google, Apple, or email + password, and the card says so instead of pretending a QR exists.
 - **Bilibili**'s `sau login` delegates to `biliup` (a local interactive terminal, not always installed), so the unified entry uses Bilibili's own passport QR API instead: `POST /api/social-media/login` returns the QR code and, after a phone scan, writes the session into the `bilibili-inventory/credential.json` that duplicate check and submission read (same-account `buvid3` is preserved).
 
-Verify `sau` sessions with `sau <platform> check --account <account>`; `GET /api/social-media/check?platform=&account=` is the unified entry and reads Bilibili's and X's own credential sources. Rabi releases the browser automatically when a session expires or times out.
+Use `GET /api/social-media/check?platform=&account=` for all platforms. Bilibili, X and YouTube each use their own local session provider. For the other platforms served by `sau`, you can also run `sau <platform> check --account <account>`.
+
+## Sign in to YouTube Studio
+
+1. On the social publishing page, select YouTube, enter an account alias and click **Open Chrome for this account**. You can preselect an alias with `#/social-publish?platform=youtube&account=creator_1`. Each alias uses a separate Chrome profile on the computer running Rabi.
+2. Sign in to Google manually in the new Chrome window. Open YouTube Studio, confirm the destination channel and close that dedicated window. Rabi never receives your Google password or imports your everyday browser profile.
+3. Rabi opens the saved profile to verify the channel. After sign-in succeeds, check the session to see the channel ID. An incomplete sign-in, a missing channel and a network failure have separate messages.
+
+Chrome manages the local session. Rabi records the verified channel ID next to the profile. Cancelling the check leaves Chrome and its local data intact. To sign out of Google, use the dedicated window. Sign in again to confirm a channel change. A mismatched channel stops submission.
+
+`GET /api/social-media/capabilities` reports `publishing.loginMethod` as `chrome-profile`. Use the same alias for sign-in, checks and posting. A legacy account can use its existing `sau` session until you open a dedicated profile for that alias. Schedule videos in Studio when using a dedicated profile. If submission returns no video link, check the Studio content list before trying again.
 
 ## Bilibili submissions via Agent Send
 
