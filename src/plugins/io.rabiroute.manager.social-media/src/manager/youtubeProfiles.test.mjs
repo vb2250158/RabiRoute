@@ -3,10 +3,10 @@ import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { setImmediate as tick } from "node:timers/promises";
+import { setImmediate as tick, setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
 import { createSocialMediaOperations } from "./socialMediaOperations.mjs";
-import { findChrome, openYoutubeWindow, youtubeDirectory, studioHome } from "./youtubeWindow.mjs";
+import { findChrome, isYoutubeWindowOpen, openYoutubeWindow, youtubeDirectory, studioHome } from "./youtubeWindow.mjs";
 import { parseStudioResult, runStudio } from "./youtubeStudio.mjs";
 import { createYoutubeProfiles } from "./youtubeProfiles.mjs";
 
@@ -161,6 +161,81 @@ test("cancel while probing discards even a valid late result and unlocks that al
   await tick();
   assert.equal(fs.existsSync(f.pin), false);
   assert.equal(f.profiles.start(alias).state, "waiting");
+});
+
+test("reattaching to an existing Chrome waits for that alias to be released, including after cancellation", async t => {
+  let held = true;
+  const f = fixture(t, { isWindowOpen: dir => held && dir === path.dirname(f.pin), releaseIntervalMs: 10 });
+  fs.mkdirSync(path.join(path.dirname(f.pin), "browser"), { recursive: true });
+  const firstWait = f.profiles.start(alias);
+  assert.equal(firstWait.reusedWindow, true);
+  assert.equal(firstWait.state, "waiting");
+  assert.equal(f.windows.length, 0);
+  assert.equal(f.profiles.cancel(alias), true);
+  await delay(25);
+  assert.equal(f.profiles.status(alias), undefined);
+  assert.equal(f.calls.length, 0);
+  f.profiles.start("other");
+  assert.equal(f.windows.length, 1);
+  f.profiles.cancel("other");
+  assert.equal(f.profiles.start(alias).reusedWindow, true);
+  assert.equal(f.windows.length, 1);
+  await delay(25);
+  assert.equal(f.calls.length, 0);
+  held = false;
+  await waitForReady(f);
+  assert.equal(f.profiles.status(alias).channelId, first);
+  assert.equal(f.calls.length, 1);
+  held = true;
+  assert.equal((await f.profiles.check(alias)).reason, "busy");
+  assert.equal((await f.profiles.publish(alias, sample)).reason, "busy");
+  assert.equal(f.calls.length, 1);
+});
+
+test("the Windows profile check never creates a lock or changes an unlocked file", t => {
+  const f = fixture(t);
+  const dir = path.dirname(f.pin);
+  const browser = path.join(dir, "browser");
+  assert.equal(isYoutubeWindowOpen(dir, "win32"), false);
+  assert.equal(fs.existsSync(browser), false);
+  fs.mkdirSync(browser, { recursive: true });
+  const file = path.join(browser, "lockfile");
+  fs.writeFileSync(file, "retained");
+  assert.equal(isYoutubeWindowOpen(dir, "win32"), false);
+  assert.equal(isYoutubeWindowOpen(dir, "linux"), false);
+  assert.equal(fs.readFileSync(file, "utf8"), "retained");
+});
+
+async function waitForReady(f) {
+  const until = Date.now() + 2500;
+  while (Date.now() < until && f.profiles.status(alias)?.state === "waiting") await delay(15);
+  assert.equal(f.profiles.status(alias)?.state, "ready");
+}
+
+test("an early launcher exit while Chrome still owns the profile cannot trigger verification", async t => {
+  let held = false;
+  const f = fixture(t, { isWindowOpen: () => held, releaseIntervalMs: 10 });
+  f.profiles.start(alias);
+  held = true;
+  await f.close();
+  await delay(25);
+  assert.equal(f.calls.length, 0);
+  assert.equal(f.profiles.status(alias).reusedWindow, true);
+  held = false;
+  await waitForReady(f);
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.profiles.status(alias).reusedWindow, undefined);
+});
+
+test("retiring the plugin stops watching the previous window without writing a binding", async t => {
+  let held = true;
+  const f = fixture(t, { isWindowOpen: () => held, releaseIntervalMs: 10 });
+  assert.equal(f.profiles.start(alias).reusedWindow, true);
+  f.profiles.shutdown();
+  held = false;
+  await delay(35);
+  assert.equal(f.calls.length, 0);
+  assert.equal(fs.existsSync(f.pin), false);
 });
 
 test("only a bounded Studio receipt is trusted, and an interrupted upload is uncertain", async () => {

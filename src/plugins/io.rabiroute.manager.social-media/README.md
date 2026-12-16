@@ -70,8 +70,10 @@ uv pip install -e "$env:LOCALAPPDATA\RabiRoute\components\sau\src" `
 ## 在 YouTube Studio 登录
 
 1. 在社媒投稿页选择 YouTube，填写账号别名并点击「打开专属 Chrome」。也可以用 `#/social-publish?platform=youtube&account=creator_1` 预选账号。每个别名使用一份独立的 Chrome 资料。请在运行 Rabi 的电脑上操作。
-2. 在新打开的系统 Chrome 中手动登录 Google，进入 YouTube Studio，确认要投稿的频道，再关闭该专属窗口。Rabi 不接收 Google 密码，也不会导入日常浏览器的登录资料。
+2. 在专属 Chrome 中手动登录 Google，进入 YouTube Studio，确认要投稿的频道，再关闭该账号的所有专属窗口。Rabi 不接收 Google 密码，也不会导入日常浏览器的登录资料。
 3. Rabi 重新打开这份资料并核验频道。看到登录成功后，点击检查登录态可核对频道 ID。关窗时尚未登录、没有频道或网络故障都会提示具体原因。
+
+在 Windows 上，如果取消登录或重启 Rabi 后专属窗口仍然开着，用相同别名再次点击「打开专属 Chrome」即可继续。Rabi 会等待该账号的专属窗口全部关闭。日常使用的 Chrome 和其他别名的窗口可以保持打开。
 
 本机会话由 Chrome 保管，Rabi 仅在该别名的资料目录旁记录已核验的频道 ID。取消登录会停止本次核验，保留已打开的窗口和本机登录资料。需退出 Google 时，在专属窗口中退出。切换频道后请重新登录并确认。核验时频道不一致会停止投稿。
 

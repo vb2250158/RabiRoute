@@ -65,8 +65,10 @@ Use `GET /api/social-media/check?platform=&account=` for all platforms. Bilibili
 ## Sign in to YouTube Studio
 
 1. On the social publishing page, select YouTube, enter an account alias and click **Open Chrome for this account**. You can preselect an alias with `#/social-publish?platform=youtube&account=creator_1`. Each alias uses a separate Chrome profile on the computer running Rabi.
-2. Sign in to Google manually in the new Chrome window. Open YouTube Studio, confirm the destination channel and close that dedicated window. Rabi never receives your Google password or imports your everyday browser profile.
+2. Sign in to Google manually in the dedicated Chrome window. Open YouTube Studio, confirm the destination channel and close all dedicated windows for that account. Rabi never receives your Google password or imports your everyday browser profile.
 3. Rabi opens the saved profile to verify the channel. After sign-in succeeds, check the session to see the channel ID. An incomplete sign-in, a missing channel and a network failure have separate messages.
+
+On Windows, if the dedicated window stays open after you cancel sign-in or restart Rabi, use the same alias and click **Open Chrome for this account** again. Rabi resumes waiting for all dedicated windows for that alias to close. You can leave your everyday browser and other accounts open.
 
 Chrome manages the local session. Rabi records the verified channel ID next to the profile. Cancelling the check leaves Chrome and its local data intact. To sign out of Google, use the dedicated window. Sign in again to confirm a channel change. A mismatched channel stops submission.
 

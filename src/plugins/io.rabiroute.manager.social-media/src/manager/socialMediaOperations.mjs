@@ -279,7 +279,8 @@ export function createSocialMediaOperations(options = {}) {
       }),
     definition("publish", "POST", "publish",
       "Publish one item to one documented platform through the external CLI. This is a real, irreversible account action.",
-      { "200": json(object({ code: { const: 0 }, platform: string, command: string, output: string })) },
+      { "200": json(object({ code: { const: 0 }, platform: string, command: string, output: string, channelId: string },
+        ["code", "platform", "command", "output"])) },
       async input => {
         const body = input?.body ?? {};
         const platform = String(body.platform ?? "");
@@ -379,7 +380,8 @@ export function createSocialMediaOperations(options = {}) {
       "Start the platform's browser sign-in as a session. The QR code and result are read back through login/status, so a multi-minute scan never holds an HTTP request open.",
       { "200": json(object({ code: { const: 0 }, platform: string, sessionId: string, state: string,
         qrcode: { type: ["object", "null"] }, message: string, accountFile: string,
-        command: string, output: string, error: string })) },
+        command: string, output: string, error: string, account: string, reusedWindow: bool, verifying: bool, channelId: string },
+        ["code", "platform", "sessionId", "state", "qrcode", "message", "accountFile", "command", "output", "error"])) },
       async input => {
         const body = input?.body ?? {};
         const platform = String(body.platform ?? "");
@@ -445,7 +447,9 @@ export function createSocialMediaOperations(options = {}) {
     definition("login.status.read", "GET", "login/status",
       "Read one browser sign-in session: its state, QR code and saved account file.",
       { "200": json(object({ code: { const: 0 }, platform: string, account: string, state: string,
-        qrcode: { type: ["object", "null"] }, message: string, accountFile: string })) },
+        qrcode: { type: ["object", "null"] }, message: string, accountFile: string,
+        sessionId: string, reusedWindow: bool, verifying: bool, channelId: string },
+        ["code", "platform", "account", "state", "qrcode", "message", "accountFile"])) },
       input => {
         const query = input?.query ?? {};
         const sessionId = String(query.sessionId ?? "");
@@ -490,7 +494,8 @@ export function createSocialMediaOperations(options = {}) {
       { query: object({ sessionId: { type: "string", minLength: 1, maxLength: 200 } }, ["sessionId"]) }),
     definition("check", "GET", "check",
       "Report whether the saved login session for one platform and account is still valid.",
-      { "200": json(object({ code: { const: 0 }, platform: string, account: string, valid: bool, output: string })) },
+      { "200": json(object({ code: { const: 0 }, platform: string, account: string, valid: bool, output: string,
+        channelId: string, reason: string }, ["code", "platform", "account", "valid", "output"])) },
       async input => {
         const query = input?.query ?? {};
         const platform = String(query.platform ?? "");

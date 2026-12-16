@@ -24,6 +24,22 @@ export function findChrome(env = process.env, platform = process.platform, exist
   return candidates.find(file => path.isAbsolute(file) && exists(file));
 }
 
+// On Windows, a second launch can hand off to the original Chrome process and
+// exit immediately. Chrome keeps its profile lock open without sharing writes.
+// Check only the lock in this alias directory, never read or change its data.
+export function isYoutubeWindowOpen(directory, platform = process.platform) {
+  if (platform !== "win32") return false;
+  const lock = path.join(directory, "browser", "lockfile");
+  try {
+    if (!fs.lstatSync(lock, { throwIfNoEntry: false })?.isFile()) return false;
+    // Neither create nor truncate the file. An unlocked remnant is not a live window.
+    fs.closeSync(fs.openSync(lock, fs.constants.O_RDWR));
+    return false;
+  } catch (error) {
+    return error?.code === "EBUSY";
+  }
+}
+
 export function openYoutubeWindow(browser, directory, run = spawn) {
   fs.mkdirSync(directory, { mode: 0o700, recursive: true });
   // Google sign-in is human-only. There is no automation connection during sign-in.

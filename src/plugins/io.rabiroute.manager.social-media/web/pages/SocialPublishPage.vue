@@ -17,7 +17,7 @@ type Capability = { id: string; title: string; messageEndpoints?: MessageEndpoin
     /** Fields each kind accepts on this platform, from the Manager's own capability catalog. */
     fields?: Record<string, string[]> } };
 type LoginState = { state: string; qrCodeDataUrl?: string; scanned?: boolean; hint?: string; message?: string;
-  channelId?: string; verifying?: boolean };
+  channelId?: string; verifying?: boolean; reusedWindow?: boolean };
 
 const { t } = useI18n();
 const loading = ref(true);
@@ -183,6 +183,7 @@ async function pollLogin(sessionId: string, signal: AbortSignal) {
       state: status.state ?? "waiting",
       channelId: status.channelId,
       verifying: status.verifying === true,
+      reusedWindow: status.reusedWindow === true,
       qrCodeDataUrl: qrImage(status),
       hint: status.message || "",
       message: status.message || ""
@@ -214,7 +215,7 @@ async function startLogin() {
     if (control.signal.aborted) return;
     const session = body.data ?? body;
     loginView.value = { state: session.state ?? "waiting", qrCodeDataUrl: qrImage(session),
-      hint: session.message || "" };
+      reusedWindow: session.reusedWindow === true, verifying: session.verifying === true, hint: session.message || "" };
     await pollLogin(session.sessionId ?? `${selected.value}:${account.value.trim()}`, control.signal);
   } catch (problem) {
     if (!control.signal.aborted) {
@@ -334,7 +335,11 @@ onMounted(load);
 
     <div v-if="loginView && (loginView.state === 'starting' || loginView.state === 'waiting')" class="login">
       <img v-if="loginView.qrCodeDataUrl" :src="loginView.qrCodeDataUrl" :alt="t('登录二维码')" width="196" height="196" />
-      <p v-if="studio" role="status">{{ loginView.verifying ? t("正在核对 YouTube Studio 频道。") : t("在运行 Rabi 的电脑上登录 YouTube Studio，选好频道后关闭专属窗口。Rabi 会核对频道。") }}</p>
+      <p v-if="studio" role="status">
+        <template v-if="loginView.verifying">{{ t("正在核对 YouTube Studio 频道。") }}</template>
+        <template v-else-if="loginView.reusedWindow">{{ t("请在已打开的专属 Chrome 中登录并选好频道，关闭该账号的所有专属窗口后，Rabi 会核对频道。") }}</template>
+        <template v-else>{{ t("在运行 Rabi 的电脑上登录 YouTube Studio，选好频道后关闭专属窗口。Rabi 会核对频道。") }}</template>
+      </p>
       <p v-else role="status">{{ loginView.scanned ? t("已扫码，请在手机上确认。") : (loginView.hint || t("请在弹出的窗口中完成登录。")) }}</p>
     </div>
     <v-alert v-else-if="loginView?.state === 'ready'" type="success" variant="tonal" density="compact" class="mb-3">

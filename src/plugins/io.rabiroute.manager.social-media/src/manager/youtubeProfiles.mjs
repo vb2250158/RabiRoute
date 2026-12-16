@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { findChrome, openYoutubeWindow, youtubeDirectory } from "./youtubeWindow.mjs";
+import { findChrome, isYoutubeWindowOpen, openYoutubeWindow, youtubeDirectory } from "./youtubeWindow.mjs";
 import { runStudio } from "./youtubeStudio.mjs";
 
 const messages = {
@@ -44,6 +44,7 @@ export function createYoutubeProfiles(options) {
   const using = new Set();
   const browser = options.findChrome ?? (() => findChrome(options.env));
   const open = options.openWindow ?? openYoutubeWindow;
+  const isOpen = options.isWindowOpen ?? isYoutubeWindowOpen;
   const invoke = options.runStudio ?? runStudio;
   const directory = account => youtubeDirectory(options.dataRoot, account);
   const managed = account => Boolean(sessions.has(account) || (options.dataRoot && fs.existsSync(directory(account))));
@@ -53,12 +54,14 @@ export function createYoutubeProfiles(options) {
     return { platform: "youtube", account, sessionId: "youtube:" + account, state: session.state,
       message: session.message, qrcode: null, accountFile: "",
       ...(session.channelId ? { channelId: session.channelId } : {}),
+      ...(session.reusedWindow ? { reusedWindow: true } : {}),
       ...(session.verifying ? { verifying: true } : {}) };
   };
   const completeSession = (s, ok, message) => {
     if (sessions.get(s.account) !== s || s.controller.signal.aborted) return;
     s.state = ok ? "ready" : "failed";
     s.verifying = false;
+    s.reusedWindow = false;
     s.message = message;
     s.detach?.();
     clearTimeout(s.timer);
@@ -70,6 +73,7 @@ export function createYoutubeProfiles(options) {
   const probe = async (account, login, post) => {
     if (using.has(account) || (!login && sessions.get(account)?.state === "waiting")) return failed("busy");
     const dir = directory(account);
+    if (!login && isOpen(dir)) return failed("busy");
     const pinned = readChannel(dir);
     if (!login && !pinned) return failed("channel");
     using.add(account);
@@ -98,31 +102,47 @@ export function createYoutubeProfiles(options) {
     if (!chrome) throw new Error("未找到系统 Chrome，请先安装 Google Chrome。");
     if (!options.resolvePython()) throw new Error(messages.runtime);
     let child;
-    try { child = open(chrome, dir); } catch { throw new Error(messages.start); }
+    try { if (!isOpen(dir)) child = open(chrome, dir); } catch { throw new Error(messages.start); }
     clearTimeout(sessions.get(account)?.timer);
     const s = { account, state: "waiting", controller: new AbortController(),
       message: "请在新开的专属 Chrome 中登录，确认 YouTube Studio 的目标频道后关闭该窗口。无需在 Rabi 中输入密码。" };
     sessions.set(account, s);
+    let releaseTimer;
     const onError = () => completeSession(s, false, messages.start);
     const onClose = async code => {
-      if (sessions.get(account) !== s || s.state !== "waiting") return;
+      if (sessions.get(account) !== s || s.state !== "waiting" || s.verifying) return;
       if (code !== 0) return completeSession(s, false, messages.start);
+      if (isOpen(dir)) {
+        s.reusedWindow = true;
+        s.message = "请在已打开的专属 Chrome 中登录并选好频道，关闭该账号的所有专属窗口后，Rabi 会核对频道。";
+        releaseTimer = setTimeout(() => onClose(0), options.releaseIntervalMs ?? 1200);
+        releaseTimer.unref?.();
+        return;
+      }
+      s.reusedWindow = false;
       s.verifying = true;
       s.message = "正在核对 YouTube Studio 频道。";
       const result = await probe(account, s);
       if (result.ok) s.channelId = result.channelId;
       if (s.state === "waiting") completeSession(s, result.ok, result.message);
     };
-    child.once("error", onError);
-    child.once("close", onClose);
     s.detach = () => {
-      child.off("close", onClose);
-      child.off("error", onError);
+      clearTimeout(releaseTimer);
+      child?.off("close", onClose);
+      child?.off("error", onError);
       // A late spawn error on an unowned window must not crash the Manager.
-      if (!child.listenerCount("error")) child.once("error", () => {});
+      if (child && !child.listenerCount("error")) child.once("error", () => {});
       s.detach = null;
     };
-    child.unref?.();
+    if (child) {
+      child.once("error", onError);
+      child.once("close", onClose);
+      child.unref?.();
+    } else {
+      // A cancelled session or a retired plugin left the user's window intact.
+      // Only a new explicit login request is allowed to resume verification.
+      void onClose(0);
+    }
     return status(account);
   }
   function cancel(account) {
