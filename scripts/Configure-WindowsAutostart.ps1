@@ -138,9 +138,12 @@ function Assert-SnapshotRoot([string]$Root) {
 
 function Get-PreservedTaskHash {
     if (-not $elevatedTask) { return "" }
-    $owner = "RabiRoute elevated Host; $currentSid; $install"
+    $ownerPrefix = "RabiRoute elevated Host; $currentSid; "
+    $description = [string]$elevatedTask.Description
     $actions = @($elevatedTask.Actions)
-    if ($elevatedTask.Description -cne $owner -or $actions.Count -ne 1 -or
+    if (-not $description.StartsWith($ownerPrefix, [StringComparison]::Ordinal) -or
+        -not [string]::Equals($description.Substring($ownerPrefix.Length), $install, [StringComparison]::OrdinalIgnoreCase) -or
+        $actions.Count -ne 1 -or
         $actions[0].Arguments -cne "--elevated-task" -or
         -not $actions[0].Execute -or -not (Test-SamePath $actions[0].Execute $hostPath) -or
         -not $actions[0].WorkingDirectory -or -not (Test-SamePath $actions[0].WorkingDirectory $install)) {

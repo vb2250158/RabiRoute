@@ -52,6 +52,20 @@ function Export-ScheduledTask {
     if ($TaskName -cne $elevatedTaskName -or $TaskPath -cne '\') { throw 'Unexpected fixture task identity' }
     return "<LogonTrigger><Enabled>$($elevatedTask.Triggers[0].Enabled)</Enabled></LogonTrigger>"
 }
+# The task name and action paths already treat Windows path casing as insignificant.
+$originalDescription=$elevatedTask.Description
+$elevatedTask.Description="RabiRoute elevated Host; $currentSid; $($install.ToUpperInvariant())"
+[void](Get-PreservedTaskHash)
+foreach ($invalid in @(
+    "RabiRoute elevated Host; $currentSid; $install-other",
+    "RabiRoute elevated Host; $currentSid-other; $install",
+    "rabiroute elevated Host; $currentSid; $install"
+)) {
+    $elevatedTask.Description=$invalid
+    try { [void](Get-PreservedTaskHash); throw 'Invalid ownership accepted' }
+    catch { if ($_.Exception.Message -notlike '*not owned*') { throw } }
+}
+$elevatedTask.Description=$originalDescription
 $snapshot=Join-Path $work '.install-staging\fixture'
 Save-Snapshot $snapshot
 Assert-PreservedAutostart $snapshot
