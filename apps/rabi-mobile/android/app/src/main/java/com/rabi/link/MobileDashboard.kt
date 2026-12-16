@@ -1,6 +1,7 @@
 package com.rabi.link
 
 import android.content.Context
+import com.rabi.link.assistant.MobileVoiceSettings
 import com.rabi.link.assistant.ResidentAssistant
 import com.rabi.link.modules.rokid.RabiEventAsrUploader
 import com.rabi.link.recording.AllDayRecordingSettings
@@ -32,33 +33,30 @@ internal class MobileDashboard(private val context: Context) {
         preferences.edit().putString("home.$scope", options.toString()).apply()
     }
 
-    fun voice(relay: RabiLinkRelayConfig): JSONObject {
+    fun voice(relay: RabiLinkRelayConfig): HomeVoiceStatus {
         val settings = AllDayRecordingSettings.load(context)
-        val enabled = settings.isAssistantAudioTranscription && (settings.running || settings.autoResume)
-        val label = when {
-            !enabled -> "语音助手已关闭"
-            runtime.getBoolean("callActive", false) -> "通话中 · 转写暂停"
-            System.currentTimeMillis() - runtime.getLong("captureLastReceivedAt", 0) !in 0..3500L -> "等待收音"
-            else -> when (RabiEventAsrUploader.status(relay)) {
-                "active", "processing" -> "常驻转写中"
-                "ready" -> "常驻转写已就绪"
-                "starting" -> "正在连接转写服务"
-                "offline" -> "转写电脑离线"
-                "network", "reconnecting" -> "转写等待重连"
-                "unconfigured" -> "请选择转写电脑"
-                else -> "检查转写设置"
-            }
-        }
-        return JSONObject().put("enabled", enabled).put("label", label)
+        val shared = MobileVoiceSettings.snapshot(context)
+        return HomeVoiceStatus.from(
+            globalEnabled = if (shared.optBoolean("shared")) shared.optBoolean("global") else null,
+            localEnabled = settings.isAssistantAudioTranscription && (settings.running || settings.autoResume),
+            running = settings.running && RabiConversationService.recordingOwnerAvailable(),
+            callActive = runtime.getBoolean("callActive", false),
+            recovering = RabiConversationService.recoveringRecording(),
+            captureStatus = runtime.getString("allDayStatus", "").orEmpty(),
+            windowStartedAt = settings.windowStartedAt,
+            lastReceivedAt = runtime.getLong("captureLastReceivedAt", 0L),
+            now = System.currentTimeMillis(),
+        ) { RabiEventAsrUploader.status(relay) }
     }
 
-    fun populate(snapshot: JSONObject, page: String, relay: RabiLinkRelayConfig, workers: Map<String, RabiLinkPc>?, loading: Boolean) {
+    fun populate(snapshot: JSONObject, page: String, relay: RabiLinkRelayConfig, workers: Map<String, RabiLinkPc>?, loading: Boolean): HomeVoiceStatus {
         val scope = RabiComputerDirectoryCache.scope(context, relay)
         val options = preferences.getString("home.$scope", null)
-        snapshot.put("page", page).put("voice", voice(relay)).put("launchActions", JSONArray(actions))
+        val voice = voice(relay)
+        snapshot.put("page", page).put("voice", voice.json()).put("launchActions", JSONArray(actions))
             .put("recentId", preferences.getString("recent.$scope", ""))
             .put("homeOptions", options?.let { runCatching { JSONObject(it) }.getOrNull() })
-        if (page != "devices") return
+        if (page != "devices") return voice
         val directory = if (workers != null) RabiComputerDirectoryCache.display(workers.values.toList())
             else RabiComputerDirectoryCache.preview(context, relay)
         val selected = ResidentAssistant.selectedComputer(context)
@@ -75,5 +73,10 @@ internal class MobileDashboard(private val context: Context) {
             .put("phoneRecording", AllDayRecordingSettings.load(context).running &&
                 runtime.getString("actualAudioSource", "") == "mobile" &&
                 System.currentTimeMillis() - runtime.getLong("captureLastReceivedAt", 0L) in 0..3500L)
+        return voice
     }
 }
+
+// A new frame only changes the expiry timer. The UI needs updates for visible changes only.
+internal fun HomeVoiceStatus.json(): JSONObject = JSONObject()
+    .put("enabled", enabled).put("label", label).put("tone", tone)

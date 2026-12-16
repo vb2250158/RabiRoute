@@ -7,6 +7,7 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
 import android.widget.*
@@ -25,7 +26,56 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.Callable
+import java.util.concurrent.CancellationException
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
+import java.util.concurrent.FutureTask
+
+/** Only the local audio query may be interrupted. Other work on the same executor runs to completion. */
+internal class RecordingHistoryRead {
+    @Volatile private var obsolete = false
+    @Volatile private var active: FutureTask<*>? = null
+
+    fun cancel() {
+        obsolete = true
+        active?.cancel(true)
+    }
+
+    fun checkActive() {
+        if (obsolete) throw CancellationException()
+    }
+
+    fun <T> audio(query: () -> T): T {
+        val task = FutureTask(Callable { query() })
+        active = task
+        try {
+            checkActive()
+            task.run()
+            return task.get()
+        } catch (error: ExecutionException) {
+            throw error.cause ?: error
+        } finally {
+            active = null
+        }
+    }
+}
+
+/** Close and enqueue share a lock so a worker cannot repopulate the cleared UI queue. */
+internal class RecordingHistoryResults(private val enqueue: (Runnable) -> Unit) {
+    @Volatile var closed = false
+        private set
+
+    @Synchronized fun post(deliver: () -> Unit) {
+        if (!closed) enqueue(Runnable { if (!closed) deliver() })
+    }
+
+    @Synchronized fun close() { closed = true }
+}
+
+/** List order follows capture time. Playback follows file order, including out-of-order imports. */
+internal fun recordingEntryPlaybackStart(spans: List<ReviewTimeline.Span>, listTime: Long): Long =
+    ReviewTimeline.timeFor(spans, 0L) ?: listTime
 
 /** A read model of saved media. Scrubbing never starts or changes capture. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -41,16 +91,22 @@ class RecordingReviewPanel(private val context: Context, private val share: (Rec
     private data class Item(val entry: RecordingStore.Entry, val captureId: String, val spans: List<ReviewTimeline.Span>, val audio: Boolean, val parentCaptureId: String = "", val associatedIds: Set<String> = setOf(captureId), val eventTranscript: org.json.JSONObject? = null, val asrState: String = "", val archiveRow: RecordingArchiveRepository.Row? = null, val location: SavedLocation? = null, val policy: String = "")
     val view: LinearLayout = RecordingHistoryLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val main = Handler(Looper.getMainLooper())
+    private val results = RecordingHistoryResults { main.post(it) }
     private val worker = Executors.newSingleThreadExecutor()
+    private var localRead: RecordingHistoryRead? = null
     // The main pane is live-only. Historical media belongs to a dialog, never to this layout.
     private val preview = FrameLayout(context)
     private var liveCaption: TextView? = null
     private var liveLocationKey = ""
+    private var locationPending = false
     private var collapseAnimation: android.animation.ValueAnimator? = null
     private val filterButton = RabiMobileUi.compactAction(context,"筛选") {}
     private val pageLoading = ProgressBar(context).apply { visibility = View.GONE }
     private val skeleton = RecordingLoadingView(context).apply { visibility = View.GONE; contentDescription = "正在加载记录" }
-    private val emptyLabel = label("正在读取记录…",15f).apply { gravity = Gravity.CENTER }
+    private val emptyLabel = label("正在读取本机记录…",15f).apply {
+        gravity = Gravity.CENTER
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+    }
     private val emptyAction = RabiMobileUi.compactAction(context,"清除筛选") {}
     private val configureArchive = RabiMobileUi.compactAction(context,"前往配置") {
         val activity = context as? android.app.Activity ?: (context as? android.content.ContextWrapper)?.baseContext as? android.app.Activity
@@ -174,6 +230,10 @@ class RecordingReviewPanel(private val context: Context, private val share: (Rec
     private var typeFilter = 0
     private var listDriving = false
     private var programmaticScroll = false
+    private val afterRowsBound = Runnable {
+        programmaticScroll = false
+        if (!closed) selected?.let { highlight(it.entry.id) }
+    }
     private val rowAdapter = object : BaseAdapter() {
         override fun getCount() = displayedItems.size
         override fun getItem(position: Int) = displayedItems[position]
@@ -186,12 +246,11 @@ class RecordingReviewPanel(private val context: Context, private val share: (Rec
     private var lastDataSignal = ""
     private var day = midnight(System.currentTimeMillis())
     private var cursor = System.currentTimeMillis()
-    private var reloadPending = false
     private val mediaWorker = java.util.concurrent.ThreadPoolExecutor(1,1,0L,java.util.concurrent.TimeUnit.MILLISECONDS,
         java.util.concurrent.ArrayBlockingQueue<Runnable>(1),java.util.concurrent.ThreadPoolExecutor.DiscardOldestPolicy())
     private var live = true
     private var dragging = false
-    private var closed = false
+    private val closed get() = results.closed
     private var loading = false
     private var loadAfterRecovery = false
     private var reachedOlder = false
@@ -248,8 +307,8 @@ class RecordingReviewPanel(private val context: Context, private val share: (Rec
         val listFrame = FrameLayout(context)
         val empty = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(dp(20),dp(20),dp(20),dp(20))
-            addView(skeleton,LinearLayout.LayoutParams(-1,dp(240)))
             addView(emptyLabel,LinearLayout.LayoutParams(-1,-2))
+            addView(skeleton,LinearLayout.LayoutParams(-1,dp(180)))
             addView(configureArchive,LinearLayout.LayoutParams(-2,dp(48)))
             addView(emptyAction,LinearLayout.LayoutParams(-2,dp(48)))
             addView(localHistoryAction,LinearLayout.LayoutParams(-2,dp(48)))
@@ -387,13 +446,19 @@ class RecordingReviewPanel(private val context: Context, private val share: (Rec
         body.addView(actions); popup.showAsDropDown(anchor,0,0,Gravity.END)
     }
     private fun applyFilters() {
+        if (closed) return
+        localRead?.cancel()
+        localRead = null
+        loadAfterRecovery = false
+        listStatus.text = ""
+        pageLoading.visibility = View.GONE
         recordDialog?.dismiss(); selected = null; selection++; releasePlayback()
         revision++; items = emptyList(); archivePending = emptyList(); archiveCursor = null; archiveQuery = null; archiveAccess = null
         archiveStatus = null
         reachedOlder = false; reachedNewer = false; queryFailed = false
         filterButton.text = (if(archiveView) "电脑归档" else "筛选") + when(typeFilter) { 1 -> " · 录音"; 2 -> " · 录像"; 3 -> " · 位置"; else -> "" } + when(sourceFilter) { 1 -> " · 手机"; 2 -> " · 眼镜"; else -> "" }
         updateRange(); renderRows()
-        if(loading) reloadPending = true else load()
+        if (!loading) load()
     }
     private fun dp(value: Int) = (context.resources.displayMetrics.density * value).toInt()
     private fun label(text: String, size: Float = 14f) = TextView(context).apply {
@@ -412,6 +477,7 @@ class RecordingReviewPanel(private val context: Context, private val share: (Rec
     }
     private fun showEmpty(message: String) {
         liveWaveform = null
+        liveCaption = null
         preview.removeAllViews()
         preview.addView(label(message, 18f).apply { gravity = Gravity.CENTER; setTextColor(RabiMobileUi.muted); setBackgroundColor(RabiMobileUi.surface) },FrameLayout.LayoutParams(-1,-1))
     }
@@ -420,8 +486,12 @@ class RecordingReviewPanel(private val context: Context, private val share: (Rec
         listDriving = false; dragging = false; live = true; cursor = System.currentTimeMillis(); selected = null; selection++
         collapseAnimation?.removeAllListeners(); collapseAnimation?.cancel(); collapseAnimation = null
         previewStage.layoutParams = previewStage.layoutParams.apply { height = dp(124) }
-        day = midnight(cursor)
-        recordDialog?.dismiss(); releasePlayback(); releaseLivePreview(); reviewColumn.visibility = View.VISIBLE; playbackState = RecordingPlaybackPanel.State(); updateRange(); scroll.setSelection(0); load(); refreshLive()
+        val today = midnight(cursor)
+        recordDialog?.dismiss(); releasePlayback(); releaseLivePreview()
+        reviewColumn.visibility = View.VISIBLE; playbackState = RecordingPlaybackPanel.State()
+        scroll.setSelection(0)
+        if (today != day) { day = today; applyFilters() } else load()
+        refreshLive()
     }
     /** Called only while visible, from the owner's runtime events; history playback is not reset. */
     fun refreshLive() {
@@ -432,13 +502,10 @@ class RecordingReviewPanel(private val context: Context, private val share: (Rec
         if(live) {
             cursor = System.currentTimeMillis()
             val today = midnight(cursor)
-            if(today != day) { day = today; load() }
-            updateRange()
+            if (today != day) { day = today; applyFilters() }
         }
-        val last = runtime.getLong("captureLastReceivedAt",0)
-        val recent = AllDayRecordingSettings.load(context).running && System.currentTimeMillis() - last < 5000
         val video = RabiConversationService.currentVideo()
-        val url = if(video?.receiving == true) video.previewUrl else ""
+        val url = if(recording.mode == "video" && recording.running && video?.receiving == true) video.previewUrl else ""
         if(recording.mode == "health") {
             val lastHealth = runtime.getLong("healthLastReceivedAt",0)
             val message = if(lastHealth > 0) "最近健康数据 · ${clock(lastHealth)}" else "尚未收到健康数据"
@@ -456,15 +523,20 @@ class RecordingReviewPanel(private val context: Context, private val share: (Rec
             refreshChangedData(); return
         }
         if(recording.mode == "location") {
-            val key = "${runtime.getLong("locationLastReceivedAt",0)}:${LocationRepository.revision()}"
-            if(key != liveLocationKey) {
+            fun currentLocationKey() = "${runtime.getLong("locationLastReceivedAt",0)}:${LocationRepository.revision()}"
+            val key = currentLocationKey()
+            if (!locationPending && key != liveLocationKey) {
+                locationPending = true
                 releaseLivePreview()
                 liveLocationKey = key
                 showEmpty(runtime.getString("locationStatus","等待定位").orEmpty())
                 worker.execute {
+                    if (closed) return@execute
                     val sample = runCatching { LocationRepository(context).use { it.recent(0,Long.MAX_VALUE,1).firstOrNull() } }
-                    main.post {
-                        if(!closed && live && reviewColumn.visibility == View.VISIBLE && liveLocationKey == key && AllDayRecordingSettings.load(context).mode == "location") {
+                    results.post {
+                        locationPending = false
+                        if (live && reviewColumn.visibility == View.VISIBLE && liveLocationKey == key &&
+                            key == currentLocationKey() && AllDayRecordingSettings.load(context).mode == "location") {
                             sample.onSuccess { point -> showEmpty(point?.let { "最近位置 · ${clock(it.point.time)}\n${it.address.ifBlank { "地点名称未查询" }}\n精度约 ${it.point.accuracy.toInt()} 米" } ?: "等待第一个位置") }
                                 .onFailure { showEmpty("位置读取失败，请查看位置设置") }
                         }
@@ -475,22 +547,26 @@ class RecordingReviewPanel(private val context: Context, private val share: (Rec
         }
         if(url.isBlank()) {
             if(livePlayer != null) releaseLivePreview()
-            if(recent) {
+            val last = runtime.getLong("captureLastReceivedAt", 0)
+            val signal = RecordingSignal.read(recording.running && RabiConversationService.recordingOwnerAvailable(),
+                recording.mode, recording.windowStartedAt, last, System.currentTimeMillis(),
+                runtime.getString("actualAudioSource", ""), runtime.getBoolean("captureHasSignal", false))
+            if (signal.receiving) {
                 if(liveWaveform == null) {
                     idleMessage = ""; preview.removeAllViews()
                     liveWaveform = AudioWaveformView(context,true,compact = true).also { preview.addView(it,FrameLayout.LayoutParams(-1,-1)) }
                     liveCaption = label("",12f).apply { setTextColor(RabiMobileUi.secondary) }.also { preview.addView(it,FrameLayout.LayoutParams(-2,dp(30),Gravity.TOP or Gravity.START)) }
                 }
-                liveWaveform?.state = if(runtime.getBoolean("captureHasSignal",false)) "正在收音" else "收到静音"
-                liveCaption?.text = "${liveWaveform?.state} · ${if(runtime.getString("actualAudioSource","") == "glasses") "眼镜" else "手机"}"
+                liveWaveform?.state = signal.audioState
+                if (liveCaption?.text != signal.audioCaption) liveCaption?.text = signal.audioCaption
             } else {
-                val settings = AllDayRecordingSettings.load(context)
                 val status = runtime.getString("allDayStatus", "").orEmpty()
                 val message = when {
                     status.contains("storage_low") -> "手机空间不足 · 采集已暂停"
                     status.contains("失败") || status.contains("未能启动") -> "采集异常 · 请查看状态"
-                    RabiConversationService.recoveringRecording() || settings.running -> "正在启动采集"
-                    settings.autoResume -> "等待恢复采集"
+                    RabiConversationService.recoveringRecording() -> "正在恢复采集"
+                    recording.running -> "等待采集数据"
+                    recording.autoResume -> "等待恢复采集"
                     else -> "采集已暂停"
                 }
                 if(liveWaveform != null || idleMessage != message) showLiveAudioIdle(message)
@@ -507,22 +583,40 @@ class RecordingReviewPanel(private val context: Context, private val share: (Rec
         refreshChangedData()
     }
     private fun refreshChangedData() {
-        if(loadAfterRecovery && !RabiConversationService.recoveringRecording()) {
-            loadAfterRecovery = false; load(); return
+        val now = SystemClock.elapsedRealtime()
+        if (loading) {
+            if (localRead != null && items.isEmpty() && now - lastLoad >= 2_000L) {
+                val message = "正在整理本机记录，返回可取消加载"
+                if (emptyLabel.text != message) emptyLabel.text = message
+            }
+            return
         }
+        if (loadAfterRecovery) {
+            if (!RabiConversationService.recoveringRecording()) load()
+            return
+        }
+        if (queryFailed) return
         val signal = dataSignal()
-        if(signal != lastDataSignal) reachedNewer = false
-        if(!listDriving && signal != lastDataSignal && System.currentTimeMillis() - lastLoad >= 1000) { lastDataSignal = signal; load() }
+        if (signal != lastDataSignal) reachedNewer = false
+        if (!listDriving && signal != lastDataSignal && now - lastLoad >= 1000L) load()
     }
     private fun dataSignal() = if(archiveView) context.getSharedPreferences("recording_archive_session",Context.MODE_PRIVATE).getLong("catalogUpdatedAt",0).toString()
         else "${RabiAudioRecordRepository.revision(context)}:${RecordingStore.revision()}:${LocationRepository.revision()}"
     private fun matchesFilter(item: Item) = (sourceFilter == 0 || (sourceFilter == 2) == (item.entry.source == "glasses")) &&
         when(typeFilter) { 1 -> item.audio; 2 -> item.entry.kind == "video"; 3 -> item.location != null; else -> true }
     private fun load(older: Boolean? = null) {
+        if (closed || loading) return
         // Recover the capture writer before competing with it for tens of thousands of historical files.
-        if(!archiveView && RabiConversationService.recoveringRecording()) { loadAfterRecovery = true; listStatus.text = "正在恢复记录…"; return }
+        if (!archiveView && RabiConversationService.recoveringRecording()) {
+            loadAfterRecovery = true
+            emptyAction.visibility = View.GONE
+            if (items.isEmpty()) emptyLabel.text = "正在恢复本机记录…" else listStatus.text = "正在恢复记录…"
+            return
+        }
+        loadAfterRecovery = false
         if(archiveView) {
             if(!RecordingArchiveReviewAccess.useRemoteHistory(archiveView,RecordingArchiveSession.load(context) != null)) {
+                skeleton.visibility = View.GONE
                 listStatus.text = "尚未配置电脑归档 · 全部本机记录仍可切换查看"
                 configureArchive.visibility = View.VISIBLE
                 archiveNext.visibility = View.GONE; emptyLabel.text = listStatus.text; emptyAction.text = "查看本机记录"; emptyAction.visibility = View.VISIBLE; return
@@ -536,8 +630,7 @@ class RecordingReviewPanel(private val context: Context, private val share: (Rec
         }
         archiveAccess = null; archiveNext.visibility = View.GONE
 
-        if(closed || (older == true && reachedOlder) || (older == false && reachedNewer)) return
-        if(older != null && loading) return
+        if ((older == true && reachedOlder) || (older == false && reachedNewer)) return
         val boundary = if(older == null) null else if(older) displayedItems.lastOrNull() else displayedItems.firstOrNull()
         val bounds = RecordingDay.at(day)
         val requestedDay = day
@@ -546,45 +639,68 @@ class RecordingReviewPanel(private val context: Context, private val share: (Rec
         val requestedFilter = sourceFilter
         val requestedType = typeFilter
         if(older == null) { reachedOlder = false; reachedNewer = false }
-        if(loading) { reloadPending = true; return }
         val requestedRange = bounds.start..(bounds.until-1)
-        failedOlder = older; queryFailed = false; emptyLabel.text = "正在读取记录…"; emptyAction.visibility = View.GONE; pageLoading.visibility = View.VISIBLE
-        skeleton.visibility = if(items.isEmpty()) View.VISIBLE else View.GONE
-        loading = true; lastLoad = System.currentTimeMillis(); val version = ++revision
+        failedOlder = older
+        queryFailed = false
+        listStatus.text = ""
+        emptyLabel.text = "正在读取本机记录…"
+        emptyAction.visibility = View.GONE
+        pageLoading.visibility = if (older != null && items.isNotEmpty()) View.VISIBLE else View.GONE
+        skeleton.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
+        loading = true
+        lastDataSignal = dataSignal()
+        lastLoad = SystemClock.elapsedRealtime()
+        val version = ++revision
+        val read = RecordingHistoryRead()
+        localRead = read
         worker.execute {
             val result = runCatching {
+                read.checkActive()
                 val store = RecordingStore(context)
                 val video = (if(requestedType == 1 || requestedType == 3) emptyList() else store.page(boundaryTime,boundaryId,older != false,requestedFilter,true,bounds.start,bounds.until)).filter { it.kind == "video" && it.state != "recording" && it.files.isNotEmpty() }.flatMap { entry ->
                     if(entry.state == "legacy") entry.files.map { file -> entry.copy(id=file.name,files=listOf(file),started=file.lastModified(),state="legacy-part") } else listOf(entry)
                 }.map { entry ->
+                    read.checkActive()
                     val duration = entry.files.sumOf { file ->
+                        read.checkActive()
                         val key = "${file.absolutePath}:${file.lastModified()}:${file.length()}"
                         durations[key] ?: runCatching { RecordingResourceCache.duration(context,file) }.getOrDefault(0L).also { if(it > 0) durations[key] = it }
                     }
                     Item(entry, runCatching { store.captureId(entry.id) }.getOrDefault(entry.id), listOf(ReviewTimeline.Span(entry.started,duration)),false)
                 }
-                val audio = if(requestedType == 2 || requestedType == 3) org.json.JSONArray() else RabiAudioRecordRepository.page(context,boundaryTime,boundaryId,older != false,requestedFilter,bounds.start,bounds.until)
+                val audio = if (requestedType == 2 || requestedType == 3) org.json.JSONArray() else read.audio {
+                    RabiAudioRecordRepository.page(context,boundaryTime,boundaryId,older != false,requestedFilter,bounds.start,bounds.until)
+                }
+                read.checkActive()
                 val sound = (0 until audio.length()).map { index ->
+                    read.checkActive()
                     val row = audio.getJSONObject(index); val id = row.getString("captureId")
                     val spans = row.getJSONArray("playbackSpans")
                     Item(RecordingStore.Entry(row.getString("id"),"audio",row.optString("source"),row.optLong("startedAt"),row.optLong("endedAt"),"saved_segments",context.cacheDir,emptyList(),"录音事件"),
                         id,(0 until spans.length()).map { spans.getJSONObject(it).let { value -> ReviewTimeline.Span(value.getLong("startedAt"),value.getLong("durationMs"),value.getLong("offsetMs")) } },true,row.optString("parentCaptureId"),eventTranscript=row.optJSONObject("transcript"),asrState=row.optString("asrState"),policy=row.optString("processingPolicy"))
                 }
                 val combined = video.map { item -> item.copy(associatedIds = setOf(item.captureId) + sound.filter { it.parentCaptureId == item.captureId }.map { it.captureId }) }
+                read.checkActive()
                 val savedMarkers = store.listMarkers()
+                read.checkActive()
                 val locations = if(requestedFilter == 2 || requestedType in 1..2) emptyList() else
                     LocationRecordingReader(context).read(requestedRange.first,requestedRange.last+1,boundaryTime,boundaryId,older).map {
                         Item(it.entry,it.entry.id,listOf(ReviewTimeline.Span(it.entry.started,1)),false,location=it.sample)
                     }
+                read.checkActive()
                 Pair(savedMarkers, (combined + sound + locations).sortedWith(compareByDescending<Item> { it.entry.started }.thenByDescending { it.entry.id }))
             }
-            main.post {
+            results.post {
+                localRead = null
+                lastLoad = SystemClock.elapsedRealtime()
                 loading = false; pageLoading.visibility = View.GONE
-                if(closed) return@post
-                if(version != revision) { if(reloadPending) { reloadPending = false; load() }; return@post }
+                if(version != revision) { load(); return@post }
                 result.onSuccess { (savedMarkers, records) ->
+                    if (requestedDay != day || requestedFilter != sourceFilter || requestedType != typeFilter) {
+                        load()
+                        return@onSuccess
+                    }
                     markers = savedMarkers
-                    if(requestedDay != day || requestedFilter != sourceFilter || requestedType != typeFilter) return@onSuccess
                     val matchingRecords = records.filter { bounds.contains(it.entry.started) }
                     if(older == null) {
                         val fresh = matchingRecords.take(100)
@@ -601,11 +717,18 @@ class RecordingReviewPanel(private val context: Context, private val share: (Rec
                         if(older) { reachedOlder = ordered.size <= 100; if(merged.size > 1000) reachedNewer = false }
                         else { reachedNewer = ordered.size <= 100; if(merged.size > 1000) reachedOlder = false }
                     }
-                    listStatus.text = if(items.isEmpty()) "此时间范围暂无已保存记录" else "" + if(older == true && reachedOlder) " · 已到最早记录" else if(older == false && reachedNewer) " · 已到最新记录" else ""
+                    listStatus.text = when {
+                        items.isEmpty() -> ""
+                        older == true && reachedOlder -> "已到最早记录"
+                        older == false && reachedNewer -> "已到最新记录"
+                        else -> ""
+                    }
                     renderRows()
-
-                }.onFailure { queryFailed = true; listStatus.text = "记录读取失败 · 点击重试"; renderRows() }
-                if(reloadPending) { reloadPending = false; main.postDelayed({ if(!closed) load() },1000) }
+                }.onFailure {
+                    queryFailed = true
+                    listStatus.text = if (items.isEmpty()) "" else "记录更新失败，已保留原列表 · 点击重试"
+                    renderRows()
+                }
             }
         }
     }
@@ -613,6 +736,8 @@ class RecordingReviewPanel(private val context: Context, private val share: (Rec
         if(closed || loading || next && archiveCursor == null) return
         loading = true; failedArchiveNext = next; queryFailed = false; pageLoading.visibility = View.VISIBLE; emptyAction.visibility = View.GONE; emptyLabel.text = "正在读取电脑归档…"
         skeleton.visibility = if(items.isEmpty()) View.VISIBLE else View.GONE
+        lastDataSignal = dataSignal()
+        lastLoad = SystemClock.elapsedRealtime()
         val version = ++revision
         val requestedSource = sourceFilter
         val requestedType = typeFilter
@@ -622,14 +747,15 @@ class RecordingReviewPanel(private val context: Context, private val share: (Rec
             when(requestedSource) { 1 -> "phone"; 2 -> "glasses"; else -> null })
         if(!next) archiveQuery = query
         worker.execute {
+            if (closed) return@execute
             val result = runCatching {
                 val access = requireNotNull(RecordingArchiveReviewAccess.load(context))
                 access to access.repository.page(query,pageCursor)
             }
-            main.post {
+            results.post {
+                lastLoad = SystemClock.elapsedRealtime()
                 loading = false; pageLoading.visibility = View.GONE
-                if(closed) return@post
-                if(version != revision) { if(reloadPending) { reloadPending = false; load() }; return@post }
+                if(version != revision) { load(); return@post }
                 result.onSuccess { (access,page) ->
                     if(requestedSource != sourceFilter || requestedType != typeFilter) { load(); return@onSuccess }
                     archiveAccess = access
@@ -654,7 +780,6 @@ class RecordingReviewPanel(private val context: Context, private val share: (Rec
                     archiveNext.isEnabled = page.status == RecordingArchiveRepository.Status.OFFLINE_CACHED || archiveCursor != null
                     renderRows()
                 }.onFailure { queryFailed = true; listStatus.text = "电脑历史读取失败 · 点击重试"; renderRows() }
-                if(reloadPending) { reloadPending = false; load() }
             }
         }
     }
@@ -662,12 +787,13 @@ class RecordingReviewPanel(private val context: Context, private val share: (Rec
         configureArchive.visibility = if(archiveView && RecordingArchiveSession.load(context) == null && !loading) View.VISIBLE else View.GONE
         localHistoryAction.visibility = if(archiveView && archiveStatus == RecordingArchiveRepository.Status.UNKNOWN_OFFLINE && !loading) View.VISIBLE else View.GONE
         skeleton.visibility = if(loading && items.isEmpty()) View.VISIBLE else View.GONE
+        listStatus.minimumHeight = if (queryFailed && items.isNotEmpty()) dp(44) else 0
         val anchor = displayedItems.getOrNull(scroll.firstVisiblePosition)?.entry?.id
         val offset = scroll.getChildAt(0)?.top ?: 0
         displayedItems = items.filter(::matchesFilter)
         emptyLabel.text = when {
-            queryFailed -> "记录读取失败"
-            loading -> "正在读取记录…"
+            queryFailed -> if (archiveView) "电脑历史读取失败" else "本机记录读取失败"
+            loading -> if (archiveView) "正在读取电脑归档…" else "正在读取本机记录…"
             archiveView && listStatus.text.isNotBlank() -> listStatus.text
             typeFilter != 0 || sourceFilter != 0 -> "没有符合条件的记录"
             else -> "这一天暂无已保存记录"
@@ -681,17 +807,19 @@ class RecordingReviewPanel(private val context: Context, private val share: (Rec
         val restored = RecordingListPosition.restore(displayedItems.map { it.entry.id },anchor,selected?.entry?.id,listDriving)
         val index = if(restored >= 0) restored else if(!listDriving) displayedItems.indexOfFirst { ReviewTimeline.mediaAt(it.spans,cursor) != null } else -1
         if(index >= 0) scroll.setSelectionFromTop(index, if(listDriving) offset else 0)
-        scroll.post { programmaticScroll = false; selected?.let { highlight(it.entry.id) } }
+        scroll.removeCallbacks(afterRowsBound)
+        scroll.post(afterRowsBound)
     }
     private fun bindCard(item: Item, recycled: View?): View {
             val entry = item.entry
+            val playbackStart = recordingEntryPlaybackStart(item.spans, entry.started)
             val card = (recycled as? LinearLayout ?: LinearLayout(context)).apply {
                 (tag as? String)?.let { cards.remove(it) }; tag = entry.id; removeAllViews()
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_VERTICAL; minimumHeight = dp(64); setPadding(dp(12),dp(10),dp(10),dp(10))
                 background = GradientDrawable().apply { setColor(RabiMobileUi.surface); cornerRadius = dp(16).toFloat() }
                 layoutParams = AbsListView.LayoutParams(-1,-2)
                 foreground = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(RabiMobileUi.accentBorder),null,RabiMobileUi.panel(context,Color.WHITE,Color.WHITE,16))
-                isClickable = true; setOnClickListener { listDriving = true; dragging = false; open(item,entry.started); renderRows() }
+                isClickable = true; setOnClickListener { listDriving = true; dragging = false; open(item,playbackStart); renderRows() }
             }
             cards[entry.id] = card
             val heading = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
@@ -711,7 +839,7 @@ class RecordingReviewPanel(private val context: Context, private val share: (Rec
             val cachedMetadataOnly = item.archiveRow?.archived == true && archiveStatus == RecordingArchiveRepository.Status.OFFLINE_CACHED
             heading.addView(RabiMobileUi.iconAction(context,if(item.location != null || cachedMetadataOnly) com.rabi.link.R.drawable.ic_ui_chevron else if(playing) com.rabi.link.R.drawable.ic_ui_pause else com.rabi.link.R.drawable.ic_ui_play,if(playing) "暂停 ${clock(entry.started)} 的记录" else "回看 ${clock(entry.started)} 的记录") {
                 listDriving = true; dragging = false
-                if(playing) player?.setPlaying(false) else open(item,entry.started,item.location == null && !cachedMetadataOnly)
+                if(playing) player?.setPlaying(false) else open(item,playbackStart,item.location == null && !cachedMetadataOnly)
                 renderRows()
             }.apply {
                 imageTintList = android.content.res.ColorStateList.valueOf(RabiMobileUi.secondary)
@@ -761,7 +889,7 @@ class RecordingReviewPanel(private val context: Context, private val share: (Rec
         if(item.archiveRow?.archived == true) { openArchive(item,ticket,offset); return }
         mediaWorker.execute {
             val result = runCatching { if(item.audio) RabiConversationService.pinLocalEvents(listOf(item.entry.id)).use { item.entry.copy(files=listOf(RabiAudioRecordRepository.exportCaptureWave(context,item.entry.id))) } else item.entry.copy(files=item.entry.files.map { RecordingResourceCache.materialize(context,it) }) }
-            main.post {
+            results.post {
                 if(closed || ticket != selection || live) return@post
                 loadingSelection = false
                 result.onSuccess { entry ->
@@ -797,7 +925,7 @@ class RecordingReviewPanel(private val context: Context, private val share: (Rec
                 androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory(factory)
                     .createMediaSource(MediaItem.fromUri(factory.uri()))
             }
-            main.post {
+            results.post {
                 if(closed || ticket != selection || live) return@post
                 loadingSelection = false
                 result.onSuccess { source ->
@@ -818,5 +946,28 @@ class RecordingReviewPanel(private val context: Context, private val share: (Rec
         }
     }
     private fun highlight(id: String?) { cards.forEach { (key, card) -> card.background = com.rabi.link.RabiMobileUi.panel(context,if(key == id) RabiMobileUi.accentSurface else RabiMobileUi.surface,if(key == id) RabiMobileUi.accentBorder else Color.TRANSPARENT,if(key == id) 12 else 0) } }
-    fun close() { if(view.viewTreeObserver.isAlive) view.viewTreeObserver.removeOnGlobalLayoutListener(afterHistoryLayout); collapseAnimation?.removeAllListeners(); collapseAnimation?.cancel(); closed = true; revision++; selection++; recordDialog?.dismiss(); releasePlayback(); releaseLivePreview(); main.removeCallbacksAndMessages(null); worker.shutdown(); mediaWorker.shutdown() }
+    fun close() {
+        results.close()
+        localRead?.cancel()
+        localRead = null
+        main.removeCallbacksAndMessages(null)
+        if (view.viewTreeObserver.isAlive) view.viewTreeObserver.removeOnGlobalLayoutListener(afterHistoryLayout)
+        collapseAnimation?.removeAllListeners()
+        collapseAnimation?.cancel()
+        revision++; selection++
+        recordDialog?.dismiss()
+        releasePlayback()
+        releaseLivePreview()
+        scroll.removeCallbacks(afterRowsBound)
+        scroll.adapter = null
+        cards.clear()
+        items = emptyList()
+        displayedItems = emptyList()
+        markers = emptyList()
+        selected = null
+        archivePending = emptyList()
+        archiveAccess = null
+        worker.shutdown()
+        mediaWorker.shutdown()
+    }
 }

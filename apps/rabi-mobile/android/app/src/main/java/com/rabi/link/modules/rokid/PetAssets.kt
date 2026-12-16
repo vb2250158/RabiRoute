@@ -50,7 +50,8 @@ internal class PetDirectoryRequests : AutoCloseable {
     @Volatile private var latest:Request?=null
     private var pending:Request?=null
     private val pool=ThreadPoolExecutor(2,2,15,TimeUnit.SECONDS,ArrayBlockingQueue(1),
-        ThreadFactory { job -> Thread(job,"pet-directory").apply { priority=Thread.MIN_PRIORITY } })
+        // These two reads serve the open picker. Background asset downloads use a separate queue.
+        ThreadFactory { job -> Thread(job, "pet-directory").apply { priority = Thread.NORM_PRIORITY } })
         .apply { allowCoreThreadTimeOut(true) }
 
     @Synchronized fun submit(host:String,reload:Boolean,work:(()->Boolean)->Unit) {

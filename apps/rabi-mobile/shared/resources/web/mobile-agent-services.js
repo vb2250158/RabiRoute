@@ -170,7 +170,7 @@
     if (!sheet) return;
     const entry = tasks.get(sheetTask);
     if (sheetTask && !entry) return closeSheet();
-    const next = JSON.stringify([entry?.row,state.devices.map(pc=>[pc.key,pc.name,pc.online,pc.offline,pc.agents,pc.issue])]);
+    const next = JSON.stringify([entry?.row,state.devices.map(pc=>[pc.key,pc.name,pc.online,pc.offline,pc.agents,pc.issue,pc.sync])]);
     if (refresh === true && next === sheetSignature) return;
     sheetSignature = next;
     const prior = ui.options.querySelectorAll?.('.groups .scroll');
@@ -202,7 +202,9 @@
       if (!stats && matches(query,'全部设备')) entries.push(item(logo('','devices'),'全部设备','',()=>choose(''),!current));
       for (const pc of stats ? computers() : state.devices) {
         if (!matches(query,pc.name,pc.phone ? '手机 本机 Agent' : '电脑')) continue;
-        const note = pc.phone ? '本机 Agent' : pc.online ? '在线' : pc.offline ? '离线' : '等待连接';
+        const note = pc.phone ? '本机 Agent' : pc.offline ? '离线' : pc.issue ? '同步失败' :
+          pc.sync === 'syncing' ? '正在同步' : pc.sync === 'partial' ? '部分已更新' :
+          pc.sync === 'stale' || pc.sync === 'unavailable' ? '在线 · 状态待更新' : pc.online ? '在线' : '等待连接';
         entries.push(item(logo(pc.phone ? 'phone' : '','monitor'),pc.name,note,()=>choose(pc.key),pc.key===current));
       }
       if (!entries.length) entries.push(blank('search','没有匹配的设备','换个名称试试'));
@@ -210,13 +212,18 @@
       return entries;
     },'搜索设备',stats ? ui.usageDevice : ui.devices);
   }
+  function times(row) {
+    const changed = when(row.updated), observed = when(row.observedAt);
+    return [changed && '会话更新 '+changed, observed && '上次同步 '+observed].filter(Boolean).join(' · ');
+  }
   function openRow(row,pc) {
     if (row.live) send('open',{key:row.key});
     else popup(pc.name,()=>{
       const current = tasks.get(row.key);
-      const note = current.row.live ? '连接已恢复。' : current.pc.offline ? '电脑上线后即可继续。' : '更新列表后即可核对会话来源。';
+      const note = current.row.live ? '连接已恢复' : current.pc.offline ? '电脑已离线' :
+        current.pc.issue ? '同步失败' : current.pc.sync === 'syncing' ? '正在同步会话' : 'Agent 状态待更新';
       return [
-        label(current.row.title,note),
+        label(current.row.title,[note,times(current.row)].filter(Boolean).join(' · ')),
         current.row.live ? link('history','打开原会话',()=>{closeSheet();openRow(current.row,current.pc)}) :
           link('refresh','更新列表',()=>{closeSheet();send('refresh')}),
       ];
@@ -232,7 +239,7 @@
     tab.append(count);
     counts.set(tab.value,count);
   }
-  function task(row,pc) {
+  function task(row,pc,grouped) {
     let entry = tasks.get(row.key);
     if (!entry) {
       const title = span('title'), time = span('time'), tag = span('tag');
@@ -248,9 +255,10 @@
         popup('会话详情',()=>{
           const {row,pc} = entry;
           return [
-            label(row.title,[row.project,row.preview].filter(Boolean).join(' · ') || pc.name+' · '+row.agent),
+            label(row.title,[row.project,row.preview,times(row)].filter(Boolean).join(' · ')),
             ...(row.live ? [item(logo('','pin'),row.pinned?'取消置顶':'置顶会话','',()=>{closeSheet();send('pin',{key:row.key})})] : []),
-            item(logo('','history'),'打开原会话',pc.name+' · '+row.agent,()=>{closeSheet();openRow(row,pc)}),
+            row.live ? item(logo('','history'),'打开原会话',pc.name+' · '+row.agent,()=>{closeSheet();openRow(entry.row,entry.pc)}) :
+              link('refresh','更新列表',()=>{closeSheet();send('refresh')}),
           ];
         },null,node,row.key);
       });
@@ -260,12 +268,15 @@
     entry.row = row;
     entry.pc = pc;
     const {title,time,tag,deviceName,agentName,pin,node} = entry;
-    const kind = row.live ? row.state : pc.offline ? 'offline' : 'cached';
+    const kind = row.live ? row.state : pc.offline ? 'offline' :
+      pc.sync === 'syncing' && !state.notice ? 'loading' : 'cached';
     write(title,row.title);
     write(time,when(row.updated));
     write(deviceName,pc.name);
     write(agentName,row.agent);
     const stateName = status[kind] || status.ready;
+    const repeated = grouped && (kind === 'cached' || kind === 'loading');
+    if (tag.hidden !== repeated) tag.hidden = repeated;
     if (tag.dataset.kind !== kind) {
       tag.dataset.kind = kind;
       const icon = statusIcons[kind];
@@ -283,7 +294,7 @@
       pin.style.display = row.pinned ? '' : 'none';
       entry.pinned = !!row.pinned;
     }
-    const desc = [row.title,pc.name,row.agent,stateName].join('，');
+    const desc = [row.title,pc.name,row.agent,stateName,times(row)].filter(Boolean).join('，');
     if (entry.desc !== desc) node.setAttribute('aria-label',entry.desc = desc);
     return node;
   }
@@ -294,6 +305,36 @@
     ui.feed.scrollTop = 0;
     renderFeed();
   }
+  // Provider readiness is independent of PC connectivity. Keep one quiet retry in the list.
+  function feedIssue(pcs,chosen) {
+    if (chosen?.phone) return '';
+    if (state.notice) return state.notice;
+    const remote = pcs.filter(pc=>!pc.phone);
+    const errors = remote.filter(pc=>pc.issue && !pc.offline);
+    if (errors.length > 1) return errors.length+' 台电脑同步失败';
+    if (errors.length) return errors[0].issue;
+    if (remote.length && remote.every(pc=>pc.offline)) return '电脑已离线';
+    const pending = remote.filter(pc=>pc.sync === 'partial' || pc.sync === 'stale' || pc.sync === 'unavailable');
+    if (!pending.length) return '';
+    if (pending.some(pc=>pc.sync === 'partial') || remote.some(pc=>pc.sync === 'ready')) return '部分 Agent 状态待更新';
+    if (pending.every(pc=>pc.sync === 'unavailable')) return '电脑在线，Agent 暂未响应';
+    return '电脑在线，Agent 状态待更新';
+  }
+  // A common source status stays above the list. Mixed sources keep a label on every row.
+  function historyNotice(list,alert,pcs) {
+    if (state.notice || list.length < 2) return '';
+    const {pc,row} = list[0];
+    if (pc.phone || pc.offline || list.some(item=>item.pc !== pc || item.row.live)) return '';
+    if (pcs.some(other=>other !== pc && other.issue && !other.offline)) return '';
+    const failed = !!pc.issue && pc.issue === alert;
+    if (!failed && !pc.refreshing) return '';
+    const stamp = list.every(item=>item.row.observedAt === row.observedAt) && when(row.observedAt);
+    const history = stamp ? '上次同步 ' + stamp : '显示上次记录';
+    return failed ? alert + ' · ' + history : history;
+  }
+  const retryText = span('');
+  const retry = link('refresh',retryText,()=>send('refresh'));
+  const issueText = span('');
   function renderFeed(refresh = false) {
     const chosen = selected(device);
     if (!chosen && !state.loading) device = '';
@@ -326,26 +367,32 @@
     }
     list.sort((a,b)=>Number(!!b.row.pinned)-Number(!!a.row.pinned)||b.row.updated-a.row.updated);
     const query = !!q || filter !== 'all' || !!device;
-    const failures = computers().filter(pc=>pc.issue && !pc.offline);
-    const failed = !list.length && !q && !chosen && failures[0];
-    const alert = chosen?.issue || (chosen?.offline ?
-      (chosen.rows.length ? '电脑离线，显示上次的记录。' : '电脑重新连接后，可以继续查看会话。') :
-      chosen?.phone ? '' : state.notice || (failed ? failed.name+' · '+failed.issue : ''));
+    const alert = feedIssue(pcs,chosen);
+    const syncing = pcs.some(pc=>pc.sync === 'syncing');
     // Keep the task under the reader's finger still when a newer task appears above it.
     const anchor = refresh && ui.feed.scrollTop > 0 && [...ui.rows.children].find(node =>
       node.dataset.key && node.offsetTop + node.offsetHeight > ui.feed.scrollTop);
     const top = anchor && anchor.offsetTop;
     const scroll = ui.feed.scrollTop;
-    const notices = [];
-    if (list.length && alert) notices.push(span('',alert),link('refresh','刷新',()=>send('refresh')));
-    ui.notice.replaceChildren(...notices);
+    const history = historyNotice(list,alert,pcs);
+    const refreshing = !!history && !!list[0].pc.refreshing;
+    ui.notice.dataset.history = String(!!history);
+    if (list.length && (alert || history)) {
+      write(issueText,history || alert);
+      retry.disabled = refreshing;
+      retry.setAttribute('aria-busy',String(refreshing));
+      write(retryText,refreshing ? '同步中' : '刷新');
+      if (!ui.notice.children.length) ui.notice.append(issueText,retry);
+    } else if (ui.notice.children.length) ui.notice.replaceChildren();
     const focus = document.activeElement?.dataset.key;
-    const contents = list.map(({row,pc})=>task(row,pc));
+    const contents = list.map(({row,pc})=>task(row,pc,!!history));
     if (!list.length) {
       if (state.loading && !query) contents.push(blank('history','正在读取会话','会话会按最近活动时间排列。'));
       else if (state.signIn) contents.push(blank('monitor','连接 RabiLink','先登录并连接你的设备。',link('monitor','打开设置',()=>send('settings'))));
-      else if (alert) contents.push(blank('cloud',chosen?.offline?'电脑已离线':'会话暂时不可用',alert,
+      else if (alert) contents.push(blank('cloud',alert === '电脑已离线'?'电脑已离线':'会话暂时不可用',
+        alert === '电脑已离线'?'电脑上线后，可以继续查看会话。':alert,
         link('refresh','重新读取',()=>send('refresh')),...(query?[link('close','清除筛选',clearFilters)]:[])));
+      else if (syncing && !q) contents.push(blank('history','正在同步会话','同步后会显示最新状态。',link('refresh','刷新',()=>send('refresh'))));
       else if (query) {
         const heading = !q && filter !== 'all' ? '暂无'+status[filter]+'的会话' : '没有匹配的会话';
         const hint = q ? '试试任务名、设备名或 Agent 名。' : '可以切换设备或查看全部会话。';
@@ -361,9 +408,6 @@
     }
     if (chosen?.phone) actions.push(...phoneTools());
     if (chosen?.online && !chosen.phone) actions.push(link('bot','查看 Agent',()=>send('agents',{device:chosen.key})));
-    if (!chosen && !state.loading && failures.length && !alert) {
-      actions.push(link('refresh',failures.length+' 台电脑待更新',()=>send('refresh')));
-    }
     reconcile(ui.rows,contents);
     ui.footer.replaceChildren(...actions);
     ui.feed.scrollTop = anchor?.isConnected ? scroll + anchor.offsetTop - top : scroll;

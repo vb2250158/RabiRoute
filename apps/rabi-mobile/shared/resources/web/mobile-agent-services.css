@@ -35,7 +35,7 @@ section { padding-inline:var(--gap); display:flex; flex-direction:column }
 button,input,textarea { font:inherit; color:inherit; border:0; margin:0; background:transparent; padding:0 }
 button,.link { display:inline-flex; align-items:center; justify-content:center; gap:7px; min-height:var(--hit); font-weight:500; cursor:pointer; user-select:none; touch-action:manipulation;
   transition:transform var(--motion-duration-press) var(--motion-ease-enter),
-    background-color var(--motion-duration-exit) var(--motion-ease-state), color var(--motion-duration-exit) var(--motion-ease-state),
+    background-color var(--motion-duration-exit) var(--motion-ease-state),
     opacity var(--motion-duration-press) var(--motion-ease-state) }
 button { border-radius:var(--layout-radius-control,10px); text-align:left; line-height:1.36; overflow-wrap:anywhere }
 button:disabled { opacity:.53; cursor:default }
@@ -130,8 +130,15 @@ nav button[aria-pressed=true] { color:var(--accent); font-weight:650 }
 .tools:empty { display:none }
 .tools .link { min-height:var(--hit); gap:6px; padding:4px 8px; max-width:100%; font-size:0.875rem }
 .hint,#notice,#usageNotice,#receipt { font-size:0.8125rem; line-height:1.6; color:var(--muted); overflow-wrap:anywhere }
-#notice:not(:empty),#usageNotice:not(:empty),#receipt:not(:empty) { padding:10px 0 4px }
-#notice button,.hint button { display:inline-flex; margin-left:6px }
+#usageNotice:not(:empty),#receipt:not(:empty) { padding:10px 0 4px }
+#notice:not(:empty) { display:flex; align-items:center; gap:12px; min-height:var(--hit); border-bottom:1px solid var(--border) }
+#notice[data-history=true] { position:sticky; top:0; z-index:2; background:var(--surface) }
+#feed:has(#notice[data-history=true]) { scroll-padding-top:var(--hit) }
+#notice > span { padding-block:6px }
+#notice button[aria-busy=true] { opacity:1; color:var(--muted) }
+#notice button { margin-left:auto; flex:none; font-size:inherit; gap:4px }
+#notice svg { width:16px; height:16px }
+.hint button { display:inline-flex; margin-left:6px }
 .blank { margin:clamp(20px,12vh,112px) auto 20px; text-align:center; max-width:300px; overflow-wrap:anywhere; text-wrap:balance }
 .blank .avatar { width:64px; height:64px; margin:0 auto; background:var(--soft) }
 .blank .avatar svg { width:30px; height:30px }
@@ -277,6 +284,7 @@ dialog .search { flex:none; margin-bottom:10px }
 @media (prefers-reduced-motion:no-preference) {
   dialog[open] { animation:agent-sheet-enter var(--motion-duration-enter) var(--motion-ease-enter) }
   dialog[open]::backdrop { animation:agent-backdrop-enter var(--motion-duration-exit) var(--motion-ease-state) }
+  #notice button[aria-busy=true] svg,
   #create[aria-busy=true] #createIcon::before { animation:agent-progress var(--motion-duration-ambient) linear infinite }
 }
 @media (prefers-reduced-motion:reduce) {

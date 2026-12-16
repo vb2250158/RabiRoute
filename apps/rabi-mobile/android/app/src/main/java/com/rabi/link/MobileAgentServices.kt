@@ -57,18 +57,42 @@ internal class MobileAgentServices(
         var reading = false
         var paging = false
         val online get() = worker?.online == true
-        var verified = false
+        private var receivedAt = 0L
+        var verified: Boolean
+            get() = System.currentTimeMillis() - receivedAt in 0L until MobileAgentPreview.ACTIVITY_MS
+            set(value) { receivedAt = if (value) System.currentTimeMillis() else 0L }
         val live get() = online && verified && issue.isEmpty()
+
         fun projection(pinned: Set<String>): JSONObject {
             val sources = directory?.endpoints.orEmpty()
-            val rows = if (directory?.ready == true || sources.any { it.rows.isNotEmpty() })
-                MobileAgentDirectory.viewRows(sources, live, pinned)
-                else preview?.rows ?: JSONArray()
+            val confirmed = live
+            val status = when {
+                worker?.online == false -> "offline"
+                issue.isNotEmpty() -> "failed"
+                !confirmed -> "syncing"
+                directory?.ready == true && sources.all { it.live } -> "ready"
+                sources.any { it.live } -> "partial"
+                sources.any { it.sourceState == "unavailable" } -> "unavailable"
+                sources.any { it.sourceState == "stale" || it.sourceState == "offline" } -> "stale"
+                else -> "syncing"
+            }
+            val rows = MobileAgentDirectory.viewRows(sources, confirmed, pinned)
+            // Only cache rows retained by capture() for a currently missing source are added here.
+            if (directory == null || sources.any { !it.live } || directory?.ready != true) {
+                val known = sources.flatMap { it.rows }.mapTo(hashSetOf()) { it.key }
+                preview?.rows?.let { cached ->
+                    for (i in 0 until cached.length()) {
+                        val row = cached.getJSONObject(i)
+                        if (row.getString("key") !in known) rows.put(row)
+                    }
+                }
+            }
             return JSONObject().put("key", key).put("name", name).put("online", online)
-                .put("offline", worker?.online == false).put("issue", issue)
+                .put("offline", worker?.online == false).put("issue", issue).put("sync", status)
+                .put("refreshing", reading && !paging && online && !confirmed)
                 .put("agents", JSONArray().also { agents ->
-                    if (live) sources.forEach { agents.put(it.option()) }
-                }).put("rows", rows).put("more", live && directory?.next != null)
+                    if (confirmed) sources.forEach { agents.put(it.option()) }
+                }).put("rows", rows).put("more", confirmed && directory?.next != null)
         }
     }
 
@@ -167,7 +191,13 @@ internal class MobileAgentServices(
                         cache()
                         notice = "设备授权已失效，请重新登录。"
                     } else {
-                        computers.values.forEach { it.worker = null; it.verified = false }
+                        var changed = false
+                        computers.values.forEach {
+                            it.worker = null
+                            it.verified = false
+                            if (it.preview?.markHistorical() == true) changed = true
+                        }
+                        if (changed) cache()
                         notice = "暂时连不上电脑，先显示上次的记录。"
                     }
                 }
@@ -181,6 +211,7 @@ internal class MobileAgentServices(
         notice = ""
         val next = linkedMapOf<String, Computer>()
         val ids = workers.groupingBy { it.id }.eachCount()
+        var changed = false
         for (pc in workers) {
             if (pc.id.isBlank() || pc.guid.isBlank() || ids[pc.id] != 1) continue
             val key = MobileAgentDirectory.key(pc.id, pc.guid)
@@ -190,13 +221,14 @@ internal class MobileAgentServices(
             if (!pc.online) {
                 node.issue = ""
                 node.verified = false
+                if (node.preview?.markHistorical() == true) changed = true
             }
             next[key] = node
         }
         val removed = !next.keys.containsAll(computers.keys)
         computers.clear()
         computers.putAll(next)
-        if (removed) {
+        if (removed || changed) {
             if (usage?.optString("device") !in computers.keys) usage = null
             cache()
         }
@@ -207,12 +239,13 @@ internal class MobileAgentServices(
         val pc = node.worker?.takeIf { it.online } ?: return
         if (node.reading) return
         val previous = node.directory
+        val titles = if (offset == null) node.preview?.titles().orEmpty() else emptyMap()
         node.reading = true
         node.paging = offset != null
         read({
             if (offset == null) {
                 val data = data(pc, MobileAgentDirectory.OVERVIEW)
-                MobileAgentDirectory.overview(node.key, data, previous)
+                MobileAgentDirectory.overview(node.key, data, previous, titles)
             } else {
                 val data = data(pc, MobileAgentDirectory.ranked(offset))
                 MobileAgentDirectory.append(requireNotNull(previous), data, offset)
@@ -225,10 +258,9 @@ internal class MobileAgentServices(
                 node.issue = ""
                 node.directory = directory
                 node.verified = true
-                if (directory.ready || directory.endpoints.any { it.rows.isNotEmpty() }) {
-                    node.preview = MobileAgentPreview.capture(node.key, node.name, directory, System.currentTimeMillis())
-                    cache()
-                }
+                node.preview = MobileAgentPreview.capture(node.key, node.name, directory, System.currentTimeMillis(), node.preview)
+                    .takeIf { it.rows.length() > 0 }
+                cache()
             }.onFailure { error ->
                 node.verified = false
                 if (error.denied()) {
@@ -237,11 +269,13 @@ internal class MobileAgentServices(
                     node.worker = null
                     if (usage?.optString("device") == node.key) usage = null
                     cache()
-                }
+                } else if (node.preview?.markHistorical() == true) cache()
                 node.issue = when {
                     error.denied() -> "当前连接没有读取会话的权限。"
                     error is RabiHttpException && error.statusCode == 404 -> "请更新电脑上的 Rabi，再读取会话。"
-                    else -> "暂时无法读取这台电脑的会话，请重试。"
+                    error is java.net.SocketTimeoutException ||
+                        (error is RabiHttpException && (error.statusCode == 408 || error.statusCode == 504)) -> "读取会话超时"
+                    else -> "暂时无法同步会话"
                 }
             }
             render()

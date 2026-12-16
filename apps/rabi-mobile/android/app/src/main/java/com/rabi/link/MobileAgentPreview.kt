@@ -7,19 +7,69 @@ import org.json.JSONObject
  * Only an account-scoped, short-lived projection survives a restart. No addressable thread,
  * workspace, phone transcript or prompt goes into this cache. Reconnect before opening a row.
  */
-internal data class MobileAgentPreview(val key: String, val name: String, val at: Long, val rows: JSONArray) {
-    fun encode() = JSONObject().put("key", key).put("name", name.take(200)).put("at", at).put("rows", rows)
+internal data class MobileAgentPreview(
+    val key: String, val name: String, val at: Long, val rows: JSONArray,
+    private val capturedAt: Long = at
+) {
+    fun encode() = JSONObject().put("key", key).put("name", name.take(200)).put("at", at)
+        .put("capturedAt", capturedAt).put("rows", rows)
+
+    private fun indexedRows() = (0 until rows.length()).associate { index ->
+        val row = rows.getJSONObject(index)
+        row.getString("key") to row
+    }
+
+    fun titles() = indexedRows().mapValues { it.value.getString("title") }
+
+    /** Lose pending/running eligibility immediately, without extending the history lifetime. */
+    fun markHistorical(): Boolean {
+        var changed = false
+        for (i in 0 until rows.length()) {
+            val row = rows.getJSONObject(i)
+            if (priority(row.optString("state")) < 2) {
+                row.put("state", "ready")
+                changed = true
+            }
+        }
+        return changed
+    }
 
     companion object {
-        fun capture(key: String, name: String, snapshot: MobileAgentDirectory.Snapshot, now: Long): MobileAgentPreview {
-            val rows = JSONArray()
-            snapshot.endpoints.flatMap { owner -> owner.rows.map { row -> owner to row } }
-                .sortedWith(compareBy({ priority(it.second.state) }, { -it.second.updated })).take(30).forEach { (owner, row) ->
-                    rows.put(JSONObject().put("key", row.key).put("title", row.title.take(160))
+        private const val HISTORY_MS = 86_400_000L
+        // Matches the PC owner's maximum age for an activity observation.
+        const val ACTIVITY_MS = 60_000L
+
+        @JvmOverloads
+        fun capture(key: String, name: String, snapshot: MobileAgentDirectory.Snapshot, now: Long,
+                    previous: MobileAgentPreview? = null): MobileAgentPreview {
+            val prior = previous?.takeIf { it.key == key }?.indexedRows().orEmpty()
+            val sources = snapshot.endpoints.associateBy { it.key }
+            val rows = mutableListOf<JSONObject>()
+            for (owner in snapshot.endpoints) {
+                // observedAt belongs to the source. A successful GET of stale items is not a new observation.
+                val verified = owner.observedAt.takeIf { it in 1..now } ?: now.takeIf { owner.live }
+                for (row in owner.rows) {
+                    val at = verified ?: prior[row.key]?.optLong("observedAt") ?: continue
+                    if (now - at !in 0L until HISTORY_MS) continue
+                    rows.add(JSONObject().put("key", row.key).put("title", row.title.take(160))
                         .put("provider", MobileAgentDirectory.brand(owner.provider)).put("agent", owner.name.take(100))
-                        .put("state", row.state).put("live", false).put("updated", row.updated))
+                        .put("owner", owner.key).put("observedAt", at)
+                        .put("state", if (owner.live) row.state else "ready")
+                        .put("live", false).put("updated", row.updated))
                 }
-            return MobileAgentPreview(key, name, now, rows)
+            }
+            // A warming source may not have an items array yet. A confirmed empty source clears its rows.
+            for (row in prior.values) {
+                val source = sources[row.optString("owner")]
+                val missing = if (source == null) !snapshot.ready else !source.live && source.rows.isEmpty()
+                if (missing && now - row.optLong("observedAt") in 0L until HISTORY_MS) {
+                    rows.add(JSONObject(row.toString()).put("state", "ready"))
+                }
+            }
+            val order = compareBy<JSONObject>({ priority(it.optString("state")) }, { -it.optLong("updated") })
+            val saved = rows.distinctBy { it.getString("key") }.sortedWith(order).take(30)
+            val latest = saved.maxOfOrNull { it.getLong("observedAt") } ?: 0L
+            return MobileAgentPreview(key, name, latest, JSONArray(saved), now)
         }
 
         fun decode(document: String?, scope: String, now: Long): List<MobileAgentPreview> = runCatching {
@@ -29,11 +79,23 @@ internal data class MobileAgentPreview(val key: String, val name: String, val at
             (0 until entries.length()).mapNotNull { index ->
                 val item = entries.getJSONObject(index)
                 val at = item.getLong("at")
+                // A future write indicates a clock rollback. Only the observation governs expiry.
+                val captured = item.optLong("capturedAt", at)
+                if (captured > now) return@mapNotNull null
                 val key = item.getString("key")
-                if (now - at !in 0L until 86_400_000L || !MobileAgentDirectory.SOURCE_ID.matches(key)) return@mapNotNull null
+                if (now - at !in 0L until HISTORY_MS || !MobileAgentDirectory.SOURCE_ID.matches(key)) return@mapNotNull null
                 val rows = item.getJSONArray("rows")
-                for (i in 0 until rows.length()) rows.getJSONObject(i).put("live", false)
-                MobileAgentPreview(key, item.getString("name"), at, rows)
+                val history = JSONArray()
+                for (i in 0 until rows.length()) {
+                    val row = rows.getJSONObject(i)
+                    val observed = row.optLong("observedAt", at)
+                    if (now - observed !in 0L until HISTORY_MS) continue
+                    // Older versions stored the device write time only. Keep their history, not their pending status.
+                    if (!row.has("observedAt") || now - observed >= ACTIVITY_MS) row.put("state", "ready")
+                    val title = MobileAgentDirectory.readableTitle(row.optString("title")) ?: MobileAgentDirectory.UNTITLED
+                    history.put(row.put("title", title).put("observedAt", observed).put("live", false))
+                }
+                if (history.length() == 0) null else MobileAgentPreview(key, item.getString("name"), at, history, captured)
             }
         }.getOrDefault(emptyList())
 

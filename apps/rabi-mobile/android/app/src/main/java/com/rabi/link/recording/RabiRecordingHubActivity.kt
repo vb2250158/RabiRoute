@@ -34,7 +34,8 @@ class RabiRecordingHubActivity : Activity() {
     private var page = "records"
     private var active = false
     private var durationStartedAt = 0L
-    private val signalExpired = Runnable { refreshRuntime() }
+    private var signalDeadline = 0L
+    private val signalExpired = Runnable { signalDeadline = 0L; refreshRuntime() }
     private val durationTick = object : Runnable {
         override fun run() {
             if (!active || durationStartedAt == 0L) return
@@ -50,7 +51,16 @@ class RabiRecordingHubActivity : Activity() {
     private var recordingToggle: CompoundButton? = null
     private var assistantEntry: View? = null
     private var recordingTitle: TextView? = null
-    private var recordingSource: TextView? = null
+    private class DeviceCard(val root: View, val title: String, val subtitle: TextView) {
+        fun update(next: String) {
+            if (subtitle.text == next) return
+            subtitle.text = next
+            root.contentDescription = "$title，$next，打开管理"
+        }
+    }
+    private val deviceCards = mutableMapOf<String, DeviceCard>()
+    private var glassesAuthorized = false
+    private var shownHealthAt = 0L
     private var recordingDuration: TextView? = null
     private var recoveryAction: View? = null
     private var updatingToggle = false
@@ -82,13 +92,16 @@ class RabiRecordingHubActivity : Activity() {
         if (isFinishing || RabiLinkRelaySettings.requireSignIn(this)) return
         active = true
         ContextCompat.registerReceiver(this, receiver, IntentFilter("com.rabi.link.conversation.RUNTIME_UPDATED"), ContextCompat.RECEIVER_NOT_EXPORTED)
-        if(page == "devices" || (page == "records" && reviewPanel == null)) render() else refreshRuntime()
+        if (page == "devices") refreshDeviceSettings()
+        if (page == "records" && reviewPanel == null) render() else refreshRuntime()
     }
     override fun onStop() {
         if (active) unregisterReceiver(receiver)
         active = false
         main.removeCallbacks(signalExpired)
+        signalDeadline = 0L
         main.removeCallbacks(durationTick)
+        durationStartedAt = 0L
         live?.unlisten(videoChanged); live = null; reviewPanel?.close(); reviewPanel = null; super.onStop()
     }
     override fun onDestroy() { main.removeCallbacksAndMessages(null); super.onDestroy() }
@@ -114,7 +127,11 @@ class RabiRecordingHubActivity : Activity() {
         addView(label(title, 20f).apply { typeface = Typeface.DEFAULT_BOLD })
     }.also { body.addView(it) }
     private fun render() {
-        reviewPanel?.close(); reviewPanel = null; status = null; recoveryAction = null; recordingToggle = null; assistantEntry = null; recordingTitle = null; recordingSource = null; recordingDuration = null
+        reviewPanel?.close(); reviewPanel = null; status = null; recoveryAction = null; recordingToggle = null; assistantEntry = null; recordingTitle = null; recordingDuration = null
+        deviceCards.clear()
+        shownHealthAt = 0L
+        main.removeCallbacks(durationTick)
+        durationStartedAt = 0L
         val frame = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(RabiMobileUi.background) }
         val header = LinearLayout(this).apply { gravity = android.view.Gravity.CENTER_VERTICAL; setPadding(dp(8), dp(2), dp(8), dp(2)) }
         header.addView(RabiMobileUi.iconAction(this, R.drawable.ic_ui_back, "返回", action = ::onBackPressed), LinearLayout.LayoutParams(dp(48), dp(48)))
@@ -132,7 +149,6 @@ class RabiRecordingHubActivity : Activity() {
                 maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
                 contentDescription = "实际录制状态"
             }.also { captureHeader.addView(it, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(6) }) }
-            recordingSource = TextView(this)
             recordingDuration = TextView(this).apply {
                 textSize = 12f; setTextColor(RabiMobileUi.text)
                 contentDescription = "本次开启时长，并非实际录音覆盖"
@@ -207,6 +223,7 @@ class RabiRecordingHubActivity : Activity() {
         } else {
             frame.addView(ScrollView(this).apply { addView(body) }, LinearLayout.LayoutParams(-1, 0, 1f))
             renderDevices()
+            if (active) refreshDeviceSettings()
         }
         setContentView(frame); refreshRuntime()
     }
@@ -217,7 +234,7 @@ class RabiRecordingHubActivity : Activity() {
     private fun chooseRelayComputer() {
         if(!RabiLinkRelaySettings.load(this).configured) {
             startActivity(Intent(this,MainActivity::class.java).putExtra("open_settings",true).putExtra("relay_settings",true))
-        } else RabiComputerPicker.show(this) { if(page == "devices") render() }
+        } else RabiComputerPicker.show(this) { if (page == "devices") refreshDeviceSettings() }
     }
     private fun transitionPending(): Boolean = runtime().getString("allDayStatus", "").orEmpty().let { it.contains("正在停止") || it.contains("正在保存") }
     private fun openAssistant() = startActivity(Intent(this, com.rabi.link.assistant.MobileAssistantActivity::class.java))
@@ -278,7 +295,9 @@ class RabiRecordingHubActivity : Activity() {
     }
     private fun refreshRuntime() {
         if(!active) return
-        if(settings().running && !RabiConversationService.recordingOwnerAvailable()) {
+        val value = settings()
+        val ownerAvailable = RabiConversationService.recordingOwnerAvailable()
+        if (value.running && !ownerAvailable) {
             // Keep the saved switch; foreground lifecycle restores the capture owner.
             runtime().edit().putString("allDayStatus","记录已开启，等待恢复采集")
                 .putLong("captureLastReceivedAt",0).putBoolean("captureHasSignal",false).apply()
@@ -286,44 +305,52 @@ class RabiRecordingHubActivity : Activity() {
         reviewPanel?.refreshLive()
         val current = RabiConversationService.currentVideo()
         if(current !== live) { live?.unlisten(videoChanged); live = current; current?.listen(videoChanged) }
-        val value = settings(); val data = runtime()
-        updatingToggle = true
-        recordingToggle?.isChecked = value.autoResume || value.running
+        val data = runtime()
         val now = System.currentTimeMillis()
         val lastReceived = when(value.mode) {
             "health" -> data.getLong("healthLastReceivedAt",0)
             "location" -> data.getLong("locationLastReceivedAt",0)
             else -> data.getLong("captureLastReceivedAt",0)
         }
-        val freshnessMs = if (value.mode == "health" || value.mode == "location") 300_000L else 5_000L
-        val remainingFreshness = lastReceived + freshnessMs - now
-        val receiving = if (value.mode == "video") current?.receiving == true
-            else lastReceived >= value.windowStartedAt && lastReceived > 0 && remainingFreshness > 0
-        main.removeCallbacks(signalExpired)
-        if (receiving && value.mode != "video") {
-            main.postDelayed(signalExpired, remainingFreshness)
+        val signal = RecordingSignal.read(value.running && ownerAvailable, value.mode, value.windowStartedAt,
+            lastReceived, now, data.getString("actualAudioSource", ""), data.getBoolean("captureHasSignal", false),
+            current?.receiving == true)
+        val deadline = if (signal.remainingMs > 0L) now + signal.remainingMs else 0L
+        if (deadline != signalDeadline) {
+            main.removeCallbacks(signalExpired)
+            signalDeadline = deadline
+            if (deadline > 0L) main.postDelayed(signalExpired, signal.remainingMs)
         }
+        if (page == "devices") {
+            deviceCards["phone"]?.update(signal.phoneSubtitle)
+            deviceCards["glasses"]?.update(signal.glassesSubtitle(glassesAuthorized))
+            val healthAt = data.getLong("healthLastReceivedAt", 0)
+            if (shownHealthAt != healthAt) {
+                shownHealthAt = healthAt
+                deviceCards["watch"]?.update(if (healthAt > 0) "最近同步 ${date(healthAt)}" else "尚未收到健康数据")
+            }
+            return
+        }
+        updatingToggle = true
+        recordingToggle?.isChecked = value.autoResume || value.running
+        val receiving = signal.receiving
         val actualStatus = data.getString("allDayStatus", "").orEmpty()
         val presentation = RecordingStatusPresentation.from(value.running,value.autoResume,receiving,actualStatus,RabiConversationService.recoveringRecording(),RabiConversationService.recordingSaveInProgress(),RabiConversationService.recordingSaveError())
-        recordingTitle?.text = presentation.title
-        recordingTitle?.setTextColor(if(presentation.recoverable) RabiMobileUi.warning else RabiMobileUi.secondary)
-        main.removeCallbacks(durationTick)
-        durationStartedAt = if (value.running && receiving && value.mode in listOf("audio", "video") && value.windowStartedAt > 0)
-            value.windowStartedAt else 0L
-        recordingDuration?.visibility = if (durationStartedAt > 0) View.VISIBLE else View.GONE
-        if (durationStartedAt > 0) {
-            durationTick.run()
+        val description = if (receiving && signal.sourceName.isNotBlank() && presentation.detail.isBlank())
+            "${presentation.title} · ${signal.sourceName}" else presentation.title
+        recordingTitle?.apply {
+            if (text != presentation.title) text = presentation.title
+            if (contentDescription != description) contentDescription = description
+            setTextColor(if (presentation.recoverable) RabiMobileUi.warning else RabiMobileUi.secondary)
         }
-        val source = data.getString("actualAudioSource","").orEmpty().ifBlank { value.source }
-        recordingSource?.text = when {
-            value.mode == "video" -> "眼镜相机"
-            value.mode == "health" -> "健康设备"
-            value.mode == "location" -> "手机定位"
-            source == "mobile" || source == "phone" -> "手机麦克风"
-            source == "glasses" -> "眼镜麦克风"
-            else -> "自动选择音源"
-        } + if(value.mode != "location" && com.rabi.link.location.LocationSettings(this).enabled) " · 位置" else ""
-        recordingToggle?.stateDescription = recordingTitle?.text
+        val startedAt = if (receiving && (value.mode == "audio" || value.mode == "video")) value.windowStartedAt else 0L
+        if (startedAt != durationStartedAt) {
+            main.removeCallbacks(durationTick)
+            durationStartedAt = startedAt
+            if (startedAt > 0L) durationTick.run()
+        }
+        recordingDuration?.visibility = if (durationStartedAt > 0) View.VISIBLE else View.GONE
+        recordingToggle?.stateDescription = description
         recordingToggle?.isEnabled = !transitionPending()
         val useAssistant = value.isAssistantAudioTranscription()
         recordingToggle?.visibility = if (useAssistant) View.GONE else View.VISIBLE
@@ -378,12 +405,13 @@ class RabiRecordingHubActivity : Activity() {
             startActivity(Intent.createChooser(send, "分享原始记录"))
         }.onFailure { toast(it.message ?: "无法分享，原文件保留") }
     }
+    private fun refreshDeviceSettings() {
+        glassesAuthorized = !getSharedPreferences("rokid_probe", MODE_PRIVATE).getString("rokid_token", "").isNullOrBlank()
+        val selected = RabiLinkRelaySettings.computers(this).firstOrNull { RabiLinkRelaySettings.isActive(this, it) }
+        deviceCards["computer"]?.update(selected?.name?.let { "$it · 点击切换" } ?: "点击选择 RabiLink 电脑")
+    }
+
     private fun renderDevices() {
-        val value = settings()
-        val data = runtime()
-        val authorized = !getSharedPreferences("rokid_probe",MODE_PRIVATE).getString("rokid_token", "").isNullOrBlank()
-        val audioSource = if(value.running) data.getString("actualAudioSource", "") else ""
-        val healthAt = data.getLong("healthLastReceivedAt",0)
         fun card(kind: String, title: String, subtitle: String, more: (() -> Unit)? = null, open: () -> Unit): View = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setPadding(dp(16),dp(16),dp(16),dp(14))
             background = RabiMobileUi.panel(this@RabiRecordingHubActivity,RabiMobileUi.surface,RabiMobileUi.surface,22)
@@ -403,21 +431,20 @@ class RabiRecordingHubActivity : Activity() {
             addView(top)
             addView(View(this@RabiRecordingHubActivity),LinearLayout.LayoutParams(1,0,1f))
             addView(label(title,17f).apply { typeface = Typeface.DEFAULT_BOLD; setPadding(0,0,0,dp(3)) })
-            addView(label(subtitle,12f).apply { setTextColor(RabiMobileUi.muted); setPadding(0,0,0,0); maxLines = 2 })
+            val description = label(subtitle,12f).apply { setTextColor(RabiMobileUi.muted); setPadding(0,0,0,0); maxLines = 2 }
+            addView(description)
+            deviceCards[kind] = DeviceCard(this, title, description)
         }
-        val cards = mutableListOf(
-            card("phone","手机",if(audioSource == "mobile") "正在收音" else "本机 · 自动参与录音") {
+        val cards = listOf(
+            card("phone","手机","本机 · 自动参与录音") {
                 AlertDialog.Builder(this).setTitle("手机").setMessage("手机会在眼镜没有供声时自动录音。音频转写由语音助手开关控制。")
                     .setPositiveButton("位置记录") { _, _ -> startActivity(Intent(this, com.rabi.link.location.LocationSettingsActivity::class.java)) }
                     .setNegativeButton("完成",null).show()
             },
-            card("glasses","眼镜",when { audioSource == "glasses" -> "正在收音"; RabiConversationService.currentVideo()?.receiving == true -> "正在接收画面"; authorized -> "已授权 · 点击连接"; else -> "待连接" },
-                more = ::showGlassesSettings, open = ::openGlasses),
-            card("watch","手表 / 手环",if(healthAt > 0) "最近同步 ${date(healthAt)}" else "尚未收到健康数据") { startActivity(Intent(this,WearableHealthSettingsActivity::class.java)) }
-
+            card("glasses","眼镜","待连接", more = ::showGlassesSettings, open = ::openGlasses),
+            card("watch","手表 / 手环","尚未收到健康数据") { startActivity(Intent(this,WearableHealthSettingsActivity::class.java)) },
+            card("computer","电脑","点击选择 RabiLink 电脑") { chooseRelayComputer() }
         )
-        val selectedComputer = RabiLinkRelaySettings.computers(this).firstOrNull { RabiLinkRelaySettings.isActive(this,it) }
-        cards.add(card("computer","电脑",selectedComputer?.name?.let { "$it · 点击切换" } ?: "点击选择 RabiLink 电脑") { chooseRelayComputer() })
         cards.chunked(2).forEach { pair ->
             body.addView(LinearLayout(this).apply {
                 pair.forEachIndexed { index, tile -> addView(tile,LinearLayout.LayoutParams(0,dp(158),1f).apply { if(index == 0) marginEnd = dp(10) }) }

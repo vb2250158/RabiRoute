@@ -21,12 +21,29 @@ internal object MobileAgentDirectory {
             .joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
     }
 
+    // Some directories use the original thread identifier when no title has been assigned.
+    // Keep that identifier in the native destination only, including when reading older previews.
+    private val bareId = Regex(
+        """(?:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|[0-9a-f]{32,64})""", RegexOption.IGNORE_CASE
+    )
+    const val UNTITLED = "未命名会话"
+    fun readableTitle(value: String?, id: String = "") = value?.trim()?.takeIf {
+        it.isNotEmpty() && !it.equals(id.trim(), ignoreCase = true) && !bareId.matches(it)
+    }
+
+    private fun JSONObject.observedAt(): Long = when (val value = opt("observedAt")) {
+        is Number -> value.toLong()
+        is String -> value.toLongOrNull() ?: runCatching { Instant.parse(value).toEpochMilli() }.getOrDefault(0L)
+        else -> 0L
+    }.coerceAtLeast(0L)
+
     data class Session(
         val key: String, val id: String, val title: String, val state: String, val updated: Long,
         val preview: String = "", val cwd: String = ""
     ) {
         fun view(owner: Endpoint, live: Boolean, pinned: Boolean) = JSONObject()
             .put("key", key).put("title", title).put("state", state).put("updated", updated)
+            .put("observedAt", owner.observedAt)
             .put("agent", owner.name).put("provider", brand(owner.provider)).put("live", live)
             .put("preview", preview).put("pinned", pinned)
             .put("project", cwd.trimEnd('/', '\\').substringAfterLast('\\').substringAfterLast('/'))
@@ -35,7 +52,8 @@ internal object MobileAgentDirectory {
     data class Endpoint(
         val device: String, val source: String, val provider: String, val name: String,
         val instance: String, val agent: String, val host: Boolean, val live: Boolean,
-        val rows: List<Session>, val more: Boolean = false
+        val rows: List<Session>, val more: Boolean = false,
+        val observedAt: Long = 0L, val sourceState: String = "ready"
     ) {
         val key = if (device == PHONE) PHONE else MobileAgentDirectory.key(device, source)
         val workspaces = rows.map { it.cwd }.filter { it.isNotEmpty() }.distinct().associateBy { MobileAgentDirectory.key(key, it) }
@@ -62,13 +80,14 @@ internal object MobileAgentDirectory {
                 "generating" -> "running"
                 else -> "idle"
             }
-            Session(key(PHONE,id),id,item.field("title") ?: item.field("name") ?: "新会话",state,
+            val title = readableTitle(item.field("title"), id) ?: readableTitle(item.field("name"), id) ?: "新会话"
+            Session(key(PHONE,id),id,title,state,
                 item.optLong("updated",0),listOfNotNull(item.field("name"),item.field("preview")?.take(160)).joinToString(" · "))
         }
         return Endpoint(PHONE,PHONE,PHONE,"本机 Agent","","",true,true,rows)
     }
 
-    private fun task(owner: Endpoint, row: JSONObject): Session? {
+    private fun task(owner: Endpoint, row: JSONObject, prior: Map<String,String> = emptyMap()): Session? {
         val id = row.field("id")?.takeIf { it.length <= 4096 } ?: return null
         if (row.optBoolean("archived") || owner.host && owner.provider == "codex" && !row.optBoolean("rootSession")) return null
         val state = when (row.field("state")) {
@@ -79,7 +98,9 @@ internal object MobileAgentDirectory {
             else -> "ready"
         }
         val time = row.field("updatedAt")?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() } ?: 0L
-        return Session(key(owner.key,id),id,row.field("title")?.take(512) ?: "未命名会话",state,time,
+        val key = key(owner.key,id)
+        val title = readableTitle(row.field("title"), id) ?: prior[key] ?: UNTITLED
+        return Session(key,id,title.take(512),state,time,
             cwd=row.field("cwd")?.takeIf { it.length <= 4096 }.orEmpty())
     }
 
@@ -87,7 +108,9 @@ internal object MobileAgentDirectory {
      * Mirrors PersonaAgentSessions. Each phone worker is queried with scope=local. A peer row
      * cannot be used as the addressed PC, and two local bindings for a provider are ambiguous.
      */
-    fun overview(device: String, data: JSONObject, previous: Snapshot? = null): Snapshot {
+    @JvmOverloads
+    fun overview(device: String, data: JSONObject, previous: Snapshot? = null,
+                 savedTitles: Map<String, String> = emptyMap()): Snapshot {
         val sources = data.getJSONArray("sources").objects().filter {
             it.field("deviceId") == null && it.field("provider") != null && it.field("state") != "unsupported"
         }
@@ -108,18 +131,21 @@ internal object MobileAgentDirectory {
             val existing = previous?.endpoints?.find { it.device == device && it.source == source &&
                 it.instance == instance && it.agent == agent && it.provider == provider && it.host == host }
             val complete = items != null && (items.length() > 0 || !more)
+            val state = s.field("state")?.takeUnless { it == "ready" && !complete } ?: "syncing"
             if (!complete && existing != null) {
-                endpoints.add(existing.copy(live=false))
+                endpoints.add(existing.copy(live=false, sourceState=state))
                 continue
             }
             val owner = Endpoint(device,source,provider,s.field("label") ?: displayName(provider),instance,agent,
-                host,complete && s.field("state") == "ready",emptyList(),more)
-            val rows = items?.objects().orEmpty().mapNotNull { task(owner,it) }
+                host,complete && state == "ready",emptyList(),more,
+                s.observedAt().takeIf { it > 0 } ?: (if (state == "ready") 0L else existing?.observedAt ?: 0L),state)
+            val known = existing?.rows?.associate { it.key to it.title } ?: savedTitles
+            val rows = items?.objects().orEmpty().mapNotNull { task(owner,it,known) }
             val extra = if (more && previous?.next != 0) existing?.rows.orEmpty() else emptyList()
             endpoints.add(owner.copy(rows=(rows + extra).distinctBy { it.key }))
         }
         if (!ready) previous?.endpoints?.filter { it.device == device && it.source !in seen }
-            ?.forEach { endpoints.add(it.copy(live=false)) }
+            ?.forEach { endpoints.add(it.copy(live=false,sourceState="syncing")) }
         val next = when {
             endpoints.none { it.more && it.live } -> null
             previous != null && previous.endpoints.filter { it.more && it.live }.map { it.key }.toSet() ==
@@ -136,11 +162,12 @@ internal object MobileAgentDirectory {
         val sources = previous.endpoints.map { source ->
             val owner = present[source.source]
             if (!source.live || owner?.field("state") != "ready" || owner.field("provider") != source.provider ||
-                owner.field("instanceId") != source.instance || owner.field("agentId") != source.agent) return@map source.copy(live=false)
+                owner.field("instanceId") != source.instance || owner.field("agentId") != source.agent) return@map source.copy(live=false,sourceState="syncing")
             val extra = rows[source.source].orEmpty().filter {
                 it.field("provider") == source.provider && it.field("instanceId") == source.instance
             }.mapNotNull { task(source,it) }
-            source.copy(rows=(source.rows+extra).distinctBy { it.key })
+            source.copy(rows=(source.rows+extra).distinctBy { it.key },
+                observedAt=owner.observedAt().takeIf { it > 0 } ?: source.observedAt)
         }
         return Snapshot(sources,data.optBoolean("ready"),data.optInt("nextOffset",-1).takeIf { it>offset })
     }

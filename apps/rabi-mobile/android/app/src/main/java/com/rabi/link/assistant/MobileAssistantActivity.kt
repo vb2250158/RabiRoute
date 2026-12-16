@@ -25,6 +25,7 @@ import com.rabi.link.recording.AllDayRecordingSettings
 import com.rabi.link.recording.AssistantSpeech
 import com.rabi.link.recording.AsrSettingsDialog
 import com.rabi.link.recording.RabiRecordingHubActivity
+import com.rabi.link.recording.RecordingSignal
 import com.rabi.link.transport.RabiManagerHttpTransport
 import com.rabi.link.transport.RabiSpeechTunnel
 import com.rabiroute.sdk.RabiRouteSdk
@@ -718,10 +719,11 @@ class MobileAssistantActivity : Activity() {
         }
         @JavascriptInterface fun transcriptionStatus(): String = runtime.getString("allDayStatus", "").orEmpty()
         @JavascriptInterface fun backgroundTranscriptionPhase(): String {
-            if (!inForeground || !transcriptionEnabled()) return "paused"
-            if (runtime.getBoolean("callActive", false)) return "paused"
-            val age = System.currentTimeMillis() - runtime.getLong("captureLastReceivedAt", 0)
-            if (age !in 0..3500) return "paused"
+            if (!inForeground || runtime.getBoolean("callActive", false)) return "paused"
+            val settings = AllDayRecordingSettings.load(applicationContext)
+            if (!settings.running || !settings.isAssistantAudioTranscription()) return "paused"
+            if (RecordingSignal.freshFrameAge(settings.windowStartedAt, runtime.getLong("captureLastReceivedAt", 0),
+                    System.currentTimeMillis(), maxAgeMs = 3500L) == null) return "paused"
             return com.rabi.link.modules.rokid.RabiEventAsrUploader.status(RabiLinkRelaySettings.load(applicationContext))
         }
         @JavascriptInterface fun readBackgroundTranscripts() {

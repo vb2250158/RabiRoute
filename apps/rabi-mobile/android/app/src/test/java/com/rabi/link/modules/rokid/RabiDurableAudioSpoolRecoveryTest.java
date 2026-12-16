@@ -1,11 +1,17 @@
 package com.rabi.link.modules.rokid;
 
+import com.rabi.link.recording.AudioHistoryProbe;
+import com.rabi.link.recording.RecordingArchiveContract;
+import com.rabi.link.recording.RecordingArchiveCoordinator;
+
 import org.json.JSONObject;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
+import java.io.File;
+import java.io.FilenameFilter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -35,8 +41,12 @@ public final class RabiDurableAudioSpoolRecoveryTest {
     }
 
     private RabiDurableAudioSpool recover() throws Exception {
-        RabiDurableAudioSpool.Policy policy = new RabiDurableAudioSpool.Policy(4, 5000, 1_000_000, 0, 999_000_000L);
-        return new RabiDurableAudioSpool(root.toFile(), policy, () -> NOW, ignored -> Long.MAX_VALUE);
+        return recover(root.toFile(), 4);
+    }
+
+    private RabiDurableAudioSpool recover(File directory, int chunkBytes) throws Exception {
+        RabiDurableAudioSpool.Policy policy = new RabiDurableAudioSpool.Policy(chunkBytes, 5000, 1_000_000, 0, 999_000_000L);
+        return new RabiDurableAudioSpool(directory, policy, () -> NOW, ignored -> Long.MAX_VALUE);
     }
 
     private static void write(Path file, JSONObject obj) throws Exception {
@@ -126,6 +136,144 @@ public final class RabiDurableAudioSpoolRecoveryTest {
         assertEquals(17, spool.nextUpload().sequence);
         assertEquals(4, health.getLong("pendingBytes"));
         spool.close();
+    }
+
+    @Test public void recoveryReadsBothLargeAndShortMetadataWithoutTruncation() throws Exception {
+        RecordingArchiveCoordinator.Target target = archiveTarget();
+        RabiDurableAudioSpool spool = recover(root.toFile(), 32_000);
+        appendTranscription(spool, target);
+        spool.close();
+        Path first = segments.resolve("audio-" + id(1) + ".json");
+        String padding = String.join("", Collections.nCopies(5_000, "录"));
+        write(first, read(first).put("futureExtension", padding));
+        byte[] original = Files.readAllBytes(first);
+
+        spool = recover(root.toFile(), 32_000);
+        assertArrayEquals(original, Files.readAllBytes(first));
+        assertEquals(2, spool.health().getLong("pendingSegments"));
+        assertEquals(0, spool.health().getLong("quarantinedAudioBytes"));
+        assertEquals(64_000, spool.archivePendingSummaries(target, 1).getJSONObject(0).getLong("totalBytes"));
+        assertTrue(spool.health().getBoolean("accountingBalanced"));
+        spool.close();
+    }
+
+    @Test public void firstHistoryPageIncludesSegmentsCommittedAfterRecovery() throws Exception {
+        RecordingArchiveCoordinator.Target target = archiveTarget();
+        RabiDurableAudioSpool spool = recover(root.toFile(), 32_000);
+        appendTranscription(spool, target);
+        spool.close();
+
+        spool = recover(root.toFile(), 32_000);
+        assertTrue(spool.appendCompleteEvent(new byte[32_000], "phone", "", "new-capture", "transcribe",
+                NOW - 1_000, "received", "recent").accepted);
+        JSONObject before = spool.health();
+        assertEquals(Arrays.asList("recent", "record"), AudioHistoryProbe.eventIds(segments.toFile()));
+        assertEquals(before.getLong("pendingBytes"), spool.health().getLong("pendingBytes"));
+        assertEquals(96_000, spool.health().getLong("storedBytes"));
+        assertEquals(Collections.singletonList("record"), spool.nextArchiveCandidates(target, 32));
+        assertTrue(spool.health().getBoolean("accountingBalanced"));
+        spool.close();
+    }
+
+    @Test public void pendingArchiveSummaryIsFreshAndChecksEveryLocalShard() throws Exception {
+        RecordingArchiveCoordinator.Target target = archiveTarget();
+        RabiDurableAudioSpool spool = recover(root.toFile(), 32_000);
+        appendTranscription(spool, target);
+        assertEquals(0, spool.archivePendingSummaries(target, 0).length());
+        JSONObject initial = spool.archivePendingSummaries(target, 1).getJSONObject(0);
+        assertEquals("record", initial.getString("recordId"));
+        assertEquals("record", initial.getString("eventId"));
+        assertEquals("capture", initial.getString("captureId"));
+        assertEquals("phone", initial.getString("source"));
+        assertEquals(NOW - 2_000, initial.getLong("startedAt"));
+        assertEquals(64_000, initial.getLong("totalBytes"));
+        assertTrue(initial.getBoolean("uploadable"));
+        assertEquals("pending", initial.getString("archiveState"));
+        long end = initial.getLong("endedAt");
+        initial.put("totalBytes", 0).put("source", "changed");
+        assertEquals(64_000, spool.archivePendingSummaries(target, 1).getJSONObject(0).getLong("totalBytes"));
+        spool.close();
+
+        spool = recover(root.toFile(), 32_000);
+        JSONObject recovered = spool.archivePendingSummaries(target, 1).getJSONObject(0);
+        assertEquals("phone", recovered.getString("source"));
+        assertEquals(end, recovered.getLong("endedAt"));
+        assertEquals(64_000, recovered.getLong("totalBytes"));
+        assertTrue(recovered.getBoolean("localMediaPresent"));
+        Path missing = segments.resolve(read(segments.resolve("audio-" + id(2) + ".json")).getString("pcmFileName"));
+        Path temporarilyAbsent = Files.move(missing, root.resolve("detached.pcm"));
+        try {
+            JSONObject blocked = spool.archivePendingSummaries(target, 1).getJSONObject(0);
+            assertEquals("blocked", blocked.getString("archiveState"));
+            assertEquals("missing_local_media", blocked.getString("reason"));
+            assertFalse(blocked.getBoolean("uploadable"));
+        } finally {
+            Files.move(temporarilyAbsent, missing);
+        }
+        assertTrue(spool.archivePendingSummaries(target, 1).getJSONObject(0).getBoolean("uploadable"));
+        spool.close();
+    }
+
+    @Test public void missingOrDamagedArchiveReceiptsKeepTheOriginalAudioEligible() throws Exception {
+        RecordingArchiveCoordinator.Target target = archiveTarget();
+        RabiDurableAudioSpool spool = recover(root.toFile(), 32_000);
+        appendTranscription(spool, target);
+        spool.close();
+        Path receipt = root.resolve("archive-receipt-record.json");
+        for (boolean damaged : new boolean[]{false, true}) {
+            if (damaged) Files.write(receipt, new byte[]{'{'});
+            spool = recover(root.toFile(), 32_000);
+            assertEquals(Collections.singletonList("record"), spool.nextArchiveCandidates(target, 32));
+            assertEquals(64_000, spool.health().getLong("storedBytes"));
+            assertTrue(spool.health().getBoolean("accountingBalanced"));
+            if (damaged) {
+                assertEquals("archive_receipt_invalid", spool.health().getString("lastFailure"));
+                assertEquals(1L, Files.size(receipt));
+            }
+            spool.close();
+        }
+    }
+
+    @Test public void unreadableDirectoryStillChecksAnExistingArchiveReceipt() throws Exception {
+        RecordingArchiveCoordinator.Target target = archiveTarget();
+        RabiDurableAudioSpool spool = recover(root.toFile(), 32_000);
+        appendTranscription(spool, target);
+        RecordingArchiveCoordinator.Snapshot snapshot = spool.acquireArchiveSnapshot("record", target);
+        try {
+            JSONObject manifest = snapshot.manifest();
+            spool.persistArchiveReceipt(target, manifest, new JSONObject().put("schemaVersion", 1)
+                    .put("workerId", "worker").put("storageNamespaceId", target.namespace)
+                    .put("recordId", "record").put("manifestHash", RecordingArchiveContract.recordingManifestHash(manifest))
+                    .put("totalBytes", 64_000).put("segmentCount", 2).put("committedAt", NOW)
+                    .put("durability", "archived").put("retention", "indefinite"));
+        } finally {
+            snapshot.close();
+            spool.close();
+        }
+
+        File unavailable = new File(root.toString()) {
+            @Override public File[] listFiles(FilenameFilter filter) {
+                if (filter != null && filter.accept(this, "archive-receipt-record.json")) return null;
+                return super.listFiles(filter);
+            }
+        };
+        spool = recover(unavailable, 32_000);
+        assertTrue(spool.nextArchiveCandidates(target, 32).isEmpty());
+        assertEquals(64_000, spool.health().getLong("storedBytes"));
+        assertTrue(spool.health().getBoolean("accountingBalanced"));
+        spool.close();
+    }
+
+    private static RecordingArchiveCoordinator.Target archiveTarget() {
+        return new RecordingArchiveCoordinator.Target("worker", "11111111-1111-1111-1111-111111111111", "pc", 1, true);
+    }
+
+    private static void appendTranscription(RabiDurableAudioSpool spool, RecordingArchiveCoordinator.Target target)
+            throws Exception {
+        assertTrue(spool.appendCompleteEvent(new byte[64_000], "phone", "", "capture", "transcribe",
+                NOW - 2_000, "received", "record").accepted);
+        spool.authorizeArchive("capture", target);
+        assertEquals(Collections.singletonList("record"), spool.nextArchiveCandidates(target, 1));
     }
 
     @Test public void invalidReceiptIsRejectedEvenWithoutPcm() throws Exception {

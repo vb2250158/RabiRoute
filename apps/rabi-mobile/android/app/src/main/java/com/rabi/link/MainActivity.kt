@@ -95,11 +95,20 @@ class MainActivity : Activity() {
     private var busy = false
     private var showingSettings = false
     private var screen = Screen.LOGIN
+        set(value) {
+            if (field == Screen.CONVERSATIONS && value != field) trackHomeVoice()
+            field = value
+        }
     private val dashboard by lazy { MobileDashboard(this) }
     private val workspaceTrail = ArrayList<String>()
     private val workspaceChildren = setOf("devices", "all", "roles", "custom", "search")
     private var workspacePage = "home"
-    private var lastHomeVoice = ""
+    private var visibleHome: JSONObject? = null
+    private var homeVoiceDeadline = 0L
+    private val expireHomeFrame = Runnable {
+        homeVoiceDeadline = 0L
+        refreshHomeVoice()
+    }
     private var homeActivity = org.json.JSONArray()
     private var homeActivityRead: Any? = null
     private var homeActivityAt = 0L
@@ -240,10 +249,7 @@ class MainActivity : Activity() {
                 else -> {
                     refreshConversationRuntime()
                     renderCallPanel()
-                    if (screen == Screen.CONVERSATIONS && workspacePage == "home" &&
-                        dashboard.voice(RabiLinkRelaySettings.load(this@MainActivity)).toString() != lastHomeVoice) {
-                        renderConversationList()
-                    }
+                    refreshHomeVoice()
                 }
             }
         }
@@ -876,6 +882,7 @@ class MainActivity : Activity() {
     }
 
     private fun releaseMessageViews() {
+        trackHomeVoice()
         chatRead = null
         mobileWorkspace?.release()
         retainedThread?.second?.release()
@@ -1296,6 +1303,31 @@ class MainActivity : Activity() {
         }
     }
 
+    // Only the visible home owns a deadline. A new frame extends it without repainting the list.
+    private fun trackHomeVoice(snapshot: JSONObject? = null, deadline: Long = 0L) {
+        visibleHome = snapshot
+        if (deadline == homeVoiceDeadline) return
+        runtimeHandler.removeCallbacks(expireHomeFrame)
+        homeVoiceDeadline = deadline
+        if (deadline > 0L) {
+            runtimeHandler.postDelayed(expireHomeFrame, (deadline - System.currentTimeMillis()).coerceAtLeast(0L))
+        }
+    }
+
+    private fun refreshHomeVoice() {
+        val snapshot = visibleHome ?: return
+        if (!resumed || isFinishing || isDestroyed || screen != Screen.CONVERSATIONS || workspacePage != "home") {
+            return trackHomeVoice()
+        }
+        val status = dashboard.voice(RabiLinkRelaySettings.load(this))
+        trackHomeVoice(snapshot, status.frameExpiresAt)
+        val voice = status.json()
+        if (snapshot.optJSONObject("voice").toString() != voice.toString()) {
+            // Reuse this screen's data without requesting the Agent directory or loading avatars.
+            mobileWorkspace?.render(snapshot.put("voice", voice))
+        }
+    }
+
     private fun renderConversationList() {
         // A catalog request can finish after the assistant covers this Activity.
         // registerRuntime renders the latest catalog when the list resumes.
@@ -1331,8 +1363,8 @@ class MainActivity : Activity() {
             .put("nativeNavigation", true)
             .put("shortcuts", shortcuts)
             .put("settings", settings)
-        dashboard.populate(snapshot, workspacePage, relay, routeComputers?.takeIf { it.first == relay }?.second, routeRequest != null)
-        lastHomeVoice = snapshot.optJSONObject("voice").toString()
+        val voice = dashboard.populate(snapshot, workspacePage, relay, routeComputers?.takeIf { it.first == relay }?.second, routeRequest != null)
+        if (workspacePage == "home") trackHomeVoice(snapshot, voice.frameExpiresAt) else trackHomeVoice()
         if (workspacePage == "home" && relay.configured) {
             snapshot.put("agentActivity", homeActivity)
             refreshHomeActivity()
@@ -2294,6 +2326,7 @@ class MainActivity : Activity() {
     }
 
     private fun unregisterRuntime() {
+        trackHomeVoice()
         runtimeHandler.removeCallbacks(refreshFromChatStore)
         runtimeHandler.removeCallbacks(refreshComputerCatalog)
         if (runtimeReceiverRegistered) {

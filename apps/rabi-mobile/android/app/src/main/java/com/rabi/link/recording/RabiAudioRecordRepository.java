@@ -5,6 +5,8 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileTime;
 import java.security.MessageDigest;
 import java.util.*;
 
@@ -12,25 +14,33 @@ import java.util.*;
 public final class RabiAudioRecordRepository {
     private RabiAudioRecordRepository() { }
     private static volatile String cachedRoot = "";
-    private static boolean metadataLoaded;
+    private static volatile AudioHistoryIndex history;
     private static RecentAudioIndex recentIndex = new RecentAudioIndex();
     private static volatile RecordingFileChanges recentChanges = new RecordingFileChanges();
     private static volatile RecordingFileChanges changes = new RecordingFileChanges();
     private static android.os.FileObserver metadataObserver, receiptObserver;
     private static void changed(String path, boolean metadata) {
+        if (path == null || path.isEmpty()) {
+            if (metadata) history.invalidate();
+            else transcriptCache.clear();
+            return;
+        }
         changes.mark(path,metadata);
         if (metadata) recentChanges.mark(path,true);
+        else if (path.startsWith("asr-")) transcriptCache.remove(new File(new File(cachedRoot).getParentFile(), path).getAbsolutePath());
     }
     public static long revision(Context context) {
         String root = segments(context).getAbsolutePath();
-        if (root.equals(cachedRoot)) return changes.revision();
+        if (root.equals(cachedRoot)) return changes.revision() + history.generation();
         synchronized (RabiAudioRecordRepository.class) {
             if (!root.equals(cachedRoot)) {
                 if (metadataObserver != null) metadataObserver.stopWatching();
                 if (receiptObserver != null) receiptObserver.stopWatching();
                 segments(context).mkdirs();
-                cachedMetadata.clear(); transcriptCache.clear(); metadataLoaded = false;
+                transcriptCache.clear();
+                previewCache.clear();
                 changes = new RecordingFileChanges();
+                history = new AudioHistoryIndex(segments(context), changes);
                 recentIndex = new RecentAudioIndex();
                 recentChanges = new RecordingFileChanges();
                 int events = android.os.FileObserver.CLOSE_WRITE | android.os.FileObserver.MOVED_TO | android.os.FileObserver.DELETE | android.os.FileObserver.MOVED_FROM;
@@ -44,21 +54,38 @@ public final class RabiAudioRecordRepository {
                 cachedRoot = root;
             }
         }
-        return changes.revision();
+        return changes.revision() + history.generation();
     }
-    private static final Map<String, CachedMetadata> cachedMetadata = new HashMap<>();
-    private static final Map<String, CachedMetadata> transcriptCache = new LinkedHashMap<String, CachedMetadata>(128,0.75f,true) {
-        protected boolean removeEldestEntry(Map.Entry<String,CachedMetadata> entry) { return size() > 2048; }
-    };
-    private static synchronized JSONObject transcript(Context context, String id, String captureId) {
+    // The wake reader and history page share only small transcript projections, never recognition vectors.
+    private static final Map<String, CachedMetadata> transcriptCache = Collections.synchronizedMap(
+        new LinkedHashMap<String, CachedMetadata>(128, 0.75f, true) {
+            protected boolean removeEldestEntry(Map.Entry<String, CachedMetadata> entry) { return size() > 256; }
+        });
+
+    private static JSONObject transcript(Context context, String id, String captureId) {
+        return transcript(context, id, captureId, false);
+    }
+
+    private static JSONObject transcript(Context context, String id, String captureId, boolean compact) {
         if (!id.matches("[A-Za-z0-9_-]{1,120}")) return null;
         File file = new File(segments(context).getParentFile(), "asr-" + id + ".json");
         if (!file.isFile() || file.length() >= 2_000_000) return null;
         try {
-            CachedMetadata cached = transcriptCache.get(file.getAbsolutePath());
-            JSONObject receipt = cached != null && cached.matches(file) ? cached.row
-                : new JSONObject(new String(java.nio.file.Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8));
-            transcriptCache.put(file.getAbsolutePath(),new CachedMetadata(file,receipt));
+            CachedMetadata cached = compact ? transcriptCache.get(file.getAbsolutePath()) : null;
+            JSONObject receipt;
+            if (cached != null && cached.matches(file)) {
+                receipt = cached.row;
+            } else {
+                receipt = new JSONObject(new String(java.nio.file.Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8));
+                if (compact) {
+                    receipt = new JSONObject().put("eventId", receipt.optString("eventId"))
+                            .put("captureId", receipt.optString("captureId")).put("text", receipt.optString("text"))
+                            .put("timelineScope", receipt.optString("timelineScope")).put("processedAt", receipt.optLong("processedAt"));
+                    int chars = receipt.optString("text").length() + receipt.optString("eventId").length()
+                            + receipt.optString("captureId").length() + receipt.optString("timelineScope").length();
+                    if (chars <= 4096) transcriptCache.put(file.getAbsolutePath(), new CachedMetadata(file, receipt));
+                }
+            }
             return id.equals(receipt.optString("eventId")) && captureId.equals(receipt.optString("captureId")) ? receipt : null;
         } catch (Exception ignored) { return null; }
     }
@@ -68,33 +95,70 @@ public final class RabiAudioRecordRepository {
         CachedMetadata(File file, JSONObject row) { modified = file.lastModified(); length = file.length(); this.row = row; }
         boolean matches(File file) { return modified == file.lastModified() && length == file.length(); }
     }
+    // FileObserver changes replace the Part, even when an atomic rewrite keeps the same name and length.
+    // Also require a stable file key and the full timestamp. Unsupported filesystems simply reread the row.
+    private static final Map<AudioHistoryIndex.Part, Detail> previewCache = Collections.synchronizedMap(
+        new LinkedHashMap<AudioHistoryIndex.Part, Detail>(128, 0.75f, true) {
+            protected boolean removeEldestEntry(Map.Entry<AudioHistoryIndex.Part, Detail> entry) { return size() > 512; }
+        });
+
+    private static final class Detail {
+        final Object fileKey;
+        final FileTime modified;
+        final long metadataBytes, endedAt;
+        final String route, policy, basis;
+        final boolean acknowledged;
+
+        Detail(JSONObject row, BasicFileAttributes stamp) {
+            fileKey = stamp == null ? null : stamp.fileKey();
+            modified = stamp == null ? null : stamp.lastModifiedTime();
+            metadataBytes = stamp == null ? 0 : stamp.size();
+            endedAt = row.optLong("endedAt");
+            route = row.optString("routeProfileId");
+            policy = row.optString("processingPolicy", "agent");
+            basis = row.optString("timeBasis", "received");
+            acknowledged = "acked".equals(row.optString("uploadState"));
+        }
+
+        boolean matches(BasicFileAttributes stamp) {
+            return stamp.isRegularFile() && fileKey.equals(stamp.fileKey())
+                    && modified.equals(stamp.lastModifiedTime()) && metadataBytes == stamp.size();
+        }
+    }
+
+    private static Detail detail(File file, AudioHistoryIndex.Part part, boolean preview) {
+        BasicFileAttributes stamp = null;
+        if (preview) {
+            try {
+                stamp = java.nio.file.Files.readAttributes(file.toPath(), BasicFileAttributes.class);
+                Detail cached = previewCache.get(part);
+                if (cached != null && cached.matches(stamp)) return cached;
+            } catch (IOException | UnsupportedOperationException unavailable) { /* Read directly below. */ }
+        }
+        JSONObject row = AudioHistoryIndex.metadata(file);
+        if (row == null || !part.matches(row)) return null;
+        Detail result = new Detail(row, stamp);
+        if (result.fileKey != null && result.route.length() + result.policy.length() + result.basis.length() <= 512) {
+            previewCache.put(part, result);
+        }
+        return result;
+    }
+
     private static File segments(Context context) {
         return new File(context.getFilesDir(), "rabi-conversation/audio-spool/segments");
     }
-    private static synchronized List<JSONObject> metadata(Context context) {
+    private static AudioHistoryIndex.View metadata(Context context) {
+        AudioHistoryIndex.checkCancelled();
         revision(context);
-        Set<String> changed = changes.takeMetadata();
-        File[] files = metadataLoaded ? changed.stream().map(name -> new File(segments(context), name)).toArray(File[]::new)
-            : segments(context).listFiles((dir, name) -> name.endsWith(".json"));
-        List<JSONObject> rows = new ArrayList<>();
-        if (files == null) return rows;
-        for (File file : files) {
-            if (!file.isFile()) { cachedMetadata.remove(file.getName()); continue; }
-            CachedMetadata cached = cachedMetadata.get(file.getName());
-            if (cached != null && cached.matches(file)) {
-                continue;
-            }
-            if (file.length() > 65536) { cachedMetadata.remove(file.getName()); continue; }
-            try {
-                JSONObject row = new JSONObject(new String(java.nio.file.Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8));
-                boolean valid = !row.optString("captureId").isEmpty() && !row.optString("sha256").isEmpty();
-                cachedMetadata.put(file.getName(), new CachedMetadata(file, valid ? row : null));
-            } catch (Exception ignored) { /* A concurrently replaced or invalid row is not a playable record. */ }
-        }
-        metadataLoaded = true;
-        for (CachedMetadata cached : cachedMetadata.values()) if (cached.row != null) rows.add(cached.row);
-        rows.sort(Comparator.comparingLong(row -> row.optLong("sequence")));
-        return rows;
+        AudioHistoryIndex index = history;
+        File dir = segments(context);
+        return (index.forDirectory(dir) ? index : new AudioHistoryIndex(dir)).read();
+    }
+
+    private static JSONObject recentSegment(File file) throws IOException, org.json.JSONException {
+        if (!file.isFile() || file.length() > 65536) return null;
+        JSONObject row = new JSONObject(new String(java.nio.file.Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8));
+        return !row.optString("captureId").isEmpty() && !row.optString("sha256").isEmpty() ? row : null;
     }
     public static JSONArray listCaptureRecords(Context context, int limit) {
         return listCaptureRecords(context, Math.max(0, Math.min(limit, 500)), 0, Long.MAX_VALUE);
@@ -136,9 +200,8 @@ public final class RabiAudioRecordRepository {
             File file = recentIndex.file(dir,index);
             JSONObject segment;
             try {
-                if (!file.isFile() || file.length()>65536) continue;
-                segment = new JSONObject(new String(java.nio.file.Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8));
-                if (segment.optString("sha256").isEmpty() || segment.optString("captureId").isEmpty()) continue;
+                segment = recentSegment(file);
+                if (segment == null) continue;
             } catch (IOException | org.json.JSONException invalid) { continue; }
             String captureId = segment.optString("captureId");
             long end = segment.optLong("endedAt");
@@ -151,7 +214,7 @@ public final class RabiAudioRecordRepository {
             if (seen.size()>1024) { seen.clear(); seen.add(id); }
             if (historyBefore > 0 && (!AssistantSpeech.isCapture(captureId) || end <= 0 || end >= historyBefore)) continue;
             if (before > 0 && !AssistantSpeech.eligible(captureId, end, windowStart, before)) continue;
-            JSONObject receipt = transcript(context, id, captureId);
+            JSONObject receipt = transcript(context, id, captureId, true);
             if (receipt == null || !AssistantSpeech.matchesAccount(scope, receipt.optString("timelineScope"))
                     || receipt.optString("text").trim().isEmpty()) continue;
             try {
@@ -173,52 +236,49 @@ public final class RabiAudioRecordRepository {
     }
     public static JSONArray page(Context context, long time, String cursorId, boolean older, int sourceFilter, long from, long until) {
         // Saved audio remains visible independently of transcription progress or text.
-        Map<String, Long> starts = new HashMap<>();
-        for (JSONObject row : metadata(context)) {
-            if (row.optLong("bytes") < 32) continue;
-            if (sourceFilter != 0 && (sourceFilter == 2) != "glasses".equals(row.optString("source"))) continue;
-            String id = row.optString("eventId");
-            if (id.isEmpty()) id = row.optString("captureId");
-            starts.merge(id, row.optLong("startedAt"), Math::min);
-        }
-        List<String> ids = new ArrayList<>(starts.keySet());
-        ids.removeIf(id -> { long start = starts.get(id); if(start < from || start >= until) return true; int order = Long.compare(start, time); if (order == 0) order = id.compareTo(cursorId); return older ? order >= 0 : order <= 0; });
-        ids.sort((a,b) -> { int order = Long.compare(starts.get(a),starts.get(b)); if(order == 0) order = a.compareTo(b); return older ? -order : order; });
-        Set<String> selected = new HashSet<>(ids.subList(0, Math.min(101,ids.size())));
-        return listCaptureRecords(context, Integer.MAX_VALUE, 0, Long.MAX_VALUE, selected);
+        AudioHistoryIndex.View view = metadata(context);
+        Map<String, AudioHistoryIndex.Part> anchors = view.page(time, cursorId, older, sourceFilter, from, until);
+        return records(context, view, anchors.keySet(), anchors);
     }
+
     private static JSONArray listCaptureRecords(Context context, int limit, long from, long to) {
-        return listCaptureRecords(context, limit, from, to, null);
+        if (limit == 0) return new JSONArray();
+        AudioHistoryIndex.View view = metadata(context);
+        return records(context, view, view.overlapping(limit, from, to), null);
     }
-    private static JSONArray listCaptureRecords(Context context, int limit, long from, long to, Set<String> eventIds) {
+
+    private static JSONArray records(Context context, AudioHistoryIndex.View view, Set<String> selected,
+                                     Map<String, AudioHistoryIndex.Part> anchors) {
+        AudioHistoryIndex.checkCancelled();
+        if (selected.isEmpty()) return new JSONArray();
         android.content.SharedPreferences enrollment = context.getSharedPreferences("rabi_asr_enrollment", Context.MODE_PRIVATE);
         com.rabi.link.RabiLinkRelayConfig relay = com.rabi.link.RabiLinkRelaySettings.INSTANCE.load(context);
         long pendingBefore = relay.getConfigured() && com.rabi.link.transport.AsrDirectory.accountIdentity(relay.getBaseUrl(), relay.getToken()).equals(enrollment.getString("scope", ""))
                 && enrollment.getLong("requestedAt", 0) > enrollment.getLong("completedAt", 0) ? enrollment.getLong("requestedAt", 0) : 0;
-        List<JSONObject> segments = metadata(context);
-        Set<String> selected = new HashSet<>();
-        for (JSONObject row : segments) {
-            long start = row.optLong("startedAt"), duration = row.optLong("bytes") * 1000L / 32000L;
-            String id = row.optString("eventId", "");
-            if (id.isEmpty()) id = row.optString("captureId");
-            if (start <= to && duration > 0 && start + duration > from) selected.add(id);
-        }
+        File directory = segments(context);
         Map<String, JSONObject> records = new LinkedHashMap<>();
-        for (JSONObject segment : segments) {
-            String captureId = segment.optString("captureId");
-            String id = segment.optString("eventId", "");
-            if (id.isEmpty()) id = captureId;
-            if (!selected.contains(id)) continue;
-            if (eventIds != null && !eventIds.contains(id)) continue;
+        for (AudioHistoryIndex.Part part : view.parts) {
+            AudioHistoryIndex.checkCancelled();
+            if (!selected.contains(part.id)) continue;
+            String id = part.id, captureId = part.captureId;
+            File file = new File(directory, part.name());
+            Detail segment = detail(file, part, anchors != null);
+            if (segment == null) {
+                changes.mark(file.getName(), true);
+                continue;
+            }
             try {
                 JSONObject record = records.get(id);
                 if (record == null) {
+                    // The page cursor follows the first playable timestamp of the chosen source.
+                    // Playback offsets and export still follow the complete event's sequence order.
+                    AudioHistoryIndex.Part anchor = anchors == null ? part : anchors.get(id);
                     record = new JSONObject().put("id", id).put("captureId", captureId).put("kind", "audio")
-                        .put("source", segment.optString("source"))
-                        .put("routeProfileId", segment.optString("routeProfileId"))
-                        .put("processingPolicy", segment.optString("processingPolicy", "agent"))
-                        .put("timeBasis", segment.optString("timeBasis", "received"))
-                        .put("startedAt", segment.optLong("startedAt")).put("endedAt", segment.optLong("endedAt"))
+                        .put("source", anchor.source)
+                        .put("routeProfileId", segment.route)
+                        .put("processingPolicy", segment.policy)
+                        .put("timeBasis", segment.basis)
+                        .put("startedAt", anchor.startedAt).put("endedAt", segment.endedAt)
                         .put("playbackSpans", new JSONArray()).put("bytes", 0L).put("segmentCount", 0).put("acknowledgedSegments", 0)
                         .put("state", "saved_segments");
                     File descriptor = new File(segments(context).getParentFile(), "capture-" + captureId + ".json");
@@ -231,19 +291,24 @@ public final class RabiAudioRecordRepository {
                     }
                     if ("transcribe".equals(record.optString("processingPolicy")))
                         record.put("asrState", com.rabi.link.transport.AsrEventProgress.get(id));
-                    else if ("local_only".equals(record.optString("processingPolicy"))) record.put("asrState", pendingBefore > 0 && segment.optLong("startedAt") <= pendingBefore ? "pending" : "local_only");
+                    else if ("local_only".equals(record.optString("processingPolicy"))) record.put("asrState", pendingBefore > 0 && anchor.startedAt <= pendingBefore ? "pending" : "local_only");
                     records.put(id, record);
-                    JSONObject receipt = transcript(context,id,captureId);
-                    if (receipt != null) record.put("transcript",receipt);
+                    if (anchors != null) {
+                        JSONObject receipt = transcript(context, id, captureId, true);
+                        if (receipt != null) record.put("transcript", new JSONObject().put("text", receipt.optString("text")));
+                    } else {
+                        JSONObject receipt = transcript(context,id,captureId);
+                        if (receipt != null) record.put("transcript",receipt);
+                    }
                 }
                 record.getJSONArray("playbackSpans").put(new JSONObject()
-                    .put("startedAt", segment.optLong("startedAt"))
-                    .put("durationMs", segment.optLong("bytes") * 1000L / 32000L)
+                    .put("startedAt", part.startedAt)
+                    .put("durationMs", part.bytes * 1000L / 32000L)
                     .put("offsetMs", record.optLong("bytes") * 1000L / 32000L));
-                record.put("endedAt", Math.max(record.optLong("endedAt"), segment.optLong("endedAt")))
-                    .put("bytes", record.optLong("bytes") + segment.optLong("bytes"))
+                record.put("endedAt", Math.max(record.optLong("endedAt"), segment.endedAt))
+                    .put("bytes", record.optLong("bytes") + part.bytes)
                     .put("segmentCount", record.optInt("segmentCount") + 1)
-                    .put("acknowledgedSegments", record.optInt("acknowledgedSegments") + ("acked".equals(segment.optString("uploadState")) ? 1 : 0));
+                    .put("acknowledgedSegments", record.optInt("acknowledgedSegments") + (segment.acknowledged ? 1 : 0));
                 // Byte duration is actual saved coverage, not wall-clock service uptime.
                 record.put("durationMs", record.optLong("bytes") * 1000L / 32000L);
             } catch (Exception ignored) { }
@@ -251,16 +316,20 @@ public final class RabiAudioRecordRepository {
         List<JSONObject> values = new ArrayList<>(records.values());
         values.sort((a, b) -> Long.compare(b.optLong("startedAt"), a.optLong("startedAt")));
         JSONArray result = new JSONArray();
-        for (int i = 0; i < Math.min(limit, values.size()); i++) result.put(values.get(i));
+        for (JSONObject value : values) result.put(value);
+        AudioHistoryIndex.checkCancelled();
         return result;
     }
     /** Explicit single-record export. Missing/corrupt shards fail rather than silently making a truncated WAV. */
     public static File exportCaptureWave(Context context, String captureId) throws Exception {
         if (captureId == null || !captureId.matches("[A-Za-z0-9_-]{1,100}")) throw new IllegalArgumentException("invalid capture id");
-        List<JSONObject> rows = new ArrayList<>();
+        List<AudioHistoryIndex.Part> rows = new ArrayList<>();
         long bytes = 0;
-        for (JSONObject row : metadata(context)) if (captureId.equals(row.optString("eventId")) || captureId.equals(row.optString("captureId"))) {
-            rows.add(row); bytes += row.getLong("bytes");
+        for (AudioHistoryIndex.Part part : metadata(context).parts) {
+            if (captureId.equals(part.id) || captureId.equals(part.captureId)) {
+                rows.add(part);
+                bytes += part.bytes;
+            }
         }
         if (rows.isEmpty()) throw new IOException("record has no retained sealed audio");
         if (bytes > 0xffffffffL - 36L) throw new IOException("record exceeds WAV size limit; export shorter ranges");
@@ -276,7 +345,9 @@ public final class RabiAudioRecordRepository {
                 output.write("WAVEfmt ".getBytes(StandardCharsets.US_ASCII)); le(output, 16, 4); le(output, 1, 2);
                 le(output, 1, 2); le(output, 16000, 4); le(output, 32000, 4); le(output, 2, 2); le(output, 16, 2);
                 output.write("data".getBytes(StandardCharsets.US_ASCII)); le(output, bytes, 4);
-                for (JSONObject row : rows) {
+                for (AudioHistoryIndex.Part part : rows) {
+                    JSONObject row = AudioHistoryIndex.metadata(new File(segments(context), part.name()));
+                    if (row == null || !part.matches(row)) throw new IOException("recording metadata changed during export");
                     File pcm = new File(segments(context), row.getString("pcmFileName")).getCanonicalFile();
                     if (!pcm.getParentFile().equals(segments(context).getCanonicalFile())) throw new IOException("invalid PCM path");
                     MessageDigest digest = MessageDigest.getInstance("SHA-256"); long count = 0;

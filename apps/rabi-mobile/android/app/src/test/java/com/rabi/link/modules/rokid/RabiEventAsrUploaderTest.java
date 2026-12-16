@@ -19,7 +19,14 @@ public class RabiEventAsrUploaderTest {
     private final Supplier<List<RabiLinkPc>> unexpected = () -> { throw new AssertionError("unexpected directory read"); };
 
     private static RabiLinkPc pc(String id, boolean online) {
-        return new RabiLinkPc(id, "guid-" + id, id, "app", "", online, "", new JSONObject());
+        return new RabiLinkPc(id, "guid-" + id, id, "app", "", online, "", new JSONObject(Collections.singletonMap("online", online)));
+    }
+
+    @Test public void missingOnlineStateCannotCertifyAnExplicitComputerIsOffline() {
+        RabiLinkPc unknown = new RabiLinkPc("selected", "guid", "", "", "", false, "", new JSONObject());
+        IllegalStateException error = assertThrows(IllegalStateException.class, () ->
+            directory.load("account", choice, 0, () -> Collections.singletonList(unknown), unexpected));
+        assertEquals("directory", RabiEventAsrUploader.directoryFailure(error));
     }
 
     @Test public void explicitModelUsesOnlyItsAuthenticatedPcEvenWithoutAnAsrAdvertisement() {
@@ -58,6 +65,51 @@ public class RabiEventAsrUploaderTest {
                 () -> { throw new RabiHttpException(status, "test failure"); }, unexpected));
             assertEquals(status == 503 ? "directory" : "directoryDenied", RabiEventAsrUploader.directoryFailure(failure));
         }
+    }
+
+    @Test public void automaticAvailabilityUsesOnlyCurrentDirectoryResults() {
+        assertEquals("noProviders", RabiEventAsrUploader.noTarget(null, Collections.emptyList()));
+        assertEquals("noOnline", RabiEventAsrUploader.noTarget(null, Arrays.asList(pc("a", false), pc("b", false))));
+        assertEquals("offline", RabiEventAsrUploader.noTarget(choice, Collections.emptyList()));
+        RabiLinkPc unknown = new RabiLinkPc("bad", "guid", "", "", "", false, "", new JSONObject());
+        assertEquals("directory", RabiEventAsrUploader.noTarget(null, Collections.singletonList(unknown)));
+    }
+
+    @Test public void timeoutsWhileTalkingToAnOnlineWorkerAreNotDirectoryOrModelFailures() {
+        for (Exception timeout : Arrays.asList(new java.net.SocketTimeoutException(),
+                new IllegalStateException("Tunnel timeout"), new IllegalStateException("Speech request timed out"),
+                new IllegalStateException(new java.util.concurrent.TimeoutException()))) {
+            assertEquals("timeout", RabiEventAsrUploader.connectionFailure(timeout, 0));
+            assertEquals("directory", RabiEventAsrUploader.directoryFailure(timeout));
+        }
+        assertEquals("timeout", RabiEventAsrUploader.connectionFailure(null, 504));
+        assertEquals("timeout", RabiEventAsrUploader.connectionFailure(null, 408));
+        assertEquals("service", RabiEventAsrUploader.connectionFailure(null, 503));
+        assertEquals("denied", RabiEventAsrUploader.connectionFailure(null, 403));
+        assertEquals("handshake", RabiEventAsrUploader.connectionFailure(new javax.net.ssl.SSLException("tls"), 0));
+        assertEquals("reconnecting", RabiEventAsrUploader.connectionFailure(new java.io.IOException(), 0));
+    }
+
+    @Test public void failedRequestExpiresEvenIfItsPhaseWasAlreadyReconnecting() throws org.json.JSONException {
+        JSONObject pc = new JSONObject().put("machine", "selected").put("model", "a");
+        RabiEventAsrUploader.Snapshot failed = new RabiEventAsrUploader.Snapshot("account", "reconnecting", pc, 100);
+        assertTrue(failed.blocksReady("account", pc, 75100));
+        assertFalse(failed.blocksReady("account", pc, 75101));
+        assertFalse(failed.blocksReady("new-account", pc, 200));
+        assertFalse(failed.blocksReady("account", null, 200));
+        assertFalse(failed.blocksReady("account", new JSONObject().put("machine", "@phone").put("model", "a"), 200));
+        assertFalse(failed.blocksReady("account", new JSONObject().put("machine", "selected").put("model", "b"), 200));
+    }
+
+    @Test public void aPreviousPcOrManualRecordingDoesNotPublishOverTheCurrentAssistant() throws org.json.JSONException {
+        JSONObject phone = new JSONObject().put("machine", "@phone").put("model","test")
+            .put("previousComputer", choice).put("selectedAt", 200L);
+        assertFalse(RabiEventAsrUploader.reportsSelection(phone, RabiEventAsrUploader.eventChoice(phone, "assistant_a", 199L), "assistant_a"));
+        assertTrue(RabiEventAsrUploader.reportsSelection(phone, RabiEventAsrUploader.eventChoice(phone, "assistant_a", 201L), "assistant_a"));
+        assertFalse(RabiEventAsrUploader.reportsSelection(choice, choice, "manual_a"));
+        assertFalse(RabiEventAsrUploader.reportsSelection(null, null, "call_a"));
+        assertTrue(RabiEventAsrUploader.reportsSelection(null, null, "assistant_a"));
+        assertTrue(RabiEventAsrUploader.reportsSelection(choice, choice, "assistant_a"));
     }
 
     @Test public void automaticModeUsesTheOwnerOrderOnlyAndClearsAnyPreviousPin() {

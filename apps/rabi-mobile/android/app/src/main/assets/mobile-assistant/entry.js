@@ -44,8 +44,10 @@ function renderPreferences() {
     : current === 'active' || current === 'processing' ? 'active'
     : current === 'ready' ? 'ready'
     : current === 'starting' || !current ? 'starting' : 'notice';
-  const status = enabled ? !canReceive ? '麦克风占用中' : ui.background.textContent || '等待收音'
-    : voiceSettings.shared && voiceSettings.global ? '已开启，本机未收音' : '已关闭';
+  // The native bridge checks for fresh microphone frames before returning any service error.
+  const status = !enabled ? (voiceSettings.shared && voiceSettings.global ? '已开启，本机未收音' : '已关闭')
+    : !canReceive ? '麦克风占用中'
+    : state === 'notice' && current !== 'paused' ? '正在收音' : ui.background.textContent || '等待收音';
   const text = (voiceSettings.shared ? '全局 · ' : '本机 · ') + (status === '转写中' ? '常驻转写中' : status);
   if (ui.voiceState.textContent !== text) ui.voiceState.textContent = text;
   if (ui.voiceState.dataset.state !== state) ui.voiceState.dataset.state = state;
@@ -537,6 +539,12 @@ function renderStandby() {
   if (ui.wakeHint.textContent !== hint) ui.wakeHint.textContent = hint;
 }
 
+function renderAgentNavigation() {
+  const hidden = !agent || running || ui.liveModels.open;
+  ui.agentModes.hidden = hidden;
+  ui.agentMenu.hidden = hidden || !typing;
+}
+
 function renderControls() {
   ui.enabled.checked = pendingSwitch ?? enabled;
   ui.enabled.disabled = pendingSwitch !== undefined;
@@ -551,8 +559,7 @@ function renderControls() {
     || Boolean(personaState?.roles.length && !personaState.id);
   ui.mute.disabled = !visible || !profile || profile.ttsOperation === 'silent';
   ui.speaker.disabled = ui.mute.disabled;
-  ui.agentModes.hidden = !agent || running || ui.liveModels.open;
-  ui.agentMenu.hidden = !agent || running || ui.liveModels.open || !typing;
+  renderAgentNavigation();
   ui.historyButton.hidden = typing && Boolean(agent?.active);
   ui.settingsButton.disabled = Boolean(directCall);
   ui.modeSettings.hidden = !agent;
@@ -583,23 +590,26 @@ function renderControls() {
 }
 
 const backgroundLabels = {
-  starting: ['首次检查转写服务'],
-  phoneMissing: ['本机识别模型不可用', '请检查手机上的语音识别模型，已保存的录音会保留。', '更换模型', 'model'],
+  starting: ['检查识别服务中'],
+  phoneMissing: ['本机识别模型不可用', '本机识别模型不可用，请重新选择。', '更换模型', 'model'],
   phoneDenied: ['本机模型未授权', label.PHONE_MODEL_DENIED, '更换模型', 'model'],
   phoneQuota: ['本机服务请求受限', label.PHONE_MODEL_QUOTA, '更换模型', 'model'],
-  phoneError: ['本机转写暂时中断', '录音已保留。请检查手机网络和语音识别服务。', '更换模型', 'model'],
+  phoneError: ['本机转写暂时中断', '本机识别服务暂时不可用，录音已保留。', '更换模型', 'model'],
   ready: ['转写已就绪'],
   active: ['转写中'],
   processing: ['正在识别录音'],
   paused: ['等待收音'],
   unconfigured: ['还没设置转写电脑', '选择一台提供语音识别的电脑，保存后自动转写。', '去设置'],
-  offline: ['转写电脑离线', '电脑上线后会自动恢复转写。', '换电脑'],
-  network: ['网络已断开', '录音已保留，联网后自动继续转写。'],
-  handshake: ['转写连接失败', '请检查网络和连接设置，手机会自动重试。', '转写设置'],
-  directory: ['转写设置暂时不可用', '录音已保留。可查看各台电脑的状态，确认配对电脑是否在线。', '转写设置'],
-  directoryDenied: ['无法访问转写电脑', '请检查当前账号的电脑授权，或重新选择电脑。', '转写设置'],
-  reconnecting: ['正在重连转写电脑', '连接恢复后会继续处理已保存的录音。', '查看电脑'],
-  service: ['转写服务异常', '录音已保留。请检查电脑上的语音识别服务。', '查看电脑'],
+  noProviders: ['未共享识别服务', '还没有共享的识别服务，请在电脑上启用。', '转写设置'],
+  noOnline: ['等待识别服务', '暂无在线的识别服务，录音已保留。', '转写设置'],
+  offline: ['指定电脑离线', '指定的识别电脑已离线，上线后自动补转。', '更换模型', 'model'],
+  timeout: ['连接超时', '连接识别电脑超时，稍后自动重试。', '转写设置'],
+  network: ['网络已断开', '网络已断开，联网后自动补转。'],
+  handshake: ['转写连接失败', '连接识别服务失败，请检查连接设置。', '转写设置'],
+  directory: ['识别列表更新失败', '无法更新识别列表，请检查配对电脑的连接。', '转写设置'],
+  directoryDenied: ['无法访问转写电脑', '无法读取识别列表，请检查电脑授权。', '转写设置'],
+  reconnecting: ['正在重连转写电脑', '正在重连识别电脑，录音已保留。', '查看电脑'],
+  service: ['转写服务异常', '电脑的识别服务暂时不可用，录音已保留。', '查看电脑'],
   missing: ['找不到识别模型', '请在原电脑上恢复模型，或选择其他模型。', '更换模型', 'model'],
   unavailable: ['识别模型不可用', '请在电脑上启用识别模型，或选择其他模型。', '更换模型', 'model'],
   modelError: ['识别请求被拒绝', '请检查电脑上的语音识别设置，或选择其他模型。', '更换模型', 'model'],
@@ -614,10 +624,13 @@ function refreshBackground() {
     renderPreferences();
     return;
   }
-  const phase = native.backgroundTranscriptionPhase?.() ?? 'starting';
+  let phase = native.backgroundTranscriptionPhase?.() ?? 'starting';
+  const machine = phase === 'offline' || phase === 'timeout' ? selectedModel('asr')?.machine : null;
+  // A model selection can change while the previous computer's check is in flight.
+  if (machine === phoneMachine) phase = 'starting';
+  else if (phase === 'offline' && !machine) phase = 'noOnline';
   const [status, detail, action, target] = backgroundLabels[phase] ?? backgroundLabels.reconnecting;
-  const pinned = phase === 'offline' && selectedModel('asr');
-  const useModel = (pinned || target === 'model') && typeof native.selectModel === 'function';
+  const useModel = (machine || target === 'model') && typeof native.selectModel === 'function';
   if (ui.background.textContent !== status) ui.background.textContent = status;
   const previous = ui.backgroundDock.dataset.phase;
   ui.backgroundDock.dataset.phase = phase;
@@ -1528,7 +1541,7 @@ ui.settingsButton.addEventListener('click', () => {
 });
 ui.liveModels.addEventListener('toggle', () => {
   ui.settingsButton.setAttribute('aria-expanded', String(ui.liveModels.open));
-  ui.agentModes.hidden = !agent || running || ui.liveModels.open;
+  renderAgentNavigation();
   if (ui.liveModels.open) ui.personaPicker.open = false;
   else ui.modelSettings.open = false;
 });

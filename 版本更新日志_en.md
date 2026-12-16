@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- RabiLink Android 0.3.154-dev (157) fixes a crash when opening On-device capture with a large recording history. Home and Voice show microphone and transcription status separately. You can return to the session menu after setting up a model. The Agent list keeps session titles and distinguishes the last change from the last sync. Home no longer lists stale requests for replies. iOS build 22 includes the shared Agent list changes.
+
 - The website adds daylight and night themes and a searchable directory of agents and message sources. Look up a name or host to check session support and release inclusion. The first delivery guide uses an existing Codex task and links to a full-size Message Services screenshot in each language. Reloading the website restores the selected theme.
 
 - RabiLink Android 0.3.152-dev (155) separates continuous transcription from message playback settings. Home controls have larger touch targets and the Agent list keeps your place on refresh. Jump to new messages in chat and set up recognition, playback or duplex voice separately. Recording recovery uses fewer file scans and preserves integrity checks and recovery order. iOS build 21 includes the updated Home and Model services views.

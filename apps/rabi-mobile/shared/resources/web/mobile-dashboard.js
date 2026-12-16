@@ -16,7 +16,7 @@ function createMobileDashboard({element, icon, avatarView, emit, showStatus, nav
   const queries = new Map();
   let page, data, rows, actions, options, draft;
   let signature = "", expanded = false;
-  let statusColor;
+  let statusColor, voiceButton, voiceCaption;
   function click(label, callback, cls = "") {
     const button = element("button",cls,label);
     button.type="button";
@@ -111,7 +111,24 @@ function createMobileDashboard({element, icon, avatarView, emit, showStatus, nav
     if(group.children.length) panel.append(group);
   }
 
+  function updateVoice() {
+    if(!voiceButton || !data.voice)return;
+    const {enabled,tone}=data.voice;
+    const label=data.voice.label || "语音助手";
+    let phase="off";
+    if(enabled) {
+      // Older bridges only send display text. Current Android supplies a typed state.
+      if(tone==null) phase=/^常驻转写(?:中|已就绪)$/.test(label)?"live":
+        /离线|重连|检查|请选择/.test(label)?"attention":"waiting";
+      else phase=tone==="live" || tone==="attention" ? tone : "waiting";
+    }
+    const cls="voice-state "+phase;
+    if(voiceButton.className!==cls)voiceButton.className=cls;
+    if(voiceCaption.textContent!==label)voiceCaption.textContent=label;
+  }
+
   function renderHead() {
+    voiceButton=voiceCaption=null;
     head.replaceChildren();
     head.className=page==="home"?"home-head":"";
     const name=element("div","grow");
@@ -128,13 +145,11 @@ function createMobileDashboard({element, icon, avatarView, emit, showStatus, nav
       const user=account?.label?.trim();
       name.append(element("h1","",user && user!=="已登录" ? greeting+"，"+user : greeting));
       if(data.voice) {
-        // A running preference can coexist with an unavailable microphone or ASR target.
-        const label=data.voice.label || "语音助手";
-        const phase=!data.voice.enabled?"off":/^常驻转写(?:中|已就绪)$/.test(label)?"live":
-          /离线|重连|检查|请选择/.test(label)?"attention":"waiting";
-        const status=click("",()=>emit("assistant"),"voice-state "+phase);
-        status.append(element("span","",label),icon("chevron"));
-        name.append(status);
+        voiceButton=click("",()=>emit("assistant"));
+        voiceCaption=element("span");
+        voiceButton.append(voiceCaption,icon("chevron"));
+        updateVoice();
+        name.append(voiceButton);
       }
       head.append(name,glyph("search","搜索",()=>go("search")),glyph("sliders","自定义首页",()=>go("custom")));
     } else {
@@ -461,10 +476,13 @@ function createMobileDashboard({element, icon, avatarView, emit, showStatus, nav
     data=next;
     // Directory polling must not replace the visible home, including a button under the finger.
     const key=JSON.stringify(page==="home"
-      ? [page,next.dark,next.conversations,next.shortcuts,next.status,next.voice,next.agentActivity,next.recentId,next.homeOptions,next.launchActions]
+      ? [page,next.dark,next.conversations,next.shortcuts,next.status,!!next.voice,next.agentActivity,next.recentId,next.homeOptions,next.launchActions]
       : [page,next.dark,next.conversations,next.shortcuts,next.status,next.voice,next.agentComputers,next.agentActivity,
         next.settings,next.recentId,next.homeOptions,next.directoryPending,next.phone,next.healthAt,next.phoneRecording,next.launchActions]);
-    if(!changed&&signature===key)return true;
+    if(!changed&&signature===key) {
+      if(page==="home")updateVoice();
+      return true;
+    }
     signature=key;
     actions=Array.from(new Set(next.launchActions||[])).filter(k=>Object.hasOwn(quick,k)&&k!=="all");
     options=defaults(data.homeOptions||{});

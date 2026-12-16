@@ -21,19 +21,30 @@ test('public controller API remains compatible with coordinator and preview UI',
 
 test('close fences delayed opening and completion retains durable save boundary', () => {
   assert.ok(source.includes('if (closed || active) return@onMain'));
-  assert.ok(source.includes('if (!closed && !stopping && active && generation == epoch && videoController === controller) controller.start()'));
+  const ready = source.slice(source.indexOf('private fun receiverReady('), source.indexOf('controller.start()') + 'controller.start()'.length);
+  assert.match(ready, /if \(process !== owned \|\| generation != epoch \|\| !active \|\| closed \|\| stopping \|\| !attempt\.ready\(\)\) return/);
+  assert.match(ready, /if \(auto && videoController == null\)[^]*?videoController = controller\s*controller\.start\(\)/);
+  assert.match(source, /main\.post \{ receiverReady\(epoch, owned, attempt, auto\) \}/);
+  assert.equal(source.match(/controller\.start\(\)/g)?.length, 1);
+  const startup = readFileSync(new URL('../app/src/main/java/com/rabi/link/recording/LocalMediaReceiverStartup.java', import.meta.url), 'utf8');
+  assert.match(startup, /!retired && rtmpReady && previewReady && original != null && original\.isAlive\(\)/);
+  assert.match(startup, /failed != current \|\| failed\.original != exited \|\| exited == null \|\| exited\.isAlive\(\)\) return null/);
   assert.ok(source.includes('main.removeCallbacks(it)'));
   const save = source.indexOf('RecordingStore(this).finish(id, result)');
   const complete = source.indexOf('onStopped()', save);
-  assert.ok(save > 0 && complete > save);
+  const derive = source.indexOf('VideoAudioDerivation.enqueueFinalized(this, id)', save);
+  assert.ok(save > 0 && derive > save && complete > derive);
   assert.match(source, /owned\.waitFor\(\)/);
   assert.equal((source.match(/onStopped\(\)/g) || []).length, 1, 'one terminal callback publication site');
 });
 
 test('existing recording and preview contracts are preserved', () => {
   assert.ok(source.includes('getSharedPreferences("rabi_live_recorder"'));
-  for (const setting of ['recordFormat: fmp4', 'recordPartDuration: 1s', 'recordSegmentDuration: 1m', 'recordDeleteAfter: 0s', 'rtspAddress: 127.0.0.1:${mediaSettings.previewPort}', 'overridePublisher: false']) {
+  for (const setting of ['recordFormat: fmp4', 'recordPartDuration: 1s', 'recordSegmentDuration: 1m', 'recordDeleteAfter: 0s', 'rtspAddress: 127.0.0.1:${attempt.previewPort}', 'overridePublisher: false']) {
     assert.ok(source.includes(setting), setting);
   }
+  assert.match(source, /LocalMediaReceiverStartup\(mediaSettings\.rtmpPort, mediaSettings\.previewPort\)/);
+  assert.match(source, /val previewUrl: String get\(\) = publishedAttempt\(\).*rtsp:\/\/127\.0\.0\.1:\$\{it\.previewPort\}\/rabi\/\$streamKey/);
+  assert.match(source, /takeIf \{ active && running && !stopping && !closed && it\.ready\(\) \}/);
   assert.doesNotMatch(source, /deleteRecursively|\.delete\(/);
 });

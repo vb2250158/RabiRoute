@@ -72,7 +72,9 @@ async function open(state, selectedModels = {}, initiallyEnabled = true, bridge 
     createLocalWakeRecognition: () => ({}),
     createLocalAsrAvailabilityRefresh: () => ({ stop() {}, sync() {} }),
     matchWakeWord() {},
+    createPhoneAgent: () => bridge.agent,
     RabiMobile: {
+      openAgentSetup: bridge.agent ? () => {} : undefined,
       openAsrSettings: bridge.openAsrSettings,
       openPhoneModels: bridge.openPhoneModels,
       wakeSupported: bridge.wakeSupported,
@@ -121,6 +123,26 @@ async function open(state, selectedModels = {}, initiallyEnabled = true, bridge 
     wake: (recent = [], before = Date.now()) => capture.onWake('测试角色', recent, before), get player() { return player; } };
 }
 
+test('voice settings hide both mode controls and restore the session menu when typing', async () => {
+  const state = { ...custom, capabilities: { ...custom.capabilities, mobileTextSubmit: true } };
+  const { nodes, click, trigger } = await open(state, {}, true, {
+    agent: { restore: async () => false }, selectModel() {},
+  });
+  assert.equal(nodes.agentMenu.hidden, true);
+  click('keyboard');
+  assert.equal(nodes.agentMenu.hidden, false);
+  nodes.messageText.value = '保留我的草稿';
+  click('settingsButton');
+  trigger('liveModels','toggle');
+  assert.equal(nodes.agentModes.hidden, true);
+  assert.equal(nodes.agentMenu.hidden, true);
+  click('settingsDone');
+  trigger('liveModels','toggle');
+  assert.equal(nodes.agentModes.hidden, false);
+  assert.equal(nodes.agentMenu.hidden, false);
+  assert.equal(nodes.messageText.value, '保留我的草稿');
+});
+
 test('background refresh preserves text nodes under a press and updates a changed wake limit once', async () => {
   const { nodes, refreshBackground, settingsChanged } = await open(custom, {}, true, {
     phase:'offline', openAsrSettings() {}, voiceSettings: () => '{"limit":0}',
@@ -144,6 +166,58 @@ test('background refresh preserves text nodes under a press and updates a change
   assert.equal(nodes.contextAmount.textContent, '12 条');
   assert.equal(nodes.contextSettingText.textContent, '唤醒前文 · 最多 12 条');
   assert.equal(nodes.contextButton.getAttribute('aria-label'), nodes.contextSettingText.textContent);
+});
+
+test('capture and provider status stay independent, including cached directory failures', async () => {
+  const bridge = {phase:'paused', openAsrSettings() {}, voiceSettings:()=>'{"shared":true,"global":true,"limit":6}'};
+  const { nodes, refreshBackground, callActive } = await open(custom, {}, true, bridge);
+  assert.equal(nodes.voiceState.textContent, '全局 · 等待收音');
+  for (const [phase, detail] of [
+    ['offline', /暂无在线的识别服务/],
+    ['noOnline', /暂无在线的识别服务/],
+    ['noProviders', /还没有共享的识别服务/],
+    ['directory', /无法更新识别列表/],
+    ['timeout', /连接识别电脑超时/],
+    ['network', /网络已断开/],
+  ]) {
+    bridge.phase = phase;
+    refreshBackground();
+    assert.equal(nodes.voiceState.textContent, '全局 · 正在收音', phase);
+    assert.match(nodes.backgroundIssue.textContent, detail, phase);
+    assert.doesNotMatch(nodes.backgroundIssue.textContent, /电脑.*离线/);
+    if (phase !== 'network') {
+      assert.equal(nodes.backgroundAction.hidden, false);
+      assert.equal(nodes.backgroundAction.dataset.target, 'computer');
+    }
+  }
+  callActive(true);
+  assert.doesNotMatch(nodes.voiceState.textContent, /正在收音/);
+  bridge.phase = 'paused';
+  refreshBackground();
+  callActive(false);
+  assert.doesNotMatch(nodes.voiceState.textContent, /正在收音/);
+  bridge.phase = 'ready';
+  refreshBackground();
+  assert.equal(nodes.backgroundIssue.hidden, true);
+  assert.equal(nodes.voiceState.dataset.state, 'ready');
+});
+
+test('only a confirmed selected computer can show offline, phone errors retain their own action', async () => {
+  const bridge = {phase:'offline', selectModel:()=>assert.fail('status may not change the selected model')};
+  const pc = await open(custom, {asr:{machine:'pc',model:'fixture'}}, true, bridge);
+  assert.match(pc.nodes.backgroundIssue.textContent, /指定的识别电脑已离线/);
+  assert.equal(pc.nodes.backgroundAction.dataset.target,'model');
+  bridge.phase = 'timeout';
+  pc.refreshBackground();
+  assert.match(pc.nodes.backgroundIssue.textContent, /连接识别电脑超时/);
+  assert.equal(pc.nodes.backgroundAction.dataset.target,'model');
+  bridge.phase = 'offline';
+  const local = await open(custom, {asr:{machine:'@phone',model:'local'}}, true, bridge);
+  assert.doesNotMatch(local.nodes.backgroundIssue.textContent, /电脑离线|电脑已离线/);
+  bridge.phase = 'phoneError';
+  local.refreshBackground();
+  assert.match(local.nodes.backgroundIssue.textContent,/本机识别/);
+  assert.equal(local.nodes.backgroundAction.dataset.target,'model');
 });
 
 test('transcription status opens setup without expanding history and clears on recovery', async () => {

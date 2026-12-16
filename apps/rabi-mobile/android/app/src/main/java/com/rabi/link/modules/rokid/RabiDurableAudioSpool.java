@@ -1,5 +1,7 @@
 package com.rabi.link.modules.rokid;
 
+import com.rabi.link.recording.AudioHistoryIndex;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -829,35 +831,68 @@ final class RabiDurableAudioSpool {
         writeJson(segment.metadataFile, value);
     }
 
-    private final java.util.Map<String,JSONObject> archiveSummaries = new java.util.HashMap<>();
-    private final java.util.Map<String,java.util.List<File>> archiveSummaryFiles = new java.util.HashMap<>();
-    private final java.util.LinkedHashMap<String,String> archiveCandidates = new java.util.LinkedHashMap<>();
-    private void indexArchiveSummary(JSONObject row) throws Exception {
-        String id=row.optString("eventId"); if(!archiveCandidates.containsKey(id))return;
-        String capture=archiveCandidates.get(id);
-        if(!capture.equals(row.optString("captureId")) || !"transcribe".equals(row.optString("processingPolicy")))return;
-        JSONObject summary=archiveSummaries.get(id);
-        if(summary==null) {
-            summary=new JSONObject().put("recordId",id).put("eventId",id).put("captureId",capture)
-                    .put("source",row.getString("source")).put("startedAt",row.getLong("startedAt"))
-                    .put("endedAt",row.getLong("endedAt")).put("totalBytes",0L);
-            archiveSummaries.put(id,summary);archiveSummaryFiles.put(id,new ArrayList<>());
+    /** Retain only the projection and local basenames. The full manifest is read on demand. */
+    private static final class ArchiveSummary {
+        final String source;
+        final List<String> pcmNames = new ArrayList<>(4);
+        long startedAt = Long.MAX_VALUE;
+        long endedAt = Long.MIN_VALUE;
+        long totalBytes;
+
+        ArchiveSummary(String source) {
+            this.source = source;
         }
-        if(!summary.getString("source").equals(row.getString("source")))throw new IllegalArgumentException("archive summary source mismatch");
-        summary.put("startedAt",Math.min(summary.getLong("startedAt"),row.getLong("startedAt")))
-                .put("endedAt",Math.max(summary.getLong("endedAt"),row.getLong("endedAt")))
-                .put("totalBytes",summary.getLong("totalBytes")+row.getLong("bytes"));
-        archiveSummaryFiles.get(id).add(new File(segmentsDirectory,new File(row.getString("pcmFileName")).getName()));
+
+        void add(JSONObject row) throws Exception {
+            if (!source.equals(row.getString("source"))) throw new IllegalArgumentException("archive summary source mismatch");
+            long start = row.getLong("startedAt");
+            long end = row.getLong("endedAt");
+            long bytes = row.getLong("bytes");
+            String name = new File(row.getString("pcmFileName")).getName();
+            startedAt = Math.min(startedAt, start);
+            endedAt = Math.max(endedAt, end);
+            totalBytes += bytes;
+            pcmNames.add(name);
+        }
+
+        boolean mediaPresent(File directory) {
+            if (pcmNames.isEmpty()) return false;
+            for (String name : pcmNames) if (!new File(directory, name).isFile()) return false;
+            return true;
+        }
     }
+
+    private final java.util.Map<String, ArchiveSummary> archiveSummaries = new java.util.HashMap<>();
+    private final java.util.LinkedHashMap<String,String> archiveCandidates = new java.util.LinkedHashMap<>();
+
+    private void indexArchiveSummary(JSONObject row) throws Exception {
+        String id = row.optString("eventId");
+        String capture = archiveCandidates.get(id);
+        if (capture == null || !capture.equals(row.optString("captureId"))
+                || !"transcribe".equals(row.optString("processingPolicy"))) return;
+        ArchiveSummary summary = archiveSummaries.get(id);
+        if (summary == null) {
+            summary = new ArchiveSummary(row.getString("source"));
+            summary.add(row);
+            archiveSummaries.put(id, summary);
+        } else {
+            summary.add(row);
+        }
+    }
+
     /** Metadata projection only. Media presence is not a checksum verification or upload approval. */
     synchronized JSONArray archivePendingSummaries(com.rabi.link.recording.RecordingArchiveCoordinator.Target target,int limit) throws Exception {
-        JSONArray rows=new JSONArray();
-        for(String id:nextArchiveCandidates(target,limit)) {
-            JSONObject cached=archiveSummaries.get(id);if(cached==null)continue;
-            JSONObject intent=readJson(new File(root,"event-intent-"+id+".json"));
-            if(cached.getLong("totalBytes")!=intent.getLong("expectedBytes"))continue;
-            boolean present=true;for(File file:archiveSummaryFiles.get(id))if(!file.isFile()){present=false;break;}
-            rows.put(new JSONObject(cached.toString()).put("owner",target.owner).put("workerId",target.workerId)
+        JSONArray rows = new JSONArray();
+        for (String id : nextArchiveCandidates(target, limit)) {
+            ArchiveSummary cached = archiveSummaries.get(id);
+            if (cached == null) continue;
+            JSONObject intent = readJson(new File(root, "event-intent-" + id + ".json"));
+            if (cached.totalBytes != intent.getLong("expectedBytes")) continue;
+            boolean present = cached.mediaPresent(segmentsDirectory);
+            rows.put(new JSONObject().put("recordId", id).put("eventId", id).put("captureId", archiveCandidates.get(id))
+                    .put("source", cached.source).put("startedAt", cached.startedAt)
+                    .put("endedAt", cached.endedAt).put("totalBytes", cached.totalBytes)
+                    .put("owner",target.owner).put("workerId",target.workerId)
                     .put("storageNamespaceId",target.namespace).put("localMediaPresent",present)
                     .put("archiveState",present?"pending":"blocked").put("reason",present?"":"missing_local_media")
                     .put("uploadable",present));
@@ -883,13 +918,18 @@ final class RabiDurableAudioSpool {
         }
         return result;
     }
-    private void recoverArchiveCandidates() throws Exception {
-        archiveCandidates.clear(); archiveSummaries.clear(); archiveSummaryFiles.clear();
+    private void recoverArchiveCandidates(boolean mayHaveReceipts) throws Exception {
+        archiveCandidates.clear(); archiveSummaries.clear();
         File[] intents=root.listFiles((dir,name)->name.startsWith("event-intent-")&&name.endsWith(".json"));
         if(intents==null)return;
         for(File file:intents)try { JSONObject row=readJson(file); String id=row.getString("eventId");
             if("committed".equals(row.optString("state")) && "transcribe".equals(row.optString("processingPolicy"))) {
-                try{validatedArchive(id);}catch(Exception absent){archiveCandidates.put(id,row.getString("captureId"));}
+                // Only a successful empty listing proves that every committed event lacks a receipt.
+                if (mayHaveReceipts) {
+                    try { validatedArchive(id); continue; }
+                    catch (Exception invalid) { /* Keep missing or invalid receipts eligible for recovery. */ }
+                }
+                archiveCandidates.put(id,row.getString("captureId"));
             }
         }catch(Exception invalid){}
     }
@@ -908,16 +948,17 @@ final class RabiDurableAudioSpool {
         JSONObject saved=validatedArchive(id);requireArchiveTarget(saved.getJSONObject("manifest").getString("captureId"),target);
         return new JSONObject().put("manifest",saved.getJSONObject("manifest")).put("receipt",saved.getJSONObject("receipt"));
     }
-    private void recoverPendingArchiveEvictions() {
+    private boolean recoverPendingArchiveEvictions() {
         pendingArchiveEvictions.clear();
         File[] receipts=root.listFiles((dir,name)->name.startsWith("archive-receipt-")&&name.endsWith(".json"));
-        if(receipts==null)return;
+        if(receipts==null)return true; // A failed listing cannot establish absence.
         for(File file:receipts)try {
             String id=file.getName().substring("archive-receipt-".length(),file.getName().length()-5);
             JSONObject saved=validatedArchive(id);File intent=new File(root,"archive-eviction-"+id+".json");
             if(intent.exists() && "complete".equals(readJson(intent).optString("state")))continue;
             pendingArchiveEvictions.put(id,saved.getJSONObject("manifest").getString("captureId"));
         }catch(Exception invalid){lastFailure="archive_receipt_invalid";}
+        return receipts.length != 0;
     }
     private void accountArchivedRow(JSONObject row) throws Exception {
         long sequence=row.getLong("sequence");
@@ -968,12 +1009,13 @@ final class RabiDurableAudioSpool {
             boolean complete = true;
             for(java.util.Map.Entry<String,String> item:archiveCandidates.entrySet()) {
                 if(!id.equals(item.getValue())) continue;
-                JSONObject summary = archiveSummaries.get(item.getKey());
-                java.util.List<File> files = archiveSummaryFiles.get(item.getKey());
-                if(summary == null || files == null || files.isEmpty()
-                    || summary.getLong("totalBytes") != readJson(new File(root,"event-intent-"+item.getKey()+".json")).getLong("expectedBytes")) { complete=false; break; }
-                for(File file:files) if(!file.isFile()) { complete=false; break; }
-                if(!complete) break;
+                ArchiveSummary summary = archiveSummaries.get(item.getKey());
+                if (summary == null
+                        || summary.totalBytes != readJson(new File(root,"event-intent-"+item.getKey()+".json")).getLong("expectedBytes")
+                        || !summary.mediaPresent(segmentsDirectory)) {
+                    complete = false;
+                    break;
+                }
             }
             if(!complete) { conflicts++; continue; }
             try { authorizeArchive(id,target); } catch(IllegalArgumentException mismatch) { conflicts++; }
@@ -996,10 +1038,10 @@ final class RabiDurableAudioSpool {
                 || eventId.equals(activeEventId) && activeOutput != null) throw new IllegalArgumentException("archive event not sealed");
         String capture = transaction.getString("captureId"); requireArchiveTarget(capture,target);
         java.util.List<Segment> segments = new ArrayList<>();
-        java.util.List<File> indexed=archiveSummaryFiles.get(eventId);
-        if(indexed==null)throw new IllegalStateException("archive event index missing");
-        for (File pcmReference : new ArrayList<>(indexed)) {
-            File file=metadataForSequence(sequenceFromName(pcmReference.getName()));
+        ArchiveSummary indexed = archiveSummaries.get(eventId);
+        if (indexed == null) throw new IllegalStateException("archive event index missing");
+        for (String pcmName : indexed.pcmNames) {
+            File file = metadataForSequence(sequenceFromName(pcmName));
             JSONObject row = readJson(file);
             if (eventId.equals(row.optString("eventId"))) {
                 if (!capture.equals(row.optString("captureId")) || !transaction.getString("source").equals(row.optString("source"))
@@ -1115,7 +1157,7 @@ final class RabiDurableAudioSpool {
                 || !committed.getString("captureId").equals(manifest.getString("captureId")))throw new IllegalArgumentException("archive event changed");
         writeJson(new File(root,"archive-receipt-"+archiveId(manifest.getString("recordId"))+".json"),
                 new JSONObject().put("manifest",manifest).put("receipt",verified).put("target",archiveTarget(target)));
-        archiveCandidates.remove(recordId); archiveSummaries.remove(recordId); archiveSummaryFiles.remove(recordId);
+        archiveCandidates.remove(recordId); archiveSummaries.remove(recordId);
         pendingArchiveEvictions.put(recordId,manifest.getString("captureId"));
     }
     synchronized boolean evictArchive(com.rabi.link.recording.RecordingArchiveCoordinator.Target target, JSONObject manifest, JSONObject receipt, boolean remoteReady) throws Exception {
@@ -1271,9 +1313,9 @@ final class RabiDurableAudioSpool {
         recoverAcknowledgedCleanupTransactions();
         recoveringArchiveEvictions=true;
         try { recoverArchiveEvictions(); } finally { recoveringArchiveEvictions=false; }
-        recoverPendingArchiveEvictions();
+        boolean mayHaveArchiveReceipts = recoverPendingArchiveEvictions();
         archivedBytes=archivedUnacknowledgedBytes=0;archivedLedgerSequences.clear();
-        recoverArchiveCandidates();
+        recoverArchiveCandidates(mayHaveArchiveReceipts);
         totalStoredBytes = 0;
         long maximumSequence = 0L;
         // Every filename reserves its sequence. Only partials have ordered recovery side effects.
@@ -1351,16 +1393,26 @@ final class RabiDurableAudioSpool {
         indexedPendingBytes = 0L;
         acknowledgedSequences.clear();
         Set<String> recoveredEvents = new HashSet<>();
+        // Reuse the startup scan for history. Recording and recovery never depend on this hint.
+        AudioHistoryIndex.Seed history;
+        try {
+            history = AudioHistoryIndex.begin(segmentsDirectory);
+        } catch (RuntimeException | OutOfMemoryError ignored) {
+            history = null;
+        }
+        byte[] metadataBuffer = new byte[4096];
         for (File metadata : metadataFiles()) {
+            JSONObject value;
             try {
-                JSONObject value = readJson(metadata);
+                value = readRecoveryMetadata(metadata, metadataBuffer);
                 indexArchiveSummary(value);
                 long sequence = value.optLong("sequence", sequenceFromName(metadata.getName()));
-                if (value.has("remoteRef")) { accountArchivedRow(value); continue; } // Rebuild once in the startup metadata pass.
-                if ("acked".equals(value.optString("uploadState", "sealed"))) {
+                if (value.has("remoteRef")) {
+                    accountArchivedRow(value);
+                } else if ("acked".equals(value.optString("uploadState", "sealed"))) {
                     try {
                         ensureAckJournal(value);
-                    } catch (Throwable receiptError) {
+                    } catch (Exception receiptError) {
                         lastFailure = "ack_receipt_" + receiptError.getClass().getSimpleName();
                         appendAudit("ack_receipt_recovery_failed", new JSONObject()
                                 .put("id", value.optString("id", ""))
@@ -1378,9 +1430,18 @@ final class RabiDurableAudioSpool {
                     if ("transcribe".equals(value.optString("processingPolicy")) && !value.optString("eventId").isEmpty())
                         recoveredEvents.add(value.optString("eventId"));
                 }
-            } catch (Throwable error) {
+            } catch (Exception error) {
                 poisonSequence(sequenceFromName(metadata.getName()), metadata,
                         "metadata_" + error.getClass().getSimpleName(), "unknown", "", metadata.length());
+                continue;
+            }
+            // An index failure is never evidence of a damaged recording.
+            if (history != null) {
+                try {
+                    history.add(metadata, value);
+                } catch (RuntimeException | OutOfMemoryError ignored) {
+                    history = null;
+                }
             }
         }
         // One seal per recovered event, in the existing metadata pass, without rereading every shard.
@@ -1397,6 +1458,13 @@ final class RabiDurableAudioSpool {
         persistState();
         completeRecoveredCleanupTransactions();
         cleanupAcknowledged(false);
+        if (history != null) {
+            try {
+                history.publish();
+            } catch (RuntimeException | OutOfMemoryError ignored) {
+                // The first reader can rebuild from the surviving files.
+            }
+        }
     }
 
     private long loadState() {
@@ -1769,20 +1837,21 @@ final class RabiDurableAudioSpool {
                 && ackJournalRecords + 1 < ackJournalMaxRecords && ackJournalBytes + 65536L < ackJournalMaxBytes) return;
         lastJournalPruneAt = now;
         long cutoff = clock.now() - ACK_JOURNAL_RETENTION_MS;
-        for (File file : journalFiles()) {
-            JSONObject record = readAckJournalRecord(file);
-            if (record.getLong("ackedAt") >= cutoff) continue;
-            if (!file.delete()) throw new IllegalStateException("cannot expire durable acknowledgement journal record");
-        }
-        measureAckJournal();
-    }
-
-    private void measureAckJournal() throws Exception {
+        // The spool owns this directory. Publish totals only after validation and expiry succeed.
         long bytes = 0L;
         long records = 0L;
         long maximum = 0L;
-        for (File file : journalFiles()) {
+        File[] files = journalFiles();
+        // list() maps an unreadable directory to an empty array. Preserve the old second
+        // measurement in that case without expiring records from an unverified first listing.
+        boolean measureOnly = files.length == 0;
+        if (measureOnly) files = journalFiles();
+        for (File file : files) {
             JSONObject record = readAckJournalRecord(file);
+            if (!measureOnly && record.getLong("ackedAt") < cutoff) {
+                if (!file.delete()) throw new IllegalStateException("cannot expire durable acknowledgement journal record");
+                continue;
+            }
             bytes += file.length();
             records += 1L;
             maximum = Math.max(maximum, record.getLong("sourceSequence"));
@@ -1824,6 +1893,24 @@ final class RabiDurableAudioSpool {
             return null;
         }
         return new Segment(value, pcm, metadata);
+    }
+
+    // During startup a single scan can contain over 100,000 small JSON files. Reuse one block
+    // for the common case. Oversized records continue from the same open file, without truncation.
+    private static JSONObject readRecoveryMetadata(File file, byte[] block) throws Exception {
+        try (FileInputStream input = new FileInputStream(file)) {
+            int used = 0;
+            while (used < block.length) {
+                int n = input.read(block, used, block.length - used);
+                if (n < 0) return new JSONObject(new String(block, 0, used, StandardCharsets.UTF_8));
+                used += n;
+            }
+            java.io.ByteArrayOutputStream large = new java.io.ByteArrayOutputStream(2 * block.length);
+            large.write(block);
+            int n;
+            while ((n = input.read(block)) != -1) large.write(block, 0, n);
+            return new JSONObject(large.toString("UTF-8"));
+        }
     }
 
     private JSONObject readJson(File file) throws Exception {

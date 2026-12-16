@@ -108,6 +108,91 @@ class MobileAgentDirectoryTest {
         assertFalse(rows.toString().contains("未公开的消息"))
     }
 
+    @Test fun identifiersAreNeverTitlesAndARealRenameKeepsTheOriginalDestination() {
+        val uuid = "00000000-0000-4000-8000-000000000001"
+        fun snapshot(title: String, previous: MobileAgentDirectory.Snapshot? = null, saved: Map<String,String> = emptyMap()) =
+            MobileAgentDirectory.overview(device, directory(owner("codex",task(uuid).put("title",title))), previous, saved)
+        val first = snapshot(uuid)
+        val original = first.endpoints.single().rows.single()
+        assertEquals(uuid, original.id)
+        assertEquals("未命名会话",original.title)
+        assertNull(MobileAgentDirectory.readableTitle("  $thread ",thread))
+        assertNull(MobileAgentDirectory.readableTitle(uuid.uppercase()))
+        assertNull(MobileAgentDirectory.readableTitle("fa".repeat(16)))
+        val titled = snapshot("核对会话 $uuid",first)
+        val latest = snapshot("  $uuid  ",titled).endpoints.single().rows.single()
+        assertEquals(original.key,latest.key)
+        assertEquals("核对会话 $uuid",latest.title)
+        val cache = MobileAgentPreview.capture(device,"电脑",titled,1000L)
+        val restored = snapshot(uuid,saved=cache.titles()).endpoints.single().rows.single()
+        assertEquals(latest.title,restored.title)
+        val local = MobileAgentDirectory.phone(JSONObject().put("sessions",JSONArray()
+            .put(JSONObject().put("id",uuid).put("title",uuid).put("name","小满"))))
+        assertEquals("小满",local.rows.single().title)
+        assertEquals(uuid,local.rows.single().id)
+    }
+
+    @Test fun staleObservationsKeepTheirOriginalClockAndNeverExtendOnSuccessfulReads() {
+        val start = 1_000_000L
+        fun document(state: String) = directory(owner("codex",task()).put("state",state).put("observedAt",start))
+        val live = MobileAgentDirectory.overview(device,document("ready"))
+        val fresh = MobileAgentPreview.capture(device,"电脑",live,start)
+        val old = MobileAgentDirectory.overview(device,document("stale"),live)
+        assertTrue(old.ready)
+        assertFalse(old.endpoints.single().live)
+        assertEquals("stale",old.endpoints.single().sourceState)
+        val stale = MobileAgentPreview.capture(device,"电脑",old,start + 7_200_000L,fresh)
+        assertEquals(start,stale.at)
+        val delayed = MobileAgentPreview.encode("scope",listOf(stale))
+        assertTrue(MobileAgentPreview.decode(delayed,"scope",start + 7_199_999L).isEmpty())
+        assertEquals(1,stale.rows.length())
+        assertEquals(0,MobileAgentPreview.home(listOf(stale),null).length())
+        assertEquals(0,MobileAgentPreview.capture(device,"电脑",old,start + 86_400_000L,stale).rows.length())
+        val stored = MobileAgentPreview.encode("scope",listOf(fresh))
+        fun count(age: Long) = MobileAgentPreview.home(MobileAgentPreview.decode(stored,"scope",start+age),null).length()
+        assertEquals(1,count(59_999L))
+        assertEquals(0,count(60_000L))
+        assertTrue(fresh.markHistorical())
+        assertFalse(fresh.markHistorical())
+        assertEquals(0,MobileAgentPreview.home(listOf(fresh),null).length())
+    }
+
+    @Test fun sourcesExpireIndependentlyAndEmptyAcknowledgementsClearOnlyTheirOwnHistory() {
+        val start = 10_000L
+        val now = start + 86_399_990L
+        val old = owner("codex",task("old")).put("observedAt",start).put("state","unavailable")
+        val fresh = owner("dsh",task("new").put("title","今天")).put("observedAt",now)
+            .put("sourceId","ef".repeat(16))
+        val mixed = MobileAgentDirectory.overview(device,directory(old,fresh))
+        val saved = MobileAgentPreview.capture(device,"电脑",mixed,now)
+        assertEquals(2,saved.rows.length())
+        assertEquals(1,MobileAgentPreview.home(listOf(saved),null).length())
+        val stored = MobileAgentPreview.encode("scope",listOf(saved))
+        val next = MobileAgentPreview.decode(stored,"scope",now + 10L).single()
+        assertEquals(1,next.rows.length())
+        assertEquals("今天",next.rows.getJSONObject(0).getString("title"))
+        val warming = directory(fresh.put("items",JSONObject.NULL),ready=false)
+        val pending = MobileAgentPreview.capture(device,"电脑",MobileAgentDirectory.overview(device,warming),now+11L,next)
+        assertEquals(1,pending.rows.length())
+        assertEquals(now,pending.at)
+        assertEquals(0,MobileAgentPreview.home(listOf(pending),null).length())
+        val empty = directory(fresh.put("items",JSONArray()))
+        val cleared = MobileAgentPreview.capture(device,"电脑",MobileAgentDirectory.overview(device,empty),now+12L,pending)
+        assertEquals(0,cleared.rows.length())
+    }
+
+    @Test fun preUpgradeIdentifiersAreCleanedAndLegacyPendingStateIsNotAssumedCurrent() {
+        val uuid = "550e8400-e29b-41d4-a716-446655440000"
+        val old = MobileAgentPreview(device,"电脑",100L,JSONArray().put(JSONObject().put("key","prior")
+            .put("state","running").put("title",uuid).put("live",true)))
+        val loaded = MobileAgentPreview.decode(MobileAgentPreview.encode("scope",listOf(old)),"scope",200L)
+        val row = loaded.single().rows.getJSONObject(0)
+        assertEquals("未命名会话",row.getString("title"))
+        assertFalse(row.getBoolean("live"))
+        assertFalse(loaded.single().encode().toString().contains(uuid))
+        assertEquals(0,MobileAgentPreview.home(loaded,null).length())
+    }
+
     @Test fun deepLinkEscapesReservedCharactersAndRejectsExtraSelectors() {
         val path = MobileAgentDestination(source = source, thread = thread).fragment
         assertEquals("/roles/agent-sessions?source=&sessionSource=" + source + "&thread=task%20%2B%3D%26%2F%E6%B5%8B%E8%AF%95", path)

@@ -13,6 +13,8 @@ function dashboard() {
     const children = [], listeners = {}, attributes = {};
     return {
       tag, tagName:tag.toUpperCase(), className, children, attributes, label, style: {}, classList: { add() {} },
+      get textContent() { return this.label; },
+      set textContent(value) { this.label=value; },
       append: (...items) => children.push(...items),
       prepend: (...items) => children.unshift(...items),
       replaceChildren: (...items) => children.splice(0, children.length, ...items),
@@ -199,7 +201,7 @@ test("the inbox heading and shortcuts use only capabilities declared by the host
   assert.equal(items.children[0].children[0],"messages");
 });
 
-test("home voice feedback distinguishes a live transcript from waiting, disabled and offline",()=>{
+test("the legacy home bridge keeps the original label-based voice colors and actions",()=>{
   const {render,head,events}=dashboard();
   for(const [label,enabled,phase] of [
     ["转写电脑离线",true,"attention"],["等待收音",true,"waiting"],["常驻转写已就绪",true,"live"],
@@ -212,6 +214,33 @@ test("home voice feedback distinguishes a live transcript from waiting, disabled
     status.click();
     assert.deepEqual(events.pop(),{action:"assistant"});
   }
+});
+
+test("home voice changes keep the button, cards and tap target while ASR fails, retries and recovers",()=>{
+  const {render,head,content,events}=dashboard();
+  const update=(label,tone,enabled=true)=>render("home",{voice:{label,tone,enabled}});
+  update("等待收音","waiting");
+  const original=head.children[0].children[1],caption=original.children[0],firstCard=content()[1];
+  assert.ok(firstCard);
+  for(const [label,tone,enabled,phase=tone] of [
+    ["已开启，本机未收音","waiting"],["正在恢复记录","waiting"],
+    ["正在收音 · 识别超时","attention"],["正在识别录音","waiting"],
+    ["转写已就绪","waiting"],["常驻转写中","live"],["等待收音","waiting"],
+    ["正在收音 · 电脑离线","attention"],["语音助手已关闭","off",false],
+    ["已关闭","live",false,"off"],["常驻转写中","unknown",true,"waiting"],
+  ]){
+    update(label,tone,enabled);
+    const status=head.children[0].children[1];
+    assert.equal(status,original);
+    assert.equal(status.children[0],caption);
+    assert.equal(caption.textContent,label);
+    assert.equal(status.className,"voice-state "+phase);
+    assert.equal(content()[1],firstCard);
+    status.click();
+    assert.deepEqual(events.pop(),{action:"assistant"});
+  }
+  render("home",{});
+  assert.equal(head.children[0].children.length,1);
 });
 
 test("paired hero titles keep the subject intact and switching themes updates every cover",()=>{

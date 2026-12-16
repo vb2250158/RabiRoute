@@ -17,7 +17,59 @@ internal data class RecordingStatusPresentation(val title: String, val detail: S
                 return RecordingStatusPresentation("正在保存", status, false)
             if (running && receiving) return RecordingStatusPresentation("正在记录", "", false)
             val title = if (!running || status.contains("恢复")) "等待恢复采集" else "等待采集数据"
-            return RecordingStatusPresentation(title, status.ifBlank { "尚未收到采集数据，请检查设备和权限。" }, true)
+            val detail = status.takeUnless { it.contains("正在接收声音") || it.contains("收到静音数据") }.orEmpty()
+            return RecordingStatusPresentation(title, detail.ifBlank { "尚未收到采集数据，请检查设备和权限。" }, true)
+        }
+    }
+}
+
+/** Frame evidence belongs to the current recording window. Video owns its own timeout. */
+internal data class RecordingSignal private constructor(
+    val receiving: Boolean,
+    val remainingMs: Long,
+    private val device: Device,
+    private val sound: Boolean
+) {
+    private enum class Device(val label: String) {
+        PHONE("手机麦克风"), GLASSES("眼镜麦克风"), CAMERA("眼镜相机"), HEALTH("健康设备"), LOCATION("手机定位"), UNKNOWN("")
+    }
+    val sourceName get() = device.label
+    val audioState get() = if (sound) "正在收音" else "收到静音"
+    val phoneSubtitle get() = if (device == Device.PHONE) audioState else "本机 · 自动参与录音"
+    fun glassesSubtitle(authorized: Boolean) = when (device) {
+        Device.GLASSES -> audioState
+        Device.CAMERA -> "正在接收画面"
+        else -> if (authorized) "已授权 · 点击连接" else "待连接"
+    }
+    val audioCaption get() = if (sourceName.isEmpty()) audioState else "$audioState · ${sourceName.removeSuffix("麦克风")}"
+
+    companion object {
+        private val idle = RecordingSignal(false, 0L, Device.UNKNOWN, false)
+        private val camera = RecordingSignal(true, 0L, Device.CAMERA, false)
+
+        fun freshFrameAge(windowStartedAt: Long, lastReceivedAt: Long, now: Long, maxAgeMs: Long): Long? {
+            if (lastReceivedAt <= 0L || lastReceivedAt < windowStartedAt || lastReceivedAt > now) return null
+            return (now - lastReceivedAt).takeIf { it <= maxAgeMs }
+        }
+
+        fun read(running: Boolean, mode: String, windowStartedAt: Long, lastReceivedAt: Long,
+                 now: Long, audioSource: String?, hasSound: Boolean, videoReceiving: Boolean = false): RecordingSignal {
+            if (!running) return idle
+            if (mode == "video") return if (videoReceiving) camera else idle
+            val freshness = if (mode == "health" || mode == "location") 300_000L else 5_000L
+            val age = freshFrameAge(windowStartedAt, lastReceivedAt, now, freshness - 1) ?: return idle
+            val remaining = freshness - age
+            val source = when (mode) {
+                "health" -> Device.HEALTH
+                "location" -> Device.LOCATION
+                "audio" -> when (audioSource) {
+                    "mobile", "phone" -> Device.PHONE
+                    "glasses" -> Device.GLASSES
+                    else -> Device.UNKNOWN
+                }
+                else -> return idle
+            }
+            return RecordingSignal(true, remaining, source, hasSound)
         }
     }
 }
