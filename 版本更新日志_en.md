@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Fixed Windows packaging failures caused by the stale persona migration target. Earlier versions, including 0.1.184, now migrate to the bundled 0.1.185.
+
 - io.rabiroute.manager.persona 0.1.185 / io.rabiroute.endpoint.douyin-personal 0.1.2 / io.rabiroute.endpoint.xiaohongshu-personal 0.1.2 — Show the account form when adding a Douyin or Xiaohongshu personal endpoint. Save the alias and optional inbox settings for that endpoint.
 
 - io.rabiroute.endpoint.bilibili 0.1.5 and io.rabiroute.manager.social-media 0.1.27 now support Agent Send submissions with Route-bound account and archive checks, separate 16:9 and 4:3 covers, AI disclosure and a BV receipt. Fixed the SDK dropping the 4:3 cover.
