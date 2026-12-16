@@ -11,16 +11,25 @@ function desktopBitrate(width, height, fps) {
 
 // FFmpeg's localhost RTP muxer writes a whole encoded picture at once. Only complete
 // H.264 access units enter the paced SRTP sender, so a damaged picture never starts a new GOP.
-export function desktopRtpPacer({ send, fail, kbps, onBacklog, local = false, now = () => performance.now(), schedule = setTimeout, cancel = clearTimeout }) {
+export function desktopRtpPacer({ send, fail, kbps, onBacklog, onFrameSent, local = false, now = () => performance.now(), schedule = setTimeout, cancel = clearTimeout }) {
   // Leave room above the encoder's VBV rate for packet headers and IDR recovery.
-  let bytesPerMs, burst, maxBytes;
+  let bytesPerMs, burst, maxBytes, maxKeyBytes, keyDue = -Infinity;
   function setRate(value) {
     // One Windows timer tick can exceed 15 ms. A bucket smaller than one
     // tick caps throughput below the configured bitrate even on an idle LAN.
     // Permit a frame-sized burst, with a hard datagram budget for slow peers.
-    bytesPerMs = value * (local ? 1.9 : 1.35) / 8;
+    const rate = value * (local ? 1.9 : 1.35) / 8;
+    if (rate === bytesPerMs) return;
+    const t = now();
+    // Rescale the remaining pacing time, preserving any existing stall.
+    const remaining = keyDue > t ? (keyDue - t) * bytesPerMs : 0;
+    bytesPerMs = rate;
     burst = Math.max(2300, Math.min(64 * 1024, bytesPerMs * 20));
     maxBytes = Math.max(64 * 1024, bytesPerMs * 220);
+    // A rate cut can leave an IDR sized for the previous encoder rate.
+    // Allow one extra pacing window for that picture only, capped at 128 KiB.
+    maxKeyBytes = maxBytes + Math.min(128 * 1024, bytesPerMs * 220);
+    if (remaining) keyDue = t + Math.min(remaining, maxKeyBytes) / bytesPerMs;
   }
   setRate(kbps);
   let frame, lastSeq, outputSeq, broken = false, waitingForIdr = true, closed = false;
@@ -43,6 +52,9 @@ export function desktopRtpPacer({ send, fail, kbps, onBacklog, local = false, no
           active = queued.shift();
           if (!active) break;
           queuedBytes -= active.size;
+          // Charging normal IDR transmission to the waiting deltas can trigger
+          // back-to-back keyframe requests. A stalled send still ages out.
+          if (active.idr) keyDue = now() + active.size / bytesPerMs;
           index = 0;
         }
         const packet = active.packets[index];
@@ -64,8 +76,12 @@ export function desktopRtpPacer({ send, fail, kbps, onBacklog, local = false, no
         stats.sentPackets++;
         if (++index === active.packets.length) {
           stats.sentFrames++;
-          if (active.idr) stats.sentKeyframes++;
+          if (active.idr) {
+            stats.sentKeyframes++;
+            keyDue = Math.min(keyDue, now());
+          }
           active = undefined;
+          onFrameSent?.();
         }
       }
     } catch (error) { if (!closed) fail(error); }
@@ -80,11 +96,14 @@ export function desktopRtpPacer({ send, fail, kbps, onBacklog, local = false, no
     lastSeq = seq;
     if (frame && ts !== frame.ts) { frame = undefined; recover(); }
     if (!frame) { frame = {ts, packets: [], size: 0, idr: false, at:now()}; broken = false; }
-    if (gap || frame.size + packet.length > maxBytes) { broken = true; recover(); }
+    if (!broken && containsIdr(packet)) frame.idr = true;
+    if (!broken && (gap || frame.size + packet.length > (frame.idr ? maxKeyBytes : maxBytes))) {
+      broken = true;
+      recover();
+    }
     if (!broken) {
       frame.packets.push(packet);
       frame.size += packet.length;
-      if (containsIdr(packet)) frame.idr = true;
     }
     if (!(packet[1] & 128)) return;
     const complete = frame;
@@ -92,9 +111,12 @@ export function desktopRtpPacer({ send, fail, kbps, onBacklog, local = false, no
     if (broken) { stats.discardedFrames++; return; }
     // Keep the current partially transmitted frame intact. After dropping references
     // only resume on a complete IDR carrying the encoder's repeated parameter sets.
-    if (queuedBytes + complete.size > maxBytes || queued.length && now() - queued[0].at > (onBacklog ? 75 : 140)) {
+    if (complete.idr && queued.length) recover();
+    const referenceBytes = queued[0]?.idr ? queued[0].size : 0;
+    if (queued.length && (queuedBytes - referenceBytes + complete.size > maxBytes ||
+        now() - Math.max(queued[0].at, keyDue) > (onBacklog ? 75 : 140))) {
       recover();
-      if (!complete.idr) onBacklog?.();
+      onBacklog?.();
     }
     if (waitingForIdr && !complete.idr) { stats.discardedFrames++; return; }
     waitingForIdr = false;
@@ -344,13 +366,16 @@ export async function startDesktopVideo(offer, geometry, signal, onReceiverProgr
     const native = process.platform === "win32" && process.arch === "x64" && geometry.display &&
       existsSync(packagedDesktopEncoder);
     let next = native ? -1 : 0, delivered = false;
-    function complete() {
-      if (delivered) { mediaIdle.refresh(); return; }
+    // The first accepted frame commits the encoder. Once committed, incoming
+    // frames cannot keep the session alive if actual transmission is blocked.
+    function startMedia() {
+      if (delivered) return;
       clearTimeout(watchdog);
       delivered = true;
       mediaIdle = setTimeout(close, 3500);
       mediaIdle.unref();
     }
+    const onFrameSent = () => mediaIdle?.refresh();
     function startNative() {
       const { bounds, width, height, display } = geometry;
       feedback = desktopFeedback({ width, height, fps, apply(rate, frames, key) {
@@ -367,14 +392,14 @@ export async function startDesktopVideo(offer, geometry, signal, onReceiverProgr
       // existing startup fallback can try FFmpeg with cursor drawing disabled.
       if (localCursor) args.push("--local-cursor");
       const proc = spawn(packagedDesktopEncoder, args.map(String), { windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
-      pacer = desktopRtpPacer({ kbps: feedback.kbps, local, send: packet => sender.sendRtp(packet), fail: close,
+      pacer = desktopRtpPacer({ kbps: feedback.kbps, local, send: packet => sender.sendRtp(packet), fail: close, onFrameSent,
         onBacklog: () => feedback.recover(true) });
       const feed = nativePictures(packet => pacer.push(packet), hz => feedback.display(hz));
       proc.stdin.on("error", () => proc.kill());
       proc.stdout.on("error", () => proc.kill());
       proc.stdout.on("data", chunk => {
         if (closed || child !== proc) return;
-        try { if (feed(chunk)) complete(); }
+        try { if (feed(chunk)) startMedia(); }
         catch { proc.kill(); }
       });
       return proc;
@@ -388,7 +413,7 @@ export async function startDesktopVideo(offer, geometry, signal, onReceiverProgr
         ++next;
         child = startNative();
       } else {
-        pacer = desktopRtpPacer({ kbps, local, send: packet => sender.sendRtp(packet), fail: close });
+        pacer = desktopRtpPacer({ kbps, local, send: packet => sender.sendRtp(packet), fail: close, onFrameSent });
         child = spawn(defaultRecorderExecutable(), candidates[next++], { windowsHide: true, stdio: "ignore" });
       }
       const proc = child;
@@ -398,7 +423,7 @@ export async function startDesktopVideo(offer, geometry, signal, onReceiverProgr
     }
     socket.on("message", bytes => {
       // The native pipe and FFmpeg's localhost socket are mutually exclusive.
-      if (!closed && !feedback && pacer?.push(bytes)) complete();
+      if (!closed && !feedback && pacer?.push(bytes)) startMedia();
     });
     observeDesktopReceiver(sender, report => {
       if (closed) return;

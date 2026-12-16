@@ -139,14 +139,15 @@ test("single-display resizing stays on D3D11 first with the CPU fallback preserv
   assert.equal(resized[0][resized[0].indexOf("-delay") + 1], "0");
   assert.ok(resized[1].some(arg => arg.startsWith("hwdownload,format=bgra,")));
 });
-function pacerFixture() {
+function pacerFixture(onBacklog, hold, onFrameSent) {
   let tick = 0, timer;
   const sent = [], sentFrames = [];
-  const pacer = desktopRtpPacer({kbps:500, now:() => tick, send:async packet => {
+  const pacer = desktopRtpPacer({kbps:500, onBacklog, onFrameSent, now:() => tick, send:async packet => {
+    if (hold) await hold;
     sent.push({seq:packet.readUInt16BE(2), ts:packet.readUInt32BE(4), at:tick});
     if (packet[1] & 0x80) sentFrames.push(sent.at(-1).ts);
   },
-  fail:assert.fail, schedule(fn, wait) { timer = {fn, wait}; return timer; }, cancel() { timer = undefined; }});
+  fail:assert.fail, schedule(fn, wait) { timer = {fn, due: tick + wait}; return timer; }, cancel() { timer = undefined; }});
   const packet = (seq, ts, marker, payload) => {
     const bytes = Buffer.alloc(1000);
     bytes[0] = 0x80; bytes[1] = marker ? 0xe0 : 0x60;
@@ -154,15 +155,23 @@ function pacerFixture() {
     Buffer.from(payload).copy(bytes,12);
     return pacer.push(bytes);
   };
-  async function flush() {
-    await new Promise(resolve => setImmediate(resolve));
-    for (let count = 0; timer; count++) {
-      assert.ok(count < 500);
-      const {fn, wait} = timer; timer = undefined; tick += wait; fn();
-      await new Promise(resolve => setImmediate(resolve));
+  function picture(seq, ts, count, type = 5) {
+    for (let i = 0; i < count; i++) {
+      const last = i === count - 1;
+      const accepted = packet(seq + i, ts, last, [28, type | (i ? 0 : 128) | (last ? 64 : 0)]);
+      if (last) return accepted;
     }
   }
-  return {pacer, packet, sent, sentFrames, flush};
+  async function flush(until = Infinity) {
+    await new Promise(resolve => setImmediate(resolve));
+    for (let count = 0; timer && timer.due <= until; count++) {
+      assert.ok(count < 500);
+      const {fn, due} = timer; timer = undefined; tick = due; fn();
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    if (Number.isFinite(until)) tick = until;
+  }
+  return {pacer, packet, picture, sent, sentFrames, flush};
 }
 test("complete H.264 frames are paced, damaged access units and their dependents stay off the wire", async () => {
   const {pacer,packet,sent,sentFrames,flush} = pacerFixture();
@@ -193,6 +202,144 @@ test("a blocked encoder burst cannot accumulate stale delta pictures ahead of a 
   packet(201,201,true,[0x65]); await flush();
   assert.deepEqual(sent.map(p=>p.ts),[0,201]);
   assert.equal(pacer.stats.discardedFrames,200);
+  pacer.close();
+});
+test("a bitrate drop still admits a complete recovery frame and paces every fragment", async () => {
+  const {pacer, packet, picture, sent, sentFrames, flush} = pacerFixture();
+  pacer.setRate(4000);
+  packet(0, 0, true, [0x65]);
+  await flush();
+  pacer.setRate(500);
+  assert.equal(picture(1, 1, 72), true);
+  await flush();
+  packet(73, 2, true, [0x61]);
+  await flush();
+  assert.deepEqual(sentFrames, [0, 1, 2]);
+  assert.equal(sent.length, 74);
+  assert.ok(sent.at(-1).at > 800);
+  assert.equal(pacer.stats.discardedFrames, 0);
+  pacer.close();
+});
+test("the expected transmission time of an IDR does not trigger another IDR request", async () => {
+  let backlog = 0;
+  const {pacer, packet, picture, sentFrames, flush} = pacerFixture(() => backlog++);
+  pacer.setRate(1991);
+  assert.equal(picture(0, 1, 72), true);
+  for (let i = 1; i <= 6; i++) {
+    await flush(i * 40);
+    packet(71 + i, i + 1, true, [0x61]);
+  }
+  await flush();
+  assert.equal(backlog, 0);
+  assert.deepEqual(sentFrames, [1, 2, 3, 4, 5, 6, 7]);
+  pacer.close();
+});
+test("a recovery frame queued behind an active send keeps room for bounded dependent frames", async () => {
+  const {pacer, packet, picture, sentFrames, flush} = pacerFixture();
+  packet(0, 0, true, [0x65]);
+  assert.equal(picture(1, 1, 72), true);
+  assert.equal(packet(73, 2, true, [0x61]), true);
+  await flush();
+  assert.deepEqual(sentFrames, [0, 1, 2]);
+  assert.equal(pacer.stats.discardedFrames, 0);
+  pacer.close();
+});
+test("a bitrate cut mid-IDR only reschedules the remaining transmission time", async () => {
+  let backlog = 0;
+  const {pacer, packet, picture, sentFrames, flush} = pacerFixture(() => backlog++);
+  pacer.setRate(4000);
+  picture(0, 1, 72);
+  await flush(20);
+  pacer.setRate(500);
+  packet(72, 2, true, [0x61]);
+  await flush(200);
+  assert.equal(packet(73, 3, true, [0x61]), true);
+  await flush();
+  assert.deepEqual(sentFrames, [1, 2, 3]);
+  assert.equal(backlog, 0);
+  pacer.close();
+});
+test("a stalled IDR send expires its dependents after the pacing allowance", async () => {
+  let backlog = 0, resume;
+  const hold = new Promise(resolve => { resume = resolve; });
+  const {pacer, packet, picture, sentFrames, flush} = pacerFixture(() => backlog++, hold);
+  pacer.setRate(1991); // The IDR takes about 214 ms at the paced rate.
+  assert.equal(picture(0, 1, 72), true);
+  packet(72, 2, true, [0x61]);
+  await flush(125);
+  assert.equal(packet(73, 3, true, [0x61]), true);
+  await flush(225);
+  pacer.setRate(1991); // An unchanged or late rate must not renew the allowance.
+  await flush(300);
+  assert.equal(packet(74, 4, true, [0x61]), undefined);
+  assert.equal(packet(75, 5, true, [0x61]), undefined);
+  assert.equal(backlog, 1);
+  assert.equal(packet(76, 6, true, [0x65]), true);
+  resume();
+  await flush();
+  assert.deepEqual(sentFrames, [1, 6]);
+  assert.equal(pacer.stats.discardedFrames, 4);
+  pacer.close();
+});
+test("speeding up an in-flight IDR shortens its allowance and keeps its elapsed time", async () => {
+  let backlog = 0, resume;
+  const hold = new Promise(resolve => { resume = resolve; });
+  const {pacer, packet, picture, flush} = pacerFixture(() => backlog++, hold);
+  picture(0, 1, 72);
+  packet(72, 2, true, [0x61]);
+  await flush(400);
+  pacer.setRate(4000); // 38,250 bytes left at 675 bytes/ms, plus 75 ms of slack.
+  await flush(525);
+  assert.equal(packet(73, 3, true, [0x61]), true);
+  await flush(540);
+  assert.equal(packet(74, 4, true, [0x61]), undefined);
+  assert.equal(backlog, 1);
+  resume();
+  await flush();
+  pacer.close();
+});
+test("a new complete IDR supersedes the queued chain without dropping its first delta", async () => {
+  const {pacer, packet, picture, sentFrames, flush} = pacerFixture();
+  packet(0, 0, true, [0x65]);
+  packet(1, 1, true, [0x61]);
+  picture(2, 2, 64);
+  assert.equal(packet(66, 3, true, [0x61]), true);
+  await flush();
+  assert.deepEqual(sentFrames, [0, 2, 3]);
+  assert.equal(pacer.stats.discardedFrames, 1);
+  pacer.close();
+});
+test("the stream idle timer only gets progress after the last packet was sent", async () => {
+  let progress = 0, resume;
+  const hold = new Promise(resolve => { resume = resolve; });
+  const {pacer, packet, picture, sentFrames, flush} = pacerFixture(undefined, hold, () => progress++);
+  picture(0, 0, 72);
+  for (let i = 1; i <= 4; ++i) {
+    await flush(i * 1000);
+    assert.equal(packet(71 + i, i, true, [0x65]), true);
+    assert.equal(progress, 0);
+  }
+  resume();
+  await flush(4100);
+  assert.ok(pacer.stats.sentPackets > 0);
+  assert.equal(progress, 0);
+  await flush();
+  assert.equal(progress, 2);
+  assert.deepEqual(sentFrames, [0, 4]);
+  pacer.close();
+});
+test("large deltas and unbounded IDRs cannot bypass the frame budget", async () => {
+  const {pacer, packet, picture, sentFrames, flush} = pacerFixture();
+  packet(0, 1, true, [0x65]);
+  await flush();
+  assert.equal(picture(1, 2, 70, 1), undefined);
+  assert.equal(picture(71, 3, 150), undefined);
+  packet(221, 4, true, [0x61]);
+  packet(222, 5, true, [0x65]);
+  await flush();
+  assert.deepEqual(sentFrames, [1, 5]);
+  assert.equal(pacer.stats.discardedFrames, 3);
+  assert.equal(pacer.stats.inputGaps, 0);
   pacer.close();
 });
 test("JPEG encoding is requested only for opt-in WebGUI desktop snapshots", async () => {
