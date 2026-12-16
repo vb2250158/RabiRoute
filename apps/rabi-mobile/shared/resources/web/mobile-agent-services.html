@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>Agent 服务</title>
+  <link rel="stylesheet" href="mobile-agent-services.css">
+</head>
+<body>
+<main>
+  <section id="sessions" aria-label="Agent 服务">
+    <header>
+      <h1>Agent 服务</h1>
+      <button id="stats" class="icon" aria-label="用量统计" data-icon="chart"></button>
+      <button id="compose" class="icon" aria-label="新建会话" data-icon="compose"></button>
+    </header>
+    <div class="filter">
+      <label class="search">
+        <span data-icon="search"></span>
+        <input id="query" type="search" autocomplete="off" placeholder="搜索任务、设备或 Agent" aria-label="搜索任务、设备或 Agent">
+        <button class="icon" id="clear" aria-label="清空搜索" data-icon="close" hidden></button>
+      </label>
+      <button id="devices" class="link" aria-haspopup="dialog"><span data-icon="monitor"></span><span class="cut" id="deviceName">全部设备</span><span data-icon="down"></span></button>
+    </div>
+    <nav id="states" aria-label="会话状态">
+      <button value="all" aria-pressed="true">全部</button>
+      <button value="running" aria-pressed="false">进行中</button>
+      <button value="waiting" aria-pressed="false">待回复</button>
+      <button value="completed" aria-pressed="false">已完成</button>
+    </nav>
+    <div class="scroll" id="feed">
+      <div id="notice" role="status"></div>
+      <div id="rows"></div>
+      <div id="footer" class="tools"></div>
+    </div>
+  </section>
+  <section id="usage" hidden>
+    <header><button class="icon back" data-icon="back" aria-label="返回"></button><h1>用量统计</h1><button class="icon" id="refreshUsage" aria-label="刷新用量" data-icon="refresh"></button></header>
+    <div class="scroll">
+      <nav class="seg" id="ranges" aria-label="统计范围"><button value="1" aria-pressed="true">今天</button><button value="7" aria-pressed="false">近 7 天</button></nav>
+      <div class="stat">
+        <div class="split"><span>Token 总量</span><button class="link" id="usageDevice" aria-haspopup="dialog"><span class="cut" id="usageName">选择电脑</span><span data-icon="down"></span></button></div>
+        <strong id="total">—</strong>
+        <div id="trend"></div>
+      </div>
+      <div id="usageNotice" role="status"></div>
+      <div id="breakdown"></div>
+      <div class="tools" id="moreUsage"></div>
+    </div>
+  </section>
+  <section id="new" hidden>
+    <header><button class="icon back" data-icon="back" aria-label="返回"></button><h1>新建会话</h1></header>
+    <div class="scroll">
+      <h2>选择设备与 Agent</h2>
+      <button class="item outlined" id="target" aria-haspopup="dialog"></button>
+      <div class="tools" id="workspaces"></div>
+      <label class="first">第一条消息<textarea maxlength="12000" aria-describedby="createNote" id="draft" rows="5" placeholder="想让 Agent 做什么？"></textarea></label>
+      <button class="primary wide" id="create" disabled><span data-icon="up"></span><span id="createLabel">下一步</span></button>
+      <p class="hint" id="createNote" role="status"></p>
+      <div id="receipt" role="status"></div>
+    </div>
+  </section>
+</main>
+<dialog id="sheet" aria-labelledby="sheetTitle">
+  <header><h1 id="sheetTitle"></h1><button class="icon" id="dismiss" aria-label="关闭" data-icon="close"></button></header>
+  <label class="search" id="sheetFind"><span data-icon="search"></span><input id="sheetQuery" type="search" aria-label="筛选选项" autocomplete="off"></label>
+  <div id="options" class="scroll"></div>
+</dialog>
+<script src="mobile-agent-services.js"></script>
+</body>
+</html>

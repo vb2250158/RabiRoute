@@ -1,19 +1,22 @@
 package com.rabi.link.modules.rokid
 
 import org.json.JSONArray
+import org.json.JSONObject
+import com.rabi.link.protocol.GlassDisplay
 import com.rabi.link.protocol.GlassWidgets
 
 /** Facts learned from this glasses connection only. CXR-L's package query has no version. */
 internal class GlassAppUpdate {
     companion object {
-        const val BUNDLED = "0.3.8"
-        const val REQUIRED_API = 19
+        const val BUNDLED = "0.3.10"
+        const val REQUIRED_API = 21
     }
 
     var version = ""
         private set
     var supportsScale = false
         private set
+    private var supportsDisplayRules = false
     private var present = false
     private var acknowledged = false
     private var verifying = false
@@ -24,6 +27,7 @@ internal class GlassAppUpdate {
         if (!installed) {
             version = ""
             supportsScale = false
+            supportsDisplayRules = false
             acknowledged = false
         }
     }
@@ -39,9 +43,26 @@ internal class GlassAppUpdate {
         } }
         val outdated = api < REQUIRED_API
         supportsScale = api >= 18
+        supportsDisplayRules = api >= 20
         failed = verifying && outdated
         verifying = false
         return outdated
+    }
+
+    /** Input is the normalized phone preference. A pending APK update is not a capability check. */
+    fun compatibleDisplay(settings: JSONObject): JSONObject {
+        if (supportsDisplayRules || !settings.has("mode")) return GlassDisplay.wire(settings)
+        // API 18–19 can gate the entire layout, but cannot hide individual timed items.
+        // Never turn a restricted layout into an unrestricted one on older firmware.
+        val rules = settings.optJSONObject("rules")
+        val allPinned = rules == null || rules.keys().asSequence().none {
+            rules.optJSONObject(it)?.optString("mode") == "event"
+        }
+        val mode = settings.optString("mode")
+        return JSONObject().put("always", allPinned && mode == "always")
+            .put("screenOff", allPinned && mode == "off").put("triggers", JSONArray())
+            .put("follow", settings.optBoolean("follow")).put("brightness", settings.optInt("brightness", -1))
+            .put("fps", settings.optInt("fps", 30))
     }
 
     /** A legacy renderer rejects extra fields. Don't pretend an unsupported size is live. */

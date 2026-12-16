@@ -3,10 +3,133 @@ package com.rabi.link.protocol;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Test;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.nio.charset.StandardCharsets;
 
 import static org.junit.Assert.*;
 
 public class GlassDisplayTest {
+    private GlassDisplay widgets(JSONObject settings, String... ids) {
+        GlassDisplay policy=new GlassDisplay();
+        policy.setVisibleItems(new HashSet<>(Arrays.asList(ids)));
+        policy.configure(GlassDisplay.wire(settings),false,false);
+        return policy;
+    }
+
+    @Test public void sixteenFullRulesRoundTripWithinOneHeartbeat() throws Exception {
+        JSONObject rules=new JSONObject();
+        for(int i=0;i<16;i++)rules.put("pet-"+(123456789+i),new JSONObject("{mode:pin,period:hour,seconds:30}"));
+        JSONObject raw=new JSONObject("{mode:always,onlyOff:true,brightness:100,follow:false,fps:60}").put("rules",rules);
+        JSONObject stored=GlassDisplay.normalize(raw);
+        JSONObject wire=GlassDisplay.wire(stored);
+        JSONObject packet=new JSONObject("{event:ping,locked:false,off:false,brightness:100,level:100,phoneCharging:false}")
+                .put("session","12345678-1234-1234-1234-123456789abc").put("display",wire);
+        assertTrue((GlassWidgets.PREFIX+packet).getBytes(StandardCharsets.UTF_8).length<=1024);
+        assertEquals(stored.toString(),GlassDisplay.normalize(wire).toString());
+        assertEquals(16,stored.getJSONObject("rules").length());
+        assertEquals(30,stored.getJSONObject("rules").getJSONObject("pet-123456789").getInt("seconds"));
+    }
+
+    @Test public void pinNeverWakesAndEachInstanceHasItsOwnDeadline() throws Exception {
+        JSONObject raw=new JSONObject("{mode:event,rules:{pet:{mode:event,seconds:1},'pet-2':{mode:event,seconds:30}}}");
+        GlassDisplay policy=widgets(raw,"clock","pet","pet-2","battery");
+        policy.trigger("clock",90);
+        policy.trigger("battery",100);
+        assertFalse(policy.visible(100));
+        policy.trigger("pet",100);
+        assertTrue(policy.visible(100));
+        assertTrue(policy.showsItem("battery",100));
+        assertFalse(policy.showsItem("pet-2",100));
+        policy.trigger("pet-2",500);
+        assertEquals(600,policy.remaining(500));
+        policy.configure(GlassDisplay.wire(raw.put("brightness",55)),true,false);
+        assertEquals(29400,policy.remaining(1100));
+        assertFalse(policy.showsItem("pet",1100));
+        assertTrue(policy.showsItem("pet-2",1100));
+        assertFalse(policy.visible(30500));
+        policy.trigger("pet",40000);
+        policy.trigger("pet",40950);
+        assertTrue(policy.visible(41949));
+        assertFalse(policy.visible(41950));
+    }
+
+    @Test public void screenGateHonorsScreenStateNotJustKeyguardAndDropsDeferredEvents() throws Exception {
+        JSONObject raw=new JSONObject("{mode:event,onlyOff:true,rules:{reply:{mode:event,seconds:7}}}");
+        GlassDisplay policy=widgets(raw,"reply","clock");
+        policy.configure(raw,true,false);
+        policy.trigger("reply",100);
+        assertFalse(policy.visible(100));
+        policy.configure(raw,false,true);
+        assertFalse(policy.visible(200));
+        policy.trigger("reply",300);
+        assertEquals(7000,policy.remaining(300));
+        policy.configure(raw,true,false);
+        policy.configure(raw,true,true);
+        assertFalse(policy.visible(400));
+        raw.put("mode","off");
+        policy.configure(raw,false,true);
+        assertTrue(policy.visible(500));
+        assertTrue(policy.showsItem("clock",500));
+        assertFalse(policy.showsItem("reply",500));
+        policy.configure(raw,true,false);
+        assertFalse(policy.visible(501));
+        policy.configure(raw.put("mode","always"),false,false);
+        assertTrue(policy.visible(502));
+        assertFalse(policy.showsItem("reply",502));
+        policy.trigger("reply",510);
+        assertTrue(policy.showsItem("reply",7509));
+        assertTrue(policy.visible(7510));
+        assertFalse(policy.showsItem("reply",7510));
+    }
+
+    @Test public void onlyMatchingWidgetWakesAndRemovingOrEditingOneDoesNotResetOthers() throws Exception {
+        JSONObject raw=new JSONObject("{mode:event,rules:{question:{mode:event,seconds:2},reply:{mode:event,seconds:9},"+
+                "battery:{mode:event,seconds:20},phoneBattery:{mode:event,seconds:1}}}");
+        GlassDisplay policy=widgets(raw,"reply","question","phoneBattery","battery");
+        policy.trigger("reply",0);
+        assertEquals(9,policy.contentSeconds("reply",3));
+        assertFalse(policy.showsItem("question",0));
+        policy.trigger("phoneBattery",100);
+        assertFalse(policy.showsItem("battery",101));
+        raw.getJSONObject("rules").getJSONObject("phoneBattery").put("seconds",21);
+        policy.configure(raw,false);
+        assertEquals(8800,policy.remaining(200));
+        policy.setVisibleItems(new HashSet<>(Arrays.asList("question","phoneBattery")));
+        assertFalse(policy.visible(300));
+        policy.trigger("reply",310);
+        assertFalse(policy.visible(310));
+        policy.trigger("question",400);
+        assertEquals(2000,policy.remaining(400));
+    }
+
+    @Test public void hourlyClockUsesTheActualBoundaryEvenAfterSleep() throws Exception {
+        JSONObject raw=new JSONObject("{mode:event,rules:{clock:{mode:event,period:hour,seconds:4}}}");
+        GlassDisplay policy=widgets(raw,"clock","phoneBattery");
+        policy.clockBoundary(60010,10,false);
+        assertFalse(policy.visible(60010));
+        policy.clockBoundary(3601500,1500,true);
+        assertEquals(2500,policy.remaining(3601500));
+        policy.clockBoundary(7220000,20000,true);
+        assertFalse(policy.visible(7220000));
+        raw.getJSONObject("rules").getJSONObject("clock").put("period","minute");
+        policy.configure(raw,false);
+        policy.clockBoundary(7260000,0,false);
+        assertEquals(4000,policy.remaining(7260000));
+        policy.configure(raw.put("mode","off"),false,false);
+        assertFalse(policy.clockTriggers());
+    }
+
+    @Test public void legacyCategoriesStillAcceptIndividualIdentityEvents() throws Exception {
+        JSONObject raw=new JSONObject("{always:false,seconds:10,triggers:[minute,battery,message,pet]}");
+        for(String id:new String[]{"clock","question","reply","phoneBattery","pet-7"}){
+            GlassDisplay policy=widgets(raw,id);
+            policy.trigger(id,100);
+            assertEquals(10000,policy.remaining(100));
+            assertEquals(3,policy.contentSeconds(id,3));
+        }
+        assertFalse(GlassDisplay.wire(raw).has("mode"));
+    }
     private static final String ALL = "[\"agent\",\"message\",\"minute\",\"pet\",\"voice\",\"record\",\"delivery\",\"battery\"]";
 
     @Test public void legacyAndMalformedSettingsUseSafeDefaults() throws Exception {

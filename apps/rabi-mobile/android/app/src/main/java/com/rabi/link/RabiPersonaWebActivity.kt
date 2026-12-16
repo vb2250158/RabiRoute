@@ -36,11 +36,12 @@ internal class RabiPersonaWebTarget(
     val path: String,
     roleId: String,
     val page: RabiPersonaPage,
+    agent: MobileAgentDestination = MobileAgentDestination(),
 ) {
     val root: Uri = origin.buildUpon().encodedPath(path).build()
     val roleSettings = "/roles/${Uri.encode(roleId)}/config"
     val settings: Uri = root.buildUpon()
-        .encodedFragment(if (page == RabiPersonaPage.AGENT_SERVICES) "/roles/agent-sessions?source="
+        .encodedFragment(if (page == RabiPersonaPage.AGENT_SERVICES) agent.fragment
             else roleSettings + (page.tab?.let { "?tab=$it" } ?: "")).build()
 
     fun includes(url: Uri): Boolean = url.scheme == origin.scheme && url.host.equals(origin.host, ignoreCase = true) &&
@@ -85,6 +86,7 @@ class RabiPersonaWebActivity : Activity() {
     private var pendingFile: ValueCallback<Array<Uri>>? = null
     private var opening = false
     private var userInteractedWithPage = false
+    private var agentDestination = MobileAgentDestination()
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -95,6 +97,12 @@ class RabiPersonaWebActivity : Activity() {
         workerGuid = intent.getStringExtra("workerGuid")
         roleId = intent.getStringExtra("role").orEmpty()
         page = RabiPersonaPage.entries.find { it.name == intent.getStringExtra("page") } ?: RabiPersonaPage.PROFILE
+        if (page == RabiPersonaPage.AGENT_SERVICES) {
+            agentDestination = runCatching {
+                MobileAgentDestination(intent.getStringExtra("agentTab").orEmpty(),
+                    intent.getStringExtra("sessionSource").orEmpty(), intent.getStringExtra("thread").orEmpty())
+            }.getOrElse { finish(); return }
+        }
         if (base == null || !relay.configured || base != RabiPersonaWebTarget.relayOrigin(relay.baseUrl) ||
             workerId.isBlank() || (if (page == RabiPersonaPage.AGENT_SERVICES) workerGuid.isNullOrBlank() else roleId.isBlank()) ||
             !MessageDigest.isEqual(connectionProof(relay, accountId), intent.getByteArrayExtra("connection") ?: ByteArray(0))) {
@@ -133,7 +141,7 @@ class RabiPersonaWebActivity : Activity() {
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(8), 0, dp(8), 0)
                 addView(RabiMobileUi.iconAction(this@RabiPersonaWebActivity, R.drawable.ic_ui_back,
-                    if (page == RabiPersonaPage.AGENT_SERVICES) "返回电脑列表" else "返回角色配置") {
+                    if (page == RabiPersonaPage.AGENT_SERVICES) "返回 Agent 服务" else "返回角色配置") {
                     if (page == RabiPersonaPage.AGENT_SERVICES) finish() else goBack()
                 },
                     LinearLayout.LayoutParams(dp(48), dp(48)))
@@ -218,7 +226,7 @@ class RabiPersonaWebActivity : Activity() {
                 val secret = session.getString("secret")
                 require(Regex("/mobile-settings/[A-Za-z0-9_-]{22}/").matches(path) &&
                     Regex("[A-Za-z0-9_-]{43}").matches(secret))
-                RabiPersonaWebTarget(origin, path, roleId, page) to secret
+                RabiPersonaWebTarget(origin, path, roleId, page, agentDestination) to secret
             }
             runOnUiThread {
                 if (isDestroyed || isFinishing) return@runOnUiThread
@@ -417,7 +425,8 @@ class RabiPersonaWebActivity : Activity() {
             MessageDigest.getInstance("SHA-256").digest("${relay.token}\u0000$accountId".toByteArray(Charsets.UTF_8))
 
         internal fun open(activity: Activity, origin: Uri, relay: RabiLinkRelayConfig, workerId: String,
-            roleId: String, page: RabiPersonaPage, requestCode: Int, workerGuid: String? = null) {
+            roleId: String, page: RabiPersonaPage, requestCode: Int, workerGuid: String? = null,
+            agent: MobileAgentDestination = MobileAgentDestination()) {
             activity.startActivityForResult(Intent(activity, RabiPersonaWebActivity::class.java).apply {
                 putExtra("origin", origin.toString())
                 putExtra("connection", connectionProof(relay, RabiLinkRelaySettings.accountId(activity)))
@@ -425,6 +434,11 @@ class RabiPersonaWebActivity : Activity() {
                 putExtra("workerGuid", workerGuid)
                 putExtra("role", roleId)
                 putExtra("page", page.name)
+                if (page == RabiPersonaPage.AGENT_SERVICES) {
+                    putExtra("agentTab", agent.tab)
+                    putExtra("sessionSource", agent.source)
+                    putExtra("thread", agent.thread)
+                }
             }, requestCode)
         }
     }

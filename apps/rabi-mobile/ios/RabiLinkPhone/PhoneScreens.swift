@@ -167,6 +167,7 @@ struct PhoneHomeScreen: View {
     @AppStorage(PhoneChatAppearance.fontSizeKey) private var chatFontSize = PhoneChatAppearance.defaultFontSize
     @Environment(\.colorScheme) private var colorScheme
     @State private var path: [Destination] = []
+    @State private var homeRevision = 0
     @State private var query = ""
     @State private var scrollY = 0
     @State private var menuConversation: PhoneConversation.ID?
@@ -224,7 +225,13 @@ struct PhoneHomeScreen: View {
     private var conversations: [PhoneConversation] { model.workspaceConversations }
 
     private var workspaceState: [String: Any] {
-        [
+        let preferences = model.homePreferencesKey.flatMap { UserDefaults.standard.dictionary(forKey: $0) } ?? [:]
+        return [
+            "dark": colorScheme == .dark,
+            "launchActions": ["roles", "messages", "agent-services", "models", "appearance", "location", "settings"],
+            "homeRevision": homeRevision,
+            "recentId": preferences["recent"] as? String ?? "",
+            "homeOptions": preferences["options"] as? [String: Any] ?? [:],
             "query": query,
             "scrollY": scrollY,
             "palette": PhoneTheme.webPalette(for: colorScheme),
@@ -273,11 +280,25 @@ struct PhoneHomeScreen: View {
         ]
     }
 
+    private func updateHome(_ value: Any, for field: String) {
+        guard let key = model.homePreferencesKey else { return }
+        var values = UserDefaults.standard.dictionary(forKey: key) ?? [:]
+        values[field] = value
+        UserDefaults.standard.set(values, forKey: key)
+        homeRevision += 1
+    }
+
     private func receiveWorkspace(_ event: [String: Any]) -> Bool {
         switch event["action"] as? String {
+        case "saveHome":
+            if let options = event["options"] as? [String: Any],
+               PropertyListSerialization.propertyList(options, isValidFor: .binary) {
+                updateHome(options, for: "options")
+            }
         case "open":
             if let value = event["id"] as? String,
                let conversation = conversations.first(where: { $0.id.workspaceId == value }) {
+                updateHome(value, for: "recent")
                 path.append(.conversation(conversation.id))
             }
         case "actions":

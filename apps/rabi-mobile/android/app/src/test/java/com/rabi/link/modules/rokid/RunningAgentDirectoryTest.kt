@@ -4,6 +4,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
+import com.rabiroute.sdk.RabiLinkManagerHttpResponse
+import java.net.SocketTimeoutException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class RunningAgentDirectoryTest {
     private fun row(id: String, source: String = "a", state: String = "running") =
@@ -31,6 +35,94 @@ class RunningAgentDirectoryTest {
         assertEquals(3L, directory.changes)
     }
 
+    @Test fun warmupCannotRetireRowsAndSlowRequestsGetAFullLeaseOnArrival() {
+        val directory = RunningAgentDirectory()
+        directory.apply(RunningAgentDirectory.load(0) { page(row("1")) }, 20_000)
+        directory.apply(RunningAgentDirectory.load(21_000) { page().put("ready",false) })
+        assertEquals("working", directory.packet().getString("status"))
+        assertFalse(directory.expire(64_999))
+        assertTrue(directory.expire(65_000))
+        assertEquals("unknown", directory.packet().getString("status"))
+        directory.apply(RunningAgentDirectory.load(65_500) { page().put("sources", JSONArray()) })
+        assertEquals("unknown", directory.packet().getString("status"))
+        directory.apply(RunningAgentDirectory.load(65_600) { page(complete = false) })
+        assertEquals("unknown", directory.packet().getString("status"))
+        directory.apply(RunningAgentDirectory.load(66_000) { page() })
+        assertEquals("idle", directory.packet().getString("status"))
+        directory.clear()
+        assertEquals("unknown", directory.packet().getString("status"))
+    }
+
+    @Test fun localRejectionDoesNotSuppressRetryAndHeartbeatsUseReceivedRatherThanDrawnCount() {
+        val frames = AgentFrames()
+        val directory = RunningAgentDirectory()
+        directory.apply(RunningAgentDirectory.load(10) { page(row("1")) })
+        val sent = mutableListOf<Boolean>()
+        fun send(at: Long, accepted: Boolean, force: Boolean = false) {
+            frames.send(directory.packet(), directory.changes, at, force) {
+                sent.add(it.getBoolean("changed"))
+                accepted
+            }
+        }
+        send(10, false)
+        send(5010, true)
+        send(6010, true)
+        assertEquals(listOf(true, true), sent)
+        assertFalse(frames.needsSync("", -1))
+        assertFalse(frames.needsSync("working", 1))
+        assertTrue(frames.needsSync("working", 3))
+        assertTrue(frames.needsSync("unknown", -1))
+        send(7010, true, force = true)
+        assertEquals(listOf(true, true, false), sent)
+        directory.apply(RunningAgentDirectory.load(8000) { page() })
+        send(8010, false)
+        send(9010, true)
+        assertFalse(frames.needsSync("idle", 0))
+        assertTrue(frames.needsSync("working", 1))
+        assertEquals(listOf(true, true, false, true, true), sent)
+    }
+
+    private fun response(status: Int) =
+        RabiLinkManagerHttpResponse(status, emptyMap(), ByteArray(0), "relay", emptySet())
+
+    @Test fun directoryFallbackIsScopedToOneComputerAndDoesNotRetryDenials() {
+        val routes = GlassDirectoryRoutes()
+        val a = "pc" to "a"
+        val b = "pc" to "b"
+        val calls = mutableListOf<Boolean>()
+        routes.read(a) { native ->
+            calls.add(native)
+            if (!native) throw SocketTimeoutException()
+            response(200)
+        }
+        routes.read(a) { calls.add(it); response(200) }
+        routes.read(b) { calls.add(it); response(403) }
+        routes.read(a) { calls.add(it); response(if (it) 504 else 200) }
+        routes.read(a) { calls.add(it); response(404) }
+        assertEquals(listOf(false,true,true,false,true,false,false), calls)
+    }
+
+    @Test fun slowComputerDoesNotBlockAnotherAndReadBudgetIncludesBothPaths() {
+        val routes = GlassDirectoryRoutes(1_000)
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val task = java.util.concurrent.FutureTask {
+            runCatching {
+                routes.read("pc" to "a") {
+                    started.countDown()
+                    release.await(10,TimeUnit.SECONDS)
+                    response(200)
+                }
+            }.exceptionOrNull()
+        }
+        Thread(task).start()
+        try {
+            assertTrue(started.await(2, TimeUnit.SECONDS))
+            assertEquals(200, routes.read("pc" to "b") { response(200) }.statusCode)
+            assertTrue(task.get(3, TimeUnit.SECONDS) is SocketTimeoutException)
+        } finally { release.countDown() }
+    }
+
     @Test fun startsWithExistingThreadsFromEveryPageAndRotatesBySourceId() {
         val directory = RunningAgentDirectory()
         val reads = mutableListOf<Int>()
@@ -51,6 +143,67 @@ class RunningAgentDirectoryTest {
     private fun JSONObject.titles(): List<String> {
         val titles = getJSONArray("titles")
         return List(titles.length()) { titles.getString(it) }
+    }
+
+    private fun JSONObject.sources(): List<List<String>> {
+        val refs = getJSONArray("refs")
+        val table = getJSONArray("srcs")
+        assertEquals(titles().size, refs.length())
+        return List(refs.length()) { index ->
+            val ref = refs.getInt(index)
+            if (ref == -1) emptyList() else {
+                val tuple = table.getJSONArray(ref)
+                List(tuple.length()) { tuple.getString(it) }
+            }
+        }
+    }
+
+    @Test fun sourceTableFollowsPageOrderWithMixedAgentsAndNoStaleRows() {
+        val directory = RunningAgentDirectory()
+        val data = page(row("1"), row("2", "b").put("provider", "deepseek-harness"),
+            row("3"), row("4").put("provider", "Other").put("computer", ""))
+        data.getJSONArray("sources").getJSONObject(1).put("label", "自定义显示名")
+        directory.apply(RunningAgentDirectory.load(0, "id", "工作电脑") { data })
+        val first = directory.packet(limit = 3)
+        val codex = listOf("a", "Codex", "codex")
+        assertEquals(2, first.getJSONArray("srcs").length())
+        assertEquals(listOf(codex, listOf("b", "自定义显示名", "dsh"), codex), first.sources())
+        assertEquals("a · Codex", first.getString("source"))
+        val last = directory.packet(true, 3)
+        assertEquals(listOf(listOf("工作电脑", "Other", "")), last.sources())
+        assertEquals("工作电脑 · Other", last.getString("source"))
+        val compact = directory.packet(limit = 0)
+        assertTrue(compact.sources().isEmpty())
+        assertEquals(0, compact.getJSONArray("srcs").length())
+        directory.expire(RunningAgentDirectory.LEASE)
+        assertTrue(directory.packet().sources().isEmpty())
+    }
+
+    @Test fun differentComputersStayDistinctEvenWithMatchingPrefixesAndDenseTitles() {
+        val directory = RunningAgentDirectory()
+        val entries = (1..5).map { row("$it").put("title", "测".repeat(56))
+            .put("computer", "机".repeat(17) + it).put("provider", "Codex") }
+        directory.apply(RunningAgentDirectory.load(0) { page(*entries.toTypedArray()) })
+        val packet = directory.packet(limit = 5)
+        assertEquals(5, packet.getJSONArray("srcs").length())
+        assertEquals((1..5).map { it.toString() }, packet.sources().map { it.first().takeLast(1) })
+        assertEquals(List(5) { "codex" }, packet.sources().map { it.last() })
+        assertFrameFits(packet)
+    }
+
+    @Test fun expensiveEscapedCharactersCannotOverflowOrMislabelAFrame() {
+        val directory = RunningAgentDirectory()
+        val entries = (1..5).map { row("$it").put("title", "\u0001".repeat(56) + "x")
+            .put("computer", "机".repeat(17) + it).put("provider", "Codex") }
+        directory.apply(RunningAgentDirectory.load(0) { page(*entries.toTypedArray()) })
+        val packet = directory.packet(limit = 5)
+        assertEquals(5, packet.titles().size)
+        assertFrameFits(packet)
+    }
+
+    private fun assertFrameFits(packet: JSONObject) {
+        packet.put("session", "0".repeat(36)).put("event", "agent").put("changed", false)
+        assertTrue(packet.toString().toByteArray().size <= 1024)
     }
 
     @Test fun eachPageSizeShowsEachRunningThreadOnceBeforeWrapping() {
@@ -101,8 +254,7 @@ class RunningAgentDirectoryTest {
         val packet = directory.packet(false, 5, true)
         assertEquals(title, packet.getString("text"))
         assertEquals(List(5) { "文".repeat(31) }, packet.titles())
-        packet.put("session", "0".repeat(36)).put("event", "agent")
-        assertTrue(packet.toString().toByteArray().size <= 1024)
+        assertFrameFits(packet)
     }
 
     @Test fun partialSourcesAndFailedContinuationsDoNotClearRunningRows() {

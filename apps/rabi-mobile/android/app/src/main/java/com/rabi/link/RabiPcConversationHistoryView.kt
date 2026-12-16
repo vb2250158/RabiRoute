@@ -106,6 +106,13 @@ internal class RabiPcConversationHistoryView(
                 minimumHeight = dp(48)
                 setBackgroundColor(if (conversation?.key != null && conversation.key == selected?.key) RabiMobileUi.accentSurface else RabiMobileUi.surface)
             }
+            item.group?.let { group ->
+                val expanded = group !in collapsed
+                view.contentDescription = item.title + if (expanded) "，已展开" else "，已折叠"
+                view.addView(RabiMobileUi.icon(activity, R.drawable.ic_ui_chevron, RabiMobileUi.muted).apply {
+                    rotation = if (expanded) 90f else 0f
+                }, LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(6) })
+            }
             val labels = column().apply {
                 addView(text(item.title, if (item.group == null) 15f else 13f).apply {
                     maxLines = 2
@@ -590,7 +597,7 @@ internal class RabiPcConversationHistoryView(
         visible = if (cachedRows.isNotEmpty()) cachedRows.map { CatalogRow(it.title, preview = it) }
         else if (isSessions) matching.groupBy { it.subtitle }.flatMap { (project, rows) ->
             val name = project.replace('\\', '/').trimEnd('/').substringAfterLast('/').ifBlank { "其他会话" }
-            listOf(CatalogRow((if (project in collapsed) "▸ " else "▾ ") + name, group = project)) +
+            listOf(CatalogRow(name, group = project)) +
                 if (project in collapsed) emptyList() else rows.map { CatalogRow(it.title, conversation = it) }
         } else matching.map { CatalogRow(it.title, conversation = it) }
         catalogAdapter.notifyDataSetChanged()

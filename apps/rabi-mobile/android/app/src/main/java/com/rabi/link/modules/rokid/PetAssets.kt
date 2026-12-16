@@ -43,19 +43,57 @@ internal data class DesktopPetBubble(
     }
 }
 
+/** One editor owns its requests. A slow computer cannot block switching to another,
+ * and repeated taps never invalidate the only request that can still return data. */
+internal class PetDirectoryRequests : AutoCloseable {
+    private class Request(val host:String,val reload:Boolean)
+    @Volatile private var latest:Request?=null
+    private var pending:Request?=null
+    private val pool=ThreadPoolExecutor(2,2,15,TimeUnit.SECONDS,ArrayBlockingQueue(1),
+        ThreadFactory { job -> Thread(job,"pet-directory").apply { priority=Thread.MIN_PRIORITY } })
+        .apply { allowCoreThreadTimeOut(true) }
+
+    @Synchronized fun submit(host:String,reload:Boolean,work:(()->Boolean)->Unit) {
+        if(pool.isShutdown)return
+        if(pending?.let { it.host==host && (it.reload || !reload) }==true)return
+        val request=Request(host,reload)
+        latest=request
+        pending=request
+        pool.queue.clear()
+        pool.execute {
+            try {
+                if(latest===request)work { latest===request }
+            } finally {
+                synchronized(this) { if(pending===request)pending=null }
+            }
+        }
+    }
+
+    @Synchronized override fun close() {
+        latest=null
+        pending=null
+        pool.queue.clear()
+        pool.shutdown()
+    }
+}
+
 /** Serial, demand-driven reads through the same authenticated Manager channel as PC history.
  * Never accept URLs, role names or worker IDs from the WebView. */
 internal object PetAssets {
     val queue=PetAssetQueue(GlassWidgets.MAX_ITEMS)
-    // A slow target must not hold up changing computers. Never run two frame streams.
-    private val chooser=ThreadPoolExecutor(1,2,15,TimeUnit.SECONDS,SynchronousQueue(),
-        ThreadFactory { job -> Thread(job,"pet-directory").apply { priority=Thread.MIN_PRIORITY } })
-        .apply { allowCoreThreadTimeOut(true) }
-    fun browse(block:()->Unit):Boolean = try { chooser.execute(block);true } catch (_:RejectedExecutionException) { false }
     data class Role(val key:String,val id:String,val title:String,val pc:RabiLinkPc,val binding:JSONObject)
     data class Clip(val bytes:ByteArray,val key:String=GlassPet.hash(bytes),val ms:Int=500)
     data class Info(val role:Role,val lines:List<String>,val bubble:DesktopPetBubble,val animated:Boolean)
     private fun digest(value:String)=GlassPet.hash(value.toByteArray())
+    fun rolesFrom(account:String,pc:RabiLinkPc,bindings:JSONObject,personas:JSONArray):List<Role> =
+        (0 until personas.length()).asSequence().mapNotNull {
+            val p=personas.optJSONObject(it)?:return@mapNotNull null
+            val id=p.opt("personaId") as? String?:return@mapNotNull null
+            val binding=bindings.optJSONObject(id)?:return@mapNotNull null
+            if(id.isBlank() || !binding.optBoolean("enabled") || (binding.opt("packId") as? String).isNullOrBlank())return@mapNotNull null
+            val key=digest(listOf(account,pc.id,pc.guid,id).joinToString("\u0000"))
+            Role(key,id,(p.opt("name") as? String).orEmpty().ifBlank { id }.take(80),pc,binding)
+        }.take(100).toList()
     private var budgetStart=0L
     private var received=0L
     private const val WINDOW=300000L
@@ -73,13 +111,14 @@ internal object PetAssets {
 
     class Reader(private val context:Context,private val active:()->Boolean):AutoCloseable {
         private val config=RabiLinkRelaySettings.load(context)
-        private val transport=RabiManagerHttpTransport(context)
+        private val transport=lazy { RabiManagerHttpTransport(context) }
+        private val directory=lazy { GlassDirectoryReader(context,config) }
         private val cache=GlassPet.Cache(File(context.cacheDir,"glass-pet-v1"),64)
         private val account=AiuiGlassesClient.accountScope(config)
         private fun checkActive() {
             check(active() && config.configured && config==RabiLinkRelaySettings.load(context))
         }
-        private fun get(pc:RabiLinkPc,path:String,frame:Boolean=false):ByteArray {
+        private fun get(pc:RabiLinkPc,path:String,frame:Boolean=false,listing:Boolean=false):ByteArray {
             checkActive()
             val now=SystemClock.elapsedRealtime()
             val limit=if(frame) 1024*1024 else 2*1024*1024
@@ -91,7 +130,7 @@ internal object PetAssets {
             }
             reserve(limit)
             val reply=try {
-                transport.request(config.baseUrl,config.token,pc,"GET",path,
+                if(listing)directory.value.get(pc,path) else transport.value.request(config.baseUrl,config.token,pc,"GET",path,
                     mapOf("accept" to if(frame)"image/*" else "application/json"),ByteArray(0))
             }catch(e:Exception){
                 PetAssets.account(-limit)
@@ -102,30 +141,24 @@ internal object PetAssets {
             check(reply.statusCode==200 && reply.body.size in 1..limit)
             return reply.body
         }
-        private fun json(pc:RabiLinkPc,path:String):JSONObject {
-            val result=JSONObject(String(get(pc,path),Charsets.UTF_8))
+        private fun json(pc:RabiLinkPc,path:String,listing:Boolean=false):JSONObject {
+            val result=JSONObject(String(get(pc,path,listing=listing),Charsets.UTF_8))
             check(result.optInt("code")==0 && result.optBoolean("ok",true))
             return result.optJSONObject("data")?:result
         }
         fun computerKey(pc:RabiLinkPc)=digest(listOf(account,pc.id,pc.guid).joinToString("\u0000"))
         fun computers():Map<String,RabiLinkPc> {
             checkActive()
-            val state=RabiRouteSdk().getMobileState(config.baseUrl,config.token)
+            val state=RabiRouteSdk(timeoutMs=5_000).getMobileState(config.baseUrl,config.token)
             val selected=TargetWorkerIdentity.load(context,config.baseUrl,config.token).ifBlank { state.selectedTargetDeviceId }
             checkActive()
-            return state.workers.filter { it.online }.sortedByDescending { it.id==selected }.take(100).associateBy(::computerKey)
+            return state.workers.filter { it.online }.sortedByDescending { it.id==selected || it.guid==selected }.take(100).associateBy(::computerKey)
         }
         fun roles(pc:RabiLinkPc):List<Role> {
-            val bindings=json(pc,"/api/desktop/settings").optJSONObject("pets")?:return emptyList()
-            val roles=json(pc,"/api/personas").getJSONArray("personas")
-            return (0 until roles.length()).mapNotNull {
-                val p=roles.getJSONObject(it)
-                val id=p.optString("personaId")
-                val binding=bindings.optJSONObject(id)?:return@mapNotNull null
-                if(id.isBlank() || !binding.optBoolean("enabled") || binding.optString("packId").isBlank())return@mapNotNull null
-                val key=digest(listOf(account,pc.id,pc.guid,id).joinToString("\u0000"))
-                Role(key,id,p.optString("name").ifBlank { id }.take(80),pc,binding)
-            }.take(100)
+            val bindings=json(pc,"/api/desktop/settings",listing=true).getJSONObject("pets")
+            if(bindings.length()==0)return emptyList()
+            val roles=json(pc,"/api/personas",listing=true).getJSONArray("personas")
+            return rolesFrom(account,pc,bindings,roles)
         }
         fun info(role:Role,brief:Boolean):Info {
             val b=role.binding
@@ -142,14 +175,14 @@ internal object PetAssets {
             checkActive()
             val pack=role.binding.getString("packId")
             val root=root(role)
-            val rev=if(pack=="library")json(role.pc,"$root/library").getString("revision") else pack
+            val rev=if(pack=="library")json(role.pc,"$root/library",listing=true).getString("revision") else pack
             val key=digest("strip-v1:"+role.key+":"+pack+":"+rev)
             val slot=digest("$key:$action")
             val cover=digest("$slot:cover")
             cache.get(if(preview)cover else slot)?.let { return Clip(it,ms=if(action=="idle")500 else 250) }
             val now=SystemClock.elapsedRealtime()
             val states=catalog?.takeIf { it.key==key && now-it.at<WINDOW }?.states?:run {
-                val packs=json(role.pc,"$root/packs?scope=runtime").getJSONArray("packs")
+                val packs=json(role.pc,"$root/packs?scope=runtime",listing=true).getJSONArray("packs")
                 val match=(0 until packs.length()).map { packs.getJSONObject(it) }.first { it.optString("id")==pack }
                 match.getJSONObject("states").also { catalog=Catalog(key,it,now) }
             }
@@ -198,6 +231,9 @@ internal object PetAssets {
             check(b.compress(Bitmap.CompressFormat.PNG,100,it) && it.size()<=GlassPet.MAX)
             it.toByteArray()
         }
-        override fun close() { transport.close() }
+        override fun close() {
+            if(transport.isInitialized())transport.value.close()
+            if(directory.isInitialized())directory.value.close()
+        }
     }
 }

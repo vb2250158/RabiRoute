@@ -4,7 +4,7 @@ import android.content.Context
 import android.os.SystemClock
 import com.rabi.link.RabiLinkRelaySettings
 import com.rabi.link.recording.TargetWorkerIdentity
-import com.rabi.link.transport.RabiBufferedManagerTransport
+import com.rabiroute.sdk.RabiHttpException
 import com.rabiroute.sdk.RabiLinkPc
 import com.rabiroute.sdk.RabiRouteSdk
 import kotlinx.coroutines.*
@@ -18,26 +18,30 @@ import org.json.JSONObject
 internal class GlassAgentSession(
     private val app: Context,
     private var seconds: Int,
-    private val emit: (JSONObject) -> Unit,
+    private val emit: (JSONObject) -> Boolean,
     private var rows: Int = 1,
     private var rotate: Boolean = true
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val wake = Channel<Unit>(Channel.CONFLATED)
     private val config = RabiLinkRelaySettings.load(app)
     private val directory = RunningAgentDirectory()
-    private var targets = emptyList<RabiLinkPc>()
+    private val reader = GlassDirectoryReader(app, config)
+    private val workers = linkedMapOf<String, Poll>()
     private val reads = Semaphore(2)
-    private var refreshTargetAt = 0L
-    private var lastSent = 0L
-    private var lastPacket = ""
-    private var sentChanges = 0L
-    private var hasSnapshot = false
+    private val frames = AgentFrames()
     private var ticker: Job? = null
+    private var nextSlot = 1
 
     fun current() = config == RabiLinkRelaySettings.load(app)
-    fun refresh() { wake.trySend(Unit) }
-    fun close() { scope.cancel() }
+    fun refresh() { workers.values.forEach { it.wake.trySend(Unit) } }
+    fun close() {
+        scope.cancel()
+        reader.close()
+    }
+
+    fun acknowledge(state: String, count: Int) {
+        if (current() && frames.needsSync(state, count)) publish(false, force = true)
+    }
 
     fun configure(rows: Int, rotate: Boolean, seconds: Int) {
         if (this.rows == rows && this.rotate == rotate && this.seconds == seconds) return
@@ -45,9 +49,7 @@ internal class GlassAgentSession(
         this.rotate = rotate
         this.seconds = seconds
         if (!current()) return
-        directory.expire(SystemClock.elapsedRealtime())
-        lastPacket = ""
-        publish(false)
+        publish(false, force = true)
         restartTicker()
     }
 
@@ -59,97 +61,136 @@ internal class GlassAgentSession(
             while (isActive && current()) {
                 delay(seconds * 1000L)
                 if (!current()) break
-                directory.expire(SystemClock.elapsedRealtime())
                 publish(true)
             }
         }
     }
 
     fun start() {
-        // An unavailable directory must never look like an empty confirmed list.
         publish(false)
         if (!config.configured) return
         restartTicker()
         scope.launch {
+            // A slow roster refresh must not stop reads from known computers.
             var failures = 0
-            // These small read-only snapshots do not need a separate WebRTC handshake.
-            val transport = RabiBufferedManagerTransport()
-            val cooldown = mutableMapOf<String,Long>()
             while (isActive && current()) {
-                val started = SystemClock.elapsedRealtime()
-                val workers = try {
-                    withContext(Dispatchers.IO) { online(started) }
+                val online = try {
+                    withContext(Dispatchers.IO) { online() }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
                     report("workers", error)
-                    emptyList()
-                }
-                if (!current()) break
-                var successful = 0
-                var warming = false
-                coroutineScope {
-                    for (worker in workers) launch peer@{
-                        if ((cooldown[worker.id] ?: 0) > started) return@peer
-                        val snapshot = try {
-                            reads.withPermit {
-                                withContext(Dispatchers.IO) { read(transport, worker) }
-                            }
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (error: Exception) {
-                            cooldown[worker.id] = SystemClock.elapsedRealtime() +
-                                if ((error as? RequestFailed)?.status == 404) 300_000L else 30_000L
-                            report("directory", error)
-                            return@peer
-                        }
-                        if (!current()) return@peer
-                        successful++
-                        warming = warming || !snapshot.ready
-                        directory.apply(snapshot)
-                        hasSnapshot = true
-                        directory.expire(SystemClock.elapsedRealtime())
+                    currentCoroutineContext().ensureActive()
+                    if (error is RabiHttpException && (error.statusCode == 401 || error.statusCode == 403)) {
+                        replaceWorkers(emptyList())
+                        directory.clear()
                         publish(false)
                     }
+                    null
                 }
                 if (!current()) break
-                failures = if (successful > 0) 0 else failures + 1
-                if (successful == 0) {
-                    refreshTargetAt = 0L
-                    hasSnapshot = false
+                if (online != null) {
+                    replaceWorkers(online)
+                    publish(false)
                 }
-                directory.expire(SystemClock.elapsedRealtime())
-                publish(false)
-                val interval = when {
-                    failures > 2 -> 60_000L
-                    failures > 0 || warming -> 10_000L
-                    directory.size == 0 -> 30_000L
-                    else -> 15_000L
-                }
-                withTimeoutOrNull(interval) { wake.receive() }
-                // Coalesce bursts of route changes without parallel requests.
-                delay((started + 5_000L - SystemClock.elapsedRealtime()).coerceAtLeast(0))
-                wake.tryReceive()
+                failures = if (online.isNullOrEmpty()) failures + 1 else 0
+                delay(if (failures == 0) 60_000L else retryDelay(failures))
             }
         }
     }
 
-    private fun publish(advance: Boolean) {
-        val packet = directory.packet(advance, rows, rotate)
-        if (!hasSnapshot && directory.size == 0) packet.put("status", "unknown")
-        val raw = packet.toString()
+    private fun replaceWorkers(online: List<RabiLinkPc>) {
+        val next = online.associateBy { it.guid.ifBlank { it.id } }
+        for ((owner, poll) in workers.toMap()) {
+            val pc = next[owner]
+            if (pc == null || poll.pc.id != pc.id || poll.pc.name != pc.name) {
+                workers.remove(owner)
+                poll.job.cancel()
+            }
+        }
+        for ((owner, pc) in next) if (owner !in workers) {
+            val poll = Poll(pc, nextSlot++)
+            workers[owner] = poll
+            poll.job = scope.launch { poll.run() }
+        }
+    }
+
+    private inner class Poll(val pc: RabiLinkPc, val slot: Int) {
+        lateinit var job: Job
+        val wake = Channel<Unit>(Channel.CONFLATED)
+        var ready = false
+        private var previousCount = -1
+        private var failures = 0
+
+        suspend fun run() {
+            while (currentCoroutineContext().isActive && current()) {
+                val currentJob = currentCoroutineContext().job
+                val started = SystemClock.elapsedRealtime()
+                var unsupported = false
+                val snapshot = try {
+                    reads.withPermit { runInterruptible(Dispatchers.IO) { read(pc, slot, currentJob) } }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    unsupported = (error as? RequestFailed)?.status == 404
+                    report("directory pc#$slot elapsedMs=" + (SystemClock.elapsedRealtime() - started), error)
+                    null
+                }
+                if (!current()) return
+                ready = snapshot?.ready == true
+                failures = if (snapshot == null) failures + 1 else 0
+                if (snapshot != null) {
+                    directory.apply(snapshot, SystemClock.elapsedRealtime())
+                    previousCount = snapshot.rows.size
+                }
+                publish(false)
+                val interval = when {
+                    unsupported -> 300_000L
+                    failures > 0 -> retryDelay(failures)
+                    !ready -> 10_000L
+                    previousCount == 0 -> 30_000L
+                    else -> 15_000L
+                }
+                if (unsupported) delay(interval) else withTimeoutOrNull(interval) { wake.receive() }
+                delay((started + 5_000L - SystemClock.elapsedRealtime()).coerceAtLeast(0))
+                wake.tryReceive()
+            }
+        }
+
+        private fun read(worker: RabiLinkPc, slot: Int, context: Job): RunningAgentDirectory.Snapshot {
+            val owner = worker.guid.ifBlank { worker.id }
+            var route = ""
+            val snapshot = RunningAgentDirectory.load(SystemClock.elapsedRealtime(), owner, worker.name) { offset ->
+                context.ensureActive()
+                check(current())
+                val path = "/api/agent/thread-directory?scope=local&state=running&limit=200&offset=$offset"
+                val result = reader.get(worker, path)
+                if (result.statusCode != 200) throw RequestFailed(result.statusCode)
+                check(result.body.size in 1..2_097_152)
+                route = result.transport
+                JSONObject(String(result.body, Charsets.UTF_8))
+            }
+            if (com.rabi.link.BuildConfig.DEBUG && (failures > 0 || previousCount != snapshot.rows.size)) {
+                android.util.Log.d("RabiWidgets", "Agent directory pc#$slot via=$route rows=${snapshot.rows.size} ready=${snapshot.ready}")
+            }
+            return snapshot
+        }
+    }
+
+    private fun publish(advance: Boolean, force: Boolean = false) {
         val now = SystemClock.elapsedRealtime()
-        val changed = directory.changes != sentChanges
-        if (!changed && lastPacket == raw && (directory.size == 0 || now - lastSent < 15_000)) return
-        lastPacket = raw
-        lastSent = now
-        sentChanges = directory.changes
-        emit(packet.put("changed", changed))
+        directory.expire(now)
+        val packet = directory.packet(advance, rows, rotate)
+        if (directory.size == 0 && (workers.isEmpty() || workers.values.any { !it.ready })) {
+            packet.put("status", "unknown")
+        }
+        frames.send(packet, directory.changes, now, force, emit)
     }
 
     private fun report(stage: String, error: Exception) {
         if (com.rabi.link.BuildConfig.DEBUG) {
-            val status = (error as? RequestFailed)?.status ?: 0
+            val status = (error as? RequestFailed)?.status ?: (error as? RabiHttpException)?.statusCode ?: 0
             val frame = error.stackTrace.firstOrNull { it.className.startsWith("com.rabi") }
             android.util.Log.w("RabiWidgets", "Agent $stage failed: ${error.javaClass.simpleName} status=$status at ${frame?.fileName}:${frame?.lineNumber}")
         }
@@ -157,31 +198,50 @@ internal class GlassAgentSession(
 
     private class RequestFailed(val status: Int) : Exception()
 
-    private fun online(now: Long): List<RabiLinkPc> {
-        if (now >= refreshTargetAt) {
-            val preferred = TargetWorkerIdentity.load(app, config.baseUrl, config.token)
-            val state = RabiRouteSdk().getMobileState(config.baseUrl, config.token)
-            val selected = preferred.ifBlank { state.selectedTargetDeviceId }
-            targets = state.workers.filter { it.online }
-                .sortedByDescending { it.id == selected || it.guid == selected }
-                .distinctBy { it.guid.ifBlank { it.id } }
-            refreshTargetAt = now + 60_000L
-        }
-        return targets
+    private fun online(): List<RabiLinkPc> {
+        val preferred = TargetWorkerIdentity.load(app, config.baseUrl, config.token)
+        val state = RabiRouteSdk(timeoutMs = 5_000).getMobileState(config.baseUrl, config.token)
+        check(state.rawJson.optJSONArray("workers") != null)
+        val selected = preferred.ifBlank { state.selectedTargetDeviceId }
+        return state.workers.filter { it.online && it.id.isNotBlank() }
+            .sortedByDescending { it.id == selected || it.guid == selected }
+            .distinctBy { it.guid.ifBlank { it.id } }
     }
 
-    private suspend fun read(transport: RabiBufferedManagerTransport, worker: RabiLinkPc): RunningAgentDirectory.Snapshot {
-        val job = currentCoroutineContext()
-        val owner = worker.guid.ifBlank { worker.id }
-        return RunningAgentDirectory.load(SystemClock.elapsedRealtime(), owner, worker.name) { offset ->
-            job.ensureActive()
-            check(current())
-            val path = "/api/agent/thread-directory?scope=local&state=running&limit=200&offset=$offset"
-            val result = transport.request(config.baseUrl, config.token, worker, "GET", path,
-                mapOf("accept" to "application/json"), ByteArray(0), null, 12000)
-            if (result.statusCode != 200) throw RequestFailed(result.statusCode)
-            check(result.body.size in 1..2_097_152)
-            JSONObject(String(result.body, Charsets.UTF_8))
+    private fun retryDelay(failures: Int) = when (failures) {
+        1 -> 5_000L
+        2 -> 10_000L
+        3 -> 30_000L
+        else -> 60_000L
+    }
+}
+
+/** A local CXR acceptance is not proof of receipt. Reconcile the data at heartbeat,
+ * not the drawn count: a display gate is allowed to hide a perfectly valid frame. */
+internal class AgentFrames {
+    private var lastSent = 0L
+    private var lastPacket = ""
+    private var sentChanges = 0L
+    private var lastState = ""
+    private var lastCount = -1
+
+    fun needsSync(state: String, count: Int): Boolean =
+        state.isNotEmpty() && lastState.isNotEmpty() && (state != lastState || count != lastCount)
+
+    fun send(packet: JSONObject, changes: Long, now: Long, force: Boolean, emit: (JSONObject) -> Boolean) {
+        val raw = packet.toString()
+        val changed = changes != sentChanges
+        val count = packet.optInt("count")
+        if (!force && !changed && lastPacket == raw && (count == 0 || now - lastSent < 15_000)) return
+        val status = packet.optString("status")
+        if (!emit(packet.put("changed", changed))) {
+            lastPacket = ""
+            return
         }
+        lastPacket = raw
+        lastSent = now
+        sentChanges = changes
+        lastState = status
+        lastCount = if (status == "unknown") -1 else count
     }
 }

@@ -10,10 +10,8 @@ internal class MobileBackgroundTranscription(private val context: Context) : Aut
     private val executor = Executors.newSingleThreadExecutor()
     private val reading = AtomicBoolean()
     @Volatile private var closed = false
-    companion object {
-        @Volatile private var receiptRevision = -1L
-        @Volatile private var recent = "[]"
-    }
+    private var receiptRevision = -1L
+    private var recent = "[]"
 
     fun readRecent(publish: (String) -> Unit) {
         if (closed || !reading.compareAndSet(false, true)) return

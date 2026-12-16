@@ -17,6 +17,7 @@ final class RokidCxrCallbacks {
             RokidAudioCapture audioCapture,
             RokidCxrController.Listener listener
     ) {
+        linkState.observe();
         cxrLink.setCXRLinkCbk(new ICXRLinkCbk() {
             @Override
             public void onCXRLConnected(boolean connected) {
@@ -34,12 +35,14 @@ final class RokidCxrCallbacks {
 
             @Override
             public void onGlassDeviceInfo(GlassInfo info) {
+                if (info != null) linkState.deviceInfo(info.wearingStatus, info.screenOn, android.os.SystemClock.elapsedRealtime());
                 log(listener, "onGlassDeviceInfo=" + RokidProbeText.formatGlassInfo(info));
                 listener.onGlassDeviceInfo(info);
             }
 
             @Override
             public void onGlassWearingStatus(boolean wearing) {
+                linkState.wearingChanged(wearing);
                 log(listener, "onGlassWearingStatus=" + wearing);
             }
 

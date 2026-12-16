@@ -21,6 +21,15 @@ import java.util.*
 /** A view of the unified recording owner, never an owner of capture hardware or queues. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class RabiRecordingHubActivity : Activity() {
+    companion object {
+        fun showAddDevice(activity: Activity) {
+            AlertDialog.Builder(activity).setTitle("添加设备").setItems(arrayOf("眼镜", "手表 / 手环")) { _, index ->
+                val page = if (index == 0) RokidGlassesActivity::class.java else WearableHealthSettingsActivity::class.java
+                activity.startActivity(Intent(activity, page))
+            }.show()
+        }
+    }
+
     private val main = Handler(Looper.getMainLooper())
     private var page = "records"
     private var active = false
@@ -109,7 +118,7 @@ class RabiRecordingHubActivity : Activity() {
         val frame = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(RabiMobileUi.background) }
         val header = LinearLayout(this).apply { gravity = android.view.Gravity.CENTER_VERTICAL; setPadding(dp(8), dp(2), dp(8), dp(2)) }
         header.addView(RabiMobileUi.iconAction(this, R.drawable.ic_ui_back, "返回", action = ::onBackPressed), LinearLayout.LayoutParams(dp(48), dp(48)))
-        val heading = if (page == "devices") "设备" else "本机采集"
+        val heading = if (page == "devices") "记录设备" else "本机采集"
         header.addView(RabiMobileUi.title(this, heading, 22f), LinearLayout.LayoutParams(0, -2, 1f))
         header.setBackgroundColor(RabiMobileUi.background)
         header.minimumHeight = dp(56)
@@ -165,12 +174,7 @@ class RabiRecordingHubActivity : Activity() {
             val secondRow = LinearLayout(this)
             firstRow.addView(RabiMobileUi.labeledAction(this,R.drawable.ic_ui_tune,"记录设置") { showEventSplitSettings() },LinearLayout.LayoutParams(0,-2,1f).apply { marginEnd = dp(8) })
             firstRow.addView(RabiMobileUi.labeledAction(this,R.drawable.ic_ui_add,"添加设备") {
-                AlertDialog.Builder(this).setTitle("添加设备").setItems(arrayOf("眼镜","手表 / 手环")) { _, index ->
-                    when(index) {
-                        0 -> openGlasses()
-                        1 -> startActivity(Intent(this,WearableHealthSettingsActivity::class.java))
-                    }
-                }.show()
+                showAddDevice(this)
             },LinearLayout.LayoutParams(0,-2,1f))
             secondRow.addView(RabiMobileUi.labeledAction(this,R.drawable.ic_ui_connection,"连接与电脑") {
                 startActivity(Intent(this,MainActivity::class.java).putExtra("open_settings",true).putExtra("relay_settings",true))
@@ -388,7 +392,9 @@ class RabiRecordingHubActivity : Activity() {
             val top = LinearLayout(this@RabiRecordingHubActivity).apply { gravity = android.view.Gravity.CENTER_VERTICAL }
             top.addView(DeviceGlyphView(this@RabiRecordingHubActivity,kind),LinearLayout.LayoutParams(dp(40),dp(40)))
             if (more == null) {
-                top.addView(label("›",24f).apply { gravity = android.view.Gravity.END; setTextColor(RabiMobileUi.muted) },LinearLayout.LayoutParams(0,-2,1f))
+                top.addView(View(this@RabiRecordingHubActivity), LinearLayout.LayoutParams(0, 1, 1f))
+                top.addView(RabiMobileUi.icon(this@RabiRecordingHubActivity, R.drawable.ic_ui_chevron, RabiMobileUi.muted),
+                    LinearLayout.LayoutParams(dp(18), dp(18)))
             } else {
                 top.addView(View(this@RabiRecordingHubActivity), LinearLayout.LayoutParams(0, 1, 1f))
                 top.addView(RabiMobileUi.iconAction(this@RabiRecordingHubActivity, R.drawable.ic_ui_more, "眼镜设置", action = more),

@@ -48,6 +48,8 @@ class PhoneModelsActivity : Activity() {
     }
 
     private inner class Bridge {
+        @JavascriptInterface fun addVoiceService() = true
+        @JavascriptInterface fun voiceCategory(): String = intent.getStringExtra("voice_category").orEmpty()
         @JavascriptInterface
         fun postMessage(json: String) {
             val message = runCatching { JSONObject(json) }.getOrNull() ?: return

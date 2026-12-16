@@ -2,15 +2,54 @@ import { createAiuiAssistantRuntime } from './sdk/aiui-runtime.js';
 import { createVoiceIdleTimer, createVoiceInteraction } from './sdk/voice-interaction.js';
 import { snapshotRecentSpeech } from './sdk/speech-observation.js';
 import { transcriptTimeline } from './sdk/chat-time.js';
+import { createPhoneAgent } from './phone-agent.js';
+import { wakeContext } from './wake-context.js';
 import { createPhoneCapture } from './capture.js';
 import { createStreamingRecognition, matchWakeWord, newRequestId } from './asr-stream.js';
 import { createLocalWakeRecognition } from './wake-stream.js';
 import { createLocalAsrAvailabilityRefresh } from './local-asr-availability.js';
 import { createCanvasCard, drawCanvas } from './canvas-card.js';
 
+// Android supplies the selected app theme before the first paint. Standalone previews follow the browser.
+if (!document.documentElement.dataset.theme && typeof matchMedia === 'function') {
+  const scheme = matchMedia('(prefers-color-scheme: dark)');
+  const sync = () => { document.documentElement.dataset.theme = scheme.matches ? 'dark' : 'light'; };
+  sync();
+  scheme.addEventListener?.('change',sync);
+}
+
 const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(node => [node.id, node]));
 const native = globalThis.RabiMobile;
+const phoneMachine = '@phone';
+const supportsPhoneModels = typeof native.openPhoneModels === 'function';
 let enabled = native.voiceEnabled();
+let typing = false;
+let initialEntry = native.voiceEntry?.();
+let voiceSettings = JSON.parse(native.voiceSettings?.() || '{"limit":6}');
+let limit = voiceSettings.limit;
+let waitingForGlobalEnable = false;
+function contextLabel() { return '唤醒前文 · ' + (limit ? '最多 ' + limit + ' 条' : '不带入'); }
+function renderPreferences() {
+  ui.contextAmount.textContent = limit ? limit + ' 条' : '不带入';
+  ui.contextButton.setAttribute('aria-label',contextLabel());
+  ui.contextSettingText.textContent = contextLabel();
+  ui.syncNotice.hidden = !voiceSettings.notice;
+  ui.syncNotice.textContent = voiceSettings.notice || '';
+  const status = enabled ? (ui.background.textContent || '等待收音') : voiceSettings.shared && voiceSettings.global ? '已开启，本机未收音' : '已关闭';
+  ui.voiceState.textContent = (voiceSettings.shared ? '全局 · ' : '本机 · ') +
+    (status === '转写中' ? '常驻转写中' : status);
+  ui.voiceState.classList.toggle('off', !enabled);
+}
+window.mobileVoiceSettingsChanged = value => {
+  const joined = waitingForGlobalEnable && value.shared && value.global && !value.notice;
+  voiceSettings = value;
+  limit = value.limit;
+  if (joined) {
+    waitingForGlobalEnable = false;
+    if (visible) void refresh(true);
+  }
+  renderControls();
+};
 let muted = false;
 let canReceive = true;
 let transcriptionStatus = native.transcriptionStatus?.() ?? '';
@@ -56,17 +95,11 @@ function glyph(path, type) {
   svg.append(svgPart('path', {d:path}));
   return svg;
 }
-// Draw once. Only two group transforms animate while the lobby is on screen.
-for (const direction of [1, -1]) {
-  const ribbon = svgPart('g', {});
-  for (let i = 0; i < 22; i++) {
-    const y = (i - 10.5) * direction;
-    const d = `M-12 ${78+y} C 54 ${76-y*2} 66 ${78-direction*86+y*3} 128 ${79+y*1.8} S 212 ${82+direction*68-y*4} 276 ${70+y*1.3} S 352 ${88-direction*59+y*4} 434 ${78-y}`;
-    ribbon.append(svgPart('path', {d}));
-  }
-  ui.ribbons.append(ribbon);
-}
-const label = { MOBILE_COMPUTER_REQUIRED: '请返回消息页，选择一台已连接的电脑。',
+const label = {
+  PHONE_DUPLEX_MODEL_MISSING:'请选择手机里已配置的双工语音模型。',
+  PHONE_DUPLEX_NOT_READY:'请先接通双工语音，再发送消息。',
+  PHONE_DUPLEX_UNAVAILABLE:'双工语音未接通。请检查所选模型和网络后重试。',
+  MOBILE_COMPUTER_REQUIRED: '请返回消息页，选择一台已连接的电脑。',
   ASSISTANT_OTHER_PERSONA_ACTIVE: '另一场语音正在使用这个助手。结束后可切换角色。',
   MOBILE_COMPUTER_CHANGED: '已切换电脑。请重新打开语音助手。',
   MOBILE_COMPUTER_AUTHORIZATION_CHANGED: '当前连接已失效，请重新登录。',
@@ -78,6 +111,23 @@ const label = { MOBILE_COMPUTER_REQUIRED: '请返回消息页，选择一台已�
   MOBILE_STREAM_BACKLOG: '实时识别连接处理较慢，请重新开启。',
   MOBILE_STREAM_UNAVAILABLE: '当前电脑的实时识别连接不可用。',
   MOBILE_STREAM_SAMPLE_RATE_UNAVAILABLE: '此设备无法以 16 kHz 采集。',
+  PHONE_AGENT_BUSY: '请先处理当前消息，或结束正在进行的语音，再切换会话。',
+  PHONE_AGENT_CONFLICT: '这次操作与已保存的会话不一致，请重新打开。',
+  PHONE_AGENT_MODEL_MISSING: '文本模型不可用。请打开会话与设置，重新选择对话模型。',
+  PHONE_AGENT_ROLE_CHANGED: '角色列表有变，请重新选择。',
+  PHONE_AGENT_ROLE_UNAVAILABLE: '暂时读不到这个角色的人格。请确认电脑在线，或选择内置的手机助手。',
+  PHONE_AGENT_ACCOUNT_CHANGED: '登录或配对信息有变，请重新打开语音助手。',
+  PHONE_AGENT_NOT_VISIBLE: '请回到本机 Agent 页面继续。',
+  PHONE_AGENT_UNAVAILABLE: '未能读取本机 Agent 的数据，请重新打开。',
+  PHONE_MODELS_UNAVAILABLE: '无法读取本机模型，请在手机的模型服务中检查配置。',
+  PHONE_MODEL_MISSING: '本机模型已移除或地址有变，请重新选择。',
+  PHONE_MODEL_UNSUPPORTED: '请检查本机模型的接口协议、地址和模型名称。',
+  PHONE_MODEL_DENIED: '本机服务拒绝访问，请检查 API Key 和模型权限。',
+  PHONE_MODEL_QUOTA: '本机服务请求受限，请检查额度或稍后重试。',
+  PHONE_MODEL_RESPONSE: '本机服务返回的语音或转写格式有误。',
+  PHONE_MODEL_REQUEST: '无法连接本机配置的服务，请检查网络和接口地址。',
+  PHONE_MODEL_TIMEOUT: '本机配置的服务响应超时，请稍后重试。',
+  PHONE_MODEL_CHANGED: '本机模型已切换，请重新开始。',
   MOBILE_MODEL_CHANGED: '模型选择已更改，请重新开始实时语音。',
   MOBILE_AUDIO_RESPONSE_INVALID: '电脑返回的播报音频无法播放。',
   MOBILE_WAKE_UNAVAILABLE: '关键词监听暂不可用。可手动开始实时语音，或刷新连接重试。',
@@ -109,7 +159,14 @@ function request(operation, body = {}, signal) {
         resolve(['tts', 'model-tts', 'assistant-tts'].includes(operation) ? text : JSON.parse(text));
       } catch (error) { reject(error); }
     });
-    native.send(id, operation, JSON.stringify(body));
+    if (agent?.active && !body.readDelivery && ['state','messages','history','submit'].includes(operation)) {
+      if (body.sessionId && body.sessionId !== agent.active) {
+        pending.delete(id);
+        reject(new Error('ASSISTANT_CONTEXT_CHANGED'));
+        return;
+      }
+      native.send(id, 'agent-' + operation, JSON.stringify({...body,sessionId:agent.active}));
+    } else native.send(id, operation, JSON.stringify(body));
   });
 }
 window.mobileReply = (id, success, body) => {
@@ -130,7 +187,7 @@ const localAsrRefresh = createLocalAsrAvailabilityRefresh({
   },
 });
 function syncLocalAsrRefresh() {
-  localAsrRefresh.sync(visible && enabled ? connection : null, profile?.mobileAudio?.passiveAsrStatus);
+  localAsrRefresh.sync(visible && enabled && profile?.asrOverride?.machine !== phoneMachine ? connection : null, profile?.mobileAudio?.passiveAsrStatus);
 }
 
 function report(error) {
@@ -141,7 +198,7 @@ function report(error) {
 }
 function phase(value) {
   ui.status.textContent = value;
-  ui.status.hidden = ['可以开始实时语音', '实时语音已结束', '语音已关闭'].includes(value);
+  ui.status.hidden = ['可以开始实时语音', '实时语音已结束', '语音已关闭', '等待唤醒词'].includes(value);
 }
 function encode(bytes) {
   const chunks = [];
@@ -159,16 +216,40 @@ function observationOf(result) {
       if (typeof number === 'number' && Number.isFinite(number)) value[key] = number;
     } else if (typeof entry === 'string' && entry.trim() && entry.length <= 80) value[key] = entry;
   }
+  if (agent?.active) {
+    for (const field of ['emotion_score','emotion_degree','emotion_degree_score']) {
+      if (Number.isFinite(fields?.[field])) value[field] = fields[field];
+    }
+    const vector = fields?.emotion_vector ?? fields?.emotionVector;
+    if (Array.isArray(vector) && vector.length && vector.length <= 32 && vector.every(Number.isFinite)) value.emotion_vector = vector;
+  }
   return Object.keys(value).length ? value : undefined;
 }
 
+const reducedMotion = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
+function confirmControl(control) {
+  if (visible && !reducedMotion?.matches) control.classList.add('confirmed');
+}
+for (const type of ['animationend','animationcancel']) document.addEventListener(type, event => {
+  if (event.animationName === 'assistant-bubble-in') event.target.classList.remove('is-new');
+  if (event.animationName === 'assistant-sent') ui.sendText.classList.remove('confirmed');
+  if (event.target === ui.personaChoice) ui.personaChoice.classList.remove('confirmed');
+});
+
 const levels = new Float32Array(bars.length);
+function resetWaveform() {
+  levels.fill(0);
+  ui.ribbons.style.removeProperty('--energy');
+  ui.waveform.style.removeProperty('--power');
+  bars.forEach(bar => bar.style.removeProperty('--level'));
+}
 function waveform(value) {
   if (!capturing) return;
   if (ui.waveform.hidden) {
-    if (!running) ui.ribbons.style.setProperty('--energy', Math.min(1, value * 8));
+    if (!running && !reducedMotion?.matches) ui.ribbons.style.setProperty('--energy', Math.min(1, value * 8));
     return;
   }
+  ui.waveform.style.setProperty('--power', Math.min(1, value * 8));
   levels.copyWithin(0, 1);
   levels[levels.length - 1] = value;
   bars.forEach((bar, index) => { bar.style.setProperty('--level', Math.min(1, levels[index] * 8)); });
@@ -206,10 +287,14 @@ window.mobilePcmEvent = (id, encoded) => {
   }
 };
 window.mobilePcmEnded = id => { if (pcmObservation?.id === id) pcmObservation.end(); };
+window.mobileFinalSpeech = (id, start, end, payload) => {
+  if (!visible || !enabled || running || !wakeArmed || !capturing || pcmObservation?.id !== id) return;
+  asr.acceptBackground(JSON.parse(payload), start, end);
+};
 const asr = createPhoneCapture({
   transcribe: (bytes, signal, policy) => {
     const local = policy.kind === 'wake' || policy.local;
-    const choice = local ? null : profile?.asrOverride;
+    const choice = !local || profile?.asrOverride?.machine === phoneMachine ? profile?.asrOverride : null;
     return request(choice ? 'model-asr' : 'asr', { sessionId:connection, source:local ? 'local' : 'active', audio:encode(bytes),
       ...(choice ? {machine:choice.machine, selectedModel:choice.model} : {}) }, signal);
   },
@@ -219,10 +304,21 @@ const asr = createPhoneCapture({
   openStream: events => recognition.open(connection, events),
   openWake: (config, count, events) => localWake.open(config, count, events),
   matchWake: matchWakeWord,
-  onWake: (_alias, recentSpeech) => {
+  onWake: (_alias, recentSpeech, before = Date.now()) => {
     if (!capturing || running || !wakeArmed) return null;
+    if (agent?.direct) {
+      const epoch = generation;
+      queueMicrotask(() => {
+        if (epoch === generation && wakeArmed && !running) void startDirect({before,ambient:[...recentSpeech]});
+      });
+      return null;
+    }
     enterRealtime();
-    pendingWakeContext = recentSpeech;
+    if (limit) {
+      // Start the disk read during the first utterance, never broadcast a passive transcript to a persona.
+      const saved = native.voiceSettings ? request('wake-transcripts',{before}).catch(() => []) : Promise.resolve([]);
+      pendingWakeContext = {before, ambient:[...recentSpeech], limit, saved};
+    }
     return activePolicy();
   },
   onFallback() {
@@ -233,7 +329,8 @@ const asr = createPhoneCapture({
     renderControls();
   },
   onWakeFallback() {
-    ui.issue.textContent = '手机唤醒遇到问题，正在使用已开启的电脑转写。';
+    ui.issue.textContent = profile?.asrOverride?.machine === phoneMachine ?
+      '关键词检测暂不可用，改用常驻转写识别唤醒词。' : '手机唤醒遇到问题，正在使用已开启的电脑转写。';
     ui.issue.hidden = false;
   },
 });
@@ -251,7 +348,9 @@ const tts = {
         ...(typeof expression.speed === 'number' ? { speed: expression.speed } : {}) };
     const audioBytes = await request(operation, body, signal);
     if (signal?.aborted) throw abortReason(signal);
-    const blob = new Blob([Uint8Array.from(atob(audioBytes), char => char.charCodeAt(0))], { type: 'audio/wav' });
+    const decoded = atob(audioBytes);
+    const type = profile?.ttsOverride?.machine === phoneMachine && !decoded.startsWith('RIFF') ? 'audio/mpeg' : 'audio/wav';
+    const blob = new Blob([Uint8Array.from(decoded, char => char.charCodeAt(0))], { type });
     const source = URL.createObjectURL(blob);
     const audio = new Audio(source);
     let retired = false;
@@ -325,6 +424,11 @@ const voice = createVoiceInteraction({
 
 const streaming = host => !host?.asrOverride && host?.mobileAudio?.recognition === 'streaming' && host.mobileAudio.sampleRate === 16000;
 function mobileVoiceProfile(state) {
+  if (agent?.direct) {
+    const host = state?.hostSettings;
+    if (!state?.sessionId || !host?.personaId || !agent.stream) return null;
+    return {...host, asrOverride:selectedModel('asr'), ttsOperation:'direct'};
+  }
   if (!state?.hostSettings || !state.sessionId || (state.settings?.voiceEnabled === false && !state.capabilities?.mobileIndependentVoice) ||
       state.capabilities?.mobileVoiceSubmit !== true) return null;
   const asr = selectedModel('asr'), tts = selectedModel('tts');
@@ -332,12 +436,16 @@ function mobileVoiceProfile(state) {
     ...(asr ? { asrIssue:null, asrModel:asr.model } : {}) };
   if (host.asrIssue || !(streaming(host) || host.asrModel || state.settings?.asrModel)) return null;
   if (tts) return { ...host, ttsOverride:tts, ttsModel:tts.model, ttsOperation:'model-tts' };
+  if (host.phoneAgent) return { ...host, ttsOperation:'silent' };
   if (host.ttsIssue) return null;
   if (host.ttsSource === 'custom' && state.capabilities.mobileCustomTts === true) return { ...host, ttsOperation: 'assistant-tts' };
-  if (host.ttsSource === 'host' && host.ttsModel && host.voiceReady) return { ...host, ttsOperation: 'tts' };
+  if (host.ttsSource === 'host' && host.ttsModel && (host.voiceReady || asr && state.hostSettings.asrIssue)) return { ...host, ttsOperation: 'tts' };
   return null;
 }
-const passiveModel = host => typeof host?.mobileAudio?.passiveModel === 'string' && host.mobileAudio.passiveModel || undefined;
+function passiveModel(host) {
+  if (host?.asrOverride?.machine === phoneMachine) return host.asrOverride.model;
+  return typeof host?.mobileAudio?.passiveModel === 'string' && host.mobileAudio.passiveModel || undefined;
+}
 function edgeWakeConfig(host) {
   const config = host?.mobileAudio?.kws;
   if (typeof config?.model !== 'string' || typeof config.keywords !== 'string' || typeof config.tokensSha256 !== 'string') return;
@@ -353,30 +461,47 @@ function activePolicy() {
 }
 
 function wakePolicy() {
-  return { kind:'wake', model:passiveModel(profile),
-    aliases:profile?.mobileAudio?.wakeAliases ?? [], kws:edgeWakeConfig(profile) };
+  const kws = edgeWakeConfig(profile);
+  // Native keyword detection already has the durable transcript. Don't submit a second
+  // copy of ambient sound to a metered phone API while the keyword engine is active.
+  const phone = profile?.asrOverride?.machine === phoneMachine;
+  const fromBackground = phone && native.phoneTranscriptWake?.() === true;
+  const model = fromBackground || kws && phone ? undefined : passiveModel(profile);
+  return { kind:'wake', model, fromBackground, wakeContextLimit:limit,
+    aliases:profile?.mobileAudio?.wakeAliases ?? [], kws };
 }
 
 function renderPlaybackControl() {
-  ui.interrupt.hidden = !running || !voice.getState().playback.active;
+  ui.interrupt.hidden = !running || !(directCall ? directCall.playing : voice.getState().playback.active);
 }
 
 function renderVoiceHint() {
   ui.empty.textContent = '说话或输入消息';
-  ui.empty.hidden = !running || rows.size > 0;
+  const welcome = Boolean(typing && agent?.active && connected && rows.size === 0 && capabilities.mobileTextSubmit);
+  ui.agentStart.hidden = !welcome;
+  ui.addRecognition.hidden = !welcome || Boolean(selectedModel('asr'));
+  ui.empty.hidden = welcome || !(running || typing) || rows.size > 0;
 }
 
 function renderControls() {
   ui.enabled.checked = pendingSwitch ?? enabled;
   ui.enabled.disabled = pendingSwitch !== undefined;
-  ui.voiceLobby.hidden = running;
+  ui.voiceLobby.hidden = running || typing;
+  ui.voiceState.hidden = running || typing;
   ui.computerPanel.hidden = running || typeof native.selectModel !== 'function';
-  ui.messages.hidden = !running;
+  ui.messages.hidden = !(running || typing);
   ui.voiceActions.hidden = !running;
-  ui.source.hidden = !running || !ui.source.textContent;
-  ui.start.disabled = !enabled || !visible || !profile || !canReceive || selectingPersona
+  ui.source.hidden = !(running || typing) || !ui.source.textContent;
+  const waiting = enabled && canReceive && ui.backgroundDock.dataset.phase === 'paused';
+  ui.start.disabled = !enabled || !visible || !profile || !canReceive || waiting || selectingPersona
     || Boolean(personaState?.roles.length && !personaState.id);
-  ui.mute.disabled = !visible || !profile;
+  ui.mute.disabled = !visible || !profile || profile.ttsOperation === 'silent';
+  ui.speaker.disabled = ui.mute.disabled;
+  ui.agentModes.hidden = !agent || running || ui.liveModels.open;
+  ui.agentMenu.hidden = !agent || running || ui.liveModels.open || !typing;
+  ui.historyButton.hidden = typing && Boolean(agent?.active);
+  ui.settingsButton.disabled = Boolean(directCall);
+  ui.modeSettings.hidden = !agent;
   ui.mute.setAttribute('aria-pressed', String(muted));
   ui.mute.title = muted ? '恢复播报' : '播报静音';
   renderPlaybackControl();
@@ -384,21 +509,45 @@ function renderControls() {
   ui.aliases.hidden = !enabled || !profile || running;
   const aliases = Array.isArray(profile?.mobileAudio?.wakeAliases) ? profile.mobileAudio.wakeAliases : [];
   const local = edgeWakeConfig(profile);
-  ui.aliases.textContent = profile?.mobileAudio?.passiveAsrStatus === 'checking' && !local
+  ui.aliases.textContent = profile?.mobileAudio?.passiveAsrStatus === 'checking' && !local && profile?.asrOverride?.machine !== phoneMachine
     ? '正在检查电脑的本机语音识别…' : aliases.length === 0 ? '请在电脑上的人格设置中添加唤醒词。' : wakeAvailable(profile)
     ? `唤醒词：${aliases.join('、')}`
     : '关键词识别暂不可用，可以手动开始实时语音。';
-  ui.backgroundPanel.hidden = !enabled;
-  ui.backgroundDock.hidden = !enabled;
-  if (!enabled) ui.backgroundDock.open = false;
-  ui.waveform.hidden = !running || streaming(profile) && !fallback;
-  ui.waveform.dataset.phase = running && !ui.waveform.hidden ? 'listening' : 'idle';
+  ui.backgroundPanel.hidden = running || typing;
+  ui.backgroundDock.hidden = false;
+  ui.keyboard.hidden = Boolean(agent?.direct);
+  ui.keyboard.disabled = !connected || capabilities.mobileTextSubmit !== true;
+  ui.directOptions.hidden = !agent?.direct;
+  ui.speaker.setAttribute('aria-pressed',String(muted));
+  ui.speaker.setAttribute('aria-label',muted?'恢复播报':'播报静音');
+  ui.wakeTitle.textContent = !enabled ? '语音助手已关闭' : !canReceive ? '麦克风正在使用中'
+    : waiting ? '等待手机收音' : !connected ? agent?.active ? '正在打开本机会话' : '正在连接助手电脑'
+    : !profile ? agent?.active ? '先设置语音识别' : '等待语音服务'
+    : wakeAvailable(profile) ? '说「'+aliases[0]+'」唤醒' : '点击麦克风开始说话';
+  ui.wakeHint.textContent = !enabled ? '打开顶部开关，开始常驻转写'
+    : waiting ? '收到麦克风声音后即可开始对话' : !profile ? agent?.active ? '也可以先点键盘，打字聊天' : '可在设置里查看电脑和模型'
+    : wakeAvailable(profile) ? limit ? '唤醒后，首句会带上最近的前文' : '唤醒后直接对话，不自动带入前文'
+    : '可在电脑的人格设置中添加唤醒词';
+  if (agent?.direct && enabled && !waiting && canReceive) {
+    const name = profile?.personaLabel || ui.source.textContent;
+    ui.wakeTitle.textContent = !agent.stream ? '先选择双工模型' : !name ? '请先选择对话角色'
+      : wakeAvailable(profile) ? '说「'+aliases[0]+'」唤醒' : '和'+name+'实时交谈';
+    ui.wakeHint.textContent = !agent.stream ? '在模式设置里添加或重新选择服务'
+      : agent.stream.name + ' · ' + agent.config.voice + ' · ' + (agent.config.interrupt ? '可随时插话' : '完整播放回复');
+  }
+  renderPreferences();
+  ui.waveform.hidden = !running || Boolean(directCall) || streaming(profile) && !fallback;
+
   if (!running) ui.playing.hidden = true;
   renderConversationControls();
 }
 
 const backgroundLabels = {
   starting: ['首次检查转写服务'],
+  phoneMissing: ['本机识别模型不可用', '请检查手机上的语音识别模型，已保存的录音会保留。', '更换模型', 'model'],
+  phoneDenied: ['本机模型未授权', label.PHONE_MODEL_DENIED, '更换模型', 'model'],
+  phoneQuota: ['本机服务请求受限', label.PHONE_MODEL_QUOTA, '更换模型', 'model'],
+  phoneError: ['本机转写暂时中断', '录音已保留。请检查手机网络和语音识别服务。', '更换模型', 'model'],
   ready: ['转写已就绪'],
   active: ['转写中'],
   processing: ['正在识别录音'],
@@ -417,13 +566,23 @@ const backgroundLabels = {
   denied: ['识别模型未授权', '请在电脑上允许共享该模型，或选择其他模型。', '更换模型', 'model'],
 };
 function refreshBackground() {
-  if (!visible || !enabled) return;
+  if (!visible) return;
+  if (!enabled) {
+    ui.backgroundIssue.hidden = ui.backgroundAction.hidden = true;
+    ui.backgroundDock.dataset.phase = 'off';
+    if (ui.backgroundDock.open) native.readBackgroundTranscripts?.();
+    renderPreferences();
+    return;
+  }
   const phase = native.backgroundTranscriptionPhase?.() ?? 'starting';
   const [status, detail, action, target] = backgroundLabels[phase] ?? backgroundLabels.reconnecting;
   const pinned = phase === 'offline' && selectedModel('asr');
   const useModel = (pinned || target === 'model') && typeof native.selectModel === 'function';
   if (ui.background.textContent !== status) ui.background.textContent = status;
+  const wasWaiting = ui.backgroundDock.dataset.phase === 'paused';
   ui.backgroundDock.dataset.phase = phase;
+  if (wasWaiting !== (phase === 'paused')) renderControls();
+  else renderPreferences();
   const issue = phase === 'paused' ? transcriptionStatus : detail || '';
   ui.backgroundIssue.hidden = !issue;
   if (ui.backgroundIssue.textContent !== issue) ui.backgroundIssue.textContent = issue;
@@ -438,23 +597,24 @@ function refreshBackground() {
 function syncBackground() {
   clearInterval(backgroundTimer);
   backgroundTimer = undefined;
-  if (!visible || !enabled) return;
+  if (!visible) return;
   refreshBackground();
+  if (!enabled) return;
   backgroundTimer = setInterval(refreshBackground, 2000);
 }
 
 const backgroundSheet = ui.backgroundRows.closest('.background-sheet');
 window.mobileBackgroundTranscripts = rows => {
-  if (!visible || !enabled || !ui.backgroundDock.open || !Array.isArray(rows)) return;
+  if (!visible || !ui.backgroundDock.open || !Array.isArray(rows)) return;
   const now = new Date();
   const signature = now.toDateString() + JSON.stringify(rows);
   if (signature === displayedBackground) return;
   displayedBackground = signature;
   const followsLatest = backgroundSheet.scrollHeight - backgroundSheet.scrollTop - backgroundSheet.clientHeight < 40;
   const timeline = transcriptTimeline(rows, row => row.time / 1000, now, document.documentElement.lang);
-  ui.backgroundRows.replaceChildren(...timeline.map(({entry, divider}) => {
+  ui.backgroundRows.replaceChildren(...timeline.map(({entry, divider}, index) => {
     const line = document.createElement('li');
-    line.className = 'is-new';
+    if (index === timeline.length - 1 && ui.backgroundRows.childElementCount && !reducedMotion?.matches) line.className = 'is-new';
     if (divider) {
       const time = document.createElement('time');
       time.dateTime = divider.dateTime;
@@ -475,26 +635,36 @@ ui.backgroundDock.addEventListener('toggle', () => {
 });
 
 function renderConversationControls() {
-  ui.composer.hidden = !running || capabilities.mobileTextSubmit !== true;
+  ui.composer.hidden = directCall ? !directCall.ready : !(running || typing) || capabilities.mobileTextSubmit !== true;
   ui.messageText.disabled = sendingText || clearingContext || Boolean(pendingText);
-  ui.sendText.disabled = !connected || sendingText || clearingContext || (!pendingText && !ui.messageText.value.trim());
+  const phoneBusy = Boolean(agent?.active && (conversationBusy || submitted.size > 0 && !pendingText));
+  ui.agentProgress.hidden = !phoneBusy || !typing && !running;
+  ui.voiceReturn.hidden = !typing;
+  ui.sendText.disabled = !connected || phoneBusy || sendingText || clearingContext || (!pendingText && !ui.messageText.value.trim());
   const retry = pendingText && !sendingText;
-  ui.sendText.setAttribute('aria-label', retry ? '核对并重试' : sendingText ? '发送中' : '发送');
-  ui.sendText.classList.toggle('refreshing', sendingText);
-  if (retry) ui.sendText.textContent = '核对并重试';
-  else ui.sendText.replaceChildren(glyph(sendingText ? 'M21 12a9 9 0 1 1-9-9' : 'M12 20V4m-7 7 7-7 7 7', 'send-icon'));
-  ui.clearContext.hidden = !running || capabilities.contextManagement !== true;
+  const sendLabel = retry ? '核对并重试' : sendingText ? '发送中' : '发送';
+  // Preserve the pending indicator across message polling and input events.
+  if (ui.sendText.getAttribute('aria-label') !== sendLabel) {
+    ui.sendText.setAttribute('aria-label', sendLabel);
+    ui.sendText.classList.toggle('refreshing', sendingText);
+    ui.sendText.setAttribute('aria-busy', String(sendingText));
+    if (retry) ui.sendText.textContent = sendLabel;
+    else ui.sendText.replaceChildren(glyph(sendingText ? 'M21 12a9 9 0 1 1-9-9' : 'M12 20V4m-7 7 7-7 7 7', 'send-icon'));
+  }
+  ui.clearContext.hidden = !(running || typing) || capabilities.contextManagement !== true;
   ui.clearContext.disabled = !connected || clearingContext || conversationBusy || submitted.size > 0 || sendingText;
   ui.confirmClear.disabled = ui.clearContext.disabled;
-  ui.older.hidden = capabilities.messageHistory !== true || !hasMoreHistory || !messages.length;
+  ui.older.hidden = Boolean(agent?.direct) || capabilities.messageHistory !== true || !hasMoreHistory || !messages.length;
   ui.older.disabled = !connected || loadingHistory;
 }
 
 function renderPersonaOptions() {
   ui.personaPicker.hidden = !personaState;
+  ui.personaPicker.setAttribute('aria-busy',String(selectingPersona));
   if (!personaState) return;
   const {id, label, roles} = personaState;
-  ui.personaSelected.textContent = label || '选择角色';
+  ui.personaChoice.textContent = label || '选择角色';
+  ui.personaSelected.setAttribute('aria-label','对话角色，' + (label || '选择角色'));
   const query = ui.personaFilter.value.trim().toLocaleLowerCase();
   const matches = roles.filter(role => role.label.toLocaleLowerCase().includes(query));
   ui.personaOptions.replaceChildren(...matches.map(role => {
@@ -502,7 +672,8 @@ function renderPersonaOptions() {
     button.type = 'button';
     button.textContent = role.label;
     button.setAttribute('aria-pressed', String(role.id === id));
-    button.disabled = selectingPersona || capabilities.mobilePersonaSelection !== true || conversationBusy;
+    button.disabled = selectingPersona || (!agent?.active && capabilities.mobilePersonaSelection !== true) || conversationBusy
+      || Boolean(pendingText || sendingText || submitted.size || ui.messageText.value.trim());
     button.addEventListener('click', () => void selectPersona(role.id));
     return button;
   }));
@@ -514,9 +685,16 @@ function renderPersonaOptions() {
 }
 
 async function selectPersona(personaId) {
-  if (!connected || running || selectingPersona || conversationBusy || capabilities.mobilePersonaSelection !== true) return;
+  if (!connected || running || selectingPersona || conversationBusy || pendingText || sendingText ||
+      submitted.size || ui.messageText.value.trim() || !agent?.active && capabilities.mobilePersonaSelection !== true) return;
   if (personaState?.id === personaId) {
     ui.personaPicker.open = false;
+    return;
+  }
+  if (agent?.active) {
+    ui.personaPicker.open = false;
+    ui.personaFilter.value = '';
+    await agent.choosePhoneRole(personaId);
     return;
   }
   selectingPersona = true;
@@ -551,16 +729,22 @@ const idle = createVoiceIdleTimer({
 });
 
 function enterRealtime() {
+  typing = false;
+  ui.liveModels.open = false;
+  ui.backgroundDock.open = false;
+  ui.personaPicker.open = false;
+  if (ui.contextDialog.open) ui.contextDialog.close();
   generation++;
   pendingWakeContext = undefined;
   running = true;
   fallback = false;
-  voice.setOutputEnabled(!muted);
+  voice.setOutputEnabled(!muted && profile?.ttsOperation !== 'silent');
   idle.renew();
   renderControls();
 }
 
 function returnToWake() {
+  if (directCall) { stopDirect(); return; }
   if (!wakeAvailable(profile) || !enabled || !visible || !canReceive || !native.microphoneAvailable()) {
     stopVoice();
     return;
@@ -571,6 +755,7 @@ function returnToWake() {
   generation++;
   pendingWakeContext = undefined;
   voice.setOutputEnabled(false);
+  resetWaveform();
   asr.setPolicy(wakePolicy());
   ui.transcript.hidden = true;
   ui.tool.hidden = true;
@@ -578,6 +763,7 @@ function returnToWake() {
 }
 
 function stopVoice() {
+  closeDirect();
   idle.clear();
   pendingWakeContext = undefined;
   capturing = false;
@@ -588,12 +774,93 @@ function stopVoice() {
   submitted.forEach(turn => turn.token?.finish({ speak: false }));
   voice.setOutputEnabled(false);
   voice.suspend();
-  levels.fill(0);
+  resetWaveform();
+  delete ui.status.dataset.speech;
   ui.tool.hidden = true;
   ui.transcript.hidden = true;
   phase(enabled ? '实时语音已结束' : '语音已关闭');
   renderControls();
 }
+
+// Direct voice uses one native microphone subscription and one streaming player. No ordinary turn is submitted.
+let directCall;
+function directCommand(action, args = {}) {
+  if (!directCall) return Promise.reject(new Error('PHONE_DUPLEX_NOT_READY'));
+  return request('direct-' + action,{callId:directCall.id,...args});
+}
+function closeDirect() {
+  if (!directCall) return;
+  directCall = undefined;
+  native.stopDirect?.();
+  ui.playing.hidden = true;
+}
+function stopDirect(error) {
+  stopVoice();
+  if (error) {
+    ui.issue.textContent = error;
+    ui.issue.hidden = false;
+  } else ensureWake();
+}
+async function startDirect(wake) {
+  if (directCall || !visible || !enabled || !agent?.direct || !native.microphoneAvailable()) return;
+  if (!agent.stream) return agent.openSettings();
+  if (!profile?.personaId || !connection) return report(new Error('PHONE_AGENT_ROLE_UNAVAILABLE'));
+  if (capturing) stopVoice();
+  const session = directCall = {id:newRequestId(),ready:false,playing:false,log:new Map()};
+  ++generation;
+  ++refreshSerial;
+  clearTimeout(reconnectTimer);
+  clearTimeout(sharedConversationPoll);
+  localAsrRefresh.stop();
+  historyLoaded = false;
+  typing = false;
+  running = true;
+  ui.liveModels.open = ui.backgroundDock.open = ui.personaPicker.open = false;
+  ui.issue.hidden = true;
+  renderMessages({messages:[]});
+  renderControls();
+  phase('正在连接双工模型');
+  try {
+    let recentSpeech;
+    if (wake && limit) {
+      const {before,ambient} = wake;
+      const saved = await Promise.race([request('wake-transcripts',{before}).catch(()=>[]),
+        new Promise(resolve=>setTimeout(()=>resolve([]),600))]);
+      if (session !== directCall) return;
+      recentSpeech = snapshotRecentSpeech(wakeContext(ambient, Array.isArray(saved)?saved:[],before,limit,''));
+    }
+    if (session !== directCall || !visible || !enabled) return;
+    await directCommand('start',{sessionId:connection,personaId:profile.personaId,
+      model:agent.config.model,agentSession:agent.active || '',muted,recentSpeech});
+  } catch (error) {
+    if (session === directCall) stopDirect(label[error.message] || label.PHONE_DUPLEX_UNAVAILABLE);
+  }
+}
+window.mobileDuplexEvent = (id,event) => {
+  const call = directCall;
+  if (!visible || !enabled || !running || !call || call.id !== id) return;
+  if (event.type === 'closed' || event.type === 'error') {
+    stopDirect(event.type === 'error' ? event.message || label.PHONE_DUPLEX_UNAVAILABLE : '');
+    return;
+  }
+  if (event.type === 'message' && event.id && ['user','assistant'].includes(event.role)) {
+    const key = event.role + '-' + event.id;
+    call.log.set(key,{...event,id:key});
+    while (call.log.size > 160) call.log.delete(call.log.keys().next().value);
+    renderMessages({messages:[...call.log.values()]});
+    return;
+  }
+  if (event.type === 'caption-unavailable') { phase('本次未生成字幕，可以继续说话'); return; }
+  if (event.type === 'ready') call.ready = true;
+  if (event.type === 'playing') call.playing = true;
+  if (event.type === 'listening' || event.type === 'speaking' && agent.config.interrupt) call.playing = false;
+  const description = {connecting:'正在连接双工模型',ready:'已接通，可以说话了',speaking:'正在听你说',listening:'正在聆听',playing:'角色正在说话'};
+  if (description[event.type]) {
+    ui.status.dataset.speech = event.type;
+    phase(description[event.type]);
+  }
+  renderControls();
+};
 
 function drawReply(id) {
   const node = rows.get(id)?.children[1];
@@ -675,12 +942,12 @@ function renderMessages(payload, bulk = false) {
     if (!item) {
       item = document.createElement('li');
       // A bulk page settles at once; a live reply grows in.
-      item.className = [message.role === 'user' ? 'user' : 'assistant', bulk ? '' : 'is-new'].filter(Boolean).join(' ');
+      item.className = [message.role === 'user' ? 'user' : 'assistant', bulk || ui.messages.hidden || reducedMotion?.matches ? '' : 'is-new'].filter(Boolean).join(' ');
       item.append(document.createElement('strong'), document.createElement('p'));
       rows.set(message.id, item);
       ui.history.append(item);
     }
-    item.firstChild.textContent = message.role === 'user' ? '我' : profile?.personaLabel || '语音助手';
+    item.firstChild.textContent = message.role === 'user' ? '我' : profile?.personaLabel || personaState?.label || ui.source.textContent || '语音助手';
     drawReply(message.id);
     item.children[1].hidden = !message.text;
     const pinnedHere = !ui.activeCanvas.hidden && activeCanvas?.responseId === message.id;
@@ -705,7 +972,7 @@ async function loadEarlierMessages() {
   loadingHistory = true;
   renderConversationControls();
   try {
-    const page = await request('history', { before });
+    const page = await request('history', { before, sessionId:session });
     if (!visible || connection !== session || page.sessionId !== session) return;
     const ids = new Set(messages.map(message => message.id));
     const top = ui.messages.scrollTop, height = ui.messages.scrollHeight;
@@ -730,11 +997,15 @@ function applyAssistantState(state) {
   connected = Boolean(connection);
   capabilities = state.capabilities ?? {};
   conversationBusy = state.context?.busy === true;
-  personaState = state.hostSettings ? {id:state.hostSettings.personaId,label:state.hostSettings.personaLabel,
-    roles:Array.isArray(state.hostSettings.personas)?state.hostSettings.personas:[]} : undefined;
+  const host = state.hostSettings;
+  if (personaState?.id && host?.personaId && personaState.id !== host.personaId && !ui.voiceLobby.hidden) {
+    confirmControl(ui.personaChoice);
+  }
+  personaState = host ? {id:host.personaId,label:host.personaLabel,
+    roles:host.phoneAgent ? agent.roles : Array.isArray(host.personas) ? host.personas : []} : undefined;
   renderPersonaOptions();
   profile = mobileVoiceProfile(state);
-  ui.source.textContent = profile?.personaLabel || '';
+  ui.source.textContent = state.hostSettings?.personaLabel || '';
   ui.source.hidden = !ui.source.textContent;
   return changedSession;
 }
@@ -759,11 +1030,12 @@ function restoreAssistant() {
 }
 
 async function refresh(force = true) {
+  if (directCall) return;
   if (reconnectTimer) clearTimeout(reconnectTimer);
   const serial = ++refreshSerial;
   localAsrRefresh.stop();
   ui.refresh.disabled = true;
-  if (!connection && retryDelay === 2000) phase('首次连接助手电脑');
+  if (!connection && retryDelay === 2000) phase(agent?.active ? '正在打开本机会话' : '首次连接助手电脑');
   try {
     const state = await request('state', {force});
     if (serial !== refreshSerial || !visible) return;
@@ -782,7 +1054,14 @@ async function refresh(force = true) {
     }
     syncLocalAsrRefresh();
     renderControls();
-    if (!profile) {
+    if (agent?.direct) {
+      if (agent.stream && !state.hostSettings?.personaId) report(new Error('PHONE_AGENT_ROLE_UNAVAILABLE'));
+    } else if (agent?.active && !state.modelAvailable) {
+      report(new Error('PHONE_AGENT_MODEL_MISSING'));
+    } else if (agent?.active && enabled && !typing && !profile) {
+      ui.issue.textContent = '选择语音识别模型后就能开口说话。点右上角的设置，打开「语音模型」。';
+      ui.issue.hidden = false;
+    } else if (!agent?.active && enabled && !profile) {
       ui.issue.textContent = state.settings?.voiceEnabled === false && !state.capabilities?.mobileIndependentVoice ? label.ASSISTANT_VOICE_DISABLED
         : state.capabilities?.mobileVoiceSubmit !== true ? '请更新所选电脑的语音助手插件。'
         : state.hostSettings?.ttsSource === 'custom' && state.capabilities.mobileCustomTts !== true
@@ -790,8 +1069,15 @@ async function refresh(force = true) {
           : '请在所选电脑的语音助手中选择人格，并检查语音识别和播报设置。';
       ui.issue.hidden = false;
     }
-    phase(enabled ? profile ? '可以开始实时语音' : '等待电脑配置' : '语音已关闭');
-    ensureWake();
+    phase(agent?.active ? '可以开始实时语音' : enabled ? profile ? '可以开始实时语音' : '等待电脑配置' : '语音已关闭');
+    if (initialEntry === 'voiceTask' && enabled && !ui.start.disabled) {
+      initialEntry = undefined;
+      ui.start.click();
+    } else {
+      initialEntry = undefined;
+      ensureWake();
+    }
+    if (agent?.direct) return;
     try {
       const result = await request('messages');
       if (serial === refreshSerial && visible) {
@@ -938,7 +1224,7 @@ async function readOutstandingTurns() {
         if (['completed','failed','interrupted'].includes(terminal) && (row || terminal !== 'completed')) {
           submitted.delete(id);
           turn.token?.finish({ speak: terminal === 'completed' });
-          if (terminal === 'failed') report(new Error('MOBILE_ASSISTANT_TURN_FAILED'));
+          if (terminal === 'failed' && !agent?.active) report(new Error('MOBILE_ASSISTANT_TURN_FAILED'));
         } else if (Date.now() - turn.at >= replyTimeoutMs) {
           submitted.delete(id);
           turn.token?.finish({ speak: false });
@@ -982,12 +1268,16 @@ async function submitTurn(command) {
 
 async function sendSpeech(text, result) {
   if (!profile || !running || !visible) return;
-  const now = Date.now();
   const context = pendingWakeContext;
   pendingWakeContext = undefined;
-  const recentSpeech = snapshotRecentSpeech(context?.map(item => ({
-    text:item.text, ageMs:Math.max(0, now - item.capturedAt),
-  })).filter(item => item.ageMs <= 90_000 && item.text !== text.trim()));
+  const turn = generation;
+  let recentSpeech;
+  if (context && limit) {
+    const saved = await Promise.race([context.saved, new Promise(resolve => setTimeout(() => resolve([]), 600))]);
+    if (!running || !visible || !enabled || turn !== generation) return;
+    const count = Math.min(context.limit, limit, capabilities.sharedVoiceSettings ? 32 : 6);
+    recentSpeech = snapshotRecentSpeech(wakeContext(context.ambient, Array.isArray(saved) ? saved : [], context.before, count, text));
+  }
   try {
     await submitTurn({ action: 'mobile-voice-submit', text, requestId:newRequestId(),
       sessionId:connection, observation:observationOf(result), recentSpeech });
@@ -995,7 +1285,23 @@ async function sendSpeech(text, result) {
 }
 
 async function sendText() {
-  if (ui.sendText.disabled || !visible || capabilities.mobileTextSubmit !== true) return;
+  if (ui.sendText.disabled || !visible) return;
+  if (agent?.direct) {
+    if (!directCall?.ready) return;
+    const command = directCall;
+    sendingText = true;
+    renderConversationControls();
+    try {
+      await directCommand('text',{text:ui.messageText.value.trim()});
+      if (directCall === command) {
+        ui.messageText.value = '';
+        confirmControl(ui.sendText);
+      }
+    } catch (error) { if (directCall === command) report(error); }
+    finally { sendingText = false; renderConversationControls(); }
+    return;
+  }
+  if (capabilities.mobileTextSubmit !== true) return;
   const command = pendingText ?? { action:'mobile-text-submit', text:ui.messageText.value.trim(),
     requestId:newRequestId(), sessionId:connection };
   pendingText = command;
@@ -1005,6 +1311,7 @@ async function sendText() {
     await submitTurn(command);
     if (pendingText === command) {
       ui.messageText.value = '';
+      confirmControl(ui.sendText);
       pendingText = undefined;
     }
   } catch {
@@ -1041,7 +1348,9 @@ async function clearConversation() {
 ui.enabled.addEventListener('change', () => {
   const next = ui.enabled.checked;
   if (typeof native.observePcm === 'function') pendingSwitch = next;
+  waitingForGlobalEnable = next;
   native.setVoiceEnabled(next);
+  if (!next && directCall) stopVoice();
   if (pendingSwitch === undefined) window.mobileTranscriptionChanged(next);
   renderControls();
 });
@@ -1054,7 +1363,7 @@ window.mobileTranscriptionChanged = (next, status, error, microphoneAvailable = 
   transcriptionStatus = status || '';
   syncLocalAsrRefresh();
   if (!enabled || !canReceive) {
-    if (capturing) stopVoice();
+    if (capturing || directCall) stopVoice();
     phase(enabled ? '麦克风被占用' : '语音已关闭');
   } else if (canResume && !capturing) {
     phase(profile ? '可以开始实时语音' : '等待电脑配置');
@@ -1082,7 +1391,7 @@ function startCapture() {
 }
 
 function ensureWake() {
-  if (capturing || selectingPersona || !enabled || !visible || !canReceive || !wakeAvailable(profile) || !native.microphoneAvailable()) return;
+  if (agent?.open || directCall || running || typing || capturing || selectingPersona || !enabled || !visible || !canReceive || !wakeAvailable(profile) || !native.microphoneAvailable()) return;
   wakeArmed = true;
   ui.issue.hidden = true;
   startCapture();
@@ -1106,11 +1415,77 @@ ui.backgroundAction.addEventListener('click', () => {
 });
 ui.asrSettings.addEventListener('click', openAsrSettings);
 ui.orderSettings.addEventListener('click', openAsrSettings);
+function limitPreview() {
+  const value = ui.limitInput.valueAsNumber;
+  ui.limitSave.disabled = !Number.isInteger(value) || value < 0 || value > 32;
+  for (const button of ui.limitChoices.querySelectorAll('button'))
+    button.setAttribute('aria-pressed', String(Number(button.dataset.limit) === value));
+  ui.limitHint.textContent = ui.limitSave.disabled ? '请填 0 至 32 之间的整数。'
+    : '可填 0 至 32。设为 0 只关闭自动带入，助手仍可按需查询更早的转写。';
+}
+function openLimit() {
+  ui.backgroundDock.open = false;
+  ui.limitInput.value = String(limit);
+  limitPreview();
+  ui.contextDialog.showModal();
+}
+ui.limitChoices.addEventListener('click', event => {
+  const choice = event.target.closest('[data-limit]');
+  if (!choice) return;
+  ui.limitInput.value = choice.dataset.limit;
+  limitPreview();
+});
+ui.contextButton.addEventListener('click',openLimit);
+ui.contextSetting.addEventListener('click',openLimit);
+ui.limitInput.addEventListener('input',limitPreview);
+ui.limitCancel.addEventListener('click',()=>ui.contextDialog.close());
+ui.limitSave.addEventListener('click',()=>{
+  if (ui.limitSave.disabled) return;
+  limit = ui.limitInput.valueAsNumber;
+  native.setWakeContextLimit(limit);
+  if (!limit) pendingWakeContext = undefined;
+  if (capturing && wakeArmed && !running) asr.setPolicy(wakePolicy());
+  renderControls();
+  ui.contextDialog.close();
+});
+ui.historyButton.addEventListener('click',()=>native.openRecordingHistory?.());
+ui.speaker.addEventListener('click',()=>ui.mute.click());
+ui.keyboard.addEventListener('click',()=>{
+  if (ui.keyboard.disabled) return;
+  if (capturing) stopVoice();
+  typing = true;
+  ui.backgroundDock.open = false;
+  ui.personaPicker.open = false;
+  renderControls();
+  ui.messageText.focus();
+});
+ui.voiceReturn.addEventListener('click', () => {
+  if (!typing) return;
+  typing = false;
+  ui.messageText.blur();
+  renderControls();
+  ensureWake();
+});
+for (const prompt of [ui.tryFile, ui.tryGlasses]) prompt.addEventListener('click', () => {
+  if (!agent?.active || ui.messageText.value) return;
+  ui.messageText.value = prompt.textContent;
+  renderConversationControls();
+  ui.messageText.focus();
+});
+ui.addRecognition.addEventListener('click', () => {
+  ui.liveModels.open = true;
+  setModelKind('asr',phoneMachine);
+  ui.modelSettings.open = true;
+  ui.modelSettings.scrollIntoView({block:'start'});
+});
+ui.settingsDone.addEventListener('click',()=>{ ui.liveModels.open = false; });
 ui.settingsButton.addEventListener('click', () => {
+  ui.backgroundDock.open = false;
   ui.liveModels.open = !ui.liveModels.open;
 });
 ui.liveModels.addEventListener('toggle', () => {
   ui.settingsButton.setAttribute('aria-expanded', String(ui.liveModels.open));
+  ui.agentModes.hidden = !agent || running || ui.liveModels.open;
   if (ui.liveModels.open) ui.personaPicker.open = false;
   else ui.modelSettings.open = false;
 });
@@ -1201,8 +1576,11 @@ function renderMachines() {
   if (!ui.modelSettings.open) return;
   const query = ui.modelFilter.value.trim().toLowerCase();
   const matches = name => name.toLowerCase().includes(query);
-  const pcMatches = machines.some(pc => pc.id === machine && matches(pc.name));
-  const matchingModels = models.filter(row => pcMatches || matches(row.name || row.id));
+  const phone = machine === phoneMachine;
+  const deviceMatches = phone ? matches('本机 手机模型服务') : machines.some(pc => pc.id === machine && matches(pc.name));
+  const matchingModels = models.filter(row => deviceMatches || matches(row.name || row.id) || (phone && matches(row.service || '')));
+  ui.phoneModels.hidden = !supportsPhoneModels || !phone;
+  ui.phoneModels.textContent = !models.length && phone ? '去添加本机模型' : '管理本机模型';
   function option(name, details, selected, disabled, select, pc) {
     const button = document.createElement('button');
     if (pc) {
@@ -1224,6 +1602,9 @@ function renderMachines() {
   const computers = [];
   const follow = '跟随配对电脑设置';
   if (matches(follow)) computers.push(option(follow, '', !machine, !directoryReady, () => listMachineModels('')));
+  if (supportsPhoneModels && (matches('本机 手机模型服务') || phone && matchingModels.length)) {
+    computers.push(option('本机', '手机模型服务', phone, false, () => listMachineModels(phoneMachine)));
+  }
   for (const pc of machines) {
     if (!matches(pc.name) && !(pc.id === machine && matchingModels.length)) continue;
     const status = connectionLabel(pc), asr = asrLabel(pc);
@@ -1231,9 +1612,10 @@ function renderMachines() {
       () => listMachineModels(pc.id), pc));
   }
   ui.modelMachines.replaceChildren(...computers);
-  if (!computers.length && query) ui.modelMachines.textContent = '没有匹配的电脑或模型';
+  if (!computers.length && query) ui.modelMachines.textContent = '没有匹配的设备或模型';
   ui.modelChoices.replaceChildren(...matchingModels.map(row =>
-    option(row.name || row.id, row.available ? '' : '暂不可用', row.id === choice, !row.available, () => {
+    option(row.name || row.id, phone ? [row.service, row.available ? '' : '暂不支持此协议'].filter(Boolean).join(' · ')
+      : row.available ? '' : '暂不可用', row.id === choice, !row.available, () => {
       choice = row.id;
       ui.applyModel.disabled = false;
       renderMachines();
@@ -1242,6 +1624,11 @@ function renderMachines() {
 
 function directoryFailure(error) {
   directoryReady = false;
+  if (machine === phoneMachine && !authChanged(error)) {
+    machines = machines.map(({id, name}) => ({id, name}));
+    renderDirectory('暂时无法更新电脑列表。', true);
+    return;
+  }
   ui.modelChoices.setAttribute('aria-busy', 'false');
   ++modelVersion;
   models = [];
@@ -1259,6 +1646,7 @@ async function listMachineModels(id) {
   ui.modelChoices.setAttribute('aria-busy', 'false');
   const selected = selectedModel(modelKind);
   machine = id;
+  ui.applyModel.hidden = false;
   models = [];
   choice = '';
   ui.modelFilter.value = '';
@@ -1270,25 +1658,32 @@ async function listMachineModels(id) {
     ui.applyModel.disabled = !directoryReady || !selected;
     return;
   }
-  if (!machines.some(pc => pc.id === machine && pc.online)) {
+  const phone = machine === phoneMachine;
+  if (!phone && !machines.some(pc => pc.id === machine && pc.online)) {
     ui.modelStatus.textContent = '已选电脑离线或不在列表中，可改用其他电脑。';
     return;
   }
   ui.modelStatus.textContent = '';
   ui.modelChoices.setAttribute('aria-busy', 'true');
   try {
-    const result = await request('models', {machine});
+    const result = phone ? await request('phone-models') : (await request('models', {machine})).models;
     if (version !== modelVersion) return;
-    models = result.models.filter(row => typeof row?.id === 'string' && row.id && row.capability === modelKind && row.enabled !== false)
+    models = result.filter(row => typeof row?.id === 'string' && row.id && row.capability === modelKind && row.enabled !== false)
       .map(row => ({...row, name: typeof row.name === 'string' ? row.name : row.id}));
     if (selected?.machine === machine && models.some(row => row.id === selected.model && row.available)) choice = selected.model;
-    ui.modelStatus.textContent = models.length ? '' : '这台电脑暂未提供此类模型。';
+    const kind = modelKind === 'asr' ? '语音识别' : '语音合成';
+    ui.modelStatus.textContent = !phone ? models.length ? '' : '这台电脑暂未提供此类模型。'
+      : !models.length ? '手机还没有' + kind + '模型。添加服务后，请将模型分类设为「' + kind + '」。'
+      : !models.some(row => row.available) ? '当前接口不支持' + kind + '，请检查本机服务的协议和地址。'
+      : modelKind === 'asr' ? '常驻转写和实时语音会将新录音片段发给所选服务，可能产生费用。'
+      : '手机会把需要朗读的回复发给所选服务，可能产生费用。';
     ui.applyModel.disabled = !choice;
+    ui.applyModel.hidden = phone && !models.some(row => row.available);
     renderMachines();
   } catch (error) {
     if (version !== modelVersion) return;
     if (authChanged(error)) return directoryFailure(error);
-    ui.modelStatus.textContent = '暂时无法读取这台电脑的模型，可重试或选择其他电脑。';
+    ui.modelStatus.textContent = phone ? label.PHONE_MODELS_UNAVAILABLE : '暂时无法读取这台电脑的模型，可重试或选择其他电脑。';
     ui.modelRetry.dataset.list = 'models';
     ui.modelRetry.hidden = false;
   } finally {
@@ -1296,7 +1691,7 @@ async function listMachineModels(id) {
   }
 }
 
-async function listModelMachines() {
+async function listModelMachines(keepPhone = false) {
   if (ui.modelSettings.hidden) return;
   clearTimeout(directoryTimer);
   ui.modelChoices.setAttribute('aria-busy', 'false');
@@ -1304,12 +1699,13 @@ async function listModelMachines() {
   ++modelVersion;
   directoryReady = false;
   models = [];
-  machine = selectedModel(modelKind)?.machine || '';
+  machine = keepPhone === true && machine === phoneMachine ? phoneMachine : selectedModel(modelKind)?.machine || '';
   ui.modelFilter.value = '';
   ui.applyModel.disabled = true;
   ui.modelRetry.hidden = true;
   ui.modelStatus.textContent = '';
   renderDirectory(ui.modelStatus.textContent);
+  if (ui.modelSettings.open && machine === phoneMachine) void listMachineModels(machine);
   // The local preview is independent of speech, the paired PC and the assistant session.
   try {
     const preview = await request('model-machines-cached');
@@ -1328,7 +1724,7 @@ async function listModelMachines() {
     machines = workers;
     directoryReady = true;
     renderDirectory(machines.length ? '' : '当前应用还没有连接电脑。', !machines.length);
-    if (ui.liveModels.open && ui.modelSettings.open) await listMachineModels(machine);
+    if (ui.liveModels.open && ui.modelSettings.open && machine !== phoneMachine) await listMachineModels(machine);
   } catch (error) {
     if (version === directoryVersion) directoryFailure(error);
   } finally {
@@ -1342,13 +1738,17 @@ function setModelKind(kind, target) {
   machine = target || selectedModel(kind)?.machine || '';
   models = [];
   if (ui.modelSettings.open) {
-    if (directoryReady) void listMachineModels(machine);
+    if (directoryReady || machine === phoneMachine) void listMachineModels(machine);
     else void listModelMachines();
   }
 }
 ui.asrTab.addEventListener('click', () => setModelKind('asr'));
 ui.ttsTab.addEventListener('click', () => setModelKind('tts'));
 ui.modelFilter.addEventListener('input', renderMachines);
+ui.phoneModels.addEventListener('click', () => {
+  if (machine === phoneMachine && !models.length && native.addSpeechModel) native.addSpeechModel(modelKind);
+  else native.openPhoneModels?.();
+});
 ui.computerRetry.addEventListener('click', listModelMachines);
 ui.modelRetry.addEventListener('click', () => {
   if (ui.modelRetry.dataset.list === 'models') void listMachineModels(machine);
@@ -1356,13 +1756,13 @@ ui.modelRetry.addEventListener('click', () => {
 });
 ui.modelSettings.addEventListener('toggle', () => {
   if (!ui.modelSettings.open) return;
-  if (!directoryReady) void listModelMachines();
+  if (!directoryReady && machine !== phoneMachine) void listModelMachines();
   else void listMachineModels(machine);
 });
 ui.applyModel.addEventListener('click', () => {
-  if (!directoryReady || ui.applyModel.disabled) return;
+  if ((!directoryReady && machine !== phoneMachine) || ui.applyModel.disabled) return;
   if (!native.selectModel(modelKind, machine, choice)) {
-    ui.modelStatus.textContent = '无法保存模型选择，请确认已选择配对电脑。';
+    ui.modelStatus.textContent = machine === phoneMachine ? '本机模型有变，请重新读取。' : '无法保存模型选择，请确认已选择配对电脑。';
     return;
   }
   if (capturing) stopVoice();
@@ -1383,6 +1783,7 @@ ui.endVoice.addEventListener('click', returnToWake);
 ui.start.addEventListener('click', () => {
   if (running || selectingPersona) return;
   if (!canCapture()) return;
+  if (agent?.direct) { void startDirect(); return; }
   ui.liveModels.open = false;
   ui.personaPicker.open = false;
   ui.issue.hidden = true;
@@ -1392,10 +1793,12 @@ ui.start.addEventListener('click', () => {
 });
 ui.mute.addEventListener('click', () => {
   muted = !muted;
-  voice.setOutputEnabled(running && !muted);
+  if (directCall) directCommand('mute',{muted}).catch(report);
+  else voice.setOutputEnabled(running && !muted && profile?.ttsOperation !== 'silent');
   renderControls();
 });
-ui.interrupt.addEventListener('click', () => voice.interruptSpeech());
+ui.interrupt.addEventListener('click', () => directCall ? directCommand('interrupt').catch(report) : voice.interruptSpeech());
+ui.directOptions.addEventListener('click',()=>agent?.openTones());
 ui.older.addEventListener('click', () => void loadEarlierMessages());
 ui.clearContext.addEventListener('click', () => ui.clearDialog.showModal());
 ui.keepContext.addEventListener('click', () => ui.clearDialog.close());
@@ -1412,7 +1815,21 @@ ui.refresh.addEventListener('click', () => {
   void listModelMachines();
   void refresh();
 });
-ui.back.addEventListener('click', () => { localAsrRefresh.stop(); stopVoice(); native.close(); });
+window.mobileBack = () => {
+  if (agent?.back()) return true;
+  for (const dialog of [ui.contextDialog,ui.clearDialog,ui.canvasZoom]) if (dialog.open) { dialog.close(); return true; }
+  for (const details of [ui.backgroundDock,ui.personaPicker,ui.modelSettings,ui.liveModels]) {
+    if (details === ui.modelSettings && !ui.liveModels.open) continue;
+    if (details.open) { details.open=false; return true; }
+  }
+  if (typing) { typing=false; ui.messageText.blur(); renderControls(); ensureWake(); return true; }
+  if (running) { returnToWake(); return true; }
+  return false;
+};
+ui.back.addEventListener('click', () => {
+  if (window.mobileBack()) return;
+  localAsrRefresh.stop(); stopVoice(); native.close();
+});
 ui.canvasZoomClose.addEventListener('click', () => ui.canvasZoom.close());
 window.mobileHidden = () => {
   visible = false;
@@ -1431,12 +1848,63 @@ window.mobileVisible = () => {
   visible = true;
   renderControls();
   syncBackground();
-  void listModelMachines();
-  void refresh(false).then(readOutstandingTurns);
+  void listModelMachines(ui.modelSettings.open);
+  void Promise.resolve(agent?.resume()).then(() => refresh(false)).then(readOutstandingTurns);
 };
 window.addEventListener('pagehide', () => { clearTimeout(directoryTimer); clearTimeout(reconnectTimer); clearInterval(backgroundTimer); localAsrRefresh.stop(); voice.dispose(); runtime.dispose(); });
-restoreAssistant();
-renderControls();
-syncBackground();
-void listModelMachines();
-void refresh(false);
+const agent = typeof native.openAgentSetup === 'function' ? createPhoneAgent({
+  ui, native, request, selectedModel, newRequestId, label,
+  canSwitch() {
+    return !running && !sendingText && !pendingText && !submitted.size && !ui.messageText.value.trim();
+  },
+  pause() {
+    ui.backgroundDock.open = ui.liveModels.open = ui.personaPicker.open = false;
+    if (wakeArmed && !running && capturing) stopVoice();
+  },
+  resume() { if (visible) ensureWake(); },
+  setVoiceModel(kind) {
+    ui.liveModels.open = true;
+    setModelKind(kind, selectedModel(kind)?.machine || phoneMachine);
+    ui.modelSettings.open = true;
+    ui.modelSettings.scrollIntoView({block:'start'});
+  },
+  async enter(active, text) {
+    if (capturing || running) stopVoice();
+    ++refreshSerial;
+    if (reconnectTimer) clearTimeout(reconnectTimer);
+    if (sharedConversationPoll) clearTimeout(sharedConversationPoll);
+    sharedConversationPoll = undefined;
+    connection = undefined;
+    connected = false;
+    profile = personaState = null;
+    renderPersonaOptions();
+    capabilities = {};
+    typing = Boolean(active && text);
+    ui.issue.hidden = true;
+    ui.liveModels.open = ui.personaPicker.open = false;
+    renderMessages({messages:[],canvas:null});
+    if (!active) restoreAssistant();
+    renderControls();
+    await refresh(false);
+    const draft = active && text ? native.takePhoneDraft?.() : '';
+    if (draft && !ui.messageText.value) {
+      ui.messageText.value = draft;
+      renderConversationControls();
+    }
+  },
+}) : null;
+
+function boot() {
+  if (initialEntry === 'voiceSettings') ui.liveModels.open = true;
+  if (!agent?.active) restoreAssistant();
+  else if (!selectedModel('asr') && !agent.direct) typing = true;
+  renderControls();
+  syncBackground();
+  void listModelMachines();
+  void refresh(false);
+}
+if (agent) void agent.restore(initialEntry).then(entered => {
+  if (!entered) boot();
+  else { syncBackground(); void listModelMachines(); }
+},report);
+else boot();

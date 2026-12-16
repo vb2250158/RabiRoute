@@ -7,8 +7,7 @@ import org.json.JSONObject
 import java.util.Base64
 
 /** Calls the authenticated Relay before any Manager request has been sent on the native tunnel. */
-internal class RabiBufferedManagerTransport {
-    private val sdk = RabiRouteSdk()
+internal class RabiBufferedManagerTransport(private val sdk: RabiRouteSdk = RabiRouteSdk()) {
 
     // Older peers can reject the native handshake. Keep binary audio out of the JSON queue.
     fun transcribe(base: String, token: String, target: RabiLinkPc, contentType: String,

@@ -16,7 +16,7 @@ public final class GlassWidgets {
     public static final int[] ROWS = {80,132,184,408,460,512};
     public static final String[] KEYS = {"agent","question","reply","delivery","voice","record","clock","battery","pet","phoneBattery"};
     public static final String[] NAMES = {"Agent 动态","待我回答","收到回复","发送状态","语音助手","记录状态","时间","眼镜电量","桌宠","手机电量"};
-    public static final String DEFAULT = "[{\"k\":\"agent\",\"row\":0},{\"k\":\"question\",\"row\":4},{\"k\":\"reply\",\"row\":5}]";
+    public static final String DEFAULT = "[{\"k\":\"agent\",\"row\":0},{\"k\":\"question\",\"x\":12,\"y\":448},{\"k\":\"reply\",\"x\":12,\"y\":520}]";
 
     // The native SDK has no color capability flag. Match known product names only.
     public static String profile(String name) {
@@ -74,25 +74,38 @@ public final class GlassWidgets {
         return item.optBoolean("brief") || (item.optInt("scale",100)==75 && !"pet".equals(item.optString("k")));
     }
 
+    public static boolean petBubble(JSONObject item) {
+        return !isBrief(item) && item.optInt("scale",100)!=75;
+    }
+
     private static boolean desktopBubble(JSONObject item) {
-        return !isBrief(item) && "desktop".equals(item.optString("bubble"));
+        return petBubble(item) && "desktop".equals(item.optString("bubble"));
     }
 
     public static int agentRows(JSONObject item) {
         if (isBrief(item)) return 0;
         int rows=item.optInt("rows",0);
         if (rows>=1 && rows<=5) return rows;
-        return item.optInt("scale",100)>=115?2:1;
+        int scale=item.optInt("scale",100);
+        return scale==130?3:scale>=115?2:1;
+    }
+
+    public static int agentPitch(JSONObject item) {
+        return item.optInt("size",24)+34;
     }
 
     public static int baseHeight(JSONObject item) {
-        if ("pet".equals(item.optString("k"))) return item.optInt("petSize",48)+(desktopBubble(item)?72:0);
-        if ("agent".equals(item.optString("k"))) return 24+24*Math.max(1,agentRows(item));
-        if (item.optInt("scale",100)<115) return 48;
-        switch (item.optString("k")) {
-            case "clock": return 72;
-            case "question": case "reply": case "voice": return isBrief(item)?48:72;
-            default: return 48;
+        String key=item.optString("k");
+        int scale=item.optInt("scale",100);
+        switch (key) {
+            case "pet": return item.optInt("petSize",48)+(desktopBubble(item)?72:0);
+            case "agent": return isBrief(item)?40:36+agentPitch(item)*agentRows(item);
+            case "clock": return scale>=115?66:40;
+            case "battery": case "phoneBattery": return scale==130?52:36;
+            default:
+                if(isBrief(item))return 40;
+                if(scale<100)return 44;
+                return scale==130 && ("question".equals(key)||"reply".equals(key)||"voice".equals(key))?90:64;
         }
     }
 
@@ -100,15 +113,19 @@ public final class GlassWidgets {
     public static int baseWidth(JSONObject item) {
         int size=item.optInt("size",24);
         String key=item.optString("k");
+        int scale=item.optInt("scale",100);
         if ("pet".equals(key)) {
             int petSize=item.optInt("petSize",48);
-            if (isBrief(item)) return petSize+8;
-            return desktopBubble(item)?208:petSize+208;
+            if (!petBubble(item)) return petSize+8;
+            return desktopBubble(item)?208:petSize+164;
         }
-        if ("clock".equals(key)) return size*4+32;
-        if ("battery".equals(key) || "phoneBattery".equals(key)) return size*4+24;
+        if ("clock".equals(key)) return scale==75?78:Math.max(106,size*4+10);
+        if ("battery".equals(key) || "phoneBattery".equals(key)) return Math.round(size*3.65f)+9;
         if (isBrief(item)) return "agent".equals(key)?size*3+20:Math.max(56,size+24);
-        return Math.min(456,size*11+32);
+        if ("agent".equals(key)) return scale==130?338:scale==115?292:300;
+        if ("voice".equals(key)&&scale==100)return 230;
+        if ("delivery".equals(key)||"record".equals(key))return 256;
+        return scale==130?328:304;
     }
 
     // Compact live frames carry geometry only. A draft may contain an unbound pet.

@@ -22,7 +22,24 @@ class ResidentAssistant(context: Context) : AutoCloseable {
     private var failures = 0
 
     class Session(val account: RabiLinkRelayConfig, val computer: String, context: Context) {
-        val transport = RabiManagerHttpTransport(context)
+        private val app = context.applicationContext
+        val transport = RabiManagerHttpTransport(app)
+        @Volatile private var shared = false
+        fun invalidate() { checkedAt = -15_001L; state = null }
+        fun checkSwitch() {
+            val target = worker
+            if (target == null || !shared || state == null || SystemClock.elapsedRealtime() - checkedAt >= 25_000L) {
+                refresh(false)
+                return
+            }
+            val revision = MobileVoiceSettings.revision
+            val response = transport.request(account.baseUrl, account.token, target, "GET",
+                "/api/voice-assistant/state?view=voice", emptyMap(), ByteArray(0))
+            if (response.statusCode !in 200..299) { invalidate(); return }
+            val result = JSONObject(String(response.body, Charsets.UTF_8))
+            check(result.optInt("code", -1) == 0)
+            MobileVoiceSettings.received(app, account, computer, revision, result.getJSONObject("data"))
+        }
         @Volatile var state: String? = null
         @Volatile var worker: RabiLinkPc? = null
         @Volatile var error: String? = null
@@ -40,6 +57,7 @@ class ResidentAssistant(context: Context) : AutoCloseable {
             }
             if (!force && error == null && SystemClock.elapsedRealtime() - checkedAt < 15_000) state?.let { return it }
             try {
+                val revision = MobileVoiceSettings.revision
                 val target = RabiRouteSdk().getMobileState(account.baseUrl, account.token).workers
                     .singleOrNull { it.id == computer && it.online } ?: error("MOBILE_COMPUTER_UNAVAILABLE")
                 val response = transport.request(account.baseUrl, account.token, target, "GET",
@@ -47,7 +65,10 @@ class ResidentAssistant(context: Context) : AutoCloseable {
                 check(response.statusCode in 200..299) { "MOBILE_ASSISTANT_HTTP_" + response.statusCode }
                 val document = JSONObject(String(response.body, Charsets.UTF_8))
                 check(document.optInt("code", -1) == 0)
-                val value = document.getJSONObject("data").toString()
+                val data = document.getJSONObject("data")
+                shared = data.optJSONObject("capabilities")?.optBoolean("sharedVoiceSettings") == true
+                MobileVoiceSettings.received(app, account, computer, revision, data)
+                val value = data.toString()
                 worker = target
                 state = value
                 checkedAt = SystemClock.elapsedRealtime()
@@ -81,12 +102,12 @@ class ResidentAssistant(context: Context) : AutoCloseable {
                 session = if (!relay.configured || computer.isNullOrBlank()) null else Session(relay, computer, app)
             }
             if (closed) { session?.transport?.close(); return }
-            session?.refresh(false)
+            session?.checkSwitch()
             failures = 0
         } catch (_: Exception) {
             failures = (failures + 1).coerceAtMost(5)
         }
-        val delay = if (failures == 0) 25L else 1L shl failures
+        val delay = if (failures == 0) 5L else 1L shl failures
         if (!closed) runCatching { scheduler.schedule(::tick, delay, TimeUnit.SECONDS) }
     }
 
@@ -116,8 +137,7 @@ class ResidentAssistant(context: Context) : AutoCloseable {
         fun modelKey(account: RabiLinkRelayConfig, computer: String?, kind: String) =
             "model:" + AsrDirectory.accountIdentity(account.baseUrl, account.token) + ":" + computer + ":" + kind
         @JvmStatic fun asrChoice(context: Context, account: RabiLinkRelayConfig): JSONObject? {
-            val computer = selectedComputer(context) ?: return null
-            val key = modelKey(account, computer, "asr")
+            val key = modelKey(account, selectedComputer(context), "asr")
             val raw = context.getSharedPreferences("mobile_assistant", Context.MODE_PRIVATE).getString(key, null) ?: return null
             return runCatching { JSONObject(raw) }.getOrNull()
         }

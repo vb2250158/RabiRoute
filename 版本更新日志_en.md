@@ -9,6 +9,14 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- RabiLink Android 0.3.151-dev (154) updates Home, Messages, chat, Settings and device navigation. Agent services lists phone and computer sessions with status filters, usage and new chats. Delivery, Agent and Duplex modes share one persona selector. Choose phone services separately for recognition, playback and live duplex audio. Phone Agent provides an app workspace, phone controls and glasses layout changes with confirmation. Background transcription uses a configurable wake context independent of the persona. iOS build 20 updates Home and persona chat shortcuts.
+
+- RabiLink Android 0.3.151-dev (154) bundles Rabi Glass 0.3.10 (21). Running sessions refresh independently per PC. The glasses distinguish idle from waiting for sync. A failed pet refresh keeps the last successful list for that PC. Each device icon shows a vertical battery that fills from the bottom, a percentage on the right and a moving lightning bolt when charging.
+
+- RabiLink Android 0.3.148-dev (151) bundles Rabi Glass 0.3.9 (20). Review widget sizes, keep each running session’s source visible and set global and per-widget display rules. Clocks can appear on the minute or hour.
+
+- RabiLink Android 0.3.144-dev · Tap the question mark in a glasses widget’s settings to see when it appears and how to adjust it. Close the dialog to continue editing the same widget.
+
 - io.rabiroute.manager.desktop 0.1.22 fixes the event-driven architecture check failure during builds: the widget library clock now documents its local display clock exception, and the Home time display uses a one-shot timer rearmed on demand without changing business state or user behavior.
 
 - Fixed a Windows packaging failure caused by the stale migration target for io.rabiroute.manager.persona. Version 0.1.184 is now a migration source and the target matches the bundled version, 0.1.185.

@@ -19,7 +19,7 @@ public class GlassWidgetsTest {
     @Test public void freePlacementPreservesOverlapAndEdges() throws Exception {
         JSONArray items=GlassWidgets.layout("[{k:agent,x:195,y:296},{k:clock,x:195,y:296},"
             +"{k:reply,x:-120,y:-23},{k:battery,x:470,y:639},{k:record,x:480,y:200},"
-            +"{k:voice,x:45,y:-48},{k:question,x:-296,y:300},{k:delivery,x:140,y:640}]");
+            +"{k:voice,x:45,y:-64},{k:question,x:-304,y:300},{k:delivery,x:140,y:640}]");
         for (int i=0;i<items.length();i++)
             assertEquals(i<4,GlassWidgets.visible(items.getJSONObject(i)));
         assertEquals(-120,items.getJSONObject(2).getInt("x"));
@@ -45,18 +45,25 @@ public class GlassWidgetsTest {
             assertThrows(JSONException.class,()->GlassWidgets.preview(new JSONArray(invalid)));
     }
 
+    @Test public void standardVoiceFitsBetweenLowerCornerMeters() throws Exception {
+        JSONObject voice=GlassWidgets.layout("[{k:voice,x:138,y:540}]").getJSONObject(0);
+        assertEquals(230,GlassWidgets.width(voice));
+        assertTrue(voice.getInt("x")+GlassWidgets.width(voice)<376);
+    }
+
     @Test public void scaleSurvivesLayoutPreviewAndLegacyRightAlignment() throws Exception {
         JSONObject legacy=GlassWidgets.preview(new JSONArray("[[reply,12,80,24,false]]")).getJSONObject(0);
         assertEquals(100,legacy.getInt("scale"));
-        assertEquals(296,GlassWidgets.width(legacy));
-        assertEquals(48,GlassWidgets.height(legacy));
+        assertEquals(304,GlassWidgets.width(legacy));
+        assertEquals(64,GlassWidgets.height(legacy));
         for (int scale:new int[]{75,90,100,115,130}) {
             JSONObject saved=GlassWidgets.layout("[{k:reply,row:0,right:true,scale:"+scale+"}]").getJSONObject(0);
             JSONObject preview=GlassWidgets.preview(new JSONArray("[[reply,12,80,24,false,"+scale+"]]")).getJSONObject(0);
-            int width=Math.round((scale==75?56:296)*scale/100f);
+            int width=Math.round((scale==75?56:scale==130?328:304)*scale/100f);
             assertEquals(468-width,saved.getInt("x"));
             assertEquals(width,GlassWidgets.width(preview));
-            assertEquals(Math.round((scale>=115?72:48)*scale/100f),GlassWidgets.height(saved));
+            int height=scale==75?40:scale==90?44:scale==130?90:64;
+            assertEquals(Math.round(height*scale/100f),GlassWidgets.height(saved));
             assertEquals(GlassWidgets.height(saved),GlassWidgets.height(preview));
             assertEquals(24,saved.getInt("size"));
             assertFalse(saved.getBoolean("brief"));
@@ -65,27 +72,29 @@ public class GlassWidgetsTest {
     }
 
     @Test public void compactSizePreservesDetailsAndLargeSizeAddsOnlySupportedRows() throws Exception {
-        for (String key:GlassWidgets.KEYS) {
+        int[] compact={40,40,40,40,40,40,40,36,48,36};
+        int[] detailed={210,90,90,64,90,64,66,52,48,52};
+        int[] brief={40,40,40,40,40,40,66,52,48,52};
+        for (int n=0;n<GlassWidgets.KEYS.length;n++) {
+            String key=GlassWidgets.KEYS[n];
             JSONObject item=GlassWidgets.preview(new JSONArray("[["+key+",0,0,24,false,75]]")).getJSONObject(0);
             assertEquals(!"pet".equals(key),GlassWidgets.isBrief(item));
             assertFalse(item.getBoolean("brief"));
-            assertEquals(36,GlassWidgets.height(item));
-            if ("pet".equals(key)) assertEquals(192,GlassWidgets.width(item));
+            assertEquals(key,compact[n],GlassWidgets.baseHeight(item));
+            if ("pet".equals(key)) assertEquals(42,GlassWidgets.width(item));
             item.put("scale",130);
             assertFalse(GlassWidgets.isBrief(item));
-            boolean tall="clock".equals(key) || "agent".equals(key) || "question".equals(key)
-                    || "reply".equals(key) || "voice".equals(key);
-            assertEquals(tall?72:48,GlassWidgets.baseHeight(item));
-            assertEquals(tall?94:62,GlassWidgets.height(item));
-            if ("pet".equals(key)) assertEquals(333,GlassWidgets.width(item));
+            assertEquals(key,detailed[n],GlassWidgets.baseHeight(item));
+            assertEquals(key,Math.round(detailed[n]*1.3f),GlassWidgets.height(item));
+            if ("pet".equals(key)) assertEquals(276,GlassWidgets.width(item));
             item.put("brief",true);
-            assertEquals("clock".equals(key)?72:48,GlassWidgets.baseHeight(item));
+            assertEquals(key,brief[n],GlassWidgets.baseHeight(item));
         }
     }
 
     @Test public void visibilityUsesScaledBounds() throws Exception {
-        JSONArray items=GlassWidgets.preview(new JSONArray("[[pet,-42,0,24,true,75],[clock,0,-93,24,false,130],"
-                +"[agent,0,-83,24,false,115],[voice,0,-35,24,false,75],[reply,-384,0,24,false,130]]"));
+        JSONArray items=GlassWidgets.preview(new JSONArray("[[pet,-42,0,24,true,75],[clock,0,-85,24,false,130],"
+                +"[agent,0,-175,24,false,115],[voice,0,-29,24,false,75],[reply,-425,0,24,false,130]]"));
         assertFalse(GlassWidgets.visible(items.getJSONObject(0)));
         assertTrue(GlassWidgets.visible(items.getJSONObject(1)));
         assertFalse(GlassWidgets.visible(items.getJSONObject(2)));
@@ -107,19 +116,21 @@ public class GlassWidgetsTest {
         assertEquals(0,agent.getInt("rows"));
         assertEquals(1,GlassWidgets.agentRows(agent));
         assertEquals(2,GlassWidgets.agentRows(agent.put("scale",115)));
+        assertEquals(3,GlassWidgets.agentRows(agent.put("scale",130)));
         for(int rows=1;rows<=5;rows++) {
             JSONObject draft=GlassWidgets.preview(new JSONArray("[[agent,0,0,24,false,130,"+rows+"]]")).getJSONObject(0);
             assertFalse(draft.has("rotate"));
             assertEquals(rows,GlassWidgets.agentRows(draft));
-            assertEquals(24+24*rows,GlassWidgets.baseHeight(draft));
+            assertEquals(36+58*rows,GlassWidgets.baseHeight(draft));
+            assertEquals(36+62*rows,GlassWidgets.baseHeight(draft.put("size",28)));
         }
-        agent=GlassWidgets.layout("[{k:agent,x:0,y:-144,rows:5,rotate:false,scale:75}]").getJSONObject(0);
+        agent=GlassWidgets.layout("[{k:agent,x:0,y:-326,rows:5,rotate:false,scale:75}]").getJSONObject(0);
         assertFalse(agent.getBoolean("rotate"));
         assertEquals(5,agent.getInt("rows"));
         assertEquals(0,GlassWidgets.agentRows(agent));
-        assertEquals(36,GlassWidgets.height(agent));
+        assertEquals(30,GlassWidgets.height(agent));
         assertFalse(GlassWidgets.visible(agent.put("scale",100)));
-        assertTrue(GlassWidgets.visible(agent.put("y",-143)));
+        assertTrue(GlassWidgets.visible(agent.put("y",-325)));
         assertEquals(0,GlassWidgets.agentRows(agent.put("brief",true)));
     }
 
@@ -158,12 +169,17 @@ public class GlassWidgetsTest {
             assertEquals(size,draft.getInt("petSize"));
             assertEquals(desktop?"desktop":"simple",draft.getString("bubble"));
             assertFalse(GlassWidgets.isBrief(draft));
-            assertEquals(desktop?208:size+208,GlassWidgets.baseWidth(draft));
-            assertEquals(desktop?size+72:size,GlassWidgets.baseHeight(draft));
+            assertFalse(GlassWidgets.petBubble(draft));
+            assertEquals(size+8,GlassWidgets.baseWidth(draft));
+            assertEquals(size,GlassWidgets.baseHeight(draft));
             draft.put("binding","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
             JSONObject saved=GlassWidgets.layout("["+draft+"]").getJSONObject(0);
-            assertEquals(Math.round((desktop?208:size+208)*.75f),GlassWidgets.width(saved));
-            assertEquals(Math.round((desktop?size+72:size)*.75f),GlassWidgets.height(saved));
+            assertEquals(Math.round((size+8)*.75f),GlassWidgets.width(saved));
+            assertEquals(Math.round(size*.75f),GlassWidgets.height(saved));
+            saved.put("scale",100);
+            assertTrue(GlassWidgets.petBubble(saved));
+            assertEquals(desktop?208:size+164,GlassWidgets.width(saved));
+            assertEquals(desktop?size+72:size,GlassWidgets.height(saved));
             saved.put("brief",true);
             assertEquals(size+8,GlassWidgets.baseWidth(saved));
             assertEquals(size,GlassWidgets.baseHeight(saved));
@@ -205,7 +221,10 @@ public class GlassWidgetsTest {
             assertEquals(5,items.getJSONObject(i).getInt("seconds"));
             assertFalse(items.getJSONObject(i).getBoolean("brief"));
         }
-        for(int y:GlassWidgets.ROWS) assertTrue(y+48<=232 || y>=408);
+        assertTrue(items.getJSONObject(0).getInt("y")+GlassWidgets.height(items.getJSONObject(0))<=232);
+        int question=items.getJSONObject(1).getInt("y"), reply=items.getJSONObject(2).getInt("y");
+        assertTrue(question>=408 && question+GlassWidgets.height(items.getJSONObject(1))<=reply);
+        assertTrue(reply+GlassWidgets.height(items.getJSONObject(2))<=640);
     }
 
     @Test public void rejectDuplicatesAndUnknownOrPersistentEvents() {

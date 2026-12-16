@@ -1,12 +1,13 @@
 <resources>
     <string-array name="mobile_navigation_ids">
-        <item>messages</item><item>agent-services</item><item>settings</item>
+        <item>home</item><item>messages</item><item>assistant</item><item>agent-services</item><item>settings</item>
     </string-array>
     <string-array name="mobile_navigation_names">
-        <item>消息</item><item>Agent 服务</item><item>设置</item>
+        <item>首页</item><item>消息</item><item>语音</item><item>Agent</item><item>设置</item>
     </string-array>
     <array name="mobile_navigation_icons">
-        <item>@drawable/ic_ui_messages</item><item>@drawable/ic_ui_devices</item><item>@drawable/ic_ui_settings</item>
+        <item>@drawable/ic_ui_home</item><item>@drawable/ic_ui_messages</item><item>@drawable/ic_ui_voice</item>
+        <item>@drawable/ic_ui_agent</item><item>@drawable/ic_ui_settings</item>
     </array>
     <string-array name="mobile_theme_ids">
         <item>system</item><item>light</item><item>dark</item>

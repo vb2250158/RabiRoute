@@ -7,6 +7,38 @@ import org.junit.Test
 import java.io.File
 
 class GlassAppUpdateTest {
+    @Test fun displayCapabilitiesAreIndependentOfTheLatestBundledVersion() {
+        val app = GlassAppUpdate()
+        val settings = JSONObject().put("mode","always").put("follow",true).put("fps",60)
+            .put("rules",JSONObject().put("agent",JSONObject().put("mode","pin")))
+        for (api in listOf(18,19)) {
+            app.ready(api,"")
+            val pinned = app.compatibleDisplay(settings)
+            assertTrue(pinned.getBoolean("always"))
+            assertTrue(pinned.getBoolean("follow"))
+            assertEquals(60,pinned.getInt("fps"))
+            val off = app.compatibleDisplay(JSONObject(settings.toString()).put("mode","off"))
+            assertTrue(off.getBoolean("screenOff"))
+            assertFalse(off.getBoolean("always"))
+            assertEquals(0,off.getJSONArray("triggers").length())
+            assertFalse(app.compatibleDisplay(JSONObject(settings.toString()).put("mode","event")).getBoolean("always"))
+            assertTrue(app.compatibleDisplay(JSONObject().put("always",true)).getBoolean("always"))
+        }
+        settings.getJSONObject("rules").getJSONObject("agent").put("mode","event")
+        val restricted = app.compatibleDisplay(settings)
+        assertFalse(restricted.getBoolean("always"))
+        assertFalse(restricted.getBoolean("screenOff"))
+        assertEquals(0,restricted.getJSONArray("triggers").length())
+        for (api in listOf(20,21)) {
+            app.ready(api,"")
+            val modern = app.compatibleDisplay(settings)
+            assertEquals("always",modern.getString("mode"))
+            assertEquals(5,modern.getJSONObject("rules").getInt("agent"))
+        }
+        app.queried(false)
+        assertFalse(app.compatibleDisplay(settings).getBoolean("always"))
+    }
+
     @Test fun expectedVersionMatchesTheBundledGlassesProject() {
         val project = generateSequence(File(checkNotNull(System.getProperty("user.dir")))) { it.parentFile }
             .map { it.resolve("glass-app/build.gradle") }.first { it.isFile }.readText()
@@ -25,7 +57,9 @@ class GlassAppUpdateTest {
         assertTrue(app.ready(17,""))
         assertEquals("0.3.6", app.version)
         assertEquals("update", app.mode("ready",true))
-        assertFalse(app.ready(19,"0.4.0"))
+        assertTrue(app.ready(19,"0.3.8"))
+        assertTrue(app.ready(20,"0.3.9"))
+        assertFalse(app.ready(22,"0.4.0"))
         assertEquals("0.4.0", app.version)
         assertEquals("current", app.mode("ready",false))
         app.queried(false)
@@ -56,7 +90,7 @@ class GlassAppUpdateTest {
         app.beginUpload()
         assertTrue(app.recheckAfterFailure())
         app.queried(true)
-        assertFalse(app.ready(19,"0.3.8"))
+        assertFalse(app.ready(21,"0.3.10"))
         assertEquals("current", app.mode("ready",false))
     }
 

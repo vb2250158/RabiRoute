@@ -47,7 +47,14 @@
     button.accent {background:var(--accent); color:var(--on-accent)}
     button.soft, button[aria-pressed=true] {background:var(--soft)}
     button.line {display:flex; align-items:center; justify-content:space-between; text-align:left; padding:var(--layout-space-comfortable); gap:var(--layout-space-snug); color:var(--text); background:var(--surface); border-radius:var(--layout-radius-card)}
-    button.line::after {content:'›'; color:var(--muted); font-size:var(--layout-text-display)}
+    svg.service-icon,svg.chevron,svg.add-icon {display:block;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+    svg.chevron {width:16px;height:16px;color:var(--muted);margin-inline-start:auto}
+    svg.add-icon {width:20px;height:20px}
+    #add {display:flex;align-items:center;gap:4px}
+    summary {display:flex;gap:6px;align-items:center;list-style:none}
+    summary::-webkit-details-marker {display:none}
+    summary .chevron {transform:rotate(90deg)}
+    details[open] summary .chevron {transform:rotate(-90deg)}
     button.line small {font-weight:400; margin-top:var(--layout-space-tight)}
     .row {display:flex; gap:var(--layout-space-snug); align-items:center; flex-wrap:wrap}
     .row>* {flex:1 1 auto}
@@ -76,10 +83,13 @@
     .entry button {padding:var(--layout-space-compact);font-size:var(--layout-text-label)}
     #draftRows {max-height:42vh;overflow:auto}
     #new button.line {width:100%}
-    #new .line::before {content:attr(data-mark);color:var(--accent);background:var(--soft);font-size:var(--layout-text-title);border-radius:var(--layout-radius-field);display:grid;place-items:center;min-width:var(--layout-target-min);height:var(--layout-target-min)}
-    #new .line span {flex:1}
-    #new .line[data-mark=M]::before {color:#bc3357;background:#ffedf3}
-    #new .line[data-mark=">_"]::before {color:#115e57;background:#def5e8}
+    #new .line .service-icon {width:40px;height:40px;color:var(--accent);background:var(--soft);padding:9px;border-radius:var(--layout-radius-control)}
+    #new .line span {flex:1;min-width:0;overflow-wrap:anywhere}
+    #new {gap:0;background:var(--surface);border-radius:var(--layout-radius-card);overflow:hidden}
+    #new .line {border-radius:0;gap:12px}
+    #new .line+.line {border-top:1px solid var(--border)}
+    #voiceSection {display:grid;gap:var(--layout-space-base);min-width:0}
+    #mini .service-icon {color:var(--error);background:color-mix(in srgb,var(--error) 9%,var(--surface))}
     details {min-width:0}
     summary {min-height:var(--layout-target-min);cursor:pointer;font-weight:600;padding:var(--layout-space-snug) 0}
     #libraryTools,#catalogEdit,#apiFields,#loginFields,#taskQuery {display:grid;gap:var(--layout-space-snug);min-width:0}
@@ -92,7 +102,7 @@
 <header><div>
   <button id="back" aria-label="返回"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>
   <h1 id="title">模型服务</h1>
-  <button id="add" hidden>＋ 添加服务</button>
+  <button id="add" hidden><svg class="add-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>添加服务</button>
 </div></header>
 <main>
   <section id="home" hidden>
@@ -109,10 +119,11 @@
     <small id="localHint">凭据在手机上加密保存，电脑关机后也能用。</small>
   </section>
   <section id="new" hidden>
-    <button class="line" id="mini" data-mark="M"><span>MiniMax<small>文本、语音合成、图片和视频生成</small></span></button>
-    <button class="line" id="codex" data-mark=">_"><span>Codex 登录文件<small>选择本机的 Codex 或 DSH 登录文件</small></span></button>
-    <button class="line" id="manual" data-mark="＋"><span>添加 API 服务<small>从接口读取模型，也可以手动添加</small></span></button>
-    <button class="line" id="fromPc" data-mark="⇩"><span>从电脑导入<small>从已连接的电脑选择 API 服务</small></span></button>
+    <button class="line" id="mini"><svg class="service-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 15V9m4 10V5m5 15V4m5 15V5m4 10V9"/></svg><span>MiniMax<small>文本、语音合成、图片和视频生成</small></span><svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
+    <button class="line" id="codex"><svg class="service-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM7 9l3 3-3 3m6 0h4"/></svg><span>Codex 登录文件<small>选择本机的 Codex 或 DSH 登录文件</small></span><svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
+    <button class="line" id="manual"><svg class="service-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg><span>添加 API 服务<small>从接口读取模型，也可以手动添加</small></span><svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
+    <button class="line" id="voiceApi" hidden><svg class="service-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4m5-9v14m4-17v20m4-16v12m5-8v4"/></svg><span>添加语音服务<small>语音识别、播报或双工语音</small></span><svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
+    <button class="line" id="fromPc"><svg class="service-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 15V4h18v11M12 11v10m-4-4 4 4 4-4"/></svg><span>从电脑导入<small>从已连接的电脑选择 API 服务</small></span><svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
   </section>
   <section id="picker" hidden>
     <p id="hint"></p>
@@ -131,6 +142,11 @@
     <article>
       <p id="importHint" hidden>这台电脑只提供配置。核对接口地址后，补填 API Key 即可保存。</p>
       <label>服务名称<input id="name" placeholder="给服务起个名字" autocomplete="off" maxlength="128"></label>
+      <div id="voiceSection" hidden>
+        <div id="voiceKinds" class="row" role="group" aria-label="语音服务类型"></div>
+        <label>模型 ID<input id="voiceId" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="256" placeholder="服务商提供的模型名称"></label>
+        <small id="voiceHint"></small>
+      </div>
       <div id="apiFields">
         <div id="regional"><label>服务区域</label><div class="row" id="region" role="group" aria-label="服务区域"></div></div>
         <div id="generic"><label>接口协议</label><div class="row" id="protocol" role="group" aria-label="接口协议"></div></div>
@@ -139,7 +155,7 @@
         <label>API Key<input type="password" id="secret" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
         <small id="keyHint"></small>
         <details id="catalog">
-          <summary>管理模型 <span id="modelCount"></span></summary>
+          <summary>管理模型 <span id="modelCount"></span><svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></summary>
           <div id="catalogEdit">
             <small>点击分类可以修改。更改列表后，点下方的保存按钮。</small>
             <div id="draftRows"></div>
@@ -257,6 +273,9 @@ function text(tag, value) {
   return el;
 }
 const kinds = {llm:'文本模型', tts:'语音合成', asr:'语音识别', speaker:'说话人识别', image:'图片生成模型', video:'视频生成模型', music:'音乐生成'};
+const directKinds = {asr:'语音识别',tts:'回复播报',realtime:'双工语音'};
+const supportsVoice = Boolean(window.phoneModels?.addVoiceService?.());
+if (supportsVoice) { kinds.realtime = directKinds.realtime; $('voiceApi').hidden = false; }
 const regions = {cn:'https://api.minimax.cn/v1/chat/completions', global:'https://api.minimax.io/v1/chat/completions',
   legacy:'https://api.minimaxi.com/v1/chat/completions'};
 // Match the regional reference catalog in minimax-model-catalog.mjs. Listing does not imply account access.
@@ -277,6 +296,7 @@ function references(region) {
 function infer(model) {
   const known = references('cn').find(item => item.model === model);
   if (known) return known.category;
+  if (kinds.realtime && /real-?time/i.test(model) && !/transcrib|whisper|translat/i.test(model)) return 'realtime';
   if (/speaker|diariz/i.test(model)) return 'speaker';
   if (/asr|whisper|transcrib|speech-to-text/i.test(model)) return 'asr';
   if (/tts|speech|text-to-speech/i.test(model)) return 'tts';
@@ -353,7 +373,7 @@ function render() {
       if (row.protocol === 'codex') card.append(text('small',expiry(row)));
       const actions = document.createElement('div');
       actions.className = 'row';
-      if (row.protocol !== 'codex') actions.append(button('获取模型',() => discover(row)));
+      if (row.protocol !== 'codex' && row.protocol !== 'custom') actions.append(button('获取模型',() => discover(row)));
       if (n) actions.append(button('模型库 · ' + n + ' 个',() => view(true,row.id),'soft'));
       else actions.append(button('手动添加',() => edit(row,false,true),'soft'));
       card.append(actions);
@@ -363,7 +383,7 @@ function render() {
   }
   const selected = rows.find(row => row.id === scope);
   $('clearScope').hidden = !selected;
-  $('clearScope').textContent = selected ? selected.name + '  ×  显示全部服务' : '';
+  $('clearScope').textContent = selected ? selected.name + ' · 显示全部服务' : '';
   const labels = {'':'全部',...kinds};
   if (!rows.some(row => catalogOf(row).some(item => item.category === 'music'))) delete labels.music;
   choices('categories',labels,kind,k => {kind = k; render()});
@@ -385,7 +405,13 @@ function render() {
       const actions = document.createElement('div');
       actions.className = 'row';
       actions.append(button('查看服务',() => edit(row)));
-      if (!canTry(row,item)) card.append(text('small','已收录，手机暂不支持试用此模型'));
+      if (item.category === 'tts' || item.category === 'asr') {
+        card.append(text('small','在语音助手的「语音模型」里选「本机」，可查看是否支持此接口。'));
+      } else if (item.category === 'llm') card.append(text('small','可在「Agent 服务」新建本机会话时使用。'));
+      else if (item.category === 'realtime') card.append(text('small','在「语音 → 双工模式」中选择此模型。'));
+      if (!canTry(row,item)) {
+        if (!['tts','asr','realtime'].includes(item.category)) card.append(text('small','已收录，手机暂不支持试用此模型'));
+      }
       else if (!expired(row)) actions.append(button('试用',() => ask(row,item),'soft'));
       card.append(actions);
       $('models').append(card);
@@ -399,6 +425,22 @@ $('libraryTab').onclick = $('clearScope').onclick = () => view(true);
 function add() { show('new','添加服务',() => home()); }
 $('add').onclick = add;
 $('manual').onclick = () => edit({});
+$('voiceApi').onclick = () => addVoice('asr');
+function addVoice(category) { edit({protocol:'custom',category}); }
+let directKind;
+const voiceExamples = {asr:'https://api.openai.com/v1/audio/transcriptions', tts:'https://api.openai.com/v1/audio/speech', realtime:'https://api.openai.com/v1/realtime'};
+function voiceFields(kind) {
+  if (directKind && directKind !== kind) { $('secret').value=''; $('voiceId').value=''; $('endpoint').value=''; }
+  directKind = kind;
+  choices('voiceKinds',directKinds,kind,voiceFields);
+  $('voiceKinds').hidden = !!service.id;
+  $('voiceId').placeholder = {asr:'例如 whisper-1',tts:'例如 gpt-4o-mini-tts',realtime:'例如 gpt-realtime'}[kind];
+  $('voiceHint').textContent = {asr:'选择后，实时语音和新的常驻录音都会使用此服务。',tts:'用于朗读角色回复。请填写兼容语音合成的接口。',realtime:'填写兼容 OpenAI Realtime 的服务。接通后模型可以直接听和说。'}[kind];
+  $('title').textContent = (service.id ? '编辑' : '添加') + directKinds[kind];
+  $('endpoint').placeholder = voiceExamples[kind];
+  $('example').textContent = '请填完整的 HTTPS 地址，保存时不会发起通话。';
+  keyHint();
+}
 $('mini').onclick = () => edit({name:'MiniMax',protocol:'chat',endpoint:regions.cn,models:references('cn')});
 $('codex').onclick = () => edit({name:'Codex',protocol:'codex'});
 $('fromPc').onclick = () => pick();
@@ -436,6 +478,8 @@ function filter() {
     const caption = text('span',row.name);
     if (pc) caption.append(text('small',row.model + (row.encrypted ? ' · 含密钥' : ' · 需填写密钥')));
     b.append(caption);
+    const arrow = document.querySelector('#manual svg.chevron');
+    if (arrow) b.append(arrow.cloneNode(true));
     $('options').append(b);
   }
   if (!$('options').childElementCount) {
@@ -554,9 +598,20 @@ function edit(row, imported = false, expand = false) {
   $('model').value = $('secret').value = '';
   $('remove').hidden = !row.id;
   $('apiFields').hidden = login;
+  directKind = '';
+  const single = supportsVoice && row.protocol === 'custom' && Object.hasOwn(directKinds,row.category);
+  $('voiceSection').hidden = !single;
+  $('catalog').hidden = $('catalogHint').hidden = single;
+  $('endpoint').placeholder = '';
   $('loginFields').hidden = !login;
   $('save').hidden = login && !row.id;
   protocol = row.protocol || 'chat';
+  if (single) {
+    $('regional').hidden = $('generic').hidden = true;
+    $('voiceId').value = row.model || '';
+    voiceFields(row.category);
+    return;
+  }
   if (login) {
     $('codexModel').value = row.model || '';
     $('expiry').textContent = row.id ? expiry(row) : '';
@@ -579,7 +634,13 @@ function save(loginFile) {
   if (!name) { $('name').focus(); return; }
   const payload = {protocol,name,category:'llm',endpoint:$('endpoint').value.trim()};
   if (service.id) payload.id = service.id;
-  if (protocol === 'codex') {
+  if (directKind) {
+    payload.category = directKind;
+    payload.model = $('voiceId').value.trim();
+    payload.apiKey = $('secret').value;
+    if (!payload.model) { $('voiceId').focus();notice('填写服务商提供的模型 ID',true);return; }
+    if (!payload.endpoint) { $('endpoint').focus();notice('请填写服务接口地址',true);return; }
+  } else if (protocol === 'codex') {
     if (loginFile) delete payload.endpoint;
     payload.model = $('codexModel').value.trim();
     if (!payload.model) { $('codexModel').focus(); notice('请输入账号可用的 Codex 模型 ID',true); return; }
@@ -594,6 +655,7 @@ function save(loginFile) {
   }
   call(loginFile ? 'importCodex' : 'save',payload,result => {
     if (!service.id) library = false;
+    if (directKind && setupKind) { call('close',{},()=>{}); return; }
     home('已保存「' + result.name + '」');
   },loginFile ? '请选择本机登录文件…' : '正在保存…');
 }
@@ -647,7 +709,9 @@ $('checkTask').onclick = () => {
   if (!/^[a-zA-Z0-9_-]+$/.test(taskId)) { notice('请填写有效的任务号',true);return; }
   call('videoStatus',{...active,taskId},result => display(result,result.startsWith('https://') ? '长按复制视频链接' : '视频进度'),'正在查询视频进度…');
 };
-home();
+const setupKind = supportsVoice && window.phoneModels.voiceCategory?.();
+if (Object.hasOwn(directKinds,setupKind)) addVoice(setupKind);
+else home();
 </script>
 </body>
 </html>

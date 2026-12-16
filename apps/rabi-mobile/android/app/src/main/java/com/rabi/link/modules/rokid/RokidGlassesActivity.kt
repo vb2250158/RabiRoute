@@ -61,6 +61,8 @@ class RokidGlassesActivity : Activity() {
         val alignment = assets.open("glass-alignment.js").bufferedReader().use { it.readText() }
         val html = assets.open("glass-widgets.html").bufferedReader().use { it.readText() }
             .replace("<!--ALIGN_WIDGET-->", "<script>$alignment</script>")
+            .replace("<!--CODEX_ICON-->", providerIcon("codex"))
+            .replace("<!--DSH_ICON-->", providerIcon("dsh"))
         editor.loadDataWithBaseURL("https://appassets.androidplatform.net",html,"text/html","UTF-8",null)
     }
     override fun onStart() {
@@ -87,6 +89,7 @@ class RokidGlassesActivity : Activity() {
     }
     override fun onDestroy() {
         dead=true
+        petRequests.close()
         PetAssets.queue.cancel(previewOwner)
         ready = false
         editor.destroy()
@@ -100,45 +103,56 @@ class RokidGlassesActivity : Activity() {
     @Volatile private var previewId=""
     private val previewOwner=Any()
     @Volatile private var directory=emptyMap<String,com.rabiroute.sdk.RabiLinkPc>()
-    private val browseId=java.util.concurrent.atomic.AtomicInteger()
+    private val petRequests=PetDirectoryRequests()
     @Volatile private var roster=emptyList<PetAssets.Role>()
-    private fun result(js:String) = runOnUiThread { if(!dead && ready && !isFinishing)editor.evaluateJavascript(js,null) }
+    private fun result(js:String,active:()->Boolean={true}) = runOnUiThread {
+        if(!dead && ready && !isFinishing && active())editor.evaluateJavascript(js,null)
+    }
+    private fun providerIcon(key: String): String =
+        assets.open("providers/$key.png").use {
+            android.util.Base64.encodeToString(it.readBytes(), android.util.Base64.NO_WRAP)
+        }
+
     private inner class EditorBridge {
         @JavascriptInterface fun pets(requested:String,reload:Boolean) {
-            val epoch=browseId.incrementAndGet()
-            val active={ !dead && browseId.get()==epoch }
-            if(!PetAssets.browse {
-                var computer=""
+            petRequests.submit(requested,reload) { active ->
+                var message="电脑列表读取失败，请刷新"
                 runCatching {
                     PetAssets.Reader(applicationContext,active).use { reader->
                         val pcs=if(reload || directory.isEmpty())reader.computers() else directory
                         if(!active())return@use
-                        directory=pcs
                         val hosts=org.json.JSONArray()
                         pcs.forEach { (id,pc)->hosts.put(JSONObject().put("id",id).put("name",pc.name.take(80))) }
-                        computer=requested.ifBlank { pcs.keys.firstOrNull().orEmpty() }
-                        result("petHosts($hosts,"+JSONObject.quote(computer)+")")
-                        val pc=pcs[computer]?:error("offline")
+                        val computer=requested.ifBlank { pcs.keys.firstOrNull().orEmpty() }
+                        runOnUiThread { if(active())directory=pcs }
+                        result("petHosts($hosts,"+JSONObject.quote(computer)+")",active)
+                        val pc=pcs[computer]
+                        if(pc==null){
+                            val reason=if(pcs.isEmpty())"暂无在线电脑" else "电脑已离线"
+                            runOnUiThread { if(active())roster=emptyList() }
+                            result("petOptions([],"+JSONObject.quote(reason)+")",active)
+                            return@use
+                        }
+                        message="桌宠读取失败，请切换电脑或刷新"
                         check(reader.computerKey(pc)==computer)
                         val rows=reader.roles(pc)
                         if(!active())return@use
-                        roster=rows
+                        runOnUiThread { if(active())roster=rows }
                         val list=org.json.JSONArray()
                         for(role in rows)list.put(JSONObject().put("id",role.key).put("name",role.title)
                             .put("pc",role.pc.name.take(80)).put("computer",computer))
-                        result("petOptions($list,'')")
+                        result("petOptions($list,'')",active)
                     }
                 }.onFailure {
-                    if(active())result("petOptions([],"+JSONObject.quote(when {
-                        directory.isEmpty()->"暂无在线电脑"
-                        computer !in directory->"电脑已离线"
-                        else->"电脑无响应，请切换或刷新"
-                    })+")")
+                    if(active())result("petOptions([],"+JSONObject.quote(message)+")",active)
                 }
-            })result("petOptions([],'正在连接，请稍后重试')")
+            }
         }
         @JavascriptInterface fun preview(id:String) {
-            val role=roster.firstOrNull { it.key==id }?:return
+            val role=roster.firstOrNull { it.key==id }?:run {
+                if(id.matches(Regex("[a-f0-9]{64}")))result("petImage('$id','')")
+                return
+            }
             previewId=id
             if(!PetAssets.queue.submit(previewOwner) {
                 val data=runCatching {

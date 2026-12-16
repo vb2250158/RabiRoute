@@ -1,0 +1,217 @@
+package com.rabi.link
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URLEncoder
+import java.security.MessageDigest
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+/** Only the owner publishes activity. Never infer a running turn from a recent timestamp. */
+internal object MobileAgentDirectory {
+    const val PHONE = "phone"
+    const val OVERVIEW = "/api/agent/thread-directory?scope=local&view=overview&limit=30"
+    fun ranked(offset: Int) = "/api/agent/thread-directory?scope=local&limit=200&offset=$offset"
+
+    fun key(vararg parts: String): String {
+        val data = parts.joinToString("\u0000").toByteArray()
+        return MessageDigest.getInstance("SHA-256").digest(data).take(16)
+            .joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
+    }
+
+    data class Session(
+        val key: String, val id: String, val title: String, val state: String, val updated: Long,
+        val preview: String = "", val cwd: String = ""
+    ) {
+        fun view(owner: Endpoint, live: Boolean, pinned: Boolean) = JSONObject()
+            .put("key", key).put("title", title).put("state", state).put("updated", updated)
+            .put("agent", owner.name).put("provider", brand(owner.provider)).put("live", live)
+            .put("preview", preview).put("pinned", pinned)
+            .put("project", cwd.trimEnd('/', '\\').substringAfterLast('\\').substringAfterLast('/'))
+    }
+
+    data class Endpoint(
+        val device: String, val source: String, val provider: String, val name: String,
+        val instance: String, val agent: String, val host: Boolean, val live: Boolean,
+        val rows: List<Session>, val more: Boolean = false
+    ) {
+        val key = if (device == PHONE) PHONE else MobileAgentDirectory.key(device, source)
+        val workspaces = rows.map { it.cwd }.filter { it.isNotEmpty() }.distinct().associateBy { MobileAgentDirectory.key(key, it) }
+        // These adapters own a create contract. Other installed adapters remain available for reading.
+        val canCreate get() = live && (device == PHONE || host && agent == "local:$provider" &&
+            provider in setOf("codex","dsh","workbuddy"))
+        fun option() = JSONObject().put("key",key).put("name",name).put("provider",brand(provider))
+            .put("available",canCreate).put("note",when {
+                !live -> "未连接"
+                !canCreate -> "仅可继续已有会话"
+                else -> ""
+            }).put("workspaces", JSONArray().also { result ->
+                workspaces.forEach { (key,cwd) -> result.put(JSONObject().put("key",key).put("name",cwd)) }
+            })
+    }
+
+    data class Snapshot(val endpoints: List<Endpoint>, val ready: Boolean, val next: Int? = null)
+
+    fun phone(document: JSONObject): Endpoint {
+        val rows = document.getJSONArray("sessions").objects().mapNotNull { item ->
+            val id = item.field("id") ?: return@mapNotNull null
+            val state = if (item.optBoolean("busy")) "running" else when (item.field("status")) {
+                "completed", "failed", "interrupted", "waiting" -> item.getString("status")
+                "generating" -> "running"
+                else -> "idle"
+            }
+            Session(key(PHONE,id),id,item.field("title") ?: item.field("name") ?: "新会话",state,
+                item.optLong("updated",0),listOfNotNull(item.field("name"),item.field("preview")?.take(160)).joinToString(" · "))
+        }
+        return Endpoint(PHONE,PHONE,PHONE,"本机 Agent","","",true,true,rows)
+    }
+
+    private fun task(owner: Endpoint, row: JSONObject): Session? {
+        val id = row.field("id")?.takeIf { it.length <= 4096 } ?: return null
+        if (row.optBoolean("archived") || owner.host && owner.provider == "codex" && !row.optBoolean("rootSession")) return null
+        val state = when (row.field("state")) {
+            "running" -> "running"
+            "waiting" -> "waiting"
+            "idle" -> "idle"
+            "completed", "done" -> "completed"
+            else -> "ready"
+        }
+        val time = row.field("updatedAt")?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() } ?: 0L
+        return Session(key(owner.key,id),id,row.field("title")?.take(512) ?: "未命名会话",state,time,
+            cwd=row.field("cwd")?.takeIf { it.length <= 4096 }.orEmpty())
+    }
+
+    /**
+     * Mirrors PersonaAgentSessions. Each phone worker is queried with scope=local. A peer row
+     * cannot be used as the addressed PC, and two local bindings for a provider are ambiguous.
+     */
+    fun overview(device: String, data: JSONObject, previous: Snapshot? = null): Snapshot {
+        val sources = data.getJSONArray("sources").objects().filter {
+            it.field("deviceId") == null && it.field("provider") != null && it.field("state") != "unsupported"
+        }
+        val endpoints = mutableListOf<Endpoint>()
+        val ready = data.optBoolean("ready")
+        val seen = hashSetOf<String>()
+        for (s in sources) {
+            val source = s.field("sourceId")?.takeIf { SOURCE_ID.matches(it) } ?: continue
+            val provider = s.getString("provider")
+            val agent = s.field("agentId") ?: continue
+            val instance = s.field("instanceId") ?: continue
+            val host = s.optBoolean("host")
+            if (!seen.add(source)) continue
+            if (host && (agent != "local:$provider" && !(provider == "dsh" && agent.startsWith("local:dsh:")) ||
+                    sources.count { it.optBoolean("host") && it.field("provider")==provider } != 1)) continue
+            val items = s.optJSONArray("items")
+            val more = s.optBoolean("hasMore")
+            val existing = previous?.endpoints?.find { it.device == device && it.source == source &&
+                it.instance == instance && it.agent == agent && it.provider == provider && it.host == host }
+            val complete = items != null && (items.length() > 0 || !more)
+            if (!complete && existing != null) {
+                endpoints.add(existing.copy(live=false))
+                continue
+            }
+            val owner = Endpoint(device,source,provider,s.field("label") ?: displayName(provider),instance,agent,
+                host,complete && s.field("state") == "ready",emptyList(),more)
+            val rows = items?.objects().orEmpty().mapNotNull { task(owner,it) }
+            val extra = if (more && previous?.next != 0) existing?.rows.orEmpty() else emptyList()
+            endpoints.add(owner.copy(rows=(rows + extra).distinctBy { it.key }))
+        }
+        if (!ready) previous?.endpoints?.filter { it.device == device && it.source !in seen }
+            ?.forEach { endpoints.add(it.copy(live=false)) }
+        val next = when {
+            endpoints.none { it.more && it.live } -> null
+            previous != null && previous.endpoints.filter { it.more && it.live }.map { it.key }.toSet() ==
+                endpoints.filter { it.more && it.live }.map { it.key }.toSet() -> previous.next
+            else -> 0
+        }
+        return Snapshot(endpoints,ready,next)
+    }
+
+    fun append(previous: Snapshot, data: JSONObject, offset: Int): Snapshot {
+        require(previous.next == offset)
+        val rows = data.getJSONArray("threads").objects().filter { it.field("deviceId") == null }.groupBy { it.field("sourceId") }
+        val present = data.getJSONArray("sources").objects().associateBy { it.field("sourceId") }
+        val sources = previous.endpoints.map { source ->
+            val owner = present[source.source]
+            if (!source.live || owner?.field("state") != "ready" || owner.field("provider") != source.provider ||
+                owner.field("instanceId") != source.instance || owner.field("agentId") != source.agent) return@map source.copy(live=false)
+            val extra = rows[source.source].orEmpty().filter {
+                it.field("provider") == source.provider && it.field("instanceId") == source.instance
+            }.mapNotNull { task(source,it) }
+            source.copy(rows=(source.rows+extra).distinctBy { it.key })
+        }
+        return Snapshot(sources,data.optBoolean("ready"),data.optInt("nextOffset",-1).takeIf { it>offset })
+    }
+
+    fun viewRows(endpoints: List<Endpoint>, online: Boolean, pinned: Set<String>) = JSONArray().also { out ->
+        for (source in endpoints) for (row in source.rows) out.put(row.view(source,online && source.live,row.key in pinned))
+    }
+
+    private fun JSONArray.objects() = (0 until length()).mapNotNull { optJSONObject(it) }
+    private fun JSONObject.field(name: String) = (opt(name) as? String)?.takeIf { it.isNotBlank() }
+    val SOURCE_ID = Regex("[a-f0-9]{32}")
+    private fun displayName(id: String) = when (id) {
+        "codex" -> "Codex"
+        "dsh" -> "DeepSeek Harness"
+        "workbuddy" -> "WorkBuddy"
+        "grokBot" -> "Grok Bot"
+        "claude-code" -> "Claude Code"
+        "gemini-cli" -> "Gemini CLI"
+        else -> id
+    }
+    fun brand(id: String) = when (val type = id.lowercase().replace(Regex("[^a-z0-9]"),"")) {
+        "claudecode" -> "claude"
+        "geminicli" -> "gemini"
+        "cursorcli" -> "cursor"
+        "grokbot" -> "grokBot"
+        "deepseekharness" -> "dsh"
+        else -> type
+    }
+
+    data class Period(val days: Int, val end: LocalDate, val zone: ZoneId) {
+        init { require(days == 1 || days == 7) }
+        private val start = end.minusDays(days.toLong()-1)
+        val path = "/api/agent-usage/snapshot?from=$start&to=$end&timeZone=" +
+            URLEncoder.encode(zone.id, Charsets.UTF_8.name())
+
+        fun project(device: String, data: JSONObject): JSONObject {
+            val loading = data.optBoolean("refreshing") || data.optString("state") == "collecting"
+            val result = JSONObject().put("device",device).put("days",days).put("loading",loading)
+            if (data.field("state") == "unavailable") return result.put("notice","这台电脑暂时无法提供用量统计。")
+            val rows = data.getJSONArray("rows")
+            if (loading && rows.length() == 0 && data.field("indexedAt") == null) return result
+            var input = 0L
+            var output = 0L
+            val agents = linkedMapOf<String,Long>()
+            val daily = mutableMapOf<LocalDate,Long>()
+            for (row in rows.objects()) {
+                val day = runCatching { LocalDate.parse(row.getString("day")) }.getOrNull() ?: continue
+                if (day !in start..end) continue
+                val name = row.field("agent") ?: "未命名"
+                // Provider input already includes cached tokens. Count them only once, like the PC.
+                val i = row.getLong("input").coerceAtLeast(0)
+                val o = row.getLong("output").coerceAtLeast(0)
+                input += i
+                output += o
+                agents[name] = (agents[name] ?: 0L) + i + o
+                daily[day] = (daily[day] ?: 0L) + i + o
+            }
+            val partial = data.getJSONArray("sources").objects().any { it.field("state") == "partial" }
+            val note = when {
+                loading -> "正在更新，先显示最近一次统计。"
+                partial -> "部分记录未能读取，汇总只包含已读取的用量。"
+                else -> ""
+            }
+            return result.put("notice",note).put("totals",JSONObject().put("input",input).put("output",output))
+                .put("items",JSONArray().also { items -> agents.entries.sortedByDescending { it.value }.forEach { (name,value) ->
+                    items.put(JSONObject().put("name",displayName(name)).put("provider",brand(name)).put("tokens",value))
+                } })
+                .put("trend",JSONArray().also { trend -> repeat(days) { index ->
+                    val day = start.plusDays(index.toLong())
+                    trend.put(JSONObject().put("day",day.format(DateTimeFormatter.ofPattern("MM/dd"))).put("tokens",daily[day] ?: 0L))
+                } })
+        }
+    }
+}

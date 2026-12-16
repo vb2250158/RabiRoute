@@ -154,7 +154,7 @@ export function createPhoneCapture({
   function wakeFailed(round, error) {
     round.wakeSession?.close();
     round.wakeSession = undefined;
-    if (round.policy.model) {
+    if (round.policy.model || round.policy.fromBackground) {
       setAudioProcessing(round, true);
       started(round);
       onWakeFallback?.();
@@ -179,7 +179,8 @@ export function createPhoneCapture({
             || replayFromSample >= round.position) return;
           const now = Date.now();
           const recent = round.recentSpeech.filter(item => item.cutAt <= utteranceStartSample && now - item.capturedAt <= 90_000);
-          const target = onWake?.(policy.aliases[aliasIndex], recent);
+          const before = now - Math.round((round.position - utteranceStartSample) * 1000 / round.context.sampleRate);
+          const target = onWake?.(policy.aliases[aliasIndex], recent, before);
           if (target) changePolicy(round, target, replayFromSample);
         },
         error(error) { if (active()) wakeFailed(round, error); },
@@ -215,6 +216,7 @@ export function createPhoneCapture({
     round.speaking = false;
     round.lastAudible = 0;
     round.confirmedThrough = 0;
+    if (policy.kind === 'wake') round.armedAt = Date.now();
     if (!round.context) return;
     if (!keepKeywordAudio) setAudioProcessing(round, useConversationalAudio(policy));
     if (policy.kind === 'streaming') startStream(round, buffered);
@@ -225,7 +227,7 @@ export function createPhoneCapture({
     }
   }
 
-  function handleLocalResult(round, policy, result, cutAt, capturedAt) {
+  function handleLocalResult(round, policy, result, cutAt, capturedAt, utteranceStart) {
     if (round.closed || round.policy !== policy) return;
     if (policy.kind !== 'wake') {
       finishInput(round, result);
@@ -238,11 +240,12 @@ export function createPhoneCapture({
       const text = [...String(result.text ?? '').trim()].slice(0, 256).join('');
       if (text && now - capturedAt <= 90_000) {
         round.recentSpeech.push({ text, capturedAt, cutAt });
-        if (round.recentSpeech.length > 6) round.recentSpeech.shift();
+        const limit = policy.wakeContextLimit ?? 6;
+        if (round.recentSpeech.length > limit) round.recentSpeech.splice(0, round.recentSpeech.length - limit);
       }
       return;
     }
-    const target = onWake?.(hit.alias, round.recentSpeech);
+    const target = onWake?.(hit.alias, round.recentSpeech, utteranceStart);
     if (!target) return;
     if (hit.text) round.handlers.onFinal?.({ ...result, text: hit.text });
     changePolicy(round, target, cutAt);
@@ -281,7 +284,7 @@ export function createPhoneCapture({
         if (!canRecognize()) return;
         const skip = Math.max(0, round.confirmedThrough - (end - samples));
         const result = await transcribe(encodeWave(frames, samples, round.context.sampleRate, skip), round.control.signal, policy);
-        handleLocalResult(round, policy, result, end, capturedAt);
+        handleLocalResult(round, policy, result, end, capturedAt, capturedAt - Math.round(samples * 1000 / round.context.sampleRate));
       } catch (error) {
         if (canRecognize()) {
           stop(round);
@@ -368,6 +371,15 @@ export function createPhoneCapture({
 
   return {
     adapterId: 'rabi-mobile-pcm',
+    acceptBackground(result, start, end) {
+      const round = current, now = Date.now();
+      if (!round?.context || round.closed || round.wakeSession || round.policy.kind !== 'wake' || !round.policy.fromBackground ||
+          !Number.isSafeInteger(start) || !Number.isSafeInteger(end) || end < start || start < round.armedAt ||
+          end > now || now - end > 15000 || !result?.text || end <= (round.lastReceipt || 0)) return;
+      round.lastReceipt = end;
+      const cut = Math.max(0, round.position - Math.round((now - end) * round.context.sampleRate / 1000));
+      handleLocalResult(round, round.policy, result, cut, end, start);
+    },
     setPolicy(policy) {
       if (current) changePolicy(current, policy);
     },

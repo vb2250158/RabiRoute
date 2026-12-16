@@ -10,6 +10,8 @@ import com.rokid.cxr.Caps;
 import com.rabi.link.protocol.GlassWidgets;
 import com.rabi.link.protocol.GlassDisplay;
 import com.rabi.link.protocol.GlassTicker;
+import com.rabi.link.protocol.GlassSessionRows;
+import com.rabi.link.protocol.GlassAgentState;
 import com.rabi.link.protocol.WidgetDelta;
 import com.rabi.link.protocol.WidgetBattery;
 import org.json.*;
@@ -19,11 +21,26 @@ import java.util.*;
 final class WidgetView extends View {
     private final CXRServiceBridge bridge;
     private GlassDisplay policy=new GlassDisplay();
-    private long minute=-1;
-    private boolean drawn;
+    private long minute=-1,nextClockMinute,frameAt;
+    private boolean drawn,awaitDisplay;
+    private void bindDisplayItems() {
+        Set<String> visible=new HashSet<>();
+        for(int i=0;i<items.length();i++){
+            JSONObject item=items.optJSONObject(i);
+            if(GlassWidgets.visible(item))visible.add(GlassWidgets.id(item));
+        }
+        policy.setVisibleItems(visible);
+        if(!visible.contains("clock"))minute=-1;
+    }
+    private boolean shouldDraw(JSONObject item) {
+        return draft!=null || policy.showsItem(GlassWidgets.id(item),frameAt);
+    }
     private int fps=30,frameDelay=33,brightness=-1;
     private void configureDisplay(JSONObject command,JSONObject settings) {
+        boolean clock=policy.clockTriggers(), hourly=policy.hourly();
         policy.configure(settings,command.optBoolean("locked"),command.optBoolean("off"));
+        if(awaitDisplay || clock!=policy.clockTriggers() || hourly!=policy.hourly())minute=-1;
+        awaitDisplay=false;
         int requested=settings.optInt("fps",30);
         fps=requested==60 || requested==15?requested:30;
         frameDelay=1000/fps;
@@ -35,13 +52,6 @@ final class WidgetView extends View {
         WindowManager.LayoutParams params=window.getAttributes();
         params.screenBrightness=level<0?WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE:level/100f;
         window.setAttributes(params);
-    }
-    private boolean showing(String key) {
-        for(int n=0;n<items.length();n++){
-            JSONObject slot=items.optJSONObject(n);
-            if(key.equals(slot.optString("k")) && GlassWidgets.visible(slot))return true;
-        }
-        return false;
     }
     private final Map<String,PetPlayer> pets=new HashMap<>();
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -58,14 +68,23 @@ final class WidgetView extends View {
     private String session = "";
     private boolean closed;
     private long lastTap,clockDue;
-    private boolean phoneCharging,glassCharging,hasRunning;
+    private boolean phoneCharging,glassCharging;
     private int renderedCount, renderedIndex;
     private int glassLevel=-1,agentCount,agentIndex;
-    private String agentTitle="",agentSource="";
-    private JSONArray agentTitles=new JSONArray();
+    private GlassAgentState agentState=GlassAgentState.waiting();
+    private String renderedAgent="hidden";
+    private GlassSessionRows[] agentRows=new GlassSessionRows[0];
+    private String[] sourceLabels=new String[0];
+    private String pageLabel="";
+    private int sourceRoom,sourceSize,shownRows=-1;
+    private final Map<String,Bitmap> providers=new HashMap<>();
+    private final RectF logoRect=new RectF();
+    private final Paint logoPaint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
+    private final PorterDuffColorFilter colorLogo=new PorterDuffColorFilter(TINTS[0],PorterDuff.Mode.SRC_IN);
     private long agentWindow, pageStarted;
     private static final int[] BAR_HEIGHTS={6,14,18,12,6};
-    private final Path bolt=androidx.core.graphics.PathParser.createPathFromPathData("M10 0L1 13H7L5 22L16 8H9Z");
+    private final Path bolt=androidx.core.graphics.PathParser.createPathFromPathData("M29 8.5L22.8 15.5H26.2L25 20.5L31.2 13.5H27.8Z");
+    private static final int CHARGE_PERIOD_MS=4000, CHARGE_LIFT_MS=1200;
     private int phoneLevel=-1;
     private String clockText="", dateText="";
     private final Runnable end = () -> ((Activity)getContext()).finish();
@@ -76,13 +95,31 @@ final class WidgetView extends View {
         setBackgroundColor(Color.BLACK);
         for (int i=0;i<ICONS.length;i++) symbol(GlassWidgets.KEYS[i],ICONS[i]);
         symbol("pet","M5 10L3 3L10 6H14L21 3L19 10Q24 21 12 21Q0 21 5 10ZM9 12v1m6-1v1");
-        symbol("phoneBattery","M7 2H17Q19 2 19 4V20Q19 22 17 22H7Q5 22 5 20V4Q5 2 7 2ZM10 18H14");
+        // A half-height device badge masks the lower-left edge of the upright cell.
+        symbol("phoneBattery","M10.5 11H15Q16.5 11 16.5 12.5V21.5Q16.5 23 15 23H10.5Q9 23 9 21.5V12.5Q9 11 10.5 11ZM12 20.5H13.5");
+        symbol("battery","M1 16L3 11H5M17 16L15 11H13M1 16H7V18Q7 21 4 21Q1 21 1 18ZM7 17Q9 15 11 17M11 16H17V18Q17 21 14 21Q11 21 11 18Z");
         symbol("failed","M12 2L1 21h22ZM12 9v5m0 3v.1");
         symbol("waiting_connection","M4 12a8 8 0 1 1 8 8M4 7v5h5");
         symbol("unconfirmed","M12 3a9 9 0 1 1-.01 0M12 7v5l4 2");
         symbol("paused","M8 5v14M16 5v14");
         symbol("idle","M3 12l6 6L21 6");
         symbol("unknown","M3 12h4m3 0h4m3 0h4");
+        symbol("monitor","M4 3h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V5q0-2 2-2M12 17v4m-5 0h10");
+        // Two bundled masks, decoded once away from the display thread.
+        android.content.res.AssetManager assets=activity.getAssets();
+        java.util.concurrent.CompletableFuture.supplyAsync(()->{
+            Map<String,Bitmap> loaded=new HashMap<>();
+            for(String key:new String[]{"codex","dsh"}) {
+                try(java.io.InputStream input=assets.open("providers/"+key+".png")){
+                    loaded.put(key,BitmapFactory.decodeStream(input));
+                }catch(java.io.IOException missing){
+                    android.util.Log.w("RabiWidgets","No bundled mark for "+key);
+                }
+            }
+            return loaded;
+        }).thenAcceptAsync(loaded->{
+            if(!closed){providers.putAll(loaded);invalidate();}
+        },activity.getMainExecutor());
         paint.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
         bridge = new CXRServiceBridge(activity.getApplicationContext());
         bridge.subscribe(GlassWidgets.CHANNEL, new CXRServiceBridge.MsgCallback() {
@@ -112,6 +149,7 @@ final class WidgetView extends View {
         while(it.hasNext()) {
             Map.Entry<String,PetPlayer> slot=it.next();
             if(WidgetDelta.samePet(items,next,slot.getKey())) continue;
+            policy.forget(slot.getKey());
             slot.getValue().close();
             it.remove();
         }
@@ -122,7 +160,7 @@ final class WidgetView extends View {
             if(pets.containsKey(key)) continue;
             PetPlayer player=new PetPlayer(getContext().getCacheDir(),(state,fields)->{
                 try { send(state,fields.put("petId",key)); } catch(JSONException ignored) {}
-            },this::invalidate,()->policy.trigger("pet",SystemClock.uptimeMillis()));
+            },this::invalidate,()->policy.trigger(key,SystemClock.elapsedRealtime()));
             pets.put(key,player);
             player.reset(true);
         }
@@ -137,12 +175,14 @@ final class WidgetView extends View {
             revision=0;
             try { items = GlassWidgets.layout(command.getJSONArray("items").toString()); }
             catch (JSONException invalid) { return; }
-            phoneLevel=-1;phoneCharging=false;hasRunning=false;readBattery();lines.clear(); expiry.clear(); status.clear(); started.clear(); session = id;
+            phoneLevel=-1;phoneCharging=false;resetAgent();readBattery();lines.clear(); expiry.clear(); status.clear(); started.clear(); session = id;
             profile = GlassWidgets.profile(Build.MODEL);
             if (profile.isEmpty()) profile = GlassWidgets.profile(Build.PRODUCT);
             if (profile.isEmpty() && "color".equals(command.optString("profile"))) profile = "color";
             if (profile.isEmpty() && "mono".equals(command.optString("profile"))) profile = "mono";
-            policy=new GlassDisplay();minute=-1;
+            policy=new GlassDisplay();minute=-1;clockDue=0;
+            awaitDisplay=command.optBoolean("awaitDisplay");
+            bindDisplayItems();
             clearPets();reconcilePets(items);
             draft=null;previewSeq=0;handler.removeCallbacks(restore);
             send("ready");
@@ -160,11 +200,12 @@ final class WidgetView extends View {
                         retain.add(key);
                     }
                     reconcilePets(next);
-                    if(!retain.contains("agent"))hasRunning=false;
+                    if(!retain.contains("agent"))resetAgent();
                     if(!retain.contains("phoneBattery")){phoneLevel=-1;phoneCharging=false;}
                     lines.keySet().retainAll(retain);status.keySet().retainAll(retain);
                     expiry.keySet().retainAll(retain);started.keySet().retainAll(retain);
                     items=next;revision=target;
+                    bindDisplayItems();
                     if(command.optLong("previewSeq",0)>=previewSeq){
                         draft=null;handler.removeCallbacks(restore);
                     }
@@ -194,14 +235,16 @@ final class WidgetView extends View {
             boolean oldPhone=phoneCharging,oldGlass=glassCharging;
             boolean hadPhone=phoneLevel>=0,hadGlass=glassLevel>=0;
             int level=command.optInt("level",-1);
-            if(level>=0 && level<=100)phoneLevel=level;
+            if(command.has("level"))phoneLevel=level>=0 && level<=100?level:-1;
             phoneCharging=command.optBoolean("phoneCharging",phoneCharging);
             readBattery();
-            if((hadPhone && oldPhone!=phoneCharging && showing("phoneBattery")) ||
-                    (hadGlass && oldGlass!=glassCharging && showing("battery")))
-                policy.trigger("battery",SystemClock.uptimeMillis());
+            long changedAt=SystemClock.elapsedRealtime();
+            if(hadPhone && oldPhone!=phoneCharging)policy.trigger("phoneBattery",changedAt);
+            if(hadGlass && oldGlass!=glassCharging)policy.trigger("battery",changedAt);
             JSONObject result=new JSONObject();
             try {
+                GlassAgentState received=agentState.at(changedAt);
+                result.put("rxAgent",received.status).put("rxCount",received.count).put("drawAgent",renderedAgent);
                 result.put("level",phoneLevel).put("phoneCharging",phoneCharging)
                         .put("glassLevel",glassLevel).put("glassCharging",glassCharging)
                         .put("fps",fps).put("brightness",brightness).put("lit",drawn).put("pets",pets.size()).put("drawCount",renderedCount).put("drawIndex",renderedIndex);
@@ -219,57 +262,47 @@ final class WidgetView extends View {
             for (int i=0; i<items.length(); i++) {
                 JSONObject item = items.optJSONObject(i);
                 if (!kind.equals(item.optString("k")) || !GlassWidgets.visible(item)) continue;
-                long eventAt=SystemClock.uptimeMillis();
+                long eventAt=SystemClock.elapsedRealtime();
                 if("agent".equals(kind)){
-                    if(command.optBoolean("changed",!command.optBoolean("running")))policy.trigger("agent",eventAt);
-                }else if("question".equals(kind)||"reply".equals(kind))policy.trigger("message",eventAt);
-                else policy.trigger(kind,eventAt);
+                    updateAgent(command,item,eventAt);
+                    break;
+                }
+                policy.trigger(kind,eventAt);
                 String value = GlassWidgets.isBrief(item) ? "" : command.optString("text");
                 String state = command.optString("status");
-                if ("agent".equals(kind)) {
-                    long now=SystemClock.uptimeMillis();
-                    if(command.optBoolean("running")){
-                        agentCount=command.optInt("count",0);
-                        hasRunning=agentCount>0 && "working".equals(state);
-                        if(!hasRunning){
-                            if("idle".equals(state) && command.optBoolean("changed")){
-                                lines.put(kind,"0");status.put(kind,state);started.put(kind,now);
-                                expiry.put(kind,now+item.optInt("seconds",5)*1000L);
-                            }else{
-                                lines.remove(kind);expiry.remove(kind);status.remove(kind);started.remove(kind);
-                            }
-                            break;
-                        }
-                        int index=command.optInt("index",1);
-                        String title=command.optString("text");
-                        // Scrolling belongs to a page. The glyph only reacts to a new activity snapshot.
-                        boolean fresh=expiry.getOrDefault(kind,0L)<=now || !"working".equals(status.get(kind));
-                        if(fresh || agentIndex!=index || !agentTitle.equals(title))pageStarted=now;
-                        if(fresh || command.optBoolean("changed"))started.put(kind,now);
-                        agentWindow=1000L*item.optInt("seconds",5);
-                        agentTitles=command.optJSONArray("titles");
-                        if(agentTitles==null) agentTitles=new JSONArray().put(title);
-                        agentTitle=title;agentSource=command.optString("source");agentIndex=index;
-                        lines.put(kind,String.valueOf(agentCount));status.put(kind,state);
-                        expiry.put(kind,now+45000L);
-                        break;
-                    }
-                    if(hasRunning && expiry.getOrDefault(kind,0L)>now)break;
-                    hasRunning=false;
-                    if ("working".equals(state)) {
-                        value = String.valueOf(Math.max(1,command.optInt("count"))) + (value.isEmpty()?"":"  "+value);
-                    } else if (!"idle".equals(state)) state="unknown";
-                }
                 status.put(kind,state);
                 lines.put(kind,value);
-                long now = SystemClock.uptimeMillis();
+                long now = eventAt;
                 started.put(kind,now);
-                expiry.put(kind,now+1000L*item.optInt("seconds",5));
+                expiry.put(kind,now+1000L*policy.contentSeconds(kind,item.optInt("seconds",5)));
             }
         }
         handler.removeCallbacks(end);
         handler.postDelayed(end,45000);
         invalidate();
+    }
+    private void resetAgent() {
+        agentState=GlassAgentState.waiting();
+        agentRows=new GlassSessionRows[0];
+        sourceLabels=new String[0];
+        shownRows=-1;
+        renderedCount=renderedIndex=0;
+        renderedAgent="hidden";
+    }
+    private void updateAgent(JSONObject command,JSONObject item,long now) {
+        GlassAgentState previous=agentState.at(now);
+        GlassAgentState next=previous.receive(command,now,1000L*policy.contentSeconds("agent",item.optInt("seconds",5)));
+        if(next==previous)return;
+        if(next.triggersAfter(previous,command)){
+            policy.trigger("agent",now);
+            started.put("agent",now);
+        }
+        if(next.index!=previous.index || !next.title.equals(previous.title) || previous.count<=0)pageStarted=now;
+        agentState=next;
+        agentWindow=1000L*item.optInt("seconds",5);
+        agentRows=next.count>0 && next.index>0?GlassSessionRows.read(command):new GlassSessionRows[0];
+        sourceLabels=new String[agentRows.length];
+        shownRows=-1;
     }
     private void readBattery(){
         WidgetBattery snapshot=WidgetBattery.read(getContext());
@@ -278,7 +311,7 @@ final class WidgetView extends View {
     private void send(String state) { send(state,new JSONObject()); }
     private void send(String state,JSONObject fields) {
         try {
-            if("ready".equals(state))fields.put("preview",true).put("widgetApi",19).put("versionName",BuildConfig.VERSION_NAME);
+            if("ready".equals(state))fields.put("preview",true).put("widgetApi",BuildConfig.VERSION_CODE).put("versionName",BuildConfig.VERSION_NAME);
             Caps args = new Caps(); args.write("protocol");
             args.write(GlassWidgets.PREFIX+fields.put("session",session).put("state",state).put("profile",profile));
             bridge.sendMessage(GlassWidgets.REPLY,args);
@@ -295,25 +328,39 @@ final class WidgetView extends View {
         float t=1-Math.min(1f,Math.max(0f,elapsed/(float)duration));
         return 1-t*t*t;
     }
+    @Override protected void onWindowVisibilityChanged(int visibility) {
+        super.onWindowVisibilityChanged(visibility);
+        if(visibility==VISIBLE)invalidate();
+        else if(handler!=null)handler.removeCallbacks(tick);
+    }
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
-        long now=SystemClock.uptimeMillis(),wallNow=System.currentTimeMillis();
+        long now=SystemClock.elapsedRealtime(),wallNow=System.currentTimeMillis();
+        frameAt=now;
         long wait=Long.MAX_VALUE;
-        if(showing("clock")){
+        if(!awaitDisplay && policy.clockTriggers()){
             long current=wallNow/60000;
-            if(minute>=0 && minute!=current)policy.trigger("minute",now);
-            minute=current;
-            wait=60000-wallNow%60000;
+            if(minute!=current){
+                boolean hourly=policy.hourly();
+                int withinHour=hourly?Calendar.getInstance().get(Calendar.MINUTE):0;
+                if(minute>=0 && current>minute)policy.clockBoundary(now,wallNow%60000,withinHour==0);
+                minute=current;
+                nextClockMinute=current+(hourly?60-withinHour:1);
+                clockDue=0;
+            }
+            wait=nextClockMinute*60000-wallNow;
         }else minute=-1;
         handler.removeCallbacks(tick);
         renderedCount=renderedIndex=0;
-        drawn=draft!=null || policy.visible(now);
+        renderedAgent="hidden";
+        long remaining=awaitDisplay?0:policy.remaining(now);
+        drawn=draft!=null || remaining>0;
         // Black is transparent on the optical display. Stay subscribed, with no animation loop.
         if(!drawn){
             if(wait<Long.MAX_VALUE)handler.postDelayed(tick,wait);
             return;
         }
-        if(draft==null)wait=Math.min(wait,policy.remaining(now));
+        if(draft==null)wait=Math.min(wait,remaining);
         float scale=Math.min(getWidth()/480f,getHeight()/640f);
         canvas.save();
         canvas.translate((getWidth()-480*scale)/2,(getHeight()-640*scale)/2);
@@ -323,6 +370,7 @@ final class WidgetView extends View {
         for (int i=0;i<display.length();i++) {
             JSONObject item=display.optJSONObject(i);
             if (!GlassWidgets.visible(item)) continue;
+            if (!shouldDraw(item)) continue;
             canvas.save();
             try {
                 float factor=GlassWidgets.scaleFactor(item);
@@ -334,7 +382,13 @@ final class WidgetView extends View {
                         wait=Math.min(wait,pet.draw(canvas,item,frameDelay,"color".equals(profile)));
                         continue;
                     }
-                    text=GlassWidgets.isBrief(item)?"":"桌宠";
+                    int side=item.optInt("petSize",48),width=GlassWidgets.baseWidth(item);
+                    int ax=GlassWidgets.anchor(item.optInt("x"),GlassWidgets.width(item),480);
+                    boolean desktop=GlassWidgets.petBubble(item)&&"desktop".equals(item.optString("bubble"));
+                    int dx=ax>0?width-side-4:desktop&&ax==0?(width-side)/2:4;
+                    int dy=desktop&&GlassWidgets.anchor(item.optInt("y"),GlassWidgets.height(item),640)>=0?72:0;
+                    glyph(canvas,key,item.optInt("x")+dx,item.optInt("y")+dy,side,tint(key));
+                    continue;
                 } else if ("clock".equals(key)) {
                     if(now>=clockDue){
                         long wall=System.currentTimeMillis();
@@ -344,112 +398,56 @@ final class WidgetView extends View {
                     }
                     text=clockText;wait=Math.min(wait,clockDue-now);
                 } else if ("phoneBattery".equals(key) || "battery".equals(key)) {
-                    int level="battery".equals(key)?glassLevel:phoneLevel;
-                    if(level<0 && draft==null)continue;
-                    drawBattery(canvas,item,key,level,"battery".equals(key)?glassCharging:phoneCharging);
+                    boolean glass="battery".equals(key);
+                    wait=Math.min(wait,drawBattery(canvas,item,key,glass?glassLevel:phoneLevel,
+                            glass?glassCharging:phoneCharging));
                     continue;
+                } else if ("agent".equals(key)) {
+                    GlassAgentState snapshot=agentState.at(now);
+                    if(snapshot.expires>now)wait=Math.min(wait,snapshot.expires-now);
+                    text=snapshot.total;
+                    renderedAgent=snapshot.status;
+                    agentCount=Math.max(0,snapshot.count);
+                    agentIndex=snapshot.index;
+                    renderedCount=agentCount;
+                    if(GlassWidgets.agentRows(item)>0 && agentRows.length>0)renderedIndex=agentIndex;
                 } else {
                     long left=expiry.getOrDefault(key,0L)-now;
-                    if(draft!=null && !("agent".equals(key) && hasRunning && left>0)){
-                        text=GlassWidgets.isBrief(item)?("agent".equals(key)?"2":""):
-                            GlassWidgets.NAMES[Arrays.asList(GlassWidgets.KEYS).indexOf(key)];
+                    if(draft!=null){
+                        text=GlassWidgets.isBrief(item)?"":GlassWidgets.NAMES[Arrays.asList(GlassWidgets.KEYS).indexOf(key)];
                     }else{
                         if (left<=0) continue;
                         wait=Math.min(wait,left); text=lines.get(key);
                     }
                 }
+                int width=GlassWidgets.baseWidth(item), height=GlassWidgets.baseHeight(item);
                 int size=item.optInt("size",24);
-                paint.setTextSize(size);
-                int width=GlassWidgets.baseWidth(item);
-                int rows=GlassWidgets.agentRows(item);
-                boolean detail="agent".equals(key) && hasRunning && expiry.getOrDefault(key,0L)>now
-                        && rows>0 && !agentTitle.isEmpty();
-                boolean stacked=detail && rows>1;
-                boolean expanded=!"agent".equals(key) && GlassWidgets.baseHeight(item)>48;
-                int space=width-size-24;
-                if(stacked)paint.setTextSize(19);
-                String second="";
-                if(expanded) {
-                    if("clock".equals(key))second=dateText;
-                    else {
-                        int n=paint.breakText(text,true,space,null);
-                        if(n>0 && Character.isHighSurrogate(text.charAt(n-1)))n--;
-                        second=TextUtils.ellipsize(text.substring(n),paint,space,TextUtils.TruncateAt.END).toString();
-                        text=text.substring(0,n);
-                    }
-                }
-                String label=TextUtils.ellipsize(text,paint,space,TextUtils.TruncateAt.END).toString();
-                int ay=GlassWidgets.anchor(item.optInt("y"),GlassWidgets.height(item),640);
-                boolean bottom=stacked && ay>0;
-                if(stacked)size=19;
-                float x=item.optInt("x")+(label.isEmpty()?(width-size)/2f:9);
-                String state=draft==null?status.getOrDefault(key,""):"";
-                String glyph=symbols.containsKey(state) ? state : key;
-                long age=now-started.getOrDefault(key,now-1600);
+                canvas.translate(item.optInt("x"),item.optInt("y"));
                 boolean animate=draft==null && android.animation.ValueAnimator.areAnimatorsEnabled();
-                boolean moving=animate && age>=0 && age<GlassTicker.MOTION_MS && started.containsKey(key);
+                int ay=GlassWidgets.anchor(item.optInt("y"),GlassWidgets.height(item),640);
+                Long changed=started.get(key);
+                long age=changed==null?GlassTicker.MOTION_MS:now-changed;
+                boolean moving=animate && age>=0 && age<GlassTicker.MOTION_MS;
                 if(moving)wait=Math.min(wait,frameDelay);
-                boolean color="color".equals(profile);
-                int tint="failed".equals(state) ? 0xffff978f : TINTS[Arrays.asList(GlassWidgets.KEYS).indexOf(key)];
-                paint.setColor(color ? tint : Color.WHITE);
-                float y=item.optInt("y")+(bottom?GlassWidgets.baseHeight(item)-12:stacked?12:24);
-                canvas.save();
-                canvas.translate(x,y-size/2f);
-                canvas.scale(size/24f,size/24f);
-                paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(2);paint.setStrokeCap(Paint.Cap.ROUND);
-                if ("agent".equals(glyph)) {
-                    // Keep the same five strokes at rest and in motion. Never dim the label.
-                    for (int n=0;n<BAR_HEIGHTS.length;n++) {
-                        float cy=12+(moving?GlassTicker.barShift(age,n):0);
-                        float half=BAR_HEIGHTS[n]*.5f;
-                        canvas.drawLine(3+n*4.5f,cy-half,3+n*4.5f,cy+half,paint);
-                    }
+                float shift=moving?GlassTicker.barShift(age,2)*(ay>0?-1:1):0;
+                int color=tint(key);
+                if ("clock".equals(key)) {
+                    boolean mini=item.optInt("scale")==75;
+                    if(!mini)glyph(canvas,key,4,9,22,color);
+                    int x=mini?4:32;
+                    label(canvas,text,x,29,mini?20:Math.min(size,23)+2,width-x,false);
+                    if(height>40)center(canvas,dateText,width,54,16);
+                    continue;
+                }
+                if("agent".equals(key)){
+                    long next=drawSessions(canvas,item,width,height,size,text,ay>0,now,animate,
+                            moving?age:GlassTicker.MOTION_MS,color);
+                    wait=Math.min(wait,next);
                 } else {
-                    if(moving)canvas.translate(0,GlassTicker.barShift(age,2)*(ay>0?-1:1));
-                    canvas.drawPath(symbols.get(glyph),paint);
-                }
-                canvas.restore();
-                paint.setColor(Color.WHITE);
-                paint.setStyle(Paint.Style.FILL);
-                float tx=x+size+9;
-                canvas.drawText(label,tx,y-(paint.ascent()+paint.descent())/2,paint);
-                if(!second.isEmpty()){
-                    if("clock".equals(key))paint.setTextSize(16);
-                    canvas.drawText(second,tx,y+29-(paint.ascent()+paint.descent())/2,paint);
-                }
-                if("agent".equals(key) && hasRunning && expiry.getOrDefault(key,0L)>now){
-                    renderedCount=agentCount;
-                    if(detail)renderedIndex=agentIndex;
-                }
-                if(detail){
-                    float left=tx+paint.measureText(label)+12;
-                    float right=item.optInt("x")+width-6;
-                    paint.setTextSize(16);
-                    String source=stacked?agentIndex+"–"+Math.min(agentCount,agentIndex+agentTitles.length()-1)+"/"+agentCount:
-                            agentIndex+"/"+agentCount+"  "+agentSource;
-                    canvas.drawText(TextUtils.ellipsize(source,paint,right-left,TextUtils.TruncateAt.END).toString(),
-                            left,y+(stacked?6:18),paint);
-                    int visibleRows=Math.min(rows,agentTitles.length());
-                    for(int row=0;row<visibleRows;row++){
-                        float offset=(bottom?-24:24)*(row+1);
-                        canvas.save();
-                        if(stacked){
-                            left=item.optInt("x")+9;
-                            paint.setTextSize(15);
-                            canvas.drawText(String.valueOf(agentIndex+row),left,y+offset+6,paint);
-                            left+=36;
-                        }
-                        String title=agentTitles.optString(row);
-                        paint.setTextSize(stacked?Math.min(item.optInt("size",24),20):Math.min(size,23));
-                        float overflow=paint.measureText(title)-(right-left);
-                        float shift=GlassTicker.offset(overflow,now-pageStarted,agentWindow,animate,right-left);
-                        float baseline=y+(stacked?offset+7:-3);
-                        if(canvas.clipRect(left,baseline-21,right,baseline+5)){
-                            canvas.drawText(title,left-shift,baseline,paint);
-                            if(shift<overflow)wait=Math.min(wait,animate?frameDelay:150);
-                        }
-                        canvas.restore();
-                    }
+                    String state=draft==null?status.getOrDefault(key,""):"";
+                    String icon=symbols.containsKey(state)?state:key;
+                    if("failed".equals(state) && "color".equals(profile))color=0xffff978f;
+                    drawInfo(canvas,item,key,icon,text,width,height,size,shift,color,ay>0);
                 }
             } finally {canvas.restore();}
         }
@@ -458,32 +456,254 @@ final class WidgetView extends View {
         if(wait==frameDelay && fps==60)postInvalidateOnAnimation();
         else if(wait<Long.MAX_VALUE)handler.postDelayed(tick,wait==frameDelay?wait-5:wait);
     }
-    private void drawBattery(Canvas canvas,JSONObject item,String key,int level,boolean charging) {
-        float f=item.optInt("size",24)/24f;
-        canvas.translate(item.optInt("x")+GlassWidgets.baseWidth(item)/2f-42*f,item.optInt("y")+24-12*f);
-        canvas.scale(f,f);
+    private int tint(String key) {
+        if(!"color".equals(profile))return Color.WHITE;
+        for(int n=0;n<GlassWidgets.KEYS.length;n++)if(GlassWidgets.KEYS[n].equals(key))return TINTS[n];
+        return Color.WHITE;
+    }
+    private void stroke(int color,float width){
         paint.setStyle(Paint.Style.STROKE);
+        paint.setColor(color);
         paint.setStrokeCap(Paint.Cap.ROUND);
-        paint.setStrokeWidth(2);
-        paint.setColor("color".equals(profile)?TINTS[Arrays.asList(GlassWidgets.KEYS).indexOf(key)]:Color.WHITE);
-        canvas.save();canvas.translate(0,2);canvas.scale(.83f,.83f);
-        canvas.drawPath(symbols.get(key),paint);canvas.restore();
-        paint.setColor(Color.WHITE);paint.setStrokeWidth(1.5f);
-        canvas.drawRoundRect(24,1,80,23,5,5,paint);
+        paint.setStrokeWidth(width);
+    }
+    private void glyph(Canvas c,String key,float x,float y,float side,int color){
+        c.save();
+        c.translate(x,y);
+        c.scale(side/24f,side/24f);
+        stroke(color,2);
+        c.drawPath(symbols.get(key),paint);
+        c.restore();
+    }
+    private void card(Canvas c,int w,float y,float height,float radius,int color){
+        stroke(color,1.2f);
+        paint.setAlpha(82);
+        c.drawRoundRect(1,y,w-1,y+height,radius,radius,paint);
+    }
+    private void font(float size,boolean minor){
         paint.setStyle(Paint.Style.FILL);
-        canvas.drawRoundRect(82,8,84,16,1,1,paint);
-        String value=level<0?"–":String.valueOf(level);
-        paint.setTextSize(15);
-        float digits=paint.measureText(value);
-        paint.setTextSize(11);
-        float x=52-(digits+paint.measureText("%")+(charging?11:0))/2;
-        if(charging){
-            canvas.save();canvas.translate(x,5);canvas.scale(.57f,.63f);
-            canvas.drawPath(bolt,paint);canvas.restore();
-            x+=11;
+        paint.setColor(minor?0xccffffff:Color.WHITE);
+        paint.setTextSize(size);
+    }
+    private String fit(String text,float room){
+        return paint.measureText(text)<=room?text:
+                TextUtils.ellipsize(text,paint,room,TextUtils.TruncateAt.END).toString();
+    }
+    private void label(Canvas c,String text,float x,float baseline,int size,int room,boolean minor){
+        font(size,minor);
+        c.drawText(fit(text,room),x,baseline,paint);
+    }
+    private void center(Canvas c,String text,int width,int baseline,int size){
+        font(size,true);
+        String line=fit(text,width-4);
+        c.drawText(line,(width-paint.measureText(line))/2,baseline,paint);
+    }
+    private void ring(Canvas c,float x,float y,float angle,int color){
+        stroke(color,2.3f);
+        paint.setAlpha(69);
+        c.drawCircle(x,y,8.5f,paint);
+        paint.setColor(color);
+        c.drawArc(x-8.5f,y-8.5f,x+8.5f,y+8.5f,angle,135,false,paint);
+    }
+    private void provider(Canvas c,String name,float x,float cy,int color){
+        Bitmap logo=providers.get(name);
+        if(logo==null){
+            glyph(c,"agent",x,cy-14,28,color);
+            return;
         }
-        paint.setTextSize(15);canvas.drawText(value,x,17,paint);
-        paint.setTextSize(11);canvas.drawText("%",x+digits,17,paint);
+        logoPaint.setColorFilter(color==Color.WHITE?null:colorLogo);
+        logoRect.set(x,cy-14,x+28,cy+14);
+        c.drawBitmap(logo,null,logoRect,logoPaint);
+    }
+    private String sourceLine(GlassSessionRows row,int room){
+        if(row.pc.isEmpty())return fit(row.label,room);
+        if(row.label.isEmpty())return fit(row.pc,room);
+        String full=row.pc+" · "+row.label;
+        if(paint.measureText(full)<=room)return full;
+        String name="DeepSeek Harness".equals(row.label)?"DSH":row.label;
+        String suffix=" · "+name;
+        float space=room-paint.measureText(suffix);
+        return space<paint.getTextSize()*2?fit(name,room):fit(row.pc,space)+suffix;
+    }
+    private void formatPage(int count,int room,int size){
+        if(count==shownRows && sourceRoom==room && sourceSize==size)return;
+        shownRows=count; sourceRoom=room; sourceSize=size;
+        font(size,true);
+        for(int n=0;n<count;n++)sourceLabels[n]=sourceLine(agentRows[n],room-7);
+        pageLabel=count==0?"":agentIndex+"–"+(agentIndex+count-1)+" / "+agentCount;
+    }
+    private long drawSessions(Canvas c,JSONObject item,int w,int h,int size,String total,boolean bottom,
+                              long now,boolean animate,long age,int color){
+        int rows=GlassWidgets.agentRows(item);
+        int head=bottom && rows>0?h-32:0;
+        if(rows>0)card(c,w,head+1,30,15,color);
+        stroke(color,2.1f);
+        for(int n=0;n<BAR_HEIGHTS.length;n++){
+            float cy=head+(rows==0?20:16)+GlassTicker.barShift(age,n)*(bottom?-1:1);
+            float half=BAR_HEIGHTS[n]*.5f;
+            c.drawLine(13+n*4.5f,cy-half,13+n*4.5f,cy+half,paint);
+        }
+        if(rows==0){
+            label(c,total,42,28,23,w-45,false);
+            return Long.MAX_VALUE;
+        }
+        // One shared phase, fixed stroke and arc length. No restart on heartbeat or page change.
+        float angle=180+(animate?(now%3800L)*360f/3800f:0);
+        long next=animate?frameDelay:Long.MAX_VALUE;
+        label(c,"Agent 动态",41,head+22,18,110,false);
+        label(c,total,181,head+22,18,44,false);
+        if(agentCount==0){
+            glyph(c,renderedAgent,155,head+7,18,color);
+            String message="idle".equals(renderedAgent)?"空闲":"等待同步";
+            font(15,true);
+            c.drawText(message,w-12-paint.measureText(message),head+22,paint);
+            return Long.MAX_VALUE;
+        }
+        ring(c,164,head+16,angle,color);
+        if(agentIndex<1 || agentRows.length==0)return next;
+        int count=Math.max(0,Math.min(Math.min(rows,agentRows.length),agentCount-agentIndex+1));
+        int stride=GlassWidgets.agentPitch(item),secondary=Math.min(17,Math.max(15,size-8));
+        formatPage(count,w-104,secondary);
+        font(15,true);
+        String page=fit(pageLabel,w-216);
+        c.drawText(page,w-12-paint.measureText(page),head+22,paint);
+        for(int n=0;n<count;n++){
+            GlassSessionRows row=agentRows[n];
+            int top=bottom?h-36-(count-n)*stride:36+n*stride;
+            float mid=top+(stride-4)*.5f;
+            card(c,w,top,stride-4,14,color);
+            provider(c,row.provider,10,mid,color);
+            ring(c,w-21,mid,angle,color);
+            String source=sourceLabels[n];
+            if(!source.isEmpty()){
+                glyph(c,"monitor",48,mid+3,16,color);
+                label(c,source,70,mid+17,secondary,w-104,true);
+            }
+            font(size-4,false);
+            float room=w-87,baseline=mid+(source.isEmpty()?7:-2);
+            float overflow=paint.measureText(row.title)-room;
+            float dx=GlassTicker.offset(overflow,now-pageStarted,agentWindow,animate,room);
+            c.save();
+            if(c.clipRect(48,top,48+room,top+stride-4)){
+                c.drawText(row.title,48-dx,baseline,paint);
+                if(overflow>dx && !animate)next=Math.min(next,150);
+            }
+            c.restore();
+        }
+        return next;
+    }
+    private static final int[] LEVELS={8,14,22,12,18};
+    private void drawInfo(Canvas c,JSONObject item,String key,String icon,String text,int w,int h,int size,
+                          float shift,int color,boolean bottom){
+        float mid=h/2f;
+        if(GlassWidgets.isBrief(item)){
+            glyph(c,icon,w/2f-13,mid-13+shift,26,color);
+            return;
+        }
+        float top=bottom?GlassWidgets.baseHeight(item)-h:0;
+        c.translate(0,top);
+        card(c,w,1,h-2,16,color);
+        if(h<50){
+            glyph(c,icon,12,mid-11+shift,22,color);
+            label(c,text,44,mid+7,Math.min(size,24)-2,w-56,false);
+            return;
+        }
+        // Non-directory events have no provider metadata. Use their own glyph and actual content.
+        glyph(c,icon,12,mid-13+shift,26,color);
+        boolean audio="voice".equals(key)||"record".equals(key);
+        if(audio && key.equals(icon)){
+            stroke(color,2);
+            for(int n=0;n<LEVELS.length;n++){
+                float x=w-35+n*5,half=LEVELS[n]/2f;
+                c.drawLine(x,mid-half,x,mid+half,paint);
+            }
+        }
+        int room=w-(audio?86:60);
+        int primary=Math.min(size,24)-4;
+        font(primary,false);
+        if(paint.measureText(text)<=room){
+            c.drawText(text,48,mid+primary*.35f,paint);
+            return;
+        }
+        int offset=0;
+        for(int line=0;line<(h>70?3:2) && offset<text.length();line++){
+            font(line==0?primary:17,line>0);
+            int end=offset+paint.breakText(text,offset,text.length(),true,room,null);
+            if(end>offset && Character.isHighSurrogate(text.charAt(end-1)))end--;
+            if(end<=offset)break;
+            boolean last=line==(h>70?2:1);
+            String part=last?fit(text.substring(offset),room):text.substring(offset,end);
+            c.drawText(part,48,26+line*25,paint);
+            offset=end;
+        }
+    }
+    private long drawBattery(Canvas canvas,JSONObject item,String key,int level,boolean charging) {
+        float f=item.optInt("size",24)/24f;
+        int width=GlassWidgets.baseWidth(item);
+        int color=tint(key);
+        long next=Long.MAX_VALUE;
+        canvas.translate(item.optInt("x"),item.optInt("y"));
+        canvas.save();
+        canvas.translate(width/2f-38*f,18-12*f);
+        canvas.scale(f,f);
+        stroke(color,1.8f);
+        paint.setStrokeJoin(Paint.Join.ROUND);
+        canvas.drawRoundRect(20,4,34,24,3,3,paint);
+        paint.setStyle(Paint.Style.FILL);
+        canvas.drawRoundRect(24,0,30,2,1,1,paint);
+        if(level>0){
+            float fill=Math.max(1.5f,14*level/100f);
+            canvas.drawRoundRect(23,21-fill,31,21,1,1,paint);
+        }
+        if(charging){
+            canvas.save();
+            // Only the bolt moves. During the hold wake once for the next lift.
+            if(draft==null && android.animation.ValueAnimator.areAnimatorsEnabled()){
+                long phase=frameAt%CHARGE_PERIOD_MS;
+                if(phase<CHARGE_LIFT_MS){
+                    float lift=(float)Math.sin(Math.PI*phase/CHARGE_LIFT_MS);
+                    canvas.translate(0,-lift*lift);
+                    next=Math.min(CHARGE_LIFT_MS-phase,Math.max(frameDelay,1000/15));
+                }else next=CHARGE_PERIOD_MS-phase;
+            }
+            // Dark keyline keeps the bolt legible across the edge of the fill.
+            stroke(Color.BLACK,2.5f);
+            canvas.drawPath(bolt,paint);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(Color.WHITE);
+            canvas.drawPath(bolt,paint);
+            canvas.restore();
+        }
+        canvas.save();
+        canvas.translate(3,0);
+        Path badge=symbols.get(key);
+        stroke(Color.BLACK,5);
+        paint.setStyle(Paint.Style.FILL_AND_STROKE);
+        canvas.drawPath(badge,paint);
+        stroke(color,1.6f);
+        canvas.drawPath(badge,paint);
+        canvas.restore();
+        paint.setStyle(Paint.Style.FILL);
+        paint.setStrokeJoin(Paint.Join.MITER);
+        String value=level<0?"–":String.valueOf(level);
+        font(12,false);
+        float unit=level<0?0:paint.measureText("%");
+        paint.setTextSize(16);
+        float digits=paint.measureText(value);
+        canvas.translate(56,18);
+        canvas.scale(Math.min(1,40/(digits+unit)),1);
+        float x=-(digits+unit)/2;
+        canvas.drawText(value,x,0,paint);
+        if(level>=0){
+            paint.setTextSize(12);
+            canvas.drawText("%",x+digits,0,paint);
+        }
+        canvas.restore();
+        if(item.optInt("scale")==130){
+            String name="battery".equals(key)?"眼镜":"手机";
+            center(canvas,charging?name+" · 充电中":name,width,47,13);
+        }
+        return next;
     }
     private static final int[] TINTS={0xff59e1ec,0xffffcc74,0xff99aaff,0xff64e6ac,0xffc7a2ff,0xffff938d,0xff85c6ff,0xffc0e786,0xffffb2d5,0xff67ddc7};
     private static final String[] ICONS={"M3 9v6m4-10v14m5-16v18m5-15v12m4-9v6",
@@ -492,6 +712,5 @@ final class WidgetView extends View {
         "M3 12l6 6L21 6m-7 12 7-7",
         "M9 6a3 3 0 0 1 6 0v6a3 3 0 1 1-6 0zM5 11v1a7 7 0 0 0 14 0v-1m-7 8v3",
         "M12 3a9 9 0 1 1-.01 0M12 9a3 3 0 1 1-.01 0",
-        "M12 3a9 9 0 1 1-.01 0M12 7v5l4 2",
-        "M2 13l2-8h3m15 8-2-8h-3M2 13h7v4a3 3 0 0 1-7 0zM15 13h7v4a3 3 0 0 1-7 0zM9 14q3-3 6 0"};
+        "M12 3a9 9 0 1 1-.01 0M12 7v5l4 2"};
 }

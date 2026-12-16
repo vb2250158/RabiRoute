@@ -39,12 +39,26 @@ internal class RabiBottomNavigation(
         gravity = Gravity.CENTER_VERTICAL
     }
     private var selected = ""
+    private val unreadBadge = TextView(context).apply {
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        includeFontPadding = false
+        textSize = 10f
+        gravity = Gravity.CENTER
+        minimumWidth = dp(18)
+        minimumHeight = dp(18)
+        setPadding(dp(4), 0, dp(4), 0)
+        setTextColor(RabiMobileUi.surface)
+        background = RabiMobileUi.panel(context, RabiMobileUi.error, RabiMobileUi.surface, 12)
+        visibility = GONE
+    }
+    private var unreadCount = 0
 
     init {
         setBackgroundColor(RabiMobileUi.surface)
         setPadding(0, dp(4), 0, dp(4))
-        addView(indicator, LayoutParams(dp(98), dp(48), Gravity.TOP or Gravity.LEFT).apply { topMargin = dp(5) })
+        addView(indicator, LayoutParams(dp(48), dp(28), Gravity.TOP or Gravity.LEFT).apply { topMargin = dp(6) })
         addView(destinations, LayoutParams(-1, -2))
+        addView(unreadBadge, LayoutParams(-2, -2, Gravity.TOP or Gravity.LEFT).apply { topMargin = dp(1) })
         addView(View(context).apply {
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
             setBackgroundColor(RabiMobileUi.border)
@@ -78,7 +92,12 @@ internal class RabiBottomNavigation(
                             info.className = Button::class.java.name
                         }
                     }
-                    addView(symbol, LinearLayout.LayoutParams(dp(21), dp(21)))
+                    if (id == "assistant") {
+                        symbol.background = RabiMobileUi.panel(context, RabiMobileUi.secondary, Color.TRANSPARENT, 24)
+                        symbol.setPadding(dp(10), dp(10), dp(10), dp(10))
+                        addView(symbol, LinearLayout.LayoutParams(dp(44), dp(44)))
+                        setPadding(0, 0, 0, 0)
+                    } else addView(symbol, LinearLayout.LayoutParams(dp(21), dp(21)))
                     addView(name, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(3) })
                     val touchTarget = this
                     stateListAnimator = StateListAnimator().apply {
@@ -98,15 +117,28 @@ internal class RabiBottomNavigation(
         }
     }
 
+    fun unread(count: Int) {
+        if (count == unreadCount) return
+        unreadCount = count
+        unreadBadge.text = if (count > 99) "99+" else count.toString()
+        unreadBadge.visibility = if (count > 0) VISIBLE else GONE
+        tabs["messages"]?.let { describe("messages", it) }
+    }
+
+    private fun describe(key: String, tab: Tab) {
+        val unread = if (key == "messages" && unreadCount > 0) "，$unreadCount 条未读消息" else ""
+        tab.button.contentDescription = "${tab.label.text}$unread${if (key == selected) "，已选择" else ""}"
+    }
+
     fun select(id: String, animate: Boolean = false) {
         val changed = id != selected
         selected = id
         for ((key, tab) in tabs) {
             val active = key == id
-            val color = if (active) RabiMobileUi.secondary else RabiMobileUi.muted
+            val color = if (active || key == "assistant") RabiMobileUi.secondary else RabiMobileUi.muted
             tab.button.isSelected = active
-            tab.button.contentDescription = "${tab.label.text}${if (active) "，已选择" else ""}"
-            tab.icon.setColorFilter(color)
+            describe(key, tab)
+            tab.icon.setColorFilter(if (key == "assistant") RabiMobileUi.onAccent else color)
             tab.label.setTextColor(color)
             tab.label.typeface = if (active) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
         }
@@ -117,6 +149,10 @@ internal class RabiBottomNavigation(
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         super.onLayout(changed, left, top, right, bottom)
         if (changed) positionIndicator(animate = false)
+        if (unreadBadge.visibility == VISIBLE) tabs["messages"]?.button?.let {
+            val center = destinations.left + it.left + it.width / 2
+            unreadBadge.translationX = (center + dp(6) - unreadBadge.left).toFloat()
+        }
     }
 
     private fun positionIndicator(animate: Boolean) {

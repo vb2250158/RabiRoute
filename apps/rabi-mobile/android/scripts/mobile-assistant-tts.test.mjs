@@ -2,12 +2,15 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import vm from 'node:vm';
+import { snapshotRecentSpeech } from '../../../../packages/assistant-runtime/src/speech-observation.js';
 
 const assets = new URL('../app/src/main/assets/mobile-assistant/', import.meta.url);
 const entry = await readFile(new URL('entry.js', assets), 'utf8');
 const markup = await readFile(new URL('index.html', assets), 'utf8');
+const { wakeContext } = await import('data:text/javascript;base64,' +
+  (await readFile(new URL('wake-context.js', assets))).toString('base64'));
 // Execute the actual WebView entry point with the Android bridge and browser audio replaced.
-const app = new vm.Script(entry.replace(/^import\s.*;\r?\n/gm, '') + '\nglobalThis.testVoice = { tts, appendSpeechText, refreshBackground };');
+const app = new vm.Script(entry.replace(/^import\s.*;\r?\n/gm, '') + '\nglobalThis.testVoice = { tts, appendSpeechText, refreshBackground, sendSpeech };');
 
 async function open(state, selectedModels = {}, initiallyEnabled = true, bridge = {}) {
   const requests = [];
@@ -27,12 +30,12 @@ async function open(state, selectedModels = {}, initiallyEnabled = true, bridge 
   const window = { addEventListener() {} };
   let capture;
   const context = {
-    window,
+    window, wakeContext, snapshotRecentSpeech,
     clearTimeout() {},
     setTimeout(callback, delay) { if (bridge.timer) bridge.timer(callback, delay); return 1; },
     setInterval: () => 1,
     clearInterval() {},
-    document: { querySelectorAll: () => Object.values(nodes), createElementNS: () => ({setAttribute() {}, append() {}}), createElement: () => ({
+    document: { documentElement: {dataset:{theme:'light'}}, querySelectorAll: () => Object.values(nodes), createElementNS: () => ({setAttribute() {}, append() {}}), createElement: () => ({
       dataset: {},
       setAttribute(key, value) { this[key] = value; }, append(child) { this.detail = child; },
       addEventListener(event, handler) { this[event] = handler; },
@@ -40,7 +43,7 @@ async function open(state, selectedModels = {}, initiallyEnabled = true, bridge 
     newRequestId: () => `test-${++uuid}`,
     Blob,
     URL: { createObjectURL: () => 'blob:fixture', revokeObjectURL: () => playerEvents.push('release') },
-    atob,
+    atob, btoa,
     Audio: class {
       constructor() { player = this; this.duration = 2; this.currentTime = 0; }
       async play() { playerEvents.push('play'); }
@@ -66,8 +69,11 @@ async function open(state, selectedModels = {}, initiallyEnabled = true, bridge 
     matchWakeWord() {},
     RabiMobile: {
       openAsrSettings: bridge.openAsrSettings,
+      openPhoneModels: bridge.openPhoneModels,
+      wakeSupported: bridge.wakeSupported,
       selectModel: bridge.selectModel,
       voiceEnabled: () => initiallyEnabled,
+      voiceSettings: bridge.voiceSettings,
       microphoneAvailable: () => true,
       setVoiceEnabled() {},
       selectedModel: kind => selectedModels[kind] ? JSON.stringify(selectedModels[kind]) : '',
@@ -82,14 +88,17 @@ async function open(state, selectedModels = {}, initiallyEnabled = true, bridge 
           }
         }
         requests.push({ operation, body: JSON.parse(body) });
-        if (['model-machines', 'model-machines-cached', 'models'].includes(operation)) {
+        if (['model-machines', 'model-machines-cached', 'models', 'phone-models'].includes(operation)) {
           const response = bridge[operation]?.(JSON.parse(body)) ?? [];
           Promise.resolve(response).then(
             result => window.mobileReply(id, true, JSON.stringify(result)),
             error => window.mobileReply(id, false, error.message));
           return;
         }
-        const payload = operation === 'state' ? JSON.stringify(state)
+        const payload = operation === 'model-asr' ? JSON.stringify({text:'模拟转写'})
+          : operation === 'wake-transcripts' ? JSON.stringify(bridge.receipts ?? [])
+          : operation === 'submit' ? JSON.stringify({ ...JSON.parse(body), accepted:true })
+          : operation === 'state' ? JSON.stringify(state)
           : operation === 'messages' ? JSON.stringify({ sessionId: state.sessionId, messages: [] })
             : 'AA==';
         queueMicrotask(() => window.mobileReply(id, true, payload));
@@ -98,12 +107,12 @@ async function open(state, selectedModels = {}, initiallyEnabled = true, bridge 
   };
   app.runInNewContext(context);
   await new Promise(resolve => setImmediate(resolve));
-  return { nodes, requests, ...context.testVoice, playerEvents, capturePolicies,
+  return { nodes, requests, capture, ...context.testVoice, playerEvents, capturePolicies,
     click: id => handlers.get(id+':click')(),
     trigger: (id, event) => handlers.get(id+':'+event)(),
     setEnabled(value) { nodes.enabled.checked = value; handlers.get('enabled:change')(); },
     callActive: active => window.mobileTranscriptionChanged(true, '', '', !active),
-    wake: () => capture.onWake('测试角色', []), get player() { return player; } };
+    wake: (recent = [], before = Date.now()) => capture.onWake('测试角色', recent, before), get player() { return player; } };
 }
 
 test('transcription status opens setup without expanding history and clears on recovery', async () => {
@@ -124,7 +133,9 @@ test('transcription status opens setup without expanding history and clears on r
   assert.equal(nodes.backgroundAction.hidden, true);
   assert.equal(nodes.backgroundIssue.hidden, true);
   setEnabled(false);
-  assert.equal(nodes.backgroundPanel.hidden, true);
+  assert.equal(nodes.backgroundPanel.hidden, false, 'saved history and context settings stay accessible when capture is off');
+  assert.equal(nodes.backgroundDock.hidden, false);
+  assert.equal(nodes.backgroundDock.dataset.phase, 'off');
 });
 
 test('model errors and a pinned offline PC lead directly to recognition, even after selecting TTS', async () => {
@@ -209,6 +220,107 @@ const base = {
   },
 };
 const custom = { ...base, capabilities: { ...base.capabilities, mobileCustomTts: true } };
+
+test('phone choices stay usable without the PC directory and search by API name', async () => {
+  let edited = 0;
+  const saved = {};
+  const options = [
+    {id:'one',name:'hear',service:'甲服务',capability:'asr',available:true},
+    {id:'two',name:'hear',service:'乙服务',capability:'asr',available:true},
+    {id:'unsupported',name:'read',service:'丙服务',capability:'tts',available:false},
+  ];
+  const {nodes,trigger,click} = await open(custom, saved, true, {
+    openPhoneModels:() => edited++, selectModel(kind,machine,model){ saved[kind] = {machine,model}; return true; },
+    'model-machines': () => Promise.reject(new Error('MOBILE_COMPUTER_UNAVAILABLE')),
+    'phone-models': () => options,
+  });
+  nodes.liveModels.open = nodes.modelSettings.open = true;
+  trigger('modelSettings','toggle');
+  await new Promise(resolve => setImmediate(resolve));
+  const phone = nodes.modelMachines.children.find(row => row.textContent === '本机');
+  assert.equal(phone.disabled, false);
+  await phone.click();
+  assert.equal(nodes.modelChoices.children.length,2);
+  assert.match(nodes.modelStatus.textContent,/常驻转写/);
+  nodes.modelFilter.value = '乙服务';
+  trigger('modelFilter','input');
+  assert.equal(nodes.modelChoices.children.length,1);
+  nodes.modelChoices.children[0].click();
+  click('applyModel');
+  assert.deepEqual(saved.asr,{machine:'@phone', model:'two'});
+  click('ttsTab');
+  await new Promise(resolve => setImmediate(resolve));
+  await nodes.modelMachines.children.find(row => row.textContent === '本机').click();
+  assert.equal(nodes.modelChoices.children[0].disabled,true);
+  assert.equal(nodes.applyModel.disabled,true);
+  options.length = 0;
+  await nodes.modelMachines.children.find(row => row.textContent === '本机').click();
+  assert.match(nodes.modelStatus.textContent,/手机还没有语音合成/);
+  click('phoneModels');
+  assert.equal(edited,1);
+  assert.equal(saved.tts,undefined);
+});
+
+test('phone recognition and synthesis are independent of the host speech engines', async () => {
+  const selected = { asr:{machine:'@phone',model:'recognizer'}, tts:{machine:'@phone',model:'reader'} };
+  const state = {...base,hostSettings:{...base.hostSettings, asrIssue:'offline',ttsIssue:'offline',
+    mobileAudio:{wakeAliases:['测试'],passiveModel:'pc-engine',kws:{model:'k',tokensSha256:'test',keywords:'test'}}}};
+  const fixture = await open(state, selected, true, {wakeSupported:()=>true});
+  assert.equal(fixture.nodes.start.disabled,false);
+  assert.equal(fixture.capture.getPolicy().model,undefined);
+  assert.equal(fixture.capture.getPolicy().kws.model,'k');
+  await fixture.capture.transcribe(new Uint8Array([1,2,3]),null,{kind:'utterance'});
+  assert.equal(fixture.requests.at(-1).operation,'model-asr');
+  assert.equal(fixture.requests.at(-1).body.machine,'@phone');
+  assert.equal(fixture.requests.at(-1).body.selectedModel,'recognizer');
+  await fixture.tts.synthesize('播报测试');
+  assert.equal(fixture.requests.at(-1).operation,'model-tts');
+  assert.equal(fixture.requests.at(-1).body.selectedModel,'reader');
+  const noWake = await open(state,selected);
+  assert.equal(noWake.capture.getPolicy().model,'recognizer');
+  await noWake.capture.transcribe(new Uint8Array([5]),null,{kind:'wake'});
+  assert.equal(noWake.requests.at(-1).body.machine,'@phone');
+});
+
+test('during recording recovery the lobby waits for the microphone before showing the wake phrase', async () => {
+  const state = { ...custom, hostSettings:{...custom.hostSettings, mobileAudio:{
+    ...custom.hostSettings.mobileAudio, wakeAliases:['测试角色'], passiveModel:'fixture',
+  }}};
+  const bridge = {phase:'paused'};
+  const fixture = await open(state, {}, true, bridge);
+  assert.equal(fixture.nodes.wakeTitle.textContent, '等待手机收音');
+  assert.equal(fixture.nodes.start.disabled, true);
+  bridge.phase = 'ready';
+  fixture.refreshBackground();
+  assert.equal(fixture.nodes.start.disabled, false);
+  assert.match(fixture.nodes.wakeTitle.textContent, /测试角色/);
+});
+
+test('only the first spoken turn after keyword wake can carry the pre-wake recording receipts', async () => {
+  const state = { ...custom, capabilities:{...custom.capabilities,sharedVoiceSettings:true},
+    hostSettings:{...custom.hostSettings, mobileAudio:{
+      ...custom.hostSettings.mobileAudio, wakeAliases:['测试角色'], passiveModel:'fixture',
+    }}};
+  const before=Date.now();
+  for (const limit of [0, 2, 10]) {
+    const receipts = Array.from({length:14}, (_,n)=>({capturedAt:before-1000*(n+1),text:'条目'+n}));
+    const fixture = await open(state, {}, true, {receipts,voiceSettings:()=>JSON.stringify({limit,shared:true,global:true})});
+    fixture.wake([{text:'条目0。',capturedAt:before-950}],before);
+    await fixture.sendSpeech('接着说');
+    await fixture.sendSpeech('再说一句');
+    const submitted = fixture.requests.filter(r=>r.operation==='submit').map(r=>r.body);
+    assert.equal(submitted.length,2);
+    assert.equal(submitted[0].recentSpeech?.length ?? 0,limit);
+    if (limit) assert.equal(submitted[0].recentSpeech.at(-1).text,'条目0。');
+    assert.equal(submitted[1].recentSpeech,undefined);
+    assert.deepEqual(fixture.requests.filter(r=>r.operation==='wake-transcripts').map(r=>r.body), limit?[{before}]:[]);
+  }
+  const manual = await open(state, {}, true, {voiceSettings:()=>JSON.stringify({limit:6,shared:true,global:true})});
+  manual.click('start');
+  await manual.sendSpeech('主动开始');
+  assert.equal(manual.requests.some(r=>r.operation==='wake-transcripts'),false);
+  assert.equal(manual.requests.find(r=>r.operation==='submit').body.recentSpeech,undefined);
+});
 
 test('the main switch arms wake, manual and spoken starts return to standby, and a call releases and restores wake', async () => {
   const state = { ...custom, hostSettings: { ...custom.hostSettings, mobileAudio: {

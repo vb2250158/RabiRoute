@@ -101,7 +101,26 @@ public final class RabiAudioRecordRepository {
     }
 
     /** Recent completed background turns for the assistant's compact view. */
-    public static synchronized JSONArray recentBackgroundTranscripts(Context context, int limit) {
+    public static JSONArray recentBackgroundTranscripts(Context context, int limit) {
+        return recentBackgroundTranscripts(context, limit, 0, 0);
+    }
+    public static JSONArray wakeTranscripts(Context context, long before) {
+        AllDayRecordingSettings audio = AllDayRecordingSettings.load(context);
+        if (before <= 0 || !audio.running || !audio.isAssistantAudioTranscription()) return new JSONArray();
+        return recentBackgroundTranscripts(context, 32, before, audio.windowStartedAt);
+    }
+    /** User-authorized Agent lookup. Page independently of the short keyword-wake window. */
+    public static JSONArray assistantHistory(Context context, int limit, long before) {
+        if (limit < 1 || limit > 40 || before <= 0) throw new IllegalArgumentException();
+        return scopedTranscripts(context, limit, 0, 0, before);
+    }
+    private static JSONArray recentBackgroundTranscripts(Context context, int limit, long before, long windowStart) {
+        return scopedTranscripts(context, limit, before, windowStart, 0);
+    }
+    private static synchronized JSONArray scopedTranscripts(Context context, int limit, long before, long windowStart, long historyBefore) {
+        com.rabi.link.RabiLinkRelayConfig account = com.rabi.link.RabiLinkRelaySettings.INSTANCE.load(context);
+        if (!account.getConfigured()) return new JSONArray();
+        String scope = com.rabi.link.transport.AsrDirectory.accountIdentity(account.getBaseUrl(), account.getToken());
         revision(context);
         File dir = segments(context);
         JSONArray result = new JSONArray();
@@ -110,7 +129,9 @@ public final class RabiAudioRecordRepository {
         } catch (IOException | java.nio.file.DirectoryIteratorException unavailable) { return result; }
         Set<String> seen = new HashSet<>();
         Set<String> displayed = new HashSet<>();
-        for (int index = recentIndex.size() - 1; index >= 0 && result.length() < limit; index--) {
+        // A keyword must never wait for a scan of a day of old shards when the current window is empty.
+        int lowerBound = before > 0 ? Math.max(0, recentIndex.size() - 512) : 0;
+        for (int index = recentIndex.size() - 1; index >= lowerBound && result.length() < limit; index--) {
             if (Thread.currentThread().isInterrupted()) break;
             File file = recentIndex.file(dir,index);
             JSONObject segment;
@@ -120,16 +141,25 @@ public final class RabiAudioRecordRepository {
                 if (segment.optString("sha256").isEmpty() || segment.optString("captureId").isEmpty()) continue;
             } catch (IOException | org.json.JSONException invalid) { continue; }
             String captureId = segment.optString("captureId");
+            long end = segment.optLong("endedAt");
+            // Native audio is appended in sequence order. Older imported clips may be interleaved.
+            if (before > 0 && AssistantSpeech.isCapture(captureId) && end > 0 &&
+                    end < Math.max(windowStart, before - 90_000L)) break;
             String id = segment.optString("eventId");
             if (!"transcribe".equals(segment.optString("processingPolicy")) || captureId.startsWith("call_")
                     || id.isEmpty() || displayed.contains(id) || !seen.add(id)) continue;
             if (seen.size()>1024) { seen.clear(); seen.add(id); }
+            if (historyBefore > 0 && (!AssistantSpeech.isCapture(captureId) || end <= 0 || end >= historyBefore)) continue;
+            if (before > 0 && !AssistantSpeech.eligible(captureId, end, windowStart, before)) continue;
             JSONObject receipt = transcript(context, id, captureId);
-            if (receipt == null || receipt.optString("text").trim().isEmpty()) continue;
+            if (receipt == null || !AssistantSpeech.matchesAccount(scope, receipt.optString("timelineScope"))
+                    || receipt.optString("text").trim().isEmpty()) continue;
             try {
                 displayed.add(id);
-                result.put(new JSONObject().put("text", receipt.getString("text"))
-                        .put("time", receipt.optLong("processedAt", segment.optLong("endedAt"))));
+                JSONObject item = new JSONObject().put("text", receipt.getString("text"));
+                if (before > 0) item.put("capturedAt", end);
+                else item.put("time", end > 0 ? end : receipt.optLong("processedAt"));
+                result.put(item);
             } catch (org.json.JSONException ignored) { /* Ignore an invalid receipt and keep the other turns. */ }
         }
         return result;

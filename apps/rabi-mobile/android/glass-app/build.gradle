@@ -14,8 +14,8 @@ android {
         applicationId "com.rabi.link.glass"
         minSdk 31
         targetSdk 34
-        versionCode 19
-        versionName "0.3.8"
+        versionCode 21
+        versionName "0.3.10"
         ndk {
             abiFilters "armeabi-v7a"
         }
@@ -26,6 +26,7 @@ android {
     sourceSets {
         main {
             java.srcDir("$rootDir/shared/src/main/java")
+            assets.srcDir("$buildDir/generated/widgetIcons")
             if (mobileSlim) {
                 java.exclude("**/GlassAsrProbeActivity.java", "**/GlassRokidAiSdkBridge.java")
             } else if (rokidAiSdkAssetsDir.exists()) {
@@ -61,3 +62,40 @@ dependencies {
         implementation "io.reactivex.rxjava2:rxjava:2.1.12"
     }
 }
+
+// Same source and luminance mask as the desktop overlay. Convert once at build
+// time so neither device decodes a full-size brand image during a session.
+tasks.register("widgetIcons") {
+    def providers = ["codex", "dsh"].collect { key ->
+        rootProject.file("../../../src/plugins/io.rabiroute.agent.${key}/web/assets/${key}.png")
+    }
+    def out = file("$buildDir/generated/widgetIcons/providers")
+    inputs.files(providers)
+    outputs.dir(out)
+    doLast {
+        out.mkdirs()
+        providers.each { src ->
+            def image = javax.imageio.ImageIO.read(src)
+            def pixels = image.getRGB(0, 0, image.width, image.height, null, 0, image.width)
+            for (int n = 0; n < pixels.length; n++) {
+                int p = pixels[n], r = (p >> 16) & 255, g = (p >> 8) & 255, b = p & 255
+                int sum = Math.max(r, Math.max(g, b)) + Math.min(r, Math.min(g, b))
+                int alpha = ((p >>> 24) * Math.max(0, Math.min(360, 484 - sum))).intdiv(360)
+                pixels[n] = (alpha << 24) | 0xFFFFFF
+            }
+            def mask = new java.awt.image.BufferedImage(image.width, image.height, java.awt.image.BufferedImage.TYPE_INT_ARGB)
+            mask.setRGB(0, 0, image.width, image.height, pixels, 0, image.width)
+            def bitmap = new java.awt.image.BufferedImage(96, 96, java.awt.image.BufferedImage.TYPE_INT_ARGB)
+            def brush = bitmap.createGraphics()
+            try {
+                int pad = src.name == "dsh.png" ? 12 : 8
+                int size = 96 + pad * 2
+                brush.drawImage(mask.getScaledInstance(size, size, java.awt.Image.SCALE_AREA_AVERAGING), -pad, -pad, null)
+            } finally {
+                brush.dispose()
+            }
+            javax.imageio.ImageIO.write(bitmap, "png", new File(out, src.name))
+        }
+    }
+}
+tasks.named("preBuild").configure { dependsOn("widgetIcons") }

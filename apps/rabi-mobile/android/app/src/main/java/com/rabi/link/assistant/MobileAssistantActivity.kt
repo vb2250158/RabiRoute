@@ -13,9 +13,16 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.rabi.link.RabiLinkRelaySettings
+import com.rabi.link.RabiMobileTheme
+import com.rabi.link.RabiMobileUi
 import com.rabi.link.RabiComputerDirectoryCache
 import com.rabi.link.RabiConversationService
+import com.rabi.link.agent.PhoneAgentController
+import com.rabi.link.models.PhoneModelStore
+import com.rabi.link.models.PhoneModelsActivity
+import com.rabi.link.models.PhoneSpeech
 import com.rabi.link.recording.AllDayRecordingSettings
+import com.rabi.link.recording.AssistantSpeech
 import com.rabi.link.recording.AsrSettingsDialog
 import com.rabi.link.recording.RabiRecordingHubActivity
 import com.rabi.link.transport.RabiManagerHttpTransport
@@ -40,6 +47,23 @@ class MobileAssistantActivity : Activity() {
         ResidentAssistant.selectedComputer(this)
     }
     private val transports by lazy { List(3) { RabiManagerHttpTransport(this) } }
+    private val phoneModels by lazy { PhoneModelStore(applicationContext) }
+    private val phoneSpeech get() = phoneModels.speech
+    private val agentExecutor = Executors.newSingleThreadExecutor()
+    @Volatile private var desktopState: JSONObject? = null
+    private val agent by lazy {
+        PhoneAgentController(this, computerId, phoneModels, ::sameSelectionScope, { inForeground && !closed },
+            { desktopState ?: ResidentAssistant.current(account, computerId)?.state?.let(::JSONObject) },
+            { role ->
+                val response = transports[0].request(account.baseUrl, account.token, targetComputer(), "GET",
+                    "/api/roles/$role/persona-document?file=persona.md", emptyMap(), ByteArray(0))
+                check(response.statusCode == 200 && response.headers.entries.any {
+                    it.key.equals("content-type", true) && it.value.startsWith("text/markdown", true)
+                } && currentComputer())
+                String(response.body, Charsets.UTF_8)
+            })
+    }
+    @Volatile private var offeredPhoneModels = emptySet<String>()
     private val recognitionExecutor = Executors.newSingleThreadExecutor()
     private val backgroundTranscription by lazy { MobileBackgroundTranscription(applicationContext) }
     private val recognitionLock = Any()
@@ -47,10 +71,44 @@ class MobileAssistantActivity : Activity() {
     @Volatile private var localWake: MobileWakeSession? = null
     @Volatile private var inForeground = false
     @Volatile private var closed = false
+    private val direct = MobileDuplex(
+        allowed = { inForeground && !closed && sameSelectionScope() && transcriptionEnabled() &&
+            !runtime.getBoolean("callActive", false) },
+        context = { agent.directContext(it) },
+        newCall = { current, emit -> phoneModels.duplex.newCall(current, emit) },
+        emit = { id, event, current ->
+            val payload = JSONObject.quote(event.toString())
+            runOnUiThread {
+                if (current() && inForeground && !closed && ::browser.isInitialized && sameSelectionScope()) {
+                    browser.evaluateJavascript("window.mobileDuplexEvent?.(" + JSONObject.quote(id) + ", JSON.parse(" + payload + "))", null)
+                }
+            }
+        }
+    )
     private val localSwitch by lazy { getSharedPreferences("mobile_assistant", MODE_PRIVATE) }
     private val runtime by lazy { getSharedPreferences("rabi_conversation_runtime", MODE_PRIVATE) }
+    private val global by lazy { getSharedPreferences(MobileVoiceSettings.FILE, MODE_PRIVATE) }
+    private val voiceChanged = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+        if (!closed && inForeground && ::browser.isInitialized) {
+            val values = MobileVoiceSettings.snapshot(this)
+            if (!values.optBoolean("global")) direct.close()
+            browser.evaluateJavascript("window.mobileVoiceSettingsChanged?.(" +
+                values.toString() + ")", null)
+        }
+    }
     private val recording by lazy { getSharedPreferences(AllDayRecordingSettings.PREFS, MODE_PRIVATE) }
     @Volatile private var pcmId: String? = null
+    private val finalSpeech = AssistantSpeech.Listener { model, start, end, result ->
+        val id = pcmId ?: return@Listener
+        runOnUiThread {
+            val selected = voiceModel("asr")
+            if (closed || !inForeground || !transcriptionEnabled() || pcmId != id || !sameSelectionScope() ||
+                selected?.optString("machine") != PhoneSpeech.MACHINE || selected.optString("model") != model ||
+                result.optString("text").length !in 1..16_000) return@runOnUiThread
+            browser.evaluateJavascript("window.mobileFinalSpeech?.(" + JSONObject.quote(id) + "," + start + "," + end +
+                "," + JSONObject.quote(result.toString()) + ")", null)
+        }
+    }
     private val pcmSlots = Semaphore(16)
     private val pcm: Consumer<ByteArray> = Consumer { frame ->
         val id = pcmId ?: return@Consumer
@@ -77,6 +135,7 @@ class MobileAssistantActivity : Activity() {
     private fun notifyTranscription(error: String = "") {
         runOnUiThread {
             if (closed || !inForeground || !::browser.isInitialized) return@runOnUiThread
+            if (!transcriptionEnabled() || runtime.getBoolean("callActive", false)) direct.close()
             browser.evaluateJavascript("window.mobileTranscriptionChanged?.(" + transcriptionEnabled() +
                 "," + JSONObject.quote(runtime.getString("allDayStatus", "").orEmpty()) + "," + JSONObject.quote(error) +
                 "," + !runtime.getBoolean("callActive", false) + ")", null)
@@ -89,8 +148,11 @@ class MobileAssistantActivity : Activity() {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), MIC_PERMISSION)
             return
         }
-        if (!enabled) stopPcm()
-        val error = runCatching { RabiConversationService.setAssistantTranscription(this, enabled) }
+        if (!enabled) { direct.close(); stopPcm() }
+        val error = runCatching {
+            RabiConversationService.setAssistantTranscription(this, enabled)
+            MobileVoiceSettings.change(this, enabled = enabled)
+        }
             .exceptionOrNull()?.message.orEmpty()
         notifyTranscription(error)
     }
@@ -98,6 +160,7 @@ class MobileAssistantActivity : Activity() {
     private fun stopPcm(id: String? = null) {
         if (id != null && id != pcmId) return
         pcmId = null
+        AssistantSpeech.release(finalSpeech)
         RabiConversationService.releaseAssistantPcm(pcm)
     }
 
@@ -107,7 +170,9 @@ class MobileAssistantActivity : Activity() {
         // Freeze the selected computer for the life of this screen.
         directory
         computerId
+        val theme = if (RabiMobileTheme.isDark()) "dark" else "light"
         browser = WebView(this).apply {
+            setBackgroundColor(RabiMobileUi.surface)
             settings.javaScriptEnabled = true
             settings.allowFileAccess = false
             settings.allowContentAccess = false
@@ -129,7 +194,11 @@ class MobileAssistantActivity : Activity() {
                         else -> "text/html"
                     }
                     return runCatching {
-                        WebResourceResponse(mime, "UTF-8", assets.open("mobile-assistant/" + asset))
+                        val stream = assets.open("mobile-assistant/" + asset)
+                        val data = if (asset == "index.html") stream.bufferedReader().use {
+                            it.readText().replaceFirst("<html ", "<html data-theme=\"$theme\" ").byteInputStream()
+                        } else stream
+                        WebResourceResponse(mime, "UTF-8", data)
                     }.getOrElse { missing() }
                 }
             }
@@ -145,15 +214,31 @@ class MobileAssistantActivity : Activity() {
         inForeground = true
         runtime.registerOnSharedPreferenceChangeListener(transcriptionChanged)
         recording.registerOnSharedPreferenceChangeListener(transcriptionChanged)
-        if (transcriptionEnabled()) RabiConversationService.resumeRecordingFromForeground(this)
+        global.registerOnSharedPreferenceChangeListener(voiceChanged)
+        voiceChanged.onSharedPreferenceChanged(global, null)
+        if (transcriptionEnabled()) {
+            RabiConversationService.resumeRecordingFromForeground(this)
+            // Warm the disk index before the first wake, off the UI and microphone threads.
+            backgroundTranscription.readRecent { }
+        }
         notifyTranscription()
         browser.evaluateJavascript("window.mobileVisible?.()", null)
     }
 
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        if (!::browser.isInitialized) { super.onBackPressed(); return }
+        browser.evaluateJavascript("window.mobileBack?.()") { handled ->
+            if (handled != "true" && !closed && !isFinishing) finish()
+        }
+    }
+
     override fun onStop() {
         inForeground = false
+        direct.close()
         runtime.unregisterOnSharedPreferenceChangeListener(transcriptionChanged)
         recording.unregisterOnSharedPreferenceChangeListener(transcriptionChanged)
+        global.unregisterOnSharedPreferenceChangeListener(voiceChanged)
         stopPcm()
         stopLocalWake()
         stopRecognition()
@@ -163,12 +248,14 @@ class MobileAssistantActivity : Activity() {
 
     override fun onDestroy() {
         closed = true
+        direct.close()
         backgroundTranscription.close()
         stopPcm()
         transports.forEach { it.close() }
         stopLocalWake()
         stopRecognition()
         recognitionExecutor.shutdownNow()
+        agentExecutor.shutdownNow()
         executor.shutdownNow()
         if (::browser.isInitialized) {
             browser.removeJavascriptInterface("RabiMobile")
@@ -270,7 +357,31 @@ class MobileAssistantActivity : Activity() {
         }
     }
 
+    private fun sameSelectionScope() = directory.current() && ResidentAssistant.selectedComputer(this) == computerId
+
     private fun request(id: String, operation: String, body: JSONObject) {
+        if (operation.startsWith("agent-")) {
+            check(sameSelectionScope()) { "MOBILE_COMPUTER_CHANGED" }
+            if (direct.active && operation in setOf("agent-submit","agent-create","agent-select","agent-duplex","agent-model"))
+                error("PHONE_AGENT_BUSY")
+            if (operation == "agent-submit" && body.optString("action") == "mobile-voice-submit")
+                check(inForeground && transcriptionEnabled()) { "ASSISTANT_VOICE_DISABLED" }
+            resolve(id, true, agent.request(operation, body).toString())
+            return
+        }
+        if (operation == "phone-models") {
+            check(sameSelectionScope()) { "MOBILE_COMPUTER_CHANGED" }
+            val models = try { phoneSpeech.models() } catch (_: Exception) { error("PHONE_MODELS_UNAVAILABLE") }
+            check(sameSelectionScope()) { "MOBILE_COMPUTER_CHANGED" }
+            offeredPhoneModels = buildSet {
+                for (i in 0 until models.length()) {
+                    val model = models.getJSONObject(i)
+                    if (model.getBoolean("available")) add(model.getString("capability") + ":" + model.getString("id"))
+                }
+            }
+            resolve(id, true, models.toString())
+            return
+        }
         if (operation == "model-machines-cached" || operation == "model-machines") {
             val workers = if (operation == "model-machines-cached") directory.preview()
                 else RabiComputerDirectoryCache.display(directory.refresh().workers)
@@ -280,10 +391,21 @@ class MobileAssistantActivity : Activity() {
             }).toString())
             return
         }
+        if (operation == "wake-transcripts") {
+            require(inForeground && transcriptionEnabled() && sameSelectionScope())
+            val before = body.getLong("before")
+            require(before in (System.currentTimeMillis() - 120_000)..System.currentTimeMillis())
+            val saved = com.rabi.link.recording.RabiAudioRecordRepository.wakeTranscripts(applicationContext, before)
+            check(inForeground && transcriptionEnabled() && sameSelectionScope())
+            resolve(id, true, saved.toString())
+            return
+        }
+        val revision = MobileVoiceSettings.revision
         val resident = if (currentComputer()) ResidentAssistant.current(account, computerId) else null
         if (operation == "state" && resident != null) {
             val snapshot = resident.refresh(body.optBoolean("force"))
             check(currentComputer()) { "MOBILE_COMPUTER_CHANGED" }
+            desktopState = JSONObject(snapshot)
             resolve(id, true, snapshot)
             return
         }
@@ -292,6 +414,27 @@ class MobileAssistantActivity : Activity() {
         if (modelKind != null && (choice == null || body.remove("machine") != choice.getString("machine") ||
                 body.remove("selectedModel") != choice.getString("model"))) error("MOBILE_MODEL_CHANGED")
         val machine = if (operation == "models") body.getString("machine") else choice?.getString("machine")
+        if (machine == PhoneSpeech.MACHINE && modelKind != null) {
+            val selected = checkNotNull(choice).getString("model")
+            fun assertSelected() {
+                val active = voiceModel(modelKind)
+                check(inForeground && !closed && transcriptionEnabled() && sameSelectionScope() &&
+                    active != null && active.optString("machine") == PhoneSpeech.MACHINE && active.optString("model") == selected) {
+                    "MOBILE_MODEL_CHANGED"
+                }
+            }
+            assertSelected()
+            val result = if (modelKind == "asr") {
+                val wave = Base64.decode(body.getString("audio"), Base64.NO_WRAP)
+                require(wave.size in 44..2_100_000)
+                phoneSpeech.transcribe(selected, wave.inputStream(), wave.size.toLong()).toString()
+            } else {
+                Base64.encodeToString(phoneSpeech.synthesize(selected, body.getString("input")), Base64.NO_WRAP)
+            }
+            assertSelected()
+            resolve(id, true, result)
+            return
+        }
         val target = if (machine == null) targetComputer() else {
             require(machine.length in 1..200)
             val state = if (operation == "models") directory.refresh() else {
@@ -319,6 +462,7 @@ class MobileAssistantActivity : Activity() {
                 Request("/api/voice-assistant/command", command.toString().toByteArray(Charsets.UTF_8), "application/json")
             }
             "submit" -> {
+                check(agent.active().isEmpty() && !agent.direct()) { "ASSISTANT_CONTEXT_CHANGED" }
                 check(body.optString("action") in listOf("mobile-voice-submit", "mobile-text-submit") &&
                     body.optString("requestId").isNotBlank())
                 Request("/api/voice-assistant/command", body.toString().toByteArray(Charsets.UTF_8), "application/json")
@@ -327,6 +471,7 @@ class MobileAssistantActivity : Activity() {
                 val before = body.getString("before")
                 require(before.length in 1..256) { "MOBILE_REQUEST_INVALID" }
                 val command = JSONObject().put("action", "message-history").put("before", before)
+                    .put("sessionId", body.getString("sessionId")).put("view", "mobile")
                 Request("/api/voice-assistant/command", command.toString().toByteArray(Charsets.UTF_8), "application/json")
             }
             "clear-context" -> {
@@ -403,6 +548,13 @@ class MobileAssistantActivity : Activity() {
             val code = document?.optString("message").orEmpty()
             error(code.takeIf { it.matches(Regex("[A-Z][A-Z0-9_]{1,100}")) } ?: "MOBILE_ASSISTANT_HTTP_" + response.statusCode)
         }
+        if (operation == "state") {
+            check(currentComputer()) { "MOBILE_COMPUTER_CHANGED" }
+            desktopState = document!!.getJSONObject("data")
+            MobileVoiceSettings.received(this, account, computerId, revision, document.getJSONObject("data")) {
+                !closed && inForeground
+            }
+        }
         resolve(id, true, if (directAsr) text else document!!.get("data").toString())
     }
 
@@ -431,18 +583,33 @@ class MobileAssistantActivity : Activity() {
                 resolve(id, false, "MOBILE_REQUEST_TOO_LARGE")
                 return
             }
-            executor.execute {
+            val revision = direct.epoch
+            val isDirect = operation.startsWith("direct-")
+            val queue = if (isDirect || operation.startsWith("agent-") || operation == "phone-models") agentExecutor else executor
+            queue.execute {
                 try {
-                    request(id, operation, JSONObject(payload))
+                    if (isDirect) {
+                        val result = direct.command(operation, JSONObject(payload), revision) {
+                            stopPcm()
+                            stopLocalWake()
+                            stopRecognition()
+                        }
+                        resolve(id, true, result.toString())
+                    } else request(id, operation, JSONObject(payload))
                 } catch (error: Exception) {
                     val code = error.message.orEmpty().takeIf { it.matches(Regex("[A-Z][A-Z0-9_]{1,100}")) }
-                    resolve(id, false, code ?: if (operation == "state") ResidentAssistant.connectionFailure(error)
-                        else "MOBILE_COMPUTER_REQUEST_FAILED")
+                    resolve(id, false, code ?: when {
+                        isDirect -> "PHONE_DUPLEX_UNAVAILABLE"
+                        operation.startsWith("agent-") -> "PHONE_AGENT_UNAVAILABLE"
+                        operation == "state" -> ResidentAssistant.connectionFailure(error)
+                        else -> "MOBILE_COMPUTER_REQUEST_FAILED"
+                    })
                 }
             }
         }
 
-        @JavascriptInterface fun recognitionStart(id: String, sessionId: String): Boolean = startRecognition(id, sessionId)
+        @JavascriptInterface fun recognitionStart(id: String, sessionId: String): Boolean =
+            direct.startSimulated { startRecognition(id, sessionId) }
 
         @JavascriptInterface fun recognitionPcm(id: String, sequence: Int, audio: String, providerReady: Boolean): Boolean {
             if (!inForeground || audio.length > 4300) return false
@@ -456,7 +623,7 @@ class MobileAssistantActivity : Activity() {
         @JavascriptInterface fun wakeSupported(model: String, hash: String): Boolean = MobileWakeSession.supports(model, hash)
 
         @JavascriptInterface fun wakeStart(id: String, model: String, hash: String, keywords: String, count: Int): Boolean =
-            startLocalWake(id, model, hash, keywords, count)
+            direct.startSimulated { startLocalWake(id, model, hash, keywords, count) }
 
         @JavascriptInterface fun wakePcm(id: String, after: Double, audio: String): Boolean {
             if (!inForeground || audio.length > 2732 || after !in 1.0..9_007_199_254_740_991.0 || after != after.toLong().toDouble()) return false
@@ -472,16 +639,34 @@ class MobileAssistantActivity : Activity() {
         }
 
         @JavascriptInterface fun voiceEnabled(): Boolean = transcriptionEnabled()
+        @JavascriptInterface fun voiceEntry(): String = intent.getStringExtra("voice_entry").orEmpty()
+        @JavascriptInterface fun phoneSession(): String = intent.getStringExtra("phone_session_id").orEmpty()
+            .takeIf { it.matches(Regex("phone-[0-9a-f-]{36}")) }.orEmpty()
+        @JavascriptInterface fun takePhoneDraft(): String = synchronized(intent) {
+            val text = intent.getStringExtra("phone_draft").orEmpty().take(6000)
+            intent.removeExtra("phone_draft")
+            text
+        }
+        @JavascriptInterface fun stopDirect() = direct.close()
+        @JavascriptInterface fun voiceSettings(): String = MobileVoiceSettings.snapshot(applicationContext).toString()
+        @JavascriptInterface fun setWakeContextLimit(limit: Int) {
+            runOnUiThread {
+                if (inForeground && !closed && limit in 0..32) MobileVoiceSettings.change(this@MobileAssistantActivity, limit = limit)
+            }
+        }
 
         @JavascriptInterface fun setVoiceEnabled(enabled: Boolean) {
             runOnUiThread { setTranscription(enabled) }
         }
 
-        @JavascriptInterface fun observePcm(id: String): Boolean {
-            if (!inForeground || closed || !microphoneAvailable() || !id.matches(Regex("[a-zA-Z0-9-]{1,80}"))) return false
+        @JavascriptInterface fun phoneTranscriptWake() = true
+        @JavascriptInterface fun observePcm(id: String): Boolean = direct.startSimulated {
+            if (!inForeground || closed || !microphoneAvailable() || !id.matches(Regex("[a-zA-Z0-9-]{1,80}")))
+                return@startSimulated false
             pcmId = id
+            AssistantSpeech.observe(finalSpeech)
             RabiConversationService.observeAssistantPcm(pcm)
-            return true
+            true
         }
 
         @JavascriptInterface fun releasePcm(id: String) = stopPcm(id)
@@ -499,10 +684,10 @@ class MobileAssistantActivity : Activity() {
             return com.rabi.link.modules.rokid.RabiEventAsrUploader.status(RabiLinkRelaySettings.load(applicationContext))
         }
         @JavascriptInterface fun readBackgroundTranscripts() {
-            if (!inForeground || !transcriptionEnabled()) return
+            if (!inForeground) return
             backgroundTranscription.readRecent { payload ->
                 runOnUiThread {
-                    if (!closed && inForeground && transcriptionEnabled())
+                    if (!closed && inForeground && account == RabiLinkRelaySettings.load(applicationContext))
                         browser.evaluateJavascript("window.mobileBackgroundTranscripts?.(JSON.parse(" + JSONObject.quote(payload) + "))", null)
                 }
             }
@@ -517,16 +702,50 @@ class MobileAssistantActivity : Activity() {
             }
         }
 
+        @JavascriptInterface fun openAgentSetup(page: String) = runOnUiThread {
+            if (!inForeground || closed || !sameSelectionScope()) return@runOnUiThread
+            val screen = when (page) {
+                "control" -> com.rabi.link.phonecontrol.PhoneScreenShareActivity::class.java
+                "glasses" -> com.rabi.link.modules.rokid.RokidGlassesActivity::class.java
+                else -> return@runOnUiThread
+            }
+            startActivity(Intent(this@MobileAssistantActivity, screen))
+        }
+
+        @JavascriptInterface fun addSpeechModel(kind: String) = runOnUiThread {
+            if (inForeground && !closed && directory.current() && kind in setOf("asr","tts","realtime"))
+                startActivity(Intent(this@MobileAssistantActivity, PhoneModelsActivity::class.java).putExtra("voice_category",kind))
+        }
+
+        @JavascriptInterface fun openPhoneModels() = runOnUiThread {
+            if (inForeground && !closed && directory.current())
+                startActivity(Intent(this@MobileAssistantActivity, PhoneModelsActivity::class.java))
+        }
+
         @JavascriptInterface fun selectedModel(kind: String): String =
-            if (kind in listOf("asr", "tts")) voiceModel(kind)?.toString().orEmpty() else ""
+            if (kind in listOf("asr", "tts")) voiceModel(kind)?.let {
+                JSONObject().put("machine", it.getString("machine")).put("model", it.getString("model")).toString()
+            }.orEmpty() else ""
 
         @JavascriptInterface fun selectModel(kind: String, machine: String, model: String): Boolean {
-            if (!inForeground || !currentComputer() || kind !in listOf("asr", "tts") ||
+            val phone = machine == PhoneSpeech.MACHINE
+            if (!inForeground || closed || !sameSelectionScope() || kind !in listOf("asr", "tts") ||
+                (phone && "$kind:$model" !in offeredPhoneModels) || (!phone && machine.isNotBlank() && computerId == null) ||
                 machine.length > 200 || model.length > 200 || model.contains(Regex("[\\x00-\\x1f\\x7f]")) ||
                 machine.isBlank() != model.isBlank()) return false
             val key = modelPreferenceKey(kind)
             return localSwitch.edit().apply {
-                if (machine.isBlank()) remove(key) else putString(key, JSONObject().put("machine", machine).put("model", model).toString())
+                if (machine.isBlank()) remove(key) else {
+                    val selection = JSONObject().put("machine", machine).put("model", model)
+                    if (phone && kind == "asr") {
+                        val previous = voiceModel(kind)
+                        val wasPhone = previous?.optString("machine") == PhoneSpeech.MACHINE
+                        val now = System.currentTimeMillis()
+                        selection.put("selectedAt", if (wasPhone) previous?.optLong("selectedAt", now) else now)
+                        selection.put("previousComputer", if (wasPhone) previous?.optJSONObject("previousComputer") else previous)
+                    }
+                    putString(key, selection.toString())
+                }
             }.commit()
         }
 

@@ -76,13 +76,13 @@
     @keyframes home-shimmer { from { background-position:200% 0; } to { background-position:-200% 0; } }
     .status-dot { transition:color var(--motion-duration-enter) var(--motion-ease-state), transform var(--motion-duration-enter) var(--motion-ease-enter); }
     .status-dot.is-changed { animation:home-badge-pop var(--motion-duration-page) var(--motion-ease-enter); }
-    @keyframes home-badge-pop { 0% { transform:scale(0.4); opacity:0; } 60% { transform:scale(var(--motion-scale-pop)); opacity:1; } 100% { transform:scale(1); } }
+    @keyframes home-badge-pop { from { transform:scale(var(--motion-scale-sheet)); } 60% { transform:scale(var(--motion-scale-pop)); } to { transform:none; } }
     @media (prefers-reduced-motion: no-preference) {
-      .list .row.is-new { animation: home-row-in var(--motion-duration-enter) var(--motion-ease-enter) both; }
-      .tab-panel { animation: home-panel-in var(--motion-duration-enter) var(--motion-ease-enter) both; }
+      .list .row.is-new { animation: home-row-in var(--motion-duration-enter) var(--motion-ease-enter); }
+      #page.tab-panel { animation: home-panel-in var(--motion-duration-enter) var(--motion-ease-enter); }
     }
-    @keyframes home-row-in { from { opacity: 0; transform: translateY(var(--motion-distance-enter)); } to { opacity: 1; transform: none; } }
-    @keyframes home-panel-in { from { opacity: 0; transform: translateY(var(--motion-distance-exit)); } to { opacity: 1; transform: none; } }
+    @keyframes home-row-in { from { opacity: .75; transform: translateY(var(--motion-distance-enter)); } }
+    @keyframes home-panel-in { from { opacity: .9; transform: translateY(var(--motion-distance-exit)); } }
     /* The row is a fixed-height band so the avatar, the two text lines and the meta column share one centre line. */
     .open { flex:1; min-width:0; display:flex; gap:var(--layout-row-gap); align-items:center; padding:var(--layout-space-snug) var(--layout-space-comfortable); text-align:start; min-height:var(--layout-row-height); }
     .avatar { flex:0 0 var(--layout-row-avatar); width:var(--layout-row-avatar); height:var(--layout-row-avatar); display:grid; place-items:center; border-radius:50%; background:var(--input); color:var(--accent); font-weight:600; object-fit:cover; }
@@ -124,23 +124,28 @@
     nav button:active .nav-label { transform:scale(var(--motion-scale-press)); transition-duration:var(--motion-duration-press); }
     nav button[aria-current="page"] { color:var(--accent); font-weight:700; }
     @media (prefers-reduced-motion: reduce) {
-      .nav-indicator, nav button, nav button:active .nav-label, .shortcut, .account-avatar, .agent-card, .open, .status-dot, .row.pinned, button {
+      .nav-indicator, .nav-label, nav button, nav button:active .nav-label, .shortcut, .account-avatar, .agent-card,
+      .open, .status-dot, .status-dot.is-changed, .unread.is-new, .skeleton span, .row.pinned, button {
         transition:none; animation:none !important;
       }
       .shortcut:active, .account-avatar:active, .agent-card:active, .open:active, nav button:active .nav-label { transform:none; }
     }
   </style>
+  <link rel="stylesheet" href="mobile-dashboard.css">
 </head>
 <body>
-  <header>
+  <header id="workspace-head">
     <div class="titlebar"><h1 id="title">消息</h1><div id="shortcuts"></div></div>
     <label class="search" id="search-box" for="search">
       <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M21,21 L16.65,16.65 M19,11 A8,8 0,1 1,3,11 A8,8 0,1 1,19,11"/></svg>
-      <input id="search" type="search" placeholder="搜索会话" aria-label="搜索会话" autocomplete="off">
+      <input id="search" type="search" placeholder="搜索联系人、群聊和角色" aria-label="搜索联系人、群聊和角色" autocomplete="off">
     </label>
   </header>
+  <header id="dashboard-head" hidden></header>
   <main id="page">
+    <div id="dashboard" hidden></div>
     <div id="messages">
+      <div id="message-short" aria-label="消息快捷入口"></div>
       <ul id="conversations" class="list" hidden></ul>
       <div id="message-status" hidden></div>
     </div>
@@ -156,12 +161,15 @@
   <nav id="navigation" aria-label="主导航">
     <div class="nav-track">
       <div class="nav-indicator" aria-hidden="true"></div>
-      <button type="button" data-tab="messages" data-icon="messages" aria-current="page"><span class="nav-label">消息</span></button>
-      <button type="button" data-tab="agent-services" data-icon="devices"><span class="nav-label">Agent 服务</span></button>
+      <button type="button" data-tab="home" data-icon="home" aria-current="page"><span class="nav-label">首页</span></button>
+      <button type="button" data-tab="messages" data-icon="messages"><span class="nav-label">消息</span></button>
+      <button type="button" data-tab="agent-services" data-icon="devices"><span class="nav-label">Agent</span></button>
       <button type="button" data-tab="settings" data-icon="settings"><span class="nav-label">设置</span></button>
     </div>
   </nav>
   <script src="mobile-chat-time.js"></script>
+  <script src="mobile-illustrations.js"></script>
+  <script src="mobile-dashboard.js"></script>
   <script>
     const search = document.getElementById("search");
     const shortcuts = document.getElementById("shortcuts");
@@ -176,10 +184,22 @@
     const tabs = [...navigation.querySelectorAll("[data-tab]")];
     navigation.style.setProperty("--tab-count", tabs.length);
     const icons = {
-      messages: "M21,5H3v13h4v4l5,-4h9z M7,10h10 M7,14h7",
+      home: "M3 10 12 3l9 7v10H3ZM9 20v-7h6v7", back: "m15 5-7 7 7 7", add:"M12 5v14M5 12h14M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0",
+      search: "M21 21l-5-5M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0",
+      sliders:"M3 6h4m5 0h9M3 18h9m5 0h4M12 6a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M17 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0",
+      wave:"M2 10v4m4-8v12m4-15v18m4-14v10m4-12v14m4-9v4", arrow:"M4 12h16m-7-7 7 7-7 7",
+      grid:"M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
+      bot:"M5 6h14v14H5zM9 11v2m6-2v2M12 6V2H9m-7 9v4m20-4v4", location:"M12 22C9 19 4 14 4 9a8 8 0 1 1 16 0c0 5-5 10-8 13zM15 9a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
+      palette:"M12 2a10 10 0 1 0 0 20c5 0 1-6 5-6 7 0 7-14-5-14zM6 11h1m2-4h1m4 0h1m2 4h1",
+      glasses:"M3 14l2-9h2M21 14l-2-9h-2M11 15a4 4 0 1 1-8 0 4 4 0 1 1 8 0M21 15a4 4 0 1 1-8 0 4 4 0 1 1 8 0M11 14h2",
+      messages:"M4 2h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H7l-5 4V4a2 2 0 0 1 2-2Zm16 7a2 2 0 0 1 2 2v11l-5-4h-7a2 2 0 0 1-2-2",
       settings: "M12,2l2,3 3,-1 3,3 -1,3 3,2 -3,2 1,3 -3,3 -3,-1 -2,3 -2,-3 -3,1 -3,-3 1,-3 -3,-2 3,-2 -1,-3 3,-3 3,1z M12,9a3,3 0 1 0 0,6 3,3 0 1 0 0,-6",
       devices: "M3,3 L17,3 L17,15 L3,15 Z M7,19 L13,19 M10,15 L10,19 M19,9 L23,9 L23,21 L17,21 L17,18",
-      history: "M6,3h12a2,2 0,0 1,2 2v14a2,2 0,0 1,-2 2H6a2,2 0,0 1,-2 -2V5a2,2 0,0 1,2 -2M8,8h8M8,12h8M8,16h5",
+      history:"M3 11a9 9 0 1 1 2 7M3 4v7h7M12 7v6l3 2",
+      pin:"m15 3 6 6m-1-1-8 7 1 4-8-8 4 1 7-8M3 21l6-6",
+      wait:"M21 12a9 9 0 0 1-9 9 10 10 0 0 1-5-1l-5 1 1-5a10 10 0 0 1-1-4 9.5 9.5 0 0 1 19 0ZM8 12h.1m3.9 0h.1m3.9 0h.1",
+      phone:"M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2ZM11 18h2",
+      clock:"M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 6v6h5",
       assistant: "M12,3a3,3 0,0 0,-3 3v6a3,3 0,0 0,6 0V6a3,3 0,0 0,-3 -3M5,10v2a7,7 0,0 0,14 0v-2M12,19v3M8,22h8",
       refresh: "M20,9A8,8 0 1 0 19,17 M20,4V9H15",
       chevron: "M9,6l6,6-6,6",
@@ -187,11 +207,23 @@
     let snapshot = {};
     let renderedRows = new Map();
     let renderedStatus;
-    let hasAccountShortcut = false;
     let hasSnapshot = false;
-    let renderedStatusColor;
-    let tabSwitched = false;
-    let tab = "messages";
+    let tab = "home";
+    const pageTrail = [];
+    const dashboard = createMobileDashboard({element,icon,avatarView,emit,showStatus,navigate});
+    function navigate(next) {
+      if (snapshot.nativeNavigation) return emit("navigate", {page:next});
+      if (next==="back") next=pageTrail.pop() || "home";
+      else if (tabs.some(button=>button.dataset.tab===next)) pageTrail.length=0;
+      else pageTrail.push(tab);
+      if(tab===next)return;
+      clearTimeout(scrollTimer);
+      if(tab==="messages")messageScroll=window.scrollY;
+      tab=next;
+      showTab(true);
+      if(tab==="messages")window.scrollTo(0,messageScroll);
+      if(tab==="agent-services")emit("reloadAgentServices");
+    }
     let messageScroll = 0;
     let scrollTimer;
     let suppressTap = false;
@@ -232,8 +264,16 @@
     function avatarView(title, url) {
       const image = avatarUrl(url);
       const avatar = element(image ? "img" : "span", "avatar", image ? undefined : Array.from(title ?? "")[0]);
-      if (image) { avatar.src = url; avatar.alt = ""; }
-      else avatar.setAttribute("aria-hidden", "true");
+      if (image) {
+        avatar.src = url;
+        avatar.alt = "";
+        avatar.addEventListener("error", () => avatar.replaceWith(avatarView(title)));
+      } else {
+        avatar.setAttribute("aria-hidden", "true");
+        const tones = ["teal","blue","orange","purple"];
+        const seed = Array.from(title || "").reduce((sum, c) => sum + c.codePointAt(0), 0);
+        avatar.classList.add("tone-" + tones[seed % tones.length]);
+      }
       return avatar;
     }
 
@@ -252,40 +292,29 @@
     const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
     function renderShortcuts() {
-      const items = snapshot.shortcuts ?? [];
-      const account = items.find(item => item.action === "account");
-      const status = items.find(item => item.action === "status");
-      if (account) {
-        const avatar = actionButton("", "account");
-        avatar.className = "account-avatar";
-        avatar.setAttribute("aria-label", "我的账号");
-        avatar.append(avatarView(account.label, account.avatar));
-        const copy = element("div", "account-copy");
-        const name = actionButton(account.label, "account");
-        name.className = "account-name";
-        copy.append(name);
-        if (status) {
-          const button = actionButton(status.label, "status");
-          button.className = "account-status";
-          const dot = element("span", "status-dot");
-          const color = /^#[a-fA-F0-9]{6}$/.test(status.color ?? "") ? status.color : "";
-          if (color) dot.style.color = color;
-          if (color !== renderedStatusColor && renderedStatusColor !== undefined) dot.classList.add("is-changed");
-          renderedStatusColor = color;
-          button.prepend(dot);
-          copy.append(button);
-        }
-        shortcuts.append(avatar, copy);
+      const items = document.getElementById("message-short");
+      shortcuts.replaceChildren();
+      items.replaceChildren();
+      const declared = new Set(snapshot.launchActions || []);
+      if (snapshot.nativeNavigation || !snapshot.launchActions) {
+        for (const item of snapshot.shortcuts || []) declared.add(item.action);
       }
-      for (const item of items) {
-        if (item === account || item === status) continue;
-        const button = actionButton(icons[item.action] ? "" : item.label, item.action);
-        button.className = icons[item.action] ? "shortcut" : "shortcut-text";
-        button.setAttribute("aria-label", item.label);
-        if (icons[item.action]) button.append(icon(item.action));
-        shortcuts.append(button);
+      function shortcut(target, label, glyph, activate) {
+        const button = element("button", target === shortcuts ? "shortcut" : "message-link");
+        button.type = "button";
+        button.append(icon(glyph));
+        if (target === shortcuts) button.setAttribute("aria-label", label);
+        else button.append(element("span","",label));
+        button.addEventListener("click", activate);
+        target.append(button);
       }
-      return Boolean(account);
+      const roles = () => navigate("roles");
+      const history = () => emit("history");
+      if (declared.has("history")) shortcut(shortcuts,"消息记录","history",history);
+      shortcut(shortcuts,"发起聊天","add",roles);
+      if (declared.has("assistant")) shortcut(items,"语音助手","wave",()=>emit("assistant"));
+      shortcut(items,"角色聊天","messages",roles);
+      if (declared.has("history")) shortcut(items,"消息记录","history",history);
     }
 
     function showStatus(status) {
@@ -338,11 +367,15 @@
 
     // Background updates can replace a row while the native menu is opening.
     list.addEventListener("pointerdown", () => { suppressTap = false; }, true);
+    // Do not replay already-delivered row and badge feedback when a hidden tab returns.
+    for (const name of ["animationend", "animationcancel"]) {
+      list.addEventListener(name, event => event.target.classList.remove("is-new"));
+    }
     list.addEventListener("click", event => {
       if (suppressTap && event.detail !== 0) event.stopImmediatePropagation();
     }, true);
 
-    function rowView(conversation, timeLabel, isNew, unreadGrew) {
+    function rowView(conversation, timeLabel, isNew, unreadGrew, showSource) {
       const row = element("li", [conversation.unread > 0 ? "row has-unread" : "row", isNew ? "is-new" : ""].filter(Boolean).join(" "));
       if (conversation.pinned) row.classList.add("pinned");
       const open = actionButton("", "open", { id: conversation.id });
@@ -352,37 +385,40 @@
       const copy = element("span", "copy");
       const heading = element("span", "heading");
       heading.append(element("strong", "name", conversation.title));
+      if (conversation.pinned) {
+        const pin = element("span", "pin");
+        pin.setAttribute("aria-label", "已置顶");
+        pin.append(icon("pin"));
+        heading.append(pin);
+      }
       if (conversation.source) {
-        const source = element("span", "source", conversation.source);
-        source.setAttribute("aria-label", `人格来源电脑：${conversation.source}`);
+        const source = element("span", showSource ? "source" : "source accessible", conversation.source);
+        source.setAttribute("aria-label", `角色来源电脑：${conversation.source}`);
         heading.append(source);
       }
-      copy.append(heading);
-      if (conversation.preview) copy.append(element("span", "preview", conversation.preview));
-      const meta = element("span", "meta");
-      if (timeLabel) {
-        const time = element("time", "", timeLabel);
-        if (conversation.pinned) {
-          time.setAttribute("aria-label", `已置顶，${timeLabel}`);
-        }
-        meta.append(time);
-      }
+      if (timeLabel) heading.append(element("time", "meta", timeLabel));
+      const summary = element("span", "summary");
+      summary.append(element("span", "preview", conversation.preview || conversation.source || conversation.destination || ""));
       if (conversation.unread > 0) {
         const unread = element("span", unreadGrew ? "unread is-new" : "unread", conversation.unread > 99 ? "99+" : String(conversation.unread));
         unread.setAttribute("aria-label", `${conversation.unread} 条未读消息`);
-        meta.append(unread);
+        summary.append(unread);
       }
+      copy.append(heading,summary);
       open.append(avatar, copy);
-      if (meta.childElementCount) open.append(meta);
       row.append(open);
       if (conversation.actions) bindConversationActions(open, conversation.id);
       return row;
     }
 
-    function leaveNode(node) {
+    function leaveNode(node, animate) {
       if (!node || typeof node.remove !== "function") return;
+      if (!animate || typeof node.animate !== "function") { node.remove(); return; }
+      if (node.inert) return;
       const leave = motion("exit");
-      if (!leave || typeof node.animate !== "function" || reducedMotion()) { node.remove(); return; }
+      if (!leave) { node.remove(); return; }
+      node.inert = true;
+      node.style.pointerEvents = "none";
       const animation = node.animate(
         [{ opacity: 1, transform: "none" }, { opacity: 0, transform: `translateY(${leave.distance}px)` }],
         { duration: leave.duration, easing: leave.easing, fill: "forwards" });
@@ -394,27 +430,33 @@
       return typeof value === "string" && /^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(value);
     }
 
-    function showTab() {
+    function showTab(switched = false) {
+      const showingDashboard = dashboard(tab,snapshot);
+      document.getElementById("workspace-head").hidden = showingDashboard;
       const showingMessages = tab === "messages";
       const title = document.getElementById("title");
       title.textContent = showingMessages ? "消息" : tab === "agent-services" ? "Agent 服务" : "设置";
-      title.hidden = showingMessages && hasAccountShortcut;
+      document.getElementById("workspace-head").classList.toggle("inbox-head", showingMessages);
       document.getElementById("search-box").hidden = !showingMessages;
       shortcuts.hidden = !showingMessages;
       messages.hidden = !showingMessages;
       settings.hidden = tab !== "settings";
       agentServices.hidden = tab !== "agent-services";
-      document.getElementById("page").classList.toggle("agent-page", tab === "agent-services");
-      navigation.style.setProperty("--active-tab", tabs.findIndex(button => button.dataset.tab === tab));
+      const page = document.getElementById("page");
+      page.classList.toggle("agent-page", tab === "agent-services");
+      const activeTab = tabs.findIndex(button => button.dataset.tab === tab);
+      navigation.hidden = snapshot.nativeNavigation === true || activeTab < 0;
+      navigation.style.setProperty("--active-tab", Math.max(0,activeTab));
       for (const button of tabs) {
         if (button.dataset.tab === tab) button.setAttribute("aria-current", "page");
         else button.removeAttribute("aria-current");
       }
-      // Re-entering a tab plays the panel entrance; the very first paint stays still.
-      const panel = showingMessages ? messages : tab === "agent-services" ? agentServices : settings;
-      panel.classList.remove("tab-panel");
-      if (tabSwitched && !reducedMotion()) void panel.offsetWidth;
-      panel.classList.add("tab-panel");
+      // Keep the shared panel mounted. Only a navigation change can start its transition.
+      if (switched && !reducedMotion()) {
+        page.classList.remove("tab-panel");
+        void page.offsetWidth;
+        page.classList.add("tab-panel");
+      }
     }
 
     function sameItem(previous, next) {
@@ -464,11 +506,13 @@
       if (state && (!computers.length || state.detail)) agentDirectory.append(showStatus(state));
     }
 
-    function renderMessages() {
+    function renderMessages(animate = false) {
       const query = search.value.trim().toLocaleLowerCase();
       const rows = (snapshot.conversations ?? []).filter(row => !query ||
         [row.title, row.source, row.preview, row.destination].some(value => (value ?? "").toLocaleLowerCase().includes(query)));
       rows.sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || (b.time ?? 0) - (a.time ?? 0));
+      const titles = new Map();
+      for (const row of snapshot.conversations ?? []) titles.set(row.title,(titles.get(row.title) || 0) + 1);
       const nextRows = new Map();
       const focused = list.contains(document.activeElement) ? document.activeElement : null;
       let nextFocus = focused;
@@ -477,9 +521,10 @@
       for (const row of rows) {
         let entry = renderedRows.get(row.id);
         const timeLabel = row.time > 0 ? formatTime(new Date(row.time)) : "";
-        if (!sameItem(entry?.row, row) || entry.timeLabel !== timeLabel) {
+        const showSource = titles.get(row.title) > 1;
+        if (!sameItem(entry?.row, row) || entry.timeLabel !== timeLabel || entry.showSource !== showSource) {
           const unreadGrew = Boolean(entry) && (row.unread ?? 0) > (entry.row.unread ?? 0);
-          const node = rowView(row, timeLabel, !entry, unreadGrew);
+          const node = rowView(row, timeLabel, animate && !entry, animate && unreadGrew, showSource);
           if (entry) {
             if (focused && entry.node.contains(focused)) {
               nextFocus = node.querySelector(".open");
@@ -487,7 +532,7 @@
             if (position === entry.node) position = node;
             entry.node.replaceWith(node);
           }
-          entry = {row, node, timeLabel};
+          entry = {row, node, timeLabel, showSource};
         }
         if (entry.node !== position) list.insertBefore(entry.node, position);
         position = entry.node.nextElementSibling;
@@ -495,7 +540,7 @@
       }
       while (position) {
         const next = position.nextElementSibling;
-        leaveNode(position);
+        leaveNode(position, animate && rows.length > 0);
         position = next;
       }
       renderedRows = nextRows;
@@ -522,17 +567,7 @@
     agentRefresh.addEventListener("click", () => emit("reloadAgentServices"));
     for (const button of tabs) {
       button.firstElementChild.prepend(icon(button.dataset.icon));
-      button.addEventListener("click", () => {
-        if (tab === button.dataset.tab) return;
-        clearTimeout(scrollTimer);
-        if (tab === "messages") messageScroll = window.scrollY;
-        tab = button.dataset.tab;
-        tabSwitched = true;
-        showTab();
-        tabSwitched = false;
-        window.scrollTo(0, tab === "messages" ? messageScroll : 0);
-        if (tab === "agent-services") emit("reloadAgentServices");
-      });
+      button.addEventListener("click", () => navigate(button.dataset.tab));
     }
     window.addEventListener("scroll", () => {
       if (tab !== "messages") return;
@@ -541,28 +576,36 @@
     });
     window.renderMobileHome = next => {
       const first = !hasSnapshot;
-      const shortcutsChanged = !sameItems(snapshot.shortcuts, next.shortcuts);
+      const nativeNavigationChanged = snapshot.nativeNavigation !== next.nativeNavigation;
+      const shortcutsChanged = first || nativeNavigationChanged || !sameItems(snapshot.shortcuts, next.shortcuts)
+        || JSON.stringify(snapshot.launchActions) !== JSON.stringify(next.launchActions);
       const settingsChanged = !sameItems(snapshot.settings, next.settings);
       const agentServicesChanged = !sameItems(snapshot.agentComputers, next.agentComputers)
         || !sameItem(snapshot.agentStatus, next.agentStatus) || snapshot.agentRefreshing !== next.agentRefreshing
         || snapshot.agentConnected !== next.agentConnected;
       hasSnapshot = true;
       snapshot = next;
-      navigation.hidden = next.nativeNavigation === true;
+      const previousTab = tab;
+      if (next.nativeNavigation && next.page) tab = next.page;
+      if (previousTab !== tab) {
+        clearTimeout(scrollTimer);
+        if (previousTab === "messages") messageScroll = window.scrollY;
+      }
+      document.body.dataset.dark=String(next.dark ?? matchMedia("(prefers-color-scheme:dark)").matches);
       document.body.classList.toggle("native-navigation", next.nativeNavigation === true);
       if (first) search.value = next.query ?? "";
       for (const [name, value] of Object.entries(next.palette ?? {})) {
         document.documentElement.style.setProperty("--" + name,value);
       }
-      if (shortcutsChanged) {
-        shortcuts.replaceChildren();
-        hasAccountShortcut = renderShortcuts();
-      }
+      if (shortcutsChanged) renderShortcuts();
       if (settingsChanged) renderSettings();
       if (agentServicesChanged) renderAgentServices();
-      renderMessages();
-      if (first || shortcutsChanged) showTab();
-      if (first && tab === "messages") window.scrollTo(0, next.scrollY ?? 0);
+      const switched = !first && previousTab !== tab;
+      renderMessages(!first && !switched && tab === "messages" && !search.value && !reducedMotion());
+      if (first || shortcutsChanged || nativeNavigationChanged || switched) showTab(switched);
+      else dashboard(tab, snapshot);
+      if (first) messageScroll = next.scrollY ?? 0;
+      if ((first || previousTab !== tab) && tab === "messages") window.scrollTo(0, messageScroll);
     };
   </script>
 </body>

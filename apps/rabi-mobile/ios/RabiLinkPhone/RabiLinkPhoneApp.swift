@@ -489,6 +489,8 @@ final class PhoneConnectionModel: ObservableObject {
                    credential: token.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
+    var homePreferencesKey: String? { inboxStore.map { "mobileHome." + $0.url.lastPathComponent } }
+
     var canRetryInboxRestore: Bool { inboxError != nil && inboxStore == nil && inboxScope != nil }
 
     var workspaceConversations: [PhoneConversation] {

@@ -1,0 +1,199 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import vm from "node:vm";
+
+const scripts = ["mobile-illustrations.js", "mobile-dashboard.js"]
+  .map(file => readFileSync(new URL("../resources/web/" + file, import.meta.url), "utf8"))
+  .join("\n");
+
+function dashboard() {
+  const events = [];
+  function element(tag, className, label = "") {
+    const children = [], listeners = {}, attributes = {};
+    return {
+      tag, className, children, attributes, label, style: {}, classList: { add() {} },
+      append: (...items) => children.push(...items),
+      prepend: (...items) => children.unshift(...items),
+      replaceChildren: (...items) => children.splice(0, children.length, ...items),
+      addEventListener: (name, fn) => { listeners[name] = fn; },
+      setAttribute: (name, value) => { attributes[name] = value; },
+      click: () => listeners.click(),
+      querySelector: () => null,
+    };
+  }
+  const head = element("header"), panel = element("main");
+  const nodes = { "dashboard-head": head, dashboard: panel };
+  const create = vm.runInNewContext(scripts + "\ncreateMobileDashboard", {
+    document: { getElementById: id => nodes[id] },
+    window: { scrollY: 0, scrollTo() {} },
+    mobileChatTimeFormatter: () => () => "12:00",
+  });
+  const render = create({
+    element, icon: name => element("svg", name), avatarView: () => element("img"),
+    navigate: page => events.push({ action: "navigate", page }),
+    emit: (action, fields) => events.push({ action, ...fields }),
+  });
+  function tree(node) {
+    return [node, ...node.children.filter(item => typeof item !== "string").flatMap(tree)];
+  }
+  return { render, head, events, content: () => tree(panel) };
+}
+
+test("Devices keeps an accessible leading back button while the directory loads and refreshes", () => {
+  const { render, head, events } = dashboard();
+  const pc = { id: "pc", label: "开发电脑", statusKnown: true };
+  for (const state of [
+    { directoryPending: true }, { agentComputers: [] },
+    { agentComputers: [pc] }, { agentComputers: [{ ...pc, online: true, guid: "paired" }] },
+  ]) {
+    render("devices", state);
+    const [back, title, reload, add] = head.children;
+    assert.equal(back.tag, "button");
+    assert.equal(back.attributes["aria-label"], "返回");
+    assert.equal(title.children[0].label, "设备");
+    back.click();
+    reload.click();
+    add.click();
+    assert.deepEqual(events.splice(0), [
+      { action: "navigate", page: "back" }, { action: "reload" }, { action: "addDevice" },
+    ]);
+  }
+});
+
+test("only an online computer with its verified identity opens sessions, and wearable art is bundled", () => {
+  const { render, content, events } = dashboard();
+  for (const [online, guid] of [[false, "paired"], [true, ""], [true, "paired"]]) {
+    render("devices", { agentComputers: [{ id: "pc", online, guid }], healthAt: 0 });
+    const items = content();
+    items.find(item => item.className === "primary").click();
+    assert.deepEqual(events.pop(), online && guid ? { action: "openAgentServices", id: "pc", guid } : { action: "manageDevices" });
+    const watch = items.find(item => item.className === "dash-row" && item.children[1].children[0].label === "手表 / 手环");
+    assert.match(decodeURIComponent(watch.children[0].src), /^data:image\/svg\+xml;[^,]+,<svg\b/);
+    watch.click();
+    assert.deepEqual(events.pop(), { action: "wearable" });
+  }
+});
+
+test("home prioritizes voice tasks and persona chats and shows the conversation source only once", () => {
+  const { render, content, events } = dashboard();
+  render("home", {
+    voice: { enabled: true }, launchActions: ["records", "roles", "voiceTask", "devices"],
+    conversations: [{ id: "demo", title: "示例角色", source: "开发电脑", destination: "开发电脑 · 示例角色" }],
+  });
+  assert.equal(content().find(item => item.className === "byline").label, "开发电脑");
+  const shortcuts = content().filter(item => item.className === "quick");
+  assert.deepEqual(shortcuts.map(item => item.label), ["语音任务", "角色聊天", "全天记录", "全部功能"]);
+  for (const shortcut of shortcuts) shortcut.click();
+  assert.deepEqual(events, [
+    { action: "voiceTask" }, { action: "navigate", page: "roles" },
+    { action: "records" }, { action: "navigate", page: "all" },
+  ]);
+});
+
+test("home separates waiting Agent entries from unread messages and running activity, and excludes the hero", () => {
+  const { render, content, events } = dashboard();
+  const snapshot = {
+    launchActions:["agent-services","roles","messages"],
+    conversations:[
+      { id:"current", title:"本次会话", time:10, source:"电脑" },
+      { id:"unread", title:"未读聊天", time:9, unread:3, source:"电脑" },
+      { id:"recent", title:"最近聊天", time:8, source:"手机" },
+    ],
+    agentActivity:[
+      { key:"desk", title:"后台任务", state:"waiting", agent:"Codex", device:"电脑", updated:6, live:false },
+      { key:"phone", title:"本机任务", state:"running", agent:"本机 Agent", device:"手机", updated:7, live:true },
+      { key:"desk", title:"后台任务", state:"running", updated:3, live:false },
+    ]
+  };
+  render("home",snapshot);
+  const rows = () => content().filter(item=>item.className==="dash-row");
+  const titles = () => rows().map(item=>item.children[1].children[0].label);
+  assert.deepEqual(titles(),["后台任务","未读聊天","最近聊天","本机任务"]);
+  assert.equal(content().find(item=>item.className==="dash-count").label,"2");
+  assert.match(rows()[0].children[1].children[1].label,/上次同步.*待回复/);
+  assert.match(rows()[1].children[1].children[1].label,/3 条未读消息/);
+  rows().forEach(item=>item.click());
+  assert.deepEqual(events,[
+    {action:"navigate",page:"agent-services"}, {action:"open",id:"unread"},
+    {action:"open",id:"recent"}, {action:"navigate",page:"agent-services"},
+  ]);
+  render("home",{...snapshot,agentActivity:[]});
+  assert.deepEqual(titles(),["未读聊天","最近聊天"]);
+  render("home",{...snapshot,homeOptions:{hidePending:true}});
+  assert.deepEqual(titles(),["未读聊天","最近聊天","本机任务"]);
+});
+
+test("launch capability gates and placement of accounts, presence and devices preserve their actual actions", () => {
+  const { render, content, events } = dashboard();
+  const data={
+    launchActions:["roles","devices","messages"],
+    shortcuts:[{action:"account",label:"用户"},{action:"status",label:"在线",color:"#00a282"}],
+    agentActivity:[{key:"hidden",title:"隐藏",state:"running"}],
+    conversations:[{id:"one",title:"会话"}]
+  };
+  render("home",data);
+  assert.equal(content().some(item=>item.label==="隐藏"),false);
+  render("roles",data);
+  const controls=content();
+  controls.find(item=>item.attributes["aria-label"]==="我的账号").click();
+  controls.find(item=>item.className==="account-status").click();
+  controls.find(item=>item.attributes["aria-label"]==="设备").click();
+  assert.deepEqual(events,[{action:"account"},{action:"status"},{action:"navigate",page:"devices"}]);
+  render("roles",{...data,launchActions:["roles"],shortcuts:[]});
+  assert.equal(content().some(item=>item.className==="profile-actions"),false);
+});
+
+test("opening waiting items keeps the three original rows and survives a directory poll", () => {
+  const {render, content, events} = dashboard();
+  const conversations = Array.from({length: 5}, (_, i) => ({
+    id: "r" + i, title: "会话" + i, time: 100 - i, unread: i,
+  }));
+  const snapshot = {
+    conversations, launchActions:["agent-services","roles"],
+    agentActivity:[{key:"a", state:"waiting", title:"等待确认", live:true}],
+  };
+  render("home",snapshot);
+  const rows=()=>content().find(item=>item.className==="dash-group").children;
+  const more=content().find(item=>item.attributes["aria-expanded"]==="false");
+  const initial=rows().slice();
+  assert.equal(initial.length,3);
+  more.click();
+  assert.equal(more.attributes["aria-expanded"],"true");
+  assert.equal(rows().length,5);
+  assert.deepEqual(rows().slice(0,3),initial);
+  assert.deepEqual(rows().map(item=>item.children[1].children[0].label),
+    ["等待确认","会话1","会话2","会话3","会话4"]);
+  render("home",{...snapshot,agentComputers:[{id:"pc",online:true}],directoryPending:true});
+  assert.equal(rows()[0],initial[0]);
+  assert.ok(content().includes(more));
+  rows()[4].click();
+  assert.deepEqual(events,[{action:"open",id:"r4"}]);
+  more.click();
+  assert.equal(more.attributes["aria-expanded"],"false");
+  assert.deepEqual(rows(),initial);
+});
+
+test("the inbox heading and shortcuts use only capabilities declared by the host", () => {
+  const html=readFileSync(new URL("../resources/web/mobile-home.html",import.meta.url),"utf8");
+  const renderShortcuts=html.slice(html.indexOf("function renderShortcuts()"),html.indexOf("function showStatus("));
+  const event=[];
+  const element=()=>({
+    children:[],append(...items){this.children.push(...items)},replaceChildren(){this.children.length=0},
+    setAttribute(name,value){this[name]=value},addEventListener(name,fn){this[name]=fn}
+  });
+  const shortcuts=element(),items=element();
+  const render=snapshot=>vm.runInNewContext(renderShortcuts+"\nrenderShortcuts()",{
+    snapshot,shortcuts,document:{getElementById:()=>items},element,icon:name=>name,
+    emit:name=>event.push(name),navigate:key=>event.push("navigate/"+key)
+  });
+  const snapshot={nativeNavigation:true,launchActions:["roles","history"],shortcuts:[{action:"assistant"}]};
+  render(snapshot);
+  assert.deepEqual(shortcuts.children.map(item=>item["aria-label"]),["消息记录","发起聊天"]);
+  for (const item of [...shortcuts.children,...items.children]) item.click();
+  assert.deepEqual(event,["history","navigate/roles","assistant","navigate/roles","history"]);
+  render({...snapshot,nativeNavigation:false,launchActions:["roles"]});
+  assert.equal(shortcuts.children.length,1);
+  assert.equal(items.children.length,1);
+  assert.equal(items.children[0].children[0],"messages");
+});

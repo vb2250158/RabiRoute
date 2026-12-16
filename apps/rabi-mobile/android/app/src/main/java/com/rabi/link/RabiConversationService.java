@@ -219,7 +219,6 @@ public final class RabiConversationService extends Service {
     private String activeCaptureSource = "mobile";
     private boolean stopAfterCapture;
     private boolean captureSaveFailed;
-    private String activeCaptureRoute = "";
     private String captureFailure = "";
     private String terminalCaptureError = "";
     private long lastCaptureUiAt;
@@ -563,6 +562,7 @@ public final class RabiConversationService extends Service {
                 .putBoolean("callActive", false)
                 .putString("callStatus", "没有进行中的通话").apply();
         super.onCreate();
+        com.rabi.link.assistant.MobileVoiceSettings.retry(this);
         managerHttpTransport = new com.rabi.link.transport.RabiManagerHttpTransport(this);
         deviceAgentWake = new com.rabi.link.modules.rokid.RabiDeviceAgentWakeConsumer(this, () -> glassController,
                 managerHttpTransport, state -> updateRuntime("deviceAgentWake", state));
@@ -939,17 +939,18 @@ public final class RabiConversationService extends Service {
                         | (locationForegroundActive ? android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION : 0));
             Intent deferred = intent == null ? null : new Intent(intent);
             pendingStarts.add(() -> onStartCommand(deferred, flags, startId));
-            if (!initializing) {
-                initializing = true;
-                // The last sample in preferences belongs to the previous process.
+            if (!initializing || ACTION_RECORD.equals(action) || ACTION_PAUSE_RECORD.equals(action)) {
+                // An explicit start can arrive after the message service began recovering the queue.
                 AllDayRecordingSettings saved = AllDayRecordingSettings.load(this);
                 if (intent != null && saved.running && "audio".equals(saved.mode)) {
                     getSharedPreferences("rabi_conversation_runtime", MODE_PRIVATE).edit()
                             .putLong("captureLastReceivedAt", 0L).putString("actualAudioSource", "")
                             .putString("allDayStatus", "正在恢复录音队列，等待收音").apply();
                 }
-                // The assistant can reconnect while the durable recording spool is recovering.
-                ensureResidentAssistant(AllDayRecordingSettings.load(this));
+                ensureResidentAssistant(saved);
+            }
+            if (!initializing) {
+                initializing = true;
                 initializationExecutor.execute(() -> {
                     try {
                         initializeBackend();
@@ -1030,7 +1031,11 @@ public final class RabiConversationService extends Service {
             return START_STICKY;
         }
         if (ACTION_PAUSE_RECORD.equals(action)) {
-            AllDayRecordingSettings.load(RabiConversationService.this).withEnabled(false, System.currentTimeMillis()).save(RabiConversationService.this);
+            AllDayRecordingSettings previous = AllDayRecordingSettings.load(this);
+            // Notification pause reaches the service directly. In-app and remote pauses already saved their intent.
+            if (previous.isAssistantAudioTranscription() && (previous.running || previous.autoResume))
+                com.rabi.link.assistant.MobileVoiceSettings.change(this, false, null);
+            previous.withEnabled(false, System.currentTimeMillis()).save(this);
             pauseRecordingInternal(null);
             return START_STICKY;
         }
@@ -1254,7 +1259,6 @@ public final class RabiConversationService extends Service {
         }
         terminalCaptureError = "";
         activeCaptureSource = "video".equals(s.mode) ? "glasses" : "mobile";
-        activeCaptureRoute = s.routeProfileId;
         captureSaveFailed = false;
         final long generation = ++captureGeneration;
         configureBackend();
@@ -1345,8 +1349,13 @@ public final class RabiConversationService extends Service {
             com.rabi.link.recording.AudioLevels.reset();
             activeCaptureSource = source;
             RabiVoiceCallSession call = voiceCall;
-            captureRecordId = call == null ? backend.beginCapture(source, s.routeProfileId, s.processingPolicy)
-                    : backend.beginCapture("mobile", call.routeId, "transcribe", call.captureId);
+            if (call != null) {
+                captureRecordId = backend.beginCapture("mobile", call.routeId, "transcribe", call.captureId);
+            } else if (s.isAssistantAudioTranscription()) {
+                captureRecordId = backend.beginCapture(source, "", "transcribe", com.rabi.link.recording.AssistantSpeech.newCaptureId());
+            } else {
+                captureRecordId = backend.beginCapture(source, s.routeProfileId, s.processingPolicy);
+            }
             if (call == null && s.isAssistantAudioTranscription()) assistantFeed.begin(captureRecordId);
             updateRuntime("recordId", captureRecordId);
             updateRuntime("actualAudioSource", source);

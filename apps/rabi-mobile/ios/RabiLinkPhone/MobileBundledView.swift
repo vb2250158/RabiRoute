@@ -48,9 +48,19 @@ struct MobileBundledView: UIViewRepresentable {
            let renderer = try? String(contentsOf: markdown, encoding: .utf8),
            let script = Bundle.main.url(forResource: "mobile-chat-time", withExtension: "js", subdirectory: "web"),
            let timeScript = try? String(contentsOf: script, encoding: .utf8) {
-            webView.loadHTMLString(html.replacingOccurrences(of: #"<script src="mobile-chat-time.js"></script>"#,
-                                                             with: "<script>\(timeScript)</script>")
-              .replacingOccurrences(of: #"<script src="chat-markdown.js"></script>"#, with: "<script>\(renderer)</script>"), baseURL: nil)
+            var content = html.replacingOccurrences(of: #"<script src="mobile-chat-time.js"></script>"#,
+                                                     with: "<script>\(timeScript)</script>")
+              .replacingOccurrences(of: #"<script src="chat-markdown.js"></script>"#, with: "<script>\(renderer)</script>")
+            if surface == .workspace {
+                for name in ["mobile-dashboard.css", "mobile-illustrations.js", "mobile-dashboard.js"] {
+                    guard let source = Bundle.main.url(forResource: name, withExtension: nil, subdirectory: "web"),
+                          let resource = try? String(contentsOf: source, encoding: .utf8) else { return webView }
+                    let css = name.hasSuffix(".css")
+                    let marker = css ? #"<link rel="stylesheet" href="\#(name)">"# : #"<script src="\#(name)"></script>"#
+                    content = content.replacingOccurrences(of: marker, with: css ? "<style>\(resource)</style>" : "<script>\(resource)</script>")
+                }
+            }
+            webView.loadHTMLString(content, baseURL: nil)
         }
         return webView
     }

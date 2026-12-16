@@ -66,7 +66,7 @@ public class GlassPetTest {
     @Test public void layoutAllowsBubbleOverlapAndChecksIdentity() throws Exception {
         String hash=GlassPet.hash(new byte[]{1});
         String pet="{k:pet,x:12,y:80,binding:'"+hash+"'}";
-        assertEquals(256,GlassWidgets.width(GlassWidgets.layout("["+pet+"]").getJSONObject(0)));
+        assertEquals(212,GlassWidgets.width(GlassWidgets.layout("["+pet+"]").getJSONObject(0)));
         assertEquals(100,GlassWidgets.layout("["+pet+",{k:clock,x:100,y:80}]").getJSONObject(1).getInt("x"));
         assertThrows(JSONException.class,()->GlassWidgets.layout("[{k:pet,x:12,y:80}]"));
         assertThrows(JSONException.class,()->GlassWidgets.layout("["+pet+","+pet+"]"));

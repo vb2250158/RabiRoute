@@ -22,6 +22,7 @@ internal class MobileWorkspaceView(
     enum class Surface(val resource: String, val channel: String, val renderFunction: String) {
         WORKSPACE("mobile-home", "mobileWorkspace", "renderMobileHome"),
         THREAD("mobile-thread", "mobileThread", "renderMobileThread"),
+        AGENT("mobile-agent-services", "mobileAgents", "renderAgentServices"),
     }
 
     private var loaded = false
@@ -50,15 +51,27 @@ internal class MobileWorkspaceView(
         val markdown = if (surface == Surface.THREAD) context.assets.open("web/chat-markdown.js")
             .bufferedReader(Charsets.UTF_8).use { it.readText() } else ""
         val timeScript = context.assets.open("web/mobile-chat-time.js").bufferedReader(Charsets.UTF_8).use { it.readText() }
-        val html = context.assets.open("web/${surface.resource}.html").bufferedReader(Charsets.UTF_8).use { it.readText() }
+        var html = context.assets.open("web/${surface.resource}.html").bufferedReader(Charsets.UTF_8).use { it.readText() }
             .replace("<script src=\"mobile-chat-time.js\"></script>", "<script>$timeScript</script>")
             .replace("<script src=\"chat-markdown.js\"></script>", "<script>$markdown</script>")
+        val parts = when (surface) {
+            Surface.WORKSPACE -> listOf("mobile-dashboard.css", "mobile-illustrations.js", "mobile-dashboard.js")
+            Surface.AGENT -> listOf("mobile-agent-services.css", "mobile-agent-services.js")
+            Surface.THREAD -> emptyList()
+        }
+        for (file in parts) {
+            val source = context.assets.open("web/$file").bufferedReader(Charsets.UTF_8).use { it.readText() }
+            html = if (file.endsWith(".css")) {
+                html.replace("""<link rel="stylesheet" href="$file">""", "<style>$source</style>")
+            } else html.replace("""<script src="$file"></script>""", "<script>$source</script>")
+        }
         loadDataWithBaseURL("https://appassets.androidplatform.net", html, "text/html", "UTF-8", null)
     }
 
     fun render(value: JSONObject) {
         if (disposed) return
         if (surface == Surface.THREAD) value.put("chatFontSize", RabiMobileTheme.chatFontSize(context))
+        value.put("dark", RabiMobileTheme.isDark())
         value.put("palette", JSONObject().apply {
             put("canvas", cssColor(RabiMobileUi.background))
             put("surface", cssColor(RabiMobileUi.surface))

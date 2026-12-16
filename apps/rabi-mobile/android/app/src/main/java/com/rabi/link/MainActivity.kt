@@ -95,6 +95,14 @@ class MainActivity : Activity() {
     private var busy = false
     private var showingSettings = false
     private var screen = Screen.LOGIN
+    private val dashboard by lazy { MobileDashboard(this) }
+    private val workspaceTrail = ArrayList<String>()
+    private val workspaceChildren = setOf("devices", "all", "roles", "custom", "search")
+    private var workspacePage = "home"
+    private var lastHomeVoice = ""
+    private var homeActivity = org.json.JSONArray()
+    private var homeActivityRead: Any? = null
+    private var homeActivityAt = 0L
     private lateinit var loginView: RabiMobileLoginView
     private var loginBusy = false
     private var pendingEntryState: Bundle? = null
@@ -162,12 +170,12 @@ class MainActivity : Activity() {
             else -> Unit
         }
     }
-    private var refreshAgentDirectory: (() -> Unit)? = null
+    private var mobileAgents: MobileAgentServices? = null
     private var agentWebLaunchPending = false
     private val requestAgentServices = 1042
     private val refreshComputerCatalog = Runnable {
         when (screen) {
-            Screen.AGENT_SERVICES -> refreshAgentDirectory?.invoke()
+            Screen.AGENT_SERVICES -> mobileAgents?.refresh()
             Screen.CHAT, Screen.CONVERSATIONS -> loadRouteTargets(force = true)
             Screen.HISTORY -> pcHistory?.refreshDirectory(invalidated = true)
             else -> Unit
@@ -232,6 +240,10 @@ class MainActivity : Activity() {
                 else -> {
                     refreshConversationRuntime()
                     renderCallPanel()
+                    if (screen == Screen.CONVERSATIONS && workspacePage == "home" &&
+                        dashboard.voice(RabiLinkRelaySettings.load(this@MainActivity)).toString() != lastHomeVoice) {
+                        renderConversationList()
+                    }
                 }
             }
         }
@@ -355,6 +367,9 @@ class MainActivity : Activity() {
         listScrollY = state?.getInt("conversation_list_scroll_y", 0) ?: 0
         conversationQuery = state?.getString("conversation_query").orEmpty()
         val restored = runCatching { Screen.valueOf(state?.getString("screen").orEmpty()) }.getOrNull()
+        workspacePage = state?.getString("workspace_page") ?: if (intent.getBooleanExtra("open_messages", false)) "messages" else "home"
+        workspaceTrail.clear()
+        state?.getStringArrayList("workspace_trail")?.let { workspaceTrail.addAll(it) }
         when {
             intent.getBooleanExtra("open_settings", false) -> showSettings(saved)
             restored == Screen.SETTINGS -> showSettings(saved)
@@ -377,7 +392,7 @@ class MainActivity : Activity() {
         when {
             routeProfileId.isNotBlank() -> showConversationDetail(routeProfileId)
             intent?.getBooleanExtra("open_settings", false) == true -> showSettings()
-            intent?.getBooleanExtra("open_messages", false) == true -> showConversationList()
+            intent?.getBooleanExtra("open_messages", false) == true -> navigateWorkspace("messages")
         }
     }
 
@@ -385,13 +400,7 @@ class MainActivity : Activity() {
 
     private val workspaceContent by lazy { FrameLayout(this) }
     private val workspaceNavigation by lazy {
-        RabiBottomNavigation(this) { key ->
-            when (key) {
-                "messages" -> if (screen != Screen.CONVERSATIONS) showConversationList()
-                "agent-services" -> if (screen != Screen.AGENT_SERVICES) showAgentServices()
-                "settings" -> if (screen != Screen.SETTINGS) showSettings()
-            }
-        }
+        RabiBottomNavigation(this, ::navigateWorkspace)
     }
     private val workspaceShell by lazy {
         LinearLayout(this).apply {
@@ -412,11 +421,12 @@ class MainActivity : Activity() {
             if (hasPresentedContent) RabiMotion.enter(view, this)
             hasPresentedContent = true
         }
-        val showNavigation = screen != Screen.CHAT
+        val showNavigation = screen != Screen.CHAT && (screen != Screen.CONVERSATIONS || workspacePage !in workspaceChildren)
         if (showNavigation) {
             val selectedTab = when (screen) {
                 Screen.SETTINGS, Screen.CONFIG_ASSISTANT -> "settings"
                 Screen.AGENT_SERVICES -> "agent-services"
+                Screen.CONVERSATIONS -> workspacePage
                 else -> "messages"
             }
             workspaceNavigation.select(selectedTab, animate = workspaceNavigation.isShown)
@@ -477,6 +487,7 @@ class MainActivity : Activity() {
 
     private fun drawAccountProfile() {
         accountProfile?.let { accountProfileEditor?.update(it) }
+        if (screen == Screen.SETTINGS) renderSettingsAccount()
         if (screen == Screen.CONVERSATIONS) renderConversationList()
         if (screen == Screen.CHAT) renderChat()
     }
@@ -639,6 +650,8 @@ class MainActivity : Activity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString("screen", screen.name)
+        outState.putString("workspace_page", workspacePage)
+        outState.putStringArrayList("workspace_trail", ArrayList(workspaceTrail))
         outState.putString("active_route_id", activeRouteId)
         outState.putInt("conversation_list_scroll_y", listScrollY)
         outState.putString("conversation_query", conversationQuery)
@@ -647,6 +660,7 @@ class MainActivity : Activity() {
     }
 
     override fun onBackPressed() {
+        if (screen == Screen.SETTINGS && settingsPage?.closeSearch() == true) return
         if (screen == Screen.SETTINGS &&
             (intent.hasExtra("computer_id") || intent.getBooleanExtra("relay_settings",false))) {
             finish()
@@ -655,7 +669,7 @@ class MainActivity : Activity() {
         when (screen) {
             Screen.CHAT -> showConversationList()
             Screen.HISTORY -> if (pcHistory?.closeTimeline() != true) showConversationList()
-            Screen.AGENT_SERVICES -> showConversationList()
+            Screen.AGENT_SERVICES -> mobileAgents?.back { showConversationList() } ?: showConversationList()
             Screen.SETTINGS -> when {
                 settingsReturnScreen == Screen.CHAT && activeRouteId.isNotBlank() -> showConversationDetail(activeRouteId)
                 settingsReturnScreen == Screen.HISTORY -> showPcHistory()
@@ -663,7 +677,8 @@ class MainActivity : Activity() {
                 else -> showConversationList()
             }
             Screen.CONFIG_ASSISTANT -> showSettings()
-            Screen.LOGIN, Screen.CONVERSATIONS -> super.onBackPressed()
+            Screen.CONVERSATIONS -> if (workspacePage != "home") navigateWorkspace("back") else super.onBackPressed()
+            Screen.LOGIN -> super.onBackPressed()
         }
     }
 
@@ -673,183 +688,34 @@ class MainActivity : Activity() {
         pendingCallRouteId = ""
         chatAgentActivity.select(null)
         val relay = RabiLinkRelaySettings.load(this)
-        val accountId = RabiLinkRelaySettings.accountId(this)
-        val origin = RabiPersonaWebTarget.relayOrigin(relay.baseUrl)
-        val contents = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(18), dp(16), dp(20))
-        }
-        val directory = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val status = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        fun showStatus(text: String, actionLabel: String? = null, action: () -> Unit = {}) {
-            status.removeAllViews()
-            status.addView(RabiMobileUi.note(this, text).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE })
-            if (actionLabel != null) status.addView(secondary(actionLabel, action))
-        }
-        val refresh = RabiMobileUi.iconAction(this, R.drawable.ic_ui_refresh, "刷新电脑列表") {}
-        contents.addView(LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            addView(LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.VERTICAL
-                addView(RabiMobileUi.title(this@MainActivity, "选择电脑", 19f))
-                addView(RabiMobileUi.note(this@MainActivity, "查看 Agent 会话和用量统计"))
-            }, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(refresh, LinearLayout.LayoutParams(dp(48), dp(48)))
-        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
-        contents.addView(directory)
-        contents.addView(status)
-        val scroll = ScrollView(this).apply {
-            addView(android.widget.FrameLayout(this@MainActivity).apply {
-                val width = if (resources.configuration.screenWidthDp > 432) dp(432) else -1
-                addView(contents, android.widget.FrameLayout.LayoutParams(width, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
-            })
-        }
-        setContentView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(RabiMobileUi.background)
-            addView(appBar("Agent 服务", "") {})
-            addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        })
-        refresh.isEnabled = relay.configured && origin != null
-        if (!relay.configured || origin == null) {
-            showStatus("请先在设置中连接 RabiLink。", "打开设置") { showSettings() }
-            return
-        }
-        fun isCurrent() = !isDestroyed && !isFinishing && screen == Screen.AGENT_SERVICES &&
-            scroll.isAttachedToWindow && RabiLinkRelaySettings.load(this) == relay &&
-            accountId.isNotBlank() && RabiLinkRelaySettings.accountId(this) == accountId
-        var shown: List<AgentComputerRow>? = null
-        fun showWorkers(workers: List<AgentComputerRow>) {
-            val ordered = workers.sortedWith(compareByDescending<AgentComputerRow> { it.online == true }.thenBy { it.name })
-            if (shown == ordered) return
-            shown = ordered
-            directory.removeAllViews()
-            ordered.forEach { worker ->
-                directory.addView(agentComputerCard(worker) {
-                    val guid = worker.guid
-                    if (!isCurrent() || agentWebLaunchPending || worker.online != true || guid.isNullOrBlank()) return@agentComputerCard
-                    agentWebLaunchPending = true
-                    runCatching {
-                        RabiPersonaWebActivity.open(this, origin, relay, worker.id, "", RabiPersonaPage.AGENT_SERVICES,
-                            requestAgentServices, guid)
-                    }.onFailure {
-                        agentWebLaunchPending = false
-                        showStatus("暂时无法打开 Agent 服务，请重试。")
-                    }
-                }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
-            }
-        }
-        var readingDisk = true
-        var loading = false
-        var refreshPending = false
-        fun loadWorkers() {
-            if (readingDisk || !isCurrent()) return
-            if (loading) {
-                refreshPending = true
-                return
-            }
-            loading = true
-            refresh.isEnabled = false
-            val currentRows = shown
-            when {
-                currentRows == null -> showStatus("正在读取电脑列表…")
-                currentRows.isEmpty() -> showStatus("暂无已连接的电脑。")
-                else -> status.removeAllViews()
-            }
-            runAsync({ sdk.getMobileState(relay.baseUrl, relay.token).workers }, { workers ->
-                if (!isCurrent()) return@runAsync
-                RabiComputerDirectoryCache.save(this, relay, workers)
-                showWorkers(workers.map { AgentComputerRow(it.id, it.name, it.online, it.guid) })
-                if (workers.isEmpty()) showStatus("暂无已连接的电脑。") else status.removeAllViews()
-            }, complete = {
-                loading = false
-                if (isCurrent()) {
-                    refresh.isEnabled = true
-                    if (refreshPending) {
-                        refreshPending = false
-                        loadWorkers()
+        val page = mobileAgents?.takeIf { it.current() } ?: run {
+            mobileAgents?.release()
+            MobileAgentServices(this, relay, sdk, managerTransport.value,
+                showing = { resumed && screen == Screen.AGENT_SERVICES },
+                openSettings = { showSettings() },
+                openPhone = { entry, id, draft ->
+                    startActivity(Intent(this, com.rabi.link.assistant.MobileAssistantActivity::class.java)
+                        .putExtra("voice_entry", entry)
+                        .putExtra("phone_session_id", id)
+                        .putExtra("phone_draft", draft))
+                },
+                openPc = { pc, destination ->
+                    val origin = RabiPersonaWebTarget.relayOrigin(relay.baseUrl)
+                    if (origin != null && !agentWebLaunchPending) {
+                        agentWebLaunchPending = true
+                        runCatching {
+                            RabiPersonaWebActivity.open(this, origin, relay, pc.id, "", RabiPersonaPage.AGENT_SERVICES,
+                                requestAgentServices, pc.guid, destination)
+                        }.onFailure {
+                            agentWebLaunchPending = false
+                            toast("暂时无法打开会话，请重试。")
+                        }
                     }
                 }
-            }, error = {
-                if (isCurrent()) {
-                    shown?.map { it.copy(online = null) }?.let(::showWorkers)
-                    showStatus("暂时无法更新电脑列表。")
-                }
-            })
+            ).also { mobileAgents = it }
         }
-        val refreshDirectory = ::loadWorkers
-        refreshAgentDirectory = refreshDirectory
-        scroll.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-            override fun onViewAttachedToWindow(view: View) = Unit
-            override fun onViewDetachedFromWindow(view: View) {
-                if (refreshAgentDirectory === refreshDirectory) refreshAgentDirectory = null
-            }
-        })
-        routeComputers?.takeIf { it.first == relay }?.second?.values
-            ?.map { AgentComputerRow(it.id, it.name, it.online, it.guid) }?.let(::showWorkers)
-        refresh.isEnabled = false
-        refresh.setOnClickListener { loadWorkers() }
-        scroll.post {
-            if (!isCurrent()) return@post
-            if (shown != null) {
-                readingDisk = false
-                loadWorkers()
-                return@post
-            }
-            runAsync({ RabiComputerDirectoryCache.read(this, relay) }, { cached ->
-                if (!isCurrent()) return@runAsync
-                cached?.let { showWorkers(it.map { row -> AgentComputerRow(row.id, row.name, null) }) }
-                readingDisk = false
-                loadWorkers()
-            })
-        }
-    }
-
-    private data class AgentComputerRow(val id: String, val name: String, val online: Boolean?, val guid: String? = null)
-
-    private fun agentComputerCard(worker: AgentComputerRow, open: () -> Unit): View {
-        val name = worker.name.ifBlank { worker.id }
-        val online = worker.online == true
-        val canOpen = online && !worker.guid.isNullOrBlank()
-        val state = when (worker.online) {
-            true -> "在线"
-            false -> "离线"
-            null -> "状态未确认"
-        }
-        val tone = if (online) RabiMobileUi.secondary else RabiMobileUi.muted
-        return LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dp(72)
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            background = android.graphics.drawable.RippleDrawable(
-                android.content.res.ColorStateList.valueOf(RabiMobileUi.accentBorder),
-                RabiMobileUi.panel(this@MainActivity, RabiMobileUi.surface, RabiMobileUi.border, 16), null)
-            addView(android.widget.FrameLayout(this@MainActivity).apply {
-                background = RabiMobileUi.panel(this@MainActivity,
-                    if (online) RabiMobileUi.accentSurface else RabiMobileUi.background, Color.TRANSPARENT, 12)
-                addView(RabiMobileUi.icon(this@MainActivity, R.drawable.ic_ui_devices, tone),
-                    android.widget.FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
-            }, LinearLayout.LayoutParams(dp(42), dp(42)))
-            addView(LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.VERTICAL
-                addView(RabiMobileUi.title(this@MainActivity, name, 16f).apply {
-                    if (!online) setTextColor(RabiMobileUi.muted)
-                })
-                addView(RabiMobileUi.note(this@MainActivity, state).apply { setTextColor(tone) })
-            }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(12); marginEnd = dp(10) })
-            if (canOpen) addView(RabiMobileUi.icon(this@MainActivity, R.drawable.ic_ui_chevron, RabiMobileUi.muted),
-                LinearLayout.LayoutParams(dp(20), dp(20)))
-            isFocusable = true
-            contentDescription = "$name，$state"
-            setOnClickListener { open() }
-            isEnabled = canOpen
-            accessibilityDelegate = object : View.AccessibilityDelegate() {
-                override fun onInitializeAccessibilityNodeInfo(host: View, info: android.view.accessibility.AccessibilityNodeInfo) {
-                    super.onInitializeAccessibilityNodeInfo(host, info)
-                    info.className = android.widget.Button::class.java.name
-                }
-            }
-        }
+        setContentView(page.view)
+        page.refresh()
     }
 
     private fun showSettings(savedConnection: RabiLinkRelayConfig = RabiLinkRelaySettings.load(this)) {
@@ -862,10 +728,8 @@ class MainActivity : Activity() {
         showingSettings = true
         avatarTargets.clear()
         mobileThread = null
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(RabiMobileUi.background) }
-        root.addView(RabiMobileUi.title(this, "设置", 23f).apply { setPadding(dp(20), dp(16), dp(20), dp(12)); setBackgroundColor(RabiMobileUi.surface) })
-        root.addView(buildUi(), LinearLayout.LayoutParams(-1, 0, 1f))
-        setContentView(root)
+        setContentView(buildSettingsPage(saved))
+        refreshSettingsPage()
         if (saved.baseUrl.isNotBlank()) {
             relayUrl.setText(saved.baseUrl)
             setUrlHelp("已填入上次验证过的服务器地址。App 会自动重新检查它是否可用。", RabiGuidanceTone.SUCCESS)
@@ -893,6 +757,72 @@ class MainActivity : Activity() {
         setContentView(history.root)
         history.root.post {
             if (screen == Screen.HISTORY && pcHistory === history) history.refreshVisibleLedger()
+        }
+    }
+
+    private fun openVoice(entry: String = "assistant") {
+        startActivity(Intent(this, com.rabi.link.assistant.MobileAssistantActivity::class.java)
+            .putExtra("voice_entry", entry))
+    }
+
+    private fun navigateWorkspace(key: String) {
+        when (key) {
+            "assistant", "voiceSettings", "voiceTask" -> return openVoice(key)
+            "settings" -> {
+                if (screen != Screen.SETTINGS) showSettings()
+                return
+            }
+            "agent-services" -> {
+                if (screen != Screen.AGENT_SERVICES) showAgentServices()
+                return
+            }
+            "back" -> {
+                val previous = workspaceTrail.removeLastOrNull() ?: "home"
+                if (previous == "settings") {
+                    workspacePage = workspaceTrail.removeLastOrNull() ?: "home"
+                    val original = settingsReturnScreen
+                    showSettings()
+                    settingsReturnScreen = original
+                    return
+                }
+                workspacePage = previous
+            }
+            "home", "messages" -> {
+                workspacePage = key
+                workspaceTrail.clear()
+            }
+            in workspaceChildren -> {
+                if (key == workspacePage && screen == Screen.CONVERSATIONS) return
+                workspaceTrail.add(workspacePage)
+                if (screen == Screen.SETTINGS) workspaceTrail.add("settings")
+                workspacePage = key
+            }
+            else -> return
+        }
+        if (screen != Screen.CONVERSATIONS || mobileWorkspace == null) return showConversationList()
+        setContentView(requireNotNull(mobileWorkspace))
+        renderConversationList()
+        if (workspacePage == "devices") loadRouteTargets(force = true)
+    }
+
+    private fun openDeviceSessions(request: JSONObject) {
+        if (workspacePage != "devices" || agentWebLaunchPending) return
+        val relay = RabiLinkRelaySettings.load(this)
+        val origin = RabiPersonaWebTarget.relayOrigin(relay.baseUrl) ?: return showSettings()
+        val computer = routeComputers?.takeIf { it.first == relay }?.second?.get(request.optString("id"))
+        if (!relay.configured || RabiLinkRelaySettings.accountId(this).isBlank() ||
+            computer == null || !computer.online || computer.guid.isNullOrBlank() || computer.guid != request.optString("guid")) {
+            toast("电脑状态已变化，正在刷新。")
+            loadRouteTargets(force = true)
+            return
+        }
+        agentWebLaunchPending = true
+        runCatching {
+            RabiPersonaWebActivity.open(this, origin, relay, computer.id, "", RabiPersonaPage.AGENT_SERVICES,
+                requestAgentServices, computer.guid)
+        }.onFailure {
+            agentWebLaunchPending = false
+            toast("暂时无法打开会话，请重试。")
         }
     }
 
@@ -936,6 +866,8 @@ class MainActivity : Activity() {
         val scope = Triple(relay.baseUrl, relay.token, RabiLinkRelaySettings.accountId(this))
         if (messageViewScope == scope) return
         if (messageViewScope != null) {
+            workspaceTrail.clear()
+            workspacePage = "home"
             conversationQuery = ""
             listScrollY = 0
         }
@@ -951,6 +883,10 @@ class MainActivity : Activity() {
         retainedThread = null
         mobileThread = null
         messageViewScope = null
+        homeActivityRead = null
+        homeActivityAt = 0L
+        homeActivity = org.json.JSONArray()
+        workspaceNavigation.unread(0)
         workspaceRows = emptyMap()
         workspaceSummaries = null
         workspaceAvatars.clear()
@@ -974,9 +910,22 @@ class MainActivity : Activity() {
             "status" -> if (!accountProfileSaving && pendingAccountStatus == null) chooseAccountStatus()
             "settings" -> showSettings()
             "widgets" -> startActivity(Intent(this, com.rabi.link.modules.rokid.RokidGlassesActivity::class.java))
-            "devices" -> openRecordingPage("devices")
+            "navigate" -> navigateWorkspace(message.optString("page"))
+            "devices" -> navigateWorkspace("devices")
+            "manageDevices" -> chooseComputer()
+            "addDevice" -> com.rabi.link.recording.RabiRecordingHubActivity.showAddDevice(this)
+            "wearable" -> startActivity(Intent(this, com.rabi.link.modules.wearable.WearableHealthSettingsActivity::class.java))
+            "recordDevices" -> openRecordingPage("devices")
+            "records" -> openRecordingPage("records")
             "history" -> showPcHistory(openList = true)
-            "assistant" -> startActivity(Intent(this, com.rabi.link.assistant.MobileAssistantActivity::class.java))
+            "openAgentServices" -> openDeviceSessions(message)
+            "assistant", "voiceTask", "voiceSettings" -> openVoice(message.getString("action"))
+            "models" -> startActivity(Intent(this, com.rabi.link.models.PhoneModelsActivity::class.java))
+            "location" -> startActivity(Intent(this, com.rabi.link.location.LocationSettingsActivity::class.java))
+            "saveHome" -> if (workspacePage == "custom") message.optJSONObject("options")?.let {
+                dashboard.save(it)
+                navigateWorkspace("back")
+            }
             "appearance" -> startActivity(Intent(this, RabiAppearanceActivity::class.java))
             "reload" -> loadRouteTargets(force = true)
             "retry" -> renderConversationList()
@@ -996,6 +945,7 @@ class MainActivity : Activity() {
         screen = Screen.CHAT
         showingSettings = false
         activeRouteId = routeId
+        dashboard.remember(routeId)
         chatAgentActivity.select(null)
         chatRead = null
         lastReadChatSignature = ""
@@ -1323,6 +1273,29 @@ class MainActivity : Activity() {
         })
     }
 
+    // Read the account-scoped Agent cache off the UI thread and paint messages immediately.
+    private fun refreshHomeActivity() {
+        val scope = messageViewScope ?: return
+        if (homeActivityRead != null || chatReader.isShutdown) return
+        if (homeActivityAt > 0 && android.os.SystemClock.elapsedRealtime() - homeActivityAt < 5_000L) return
+        val pending = Any()
+        homeActivityRead = pending
+        chatReader.execute {
+            val result = runCatching { MobileAgentServices.homePreview(applicationContext) }.getOrNull()
+            runOnUiThread {
+                if (pending !== homeActivityRead) return@runOnUiThread
+                homeActivityRead = null
+                homeActivityAt = android.os.SystemClock.elapsedRealtime()
+                if (isDestroyed || isFinishing || scope != messageViewScope || result == null) return@runOnUiThread
+                val relay = RabiLinkRelaySettings.load(this)
+                if (scope != Triple(relay.baseUrl, relay.token, RabiLinkRelaySettings.accountId(this))) return@runOnUiThread
+                if (result.toString() == homeActivity.toString()) return@runOnUiThread
+                homeActivity = result
+                if (workspacePage == "home") renderConversationList()
+            }
+        }
+    }
+
     private fun renderConversationList() {
         // A catalog request can finish after the assistant covers this Activity.
         // registerRuntime renders the latest catalog when the list resumes.
@@ -1358,7 +1331,14 @@ class MainActivity : Activity() {
             .put("nativeNavigation", true)
             .put("shortcuts", shortcuts)
             .put("settings", settings)
+        dashboard.populate(snapshot, workspacePage, relay, routeComputers?.takeIf { it.first == relay }?.second, routeRequest != null)
+        lastHomeVoice = snapshot.optJSONObject("voice").toString()
+        if (workspacePage == "home" && relay.configured) {
+            snapshot.put("agentActivity", homeActivity)
+            refreshHomeActivity()
+        } else homeActivityAt = 0L
         fun showEmpty(empty: JSONObject) {
+            workspaceNavigation.unread(0)
             workspaceRows = emptyMap()
             workspaceAvatars.clear()
             workspace.render(snapshot.put("conversations", org.json.JSONArray()).put("status", empty))
@@ -1392,6 +1372,7 @@ class MainActivity : Activity() {
             return
         }
         workspaceRows = rows.associateBy { it.id }
+        workspaceNavigation.unread(rows.sumOf { it.unread })
         workspaceAvatars.keys.retainAll { workspaceRows.containsKey(it.routeId) }
         val conversations = org.json.JSONArray()
         for (row in rows) {
@@ -2134,53 +2115,111 @@ class MainActivity : Activity() {
         }.onFailure { toast("没有可打开该文件的应用") }
     }
 
+    private val settingsPage get() = workspaceContent.getChildAt(0) as? MobileSettingsPage
     private var widgetSwitch: android.widget.Switch? = null
-    private fun widgetSettingsRow(): View {
-        fun openEditor() = startActivity(Intent(this, com.rabi.link.modules.rokid.RokidGlassesActivity::class.java))
-        val row = RabiMobileUi.actionRow(this, R.drawable.ic_ui_glasses, "眼镜小组件", chevron = false, grouped = true) { openEditor() }
+
+    private fun openWidgetSettings() {
+        startActivity(Intent(this, com.rabi.link.modules.rokid.RokidGlassesActivity::class.java))
+    }
+
+    private fun widgetSettingsControl(): View {
         val control = RabiMobileUi.styleSwitch(this, android.widget.Switch(this))
         control.contentDescription = "使用眼镜"
         control.isChecked = GlassWidgetLink.enabled(this)
         control.setOnClickListener {
             GlassWidgetLink.enable(this, control.isChecked)
-            if (control.isChecked && !GlassWidgetLink.authorized(this)) openEditor()
+            if (control.isChecked && !GlassWidgetLink.authorized(this)) openWidgetSettings()
         }
         widgetSwitch = control
-        row.addView(control, LinearLayout.LayoutParams(-2, dp(48)))
-        return row
+        return control
     }
 
-    private fun buildUi(): View {
-        val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(16), dp(16), dp(28))
-            setBackgroundColor(RabiMobileUi.background)
+    private fun renderSettingsAccount() {
+        val relay = RabiLinkRelaySettings.load(this)
+        val id = RabiLinkRelaySettings.accountId(this)
+        val snapshot = accountProfile?.takeIf {
+            id.isNotBlank() && it.profile.id == id && accountProfileConnection == relay &&
+                accountProfileScope == (relay.baseUrl to id)
         }
-        val entries = listOf(
-            RabiMobileUi.actionRow(this, R.drawable.ic_ui_palette, "皮肤与外观", grouped = true) { RabiAppearanceActivity.open(this) },
-            RabiMobileUi.actionRow(this, R.drawable.ic_ui_storage, "模型服务", grouped = true) {
-                startActivity(Intent(this, com.rabi.link.models.PhoneModelsActivity::class.java))
-            },
-            RabiMobileUi.actionRow(this, R.drawable.ic_ui_devices, "设备", grouped = true) { openRecordingPage("devices") },
-            widgetSettingsRow(),
-            RabiMobileUi.actionRow(this, R.drawable.ic_ui_devices, "位置记录", grouped = true) { startActivity(Intent(this, com.rabi.link.location.LocationSettingsActivity::class.java)) },
-            RabiMobileUi.actionRow(this, R.drawable.ic_ui_devices, "共享手机屏幕", grouped = true) { startActivity(Intent(this, com.rabi.link.phonecontrol.PhoneScreenShareActivity::class.java)) },
-            RabiMobileUi.settingsGroup(this, R.drawable.ic_ui_account, "连接与电脑", serverCard(), grouped = true),
-            RabiMobileUi.actionRow(this, R.drawable.ic_ui_devices, "文件操作", grouped = true) { showPhoneFileSettings() },
-            RabiMobileUi.settingsGroup(this, R.drawable.ic_ui_volume, "语音与消息", conversationCard(), grouped = true),
-            RabiMobileUi.settingsGroup(this, R.drawable.ic_ui_tune, "连接诊断", conversationRuntimeCard(), grouped = true),
-            RabiMobileUi.settingsGroup(this, R.drawable.ic_ui_tools, "高级工具", toolsCard(), grouped = true),
-        )
-        content.addView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = panel(RabiMobileUi.surface, android.graphics.Color.TRANSPARENT, 20)
-            clipToOutline = true
-            entries.forEachIndexed { index, entry ->
-                if (index > 0) addView(RabiMobileUi.insetDivider(this@MainActivity, 56), LinearLayout.LayoutParams(-1, 1))
-                addView(entry)
-            }
+        val status = snapshot?.let { pendingAccountStatus ?: it.profile.status }
+        val detail = when {
+            id.isBlank() -> "登录后管理头像与昵称"
+            status != null -> "${accountStatusLabel(status)} · RabiLink 个人账号"
+            else -> "RabiLink 个人账号"
+        }
+        settingsPage?.showAccount(snapshot?.profile?.displayName?.takeIf { it.isNotBlank() } ?: "个人账号",
+            detail, snapshot?.avatar)
+    }
+
+    private fun refreshSettingsPage() {
+        val page = settingsPage ?: return
+        widgetSwitch?.isChecked = GlassWidgetLink.enabled(this)
+        val selected = resources.getStringArray(R.array.mobile_theme_ids).indexOf(RabiMobileTheme.preference(this))
+        page.describe("皮肤与外观", resources.getStringArray(R.array.mobile_theme_names).getOrNull(selected).orEmpty())
+        refreshAccountProfile()
+        renderSettingsAccount()
+    }
+
+    private fun buildSettingsPage(saved: RabiLinkRelayConfig): View {
+        val page = MobileSettingsPage(this) {
+            if (RabiLinkRelaySettings.accountId(this).isBlank()) showLogin(restore = false) else openAccountProfile()
+        }
+        page.group("个性化")
+        page.item("皮肤与外观", R.drawable.ic_ui_palette, SettingsTone.PURPLE, keywords = "主题 字号 字体 浅色 深色 夜间") {
+            RabiAppearanceActivity.open(this)
+        }
+        page.item("自定义首页", R.drawable.ic_settings_panels, SettingsTone.BLUE, keywords = "主页 快捷入口 排序") {
+            navigateWorkspace("custom")
+        }
+        page.item("语音与消息", R.drawable.ic_ui_volume, keywords = "主动联系偏好 自动播放 语音回复 声音 存储 TTS 音色",
+            panel = conversationCard())
+
+        page.group("连接与服务")
+        page.item("设备", R.drawable.ic_ui_devices, SettingsTone.BLUE, "电脑、手机与穿戴设备") { navigateWorkspace("devices") }
+        val computers = RabiComputerDirectoryCache.preview(this, saved)
+        val connection = when {
+            !saved.configured -> "填写服务器地址和登录码"
+            computers.any { it.online != null } -> "${computers.count { it.online == true }} 台电脑在线"
+            else -> "选择电脑或检查连接"
+        }
+        page.item("连接与电脑", R.drawable.ic_ui_connection, detail = connection,
+            keywords = "登录码 服务器地址 选择电脑 自动检测 配对 Rabi PC", panel = serverCard())
+        page.item("模型服务", R.drawable.ic_settings_box, SettingsTone.BLUE, keywords = "本机模型 语音识别 语音合成 ASR TTS API 双工") {
+            startActivity(Intent(this, com.rabi.link.models.PhoneModelsActivity::class.java))
+        }
+        page.item("角色聊天", R.drawable.ic_settings_messages, SettingsTone.PURPLE, keywords = "会话 人格") {
+            navigateWorkspace("roles")
+        }
+        page.item("语音设置", R.drawable.ic_ui_voice, keywords = "语音助手 常驻转写 后台转写 唤醒 前文 投递 Agent 双工") {
+            openVoice("voiceSettings")
+        }
+
+        page.group("手机与穿戴")
+        page.item("全天记录", R.drawable.ic_ui_mic, SettingsTone.RED, keywords = "录音 采集 转写记录") { openRecordingPage("records") }
+        page.item("眼镜小组件", R.drawable.ic_settings_grid, SettingsTone.BLUE, keywords = "桌面 布局 Rokid",
+            control = widgetSettingsControl(), action = ::openWidgetSettings)
+        page.item("位置记录", R.drawable.ic_settings_location, SettingsTone.GREEN, keywords = "定位 轨迹") {
+            startActivity(Intent(this, com.rabi.link.location.LocationSettingsActivity::class.java))
+        }
+        page.item("共享手机屏幕", R.drawable.ic_settings_screen_share, SettingsTone.BLUE, keywords = "屏幕共享 远控 投屏") {
+            startActivity(Intent(this, com.rabi.link.phonecontrol.PhoneScreenShareActivity::class.java))
+        }
+        page.item("文件操作", R.drawable.ic_settings_folder, SettingsTone.ORANGE, keywords = "访问权限 文件夹") {
+            showPhoneFileSettings()
+        }
+
+        page.group("更多")
+        page.item("连接诊断", R.drawable.ic_ui_pulse, keywords = "消息连接 恢复 网络 队列 错误", panel = conversationRuntimeCard())
+        page.item("高级工具", R.drawable.ic_ui_tools, SettingsTone.GRAY, keywords = "配置助手 Agent 接口测试中心", panel = toolsCard())
+        page.item("首次连接", R.drawable.ic_settings_qr_code, keywords = "新手 引导 配对 登录码", panel = card().apply {
+            addView(title("连接你的电脑"))
+            addView(note("1. 在电脑上打开 Rabi PC，在「RabiLink / 移动端」复制登录码。"))
+            addView(note("2. 让手机和电脑连上同一网络，点「自动检测」查找服务器，也可以手动填写地址。"))
+            addView(note("3. 粘贴登录码，点「连接 Rabi」。连接成功后，就能在「设备」里看到电脑。"))
+            addView(primary("前往连接与电脑") { page.openPanel("连接与电脑") })
         })
-        return ScrollView(this).apply { addView(content) }
+        page.item("全部功能", R.drawable.ic_settings_layout_grid, SettingsTone.PURPLE) { navigateWorkspace("all") }
+        return page
     }
 
     override fun onResume() {
@@ -2194,13 +2233,15 @@ class MainActivity : Activity() {
         }
         GlassWidgetLink.resumed(this)
         registerRuntime()
-        if (screen == Screen.SETTINGS) widgetSwitch?.isChecked = GlassWidgetLink.enabled(this)
+        if (screen == Screen.SETTINGS) refreshSettingsPage()
         if (screen == Screen.CONVERSATIONS || screen == Screen.CHAT) loadRouteTargets()
         if (screen == Screen.CHAT) {
             loadChatAgentActivity(refresh = true)
             syncSelectedRoleChat()
         }
-        if (screen == Screen.AGENT_SERVICES) refreshAgentDirectory?.invoke()
+        if (screen == Screen.AGENT_SERVICES) {
+            if (mobileAgents?.current() == true) mobileAgents?.refresh() else showAgentServices()
+        }
         if (screen == Screen.HISTORY) {
             pcHistory?.refreshVisibleLedger()
             pcHistory?.refreshDirectory()
@@ -2240,6 +2281,7 @@ class MainActivity : Activity() {
     override fun onPause() {
         GlassWidgetLink.paused(this)
         resumed = false
+        mobileAgents?.pause()
         workspaceSummaries = null
         chatAgentActivity.select(null)
         unregisterRuntime()
@@ -2315,7 +2357,7 @@ class MainActivity : Activity() {
         val actions = row()
         actions.addView(secondary("自动检测") { scanLocalRabi() }, LinearLayout.LayoutParams(0, -2, 1f))
         addView(actions)
-        addView(secondary("打开消息") { showConversationList() },full(0,8,0,0))
+        addView(secondary("打开消息") { navigateWorkspace("messages") },full(0,8,0,0))
     }
 
     private fun toolsCard(): View = card().apply {
@@ -2655,6 +2697,8 @@ class MainActivity : Activity() {
             com.rabi.link.recording.TargetWorkerIdentity.save(this, url, token, state.selectedWorker?.id.orEmpty())
             state.selectedWorker?.let { RabiLinkRelaySettings.rememberComputer(this,it.name,it.id,url,token) }
             RabiLinkRelaySettings.saveAuthenticated(this, url, token, accountId)
+            if (screen == Screen.SETTINGS && RabiLinkRelaySettings.accountId(this) == accountId)
+                settingsPage?.describe("连接与电脑", "${state.workers.count { it.online }} 台电脑在线")
             RabiConversationService.start(this) // Message transport only.
             setUrlHelp("服务器地址验证通过，已保存到本机。", RabiGuidanceTone.SUCCESS)
             setTokenHelp("登录码验证通过，已安全保存到本机。", RabiGuidanceTone.SUCCESS)
@@ -2761,6 +2805,7 @@ class MainActivity : Activity() {
         accountProfileEditor?.dismiss()
         personaHome?.dismiss()
         pcHistory?.close()
+        mobileAgents?.release()
         if(managerTransport.isInitialized()) managerTransport.value.close()
         super.onDestroy()
     }

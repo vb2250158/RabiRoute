@@ -20,7 +20,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import javax.net.ssl.HttpsURLConnection
 
-/** Synchronous, for worker threads. Only the native HTTP client sees a saved key. */
+/** Synchronous, for worker threads. Saved keys remain with the native clients. */
 internal class PhoneModelStore(
     private val file: File,
     private val key: (create: Boolean) -> SecretKey,
@@ -53,6 +53,9 @@ internal class PhoneModelStore(
     }
 
     private class Problem(message: String) : IllegalArgumentException(message)
+
+    val speech = PhoneSpeech({ access { it } }, connect)
+    val duplex = PhoneDuplex { access { it } }
 
     fun list(): JSONArray = access { rows ->
         JSONArray().apply { for (row in rows) put(publicFields(row)) }
@@ -108,7 +111,7 @@ internal class PhoneModelStore(
         }
         val supported = when (category) {
             "llm" -> protocol in setOf("chat", "responses", "anthropic")
-            "asr", "speaker" -> protocol == "custom"
+            "asr", "speaker", "realtime" -> protocol == "custom"
             "tts", "image", "video" -> protocol == "custom" || protocol == "minimax"
             else -> false
         }
@@ -150,7 +153,7 @@ internal class PhoneModelStore(
                 val identifier = entry.string("model")
                 val kind = entry.string("category")
                 if (identifier.isBlank() || identifier.length > 256 || identifier.any { it.isISOControl() } || identifier.exposes(secret) ||
-                    !unique.add(identifier) || kind !in setOf("llm","tts","asr","speaker","image","video","music")) {
+                    !unique.add(identifier) || kind !in setOf("llm","tts","asr","speaker","image","video","music","realtime")) {
                     throw Problem("请检查模型分类和 ID，不能包含密钥或重复的模型")
                 }
                 entries.put(JSONObject().put("model", identifier).put("category", kind))
@@ -215,11 +218,46 @@ internal class PhoneModelStore(
         throw Problem("此服务中没有该模型，请重新选择")
     }
 
-    fun ask(id: String, prompt: String, requestedModel: String = "", requestedCategory: String = ""): String {
+    private class AgentModel(val service: String, val key: String, val name: String, val label: String, val ready: Boolean)
+    private fun agentCatalog(): List<AgentModel> = access { rows ->
+        buildList {
+            for (row in rows) {
+                if (row.getString("protocol") !in setOf("chat", "responses", "anthropic", "codex")) continue
+                val models = row.optJSONArray("models") ?: JSONArray().put(row)
+                for (i in 0 until models.length()) {
+                    val item = models.getJSONObject(i)
+                    val name = item.getString("model")
+                    if (item.optString("category", "llm") != "llm" || name.isBlank() || PhoneDuplex.isRealtime(row, item)) continue
+                    val expires = row.optLong("expiresAt")
+                    add(AgentModel(row.getString("id"), PhoneSpeech.modelId(row, "llm", name),
+                        name, row.getString("name"), expires <= 0 || expires > System.currentTimeMillis()))
+                }
+            }
+        }
+    }
+
+    fun agentModels() = JSONArray().apply {
+        for (model in agentCatalog()) put(JSONObject().put("id", model.key).put("name", model.name)
+            .put("service", model.label).put("available", model.ready))
+    }
+
+    fun runAgent(modelKey: String, instructions: String, input: String): String {
+        val selection = agentCatalog().singleOrNull { it.key == modelKey && it.ready } ?: error("PHONE_AGENT_MODEL_MISSING")
+        return complete(selection.service, input, selection.name, "llm", instructions, modelKey)
+    }
+
+    fun ask(id: String, prompt: String, requestedModel: String = "", requestedCategory: String = ""): String =
+        complete(id, prompt, requestedModel, requestedCategory, "", "")
+
+    private fun complete(id: String, prompt: String, requestedModel: String, requestedCategory: String,
+                         instructions: String, modelKey: String): String {
         if (prompt.isBlank()) throw Problem("请输入要发送的内容")
         return invokeModel(id) { row, secret ->
             val protocol = row.getString("protocol")
             val (model, category) = selected(row, requestedModel, requestedCategory)
+            if (instructions.isNotEmpty() && (category != "llm" || modelKey != PhoneSpeech.modelId(row, category, model))) {
+                throw Problem("手机 Agent 模型已变更，请重新选择")
+            }
             val endpoint = row.getString("endpoint")
             if (category != "llm") {
                 val url = when (protocol) {
@@ -235,7 +273,9 @@ internal class PhoneModelStore(
                     val expires = row.getLong("expiresAt")
                     if (expires > 0 && expires <= System.currentTimeMillis()) throw Problem("Codex 登录已过期，请重新导入")
                     val account = row.getString("accountId")
-                    val sse = request(PhoneCodex.ENDPOINT, protocol, secret, PhoneCodex.body(model, prompt), PhoneCodex.headers(account))
+                    val body = PhoneCodex.body(model, prompt)
+                    if (instructions.isNotEmpty()) body.put("instructions", instructions)
+                    val sse = request(PhoneCodex.ENDPOINT, protocol, secret, body, PhoneCodex.headers(account))
                     PhoneCodex.read(sse).also {
                         if (it.exposes(account)) throw Problem("回复中包含登录信息，已隐藏")
                     }
@@ -244,8 +284,14 @@ internal class PhoneModelStore(
                     val body = JSONObject().put("model", model)
                     if (protocol == "responses") {
                         body.put("input", prompt).put("store", false)
+                        if (instructions.isNotEmpty()) body.put("instructions", instructions)
                     } else {
-                        body.put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", prompt)))
+                        val messages = JSONArray()
+                        if (instructions.isNotEmpty()) {
+                            if (protocol == "anthropic") body.put("system", instructions)
+                            else messages.put(JSONObject().put("role", "system").put("content", instructions))
+                        }
+                        body.put("messages", messages.put(JSONObject().put("role", "user").put("content", prompt)))
                         if (protocol == "anthropic") body.put("max_tokens", 2048)
                     }
                     readText(protocol, JSONObject(request(endpoint, protocol, secret, body)))

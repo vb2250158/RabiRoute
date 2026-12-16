@@ -1,0 +1,208 @@
+package com.rabi.link
+
+import com.rabi.link.MobileAgentCreation.Response
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import java.time.LocalDate
+import java.time.ZoneId
+
+class MobileAgentDirectoryTest {
+    private val device = MobileAgentDirectory.key("worker","guid")
+    private val source = "42".repeat(16)
+    private val thread = "task +=&/测试"
+    private fun task(id: String = thread) = JSONObject().put("id", id).put("title", "阅读计划")
+        .put("state", "waiting").put("updatedAt", "2026-12-15T03:00:00.000Z")
+        .put("cwd", "D:\\Work\\Plan").put("rootSession", true)
+    private fun owner(provider: String = "codex", vararg rows: JSONObject) = JSONObject()
+        .put("host", true).put("provider", provider).put("instanceId", "instance").put("agentId", "local:" + provider)
+        .put("sourceId", source).put("state", "ready").put("label", "Agent").put("items", JSONArray(rows.toList()))
+
+    private fun directory(vararg providers: JSONObject, ready: Boolean = true) = JSONObject().put("ready", ready)
+        .put("sources", JSONArray(providers.toList()))
+    private fun endpoint(provider: String = "codex") =
+        MobileAgentDirectory.overview(device, directory(owner(provider, task()))).endpoints.single()
+
+    @Test fun phoneShowsOnlyActualStateAndKeepsSessionsDistinct() {
+        val sessions = JSONArray()
+        for (state in listOf("idle","generating","completed","failed","interrupted","other")) {
+            sessions.put(JSONObject().put("id", state).put("status", state).put("updated", 12345L)
+                .put("name","角色").put("preview","摘要").put("title","计划").put("busy", state == "other"))
+        }
+        sessions.put(JSONObject().put("title","缺少身份"))
+        val phone = MobileAgentDirectory.phone(JSONObject().put("sessions", sessions))
+        assertEquals(listOf("idle","running","completed","failed","interrupted","running"), phone.rows.map { it.state })
+        assertEquals(6, phone.rows.map { it.key }.distinct().size)
+        assertEquals("角色 · 摘要", phone.rows.first().preview)
+        assertTrue(phone.canCreate)
+    }
+
+    @Test fun sourceAndDeviceIdentityAreRequiredAndCodexChildrenStayOut() {
+        val good = owner("codex", task(), task("child").put("rootSession",false),
+            task("archived").put("archived",true), task())
+        val snapshot = MobileAgentDirectory.overview(device, directory(good,
+            owner("dsh",task()).put("deviceId","other"), owner("unused").put("state","unsupported")))
+        val owner = snapshot.endpoints.single()
+        val row = owner.rows.single()
+        assertEquals("waiting", row.state)
+        assertEquals(1797303600000L, row.updated)
+        assertEquals(thread, row.id)
+        val view = MobileAgentDirectory.viewRows(listOf(owner), true, setOf(row.key)).getJSONObject(0)
+        assertTrue(view.getBoolean("live"))
+        assertTrue(view.getBoolean("pinned"))
+        assertFalse(view.has("id"))
+        assertFalse(view.has("cwd"))
+        assertEquals("Plan", view.getString("project"))
+        val other = MobileAgentDirectory.overview("other", directory(good)).endpoints.single()
+        assertNotEquals(other.rows.first().key, row.key)
+        assertTrue(MobileAgentDirectory.overview(device, directory(good,good)).endpoints.isEmpty())
+        assertTrue(MobileAgentDirectory.overview(device, directory(good.put("sourceId","bad"))).endpoints.isEmpty())
+    }
+
+    @Test fun pagingUsesRankedOffsetRetainsLoadedRowsAndChecksOwner() {
+        val root = owner("codex",task()).put("hasMore", true)
+        val first = MobileAgentDirectory.overview(device, directory(root))
+        assertEquals(0, first.next)
+        fun ranked(id: String) = task(id).put("instanceId","instance").put("provider","codex").put("sourceId", source)
+        val results = directory(root).put("threads", JSONArray().put(ranked(thread)).put(ranked("older"))
+            .put(ranked("wrong").put("instanceId","other")).put(ranked("peer").put("deviceId","other")))
+            .put("nextOffset", 200)
+        val next = MobileAgentDirectory.append(first, results, 0)
+        assertEquals(listOf(thread, "older"), next.endpoints.single().rows.map { it.id })
+        val refreshed = MobileAgentDirectory.overview(device, directory(root), next)
+        assertEquals(200, refreshed.next)
+        assertEquals(2, refreshed.endpoints.single().rows.size)
+        assertThrows(IllegalArgumentException::class.java) { MobileAgentDirectory.append(next, results, 0) }
+        val warming = MobileAgentDirectory.overview(device, directory(ready = false), refreshed)
+        assertFalse(warming.endpoints.single().live)
+        assertEquals(2, warming.endpoints.single().rows.size)
+        assertTrue(MobileAgentDirectory.overview(device, directory(), refreshed).endpoints.isEmpty())
+    }
+
+    @Test fun projectionCanNeverOpenCachedRowsOrCarryPhoneContent() {
+        val directory = MobileAgentDirectory.overview(device, directory(owner("codex",task())))
+        val saved = MobileAgentPreview.capture(device,"电脑", directory, 10)
+        val document = MobileAgentPreview.encode("scope", listOf(saved))
+        for (field in listOf("preview","cwd","Work",thread,"sourceId","instanceId")) assertFalse(document.contains(field))
+        assertTrue(MobileAgentPreview.decode(document,"other",11).isEmpty())
+        assertTrue(MobileAgentPreview.decode(document,"scope",86_400_011).isEmpty())
+        val encoded = document.replace("\"live\":false","\"live\":true")
+        val row = MobileAgentPreview.decode(encoded,"scope",11).single().rows.getJSONObject(0)
+        assertFalse(row.getBoolean("live"))
+        assertEquals("阅读计划", row.getString("title"))
+    }
+
+    @Test fun homeIncludesAtMostFourPendingOrRunningRowsAndOnlyPhoneIsLive() {
+        val source = owner("codex",task("older"),task("running").put("state","running"),task("more"),task("last"))
+        val pc = MobileAgentPreview.capture(device, "工作电脑", MobileAgentDirectory.overview(device, directory(source)), 1L)
+        val phone = MobileAgentDirectory.phone(JSONObject().put("sessions", JSONArray()
+            .put(JSONObject().put("id","done").put("status","completed"))
+            .put(JSONObject().put("id","phone").put("status","waiting").put("preview","未公开的消息").put("updated",1897303600000L))))
+        val rows = MobileAgentPreview.home(listOf(pc), phone)
+        assertEquals(4, rows.length())
+        assertTrue(rows.getJSONObject(0).getBoolean("live"))
+        assertFalse(rows.getJSONObject(1).getBoolean("live"))
+        assertEquals("工作电脑", rows.getJSONObject(1).getString("device"))
+        for (index in 0 until rows.length()) assertEquals("waiting", rows.getJSONObject(index).getString("state"))
+        assertFalse(rows.toString().contains("未公开的消息"))
+    }
+
+    @Test fun deepLinkEscapesReservedCharactersAndRejectsExtraSelectors() {
+        val path = MobileAgentDestination(source = source, thread = thread).fragment
+        assertEquals("/roles/agent-sessions?source=&sessionSource=" + source + "&thread=task%20%2B%3D%26%2F%E6%B5%8B%E8%AF%95", path)
+        assertEquals("/roles/agent-sessions?source=&tab=usage", MobileAgentDestination("usage").fragment)
+        assertThrows(IllegalArgumentException::class.java) { MobileAgentDestination("agents", source, thread) }
+        assertThrows(IllegalArgumentException::class.java) { MobileAgentDestination(source = "a&tab=usage", thread = thread) }
+        assertThrows(IllegalArgumentException::class.java) { MobileAgentDestination("arbitrary") }
+    }
+
+    @Test fun usageRespectsCalendarPeriodAndDoesNotAddTheCacheTwice() {
+        val period = MobileAgentDirectory.Period(7, LocalDate.parse("2026-12-15"), ZoneId.of("Asia/Hong_Kong"))
+        assertTrue(period.path.endsWith("from=2026-12-09&to=2026-12-15&timeZone=Asia%2FHong_Kong"))
+        val data = JSONObject().put("sources",JSONArray().put(JSONObject().put("state","partial")))
+            .put("rows", JSONArray().also { rows ->
+                for (date in listOf("2026-12-08","2026-12-09","2026-12-15","2026-12-16")) {
+                    rows.put(JSONObject().put("agent","codex").put("day",date)
+                        .put("input", 12).put("output",7).put("cached",4))
+                }
+            })
+        val usage = period.project(device, data)
+        assertEquals(24, usage.getJSONObject("totals").getInt("input"))
+        assertEquals(14, usage.getJSONObject("totals").getInt("output"))
+        assertEquals(38, usage.getJSONArray("items").getJSONObject(0).getInt("tokens"))
+        assertEquals(7, usage.getJSONArray("trend").length())
+        assertTrue(usage.getString("notice").isNotEmpty())
+    }
+
+    private fun created() = Response(201, JSONObject().put("code",0).put("action","create")
+        .put("resolution","created").put("thread",JSONObject().put("id","new")))
+    private fun accepted() = Response(200, JSONObject().put("code",0).put("status","delivered")
+        .put("delivery",JSONObject().put("targetThreadId","new")))
+
+    @Test fun createsWithOpaqueWorkspaceThenSendsToCreatedThreadOnce() {
+        val owner = endpoint()
+        val action = MobileAgentCreation(owner,owner.workspaces.keys.single(),"新任务")
+        val calls = mutableListOf<Pair<String,JSONObject>>()
+        val result = action.submit { path, body ->
+            calls.add(path to body!!)
+            if (calls.size == 1) created() else accepted()
+        }
+        assertTrue(result.sent)
+        assertEquals(listOf("/api/agent/threads","/api/agent/webchat"), calls.map { it.first })
+        assertEquals("D:\\Work\\Plan", calls.first().second.getString("cwd"))
+        assertFalse(calls.first().second.has("prompt"))
+        assertEquals("new", calls.last().second.getString("threadId"))
+        assertEquals("新任务", calls.last().second.getString("prompt"))
+        assertNotEquals(calls.first().second.getString("deliveryId"), calls.last().second.getString("deliveryId"))
+        assertThrows(IllegalArgumentException::class.java) { MobileAgentCreation(owner,"D:\\Other","测试") }
+    }
+
+    @Test fun combinedCreateNeverSendsAgainAndUnsupportedSourcesAreReadOnly() {
+        val owner = endpoint("workbuddy")
+        val calls = mutableListOf<JSONObject>()
+        val result = MobileAgentCreation(owner,"","新任务").submit { _, body -> calls.add(body!!); created() }
+        assertTrue(result.sent)
+        assertEquals("新任务", calls.single().getString("prompt"))
+        for (node in listOf(owner.copy(live = false),owner.copy(host = false),owner.copy(agent = "other"),endpoint("unknown"))) {
+            assertFalse(node.canCreate)
+            assertThrows(IllegalArgumentException::class.java) { MobileAgentCreation(node,"","测试") }
+        }
+    }
+
+    @Test fun existingOrUncertainCreationDoesNotSend() {
+        for (result in listOf("existing","failed","unknown")) {
+            var writes = 0
+            val answer = MobileAgentCreation(endpoint(),"","测试").submit { _, _ ->
+                writes++
+                if (result == "unknown") throw IllegalStateException()
+                created().apply { body.put("resolution", result) }
+            }
+            assertFalse(answer.sent)
+            assertEquals(1,writes)
+            if (result == "unknown") assertTrue(answer.checkFirst)
+        }
+    }
+
+    @Test fun lostSendUsesOriginalReadOnlyReceiptAndChecksExactSession() {
+        for (session in listOf("new","wrong")) {
+            var id = ""
+            val requests = mutableListOf<String>()
+            val answer = MobileAgentCreation(endpoint("dsh"),"","测试").submit { path, body ->
+                requests.add(path)
+                when (requests.size) {
+                    1 -> created()
+                    2 -> {
+                        id = body!!.getString("deliveryId")
+                        throw IllegalStateException("disconnected")
+                    }
+                    else -> Response(200, JSONObject().put("code",0).put("data", JSONObject().put("state","committed")
+                        .put("receipt", JSONObject().put("endpoint",JSONObject().put("sessionId",session)))))
+                }
+            }
+            assertEquals(listOf("/api/agent/threads","/api/agent/webchat","/api/agent/deliveries/caller/" + id), requests)
+            assertEquals(session == "new", answer.sent)
+            assertEquals(session == "wrong", answer.checkFirst)
+        }
+    }
+}

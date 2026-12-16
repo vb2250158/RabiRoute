@@ -286,6 +286,7 @@ object GlassWidgetLink {
         private var agentRows=1
         private var rotateAgents=true
         private val status=JSONObject()
+        private val agentFields=listOf("count","index","text","source","status","titles","srcs","refs")
         private var applied=JSONArray()
         private var revision=0L
         private var inFlight:JSONArray?=null
@@ -367,7 +368,7 @@ object GlassWidgetLink {
                 rotateAgents=rotate
                 if(period==0){
                     agents?.close();agents=null
-                    for(key in listOf("count","index","text","source","status","titles"))status.remove(key)
+                    for(key in agentFields)status.remove(key)
                     statusJson=status.toString()
                 }else{
                     agents?.configure(rows,rotate,period)
@@ -397,22 +398,20 @@ object GlassWidgetLink {
             status.keys().asSequence().toList().forEach { status.remove(it) }
             statusJson="{}"
         }
-        private fun agentFrame(packet:JSONObject) {
+        private fun agentFrame(packet:JSONObject): Boolean {
             if(!packet.has("titles")){
                 val titles=JSONArray()
                 packet.optString("text").takeIf { it.isNotBlank() }?.let { titles.put(it) }
                 packet.put("titles",titles)
             }
-            for (key in listOf("count","index","text","source","status","titles")) status.put(key,packet.get(key))
+            // JSONObject.put(key, null) also clears a previous page's optional metadata.
+            for (key in agentFields) status.put(key,packet.opt(key))
             statusJson=status.toString()
-            send("agent", packet)
+            return send("agent", packet)
         }
         private fun checkAgents() {
             if(seconds==0 || agents?.current()==true)return
-            if(agents!=null) {
-                agents?.close()
-                agentFrame(RunningAgentDirectory().packet())
-            }
+            agents?.close()
             agents=GlassAgentSession(context,seconds,::agentFrame,agentRows,rotateAgents).also { it.start() }
         }
         private var stage="connect"
@@ -481,7 +480,8 @@ object GlassWidgetLink {
         fun refreshDisplay(){
             // Scale, multi-instance layouts and display policies all start at widget API 18.
             if(!live || !appUpdate.supportsScale)return
-            policy=display(context)
+            val settings=display(context)
+            policy=appUpdate.compatibleDisplay(settings)
             watchBrightness(policy?.optBoolean("follow")==true)
             if(!watchingDisplay){
                 val filter=IntentFilter().apply {
@@ -509,7 +509,7 @@ object GlassWidgetLink {
         private fun ping(previewStart:Boolean=false) {
             val ping=JSONObject()
             val power=WidgetBattery.read(context)
-            if(power.level in 0..100) {
+            if(power.level in 0..100 || status.has("level")) {
                 status.put("level",power.level).put("phoneCharging",power.charging)
                 statusJson=status.toString()
                 if(previewStart || ((showBattery || previewing) && (power.level!=confirmedBattery || power.charging!=confirmedCharging)))
@@ -654,7 +654,7 @@ object GlassWidgetLink {
                 stage="install";install=true;update("未收到眼镜回执，请检查版本")
                 return
             }
-            send("layout",JSONObject().put("profile",profile).put("items",applied))
+            send("layout",JSONObject().put("profile",profile).put("items",applied).put("awaitDisplay",true))
             timer.postDelayed({push()},1800)
         }
         private fun heartbeat(){
@@ -699,8 +699,11 @@ object GlassWidgetLink {
                 "applied" -> appliedChanges(msg.optLong("revision",-1))
                 "previewing" -> if(live && previewing) android.util.Log.d("RabiWidgets","Live layout acknowledged")
                 "alive" -> if(live) {
+                    agents?.acknowledge(msg.optString("rxAgent"),msg.optInt("rxCount",-1))
                     if(com.rabi.link.BuildConfig.DEBUG && msg.has("drawCount")) {
                         android.util.Log.d("RabiWidgets","Rendered agents="+msg.optInt("drawCount")+
+                            " rxAgent="+msg.optString("rxAgent")+" rxCount="+msg.optInt("rxCount",-1)+
+                            " drawAgent="+msg.optString("drawAgent")+
                             " index="+msg.optInt("drawIndex")+" phoneCharging="+msg.optBoolean("phoneCharging")+
                             " glassCharging="+msg.optBoolean("glassCharging")+" lit="+msg.optBoolean("lit")+" pets="+msg.optInt("pets")+
                             " fps="+msg.optInt("fps")+" brightness="+msg.optInt("brightness",-1))
@@ -710,7 +713,7 @@ object GlassWidgetLink {
                         confirmedCharging=msg.optBoolean("phoneCharging")
                     }
                     val level=msg.optInt("glassLevel",-1)
-                    if(level in 0..100) {
+                    if(msg.has("glassLevel")) {
                         status.put("glassLevel",level).put("glassCharging",msg.optBoolean("glassCharging"))
                         statusJson=status.toString()
                     }

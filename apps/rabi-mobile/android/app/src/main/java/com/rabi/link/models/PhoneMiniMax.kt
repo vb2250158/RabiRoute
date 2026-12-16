@@ -14,6 +14,8 @@ internal object PhoneMiniMax {
     private val h3Videos = setOf("MiniMax-H3", "MiniMax-H3-Highspeed", "MiniMax-H3-Lite", "MiniMax-H3-Max")
     private val h3Id = Regex("[A-Za-z0-9_-]+")
 
+    fun isOfficialChat(endpoint: String) = roots.any { endpoint.trimEnd('/') == it + "chat/completions" }
+
     fun validate(category: String, endpoint: String) {
         val path = paths[category] ?: unsupported()
         if (roots.none { endpoint == it + path }) throw MiniMaxProblem("请选择与模型分类对应的 MiniMax 接口地址")
@@ -103,7 +105,7 @@ internal object PhoneMiniMax {
         return result
     }
 
-    private fun checkResult(response: JSONObject) {
+    fun checkResult(response: JSONObject) {
         if (!response.isNull("error") ||
             (response.has("base_resp") && response.optJSONObject("base_resp")?.opt("status_code")?.toString() != "0")) {
             throw MiniMaxProblem("MiniMax 请求失败，请检查密钥、模型权限和额度")

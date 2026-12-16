@@ -42,6 +42,20 @@ class GlassWidgetInstrumentation : Instrumentation() {
             }
             check(eval("document.querySelectorAll('.tile').length")=="10")
             check(eval("items.every(i=>i.size===24 && i.seconds===5) && !document.querySelector('#canvas').innerHTML.includes('NaN')")=="true")
+            check(eval("""
+                (() => {
+                    pick('agent');
+                    const before=snapshot(), undoDepth=historyList.length;
+                    $('showHelp').click();
+                    if (!$('widgetHelp').open || $('helpTitle').textContent!=='Agent 动态') return false;
+                    leave();
+                    if ($('widgetHelp').open || selected!=='agent') return false;
+                    $('showHelp').click();
+                    $('dismissHelp').click();
+                    return !$('widgetHelp').open && snapshot()===before && historyList.length===undoDepth
+                        && selected==='agent' && !$('detail').hidden && $('save').disabled;
+                })()
+            """.trimIndent())=="true")
             check(eval("pick('clock');document.getElementById('save').click();items.length")=="4")
             check(GlassWidgets.layout(prefs.getString("widgetLayout","")!!).length()==4)
             check(eval("document.getElementById('remove').click();items.length")=="3")

@@ -27,6 +27,7 @@ final class PetPlayer {
     // IO thread only. Repeated events reuse decoded bitmaps and never read disk on draw.
     private final android.util.LruCache<String,Bitmap> decoded=new android.util.LruCache<>(2);
     private String line="";
+    private static final int SIMPLE_TEXT_WIDTH=142;
     private float overflow;
     private final Paint border=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final TextPaint body=new TextPaint(Paint.ANTI_ALIAS_FLAG|Paint.SUBPIXEL_TEXT_FLAG);
@@ -116,7 +117,7 @@ final class PetPlayer {
                             if (play!=playGeneration || SystemClock.elapsedRealtime()>=deadline) return;
                             action=strip;until=deadline;start=SystemClock.elapsedRealtime();frameMs=ms;
                             line=GlassTicker.dialogue(msg.optString("text"));
-                            overflow=label.measureText(line)-186;
+                            overflow=label.measureText(line)-SIMPLE_TEXT_WIDTH;
                             prepareBubble(msg);
                             reaction.run();
                         }
@@ -145,12 +146,13 @@ final class PetPlayer {
         boolean motion=count>1 && android.animation.ValueAnimator.areAnimatorsEnabled();
         int frame=motion?(int)((age/delay)%count):0;
         int left=item.optInt("x"),y=item.optInt("y");
-        boolean brief=GlassWidgets.isBrief(item);
+        boolean brief=!GlassWidgets.petBubble(item);
         int ax=GlassWidgets.anchor(left,GlassWidgets.width(item),480);
         int size=item.optInt("petSize",48);
         boolean desktop=!brief && "desktop".equals(item.optString("bubble"));
         boolean below=desktop && GlassWidgets.anchor(y,GlassWidgets.height(item),640)<0;
-        int x=left+(brief?4:desktop?ax>0?204-size:ax<0?4:(208-size)/2:ax>0?204:4);
+        int width=GlassWidgets.baseWidth(item);
+        int x=left+(ax>0?width-size-4:desktop && ax==0?(width-size)/2:4);
         int top=y+(desktop && !below?72:0);
         dest.set(x,top,x+size,top+size);source.set(48*frame,0,48*frame+48,48);
         canvas.drawBitmap(strip,source,dest,sprite);
@@ -160,7 +162,7 @@ final class PetPlayer {
             long duration=until-start;
             float transition=animate?WidgetView.ease(age,420):1;
             float extra=desktop?paragraph.getHeight()-46:overflow;
-            float shift=GlassTicker.dialogueOffset(extra,age,duration,animate,desktop?46:186);
+            float shift=GlassTicker.dialogueOffset(extra,age,duration,animate,desktop?46:SIMPLE_TEXT_WIDTH);
             canvas.save();
             if(desktop){
                 float tail=x+size/2f-left;
@@ -182,7 +184,7 @@ final class PetPlayer {
                 paragraph.draw(canvas);
             }else{
                 int edge=left+(ax>0?10:size+12);
-                canvas.clipRect(edge,y,edge+186,y+size);
+                canvas.clipRect(edge,y,edge+SIMPLE_TEXT_WIDTH,y+size);
                 float drift=(1-transition)*(ax>0?3:-3);
                 canvas.drawText(line,edge-shift+drift,y+size/2f+7,label);
             }

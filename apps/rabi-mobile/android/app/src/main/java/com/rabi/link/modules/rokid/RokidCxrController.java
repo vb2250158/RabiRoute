@@ -64,6 +64,7 @@ public final class RokidCxrController {
     }
 
     public void disconnect() {
+        linkState.reset();
         cxrLink.disconnect();
     }
 
