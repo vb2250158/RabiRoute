@@ -123,7 +123,7 @@ function containsIdr(packet) {
 }
 
 // The legacy ddagrab command can only address the default adapter and output.
-export function desktopEncoderCommands({ bounds, width, height, fps, singleDisplay, primary, port, format = "rtp" }) {
+export function desktopEncoderCommands({ bounds, width, height, fps, singleDisplay, primary, port, format = "rtp", localCursor = false }) {
   const even = n => Math.floor(n / 2) * 2;
   if (![bounds.x, bounds.y, bounds.width, bounds.height, width, height, fps].every(Number.isSafeInteger)
     || width < 2 || height < 2 || width > bounds.width || height > bounds.height || fps < 1 || (fps > 60 && (format !== "rtp" || !nativeRates.includes(fps)))
@@ -134,9 +134,10 @@ export function desktopEncoderCommands({ bounds, width, height, fps, singleDispl
   const outWidth = even(width), outHeight = even(height);
   const kbps = desktopBitrate(outWidth, outHeight, fps);
   const bitrate = kbps + "k";
-  const input = ["-f", "gdigrab", "-draw_mouse", "1", "-framerate", String(fps), "-offset_x", String(bounds.x),
+  const omitCursor = format === "rtp" && localCursor === true;
+  const input = ["-f", "gdigrab", "-draw_mouse", omitCursor ? "0" : "1", "-framerate", String(fps), "-offset_x", String(bounds.x),
     "-offset_y", String(bounds.y), "-video_size", bounds.width + "x" + bounds.height, "-i", "desktop"];
-  const decoder = ["-f", "lavfi", "-i", "ddagrab=output_idx=0:framerate=" + fps + ":output_fmt=bgra"];
+  const decoder = ["-f", "lavfi", "-i", "ddagrab=output_idx=0:framerate=" + fps + ":output_fmt=bgra" + (omitCursor ? ":draw_mouse=0" : "")];
   const scale = "scale=" + outWidth + ":" + outHeight + ":flags=fast_bilinear";
   // Keep roughly two frames per second on an unchanged desktop. A changed
   // frame goes through immediately and the scheduled IDR still runs each second.
@@ -257,6 +258,17 @@ export function desktopOfferFps({ fps, sdp }) {
   return rates.length === 1 && nativeRates.includes(value) && String(value) === rates[0][1] ? value : fps;
 }
 
+// The SDP answer precedes encoder startup. All candidates must honor the same
+// cursor policy even when the first encoder fails before producing a picture.
+export function desktopVideoOptions(offer) {
+  const fps = desktopOfferFps(offer);
+  const cursor = offer.sdp.split(/\r?\n/).filter(line => /^a=x-rabi-local-cursor(?:[: \t]|$)/.test(line));
+  const localCursor = cursor.length === 1 && cursor[0] === "a=x-rabi-local-cursor:1";
+  const answerAttributes = (fps > 60 ? "a=x-rabi-desktop-fps:" + fps + "\r\n" : "")
+    + (localCursor ? "a=x-rabi-local-cursor:1\r\n" : "");
+  return { fps, localCursor, answerAttributes };
+}
+
 export function validDesktopOffer(offer) {
   if (!offer || !Number.isSafeInteger(offer.fps) || offer.fps < 1 || offer.fps > 60
     || typeof offer.sdp !== "string" || offer.sdp.length > 60000 || !offer.sdp.startsWith("v=0")) return false;
@@ -325,8 +337,8 @@ export async function startDesktopVideo(offer, geometry, signal, onReceiverProgr
     // Windows defaults to a small UDP buffer. An IDR frame can arrive as hundreds of back-to-back datagrams.
     socket.setRecvBufferSize(4 * 1024 * 1024);
     socket.on("error", close);
-    const fps = desktopOfferFps(offer);
-    const candidates = desktopEncoderCommands({ ...geometry, fps, port: socket.address().port });
+    const { fps, localCursor, answerAttributes } = desktopVideoOptions(offer);
+    const candidates = desktopEncoderCommands({ ...geometry, fps, localCursor, port: socket.address().port });
     const { sender } = peer.addTransceiver(track, { direction: "sendonly" });
     const kbps = desktopBitrate(geometry.width, geometry.height, fps);
     const native = process.platform === "win32" && process.arch === "x64" && geometry.display &&
@@ -351,6 +363,9 @@ export async function startDesktopVideo(offer, geometry, signal, onReceiverProgr
         pacer.setRate(rate);
       } });
       const args = [bounds.x, bounds.y, bounds.width, bounds.height, width & ~1, height & ~1, fps, feedback.kbps, display];
+      // Older binaries reject the extra argument before capturing, so the
+      // existing startup fallback can try FFmpeg with cursor drawing disabled.
+      if (localCursor) args.push("--local-cursor");
       const proc = spawn(packagedDesktopEncoder, args.map(String), { windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
       pacer = desktopRtpPacer({ kbps: feedback.kbps, local, send: packet => sender.sendRtp(packet), fail: close,
         onBacklog: () => feedback.recover(true) });
@@ -405,6 +420,6 @@ export async function startDesktopVideo(offer, geometry, signal, onReceiverProgr
     signal.throwIfAborted();
     if (!/^a=sendonly\s*$/m.test(peer.localDescription.sdp) || !/^a=rtpmap:\d+ H264\/90000\s*$/im.test(peer.localDescription.sdp))
       throw new Error("The desktop receiver did not negotiate H.264.");
-    return { sdp: peer.localDescription.sdp + (fps > 60 ? "a=x-rabi-desktop-fps:" + fps + "\r\n" : "") };
+    return { sdp: peer.localDescription.sdp + answerAttributes };
   } catch (error) { close(); throw error; }
 }

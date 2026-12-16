@@ -4,7 +4,7 @@ import { EventEmitter } from "node:events";
 import { syncBuiltinESMExports } from "node:module";
 import { Readable } from "node:stream";
 import { mock, test } from "node:test";
-import { desktopOfferFps, desktopEncoderCommands, desktopRtpPacer, observeDesktopReceiver, startDesktopMp4, validDesktopOffer } from "../lib/desktop-video.mjs";
+import { desktopOfferFps, desktopVideoOptions, desktopEncoderCommands, desktopRtpPacer, observeDesktopReceiver, startDesktopMp4, validDesktopOffer } from "../lib/desktop-video.mjs";
 import { ComputerControlService } from "../lib/computer-control-service.mjs";
 
 const bounds = { x: 0, y: 0, width: 1920, height: 1080 };
@@ -20,6 +20,45 @@ test("native frame rates require an explicit, unambiguous video offer and stay o
     const geometry = { bounds, width: 1920, height: 1080, singleDisplay: true, fps, port: 5000 };
     assert.ok(desktopEncoderCommands(geometry)[0].some(arg => arg.includes("framerate=" + fps + ":")));
     assert.throws(() => desktopEncoderCommands({ ...geometry, format: "mp4" }));
+  }
+});
+
+test("only a single explicit local cursor offer is acknowledged, independently of FPS and input channels", () => {
+  const cursor = "a=x-rabi-local-cursor:1";
+  const options = extra => desktopVideoOptions({ ...offer, sdp: offer.sdp + extra });
+  for (const value of ["", "0", "01", "1 ", "true", "1\r\na=x-rabi-local-cursor:0", "1\na=x-rabi-local-cursor:1"]) {
+    assert.deepEqual(options("a=x-rabi-local-cursor:" + value + "\r\n"), { fps: 60, localCursor: false, answerAttributes: "" });
+  }
+  assert.deepEqual(options(""), { fps: 60, localCursor: false, answerAttributes: "" });
+  assert.deepEqual(options(cursor + "\n"), { fps: 60, localCursor: true, answerAttributes: cursor + "\r\n" });
+  const input = "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=sctp-port:5000\r\n";
+  const highRate = "a=x-rabi-desktop-fps:144\r\n";
+  assert.deepEqual(options(input + highRate + cursor + "\r\na=x-rabi-lan:1\r\n"),
+    { fps: 144, localCursor: true, answerAttributes: highRate + cursor + "\r\n" });
+  assert.deepEqual(options(highRate), { fps: 144, localCursor: false, answerAttributes: highRate });
+});
+
+test("all FFmpeg RTP fallbacks honor a local cursor, leaving legacy streams and MP4 unchanged", () => {
+  for (const singleDisplay of [true, false]) {
+    const args = { bounds, width: 1280, height: 720, singleDisplay, port: 5000, fps: 60 };
+    const legacy = desktopEncoderCommands(args);
+    const local = desktopEncoderCommands({ ...args, localCursor: true });
+    assert.equal(local.length, legacy.length);
+    assert.ok(local.some(command => command.includes("gdigrab")));
+    assert.equal(local.some(command => command.some(arg => arg.startsWith("ddagrab="))), singleDisplay);
+    for (const [index, command] of local.entries()) {
+      const original = legacy[index];
+      const capture = command.indexOf("-i") + 1;
+      if (command.includes("gdigrab")) {
+        const draw = command.indexOf("-draw_mouse") + 1;
+        assert.equal(original[draw], "1");
+        assert.equal(command[draw], "0");
+      } else {
+        assert.equal(command[capture], original[capture] + ":draw_mouse=0");
+      }
+    }
+    const mp4 = { ...args, format: "mp4" };
+    assert.deepEqual(desktopEncoderCommands({ ...mp4, localCursor: true }), desktopEncoderCommands(mp4));
   }
 });
 

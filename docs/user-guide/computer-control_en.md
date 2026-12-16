@@ -51,9 +51,11 @@ Before connecting, choose **Remote control settings** next to **Device list**. R
 
 On the controlling Windows PC, use Python 3.13 and run the [installer](../../desktop/tray-task-window/remote-control/install.ps1) from the source tree. Select Remote control in the local Manager web page. The window shows the Rabi startup animation while connecting. Move to the top margin to reveal the toolbar and hover over icons for details.
 
-- Window and full-size window modes allow control without trapping the pointer. Click the picture to focus input.
+- Use the taskbar or Alt+Tab to switch to the window. It stays at the normal stacking level. Drag the top margin to move it or the edges to resize it. Close it or press Alt+F4 to disconnect. Returning from Mini or the bubble, or reconnecting, restores the position, size and full-size state saved for that device. The pointer remains free in both window modes.
 - Mini shows a read-only preview, small or full-size. Hover to show its toolbar and drag anywhere on the picture to reposition it. Click a collapsed bubble to restore the window.
 - Exclusive full screen hides controls and confines the pointer. Entering shows your exit shortcut, Ctrl+Alt+Enter by default. Press Escape twice to see the hint again. Use the shortcut to disconnect. Switching to another application releases the pointer.
+
+With Windows Agent 0.4.60 or later, the local cursor indicator in the status tooltip means the viewer displays the pointer without adding another system cursor to the video. Switching displays or reconnecting video releases held keys and mouse buttons.
 
 Frame rate and width default to Auto. Windows desktop widget 1.1.0 starts with the local display’s refresh rate and physical width. On a multi-monitor PC, the primary display opens first. Use the monitor icon on the top bar to switch to another display or the entire desktop. Manual choices set upper limits. Supported nodes (rabi-agent 0.4.57 or later) accept 90, 120, 144, 165 and 240 FPS. Browsers and older nodes are limited to 60 FPS.
 

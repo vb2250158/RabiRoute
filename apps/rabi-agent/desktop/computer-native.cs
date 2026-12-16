@@ -578,7 +578,15 @@ public static class RabiComputer {
         }
         return new Point((int)Math.Round(x),(int)Math.Round(y));
     }
-    static uint Move(Point point){lock(stateLock){var screen=SystemInformation.VirtualScreen;uint inserted=Mouse((int)Math.Round((point.X-screen.Left)*65535.0/Math.Max(1,screen.Width-1)),(int)Math.Round((point.Y-screen.Top)*65535.0/Math.Max(1,screen.Height-1)),0x0001|0x8000|0x4000);pointer=point;pointerVisible=showPointer;Redraw();return inserted;}}
+    static uint Move(Point point,bool deferRedraw=false){
+        lock(stateLock){
+            var screen=SystemInformation.VirtualScreen;
+            uint inserted=Mouse((int)Math.Round((point.X-screen.Left)*65535.0/Math.Max(1,screen.Width-1)),(int)Math.Round((point.Y-screen.Top)*65535.0/Math.Max(1,screen.Height-1)),AbsoluteVirtualMouseMove);
+            pointer=point;pointerVisible=showPointer;
+            if(!deferRedraw)Redraw();
+            return inserted;
+        }
+    }
     static uint MouseUpFlag(Dictionary<string,object> action){
         switch(Str(action,"button","left")){
             case "left":return 4;
@@ -650,13 +658,13 @@ public static class RabiComputer {
             return inserted;
         }
     }
-    static Dictionary<string,object> ExecuteInputAction(Dictionary<string,object> action,Dictionary<string,object> source,string id,string requestId,int segment){
+    static Dictionary<string,object> ExecuteInputAction(Dictionary<string,object> action,Dictionary<string,object> source,string id,string requestId,int segment,bool deferMoveRedraw){
         uint inserted=0;
         try{
             string type=Str(action,"type");
             switch(type){
                 case "move":
-                    MoveOverTime(Position(action,source,"x","y"),ActionDuration(action,0),segment,id,requestId,point=>inserted+=Move(point));
+                    MoveOverTime(Position(action,source,"x","y"),ActionDuration(action,0),segment,id,requestId,point=>inserted+=Move(point,deferMoveRedraw));
                     break;
                 case "press":
                     uint pressed=MouseUpFlag(action);
@@ -849,7 +857,7 @@ public static class RabiComputer {
         bool webLive=shared&&Bool(request,"webLiveInput")&&id==webDesktopSession;
         bool usesMouse=actions.Exists(action=>UsesPointer(Str(Obj(action),"type")));
         var result=new Dictionary<string,object>{{"batchId",requestId},{"state","injected"},{"results",results},{"completedActions",0},{"injectedEvents",0u}};
-        Frame captured=null;InputAnchor anchor=null;bool released=false,revokedPointer=false;uint total=0;int completed=0;
+        Frame captured=null;InputAnchor anchor=null;bool released=false,revokedPointer=false,instantVideoMove=false;uint total=0;int completed=0;
         int segment=Math.Max(1,(int)Num(Obj(Get(RequestSettings(request),"input")),"nativeSegmentMs",16));
         lock(inputGate){
             // A browser-held gesture owns its native buttons and keys across calls.
@@ -876,7 +884,8 @@ public static class RabiComputer {
                     activeDeadlineUtcMs=(long)Num(request,"deadlineUtcMs");activeInputRequest=requestId;activeInputSession=id;
                 }
                 bool useCaptureReference=IsCaptureSourceReference(source);
-                source=source.ContainsKey("desktopCoordinateId")
+                bool videoSource=source.ContainsKey("desktopCoordinateId");
+                source=videoSource
                     ?ResolveDesktopCoordinateSource(request,source,webLive)
                     :ValidateSource(request,source,useCaptureReference,Bool(request,"requireFreshSource"));
                 if(useCaptureReference&&Bool(request,"captureAfter")){
@@ -885,15 +894,20 @@ public static class RabiComputer {
                 }
                 if(Get(source,"windowId")!=null){lock(stateLock){inputWindow=new IntPtr(Convert.ToInt64(Str(source,"windowId"),16));inputPid=Convert.ToUInt32(Get(source,"pid"));}}
                 var control=Obj(Get(RequestSettings(request),"control"));
-                anchor=new InputAnchor{batchId=requestId,sessionId=id,generation=Interlocked.Increment(ref batchGeneration),physicalEpoch=activePhysicalEpoch,mouseEpoch=Interlocked.Read(ref physicalMouseEpoch),cursor=Cursor.Position,foreground=GetForegroundWindow(),layoutRevision=LayoutRevision(),shared=shared,returnCursor=!webLive&&!legacyInput&&(!shared||usesMouse)&&Bool(control,"returnCursor",true),returnForeground=!legacyInput&&!shared&&Bool(control,"returnForeground",true),returnForegroundTimeoutMs=Num(control,"returnForegroundTimeoutMs",120)};
-                anchor.pid=Pid(anchor.foreground);Phase("operating",request,source);
+                // The video grant just verified the layout. An immediate move can
+                // publish its pointer and status together in the final phase.
+                instantVideoMove=webLive&&videoSource&&!legacyInput&&actions.Count==1&&!Bool(request,"captureAfter")&&
+                    Str(Obj(actions[0]),"type")=="move"&&Str(Obj(actions[0]),"durationMs","0")=="0";
+                anchor=new InputAnchor{batchId=requestId,sessionId=id,generation=Interlocked.Increment(ref batchGeneration),physicalEpoch=activePhysicalEpoch,mouseEpoch=Interlocked.Read(ref physicalMouseEpoch),cursor=Cursor.Position,foreground=GetForegroundWindow(),layoutRevision=instantVideoMove?Str(source,"layoutRevision"):LayoutRevision(),shared=shared,returnCursor=!webLive&&!legacyInput&&(!shared||usesMouse)&&Bool(control,"returnCursor",true),returnForeground=!legacyInput&&!shared&&Bool(control,"returnForeground",true),returnForegroundTimeoutMs=Num(control,"returnForegroundTimeoutMs",120)};
+                anchor.pid=Pid(anchor.foreground);
+                if(!instantVideoMove)Phase("operating",request,source);
                 if(actions.Count==0)throw new ArgumentException("Input actions must not be empty.");
                 for(int index=0;index<actions.Count;index++){
                     CheckInput(id,requestId);
                     var next=Obj(actions[index]);
                     if(shared)SelectSharedInputChannels(Str(next,"type"),id,requestId);
                     long startedAt=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                    var item=ExecuteInputAction(next,source,id,requestId,segment);
+                    var item=ExecuteInputAction(next,source,id,requestId,segment,instantVideoMove);
                     item["index"]=index;item["startedAt"]=startedAt;item["endedAt"]=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                     results.Add(item);total+=Convert.ToUInt32(Get(item,"injectedEvents",0));
                     if(Str(item,"state")!="injected"){result["state"]=Get(item,"state");result["reason"]=Get(item,"reason");break;}
@@ -926,7 +940,7 @@ public static class RabiComputer {
             }catch(OperationCanceledException error){result["state"]="cancelled";result["reason"]=error.Message;}
             catch(Exception error){result["state"]="failed";result["reason"]=error.Message;}
             finally{
-                Phase("returning",request,source);
+                if(!instantVideoMove)Phase("returning",request,source);
                 bool retained=webLive&&Str(result,"state")=="injected"&&Interlocked.Read(ref webInputExpires)>0;
                 try{
                     if(!released&&!retained){

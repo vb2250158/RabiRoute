@@ -53,7 +53,8 @@ void run(const Config& config, const wchar_t* name) {
 }
 
 int wmain(int argc, wchar_t** argv) {
-    if (argc != 10) return 2;
+    const bool localCursor = argc == 11 && wcscmp(argv[10], L"--local-cursor") == 0;
+    if (argc != 10 && !localCursor) return 2;
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return 3;
     if (FAILED(MFStartup(MF_VERSION))) return 4;
@@ -63,7 +64,7 @@ int wmain(int argc, wchar_t** argv) {
         Config config{number(argv[1], -131072, 131072), number(argv[2], -131072, 131072),
                       number(argv[3], 2, 16384), number(argv[4], 2, 16384),
                       number(argv[5], 2, 3840), number(argv[6], 2, 8192),
-                      number(argv[7], 1, 240), number(argv[8], 256, 80000)};
+                      number(argv[7], 1, 240), number(argv[8], 256, 80000), localCursor};
         REQUIRE(!(config.width % 2) && !(config.height % 2) && config.width <= config.sourceWidth &&
                 config.height <= config.sourceHeight);
         run(config, argv[9]);

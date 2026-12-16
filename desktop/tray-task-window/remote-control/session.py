@@ -5,6 +5,7 @@ import json
 import os
 import re
 import socket
+import subprocess
 import time
 import uuid
 from pathlib import Path
@@ -24,25 +25,54 @@ class Manager:
     def __init__(self, config):
         self.config = config
         self.session = uid()
-        self.endpoint = Path(os.environ["LOCALAPPDATA"]) / "Programs/RabiRoute/manager-endpoint.json"
         self.base = self.discover()
         self.target = {"kind": "computer", "instanceId": config["instanceId"]}
         if config.get("ownerDeviceId"):
             self.target["ownerDeviceId"] = config["ownerDeviceId"]
 
     def discover(self):
-        record = json.loads(self.endpoint.read_text(encoding="utf-8-sig"))
+        root = Path(os.environ["LOCALAPPDATA"]) / "Programs/RabiRoute"
+        # The cache may still describe startup if Windows prevented its replacement.
+        # Only discover before acquiring a lease. Never replay commands on a new owner.
+        try:
+            return self._verify(json.loads((root / "manager-endpoint.json").read_bytes()))
+        except (OSError, ValueError, RuntimeError, http.client.HTTPException):
+            pass
+        try:
+            result = subprocess.run(
+                [str(root / "RabiRouteHost.exe"), "--command", "status", "--json"],
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), check=True, timeout=8)
+            status = json.loads(result.stdout)
+            if not isinstance(status, dict) or status.get("ok") is not True:
+                raise RuntimeError("本机服务尚未就绪")
+            return self._verify(status)
+        except (OSError, ValueError, subprocess.SubprocessError, http.client.HTTPException) as error:
+            raise RuntimeError("无法确认本机服务，请稍后重试") from error
+
+    def _verify(self, record):
+        if not isinstance(record, dict) or not isinstance(record.get("managerBaseUrl"), str):
+            raise RuntimeError("本机服务尚未就绪")
         url = urlsplit(record["managerBaseUrl"])
-        if url.scheme != "http" or url.hostname not in ("127.0.0.1", "localhost", "::1"):
+        if (url.scheme != "http" or url.hostname not in ("127.0.0.1", "localhost", "::1")
+                or url.username is not None or url.password is not None
+                or url.path not in ("", "/") or url.query or url.fragment):
             raise RuntimeError("本机服务地址不可用")
         if url.port != self.config["port"]:
             raise RuntimeError("服务已切换，请刷新设备列表")
         con = http.client.HTTPConnection(url.hostname, url.port, timeout=8)
         try:
             con.request("GET", "/meta")
-            meta = json.load(con.getresponse())
-            if (not all(record.get(k) and meta.get(k) == record[k] for k in ("managerInstanceId", "applicationGenerationId"))
-                    or not meta["health"]["live"] or meta["health"]["state"] not in ("healthy", "degraded")):
+            response = con.getresponse()
+            if response.status != 200:
+                raise RuntimeError("本机服务尚未就绪")
+            meta = json.load(response)
+            health = meta.get("health") if isinstance(meta, dict) else None
+            if (not isinstance(health, dict) or health.get("live") is not True
+                    or health.get("state") not in ("healthy", "degraded")
+                    or meta.get("managerBaseUrl") not in (url.geturl(), url.geturl().rstrip("/"))
+                    or not all(isinstance(record.get(k), str) and record[k] and meta.get(k) == record[k]
+                               for k in ("managerInstanceId", "applicationGenerationId"))):
                 raise RuntimeError("本机服务正在切换")
         finally:
             con.close()
@@ -105,7 +135,9 @@ async def offer(peer, fps):
                 sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 * 1024 * 1024)
             except OSError:
                 pass
-    sdp = peer.localDescription.sdp
+    # The viewer already displays the OS cursor at the physical mouse position.
+    # Keep its delayed copy out of the video when the sender supports it.
+    sdp = peer.localDescription.sdp + "a=x-rabi-local-cursor:1\r\n"
     # Older nodes validate the JSON fps field before reading the SDP.
     if fps > 60:
         sdp += f"a=x-rabi-desktop-fps:{fps}\r\n"
@@ -183,21 +215,24 @@ class DesktopBuffer(JitterBuffer):
 class DirectInput:
     """Reliable ordered channel. Never repeat an unacknowledged input on HTTP."""
 
+    MOVE_WINDOW = 4
+
     def __init__(self, peer):
         self.channel = channel = peer.createDataChannel("rabi.desktop.input.v1", ordered=True)
         self.ready = False
-        self.pending = None
-        self.request = None
+        self.move_window = 1
+        self.pending = {}
 
         @channel.on("open")
         def probe():
-            channel.send('{"type":"probe"}')
+            channel.send(json.dumps({"type": "probe", "moveWindow": self.MOVE_WINDOW}))
 
         @channel.on("close")
         def closed():
             self.ready = False
-            if self.pending is not None and not self.pending.done():
-                self.pending.set_exception(RuntimeError("输入回执中断，已停止控制"))
+            for receipt in self.pending.values():
+                if not receipt.done():
+                    receipt.set_exception(RuntimeError("输入回执中断，已停止控制"))
 
         @channel.on("message")
         def receive(raw):
@@ -207,11 +242,14 @@ class DirectInput:
                 return
             if not isinstance(message, dict):
                 return
-            if message.get("type") == "ready":
+            if message.get("type") == "ready" and not self.ready:
                 self.ready = True
-            elif (message.get("type") == "result" and message.get("requestId") == self.request
-                  and self.pending is not None and not self.pending.done()):
-                self.pending.set_result(message)
+                if message.get("moveWindow") == self.MOVE_WINDOW:
+                    self.move_window = self.MOVE_WINDOW
+            elif message.get("type") == "result" and isinstance(message.get("requestId"), str):
+                receipt = self.pending.get(message["requestId"])
+                if receipt is not None and not receipt.done():
+                    receipt.set_result(message)
 
     async def send(self, payload):
         if not self.ready or self.channel.readyState != "open":
@@ -219,15 +257,15 @@ class DirectInput:
         data = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
         if len(data.encode()) > 16 * 1024:
             return None
-        self.pending = asyncio.get_running_loop().create_future()
-        self.request = payload["requestId"]
+        request = payload["requestId"]
+        receipt = self.pending[request] = asyncio.get_running_loop().create_future()
         try:
             self.channel.send(data)
-            return await asyncio.wait_for(self.pending, 5)
+            return await asyncio.wait_for(receipt, 5)
         except asyncio.TimeoutError as error:
             raise RuntimeError("输入回执超时，已停止控制") from error
         finally:
-            self.pending = self.request = None
+            self.pending.pop(request, None)
 
 
 def auto_rate(hz):
@@ -264,6 +302,10 @@ class Session:
         self.switch = asyncio.Event()
         self.actions = asyncio.Queue(maxsize=128)
         self.source = self.control = self.direct = None
+        self.motion_source = None
+        self.local_cursor = False
+        self.input_epoch = 0
+        self.held_keys, self.held_buttons = set(), set()
         self.pending_move = None
         self.selected = None
         self.displays = []
@@ -277,38 +319,96 @@ class Session:
             self.selected = display_id
             self.switch.set()
 
-    def enqueue(self, action):
-        if self.source is None or self.switch.is_set() or self.stopped.is_set():
+    def enqueue(self, action, epoch=None):
+        if (self.source is None or self.switch.is_set() or self.stopped.is_set()
+                or (epoch is not None and epoch != self.input_epoch)):
             return
-        if self.pending_move is not None and action["type"] == "move":
-            self.pending_move.update(action)
+        kind = action["type"]
+        immediate = kind == "move" and "durationMs" not in action
+        if immediate and self.pending_move is not None and self.pending_move[1] is self.source:
+            self.pending_move[0].update(action)
             return
         if self.actions.full():
             self.view.notice.emit("输入队列已满，已停止控制")
             self.stopped.set()
             return
-        self.pending_move = action if action["type"] == "move" else None
-        self.actions.put_nowait((action, self.source))
+        if kind == "keyDown":
+            self.held_keys.update(action["keys"])
+        elif kind == "keyUp":
+            self.held_keys.difference_update(action["keys"])
+        elif kind == "press":
+            self.held_buttons.add(action["button"])
+        elif kind == "release":
+            self.held_buttons.discard(action["button"])
+        item = (action, self.source)
+        self.pending_move = item if immediate else None
+        self.actions.put_nowait(item)
+
+    async def retire_source(self):
+        # A reconnect keeps the same control lease. Finish gestures on the
+        # outgoing channel before a new screen can accept input or heartbeats.
+        source, self.source = self.source, None
+        if self.stopped.is_set() or source is None:
+            return
+        self.input_epoch += 1
+        self.view.input_reset.emit(self.input_epoch)
+        self.pending_move = None
+        while self.held_keys:
+            await self.actions.put(({"type": "keyUp", "keys": [self.held_keys.pop()]}, source))
+        while self.held_buttons:
+            await self.actions.put(({"type": "release", "button": self.held_buttons.pop()}, source))
+        await self.actions.join()
+
+    async def transmit(self, action, source, windowed):
+        try:
+            payload = {"requestId": uid(), "actions": [action]}
+            if action["type"] not in ("keyDown", "keyUp", "text", "wait"):
+                payload["source"] = source
+            start = time.monotonic()
+            result = await self.direct.send(payload) if self.direct else None
+            if result is None:
+                if windowed:
+                    # Never let HTTP overtake an outstanding data-channel move.
+                    raise RuntimeError("输入通道中断，已停止控制")
+                result = await self.manager.call("input.execute", controlSessionId=self.control,
+                                                 webLiveInput=True, inputMode="shared", **payload)
+            if windowed and result.get("state") == "superseded":
+                return
+            if result.get("state") not in ("injected", "completed"):
+                raise RuntimeError("输入未确认，请重新连接")
+            self.input_ms = round(1000 * (time.monotonic() - start))
+        finally:
+            self.actions.task_done()
 
     async def inputs(self):
-        while True:
-            action, source = await self.actions.get()
-            try:
-                if action is self.pending_move:
-                    self.pending_move = None
-                payload = {"requestId": uid(), "actions": [action]}
-                if action["type"] not in ("keyDown", "keyUp", "text", "wait"):
-                    payload["source"] = source
-                start = time.monotonic()
-                result = await self.direct.send(payload) if self.direct else None
-                if result is None:
-                    result = await self.manager.call("input.execute", controlSessionId=self.control,
-                                                     webLiveInput=True, inputMode="shared", **payload)
-                if result.get("state") not in ("injected", "completed"):
-                    raise RuntimeError("输入未确认，请重新连接")
-                self.input_ms = round(1000 * (time.monotonic() - start))
-            finally:
-                self.actions.task_done()
+        # Only overlapping, absolute positions for the current video grant may
+        # supersede each other. Buttons, keys and scrolling are ordering barriers.
+        moves = set()
+        try:
+            async with asyncio.TaskGroup() as group:
+                while True:
+                    item = await self.actions.get()
+                    action, source = item
+                    windowed = (action["type"] == "move" and "durationMs" not in action
+                                and source is self.motion_source
+                                and self.direct is not None and self.direct.ready and self.direct.move_window > 1)
+                    if moves and not windowed:
+                        await asyncio.gather(*moves)
+                    elif windowed and len(moves) >= self.direct.move_window:
+                        # Keep coalescing this queued point until a slot is free.
+                        await asyncio.wait(moves, return_when=asyncio.FIRST_COMPLETED)
+                    if item is self.pending_move:
+                        self.pending_move = None
+                    if windowed:
+                        task = group.create_task(self.transmit(action, source, True))
+                        moves.add(task)
+                        task.add_done_callback(moves.discard)
+                    else:
+                        await self.transmit(action, source, False)
+        except ExceptionGroup as errors:
+            # Surface the original failure and stop the session, even when no
+            # subsequent event arrives to flush the final move.
+            raise errors.exceptions[0] from None
 
     async def receive(self, track, source):
         while True:
@@ -346,12 +446,14 @@ class Session:
             except (ValueError, RuntimeError):
                 return "retry"
             self.view.rate.emit(negotiated_fps(answer, fps))
+            self.local_cursor = "a=x-rabi-local-cursor:1" in answer.splitlines()
             layout = image["source"]["layoutRevision"]
             grant = bound_source(image)
             source = [image["source"]]
             if grant:
                 await self.confirm(image["desktopLayoutEpoch"])
                 source[0] = grant
+                self.motion_source = grant
             self.last_frame = 0
             receiver = asyncio.create_task(self.receive(transceiver.receiver.track, source))
             first = time.monotonic()
@@ -373,14 +475,16 @@ class Session:
                     source[0] = update["source"]
             return "switch"
         finally:
-            self.source = None
             if receiver:
                 receiver.cancel()
                 await asyncio.gather(receiver, return_exceptions=True)
-            if not self.stopped.is_set():
-                await self.actions.join()
-            self.direct = None
-            await peer.close()
+            try:
+                await self.retire_source()
+            finally:
+                self.motion_source = None
+                self.local_cursor = False
+                self.direct = None
+                await peer.close()
 
     async def confirm(self, epoch):
         status = await self.manager.call("control.status", controlSessionId=self.control)
@@ -407,9 +511,7 @@ class Session:
                     self.view.publish(image["data"])
                 await self.wait(max(.001, 1 / min(15, fps) - (time.monotonic() - start)))
         finally:
-            self.source = None
-            if not self.stopped.is_set():
-                await self.actions.join()
+            await self.retire_source()
 
     async def stream(self, direct):
         try:
@@ -469,15 +571,23 @@ class Session:
             self.source = None
             for task in tasks:
                 task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
-            if self.control:
-                try:
-                    result = await self.manager.call("control.end", controlSessionId=self.control)
-                except Exception:
-                    result = {}
-                if result.get("state") not in ("ended", "absent"):
-                    state = await self.manager.call("control.status", controlSessionId=self.control)
-                    if state.get("state") == "active":
-                        retry = await self.manager.call("control.end", controlSessionId=self.control)
-                        if retry.get("state") not in ("ended", "absent"):
-                            raise RuntimeError("退出状态待确认")
+            # The owner stops input and video on control.end. Send it before
+            # joining local decoder and transport teardown, which can block.
+            try:
+                if self.control:
+                    await self.end_control()
+            finally:
+                await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def end_control(self):
+        try:
+            result = await self.manager.call("control.end", controlSessionId=self.control)
+        except Exception:
+            result = {}
+        if result.get("state") in ("ended", "absent"):
+            return
+        state = await self.manager.call("control.status", controlSessionId=self.control)
+        if state.get("state") == "active" and state.get("controlSessionId") == self.control:
+            state = await self.manager.call("control.end", controlSessionId=self.control)
+        if state.get("state") not in ("ended", "absent"):
+            raise RuntimeError("退出状态待确认")

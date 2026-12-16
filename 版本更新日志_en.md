@@ -46,6 +46,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Fixed a connection that could stay busy and keep sending video after a viewer crash or network outage. Windows Agent 0.4.59 and the local host now extend the session on video delivery confirmed by the receiver.
 
+- The Windows remote control window now appears on the taskbar and in Alt+Tab. Closing it disconnects. Each device remembers its window position, size and full-size state across Mini, bubble mode and reconnects.
+- With Windows Agent 0.4.60, the viewer can use the local pointer without a second cursor in the video. Motion skips outdated positions while preserving presses, drag endpoints and releases in order. Motion and keepalives no longer wait for the first recording frame.
+- When the local service restarts and its address cache stays stale, the desktop viewer checks the active Host and verifies the Manager instance before connecting.
+
 ## 0.15.253 - 2026-12-16
 
 - io.rabiroute.agent.codex 0.1.74 selects persistent rabi-codex-context 0.4.5 MCP hooks on supported desktops and rabi-codex-context 0.4.4 command hooks on older CLIs. io.rabiroute.agent.workbuddy 0.1.34 recognizes rabi-workbuddy-context 0.4.5. rabi-antigravity-context 0.1.4 excludes system-injected prompts. rabi-dsh-context 0.1.11 verifies the local endpoint and instance before dispatch. The shared transport isolates concurrent events, shares overlapping identity reads and never replays a timed-out request.

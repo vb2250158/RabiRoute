@@ -54,6 +54,8 @@ With Auto selected in [remote control settings](../../docs/user-guide/computer-c
 
 Starting with 0.4.59, if the viewer closes unexpectedly or loses its connection, the remote computer ends the session after about 20 seconds without a new control request or confirmation of video delivery. You can then reconnect from the device list.
 
+Starting with 0.4.60, a compatible desktop viewer can request video without the system cursor. Up to four pointer positions on the same screen can await replies. The node keeps only the newest pending position and still acknowledges clicks, releases, scrolling and keys in order. Older clients and browsers keep their existing behavior.
+
 Building the Windows x64 video runtime requires the Visual Studio C++ x64 toolchain and Windows 10 SDK. The `Build-AgentVideoRuntime` function in `scripts/lib/build-agent-video-runtime.ps1` prepares both `RabiAgent.DesktopVideo.exe` and FFmpeg. The native encoder is verified as part of the signed Agent release. It serves an existing control session through pipes and opens no listening ports. Older versions retain their video path.
 
 ## Mac setup and terminals

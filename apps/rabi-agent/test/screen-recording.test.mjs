@@ -208,6 +208,121 @@ test("a burst of operations shares a ready MP4 recording and publishes the origi
   assert.equal(replay.maxWidth, 960);
 });
 
+const liveMove = {
+  action: "input.execute", inputMode: "shared", controlSessionId: randomUUID(), webLiveInput: true,
+  source: { kind: "desktop" }, actions: [{ type: "move", x: 20, y: 30 }]
+};
+const liveHold = { ...liveMove, source: undefined, actions: [{ type: "wait", durationMs: 0 }] };
+
+async function delayedRecorder(t, authorize = () => {}) {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "rabi-live-recording-"));
+  const frame = Promise.withResolvers(), starts = [];
+  const recorder = new ScreenRecording({ root, authorize,
+    openCapture: (_exe, _window, file) => {
+      starts.push(file);
+      const done = Promise.withResolvers();
+      return { ready: frame.promise, done: done.promise, async stop() {
+        await fs.writeFile(file, "fixture");
+        done.resolve({});
+        return done.promise;
+      } };
+    } });
+  t.after(async () => {
+    frame.resolve(false);
+    await recorder.close();
+    await fs.rm(root, { recursive: true, force: true });
+  });
+  return { start: input => recorder.startForOperation(input, "fixture"), recorder, frame, starts };
+}
+
+test("live moves and hold heartbeats share the original recording without waiting for its first frame", async t => {
+  const { start, recorder, frame, starts } = await delayedRecorder(t);
+  assert.equal(starts.length, 0);
+  const early = await Promise.race([
+    Promise.all([start(liveMove), start(liveHold)]),
+    new Promise(resolve => setImmediate(resolve, []))
+  ]);
+  assert.deepEqual(early.map(entry => entry.evidence.coverage), ["startup-pending", "startup-pending"]);
+  const { recordingId } = early[0].evidence;
+  assert.equal(early[1].evidence.recordingId, recordingId);
+  await recorder.operations;
+  assert.equal(starts.length, 1);
+  for (const entry of early) entry.release();
+
+  const settled = [];
+  const other = [
+    { webLiveInput: false }, { action: "input.perform" }, { inputMode: "exclusive" }, { captureAfter: true },
+    { controlSessionId: undefined }, { recordingGroupId: randomUUID() },
+    { actions: [{ ...liveMove.actions[0], durationMs: 10 }] },
+    { actions: [{ type: "wait", durationMs: 1 }] }, { actions: [{ type: "keyDown", keys: ["Shift"] }] },
+    { actions: [{ type: "press", x: 1, y: 2 }] }, { actions: [{ type: "release" }] },
+    { actions: [{ type: "click", x: 1, y: 2 }] }, { actions: [...liveMove.actions, { type: "release" }] }
+  ].map(async override => {
+    const capture = await start({ ...liveMove, ...override });
+    settled.push(capture);
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(settled.length, 0);
+  frame.resolve(true);
+  await Promise.all(other);
+  settled.push(await start(liveMove));
+  for (const entry of settled) {
+    assert.deepEqual(entry.evidence, { recordingId, coverage: "recording" });
+    entry.release();
+  }
+  const saved = await waitFor(() => recorder.execute({ action: "recording.status", recordingId }),
+    status => status.state === "completed");
+  assert.equal(saved.files.length, 1);
+  assert.equal(starts.length, 1);
+});
+
+test("a denied live recording stays unavailable and never opens a capture", async t => {
+  const { start, starts } = await delayedRecorder(t, () => { throw new Error("disabled"); });
+  const first = await start(liveHold);
+  const click = await start({ ...liveMove, actions: [{ type: "click", x: 1, y: 2 }] });
+  const move = await start(liveMove);
+  assert.equal(click.evidence.coverage, "unavailable");
+  assert.deepEqual(move.evidence, click.evidence);
+  assert.equal(starts.length, 0);
+  for (const entry of [first, click, move]) entry.release();
+});
+
+test("live recording still requires the original control owner and preserves the move receipt", async t => {
+  const { start, frame, starts } = await delayedRecorder(t);
+  const actions = [];
+  const native = {
+    async request(action, body) {
+      if (action === "control.begin") return { state: "active", webLiveInput: true };
+      if (action === "input.execute") {
+        actions.push(body.actions[0].type);
+        return { state: "injected", completedActions: 1 };
+      }
+      return { state: "ended" };
+    },
+    async close() {}
+  };
+  const control = new ComputerControlService({ native, startRecording: start });
+  t.after(() => control.stop());
+  const owner = { sourceId: "webgui:fixture" };
+  const { controlSessionId } = await control.execute({ action: "control.begin", requestId: randomUUID() }, owner);
+  const input = { ...liveMove, controlSessionId, requestId: randomUUID() };
+  await assert.rejects(control.execute({ ...input, requestId: randomUUID() }, { sourceId: "webgui:other" }),
+    { code: "COMPUTER_CONTROL_BUSY" });
+  assert.equal(starts.length, 0);
+  const moved = await control.execute(input, owner);
+  assert.equal(moved.recording.coverage, "startup-pending");
+  const press = control.execute({ ...input, requestId: randomUUID(), actions: [{ type: "press", x: 20, y: 30 }] }, owner);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(actions, ["move"]);
+  frame.resolve(true);
+  const pressed = await press;
+  assert.equal(pressed.recording.coverage, "recording");
+  assert.equal(pressed.recording.recordingId, moved.recording.recordingId);
+  assert.deepEqual(await control.execute(input, owner), moved);
+  assert.deepEqual(actions, ["move", "press"]);
+  assert.equal(starts.length, 1);
+});
+
 test("recording failure preserves the input result and operation data across restart", async t => {
   const receiptRoot = await fs.mkdtemp(path.join(os.tmpdir(), "rabi-control-receipt-"));
   t.after(() => fs.rm(receiptRoot, { recursive: true, force: true }));

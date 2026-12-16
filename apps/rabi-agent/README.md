@@ -54,6 +54,8 @@ Rabi Agent 是远端电脑客户端。Windows 提供托盘和状态窗口，macO
 
 从 0.4.59 起，远控窗口意外关闭或网络中断后，如果约 20 秒都没有收到新的控制请求或视频接收确认，被控电脑会自动结束会话。此时可从设备列表重新连接。
 
+从 0.4.60 起，支持本地光标的桌面组件可请求不叠加系统光标的视频。同一画面上的连续鼠标移动最多有四个位置等待回执。节点只保留最新的待执行位置，点击、松开、滚轮和按键仍按顺序确认。旧组件和浏览器沿用原有方式。
+
 Windows x64 视频运行包使用 Visual Studio C++ x64 工具链和 Windows 10 SDK 构建。脚本 `scripts/lib/build-agent-video-runtime.ps1` 的 `Build-AgentVideoRuntime` 同时准备 `RabiAgent.DesktopVideo.exe` 和 FFmpeg。原生编码器随节点版本签名校验，只给已建立的远控会话提供画面，不监听网络端口。旧版继续使用原有视频路径。
 
 ## Mac 接入与终端

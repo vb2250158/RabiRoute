@@ -17,10 +17,83 @@ from PySide6.QtGui import QImage
 from PySide6.QtCore import QEvent, QPoint, Qt, QVariantAnimation
 from PySide6.QtWidgets import QApplication
 from viewer import Viewer, create_session_widget
-from session import (DesktopBuffer, DirectInput, Session, auto_rate, bound_source, display_request,
+from session import (DesktopBuffer, DirectInput, Manager, Session, auto_rate, bound_source, display_request,
                      negotiated_fps, offer)
 from aiortc import RTCConfiguration, RTCPeerConnection
 from aiortc.rtp import RtpPacket
+
+
+class DiscoveryTest(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.dict(os.environ, LOCALAPPDATA=str(self.root)))
+        self.home = self.root / "Programs/RabiRoute"
+        self.home.mkdir(parents=True)
+        self.cache = self.home / "manager-endpoint.json"
+        self.config = dict(port=19445, instanceId="test")
+        self.status = dict(ok=True, managerBaseUrl="http://127.0.0.1:19445",
+                           applicationGenerationId="gen", managerInstanceId="manager")
+        self.host = self.enterContext(patch("session.subprocess.run"))
+        self.host.return_value.stdout = json.dumps(self.status).encode()
+        self.http = self.enterContext(patch("session.http.client.HTTPConnection"))
+        reply = self.http.return_value.getresponse.return_value
+        reply.status = 200
+        reply.read.return_value = json.dumps(dict(self.status, health=dict(live=True, state="degraded"))).encode()
+
+    def test_verified_cache_skips_process(self):
+        self.cache.write_text(json.dumps(self.status), encoding="utf-8-sig")
+        self.assertEqual(Manager(self.config).base.port, 19445)
+        self.host.assert_not_called()
+        self.http.return_value.request.assert_called_once_with("GET", "/meta")
+
+    def test_missing_starting_malformed_or_stale_cache_uses_live_host_once(self):
+        for raw in (None, b'{"state":"starting","managerBaseUrl":null}', b'{',
+                    json.dumps(dict(self.status, applicationGenerationId="old")).encode()):
+            with self.subTest(raw=raw):
+                self.host.reset_mock()
+                if raw is not None:
+                    self.cache.write_bytes(raw)
+                self.assertEqual(Manager(self.config).base.port, 19445)
+                self.host.assert_called_once()
+                self.assertEqual(self.host.call_args.args[0], [
+                    str(self.home / "RabiRouteHost.exe"), "--command", "status", "--json"])
+                self.assertEqual(self.cache.read_bytes() if self.cache.exists() else None, raw)
+
+    def test_denied_or_mismatched_host_never_acquires_control(self):
+        for changes in (dict(ok=False), dict(managerBaseUrl="http://example.invalid:19445"),
+                        dict(managerBaseUrl="http://127.0.0.1:19446"), dict(managerInstanceId="other"),
+                        dict(applicationGenerationId="old")):
+            with self.subTest(changes=changes):
+                self.host.return_value.stdout = json.dumps(dict(self.status, **changes)).encode()
+                self.http.reset_mock()
+                with self.assertRaises(RuntimeError):
+                    Manager(self.config)
+                if "ok" in changes or "managerBaseUrl" in changes:
+                    self.http.assert_not_called()
+                else:
+                    self.http.return_value.request.assert_called_once_with("GET", "/meta")
+
+
+class InputChannel:
+    readyState = "open"
+
+    def __init__(self):
+        self.events, self.sent = {}, []
+
+    def on(self, name):
+        return lambda fn: self.events.update({name: fn})
+
+    def send(self, msg):
+        self.sent.append(json.loads(msg))
+
+    def reply(self, index, state="injected"):
+        self.events["message"](json.dumps({"type": "result", "requestId": self.sent[index]["requestId"],
+                                            "state": state}))
+
+    async def wait_sent(self, count):
+        async with asyncio.timeout(2):
+            while len(self.sent) < count:
+                await asyncio.sleep(0)
 
 
 class StreamTest(unittest.IsolatedAsyncioTestCase):
@@ -76,15 +149,7 @@ class StreamTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(push(.525, 57), (False, None))
 
     async def test_input_ack_and_no_duplicate_on_lost_receipt(self):
-        class Channel:
-            readyState = "open"
-            def __init__(self):
-                self.events, self.sent = {}, []
-            def on(self, name):
-                return lambda fn: self.events.update({name: fn})
-            def send(self, msg):
-                self.sent.append(msg)
-        channel = Channel()
+        channel = InputChannel()
         session = Session({}, Mock())
         session.direct = DirectInput(Mock(createDataChannel=Mock(return_value=channel)))
         session.manager = Mock(call=AsyncMock(return_value={"state": "injected"}))
@@ -104,6 +169,173 @@ class StreamTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(RuntimeError, "输入回执中断"):
             await worker
         session.manager.call.assert_awaited_once()
+
+    def input_session(self, *, window=4, bound=True):
+        channel = InputChannel()
+        session = Session({}, Mock())
+        session.direct = DirectInput(Mock(createDataChannel=Mock(return_value=channel)))
+        session.source = {"width": 1920, "height": 1080, "desktopCoordinateId": "video"}
+        if bound:
+            session.motion_source = session.source
+        session.manager = Mock(call=AsyncMock(side_effect=AssertionError("unexpected HTTP retry")))
+        channel.events["open"]()
+        self.assertEqual(channel.sent.pop(), {"type": "probe", "moveWindow": 4})
+        channel.events["message"](json.dumps({"type": "ready", "moveWindow": window}))
+        return session, channel, asyncio.create_task(session.inputs())
+
+    async def test_newest_move_with_bounded_receipts_and_gesture_barriers(self):
+        session, channel, worker = self.input_session()
+        for index in range(4):
+            session.enqueue({"type": "move", "x": index, "y": 42})
+            await channel.wait_sent(index + 1)
+        for index in range(4, 80):
+            session.enqueue({"type": "move", "x": index, "y": 42})
+            await asyncio.sleep(0)
+        self.assertEqual(len(channel.sent), 4)
+        self.assertEqual(len(session.direct.pending), 4)
+        # A replaced intermediate point can complete before the oldest move.
+        channel.reply(2, "superseded")
+        await channel.wait_sent(5)
+        self.assertEqual(channel.sent[4]["actions"][0]["x"], 79)
+        session.enqueue({"type": "press", "button": "left", "x": 79, "y": 42})
+        session.enqueue({"type": "move", "x": 90, "y": 50})
+        session.enqueue({"type": "release", "button": "left"})
+        session.enqueue({"type": "keyDown", "keys": ["A"]})
+        for index in (1, 3, 4):
+            channel.reply(index)
+        await asyncio.sleep(.01)
+        self.assertEqual(len(channel.sent), 5)
+        channel.reply(0)
+        for index, kind in enumerate(("press", "move", "release", "keyDown"), 5):
+            await channel.wait_sent(index + 1)
+            self.assertEqual(len(channel.sent), index + 1)
+            self.assertEqual(channel.sent[index]["actions"][0]["type"], kind)
+            channel.reply(index)
+        await asyncio.wait_for(session.actions.join(), 1)
+        self.assertFalse(session.direct.pending)
+        worker.cancel()
+        await asyncio.gather(worker, return_exceptions=True)
+
+    async def test_legacy_and_unbound_moves_stay_serial(self):
+        for window, bound in ((None, True), (4, False), (10, True)):
+            session, channel, worker = self.input_session(window=window, bound=bound)
+            session.enqueue({"type": "move", "x": 10, "y": 20})
+            await channel.wait_sent(1)
+            session.enqueue({"type": "move", "x": 20, "y": 20})
+            await asyncio.sleep(.01)
+            self.assertEqual(len(channel.sent), 1)
+            channel.reply(0)
+            await channel.wait_sent(2)
+            channel.reply(1)
+            await asyncio.wait_for(session.actions.join(), 1)
+            worker.cancel()
+            await asyncio.gather(worker, return_exceptions=True)
+
+    async def test_reconnect_finishes_held_gesture_only_on_original_screen(self):
+        session, channel, worker = self.input_session()
+        previous = session.source
+        session.enqueue({"type": "keyDown", "keys": ["A"]})
+        session.enqueue({"type": "press", "button": "left", "x": 5, "y": 6})
+        session.enqueue({"type": "keyDown", "keys": ["B"]})
+        session.enqueue({"type": "keyUp", "keys": ["B"]})
+        retire = asyncio.create_task(session.retire_source())
+        await asyncio.sleep(0)
+        self.assertIsNone(session.source)
+        session.view.input_reset.emit.assert_called_once_with(1)
+        for index, kind in enumerate(("keyDown", "press", "keyDown", "keyUp", "keyUp", "release")):
+            await channel.wait_sent(index + 1)
+            message = channel.sent[index]
+            self.assertEqual(message["actions"][0]["type"], kind)
+            if index == 4:
+                self.assertEqual(message["actions"][0]["keys"], ["A"])
+            if index == 5:
+                self.assertEqual(message["source"], previous)
+            self.assertFalse(retire.done())
+            channel.reply(index)
+        await asyncio.wait_for(retire, 1)
+        session.source = dict(previous, desktopCoordinateId="next")
+        session.enqueue({"type": "release", "button": "left"}, 0)
+        session.enqueue({"type": "wait", "durationMs": 0}, 0)
+        await session.retire_source()
+        self.assertEqual(len(channel.sent), 6)
+        worker.cancel()
+        await asyncio.gather(worker, return_exceptions=True)
+
+    async def test_timed_move_and_new_source_do_not_overwrite_queued_position(self):
+        session = Session({}, Mock())
+        session.source = {"width": 800, "height": 600}
+        session.enqueue(dict(type="move", x=1, y=4))
+        session.source = dict(session.source)
+        session.enqueue(dict(type="move", x=2, y=4))
+        session.enqueue(dict(type="move", x=3, y=4, durationMs=500))
+        session.enqueue(dict(type="move", x=4, y=4))
+        self.assertEqual([session.actions.get_nowait()[0]["x"] for _ in range(4)], [1, 2, 3, 4])
+
+    async def test_last_inflight_failure_stops_input_without_another_event(self):
+        for close in (True, False):
+            session, channel, worker = self.input_session()
+            for x in range(3):
+                session.enqueue({"type": "move", "x": x, "y": 1})
+                await channel.wait_sent(x + 1)
+            if close:
+                channel.events["close"]()
+            else:
+                channel.reply(2, "failed")
+            with self.assertRaises(RuntimeError):
+                await asyncio.wait_for(worker, 1)
+            self.assertFalse(session.direct.pending)
+            session.manager.call.assert_not_awaited()
+
+    async def test_close_releases_control_before_slow_video_cleanup(self):
+        session = Session({}, Mock())
+        closing, released, drained = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        manager = Mock(desktop_theme=Mock(return_value=("system", None)))
+
+        async def call(action, **request):
+            if action == "control.begin":
+                return dict(state="active", controlSessionId="ours", webLiveInput=True)
+            self.assertEqual((action, request), ("control.end", dict(controlSessionId="ours")))
+            released.set()
+            return dict(state="ended")
+
+        async def stream(_direct):
+            session.stopped.set()
+            try:
+                await asyncio.Future()
+            finally:
+                closing.set()
+                await drained.wait()
+
+        manager.call = AsyncMock(side_effect=call)
+        session.stream = stream
+        with patch("session.Manager", return_value=manager):
+            worker = asyncio.create_task(session.run())
+            try:
+                await asyncio.wait_for(closing.wait(), 2)
+                await asyncio.wait_for(released.wait(), 1)
+                self.assertFalse(worker.done())
+            finally:
+                drained.set()
+                await asyncio.wait_for(worker, 2)
+        self.assertEqual(manager.call.await_count, 2)
+
+    async def test_lost_close_receipt_only_retries_the_original_session(self):
+        session = Session({}, Mock())
+        session.control = "ours"
+        for state, calls in ((dict(state="absent"), 2),
+                             (dict(state="active", controlSessionId="ours"), 3),
+                             (dict(state="active", controlSessionId="another"), 2)):
+            session.manager = Mock(call=AsyncMock(side_effect=[TimeoutError(), state, dict(state="ended")]))
+            if state.get("controlSessionId") == "another":
+                with self.assertRaisesRegex(RuntimeError, "退出状态待确认"):
+                    await session.end_control()
+            else:
+                await session.end_control()
+            self.assertEqual(session.manager.call.await_count, calls)
+            self.assertEqual([c.args[0] for c in session.manager.call.await_args_list],
+                             ["control.end", "control.status", "control.end"][:calls])
+            for invocation in session.manager.call.await_args_list:
+                self.assertEqual(invocation.kwargs, dict(controlSessionId="ours"))
 
     async def test_stream_prefers_primary_and_retries_without_second_control_session(self):
         s = Session({"fps": 144, "maxWidth": 1920}, Mock())
@@ -126,6 +358,37 @@ class WidgetTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication([])
+
+    def test_reopen_automatic_rate_uses_saved_monitor_and_clears_old_gesture(self):
+        with tempfile.TemporaryDirectory() as directory:
+            monitor = Mock()
+            monitor.refreshRate.return_value = 143.97
+            monitor.size.return_value.width.return_value = 1920
+            monitor.devicePixelRatio.return_value = 1.5
+            config = dict(instanceId="demo", fps=60, maxWidth=1920, autoFps=True, autoWidth=True,
+                          exitShortcut=dict(code="Enter", ctrlKey=True, altKey=True, shiftKey=False, metaKey=False))
+            with patch("starlight.motion_enabled", return_value=False):
+                view = Viewer(config)
+            with patch.object(view, "placement_screen", return_value=monitor):
+                view.configure_position(Path(directory), "remote-control")
+            view.open_widget()
+            self.assertEqual((view.session.config["fps"], view.session.config["maxWidth"]), (144, 2880))
+            view.pending_alt = True
+            view.buttons.add("left")
+            view.keys.add("A")
+            view.session.input_epoch = 1
+            view.session.source = {"width": 640, "height": 480}
+            self.assertIsNone(view.input_source())
+            view.session.view.input_reset.emit(1)
+            view.send = Mock()
+            view.hold()
+            view.release()
+            view.send.assert_not_called()
+            self.assertFalse(view.pending_alt)
+            self.assertIs(view.input_source(), view.session.source)
+            view.session.switch.set()
+            self.assertIsNone(view.input_source())
+            view.close()
 
     def test_workshop_startup_design(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -183,6 +446,15 @@ class WidgetTest(unittest.TestCase):
             self.assertFalse(view.isVisible())
 
     def test_modes_and_shortcuts(self):
+        from time import monotonic
+
+        def wait_for(ready):
+            # A slow first paint may consume a fixed wait before Qt ticks any animation.
+            deadline = monotonic() + 5
+            while not ready() and monotonic() < deadline:
+                QTest.qWait(10)
+            self.assertTrue(ready(), "The viewer did not reach the expected state")
+
         with tempfile.TemporaryDirectory() as directory, patch("viewer.ctypes.windll") as win:
             view = create_session_widget("remote-control", Viewer, Path(directory), {
                 "instanceId": "fixture", "fps": 144,
@@ -190,7 +462,7 @@ class WidgetTest(unittest.TestCase):
             })
             view.send = Mock()
             view.open_widget()
-            QTest.qWait(300)
+            wait_for(lambda: view.pulse.currentTime() > 0 and view.sky.backdrop is not None)
             self.assertEqual(view.mode, "window")
             self.assertGreater(view.width(), 400)
             self.assertTrue(view.pulse.currentTime() > 0)
@@ -198,7 +470,7 @@ class WidgetTest(unittest.TestCase):
             self.assertFalse(view.sky.animation_region.isEmpty())
             view.session.source = {"width": 640, "height": 360}
             view.publish(av.VideoFrame(640, 360, "yuv420p"))
-            QTest.qWait(80)
+            wait_for(view.surface.isVisible)
             self.assertTrue(view.surface.isVisible())
             self.assertIsNone(view.sky.backdrop)
             self.assertFalse(view.sky.sparks)
@@ -213,12 +485,12 @@ class WidgetTest(unittest.TestCase):
             view.hover_at(QPoint(150, 70))
             self.assertFalse(view.bar.isVisible())
             view.maximize_window()
-            QTest.qWait(100)
+            wait_for(view.isFullScreen)
             self.assertTrue(view.isFullScreen())
             win.user32.ClipCursor.assert_not_called()
             view.maximize_window()
             view.set_mode("mini")
-            QTest.qWait(250)
+            wait_for(lambda: view.motion.state() == QVariantAnimation.Stopped and view.surface.isVisible())
             self.assertLessEqual(view.width(), 396)
             self.assertTrue(view.surface.testAttribute(Qt.WA_TransparentForMouseEvents))
             view.hover_at(QPoint(50, 90))
@@ -226,7 +498,7 @@ class WidgetTest(unittest.TestCase):
             self.assertNotIn(view.full, view.actions)
             self.assertNotIn(view.monitor, view.actions)
             view.maximize_window()
-            QTest.qWait(100)
+            wait_for(view.isFullScreen)
             win.user32.ClipCursor.assert_not_called()
             key = Mock()
             key.nativeVirtualKey.return_value = 65
@@ -236,16 +508,16 @@ class WidgetTest(unittest.TestCase):
             QTest.mouseClick(view.surface, Qt.LeftButton)
             view.send.assert_not_called()
             view.set_mode("bubble")
-            QTest.qWait(260)
+            wait_for(lambda: view.motion.state() == QVariantAnimation.Stopped)
             self.assertEqual(view.width(), 54)
             self.assertFalse(view.surface.isVisible())
             QTest.mouseClick(view, Qt.LeftButton)
-            QTest.qWait(320)
+            wait_for(lambda: view.motion.state() == QVariantAnimation.Stopped and view.surface.isVisible())
             self.assertEqual(view.mode, "window")
             self.assertTrue(view.surface.isVisible())
             with patch.object(view, "isActiveWindow", return_value=True):
                 view.fullscreen()
-                QTest.qWait(200)
+                wait_for(lambda: view.locked)
                 self.assertTrue(view.locked)
                 self.assertFalse(view.bar.isVisible())
                 self.assertFalse(view.close())
@@ -258,7 +530,7 @@ class WidgetTest(unittest.TestCase):
                 key.nativeVirtualKey.return_value = 13
                 key.modifiers.return_value = Qt.ControlModifier | Qt.AltModifier
                 view.key(key)
-                QTest.qWait(250)
+                wait_for(lambda: not view.isVisible())
                 self.assertFalse(view.locked)
                 self.assertFalse(view.isVisible())
                 win.user32.ClipCursor.assert_called_with(None)
@@ -270,6 +542,7 @@ class WidgetTest(unittest.TestCase):
                 video = peer.addTransceiver("video", direction="recvonly")
                 description = await offer(peer, 144)
                 self.assertEqual(description["fps"], 60)
+                self.assertEqual(description["sdp"].splitlines().count("a=x-rabi-local-cursor:1"), 1)
                 self.assertEqual(negotiated_fps(description["sdp"], 144), 144)
                 buffer = video.receiver._RTCRtpReceiver__jitter_buffer
                 for i in range(176):

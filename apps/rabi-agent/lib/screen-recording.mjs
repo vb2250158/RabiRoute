@@ -110,6 +110,16 @@ function recordingOptions(input, now, policy) {
   return { startAt, endAt, fps, maxWidth, pauses, windows };
 }
 
+// Only WebGUI and the desktop receiver issue these live updates. A press,
+// release, click or any other batch still waits for the first recorded frame.
+function livePointerOrHeartbeat(input) {
+  if (input.action !== "input.execute" || input.webLiveInput !== true || input.inputMode !== "shared"
+      || !input.controlSessionId || input.captureAfter || input.recordingGroupId || input.actions?.length !== 1) return false;
+  const [action] = input.actions;
+  return (action.type === "move" && action.durationMs === undefined && Number.isSafeInteger(action.x) && Number.isSafeInteger(action.y))
+    || (action.type === "wait" && action.durationMs === 0);
+}
+
 /** Owns schedules and native encoders on the selected Windows device. */
 export class ScreenRecording {
   constructor({ root, listWindows, captureWindow, authorize, present = async () => ({ visible: true }), changed = () => {}, policy = () => DEFAULT_COMPUTER_SETTINGS.recording, executable = defaultRecorderExecutable(), openCapture = capture, now = Date.now }) {
@@ -164,7 +174,7 @@ export class ScreenRecording {
     if (!automatic) {
       const recordingId = randomUUID();
       const endAt = this.now() + this.storage.policy().maxDurationMinutes * 60_000;
-      const candidate = { recordingId, endAt, target, users: 0 };
+      const candidate = { recordingId, endAt, target, users: 0, firstFrame: null };
       this.automatic = automatic = candidate;
       const settings = { action: "recording.start", recordingId, endAt, windows };
       candidate.ready = this.execute(settings, undefined, sourceLabel, true).then(async result => {
@@ -172,16 +182,23 @@ export class ScreenRecording {
         if (result.state !== "recording" || !job?.tracks.length) return false;
         return (await Promise.all(job.tracks.map(track => track.capture.ready ?? false))).every(Boolean);
       }).catch(() => false);
+      candidate.ready.then(ok => { candidate.firstFrame = ok; });
     }
     clearTimeout(automatic.stopTimer);
     automatic.users++;
-    let timeout;
-    const ready = await Promise.race([automatic.ready, new Promise(resolve => { timeout = setTimeout(() => resolve(null), 500); })]);
-    clearTimeout(timeout);
+    // Start the same recording on demand, but do not queue a timer or a promise
+    // listener per pointer sample while the encoder is warming up.
+    let ready = automatic.firstFrame;
+    const waitForFrame = ready === null && !livePointerOrHeartbeat(input);
+    if (waitForFrame) {
+      let timeout;
+      ready = await Promise.race([automatic.ready, new Promise(resolve => { timeout = setTimeout(() => resolve(null), 500); })]);
+      clearTimeout(timeout);
+    }
     const current = this.jobs.get(automatic.recordingId);
     const coverage = ready === null ? "startup-pending" : ready && current?.state === "recording" ? "recording" : "unavailable";
     const evidence = { recordingId: automatic.recordingId, coverage };
-    if (ready === null) automatic.ready.then(ok => { evidence.coverage = ok ? "recording" : "unavailable"; });
+    if (waitForFrame && ready === null) automatic.ready.then(ok => { evidence.coverage = ok ? "recording" : "unavailable"; });
     const active = next => this.automatic === automatic && this.now() < automatic.endAt &&
       evidence.coverage !== "unavailable" && this.jobs.has(automatic.recordingId) && !isTerminal(this.jobs.get(automatic.recordingId)) &&
       JSON.stringify(this.operationWindows(next)) === target;

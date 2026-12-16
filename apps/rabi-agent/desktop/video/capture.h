@@ -28,6 +28,7 @@ struct Failure { HRESULT hr; int line; };
 
 struct Config {
     int x, y, sourceWidth, sourceHeight, width, height, fps, kbps;
+    bool localCursor;
 };
 
 class Pointer {
@@ -218,8 +219,12 @@ public:
         REQUIRE(desc.Width == UINT(config.sourceWidth) && desc.Height == UINT(config.sourceHeight) &&
                 desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM);
         context->CopyResource(image.Get(), screen.Get());
-        pointer.update(desktop.Get(), info);
-        pointer.draw(device.Get(), context.Get(), image.Get(), config);
+        // A local cursor needs neither the separate DXGI shape nor a blocking
+        // GPU readback. Preserve pixels already composited by the app or driver.
+        if (!config.localCursor) {
+            pointer.update(desktop.Get(), info);
+            pointer.draw(device.Get(), context.Get(), image.Get(), config);
+        }
         return true;
     }
 

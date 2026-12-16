@@ -11,7 +11,7 @@ $python = Join-Path $runtime "Scripts\python.exe"
 if ($LASTEXITCODE) { throw "Could not prepare viewer dependencies" }
 $shared = Join-Path $PSScriptRoot "..\rabiroute_tray"
 $widgets = Join-Path $viewer "rabiroute_tray"
-foreach ($part in "__init__", "desktop_widgets", "widget_style", "widget_position", "agent_icon", "qt_async", "timeout_settings", "theme", "themes/__init__", "themes/light/palette", "themes/dark/palette") {
+foreach ($part in "__init__", "widget_library", "desktop_widgets", "widget_style", "widget_position", "agent_icon", "qt_async", "timeout_settings", "theme_colors", "theme", "themes/__init__", "themes/light/palette", "themes/dark/palette") {
     $file = Join-Path $widgets "$part.py"
     New-Item -ItemType Directory -Force -Path (Split-Path $file) | Out-Null
     Copy-Item -LiteralPath "$shared\$part.py" -Destination $file
@@ -31,7 +31,7 @@ try {
         Move-Item -LiteralPath "$file.new" -Destination $file -Force
     }
     # The launcher checks viewer.py. Publish its drawing and modules before this entry point.
-    foreach ($name in "rabiroute-icon.ico","rabi-starlight.json","session.py","video_layer.py","starlight.py","viewer.py") {
+    foreach ($name in "rabiroute-icon.ico","rabi-starlight.json","session.py","video_layer.py","starlight.py","window_layout.py","viewer.py") {
         $file = Join-Path $viewer $name
         $source = if ($name.EndsWith(".py")) { Join-Path $PSScriptRoot $name } else { Join-Path $assets $name }
         Copy-Item -LiteralPath $source -Destination "$file.new"

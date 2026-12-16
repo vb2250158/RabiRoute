@@ -4,6 +4,68 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
+test("a verified immediate video move publishes its final pointer once and preserves input ownership", { skip: process.platform !== "win32", timeout: 45000 }, () => {
+  const sourcePath = fileURLToPath(new URL("../desktop/computer-native.cs", import.meta.url)).replaceAll("'", "''");
+  const script = `
+$ErrorActionPreference='Stop'
+# Compile an isolated copy with no input injection and no dependency on the user's physical mouse buttons.
+$src=[IO.File]::ReadAllText('${sourcePath}')
+$src=$src.Replace('[DllImport("user32.dll",SetLastError=true)] static extern uint SendInput(uint count,Input[] inputs,int size);',
+    'public static int sends,redraws,layouts; public static short button; static uint SendInput(uint count,Input[] inputs,int size){sends++;return count;}')
+$src=$src.Replace('[DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);','static short GetAsyncKeyState(int key){return button;}')
+if(!$src.Contains('sends++;return count;') -or $src.Contains('extern uint SendInput') -or $src.Contains('extern short GetAsyncKeyState')){throw 'Input stubs not installed.'}
+$src=$src.Replace('static void Redraw(){','static void Redraw(){redraws++;').Replace('static string LayoutRevision(){','static string LayoutRevision(){layouts++;')
+Add-Type -ReferencedAssemblies System.Web.Extensions,System.Drawing,System.Windows.Forms,UIAutomationClient,UIAutomationTypes,WindowsBase -TypeDefinition $src
+$native=[RabiComputer]
+$private=[Reflection.BindingFlags]'NonPublic,Static'
+$json=[Web.Script.Serialization.JavaScriptSerializer]::new()
+$batch=$json.DeserializeObject('{"action":"input.execute","requestId":"move-1","instanceId":"fixture","controlSessionId":"web","inputMode":"shared","webLiveInput":true,"actions":[{"type":"move","x":3,"y":4}]}')
+$source=$json.DeserializeObject('{"instanceId":"fixture","kind":"desktop","scope":"virtual","coordinateSpace":"capture","coordinateVariant":"image","frameId":"frame","imageItemId":"image","desktopCoordinateId":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","width":16,"height":16,"bounds":{"x":10,"y":20,"width":32,"height":48}}')
+$source['layoutRevision']=$native.GetMethod('LayoutRevision',$private).Invoke($null,@())
+$batch['source']=$source
+$pinned=[Activator]::CreateInstance($native.GetNestedType('DesktopCoordinateSource',[Reflection.BindingFlags]::NonPublic),$true)
+$pinned.controlSessionId='web'
+$pinned.source=$source
+$native.GetField('desktopCoordinateSource',$private).SetValue($null,$pinned)
+$native.GetField('session',$private).SetValue($null,'web')
+$native.GetField('webDesktopSession',$private).SetValue($null,'web')
+function Invoke-TestMove {
+    [RabiComputer]::sends=0
+    [RabiComputer]::redraws=0
+    [RabiComputer]::layouts=0
+    $native.GetMethod('ExecuteInputBatch',$private).Invoke($null,[object[]]@($batch))
+}
+$output=Invoke-TestMove
+$point=$native.GetField('pointer',$private).GetValue($null)
+if($output['state'] -ne 'injected' -or $output['releaseState'] -ne 'released' -or $output['returnState']['layoutRevision'] -ne $source['layoutRevision'] -or
+    [RabiComputer]::sends -ne 1 -or [RabiComputer]::redraws -ne 1 -or [RabiComputer]::layouts -ne 1 -or $point.X -ne 16 -or $point.Y -ne 32 -or
+    !$native.GetField('pointerVisible',$private).GetValue($null) -or $native.GetField('presentationPhase',$private).GetValue($null) -ne 'returned' -or
+    $native.GetField('presentationRequestId',$private).GetValue($null) -ne 'move-1'){throw 'Expected one verified move with the final pointer and receipt.'}
+$buttons=$native.GetField('ownedButtons',$private).GetValue($null)
+$null=$buttons.Add(4)
+$batch['actions'][0]['durationMs']=0
+$output=Invoke-TestMove
+if($output['releaseState'] -ne 'held' -or !$buttons.Contains(4) -or [RabiComputer]::redraws -ne 1){throw 'Lost drag ownership.'}
+$buttons.Clear()
+$batch['actions'][0]['durationMs']=1
+$output=Invoke-TestMove
+if($output['state'] -ne 'injected' -or [RabiComputer]::redraws -lt 4){throw 'Timed moves need progress feedback.'}
+$batch['actions'][0]['durationMs']=0
+[RabiComputer]::button=-1
+$output=Invoke-TestMove
+if($output['state'] -ne 'yielded' -or [RabiComputer]::sends -ne 0){throw 'A physical mouse button must retain priority.'}
+[RabiComputer]::button=0
+$native.GetField('desktopLayoutEpoch',$private).SetValue($null,[long]1)
+$output=Invoke-TestMove
+if($output['errorCode'] -ne 'COMPUTER_DESKTOP_LAYOUT_CHANGED' -or [RabiComputer]::sends -ne 0){throw 'A stale pointer was admitted.'}
+`;
+  const result = spawnSync("powershell.exe", [
+    "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")
+  ], { windowsHide: true, encoding: "utf8", timeout: 40000 });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+});
+
 test("native captureAfter and desktop video sources enforce their own lifetime and input identity", { skip: process.platform !== "win32", timeout: 45000 }, () => {
   const sourceUrl = new URL("../desktop/computer-native.cs", import.meta.url);
   assert.match(readFileSync(sourceUrl, "utf8"), /activeInputLayoutEpoch=webLive&&usesMouse\?/);

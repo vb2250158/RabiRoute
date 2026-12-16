@@ -20,6 +20,7 @@ from rabiroute_tray.theme import apply_menu_theme_for_application, apply_rabi_ap
 from rabiroute_tray.themes import register_custom_theme
 from session import Session, RATES, auto_rate
 from starlight import SCENE, Starlight, artwork_path
+from window_layout import MINIMUM, ResizeFrame, WindowLayout
 from av.video.reformatter import VideoReformatter
 
 
@@ -66,6 +67,8 @@ class Action(QAbstractButton):
         elif self.icon == "mini":
             p.drawRoundedRect(QRectF(-7, -5, 14, 10), 1.5, 1.5)
             p.fillRect(QRectF(0, 0, 5, 3), c.text)
+        elif self.icon == "min":
+            p.drawLine(-5, 4, 5, 4)
         elif self.icon == "max":
             if self.owner.maximized:
                 p.drawRoundedRect(QRectF(-3, -6, 9, 9), 1, 1)
@@ -106,6 +109,7 @@ class Surface(QWidget):
         self.image = None
         self.paints = 0
         self.new_frame = False
+        self.last_drag_point = None
         self.converter = VideoReformatter()
         self.layer = None
         if QApplication.platformName() == "windows":
@@ -157,20 +161,36 @@ class Surface(QWidget):
         p.end()
 
     def pointer(self, event, kind, **extra):
-        source = self.owner.session.source
+        source = self.owner.input_source()
         if not source or self.owner.mode != "window" or self.owner.pause.isChecked():
             return
         width, height = source["width"], source["height"]
-        scale = min(self.width() / width, self.height() / height)
-        x = (event.position().x() - self.width() / 2) / scale + width / 2
-        y = (event.position().y() - self.height() / 2) / scale + height / 2
-        if 0 <= x < width and 0 <= y < height:
-            self.owner.send(type=kind, x=int(x), y=int(y), **extra)
+        size = QSize(width, height).scaled(self.size(), Qt.KeepAspectRatio)
+        if size.isEmpty():
+            return
+        x = event.position().x() - (self.width()-size.width())//2
+        y = event.position().y() - (self.height()-size.height())//2
+        dragging = kind == "move" and self.owner.buttons
+        if not dragging and not (0 <= x < size.width() and 0 <= y < size.height()):
+            return
+        # The border is not clickable. A drag past it still reaches the last
+        # image pixel, even if Qt combined the last move with button release.
+        x = max(0, min(width-1, int(x * width / size.width())))
+        y = max(0, min(height-1, int(y * height / size.height())))
+        if dragging and self.last_drag_point == (x, y):
             return True
+        if dragging or kind == "press":
+            self.last_drag_point = (x, y)
+        self.owner.send(type=kind, x=x, y=y, **extra)
+        return True
 
     def mouseMoveEvent(self, event):
-        self.owner.hover_at(self.mapToParent(event.position()))
-        if self.hasFocus() and not self.owner.bar.isVisible():
+        if self.owner.buttons:
+            self.pointer(event, "move")
+            return
+        position = self.mapToParent(event.position())
+        self.owner.hover_at(position)
+        if self.hasFocus() and not (self.owner.bar.isVisible() and self.owner.bar.geometry().contains(position.toPoint())):
             self.pointer(event, "move")
 
     def mousePressEvent(self, event):
@@ -184,6 +204,7 @@ class Surface(QWidget):
     def mouseReleaseEvent(self, event):
         button = BUTTONS.get(event.button())
         if button in self.owner.buttons:
+            self.pointer(event, "move")
             self.owner.buttons.remove(button)
             self.owner.send(type="release", button=button)
 
@@ -258,21 +279,23 @@ class Viewer(DesktopSurface):
     rate = Signal(int)
     monitors = Signal(list, object)
     notice = Signal(str)
+    input_reset = Signal(int)
 
     def __init__(self, config):
         super().__init__(interactive=True)
+        self.floating_flags = self.windowFlags()
+        self.window_policy("window")
         self.setWindowTitle("RabiRoute · 远程控制 · " + (config.get("name") or config["instanceId"]))
         self.home = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
         self.config = dict(config)
-        if config.get("autoFps"):
-            self.config["fps"] = auto_rate(self.home.refreshRate())
-        if config.get("autoWidth"):
-            self.config["maxWidth"] = min(3840, round(self.home.size().width() * self.home.devicePixelRatio()))
         self.session = Session(self.config, self)
+        self.input_epoch = self.session.input_epoch
+        self.input_reset.connect(self.clear_input)
         self.loop = None
         self.closing = self.connected = self.failed = self.exclusive = self.maximized = False
         self.mode = "window"
-        self.brand = QIcon(str(artwork_path("rabiroute-icon.ico"))).pixmap(256, 256)
+        self.setWindowIcon(QIcon(str(artwork_path("rabiroute-icon.ico"))))
+        self.brand = self.windowIcon().pixmap(256, 256)
         self.sky = Starlight(self.brand)
         shortcut = config["exitShortcut"]
         self.shortcut = "+".join([key for key in ("Ctrl", "Alt", "Shift", "Meta") if shortcut[key.lower()+"Key"]]
@@ -281,6 +304,7 @@ class Viewer(DesktopSurface):
         self.lock = threading.Lock()
         self.latest = None
         self.keys, self.buttons = set(), set()
+        self.pending_alt = False
         self.previous, self.submitted, self.negotiated = 0, 0, None
         self.last = time.monotonic()
         self.surface = Surface(self)
@@ -302,6 +326,7 @@ class Viewer(DesktopSurface):
         self.pause.setCheckable(True)
         self.fold = Action(self, "收起为气泡", "bubble", lambda: self.set_mode("bubble"))
         self.preview = Action(self, "Mini 只读预览", "mini", lambda: self.set_mode("window" if self.mode == "mini" else "mini"))
+        self.minimize = Action(self, "最小化到任务栏", "min", self.showMinimized)
         self.maximize = Action(self, "窗口全屏", "max", self.maximize_window)
         self.full = Action(self, f"完全全屏 · 按 {self.shortcut} 退出远控", "full", self.fullscreen)
         self.disconnect = Action(self, "断开连接", "close", self.close)
@@ -309,6 +334,7 @@ class Viewer(DesktopSurface):
         self.motion.setEasingCurve(QEasingCurve.OutCubic)
         self.motion.valueChanged.connect(self.place)
         self.motion.finished.connect(self.settled)
+        self.border = ResizeFrame(self)
         self.pulse = QVariantAnimation(self, startValue=0., endValue=1., duration=SCENE["period"], loopCount=-1)
         self.pulse.valueChanged.connect(lambda _: self.update(self.sky.animation_region))
         self.theme.connect(self.apply_theme)
@@ -322,14 +348,46 @@ class Viewer(DesktopSurface):
         keepalive.timeout.connect(self.hold)
         keepalive.start()
 
+    def window_policy(self, mode):
+        # Keep the shared floating widget policy for the two compact modes only.
+        floating = mode != "window"
+        flags = (Qt.Window | Qt.FramelessWindowHint | Qt.WindowSystemMenuHint
+                 | Qt.WindowMinMaxButtonsHint | Qt.WindowCloseButtonHint)
+        self.setWindowFlags(self.floating_flags if floating else flags)
+        self.setAttribute(Qt.WA_ShowWithoutActivating, floating)
+
+    def configure_position(self, directory, key):
+        super().configure_position(directory, key)
+        self.layout_state = WindowLayout(directory, self.config, self.placement)
+        screen = self.placement_screen(self.home)
+        if self.config.get("autoFps"):
+            self.config["fps"] = auto_rate(screen.refreshRate())
+        if self.config.get("autoWidth"):
+            self.config["maxWidth"] = min(3840, round(screen.size().width() * screen.devicePixelRatio()))
+
+    def remember_window(self):
+        if (self.mode != "window" or self.failed or self.exclusive or self.closing
+                or self.motion.state() == QVariantAnimation.Running):
+            return
+        rect = None if self.isFullScreen() else self.normalGeometry()
+        self.layout_state.remember(rect, self.maximized)
+
+    def save_position(self, cursor):
+        super().save_position(cursor)
+        self.remember_window()
+
     @Slot(str, object)
     def apply_theme(self, name, custom):
         apply_rabi_application_theme(QApplication.instance(), register_custom_theme(custom) or name)
 
     def open_widget(self):
         self.setWindowOpacity(0. if self.sky.animate else 1.)
-        self.setGeometry(self.bounds("window"))
-        self.show()
+        self.reposition()
+        if self.layout_state.full:
+            self.maximized = True
+            self.showFullScreen()
+        else:
+            self.show()
         self.refresh_buttons()
         if self.sky.animate:
             self.pulse.start()
@@ -345,6 +403,8 @@ class Viewer(DesktopSurface):
             return screen.geometry()
         if mode == "bubble":
             size = QSize(54, 54)
+        elif mode == "window" and not self.layout_state.size.isEmpty():
+            size = self.layout_state.size.expandedTo(MINIMUM).boundedTo(area.size())
         else:
             width = min(396 if mode == "mini" else 1280, area.width()-24, round((area.height()-76)*16/9))
             size = QSize(width, round((width-16)*9/16)+16)
@@ -355,8 +415,10 @@ class Viewer(DesktopSurface):
         return rect
 
     def reposition(self):
-        if not self.exclusive:
+        if not self.exclusive and not self.isMinimized() and not self.maximized:
             self.setGeometry(self.bounds(self.mode))
+            if self.mode == "window":
+                self.layout_state.applied = self.geometry()
 
     def place(self, phase):
         if not self.placement.moving and not self.exclusive:
@@ -377,6 +439,7 @@ class Viewer(DesktopSurface):
             clip = QPainterPath()
             clip.addRoundedRect(QRectF(self.surface.rect()), 11, 11)
             self.surface.setMask(QRegion(clip.toFillPolygon().toPolygon()))
+        self.border.sync()
         self.refresh_buttons()
 
     def refresh_buttons(self):
@@ -386,14 +449,17 @@ class Viewer(DesktopSurface):
         if self.mode != "bubble" and not self.exclusive:
             self.actions = [self.disconnect]
             if not self.failed:
-                self.actions.extend([self.maximize, self.fold])
+                self.actions.append(self.maximize)
+                if self.mode == "window":
+                    self.actions.append(self.minimize)
+                self.actions.append(self.fold)
                 if self.connected:
                     self.actions.append(self.preview)
                     if self.mode == "window":
                         self.actions.extend([self.full, self.pause])
                         if len(self.screens) > 1:
                             self.actions.append(self.monitor)
-        for button in (self.disconnect, self.maximize, self.fold, self.preview, self.full, self.pause, self.monitor):
+        for button in (self.disconnect, self.maximize, self.minimize, self.fold, self.preview, self.full, self.pause, self.monitor):
             button.setVisible(button in self.actions)
         for i, button in enumerate(self.actions):
             button.move(self.bar.width()-41-35*i, 3)
@@ -410,7 +476,7 @@ class Viewer(DesktopSurface):
             self.bar.hide()
 
     def hover_at(self, point):
-        if self.exclusive or self.locked or self.mode == "bubble" or self.closing or self.placement.moving:
+        if self.exclusive or self.locked or self.mode == "bubble" or self.closing or self.placement.moving or self.buttons:
             return
         reveal = self.mode == "mini" or point.y() < 8 or (self.bar.isVisible() and point.y() <= self.bar.geometry().bottom()+2)
         if reveal != self.bar.isVisible():
@@ -421,6 +487,11 @@ class Viewer(DesktopSurface):
     def enterEvent(self, event):
         self.hover_at(event.position())
         super().enterEvent(event)
+
+    def mousePressEvent(self, event):
+        # Only a settled, movable widget may start a new placement gesture.
+        if not self.maximized and not self.exclusive and self.motion.state() == QVariantAnimation.Stopped:
+            super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
         self.hover_at(event.position())
@@ -456,15 +527,24 @@ class Viewer(DesktopSurface):
     def set_mode(self, mode):
         if self.exclusive or self.closing or self.motion.state() == QVariantAnimation.Running:
             return
+        self.remember_window()
         self.release()
         self.surface.hide()
         self.initial = self.geometry()
         self.unlock()
         self.hint.hide()
         self.bar.hide()
-        if self.isFullScreen():
+        if self.isFullScreen() or self.isMaximized():
             self.showNormal()
         self.mode = mode
+        self.layout_state.select(mode)
+        self.window_policy(mode)
+        # Changing the native window type hides the QWidget. Reuse the same
+        # widget, renderer and session, and start the animation at its last bounds.
+        self.setGeometry(self.initial)
+        self.show()
+        if mode == "window":
+            self.activateWindow()
         if not self.connected and not self.failed and self.sky.animate:
             if mode == "bubble":
                 self.pulse.stop()
@@ -473,7 +553,7 @@ class Viewer(DesktopSurface):
                 self.pulse.start()
         self.surface.setAttribute(Qt.WA_TransparentForMouseEvents, mode == "mini")
         self.setCursor(Qt.OpenHandCursor if mode == "mini" else Qt.ArrowCursor)
-        self.maximized = False
+        self.maximized = mode == "window" and self.layout_state.full
         self.destination = self.bounds(mode)
         if self.sky.motion:
             self.motion.setDuration(EXIT_MS if self.destination.width() < self.width() else APPEAR_MS)
@@ -485,6 +565,7 @@ class Viewer(DesktopSurface):
         self.update()
 
     def maximize_window(self):
+        self.remember_window()
         self.unlock()
         self.hint.hide()
         self.maximized = not self.maximized
@@ -494,6 +575,7 @@ class Viewer(DesktopSurface):
             self.showNormal()
             self.reposition()
         self.layout_surface()
+        self.remember_window()
 
     def unlock(self):
         if self.locked:
@@ -525,7 +607,15 @@ class Viewer(DesktopSurface):
             QTimer.singleShot(80, self.lock_pointer)
 
     def changeEvent(self, event):
-        if event.type() == QEvent.ActivationChange and not self.isActiveWindow() and hasattr(self, "locked"):
+        if event.type() == QEvent.WindowStateChange and hasattr(self, "locked"):
+            if self.isMinimized():
+                self.bar.hide()
+                self.release()
+            elif not self.exclusive:
+                self.maximized = self.isFullScreen() or self.isMaximized()
+                self.border.sync()
+                self.refresh_buttons()
+        elif event.type() == QEvent.ActivationChange and not self.isActiveWindow() and hasattr(self, "locked"):
             self.unlock()
             self.release()
         elif event.type() == QEvent.ActivationChange and getattr(self, "exclusive", False):
@@ -534,9 +624,17 @@ class Viewer(DesktopSurface):
 
     def settled(self):
         if not self.placement.moving and not self.exclusive and self.motion.state() == QVariantAnimation.Stopped:
-            self.reposition()
+            if self.maximized and not self.isMinimized() and not self.isFullScreen() and not self.isMaximized():
+                self.showFullScreen()
+            else:
+                self.reposition()
+            self.border.sync()
         if self.connected and not self.closing and self.mode != "bubble":
             self.surface.show()
+            if self.mode == "window" and not self.isMinimized():
+                # Give the video keyboard focus within this window without
+                # stealing activation from another application during connect.
+                self.surface.setFocus(Qt.OtherFocusReason)
         self.update()
 
     def mouseReleaseEvent(self, event):
@@ -606,6 +704,10 @@ class Viewer(DesktopSurface):
 
     @Slot(str)
     def failure(self, message):
+        if self.closing:
+            return
+        minimized = self.isMinimized()
+        self.remember_window()
         self.unlock()
         self.maximized = False
         self.hint.hide()
@@ -618,8 +720,14 @@ class Viewer(DesktopSurface):
         self.surface.hide()
         self.motion.stop()
         self.exclusive = False
-        self.showNormal()
         self.mode = "window"
+        self.layout_state.select(self.mode)
+        self.window_policy(self.mode)
+        if minimized:
+            self.setWindowState(Qt.WindowMinimized)
+        else:
+            self.showNormal()
+        self.setCursor(Qt.ArrowCursor)
         self.surface.setAttribute(Qt.WA_TransparentForMouseEvents, False)
         self.reposition()
         self.refresh_buttons()
@@ -636,6 +744,8 @@ class Viewer(DesktopSurface):
             target = "自动" if self.config.get("autoFps") else f"目标 {self.config['fps']}"
             self.status = (f"{mode}  ·  {target}  ·  接收 {(frames-self.previous)/elapsed:.1f}"
                                 f"  ·  绘制 {(self.surface.paints-self.submitted)/elapsed:.1f} FPS  ·  屏幕 {self.screen().refreshRate():.0f} Hz")
+            if self.session.local_cursor:
+                self.status += "  ·  本地光标"
             if self.session.input_ms is not None:
                 self.status += f"  ·  输入回执 {self.session.input_ms} ms"
             self.indicator = f"{'H.264' if self.negotiated else '截图'}   ·   {(frames-self.previous)/elapsed:.0f} FPS"
@@ -644,11 +754,29 @@ class Viewer(DesktopSurface):
             self.bar.update()
         self.previous, self.submitted = frames, self.surface.paints
 
+    def input_source(self):
+        if not self.session.switch.is_set() and self.session.input_epoch == self.input_epoch:
+            return self.session.source
+
+    @Slot(int)
+    def clear_input(self, epoch):
+        # The session already queued releases on the previous screen.
+        self.input_epoch = epoch
+        self.pending_alt = False
+        self.keys.clear()
+        self.buttons.clear()
+        self.surface.last_drag_point = None
+
     def send(self, **action):
         if self.loop and not self.loop.is_closed():
-            self.loop.call_soon_threadsafe(self.session.enqueue, action)
+            if self.pending_alt and action["type"] in ("keyDown", "press", "scroll"):
+                self.pending_alt = False
+                self.keys.add("Alt")
+                self.loop.call_soon_threadsafe(self.session.enqueue, {"type": "keyDown", "keys": ["Alt"]}, self.input_epoch)
+            self.loop.call_soon_threadsafe(self.session.enqueue, action, self.input_epoch)
 
     def release(self):
+        self.pending_alt = False
         while self.keys:
             self.send(type="keyUp", keys=[self.keys.pop()])
         while self.buttons:
@@ -671,6 +799,7 @@ class Viewer(DesktopSurface):
         if self.config["exitShortcut"]["code"] not in KEYS.values():
             self.hint.display("请先在远程控制设置中更换退出快捷键")
             return
+        self.remember_window()
         self.release()
         self.bar.hide()
         self.pause.setChecked(False)
@@ -695,15 +824,31 @@ class Viewer(DesktopSurface):
             self.close()
             return True
         down = event.type() == QEvent.KeyPress
+        if (not self.exclusive and code in ("F4", "Tab") and event.modifiers() & Qt.AltModifier):
+            self.release()
+            if down and code == "F4":
+                self.close()
+            return True
         if down and self.exclusive and code == "Escape":
             now = time.monotonic()
             if now - self.last_escape < .85:
                 self.hint.display(self.exit_hint)
                 return True
             self.last_escape = now
-        if self.mode == "window" and not self.pause.isChecked() and self.session.source:
+        if self.mode == "window" and not self.pause.isChecked() and self.input_source():
             name = NAMES.get(code, code.removeprefix("Key").removeprefix("Digit").removeprefix("Arrow"))
-            if event.type() == QEvent.KeyPress and name not in self.keys and len(self.keys) < 16:
+            # Windows can take Alt+Tab before Qt ever sees Tab. Hold Alt until
+            # a remote chord, mouse action or standalone tap disambiguates it.
+            if name == "Alt" and not self.exclusive and len(self.keys) < 16:
+                if down:
+                    self.pending_alt = True
+                    return True
+                if self.pending_alt:
+                    self.pending_alt = False
+                    self.send(type="keyDown", keys=["Alt"])
+                    self.send(type="keyUp", keys=["Alt"])
+                    return True
+            if down and name not in self.keys and len(self.keys) + self.pending_alt < 16:
                 self.keys.add(name)
                 self.send(type="keyDown", keys=[name])
             elif event.type() == QEvent.KeyRelease and name in self.keys:
@@ -718,6 +863,7 @@ class Viewer(DesktopSurface):
         if self.closing:
             QApplication.instance().quit()
             return super().closeEvent(event)
+        self.remember_window()
         self.closing = True
         self.unlock()
         self.surface.hide()
