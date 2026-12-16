@@ -29,6 +29,35 @@ function hookFetch(url, init) {
   });
 }
 
+// A worker may receive several events during one /meta read. Only overlap
+// identical, anonymous local reads. No identity survives the in-flight GET.
+// Each discovery still checks its own descriptor and pins both IDs on POST.
+function discoveryTransport() {
+  const pending = new Map();
+  return async (url, init = {}) => {
+    if (!url.startsWith("http://") || !url.endsWith("/meta") || init.headers || init.body ||
+        (init.method && init.method !== "GET") || !init.signal) return hookFetch(url, init);
+    init.signal.throwIfAborted();
+    let entry = pending.get(url);
+    if (!entry) {
+      const controller = new AbortController();
+      const promise = hookFetch(url, { ...init, signal: controller.signal }).finally(() => {
+        if (pending.get(url) === entry) pending.delete(url);
+      });
+      entry = { controller, promise, users: 0 };
+      pending.set(url, entry);
+    }
+    entry.users++;
+    try { return await withinHook(init.signal, () => entry.promise); }
+    finally {
+      if (--entry.users === 0 && pending.get(url) === entry) {
+        pending.delete(url);
+        entry.controller.abort();
+      }
+    }
+  };
+}
+
 async function responseBody(response) {
   const text = await response.text();
   if (!text) return {};
@@ -39,7 +68,7 @@ async function responseBody(response) {
   }
 }
 
-async function send(agentType, discover, pathname, init, options) {
+async function send(agentType, discover, pathname, init, options, lookup) {
   if (pathname === "/api/codex-hook/context" && !options.managerUrl && !options.env) {
     const directory = process.platform === "win32" ? path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"), "RabiAgent") : process.platform === "darwin" ? path.join(os.homedir(), "Library", "Application Support", "RabiAgent") : path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), ".local", "share"), "RabiAgent");
     const helper = path.join(directory, "hook-client.mjs");
@@ -50,10 +79,11 @@ async function send(agentType, discover, pathname, init, options) {
       if (result !== undefined) return result;
     }
   }
-  const identity = options.managerUrl ? null : await discover({ env: options.env, signal: init.signal, fetch: hookFetch });
+  const identity = options.managerUrl ? null : await discover({ env: options.env, signal: init.signal, fetch: lookup });
   const managerUrl = String(options.managerUrl || identity.managerBaseUrl).replace(/\/+$/, "");
   init.signal?.throwIfAborted();
   const controller = new AbortController();
+  let unconfirmed = pathname === "/api/codex-hook/context";
   const timeoutMs = Number(options.timeoutMs ?? getTimeoutMs("hooks.manager.request", 8000, options.env ?? process.env));
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -77,13 +107,24 @@ async function send(agentType, discover, pathname, init, options) {
         && !options.managerUrl && !response.redirected && payload?.commitState === "not_started") {
       await new Promise(resolve => setTimeout(resolve, 85));
       init.signal?.throwIfAborted();
-      return send(agentType, discover, pathname, init, { ...options, rediscovered: true });
+      return send(agentType, discover, pathname, init, { ...options, rediscovered: true }, lookup);
     }
+    if (payload?.commitState === "not_started") unconfirmed = false;
     if (!response.ok || payload?.code === -1) {
       throw new Error(String(payload?.message || `Rabi Manager request failed: HTTP ${response.status}`));
     }
+    if (pathname === "/api/codex-hook/context" && (!payload?.data || typeof payload.data !== "object" || Array.isArray(payload.data))) {
+      throw new Error("Missing Hook receipt");
+    }
     return payload?.data;
   } catch (error) {
+    if (unconfirmed) {
+      const code = error?.cause?.code ?? error?.code;
+      // Fetch rejects forbidden ports before it opens a socket.
+      if (error?.cause?.message !== "bad port" && !["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN"].includes(code)) {
+        throw Object.assign(new Error("Unconfirmed Hook receipt", { cause: error }), { uncertain: true });
+      }
+    }
     if (error?.name === "AbortError") throw new Error(`Rabi Manager request timed out after ${timeoutMs} ms.`);
     throw error;
   } finally {
@@ -97,15 +138,19 @@ function withSignal(fetcher, signal) {
 }
 
 export function createHookClient(agentType, discover) {
+  const lookup = discoveryTransport();
   const resolveManagerUrl = async (env = process.env) => (await discover({ env, fetch: hookFetch })).managerBaseUrl;
   const requestManager = (pathname, init = {}, options = {}) => {
-    if (pathname !== "/api/codex-hook/context") return send(agentType, discover, pathname, init, options);
+    if (pathname !== "/api/codex-hook/context") return send(agentType, discover, pathname, init, options, lookup);
     const signal = hookSignal(options.signal ?? init.signal);
-    return withinHook(signal, () => send(agentType, discover, pathname, { ...init, signal }, options));
+    return withinHook(signal, () => send(agentType, discover, pathname, { ...init, signal }, options, lookup));
   };
-  const submitHook = (input, options) => requestManager("/api/codex-hook/context", {
-    method: "POST", body: hookBody(input)
-  }, options);
+  const submitHook = (input, options) => {
+    // Bind the provider at the adapter boundary. Keep legacy untagged Codex
+    // events byte-compatible. Other adapters must never default to Codex.
+    const event = agentType === "codex" && input.agentType == null ? input : { ...input, agentType };
+    return requestManager("/api/codex-hook/context", { method: "POST", body: hookBody(event) }, options);
+  };
   return { resolveManagerUrl, requestManager, submitHook };
 }
 
@@ -132,7 +177,9 @@ export function completionDeliveryMessages(deliveries) {
 
 // Used only in single-event executables. Reserve time for shell startup and exit.
 export function commandSignal() {
-  const remaining = Math.max(80, Math.floor(400 - process.uptime() * 1000));
+  // Allow for process creation on a busy host while preserving a bounded
+  // dispatch window. The caller still owns its hard wall-clock deadline.
+  const remaining = Math.max(240, Math.min(400, Math.floor(620 - process.uptime() * 1000)));
   setTimeout(() => process.exit(0), remaining + 65).unref();
   return hookSignal(undefined, remaining);
 }
@@ -196,15 +243,13 @@ export function createCommandHook({ submitHook, name, toManager = input => input
       return hookOutput(eventName, String(data?.additionalContext || ""));
     } catch (error) {
       if (eventName === "Stop") {
-        if (options.signal?.aborted || error?.name === "TimeoutError") return { systemMessage: "Rabi 本轮检查结果待确认，请按原轮次核对记录，勿重复发送。" };
-        const message = error instanceof Error ? error.message : String(error);
-        return { systemMessage: `Rabi 计划完成提醒或项目文件改动检查提醒未送达：${message}` };
+        if (error?.uncertain || options.signal?.aborted || error?.name === "TimeoutError") return { systemMessage: "Rabi 计划完成提醒或项目文件改动检查提醒可能未送达，结果待确认。请核对原轮次记录，勿重复发送。" };
+        return { systemMessage: "Rabi 计划完成提醒或项目文件改动检查提醒未送达，请检查 Manager 连接。" };
       }
       if (!shouldExposeManagerFailure(input)) return null;
-      const message = error instanceof Error ? error.message : String(error);
       return hookOutput(
         eventName,
-        `[Rabi ${name}]\nRabi PC Manager 当前不可用：${message}\n本轮没有注入角色、计划、记忆或角色技能；不得使用插件本地缓存补造上下文。`,
+        `[Rabi ${name}]\nRabi PC Manager 当前不可用，请检查连接。\n本轮没有注入角色、计划、记忆或角色技能；不得使用插件本地缓存补造上下文。`,
         `Rabi PC context service is unavailable; ${name} continued without invented Rabi context.`
       );
     }

@@ -4,7 +4,7 @@ import fs from "node:fs/promises";
 import http from "node:http";
 import path from "node:path";
 import os from "node:os";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 import { AGENT_TYPE, handleHookInput } from "./scripts/lib/rabi-manager-client.mjs";
 
@@ -109,6 +109,37 @@ function runFixture(f, input = "", selfCheck = false) {
 
 test("the adapter tag defaults to workbuddy", () => {
   assert.equal(AGENT_TYPE, "workbuddy");
+});
+
+test("resident worker times overlapping events independently of uptime", async t => {
+  const f = await fixture(t, `
+    export const AGENT_TYPE = 'workbuddy';
+    export const requestManager = async () => {};
+    export const handleHookInput = async input => input.reply;
+  `);
+  const saved = { argv: process.argv, log: process.env.RABI_WORKBUDDY_LOG_DIR };
+  t.after(() => {
+    process.argv = saved.argv;
+    if (saved.log === undefined) delete process.env.RABI_WORKBUDDY_LOG_DIR;
+    else process.env.RABI_WORKBUDDY_LOG_DIR = saved.log;
+  });
+  process.argv = [process.execPath, "worker", "--rabi-worker"];
+  process.env.RABI_WORKBUDDY_LOG_DIR = f.env.RABI_WORKBUDDY_LOG_DIR;
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  const { processEvent } = await import(pathToFileURL(path.join(f.root, "scripts/rabi-workbuddy-hook.mjs")));
+  let finish;
+  const reply = new Promise(resolve => { finish = resolve; });
+  now = 60000;
+  const first = processEvent({ hook_event_name: "SessionStart", reply });
+  now += 20;
+  await processEvent({ hook_event_name: "PostToolUse" });
+  now += 5;
+  finish(null);
+  await first;
+  const log = await fs.readFile(path.join(f.env.RABI_WORKBUDDY_LOG_DIR, "workbuddy-hook.jsonl"), "utf8");
+  const events = log.trim().split("\n").map(line => JSON.parse(line));
+  assert.deepEqual(events.map(row => [row.event, row.elapsedMs]), [["PostToolUse", 0], ["SessionStart", 25]]);
 });
 
 test("the hook tags every request so Manager never mistakes it for Codex", async (t) => {

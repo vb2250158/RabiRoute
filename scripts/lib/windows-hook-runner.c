@@ -7,6 +7,7 @@
 
 static char output[1024 * 1024];
 static DWORD size;
+static ULONGLONG deadlineMs;
 static wchar_t search[32768], node[32768], command[32768], worker[32768], entry[32768];
 
 static DWORD readReply(HANDLE pipe) {
@@ -38,6 +39,30 @@ static ULONGLONG hashText(ULONGLONG h, const wchar_t *s) {
     return h;
 }
 
+// Elect a single cold starter *before* consuming any input. The worker inherits
+// the lease so a slow Node startup outliving the command cannot cause a stampede.
+// Windows releases it on worker exit, including a failed import or a crash.
+static HANDLE connectWorker(const wchar_t *address, const wchar_t *name, SECURITY_ATTRIBUTES *sa) {
+    ULONGLONG start = GetTickCount64();
+    do {
+        HANDLE pipe = CreateFileW(address, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
+            SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, NULL);
+        if (pipe != INVALID_HANDLE_VALUE) return pipe;
+        DWORD error = GetLastError();
+        if (error == ERROR_FILE_NOT_FOUND) {
+            HANDLE lease = CreateEventW(sa, TRUE, FALSE, name);
+            if (!lease) return INVALID_HANDLE_VALUE;
+            if (GetLastError() != ERROR_ALREADY_EXISTS) return NULL; // Launch with the inherited lease.
+            CloseHandle(lease);
+            Sleep(5);
+        } else if (error == ERROR_PIPE_BUSY) {
+            // The previous connection consumed the next listening pipe instance.
+            WaitNamedPipeW(address, 25);
+        } else return INVALID_HANDLE_VALUE;
+    } while (GetTickCount64() - start < 460);
+    return INVALID_HANDLE_VALUE;
+}
+
 static DWORD WINAPI run(void *script) {
     wchar_t name[96], address[128];
     const wchar_t *keys[] = { L"RABIROUTE_MANAGER_URL", L"RABI_MANAGER_URL", L"RABI_CODEX_MANAGER_URL", L"GATEWAY_MANAGER_URL",
@@ -63,22 +88,25 @@ static DWORD WINAPI run(void *script) {
     ProcessIdToSessionId(GetCurrentProcessId(), &session);
     swprintf_s(name, ARRAYSIZE(name), L"rabi-hook-%lx-%llx", session, scope);
     swprintf_s(address, ARRAYSIZE(address), L"\\\\.\\pipe\\%ls", name);
-    HANDLE pipe = CreateFileW(address, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
-        SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, NULL);
-    if (pipe != INVALID_HANDLE_VALUE) {
+    SECURITY_ATTRIBUTES sa = { sizeof(sa), NULL, TRUE };
+    HANDLE pipe = connectWorker(address, name, &sa);
+    if (pipe == INVALID_HANDLE_VALUE) return 1;
+    if (pipe) {
         if (!sameUser(pipe)) return 1;
         char buffer[16384];
         DWORD written;
+        // Pass the original deadline across IPC. Queued callbacks must not
+        // begin new work after the foreground launcher has already returned.
+        int header = sprintf_s(buffer, sizeof(buffer), "%llu\n", deadlineMs);
+        if (header <= 0 || !WriteFile(pipe, buffer, header, &written, NULL) || written != (DWORD)header) return 1;
         while (ReadFile(GetStdHandle(STD_INPUT_HANDLE), buffer, sizeof(buffer), &n, NULL) && n) {
             if (!WriteFile(pipe, buffer, n, &written, NULL) || written != n) return 1;
         }
         if (!WriteFile(pipe, "", 1, &written, NULL)) return 1;
         return readReply(pipe);
     }
-    if (GetLastError() != ERROR_FILE_NOT_FOUND) return 1;
     // A cold call gives its stdin only to the new worker. The worker can finish after
     // the command has returned, without holding either of the host's output handles.
-    SECURITY_ATTRIBUTES sa = { sizeof(sa), NULL, TRUE };
     HANDLE reader, writer;
     STARTUPINFOW si = { sizeof(si) };
     PROCESS_INFORMATION pi = {0};
@@ -86,7 +114,7 @@ static DWORD WINAPI run(void *script) {
     if (!n || n >= ARRAYSIZE(search)) return 1;
     n = SearchPathW(search, L"node.exe", NULL, ARRAYSIZE(node), node, NULL);
     if (!n || n >= ARRAYSIZE(node)) return 1;
-    if (_snwprintf_s(command, ARRAYSIZE(command), _TRUNCATE, L"\"%ls\" \"%ls\" --rabi-worker \"%ls\" %ls", node, worker, (wchar_t *)script, name) < 0) return 1;
+    if (_snwprintf_s(command, ARRAYSIZE(command), _TRUNCATE, L"\"%ls\" \"%ls\" --rabi-worker \"%ls\" %ls %llu", node, worker, (wchar_t *)script, name, deadlineMs) < 0) return 1;
     if (!CreatePipe(&reader, &writer, &sa, 0) || !SetHandleInformation(reader, HANDLE_FLAG_INHERIT, 0)) return 1;
     si.dwFlags = STARTF_USESTDHANDLES;
     si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
@@ -146,13 +174,18 @@ int wmain(int argc, wchar_t **argv) {
     if (!length || length >= ARRAYSIZE(entry)) return 1;
     FILETIME start, end, kernel, user, now;
     DWORD wait = index ? 380 : 460;
+    GetSystemTimeAsFileTime(&now);
+    ULARGE_INTEGER to = {now.dwLowDateTime, now.dwHighDateTime};
     if (GetProcessTimes(GetCurrentProcess(), &start, &end, &kernel, &user)) {
-        GetSystemTimeAsFileTime(&now);
         ULARGE_INTEGER from = {start.dwLowDateTime, start.dwHighDateTime};
-        ULARGE_INTEGER to = {now.dwLowDateTime, now.dwHighDateTime};
         ULONGLONG elapsed = to.QuadPart > from.QuadPart ? (to.QuadPart - from.QuadPart) / 10000 : 0;
+        // Deduct process startup. A late start can still complete a short IPC
+        // exchange without consuming the remainder of the host's one second.
         wait = elapsed < wait ? wait - (DWORD)elapsed : 0;
+        if (wait < 80 && elapsed < 800) wait = 80;
     }
+    // Reserve a final write window before the hard foreground deadline.
+    deadlineMs = to.QuadPart / 10000 - 11644473600000ULL + (wait > 25 ? wait - 25 : 0);
     HANDLE cache = index ? CreateThread(NULL, 0, readIndex, argv[3], 0, NULL) : NULL;
     HANDLE task = CreateThread(NULL, 0, run, entry, 0, NULL);
     DWORD status = 1;

@@ -6,6 +6,8 @@ import { promisify } from "node:util";
 import { getTimeoutMs } from "@rabiroute/host-api/shared/timeoutSettings";
 import { atomicWriteFileSync } from "@rabiroute/host-api/shared/filePersistence";
 import { runHookInstallation } from "@rabiroute/host-api/agentAdapters/hookInstallationShared";
+import { metadataCommand } from "./codexSetupInspection.js";
+import { codexSkillDirectory } from "./codexSkillInstallation.js";
 const execute = promisify(execFile);
 
 const marketplaceName = "rabiroute-local";
@@ -89,8 +91,45 @@ async function registeredMarketplace(invoke: RunCodex): Promise<string | undefin
 
 function isManagedVersionSource(root: string, stateRoot: string): boolean {
   const versions = path.join(fs.realpathSync.native(stateRoot), "versions");
-  const [release, dist, hooks, extra] = path.relative(versions, root).split(path.sep);
-  return /^\d+\.\d+\.\d+(?:-[a-z0-9.-]+)?-[a-f0-9]{12}$/i.test(release) && dist === "dist" && hooks === "agent-hooks" && !extra;
+  const [release, dist, hooks, variant, extra] = path.relative(versions, root).split(path.sep);
+  return /^\d+\.\d+\.\d+(?:-[a-z0-9.-]+)?-[a-f0-9]{12}$/i.test(release) && dist === "dist" && hooks === "agent-hooks" &&
+    (!variant || variant === "codex-mcp") && !extra;
+}
+
+function supportsMcpHooks(output: string) {
+  // First verified Desktop binary supporting the mcp_tool Hook schema.
+  const match = /^codex-cli (\d+)\.(\d+)\.(\d+)(?:-alpha\.(\d+))?$/.exec(output.trim());
+  if (!match) return false;
+  const [, major, minor, patch, alpha] = match.map(Number);
+  return major > 0 || minor > 178 || (minor === 178 && (patch > 0 || !match[4] || alpha >= 5));
+}
+
+async function selectBundle(packageRoot: string, run?: RunCodex) {
+  const command = path.join(packageRoot, "dist", "agent-hooks");
+  const mcp = path.join(command, "codex-mcp");
+  const invokeWith = (exe: string, ...prefix: string[]): RunCodex => async args =>
+    (await execute(exe, [...prefix, ...args], {
+      cwd: packageRoot, windowsHide: true, env: { ...process.env, CODEX_HOME: path.dirname(codexSkillDirectory()) },
+      timeout: getTimeoutMs("backend.agentAdapters.hookInstallation.updateAgentHooks.execute.timeout", 60_000), maxBuffer: 1024 * 1024
+    })).stdout;
+  // Use the same verified Desktop executable to probe and install. The bundled
+  // CLI may be older and silently omit MCP handlers from its inventory.
+  if ((process.platform === "win32" || run) && fs.existsSync(path.join(mcp, marketplaceFile))) {
+    try {
+      const desktop = run ?? invokeWith(await metadataCommand());
+      if (supportsMcpHooks(await desktop(["--version"]))) return { built: mcp, invoke: desktop };
+    } catch { /* No verified capable Desktop. Keep the portable command path. */ }
+  }
+  const cli = path.join(packageRoot, "node_modules", "@openai", "codex", "bin", "codex.js");
+  if (!run && !fs.existsSync(cli)) throw new Error("当前 RabiRoute 安装包缺少 Codex CLI，无法更新 Hook。");
+  return { built: command, invoke: run ?? invokeWith(process.execPath, cli) };
+}
+
+function isNewer(candidate: string, installed: string) {
+  if (![candidate, installed].every(value => /^\d+\.\d+\.\d+$/.test(value))) return false;
+  const current = installed.split(".").map(Number);
+  const difference = candidate.split(".").map((value, i) => Number(value) - current[i]).find(value => value !== 0);
+  return difference !== undefined && difference > 0;
 }
 
 async function registerMarketplace(invoke: RunCodex, root: string, previous?: string): Promise<void> {
@@ -126,44 +165,48 @@ async function registerMarketplace(invoke: RunCodex, root: string, previous?: st
 }
 
 export function updateHooks(
-  { packageRoot, stateRoot, inspect }: { packageRoot: string; stateRoot: string; inspect?: () => Promise<{ hooks: { state: string; reason?: string } }> },
+  { packageRoot, stateRoot, inspect }: { packageRoot: string; stateRoot: string; inspect?: () => Promise<{ hooks: { state: string; reason?: string; version?: string } }> },
   run?: RunCodex
 ): Promise<{ message: string }> {
   return runHookInstallation(stateRoot, "codex", async () => {
-    if (inspect) {
-      const { hooks } = await inspect();
-      if (hooks.state === "ready") return { message: "Codex 的五项 Rabi Hook 已启用并获信任，已保留现有安装。" };
+    const hooks = (await inspect?.())?.hooks;
+    const retained = { message: "已保留 Codex 当前的 Rabi Hook 安装。" };
+    if (hooks) {
+      if (hooks.state === "ready" && !hooks.version) return retained;
       if (hooks.state === "approval_required") return { message: "请在 Codex /hooks 审阅 Rabi Hook，现有插件已保留。" };
       if (hooks.reason === "disabled") return { message: "请在 Codex /hooks 核对已关闭的 Rabi Hook，现有设置已保留。" };
-      if (hooks.state !== "missing") throw new Error("未确认 Codex Hook 注册和信任状态，已保留原插件。请在 /hooks 检查。");
+      if (hooks.state !== "missing" && hooks.state !== "ready") throw new Error("未确认 Codex Hook 注册和信任状态，已保留原插件。请在 /hooks 检查。");
     }
-    const cli = path.join(packageRoot, "node_modules", "@openai", "codex", "bin", "codex.js");
-    if (!run && !fs.existsSync(cli)) throw new Error("当前 RabiRoute 安装包缺少 Codex CLI，无法更新 Hook。");
-    const invoke = run ?? (async (args: string[]) => (await execute(process.execPath, [cli, ...args], {
-      cwd: packageRoot, windowsHide: true, timeout: getTimeoutMs("backend.agentAdapters.hookInstallation.updateAgentHooks.execute.timeout", 60_000), maxBuffer: 1024 * 1024
-    })).stdout);
+    const { built, invoke } = await selectBundle(packageRoot, run);
+    if (hooks?.version && !isNewer(readHookSource(built).version, hooks.version)) return retained;
     const current = await registeredMarketplace(invoke);
     const stablePath = path.join(fs.realpathSync.native(stateRoot), "data", "codex-hook-marketplace");
     const marketplaceRoot = fs.existsSync(stablePath) ? fs.realpathSync.native(stablePath) : stablePath;
     // The repository marketplace contains portable source. Only migrate our
     // own checkout when the matching built package contains the Windows entry.
-    const built = path.join(packageRoot, "dist", "agent-hooks");
+    const command = path.join(packageRoot, "dist", "agent-hooks");
     const localBundle = current && process.platform === "win32" && current === fs.realpathSync.native(packageRoot)
-      && fs.existsSync(path.join(built, "plugins", pluginName, "scripts", "rabi-hook.exe"))
-      && readHookSource(current).version === readHookSource(built).version;
+      && fs.existsSync(path.join(command, "plugins", pluginName, "scripts", "rabi-hook.exe"))
+      && readHookSource(current).version === readHookSource(command).version;
     const managed = current && (localBundle || isManagedVersionSource(current, stateRoot));
     if (managed) {
       const { marketplace } = readHookSource(current);
       if (marketplace.plugins?.length !== 1) throw new Error("旧 RabiRoute Hook 市场包含其他插件，无法自动迁移。");
     }
+    const stable = current && path.relative(path.resolve(marketplaceRoot), current) === "";
+    if (hooks?.state === "ready" && !managed && !stable) return retained;
     let version: string;
-    if (current && !managed && path.relative(path.resolve(marketplaceRoot), current) !== "") {
+    if (current && !managed && !stable) {
       try {
         version = readHookSource(current).version;
       } catch (cause) {
         throw new Error("rabiroute-local 已登记到无法验证的来源，请在 Codex 中核对该市场。", { cause });
       }
     } else {
+      if (current) {
+        const source = readHookSource(current);
+        if (source.marketplace.plugins?.length !== 1 || isNewer(source.version, readHookSource(built).version)) return retained;
+      }
       version = publishBundledHook(built, marketplaceRoot);
       if (!current || managed) await registerMarketplace(invoke, fs.realpathSync.native(marketplaceRoot), current);
     }
@@ -176,6 +219,6 @@ export function updateHooks(
     if (receipt?.pluginId !== pluginId || receipt.version !== version) {
       throw new Error("Codex 返回的 Hook 插件版本与来源不一致，请在 Codex 插件中检查 Rabi Codex Context。");
     }
-    return { message: "Hook 已更新到 Codex。新任务加载插件后，在 /hooks 中审阅信任命令。" };
+    return { message: "已安装 Codex Hook " + version + "。请在 Codex /hooks 中审阅五项事件的信任状态。" };
   });
 }

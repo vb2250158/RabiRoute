@@ -139,10 +139,10 @@ export async function inspectWorkbuddyHooks(
     signal?.throwIfAborted();
     if (scriptStates.some(item => item.status === "rejected" || item.value === "failed")) return result("failed");
     if (scriptStates.some(item => item.status === "fulfilled" && item.value === "different")) {
-      // The separately shipped 0.4.4 Windows bridge predates its inclusion in
+      // The separately shipped 0.4.5 Windows bridge predates its inclusion in
       // the Host bundle. Match the complete reviewed runtime, never just a version.
       if (native && hookState === "ready" && createHash("sha256").update(JSON.stringify(contents)).digest("hex")
-          === "bf7074a4364e58229c49a47860fdc89e33929094aabd70afc4799fcb404dcd7f") return result("ready");
+          === "56dcb30e99e6254104c6949bfc654a85492cbfecf5c5101bace0a525337fc8ab") return result("ready");
       return { hooks: { state: "failed", reason: "script_mismatch" } };
     }
     if (hookState === "missing" || scriptStates.some(item => item.status === "fulfilled" && item.value === "missing")) return result("missing");

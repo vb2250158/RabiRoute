@@ -52,3 +52,10 @@ export async function checkHookReleases(output, native, releases = null) {
     }
   }
 }
+
+export async function checkIndependentHook(directory, name) {
+  const expected = JSON.parse(await fs.readFile(lock, "utf8"));
+  if (await hookRelease(directory) !== expected[name]?.portable) {
+    throw new Error(name + " differs from the reviewed Hook release.");
+  }
+}

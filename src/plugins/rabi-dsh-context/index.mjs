@@ -48,23 +48,24 @@ export function apply(ctx, config = {}, request = requestHook) {
   const finals = new Map();
   const turns = new Map();
   const workSources = new Map();
+  const shutdown = new AbortController();
   const sendHook = (input, options) => {
     const source = workSources.get(input.sessionId);
-    const signal = hookSignal(options?.signal ?? shutdown.signal);
+    const signal = hookSignal(options?.signal && options.signal !== shutdown.signal
+      ? AbortSignal.any([shutdown.signal, options.signal]) : shutdown.signal);
     return withinHook(signal, () => requestManager(source && source.turnId === input.turnId
       ? { ...input, model: input.model ?? source.model, cwd: input.cwd ?? source.cwd }
       : input, { ...options, signal }));
   };
   ctx.effect?.(() => ctx.provide('rabiDshHookTransport', { hasConfiguredRoute, request: sendHook, delegatesProgress: true }));
   const trackTurn = createDshTurnTracker();
-  const shutdown = new AbortController();
   ctx.effect?.(() => () => shutdown.abort());
   const invoke = async (agent, eventName, fields = {}, signal = shutdown.signal) => {
     // Every lifecycle decision is delegated to Manager; this adapter only
     // translates DSH event fields and keeps the host usable on failures.
     try {
       const result = await sendHook({ agentType: 'dsh', sessionId: sessionId(agent), eventName, turnId: turns.get(agent.id), ...fields }, { signal });
-      return result;
+      return result ?? {};
     } catch (error) {
       console.warn('[rabi-dsh-context]', error instanceof Error ? error.message : String(error));
       return {};

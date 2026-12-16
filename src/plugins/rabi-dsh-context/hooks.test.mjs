@@ -35,6 +35,84 @@ function hookContext(handlers, workingDirectory) {
   };
 }
 
+test('DSH default discovery rereads the Host hint and verifies each event without starting another Host', async t => {
+  t.after(() => configureTimeouts({}));
+  const calls = [];
+  let generation = 0;
+  const options = {
+    env: { LOCALAPPDATA: path.resolve('isolated-data') },
+    readFile: async file => {
+      calls.push('read');
+      assert.equal(path.basename(file), 'manager-endpoint.json');
+      generation++;
+      return '\uFEFF' + JSON.stringify({ schemaVersion: 1, applicationGenerationId: 'gen-' + generation,
+        managerInstanceId: 'id', managerBaseUrl: 'http://127.0.0.1:300' + generation });
+    },
+    execute: async () => assert.fail('default Host status should not run for a verified endpoint'),
+    fetch: async (url, init) => {
+      calls.push(init.method ?? 'GET');
+      assert.equal(init.redirect, 'error');
+      assert.ok(url.startsWith('http://127.0.0.1:300' + generation + '/'));
+      if (url.endsWith('/meta')) return Response.json({ applicationGenerationId: 'gen-' + generation,
+        managerInstanceId: 'id', health: { live: true, state: 'healthy' } });
+      assert.equal(init.headers['x-rabiroute-expected-application-generation-id'], 'gen-' + generation);
+      assert.equal(JSON.parse(init.body).agentType, 'dsh');
+      return Response.json({ code: 0, data: {} });
+    }
+  };
+  await requestHook({ eventName: 'SessionStart' }, options);
+  await requestHook({ eventName: 'UserPromptSubmit', agentType: 'codex' }, options);
+  assert.deepEqual(calls, ['read', 'GET', 'POST', 'read', 'GET', 'POST']);
+});
+
+test('DSH stale local discovery falls back to Host status before a single fenced POST', async t => {
+  t.after(() => configureTimeouts({}));
+  const calls = [];
+  const active = { applicationGenerationId: 'new', managerInstanceId: 'id', managerBaseUrl: 'http://127.0.0.1:4200' };
+  await requestHook({ eventName: 'Stop' }, {
+    env: { LOCALAPPDATA: path.resolve('isolated-data') },
+    readFile: async () => JSON.stringify({ ...active, schemaVersion: 1, applicationGenerationId: 'old' }),
+    execute: async () => { calls.push('status'); return { stdout: JSON.stringify(active) }; },
+    fetch: async (url, init) => {
+      calls.push(init.method ?? 'GET');
+      if (url.endsWith('/meta')) return Response.json({ ...active, health: { live: true, state: 'healthy' } });
+      assert.equal(init.headers['x-rabiroute-expected-application-generation-id'], 'new');
+      return Response.json({ code: 0, data: {} });
+    }
+  });
+  assert.deepEqual(calls, ['GET', 'status', 'GET', 'POST']);
+});
+
+test('DSH aborting default discovery does not launch status or dispatch', async () => {
+  const cancel = new AbortController();
+  const calls = [];
+  await assert.rejects(requestHook({ eventName: 'Stop' }, {
+    env: { LOCALAPPDATA: path.resolve('isolated-data') }, signal: cancel.signal,
+    readFile: async () => { calls.push('read'); cancel.abort(); throw cancel.signal.reason; },
+    execute: async () => calls.push('status'),
+    fetch: async () => calls.push('fetch')
+  }), { name: 'AbortError', uncertain: false });
+  assert.deepEqual(calls, ['read']);
+});
+
+test('DSH plugin unload cancels an in-flight native transport with an independent parent signal', async () => {
+  const cleanups = [], services = new Map();
+  let dispatched;
+  apply({
+    on() {}, effect: fn => { const cleanup = fn(); if (typeof cleanup === 'function') cleanups.push(cleanup); },
+    provide: (name, value) => services.set(name, value)
+  }, {}, (_input, { signal }) => {
+    dispatched = signal;
+    return new Promise(() => {});
+  });
+  const parent = new AbortController();
+  const pending = services.get('rabiDshHookTransport').request({ eventName: 'Stop' }, { signal: parent.signal });
+  for (const cleanup of cleanups) cleanup();
+  await assert.rejects(pending, { name: 'AbortError' });
+  assert.equal(dispatched.aborted, true);
+  assert.equal(parent.signal.aborted, false);
+});
+
 test('DSH forwards lifecycle identity and obeys Manager decisions without local policies', async () => {
   const handlers = new Map();
   const requests = [];

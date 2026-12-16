@@ -40,6 +40,7 @@ import { copyFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import { createConnection } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 
 test("Windows command returns during cold start, reuses a worker and isolates each event", {
@@ -53,11 +54,16 @@ test("Windows command returns during cold start, reuses a worker and isolates ea
   await copyFile(new URL("./lib/windows-hook-worker.mjs", import.meta.url), path.join(dir, "windows-hook-worker.mjs"));
   await writeFile(script, `
     import { setTimeout as delay } from "node:timers/promises";
-    import { writeFile } from "node:fs/promises";
-    await delay(1100);
+    import { appendFile, writeFile } from "node:fs/promises";
+    setTimeout(() => process.exit(0), 30000).unref();
+    await appendFile(new URL("./starts", import.meta.url), process.pid + "\\n");
+    await delay(2500);
+    await writeFile(new URL("./ready", import.meta.url), process.argv[4]);
     export async function processEvent({ id }, signal) {
-      if (id === "cold") await writeFile(new URL("./ready", import.meta.url), "ready");
+      if (id === "cold") await writeFile(new URL("./expired", import.meta.url), id);
       if (id === "slow") await delay(1800, null, { signal });
+      if (id === "ignores-abort") await delay(1800);
+      if (id === "error") throw new Error("fixture");
       if (id === "last") setTimeout(() => process.exit(0), 50);
       return { id, pid: process.pid };
     }
@@ -65,10 +71,15 @@ test("Windows command returns during cold start, reuses a worker and isolates ea
   const invoke = (id, args = []) => new Promise((resolve, reject) => {
     const started = performance.now();
     const child = spawn(exe, [path.basename(script), ...args], { windowsHide: true, cwd: dir });
+    const spawnMs = performance.now() - started;
     let out = "";
     child.stdout.on("data", chunk => out += chunk);
     child.on("error", reject);
-    child.on("close", code => resolve({ ms: performance.now() - started, out, code }));
+    child.on("close", code => {
+      const ms = performance.now() - started;
+      t.diagnostic(id + ": spawn " + spawnMs.toFixed(1) + " ms, close " + ms.toFixed(1) + " ms, output " + out.length + " bytes");
+      resolve({ ms, out, code });
+    });
     child.stdin.end(JSON.stringify({ id }));
   });
   const index = 'Global "skills"\n目录\\example';
@@ -79,19 +90,50 @@ test("Windows command returns during cold start, reuses a worker and isolates ea
     continue: true, hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: index },
   });
   assert.ok(cold.ms < 1000, String(cold.ms));
+  // The adapter is still loading after the first launcher's foreground budget.
+  const peers = await Promise.all(Array.from({ length: 3 }, (_, i) => invoke("peer" + i)));
+  for (const peer of peers) assert.equal(peer.code, 0);
   // Wait for the deliberately slow fixture to signal readiness. This is not
   // part of any command's wall-clock budget.
+  let name;
   for (let i = 0; i < 100; i++) {
-    if (await readFile(path.join(dir, "ready"), "utf8").catch(() => "") === "ready") break;
+    name = await readFile(path.join(dir, "ready"), "utf8").catch(() => "");
+    if (name) break;
     await delay(100);
   }
+  assert.match(name, /^rabi-hook-[0-9a-f-]+$/);
   const first = await invoke("first", ["--static-context", "UserPromptSubmit"]);
+  const starts = (await readFile(path.join(dir, "starts"), "utf8")).trim().split("\n");
+  assert.equal(starts.length, 1, "concurrent cold starts must share one worker");
+  await assert.rejects(readFile(path.join(dir, "expired")), { code: "ENOENT" });
+  const pid = Number(starts[0]);
+  // Measure contention in the resident worker independently from Windows
+  // process creation. Native cold, busy, warm and slow paths use the EXE.
+  const send = id => new Promise((resolve, reject) => {
+    const start = performance.now();
+    let out = "";
+    const client = createConnection("\\\\.\\pipe\\" + name, () => {
+      client.write((Date.now() + 1000) + "\n" + JSON.stringify({ id }) + "\0");
+    });
+    client.setEncoding("utf8");
+    client.setTimeout(2000, () => client.destroy(new Error("Worker did not respond")));
+    client.on("data", chunk => { out += chunk; });
+    client.once("error", reject);
+    client.once("close", () => resolve({ out, ms: performance.now() - start }));
+  });
+  const burst = await Promise.all(["a", "b", "error", "c", "d", "e"].map(send));
+  t.diagnostic("Windows Hook IPC burst ms: " + burst.map(result => result.ms.toFixed(1)).join(", "));
+  assert.deepEqual(burst.map(result => JSON.parse(result.out)), [
+    { id: "a", pid }, { id: "b", pid }, {}, { id: "c", pid }, { id: "d", pid }, { id: "e", pid },
+  ]);
   const slow = await invoke("slow");
+  const ignored = await send("ignores-abort");
   const last = await invoke("last");
-  for (const result of [first, slow, last]) assert.ok(result.ms < 1000, String(result.ms));
+  for (const result of [first, slow, ignored, last]) assert.ok(result.ms < 1000, String(result.ms));
   assert.equal(JSON.parse(first.out).id, "first");
   assert.deepEqual(JSON.parse(slow.out), {});
-  assert.deepEqual(JSON.parse(last.out), { id: "last", pid: JSON.parse(first.out).pid });
+  assert.deepEqual(JSON.parse(ignored.out), {});
+  assert.deepEqual(JSON.parse(last.out), { id: "last", pid });
 });
 
 test("business updates leave all four reviewed bridges unchanged and package drift is rejected", async t => {

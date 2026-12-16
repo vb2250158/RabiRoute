@@ -8,6 +8,8 @@ English | <a href="./rabi-codex-context-plugin.md">简体中文</a>
 
 ### Installation and trust
 
+Codex Desktop uses 0.4.5 when MCP hooks are supported. After installation or an update, open `/hooks` and check `rabi-codex-context@rabiroute-local`, server `rabiroute_codex_hook` and tool `codex_event` for all five events. Review session start, prompt submission, both tool events and Stop individually. The plugin reuses a stdio server and avoids launching PowerShell for each callback. CLI 0.144 cannot read this declaration. To use both clients, give the older CLI its own `CODEX_HOME` and install command package 0.4.4 there. Use one version per home.
+
 After the first installation, review the Rabi plugin in Codex with `/hooks`. Rabi checks registration, enablement and trust for all five events. Pending review or disabled entries keep their existing installation. An unavailable check leaves the result unverified. Open conversations can retain earlier settings. Confirm actual events in a conversation using the current configuration.
 
 Codex, WorkBuddy, Google Antigravity and DSH ship event bridges independently of Manager releases. Update delivery conditions, templates and plan processing in Manager or its business plugins. Repeated installation reuses valid registrations. Choose either user settings or a native plugin for WorkBuddy. Check the loaded plugin in the DSH web profile separately. Other adapters retain their native capabilities.
@@ -17,11 +19,13 @@ Release a new bridge only for changes to code or declarations loaded by the nati
 
 ## Hook timing and adapter contract
 
-Portable packages for Codex 0.4.3, WorkBuddy 0.4.4 and Antigravity 0.1.3 declare a one-second command timeout. The command reserves time for process startup and shutdown. Discovery, identity verification, the original request and reading its response share a single deadline. Embedded DSH and enrolled Agent transports have an 800 ms foreground budget. DSH can use previously verified context only when its binding owners permit it.
+Portable packages for Codex 0.4.4, WorkBuddy 0.4.5 and Antigravity 0.1.4 declare a one-second command timeout. The command reserves time for process startup and shutdown. Discovery, identity verification, the original request and reading its response share a single deadline. Embedded DSH and enrolled Agent transports have an 800 ms foreground budget. DSH can use previously verified context only when its binding owners permit it.
 
 A late Stop does not confirm delivery. Check the original session and turn before taking further action. Codex uses the unique bound task and its owner even if the default thread folder differs from the plan execution directory. Fixed-workspace adapters still check the directory.
 
 ### Adding an adapter
+
+Import `createAgentHook` from `dist/agent-hooks/bridge/agent-hook-bridge.mjs` after building. Create `const submit = createAgentHook(agentType)` once per adapter. Call `await submit({sessionId, turnId, eventName}, {signal})` with the original session identifiers and event fields. Command-only hosts can pipe a JSON event to `node dist/agent-hooks/bridge/agent-hook-bridge.mjs <agentType>`. Both return the Manager decision for the host to apply. Use the declared provider type. Missing sessions or conflicting aliases prevent dispatch. Map only real native events. A delivery receipt cannot stand in for Stop.
 
 Map native events and full session and turn IDs to the Manager contract. Use `createHookClient` for standalone transport and `createCommandHook` for Codex-compatible decisions. Custom protocols translate their own output. Embedded transports use `hookSignal`, `withinHook` and `hookBody` from `apps/rabi-agent/lib/agent-hook-policy.mjs`. Keep tool authorization synchronous and completion receipt recovery with the original owner. Never cache permission decisions.
 
@@ -202,7 +206,7 @@ The former business-specific summary sender has been removed. Confirm notificati
 
 Windows x64 builds with MSVC and the Windows SDK share a native launcher for Codex, WorkBuddy and Antigravity. Use `node scripts/build-agent-hook-packages.mjs --hooks-only` to build just the Hook packages. Codex selects the launcher through `commandWindows` in the built marketplace. Review the five changed commands in `/hooks` and open a new session. Direct source installs and builds without the toolchain retain the portable Node command.
 
-The launcher waits up to 460 ms including startup. The worker has 340 ms to process a request. WorkBuddy keeps a three-second outer timeout for OS scheduling. Slow startup or Manager delays can leave a turn without fresh context. Check the original receipt for late notifications. The client never replays uncertain requests.
+Concurrent cold starts of the same Windows entry elect one worker. The launcher normally waits up to 460 ms. After scheduling delays it can reserve up to 80 ms for an existing worker. A worker has at most 340 ms and will not start an expired event. WorkBuddy user settings give the host three seconds. System scheduling and shell startup also count against host deadlines. Delays can leave a turn without fresh context. Check the original receipt for late notifications. The client never replays uncertain requests.
 
 Export `processEvent(input, signal)` in an adapter and skip stdin handling in `--rabi-worker` mode. Empty stdin warms the worker without sending an event. Workers expire after 15 idle minutes and isolate installations, logins and endpoint settings. Each event checks Manager identity, bindings and permissions.
 

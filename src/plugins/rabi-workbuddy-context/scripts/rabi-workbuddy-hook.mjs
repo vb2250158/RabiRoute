@@ -5,7 +5,7 @@ import path from "node:path";
 import { AGENT_TYPE, handleHookInput, requestManager } from "./lib/rabi-manager-client.mjs";
 
 const HOOK_EVENTS = new Set(["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"]);
-const startedAt = Date.now();
+const commandStartedAt = performance.now();
 
 async function readStdin() {
   const chunks = [];
@@ -15,8 +15,8 @@ async function readStdin() {
 }
 
 // Only fixed status/event values and timing enter diagnostics, never hook data.
-function diagnostic(event, outcome) {
-  return { event, outcome, elapsedMs: Date.now() - startedAt };
+function diagnostic(event, outcome, startedAt = commandStartedAt) {
+  return { event, outcome, elapsedMs: Math.round(performance.now() - startedAt) };
 }
 
 function appendDiagnostic(record) {
@@ -48,7 +48,9 @@ function isManagerFailure(output) {
 function safeHookOutput(output, event) {
   if (isManagerFailure(output)
     || (event === "Stop" && /未送达|未完成|failed/i.test(String(output?.systemMessage || "")))) {
-    const detail = "Rabi Hook 诊断不可用；原有控制决定保持不变。";
+    const detail = event === "Stop" && String(output?.systemMessage).includes("待确认")
+      ? "Rabi 本轮检查结果待确认，请核对原轮次记录，勿重复发送。"
+      : "Rabi Hook 诊断不可用；原有控制决定保持不变。";
     const specific = output.hookSpecificOutput;
     const safe = { systemMessage: detail };
     // Copy only protocol controls, never raw diagnostic text or arbitrary fields.
@@ -79,10 +81,12 @@ function safeHookOutput(output, event) {
 }
 
 export async function processEvent(input, signal) {
+  // A Windows worker serves multiple overlapping events in the same module.
+  const startedAt = performance.now();
   const event = HOOK_EVENTS.has(input?.hook_event_name) ? input.hook_event_name : "unknown";
   const output = await handleHookInput(input, { signal });
   const safeOutput = safeHookOutput(output, event);
-  appendDiagnostic(diagnostic(event, safeOutput !== output ? "failed" : output ? "delivered" : "noop"));
+  appendDiagnostic(diagnostic(event, safeOutput !== output ? "failed" : output ? "delivered" : "noop", startedAt));
   return safeOutput;
 }
 
@@ -118,7 +122,7 @@ if (process.argv[2] === "--rabi-worker") {
     verdict.error = "manager-request-failed";
     verdict.detail = "未连通：自检请求失败";
   }
-  verdict.elapsedMs = Date.now() - startedAt;
+  verdict.elapsedMs = Math.round(performance.now() - commandStartedAt);
   process.stdout.write(`${JSON.stringify(verdict)}\n`);
   process.exitCode = verdict.ok ? 0 : 1;
 } else {

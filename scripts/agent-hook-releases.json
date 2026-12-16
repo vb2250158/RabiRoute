@@ -1,7 +1,7 @@
 {
   "rabi-codex-context": {
-    "portable": "6aed8d7efbad017e025fb8db0fd65530007b8989d7c2b6052fbb69f5b337f76e",
-    "windows": "ff806c8a7046ccccd4f4f14e20c3bcbd893fe8004f14b800bc2acfaea57354a4",
+    "portable": "f177c8b7461ff5d02e7555e3525f89d196d68c0c8203a802443cae83e5ee592c",
+    "windows": "7795b2b9715b318e19bfae26b25ebeee41c47d68f4a928c4db1fffbc14d2bb35",
     "crlf": [
       ".gitignore",
       "hooks/hooks.json",
@@ -17,8 +17,8 @@
     ]
   },
   "rabi-workbuddy-context": {
-    "portable": "cdfd43bf9aa9947779c70c04210e7229340db435fbfa0d14504955943e9a137a",
-    "windows": "1d86b61783b2de0230093a21faac0913089163fe3bea2c078741922bcc223c27",
+    "portable": "1d90334d1f3859d10e029fc49caeea76d5e86a20c03c069989ad59c80c1bf885",
+    "windows": "6f6b3baa901be44685016bfe59306d3b2c8387b475891e65f3ce9c6084e1f9a1",
     "crlf": [
       ".gitignore",
       "hooks.test.mjs",
@@ -29,8 +29,8 @@
     ]
   },
   "rabi-antigravity-context": {
-    "portable": "51c3f82e07482878efee67c601cbbbe0dbc13abed7baa3a0622661e12aa0af1b",
-    "windows": "8ece7e17115809f4fe379e47020b0c698d578ce50399815bee8f5610591b1c76",
+    "portable": "bdbf58c305adfec831640f67ed884e3fedd5c16206d336f904ba069c57c86993",
+    "windows": "a474d891d5dd54c6c8877caaa9e6d95e120755f7d20fac0847b9fbfdd05c5fe8",
     "crlf": [
       ".gitignore",
       "hooks.json",
@@ -41,7 +41,7 @@
     ]
   },
   "rabi-dsh-context": {
-    "portable": "ac4a5ea9b7e9787fa8ac6251b7eddd8fd509c0d85694c9d389eea5e8b33dfbb5",
+    "portable": "008f91c9dca993c47bb16998e32364ff3b6d0567ec0eb7112314b2125aae343b",
     "crlf": [
       ".gitignore",
       "cordis.patch.yml",
@@ -50,5 +50,11 @@
       "manager-client.mjs",
       "timeout-settings.mjs"
     ]
+  },
+  "bridge": {
+    "portable": "6d56722836f502e466e953a3550ff8ec34a4919dfeb83cc81dfd541e70ad949c"
+  },
+  "codex-mcp": {
+    "portable": "f909b5e29c1936c36cd8c4050a3a68fd1620ae173b45d9f5ccdd3eeb7a9629d0"
   }
 }

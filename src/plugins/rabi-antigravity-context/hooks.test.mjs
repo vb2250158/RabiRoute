@@ -87,6 +87,36 @@ test("an explicit prompt wins over the transcript", () => {
   assert.equal(request.prompt, "explicit prompt");
 });
 
+test("Antigravity ignores its own injected context in a bounded transcript tail", t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "agy-hook-tail-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const file = path.join(root, "transcript.jsonl");
+  const injected = JSON.stringify({ source: "SYSTEM_SDK", type: "USER_INPUT", content: "[rabi:control]" });
+  const prompt = JSON.stringify({ source: "SYSTEM", type: "SYSTEM_MESSAGE", content: "actual routed turn" });
+  const tail = [prompt, injected, ""].join("\n");
+  fs.writeFileSync(file, "x".repeat(320000) + "\n" + tail.padEnd(256 * 1024));
+  assert.equal(readPromptFromTranscript(file), "actual routed turn");
+  fs.writeFileSync(file, injected);
+  assert.equal(readPromptFromTranscript(file), "");
+  fs.writeFileSync(file, "x".repeat(320000) + prompt.padEnd(256 * 1024));
+  assert.equal(readPromptFromTranscript(file), "");
+});
+
+test("snake_case identity and active Stop never repost a follow-up", async t => {
+  const stub = stubManager(() => ({ payload: { data: { followup: { decision: "block", reason: "once" } } } }));
+  t.after(stub.restore);
+  const output = await handleAntigravityHookInput({
+    eventName: "Stop", conversation_id: CONVERSATION_ID, stop_hook_active: true,
+    turn_id: "turn-1", transcript_path: "local.jsonl", workspace_paths: ["/work"]
+  }, { managerUrl: "http://127.0.0.1:1" });
+  assert.equal(output, null);
+  assert.equal(stub.calls.length, 1);
+  const { sessionId, turnId, transcriptPath, cwd, stopHookActive } = stub.calls[0].body;
+  assert.deepEqual({ sessionId, turnId, transcriptPath, cwd, stopHookActive }, {
+    sessionId: CONVERSATION_ID, turnId: "turn-1", transcriptPath: "local.jsonl", cwd: "/work", stopHookActive: true
+  });
+});
+
 test("a missing transcript yields an empty prompt instead of throwing", () => {
   assert.equal(readPromptFromTranscript("C:\\does\\not\\exist.jsonl"), "");
   assert.equal(readPromptFromTranscript(""), "");
@@ -119,7 +149,7 @@ test("empty Manager context produces no injection at all", async () => {
   }
 });
 
-test("PreToolUse allows by returning an empty object, because empty means deny", async () => {
+test("PreToolUse returns a JSON object even without a policy decision", async () => {
   const stub = stubManager(() => ({ payload: { data: {} } }));
   try {
     const output = await handleAntigravityHookInput({
@@ -175,6 +205,7 @@ test("a Manager outage during PreInvocation is surfaced so the turn cannot silen
       hook_event_name: "PreInvocation"
     }, { managerUrl: "http://127.0.0.1:1" });
     assert.match(output.injectSteps[0].userMessage, /Manager 当前不可用/);
+    assert.doesNotMatch(output.injectSteps[0].userMessage, /manager down/);
     assert.match(output.injectSteps[0].userMessage, /不得使用插件本地缓存补造上下文/);
   } finally {
     stub.restore();

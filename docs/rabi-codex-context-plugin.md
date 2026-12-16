@@ -8,6 +8,8 @@
 
 ### 安装与信任
 
+Codex 桌面版在支持 MCP Hook 时选用 0.4.5。首次安装或更新后，打开 `/hooks`，核对来源 `rabi-codex-context@rabiroute-local`、服务 `rabiroute_codex_hook` 和工具 `codex_event`，分别审阅会话开始、提交输入、工具执行前后与结束五项。插件通过标准输入输出复用同一个服务进程，调用工具时不用启动 PowerShell。旧 CLI 0.144 无法识别这种声明。两种客户端都要用 Hook 时，为旧 CLI 单独指定 `CODEX_HOME` 并安装 0.4.4 命令版。同一配置目录只安装一种版本。
+
 首次安装后，在 Codex 的 `/hooks` 审阅 Rabi 插件。Rabi 会核对五个事件的注册、启用和信任状态。待审阅或已关闭时，保留原安装。检查无法完成时显示未核验。已打开的对话可能仍使用原配置，需在加载当前配置的会话中核对实际回调。
 
 Codex、WorkBuddy、Google Antigravity 和 DSH 的事件入口独立于 Rabi 业务版本。修改自动投递条件、消息模板和计划处理只更新 Manager 或对应业务插件。重复安装时复用有效入口。WorkBuddy 通过用户配置和原生插件二选一接入。DSH 还需核对 web profile 中插件的加载状态。其它适配器按原生能力提供功能，不代装第三方插件。
@@ -17,11 +19,13 @@ Codex、WorkBuddy、Google Antigravity 和 DSH 的事件入口独立于 Rabi 业
 
 ## Hook 耗时和接入规范
 
-Codex 0.4.3、WorkBuddy 0.4.4 的便携插件与 Antigravity 0.1.3 的命令超时为 1 秒。命令为启动和退出预留时间，服务发现、身份核对、请求和读取响应共用剩余时间。DSH 内嵌回调与远端 Agent 的前台预算为 800 毫秒。只有绑定方允许，DSH 才会使用已核实的上下文快照。
+Codex 0.4.4、WorkBuddy 0.4.5 的便携插件与 Antigravity 0.1.4 的命令超时为 1 秒。命令为启动和退出预留时间，服务发现、身份核对、请求和读取响应共用剩余时间。DSH 内嵌回调与远端 Agent 的前台预算为 800 毫秒。只有绑定方允许，DSH 才会使用已核实的上下文快照。
 
 Stop 未及时返回时，按原会话和轮次查回执，不重复发送。Codex 按唯一绑定的完整任务 ID 和所属实例识别会话，允许默认目录与计划执行目录不同。固定工作区的处理端继续核对目录。
 
 ### 新增接入端
+
+构建后从 `dist/agent-hooks/bridge/agent-hook-bridge.mjs` 导入 `createAgentHook`，为每个适配器创建一次 `const submit = createAgentHook(agentType)`。按原始会话调用 `await submit({sessionId, turnId, eventName}, {signal})`，保留业务字段。只支持命令的宿主可运行 `node dist/agent-hooks/bridge/agent-hook-bridge.mjs <agentType>` 并从标准输入提供一条 JSON。两种方式都返回 Manager 原始决定，由宿主执行。类型来自适配器声明，缺少会话或别名冲突时不发送。仅映射宿主真实提供的事件，收到消息回执不能代替 Stop。
 
 先把宿主事件、完整会话和轮次 ID 映射到 Manager 合同。独立命令用 `createHookClient`，兼容 Codex 的返回协议用 `createCommandHook`。其他宿主自行转换输出。内嵌端从 `apps/rabi-agent/lib/agent-hook-policy.mjs` 复用 `hookSignal`、`withinHook` 和 `hookBody`。工具授权在执行前判断，不缓存权限结果。完成通知由原投递方核对回执。
 
@@ -226,7 +230,7 @@ codex plugin add rabi-codex-context@rabiroute-local
 
 Windows x64 构建机有 MSVC 和 Windows SDK 时，Codex、WorkBuddy 与 Antigravity 共用本机启动器。单独构建 Hook 包可运行 `node scripts/build-agent-hook-packages.mjs --hooks-only`。Codex 在构建后的市场包里通过 `commandWindows` 选择启动器。更新后在 `/hooks` 审阅五个新命令，再新开会话。直接安装源码或构建机缺少工具链时沿用 Node 入口。
 
-启动器从进程创建起最多等待 460 毫秒，后台进程单次处理预算为 340 毫秒。WorkBuddy 另有 3 秒的宿主超时，用于应对系统调度停顿。启动过慢或 Manager 未响应时，本轮可能缺少新上下文。迟到的通知按原请求查回执，客户端不重发。
+在 Windows 上，同一入口的并发冷启动只启动一个后台进程。启动器通常最多等待 460 毫秒。遇到系统调度延迟时，它会根据剩余时间给已运行的进程留出最多 80 毫秒的通信时间。后台进程最多处理 340 毫秒，超过前台截止时间的事件不再开始执行。WorkBuddy 用户配置的宿主超时为 3 秒。系统排队和外壳启动也占用宿主的时间。启动过慢或 Manager 未响应时，本轮可能缺少新上下文。迟到的通知按原请求查回执，客户端不重发。
 
 接入端在入口导出 `processEvent(input, signal)`，在 `--rabi-worker` 模式下跳过标准输入读取。用空输入调用可预热进程，不上报事件。后台进程按安装路径、登录会话和连接配置分开，空闲 15 分钟后退出。每次事件都重新核对 Manager 身份、绑定和权限。
 

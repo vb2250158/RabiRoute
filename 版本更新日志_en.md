@@ -46,6 +46,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Fixed a connection that could stay busy and keep sending video after a viewer crash or network outage. Windows Agent 0.4.59 and the local host now extend the session on video delivery confirmed by the receiver.
 
+## 0.15.253 - 2026-12-16
+
+- io.rabiroute.agent.codex 0.1.74 selects persistent rabi-codex-context 0.4.5 MCP hooks on supported desktops and rabi-codex-context 0.4.4 command hooks on older CLIs. io.rabiroute.agent.workbuddy 0.1.34 recognizes rabi-workbuddy-context 0.4.5. rabi-antigravity-context 0.1.4 excludes system-injected prompts. rabi-dsh-context 0.1.11 verifies the local endpoint and instance before dispatch. The shared transport isolates concurrent events, shares overlapping identity reads and never replays a timed-out request.
+
 ## 0.15.252 - 2026-12-16
 
 - Voice Assistant 1.1.111 (io.rabiroute.manager.voice-assistant) adds Delivery, Agent and Duplex modes on desktop. Delivery uses the existing persona chat. Agent has its own text model and tools. Duplex connects to a realtime voice model. All modes share the main persona selector and preserve existing chats.
