@@ -5,7 +5,7 @@
   font-size: var(--rr-text-md);
   line-height: 1.55;
 }
-.ws-library { display: grid; gap: 22px; width: 100%; align-content: start; }
+.ws-library { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; width: 100%; align-content: start; }
 .ws-bar, .ws-inline, .ws-tools, .ws-filters, .ws-tabs, .ws-tabs button, .ws-notice {
   display: flex;
   align-items: center;
@@ -34,6 +34,7 @@
 }
 .ws-find {
   flex: 0 1 480px;
+  min-width: 0;
   display: grid;
   grid-template-columns: minmax(115px, 1fr) minmax(175px,1.75fr) auto;
   gap: 10px;
@@ -48,7 +49,7 @@
 .ws-list .ws-card { align-items: center; flex-direction: row; padding: 10px 16px; gap: 16px; }
 .ws-list .ws-card .ws-demo { width: 46px; height: 46px; min-height: 0; flex: none; border-radius: var(--rr-radius-m); padding: 0; color: var(--rr-accent-text); }
 .ws-list .ws-demo .v-icon { font-size: 22px; }
-.ws-list .ws-card .ws-pin { order: 2; position: static; flex: none; }
+.ws-list .ws-card .ws-pin { order: 2; position: relative; inset: auto; flex: none; }
 .ws-list .ws-card-content {
   display: grid;
   min-width: 0;
@@ -121,9 +122,20 @@
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  transition: border-color var(--rr-duration-exit) ease, box-shadow var(--rr-duration-exit) ease;
+  transition: border-color var(--rr-duration-exit) var(--rr-ease-out), box-shadow var(--rr-duration-exit) var(--rr-ease-out);
 }
 .ws-card:hover, .ws-card:focus-within { border-color: var(--rr-accent-border); box-shadow: var(--rr-shadow-card); }
+.ws-card[aria-busy=true] { border-color: var(--rr-accent); transition-delay: var(--rr-duration-fast); }
+.ws-card.ws-confirmed { border-color: var(--rr-success-text); }
+.ws-card.ws-confirmed::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border: 2px solid var(--rr-success-text);
+  border-radius: inherit;
+  opacity: 0;
+}
 .ws-demo {
   display: grid;
   place-items: center;
@@ -156,6 +168,7 @@
   color: var(--rr-muted);
 }
 .ws-pin[aria-pressed=true].v-btn { color: var(--rr-accent-text); background: var(--rr-surface); }
+.ws-pin[aria-pressed=false] .v-icon { transform: rotate(30deg); }
 .ws-card-content { padding: 12px 18px 14px; flex: 1; display: flex; flex-direction: column; }
 .ws-card-content h3 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ws-card-content p { flex: 1; margin: 4px 0 13px; }
@@ -176,6 +189,10 @@
   bottom: 28px;
   left: 50%;
   transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 24px);
+  overflow-wrap: anywhere;
+  pointer-events: none;
   padding: 12px 20px;
   border: 1px solid var(--rr-border);
   background: var(--rr-surface);
@@ -247,6 +264,9 @@
 .ws-edit-grid aside { background: var(--rr-subtle); padding: 22px; }
 .ws-edit-grid aside .ws-inline { margin: 14px 0 6px; font-size: var(--rr-text-sm); }
 .ws-edit-grid .ws-demo { border-radius: var(--rr-radius-l); min-height: 305px; height: auto; padding: 24px 12px; }
+.ws-edit-grid .ws-demo.ws-preview-off { background-color: var(--rr-surface); }
+.ws-edit-grid .ws-preview-off::before { opacity: 0; }
+.ws-edit-grid .ws-demo:not(.ws-preview-off) + .ws-inline small i { color: var(--rr-accent-text); }
 .ws-options { min-width: 0; min-height: 465px; padding: 16px 24px 24px; }
 .ws-options .ws-tabs { border-bottom: 1px solid var(--rr-border); margin-bottom: 20px; }
 .ws-fields, .ws-browser-body, .ws-confirm { display: grid; gap: 16px; align-content: start; }
@@ -287,6 +307,31 @@
   color: var(--rr-accent-text);
 }
 .ws-template-grid small { color: var(--rr-accent-text); margin-top: 10px; }
+:is(.ws-tabs, .ws-display, .ws-anchors, .ws-template-grid) button:focus-visible,
+button:is(.ws-demo, .ws-pin, .ws-file):focus-visible,
+.ws-card .v-switch:has(input:focus-visible) {
+  outline: 2px solid var(--rr-accent);
+  outline-offset: -2px;
+}
+/* Keep the library still on page load, filtering and clock ticks. */
+@media (prefers-reduced-motion: no-preference) and (update: fast) {
+  .ws-card.ws-confirmed::after { animation: ws-confirm var(--rr-duration-slow) var(--rr-ease-out); }
+  .ws-pin .v-icon, .ws-anchors i, .ws-template-grid button > .v-icon {
+    transition: transform var(--rr-duration-base) var(--rr-ease-emphasized);
+  }
+  .ws-anchors button[aria-pressed=true] i { transform: scale(1.35); }
+  .ws-template-grid button:enabled:active > .v-icon { transform: scale(var(--rr-motion-scale)); }
+  .ws-tabs button, .ws-display button, .ws-anchors button, .ws-template-grid button, .ws-file {
+    transition: color var(--rr-duration-fast) var(--rr-ease-out),
+      background-color var(--rr-duration-fast) var(--rr-ease-out),
+      border-color var(--rr-duration-fast) var(--rr-ease-out);
+  }
+  .ws-edit-grid .ws-demo { transition: background-color var(--rr-duration-base) var(--rr-ease-out); }
+  .ws-edit-grid .ws-demo::before { transition: opacity var(--rr-duration-base) var(--rr-ease-out); }
+  .ws-fields { animation: ws-field-enter var(--rr-duration-exit) var(--rr-ease-out); }
+}
+@keyframes ws-confirm { from { opacity: 1; } }
+@keyframes ws-field-enter { from { opacity: .55; transform: translateY(var(--rr-motion-distance)); } }
 @container widget-pane (max-width: 900px) {
   .ws-edit-grid { grid-template-columns: 1fr; }
   .ws-edit-grid aside, .ws-options { padding: 14px 16px; }
@@ -302,7 +347,9 @@
 @container widget-pane (max-width: 560px) {
   .ws-bar .ws-tools { gap: 4px; }
   .ws-library .ws-bar .v-btn { padding-inline: 10px; }
-  .ws-tabs { gap: 14px; }
+  .ws-tabs { gap: 10px; }
+  .ws-tabs button { gap: 4px; }
+  .ws-tabs small { padding-inline: 4px; }
   .ws-options .ws-tabs i { display: none; }
   .ws-tabs button { font-size: var(--rr-text-sm); }
   .ws-range { grid-template-columns: 84px 1fr 53px; }

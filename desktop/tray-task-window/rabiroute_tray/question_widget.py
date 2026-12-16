@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout,
                                QLabel, QLineEdit, QScrollArea, QToolButton, QVBoxLayout, QWidget)
 
 from .widget_style import (ACTION_SIZE, APPEAR_MS, FONT, PRESS_MS, DesktopSurface,
-                           agent_mark, stroke, tint)
+                           agent_mark, allows_motion, stroke, tint)
 from .agent_questions import Inbox, providers
 from .qt_async import start_qt_task
 
@@ -42,7 +42,20 @@ def glyph(name, color):
         for i in range(0, len(line)-2, 2):
             p.drawLine(*line[i:i+4])
     p.end()
-    return QIcon(image)
+    icon = QIcon(image)
+    # Disabled status marks are already drawn in the theme's muted or accent ink.
+    icon.addPixmap(image, QIcon.Disabled)
+    return icon
+
+
+def icon_feedback(button):
+    size = button.iconSize()
+    pulse = QPropertyAnimation(button, b"iconSize", button)
+    pulse.setDuration(PRESS_MS)
+    pulse.setStartValue(size * .4)
+    pulse.setKeyValueAt(.6, size * 1.2)
+    pulse.setEndValue(size)
+    return pulse
 
 
 def plain(text=""):
@@ -62,11 +75,8 @@ class Choice(QFrame):
         self.toggle.setObjectName("multi" if multiple else "single")
         self.toggle.setCheckable(True)
         self.toggle.setFixedSize(18, 18)
-        self.pulse = QPropertyAnimation(self.toggle, b"iconSize", self)
-        self.pulse.setDuration(PRESS_MS)
-        self.pulse.setStartValue(QSize(6, 6))
-        self.pulse.setKeyValueAt(.6, QSize(18, 18))
-        self.pulse.setEndValue(QSize(15, 15))
+        self.toggle.setIconSize(QSize(15, 15))
+        self.pulse = icon_feedback(self.toggle)
         self.toggle.setAccessibleName(title)
         self.toggle.clicked.connect(callback)
         self.toggle.toggled.connect(self.restyle)
@@ -79,7 +89,9 @@ class Choice(QFrame):
             self.setToolTip("<qt>" + escape(description) + "</qt>")
 
     def restyle(self, value):
-        if value and self.isVisible():
+        self.pulse.stop()
+        self.toggle.setIconSize(self.pulse.endValue())
+        if value and self.isVisible() and allows_motion():
             self.pulse.start()
         self.setProperty("selected", value)
         self.style().unpolish(self)
@@ -159,6 +171,8 @@ class QuestionWidget(DesktopSurface):
         self.send.setObjectName("submit")
         self.send.setFocusPolicy(Qt.StrongFocus)
         self.send.setFixedSize(34, 34)
+        self.feedback = icon_feedback(self.send)
+        self.send_glyph = None
         foot.addWidget(self.send)
         self.theme_changed()
 
@@ -170,7 +184,8 @@ class QuestionWidget(DesktopSurface):
     def theme_changed(self):
         c = self.colors
         fg, muted, accent, ink = (color.name() for color in (c.text, c.secondary, c.accent, c.ink))
-        soft, edge = c.css(.075), c.css(.18)
+        soft = c.css(.075)
+        rim = tint(c.ink, .35).name(QColor.HexArgb)
         selected = tint(c.accent, .18).name(QColor.HexArgb)
         self.fg, self.ink, self.muted = fg, ink, muted
         self.setStyleSheet(f"""
@@ -182,7 +197,9 @@ class QuestionWidget(DesktopSurface):
           QToolButton:pressed {{ background: {selected}; }}
           QToolButton#submit {{ background: {accent}; border-radius: 17px; }}
           QToolButton#submit:disabled {{ background: {soft}; }}
-          QToolButton#submit:hover {{ border: 3px solid {selected}; }}
+          QToolButton#submit:enabled:hover {{ border: 2px solid {rim}; }}
+          QToolButton#submit:enabled:focus {{ border: 2px solid {ink}; }}
+          QToolButton#submit:enabled:pressed {{ border: 3px solid {ink}; }}
           QFrame#choice, QLineEdit {{ background: {soft}; border: 1px solid {soft}; border-radius: 11px; }}
           QFrame#choice:hover, QLineEdit:focus {{ border-color: {accent}; }}
           QFrame#choice[selected="true"] {{ background: {selected}; border-color: {accent}; }}
@@ -190,14 +207,45 @@ class QuestionWidget(DesktopSurface):
           QToolButton#multi {{ border-radius: 5px; }}
           QToolButton#single:checked, QToolButton#multi:checked {{ background: {accent}; border: none; }}
           QToolButton:focus {{ border: 1px solid {accent}; }}
+          QToolButton#single:focus, QToolButton#multi:focus {{ border: 2px solid {accent}; }}
+          QToolButton#single:checked:focus, QToolButton#multi:checked:focus {{ border: 1px solid {ink}; }}
           QLineEdit {{ padding: 6px 8px; }}
         """)
         for button, name in ((self.prev, "prev"), (self.next, "next"), (self.later, "later"), (self.skip, "skip")):
             button.setIcon(glyph(name, muted))
         for label, name in ((self.session, "session"), (self.note, "note"), (self.counter, "counter")):
             label.setObjectName(name)
-        if self.current and not self.finishing:
-            self.render(self.current)
+        # Rebuilding the page would drop the selection, caret, scroll and pending feedback.
+        if self.current:
+            self.mark.setPixmap(agent_mark(self.current.provider, self.fg, self.devicePixelRatioF()))
+            for toggles, edit in self.controls:
+                edit.actions()[0].setIcon(glyph("edit", self.muted))
+                for toggle in toggles:
+                    if toggle.isChecked():
+                        toggle.setIcon(glyph("done", self.ink))
+            self.update_send_icon()
+        self.update()
+
+    def update_send_icon(self):
+        color = self.ink if self.send.isEnabled() else self.muted
+        if self.send_glyph == "done":
+            color = self.colors.accent
+        self.send.setIcon(glyph(self.send_glyph, color))
+
+    def set_send(self, name, message, enabled, animate=False):
+        # Typing another character or seeing the same receipt should not retrigger feedback.
+        if name == self.send_glyph and enabled == self.send.isEnabled() and message == self.send.toolTip():
+            return
+        if name != self.send_glyph:
+            self.feedback.stop()
+            self.send.setIconSize(self.feedback.endValue())
+        self.send_glyph = name
+        self.send.setEnabled(enabled)
+        self.send.setToolTip(message)
+        self.send.setAccessibleName(message)
+        self.update_send_icon()
+        if animate and self.isVisible() and allows_motion():
+            self.feedback.start()
 
     def button(self, name, tooltip, action):
         button = QToolButton()
@@ -217,8 +265,13 @@ class QuestionWidget(DesktopSurface):
     def stop(self):
         self.stopped = True
         self.timer.stop()
-        self.animation.stop()
         self.hide()
+
+    def hideEvent(self, event):
+        self.animation.stop()
+        self.feedback.stop()
+        self.send.setIconSize(self.feedback.endValue())
+        super().hideEvent(event)
 
     def poll(self):
         if self.stopped or self.finishing:
@@ -307,15 +360,12 @@ class QuestionWidget(DesktopSurface):
         if self.current and self.current.key == request.key and self.current.questions != request.questions:
             self.drafts.pop(request.key, None)
         self.current = request
-        self.send.setEnabled(True)
         self.note.clear()
-        self.send.setToolTip("提交回答")
         self.mark.setPixmap(agent_mark(request.provider, self.fg, self.devicePixelRatioF()))
         self.mark.setToolTip(request.provider)
         self.session.ensurePolished()
         self.session.setText(self.session.fontMetrics().elidedText(request.label, Qt.ElideRight, 142 if len(self.items) > 1 else 236))
         self.session.setToolTip("<qt>" + escape(request.label) + "<br>" + escape(request.thread) + "</qt>")
-        self.send.setIcon(glyph("send", self.ink))
         for _, old in self.controls:
             if self.footer.indexOf(old) >= 0:
                 self.footer.removeWidget(old)
@@ -339,7 +389,6 @@ class QuestionWidget(DesktopSurface):
                 detail = field.descriptions[j] if field.descriptions else ""
                 choice = Choice(option, detail, field.multiple, lambda _, i=i, j=j: self.changed(i, j))
                 toggle = choice.toggle
-                toggle.setIconSize(QSize(15, 15))
                 toggle.toggled.connect(lambda on, b=toggle: b.setIcon(glyph("done", self.ink) if on else QIcon()))
                 toggle.setChecked(j in selected)
                 toggles.append(toggle)
@@ -359,15 +408,16 @@ class QuestionWidget(DesktopSurface):
             self.controls.append((toggles, edit))
         self.scroll.setWidget(page)
         self.page = page
-        self.changed()
         if request.key not in self.states and self.inbox.receipt(request).exists():
             self.states[request.key] = "waiting"
-        self.show_state()
+        self.changed()
         self.reposition()
         self.animation.stop()
-        self.reveal(0.)
+        enter = not self.isVisible() and allows_motion()
+        self.reveal(0. if enter else 1.)
         self.show()
-        self.animation.start()
+        if enter:
+            self.animation.start()
 
     def reposition(self):
         if not self.page:
@@ -410,9 +460,7 @@ class QuestionWidget(DesktopSurface):
         self.drafts[self.current.key] = {
             i: ([j for j, button in enumerate(buttons) if button.isChecked()], edit.text())
             for i, (buttons, edit) in enumerate(self.controls)}
-        enabled = all(self.answers())
-        self.send.setEnabled(enabled)
-        self.send.setIcon(glyph("send", self.ink if enabled else self.muted))
+        self.show_state()
 
     def answers(self):
         return [[field.options[j] for j in selected] + ([custom.strip()] if custom.strip() else [])
@@ -430,18 +478,18 @@ class QuestionWidget(DesktopSurface):
         self.show_state()
         start_qt_task(lambda: self.inbox.submit(request, answers), lambda _, result: self.result(request, result))
 
-    def show_state(self):
+    def show_state(self, animate=False):
         state = self.states.get(self.current.key)
         if not state:
+            self.set_send("send", "提交回答", all(self.answers()))
             return
         busy = state != "failed"
         self.page.setEnabled(not busy)
-        self.controls[0][1].setVisible(not busy and self.current.questions[0].custom)
-        self.send.setEnabled(not busy and all(self.answers()))
-        self.send.setIcon(glyph("wait" if busy else "retry", self.muted if busy else self.ink))
+        if len(self.controls) == 1 and self.current.questions[0].custom:
+            self.controls[0][1].setVisible(not busy)
         message = {"sending": "正在发送到原会话…", "queued": "已排队，等待原会话接收",
                    "waiting": "等待原会话确认，可稍后查看", "failed": "未送达，请重试"}[state]
-        self.send.setToolTip(message)
+        self.set_send("wait" if busy else "retry", message, not busy and all(self.answers()), animate)
         self.note.setText(message)
         self.note.show()
 
@@ -455,17 +503,19 @@ class QuestionWidget(DesktopSurface):
             self.drafts.pop(request.key, None)
             self.states.pop(request.key, None)
             if self.current and self.current.key == request.key:
-                self.complete("已送达" if state == "sent" else "原问题已更新")
+                self.complete("已送达" if state == "sent" else "原问题已更新", delivered=state == "sent")
             return
+        previous = self.states.get(request.key)
         self.states[request.key] = state
         if self.current and self.current.key == request.key:
-            self.show_state()
+            self.show_state(animate=state == "failed" and previous != state)
 
-    def complete(self, message):
+    def complete(self, message, delivered=False):
         self.finishing = True
         self.card.setEnabled(False)
-        self.send.setIcon(glyph("done", self.muted))
-        self.controls[0][1].hide()
+        self.set_send("done" if delivered else "skip", message, False, animate=delivered)
+        if len(self.controls) == 1:
+            self.controls[0][1].hide()
         self.note.setText(message)
         self.note.show()
         QTimer.singleShot(550, self, self.finish)

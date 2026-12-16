@@ -9,6 +9,8 @@ import { publishInterfaceTheme } from "../interfaceTheme";
 import { notify } from "../components/ui/toast";
 import { userFacingError } from "../userFacingError";
 import { sessionLabels, sessionTime, type SessionStatus } from "../historySessionState";
+import { useDisplayTime } from "../displayClock";
+import { homePeriod, nextHomeChange } from "./homeClock";
 import { useDirectory } from "./directory";
 import HomeBanner from "./HomeBanner.vue";
 import HomeComputers from "./HomeComputers.vue";
@@ -21,12 +23,9 @@ const router = useRouter();
 const { sessions, devices, canContinue: last, loading, finding, partial, error, deviceError, drawer,
   agentAccess, deviceAccess, target, deviceLink, sessionLink, providerLabel, links, panel, refreshThreads, refreshDevices } = useDirectory();
 const profile = inject<{ name: string }>("rr-chat-profile");
-const now = ref(new Date());
+const now = useDisplayTime(() => nextHomeChange);
 const date = computed(() => now.value.toLocaleDateString(locale.value, { month: "long", day: "numeric", weekday: "long" }));
-const greeting = computed(() => {
-  const hour = now.value.getHours();
-  return t(hour < 5 ? "夜深了" : hour < 11 ? "早上好" : hour < 14 ? "中午好" : hour < 18 ? "下午好" : "晚上好");
-});
+const greeting = computed(() => t(homePeriod(now.value).greeting));
 const editor = ref<"" | "card" | "modules">("");
 const layout = ref(defaultHome());
 const themeBusy = ref(false);
@@ -48,13 +47,7 @@ const intro = computed(() => !!layout.value.headline || !!hero.value);
 function visible(block: HomeBlock) { return !layout.value.hidden.includes(block); }
 function order(block: HomeBlock) { return layout.value.order.indexOf(block); }
 const hasAside = computed(() => (deviceAccess.value && visible("devices")) || (agentAccess.value && visible("pending")));
-let tick = 0;
 let disposed = false;
-function advanceClock() {
-  if (disposed) return;
-  now.value = new Date();
-  tick = window.setTimeout(advanceClock, 60_000);
-}
 async function toggleTheme() {
   if (themeBusy.value) return;
   themeBusy.value = true;
@@ -73,12 +66,11 @@ function write() {
   else panel.value = "all";
 }
 onMounted(async () => {
-  tick = window.setTimeout(advanceClock, 60_000);
   themeWatcher.observe(document.documentElement, { attributes: true, attributeFilter: ["data-rabiroute-theme"] });
   try { const saved = await readHome(); if (!disposed && !editor.value) layout.value = saved; }
   catch { if (!disposed) notify(t("本次无法读取自定义首页，已显示默认布局。"), "warning"); }
 });
-onBeforeUnmount(() => { disposed = true; clearTimeout(tick); themeWatcher.disconnect(); });
+onBeforeUnmount(() => { disposed = true; themeWatcher.disconnect(); });
 </script>
 
 <template>

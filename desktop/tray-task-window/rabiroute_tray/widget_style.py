@@ -51,6 +51,16 @@ class WidgetColors:
         return tint(self.text, amount).name(QColor.HexArgb)
 
 
+def allows_motion():
+    """Read the current preference at the gesture, including changes while the tray was open."""
+    if sys.platform == "win32":
+        enabled = ctypes.c_int()
+        # SPI_GETCLIENTAREAANIMATION follows Windows Settings > Accessibility > Visual effects.
+        if ctypes.windll.user32.SystemParametersInfoW(0x1042, 0, ctypes.byref(enabled), 0):
+            return bool(enabled.value)
+    return QApplication.isEffectEnabled(Qt.UI_General)
+
+
 @lru_cache(maxsize=1)
 def allows_transparency():
     if sys.platform != "win32":

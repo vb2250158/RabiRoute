@@ -4,6 +4,7 @@ import { useDisplay } from "vuetify";
 import { useI18n } from "../i18n";
 import { arrangeMenu, defaultGroups, moveLink, readMenu, saveOrder, type MenuPreferences, type NavGroup, type NavLink, type WorkspacePanel } from "./navigation";
 import { useDirectory } from "./directory";
+import { followMove, menuGap } from "./sortFeedback";
 import AgentAvatar from "../components/AgentAvatar.vue";
 import { sessionLabels } from "../historySessionState";
 
@@ -14,10 +15,12 @@ const { t } = useI18n();
 const { width } = useDisplay();
 const draft = ref(readMenu(JSON.stringify(props.menu)));
 const groups = computed(() => arrangeMenu(props.items, draft.value, true));
+const rows = computed(() => groups.value.flatMap(g => g.items.map(link => ({ g, link }))));
 const resultArea = ref<HTMLElement>();
 const search = ref("");
 const focused = ref(0);
 const dragging = ref("");
+const gap = ref<ReturnType<typeof menuGap>>();
 const q = computed(() => search.value.trim().toLocaleLowerCase());
 const { sessions, devices, links, drawer, providerLabel, sessionLink, deviceLink, target, error, deviceError, loading, finding } =
   useDirectory(() => model.value === "search" || (model.value === "all" && !!q.value));
@@ -52,15 +55,45 @@ function move(id: string, destination: NavGroup, before?: string) {
   const next = groups.value;
   moveLink(next, id, destination.key, before);
   saveOrder(next, draft.value);
-  dragging.value = "";
 }
-function step(id: string, delta: number) {
-  const flat = groups.value.flatMap(g => g.items.map(link => ({ g, link })));
-  const index = flat.findIndex(row => row.link.routeId === id);
-  const beside = flat[index + delta];
+function startDrag(event: DragEvent, id: string) {
+  dragging.value = id;
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", id);
+  }
+}
+function endDrag() {
+  dragging.value = "";
+  gap.value = undefined;
+}
+function previewDrop(event: DragEvent, group: NavGroup, row?: number) {
+  if (!dragging.value) return;
+  event.preventDefault();
+  let index = group.items.length;
+  if (row !== undefined) {
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    index = row + Number(event.clientY >= box.top + box.height / 2);
+  }
+  if (gap.value?.group !== group.key || gap.value.index !== index) {
+    gap.value = menuGap(group, dragging.value, index);
+  }
+  if (event.dataTransfer) event.dataTransfer.dropEffect = gap.value ? "move" : "none";
+}
+function leaveGroup(event: DragEvent) {
+  if (!(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node | null)) gap.value = undefined;
+}
+function drop(group: NavGroup) {
+  if (gap.value?.group === group.key) move(dragging.value, group, gap.value.before);
+  endDrag();
+}
+function step(id: string, delta: number, event: MouseEvent) {
+  const index = rows.value.findIndex(row => row.link.routeId === id);
+  const beside = rows.value[index + delta];
   if (!beside) return;
   const offset = beside.g.items.indexOf(beside.link) + (delta > 0 ? 1 : 0);
   move(id, beside.g, beside.g.items[offset]?.routeId);
+  followMove(event, id);
 }
 function toggle(id: string) {
   const h = draft.value.hidden;
@@ -75,7 +108,8 @@ function navigate(event: KeyboardEvent) {
   if (!list.length || event.isComposing) return;
   if (event.key === "Enter") list[focused.value]?.click();
   else if (["ArrowDown", "ArrowUp"].includes(event.key)) {
-    focused.value = (focused.value + (event.key === "ArrowUp" ? -1 : 1) + list.length) % list.length;
+    const step = event.key === "ArrowUp" ? -1 : 1;
+    focused.value = focused.value < 0 ? (step < 0 ? list.length - 1 : 0) : (focused.value + step + list.length) % list.length;
     list[focused.value].scrollIntoView({ block: "nearest" });
     mark();
   } else return;
@@ -83,6 +117,11 @@ function navigate(event: KeyboardEvent) {
 }
 function mark() {
   resultArea.value?.querySelectorAll("a,[data-quick-setup]").forEach((item, i) => item.classList.toggle("ws-focused", focused.value === i));
+}
+function clearFocus() {
+  if (focused.value === -1) return;
+  focused.value = -1;
+  mark();
 }
 watch([search, model], () => { focused.value = 0; if (resultArea.value) resultArea.value.scrollTop = 0; void nextTick(mark); });
 watch([sessions, devices], () => { focused.value = 0; void nextTick(mark); });
@@ -100,21 +139,28 @@ watch([sessions, devices], () => { focused.value = 0; void nextTick(mark); });
       <template v-if="model === 'menu'">
         <p class="workspace-intro">{{ t("拖动或用箭头调整顺序。隐藏的入口仍可在全部功能中找到。") }}</p>
         <div class="workspace-dialog-scroll menu-layout">
-          <section v-for="(group, index) in groups" :key="group.key" @dragover.prevent @drop.prevent="move(dragging, group)">
+          <section v-for="(group, index) in groups" :key="group.key" :class="{ 'drop-target': gap?.group === group.key }"
+            @dragover="previewDrop($event, group)" @dragleave="leaveGroup" @drop.prevent="drop(group)">
             <input type="text" maxlength="32" :aria-label="t('分组名称') + ' ' + (index + 1)" :placeholder="t(defaultGroups[index].label)"
               v-model="draft.labels[group.key]" />
-            <div v-for="item in group.items" :key="item.routeId" class="menu-item" :class="{ muted: draft.hidden.includes(item.routeId) }"
-              draggable="true" @dragstart="dragging = item.routeId; $event.dataTransfer?.setData('text/plain', item.routeId)" @dragend="dragging = ''"
-              @dragover.prevent @drop.stop.prevent="move(dragging, group, item.routeId)">
-              <v-icon icon="mdi-drag-vertical" size="small" />
-              <v-icon :icon="item.icon" size="small" /><span>{{ item.title }}</span>
-              <v-btn icon="mdi-arrow-up" size="x-small" variant="text" :aria-label="t('上移') + item.title"
-                :disabled="group === groups[0] && item === group.items[0]" @click="step(item.routeId, -1)" />
-              <v-btn icon="mdi-arrow-down" size="x-small" variant="text" :aria-label="t('下移') + item.title"
-                :disabled="group === groups[groups.length-1] && item === group.items[group.items.length-1]" @click="step(item.routeId, 1)" />
-              <v-btn :icon="draft.hidden.includes(item.routeId) ? 'mdi-eye-off-outline' : 'mdi-eye-outline'" size="x-small" variant="text"
-                :disabled="item.routeId === 'home'" :aria-label="t(draft.hidden.includes(item.routeId) ? '显示' : '隐藏') + item.title" @click="toggle(item.routeId)" />
-            </div>
+            <!-- Move siblings only. Cross-group keyboard moves need the old row removed before focus returns. -->
+            <TransitionGroup :css="false" move-class="rr-list-move">
+              <div v-for="(item, i) in group.items" :key="item.routeId" class="menu-item" :data-sort-id="item.routeId"
+                :class="{ muted: draft.hidden.includes(item.routeId), dragging: dragging === item.routeId,
+                  'drop-before': gap?.group === group.key && gap.before === item.routeId,
+                  'drop-after': gap?.group === group.key && !gap.before && i === group.items.length - 1 }"
+                draggable="true" @dragstart="startDrag($event, item.routeId)" @dragend="endDrag"
+                @dragover.stop="previewDrop($event, group, i)">
+                <v-icon icon="mdi-drag-vertical" size="small" />
+                <v-icon :icon="item.icon" size="small" /><span>{{ item.title }}</span>
+                <v-btn icon="mdi-arrow-up" data-move="up" size="x-small" variant="text" :aria-label="t('上移') + item.title"
+                  :disabled="item === rows[0]?.link" @click="step(item.routeId, -1, $event)" />
+                <v-btn icon="mdi-arrow-down" data-move="down" size="x-small" variant="text" :aria-label="t('下移') + item.title"
+                  :disabled="item === rows.at(-1)?.link" @click="step(item.routeId, 1, $event)" />
+                <v-btn :icon="draft.hidden.includes(item.routeId) ? 'mdi-eye-off-outline' : 'mdi-eye-outline'" size="x-small" variant="text"
+                  :disabled="item.routeId === 'home'" :aria-label="t(draft.hidden.includes(item.routeId) ? '显示' : '隐藏') + item.title" @click="toggle(item.routeId)" />
+              </div>
+            </TransitionGroup>
             <p v-if="!group.items.length" class="menu-drop">{{ t("拖动入口到这里") }}</p>
           </section>
         </div>
@@ -128,7 +174,7 @@ watch([sessions, devices], () => { focused.value = 0; void nextTick(mark); });
           <v-text-field autofocus density="comfortable" hide-details type="search" prepend-inner-icon="mdi-magnify"
             :placeholder="t('搜索功能、会话、项目或设备')" :aria-label="t('全局搜索')" v-model="search" @keydown="navigate" @focus="mark" />
         </div>
-        <div ref="resultArea" class="workspace-dialog-scroll" @pointermove="focused = -1; mark()">
+        <div ref="resultArea" class="workspace-dialog-scroll" @pointermove="clearFocus">
           <section v-for="group in actions" :key="group.key">
             <h3>{{ t(group.title) }}</h3>
             <div class="workspace-list">

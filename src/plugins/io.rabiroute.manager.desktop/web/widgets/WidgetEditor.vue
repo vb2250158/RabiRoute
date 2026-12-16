@@ -8,7 +8,7 @@ import {
   type EditorInput, type WidgetBehavior, type WidgetPack
 } from "./widgetClient";
 
-const props = defineProps<{ input: EditorInput; now: Date; busy: boolean; error: string }>();
+const props = defineProps<{ input: EditorInput; busy: boolean; error: string }>();
 const emit = defineEmits<{
   close: []; save: [pack: WidgetPack, enabled: boolean, anchor?: number, behavior?: WidgetBehavior];
   remove: []; copy: [pack: WidgetPack]; refresh: [];
@@ -98,12 +98,15 @@ async function copyLink() {
       </header>
       <div class="ws-edit-grid">
         <aside>
-          <div class="ws-demo">
-            <WidgetFace :pack="pack" :now="now" />
+          <div class="ws-demo" :class="{ 'ws-preview-off': !enabled }">
+            <WidgetFace :pack="pack" />
           </div>
           <div class="ws-inline">
             <span><v-icon icon="mdi-palette-swatch-outline" /> {{ t(pack.style.theme === 'follow' ? '跟随外观主题' : pack.style.theme === 'accent' ? '自选强调色' : '独立配色') }}</span>
-            <small v-if="!builtin" data-no-i18n>{{ content.width }} px</small>
+            <small class="ws-inline" data-no-i18n>
+              <span v-if="!builtin">{{ content.width }} px</span>
+              <v-icon :icon="enabled ? 'mdi-eye-outline' : 'mdi-eye-off-outline'" :title="t(enabled ? '已启用' : '已关闭')" />
+            </small>
           </div>
           <p class="ws-sub">{{ t("预览使用示例内容，桌面以本机显示效果为准。") }}</p>
         </aside>

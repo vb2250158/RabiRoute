@@ -4,6 +4,7 @@ import { useI18n } from "../i18n";
 import { userFacingError } from "../userFacingError";
 import { lastVisibleBlock, resetHomeSection, saveHome, starterCode, validateMedia, type HeroKind, type HomeBlock, type HomeLayout } from "./homeLayout";
 import { useWorkspace } from "./directory";
+import { followMove } from "./sortFeedback";
 import HomeBanner from "./HomeBanner.vue";
 
 const props = defineProps<{ layout: HomeLayout; start: "card" | "modules"; lastTitle?: string }>();
@@ -42,9 +43,10 @@ function changeFile() {
   } catch (e) { issues.value = userFacingError(e); }
   finally { if (picker.value) picker.value.value = ""; }
 }
-function step(idx: number, diff: number) {
+function step(idx: number, diff: number, event: MouseEvent) {
   const order = draft.value.order;
   order.splice(idx + diff, 0, ...order.splice(idx, 1));
+  followMove(event, order[idx + diff]);
 }
 function resetSection() {
   draft.value = resetHomeSection(draft.value, tab.value);
@@ -69,7 +71,7 @@ async function save() {
 </script>
 <template>
   <v-dialog :model-value="true" :aria-label="t('自定义首页')" max-width="780" scrollable :persistent="busy" @update:model-value="!$event && emit('close')">
-    <v-card class="workspace-dialog">
+    <v-card class="workspace-dialog" :aria-busy="busy">
       <header class="workspace-dialog-head">
         <h2>{{ t("自定义首页") }}</h2><v-spacer />
         <v-btn icon="mdi-close" variant="text" :aria-label="t('关闭')" :disabled="busy" @click="emit('close')" />
@@ -77,7 +79,7 @@ async function save() {
       <v-tabs v-model="tab" class="home-editor-tabs" color="primary">
         <v-tab value="card">{{ t("焦点卡片") }}</v-tab><v-tab value="modules">{{ t("首页模块") }}</v-tab>
       </v-tabs>
-      <div class="workspace-dialog-scroll home-editor">
+      <div class="workspace-dialog-scroll home-editor" :inert="busy">
         <template v-if="tab === 'card'">
           <HomeBanner :layout="draft" preview @error="failed = $event">
             <div class="hero-caption"><span>{{ draft.caption || t("最近会话") }}</span>
@@ -113,20 +115,22 @@ async function save() {
         </template>
         <template v-else>
           <p>{{ t("调整阅读顺序或隐藏模块。宽屏下，待处理和设备显示在右侧。") }}</p>
-          <div class="menu-item" v-for="(block, i) in draft.order" :key="block">
-            <span>{{ t(blocks[block]) }}</span>
-            <v-btn icon="mdi-arrow-up" size="small" variant="text" :disabled="i === 0" :aria-label="t('上移') + t(blocks[block])" @click="step(i, -1)" />
-            <v-btn icon="mdi-arrow-down" size="small" variant="text" :disabled="i === draft.order.length-1" :aria-label="t('下移') + t(blocks[block])" @click="step(i, 1)" />
-            <v-switch :aria-label="t(blocks[block])" :model-value="!draft.hidden.includes(block)"
-              :disabled="lastVisibleBlock(draft, block)" hide-details inset color="primary" @update:model-value="toggle(block)" />
-          </div>
+          <TransitionGroup name="rr-list">
+            <div class="menu-item" v-for="(block, i) in draft.order" :key="block" :data-sort-id="block" :class="{ muted: draft.hidden.includes(block) }">
+              <span>{{ t(blocks[block]) }}</span>
+              <v-btn icon="mdi-arrow-up" data-move="up" size="small" variant="text" :disabled="i === 0" :aria-label="t('上移') + t(blocks[block])" @click="step(i, -1, $event)" />
+              <v-btn icon="mdi-arrow-down" data-move="down" size="small" variant="text" :disabled="i === draft.order.length-1" :aria-label="t('下移') + t(blocks[block])" @click="step(i, 1, $event)" />
+              <v-switch :aria-label="t(blocks[block])" :model-value="!draft.hidden.includes(block)"
+                :disabled="lastVisibleBlock(draft, block)" hide-details inset color="primary" @update:model-value="toggle(block)" />
+            </div>
+          </TransitionGroup>
         </template>
         <small>{{ t("首页布局和媒体只保存在当前浏览器。") }}</small>
-        <v-alert v-if="failed || issues" type="error" variant="tonal" density="compact">{{ failed ? t("文件无法播放，请选择其他格式。") : issues }}</v-alert>
       </div>
+      <v-alert v-if="failed || issues" class="home-editor-error" type="error" variant="tonal" density="compact">{{ failed ? t("文件无法播放，请选择其他格式。") : issues }}</v-alert>
       <footer class="workspace-dialog-head">
         <v-btn variant="text" :disabled="busy" @click="resetSection">{{ tab === "card" ? t("重置卡片") : t("重置布局") }}</v-btn>
-        <v-spacer /><v-btn variant="text" @click="emit('close')">{{ t("取消") }}</v-btn>
+        <v-spacer /><v-btn variant="text" :disabled="busy" @click="emit('close')">{{ t("取消") }}</v-btn>
         <v-btn color="primary" :loading="busy" :disabled="failed" @click="save">{{ t("保存更改") }}</v-btn>
       </footer>
     </v-card>

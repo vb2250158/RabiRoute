@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onBeforeUnmount, ref, watch, shallowRef } from "vue";
+import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch, shallowRef } from "vue";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n";
 import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
 import WidgetFace from "./WidgetFace.vue";
@@ -19,7 +19,8 @@ const fetching = ref(false);
 const saving = ref(false);
 const error = ref("");
 const editError = ref("");
-const notice = ref("");
+const notice = ref<{ text: string; id?: string }>();
+const pendingId = ref("");
 const editor = shallowRef<EditorInput>();
 const mode = ref<"" | "templates" | "import" | "gallery">("");
 const file = ref<HTMLInputElement>();
@@ -32,8 +33,6 @@ const kind = ref("all");
 const query = ref("");
 const limit = ref(18);
 const justAdded = ref("");
-const now = ref(new Date());
-let clock: number;
 let resetNotice: number;
 let controller: AbortController | undefined;
 let generation = 0;
@@ -75,10 +74,10 @@ const visiblePhotos = computed(() => compact.value ? [] : rows.value.filter(i =>
 const busy = computed(() => fetching.value || saving.value || !!editor.value);
 const editKey = ref(0);
 
-function say(text: string) {
-  notice.value = t(text);
+function say(text: string, id?: string) {
+  notice.value = { text, id };
   clearTimeout(resetNotice);
-  resetNotice = window.setTimeout(() => { notice.value = ""; }, 3800);
+  resetNotice = window.setTimeout(() => { notice.value = undefined; }, 3800);
 }
 async function load() {
   if (fetching.value || saving.value) return;
@@ -119,14 +118,32 @@ async function update(payload: Omit<WidgetUpdate, "previous">) {
 }
 async function quick(row: WidgetEntry, pin = false) {
   if (busy.value) return;
+  const control = document.activeElement;
+  const pane = control?.matches(":focus-visible") && control.closest(".ws-card") ? control.closest(".ws-library") : null;
+  pendingId.value = row.id;
+  notice.value = undefined;
   saving.value = true;
   error.value = "";
   try {
     if (pin) await update({ id: row.id, pinned: !row.pinned });
     else if (isBuiltin(row.id)) row.enabled = (await service.behavior(row.id, { enabled: !row.enabled })).enabled;
     else await update({ id: row.id, enabled: !row.enabled });
+    const saved = items.value.find(item => item.id === row.id);
+    if (saved) {
+      const state = pin ? (saved.pinned ? "已置顶" : "取消置顶") : (saved.enabled ? "已启用" : "已关闭");
+      say(widgetName(saved.pack, t) + " · " + t(state), row.id);
+    }
   } catch (e) { error.value = userFacingError(e); }
-  finally { saving.value = false; }
+  finally {
+    saving.value = false;
+    pendingId.value = "";
+    await nextTick();
+    // A pin can reorder the list, and an active filter can remove the row.
+    if (pane?.isConnected && control instanceof HTMLElement && document.activeElement === document.body) {
+      const target = control.isConnected ? control : pane.querySelector<HTMLElement>('.ws-tabs [aria-pressed="true"]');
+      target?.focus();
+    }
+  }
 }
 function closeEditor() { editor.value = undefined; editError.value = ""; }
 function closeBrowser() {
@@ -175,7 +192,7 @@ async function commit(pack: WidgetPack, enabled: boolean, anchor?: number, behav
       justAdded.value = addedId ?? "";
     }
     closeEditor();
-    say(start.item ? "组件已保存" : "已添加到组件库");
+    say(t(start.item ? "组件已保存" : "已添加到组件库"), start.item?.id ?? addedId);
   } catch (e) {
     editError.value = (designSaved ? t("设计已保存，请重新读取并确认点击行为和开关。") + " " : "") + userFacingError(e);
   } finally { saving.value = false; }
@@ -184,7 +201,7 @@ async function remove() {
   const id = editor.value?.item?.id;
   if (!id || saving.value || isBuiltin(id)) return;
   saving.value = true;
-  try { await update({ id, remove: true }); closeEditor(); say("已移除组件"); }
+  try { await update({ id, remove: true }); closeEditor(); say(t("已移除组件")); }
   catch (e) { editError.value = userFacingError(e); }
   finally { saving.value = false; }
 }
@@ -227,21 +244,11 @@ async function receive(source: File | string | WidgetListing) {
     if (!owner.signal.aborted) waiting.value = false;
   }
 }
-function clockTick() {
-  if (!document.hidden) now.value = new Date();
-}
-onMounted(() => {
-  void load();
-  // event-driven-allow: local display clock; advances the visible widget clock only, no business state.
-  clock = window.setInterval(clockTick, 1000);
-  document.addEventListener("visibilitychange", clockTick);
-});
+onMounted(() => { void load(); });
 onBeforeUnmount(() => {
   ++generation;
   controller?.abort();
-  clearInterval(clock);
   clearTimeout(resetNotice);
-  document.removeEventListener("visibilitychange", clockTick);
 });
 </script>
 
@@ -280,10 +287,11 @@ onBeforeUnmount(() => {
     </div>
     <v-alert v-if="error" type="error" variant="tonal" role="alert">{{ error }}<v-btn size="small" variant="text" @click="load">{{ t("重试") }}</v-btn></v-alert>
     <div v-if="rows.length" class="ws-grid" :class="{ 'ws-list': compact }">
-      <article class="ws-card" v-for="row in rows" :key="row.id" :data-widget-id="row.id">
+      <article class="ws-card" v-for="row in rows" :key="row.id" :data-widget-id="row.id"
+        :aria-busy="pendingId === row.id" :class="{ 'ws-confirmed': notice?.id === row.id }">
         <button class="ws-demo" type="button" :aria-label="t('编辑组件') + ' ' + widgetName(row.pack, t)" :disabled="busy" @click="edit(row.pack, row)">
           <v-icon v-if="compact" :icon="kindDetails[row.pack.kind].icon" />
-          <WidgetFace v-else :pack="row.pack" :now="now" compact />
+          <WidgetFace v-else :pack="row.pack" :paused="!!editor || !!mode" compact />
         </button>
         <v-btn :icon="row.pinned ? 'mdi-pin' : 'mdi-pin-outline'" class="ws-pin" variant="flat" size="x-small"
           :aria-label="t(row.pinned ? '取消置顶' : '置顶组件')" :aria-pressed="row.pinned" :disabled="busy" @click="quick(row, true)" />
@@ -307,7 +315,9 @@ onBeforeUnmount(() => {
       <v-btn variant="tonal" color="primary" @click="kind === 'custom' && !query ? browse('templates') : (kind = 'all', query = '', componentType = '')">{{ t(kind === "custom" && !query ? "新建组件" : "查看全部") }}</v-btn>
     </p>
     <v-btn v-if="limit < matches.length" variant="text" block @click="limit += 18">{{ t("加载更多") }}</v-btn>
-    <div v-if="notice" class="ws-notice" role="status"><v-icon icon="mdi-check-circle-outline" /> {{ notice }}</div>
+    <Transition name="rr-fade">
+      <div v-if="notice" class="ws-notice" role="status"><v-icon icon="mdi-check-circle-outline" /><span data-no-i18n>{{ notice.text }}</span></div>
+    </Transition>
   </section>
 
   <v-dialog :model-value="!!mode" :aria-label="t(panelTitle)" :max-width="mode === 'import' ? 520 : 750" scrollable @update:model-value="!$event && closeBrowser()">
@@ -346,7 +356,7 @@ onBeforeUnmount(() => {
       </div>
     </v-card>
   </v-dialog>
-  <WidgetEditor v-if="editor" :key="editKey" :input="editor" :now="now" :busy="saving" :error="editError"
+  <WidgetEditor v-if="editor" :key="editKey" :input="editor" :busy="saving" :error="editError"
     @save="commit" @remove="remove" @close="closeEditor" @refresh="refreshEdit"
     @copy="edit({ ...$event, name: $event.name.slice(0, 30) + ' · ' + t('副本') })" />
 </template>

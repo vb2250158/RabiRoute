@@ -17,6 +17,7 @@ Choose Create theme to import an image, animated image or HTML. Drag to position
 - On Home, choose **Edit card**. Keep the landscape, follow the theme, or use a picture, GIF, video or HTML. Images can be up to 16 MB and videos up to 64 MB. HTML can contain static markup and CSS animations up to 96 KB. Scripts and external assets are disabled. Leave the title empty to use the conversation name, or choose another destination for the card.
 - In **Customize Home → Home sections**, reorder the card, recent conversations, pending replies and devices. Keep at least one section. Choose **Customize menu** next to **All features** to rename groups and reorder or hide links. Hidden links remain in **All features**.
 - **Reset card** restores the background, text and click action. **Reset layout** restores the order and visibility of Home sections. **Reset menu** restores the sidebar. Save to apply a change or cancel to keep your previous settings.
+- When you drag a menu item, a line shows where it will land. To reorder items with the keyboard, press Tab to reach Move up or Move down, then press Enter. Focus stays on the moved item.
 - This browser stores the layout, media and sidebar preferences. Keep the original media before clearing site data or moving browsers. The host saves its theme and widgets separately.
 
 ## Edit, create and share desktop widgets
@@ -27,6 +28,10 @@ Choose Create theme to import an image, animated image or HTML. Drag to position
 4. In **Share**, review the text, date, author and photo for private information. Export the JSON, put the original file in a public GitHub repository, paste its file URL and copy the link with its checksum. The recipient can open that link in **Import**. Visibility, click actions, device and position stay on your PC. If verification fails, ask the author for a link that matches the file.
 
 The host theme covers the WebGUI, standard plugin controls, tray and desktop windows. Widgets can override individual colors. Remote video, photos, QR codes, screenshots and annotations keep their original colors.
+
+A highlight identifies the card you pinned, toggled or saved. With reduced motion enabled, the result stays readable without animation. The library only updates visible clock and countdown previews. Compact list view pauses the previews while clocks on your desktop keep running.
+
+On Windows, changing the theme preserves your draft and caret in an Agent question card. You can retry a failed reply there. The card shows Delivered only after a delivery receipt arrives.
 
 ## Customize the startup screen
 

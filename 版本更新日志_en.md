@@ -9,6 +9,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Home now refreshes its time labels when the greeting or date changes. Reordering the home page or sidebar shows the drop target and keeps keyboard focus on the moved item.
+- io.rabiroute.manager.desktop 0.1.23 refreshes only visible clocks and calendar countdowns. Pinning, toggling or saving a widget highlights the affected card on success.
+- Windows question cards retain the editing position when the theme changes. Retry a failed reply in place and see confirmation once the delivery receipt arrives.
+
 - RabiLink Android 0.3.151-dev (154) updates Home, Messages, chat, Settings and device navigation. Agent services lists phone and computer sessions with status filters, usage and new chats. Delivery, Agent and Duplex modes share one persona selector. Choose phone services separately for recognition, playback and live duplex audio. Phone Agent provides an app workspace, phone controls and glasses layout changes with confirmation. Background transcription uses a configurable wake context independent of the persona. iOS build 20 updates Home and persona chat shortcuts.
 
 - RabiLink Android 0.3.151-dev (154) bundles Rabi Glass 0.3.10 (21). Running sessions refresh independently per PC. The glasses distinguish idle from waiting for sync. A failed pet refresh keeps the last successful list for that PC. Each device icon shows a vertical battery that fills from the bottom, a percentage on the right and a moving lightning bolt when charging.

@@ -158,17 +158,25 @@ html[data-workshop-wallpaper] .hero-theme { background: color-mix(in srgb, var(-
 .home-link .v-icon, .home-inbox b .v-icon { font-size: var(--rr-text-lg); }
 .session-filters { display: flex; gap: 23px; border-bottom: 1px solid var(--rr-border); overflow-x: auto; scrollbar-width: thin; }
 .session-filters > button {
+  position: relative;
   padding: 10px 1px 11px;
   color: var(--rr-muted);
   font-size: var(--rr-text-md);
+  font-weight: var(--rr-weight-medium);
   white-space: nowrap;
   border-bottom: 2px solid transparent;
 }
-.session-filters button:hover, .session-filters button[aria-pressed=true] {
-  color: var(--rr-accent-text);
-  border-color: var(--rr-accent-strong);
+.session-filters > button::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 -2px;
+  height: 2px;
+  background: var(--rr-accent-strong);
+  transform: scaleX(0);
 }
-.session-filters button[aria-pressed=true] { font-weight: var(--rr-weight-strong); }
+.session-filters button:hover, .session-filters button[aria-pressed=true] { color: var(--rr-accent-text); }
+.session-filters button[aria-pressed=true]::after { transform: scaleX(1); }
+.session-filters button[aria-pressed=true] small { background: var(--rr-accent-surface); color: var(--rr-accent-text); }
 .session-filters small { vertical-align: 1px; margin-left: 3px; }
 .home-thread {
   display: grid;
@@ -314,8 +322,22 @@ html[data-workshop-wallpaper] .home-content section {
 .menu-layout section { padding: 10px; border: 1px solid var(--rr-border); border-radius: var(--rr-radius-l); }
 .workspace-dialog-scroll.menu-layout section { margin: 0; }
 .menu-layout input { width: 100%; padding: 7px 11px; border-radius: var(--rr-radius-s); background: var(--rr-input); color: var(--rr-heading); border: 1px solid var(--rr-border); margin-bottom: 6px; }
-.menu-item { min-height: 42px; gap: 6px; cursor: grab; flex: none; }
-.menu-item:hover { background: var(--rr-subtle); }
+.menu-item { min-height: 42px; gap: 6px; flex: none; position: relative; border-radius: var(--rr-radius-s); }
+.menu-item[draggable] { cursor: grab; }
+.menu-item:hover, .menu-item:focus-within { background: var(--rr-subtle); }
+.menu-item.dragging { opacity: .55; cursor: grabbing; }
+.menu-layout section.drop-target { border-color: var(--rr-accent); }
+.menu-layout .drop-target .menu-drop { color: var(--rr-accent-text); background: var(--rr-accent-surface); }
+.menu-item:is(.drop-before, .drop-after)::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  inset-inline: 0;
+  height: 2px;
+  background: var(--rr-accent-strong);
+}
+.menu-item.drop-before::after { top: -1px; }
+.menu-item.drop-after::after { bottom: -1px; }
 .menu-item.muted > span { color: var(--rr-muted); text-decoration: line-through; }
 .menu-item span:first-of-type { flex: 1; }
 .menu-item .v-switch { flex: none; }
@@ -324,6 +346,7 @@ html[data-workshop-wallpaper] .home-content section {
 .home-editor-tabs { margin-inline: 18px; }
 .home-editor { display: flex; flex-direction: column; gap: 16px; padding-top: 18px; }
 .home-editor > * { flex: none; }
+.workspace-dialog .home-editor-error { flex: none; max-height: 20dvh; overflow: auto; }
 .home-editor .hero-preview { min-height: 172px; }
 .home-editor .hero-caption { width: 70%; padding: 22px; }
 .home-editor .hero-caption > span:first-child, .home-editor small { font-size: var(--rr-text-sm); color: var(--rr-muted); }
@@ -349,4 +372,49 @@ html[data-workshop-wallpaper] .home-content section {
   .home-editor .hero-caption { width: 88%; }
   .hero-choices { grid-template-columns: repeat(3,minmax(0,1fr)); }
   .hero-choices button { flex-direction: column; }
+}
+
+/* The home list refreshes in place. Reserve motion for the initial view and direct input. */
+.sidebar-search:focus-visible,
+.rr-home :is(a, button):not(.v-btn):focus-visible,
+.workspace-dialog :is(a, button:not(.v-btn), input[type="range"], .menu-layout input):focus-visible {
+  outline: 2px solid var(--rr-accent);
+  outline-offset: -2px;
+}
+.hero-caption > h2 a:focus-visible { text-decoration: underline; }
+.workspace-dialog .ws-focused { box-shadow: inset 0 0 0 2px var(--rr-accent); }
+.sidebar-search:active, .home-thread:active, .home-inbox > a:active, .home-pc:active,
+.workspace-dialog-scroll a:active, .workspace-dialog [data-quick-setup]:active {
+  background-color: color-mix(in srgb, var(--rr-accent) 14%, var(--rr-surface));
+}
+.rr-home .home-pc button:disabled:not(:has(.v-progress-circular)), .rr-home .home-tools button:disabled { opacity: .6; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .rr-home > .home-flow { animation: rr-rise-in var(--rr-duration-base) var(--rr-ease-out) backwards; }
+  .home-editor-error { animation: rr-panel-in var(--rr-duration-base) var(--rr-ease-out); }
+  .sidebar-search, .home-tools > :is(a, button), .hero-edit, .hero-motion, a.hero-action, .home-link,
+  .home-thread, .home-inbox > a, .home-pc, .home-pc button, .home-pc .pc-manage, .session-filters button,
+  .session-filters small, .workspace-dialog-scroll a, .workspace-dialog [data-quick-setup], .hero-choices button,
+  .menu-item > span, .menu-layout > section {
+    transition-property: background-color, color, border-color, box-shadow, transform;
+    transition-duration: var(--rr-duration-fast);
+    transition-timing-function: var(--rr-ease-out);
+  }
+  .session-filters > button::after, a.hero-action .v-icon, .home-inbox b .v-icon, .home-link .v-icon {
+    transition: transform var(--rr-duration-base) var(--rr-ease-out);
+  }
+  .home-tools > :is(a, button:enabled):active, .hero-edit:active, .hero-motion:active,
+  a.hero-action:active, .home-pc button:enabled:active, .home-pc .pc-manage:active, .hero-choices button:active {
+    transform: scale(var(--rr-motion-scale));
+  }
+  @media (hover: hover) {
+    a.hero-action:hover .v-icon, .home-inbox a:hover b .v-icon, a.home-link:hover .v-icon {
+      transform: translateX(calc(var(--rr-motion-distance) / 2));
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-sidebar .sidebar-link:active .v-icon, .workspace-dialog .v-btn:not(.v-btn--disabled):active {
+    transform: none;
+  }
 }

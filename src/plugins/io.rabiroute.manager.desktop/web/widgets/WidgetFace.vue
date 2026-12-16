@@ -1,22 +1,29 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import { readableInterfaceThemeForeground } from "@shared/interfaceThemeContract";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n";
+import { nextMidnight, nextMinute, nextSecond, useDisplayTime } from "../../../../../ribiwebgui/src/displayClock";
 import { widgetName, type WidgetPack } from "./widgetClient";
 
-const props = defineProps<{ pack: WidgetPack; now: Date; compact?: boolean }>();
+const props = defineProps<{ pack: WidgetPack; paused?: boolean; compact?: boolean }>();
 const { t, locale } = useI18n();
 const fields = computed(() => props.pack.content);
+const face = ref<HTMLElement>();
+const now = useDisplayTime(() => {
+  if (props.paused) return;
+  if (props.pack.kind === "clock") return fields.value.seconds ? nextSecond : nextMinute;
+  if (props.pack.kind === "countdown") return nextMidnight;
+}, face);
 const mode = computed(() => props.pack.style);
 const title = computed(() => widgetName(props.pack, t));
-const clock = computed(() => props.now.toLocaleTimeString(locale.value, {
+const clock = computed(() => now.value.toLocaleTimeString(locale.value, {
   hour: "2-digit", minute: "2-digit", second: fields.value.seconds ? "2-digit" : undefined, hour12: fields.value.clock12
 }));
 const difference = computed(() => {
   const then = Date.parse(fields.value.date || "");
-  const now = props.now;
+  const today = now.value;
   if (!Number.isFinite(then)) return t("选择日期");
-  const delta = (then - Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000;
+  const delta = (then - Date.UTC(today.getFullYear(), today.getMonth(), today.getDate())) / 86400000;
   return delta ? (delta < 0 ? t("已过") : t("还有")) + " " + Math.abs(delta) + " " + t("天") : t("就是今天");
 });
 const style = computed(() => ({
@@ -32,7 +39,7 @@ const style = computed(() => ({
 </script>
 
 <template>
-  <div class="widget-face" :class="['face-' + pack.kind, { 'face-compact': compact }]" :style="style" aria-hidden="true">
+  <div ref="face" class="widget-face" :class="['face-' + pack.kind, { 'face-compact': compact }]" :style="style" aria-hidden="true">
     <template v-if="pack.kind === 'agent-overlay'">
       <v-icon icon="mdi-waveform" /><strong data-no-i18n>{{ title }}</strong>
       <span>3</span><i></i><v-icon icon="mdi-check" /><span>2</span><v-icon size="16" icon="mdi-chevron-down" />
