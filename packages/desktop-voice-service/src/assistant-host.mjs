@@ -441,7 +441,8 @@ export function createResidentHost({ conversation, observeOutput, settings, save
     } else {
       borrowedCapture = createRecording
       localCaptureFallback = fallback
-      wakeBackground = recentSpeech
+      const limit = settings().wakeContextLimit ?? 6
+      wakeBackground = limit && Array.isArray(recentSpeech) ? recentSpeech.slice(-limit) : undefined
     }
     await voice.start()
   }

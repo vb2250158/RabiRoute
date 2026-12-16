@@ -8,4 +8,6 @@ export interface SpeechObservation {
 export function snapshotSpeechObservation(value: SpeechObservation | undefined): SpeechObservation | undefined;
 
 export type RecentSpeech = readonly {text: string; ageMs: number}[];
-export function snapshotRecentSpeech(value: RecentSpeech | undefined): RecentSpeech | undefined;
+export const maxWakeContextEntries: 32;
+export const defaultWakeContextEntries: 6;
+export function snapshotRecentSpeech(value: RecentSpeech | undefined, limit?: number): RecentSpeech | undefined;

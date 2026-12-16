@@ -13,9 +13,13 @@ export function snapshotSpeechObservation(value){
 
 
 /** Bounded background speech is reference data for one turn, never a user instruction. */
-export function snapshotRecentSpeech(value) {
+export const maxWakeContextEntries = 32;
+export const defaultWakeContextEntries = 6;
+
+export function snapshotRecentSpeech(value, limit = maxWakeContextEntries) {
   if (value === undefined) return undefined;
-  if (!Array.isArray(value) || value.length > 6) throw Error('ASSISTANT_RECENT_SPEECH_INVALID');
+  if (!Number.isInteger(limit) || limit < 0 || limit > maxWakeContextEntries ||
+      !Array.isArray(value) || value.length > maxWakeContextEntries) throw Error('ASSISTANT_RECENT_SPEECH_INVALID');
   const result = [];
   for (const row of value) {
     if (!row || typeof row.text !== 'string' || row.text.length > 512 || !row.text.trim() || [...row.text].length > 256
@@ -24,5 +28,5 @@ export function snapshotRecentSpeech(value) {
     }
     result.push({text:row.text,ageMs:row.ageMs});
   }
-  return result.length ? result : undefined;
+  return result.length && limit ? result.slice(-limit) : undefined;
 }

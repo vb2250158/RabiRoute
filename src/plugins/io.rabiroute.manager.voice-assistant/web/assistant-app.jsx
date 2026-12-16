@@ -32,6 +32,23 @@ function ManagedModelPicker({setModelPicker,label,kind,current,modelOptions,comm
   React.useLayoutEffect(()=>()=>setModelPicker(id,null),[setModelPicker,id]);
   return h('div',{className:'rabi-host-setting rabi-setting-with-help'},h('div',{ref:target}),help&&h(SettingHelp,{label},help));
 }
+function WakeContextSetting({settings={},command}){
+  const current=settings.wakeContextLimit??6;
+  const [draft,setDraft]=React.useState(String(current));
+  React.useEffect(()=>setDraft(String(current)),[current]);
+  const value=Number(draft);
+  const valid=draft!==''&&Number.isInteger(value)&&value>=0&&value<=32;
+  return h('section',{className:'rabi-host-setting'},
+    h('label',null,'唤醒前文上限（条）',h('input',{type:'number',min:0,max:32,step:1,inputMode:'numeric',
+      value:draft,'aria-invalid':!valid,onChange:event=>setDraft(event.target.value)})),
+    h('p',null,'手机和电脑共用。关键词唤醒后的第一句会带上最近 90 秒内的后台转写。填 0 可关闭自动带入，已保存的记录仍可查询。'),
+    !valid&&h('p',{role:'alert'},'请填 0 到 32 之间的整数。'),
+    h('button',{type:'button',disabled:!valid||value===current,onClick:()=>command(
+      {action:'settings',patch:{wakeContextLimit:value}},'唤醒前文上限已保存。')},'保存上限'),
+    settings.voiceEnabled&&settings.mobileInputOnly&&h('button',{type:'button',onClick:()=>command(
+      {action:'settings',patch:{voiceEnabled:true}},'已开启此电脑的麦克风。')},'也使用此电脑的麦克风'));
+}
+
 export function HostSettings({state,settingsTab,speechKind,command,modelOptions,dirty,setModelPicker}){
   const current=state?.hostSettings;if(!current)return null;
   const problem=current.lastError?h('details',{className:'va-host-problem'},h('summary',null,'上次宿主操作未完成 · 查看详情'),h('p',null,current.lastError.operationId),h('p',null,[current.lastError.statusCode?'HTTP '+current.lastError.statusCode:'',current.lastError.errorCode].filter(Boolean).join(' · ')),current.lastError.repair&&h('p',null,current.lastError.repair)):null;
@@ -49,6 +66,7 @@ export function HostSettings({state,settingsTab,speechKind,command,modelOptions,
   const kind=speechKind,source=current[kind+'Source'],model=current[kind+'Model'],selected=current.models.find(item=>item.id===model);
   const nativeCapabilities=selected&&h('section',null,h('h3',null,'模型能力'),h('div',{className:'va-capabilities'},(selected.features||[]).map(id=>h('span',{key:id,className:'va-capability-chip'},id))),h('details',null,h('summary',null,'服务声明的输入参数'),(selected.requestFields||[]).map(field=>h('details',{key:field.id},h('summary',null,field.id),h('p',null,field.description||'当前服务未提供此参数的详细说明。')))),kind==='tts'&&h(React.Fragment,null,h('h3',null,'Agent 可动态使用'),h('p',null,state.speechExpression?.fields?.map(field=>field.label).join('、')||'当前宿主接口没有已适配的动态表达参数。'),Boolean(state.speechExpression?.fields?.length)&&h('label',null,h('input',{type:'checkbox',checked:Boolean(state.settings.ttsDynamicExpression),onChange:event=>command({action:'settings',patch:{ttsDynamicExpression:event.target.checked}},'动态表达设置已保存。')}),'根据人设与当前情境动态表达')));
   const fallbackSetting=kind==='asr'&&h(React.Fragment,null,
+    h(WakeContextSetting,{settings:state.settings,command}),
     picker('后台转写模型','asr','打开语音助手后，后台持续使用这个模型把麦克风收音转成文字，可以在「转写记录」查看。',true),
     toggleWithHelp('手机实时识别失败时接续转写','手机的流式识别失败时，可用配对电脑上已就绪的本地模型继续转写。手机仍需连得上配对电脑。',current.mobileLocalFallback!==false,mobileLocalFallback=>update({mobileLocalFallback})));
   const label=kind==='asr'?'实时识别模型':'播报模型';

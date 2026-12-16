@@ -356,6 +356,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       residentState={phase:'recording',...(issue?{issue}:{})};
   }
 
+  const pcCaptureEnabled = settings => settings.voiceEnabled && !settings.mobileInputOnly;
   function applyResidentCapture(enabled,bound=profile,revision=++residentRevision){
     clearTimeout(residentTimer);
     if(readOnly()||!residentCurrent(revision))return Promise.resolve();
@@ -401,7 +402,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
         const settings=await connectionSettings();
         if(!residentCurrent(revision))return;
         wakePublished=true;
-        await applyResidentCapture(settings.read().voiceEnabled,profile,revision);
+        await applyResidentCapture(pcCaptureEnabled(settings.read()),profile,revision);
       }
       if(!residentCurrent(revision))return;
       wakePublished=true;
@@ -543,7 +544,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       await residentFlight;
       // The Speech service port can reject property access while its owner changes.
       if (typeof speech.speechRuntimeControl?.openAssistantWake !== 'function') return;
-      if (!(await connectionSettings()).read().voiceEnabled) return;
+      if (!pcCaptureEnabled((await connectionSettings()).read())) return;
       let rows;
       if(wakePersonaAliases)rows=await wakePersonaAliases();
       else if(profile.personaId){
@@ -880,9 +881,9 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
           requestCompanionExit:bound.personaId&&prepareCompanionExit?requestCompanionExit:undefined,
           sendAgent:sendAgent?request=>sendAgent(request,runtime.conversation.getSessionId()):undefined,assertCurrent:()=>{assertCurrent();if(epoch!==profileRevision)throw Error('ASSISTANT_CONTEXT_CHANGED')}})} });
       if(closed||epoch!==profileRevision){await next.dispose();throw Error('ASSISTANT_CONTEXT_CHANGED')}
-      const mobileTts=createMobileTts({conversation:next.conversation,settings:()=>({...next.speechSettings(),voiceEnabled:true}),signal,
+      const mobileTts=createMobileTts({conversation:next.conversation,settings:()=>next.speechSettings(),signal,
         assertCurrent(){assertCurrent();if(epoch!==profileRevision)throw Error('ASSISTANT_CONTEXT_CHANGED');},
-        ready:async config=>mobileCustomTtsReady(bound.ttsSource,{...config,voiceEnabled:true},await next.speechCredentialDescription(config)),
+        ready:async config=>mobileCustomTtsReady(bound.ttsSource,config,await next.speechCredentialDescription(config)),
         createProviders:next.speechProviders,
       });
       const hostModelSummary=[...models.filter(row=>row.capability==='asr'),...ttsModels.filter(row=>row.capability==='tts')].map(hostSpeechModelSummary);
@@ -953,7 +954,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       lastHostError=null;
       if (Object.hasOwn(patch,'backgroundAsrModel') || Object.hasOwn(patch,'backgroundAsrDeviceId')) {
         const active=await open();
-        await applyResidentCapture(active.host.voiceEnabled(),next);
+        await applyResidentCapture(pcCaptureEnabled(active.speechSettings()),next);
       }
       if(!forVoice)armWake();
       return {saved:true,settingsScopeChanged:true};
@@ -1070,7 +1071,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       }
       if(request.action==='start-for-persona'){
         if(typeof request.personaId!=='string'||!request.personaId||request.personaId.length>128)throw Error('ASSISTANT_PERSONA_UNAVAILABLE');
-        if(!current.host.voiceEnabled()&&!companionGuard)throw Error('ASSISTANT_VOICE_DISABLED');
+        if(!current.host.voiceEnabled())throw Error('ASSISTANT_VOICE_DISABLED');
         if(request.personaId!==profile.personaId){
           await saveHostProfile(current,{personaId:request.personaId},{forVoice:true});
           switchedPersona=true;
@@ -1086,13 +1087,6 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
         }
       }
       assertVoiceReady(current);
-      if(companionGuard&&!current.host.voiceEnabled()){
-        companionGuard();
-        await current.command({action:'settings',patch:{voiceEnabled:true}});
-        await retireWake();
-        await applyResidentCapture(true);
-        armWake();
-      }
       if(request.action==='start-for-persona'){
         companionRuntime=current;
         current.setCompanionPresentation(true);
@@ -1146,6 +1140,12 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       void restoreResident(++residentRevision);
     },
     async state(view){
+      if(view==='voice'){
+        const settings=(await connectionSettings()).read();
+        assertCurrent();
+        return {settings:{voiceEnabled:settings.voiceEnabled,wakeContextLimit:settings.wakeContextLimit??6},
+          capabilities:{sharedVoiceSettings:true}};
+      }
       const readState=async revision=>{
         const current=await open(),state=await current.state();
         armWake();
@@ -1156,7 +1156,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
         if(runtime!==current||revision!==profileRevision)throw Error('ASSISTANT_CONTEXT_CHANGED');
         if (view === 'mobile') {
           const {asrDictionary, ...settings} = state.settings;
-          state.settings = {...settings,voiceEnabled:true};
+          state.settings = settings;
         }
         assertCurrent();
         const sources=current.hostSources;
@@ -1166,8 +1166,8 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
           ...(modelSelections?{modelSelections}:{}),
           ...(supportsResidentCapture()&&view!=='mobile'?{residentTranscription:residentState}:{}),modelComputers,
           mobileAudio:{recognition:current.streamingAsr()?'streaming':'utterance',sampleRate:mobileAsrSampleRate,...mobileWake}},
-          capabilities:{...state.capabilities,host:'rabi',tools:true,modelConfiguration:true,mobileIndependentVoice:true,
-            mobileTextSubmit:true,mobilePersonaSelection:true,mobileCustomTts:mobileCustomTtsReady(current.hostSources.ttsSource,{...state.settings,voiceEnabled:true},state.credentials?.tts)}};
+          capabilities:{...state.capabilities,host:'rabi',tools:true,modelConfiguration:true,sharedVoiceSettings:true,
+            mobileTextSubmit:true,mobilePersonaSelection:true,mobileCustomTts:mobileCustomTtsReady(current.hostSources.ttsSource,state.settings,state.credentials?.tts)}};
       };
       for(let retry=0;;retry++){
         await profileSwap;
@@ -1466,6 +1466,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
     },
     async synthesizeMobile(request,requestSignal){
       assertWritable();if(profileCommandBusy)throw Error('ASSISTANT_CONTEXT_BUSY');const current=await open();assertWritable();
+      if(!current.host.voiceEnabled())throw Error('ASSISTANT_VOICE_DISABLED');
       return current.mobileTts.synthesize(request,requestSignal);
     },
     async transcribeMobile({audio,sessionId,source,signal:requestSignal}){
@@ -1475,6 +1476,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       const abort=AbortSignal.any([signal,batch.signal,...(requestSignal?[requestSignal]:[])]);
       const assertSession=()=>{
         assertWritable();abort.throwIfAborted();
+        if(!current.host.voiceEnabled())throw Error('ASSISTANT_VOICE_DISABLED');
         if(epoch!==profileRevision||sessionId!==current.conversation.getSessionId())throw Error('ASSISTANT_CONTEXT_CHANGED');
       };
       assertSession();
@@ -1499,6 +1501,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       const current=await open(),epoch=profileRevision;
       assertWritable();requestSignal?.throwIfAborted();
       if(sessionId!==current.conversation.getSessionId())throw Error('ASSISTANT_CONTEXT_CHANGED');
+      if(!current.host.voiceEnabled())throw Error('ASSISTANT_VOICE_DISABLED');
       if(mobileAsr)throw Error('MOBILE_STREAM_ASR_BUSY');
       const createAsr=current.streamingAsr();
       if(!createAsr)throw Error('MOBILE_STREAM_ASR_UNAVAILABLE');
@@ -1547,26 +1550,41 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
         if(request.action==='mobile-text-submit'){
           return current.conversation.submit(request.text,request.requestId,{conversationId:request.sessionId,output:'client'});
         }
+        if(!current.host.voiceEnabled())throw Error('ASSISTANT_VOICE_DISABLED');
         const details=mobileAsrDetails(request.observation);
-        const recentSpeech=snapshotRecentSpeech(request.recentSpeech);
+        const recentSpeech=snapshotRecentSpeech(request.recentSpeech,current.speechSettings().wakeContextLimit ?? 6);
         return current.conversation.submit(request.text,request.requestId,{source:'speech',details,recentSpeech,conversationId:request.sessionId,output:'client'});
       }
       if(['stop','exit'].includes(request.action))wake.captureStopped();
       if(request.action==='exit'){await current.host.command({action:'stop'});await wake.drainHandoff();return {stopped:true}}
       if(request.action==='stop'){const result=await current.command(request);await wake.drainHandoff();return result}
       if(request.action==='clear-context'&&request.confirm===true&&request.sessionId===current.conversation.getSessionId()&&!current.conversation.activity().pending)await stopMobileAsr();
-      if(request.action==='settings'){
-        if(Object.keys(request.patch||{}).some(key=>key!=='voiceEnabled')){
+      if(request.action==='settings'||request.action==='mobile-voice-settings'){
+        const mobile=request.action==='mobile-voice-settings';
+        const patch=request.patch;
+        if(mobile&&(!patch||typeof patch!=='object'||Array.isArray(patch)||!Object.keys(patch).length||
+            Object.keys(patch).some(key=>!['voiceEnabled','wakeContextLimit'].includes(key))))throw Error('ASSISTANT_SETTINGS_INVALID');
+        const changes=request.patches ?? [patch];
+        if(!Array.isArray(changes)||changes.some(row=>!row||typeof row!=='object'||Object.hasOwn(row,'mobileInputOnly')))
+          throw Error('ASSISTANT_SETTINGS_INVALID');
+        const before=current.speechSettings();
+        const hasSwitch=changes.some(row=>Object.hasOwn(row,'voiceEnabled'));
+        const normalize=row=>row.voiceEnabled===true?{...row,
+          mobileInputOnly:mobile&&(!before.voiceEnabled||Boolean(before.mobileInputOnly))}:row;
+        const command=mobile?{action:'settings',patch:normalize(patch)}:
+          request.patches!==undefined?{...request,patches:changes.map(normalize)}:{...request,patch:normalize(patch)};
+        if(changes.some(row=>row.voiceEnabled===false||Object.keys(row).some(key=>!['voiceEnabled','wakeContextLimit'].includes(key)))){
           await stopMobileAsr();
           current.mobileTts.invalidate();
         }
-        const previouslyEnabled=current.host.voiceEnabled();
-        const result=await current.command(request);
-        if(Object.hasOwn(request.patch||{},'voiceEnabled') && (previouslyEnabled!==current.host.voiceEnabled() || residentState.phase==='error')){
+        const result=await current.command(command);
+        const after=current.speechSettings();
+        if(hasSwitch&&(pcCaptureEnabled(before)!==pcCaptureEnabled(after)||residentState.phase==='error')){
           await retireWake();
-          await applyResidentCapture(current.host.voiceEnabled());
-          if(current.host.voiceEnabled())armWake();
+          await applyResidentCapture(pcCaptureEnabled(after));
+          if(pcCaptureEnabled(after))armWake();
         }
+        if(mobile)return {voiceEnabled:after.voiceEnabled,wakeContextLimit:after.wakeContextLimit??6};
         return result;
       }
       if(request.action==='credential'&&request.kind==='tts')current.mobileTts.invalidate();

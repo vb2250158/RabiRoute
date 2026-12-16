@@ -208,8 +208,9 @@ test('mobile speech uses the original role conversation and leaves desktop audio
     await owner.command({action:'host-settings',patch:{personaId:'A'}});
     const mobileWhilePcDisabled=await owner.state('mobile');
     assert.equal((await owner.state()).settings.voiceEnabled,false);
-    assert.equal(mobileWhilePcDisabled.settings.voiceEnabled,true);
-    assert.equal((await transcribe({query:{sessionId:mobileWhilePcDisabled.sessionId,source:'local'},body:wav})).status,200);
+    assert.equal(mobileWhilePcDisabled.settings.voiceEnabled,false);
+    assert.equal((await transcribe({query:{sessionId:mobileWhilePcDisabled.sessionId,source:'local'},body:wav})).status,409);
+    await assert.rejects(owner.command({...phone,requestId:phone.requestId,sessionId:mobileWhilePcDisabled.sessionId}),/ASSISTANT_VOICE_DISABLED/);
     localModel=false;
     await owner.command({action:'host-settings',patch:{personaId:'B'}});
     const latest=await Promise.all([owner.state(),owner.state()]);

@@ -28,6 +28,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Fixed a connection that could stay busy and keep sending video after a viewer crash or network outage. Windows Agent 0.4.59 and the local host now extend the session on video delivery confirmed by the receiver.
 
+## 0.15.250 - 2026-12-16
+
+- Voice Assistant (io.rabiroute.manager.voice-assistant 1.1.110) shares its switch and wake context limit across the web and updated phones using the same assistant computer. Turning the switch off stops capture as each device syncs. Enabling voice from a phone leaves an inactive computer microphone off. The first utterance after a wake word includes up to 6 previous entries by default, adjustable from 0 to 32. The assistant can look up older mobile transcripts on demand.
+
 ## 0.15.249 - 2026-12-16
 
 - Customize the Windows startup screen and desktop remote connection in Settings → Interface theme → Theme Workshop → Startup screen. Choose an image and preview Orbit, Aurora, Pulse or Still. A local save takes effect on the next launch or connection.
