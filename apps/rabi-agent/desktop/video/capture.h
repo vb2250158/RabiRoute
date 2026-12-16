@@ -201,7 +201,7 @@ public:
 
     ~Capture() { if (acquired) desktop->ReleaseFrame(); }
 
-    bool refresh(UINT waitMs) {
+    bool refresh(UINT waitMs, bool initialized) {
         if (acquired) {
             acquired = false;
             CHECK(desktop->ReleaseFrame());
@@ -212,6 +212,14 @@ public:
         if (hr == DXGI_ERROR_WAIT_TIMEOUT) return false;
         CHECK(hr);
         acquired = true;
+        // DXGI can wake for a hardware pointer alone. Keep the cached image
+        // for keyframe requests and idle refreshes when the viewer draws it.
+        if (initialized && config.localCursor && !info.LastPresentTime.QuadPart &&
+            !info.AccumulatedFrames && !info.TotalMetadataBufferSize &&
+            (info.LastMouseUpdateTime.QuadPart || info.PointerShapeBufferSize)) {
+            if (waitMs) Sleep(1); // Bound polling under high-rate mice. A keyframe never waits.
+            return false;
+        }
         ComPtr<ID3D11Texture2D> screen;
         CHECK(resource.As(&screen));
         D3D11_TEXTURE2D_DESC desc{};

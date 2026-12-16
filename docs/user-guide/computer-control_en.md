@@ -59,6 +59,8 @@ On the controlling Windows PC, use Python 3.13 and run the [installer](../../des
 
 With Windows Agent 0.4.60 or later, the local cursor indicator in the status tooltip means the viewer displays the pointer without adding another system cursor to the video. Switching displays or reconnecting video releases held keys and mouse buttons.
 
+Starting with Windows Agent 0.4.62, native capture reuses the last frame when only the system pointer moves and the local cursor is enabled. The reported receive rate can drop while the desktop is still. The pointer continues to move locally, and the stream sends changes as you drag a window or scroll.
+
 Frame rate and width default to Auto. Windows desktop widget 1.1.0 starts with the local display’s refresh rate and physical width. On a multi-monitor PC, the primary display opens first. Use the monitor icon on the top bar to switch to another display or the entire desktop. Manual choices set upper limits. Supported nodes (rabi-agent 0.4.57 or later) accept 90, 120, 144, 165 and 240 FPS. Browsers and older nodes are limited to 60 FPS.
 
 When video arrives faster than the local display refreshes, the viewer draws the latest frame at the display’s refresh rate. A 60 Hz screen receiving a 144 FPS stream will normally draw about 60 FPS. If you move the window to a faster display, drawing follows that display up to the current session’s frame rate limit.

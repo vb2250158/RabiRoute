@@ -38,7 +38,7 @@ void run(const Config& config, const wchar_t* name) {
             Sleep(DWORD(std::clamp<int64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(next - now).count(), 1, 4)));
             continue;
         }
-        bool changed = capture.refresh(key ? 0 : 4);
+        bool changed = capture.refresh(key ? 0 : 4, initialized);
         now = Clock::now();
         if (!changed && (!initialized || (!key && now - last < std::chrono::milliseconds(480)))) continue;
         // Stay aligned with the display clock but never queue a burst to catch up.

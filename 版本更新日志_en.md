@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Rabi Agent 0.4.62 reduces redundant encoding in Windows native remote desktop sessions. With the local cursor enabled, the sender reuses the last frame when only the system pointer moves. It still sends screen changes and recovery frames.
+
 - Social publishing plugin `io.rabiroute.manager.social-media` 0.1.28 opens a dedicated Chrome profile for each YouTube alias. Sign in, choose a channel and close the window. Rabi verifies and displays the channel ID and stops submission if the channel changes.
 
 - The Windows remote viewer tries to restore the original frame rate target and fast input after a stream interruption. Fixed a timeout that could end a session when video froze during a drag. The viewer shows a pause notice, releases held keys and buttons and resumes without replaying earlier input.
