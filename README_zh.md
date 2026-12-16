@@ -29,19 +29,23 @@
 准备一台 Windows 电脑和一个已有的 Codex Desktop 任务。首次投递测试无需登录聊天平台。
 
 1. 在[最新发行页](https://github.com/vb2250158/RabiRoute/releases/latest)下载 Windows x64 安装程序（`*.exe`）。安装后从开始菜单启动 RabiRoute，在托盘菜单打开 WebGUI。
-2. 选择或创建本机角色。在「角色配置 → 消息连接器」中按需新增消息路由，点击「添加 Agent」并选择 Codex，选中已有任务和对应工作区，设为主控 Agent 并保存。
+2. 选择或创建本机角色。在「角色服务 → 角色配置 → 消息连接器」中按需新增消息路由，点击「添加 Agent」并选择 Codex，选中已有任务和对应工作区，设为主控 Agent 并保存。
 3. 保持 Codex Desktop 打开。在「通道检查」的 Codex 节点点击「投递测试」。**原 Codex 会话收到同一测试编号，即完成首次投递。**
 
 [首次投递与排障](docs/user-guide/first-route.md) · [从源码启动](docs/getting-started.md) · [让 Agent 安装或更新](INSTALL.md)
 
-## 你可以用它做什么
+## 日常工作
+
+打开首页，可以回到上一次会话、处理等待回复的问题，或者从「我的设备」连接在线电脑。执行任务的仍是原先的电脑和 Agent。按 **Ctrl+K** 查找会话、项目、设备或功能。
 
 | 我想做什么 | 从这里开始 |
 | --- | --- |
+| 从上次停下的地方继续 | [首页和侧栏](docs/user-guide/interface-and-status.md) · [Agent 会话](docs/user-guide/agents-and-sessions.md) |
 | 给已有的 Agent 任务发新指令 | [接入聊天或设置定时规则](docs/user-guide/personas-and-rules.md) |
 | 找回一段讨论，或查看另一台电脑上的任务 | [查看消息记录和 Agent 会话](docs/message-history.md) |
 | 使用另一台电脑的终端、文件或桌面 | [接入第二台电脑](docs/lan-rabi-agent-bootstrap.md) · [操控已连接的电脑](docs/user-guide/computer-control.md) |
 | 把提示词、模型和生成素材编成工作流 | [运行工作台画布](docs/workbench-canvas.md) |
+| 按自己的习惯布置工作区 | [首页卡片与桌面小组件](docs/user-guide/interface-theme.md) · [分享主题](themes/README.md) · [分享组件](widgets/README.md) |
 
 ## 支持范围与扩展
 
@@ -53,36 +57,52 @@
 
 [用户手册](docs/user-guide/README.md) · [文档索引](docs/README.md) · [版本更新](版本更新日志.md)
 
-## 功能导航
+## 按界面找功能
+
+日常包括首页、Agent服务、工作台和设备互联。服务包括角色服务、消息服务和模型服务。日志诊断、设置和插件放在系统分组。可以在「全部功能」旁自定义菜单，隐藏的入口仍能从「全部功能」打开。
 
 <details>
 <summary>展开查看界面截图与功能指南</summary>
 
 截图使用虚拟数据，点击可查看原图。
 
-### 当前角色
+### 日常
 
-#### 角色配置
+#### 首页和 Agent服务
 
-选择这个角色接收哪些聊天消息或定时事件，再把它绑定到具体的 Agent、工作区和已有任务。可以先发一条投递测试，确认消息到了哪里。
+首页可以换卡片、调整模块顺序。会话列表按状态筛选，每行标明电脑、项目与 Agent。点开一行就能在原任务里读记录、回复或继续工作。
 
-[配置角色和消息规则](docs/user-guide/personas-and-rules.md) · [功能图解](assets/feature-guide/role-settings-zh.svg)
+[查找和继续会话](docs/user-guide/agents-and-sessions.md) · [个性化首页](docs/user-guide/interface-theme.md)
 
-[![角色配置的 WebGUI 示例界面](assets/screenshots/guide-role-settings.png)](assets/screenshots/guide-role-settings.png)
+#### 工作台
 
-#### 计划与记忆
+把素材、提示词和生成步骤连成一张画布，运行后在项目里预览作品。命令、Agent 任务和人工检查也可以接进同一流程。
 
-打开角色的计划查看目标、进度和关联任务。把需要下次仍能找到的决定写进记忆，之后可以按主题检索。
+[搭建并运行工作台画布](docs/workbench-canvas.md) · [功能图解](assets/feature-guide/workbench-zh.svg)
 
-[管理计划、记忆与任务关联](docs/plan-and-memory-model.md) · [功能图解](assets/feature-guide/plans-memory-zh.svg)
+[![工作台的 WebGUI 示例界面](assets/screenshots/guide-workbench.png)](assets/screenshots/guide-workbench.png)
 
-[![计划与记忆的 WebGUI 示例界面](assets/screenshots/guide-plans-memory.png)](assets/screenshots/guide-plans-memory.png)
+#### 设备互联
 
-### 互联服务
+看哪台电脑在线，从列表发起手动控制。Agent 也可以按设备名或标签找到目标，使用那台设备支持的终端、文件或桌面操作。
+
+[选择设备、开始控制与查看记录](docs/user-guide/computer-control.md) · [功能图解](assets/feature-guide/devices-zh.svg)
+
+[![设备控制的 WebGUI 示例界面](assets/screenshots/guide-devices.png)](assets/screenshots/guide-devices.png)
+
+##### 连接更多电脑
+
+把第二台电脑接进来。已有 RabiRoute 主机可以通过 RabiLink 配对；只需提供电脑操作能力的机器可以安装轻量连接器。这里还可以管理已授权设备和共享范围。
+
+[连接另一台电脑](docs/lan-rabi-agent-bootstrap.md) · [配对 RabiLink 主机](docs/rabilink-pc-pairing.md) · [功能图解](assets/feature-guide/connections-zh.svg)
+
+[![互联设置的 WebGUI 示例界面](assets/screenshots/guide-connections.png)](assets/screenshots/guide-connections.png)
+
+### 服务
 
 #### 角色服务
 
-打开「角色服务」后，可在「角色列表」和「语音助手」之间切换。
+在「角色列表、聊天、语音助手、角色配置、计划与记忆」之间切换。新建角色后可先直接聊天，再按需连接消息端和 Agent。
 
 ##### 角色列表
 
@@ -100,37 +120,29 @@
 
 [![语音助手的 WebGUI 示例界面](assets/screenshots/guide-voice.png)](assets/screenshots/guide-voice.png)
 
-#### 工作台
+##### 角色配置
 
-把素材、提示词和生成步骤连成一张画布，运行后在项目里预览作品。命令、Agent 任务和人工检查也可以接进同一流程。
+选择这个角色接收哪些聊天消息或定时事件，再把它绑定到具体的 Agent、工作区和已有任务。可以先发一条投递测试，确认消息到了哪里。
 
-[搭建并运行工作台画布](docs/workbench-canvas.md) · [功能图解](assets/feature-guide/workbench-zh.svg)
+[配置角色和消息规则](docs/user-guide/personas-and-rules.md) · [功能图解](assets/feature-guide/role-settings-zh.svg)
 
-[![工作台的 WebGUI 示例界面](assets/screenshots/guide-workbench.png)](assets/screenshots/guide-workbench.png)
+[![角色配置的 WebGUI 示例界面](assets/screenshots/guide-role-settings.png)](assets/screenshots/guide-role-settings.png)
 
-#### 消息记录
+##### 计划与记忆
 
-忘了昨天的讨论在哪儿？用关键词查群消息、计划和可检索的会话，沿结果回到来源。也可以选一台电脑浏览原会话，查看任务之间的收发记录和回执。
+打开角色的计划查看目标、进度和关联任务。把需要下次仍能找到的决定写进记忆，之后可以按主题检索。
+
+[管理计划、记忆与任务关联](docs/plan-and-memory-model.md) · [功能图解](assets/feature-guide/plans-memory-zh.svg)
+
+[![计划与记忆的 WebGUI 示例界面](assets/screenshots/guide-plans-memory.png)](assets/screenshots/guide-plans-memory.png)
+
+#### 消息服务
+
+在消息服务中管理消息端、浏览聊天记录。查找消息时可沿结果回到来源，发送给 Agent 后可在日志诊断核对回执。
 
 [查看会话与投递记录](docs/message-history.md) · [按来源搜索](docs/agent-search-architecture.md) · [功能图解](assets/feature-guide/history-zh.svg)
 
 [![消息记录的 WebGUI 示例界面](assets/screenshots/guide-history.png)](assets/screenshots/guide-history.png)
-
-#### 设备控制
-
-看哪台电脑在线，从列表发起手动控制。Agent 也可以按设备名或标签找到目标，使用那台设备支持的终端、文件或桌面操作。
-
-[选择设备、开始控制与查看记录](docs/user-guide/computer-control.md) · [功能图解](assets/feature-guide/devices-zh.svg)
-
-[![设备控制的 WebGUI 示例界面](assets/screenshots/guide-devices.png)](assets/screenshots/guide-devices.png)
-
-#### 互联设置
-
-把第二台电脑接进来。已有 RabiRoute 主机可以通过 RabiLink 配对；只需提供电脑操作能力的机器可以安装轻量连接器。这里还可以管理已授权设备和共享范围。
-
-[连接另一台电脑](docs/lan-rabi-agent-bootstrap.md) · [配对 RabiLink 主机](docs/rabilink-pc-pairing.md) · [功能图解](assets/feature-guide/connections-zh.svg)
-
-[![互联设置的 WebGUI 示例界面](assets/screenshots/guide-connections.png)](assets/screenshots/guide-connections.png)
 
 #### 模型服务
 
@@ -152,7 +164,9 @@
 
 #### 设置
 
-调整当前主机的桌面快捷键、数据存储位置和局域网访问等选项。多台电脑互联时，先确认正在配置哪台主机。
+设置里可以调整桌面快捷键、存储目录和局域网访问。在「界面主题」从壁纸取色或导入主题，在「桌面小组件」编辑内置提示，制作自己的便签、时钟、纪念日或相框。更换设置前先确认当前主机。
+
+[主题与桌面小组件](docs/user-guide/interface-theme.md) · [组件示例](widgets/README.md)
 
 [查看主机配置项](docs/configuration.md) · [界面主题与桌面快捷操作](docs/user-guide/interface-and-status.md) · [功能图解](assets/feature-guide/settings-zh.svg)
 

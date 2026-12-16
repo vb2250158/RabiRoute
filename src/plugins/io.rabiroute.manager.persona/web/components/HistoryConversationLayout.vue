@@ -5,10 +5,11 @@ import { useHistoryConversationLayout } from '../../../../../ribiwebgui/src/hist
 import { bindChatHistoryScroll } from '../../../../../ribiwebgui/src/personaChatHistoryLayout';
 import { qqConversationTime } from '../../../../../ribiwebgui/src/qqChatLayout';
 import { useI18n } from '../../../../../ribiwebgui/src/i18n/index';
+import { sessionLabels } from '../../../../../ribiwebgui/src/historySessionState';
 import AgentAvatar from '../../../../../ribiwebgui/src/components/AgentAvatar.vue';
 import RrEmptyState from '../../../../../ribiwebgui/src/components/ui/RrEmptyState.vue';
 import RrSkeleton from '../../../../../ribiwebgui/src/components/ui/RrSkeleton.vue';
-const props = defineProps<{items:HistoryConversationItem[];grouped?:boolean;compact?:boolean;projectPreviewLimit?:number;selected:string;search:string;loading?:boolean;detailsTitle?:string;hasDetails?:boolean;detailOpen?:boolean;infoOpen?:boolean;
+const props = defineProps<{items:HistoryConversationItem[];grouped?:boolean;compact?:boolean;flatSessions?:boolean;projectPreviewLimit?:number;selected:string;search:string;loading?:boolean;detailsTitle?:string;hasDetails?:boolean;detailOpen?:boolean;infoOpen?:boolean;
   /** Count for a caller that renders its own list through the list slot. */
   conversationCount?:number;listLabel?:string;searchLabel?:string;countLabel?:string;
   /** Two-level device tree; omitted keeps the original single-group list. */
@@ -39,7 +40,7 @@ const rows = computed(():HistoryDeviceRow[] => deviceRows.value
   ? deviceRows.value(collapsedKeys.value, { limit: previewLimit.value, expanded: expandedGroups.value, status: props.deviceStatus })
   : (historyConversationRows(items.value, Boolean(props.grouped), collapsedGroups.value,
       props.projectPreviewLimit ? { limit: props.projectPreviewLimit, expanded: expandedGroups.value } : undefined) as HistoryDeviceRow[]));
-const rowHeight = computed(() => props.compact ? 30 : 40);
+const rowHeight = computed(() => props.flatSessions ? 72 : props.compact ? 30 : 40);
 /** A device with no loaded rows asks its owner once, then the caller streams them in. */
 function toggleDevice(row: Extract<HistoryDeviceRow,{kind:'device'}>) {
   const next = new Set(collapsedDevices.value);
@@ -96,12 +97,18 @@ function moveFocus(step: number) {
 function listKey(event: KeyboardEvent) {
   if (event.key === 'ArrowDown') { event.preventDefault(); moveFocus(1); }
   else if (event.key === 'ArrowUp') { event.preventDefault(); moveFocus(-1); }
-  else if (event.key === 'Enter' && focusedKey.value) { event.preventDefault(); choose(focusedKey.value); }
+  else if (event.key === 'Enter' && focusedKey.value && sessionRows.value.some(row => row.key === focusedKey.value)) { event.preventDefault(); choose(focusedKey.value); }
 }
 const conversationList = ref<{scrollToIndex(index: number): void}>();
 const selectedItem = computed(() => props.revealSelected ? items.value.find(item => item.key === props.selected) : undefined);
 watch([() => selectedItem.value?.key, () => selectedItem.value?.device?.key, () => selectedItem.value?.group?.key], async ([key, device, project]) => {
   if (!key || !device || project === undefined) return;
+  if (props.flatSessions) {
+    await nextTick();
+    const index = rows.value.findIndex(row => row.key === key);
+    if (index >= 0 && !root.value?.querySelector('.history-session-row.v-list-item--active')) conversationList.value?.scrollToIndex(index);
+    return;
+  }
   const deviceKey = `device:${device}`, projectKey = `project:${device}:${project}`;
   seededDevices.add(deviceKey);
   seededProjects.add(projectKey);
@@ -134,7 +141,7 @@ const projectCount = computed(() => new Set(rows.value.filter(row => row.kind ==
 watch(() => props.selected, () => { if(props.infoOpen===undefined) infoOpen.value=false; });
 </script>
 <template>
-  <div ref="root" class="history-conversations" :class="{'history-project-view':grouped,'history-compact':compact,'history-tree':Boolean(devices),'history-with-details':hasDetails,'history-detail-open':detailOpen,'history-dragging':dragging||details.dragging.value}" :style="style">
+  <div ref="root" class="history-conversations" :class="{'history-project-view':grouped,'history-compact':compact,'history-flat':flatSessions,'history-tree':Boolean(devices),'history-with-details':hasDetails,'history-detail-open':detailOpen,'history-dragging':dragging||details.dragging.value}" :style="style">
     <aside class="history-list" :aria-label="t(listLabel || '会话列表')">
       <div class="history-search"><v-text-field :model-value="search" @update:model-value="emit('update:search',$event||'')" @keydown.enter.prevent="emit('search')" :placeholder="t(searchLabel || '搜索会话或任务')" :aria-label="t(searchLabel || '搜索会话或任务')" prepend-inner-icon="mdi-magnify" density="compact" variant="solo-filled" flat clearable hide-details /><slot name="list-actions" /></div>
       <div class="history-list-meta">
@@ -182,11 +189,19 @@ watch(() => props.selected, () => { if(props.infoOpen===undefined) infoOpen.valu
           <v-list-item-title class="history-more-label">{{ t('展开其余') }} {{ row.remaining }}</v-list-item-title>
         </v-list-item>
         <v-list-item v-else v-reveal :ref="itemRef" :key="row.key" class="history-session-row" :class="{'is-focused':focusedKey===row.conversation.key&&row.conversation.key!==selected}" :active="row.conversation.key===selected" @click="choose(row.conversation.key)">
-          <template #prepend><AgentAvatar v-if="row.conversation.agentProvider !== undefined" :provider="row.conversation.agentProvider" :size="compact ? 18 : 22" /><span v-else class="history-avatar" aria-hidden="true">{{ row.conversation.title.slice(0,1) }}</span></template>
+          <template #prepend><AgentAvatar v-if="row.conversation.agentProvider !== undefined" :provider="row.conversation.agentProvider" :size="flatSessions ? 25 : compact ? 18 : 22" /><span v-else class="history-avatar" aria-hidden="true">{{ row.conversation.title.slice(0,1) }}</span></template>
           <v-list-item-title class="history-row-title"><span class="history-row-name" data-no-i18n>{{row.conversation.title}}</span>
             <span v-if="row.conversation.running" class="history-row-running-dot" role="img" :aria-label="t('运行中')"></span>
             <time v-else :datetime="row.conversation.time" :title="fullDate(row.conversation.time)">{{date(row.conversation.time)}}</time>
           </v-list-item-title>
+          <div v-if="flatSessions" class="flat-session-meta">
+            <span class="flat-session-context" data-no-i18n :title="row.conversation.subtitle">
+              <v-icon :icon="row.conversation.device?.icon || 'mdi-monitor'" /> {{ row.conversation.subtitle }}
+            </span>
+            <span v-if="row.conversation.state" class="flat-session-status" :class="row.conversation.state">
+              {{ t(sessionLabels[row.conversation.state]) }}
+            </span>
+          </div>
         </v-list-item>
         </template></v-virtual-scroll>
         </template>
@@ -346,4 +361,20 @@ watch(() => props.selected, () => { if(props.infoOpen===undefined) infoOpen.valu
 @media(max-width:1200px){.history-conversations.history-with-details{grid-template-columns:var(--history-list-width) 12px minmax(0,1fr);}.history-info,.history-info-splitter{display:none;}.history-mobile-actions{display:flex;align-items:center;flex:none;z-index:4;background:rgb(var(--v-theme-background));}}
 @media(min-width:761px){.history-mobile-actions>:first-child{display:none;}}
 @media(max-width:760px){.history-conversations,.history-conversations.history-with-details{display:flex;flex-direction:column;}.history-splitter{display:none;}.history-list{width:100%;position:static;}.history-detail{display:none;width:100%;}.history-detail-open .history-list{display:none;}.history-detail-open .history-detail{display:flex;}}
+.history-flat .history-session-scroll :deep(.history-session-row){min-height:72px;padding:8px 10px;margin-inline:5px;border-radius:var(--rr-radius-m);}
+.history-flat .history-session-row :deep(.v-list-item__prepend){margin-inline-start:0;margin-inline-end:10px;}
+.history-flat .history-session-row :deep(.v-list-item__spacer){width:0;}
+.history-flat .history-session-row .history-row-title{align-items:center;line-height:21px;font-size:var(--rr-text-md);font-weight:var(--rr-weight-strong);color:var(--rr-heading);}
+.history-flat .history-row-title time{font-size:var(--rr-text-xs);color:var(--rr-muted);opacity:1;}
+.history-flat .history-session-row.v-list-item--active{background:var(--rr-accent-surface);}
+.history-flat .history-session-row.v-list-item--active::before{background:var(--rr-accent-strong);}
+.history-flat .history-session-row.v-list-item--active::after{display:none;}
+.history-flat .history-search :deep(.v-field){font-size:var(--rr-text-sm);border-radius:var(--rr-radius-m);}
+.flat-session-meta{display:flex;align-items:center;gap:5px;margin-top:5px;font-size:var(--rr-text-xs);color:var(--rr-muted);}
+.flat-session-context{flex:1;white-space:nowrap;min-width:0;text-overflow:ellipsis;overflow:hidden;}
+.flat-session-context .v-icon{font-size:14px;}
+.flat-session-status{flex:none;font-size:var(--rr-text-xs);background:var(--rr-subtle);border-radius:var(--rr-radius-l);padding:1px 6px;}
+.flat-session-status.running{background:var(--rr-accent-surface);color:var(--rr-accent-text);}
+.flat-session-status.waiting{background:var(--rr-warning-surface);color:var(--rr-warning-text);}
+.flat-session-status.done{background:var(--rr-success-surface);color:var(--rr-success-text);}
 </style>

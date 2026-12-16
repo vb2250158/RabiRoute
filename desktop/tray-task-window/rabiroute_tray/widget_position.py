@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import json
 import logging
+from weakref import ref
 from dataclasses import dataclass
 
-from PySide6.QtCore import QRectF, QPoint, QPointF, QRect, QSize, Qt, QSaveFile, QIODevice, QTimer, QVariantAnimation, QEasingCurve
+from PySide6.QtCore import QObject, Signal, QRectF, QPoint, QPointF, QRect, QSize, Qt, QSaveFile, QIODevice, QTimer, QVariantAnimation, QEasingCurve
 from PySide6.QtGui import QColor, QPainter, QPen, QRegion
 from PySide6.QtWidgets import QApplication, QWidget
 
@@ -80,6 +81,7 @@ class Placement:
     anchor: int
     dx: int
     dy: int
+    generation: int = 0
 
     @classmethod
     def read(cls, path):
@@ -87,7 +89,7 @@ class Placement:
             value = cls(**json.loads(path.read_text(encoding="utf-8")))
             if (isinstance(value.name, str) and isinstance(value.serial, str)
                     and all(type(i) is int and abs(i) < 1000000 for i in (value.anchor, value.dx, value.dy))
-                    and value.anchor in range(9)):
+                    and type(value.generation) is int and value.anchor in range(9)):
                 return value
         except (OSError, ValueError, TypeError):
             pass
@@ -190,7 +192,8 @@ class AnchorGuide(QWidget):
     def paintEvent(self, event):
         if self.anchor is None:
             return
-        accent = self.parentWidget().colors.accent
+        colors = self.parentWidget().colors
+        accent = colors.accent
         with QPainter(self) as p:
             p.setRenderHint(QPainter.Antialiasing)
             origin, end = self.origin, self.end
@@ -199,16 +202,16 @@ class AnchorGuide(QWidget):
             p.setPen(pen)
             p.drawLine(origin, end)
             p.setBrush(accent)
-            p.setPen(QPen(QColor(0, 0, 0, 140), 1.))
+            p.setPen(QPen(colors.shadow, 1.))
             p.drawEllipse(end, 4., 4.)
             for i, point in enumerate(self.points):
                 active = i == self.anchor
                 p.setOpacity(.49 if active else .21)
-                p.setBrush(QColor(18, 25, 32, 202))
-                p.setPen(QPen(accent if active else QColor(245, 250, 255, 186), 1.4))
+                p.setBrush(colors.surface)
+                p.setPen(QPen(accent if active else colors.secondary, 1.4))
                 radius = 11 + 3 * self.phase if active else 7
                 p.drawEllipse(point, radius, radius)
-                p.setBrush(accent if active else Qt.white)
+                p.setBrush(accent if active else colors.text)
                 p.setPen(Qt.NoPen)
                 dot = 5 if active else 2
                 p.drawEllipse(point, dot, dot)
@@ -217,25 +220,62 @@ class AnchorGuide(QWidget):
             if y + 50 > self.height():
                 return
             p.setOpacity(.94)
-            p.setBrush(QColor(18, 25, 32, 220))
-            p.setPen(QPen(QColor(245, 250, 255, 72), 1.))
+            p.setBrush(colors.surface)
+            p.setPen(QPen(colors.secondary, 1.))
             p.drawRoundedRect(QRectF(x, y, 50, 50), 15, 15)
             p.setPen(Qt.NoPen)
             for i in range(9):
                 point = QPointF(x + 13 + 12 * (i % 3), y + 13 + 12 * (i // 3))
                 active = i == self.anchor
                 p.setOpacity(.60 if active else .46)
-                p.setBrush(accent if active else QColor(245, 250, 255, 170))
+                p.setBrush(accent if active else colors.secondary)
                 r = 3.5 + self.phase if active else 1.8
                 p.drawEllipse(point, r, r)
 
 
+class _ScreenEvents(QObject):
+    """Watch each native display once, even with many independent widget instances."""
+    changed = Signal()
+
+    def __init__(self, app):
+        super().__init__(app)
+        self.screens = set()
+        app.screenAdded.connect(self.attach)
+        app.screenRemoved.connect(self.detach)
+        for screen in app.screens():
+            self.attach(screen)
+
+    def attach(self, screen):
+        if screen in self.screens:
+            return
+        self.screens.add(screen)
+        screen.availableGeometryChanged.connect(self.notify)
+        screen.geometryChanged.connect(self.notify)
+        screen.logicalDotsPerInchChanged.connect(self.notify)
+        self.changed.emit()
+
+    def detach(self, screen):
+        self.screens.discard(screen)
+        self.changed.emit()
+
+    def notify(self, *_):
+        self.changed.emit()
+
+    @classmethod
+    def subscribe(cls, view):
+        app = QApplication.instance()
+        if not hasattr(app, "_rabi_widget_screens"):
+            app._rabi_widget_screens = cls(app)
+        app._rabi_widget_screens.changed.connect(view.screen_changed)
+
+
 class PositionController:
     def __init__(self, view, directory, key):
-        self.view = view
+        self._view = ref(view)
         self.path = directory / (key + "-position.json")
         self.action_path = directory / (key + "-action")
         self.saved = Placement.read(self.path)
+        self.generation = self.saved.generation if self.saved else 0
         self.preview = None
         self.preview_area = None
         self.guide = None
@@ -244,11 +284,22 @@ class PositionController:
         self.refresh = QTimer(view)
         self.refresh.setSingleShot(True)
         self.refresh.timeout.connect(view.reposition)
-        app = QApplication.instance()
-        app.screenAdded.connect(view.watch_screen)
-        app.screenRemoved.connect(view.screen_changed)
-        for screen in app.screens():
-            view.watch_screen(screen)
+        _ScreenEvents.subscribe(view)
+
+    @property
+    def view(self):
+        return self._view()
+
+    def preset(self, index, generation):
+        if self.generation == generation or index not in range(9):
+            return
+        screen = self.saved.screen() if self.saved else QApplication.primaryScreen()
+        if not screen:
+            return
+        self.generation = generation
+        margin = MOTIONS[index].offset(-16)
+        self.saved = Placement(screen.name(), identity(screen), index, margin.x(), margin.y(), generation)
+        self.saved.save(self.path)
 
     @property
     def anchor(self):
@@ -288,7 +339,7 @@ class PositionController:
         else:
             index = nearest_anchor(rect, area)
         offset = offset_for(rect, area, index)
-        self.saved = Placement(screen.name(), identity(screen), index, offset.x(), offset.y())
+        self.saved = Placement(screen.name(), identity(screen), index, offset.x(), offset.y(), self.generation)
         self.view.move(rect.topLeft())
         self.cancel()
         self.saved.save(self.path)

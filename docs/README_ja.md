@@ -18,6 +18,11 @@
 
 各機能の検証範囲は[対応状況](current-capabilities_ja.md)を参照してください。
 
+## 作業を再開する
+
+- [ホームとサイドバー](user-guide/interface-and-status_ja.md)で会話、質問、PC を確認します。[Agent の会話](user-guide/agents-and-sessions_ja.md)を続けたり、[PC を操作](user-guide/computer-control_ja.md)したりできます。
+- [ホーム、テーマ、ウィジェットを設定](user-guide/interface-theme_ja.md)して、[テーマ](../themes/README_en.md)や[ウィジェット](../widgets/README_en.md)を共有できます（共有手順は英語）。
+
 ## ローカルでのインストール、構成、およびリカバリ
 
 - [PC オンボーディング プロンプト](rabilink-pc-pairing_en.md) - ターゲットエージェントがワンタイムコードを使用して接続をインストール、構成、検証できるように、完全なプロンプトをコピーします。サーバー展開後に利用可能となり、各クラウド環境で個別にアクセスと永続性が検証されます。

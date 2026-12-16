@@ -12,7 +12,20 @@ Open Theme Workshop under Interface theme in Settings. Choose a theme in the Git
 
 Choose Create theme to import an image, animated image or HTML. Drag to position the artwork or adjust automatic color matching. Save it and use Share to export JSON. Upload the file to a public GitHub repository you control and verify its link in the share panel. Recipients can paste the link or choose a local file in Import theme. See the [author and submission guide](../../themes/README_en.md).
 
-**Current guide.** The Settings page, WebGUI, tray menus, role panel, selected-text action bar, and screenshot windows use the same theme choice.
+## Personalize Home and the sidebar
+
+- On Home, choose **Edit card**. Keep the landscape, follow the theme, or use a picture, GIF, video or HTML. Images can be up to 16 MB and videos up to 64 MB. HTML can contain static markup and CSS animations up to 96 KB. Scripts and external assets are disabled. Leave the title empty to use the conversation name, or choose another destination for the card.
+- In **Customize Home → Home sections**, reorder the card, recent conversations, pending replies and devices. Keep at least one section. Choose **Customize menu** next to **All features** to rename groups and reorder or hide links. Hidden links remain in **All features**.
+- This browser stores the layout, media and sidebar preferences. Keep the original media before clearing site data or moving browsers. The host saves its theme and widgets separately.
+
+## Edit, create and share desktop widgets
+
+1. Open **Settings → Desktop widgets**. Search by name, type or author, filter by enabled, pinned or user-created widgets, or switch to the compact list.
+2. Edit Agent activity, pending questions or completion notifications. You can also add a clock, note, countdown or photo frame. The appearance panel lets you follow the theme, fix only the accent or choose independent colors. Pick a nine-point anchor under Position. Save and enable the widget, then check the Windows desktop running the tray. Notifications need a matching event.
+3. Browse examples or import a local JSON file or public GitHub file link. Imported personal widgets start as disabled copies. Saving an imported built-in design updates its appearance and keeps the local position and click behavior.
+4. In **Share**, review the text, date, author and photo for private information. Export the JSON, put the original file in a public GitHub repository, paste its file URL and copy the link with its checksum. The recipient can open that link in **Import**. Visibility, click actions, device and position stay on your PC. If verification fails, ask the author for a link that matches the file.
+
+The host theme covers the WebGUI, standard plugin controls, tray and desktop windows. Widgets can override individual colors. Remote video, photos, QR codes, screenshots and annotations keep their original colors.
 
 ## Customize the startup screen
 
@@ -35,7 +48,7 @@ Built-in choices are persisted by the page save action. A custom theme is persis
 
 ## Page layout and motion
 
-The role and computer switcher sits at the top of the sidebar. Navigation groups separate the current role, local services and system settings. Page titles, and refresh actions belong to the content area and scroll with it; there is no fixed application top bar. On narrow screens, use the navigation button beside the title to open the sidebar.
+The sidebar groups Daily, Services and System. Use Home to resume a conversation, reply or connect to an online PC. Press Ctrl+K to find features, projects, conversations or devices. On a narrow screen, open navigation beside the page title.
 
 Save appears on editable pages or while drafts remain. Unsaved changes, saving, an unconfirmed result and a confirmed save have distinct feedback. Failed saves retain drafts; an unknown result is never shown as success. Page entrances, navigation selection, pressed buttons and loading skeletons share motion tokens. The system reduced-motion preference removes movement, breathing and looping animation without changing functionality or adding a delay.
 

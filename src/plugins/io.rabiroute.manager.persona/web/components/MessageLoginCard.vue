@@ -142,7 +142,8 @@ watch(() => [gateway.value?.id, gateway.value?.qqbotAccountId] as const, ([route
   </section>
 </template>
 <style scoped>
+.login-instance { container: account-login / inline-size; }
 .instance-body { height: 100%; padding: 16px; overflow: auto; border-color: rgba(var(--v-border-color), var(--v-border-opacity)); overflow-wrap: anywhere; }
 .instance-body :deep(.v-tab) { min-width: 0; padding-inline: 5px; }
-@media (max-width: 430px) { .instance-body { padding: 12px; } }
+@container account-login (max-width: 430px) { .instance-body { padding: 12px; } }
 </style>

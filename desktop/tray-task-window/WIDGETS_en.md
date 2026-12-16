@@ -4,6 +4,14 @@
 
 Use Settings → Desktop widgets to toggle Agent activity, Agent questions and Task completion notifications independently. Disabling a widget releases its window, timers and subscriptions. Reopening restores its preferences.
 
+## Library and sharing
+
+Open **Settings → Desktop widgets** and choose cards or the compact list. Search by name, author or type. Each batch contains up to 18 items and requests photos on demand. Pinning controls library order.
+
+- Built-in widgets keep their instances and click settings across design changes. Select a new anchor or keep a position chosen by dragging.
+- Save a clock, note, countdown or photo as a new widget. Importing a personal widget creates a separate, disabled instance. Review text and photos before sharing. [Format and catalog](../../widgets/README_en.md)
+- Follow the desktop palette, lock the accent while following foreground and surface colors, or set an independent background and accent with a readable foreground. Sizes below are defaults. Verify both independent colors and built-in switches after changing themes.
+
 ## Remote control
 
 [Remote control](../../docs/user-guide/computer-control_en.md) opens a session widget on demand. Its own process shares the tray theme, card and anchor controls. The widget opens in a regular window with the device name and stars orbiting the Rabi logo. When Windows animations are off, it shows a still image. The first video frame stops the animation and releases the cached background.

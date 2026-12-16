@@ -104,6 +104,11 @@ test("redirects loopback WebGUI URLs to the LAN origin while preserving Route an
   );
 });
 
+test("the launcher opens Home even when the old LAN link still points at a role list", () => {
+  assert.equal(lanWebguiRedirectUrl("http://127.0.0.1:8790/", "http://192.168.0.57:8790/#/roles", "secret"),
+    "http://192.168.0.57:8790/#/home?webgui_token=secret");
+});
+
 test("does not redirect an already-LAN WebGUI URL", () => {
   assert.equal(
     lanWebguiRedirectUrl(

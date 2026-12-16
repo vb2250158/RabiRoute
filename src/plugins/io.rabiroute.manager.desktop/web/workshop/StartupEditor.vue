@@ -100,7 +100,7 @@ onBeforeUnmount(() => { disposed = true; if (working.value) emit("loading", fals
 .launch-canvas,.launch-embedded { display:grid; gap:16px; min-width:0 }
 .launch-options strong { font-size:14px; font-weight:630; color:var(--rr-heading) }
 .launch-options .tw-meta { font-size:13px; margin:0; line-height:1.55 }
-.launch-effects { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px }
+.launch-effects { container: startup / inline-size; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px }
 .launch-upload,.launch-effects button { display:flex; align-items:center; gap:10px; padding:12px; text-align:left; background:var(--rr-surface); border:1px solid var(--rr-border); border-radius:11px; color:var(--rr-text); min-width:0 }
 .launch-upload { border-style:dashed; padding:15px; gap:14px }
 .launch-upload span,.launch-effects span { flex:1; font-size:14px }
@@ -113,5 +113,5 @@ onBeforeUnmount(() => { disposed = true; if (working.value) emit("loading", fals
 .launch-options button:enabled:hover { border-color:var(--tw-accent) }
 .launch-options button:disabled { opacity:.52 }
 .launch-embedded { gap:12px }
-@media(max-width:500px){ .launch-effects button { padding:9px; gap:6px } }
+@container startup (max-width:500px){ .launch-effects button { padding:9px; gap:6px } }
 </style>

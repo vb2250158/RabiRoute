@@ -315,7 +315,7 @@ test("knowledge page requests bounded plan pages and progressively renders plans
   assert.match(page, /workspace_mismatch: \["会话工作目录不一致", "Session workspace does not match"\]/);
   assert.match(page, /openPlanAgent\(plan, agentRole\)/);
   assert.match(styles, /knowledge-plan-directory-marquee var\(--directory-marquee-duration\) linear/);
-  assert.match(styles, /knowledge-plan-agent-spin \.9s linear infinite/);
+  assert.match(styles, /knowledge-plan-agent-spin var\(--rr-duration-spin\) linear infinite/);
   assert.match(styles, /\.knowledge-plan-agent-working-icon\s*\{[\s\S]*?animation:\s*knowledge-plan-agent-spin/);
   assert.match(motion, /prefers-reduced-motion: reduce[\s\S]*?animation-duration:\s*\.01ms[\s\S]*?animation-iteration-count:\s*1/);
   assert.match(styles, /\.knowledge-plan-agent-row\s*\{[\s\S]*?min-width:\s*0;/);

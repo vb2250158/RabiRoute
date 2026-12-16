@@ -18,6 +18,9 @@ import { chatHistoryScroller, chatHistoryViewport, waitForChatHistoryFrame } fro
 import { renderMarkdownPreview } from '../../../../../ribiwebgui/src/markdownPreview';
 import { peerManagerPath } from '../../../../../ribiwebgui/src/peerManagerTarget';
 import { managerEventSource } from '../../../../../ribiwebgui/src/managerApi';
+import { agentAvatarPresentation } from '../../../../../ribiwebgui/src/agentAdapters/agentAvatarPresentation';
+import { historyTimeValue } from '../../../../../ribiwebgui/src/historyConversationPresentation';
+import { sessionState, sessionLabels, type SessionStatus } from '../../../../../ribiwebgui/src/historySessionState';
 import { deviceSystemIcon } from '../../../../../ribiwebgui/src/deviceSystem';
 import AgentAvatar from '../../../../../ribiwebgui/src/components/AgentAvatar.vue';
 import HistoryConversationLayout from './HistoryConversationLayout.vue';
@@ -74,11 +77,20 @@ const devices = computed<HistoryConversationDevice[]>(() => nodes.value.map(node
   online: node.kind === 'local' || node.online,
   status: node.status,
   path: node.kind === 'peer' ? node.deviceId : node.kind === 'instance' ? node.instanceId : undefined,
-  // This Manager opens by default; every other node loads when the user opens it.
-  defaultOpen: node.kind === 'local'
+
 })));
 
 const query = ref('');
+const statusFilter = ref<SessionStatus | 'all'>('all');
+const sourceFilter = ref('');
+const filtersOpen = ref(false);
+const nextSource = ref<string>();
+function resetFilters() {
+  sourceFilter.value = '';
+  statusFilter.value = 'all';
+  query.value = '';
+}
+const providerLabel = (type: string) => agentAvatarPresentation(type, pluginCatalogStore.agentAdapters.value).label || type;
 /** Project identity is cached per working directory; the same cwd repeats across sessions. */
 const projectCache = new Map<string, ReturnType<typeof agentSessionProject>>();
 function projectFor(cwd: string) {
@@ -95,6 +107,7 @@ const items = computed<HistoryConversationItem[]>(() => {
   const rows: HistoryConversationItem[] = [];
   for (const entry of entries.values()) {
     const device = deviceIndex.get(entry.node.id) ?? { key: entry.node.id, title: agentNodeLabel(entry.node), online: entry.node.online };
+    const provider = providerLabel(entry.agent.provider);
     for (const task of entry.tasks) {
       const project = projectFor(task.cwd || '');
       rows.push({
@@ -102,21 +115,42 @@ const items = computed<HistoryConversationItem[]>(() => {
         // An untitled session falls back to its id so every row stays selectable and searchable.
         title: task.title || task.id, preview: '', time: task.lastMessageTime || task.updatedAt || '',
         agentProvider: entry.agent.provider, device,
+        subtitle: [device.title, task.cwd ? project.title : '', provider].filter(Boolean).join(' · '),
+        state: sessionState(task, entry.live, device.online !== false),
         get running() { return agentSessionRunning(task); },
         group: { ...project, title: project.title || t('未指定项目') }
       });
     }
   }
-  return rows;
+  const times = new Map(rows.map(item => [item.key, historyTimeValue(item.time)]));
+  return rows.sort((a,b) => times.get(b.key)! - times.get(a.key)!);
 });
-/** A search needle is matched once per row, and only changed rows rebuild. */
 const searchNeedle = computed(() => query.value.trim().toLowerCase());
-const visibleItems = computed(() => {
+const deviceItems = computed(() => devices.value.map(({ key, title, online }) => ({
+  title: online ? title : title + ' · ' + t('离线'), value: key
+})));
+const matchingText = computed(() => {
   const needle = searchNeedle.value;
-  if (!needle) return items.value;
-  // A session may arrive without a title; the fallback keeps one untitled row from breaking search.
-  return items.value.filter(item => (item.title || '').toLowerCase().includes(needle) || (item.group?.title || '').toLowerCase().includes(needle));
+  const words = needle.split(/\s+/);
+  if (!needle && !sourceFilter.value) return items.value;
+  return items.value.filter(item => {
+    if (sourceFilter.value && item.device?.key !== sourceFilter.value) return false;
+    if (!needle) return true;
+    const line = [(item.title || '').toLowerCase(), item.subtitle, item.agentProvider, item.group?.path].join(' ').toLowerCase();
+    return words.every(word => line.includes(word));
+  });
 });
+const visibleItems = computed(() => statusFilter.value === 'all' ? matchingText.value
+  : matchingText.value.filter(item => item.state === statusFilter.value));
+const filters = computed(() => (['all','running','waiting','idle','done','offline','stale'] as const).filter(
+  key => ['all','running','waiting'].includes(key) || key === statusFilter.value || matchingText.value.some(row => row.state === key)));
+const moreSources = computed(() => [...entries.values()].filter(entry => entry.live && entry.nextOffset !== null
+  && (!sourceFilter.value || sourceFilter.value === entry.node.id)));
+const moreOptions = computed(() => moreSources.value.map(entry => ({
+  title: entry.node.name + ' · ' + providerLabel(entry.agent.provider), value: entry.key
+})));
+const moreEntry = computed(() => moreSources.value.find(entry => entry.key === nextSource.value)
+  || moreSources.value.find(entry => entry.key === selection.value?.entry) || moreSources.value[0]);
 const deviceStatus = computed(() => {
   const withSessions = new Set(items.value.map(item => item.device?.key));
   const status = new Map<string, string>();
@@ -196,7 +230,6 @@ function restoreOverview(roleId: string) {
   selection.value = readAgentSessionSelection(personaSource, roleId, saved?.selection);
   if (selection.value) {
     if (saved?.selection) writeAgentSessionSelection(personaSource, roleId, selection.value);
-    opened.add(selection.value.entry.split(SEPARATOR, 1)[0]);
   }
   if (!saved) return;
   nodes.value = [...saved.nodes];
@@ -204,7 +237,6 @@ function restoreOverview(roleId: string) {
 }
 
 let directory: SessionDirectory | undefined;
-const opened = new Set<string>();
 let wake: ReturnType<typeof setTimeout> | undefined;
 let dirty = false;
 let subscription: EventSource | undefined;
@@ -281,7 +313,7 @@ function applyDirectory(snapshot: SessionDirectory) {
   for (const old of nodes.value) {
     if (old.id === 'local' || snapshot.groups.has(old.id)) continue;
     if (!(old.deviceId ? snapshot.peerReady : snapshot.ready)) fresh.push(old);
-    else { opened.delete(old.id); deviceResults.delete(old.id); }
+    else deviceResults.delete(old.id);
   }
   nodes.value = fresh;
   const visible = new Set(fresh.map(node => node.id));
@@ -289,7 +321,9 @@ function applyDirectory(snapshot: SessionDirectory) {
     if (!visible.has(entry.node.id)) entries.delete(key);
     else if (!snapshot.groups.has(entry.node.id)) entry.live = false;
   }
-  for (const id of opened) projectDevice(id);
+  // One overview already contains all devices. Project it locally, without per-device requests.
+  for (const id of snapshot.groups.keys()) projectDevice(id);
+  if (sourceFilter.value && !visible.has(sourceFilter.value)) sourceFilter.value = '';
   storeOverview();
 }
 // A completion links to an owner and a thread, not the last session cached by the browser.
@@ -304,8 +338,7 @@ async function followCompletion(snapshot: SessionDirectory, signal: AbortSignal)
   if (!link) return;
   const owner = [...snapshot.groups.values()].find(group => group.sources.some(source => source.sourceId === link.source));
   if (owner) {
-    opened.add(owner.node.id);
-    projectDevice(owner.node.id);
+    resetFilters();
     const entry = [...entries.values()].find(item => item.sourceId === link.source && item.node.id === owner.node.id);
     if (entry?.live) {
       if (entry.nextOffset !== null && !entry.tasks.some(task => task.id === link.thread)) {
@@ -360,10 +393,6 @@ async function syncDirectory() {
       if (dirty) { dirty = false; directoryChanged(); }
     }
   }
-}
-function expandDevice(id: string) {
-  opened.add(id);
-  projectDevice(id);
 }
 watch(localSessionManifests, () => {
   if (props.active && directory) projectDevice('local');
@@ -481,7 +510,7 @@ watch(() => [props.roleId, props.active], () => {
   if (!props.active) return;
   if (loadedRole !== props.roleId) {
     directory = undefined;
-    opened.clear(); opened.add('local');
+    resetFilters(); nextSource.value = undefined;
     entries.clear(); deviceResults.clear(); nodeError.value = '';
     selection.value = undefined; events.value = []; members.value = [];
     loadedRole = props.roleId;
@@ -513,20 +542,38 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="agent-session-history">
-    <HistoryConversationLayout :items="visibleItems" :devices="devices" :device-status="deviceStatus"
-      :compact="true" :project-preview-limit="5" reveal-selected :selected="selection ? selection.entry + '\u0000' + selection.taskId : ''"
+    <HistoryConversationLayout :items="visibleItems" flat-sessions
+      reveal-selected :selected="selection ? selection.entry + '\u0000' + selection.taskId : ''"
       v-model:search="query" :loading="loadingTasks" :detail-open="Boolean(selected)" :has-details="membersAvailable&&Boolean(selected)"
-      details-title="子 Agent" v-model:info-open="membersOpen" @details-visible="membersVisible=$event" @select="chooseRoot" @back="back" @expand-device="expandDevice">
+      details-title="子 Agent" v-model:info-open="membersOpen" @details-visible="membersVisible=$event" @select="chooseRoot" @back="back" @search="visibleItems.length === 1 && chooseRoot(visibleItems[0].key)">
       <template #list-actions>
+        <v-btn variant="text" size="small" icon="mdi-filter-variant" :aria-label="t('筛选设备')" :aria-expanded="filtersOpen"
+          :color="sourceFilter || filtersOpen ? 'primary' : undefined" @click="filtersOpen = !filtersOpen" />
         <v-btn icon="mdi-refresh" variant="text" size="small" :loading="nodeLoading" :aria-label="t('刷新节点')" :title="t('刷新节点')" @click="syncDirectory()" />
       </template>
       <template #list-notice>
+        <div class="flat-filters">
+          <button type="button" v-for="key in filters" :key="key" :aria-pressed="statusFilter === key" @click="statusFilter = key">
+            {{ t(key === 'all' ? '全部' : sessionLabels[key]) }}
+          </button>
+        </div>
+        <div class="flat-source" v-if="filtersOpen || sourceFilter">
+          <v-autocomplete :model-value="sourceFilter || null" :items="deviceItems" :label="t('全部设备')" clearable
+            density="compact" hide-details @update:model-value="sourceFilter = $event || ''" />
+          <span v-if="sourceFilter && deviceStatus.get(sourceFilter) && (!items.length || deviceResults.get(sourceFilter) !== 'ready')">{{ t(deviceStatus.get(sourceFilter) || '') }}</span>
+        </div>
+        <v-btn v-if="!visibleItems.length && (sourceFilter || statusFilter !== 'all')" variant="text" size="small" @click="resetFilters">{{ t('清除筛选') }}</v-btn>
         <div v-if="nodeError" class="session-notices">
           <v-alert type="warning" variant="tonal" density="compact" class="mx-2 mb-1">{{ nodeError }}</v-alert>
         </div>
       </template>
       <template #list-footer>
-        <v-btn v-if="selectedEntry?.nextOffset !== null && selectedEntry" block variant="text" size="small" :loading="selectedEntry?.loading" @click="loadMore(selectedEntry!)">{{ t('加载更多会话') }}</v-btn>
+        <div v-if="moreEntry" class="flat-source">
+          <v-autocomplete v-if="moreOptions.length > 1" :label="t('加载来源')" :items="moreOptions" :model-value="moreEntry.key"
+            density="compact" hide-details @update:model-value="nextSource = $event" />
+          <v-btn block variant="text" size="small" :loading="moreEntry.loading" @click="loadMore(moreEntry)">{{ t('加载更多会话') }}</v-btn>
+          <span v-if="moreEntry.error" role="alert">{{ moreEntry.error }}</span>
+        </div>
       </template>
       <Transition name="session-swap" mode="out-in">
         <div v-if="currentSession" :key="sessionKey" class="session-body">
@@ -635,12 +682,16 @@ onBeforeUnmount(() => {
 .markdown-preview :deep(li + li),.markdown-preview :deep(li > * + *){margin-block-start:.25rem;}
 .markdown-preview :deep(:not(pre) > code){padding:.08em .3em;border-radius:4px;background:rgba(var(--v-theme-on-surface),.09);font-size:.9em;}
 .markdown-preview :deep(pre){padding:.7em .85em;border-radius:6px;background:rgba(var(--v-theme-on-surface),.07);font-size:.9em;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;}
-.session-instruction{display:grid;justify-items:center;gap:8px;margin-bottom:20px;animation:session-rise var(--rr-duration-base) var(--rr-ease-out) both;animation-delay:calc(var(--message-index,0) * var(--rr-stagger));}
-.session-instruction-toggle{display:flex;align-items:center;gap:4px;max-width:100%;min-height:32px;padding:0 10px;color:rgba(var(--v-theme-on-surface),.64);font-size:12px;border:1px solid var(--rr-border-faint);border-radius:16px;transition:background-color var(--rr-duration-fast) var(--rr-ease-out),border-color var(--rr-duration-fast) var(--rr-ease-out);}
+.session-instruction{display:grid;grid-template-columns:minmax(0,1fr);justify-items:center;gap:8px;margin-bottom:20px;animation:session-rise var(--rr-duration-base) var(--rr-ease-out) both;animation-delay:calc(var(--message-index,0) * var(--rr-stagger));}
+.session-instruction-toggle{display:flex;min-width:0;align-items:center;gap:4px;max-width:100%;min-height:32px;padding:0 10px;color:rgba(var(--v-theme-on-surface),.64);font-size:12px;border:1px solid var(--rr-border-faint);border-radius:16px;transition:background-color var(--rr-duration-fast) var(--rr-ease-out),border-color var(--rr-duration-fast) var(--rr-ease-out);}
 .session-instruction-toggle:hover,.session-instruction-toggle:focus-visible{background:rgba(var(--v-theme-on-surface),.08);border-color:var(--rr-border);}
 .session-instruction-toggle .v-icon{flex:none;transition:transform var(--rr-duration-base) var(--rr-ease-out);}
 .session-instruction-toggle.is-open .v-icon{transform:rotate(180deg);}
 .session-instruction-toggle>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .session-instruction-body{width:100%;min-width:0;padding:12px 16px;background:rgba(var(--v-theme-on-surface),.045);border-radius:8px;overflow-wrap:anywhere;overflow-x:auto;}
 @media(max-width:760px){.session-messages{padding:0 4px;}}
+.flat-filters{display:flex;gap:15px;align-items:center;overflow-x:auto;scrollbar-width:thin;padding:0 12px;border-bottom:1px solid var(--rr-border);flex:none;}
+.flat-filters button{white-space:nowrap;padding:7px 0 9px;color:var(--rr-muted);border-bottom:2px solid transparent;font-size:var(--rr-text-sm);}
+.flat-filters button[aria-pressed=true]{color:var(--rr-accent-text);font-weight:var(--rr-weight-strong);border-color:var(--rr-accent-strong);}
+.flat-source{display:grid;gap:6px;padding:10px 8px;color:var(--rr-muted);font-size:var(--rr-text-xs);}
 </style>

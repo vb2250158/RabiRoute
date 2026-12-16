@@ -1,0 +1,113 @@
+/* Shared by the shell and plugin views, including overlays mounted outside #app. */
+:root {
+  --rr-app-fill: var(--rr-canvas);
+  --rr-nav-fill: var(--rr-page-canvas);
+  --rr-panel-fill: var(--rr-surface);
+  --rr-code-fill: color-mix(in srgb, var(--rr-heading) 6%, var(--rr-surface));
+  --rr-code-ink: var(--rr-text);
+  --rr-control-radius: clamp(2px, calc(var(--rr-radius-l) * .7), 14px);
+  --rr-press: color-mix(in srgb, var(--rr-accent) 16%, transparent);
+  --rr-table-head: color-mix(in srgb, var(--rr-heading) 4%, var(--rr-surface));
+  --rr-table-hover: color-mix(in srgb, var(--rr-accent) 7%, var(--rr-surface));
+  --rr-text-muted: var(--rr-muted);
+  --rr-surface-raised: var(--rr-surface);
+  --rr-radius: var(--rr-radius-l);
+  --rr-duration-spin: 900ms;
+  --rr-qr-paper: white;
+}
+html[data-workshop-wallpaper] {
+  --rr-app-fill: color-mix(in srgb, var(--rr-canvas) 58%, transparent);
+  --rr-nav-fill: color-mix(in srgb, var(--rr-page-canvas) 86%, transparent);
+  --rr-panel-fill: var(--rr-surface-glass);
+}
+html[data-workshop-wallpaper] .app-sidebar.v-navigation-drawer {
+  backdrop-filter: blur(var(--rr-blur-overlay));
+}
+html[data-workshop-wallpaper] :is(.page-bar, .home-heading, .role-services-tabs, .diagnostics-history-tabs) {
+  background: linear-gradient(var(--rr-surface-chrome), var(--rr-surface-glass));
+  border-radius: var(--rr-radius-l);
+}
+html[data-workshop-wallpaper] .home-heading { padding: 12px 16px; }
+html[data-workshop-wallpaper] .history-conversations {
+  background: var(--rr-panel-fill);
+  border-radius: var(--rr-radius-l);
+}
+html[data-rabiroute-theme] :is(input, textarea, select, progress) {
+  accent-color: var(--rr-accent-strong);
+  caret-color: var(--rr-accent-text);
+}
+html[data-rabiroute-theme] :is(button, a[href], input, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--rr-accent-text);
+  outline-offset: 2px;
+}
+html[data-rabiroute-theme] .v-field:focus-within :is(input, textarea) { outline: none; }
+html[data-rabiroute-theme] .v-field.v-field--variant-outlined {
+  border-radius: var(--rr-control-radius);
+}
+.v-application .v-field--variant-outlined:not(.v-field--disabled,.v-field--error,.v-field--focused) {
+  background-color: var(--rr-input);
+}
+.v-application .v-field--variant-outlined:not(.v-field--error,.v-field--focused) .v-field__outline {
+  color: var(--rr-border-strong);
+  --v-field-border-opacity: .94;
+}
+.v-application .v-field--variant-outlined:not(.v-field--error).v-field--focused .v-field__outline {
+  color: var(--rr-accent-text);
+}
+.v-application .v-tabs:not([class*="bg-"]) {
+  color: var(--rr-muted);
+}
+html[data-rabiroute-theme] .v-tabs .v-tab {
+  font-weight: var(--rr-weight-medium);
+  letter-spacing: normal;
+  text-transform: none;
+}
+html[data-rabiroute-theme] .v-tabs .v-tab--selected:not([class*="bg-"]) {
+  color: var(--rr-accent-text);
+  font-weight: var(--rr-weight-strong);
+}
+html[data-rabiroute-theme] .v-tabs .v-tab__slider { background-color: var(--rr-accent-text); }
+.v-application .v-divider, .v-overlay .v-divider {
+  border-color: var(--rr-border);
+  opacity: 1;
+}
+.v-application .v-btn:not(.v-btn--icon), .v-overlay__content .v-btn:not(.v-btn--icon) {
+  letter-spacing: normal;
+}
+html[data-rabiroute-theme] .v-menu > .v-overlay__content > .v-list {
+  background-color: var(--rr-surface);
+  box-shadow: var(--rr-shadow-menu);
+  border: 1px solid var(--rr-border-soft);
+  border-radius: var(--rr-radius-l);
+  padding-block: 5px;
+}
+.v-overlay__content > .v-list .v-list-item--active:not([class*="bg-"]) {
+  color: var(--rr-accent-text);
+}
+html[data-rabiroute-theme] .v-dialog > .v-overlay__content > .v-card {
+  border: 1px solid var(--rr-border-soft);
+  box-shadow: var(--rr-shadow-overlay);
+}
+.v-application :is(.v-table, .v-list, .v-card):not([class*="bg-"]) {
+  color: var(--rr-text);
+}
+.v-table > .v-table__wrapper > table > thead > tr > th {
+  background-color: var(--rr-table-head);
+  color: var(--rr-muted);
+  font-weight: var(--rr-weight-strong);
+}
+.v-table > .v-table__wrapper > table > tbody > tr:not([class*="bg-"]):hover > td {
+  background-color: var(--rr-table-hover);
+}
+html[data-rabiroute-theme] .v-alert:not(.v-alert--prominent) {
+  border-radius: var(--rr-control-radius);
+}
+::selection { color: var(--rr-heading); background-color: var(--rr-accent-border); }
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --rr-duration-spin: 0ms;
+    --rr-duration-draw: 0ms;
+    --rr-duration-pulse: 0ms;
+    --rr-duration-shimmer: 0ms;
+  }
+}

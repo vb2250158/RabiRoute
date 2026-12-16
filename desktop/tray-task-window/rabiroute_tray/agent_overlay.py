@@ -457,7 +457,7 @@ class AgentOverlay(DesktopSurface):
             tip = "清除所有已完成的显示记录" if self.done else "暂无已完成的会话"
         elif row:
             tip = status_tip(row, self.activity)
-            if self.hover.x() < self.width() - 62:
+            if self.hover.x() < self.width() - 62 and not self.content.get("private"):
                 tip = f"{row.device} · {row.label}\n{row.title}\n" + tip
         elif self.strip.contains(self.hover) and self.width()-208 <= self.hover.x() < self.width()-96:
             tip = f"运行中 {self.running} · 已完成 {self.done}"
@@ -583,7 +583,7 @@ class AgentOverlay(DesktopSurface):
             p.translate(frame.right() - width, 0.)
             p.setPen(stroke(tint(fg, .18), 1))
             p.drawLine(width-96, cy-7, width-96, cy+7)
-            title = "Agent 动态" if width >= 334 else "动态"
+            title = self.pack.get("name", "Agent 动态") if width >= 334 else "动态"
             room = round(frame.width()) - 254
             if room >= (78 if width >= 334 else 36):
                 text(p, QRect(width - room - 210, 9, room, 36), title, fg, 15, True)
@@ -723,7 +723,8 @@ class AgentOverlay(DesktopSurface):
         if explain:
             text(p, QRect(self.width()-111, y+12, 59, 26), STATUS[row.state][0], link, 12, True, True)
         available = self.width() - (179 if explain else 119)
-        text(p, QRect(64, y+4, available, 23), row.title, muted if row.state == "done" and not fresh else fg, 14, True)
+        title = "Agent 会话" if self.content.get("private") else row.title
+        text(p, QRect(64, y+4, available, 23), title, muted if row.state == "done" and not fresh else fg, 14, True)
         p.setBrush(Qt.NoBrush)
         p.setPen(stroke(muted, 1))
         p.drawRoundedRect(QRectF(64, y+31, 11, 7), 1.5, 1.5)

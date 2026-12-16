@@ -292,7 +292,10 @@ class DrawingSurface(QWidget):
             while any(rect.intersects(other) for other in labels):
                 rect.translate(0, -height if y > self.height() / 2 else height)
             labels.append(rect)
-            painter.fillRect(rect, QColor(16, 23, 31, 215))
+            background = self.palette().toolTipBase().color()
+            background.setAlpha(238)
+            painter.fillRect(rect, background)
+            painter.setPen(self.palette().toolTipText().color())
             painter.drawText(rect.topLeft() + QPointF(4, 2 + self.fontMetrics().ascent()), label)
 
 
@@ -730,7 +733,7 @@ class Presentation:
         timed = phase in ("returned", "stopped") or (observing and phase != "capturing")
         notice_key = (state.get("requestId"), phase) if timed else None
         settings = state.get("presentationSettings") or {}
-        appearance_key = (self.resolved_theme, settings.get("textSize", "standard"))
+        appearance_key = (self.resolved_theme, self.app.palette().cacheKey(), settings.get("textSize", "standard"))
         if appearance_key != self._appearance_key:
             self.bar.apply_appearance(settings.get("textSize") == "large")
             self._appearance_key = appearance_key

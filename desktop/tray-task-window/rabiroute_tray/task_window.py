@@ -1780,19 +1780,19 @@ QLabel#statusChip {
     background: #eaf8ef;
     border: 1px solid #b9e3c8;
     border-radius: 11px;
-    color: #15803d;
+    color: #166534;
     font-weight: 800;
     padding: 4px 10px;
 }
 QLabel#statusChip[statusTone="warning"] {
     background: #fff7e6;
     border-color: #f4d293;
-    color: #a96008;
+    color: #92400e;
 }
 QLabel#statusChip[statusTone="offline"] {
     background: #fff0f0;
     border-color: #f0bcbc;
-    color: #c62828;
+    color: #b42318;
 }
 QLabel#statusDetail {
     color: #52677a;
@@ -1821,7 +1821,7 @@ QPushButton#iconButton {
 QPushButton#iconButton:hover {
     background: #eaf8f9;
     border-color: #c8e9ea;
-    color: #0f8b8d;
+    color: #0b6f72;
 }
 QPushButton#iconButton:focus {
     border: 2px solid #19bfc1;
@@ -1830,7 +1830,7 @@ QPushButton#iconButton::menu-indicator {
     width: 0;
 }
 QFrame#routeNav {
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #ffffff, stop:1 #f6fcfd);
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #ffffff, stop:1 #f5f8fa);
     border-right: 1px solid #dbe5ea;
     min-width: 232px;
     max-width: 232px;
@@ -1846,7 +1846,7 @@ QLabel#routeSearch {
     background: #ffffff;
     border: 1px solid #d6e2e8;
     border-radius: 8px;
-    color: #7890a0;
+    color: #607383;
     min-height: 32px;
     margin: 0 12px;
     padding: 4px 12px;
@@ -1867,11 +1867,11 @@ QPushButton#routeButton[routeState="running"] {
     border-left: 4px solid #19bfc1;
 }
 QPushButton#routeButton[routeState="stopped"] {
-    background: #fffaf0;
-    border-left: 4px solid #f59e0b;
+    background: #fff7e6;
+    border-left: 4px solid #f4d293;
 }
 QPushButton#routeButton[routeState="disabled"] {
-    background: #f5f7f9;
+    background: #f5f8fa;
     border-left: 4px solid #94a3b8;
     color: #7b8996;
 }
@@ -1880,7 +1880,7 @@ QPushButton#routeButton:hover {
     border-color: #a9dddf;
 }
 QPushButton#routeButton:checked {
-    background: #e8f7f8;
+    background: #eaf8f9;
     border-top-color: #9edbdd;
     border-right-color: #9edbdd;
     border-bottom-color: #9edbdd;
@@ -1965,7 +1965,7 @@ QFrame#sectionHeader {
     border-radius: 0;
 }
 QFrame#sectionHeader[tone="plan"] {
-    border-left-color: #f59e0b;
+    border-left-color: #f4d293;
 }
 QFrame#sectionHeader[tone="memory"] {
     border-left-color: #19bfc1;
@@ -1992,19 +1992,19 @@ QFrame#itemCard, QFrame#infoCard {
 }
 QFrame#itemCard[tone="plan"] {
     background: #ffffff;
-    border-left: 4px solid #8795a1;
+    border-left: 4px solid #607383;
 }
 QFrame#itemCard[tone="memory"] {
-    background: #f8fefe;
+    background: #f5f8fa;
     border-left: 4px solid #19bfc1;
 }
 QFrame#infoCard[tone="neutral"] {
-    background: #f8fbfe;
+    background: #f5f8fa;
     border-left: 4px solid #087f91;
 }
 QFrame#infoCard[tone="empty"] {
     background: #ffffff;
-    border-left: 4px solid #aab5bf;
+    border-left: 4px solid #a4afb8;
 }
 QFrame#cardHeader {
     background: transparent;
@@ -2018,13 +2018,13 @@ QFrame#cardHeader:focus {
     border: 2px solid #19bfc1;
 }
 QLabel#cardIndicator {
-    color: #0f8b8d;
+    color: #0b6f72;
     font-size: 13px;
     font-weight: 900;
 }
 QLabel#cardBadge {
     background: #eef6f8;
-    border: 1px solid #d4e4e8;
+    border: 1px solid #dbe5ea;
     border-radius: 7px;
     color: #52677a;
     font-size: 11px;
@@ -2037,8 +2037,8 @@ QLabel#cardTitle {
     font-weight: 850;
 }
 QLabel#planStatus {
-    background: #eef1f4;
-    color: #687786;
+    background: #dbe5ea;
+    color: #607383;
     border-radius: 8px;
     font-size: 11px;
     font-weight: 850;
@@ -2069,7 +2069,7 @@ QLabel#planCurrentStepSummaryValue {
 QLabel#planCurrentStepSummaryValue[blocked="true"] {
     background: #fff8f1;
     border-color: #f1b87a;
-    color: #9a4d08;
+    color: #92400e;
 }
 QFrame#keywordSummaryLine, QFrame#keywordExpandedPanel {
     background: transparent;
@@ -2100,7 +2100,7 @@ QLabel#keywordExpandedValues {
     padding: 3px 7px;
 }
 QLabel#keywordExpandedValues[empty="true"] {
-    color: #8c99a4;
+    color: #607383;
 }
 QFrame#cardDetails {
     background: transparent;
@@ -2112,7 +2112,7 @@ QFrame#planMetadataDetails, QFrame#planProgressPanel, QFrame#planStepsContainer,
     border: 0;
 }
 QFrame#planSummaryBlock {
-    background: #f8fbfd;
+    background: #f5f8fa;
     border: 1px solid #dbe5ea;
     border-radius: 8px;
 }
@@ -2121,23 +2121,23 @@ QFrame#planSummaryBlock[summaryTone="current"] {
     border-color: #c8e9ea;
 }
 QFrame#planSummaryBlock[summaryTone="next"] {
-    background: #f6f9fd;
-    border-color: #d7e3ef;
+    background: #f5f8fa;
+    border-color: #dbe5ea;
 }
 QFrame#planSummaryBlock[summaryTone="blocked"] {
     background: #fff8f1;
     border-color: #f1b87a;
 }
 QLabel#planSummaryLabel {
-    color: #0f8b8d;
+    color: #0b6f72;
     font-size: 12px;
     font-weight: 900;
 }
 QLabel#planSummaryLabel[summaryTone="next"] {
-    color: #1d63a9;
+    color: #0e7490;
 }
 QLabel#planSummaryLabel[summaryTone="blocked"] {
-    color: #b54708;
+    color: #92400e;
 }
 QLabel#planSummaryValue {
     color: #102a43;
@@ -2151,7 +2151,7 @@ QLabel#planProgressTitle {
     font-weight: 900;
 }
 QLabel#planProgressPercent {
-    color: #15803d;
+    color: #166534;
     font-size: 13px;
     font-weight: 900;
 }
@@ -2167,15 +2167,15 @@ QLabel#planCurrentStepCallout {
 QLabel#planCurrentStepCallout[hasCurrentStep="true"] {
     background: #eef9ff;
     border-color: #a9d5f7;
-    color: #145da0;
+    color: #0e7490;
 }
 QLabel#planCurrentStepCallout[blocked="true"] {
     background: #fff8f1;
     border-color: #f1b87a;
-    color: #9a4d08;
+    color: #92400e;
 }
 QProgressBar#planProgressBar {
-    background: #e5edf1;
+    background: #dbe5ea;
     border: 0;
     border-radius: 4px;
 }
@@ -2204,13 +2204,13 @@ QLabel#planStepMarker {
     font-weight: 900;
 }
 QLabel#planStepMarker[stepTone="done"] {
-    color: #16a34a;
+    color: #166534;
 }
 QLabel#planStepMarker[stepTone="current"] {
-    color: #1d7be8;
+    color: #0e7490;
 }
 QLabel#planStepMarker[stepTone="blocked"] {
-    color: #d46b08;
+    color: #92400e;
 }
 QLabel#planStepTitle {
     color: #334e62;
@@ -2222,7 +2222,7 @@ QLabel#planStepDetail {
     font-size: 11px;
 }
 QLabel#planStepWaiting {
-    color: #9a5b13;
+    color: #92400e;
     font-size: 11px;
     font-weight: 750;
 }
@@ -2232,13 +2232,13 @@ QLabel#planStepState {
     font-weight: 750;
 }
 QLabel#planStepState[stepTone="done"] {
-    color: #4f7d60;
+    color: #166534;
 }
 QLabel#planStepState[stepTone="current"] {
-    color: #1d63a9;
+    color: #0e7490;
 }
 QLabel#planStepState[stepTone="blocked"] {
-    color: #b54708;
+    color: #92400e;
 }
 QFrame#planApprovalPanel {
     background: #f1fbfb;
@@ -2253,14 +2253,14 @@ QLabel#planApprovalTitle {
 QLabel#planApprovalSource {
     background: #e0f4f5;
     border-radius: 7px;
-    color: #0f7c7e;
+    color: #0b6f72;
     font-size: 10px;
     font-weight: 850;
     padding: 3px 7px;
 }
 QLabel#planApprovalSource[approvalState="incomplete"] {
     background: #fff0d5;
-    color: #9a5b13;
+    color: #92400e;
 }
 QLabel#planApprovalHelper, QLabel#planApprovalActionNote {
     color: #667586;
@@ -2270,7 +2270,7 @@ QLabel#planApprovalMissing {
     background: #fff7e6;
     border: 1px solid #f2d399;
     border-radius: 7px;
-    color: #9a5b13;
+    color: #92400e;
     font-size: 11px;
     font-weight: 750;
     padding: 7px 9px;
@@ -2281,7 +2281,7 @@ QFrame#planApprovalContract {
     border-radius: 7px;
 }
 QLabel#planApprovalContractHeading {
-    color: #0f7c7e;
+    color: #0b6f72;
     font-size: 10px;
     font-weight: 900;
 }
@@ -2295,10 +2295,10 @@ QLabel#planApprovalContractReason {
     font-size: 11px;
 }
 QLabel#planApprovalContractItem, QLabel#planApprovalContractCode {
-    background: #f5fbfb;
+    background: #f5f8fa;
     border: 0;
     border-left: 3px solid #7ccfd0;
-    color: #29445a;
+    color: #112033;
     font-size: 11px;
     padding: 7px 9px;
 }
@@ -2312,7 +2312,7 @@ QFrame#planApprovalLatest {
     border-radius: 0;
 }
 QLabel#planApprovalLatestLabel {
-    color: #0f8b8d;
+    color: #0b6f72;
     font-size: 10px;
     font-weight: 850;
 }
@@ -2328,7 +2328,7 @@ QLabel#planApprovalInputLabel {
 }
 QTextEdit#planApprovalInput {
     background: #ffffff;
-    border: 1px solid #b9cdd6;
+    border: 1px solid #cad8e0;
     border-radius: 8px;
     color: #112033;
     padding: 8px;
@@ -2339,25 +2339,25 @@ QTextEdit#planApprovalInput:focus {
     border: 2px solid #19bfc1;
 }
 QPushButton#planApprovalSubmit {
-    background: #0f8b8d;
-    border: 1px solid #0f8b8d;
+    background: palette(highlight);
+    border: 1px solid #0b6f72;
     border-radius: 8px;
-    color: #ffffff;
+    color: palette(highlighted-text);
     min-height: 44px;
     padding: 7px 14px;
     font-size: 12px;
     font-weight: 850;
 }
 QPushButton#planApprovalSubmit:hover {
-    background: #0b7476;
+    background: palette(highlight);
     border-color: #0b7476;
 }
 QPushButton#planApprovalSubmit:focus {
     border: 2px solid #0c2a4a;
 }
 QPushButton#planApprovalSubmit:disabled {
-    background: #9fb9ba;
-    border-color: #9fb9ba;
+    background: #cad8e0;
+    border-color: #cad8e0;
 }
 QLabel#planApprovalNotice {
     border-radius: 7px;
@@ -2366,20 +2366,20 @@ QLabel#planApprovalNotice {
     padding: 7px 9px;
 }
 QLabel#planApprovalNotice[noticeTone="pending"] {
-    background: #eef6ff;
-    color: #1d63a9;
+    background: #eef9ff;
+    color: #0e7490;
 }
 QLabel#planApprovalNotice[noticeTone="success"] {
     background: #eaf8ef;
-    color: #15803d;
+    color: #166534;
 }
 QLabel#planApprovalNotice[noticeTone="warning"] {
     background: #fff7e6;
-    color: #9a5b13;
+    color: #92400e;
 }
 QLabel#planApprovalNotice[noticeTone="error"] {
-    background: #fff1e8;
-    color: #b54708;
+    background: #fff7e6;
+    color: #92400e;
 }
 QLabel#planMetadataSummary {
     background: #f7fafc;
@@ -2402,7 +2402,7 @@ QPushButton#planMetadataToggle {
 }
 QPushButton#planMetadataToggle:hover {
     background: #eaf8f9;
-    color: #0f8b8d;
+    color: #0b6f72;
 }
 QFrame#planMetadataItem {
     background: #fbfdff;
@@ -2429,7 +2429,7 @@ QFrame#statusTable {
     border-radius: 8px;
 }
 QLabel#statusTableHeader {
-    background: #eaf4f6;
+    background: #eaf8f9;
     border-right: 1px solid #d3e2e6;
     border-bottom: 1px solid #d3e2e6;
     color: #0c2a4a;
@@ -2437,7 +2437,7 @@ QLabel#statusTableHeader {
     padding: 6px 9px;
 }
 QLabel#statusTableKey {
-    background: #f6fafb;
+    background: #f5f8fa;
     border-right: 1px solid #e1e8ec;
     border-bottom: 1px solid #e1e8ec;
     color: #52677a;
@@ -2462,10 +2462,10 @@ QLabel#footer {
     padding: 0;
 }
 QPushButton#primaryButton {
-    background: #e4f5f6;
-    border: 1px solid #b9e2e4;
+    background: #eaf8f9;
+    border: 1px solid #bde4e6;
     border-radius: 8px;
-    color: #0f8b8d;
+    color: #0b6f72;
     min-width: 40px;
     max-width: 40px;
     min-height: 36px;
@@ -2473,8 +2473,8 @@ QPushButton#primaryButton {
     padding: 4px;
 }
 QPushButton#primaryButton:hover {
-    background: #ccecee;
-    border-color: #8fd3d6;
+    background: #eaf8f9;
+    border-color: #bde4e6;
 }
 QPushButton#primaryButton:focus {
     border: 2px solid #19bfc1;

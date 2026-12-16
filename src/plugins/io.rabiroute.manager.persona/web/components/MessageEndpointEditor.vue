@@ -84,7 +84,7 @@ defineExpose({ openAdd, openSettings: open, available: computed(() => catalog.va
   <MessageEndpointPicker v-model="adding" :endpoints="catalog" :loading="preparing" :title="t('添加消息端')" @choose="open(undefined, $event)" />
   <v-dialog v-model="editorOpen" width="1080" height="min(548px, calc(100dvh - 48px))" :persistent="busy" @after-leave="release">
     <v-card rounded="xl" class="endpoint-login">
-      <v-card-title class="d-flex align-center ga-2">
+      <v-card-title class="d-flex align-center account-editor-title">
         <MessageEndpointIcon :endpoint="adapter" :fallback="entry?.icon || 'mdi-message-outline'" :size="22" />
         <span>{{ t('消息端配置') }}</span>
         <v-spacer />
@@ -103,6 +103,8 @@ defineExpose({ openAdd, openSettings: open, available: computed(() => catalog.va
   <v-snackbar v-if="error" :model-value="true" @update:model-value="error = ''">{{ error }}</v-snackbar>
 </template>
 <style scoped>
+.endpoint-login { container: account-editor / inline-size; }
+.account-editor-title { gap: 8px; }
 .endpoint-login { height: 100%; overflow: hidden; }
 .login-rail {
   display: flex; flex: 1; min-height: 0; gap: 16px; margin: 8px 20px 20px;
@@ -111,10 +113,10 @@ defineExpose({ openAdd, openSettings: open, available: computed(() => catalog.va
 .login-rail > * { flex: 1 0 min(100%, 336px); max-width: 498px; scroll-snap-align: start; min-width: 0; }
 .login-rail > :first-child { margin-inline-start: auto; }
 .login-rail > :last-child { margin-inline-end: auto; }
-@media (max-width: 430px) {
+@container account-editor (max-width: 430px) {
   .endpoint-login .add-account { min-width: 36px; padding-inline: 4px; }
   .endpoint-login .add-account span.ml-1 { display: none; }
-  .endpoint-login :deep(.v-card-title) { padding-inline: 12px; gap: 4px !important; font-size: 1rem; }
+  .endpoint-login :deep(.v-card-title) { padding-inline: 12px; gap: 4px; font-size: 1rem; }
   .login-rail { margin: 4px 10px 12px; }
 }
 </style>

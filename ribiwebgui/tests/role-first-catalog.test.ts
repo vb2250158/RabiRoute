@@ -178,3 +178,12 @@ test('obsolete catalog pages and failures cannot replace a newer refresh',async(
  globalThis.fetch=async()=>++calls===1?old:Response.json({code:0,data:{roles:[{roleId:'new',title:'new',archivedAt:null}],nextCursor:null}});
  try{const pending=store.loadCatalog();await store.loadCatalog();release(Response.json({code:-1,message:'old forbidden'},{status:403}));await pending;assert.equal(store.catalog[0]?.roleId,'new');assert.equal(store.catalogError,'');}finally{globalThis.fetch=original;}
 });
+
+test("a role explicitly missing an image skips avatar requests and older hosts retain their URL", async () => {
+  const { roleForDisplay } = await import("../src/stores/roleStore");
+  const role = { roleId: "Example", title: "Example", archivedAt: null, avatarUrl: "/api/roles/Example/avatar" };
+  assert.equal(roleForDisplay({ ...role, avatarConfigured: false }).avatarUrl, undefined);
+  assert.equal(roleForDisplay({ ...role, avatarConfigured: false }, "other").avatarUrl, undefined);
+  assert.equal(roleForDisplay(role).avatarUrl, role.avatarUrl);
+  assert.equal(roleForDisplay({ ...role, avatarConfigured: true }).avatarUrl, role.avatarUrl);
+});

@@ -28,10 +28,17 @@
 Windows PC を 1 台用意し、既存の Codex Desktop タスクにテストメッセージを送ります。チャットサービスのアカウントは不要です。
 
 1. [最新リリース](https://github.com/vb2250158/RabiRoute/releases/latest)から Windows x64 インストーラー（`*.exe`）をダウンロードします。インストール後、スタートメニューから RabiRoute を起動し、通知領域のメニューから WebGUI を開きます。
-2. ローカルのペルソナを選ぶか作成します。「ペルソナ設定 → メッセージコネクター」で必要に応じてルートを作成します。Codex を追加して既存のタスクと作業フォルダーを選び、プライマリ Agent に設定して保存します。
+2. ローカルのペルソナを選ぶか作成します。「ロールサービス → ロール設定 → メッセージコネクター」で必要に応じてルートを作成します。Codex を追加して既存のタスクと作業フォルダーを選び、プライマリ Agent に設定して保存します。
 3. Codex Desktop を開いたまま、「チャンネルチェック」の Codex ノードで「配信テスト」を選びます。**元の Codex の会話に同じテスト番号が表示されたら、配信は成功です。**
 
 [初回配信の手順とトラブルシューティング](docs/user-guide/first-route_ja.md) · [ソースから起動する](docs/getting-started_ja.md) · [Agent にインストールや更新を依頼する（英語）](INSTALL_en.md)
+
+## 日常の作業
+
+ホームで会話の続きや返信待ちを開き、オンラインの PC に接続できます。実行する PC と Agent は元のままです。**Ctrl+K** で会話、プロジェクト、デバイス、機能を検索します。
+
+- [ホームとサイドバー](docs/user-guide/interface-and-status_ja.md)でメニューを並べ替えます。隠した項目は「すべての機能」から開けます。
+- [テーマとウィジェット](docs/user-guide/interface-theme_ja.md)で壁紙に色を合わせ、メモ、時計、記念日、写真フレームを作成できます。[テーマの共有（英語）](themes/README_en.md) · [ウィジェットの共有（英語）](widgets/README_en.md)
 
 ## 画面プレビュー
 
@@ -41,14 +48,14 @@ WebGUI にサンプルの会話、ペルソナ、端末を読み込んで表示�
 
 | ナビゲーション | ページと用途 |
 | --- | --- |
-| 現在のペルソナ | **ペルソナ設定**でメッセージルートと Agent を関連付けます。**計画と記憶**では目標、タスクの進捗、後から検索したい決定を管理します。 [ペルソナとルール](docs/user-guide/personas-and-rules_ja.md) · [計画とメモリ（英語）](docs/plan-and-memory-model_en.md) |
-| 接続サービス | **メッセージサービス**で接続と会話履歴を確認できます。**Agent サービス**で接続済みの Agent とセッションを確認できます。**ロールサービス**から各 PC のペルソナや音声アシスタントを開けます。 [メッセージルート](docs/user-guide/routes-and-adapters_ja.md) · [会話履歴（英語）](docs/message-history_en.md) · [Agent とセッション](docs/user-guide/agents-and-sessions_ja.md) |
-| 接続サービス | **ワークベンチ**で生成ワークフローを実行します。**デバイス連携**で PC やスマートフォンに接続し、対応する端末でターミナル、ファイル、デスクトップを操作できます。**モデルサービス**では利用可能なモデルを確認して呼び出せます。 [ワークベンチ（英語）](docs/workbench-canvas_en.md) · [PC の操作](docs/user-guide/computer-control_ja.md) · [モデルサービス（英語）](docs/model-service-api_en.md) |
+| サービス | **ロールサービス → ロール設定**でメッセージルートと Agent を関連付けます。**計画と記憶**では目標、タスクの進捗、後から検索したい決定を管理します。 [ペルソナとルール](docs/user-guide/personas-and-rules_ja.md) · [計画とメモリ（英語）](docs/plan-and-memory-model_en.md) |
+| サービス | **メッセージサービス**で接続と会話履歴を確認できます。**モデルサービス**でモデルを選択します。**ロールサービス**から各 PC のペルソナや音声アシスタントを開けます。 [メッセージルート](docs/user-guide/routes-and-adapters_ja.md) · [会話履歴（英語）](docs/message-history_en.md) · [Agent とセッション](docs/user-guide/agents-and-sessions_ja.md) |
+| 日常 | **ワークベンチ**で生成ワークフローを実行します。**デバイス連携**で PC やスマートフォンに接続し、対応する端末でターミナル、ファイル、デスクトップを操作できます。**Agent サービス**で元のセッションを開けます。 [ワークベンチ（英語）](docs/workbench-canvas_en.md) · [PC の操作](docs/user-guide/computer-control_ja.md) · [モデルサービス（英語）](docs/model-service-api_en.md) |
 | システム | **ログと診断**で配信や動作上の問題を追跡します。**設定**でホストの動作を調整し、**プラグイン**で拡張機能を管理します。 [ログとトラブルシューティング](docs/user-guide/operations-and-troubleshooting_ja.md) · [設定（英語）](docs/configuration_en.md) · [プラグイン](docs/user-guide/plugins_ja.md) |
 
 ## 対応状況
 
-ソースコードのバージョンは `0.15.230` です。インストーラーのバージョンは[リリースページ](https://github.com/vb2250158/RabiRoute/releases/latest)で確認できます。開発は継続中です。QQ（NapCat / OneBot）から Codex Desktop への配信は検証済みです。その他の Agent や端末の対応状況は[機能一覧](docs/current-capabilities_ja.md)を参照してください。
+ソースコードのバージョンは `0.15.251` です。インストーラーのバージョンは[リリースページ](https://github.com/vb2250158/RabiRoute/releases/latest)で確認できます。開発は継続中です。QQ（NapCat / OneBot）から Codex Desktop への配信は検証済みです。その他の Agent や端末の対応状況は[機能一覧](docs/current-capabilities_ja.md)を参照してください。
 
 [ユーザーガイド](docs/user-guide/README_ja.md) · [ドキュメント一覧](docs/README_ja.md) · [変更履歴（英語）](版本更新日志_en.md)
 

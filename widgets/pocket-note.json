@@ -1,0 +1,21 @@
+{
+  "type": "rabiroute-widget-v1",
+  "kind": "note",
+  "name": "今日一件事",
+  "author": "RabiRoute",
+  "version": "1.0.0",
+  "style": {
+    "theme": "accent",
+    "accent": "#b06a23",
+    "background": "#eaf7f6",
+    "opacity": 84,
+    "radius": 12
+  },
+  "content": {
+    "width": 248,
+    "size": 16,
+    "title": true,
+    "align": "left",
+    "text": "今天最想完成的是……\n\n留一点时间，写下第一步。"
+  }
+}

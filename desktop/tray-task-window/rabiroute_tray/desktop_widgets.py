@@ -11,9 +11,10 @@ from typing import Any
 from PySide6.QtCore import QTimer
 
 from .qt_async import start_qt_task
+from .widget_library import WidgetLibrary, BUILTINS
 
 
-WidgetFactory = Callable[[ExitStack, Path, Any, Any], None]
+WidgetFactory = Callable[[ExitStack, Path, Any, Any], Any]
 
 
 class SessionFeed:
@@ -83,6 +84,7 @@ def start_agent_overlay(resources, directory, manager, events, *, feed, activate
     resources.callback(view.deleteLater)
     resources.callback(view.stop)
     feed.subscribe(resources, view.activity.pending, view.received)
+    return view
 
 
 def start_completion(resources, directory, manager, events, *, feed, activate):
@@ -92,11 +94,20 @@ def start_completion(resources, directory, manager, events, *, feed, activate):
     resources.callback(view.deleteLater)
     resources.callback(view.stop)
     feed.subscribe(resources, view.pending, view.received)
+    return view
 
 
 def start_questions(resources, directory, manager, events):
     from .question_widget import start_agent_questions
-    start_agent_questions(resources, directory, manager, events)
+    return start_agent_questions(resources, directory, manager, events)
+
+
+def start_personal(resources, directory, manager, events, *, key):
+    from .personal_widget import PersonalWidget
+    view = PersonalWidget(directory, key)
+    resources.callback(view.deleteLater)
+    resources.callback(view.stop)
+    return view
 
 
 def builtin_widgets(manager, events, activate) -> dict[str, WidgetFactory]:
@@ -127,6 +138,8 @@ class DesktopWidgets:
         self.manager = manager
         self.events = events
         self.factories = builtin_widgets(manager, events, activate) if factories is None else dict(factories)
+        self.library = WidgetLibrary(directory) if factories is None else None
+        self.views = {}
         self.running: dict[str, ExitStack] = {}
         self.failed: set[str] = set()
         self.timer = QTimer()
@@ -147,14 +160,31 @@ class DesktopWidgets:
     def refresh(self) -> None:
         if not self.timer.isActive():
             return
+        records = {}
+        if self.library:
+            self.library.refresh()
+            if self.library.flight and not self.running:
+                return
+            records = self.library.items
+            custom = {k for k, v in records.items() if k not in BUILTINS and v["enabled"]}
+            for key in self.factories.keys() - set(BUILTINS) - custom:
+                self._stop(key)
+                del self.factories[key]
+            for key in custom - self.factories.keys():
+                self.factories[key] = partial(start_personal, key=key)
         for key, factory in self.factories.items():
             try:
                 if (self.directory / f"{key}.disabled").exists():
                     self._stop(key)
                 elif key not in self.running and key not in self.failed:
                     with ExitStack() as resources:
-                        factory(resources, self.directory, self.manager, self.events)
+                        view = factory(resources, self.directory, self.manager, self.events)
+                        if self.library and view is not None:
+                            view.apply_record(records.get(key))
+                            self.views[key] = view
                         self.running[key] = resources.pop_all()
+                elif key in self.views:
+                    self.views[key].apply_record(records.get(key))
             except Exception:
                 if key not in self.failed:
                     logging.exception("Desktop widget %s could not start", key)
@@ -162,6 +192,7 @@ class DesktopWidgets:
 
     def _stop(self, key: str) -> None:
         self.failed.discard(key)
+        self.views.pop(key, None)
         resources = self.running.pop(key, None)
         if resources is not None:
             try:

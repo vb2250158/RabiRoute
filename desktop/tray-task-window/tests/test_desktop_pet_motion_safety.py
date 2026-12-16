@@ -11,6 +11,8 @@ from PySide6.QtWidgets import QApplication
 
 from rabiroute_tray.desktop_pet_client import DesktopPetBinding
 from rabiroute_tray.desktop_pet_controller import DesktopPetController
+from rabiroute_tray.desktop_pet_companion import DesktopPetCompanion
+from rabiroute_tray.desktop_pet_speech import DesktopPetSpeech
 from rabiroute_tray.desktop_pet_events import DesktopPetEventStream
 from rabiroute_tray.desktop_pet_motion import ForegroundWindow
 from pet_motion_fixture import walking_animation, advance_walk, finish_walk
@@ -23,11 +25,19 @@ class PetMotionSafetyTest(unittest.TestCase):
 
     def setUp(self):
         self.enqueue_preloads = DesktopPetController._enqueue_animation_preloads
-        self.patches = [patch.object(DesktopPetEventStream, "start"),
-                        patch.object(DesktopPetEventStream, "stop"),
-                        patch.object(DesktopPetController, "_load_binding"),
-                        patch.object(DesktopPetController, "_persist"),
-                        patch.object(DesktopPetController, "_enqueue_animation_preloads")]
+        # Keep background network reads out of the motion tests and avoid
+        # mock objects in the Qt method table during QObject construction.
+        def offline(*args, **kwargs):
+            pass
+
+        self.patches = [patch.object(DesktopPetEventStream, "start", offline),
+                        patch.object(DesktopPetEventStream, "stop", offline),
+                        patch.object(DesktopPetCompanion, "reconnect", offline),
+                        patch.object(DesktopPetSpeech, "reconnect", offline),
+                        patch.object(DesktopPetController, "_load_dialogue", offline),
+                        patch.object(DesktopPetController, "_load_binding", offline),
+                        patch.object(DesktopPetController, "_persist", offline),
+                        patch.object(DesktopPetController, "_enqueue_animation_preloads", offline)]
         for item in self.patches:
             item.start()
         self.controller = DesktopPetController("http://127.0.0.1:1", "sample", lambda _: None)
@@ -179,9 +189,10 @@ class PetMotionSafetyTest(unittest.TestCase):
         position = window.pos()
         self.assertTrue(window._facing_left)
         initial_width = window._label.pixmap().width()
-        QTest.qWait(80)
+        turn = window._turn_animation
+        turn.setCurrentTime(turn.duration() // 2)
         self.assertLess(window._label.pixmap().width(), initial_width)
-        QTest.qWait(160)
+        turn.setCurrentTime(turn.duration())
         self.assertEqual(window.pos(), position)
         self.assertIsNone(window._turn_scale)
         self.assertEqual(window._label.pixmap().width(), initial_width)

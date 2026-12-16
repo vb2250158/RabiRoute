@@ -15,6 +15,11 @@
 | 开发接入 | [接口与 OpenAPI](api-reference.md) · [HTTP、CLI 和 MCP](unified-agent-api.md) · [插件源码归属](plugin-source-layout.md) |
 | 项目维护 | [系统架构](architecture.md) · [源码功能地图](project-function-map.md) · [宿主与插件边界](host-plugin-boundaries.md) |
 
+## 接着上次做
+
+- 在[首页与侧栏](user-guide/interface-and-status.md)找会话、待回复的问题或在线电脑。用 [Agent服务](user-guide/agents-and-sessions.md)继续原任务，或直接[远程控制](user-guide/computer-control.md)。
+- [调整首页、主题和小组件](user-guide/interface-theme.md)。分享时按内容选择[主题包](../themes/README.md)或[桌面组件包](../widgets/README.md)。
+
 ## 按场景使用
 
 - [连接 QQ，查看群聊、私聊和转发记录](user-guide/message-services.md)。

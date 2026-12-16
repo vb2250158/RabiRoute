@@ -7,6 +7,7 @@ import type { ApiOperationDefinition, ApiOperationInput } from "@rabiroute/host-
 import { DesktopSettingsStore, readDesktopSettingsPayload, writeDesktopSettingsPayload } from "@rabiroute/host-api/manager/desktopSettings";
 import { DEFAULT_DESKTOP_SETTINGS, type DesktopSettings } from "@rabiroute/host-api/shared/desktopSettingsContract";
 import { createThemeOperations } from "./themeWorkshop.js";
+import { createWidgetOperations } from "./widgetStudio.js";
 
 
 export type DesktopConfigFileRoute = {
@@ -238,5 +239,5 @@ export function createDesktopControlOperations(context: DesktopControlOperations
       } });
     }
   }
-  return [...definitions, ...createThemeOperations(context)];
+  return [...definitions, ...createThemeOperations(context), ...createWidgetOperations(context)];
 }

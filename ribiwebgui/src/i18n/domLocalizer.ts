@@ -2,8 +2,16 @@ import { LOCALE_CHANGED_EVENT, resolveLocale, type AppLocale, translateText } fr
 import { createFrameBudgetTreeScheduler } from "./frameBudgetTreeScheduler";
 
 const localizedAttributes = ["aria-label", "placeholder", "title"] as const;
-const originalText = new WeakMap<Text, string>();
-const originalAttributes = new WeakMap<Element, Map<string, string>>();
+type LocalizedValue = { source: string; rendered: string };
+const originalText = new WeakMap<Text, LocalizedValue>();
+const originalAttributes = new WeakMap<Element, Map<string, LocalizedValue>>();
+
+// Reused Vue nodes can change while a plugin registers translations or a frame is queued.
+// Restore a source only while the node still contains our own last rendering.
+function localizeValue(current: string, previous: LocalizedValue | undefined, locale: AppLocale): LocalizedValue {
+  const source = previous?.rendered === current ? previous.source : current;
+  return { source, rendered: translateText(source, locale) };
+}
 const skippedTags = new Set(["SCRIPT", "STYLE", "CODE", "PRE", "TEXTAREA"]);
 
 function shouldSkip(element: Element | null): boolean {
@@ -16,26 +24,24 @@ function shouldSkip(element: Element | null): boolean {
 function localizeTextNode(node: Text, locale: AppLocale): void {
   if (shouldSkip(node.parentElement)) return;
   const current = node.nodeValue || "";
-  if (!originalText.has(node)) originalText.set(node, current);
-  const source = originalText.get(node) || current;
-  const next = translateText(source, locale);
-  if (current !== next) node.nodeValue = next;
+  const value = localizeValue(current, originalText.get(node), locale);
+  originalText.set(node, value);
+  if (current !== value.rendered) node.nodeValue = value.rendered;
 }
 
 function localizeAttributes(element: Element, locale: AppLocale): void {
   if (shouldSkip(element)) return;
   let originals = originalAttributes.get(element);
   if (!originals) {
-    originals = new Map<string, string>();
+    originals = new Map<string, LocalizedValue>();
     originalAttributes.set(element, originals);
   }
   for (const attribute of localizedAttributes) {
     const current = element.getAttribute(attribute);
-    if (current == null) continue;
-    if (!originals.has(attribute)) originals.set(attribute, current);
-    const source = originals.get(attribute) || current;
-    const next = translateText(source, locale);
-    if (current !== next) element.setAttribute(attribute, next);
+    if (current == null) { originals.delete(attribute); continue; }
+    const value = localizeValue(current, originals.get(attribute), locale);
+    originals.set(attribute, value);
+    if (current !== value.rendered) element.setAttribute(attribute, value.rendered);
   }
 }
 
@@ -62,25 +68,8 @@ export function installDomLocalizer(): () => void {
   const observer = new MutationObserver((records) => {
     if (locale === "zh-CN") return;
     for (const record of records) {
-      if (record.type === "characterData") {
-        const node = record.target as Text;
-        const current = node.nodeValue || "";
-        const source = originalText.get(node);
-        if (source == null || current !== translateText(source, locale)) originalText.set(node, current);
-        scheduler.enqueue(node);
-        continue;
-      }
-      if (record.type === "attributes") {
-        const element = record.target as Element;
-        const attribute = record.attributeName;
-        if (attribute && localizedAttributes.includes(attribute as typeof localizedAttributes[number])) {
-          const originals = originalAttributes.get(element) || new Map<string, string>();
-          const current = element.getAttribute(attribute) || "";
-          const source = originals.get(attribute);
-          if (source == null || current !== translateText(source, locale)) originals.set(attribute, current);
-          originalAttributes.set(element, originals);
-          scheduler.enqueue(element);
-        }
+      if (record.type === "characterData" || record.type === "attributes") {
+        scheduler.enqueue(record.target);
         continue;
       }
       for (const node of record.addedNodes) scheduler.enqueue(node);
@@ -94,7 +83,9 @@ export function installDomLocalizer(): () => void {
     attributeFilter: [...localizedAttributes]
   });
   const onLocaleChanged = (event: Event) => {
-    locale = (event as CustomEvent<AppLocale>).detail;
+    const next = (event as CustomEvent<AppLocale>).detail;
+    if (locale === "zh-CN" && next === locale) return;
+    locale = next;
     scheduler.clear();
     apply();
   };

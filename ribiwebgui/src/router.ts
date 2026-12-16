@@ -43,7 +43,13 @@ function registeredPageRoutes(registration: TrustedWebPageRegistration): RouteRe
 export const router = createRouter({
   history: createWebHashHistory(),
   routes: [
-    { path: "/", redirect: "/roles" },
+    { path: "/", redirect: "/home" },
+    {
+      path: "/home",
+      name: "home",
+      component: immediatePage(() => import("./workspace/HomePage.vue")),
+      meta: { title: "首页" }
+    },
     {
       path: "/plugins",
       name: "plugins",

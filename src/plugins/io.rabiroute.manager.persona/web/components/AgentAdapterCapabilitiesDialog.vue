@@ -329,6 +329,7 @@ watch([open, reload], async ([visible], _, onCleanup) => {
 </template>
 
 <style scoped>
+.hook-card { container: hook-card / inline-size; }
 /* A quiet outlined pill: a secondary action that only takes the accent when it is used. */
 .agent-capabilities-trigger {
   flex: none;
@@ -438,7 +439,7 @@ watch([open, reload], async ([visible], _, onCleanup) => {
   font-size: .85rem;
   border-top: 1px solid var(--rr-border);
 }
-@media (max-width: 700px) {
+@container hook-card (max-width: 700px) {
   .hook-guide { display: block; background: var(--rr-surface); }
   .hook-stage-button, .hook-stage:first-child .hook-stage-button {
     margin: 0;

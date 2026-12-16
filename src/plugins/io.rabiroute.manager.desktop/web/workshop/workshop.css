@@ -27,7 +27,7 @@
 .rr-workshop :is(h2,h3,h4,p,details,code) { margin: 0; padding: 0; color: inherit; line-height: 1.45; overflow-wrap: anywhere }
 .rr-workshop :is(button, input, textarea) { font: inherit; color: inherit; letter-spacing: normal; text-transform: none; min-width: 0; margin: 0; outline-offset: 2px; accent-color: var(--tw-accent) }
 .rr-workshop :is(button,summary,.tw-upload,.tw-drop) { cursor: pointer }
-.rr-workshop button { background: transparent; padding: 0; border: 0; box-shadow: none; line-height: 1.42; border-radius: 0; min-height: 0; text-align: center; transition: color .16s, background-color .16s, border-color .16s }
+.rr-workshop button { background: transparent; padding: 0; border: 0; box-shadow: none; line-height: 1.42; border-radius: 0; min-height: 0; text-align: center; transition: color var(--rr-duration-base), background-color var(--rr-duration-base), border-color var(--rr-duration-base) }
 .rr-workshop button:disabled { opacity: .58; cursor: wait }
 .rr-workshop :is(a,button,input,summary,textarea):focus-visible,.rr-workshop .tw-upload:focus-within,.rr-workshop .tw-drop:focus-within { outline: 2px solid var(--tw-accent); outline-offset: 2px }
 .rr-workshop a { display: inline-flex; align-items:center; gap:5px; text-decoration: none; color: var(--tw-accent); overflow-wrap: anywhere }
@@ -68,13 +68,13 @@
 .tw-dot.tw-online { background: var(--rr-success-text) }
 .tw-dot.tw-offline { background: var(--rr-warning-text) }
 .tw-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(15px, 2cqw, 25px) }
-.tw-card { overflow: hidden; min-width: 0; border: 1px solid var(--tw-line); border-radius: max(12px,var(--tw-radius)); background: var(--rr-surface); transition: border-color .2s, box-shadow .2s }
+.tw-card { overflow: hidden; min-width: 0; border: 1px solid var(--tw-line); border-radius: max(12px,var(--tw-radius)); background: var(--rr-surface); transition: border-color var(--rr-duration-base), box-shadow var(--rr-duration-base) }
 .tw-card.tw-current { border-color: var(--tw-accent) }
 .tw-card:hover { border-color: var(--rr-accent-border); box-shadow: var(--rr-shadow-card) }
 .rr-workshop .tw-cover { display: block; position: relative; width: 100%; aspect-ratio: 2.12; overflow: hidden }
 .rr-workshop .tw-cover:focus-visible { outline-offset: -3px }
 .rr-workshop .tw-cover:disabled { opacity: 1 }
-.tw-cover .tw-scene { transition: transform .36s }
+.tw-cover .tw-scene { transition: transform var(--rr-duration-slow) }
 .tw-cover:hover .tw-scene { transform: scale(1.025) }
 .tw-badge { position: absolute; top: 11px; right: 11px; display:inline-flex; align-items:center; gap: 4px; font-size: 11px; padding: 4px 9px; border-radius: 20px; color: var(--rr-heading); background: color-mix(in srgb, var(--rr-surface) 90%, transparent); backdrop-filter: blur(8px) }
 .tw-badge.tw-active { color: var(--rr-on-accent-strong); background: var(--rr-accent-strong) }
@@ -131,7 +131,7 @@
 .tw-error { background:var(--rr-error-surface); color:var(--rr-error-text) }
 .rr-workshop .tw-danger { color:var(--rr-error-text) }
 .tw-toast { position: absolute; z-index: 2; inset: auto 0 16px; margin:auto; width:max-content; max-width:90%; border:1px solid var(--rr-accent-border); background:var(--rr-surface); box-shadow:var(--rr-shadow-raised); pointer-events:none }
-.tw-spin .tw-glyph { animation:tw-spin 1s linear infinite }
+.tw-spin .tw-glyph { animation:tw-spin var(--rr-duration-spin) linear infinite }
 @keyframes tw-spin { to { transform:rotate(360deg) } }
 @container workshop (min-width: 1300px) { .tw-grid { grid-template-columns:repeat(4,minmax(0,1fr)) } }
 @container workshop (max-width: 895px) { .tw-grid { grid-template-columns:repeat(2,minmax(0,1fr)) } .tw-split { gap: 18px } .tw-tabs { gap:16px } }

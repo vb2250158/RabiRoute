@@ -1,0 +1,21 @@
+{
+  "type": "rabiroute-widget-v1",
+  "kind": "countdown",
+  "name": "新年倒计时",
+  "author": "RabiRoute",
+  "version": "1.0.0",
+  "style": {
+    "theme": "custom",
+    "accent": "#c1cbff",
+    "background": "#202943",
+    "opacity": 84,
+    "radius": 26
+  },
+  "content": {
+    "width": 230,
+    "size": 30,
+    "title": true,
+    "align": "center",
+    "date": "2027-01-01"
+  }
+}

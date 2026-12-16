@@ -11,7 +11,9 @@
   "ownedSources": [
     "src/plugins/io.rabiroute.manager.desktop/src/manager/desktopControlRoutes.ts",
     "src/plugins/io.rabiroute.manager.desktop/src/manager/themeWorkshop.ts",
-    "src/plugins/io.rabiroute.manager.desktop/src/themePackage.ts"
+    "src/plugins/io.rabiroute.manager.desktop/src/themePackage.ts",
+    "src/plugins/io.rabiroute.manager.desktop/src/manager/widgetStudio.ts",
+    "src/plugins/io.rabiroute.manager.desktop/src/widgetPackage.ts"
   ],
   "packageId": "io.rabiroute.manager.desktop"
 }

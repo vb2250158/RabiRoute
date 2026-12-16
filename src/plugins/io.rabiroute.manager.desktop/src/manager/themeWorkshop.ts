@@ -24,7 +24,7 @@ function checkHash(value: unknown): string {
 
 // parseStartupDesign already bounds the image and validates chunk boundaries.
 // Before persisting a package, check the row data with a fixed decompression limit.
-function verifyIcon(design?: StartupDesign | null) {
+export function verifyIcon(design?: StartupDesign | null) {
   if (!design?.icon) return;
   const png = Buffer.from(design.icon.slice(22), "base64");
   const stride = 1 + 256 * (png[25] === 6 ? 4 : 3);

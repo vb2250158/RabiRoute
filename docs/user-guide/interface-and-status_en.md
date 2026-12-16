@@ -20,7 +20,13 @@ An HTTP LAN page may not receive secure browser clipboard permission. Copy-link,
 http://<Rabi-PC-LAN-IP>:<current-manager-port>/#/routes/<Route-config-name>/overview?webgui_token=<access-key>
 ```
 
-The main sidebar entries are Role settings and Plans and memory. Their independent persona selector includes every non-archived persona, including those without Routes. Open Role settings → Message connectors to manage that persona's message Routes, endpoints and Agent. Switch between multiple Routes or explicitly assign an unbound Route. Choose **Create role** at the top right of **Role services → Role list** to add a role. The sidebar footer is one status card: connection state, language, User Guide, GitHub and a **More** menu (Open configuration directory) share one row above the Rabi account entry.
+## Resume work from Home
+
+The sidebar groups Daily, Services and System. Use Home to resume a conversation, reply or connect to an online PC. Press Ctrl+K to find features, projects, conversations or devices. On a narrow screen, open navigation beside the page title.
+
+In My devices, check the PC name before using its remote control button. Open **All features** to find a hidden link or use **Customize menu** to restore it. [Home, themes and desktop widgets](interface-theme_en.md)
+
+In **Role services → Role settings → Message connectors**, manage a role’s routes, endpoints and Agent. The selector includes all unarchived roles, even those without a route. Create a role at the top right of **Role services → Roles**.
 
 Canonical links are `#/roles/<RoleId>/config`, `#/roles/<RoleId>/config?tab=messages`, `#/roles/<RoleId>/document` and `#/roles/<RoleId>/knowledge`. Existing `#/routes/<Route-config-name>/adapters` links open the associated persona's Message connectors tab with the same Route selected. Unbound Routes retain the old editor for assigning a persona, then use the persona entry. Performance, Device Connectivity and Settings remain host-wide. See [configuration upgrades](../persona-message-config-upgrade_en.md) for older data.
 
@@ -54,7 +60,7 @@ Replace the final page with `overview` or another WebGUI route when needed. This
 
 ## Role services
 
-Open **Connected services → Role services**. The Roles tab opens by default. Select Voice assistant to switch tabs. Existing `#/overview` and `#/voice-assistant` links open their respective tabs. Workbench is also under Connected services.
+Open **Services → Role services** for Roles, Chat, Voice assistant, Role settings and Plans & memory. The `#/overview` and `#/voice-assistant` links open their respective tabs. Find Workbench under Daily.
 
 The middle row of each role card shows its message inputs and the Agent that handles them. A single input appears by name. With multiple inputs, the card shows icons and a total. Click the list icon to search all inputs and see paused inputs and automation names. The list is read-only. For a local Route without inputs, click **Add message endpoint** to open its settings. Click the chat preview at the bottom to open the conversation.
 
@@ -64,7 +70,9 @@ Open **Message services** to browse conversations by platform and connection. Us
 
 ## Agent sessions
 
-Reopening **Connected services → Agent services** restores the previous computer directory, local session list, and the last selected local session. Computer and session status refresh in the background. Selecting a Codex session opens its newest page. Use **Load older messages** to read earlier pages.
+In **Daily → Agent services**, search or filter the flat list by status. Each row identifies the PC, project and Agent. Select a conversation to continue in its original context.
+
+Reopening **Daily → Agent services** restores the previous computer directory, local session list, and the last selected local session. Computer and session status refresh in the background. Selecting a Codex session opens its newest page. Use **Load older messages** to read earlier pages.
 
 ## Model Services
 

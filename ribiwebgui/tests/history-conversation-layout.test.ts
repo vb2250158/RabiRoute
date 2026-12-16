@@ -11,6 +11,9 @@ import type { MessageContextRecord } from '../../src/messageContextStore';
 import { qqConfiguredRoute, qqConversationIdentity } from '../src/qqMessagePresentation';
 import { conversationListWidth, conversationPaneWidths, HISTORY_DEFAULT_WIDTH, HISTORY_DETAILS_WIDTH_KEY } from '../src/historyConversationLayout';
 import { readSessionDirectory, directoryAgent, displayTask, agentNodeLabel, agentSessionProject, agentSessionMembersAvailable, agentSessionRunning, publishedSessionManifests } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionClient';
+import { sessionState } from '../src/historySessionState';
+import { historyTimeValue } from '../src/historyConversationPresentation';
+import { agentAvatarPresentation } from '../src/agentAdapters/agentAvatarPresentation';
 import { peerManagerPath } from '../src/peerManagerTarget';
 
 test('adjacent Agent deliveries join by source task within five minutes on the same day', () => {
@@ -108,14 +111,15 @@ test('Agent sessions render cached rows, coalesce changes, recover and discard d
     reactive, computed, ref, watch, defineProps:()=>props, onBeforeUnmount:()=>{},
     fetch:(url:string)=>{ calls.push(url); return new Promise<Response>(d=>pending.push(d)); },
     useI18n:()=>({t:(s:string)=>s,locale:ref('zh')}), usePersonaService:()=>({deviceId:''}),
-    managerEventSource:()=>Object.assign(events,{close(){}}), pluginCatalogStore:{currentCatalog:()=>null},
+    managerEventSource:()=>Object.assign(events,{close(){}}), pluginCatalogStore:{currentCatalog:()=>null,agentAdapters:ref([])},
+    agentAvatarPresentation, sessionState, historyTimeValue,
     readSessionDirectory, directoryAgent, displayTask, publishedSessionManifests, agentSessionMembersAvailable,
     agentSessionRunning, agentNodeLabel, agentSessionProject, deviceSystemIcon:()=>'',
     readAgentSessionSelection:()=>undefined, writeAgentSessionSelection(){},
     readAgentSessionOverview:()=>({nodes:[node],pages:[cached]}),
     writeAgentSessionOverview:(_s:string,_r:string,v:unknown)=>snapshots.push(v),
     previewAccessDenied:(s:number)=>s===403, userFacingError:()=> 'denied',
-  }, 'items,nodeLoading,nodeError,expandDevice,syncDirectory,closeDirectory'))!;
+  }, 'items,nodeLoading,nodeError,query,statusFilter,sourceFilter,visibleItems,syncDirectory,closeDirectory'))!;
   const flush = () => new Promise<void>(d=>setImmediate(d));
   const data = {ready:true, peerReady:true, sources:[
     {sourceId:'a', host:true, instanceId:'host', agentId:'local:codex', provider:'codex', state:'ready',
@@ -141,7 +145,19 @@ test('Agent sessions render cached rows, coalesce changes, recover and discard d
     await flush();
     assert.equal(state.items.value[0].title,'updated');
     assert.equal(state.items.value[0].running,true);
-    state.expandDevice('node:node');
+    // All devices are immediately searchable. A filter must not initiate a read.
+    assert.equal(state.items.value[1].title, 'remote');
+    state.sourceFilter.value = 'node:node';
+    assert.equal(state.visibleItems.value.length, 1);
+    assert.equal(state.visibleItems.value[0].title, 'remote');
+    state.sourceFilter.value = '';
+    state.statusFilter.value = 'running';
+    assert.equal(state.visibleItems.value[0].state, 'running');
+    assert.equal(state.visibleItems.value.length, 1);
+    state.statusFilter.value = 'all';
+    state.query.value = 'codex remote';
+    assert.equal(state.visibleItems.value[0].title, 'remote');
+    state.query.value = '';
     assert.equal(state.items.value.length,2);
     assert.equal(calls.length,2);
     assert.ok(calls.every(path=>path.startsWith('/api/agent/thread-directory?view=overview')));
@@ -406,15 +422,17 @@ test('a device without defaultOpen starts folded so one PC never buries the rest
   assert.match(layout,/collapsedKeys\.value/);
 });
 
-test('Agent sessions render a device and project tree without session previews',()=>{
+test('Agent sessions have flat status rows while other histories may still group by project',()=>{
   const sessions=readFileSync(componentPath('PersonaAgentSessions'),'utf8');
   assert.doesNotMatch(sessions,/<v-menu\b/);
   assert.doesNotMatch(sessions,/<v-tabs\b/);
-  assert.match(sessions,/:devices="devices"/);
+  assert.match(sessions,/flat-sessions/);
+  assert.doesNotMatch(sessions,/:devices="devices"/);
   const layout=readFileSync(componentPath('HistoryConversationLayout'),'utf8');
   assert.match(layout,/row\.kind==='device'/);
   assert.match(layout,/row\.kind==='group'/);
-  // Session rows show only a title and a time; Vuetify turns a :title prop into a second title block.
+  assert.match(layout,/flat-session-context/);
+  assert.match(layout,/flat-session-status/);
   assert.doesNotMatch(layout,/<v-list-item-subtitle/);
   assert.match(layout,/toggleDevice\(row\)/);
 });

@@ -59,7 +59,7 @@ function save() {
         <v-spacer />
         <v-btn icon="mdi-close" variant="text" size="small" :aria-label="t('关闭')" @click="toggle(false)" />
       </v-card-title>
-      <v-card-text>
+      <v-card-text class="remote-settings-options">
         <p class="text-body-2 text-medium-emphasis mb-5">{{ t('适用于当前浏览器连接的所有电脑。') }}</p>
         <div class="text-subtitle-2 mb-2">{{ t('渲染方式') }}</div>
         <v-btn-toggle v-model="draft.renderer" mandatory color="primary" variant="outlined" divided
@@ -107,10 +107,11 @@ function save() {
 </template>
 
 <style scoped>
+.remote-settings-options { container: remote-settings / inline-size; }
 .render-modes { display: flex; width: 100%; }
 .render-modes .v-btn { flex: 1; padding-inline: 4px; min-width: 0; }
 .quality-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 182px), 1fr)); gap: 16px; }
-@media (max-width: 490px) {
+@container remote-settings (max-width: 490px) {
   .render-modes :deep(.v-icon) { display: none; }
   .render-modes { flex-direction: column; height: auto; }
   .render-modes .v-btn { min-height: 36px; }

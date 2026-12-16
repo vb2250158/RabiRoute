@@ -46,6 +46,15 @@ RibiWebGUI 的 `/#/docs` 现在是面向软件使用者的“使用手册”，�
 - 想排障：先看“运行数据与日志”。
 - 想确认功能是不是已有：先查[当前能力与成熟度](current-capabilities.md)，再用本文定位入口和代码 owner。
 
+## 首页、主题与桌面小组件
+
+| 修改目标 | 对应入口 |
+| --- | --- |
+| 首页、全局搜索、分组和隐藏菜单 | `ribiwebgui/src/workspace/`、`App.vue` 和 `pluginNavigation.ts`。扩展页面通过插件导航注册。 |
+| Agent 会话、角色配置、计划与记忆 | Persona 插件的会话组件、WebGUI 的角色服务标签。会话沿用电脑、Agent 和原线程标识。 |
+| 插件控件、弹窗、桌面外观 | `ribiwebgui/src/themes/`、桌面插件的主题工坊和 Qt 的 `theme.py`、`theme_colors.py`。 |
+| 桌面组件编辑、安装与渲染 | 桌面插件的 `web/widgets/`、`src/widgetPackage.ts` 和 `src/manager/widgetStudio.ts`。托盘见[小组件设计](../desktop/tray-task-window/WIDGETS.md)，示例见[组件目录](../widgets/README.md)。 |
+
 ## 一句话定位
 
 RabiRoute 是消息网关、消息分诊台和策略调度层。它负责消息进入、事件记录、路由判断、上下文包装、处理端投递、回传审批和状态观测；处理端负责真正回答、执行、调用工具和维护自己的会话。

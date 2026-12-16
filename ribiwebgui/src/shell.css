@@ -4,7 +4,7 @@
 /* ---------- Sidebar ---------- */
 .app-sidebar.v-navigation-drawer {
   border-inline-end: 1px solid var(--rr-border-faint) !important;
-  background: var(--rr-page-canvas) !important;
+  background: var(--rr-nav-fill) !important;
   box-shadow: none !important;
 }
 
@@ -116,15 +116,6 @@
   transition: color var(--rr-duration-fast) var(--rr-ease-out), transform var(--rr-duration-base) var(--rr-ease-out);
 }
 
-.sidebar-link[href$="#/device-link"] .v-icon::before {
-  content: "";
-  width: 22px;
-  height: 22px;
-  flex: none;
-  background-color: currentColor;
-  mask: url("./device-control-icon.svg") center / contain no-repeat;
-}
-
 .sidebar-link::before {
   content: "";
   position: absolute;
@@ -182,6 +173,7 @@
 /* Status, tools and account share one dock card so the sidebar bottom reads as a single unit. */
 .sidebar-dock {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   padding: 6px;
   border: 1px solid var(--rr-border-soft);
@@ -205,9 +197,10 @@
 .sidebar-status {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 6px;
+  min-width: 0;
   min-height: 38px;
-  padding-inline: 8px 2px;
+  padding-inline: 5px 0;
   color: var(--rr-text);
   font-size: var(--rr-text-sm);
   font-weight: var(--rr-weight-medium);
@@ -313,6 +306,8 @@
 }
 
 .sidebar-dock .rabi-account-dock {
+  min-width: 0;
+  max-width: calc(100% - 4px);
   margin-inline: 2px;
   padding-top: 4px;
   border-top: 1px solid var(--rr-border-faint);
@@ -547,4 +542,60 @@
   .topbar-page-controls { width: min(42vw, 200px); }
   .desktop-action { display: none !important; }
   .mobile-action { display: inline-grid !important; }
+}
+
+.sidebar-close.v-btn { flex: none; margin-inline-start: auto; color: var(--rr-muted); }
+.sidebar-search {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 9px;
+  height: 38px;
+  background: var(--rr-surface);
+  color: var(--rr-muted);
+  font-size: var(--rr-text-sm);
+  border: 1px solid var(--rr-border);
+  border-radius: var(--rr-radius-m);
+  margin: 4px 16px 18px;
+  padding: 0 10px;
+}
+.sidebar-search:hover { border-color: var(--rr-accent); }
+.sidebar-search kbd {
+  margin-left: auto;
+  background: var(--rr-subtle);
+  padding: 1px 5px;
+  border: 1px solid var(--rr-border);
+  border-radius: var(--rr-radius-s);
+  font: inherit;
+  font-size: var(--rr-text-xs);
+}
+.sidebar-extra { display: flex; align-items: center; gap: 5px; color: var(--rr-muted); padding: 5px 0; }
+.sidebar-extra .sidebar-link { flex: 1; }
+.sidebar-brand { flex: none; padding: 21px 15px 15px 18px; gap: 8px; flex-wrap: nowrap; }
+.sidebar-brand .sidebar-brand-name { font-size: var(--rr-text-xl); letter-spacing: -.035em; }
+.sidebar-identity { min-width: 0; display: grid; gap: 1px; }
+.sidebar-brand .sidebar-brand-version { margin: 0; line-height: 1.1; color: var(--rr-muted); }
+.sidebar-status .sidebar-status-text { font-size: var(--rr-text-xs); line-height: 1.25; white-space: nowrap; }
+.sidebar-status .connection-dot { flex: none; }
+.sidebar-tools { flex: none; }
+.sidebar-status .sidebar-tools { gap: 1px; }
+.sidebar-brand img { width: 32px; height: 32px; }
+.sidebar-scroll .sidebar-link { min-height: 40px; gap: 12px; padding-inline: 12px; }
+.sidebar-group .sidebar-group-label { padding: 8px 12px 6px; color: var(--rr-muted); font-weight: var(--rr-weight-medium); }
+.sidebar-group .sidebar-link.is-active { color: var(--rr-accent-text); background: color-mix(in srgb, var(--rr-accent) 14%, var(--rr-surface)); font-weight: var(--rr-weight-strong); }
+.sidebar-group .sidebar-link.is-active::before { display: none; }
+.sidebar-group .sidebar-link.is-active .v-icon { color: var(--rr-accent-text); }
+.app-sidebar .sidebar-scroll { scrollbar-width: thin; }
+.app-sidebar .sidebar-footer { flex: none; }
+@media (max-height: 810px) {
+  .sidebar-scroll .sidebar-link { min-height: 35px; }
+  .sidebar-scroll .sidebar-group + .sidebar-group { margin-top: 6px; }
+  .sidebar-brand { padding-block: 10px 8px; }
+  .sidebar-search { margin-bottom: 8px; }
+}
+@media (max-width: 960px) {
+  .shell-main .rr-home { padding: 22px 24px 36px; }
+}
+@media (max-width: 720px) {
+  .shell-main .rr-home { padding: 16px 15px 30px; }
 }

@@ -111,6 +111,7 @@ const tracks = scene.rings.map(([rx, ry, tilt, start, length, width, hue, opacit
 <style scoped>
 .launch-scenes { justify-self:center; max-width:100% }
 .tw-sky {
+  --sky-cycle: var(--rr-duration-pulse, 3.2s);
   --glow: color-mix(in srgb, var(--sky-hue), var(--sky-blue) 32%);
   --ground: color-mix(in srgb, var(--sky-bg), var(--sky-space) 66%);
   position:relative; isolation:isolate; overflow:hidden; width:100%; aspect-ratio:5/3; container-type:inline-size;
@@ -124,14 +125,14 @@ const tracks = scene.rings.map(([rx, ry, tilt, start, length, width, hue, opacit
 .sky-orbit,.sky-counter { transform-origin:0 0; animation: tw-revolve var(--sky-period) linear infinite }
 .sky-counter { animation-direction:reverse }
 .sky-star { filter:drop-shadow(0 0 4px var(--sky-ink)) }
-.sky-glint { animation:tw-glint 3.2s ease-in-out infinite }
+.sky-glint { animation:tw-glint var(--sky-cycle) ease-in-out infinite }
 .sky-logo { position:absolute; top:17.5%; left:39.5%; width:21%; height:35%; object-fit:contain; pointer-events:none }
-.sky-brand { mask:var(--sky-icon) center/contain no-repeat; background:linear-gradient(58deg,var(--glow) 25%,var(--sky-ink) 50%,var(--glow) 75%); background-size:340% 100%; animation:tw-shine 3.2s linear infinite }
+.sky-brand { mask:var(--sky-icon) center/contain no-repeat; background:linear-gradient(58deg,var(--glow) 25%,var(--sky-ink) 50%,var(--glow) 75%); background-size:340% 100%; animation:tw-shine var(--sky-cycle) linear infinite }
 .tw-sky figcaption,.sky-status { position:absolute; inset-inline:0; line-height:1.2; transform:translateY(-50%); text-align:center }
 .tw-sky figcaption { top:69%; font:600 4.84cqw/1.2 "Segoe UI",sans-serif; letter-spacing:-.03em }
 .sky-status { top:80.5%; font-size:clamp(10px,2.4cqw,19px); opacity:.79 }
-.sky-halo { position:absolute; inset:0 24% 30%; border-radius:50%; background:radial-gradient(closest-side,var(--glow),transparent); animation:tw-halo 3.2s ease-in-out infinite }
-.sky-veil { mask-image:linear-gradient(90deg,#0009,#000 25%,transparent 50%,#000 75%,#0009) }
+.sky-halo { position:absolute; inset:0 24% 30%; border-radius:50%; background:radial-gradient(closest-side,var(--glow),transparent); animation:tw-halo var(--sky-cycle) ease-in-out infinite }
+.sky-veil { mask-image:linear-gradient(90deg,color-mix(in srgb, currentColor 60%, transparent),currentColor 25%,transparent 50%,currentColor 75%,color-mix(in srgb, currentColor 60%, transparent)) }
 .sky-haze { filter:blur(11px) }
 .sky-edge { filter:blur(4px) }
 .sky-ribbon { animation:tw-aurora var(--sky-period) linear infinite }
@@ -142,5 +143,5 @@ const tracks = scene.rings.map(([rx, ry, tilt, start, length, width, hue, opacit
 @keyframes tw-glint { 0%,100% { opacity:.42 } 50% { opacity:1 } }
 @keyframes tw-shine { from { background-position:100% 0 } to { background-position:0 0 } }
 .tw-sky.sky-none * { animation:none }
-@media(prefers-reduced-motion:reduce) { .tw-sky * { animation:none !important } .sky-halo{opacity:.22} }
+@media(prefers-reduced-motion:reduce) { .tw-sky :is(.sky-glint, .sky-brand, .sky-halo, .sky-ribbon) { animation:none } .sky-halo{opacity:.22} }
 </style>

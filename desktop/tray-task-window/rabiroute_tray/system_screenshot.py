@@ -46,6 +46,7 @@ from .qt_async import QtAsyncTask, start_qt_task
 from .system_selection import SelectionDeliveryTarget
 from .screenshot_composer import ScreenshotComposer
 from .theme import apply_menu_theme_for_application
+from .theme_colors import mix, on_accent, readable
 from .windows_app_identity import sync_startup_shortcut
 
 
@@ -208,24 +209,18 @@ def _next_plugin_hotkey_id(used_ids: set[int]) -> int | None:
 
 
 def _screenshot_theme_colors() -> dict[str, str]:
-    app = QApplication.instance()
-    dark = bool(app and app.palette().color(QPalette.ColorRole.Window).lightness() < 128)
-    if dark:
-        return {
-            "surface": "#19242e",
-            "border": "#526779",
-            "text": "#e9f2f7",
-            "hover": "#1b3a40",
-            "toolbar": "rgba(16, 22, 29, 236)",
-            "selection": "#43d4d7",
-        }
+    palette = QApplication.palette()
+    surface = palette.button().color()
+    text = palette.buttonText().color()
+    accent = palette.highlight().color()
     return {
-        "surface": "#ffffff",
-        "border": "#cbd5e1",
-        "text": "#0f172a",
-        "hover": "#e2f5f0",
-        "toolbar": "rgba(15, 23, 42, 232)",
-        "selection": "#2dd4bf",
+        "surface": surface.name(),
+        "border": mix(surface, text, .28).name(),
+        "text": text.name(),
+        "hover": mix(surface, accent, .16).name(),
+        "toolbar": f"rgba({surface.red()}, {surface.green()}, {surface.blue()}, 244)",
+        "selection": readable(accent, surface, 3).name(),
+        "onSelection": on_accent(accent).name(),
     }
 
 
@@ -908,7 +903,7 @@ class ScreenshotColorPreviewWindow(QFrame):
         self.setFixedSize(224, 156)
         colors = _screenshot_theme_colors()
         self.setStyleSheet(
-            f"background: {colors['toolbar']}; color: white; border: 1px solid {colors['selection']}; border-radius: 6px;"
+            f"background: {colors['toolbar']}; color: {colors['text']}; border: 1px solid {colors['selection']}; border-radius: 6px;"
         )
 
     def _configure_layout(self) -> None:
@@ -1058,7 +1053,7 @@ class ScreenshotCaptureOverlay(QWidget):
         self.setGeometry(geometry)
         colors = _screenshot_theme_colors()
         self._history_label.setStyleSheet(
-            f"background: {colors['toolbar']}; color: white; border-radius: 6px; padding: 5px 8px;"
+            f"background: {colors['toolbar']}; color: {colors['text']}; border-radius: 6px; padding: 5px 8px;"
         )
         self._history_label.move(14, 14)
         self._color_tip.hide()
@@ -1069,10 +1064,10 @@ class ScreenshotCaptureOverlay(QWidget):
             f"QFrame {{ background: {colors['surface']}; border: 1px solid {colors['border']}; border-radius: 8px; }}"
             f"QPushButton {{ border: 1px solid transparent; border-radius: 6px; padding: 4px; color: {colors['text']}; }}"
             f"QPushButton:hover {{ background: {colors['hover']}; border-color: {colors['border']}; }}"
-            "QPushButton:pressed { background: #0f766e; color: white; }"
-            "QPushButton:checked { background: #0f766e; color: white; border: 2px solid #5eead4; }"
-            "QPushButton[selected=\"true\"] { background: rgba(20, 184, 166, 0.18); border: 2px solid #5eead4; }"
-            "QPushButton:disabled { color: #94a3b8; background: transparent; border-color: transparent; }"
+            "QPushButton:pressed { background: palette(highlight); color: palette(highlighted-text); }"
+            "QPushButton:checked { background: palette(highlight); color: palette(highlighted-text); border: 2px solid palette(link); }"
+            "QPushButton[selected=\"true\"] { background: palette(alternate-base); border: 2px solid palette(link); }"
+            "QPushButton:disabled { color: palette(mid); background: transparent; border-color: transparent; }"
         )
         layout = QHBoxLayout(self._toolbar)
         layout.setContentsMargins(5, 5, 5, 5)
@@ -1117,8 +1112,8 @@ class ScreenshotCaptureOverlay(QWidget):
             f"QFrame {{ background: {colors['surface']}; border: 1px solid {colors['border']}; border-radius: 8px; }}"
             f"QPushButton {{ border: 1px solid transparent; border-radius: 6px; padding: 4px; color: {colors['text']}; }}"
             f"QPushButton:hover {{ background: {colors['hover']}; border-color: {colors['border']}; }}"
-            "QPushButton:pressed { background: #0f766e; color: white; }"
-            "QPushButton:disabled { color: #94a3b8; background: transparent; border-color: transparent; }"
+            "QPushButton:pressed { background: palette(highlight); color: palette(highlighted-text); }"
+            "QPushButton:disabled { color: palette(mid); background: transparent; border-color: transparent; }"
         )
         properties_layout = QHBoxLayout(self._text_properties_bar)
         properties_layout.setContentsMargins(5, 5, 5, 5)
@@ -1165,7 +1160,7 @@ class ScreenshotCaptureOverlay(QWidget):
         for tool, button in self._annotation_tool_buttons.items():
             selected = tool == self._annotation_tool
             button.setChecked(selected)
-            button.setIcon(_toolbar_icon(_TOOLBAR_ICON_KINDS[tool.value], "#ffffff" if selected else colors["text"]))
+            button.setIcon(_toolbar_icon(_TOOLBAR_ICON_KINDS[tool.value], colors["onSelection"] if selected else colors["text"]))
         text_controls_visible = self._annotation_tool == ScreenshotAnnotationTool.TEXT or self._selected_text_annotation is not None
         self._text_properties_bar.setVisible(text_controls_visible and self._toolbar.isVisible())
         self._text_smaller_button.setEnabled(text_controls_visible and self._annotation_font_size > _TEXT_ANNOTATION_MINIMUM_FONT_SIZE)
@@ -2251,9 +2246,9 @@ class ScreenshotCaptureOverlay(QWidget):
                 self._paint_selection_handles(painter)
                 label, label_rect = self._selection_label(self._selection)
                 painter.setPen(Qt.PenStyle.NoPen)
-                painter.setBrush(QColor(13, 148, 136, 230))
+                painter.setBrush(QApplication.palette().highlight())
                 painter.drawRoundedRect(label_rect, 4, 4)
-                painter.setPen(QColor("white"))
+                painter.setPen(QApplication.palette().highlightedText().color())
                 painter.drawText(label_rect, Qt.AlignmentFlag.AlignCenter, label)
             elif not candidate_rect.isEmpty():
                 painter.setPen(QPen(QColor(_screenshot_theme_colors()["selection"]), 2, Qt.PenStyle.DashLine))
@@ -2262,9 +2257,9 @@ class ScreenshotCaptureOverlay(QWidget):
                 metrics = painter.fontMetrics()
                 label_rect = QRect(candidate_rect.left(), max(0, candidate_rect.top() - metrics.height() - 9), metrics.horizontalAdvance(label) + 14, metrics.height() + 7)
                 painter.setPen(Qt.PenStyle.NoPen)
-                painter.setBrush(QColor(13, 148, 136, 230))
+                painter.setBrush(QApplication.palette().highlight())
                 painter.drawRoundedRect(label_rect, 4, 4)
-                painter.setPen(QColor("white"))
+                painter.setPen(QApplication.palette().highlightedText().color())
                 painter.drawText(label_rect, Qt.AlignmentFlag.AlignCenter, label)
         finally:
             painter.end()

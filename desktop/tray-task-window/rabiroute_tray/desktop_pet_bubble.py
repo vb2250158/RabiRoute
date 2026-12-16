@@ -98,9 +98,9 @@ class DesktopPetTranscriptBubble(QWidget):
         frame = QFrame(self)
         frame.setObjectName("petTranscript")
         frame.setStyleSheet(
-            "QFrame#petTranscript { background: #f0f6ff; border: 1px solid #9bb7e2; border-radius: 12px; }"
-            "QLabel { color: #1e3152; font-size: 14px; }"
-            "QLabel#petTranscriptStatus { color: #345782; font-size: 12px; font-weight: 600; }"
+            "QFrame#petTranscript { background: palette(button); border: 1px solid palette(dark); border-radius: 12px; }"
+            "QLabel { color: palette(text); font-size: 14px; }"
+            "QLabel#petTranscriptStatus { color: palette(link); font-size: 12px; font-weight: 600; }"
         )
         self.status = QLabel()
         self.status.setObjectName("petTranscriptStatus")

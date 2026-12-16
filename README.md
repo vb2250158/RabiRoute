@@ -29,19 +29,23 @@ Send “continue checking the build” from your phone, and RabiRoute delivers i
 Use one Windows PC and an existing Codex Desktop task. The delivery test works without a chat account.
 
 1. Download the Windows x64 setup `*.exe` from the [latest release](https://github.com/vb2250158/RabiRoute/releases/latest). Launch RabiRoute from Start and open the WebGUI from its tray menu.
-2. Select or create a local role. Under **Role settings → Message connectors**, add a message route if prompted. Choose **Add Agent**, select Codex and its existing task, verify the working directory, set Codex as the **Primary Agent**, and save.
+2. Select or create a local role. Under **Role services → Role settings → Message connectors**, add a message route if prompted. Choose **Add Agent**, select Codex and its existing task, verify the working directory, set Codex as the **Primary Agent**, and save.
 3. Keep Codex Desktop open. Under **Channel check**, choose **Delivery test** on the Codex node. **Delivery is working when the same test ID appears in the original Codex conversation.**
 
 [First delivery and troubleshooting](docs/user-guide/first-route_en.md) · [Run from source](docs/getting-started_en.md) · [Ask an Agent to install or update RabiRoute](INSTALL_en.md)
 
-## What you can do
+## Everyday tasks
+
+Home lets you resume the last conversation, answer a waiting question or connect to a PC under My devices. The original computer and Agent keep running the task. Press **Ctrl+K** to find conversations, projects, devices and features.
 
 | I want to… | Start here |
 | --- | --- |
+| Pick up where I left off | [Home and sidebar](docs/user-guide/interface-and-status_en.md) · [Agent conversations](docs/user-guide/agents-and-sessions_en.md) |
 | Give an existing Agent task another instruction | [Connect a chat channel or schedule](docs/user-guide/personas-and-rules_en.md) |
 | Find a conversation or check a task on another computer | [Browse messages and Agent conversations](docs/message-history_en.md) |
 | Use another computer’s terminal, files or desktop | [Connect a second computer](docs/lan-rabi-agent-bootstrap_en.md) · [Control a connected computer](docs/user-guide/computer-control_en.md) |
 | Build a workflow with prompts, models and generated assets | [Run a Workbench canvas](docs/workbench-canvas_en.md) |
+| Personalize my workspace | [Home card and desktop widgets](docs/user-guide/interface-theme_en.md) · [Share themes](themes/README_en.md) · [Share widgets](widgets/README_en.md) |
 
 ## Support and extensions
 
@@ -53,36 +57,52 @@ The repository version is `0.15.251`. Check the release page for the version of 
 
 [User guide](docs/user-guide/README_en.md) · [Documentation index](docs/README_en.md) · [Changelog](版本更新日志_en.md)
 
-## Explore the interface
+## Find a feature
+
+Daily contains Home, Agent services, Workbench and Connected devices. Services contains Role services, Message services and Model services. System groups diagnostics, Settings and Plugins. Customize the sidebar next to **All features**. Hidden links remain available in that list.
 
 <details>
 <summary>Show WebGUI screenshots and feature guides</summary>
 
 These examples use fictional data and a Chinese-language interface. Select an image to view it at full size.
 
-### Current role
+### Daily
 
-#### Role settings
+#### Home and Agent services
 
-Choose which messages or scheduled events a role receives and bind it to an Agent, workspace and task. Send a delivery test to check where the message lands.
+Choose a card and reorder Home sections. Filter the conversation list by status. Each row shows the computer, project and Agent. Open a row to read, reply or continue the original task.
 
-[Configure a role and its rules](docs/user-guide/personas-and-rules_en.md) · [How it works](assets/feature-guide/role-settings-en.svg)
+[Resume a conversation](docs/user-guide/agents-and-sessions_en.md) · [Personalize Home](docs/user-guide/interface-theme_en.md)
 
-[![Role settings in the WebGUI with sample data](assets/screenshots/guide-role-settings.png)](assets/screenshots/guide-role-settings.png)
+#### Workbench
 
-#### Plans and memory
+Connect assets, prompts and generation steps on a canvas, then preview the output in the project. Commands, Agent tasks and human review can be part of the same workflow.
 
-Open a role’s plan to see its goal, progress and linked task. Keep decisions in memory so you can find them by topic the next time you need them.
+[Build and run a Workbench canvas](docs/workbench-canvas_en.md) · [How it works](assets/feature-guide/workbench-en.svg)
 
-[Manage plans, memories and task bindings](docs/plan-and-memory-model_en.md) · [How it works](assets/feature-guide/plans-memory-en.svg)
+[![Workbench in the WebGUI with sample data](assets/screenshots/guide-workbench.png)](assets/screenshots/guide-workbench.png)
 
-[![Plans and memory in the WebGUI with sample data](assets/screenshots/guide-plans-memory.png)](assets/screenshots/guide-plans-memory.png)
+#### Connected devices
 
-### Connected services
+See which machines are online and start manual control. An Agent can find a device by name or tag and use the terminal, file or desktop operations that host supports.
+
+[Select a device, start control and review its history](docs/user-guide/computer-control_en.md) · [How it works](assets/feature-guide/devices-en.svg)
+
+[![Device control in the WebGUI with sample data](assets/screenshots/guide-devices.png)](assets/screenshots/guide-devices.png)
+
+##### Connect another computer
+
+Bring a second computer online. Pair another RabiRoute host through RabiLink, or install a lightweight connector to expose computer operations. Manage connected devices and the services you share.
+
+[Connect another computer](docs/lan-rabi-agent-bootstrap_en.md) · [Pair RabiLink hosts](docs/rabilink-pc-pairing_en.md) · [How it works](assets/feature-guide/connections-en.svg)
+
+[![Connectivity settings in the WebGUI with sample data](assets/screenshots/guide-connections.png)](assets/screenshots/guide-connections.png)
+
+### Services
 
 #### Role services
 
-Open Role services to switch between the Roles and Voice assistant tabs.
+Switch between Roles, Chat, Voice assistant, Role settings and Plans & memory. You can chat with a new role before connecting any channels or Agents.
 
 ##### Roles
 
@@ -100,37 +120,29 @@ Speak into the microphone, send the transcript to the selected chat model and he
 
 [![Voice assistant in the WebGUI with sample data](assets/screenshots/guide-voice.png)](assets/screenshots/guide-voice.png)
 
-#### Workbench
+##### Role settings
 
-Connect assets, prompts and generation steps on a canvas, then preview the output in the project. Commands, Agent tasks and human review can be part of the same workflow.
+Choose which messages or scheduled events a role receives and bind it to an Agent, workspace and task. Send a delivery test to check where the message lands.
 
-[Build and run a Workbench canvas](docs/workbench-canvas_en.md) · [How it works](assets/feature-guide/workbench-en.svg)
+[Configure a role and its rules](docs/user-guide/personas-and-rules_en.md) · [How it works](assets/feature-guide/role-settings-en.svg)
 
-[![Workbench in the WebGUI with sample data](assets/screenshots/guide-workbench.png)](assets/screenshots/guide-workbench.png)
+[![Role settings in the WebGUI with sample data](assets/screenshots/guide-role-settings.png)](assets/screenshots/guide-role-settings.png)
 
-#### Message history
+##### Plans and memory
 
-Search a keyword across messages, plans and searchable sessions, then follow a match to its source. Browse a host’s original conversations or trace delivery receipts between tasks.
+Open a role’s plan to see its goal, progress and linked task. Keep decisions in memory so you can find them by topic the next time you need them.
+
+[Manage plans, memories and task bindings](docs/plan-and-memory-model_en.md) · [How it works](assets/feature-guide/plans-memory-en.svg)
+
+[![Plans and memory in the WebGUI with sample data](assets/screenshots/guide-plans-memory.png)](assets/screenshots/guide-plans-memory.png)
+
+#### Message services
+
+Manage endpoints and browse conversations in Message services. Open a search result to return to its source. After forwarding a message to an Agent, check the receipt in diagnostics.
 
 [Browse conversations and delivery history](docs/message-history_en.md) · [Search by source](docs/agent-search-architecture_en.md) · [How it works](assets/feature-guide/history-en.svg)
 
 [![Message history in the WebGUI with sample data](assets/screenshots/guide-history.png)](assets/screenshots/guide-history.png)
-
-#### Device control
-
-See which machines are online and start manual control. An Agent can find a device by name or tag and use the terminal, file or desktop operations that host supports.
-
-[Select a device, start control and review its history](docs/user-guide/computer-control_en.md) · [How it works](assets/feature-guide/devices-en.svg)
-
-[![Device control in the WebGUI with sample data](assets/screenshots/guide-devices.png)](assets/screenshots/guide-devices.png)
-
-#### Connectivity settings
-
-Bring a second computer online. Pair another RabiRoute host through RabiLink, or install a lightweight connector to expose computer operations. Manage connected devices and the services you share.
-
-[Connect another computer](docs/lan-rabi-agent-bootstrap_en.md) · [Pair RabiLink hosts](docs/rabilink-pc-pairing_en.md) · [How it works](assets/feature-guide/connections-en.svg)
-
-[![Connectivity settings in the WebGUI with sample data](assets/screenshots/guide-connections.png)](assets/screenshots/guide-connections.png)
 
 #### Model services
 
@@ -152,7 +164,9 @@ If a reply never arrives, follow the incoming event, the delivery receipt and th
 
 #### Settings
 
-Set desktop shortcuts, storage locations and LAN access on the current host. When several computers are connected, check which host you are configuring.
+Choose desktop shortcuts, storage locations and LAN access for the current host. Match the interface to your wallpaper or import a theme. Under Desktop widgets, edit built-in notifications or add a note, clock, countdown or photo frame.
+
+[Themes and desktop widgets](docs/user-guide/interface-theme_en.md) · [Widget examples](widgets/README_en.md)
 
 [Review host configuration](docs/configuration_en.md) · [Themes and desktop shortcuts](docs/user-guide/interface-and-status_en.md) · [How it works](assets/feature-guide/settings-en.svg)
 

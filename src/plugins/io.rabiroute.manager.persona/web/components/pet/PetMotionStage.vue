@@ -175,7 +175,7 @@ onBeforeUnmount(() => observer?.disconnect());
 .pet-stage.is-playing .pet-stage__dot {
   background: var(--rr-accent);
   box-shadow: 0 0 0 0 color-mix(in srgb, var(--rr-accent) 60%, transparent);
-  animation: pet-stage-pulse 1.6s var(--rr-ease-out) infinite;
+  animation: pet-stage-pulse var(--rr-duration-shimmer) var(--rr-ease-out) infinite;
 }
 
 .pet-stage__figure {

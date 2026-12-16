@@ -45,16 +45,13 @@ test('an Agent with normalized native history shows text and reads the original 
   assert.deepEqual(positions, [undefined, 'before-2']);
 });
 
-test('sessions are a lazily loaded device → project tree instead of a per-endpoint tab bar', () => {
+test('Agent sessions share a flat list projected from one snapshot', () => {
   const source = fs.readFileSync(new URL('../../src/plugins/io.rabiroute.manager.persona/web/components/PersonaAgentSessions.vue', import.meta.url), 'utf8');
-  // Devices carry the two collapse levels, so the old Agent tab bar and dropdown are gone.
-  assert.match(source, /:devices="devices"/);
-  assert.match(source, /@expand-device="expandDevice"/);
-  assert.doesNotMatch(source, /<v-tabs\b/);
-  assert.doesNotMatch(source, /<v-menu\b/);
-  // Only this Manager opens on first paint; other nodes load when the user opens them.
-  assert.match(source, /defaultOpen: node\.kind === 'local'/);
-  assert.match(source, /function expandDevice\(id: string\)/);
+  assert.match(source, /:items="visibleItems" flat-sessions/);
+  assert.doesNotMatch(source, /:devices=|@expand-device|:project-preview-limit/);
+  assert.match(source, /for \(const id of snapshot.groups.keys\(\)\) projectDevice\(id\)/);
+  assert.match(source, /agentAvatarPresentation/);
+  assert.match(source, /:items="moreOptions"/);
   // Each node reads through its own client so a read cannot borrow another owner.
   assert.match(source, /function clientFor\(node: AgentNode\)/);
 });
@@ -214,9 +211,12 @@ test('Codex asks its owning Manager for row activity and keeps older Managers re
   assert.equal(agentSessionRunning({ id: 'finished', title: 'Finished', active: false, status: { type: 'active' } }), false);
 });
 
-test('the device tree keeps selected session identity while projects collapse and expand', () => {
+test('flat Agent selection uses the source and task while grouped histories retain their own keys', () => {
   const source = fs.readFileSync(new URL('../../src/plugins/io.rabiroute.manager.persona/web/components/PersonaAgentSessions.vue', import.meta.url), 'utf8');
-  assert.match(source, /:project-preview-limit="5"/);
+  assert.match(source, /statusFilter\.value/);
+  assert.match(source, /\.session-instruction\{[^}]*grid-template-columns:minmax\(0,1fr\)/);
+  assert.match(source, /\.session-instruction-toggle>span\{[^}]*text-overflow:ellipsis/);
+  assert.match(source, /sourceFilter\.value/);
   assert.match(source, /@select="chooseRoot"/);
   assert.match(source, /:selected="selection \? selection\.entry/);
   const layout = fs.readFileSync(new URL('../../src/plugins/io.rabiroute.manager.persona/web/components/HistoryConversationLayout.vue', import.meta.url), 'utf8');

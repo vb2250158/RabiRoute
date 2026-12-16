@@ -105,10 +105,15 @@ function selectGroup(next: Group) {
   nextTick(() => {
     collectAnchors();
     if (!anchors.value.length || anchors.value[0].dataset.settingsAnchor === current.value) {
-      content.value?.scrollIntoView({ block: "start", behavior: "instant" });
+      if (window.scrollY > 0) window.scrollTo({ top: 0, behavior: "instant" });
     }
   });
 }
+
+watch(() => currentSettingsRoute.query.tab, tab => {
+  const found = groups.find(item => item.id === tab);
+  if (found) selectGroup(found.id);
+}, { immediate: true });
 
 watch(content, (element, _, cleanup) => {
   if (!element) return;
@@ -368,7 +373,7 @@ onBeforeUnmount(() => { stopDirectorySave(); stopLanSave(); });
       <v-tab v-for="item in groups" :key="item.id" :value="item.id">{{ translateText(item.label) }}</v-tab>
     </v-tabs>
     <div class="settings-layout">
-      <nav v-show="anchors.length" ref="navigation" class="settings-nav" :aria-label="translateText('页内导航')">
+      <nav v-show="anchors.length > 1" ref="navigation" class="settings-nav" :aria-label="translateText('页内导航')">
         <button v-for="item in anchors" :key="item.dataset.settingsAnchor" type="button" class="settings-nav-item"
           :class="{ active: current === item.dataset.settingsAnchor }"
           :aria-current="current === item.dataset.settingsAnchor ? 'location' : undefined" @click="navigate(item)">
@@ -379,12 +384,12 @@ onBeforeUnmount(() => { stopDirectorySave(); stopLanSave(); });
           </span>
         </button>
       </nav>
-      <div ref="content" class="settings-content" :class="{ 'settings-empty': !anchors.length }">
+      <div ref="content" class="settings-content" :class="{ 'settings-empty': anchors.length < 2 }">
         <section v-show="group === 'desktop'" data-group="desktop" id="settings-panel-desktop">
           <TrustedWebRendererHost :renderers="desktopRenderers" />
           <v-alert v-if="!desktopRenderers.length" type="info" variant="tonal">{{ translateText('桌面设置暂不可用') }}</v-alert>
         </section>
-        <section v-show="group === 'widgets'" data-group="widgets" class="settings-stack">
+        <section v-if="group === 'widgets'" data-group="widgets" class="settings-stack">
           <TrustedWebRendererHost :renderers="widgetRenderers" />
           <v-alert v-if="!widgetRenderers.length" type="info" variant="tonal">{{ translateText('暂无可用的桌面小组件') }}</v-alert>
         </section>

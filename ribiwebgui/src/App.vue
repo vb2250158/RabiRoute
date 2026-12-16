@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { translateText } from "./i18n/index";
 import { userFacingError } from "./userFacingError";
-import { computed, provide, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { computed, defineAsyncComponent, provide, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import DataUpgradeDialog from "./components/DataUpgradeDialog.vue";
 import RrConfirmDialog from "./components/ui/RrConfirmDialog.vue";
 import RrToastHost from "./components/ui/RrToastHost.vue";
@@ -55,6 +55,9 @@ import {
   type WebCommandState
 } from "./pluginCommands";
 
+import { arrangeMenu, menuKey, readMenu, workspaceKey, type MenuPreferences, type NavLink, type WorkspacePanel } from "./workspace/navigation";
+
+const WorkspaceDialog = defineAsyncComponent(() => import("./workspace/WorkspaceDialog.vue"));
 const store = useGatewayStore();
 provide("rr-chat-profile", reactive({ name: "", avatar: "" }));
 const route = useRoute();
@@ -155,7 +158,11 @@ function ensurePageDiagnostics(force = false): Promise<void> {
 }
 
 const drawerPreferences = readDrawerPreferences();
-const drawer = ref(route.path === "/docs" ? drawerPreferences.docs : drawerPreferences.default);
+const sidebarDesktop = window.matchMedia("(min-width: 960px)");
+const drawer = ref(sidebarDesktop.matches && (route.path === "/docs" ? drawerPreferences.docs : drawerPreferences.default));
+function syncDrawerSize() {
+  drawer.value = sidebarDesktop.matches && (route.path === "/docs" ? drawerPreferences.docs : drawerPreferences.default);
+}
 type ToastKind = "success" | "info" | "warning" | "error" | "progress";
 let progressToastId = 0;
 function showToast(message: string, kind: ToastKind = "success"): void {
@@ -217,30 +224,60 @@ const roleServicesTabLinks = computed(() => roleServicesTabs
   .filter(tab => isWebPageRouteActive(pluginCatalogStore.pages.value, tab.routeId))
   .filter(tab => tab.id !== "chat" || webPageRenderer(tab.routeId)?.paths.some(entry => isRoleServicesChatPath(entry.path)))
   .map(tab => {
-    const path = resolveRegisteredWebPagePath(tab.routeId, selectedRouteKey.value);
-    return { ...tab, to: tab.id === "chat" ? roleServicesChatPath(path) : path };
+    const path = resolveRegisteredWebPagePath(tab.routeId, selectedRouteKey.value, roles.selectedRoleId);
+    const value = tab.id === "chat" ? roleServicesChatPath(path) : path;
+    return { ...tab, to: isRolePage(value) ? { path: value, query: roleSourceQuery.value } : value };
   }));
 const activeRoleServicesTab = computed(() => activePluginRouteId.value === "route.overview"
-  ? (isRoleServicesChatPath(route.path) ? "chat" : "roles") : "voice");
+  ? (isRoleServicesChatPath(route.path) ? "chat" : "roles")
+  : roleServicesTabLinks.value.find(tab => tab.routeId === activePluginRouteId.value)?.id);
 const showRoleServicesTabs = computed(() => roleServicesActive.value && roleServicesTabLinks.value.length > 1);
-const interconnectionNavItems = computed(() => [
-  ...navigationGroups.value.interconnection,
-  ...navigationGroups.value.utility.filter(item => item.order < SYSTEM_NAVIGATION_ORDER)
-].sort((left, right) => left.order - right.order).map(item => ({
-  ...item,
-  title: t(item.title),
-  to: item.to.startsWith("/roles/") ? { path: item.to, query: roleSourceQuery.value } : item.to
-})));
-const systemNavItems = computed(() => navigationGroups.value.utility.filter(item => item.order >= SYSTEM_NAVIGATION_ORDER).map(item => ({
-  ...item,
-  title: t(item.title)
-})));
-const sidebarGroups = computed(() => [
-  { title: "当前角色", items: navItems.value },
-  { title: "互联服务", items: interconnectionNavItems.value },
-  { title: "系统", items: systemNavItems.value, plugins: true }
-].filter(group => group.items.length || group.plugins));
+const workspacePanel = ref<WorkspacePanel>("");
+const menu = ref(readSavedMenu());
+function readSavedMenu() {
+  try { return readMenu(window.localStorage.getItem(menuKey)); }
+  catch { return readMenu(null); }
+}
+function saveMenu(value: MenuPreferences) {
+  menu.value = value;
+  try {
+    window.localStorage.setItem(menuKey, JSON.stringify(value));
+    showToast(t("菜单已保存"));
+  } catch { showToast(t("无法保存到浏览器，本次打开期间仍可使用。"), "warning"); }
+}
+const allNavItems = computed<NavLink[]>(() => {
+  const groups = navigationGroups.value;
+  const contributed = [...navItems.value, ...groups.interconnection.map(item => ({
+    ...item, title: t(item.title),
+    to: isRolePage(item.to) ? { path: item.to, query: roleSourceQuery.value } : item.to
+  })), ...groups.utility.map(item => ({ ...item, title: t(item.title) }))];
+  const navigationIcons = new Map([
+    ["route.overview", "mdi-account-group-outline"], ["role.agent-sessions", "mdi-robot-outline"],
+    ["global.device-link", "mdi-devices"], ["route.runtime", "mdi-chart-box-outline"]
+  ]);
+  const overview = contributed.some(item => item.routeId === "route.overview");
+  const children = new Set<string>(roleServicesTabLinks.value.filter(item => item.id === "knowledge" || item.id === "config").map(item => item.routeId));
+  return [
+    { routeId: "home", title: t("首页"), icon: "mdi-home-outline", to: "/home" },
+    ...contributed.filter(item => !overview || !children.has(item.routeId))
+      .map(item => ({ ...item, icon: navigationIcons.get(item.routeId) || item.icon })),
+    { routeId: "plugins", title: t("插件"), icon: "mdi-puzzle-outline", to: "/plugins" }
+  ];
+});
+const sidebarGroups = computed(() => arrangeMenu(allNavItems.value, menu.value).filter(group => group.items.length));
 const footerNavItems = computed(() => navigationGroups.value.footer.map(item => ({ ...item, title: t(item.title) })));
+const workspaceLinks = computed(() => new Map<string, NavLink>([
+  ...allNavItems.value, ...footerNavItems.value, ...roleServicesTabLinks.value.filter(tab => tab.id !== "roles")
+    .map(tab => ({ ...tab, routeId: tab.id === "chat" ? "role.chat" : tab.routeId, title: t(tab.title) }))
+].map(link => [link.routeId, link])));
+provide(workspaceKey, { links: workspaceLinks, panel: workspacePanel, drawer, refresh });
+function onWorkspaceKey(event: KeyboardEvent): void {
+  if (event.defaultPrevented || embeddedPlanView.value || event.isComposing || event.altKey || event.shiftKey
+      || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "k") return;
+  if (!workspacePanel.value && document.querySelector(".v-dialog.v-overlay--active, dialog[open], [aria-modal=true]")) return;
+  event.preventDefault();
+  workspacePanel.value = workspacePanel.value ? "" : "search";
+}
 // Role creation still arrives in the route-control package's original primary slot; the host renders it on the role list page instead of the sidebar footer.
 const roleServicesCommands = computed(() => roleServicesActive.value && activeRoleServicesTab.value === "roles"
   ? webCommandsInSlot(pluginCatalogStore.commands.value, "sidebar-footer-primary", route.path)
@@ -262,8 +299,7 @@ const pageContext = computed(() => {
 });
 // Served by the Manager at runtime; a bound URL keeps the bundler from importing it.
 const brandIconUrl = webBrandIconUrl();
-// Utility pages at or after this order are host maintenance pages and share the "系统" group.
-const SYSTEM_NAVIGATION_ORDER = 70;
+const isHome = computed(() => route.name === "home");
 const routeOptions = computed(() => store.gateways.map(gateway => {
   const title = String(gateway.routeName || gateway.name || gateway.id);
   return { title, value: gateway.id };
@@ -416,7 +452,7 @@ watch([() => route.path, () => route.query.source], () => {
 }, { immediate: true });
 function agentServiceQuery() {
   if (!route.path.endsWith('/agent-sessions')) return {};
-  return { tab: route.query.tab, agent: route.query.agent };
+  return { tab: route.query.tab, agent: route.query.agent, sessionSource: route.query.sessionSource, thread: route.query.thread };
 }
 function selectRole(id: string, source = roles.sourceDeviceId): void {
   if (!id || (id === roles.selectedRoleId && source === roles.sourceDeviceId)) return;
@@ -436,6 +472,8 @@ const releaseRoleGuard = router.beforeEach(async to => {
 });
 
 onMounted(() => {
+  window.addEventListener("keydown", onWorkspaceKey);
+  sidebarDesktop.addEventListener("change", syncDrawerSize);
   void loadInterfaceTheme();
   window.addEventListener("beforeunload", beforeUnload);
   window.addEventListener(INTERFACE_THEME_CHANGED, onInterfaceThemeChanged);
@@ -512,11 +550,12 @@ watch(
       drawer.value = false;
       return;
     }
-    drawer.value = drawerPreferences.default;
+    drawer.value = sidebarDesktop.matches && drawerPreferences.default;
   }
 );
 
 watch(drawer, value => {
+  if (!sidebarDesktop.matches) return;
   if (route.path === "/docs") drawerPreferences.docs = value;
   else drawerPreferences.default = value;
   writeDrawerPreferences(drawerPreferences);
@@ -525,6 +564,8 @@ watch(drawer, value => {
 onBeforeUnmount(() => {
   pageHeaderObserver.disconnect();
   dataUpgradeController.dispose();
+  window.removeEventListener("keydown", onWorkspaceKey);
+  sidebarDesktop.removeEventListener("change", syncDrawerSize);
   releaseRoleGuard();
   window.removeEventListener("beforeunload", beforeUnload);
   window.removeEventListener(INTERFACE_THEME_CHANGED, onInterfaceThemeChanged);
@@ -602,14 +643,19 @@ async function selectGateway(id: string): Promise<void> {
 
 <template>
   <v-app>
-    <v-navigation-drawer v-if="!embeddedPlanView" v-model="drawer" width="264" class="app-sidebar">
+    <v-navigation-drawer v-if="!embeddedPlanView" v-model="drawer" width="236" :mobile-breakpoint="960" class="app-sidebar">
       <div class="sidebar-brand">
         <img :src="brandIconUrl" alt="" />
-        <span class="sidebar-brand-name">RabiRoute</span>
-        <div v-if="store.meta.version" class="sidebar-brand-version" data-no-i18n>v{{ store.meta.version }}</div>
+        <div class="sidebar-identity" data-no-i18n>
+          <span class="sidebar-brand-name">RabiRoute</span>
+          <div v-if="store.meta.version" class="sidebar-brand-version">v{{ store.meta.version }}</div>
+        </div>
+        <v-btn class="sidebar-close" variant="text" size="small" icon="mdi-dock-left" :aria-label="t('收起导航')" v-rr-tip="t('收起导航')" @click="drawer = false" />
       </div>
-
-      <div class="sidebar-context">
+      <button type="button" class="sidebar-search" aria-keyshortcuts="Control+k Meta+k" @click="workspacePanel = 'search'">
+        <v-icon icon="mdi-magnify" size="18" />{{ t("全局搜索") }}<kbd>Ctrl K</kbd>
+      </button>
+      <div v-if="showRoleSwitcher || showRouteSwitcher" class="sidebar-context">
         <RoleSourcePicker @select="selectRole" />
         <v-autocomplete
           v-if="showRouteSwitcher && !showRoleSwitcher"
@@ -632,27 +678,29 @@ async function selectGateway(id: string): Promise<void> {
       </div>
 
       <nav class="sidebar-scroll" :aria-label="t('导航')">
-        <div v-for="group in sidebarGroups" :key="group.title" class="sidebar-group">
-          <div class="sidebar-group-label">{{ t(group.title) }}</div>
-          <router-link v-for="item in group.items" :key="item.key" :to="item.to" class="sidebar-link" active-class="is-active"
-            :class="{ 'is-active': (item.routeId === roleServicesTabs[0].routeId && roleServicesActive)
+        <div v-for="group in sidebarGroups" :key="group.key" class="sidebar-group">
+          <div class="sidebar-group-label" data-no-i18n>{{ menu.labels[group.key] || t(group.title) }}</div>
+          <router-link v-for="item in group.items" :key="item.routeId" :to="item.to" class="sidebar-link" active-class="is-active"
+            :class="{ 'is-active': (item.routeId === 'route.overview' && roleServicesActive)
               || (item.routeId === 'route.runtime' && showDiagnosticsHistoryTabs) }">
             <v-icon :icon="item.icon" />
             <span class="sidebar-link-label">{{ item.title }}</span>
-          </router-link>
-          <router-link v-if="group.plugins" to="/plugins" class="sidebar-link" active-class="is-active">
-            <v-icon icon="mdi-puzzle-outline" />
-            <span class="sidebar-link-label">{{ t("插件") }}</span>
           </router-link>
         </div>
       </nav>
 
       <div class="sidebar-footer">
+        <div class="sidebar-extra">
+          <button type="button" class="sidebar-link" @click="workspacePanel = 'all'">
+            <v-icon icon="mdi-view-grid-outline" /><span class="sidebar-link-label">{{ t("全部功能") }}</span>
+          </button>
+          <v-btn variant="text" icon="mdi-tune-variant" size="small" :aria-label="t('自定义菜单')" v-rr-tip="t('自定义菜单')" @click="workspacePanel = 'menu'" />
+        </div>
         <div class="sidebar-dock">
-          <div class="sidebar-status" role="status">
+          <div class="sidebar-status" role="status" :title='t(managerConnected ? "服务已连接" : "服务未连接")'>
             <span class="connection-dot" :class="{ 'is-online': managerConnected }" aria-hidden="true" />
             <Transition name="sidebar-status" mode="out-in">
-              <span :key="managerConnected ? 'online' : 'offline'" class="sidebar-status-text" :class="{ 'is-offline': !managerConnected }">{{ t(managerConnected ? "服务已连接" : "服务未连接") }}</span>
+              <span :key="managerConnected ? 'online' : 'offline'" class="sidebar-status-text" :class="{ 'is-offline': !managerConnected }">{{ t(managerConnected ? "已连接" : "离线") }}</span>
             </Transition>
             <div class="sidebar-tools">
               <LocaleSwitcher compact />
@@ -689,9 +737,11 @@ async function selectGateway(id: string): Promise<void> {
       </div>
     </v-navigation-drawer>
 
+    <WorkspaceDialog v-if="workspacePanel" v-model="workspacePanel" :menu="menu" :items="allNavItems"
+      @save="saveMenu" @setup="store.openQuickSetup()" />
     <v-main class="shell-main" :style="{ '--rr-content-height': `calc(100dvh - ${embeddedPlanView ? 0 : pageHeaderHeight}px)` }"
-      :class="{ 'navigation-collapsed': !drawer, 'is-embedded': embeddedPlanView, 'has-role-services-tabs': showRoleServicesTabs }">
-    <div v-if="!embeddedPlanView" ref="pageHeader">
+      :class="{ 'is-home': isHome, 'navigation-collapsed': !drawer, 'is-embedded': embeddedPlanView, 'has-role-services-tabs': showRoleServicesTabs }">
+    <div v-if="!embeddedPlanView && !isHome" ref="pageHeader">
     <header class="page-bar">
       <v-btn icon="mdi-menu" variant="text" :aria-label="t('导航')" v-rr-tip="t('导航')" :aria-expanded="drawer" @click="drawer = !drawer" />
       <div class="page-bar-heading">

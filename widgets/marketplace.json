@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "widgets": [
+    {
+      "kind": "clock",
+      "name": "山间时刻",
+      "author": "RabiRoute",
+      "version": "1.0.0",
+      "archive": "https://raw.githubusercontent.com/vb2250158/RabiRoute/main/widgets/still-time.json",
+      "sha256": "66212f8d7c0ff460bb0e8732ea64d3f4522987622ff86b9a0627e2cd933401cd",
+      "bytes": 399
+    },
+    {
+      "kind": "note",
+      "name": "今日一件事",
+      "author": "RabiRoute",
+      "version": "1.0.0",
+      "archive": "https://raw.githubusercontent.com/vb2250158/RabiRoute/main/widgets/pocket-note.json",
+      "sha256": "2d843e89e54bb98db3af6f420f44ecbab5b17e27baae7654dd8f2ebd88f07ec2",
+      "bytes": 440
+    },
+    {
+      "kind": "countdown",
+      "name": "新年倒计时",
+      "author": "RabiRoute",
+      "version": "1.0.0",
+      "archive": "https://raw.githubusercontent.com/vb2250158/RabiRoute/main/widgets/first-day.json",
+      "sha256": "c47dddba538c42fb474dd98e425dc4bf22c93a54cbe695c6fe081c114a7bf022",
+      "bytes": 387
+    },
+    {
+      "kind": "agent-overlay",
+      "name": "专注动态",
+      "author": "RabiRoute",
+      "version": "1.0.0",
+      "archive": "https://raw.githubusercontent.com/vb2250158/RabiRoute/main/widgets/quiet-agent.json",
+      "sha256": "f8ab02116de67427f6d92549b7c1c87214789becfd5fd57d2d73d9f02026677c",
+      "bytes": 307
+    }
+  ]
+}

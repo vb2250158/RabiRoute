@@ -640,6 +640,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.pet-studio { container: pet-workspace / inline-size; }
 .pet-studio { display: grid; gap: 14px; min-width: 0; }
 
 .pet-studio__toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 16px; }
@@ -691,7 +692,7 @@ onBeforeUnmount(() => {
 .pet-save { display: inline-flex; align-items: center; gap: 4px; color: var(--rr-muted); font-size: 12px; }
 .pet-save.is-dirty { color: var(--rr-warning-text); }
 .pet-save.is-error { color: var(--rr-error-text); }
-.pet-save.is-saving .v-icon { animation: pet-spin 900ms linear infinite; }
+.pet-save.is-saving .v-icon { animation: pet-spin var(--rr-duration-spin) linear infinite; }
 
 
 .pet-library-button {
@@ -786,7 +787,7 @@ onBeforeUnmount(() => {
 }
 
 .pet-ghost img { width: 44px; height: 44px; border-radius: 10px; object-fit: contain; background: var(--rr-subtle); }
-.pet-ghost.is-landing { opacity: 0; transform: rotate(0) scale(.86); transition: left 180ms var(--rr-ease-out), top 180ms var(--rr-ease-out), transform 180ms var(--rr-ease-out), opacity 180ms var(--rr-ease-out); }
+.pet-ghost.is-landing { opacity: 0; transform: rotate(0) scale(.86); transition: left var(--rr-duration-base) var(--rr-ease-out), top var(--rr-duration-base) var(--rr-ease-out), transform var(--rr-duration-base) var(--rr-ease-out), opacity var(--rr-duration-base) var(--rr-ease-out); }
 
 .pet-toasts { position: fixed; left: 50%; bottom: 28px; z-index: 2500; display: grid; justify-items: center; gap: 8px; transform: translateX(-50%); pointer-events: none; }
 .pet-toast { display: inline-flex; align-items: center; gap: 8px; max-width: min(560px, calc(100vw - 32px)); padding: 8px 10px 8px 14px; border: 1px solid var(--rr-border); border-radius: 999px; background: var(--rr-surface-chrome); box-shadow: var(--rr-shadow-overlay); color: var(--rr-text); font-size: 13px; pointer-events: auto; }
@@ -801,13 +802,13 @@ onBeforeUnmount(() => {
 
 @keyframes pet-spin { to { transform: rotate(360deg); } }
 
-@media (max-width: 980px) {
+@container pet-workspace (max-width: 980px) {
   .pet-studio__body { grid-template-columns: minmax(0, 1fr); }
   .pet-studio__stage { position: static; }
   .pet-studio__tools { margin-left: 0; }
 }
 
-@media (max-width: 560px) {
+@container pet-workspace (max-width: 560px) {
   .pet-wait-grid, .pet-corners { grid-template-columns: 1fr; }
   .pet-library-button kbd { display: none; }
 }
@@ -818,6 +819,6 @@ onBeforeUnmount(() => {
 </style>
 
 <style>
-body.pet-drag-active, body.pet-drag-active * { cursor: grabbing !important; }
+body.pet-drag-active, body.pet-drag-active #app * { cursor: grabbing; }
 body.pet-drag-active { user-select: none; -webkit-user-select: none; }
 </style>

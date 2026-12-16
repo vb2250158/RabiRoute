@@ -7,11 +7,12 @@ from dataclasses import dataclass
 from functools import lru_cache
 from random import Random
 
-from PySide6.QtCore import QEvent, QSize, Qt
+from PySide6.QtCore import QEvent, QSize, Qt, Slot
 from PySide6.QtGui import QBrush, QColor, QFont, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QWidget
 
 from .agent_icon import agent_icon
+from .theme_colors import lightness, mix, on_accent, readable
 
 FONT = "Microsoft YaHei UI"
 RADIUS = 18
@@ -19,20 +20,6 @@ ACTION_SIZE = 30
 APPEAR_MS = 220
 PRESS_MS = 170
 EXIT_MS = 140
-
-
-def mix(base, color, amount):
-    return QColor.fromRgbF(*(a + (b-a)*amount for a, b in zip(base.getRgbF()[:3], color.getRgbF()[:3])))
-
-
-def lightness(color):
-    def linear(c):
-        return c / 12.92 if c <= .04045 else ((c + .055) / 1.055) ** 2.4
-    return sum(linear(c)*w for c,w in zip(color.getRgbF(), (.2126,.7152,.0722)))
-
-
-def on_accent(accent):
-    return QColor(Qt.black if lightness(accent) > .179 else Qt.white)
 
 
 @dataclass(frozen=True)
@@ -46,11 +33,17 @@ class WidgetColors:
     translucent: bool
 
     @classmethod
-    def current(cls):
+    def current(cls, style=None):
         pal = QApplication.palette()
         base = pal.window().color()
         fg = pal.windowText().color()
         accent = pal.highlight().color()
+        if style and style["theme"] == "custom":
+            base = QColor(style["background"])
+            fg = on_accent(base)
+        if style and style["theme"] != "follow":
+            accent = QColor(style["accent"])
+        accent = readable(accent, base, 3.0)
         return cls(base, fg, mix(base, fg, .75), accent, on_accent(accent),
                    pal.shadow().color(), allows_transparency())
 
@@ -100,17 +93,32 @@ class DesktopSurface(QWidget):
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.colors = WidgetColors.current()
         self.placement = None
+        self.pack = {}
+        self.content = {}
+        self.record = None
+
+    def apply_record(self, record):
+        if self.record == record or self.placement.moving:
+            return
+        if record:
+            self.placement.preset(record["anchor"], record["placement"])
+        self.pack = record["pack"] if record else {}
+        self.content = self.pack.get("content", {})
+        self.colors = WidgetColors.current(self.pack.get("style"))
+        self.theme_changed()
+        self.design_changed()
+        self.reposition()
+        self.update()
+        self.record = record
+
+    def design_changed(self):
+        """Rebuild only the parts that depend on this widget's content."""
 
     def configure_position(self, directory, key):
         from .widget_position import PositionController
         self.placement = PositionController(self, directory, key)
 
-    def watch_screen(self, screen):
-        screen.availableGeometryChanged.connect(self.screen_changed)
-        screen.geometryChanged.connect(self.screen_changed)
-        screen.logicalDotsPerInchChanged.connect(self.screen_changed)
-        self.screen_changed()
-
+    @Slot()
     def screen_changed(self, *_):
         if self.placement and self.isVisible() and not self.placement.moving:
             self.placement.refresh.start(75)
@@ -186,7 +194,7 @@ class DesktopSurface(QWidget):
     def event(self, event):
         if event.type() == QEvent.ApplicationPaletteChange and hasattr(self, "colors"):
             allows_transparency.cache_clear()
-            colors = WidgetColors.current()
+            colors = WidgetColors.current(getattr(self, 'pack', {}).get('style'))
             if colors != self.colors:
                 self.colors = colors
                 self.theme_changed()
@@ -215,8 +223,10 @@ class DesktopSurface(QWidget):
         p.save()
         p.setPen(Qt.NoPen)
         accent, surface = colors.accent, colors.surface
+        style = self.pack.get("style", {})
+        radius = min(style.get("radius", radius), rect.width()/2, rect.height()/2)
         if colors.translucent:
-            opacity = .84
+            opacity = style.get('opacity', 84) / 100
             fill = QLinearGradient(rect.topLeft(), rect.bottomRight())
             fill.setColorAt(0, tint(mix(surface, accent, .11 + .08*focus), opacity))
             fill.setColorAt(.45, tint(surface, opacity + .05))

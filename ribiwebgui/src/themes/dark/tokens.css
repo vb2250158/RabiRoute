@@ -1,4 +1,7 @@
 html[data-rabiroute-theme="dark"] {
+  --rr-illustration-sun: #ffe2a8;
+  --rr-illustration-cloud: #e3f2ff;
+  --rr-illustration-peach: #ffa581;
   --rr-page-canvas: #10161d;
   --rr-canvas: #121a22;
   --rr-surface: #19242e;

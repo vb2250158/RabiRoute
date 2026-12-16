@@ -18,10 +18,11 @@
 
 | やりたいこと | 画面とガイド |
 | --- | --- |
+| 会話を再開、PC を操作、ホームを設定、ウィジェットを作成 | **ホーム／設定** · [画面と操作](interface-and-status_ja.md) · [テーマとウィジェット](interface-theme_ja.md) |
 | QQ などの接続を管理し、グループや個別の会話、転送メッセージを読む | **メッセージサービス** · [メッセージサービスと QQ の履歴](message-services_ja.md) |
-| 特定のメッセージを指定タスクに配信する | **ペルソナ設定 → メッセージコネクター／自動化** · [メッセージルート](routes-and-adapters_ja.md) · [ペルソナとルール](personas-and-rules_ja.md) |
+| 特定のメッセージを指定タスクに配信する | **ロールサービス → ロール設定 → メッセージコネクター／自動化** · [メッセージルート](routes-and-adapters_ja.md) · [ペルソナとルール](personas-and-rules_ja.md) |
 | Agent のプロジェクトや返信を表示し、元のタスクを続ける | **Agent サービス** · [Agent とセッション](agents-and-sessions_ja.md) |
-| PC ごとのペルソナ、計画、メモリ、スキルを確認する | **ロールサービス／計画と記憶** · [スキル](persona-skills_ja.md) · [計画とメモリ（英語）](../plan-and-memory-model_en.md) |
+| PC ごとのペルソナ、計画、メモリ、スキルを確認する | **ロールサービス → 計画と記憶** · [スキル](persona-skills_ja.md) · [計画とメモリ（英語）](../plan-and-memory-model_en.md) |
 | 別の PC の画面、ターミナル、ファイルを操作する | **デバイス連携** · [PC の操作](computer-control_ja.md) |
 | テーマ、プラグイン、スマートホームを設定する | **設定／プラグイン** · [テーマ](interface-theme_ja.md) · [プラグイン](plugins_ja.md) · [スマートホーム](home-devices_ja.md) |
 

@@ -5,7 +5,7 @@ from collections import OrderedDict
 import time
 
 from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPointF, QPropertyAnimation, QRect, QSize, Qt, QTimer, QVariantAnimation, Signal, qInfo
-from PySide6.QtGui import QColor, QCursor, QMouseEvent, QPainter, QPen, QPixmap, QTransform
+from PySide6.QtGui import QCursor, QMouseEvent, QPainter, QPalette, QPen, QPixmap, QTransform
 from PySide6.QtWidgets import QApplication, QGraphicsOpacityEffect, QLabel, QStyle, QWidget
 
 from .desktop_pet_client import DesktopPetPack, DesktopPetState, LoadedDesktopPetAnimation
@@ -66,7 +66,8 @@ class _TravelHalo(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         strength = math.sin(math.pi * self.progress)
-        color = QColor(130, 185, 255, round(220 * strength))
+        color = self.palette().color(QPalette.ColorRole.Highlight)
+        color.setAlpha(round(220 * strength))
         painter.setPen(QPen(color, 3))
         radius = self.width() * (0.2 + 0.23 * strength)
         center_x, center_y = self.width() / 2, self.height() * 0.84
@@ -410,10 +411,17 @@ class DesktopPetWindow(QWidget):
         self.resize(176, 112)
         self._label.setGeometry(self.rect())
         self._label.setText(text)
+        self._apply_placeholder_theme()
+
+    def _apply_placeholder_theme(self) -> None:
+        # Qt caches palette() in stylesheets until the next polish.
+        palette = QApplication.palette()
         self._label.setStyleSheet(
-            "QLabel { color: white; background: rgba(37, 48, 75, 205); "
-            "border: 1px solid rgba(181, 201, 255, 160); border-radius: 18px; "
-            "font-size: 15px; padding: 12px; }"
+            "QLabel { "
+            f"color: {palette.windowText().color().name()}; "
+            f"background: {palette.window().color().name()}; "
+            f"border: 1px solid {palette.midlight().color().name()}; "
+            "border-radius: 18px; font-size: 15px; padding: 12px; }"
         )
 
     def start_buffered_animation(self, pack: DesktopPetPack, state: DesktopPetState, frames: DesktopPetFrames) -> None:
@@ -1450,6 +1458,8 @@ class DesktopPetWindow(QWidget):
 
     def event(self, event) -> bool:
         result = super().event(event)
+        if event.type() == QEvent.Type.PaletteChange and hasattr(self, "_label") and self._label.text():
+            self._apply_placeholder_theme()
         if hasattr(self, "_pixel_size_timer"):
             if event.type() == QEvent.Type.DevicePixelRatioChange:
                 # Apply before the first repaint at the new DPI, rather than

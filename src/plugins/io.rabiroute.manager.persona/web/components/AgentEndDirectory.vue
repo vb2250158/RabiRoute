@@ -401,6 +401,7 @@ onScopeDispose(() => {
 </template>
 
 <style scoped>
+.agent-end-directory { container: agent-directory / inline-size; }
 .agent-end-directory { display: grid; gap: 12px; min-width: 0; }
 .agent-end-directory__toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .agent-end-directory__toolbar > .v-text-field { flex: 1 1 16rem; min-width: 0; }
@@ -420,7 +421,7 @@ onScopeDispose(() => {
 .agent-end-directory__setup :deep(.v-chip) { max-width: 100%; height: auto; min-height: 24px; white-space: normal; }
 .agent-end-directory__row-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: end; gap: 4px; }
 .agent-end-directory__install-result { grid-column: 1 / -1; margin: 0; font-size: .875rem; color: var(--rr-muted); }
-@media (max-width: 960px) {
+@container agent-directory (max-width: 960px) {
   .agent-end-directory__row-layout { grid-template-columns: minmax(0, 1fr) auto; }
   .agent-end-directory__setup { grid-column: 1 / -1; grid-row: 2; }
 }
@@ -428,7 +429,7 @@ onScopeDispose(() => {
 .agent-end-directory__machine-warning { margin: 0 12px 8px; }
 .agent-end-directory__diagnostics { padding-inline-start: 20px; margin-block-start: 4px; overflow-wrap: anywhere; }
 .agent-end-directory__empty { padding: 12px 16px; margin: 0; }
-@media (max-width: 430px) {
+@container agent-directory (max-width: 430px) {
   .agent-end-directory__row { padding-inline: 12px; }
   .agent-end-directory__setup { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .agent-end-directory__row-actions { flex-direction: column; align-items: end; margin-inline-start: 4px; }

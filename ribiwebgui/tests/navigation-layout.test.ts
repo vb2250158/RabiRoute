@@ -15,15 +15,16 @@ const desktopSettingsRendererSource = fs.readFileSync(new URL("../../src/plugins
 
 test("sidebar renders only catalog navigation backed by activated pages", () => {
   const primaryIndex = appSource.indexOf("const navItems = computed");
-  const sidebarGroups = appSource.match(/const sidebarGroups = computed\(\(\) => \[([\s\S]*?)\]\.filter\(/)?.[1] ?? "";
+  const dialog = fs.readFileSync(new URL("../src/workspace/WorkspaceDialog.vue", import.meta.url), "utf8");
   const sidebarRenderIndex = appSource.indexOf("v-for=\"group in sidebarGroups\"");
   const footerRenderIndex = appSource.indexOf("v-for=\"item in footerNavItems\"");
   const configDirectoryIndex = appSource.indexOf("v-for=\"command in sidebarCommands\"");
 
   assert.ok(primaryIndex >= 0);
-  assert.deepEqual([...sidebarGroups.matchAll(/items: (\w+)\.value/g)].map(match => match[1]), [
-    "navItems", "interconnectionNavItems", "systemNavItems"
-  ]);
+  assert.match(appSource, /arrangeMenu\(allNavItems.value, menu.value\)/);
+  assert.match(appSource, /groups.interconnection.map/);
+  assert.match(appSource, /groups.utility.map/);
+  assert.match(dialog, /links.value.values\(\)/);
   assert.match(appSource, /const footerNavItems = computed\(\(\) => navigationGroups\.value\.footer/);
   assert.ok(sidebarRenderIndex >= 0);
   assert.ok(footerRenderIndex > sidebarRenderIndex);
@@ -83,7 +84,11 @@ test("system selection settings render through the trusted Desktop renderer on S
   assert.match(desktopSettingsRendererSource, /系统级截图/);
   assert.match(desktopSettingsRendererSource, /Windows 登录启动/);
   assert.match(desktopSettingsRendererSource, /themeOptions/);
-  assert.match(desktopSettingsRendererSource, /option\.webResourceId/);
+  assert.match(desktopSettingsRendererSource, /<DesktopThemePicker\b/);
+  const picker = fs.readFileSync(new URL("../../src/plugins/io.rabiroute.manager.desktop/web/components/renderers/DesktopThemePicker.vue", import.meta.url), "utf8");
+  assert.match(picker, /:key="item\.webResourceId"/);
+  assert.match(picker, /<v-autocomplete[^>]+:items="installed"[^>]+item-value="themeId"/);
+  assert.match(picker, /props\.options\.some\(item => item\.themeId === id\)/);
   assert.doesNotMatch(desktopSettingsRendererSource, /selectionSpeechAdvanced/);
   assert.match(desktopSettingsRendererSource, /desktopScreenshotShortcut/);
   assert.match(desktopSettingsRendererSource, /desktopAutostart/);

@@ -93,6 +93,48 @@ class ThemeTest(unittest.TestCase):
         self.assertIn("#17242b", theme_stylesheet("QWidget { background: #ffffff; }", theme_id))
         self.assertEqual(apply_rabi_application_theme(self.app, theme_id), theme_id)
 
+    def test_same_brightness_updates_actions_screenshots_and_readable_inks(self) -> None:
+        from rabiroute_tray.system_selection import SelectionActionBar
+        from rabiroute_tray.system_screenshot import _screenshot_theme_colors
+        from rabiroute_tray.theme_colors import contrast
+
+        from PySide6.QtTest import QTest
+        bar = SelectionActionBar(lambda: [])
+        bar.show()
+        try:
+            for hue, fill in (("#6847ad", "#f9f4ff"), ("#eaff64", "#f2ffe6")):
+                identifier = register_custom_theme({
+                    "id": "custom:summer-green", "colors": {"surface": fill, "accent": hue},
+                    "styles": {"cornerRadius": 0},
+                })
+                apply_rabi_application_theme(self.app, identifier)
+                # The palette change and stylesheet refresh run in separate event turns.
+                for _ in range(10):
+                    if hue in bar.styleSheet():
+                        break
+                    QTest.qWait(5)
+                self.assertIn(hue, bar.styleSheet())
+                self.assertIn(fill, bar._delivery_menu.styleSheet())
+                self.assertEqual(_screenshot_theme_colors()["surface"], fill)
+                palette = self.app.palette()
+                self.assertGreaterEqual(contrast(palette.highlight().color(), palette.highlightedText().color()), 4.5)
+                self.assertIn("border-radius: 0px", rabi_menu_stylesheet(identifier))
+        finally:
+            bar.close()
+            bar.deleteLater()
+            register_custom_theme(None)
+            apply_rabi_application_theme(self.app, "light")
+
+    def test_custom_palette_is_applied_once_even_when_a_color_is_another_token(self) -> None:
+        try:
+            identifier = register_custom_theme({
+                "id": "custom:single-pass", "colors": {"surface": "#112033", "text": "#ffffff"},
+            })
+            self.assertEqual(theme_stylesheet("color: #112033; background: #FFFFFF;", identifier),
+                             "color: #ffffff; background: #112033;")
+        finally:
+            register_custom_theme(None)
+
     def test_custom_theme_registration_rejects_invalid_hex_and_clears_stale_entries(self) -> None:
         first_id = register_custom_theme({
             "id": "custom:first-theme",

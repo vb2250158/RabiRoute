@@ -1,6 +1,9 @@
 /* Shared appearance tokens. The Manager-owned setting chooses the root theme attribute. */
 :root,
 html[data-rabiroute-theme="light"] {
+  --rr-illustration-sun: #ffd18a;
+  --rr-illustration-cloud: #ffffff;
+  --rr-illustration-peach: #f79568;
   --rr-page-canvas: #eef6f8;
   --rr-canvas: #f6f8fb;
   --rr-surface: #ffffff;

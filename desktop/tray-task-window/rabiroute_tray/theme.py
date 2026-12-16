@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import re
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication, QMenu
 
+from .theme_colors import mix, readable
 from .themes import has_theme, theme_definition
 
 
@@ -36,10 +39,14 @@ def resolve_theme(theme: object, app: QApplication) -> str:
 
 
 def theme_stylesheet(stylesheet: str, theme: object) -> str:
-    result = stylesheet
-    colors = theme_definition(normalize_theme(theme)).get("color_replacements", {})
-    for light, dark in colors.items():
-        result = result.replace(light, dark)
+    definition = theme_definition(normalize_theme(theme))
+    colors = definition.get("color_replacements", {})
+    # Apply once: a custom color may itself be a key in the source palette.
+    result = re.sub(r"#[0-9a-fA-F]{6}\b", lambda m: colors.get(m[0].lower(), m[0]), stylesheet)
+    radius = definition.get("radius")
+    if radius is not None:
+        result = re.sub(r"border-radius: (6|8|10|12|14|16)px;", lambda m:
+                        f"border-radius: {min(radius, int(m[1]) + 4)}px;", result)
     return result
 
 
@@ -103,7 +110,20 @@ def apply_rabi_application_theme(app: QApplication, theme: object) -> str:
     palette = QPalette(app.palette())
     for role, color in theme_definition(resolved)["application_palette"].items():
         palette.setColor(role, QColor(color))
-    app.setPalette(palette)
+    role = QPalette.ColorRole
+    surface, text = palette.button().color(), palette.text().color()
+    muted = readable(mix(surface, text, .68), surface)
+    palette.setColor(role.PlaceholderText, muted)
+    palette.setColor(role.Mid, muted)
+    palette.setColor(role.LinkVisited, palette.link().color())
+    palette.setColor(role.Light, mix(surface, text, .07))
+    palette.setColor(role.Midlight, mix(surface, text, .14))
+    palette.setColor(role.Dark, mix(surface, text, .28))
+    for name in (role.ButtonText, role.Text, role.WindowText):
+        palette.setColor(QPalette.ColorGroup.Disabled, name, muted)
+    palette.setColor(role.HighlightedText, readable(palette.highlightedText().color(), palette.highlight().color()))
+    if app.palette() != palette:
+        app.setPalette(palette)
     stylesheet = rabi_scrollbar_stylesheet(resolved)
     if app.styleSheet() != stylesheet:
         app.setStyleSheet(stylesheet)

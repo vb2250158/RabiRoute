@@ -1,10 +1,10 @@
 import type { ThemeData } from "../../src/themePackage";
 import { wallpaperDocument, wallpaperStyle } from "./visual";
 import { readActiveTheme } from "./client";
-import "./wallpaper.css";
 
 export function watchWorkshopWallpaper(): () => void {
   if (typeof document === "undefined" || typeof matchMedia !== "function" || typeof MutationObserver === "undefined") return () => {};
+  void import("./wallpaper.css");
   const root = document.documentElement;
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   const holder = document.createElement("div");

@@ -246,7 +246,7 @@ function clearFilters(): void {
   background: var(--rr-surface-glass);
   backdrop-filter: blur(var(--rr-blur-overlay));
   box-shadow: var(--rr-shadow-overlay), var(--rr-highlight);
-  transition: opacity 160ms var(--rr-ease-out), transform 200ms var(--rr-ease-out);
+  transition: opacity var(--rr-duration-base) var(--rr-ease-out), transform var(--rr-duration-base) var(--rr-ease-out);
 }
 
 /* While an asset is carried the library steps aside so the slots underneath stay visible and hit-testable. */

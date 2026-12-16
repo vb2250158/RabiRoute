@@ -564,7 +564,12 @@ class SystemScreenshotTest(unittest.TestCase):
             overlay = CountingOverlay(ScreenshotHistory((path,)), QRect(0, 0, 100, 60))
             candidate_rect = QRect(10, 8, 50, 30)
             candidate = ScreenshotWindowCandidate(QRect(overlay.mapToGlobal(candidate_rect.topLeft()), candidate_rect.size()))
-            overlay.set_window_candidates((candidate,))
+            # Hold the initial pointer inside this candidate. An actual transition
+            # from another window must repaint its outline once.
+            with patch("rabiroute_tray.system_screenshot.QCursor.pos",
+                       return_value=overlay.mapToGlobal(QPoint(14, 12))):
+                overlay.set_window_candidates((candidate,))
+            self.assertEqual(overlay._hover_window_candidate, candidate)
             overlay.update_calls = 0
 
             QApplication.sendEvent(

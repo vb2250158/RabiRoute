@@ -162,6 +162,7 @@ function restoreFocus() {
 </template>
 
 <style scoped>
+.model-table-shell { container: model-table / inline-size; }
 .model-table-shell { overflow-x: auto; border: 1px solid var(--rr-border); border-radius: 8px; background: var(--rr-surface); }
 .model-table-shell:focus-visible { outline: 2px solid var(--rr-accent); outline-offset: 2px; }
 .model-table { width: 100%; min-width: 680px; border-collapse: collapse; table-layout: fixed; }
@@ -189,7 +190,7 @@ function restoreFocus() {
 .model-table td:last-child, .model-table th:last-child { text-align: right; }
 .model-ability-detail { margin-top: 10px; overflow-wrap: anywhere; }
 .model-ability-description, .model-ability-detail { white-space: pre-line; line-height: 1.6; }
-@media (max-width: 720px) {
+@container model-table (max-width: 720px) {
   .model-table, .model-table tbody { display: block; min-width: 0; }
   .model-table thead { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
   .model-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 7px 12px; padding: 14px; }

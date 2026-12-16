@@ -12,13 +12,3 @@
   height: 100%;
   object-fit: cover;
 }
-html[data-workshop-wallpaper] #app .v-application {
-  background: color-mix(in srgb, var(--rr-canvas) 54%, transparent) !important;
-}
-html[data-workshop-wallpaper] #app .app-sidebar.v-navigation-drawer {
-  background: color-mix(in srgb, var(--rr-page-canvas) 84%, transparent) !important;
-  backdrop-filter: blur(var(--rr-blur-overlay));
-}
-html[data-workshop-wallpaper] #app .app-card.glass-card {
-  background-color: var(--rr-surface-glass) !important;
-}

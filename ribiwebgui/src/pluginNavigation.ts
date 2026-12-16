@@ -48,7 +48,9 @@ export const roleServicesTitle = "角色服务";
 export const roleServicesTabs = [
   { id: "roles", routeId: "route.overview", title: "角色列表", icon: "mdi-view-dashboard-outline" },
   { id: "chat", routeId: "route.overview", title: "聊天", icon: "mdi-message-text-outline" },
-  { id: "voice", routeId: "global.voice-assistant", title: "语音助手", icon: "mdi-microphone-message" }
+  { id: "voice", routeId: "global.voice-assistant", title: "语音助手", icon: "mdi-microphone-message" },
+  { id: "config", routeId: "route.persona", title: "角色配置", icon: "mdi-account-heart-outline" },
+  { id: "knowledge", routeId: "route.knowledge", title: "计划与记忆", icon: "mdi-notebook-check-outline" }
 ] as const;
 const [roleList, , voiceAssistant] = roleServicesTabs;
 const interconnectionRoutes = new Set<WebPageRouteId>([

@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .theme_colors import mix, on_accent, readable
 from .display_helpers import role_display_name, role_id_label
 from .manager_client import (
     ManagerClient,
@@ -236,6 +237,28 @@ SELECTION_ACTION_DARK = SelectionActionPalette(
 
 def selection_action_palette(dark: bool) -> SelectionActionPalette:
     return SELECTION_ACTION_DARK if dark else SELECTION_ACTION_LIGHT
+
+
+def application_selection_palette(palette: QPalette) -> SelectionActionPalette:
+    surface = palette.button().color()
+    accent = palette.highlight().color()
+    text = palette.buttonText().color()
+    ink = on_accent(accent)
+
+    def blend(color, amount):
+        return mix(surface, color, amount).name()
+
+    return SelectionActionPalette(
+        surface=surface.name(), border=blend(text, .22), text=text.name(), primary=accent.name(),
+        primary_hover=readable(mix(accent, ink, .06), ink).name(),
+        primary_pressed=readable(mix(accent, ink, .12), ink).name(),
+        primary_disabled=blend(accent, .32), on_primary=ink.name(),
+        secondary=blend(accent, .08), secondary_hover=blend(accent, .16),
+        secondary_pressed=blend(accent, .24), secondary_disabled=blend(text, .04),
+        muted_text=readable(mix(surface, text, .64), surface).name(), selected=blend(accent, .2),
+        focus_ring=readable(accent, surface, 3).name(),
+        shadow=selection_action_palette(surface.lightness() < 128).shadow,
+    )
 
 
 def selection_action_stylesheet(palette: SelectionActionPalette) -> str:
@@ -829,7 +852,10 @@ class SelectionActionBar(QWidget):
         self._shadow.setBlurRadius(14)
         self._shadow.setOffset(0, 3)
         frame.setGraphicsEffect(self._shadow)
-        self._dark_theme: bool | None = None
+        self._action_palette: SelectionActionPalette | None = None
+        self._palette_refresh = QTimer(self)
+        self._palette_refresh.setSingleShot(True)
+        self._palette_refresh.timeout.connect(self._apply_theme)
         self.read_button.clicked.connect(self.read_requested.emit)
         self.deliver_button.clicked.connect(self._show_delivery_menu)
         self.deliver_button.installEventFilter(self)
@@ -884,16 +910,18 @@ class SelectionActionBar(QWidget):
         self.raise_()
         self._hide_timer.start(10_000)
 
+    def changeEvent(self, event: QEvent) -> None:
+        super().changeEvent(event)
+        # Replacing a menu stylesheet inside Qt's palette-change dispatch
+        # can destroy the style that Qt is still iterating.
+        if event.type() in (QEvent.Type.ApplicationPaletteChange, QEvent.Type.PaletteChange) and hasattr(self, "_palette_refresh"):
+            self._palette_refresh.start(0)
+
     def _apply_theme(self) -> None:
-        app = QApplication.instance()
-        dark = bool(
-            app is not None
-            and app.palette().color(QPalette.ColorRole.Window).lightness() < 128
-        )
-        if self._dark_theme == dark:
+        palette = application_selection_palette(QApplication.palette())
+        if self._action_palette == palette:
             return
-        self._dark_theme = dark
-        palette = selection_action_palette(dark)
+        self._action_palette = palette
         self.setStyleSheet(selection_action_stylesheet(palette))
         self._delivery_menu.setStyleSheet(selection_delivery_menu_stylesheet(palette))
         self._shadow.setColor(QColor(*palette.shadow))

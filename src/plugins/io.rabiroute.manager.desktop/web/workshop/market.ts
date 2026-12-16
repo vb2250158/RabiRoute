@@ -20,7 +20,7 @@ export type ThemeLibrary = {
   draft(): Promise<ThemePack | null>;
 };
 
-async function download(url: string, limit: number, signal?: AbortSignal): Promise<string> {
+export async function download(url: string, limit: number, signal?: AbortSignal): Promise<string> {
   const abort = new AbortController();
   const cancel = () => abort.abort();
   if (signal?.aborted) cancel();
@@ -40,7 +40,7 @@ async function download(url: string, limit: number, signal?: AbortSignal): Promi
       size += result.value.byteLength;
       if (size > limit) {
         await reader.cancel();
-        throw new Error("下载文件过大，请换一个主题。");
+        throw new Error("下载文件过大，请选择较小的文件。");
       }
       text += decoder.decode(result.value, { stream: true });
     }

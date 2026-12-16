@@ -1,0 +1,22 @@
+{
+  "type": "rabiroute-widget-v1",
+  "kind": "clock",
+  "name": "山间时刻",
+  "author": "RabiRoute",
+  "version": "1.0.0",
+  "style": {
+    "theme": "follow",
+    "accent": "#0a8183",
+    "background": "#eaf7f6",
+    "opacity": 84,
+    "radius": 20
+  },
+  "content": {
+    "width": 228,
+    "size": 38,
+    "title": false,
+    "align": "center",
+    "seconds": false,
+    "clock12": false
+  }
+}

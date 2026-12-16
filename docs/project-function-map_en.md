@@ -46,6 +46,15 @@ RibiWebGUI `/#/docs` is now the task-based User Guide backed by `docs/user-guide
 - To diagnose runtime behavior, use **Runtime data**.
 - To confirm maturity, check [Current Capabilities](current-capabilities_en.md) first.
 
+## Home, themes and desktop widgets
+
+| Change | Entry point |
+| --- | --- |
+| Home, global search, groups and hidden items | `ribiwebgui/src/workspace/`, `App.vue` and `pluginNavigation.ts`. Extension pages register through plugin navigation. |
+| Agent conversations, role settings, plans and memory | Persona conversation components and the Role services tabs. Keep the original computer, Agent and thread identifiers. |
+| Plugin controls, dialogs and desktop appearance | `ribiwebgui/src/themes/`, the desktop plugin's theme workshop and Qt's `theme.py` and `theme_colors.py`. |
+| Editing, installing and rendering widgets | Desktop plugin files `web/widgets/`, `src/widgetPackage.ts` and `src/manager/widgetStudio.ts`. See [tray design](../desktop/tray-task-window/WIDGETS_en.md) and the [widget catalog](../widgets/README_en.md). |
+
 ## One-sentence positioning
 
 RabiRoute is a message gateway and policy router. It owns message ingress, event records, route decisions, context packaging, handler delivery, outbound approval, and observable status; handlers own task execution, tool use, and their sessions.

@@ -5,7 +5,7 @@ import { qqTimeBreak } from './qqChatLayout';
 
 /** A node owns sessions: this Manager, a RabiLink computer or an enrolled Agent instance. */
 export type HistoryConversationDevice = { key:string; title:string; path?:string; icon?:string; online?:boolean; status?:string; defaultOpen?:boolean };
-export type HistoryConversationItem = { key:string; title:string; preview:string; time:string; subtitle?:string; agentProvider?:string; running?:boolean; device?:HistoryConversationDevice; group?:{key:string;title:string;path:string} };
+export type HistoryConversationItem = { key:string; title:string; preview:string; time:string; subtitle?:string; agentProvider?:string; state?:import('./historySessionState').SessionStatus; running?:boolean; device?:HistoryConversationDevice; group?:{key:string;title:string;path:string} };
 export type HistoryConversationRow =
   | { kind:'group'; key:string; title:string; path:string; count:number; latest:string }
   | { kind:'more'; key:string; groupKey:string; title:string; remaining:number }

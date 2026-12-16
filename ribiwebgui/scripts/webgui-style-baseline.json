@@ -1,9 +1,11 @@
 {
-  "ribiwebgui/src/components/AgentAvatar.vue": {
-    "colors": 1,
+  "ribiwebgui/src/components/ChatRow.vue": {
+    "colors": 0,
     "durations": 0,
     "important": 0,
-    "breakpoints": []
+    "breakpoints": [
+      760
+    ]
   },
   "ribiwebgui/src/components/ComputerModelPicker.vue": {
     "colors": 0,
@@ -35,11 +37,14 @@
       520
     ]
   },
-  "ribiwebgui/src/components/PersonaAvatar.vue": {
-    "colors": 1,
+  "ribiwebgui/src/components/PickerSections.vue": {
+    "colors": 0,
     "durations": 0,
     "important": 0,
-    "breakpoints": []
+    "breakpoints": [
+      680,
+      920
+    ]
   },
   "ribiwebgui/src/components/QuickSetupDialog.vue": {
     "colors": 0,
@@ -116,15 +121,6 @@
       900
     ]
   },
-  "ribiwebgui/src/messageEndpoints/MessageEndpointPicker.vue": {
-    "colors": 0,
-    "durations": 0,
-    "important": 0,
-    "breakpoints": [
-      540,
-      760
-    ]
-  },
   "ribiwebgui/src/pages/LanAgentsPage.vue": {
     "colors": 0,
     "durations": 0,
@@ -179,8 +175,8 @@
     ]
   },
   "ribiwebgui/src/styles.css": {
-    "colors": 136,
-    "durations": 21,
+    "colors": 25,
+    "durations": 0,
     "important": 124,
     "breakpoints": [
       420,
@@ -192,13 +188,19 @@
     ]
   },
   "ribiwebgui/src/themes/dark/tokens.css": {
-    "colors": 48,
+    "colors": 51,
     "durations": 0,
     "important": 0,
     "breakpoints": []
   },
   "ribiwebgui/src/themes/light/tokens.css": {
-    "colors": 48,
+    "colors": 51,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": []
+  },
+  "src/plugins/io.rabiroute.endpoint.bilibili/web/BilibiliInboxEndpointCard.vue": {
+    "colors": 1,
     "durations": 0,
     "important": 0,
     "breakpoints": []
@@ -324,7 +326,7 @@
   "src/plugins/io.rabiroute.manager.desktop/web/components/renderers/DesktopSettingsRenderer.vue": {
     "colors": 0,
     "durations": 0,
-    "important": 2,
+    "important": 1,
     "breakpoints": [
       760
     ]
@@ -368,8 +370,7 @@
     "important": 0,
     "breakpoints": [
       540,
-      720,
-      760
+      720
     ]
   },
   "src/plugins/io.rabiroute.manager.performance/web/components/renderers/PerformanceStatusRenderer.vue": {
@@ -391,21 +392,12 @@
       1250
     ]
   },
-  "src/plugins/io.rabiroute.manager.persona/web/components/AgentEndDirectory.vue": {
-    "colors": 0,
-    "durations": 0,
-    "important": 0,
-    "breakpoints": [
-      430
-    ]
-  },
   "src/plugins/io.rabiroute.manager.persona/web/components/AutomationDeviceAgentPicker.vue": {
     "colors": 0,
     "durations": 0,
     "important": 0,
     "breakpoints": [
-      540,
-      760
+      540
     ]
   },
   "src/plugins/io.rabiroute.manager.persona/web/components/AutomationEndpointNav.vue": {
@@ -431,14 +423,6 @@
     "breakpoints": [
       760,
       1200
-    ]
-  },
-  "src/plugins/io.rabiroute.manager.persona/web/components/HistoryEndpointMessage.vue": {
-    "colors": 0,
-    "durations": 0,
-    "important": 0,
-    "breakpoints": [
-      760
     ]
   },
   "src/plugins/io.rabiroute.manager.persona/web/components/MessageEndpointHistory.vue": {
@@ -479,7 +463,6 @@
     "durations": 0,
     "important": 0,
     "breakpoints": [
-      500,
       760
     ]
   },
@@ -536,14 +519,6 @@
     "important": 0,
     "breakpoints": []
   },
-  "src/plugins/io.rabiroute.manager.persona/web/components/QqHistoryMessage.vue": {
-    "colors": 0,
-    "durations": 0,
-    "important": 0,
-    "breakpoints": [
-      760
-    ]
-  },
   "src/plugins/io.rabiroute.manager.persona/web/components/QqMessageContent.vue": {
     "colors": 0,
     "durations": 0,
@@ -588,6 +563,12 @@
     "breakpoints": [
       960
     ]
+  },
+  "src/plugins/io.rabiroute.manager.social-media/web/pages/SocialPublishPage.vue": {
+    "colors": 1,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": []
   },
   "src/plugins/io.rabiroute.manager.speech/web/components/SpeechHostMonitor.vue": {
     "colors": 1,
@@ -721,7 +702,7 @@
     ]
   },
   "src/plugins/io.rabiroute.manager.voice-assistant/web/background-transcript.css": {
-    "colors": 0,
+    "colors": 1,
     "durations": 1,
     "important": 1,
     "breakpoints": []

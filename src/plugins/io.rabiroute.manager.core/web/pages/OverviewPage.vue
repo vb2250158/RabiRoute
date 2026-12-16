@@ -525,7 +525,7 @@ async function deleteGateway(gateway: GatewayDefinition): Promise<void> {
           </ul>
           <v-btn v-if="card.role && !card.role.error" v-intersect="(onScreen: boolean) => setVisible(card.cardKey, onScreen)"
             class="route-card-history" :to="chatLink(card.role.roleId, card.source)"
-            variant="text" size="small" block prepend-icon="mdi-message-text-outline" :aria-label="t('聊天记录')">
+            :rounded="false" variant="text" height="36" size="small" block prepend-icon="mdi-message-text-outline" :aria-label="t('聊天记录')">
             <span v-if="previews.get(card.cardKey)?.latest?.text" class="route-card-preview"
               :title="previews.get(card.cardKey)?.latest?.text" data-no-i18n>{{ previews.get(card.cardKey)?.latest?.text }}</span>
             <span v-else class="route-card-preview route-card-preview--status">{{ chatPreviewStatus(card.cardKey, card.unavailable) }}</span>
@@ -651,13 +651,12 @@ async function deleteGateway(gateway: GatewayDefinition): Promise<void> {
   padding: 0;
 }
 
-.route-card-history {
+.v-btn.route-card-history {
   grid-template-columns: max-content minmax(0, 1fr) max-content;
   flex: none;
-  height: 36px !important;
-  padding-inline: 0 !important;
+  padding-inline: 0;
   border-top: 1px solid var(--rr-border-faint);
-  border-radius: 0 !important;
+  border-radius: 0;
   color: var(--rr-muted);
   font-size: var(--rr-text-xs);
   font-weight: var(--rr-weight-regular);

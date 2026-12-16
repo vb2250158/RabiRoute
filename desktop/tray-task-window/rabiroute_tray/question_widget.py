@@ -482,3 +482,4 @@ def start_agent_questions(resources, directory, manager, events):
     resources.callback(view.deleteLater)
     resources.callback(view.stop)
     view.start()
+    return view

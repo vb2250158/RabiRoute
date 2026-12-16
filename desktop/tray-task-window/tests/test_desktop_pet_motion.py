@@ -15,6 +15,8 @@ from PySide6.QtWidgets import QApplication
 
 from rabiroute_tray.desktop_pet_client import DesktopPetBinding, DesktopPetPack, DesktopPetState, LoadedDesktopPetAnimation, parse_desktop_pet_binding
 from rabiroute_tray.desktop_pet_controller import DesktopPetController
+from rabiroute_tray.desktop_pet_companion import DesktopPetCompanion
+from rabiroute_tray.desktop_pet_speech import DesktopPetSpeech
 from rabiroute_tray.desktop_pet_events import DesktopPetEventStream
 from rabiroute_tray.desktop_pet_motion import ForegroundWindow, corner_positions, logical_bounds, matches_monitor, travel_kind
 from rabiroute_tray.desktop_pet_window import DesktopPetWindow
@@ -69,9 +71,22 @@ class DesktopPetMotionTest(unittest.TestCase):
         self.assertEqual(travel_kind((0, 0), (3000, 100), 1920), "run")
 
     def test_wander_waits_then_reads_foreground_and_respects_pause_conditions(self):
-        with (patch.object(DesktopPetEventStream, "start"), patch.object(DesktopPetEventStream, "stop"),
-              patch.object(DesktopPetController, "_load_binding"), patch.object(DesktopPetController, "_load_catalog"),
-              patch.object(DesktopPetController, "_load_dialogue"), patch.object(DesktopPetController, "_load_frames", side_effect=OSError("fixture has no frame server"))):
+        # PySide inspects methods on a QObject when connecting its first signal.
+        # Use real callables for this fixture and keep it off the network.
+        def offline(*args, **kwargs):
+            pass
+
+        def no_frames(*args, **kwargs):
+            raise OSError("fixture has no frame server")
+
+        with (patch.object(DesktopPetEventStream, "start", offline),
+              patch.object(DesktopPetEventStream, "stop", offline),
+              patch.object(DesktopPetCompanion, "reconnect", offline),
+              patch.object(DesktopPetSpeech, "reconnect", offline),
+              patch.object(DesktopPetController, "_load_binding", offline),
+              patch.object(DesktopPetController, "_load_catalog", offline),
+              patch.object(DesktopPetController, "_load_dialogue", offline),
+              patch.object(DesktopPetController, "_load_frames", no_frames)):
             controller = DesktopPetController("http://127.0.0.1:1", "sample", lambda _: None)
             try:
                 controller._pack = DesktopPetPack("sample", "Sample", "sample", 512, 512, 0.5, {

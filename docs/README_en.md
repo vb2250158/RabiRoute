@@ -15,6 +15,11 @@ English | <a href="./README.md">简体中文</a> | <a href="./README_ja.md">日�
 | Integration developers | [API reference and OpenAPI](api-reference_en.md) · [HTTP, CLI, and MCP](unified-agent-api_en.md) · [Plugin source layout](plugin-source-layout_en.md) |
 | Maintainers | [Architecture](architecture_en.md) · [Source map](project-function-map_en.md) · [Host and plugin boundaries](host-plugin-boundaries_en.md) |
 
+## Resume work
+
+- Find conversations, questions and computers in [Home and the sidebar](user-guide/interface-and-status_en.md). Open an [Agent conversation](user-guide/agents-and-sessions_en.md) or [control a PC](user-guide/computer-control_en.md).
+- [Personalize Home, themes and widgets](user-guide/interface-theme_en.md). Share a [theme](../themes/README_en.md) or a [desktop widget](../widgets/README_en.md).
+
 ## Find a task
 
 - [Connect QQ and open group chats, direct messages, or forwarded conversations](user-guide/message-services_en.md).

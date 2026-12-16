@@ -12,6 +12,14 @@ import { sortRolesByLastActive } from "../roleCatalogOrdering";
 import { remotePersonaServicePath, bootstrapRemotePersonaService } from "../../../src/plugins/io.rabiroute.manager.persona/web/persona/remotePersonaReference";
 
 export type RoleSummary = { roleId: string; title: string; archivedAt: string | null; lastActiveAt?: number; avatarUrl?: string; avatarConfigured?: boolean; error?: string };
+// Some hosts advertise the avatar route even when the role has no image.
+export function roleForDisplay(role: RoleSummary, source = ""): RoleSummary {
+  if (role.avatarConfigured === false) return { ...role, avatarUrl: undefined };
+  if (source && role.avatarUrl?.startsWith("/api/")) {
+    return { ...role, avatarUrl: remotePersonaServicePath(source, role.avatarUrl) };
+  }
+  return role;
+}
 type RoleCatalog = { items: RoleSummary[]; partial: boolean; error: string; loading: boolean; loaded: boolean; cached: boolean };
 type CatalogReadOptions = { signal?: AbortSignal; connect?: boolean };
 const emptyCatalog: Readonly<RoleCatalog> = { items: [], partial: false, error: "", loading: false, loaded: false, cached: false };
@@ -83,7 +91,7 @@ export const useRoleStore = defineStore("roles", () => {
     if (catalogs.has(source)) return;
     const read = source ? readPreview : readPersistentPreview;
     const items = read<RoleSummary[]>(catalogPreviewKey(source));
-    if (Array.isArray(items)) catalogs.set(source, { ...emptyCatalog, items: sortRolesByLastActive(items), cached: true });
+    if (Array.isArray(items)) catalogs.set(source, { ...emptyCatalog, items: sortRolesByLastActive(items.map(role => roleForDisplay(role))), cached: true });
   }
   function forgetCatalogPreview(source: string): void {
     catalogReads.get(source)?.controller.abort();
@@ -117,7 +125,7 @@ export const useRoleStore = defineStore("roles", () => {
         const url = `/api/roles?limit=25&activity=1${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
         const page = await roleRequest<{ roles: RoleSummary[]; nextCursor: string | null }>(source ? remotePersonaServicePath(source, url) : url, { signal });
         signal.throwIfAborted();
-        collected.push(...page.roles.map(role => ({ ...role, avatarUrl: source && role.avatarUrl?.startsWith("/api/") ? remotePersonaServicePath(source, role.avatarUrl) : role.avatarUrl })));
+        collected.push(...page.roles.map(role => roleForDisplay(role, source)));
         cursor = page.nextCursor || "";
         entry.partial = Boolean(cursor);
         const received = new Set(collected.map(role => role.roleId));

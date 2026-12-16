@@ -155,5 +155,5 @@ onScopeDispose(reset);
 <style scoped>
 .login-browser { display: grid; gap: 10px; justify-items: start; }
 .login-browser .qr { display: grid; gap: 8px; justify-items: center; }
-.login-browser .qr img { border-radius: 8px; background: #fff; }
+.login-browser .qr img { border-radius: 8px; background: var(--rr-qr-paper); }
 </style>

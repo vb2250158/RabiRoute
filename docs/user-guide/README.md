@@ -18,10 +18,11 @@
 
 | 你想做什么 | WebGUI 入口与指南 |
 | --- | --- |
+| 继续会话、远控电脑、定制首页或制作桌面组件 | **首页／设置** · [首页与导航](interface-and-status.md) · [主题和小组件](interface-theme.md) |
 | 管理 QQ 等平台的连接，浏览群聊、私聊与转发消息 | **消息服务** · [消息服务与 QQ 聊天记录](message-services.md) |
-| 通过规则把某些消息送给指定任务 | **角色配置 → 消息连接器／自动化** · [消息路由与消息端](routes-and-adapters.md) · [角色与消息规则](personas-and-rules.md) |
+| 通过规则把某些消息送给指定任务 | **角色服务 → 角色配置 → 消息连接器／自动化** · [消息路由与消息端](routes-and-adapters.md) · [角色与消息规则](personas-and-rules.md) |
 | 查看 Agent 的项目、会话与回复，续接原任务 | **Agent服务** · [Agent、项目与任务](agents-and-sessions.md) |
-| 切换本机或远端角色，查看该角色的计划、记忆和技能 | **角色服务／计划与记忆** · [查看角色技能](persona-skills.md) · [计划与记忆](../plan-and-memory-model.md) |
+| 切换本机或远端角色，查看该角色的计划、记忆和技能 | **角色服务 → 计划与记忆** · [查看角色技能](persona-skills.md) · [计划与记忆](../plan-and-memory-model.md) |
 | 接入另一台电脑，查看屏幕或操作终端和文件 | **设备互联** · [电脑操控](computer-control.md) |
 | 设置主题、添加插件或接入家庭设备 | **设置／插件** · [界面主题](interface-theme.md) · [管理插件](plugins.md) · [智能设备](home-devices.md) |
 

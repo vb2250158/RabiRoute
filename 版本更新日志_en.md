@@ -11,6 +11,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Fixed a Windows packaging failure caused by the stale migration target for io.rabiroute.manager.persona. Version 0.1.184 is now a migration source and the target matches the bundled version, 0.1.185.
 
+- io.rabiroute.manager.core 0.1.198 / io.rabiroute.manager.desktop 0.1.21 / io.rabiroute.manager.persona 0.1.186 update the WebGUI and desktop windows. Home resumes existing Agent conversations, shows pending replies and opens remote control for supported computers. The grouped sidebar supports search, ordering and hidden links. Customize the Home card and filter a flat list of Agent conversations. Role settings, plans and memory are now in Role services. Existing conversation and role links still work.
+
+- Themes now cover WebGUI, plugin controls and Windows desktop windows. In the desktop widget library, edit built-in notifications, add clocks, notes, countdowns or photos, filter by type, pin, switch to a compact list and share through files or GitHub. [Setup and sharing](docs/user-guide/interface-theme_en.md) · [Widget format](widgets/README_en.md)
+
 - io.rabiroute.manager.persona 0.1.185 / io.rabiroute.endpoint.douyin-personal 0.1.2 / io.rabiroute.endpoint.xiaohongshu-personal 0.1.2 — Show the account form when adding a Douyin or Xiaohongshu personal endpoint. Save the alias and optional inbox settings for that endpoint.
 
 - io.rabiroute.endpoint.bilibili 0.1.5 and io.rabiroute.manager.social-media 0.1.27 now support Agent Send submissions with Route-bound account and archive checks, separate 16:9 and 4:3 covers, AI disclosure and a BV receipt. Fixed the SDK dropping the 4:3 cover.

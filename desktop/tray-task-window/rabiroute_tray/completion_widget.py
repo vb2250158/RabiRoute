@@ -88,15 +88,19 @@ class CompletionWidget(DesktopSurface):
             self.queue.clear()
             return
         self.current = self.queue.popleft()
-        row = self.current
-        self.title = " ".join(row.title.split()) or row.label
-        self.setAccessibleName(f"任务完成 · {self.title} · {row.device}")
+        self.design_changed()
         self.reposition()
         self.phase = self.shine = self.focus_level = 0.
         self.hover = False
         self.show()
         self.animate(self.motion, 0., 1., APPEAR_MS + 100)
         self.animate(self.glint, 0., 1., 760, QEasingCurve.InOutSine)
+
+    def design_changed(self):
+        row = self.current
+        if row:
+            self.title = "任务已完成" if self.content.get("private") else " ".join(row.title.split()) or row.label
+            self.setAccessibleName(f"任务完成 · {self.title} · {row.device}")
 
     def reposition(self):
         if not self.current:
@@ -112,7 +116,7 @@ class CompletionWidget(DesktopSurface):
 
     def settled(self):
         if self.phase == 1.:
-            self.hold.start(HOLD_MS)
+            self.hold.start(self.content.get('hold', HOLD_MS // 1000) * 1000)
         else:
             self.hide()
             self.current = self.pressed = None
@@ -151,7 +155,7 @@ class CompletionWidget(DesktopSurface):
             return
         row, self.pressed = self.pressed, None
         if self.finish_drag(event):
-            self.hold.start(HOLD_MS)
+            self.hold.start(self.content.get('hold', HOLD_MS // 1000) * 1000)
             self.reposition()
             self.update()
             return

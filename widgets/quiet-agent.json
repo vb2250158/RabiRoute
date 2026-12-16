@@ -1,0 +1,17 @@
+{
+  "type": "rabiroute-widget-v1",
+  "kind": "agent-overlay",
+  "name": "专注动态",
+  "author": "RabiRoute",
+  "version": "1.0.0",
+  "style": {
+    "theme": "follow",
+    "accent": "#0a8183",
+    "background": "#eaf7f6",
+    "opacity": 92,
+    "radius": 12
+  },
+  "content": {
+    "private": true
+  }
+}

@@ -28,7 +28,7 @@ export function lanWebguiRedirectUrl(currentHref: string, lanBaseUrl: string, to
   target.search = current.search;
   target.searchParams.delete(WEBGUI_TOKEN_QUERY_KEY);
 
-  const currentHash = current.hash || target.hash || "#/overview";
+  const currentHash = current.hash || "#/home";
   const hash = currentHash.startsWith("#") ? currentHash.slice(1) : currentHash;
   const queryIndex = hash.indexOf("?");
   const hashPath = queryIndex >= 0 ? hash.slice(0, queryIndex) : hash;

@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import { useRoute, useRouter } from "vue-router";
 import { translateText } from "../../../../../../ribiwebgui/src/i18n/index";
 import { confirmDialog } from "../../../../../../ribiwebgui/src/components/ui/confirmDialog";
 import { browserUuid } from "../../../../../../ribiwebgui/src/browserUuid";
 import { userFacingError } from "../../../../../../ribiwebgui/src/userFacingError";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { DesktopSettings, DesktopTheme } from "@shared/desktopSettingsContract";
+import DesktopThemePicker from "./DesktopThemePicker.vue";
 import ThemeWorkshop from "../../workshop/ThemeWorkshop.vue";
 import { desktopLibrary } from "../../workshop/client";
 import { WORKSHOP_PREFIX } from "../../../src/themePackage";
@@ -56,7 +58,18 @@ const themeOptions = computed(() => pluginCatalogStore.themes.value.options);
 const selectedCustomTheme = computed(() => customThemes.value.find(item => item.id === desktopTheme.value));
 const workshopOpen = ref(false);
 const workshopLocked = ref(false);
-watch(workshopOpen, () => { workshopLocked.value = false; });
+const route = useRoute();
+const router = useRouter();
+watch([() => route?.query.workshop, loaded], ([value, ready]) => {
+  if (ready && value === "open" && route?.query.tab === "desktop") workshopOpen.value = true;
+}, { immediate: true });
+watch(workshopOpen, open => {
+  workshopLocked.value = false;
+  if (!open && route?.query.workshop === "open") {
+    const { workshop: _workshop, ...query } = route.query;
+    void router.replace({ path: route.path, query });
+  }
+});
 const workshop = desktopLibrary(() => persistedWebTheme.value, async (settings: DesktopSettings) => {
   const wasDirty = desktopDirty.value;
   hydrating.value = true;
@@ -384,26 +397,26 @@ onBeforeUnmount(() => {
 <template>
   <v-card class="app-card glass-card section-card">
     <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3">{{ error }}</v-alert>
-    <div data-settings-anchor="desktop" data-label="界面主题" data-icon="mdi-palette-outline" class="section-title-row compact-row mb-2">
-      <div>
-        <div class="section-title">界面主题</div>
-        <div class="section-note">自定义主题从当前选择复制；保存后同步到 WebGUI 与 Windows 桌面。</div>
-      </div>
-      <div class="theme-actions">
-        <v-btn-toggle v-model="desktopTheme" color="secondary" density="compact" mandatory divided :disabled="!loaded" class="theme-options">
-          <v-btn v-for="option in themeOptions" :key="option.webResourceId" :value="option.themeId" :prepend-icon="option.icon">
-            {{ option.label }}
+    <section data-settings-anchor="desktop" data-label="界面主题" data-icon="mdi-palette-outline" class="appearance-panel">
+      <header class="section-title-row compact-row">
+        <div>
+          <div class="section-title">界面主题</div>
+          <div class="section-note">同步 WebGUI、插件页面和桌面窗口。桌面小组件也可以单独配色。</div>
+        </div>
+        <div class="theme-actions">
+          <v-btn class="theme-action-button" prepend-icon="mdi-palette-plus-outline" variant="outlined" color="secondary" :disabled="!loaded || saving" @click="openCustomThemeEditor('clone')">
+            添加自定义主题
           </v-btn>
-        </v-btn-toggle>
-        <v-btn class="theme-action-button" prepend-icon="mdi-palette-plus-outline" variant="outlined" color="secondary" :disabled="!loaded" @click="openCustomThemeEditor('clone')">
-          添加自定义主题
-        </v-btn>
-        <v-btn class="theme-action-button" prepend-icon="mdi-palette-swatch-outline" variant="tonal" color="secondary" :disabled="!loaded || saving" @click="workshopOpen = true">
-          主题工坊
-        </v-btn>
-        <v-btn v-if="selectedCustomTheme && !selectedCustomTheme.id.startsWith(WORKSHOP_PREFIX)" icon="mdi-pencil-outline" variant="text" color="secondary" aria-label="编辑当前自定义主题" @click="openCustomThemeEditor('edit')" />
-      </div>
-    </div>
+          <v-btn class="theme-action-button" prepend-icon="mdi-palette-swatch-outline" variant="flat" color="accent" :disabled="!loaded || saving" @click="workshopOpen = true">
+            主题工坊
+          </v-btn>
+        </div>
+      </header>
+      <DesktopThemePicker v-model="desktopTheme" :options="themeOptions" :disabled="!loaded || saving">
+        <v-btn v-if="selectedCustomTheme && !selectedCustomTheme.id.startsWith(WORKSHOP_PREFIX)" icon="mdi-pencil-outline" variant="text" color="secondary"
+          :aria-label="translateText('编辑当前自定义主题')" @click="openCustomThemeEditor('edit')" />
+      </DesktopThemePicker>
+    </section>
     <v-dialog v-model="workshopOpen" max-width="1120" scrollable :persistent="workshopLocked">
       <v-card>
         <ThemeWorkshop v-if="workshopOpen" :library="workshop" :translate="translateText" @lock="workshopLocked = $event" @close="workshopOpen = false" />
@@ -542,23 +555,12 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.theme-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  flex-wrap: wrap;
-}
+.appearance-panel { display: grid; min-width: 0; gap: 16px; padding-block: 2px 6px; }
+.appearance-panel header { flex-wrap: wrap; gap: 12px; }
+.appearance-panel header > div:first-child { flex: 1 1 280px; }
+.theme-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.theme-action-button { min-height: 40px; }
 
-.theme-options {
-  flex-wrap: wrap;
-  height: auto !important;
-}
-
-.theme-options :deep(.v-btn),
-.theme-action-button {
-  min-height: 44px;
-}
 
 .custom-theme-dialog {
   border: 1px solid var(--rr-border-soft);

@@ -131,7 +131,7 @@ function pin(id: string): void {
 }
 
 .pet-slot.is-blocked { border-color: var(--rr-error-border); background: var(--rr-error-surface); }
-.pet-slot.pet-zone-reject { animation: pet-zone-shake 420ms var(--rr-ease-in-out); }
+.pet-slot.pet-zone-reject { animation: pet-zone-shake var(--rr-duration-draw) var(--rr-ease-in-out); }
 
 .pet-slot__head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; min-height: 30px; }
 .pet-slot__head h4 { margin: 0; color: var(--rr-heading); font-size: 14px; font-weight: 600; }
@@ -234,7 +234,7 @@ function pin(id: string): void {
   border-radius: 3px;
   background: var(--rr-accent);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--rr-accent) 26%, transparent);
-  animation: pet-marker-in 160ms var(--rr-ease-out);
+  animation: pet-marker-in var(--rr-duration-base) var(--rr-ease-out);
 }
 
 .pet-chip.is-insert-before::before { left: -6px; }
@@ -256,7 +256,7 @@ function pin(id: string): void {
 .pet-slot.is-empty .pet-slot__add { flex: 1 1 220px; justify-content: center; }
 .pet-slot__add.is-over { border-color: var(--rr-accent); background: var(--rr-surface); color: var(--rr-accent-text); }
 
-.pet-chip-enter-active { transition: transform 340ms var(--rr-ease-spring), opacity var(--rr-duration-base) var(--rr-ease-out); }
+.pet-chip-enter-active { transition: transform var(--rr-duration-slow) var(--rr-ease-spring), opacity var(--rr-duration-base) var(--rr-ease-out); }
 .pet-chip-enter-from { opacity: 0; transform: scale(.55); }
 .pet-chip-leave-active { position: absolute; transition: transform var(--rr-duration-exit) var(--rr-ease-in), opacity var(--rr-duration-exit) var(--rr-ease-in); }
 .pet-chip-leave-to { opacity: 0; transform: scale(.7); }

@@ -61,8 +61,8 @@ test("independent Web plugin entries register only their own contributions", () 
   activateXiaomiHome(moduleApi("manager:xiaomi-home", registrations));
   assert.deepEqual(registrations.filter(item => item.instanceId === "manager:core" && item.kind === "page").map(item => item.routeId), ["route.overview", "global.device-link", "global.model-services", "global.settings", "global.docs"]);
   assert.deepEqual(registrations.filter(item => item.instanceId === "manager:persona" && item.kind === "page").map(item => item.routeId), ["route.persona", "role.agent-sessions", "role.message-history", "route.persona-document", "route.knowledge"]);
-  assert.deepEqual(registrations.filter(item => item.instanceId === "manager:desktop").map(item => item.rendererId), ["builtin.desktop-settings.v1"]);
-  assert.deepEqual(registrations.filter(item => item.instanceId === "manager:desktop").map(item => item.placementId), ["global.settings.sections"]);
+  assert.deepEqual(registrations.filter(item => item.instanceId === "manager:desktop").map(item => item.rendererId), ["builtin.desktop-settings.v1", "builtin.agent-overlay.v1"]);
+  assert.deepEqual(registrations.filter(item => item.instanceId === "manager:desktop").map(item => item.placementId), ["global.settings.sections", "global.settings.sections"]);
   assert.deepEqual(registrations.filter(item => item.instanceId === "manager:xiaomi-home").map(item => item.rendererId), ["builtin.xiaomi-home-message-endpoint.v1", "builtin.xiaomi-home-auth.v1", "builtin.xiaomi-home-devices.v1", "endpoint.xiaomiHome.card.v1"]);
   assert.equal(registrations.filter(item => item.instanceId === "manager:xiaomi-home").every(item => item.placementId === "route.adapters.message-endpoint-settings"), true);
 });

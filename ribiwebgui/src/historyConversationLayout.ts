@@ -2,7 +2,7 @@ import { computed, onBeforeUnmount, onDeactivated, onMounted, ref, watch, type R
 
 export const HISTORY_WIDTH_KEY = 'rabiroute.history.conversation-list-width';
 export const HISTORY_DETAILS_WIDTH_KEY = 'rabiroute.history.details-width';
-export const HISTORY_DEFAULT_WIDTH = 260;
+export const HISTORY_DEFAULT_WIDTH = 308;
 export const HISTORY_DEFAULT_DETAILS_WIDTH = 222;
 const preferredWidth = ref(HISTORY_DEFAULT_WIDTH);
 const preferredDetailsWidth = ref(HISTORY_DEFAULT_DETAILS_WIDTH);

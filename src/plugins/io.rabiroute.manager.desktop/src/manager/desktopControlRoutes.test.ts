@@ -113,7 +113,7 @@ async function fixture(t: test.TestContext, options: { readOnly?: boolean; open?
   t.after(async () => { await registration.dispose(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); assert.equal(path.dirname(path.resolve(root)), path.resolve(os.tmpdir())); await fs.rm(root, { recursive: true, force: true }); });
   const base = `http://127.0.0.1:${(server.address() as import("node:net").AddressInfo).port}`;
   const send = (url = "/api/desktop/settings", method = "GET", body?: unknown, authenticated = true, signal?: AbortSignal) => new Promise<{ status: number; body: any }>((resolve, reject) => {
-    const contentType = url.startsWith("/api/desktop/theme-packages") ? "application/json" : "text/plain";
+    const contentType = url.startsWith("/api/desktop/theme-packages") || url.startsWith("/api/desktop/widgets") ? "application/json" : "text/plain";
     const request = http.request(base + url, { method, signal, headers: { "content-type": contentType, ...(authenticated ? { authorization: "Bearer fixture" } : {}) } }, response => {
       const chunks: Buffer[] = []; response.on("data", chunk => chunks.push(Buffer.from(chunk))); response.on("error", reject);
       response.on("end", () => { const raw = Buffer.concat(chunks).toString(); resolve({ status: response.statusCode!, body: raw ? JSON.parse(raw) : null }); });
@@ -143,7 +143,8 @@ test("Desktop operations share the native persistent settings owner", async t =>
   assert.deepEqual(f.definitions.map(value => value.contract.operationId), ["manager.desktop.settings.read", "manager.desktop.settings.patch", "manager.desktop.settings.put", "manager.desktop.config.open", "manager.desktop.agent-overlay.read", "manager.desktop.agent-overlay.write", "manager.desktop.agent-questions.read", "manager.desktop.agent-questions.write", "manager.desktop.agent-completion.read", "manager.desktop.agent-completion.write",
     "manager.desktop.theme-packages.startup", "manager.desktop.theme-packages.customize",
     "manager.desktop.theme-packages.read", "manager.desktop.theme-packages.install",
-    "manager.desktop.theme-packages.apply", "manager.desktop.theme-packages.remove"]);
+    "manager.desktop.theme-packages.apply", "manager.desktop.theme-packages.remove",
+    "manager.desktop.widgets.read", "manager.desktop.widgets.write"]);
   const initial = await f.send(); assert.equal(initial.status, 200); assert.equal(initial.body.data.autostartConfigured, false);
   const patch = await f.send(undefined, "PATCH", { screenshot: { enabled: true, shortcut: " F3 ", autoCopy: false }, autostart: true, theme: "dark" });
   assert.equal(patch.status, 200); assert.equal(patch.body.data.autostartConfigured, true); assert.equal(patch.body.data.screenshot.shortcut, "F3"); assert.deepEqual(f.events, ["system"]);
@@ -254,4 +255,39 @@ test("overlay defaults on, persists locally and respects read-only mode", async 
   assert.equal((await f.send(url, "PUT", { enabled: true })).body.data.enabled, true);
   assert.equal((await f.send()).body.data.autostartConfigured, false);
   assert.equal((await (await fixture(t, { readOnly: true })).send(url, "PUT", { enabled: false })).status, 403);
+});
+
+test("Desktop widgets use revisioned records, keep actions private and never replace a built-in instance", async t => {
+  const url = "/api/desktop/widgets";
+  const f = await fixture(t);
+  const { newWidget } = await import("../widgetPackage.js");
+  const { revision, widgets } = (await f.send(url)).body.data;
+  assert.equal(widgets.length, 3);
+  const write = (data: object) => f.send(url, "PUT", { previous: revision, ...data });
+  const pack = newWidget("note");
+  pack.content.text = "Review at 15:00";
+  assert.equal((await write({ pack: { ...pack, script: "invalid" } })).status, 400);
+  assert.equal((await write({ pack: { ...pack, style: { ...pack.style, background: "url(file)" } } })).status, 400);
+  assert.equal((await write({ pack: { ...pack, content: { ...pack.content, action: "open" } } })).status, 400);
+  assert.equal((await write({ pack: newWidget("agent-overlay") })).status, 400);
+  assert.equal((await write({ id: "agent-overlay", enabled: true })).status, 400);
+  assert.equal((await write({ pack, id: "agent-overlay" })).status, 400);
+  const created = await write({ pack, anchor: 7 });
+  assert.equal(created.status, 200);
+  const item = created.body.data.widgets.find((w: { id: string }) => w.id.startsWith("widget-"));
+  assert.equal(item.enabled, false);
+  assert.deepEqual(item.pack, pack);
+  assert.equal((await write({ pack })).status, 409);
+  const toggled = await write({ previous: created.body.data.revision, id: item.id, enabled: true, pinned: true });
+  assert.equal(toggled.body.data.widgets[0].placement, item.placement);
+  assert.equal(toggled.body.data.widgets[0].anchor, 7);
+  assert.equal(toggled.body.data.widgets[0].enabled, true);
+  const changed = await write({ previous: toggled.body.data.revision, id: "agent-questions", pack: newWidget("agent-questions"), anchor: 6 });
+  assert.equal(changed.status, 200);
+  const prev = changed.body.data.revision;
+  assert.equal((await write({ previous: prev, remove: true, id: "agent-questions" })).status, 400);
+  assert.equal((await write({ previous: prev, remove: true, id: item.id })).body.data.widgets.length, 3);
+  const ro = await fixture(t, { readOnly: true });
+  assert.equal((await ro.send(url, "PUT", { previous: revision, pack })).status, 403);
+  assert.equal((await f.send(url, "PUT", { previous: revision, pack }, false)).status, 401);
 });

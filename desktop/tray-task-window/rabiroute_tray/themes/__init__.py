@@ -3,6 +3,10 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from PySide6.QtGui import QColor
+
+from ..theme_colors import mix, on_accent, readable
+
 from .dark.palette import THEME as DARK_THEME
 from .light.palette import THEME as LIGHT_THEME
 
@@ -50,19 +54,32 @@ def register_custom_theme(value: object) -> str | None:
         "success": color("success", "#16a34a"), "warning": color("warning", "#f59e0b"),
         "error": color("error", "#dc2626"), "info": color("info", "#087f91"),
     }
+    def tint(key: str, amount: float) -> str:
+        return mix(QColor(palette["surface"]), QColor(palette[key]), amount).name()
+
+    def ink(key: str) -> str:
+        return readable(QColor(palette[key]), QColor(palette["surface"])).name()
+
+    # The stock dark palette classifies historical QSS colors. Derive every shade
+    # from the selected theme instead of leaking dark tiles into custom light skins.
     dark_semantics = {
         "#10161d": palette["pageCanvas"], "#121a22": palette["canvas"],
         "#19242e": palette["surface"], "#202c37": palette["subtle"], "#1d2934": palette["input"],
         "#31414f": palette["border"], "#526779": palette["borderStrong"],
         "#e9f2f7": palette["text"], "#f0f8fc": palette["heading"],
-        "#c4d3dd": palette["muted"], "#b1c3cf": palette["muted"], "#9db1bf": palette["muted"],
-        "#43d4d7": palette["accent"], "#88edef": palette["accentStrong"],
-        "#3d7453": palette["success"], "#80612a": palette["warning"],
-        "#834451": palette["error"], "#3f7193": palette["info"],
+        "#c4d3dd": ink("muted"), "#b1c3cf": ink("muted"), "#9db1bf": ink("muted"),
+        "#708392": tint("text", .55), "#43d4d7": palette["accent"], "#88edef": ink("accentStrong"),
+        "#1b3a40": tint("accent", .13), "#3e6c73": tint("accent", .38),
+        "#27323c": palette["subtle"], "#405260": palette["borderStrong"], "#2d5f74": ink("heading"),
     }
-    replacements = {light: dark_semantics.get(dark, dark) for light, dark in DARK_THEME["color_replacements"].items()}
+    for key, text, fill, border in (
+        ("success", "#86efac", "#1e3b2a", "#3d7453"), ("warning", "#fbbf24", "#443617", "#80612a"),
+        ("error", "#fda4af", "#46292f", "#834451"), ("info", "#7dd3fc", "#1b374b", "#3f7193"),
+    ):
+        dark_semantics.update({text: ink(key), fill: tint(key, .13), border: tint(key, .42)})
+    replacements = {light: dark_semantics[dark] for light, dark in DARK_THEME["color_replacements"].items()}
     try:
-        radius = max(0, min(24, int(styles.get("cornerRadius") or 8)))
+        radius = max(0, min(24, int(styles.get("cornerRadius", 8))))
     except (TypeError, ValueError):
         radius = 8
     menu_stylesheet = f"""
@@ -77,14 +94,15 @@ QMenu::separator {{ background: {palette['border']}; height: 1px; margin: 5px 8p
     THEMES[theme_id] = {
         "menu_stylesheet": menu_stylesheet,
         "color_replacements": replacements,
+        "radius": radius,
         "application_palette": {
             QPalette.ColorRole.Window: palette["canvas"], QPalette.ColorRole.WindowText: palette["text"],
             QPalette.ColorRole.Base: palette["input"], QPalette.ColorRole.AlternateBase: palette["subtle"],
             QPalette.ColorRole.ToolTipBase: palette["surface"], QPalette.ColorRole.ToolTipText: palette["text"],
             QPalette.ColorRole.Text: palette["text"], QPalette.ColorRole.Button: palette["surface"],
             QPalette.ColorRole.ButtonText: palette["text"], QPalette.ColorRole.BrightText: palette["surface"],
-            QPalette.ColorRole.Highlight: palette["accent"], QPalette.ColorRole.HighlightedText: palette["heading"],
-            QPalette.ColorRole.Link: palette["accentStrong"],
+            QPalette.ColorRole.Highlight: palette["accent"], QPalette.ColorRole.HighlightedText: on_accent(QColor(palette["accent"])).name(),
+            QPalette.ColorRole.Link: ink("accentStrong"),
         },
     }
     _CUSTOM_THEME_IDS.add(theme_id)
