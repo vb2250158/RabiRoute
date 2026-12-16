@@ -10,6 +10,16 @@ Recognition diagnostics use the packaged Microsoft MIT-licensed Mandarin questio
 
 The unique Rabi PC plugin adds **语音助手** at `/voice-assistant`. It owns its model session and does not require a Codex, DSH or persona Route. Its model/voice loops and settings UI reuse the same shared runtime as the standalone Web assistant. WorkBuddy uses the existing official domestic login; no account tokens are copied.
 
+## Choose a persona and mode
+
+Choose a persona in Voice Assistant, then switch modes. Open **Mode settings** or select the active mode again to edit it. End voice before switching modes or chats. Each chat keeps its own history.
+
+- **Delivery** continues the existing persona chat on this PC. Paired phones keep delivering to it even when the PC changes modes. Configure the chat model, recognition and playback here.
+- **Agent** opens a separate local chat for the same persona. The first visit creates it. Return to a chat, search previous chats or start another one. Use the chat model or choose a configured compatible service and model. **Allow tools** controls external tools and web search. Delivery and Agent simulate duplex speech with recognition, chat and playback. Both support interruptions and text input.
+- **Duplex** connects directly to a speech model implementing the [OpenAI Realtime WebSocket protocol](https://developers.openai.com/api/docs/guides/realtime-conversations/). Choose a saved compatible service or enter a WSS URL and key. Set the model, voice, silence threshold, interruptions and optional input transcription. Check that the selected service supports realtime audio. Custom keys are encrypted locally. During calls the service receives audio, persona instructions, recent conversation and any wake context. Charges may apply. Missing configuration or connection errors are displayed. This voice-only mode makes no separate chat or synthesis request.
+
+## Model services
+
 Configure models under **Model services**. WorkBuddy CLI and Codex CLI each have one entry under **Language models**, with detection results and the models in their details. Voice Assistant and Workbench use that catalog and save their model choices independently. Multiple API connections can use the same endpoint with separate credentials, encrypted on the host. The WorkBuddy connection test reports an unavailable CLI component, a required sign-in, or a rejected chat authorization separately. For authorization problems, check the account in WorkBuddy on the computer running Model Services, then test the connection again.
 
 Local Model Services displays saved API models and configuration controls first. The Language models tab adds subscription models as discovery completes. Saved models remain available to browse and edit during discovery.
@@ -32,7 +42,7 @@ The PC keeps capturing and transcribing after you leave the page. It retries ser
 
 When Voice Assistant is on, the bottom-center control shows background transcription status. The pen moves while capture and transcription are available. Open the control to see the latest 12 completed background transcripts and tap it again to collapse. The history icon at the top opens the full records view.
 
-Choose a persona and select **Start voice**. The chat then shows the message field and Send button alongside voice controls. Ending voice returns to persona selection.
+Enable **Voice on all devices** and select **Start voice** or **Start duplex call**. The conversation stays visible after voice ends.
 
 The voice assistant selects configured models from Model Services. The menu has one search field. Selecting a computer on the left updates the models on the right. **This PC** includes local models and API models configured on that PC. Selecting a model displays its name in the field. Background transcription uses a local recognition model on the selected computer. Model Services starts local models on demand. Synthesis requests `play:false`, and the assistant plays the audio on its device. Personas without a host voice can still chat and use API TTS.
 
@@ -40,7 +50,7 @@ A paired Rabi mobile app can use the PC's selected custom TTS provider. The PC s
 
 The dictionary in **Settings → Speech Recognition → Transcription Dictionary** is shared by Rabi PC and the Android assistant connected to that PC. Manager supplies hotwords, a prompt, or context as supported by the selected model. Android's recognition fallback uses the paired PC. The phone's background recorder follows its existing archive and transcription policy. FireRedASR2-AED, on-device keyword spotting, and the native AIUI glasses recognizer have no dictionary input.
 
-The shared SDK interrupts speech after the first valid ASR text while model/tool work continues. Streaming recognition shows live text; utterance recognition shows input feedback. Desktop-pet presentation consumes the same real playback state, fenced by owner/persona/response/playback/revision. It does not start a second recorder or player.
+In Delivery and Agent, the shared SDK interrupts speech after the first valid ASR text while model/tool work continues. Streaming recognition shows live text; utterance recognition shows input feedback. Desktop-pet presentation consumes the same real playback state, fenced by owner/persona/response/playback/revision. It does not start a second recorder or player.
 
 Desktop capture filters matching playback transcripts during speech and briefly after it ends. New speech can still interrupt playback.
 
@@ -48,7 +58,7 @@ Turning on desktop-pet companionship starts live voice capture. When capture has
 
 When **Voice assistant** is on, the background microphone listens for the selected persona's configured wake words. Say a wake word or select **Live voice** to begin. Ending the conversation or leaving it idle returns to standby. Use **Upload audio for transcription** at the top of the page to transcribe a file.
 
-The plugin registers an addressable `voice-assistant` Agent through `ownAgentAdapter`. Web and Agent deliveries share the same durable session. `nativeThreadOperations` supports listing and reading only the current provider session. `rabi_agent_deliver` uses a native sender bound to the actual published provider object and current session: JSON cannot supply source identity. Sending/reconciliation use the original Manager delivery permissions and receipts.
+The plugin registers an addressable `voice-assistant` Agent through `ownAgentAdapter`. The original persona chat remains the default delivery target. The currently open local Agent chat is separately addressable by ID. `nativeThreadOperations` lists and reads these sessions. `rabi_agent_deliver` uses a native sender bound to the actual published provider object and current session: JSON cannot supply source identity. Sending/reconciliation use the original Manager delivery permissions and receipts.
 
 Other tools use the unified OperationSdk for current categories, pagination, search, schemas, invocation and native streams. No plugin operation allowlist is maintained. RabiLink determines reachable and authorized computers. Unknown writes retain their original identity, allow readback and block new writes until reconciled.
 

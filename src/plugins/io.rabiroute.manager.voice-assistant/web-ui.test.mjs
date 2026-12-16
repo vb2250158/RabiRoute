@@ -16,7 +16,17 @@ test('real React first frame and host settings render without requiring loaded s
     assert.match(view,/上次完成的转写/);
   }
   const base={hostSettings:{personaId:'B',personas:[{id:'B',label:'无本机声线人格'}],asrSource:'host',ttsSource:'host',models:[],voiceReady:false},context:{busy:false}};
-  assert.match(ui.renderHost({state:base,settingsTab:'conversation'}),/无本机声线人格/);
+  const conversation=ui.renderHost({state:base,settingsTab:'conversation'});
+  assert.match(conversation,/无本机声线人格/);
+  assert.match(conversation,/三个模式沿用主页选择的角色/);
+  assert.doesNotMatch(conversation,/<select\b|搜索角色|搜索人格/);
+  for(const mode of ['delivery','agent','duplex']){
+    const page=ui.renderInitial({...enabled,...base,sessionId:'fixture',capabilities:{textInput:true},
+      desktopModes:{mode,roleReady:true,catalog:[],agent:{sessions:[],tools:true},duplex:{configured:false}}},cache);
+    assert.match(page,/投递模式/);assert.match(page,/Agent 模式/);assert.match(page,/双工模式/);
+    assert.equal(page.match(/<summary aria-label="角色"/g)?.length,1);
+    assert.ok(page.includes('aria-label="消息"')===(mode!=='duplex'));
+  }
   assert.match(ui.renderHost({state:base,settingsTab:'speech',speechKind:'asr'}),/请选择可用模型/);
   assert.match(ui.renderHost({state:base,settingsTab:'speech',speechKind:'tts'}),/请选择可用模型/);
   const props={state:{...base,hostSettings:{...base.hostSettings,asrDeviceId:'remote',asrModel:'fixture-asr',

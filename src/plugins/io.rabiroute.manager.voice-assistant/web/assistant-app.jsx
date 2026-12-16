@@ -52,15 +52,17 @@ function WakeContextSetting({settings={},command}){
 export function HostSettings({state,settingsTab,speechKind,command,modelOptions,dirty,setModelPicker}){
   const current=state?.hostSettings;if(!current)return null;
   const problem=current.lastError?h('details',{className:'va-host-problem'},h('summary',null,'上次宿主操作未完成 · 查看详情'),h('p',null,current.lastError.operationId),h('p',null,[current.lastError.statusCode?'HTTP '+current.lastError.statusCode:'',current.lastError.errorCode].filter(Boolean).join(' · ')),current.lastError.repair&&h('p',null,current.lastError.repair)):null;
-  const update=patch=>command({action:'host-settings',patch},patch.personaId!==undefined?'人格已切换，切回时继续原历史。':'语音服务设置已保存。');
+  const update=patch=>command({action:'host-settings',patch},'语音服务设置已保存。');
   const disabled=dirty||state.context?.busy;
   const picker=(label,kind,help,background=false)=>setModelPicker&&h(ManagedModelPicker,{key:label,setModelPicker,label,kind,current,modelOptions,command,disabled,background,help});
   const toggleWithHelp=(label,help,checked,onChange)=>h('div',{className:'rabi-toggle-with-help'},
     h('label',null,h('input',{type:'checkbox',checked,disabled,onChange:event=>onChange(event.target.checked)}),label),h(SettingHelp,{label},help));
-  const selector=(label,value,values,change)=>h('label',{className:'rabi-host-setting'},label,h('select',{value,disabled:dirty||state.context?.busy,onChange:event=>void change(event.target.value)},values.map(([id,title,disabled])=>h('option',{value:id,key:id,disabled},title))));
+  const roleName=current.personaLabel||current.personas?.find(item=>item.id===current.personaId)?.label;
   if(settingsTab==='conversation')return h(React.Fragment,null,
     h('fieldset',null,h('legend',null,'对话模型'),picker('对话模型','llm','负责理解你的话、调用工具和生成回复。可用模型在「模型服务」中配置。')),
-    h('fieldset',null,h('legend',null,'Rabi 人格'),problem,selector('人格',current.personaId,[['','自定义人设'],...current.personas.map(item=>[item.id,item.label])],personaId=>update({personaId})),h('p',null,current.personaId?'系统提示来自所选人格；每个人格分别保存对话历史。切换不会删除记录。':'使用下方的人设与当前对话。'),dirty&&h('p',null,'请先保存当前设置，再切换人格。')));
+    h('fieldset',null,h('legend',null,'当前角色'),problem,
+      h('strong',null,roleName||state.settings?.assistantName||'自定义人设'),
+      h('p',null,'三个模式沿用主页选择的角色。切换角色请先返回对话。')));
   if(settingsTab==='search')return picker('搜索服务','search','助手需要查资料时调用所选搜索服务。');
   if(settingsTab!=='speech')return null;
   const kind=speechKind,source=current[kind+'Source'],model=current[kind+'Model'],selected=current.models.find(item=>item.id===model);
@@ -122,6 +124,6 @@ export function mountAssistantPanel(element,{fetcher=fetch,resolveAvatarUrl,setM
   },command:({action,...body})=>action==='model-service-select'
     ? request('/api/model-services/assistant-selection',body)
     : assistant('command',{action,...body}),resolveAvatarUrl,subscribeConversation(_id,listener,onError){let closed=false,timer;const poll=async()=>{try{const data=await assistant('messages');if(!closed)listener(data)}catch(error){if(!closed)onError(error)}finally{if(!closed)timer=setTimeout(poll,350)}};void poll();return()=>{closed=true;clearTimeout(timer)}}};
-  const root=createRoot(element);root.render(h(React.Fragment,null,h('style',null,'.rabi-host-setting{display:flex;flex-direction:column;gap:8px;margin-bottom:16px}.rabi-host-setting select{min-height:42px;border:1px solid #527080;border-radius:8px;padding:8px}.rabi-setting-with-help{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px}.rabi-toggle-with-help,.rabi-toggle-with-help label{display:flex;align-items:center;gap:8px}.rabi-toggle-with-help{margin-bottom:16px}.rabi-assistant-settings .rabi-setting-help{cursor:pointer;padding:0;min-height:28px;width:28px;height:28px}.rabi-assistant-settings{width:100%}.rabi-settings-heading{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}'),h(Panel,{adapter,hostSettingsProps:{setModelPicker,modelOptions}})));
+  const root=createRoot(element);root.render(h(React.Fragment,null,h('style',null,'.rabi-host-setting{display:flex;flex-direction:column;gap:8px;margin-bottom:16px}.rabi-setting-with-help{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px}.rabi-toggle-with-help,.rabi-toggle-with-help label{display:flex;align-items:center;gap:8px}.rabi-toggle-with-help{margin-bottom:16px}.rabi-assistant-settings .rabi-setting-help{cursor:pointer;padding:0;min-height:28px;width:28px;height:28px}.rabi-assistant-settings{width:100%}.rabi-settings-heading{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}'),h(Panel,{adapter,hostSettingsProps:{setModelPicker,modelOptions}})));
   return()=>{mounted=false;root.unmount()};
 }

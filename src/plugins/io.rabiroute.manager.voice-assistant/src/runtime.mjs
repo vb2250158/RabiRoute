@@ -503,8 +503,8 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
     speechRuntime:speech.speechRuntimeControl,
     acquireTarget:(alias,wakeSignal)=>alias===undefined?open():selectWakePersona(alias,wakeSignal),
     assertCurrent:assertWritable,
-    canStart:target=>!target.hostSources.asrIssue&&!target.hostSources.ttsIssue,
-    shouldUseFallback:target=>target.hostSources.asrSource==='custom',
+    canStart:target=>target.conversation.mode==='duplex'||!target.hostSources.asrIssue&&!target.hostSources.ttsIssue,
+    shouldUseFallback:target=>target.conversation.mode!=='duplex'&&target.hostSources.asrSource==='custom',
     hasResidentCapture:()=>residentState.phase==='recording',
     onWakeStart:(target,wakeSignal)=>target.beginCompanionWake(wakeSignal),
   });
@@ -849,6 +849,8 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
           if(config.petEnabled&&presentation.responseId&&presentation.speechStatus==='ended'&&!seen.has(key)){seen.add(key);record({voice:bound.personaId,kind:'tts',id:key,text:presentation.speechText||presentation.text,time:Date.now()})}},
         async dispose(){reportCompanionPlayback(false);clearPet();await Promise.allSettled([...petPending]);seen.clear()}};
       const next=await openAssistantRuntime({directory:ownDirectory,settingsStore,hostOptions,settingsOverlay:overlay,providerFactory,pet,recognitionSampleUrl,
+        modeRoleReady:()=>Boolean(bound.personaId&&role?.document?.trim()),
+        assertModeCurrent:()=>{assertCurrent();if(epoch!==profileRevision)throw Error('ASSISTANT_CONTEXT_CHANGED')},
         onTurnSettled:finishCompanionExit,
         prepareCompanionContext:bound.personaId&&prepareCompanionContext?({output})=>{
           if(output!=='resident')return;
@@ -863,8 +865,8 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
           const read=prepareCompanionContext(bound.personaId);
           return read?()=>companionCurrent()?read():undefined:undefined;
         }:undefined,
-        createModel:options=>createTrackedChatModel(createModel||(options.provider==='codex-cli'?createCodexCliModel:createChatModel),
-          withOpenCodeGoSession(options,()=>runtime?.conversation.getSessionId()), callHistory,
+        createModel:(options,sessionId)=>createTrackedChatModel(createModel||(options.provider==='codex-cli'?createCodexCliModel:createChatModel),
+          withOpenCodeGoSession(options,()=>sessionId), callHistory,
           callDetails('voice','llm',tracked('llm',options)??options,{caller:personaLabel}),usage=>recordUsage(tracked('llm',options),usage)),
         onSearchUsage:()=>{
           const model=tracked('search',overlay(settings.read()));recordUsage(model,{});
@@ -877,11 +879,11 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
         onCaptureStopped(){pendingCompanionWake=undefined;companionPresentation=false;wake.captureStopped();queueMicrotask(armWake);},
         onSubmitted:(message,config)=>{if(config.petEnabled&&bound.personaId&&message.source==='speech')record({kind:'asr',source:'voice-assistant',id:message.id,text:message.text,time:Date.now()})},
         deviceFactory:options=>{assertWritable();return deviceFactory?deviceFactory(options):openDesktopDevice({...options,runtimeEntry})},capabilities:{host:'rabi',modelConfiguration:true,mobileVoiceSubmit:true,managedModelServices:true},
-        discoverTools:async()=>{const connection=await manager();if(epoch!==profileRevision)throw Error('ASSISTANT_CONTEXT_CHANGED');return createRabiOperationTools({sdk:connection.operations,personaId:bound.personaId,
+        discoverTools:async({sessionId})=>{const connection=await manager();if(epoch!==profileRevision)throw Error('ASSISTANT_CONTEXT_CHANGED');return createRabiOperationTools({sdk:connection.operations,personaId:bound.personaId,
           requestCompanionExit:bound.personaId&&prepareCompanionExit?requestCompanionExit:undefined,
-          sendAgent:sendAgent?request=>sendAgent(request,runtime.conversation.getSessionId()):undefined,assertCurrent:()=>{assertCurrent();if(epoch!==profileRevision)throw Error('ASSISTANT_CONTEXT_CHANGED')}})} });
+          sendAgent:sendAgent?request=>sendAgent(request,sessionId):undefined,assertCurrent:()=>{assertCurrent();if(epoch!==profileRevision)throw Error('ASSISTANT_CONTEXT_CHANGED')}})} });
       if(closed||epoch!==profileRevision){await next.dispose();throw Error('ASSISTANT_CONTEXT_CHANGED')}
-      const mobileTts=createMobileTts({conversation:next.conversation,settings:()=>next.speechSettings(),signal,
+      const mobileTts=createMobileTts({conversation:next.delivery,settings:()=>next.speechSettings(),signal,
         assertCurrent(){assertCurrent();if(epoch!==profileRevision)throw Error('ASSISTANT_CONTEXT_CHANGED');},
         ready:async config=>mobileCustomTtsReady(bound.ttsSource,config,await next.speechCredentialDescription(config)),
         createProviders:next.speechProviders,
@@ -914,14 +916,15 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       return runtime;
     })();try{return await opening}finally{opening=undefined}
   }
-  let profileCommandBusy=false;
+  let profileCommandBusy=false,startingDuplex;
   const serviceFields=assistantServiceKinds.map(modelServiceIdField);
   function assertVoiceReady(current){
+    if(current.conversation.mode==='duplex')return;
     if(current.hostSources.asrIssue)throw Error('HOST_ASR_CONFIGURATION_REQUIRED');
     if(current.hostSources.ttsIssue)throw Error('HOST_TTS_CONFIGURATION_REQUIRED');
   }
   async function saveHostProfile(current,patch,{forVoice=false,modelBinding=false,preserveWake=false,admit=()=>{}}={}){
-    if(current.conversation.activity().pending)throw Error('ASSISTANT_CONTEXT_BUSY');
+    if(current.conversation.switching||current.conversation.activity().pending)throw Error('ASSISTANT_CONTEXT_BUSY');
     const profileFields=['personaId','asrSource','ttsSource','asrModel','ttsModel','asrDeviceId','ttsDeviceId','backgroundAsrModel','backgroundAsrDeviceId',...(modelBinding?serviceFields:[])];
     for(const [key,value] of Object.entries(patch))if(key==='mobileLocalFallback'?typeof value!=='boolean':!profileFields.includes(key)||typeof value!=='string'||value.length>200&&!(key==='llmServiceId'&&cliModelService(value)))throw Error('ASSISTANT_HOST_PROFILE_INVALID');
     const next={...profile,...patch};
@@ -931,7 +934,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
     await stopMobileAsr();
     assertWritable();
     admit();
-    if(current.conversation.activity().pending)throw Error('ASSISTANT_CONTEXT_BUSY');
+    if(current.conversation.switching||current.conversation.activity().pending)throw Error('ASSISTANT_CONTEXT_BUSY');
     const old=profile, swap=Promise.withResolvers();
     profileSwap=swap.promise;
     profileRevision++;
@@ -1063,8 +1066,8 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       companionGuard?.();
       if(request.action==='host-settings')return await saveHostProfile(current,request.patch||{});
       if(request.action==='persona-select'){
-        if(request.sessionId!==current.conversation.getSessionId())throw Error('ASSISTANT_CONTEXT_CHANGED');
-        if(typeof request.personaId!=='string'||!request.personaId||request.personaId.length>128)throw Error('ASSISTANT_PERSONA_UNAVAILABLE');
+        if(request.sessionId!==current.delivery.getSessionId()&&request.sessionId!==current.conversation.getSessionId())throw Error('ASSISTANT_CONTEXT_CHANGED');
+        if(typeof request.personaId!=='string'||!request.personaId&&request.custom!==true||request.personaId.length>128)throw Error('ASSISTANT_PERSONA_UNAVAILABLE');
         if(request.personaId===profile.personaId)return {saved:true};
         if(mobileAsr||['starting','running'].includes(current.host.captureState().phase))throw Error('ASSISTANT_OTHER_PERSONA_ACTIVE');
         return await saveHostProfile(current,{personaId:request.personaId});
@@ -1092,6 +1095,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
         current.setCompanionPresentation(true);
       }
       companionGuard?.();
+      if(current.conversation.mode==='duplex')startingDuplex=current;
       if(await wake.startManual())return current.host.state();
       companionGuard?.();
       return await current.command({action:'start'});
@@ -1099,9 +1103,25 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       companionRuntime?.setCompanionPresentation(false);
       throw error;
     }finally{
+      startingDuplex=undefined;
       profileCommandBusy=false;
       if(switchedPersona)armWake();
     }
+  }
+  // The original registered delivery target stays addressable while the desktop
+  // works in a separate local Agent. A realtime audio channel accepts no text.
+  function endpointChats(current) {
+    const label=current.hostSources.personaLabel||profile.personaId||'语音助手';
+    const describe=(chat,name)=>({chat,id:chat.getSessionId(),name,cwd:directory,updatedAt:chat.contextState().savedAt||null});
+    const list=[describe(current.delivery,label)];
+    if(current.conversation.mode==='agent')list.push(describe(current.conversation,label+' · Agent'));
+    return list;
+  }
+  function endpointChat(current,sessionId){
+    const list=endpointChats(current);
+    const item=sessionId===undefined?list[0]:list.find(row=>row.id===sessionId);
+    if(!item)throw Error('ASSISTANT_CONTEXT_CHANGED');
+    return item;
   }
   return {
     refreshWakePersonas,
@@ -1147,7 +1167,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
           capabilities:{sharedVoiceSettings:true}};
       }
       const readState=async revision=>{
-        const current=await open(),state=await current.state();
+        const current=await open(),state=await current.state(view);
         armWake();
         const [people,mobileWake,modelComputers]=await Promise.all([
           peoplePreview(),current.mobileWakeSettings(),computersPreview()
@@ -1477,7 +1497,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       const assertSession=()=>{
         assertWritable();abort.throwIfAborted();
         if(!current.host.voiceEnabled())throw Error('ASSISTANT_VOICE_DISABLED');
-        if(epoch!==profileRevision||sessionId!==current.conversation.getSessionId())throw Error('ASSISTANT_CONTEXT_CHANGED');
+        if(epoch!==profileRevision||sessionId!==current.delivery.getSessionId())throw Error('ASSISTANT_CONTEXT_CHANGED');
       };
       assertSession();
       if (!['active','local'].includes(source)) throw Error('MOBILE_ASR_SOURCE_INVALID');
@@ -1500,14 +1520,14 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       assertWritable();if(profileCommandBusy)throw Error('ASSISTANT_CONTEXT_BUSY');
       const current=await open(),epoch=profileRevision;
       assertWritable();requestSignal?.throwIfAborted();
-      if(sessionId!==current.conversation.getSessionId())throw Error('ASSISTANT_CONTEXT_CHANGED');
+      if(sessionId!==current.delivery.getSessionId())throw Error('ASSISTANT_CONTEXT_CHANGED');
       if(!current.host.voiceEnabled())throw Error('ASSISTANT_VOICE_DISABLED');
       if(mobileAsr)throw Error('MOBILE_STREAM_ASR_BUSY');
       const createAsr=current.streamingAsr();
       if(!createAsr)throw Error('MOBILE_STREAM_ASR_UNAVAILABLE');
       const stream=openMobileAsrStream({request,createAsr,signal:requestSignal,observationOf:mobileProviderObservation,assertCurrent(){
         assertWritable();
-        if(epoch!==profileRevision||sessionId!==current.conversation.getSessionId())throw Error('ASSISTANT_CONTEXT_CHANGED');
+        if(epoch!==profileRevision||sessionId!==current.delivery.getSessionId())throw Error('ASSISTANT_CONTEXT_CHANGED');
       }});
       mobileAsr=stream;
       return {async cancel(){try{await stream.cancel()}finally{if(mobileAsr===stream)mobileAsr=undefined}},frames:(async function*(){
@@ -1516,18 +1536,18 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
     },
     async messages(view){
       const current=await open();
-      let messages=current.messages();
+      let messages=view==='mobile'?current.delivery.messages():current.messages();
       if(view!=='mobile')return messages;
       const latest=messages.findLast(row=>row.role==='assistant'&&!row.notice);
       if(latest?.hasDetails){
-        const ends=current.conversation.messageDetails(latest.id).speechSegmentEnds||[];
+        const ends=current.delivery.messageDetails(latest.id).speechSegmentEnds||[];
         const speechSegmentEnds=ends.filter((end,index)=>Number.isSafeInteger(end)&&end>0&&end<=latest.text.length&&(index===0||end>ends[index-1]));
         messages=messages.map(row=>row.id===latest.id?{...row,speechSegmentEnds}:row);
       }
-      const {status,requestId,responseId,tool}=current.conversation.activity();
-      return {sessionId:current.conversation.getSessionId(),messages,
-        hasMore:current.conversation.contextState().messageCount>messages.length,
-        canvas:current.conversation.canvasState(),activity:{status,requestId,responseId,tool}};
+      const {status,requestId,responseId,tool}=current.delivery.activity();
+      return {sessionId:current.delivery.getSessionId(),messages,
+        hasMore:current.delivery.contextState().messageCount>messages.length,
+        canvas:current.delivery.canvasState(),activity:{status,requestId,responseId,tool}};
     },
     async command(request){
       assertWritable();
@@ -1537,23 +1557,49 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
         const models=await compute(request.deviceId,()=>speech.speechControl.models(assertCurrent));
         return models.map(hostSpeechModelSummary);
       }
-      if(profileCommandBusy)throw Error('ASSISTANT_CONTEXT_BUSY');
+      // A slow realtime handshake must remain cancellable from another device.
+      // Keep persona, model and unrelated settings writes serialized as before.
+      if(profileCommandBusy){
+        const switchingOff=['settings','mobile-voice-settings'].includes(request.action)&&
+          request.patches===undefined&&request.patch?.voiceEnabled===false&&
+          Object.keys(request.patch).every(key=>key==='voiceEnabled'||key==='wakeContextLimit');
+        if(!startingDuplex||runtime!==startingDuplex||request.action!=='stop'&&!switchingOff||
+            !['starting','running'].includes(startingDuplex.host.captureState().phase))
+          throw Error('ASSISTANT_CONTEXT_BUSY');
+      }
       if(['start','start-for-persona','host-settings','persona-select'].includes(request.action))return startOrConfigure(request);
       const current=await open();assertWritable();
+      // Mobile clients retain the original paired chat while the PC changes mode.
+      if(current.conversation.mode!=='delivery'){
+        const delivery=current.delivery;
+        const target=request.sessionId===delivery.getSessionId();
+        if(request.action==='message-history'&&(target||request.view==='mobile'||request.sessionId===undefined&&request.view!=='desktop')){
+          if(request.sessionId!==undefined&&!target)throw Error('ASSISTANT_CONTEXT_CHANGED');
+          return delivery.messageHistory(request.before);
+        }
+        if(target&&request.action==='canvas-close'){
+          if(request.revision!==delivery.canvasState().revision)throw Error('ASSISTANT_CANVAS_CHANGED');
+          return delivery.closeCanvas();
+        }
+        if(target&&request.action==='clear-context'&&request.confirm===true){
+          current.mobileTts.invalidate();
+          return delivery.clearContext(request.sessionId);
+        }
+      }
       if(request.action==='canvas-close'&&request.sessionId!==undefined){
         if(request.sessionId!==current.conversation.getSessionId())throw Error('ASSISTANT_CONTEXT_CHANGED');
         if(request.revision!==current.conversation.canvasState().revision)throw Error('ASSISTANT_CANVAS_CHANGED');
       }
       if(request.action==='mobile-voice-submit'||request.action==='mobile-text-submit'){
-        if(request.sessionId!==current.conversation.getSessionId())throw Error('ASSISTANT_CONTEXT_CHANGED');
+        if(request.sessionId!==current.delivery.getSessionId())throw Error('ASSISTANT_CONTEXT_CHANGED');
         if(typeof request.requestId!=='string'||!mobileRequestId.test(request.requestId))throw Error('ASSISTANT_INPUT_INVALID');
         if(request.action==='mobile-text-submit'){
-          return current.conversation.submit(request.text,request.requestId,{conversationId:request.sessionId,output:'client'});
+          return current.delivery.submit(request.text,request.requestId,{conversationId:request.sessionId,output:'client'});
         }
         if(!current.host.voiceEnabled())throw Error('ASSISTANT_VOICE_DISABLED');
         const details=mobileAsrDetails(request.observation);
         const recentSpeech=snapshotRecentSpeech(request.recentSpeech,current.speechSettings().wakeContextLimit ?? 6);
-        return current.conversation.submit(request.text,request.requestId,{source:'speech',details,recentSpeech,conversationId:request.sessionId,output:'client'});
+        return current.delivery.submit(request.text,request.requestId,{source:'speech',details,recentSpeech,conversationId:request.sessionId,output:'client'});
       }
       if(['stop','exit'].includes(request.action))wake.captureStopped();
       if(request.action==='exit'){await current.host.command({action:'stop'});await wake.drainHandoff();return {stopped:true}}
@@ -1590,9 +1636,23 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       if(request.action==='credential'&&request.kind==='tts')current.mobileTts.invalidate();
       return current.command(request);
     },
-    async session(){const current=await open();return {id:current.conversation.getSessionId(),name:current.hostSources.personaLabel||profile.personaId||'语音助手',cwd:directory,updatedAt:current.conversation.contextState().savedAt||null}},
-    async submit(text,requestId,expectedSession){assertWritable();if(profileCommandBusy)throw Error('ASSISTANT_CONTEXT_BUSY');const current=await open();assertWritable();if(profileCommandBusy)throw Error('ASSISTANT_CONTEXT_BUSY');if(expectedSession&&expectedSession!==current.conversation.getSessionId())throw Error('ASSISTANT_CONTEXT_CHANGED');return current.conversation.submit(text,requestId)},
-    async recover(requestId,text){assertWritable();const current=await open();assertWritable();return current.conversation.acceptedRequest(requestId,text)},
+    async sessions(){return endpointChats(await open()).map(({chat,...session})=>session)},
+    async session(sessionId){const {chat,...session}=endpointChat(await open(),sessionId);return session},
+    async sessionMessages(sessionId){return endpointChat(await open(),sessionId).chat.messages()},
+    async submit(text,requestId,expectedSession){
+      assertWritable();
+      if(profileCommandBusy)throw Error('ASSISTANT_CONTEXT_BUSY');
+      const current=await open();
+      assertWritable();
+      if(profileCommandBusy||current.conversation.switching)throw Error('ASSISTANT_CONTEXT_BUSY');
+      return endpointChat(current,expectedSession).chat.submit(text,requestId);
+    },
+    async recover(requestId,text,expectedSession){
+      assertWritable();
+      const current=await open();
+      assertWritable();
+      return endpointChat(current,expectedSession).chat.acceptedRequest(requestId,text);
+    },
     async dispose(){
       if(closed)return;
       closed=true;profileRevision++;residentRevision++;

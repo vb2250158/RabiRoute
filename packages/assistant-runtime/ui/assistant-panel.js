@@ -1,5 +1,6 @@
 export {createMessageDetailsView,recognitionRows,speechParameterRows} from './message-details.js';
 /** Optional shared presenter. No capture, playback, model loop, or owner teardown. */
+import {createVoiceModeViews,desktopVoiceGaps} from './assistant-mode-panel.js'
 import { assistantPanelStyles } from './assistant-panel-styles.js'
 import {speechCapabilityHelp,createSpeechCapabilityChip} from './speech-capability-help.js'
 import {assistantParticipants,messageTimeLabel,createMessageAvatar,assistantMessageText} from './message-presentation.js'
@@ -101,11 +102,13 @@ export function speechFieldError(spec,value){
 }
 export function createAssistantPanel(React, { Button = 'button', Input = 'input', Modal,HostSettings,BackgroundTranscript,VoiceLobby,settingsPresentation='modal' }) {
   const h = React.createElement
+  const {ModeBar,ModeSettings,Welcome}=createVoiceModeViews(React)
   const MessageDetails=createMessageDetailsView(React)
   const CapabilityChip=createSpeechCapabilityChip(React)
   const MessageAvatar=createMessageAvatar(React)
   const VisualCanvas=createVisualCanvasView(React)
   const iconPaths={
+    mic:'M9 6a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0V6ZM5 11v1a7 7 0 0 0 14 0v-1m-7 8v3',
     settings:'M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-6 2v4',
     clear:'M4 6h16M9 6V4h6v2M6 6l1 14h10l1-14M10 10v6m4-6v6',
     speaker:'M4 9h4l5-4v14l-5-4H4zM16 9a4 4 0 0 1 0 6m2-9a8 8 0 0 1 0 12',
@@ -119,6 +122,26 @@ export function createAssistantPanel(React, { Button = 'button', Input = 'input'
   const row = { display:'flex', flexWrap:'wrap', gap:8, alignItems:'center' }
   const label = { display:'flex', flexDirection:'column', gap:6, marginBottom:12 }
   const errors = {
+    ASSISTANT_REALTIME_CREDENTIAL_REQUIRED:'请在双工模式设置中选择服务或填写密钥。',
+    ASSISTANT_REALTIME_ENDPOINT_INVALID:'请使用 WSS 地址，不要包含密钥、查询参数或片段。仅本机服务可以使用 WS。',
+    ASSISTANT_REALTIME_TIMEOUT:'双工服务连接超时。请检查网络和服务地址。',
+    ASSISTANT_REALTIME_REJECTED:'双工服务拒绝了请求。请核对模型、音色和密钥。',
+    ASSISTANT_REALTIME_VOICE_ONLY:'双工模式仅支持语音，请开启麦克风说话。',
+    ASSISTANT_REALTIME_RESPONSE_INVALID:'服务返回了无法识别的实时音频，请检查协议和模型。',
+    ASSISTANT_MODE_VOICE_BUSY:'请先结束实时语音，再切换模式或修改参数。',
+    ASSISTANT_MODE_SETTINGS_INVALID:'请核对当前模式的服务、模型和参数。',
+    ASSISTANT_MODE_READ_FAILED:'上次的模式设置无法读取，请重新选择模式。',
+    ASSISTANT_PERSONA_UNAVAILABLE:'请选择可用的聊天角色。',
+    MODEL_SERVICE_NOT_FOUND:'所选模型服务不可用，请重新选择服务。',
+    MODEL_SERVICE_CONNECTION_CHANGED:'服务地址已变更，请重新选择服务。',
+    SPEECH_PROVIDER_HTTP_404:'语音服务路径无效，请核对服务地址和模型。',
+    SPEECH_PROVIDER_HTTP_429:'语音服务已达到使用上限，请检查用量或稍后重试。',
+    SPEECH_TEXT_FRAME_REQUIRED:'实时语音服务应使用文本帧传输事件，请核对协议与地址。',
+    SPEECH_RECEIVE_BACKLOG:'接收音频积压，语音连接已停止。请检查网络和播放设备。',
+    SPEECH_SOCKET_FAILED:'语音连接失败，请检查服务和网络。',
+    SPEECH_SOCKET_CLOSED:'语音连接已断开，请重新连接。',
+    SPEECH_SOCKET_CONNECT_FAILED:'无法连接语音服务，请核对地址和密钥。',
+    SPEECH_SOCKET_SEND_FAILED:'音频发送失败，请检查网络。',
     TURN_DECISION_INVALID:'助手返回的动作格式有误，本轮未能完成。可以继续说话或重新发送。',
     TURN_INTERJECTION_RESPONSE_INVALID:'助手未能处理这次插话，可以再说一次。',
     SPEECH_SEND_BACKLOG:'识别音频发送积压，收音已停止。请检查网络后重新开启语音。',
@@ -210,7 +233,10 @@ export function createAssistantPanel(React, { Button = 'button', Input = 'input'
     const [checksExpanded,setChecksExpanded]=React.useState(null)
     const preview=Boolean(state?.capabilities?.preview)
     const managedModels=Boolean(state?.capabilities?.managedModelServices)
-    const conversationMissing=assistantSetupGaps(state).some(item=>item.section==='conversation')
+    const modes=preview?undefined:state?.desktopModes
+    const direct=modes?.mode==='duplex'
+    const voiceGaps=desktopVoiceGaps(state,assistantSetupGaps(state))
+    const conversationMissing=voiceGaps.some(item=>item.section==='conversation')
     const serviceRows=assistantServiceRows(state)
     const testJob=state?.diagnostics?.job,testRunning=testJob?.status==='running'
     const checksPassed=serviceRows.length>0&&serviceRows.every(item=>item.status==='passed')
@@ -219,20 +245,23 @@ export function createAssistantPanel(React, { Button = 'button', Input = 'input'
     const voiceState=live.working?'thinking':live.playing?'speaking':live.listening?'listening':'idle'
     const voicePreference=state?.settings?.voiceEnabled
     const voiceDisabled=voicePreference===false
-    const beforeVoice=Boolean(VoiceLobby&&!preview&&state?.voice?.phase!=='running')
+    const beforeVoice=Boolean(VoiceLobby&&!modes&&!preview&&state?.voice?.phase!=='running')
+    const modeLock=state?.voice?.phase==='running'||state?.voice?.phase==='starting'?'结束实时语音后可切换模式或调整参数。':
+      pending||state?.activity?.pending||state?.context?.busy?'本轮结束后可切换模式。':text.trim()?'发送或清空草稿后可切换模式。':''
     const resident=state?.hostSettings?.residentTranscription
     const showBackground=Boolean(BackgroundTranscript&&resident&&voicePreference&&!preview)
     const idleBackground=showBackground&&!connectionError&&!testRunning&&!live.working&&!live.playing&&['stopped','idle',undefined].includes(state?.voice?.phase)
     const voiceSwitch=typeof voicePreference==='boolean'&&h(Button,{className:'va-voice-switch',role:'switch','aria-checked':voicePreference,
       ...(BackgroundTranscript?{'aria-label':'语音助手'}:{}),
       disabled:preview||busy||testRunning||connectionError,onClick:()=>invoke({action:'settings',patch:{voiceEnabled:!voicePreference}})},
-    BackgroundTranscript?'语音':'语音助手',h('span',{'aria-hidden':true}))
+    BackgroundTranscript?modes?'全局语音':'语音':'语音助手',h('span',{'aria-hidden':true}))
     const participants=assistantParticipants(state)
     const chat=React.useRef(null),composer=React.useRef(null),follow=React.useRef(true),onboardingOpened=React.useRef(false)
     const motionMessages=React.useRef(new Set()),motionSession=React.useRef(null)
     const [unseen,setUnseen]=React.useState(false)
     const [detailId,setDetailId]=React.useState(null),[detailData,setDetailData]=React.useState(null),[detailError,setDetailError]=React.useState(''),[detailLoading,setDetailLoading]=React.useState(false)
     const [clearPrompt,setClearPrompt]=React.useState(false),[historyBusy,setHistoryBusy]=React.useState(false),[moreHistory,setMoreHistory]=React.useState(null)
+    const [modeSettings,setModeSettings]=React.useState(false)
     const historyLoaded=React.useRef(false),historyRestore=React.useRef(null),conversationScope=React.useRef(null)
     conversationScope.current=state?.sessionId
     const detailSelected=React.useRef(null),detailVersion=React.useRef(0),detailReturn=React.useRef(null)
@@ -261,7 +290,7 @@ export function createAssistantPanel(React, { Button = 'button', Input = 'input'
     React.useEffect(()=>{
       if(!state?.sessionId)return
       historyLoaded.current=false;setMoreHistory(null);setClearPrompt(false);setMessages([])
-      if(VoiceLobby){
+      if(VoiceLobby||state.desktopModes){
         setPending(current=>current?.sessionId===state.sessionId?current:null)
         setText('')
       }
@@ -275,13 +304,13 @@ export function createAssistantPanel(React, { Button = 'button', Input = 'input'
     }
     const invoke=(request,feedback)=>command(request,feedback).then(()=>true,()=>false)
     const send=async()=>{
-      if(preview||testRunning||conversationMissing||busy||!state||connectionError||!text.trim()&&!pending)return
+      if(preview||direct||testRunning||conversationMissing||busy||!state||connectionError||!text.trim()&&!pending)return
       const request=pending||{action:'text',text,requestId:crypto.randomUUID(),sessionId:state.sessionId}
       setMessage('')
       setPending(request)
       try{await command(request);if(mounted.current){setPending(null);setText('')}}catch{}
     }
-    React.useEffect(()=>{if(state?.settings?.onboardingComplete===false&&!onboardingOpened.current){onboardingOpened.current=true;openSettings('setup')}},[state?.settings?.onboardingComplete])
+    React.useEffect(()=>{if(!modes&&state?.settings?.onboardingComplete===false&&!onboardingOpened.current){onboardingOpened.current=true;openSettings('setup')}},[state?.settings?.onboardingComplete])
     const messageRevision=messages.map(item=>item.id+':'+(item.text?.length||0)).join('|')
     React.useLayoutEffect(()=>{
       const node=chat.current,elements=node?[...node.querySelectorAll('[data-message-id]')]:[],ids=new Set(elements.map(item=>item.dataset.messageId)),prior=motionMessages.current
@@ -299,7 +328,7 @@ export function createAssistantPanel(React, { Button = 'button', Input = 'input'
     },[editing,detailId,beforeVoice])
     const loadHistory=async()=>{
       if(historyBusy||!messages.length)return;setHistoryBusy(true);const scope=state.sessionId;
-      try{const page=await adapter.command({action:'message-history',before:messages[0].id});if(!mounted.current||conversationScope.current!==scope||page.sessionId!==scope)return;
+      try{const page=await adapter.command({action:'message-history',before:messages[0].id,...(modes?{sessionId:scope,view:'desktop'}:{})});if(!mounted.current||conversationScope.current!==scope||page.sessionId!==scope)return;
         historyLoaded.current=true;follow.current=false;historyRestore.current={top:chat.current.scrollTop,height:chat.current.scrollHeight};setMoreHistory(page.hasMore);setMessages(current=>{const ids=new Set(current.map(item=>item.id));return[...page.messages.filter(item=>!ids.has(item.id)),...current]})
       }catch(error){report(error)}finally{if(mounted.current)setHistoryBusy(false)}
     }
@@ -309,6 +338,20 @@ export function createAssistantPanel(React, { Button = 'button', Input = 'input'
     const closeSettings=()=>{if(state?.settings?.onboardingComplete===false)invoke({action:'settings',patch:{onboardingComplete:true}});setEditing(false);setClosePrompt(false);setKeys({asr:'',tts:'',llm:'',search:''})}
     const requestClose=()=>{if(busy)return;if(dirty)setClosePrompt(true);else closeSettings()}
     const openSettings=(section)=>{setDraft({...state.settings});setDraftBase({...state.settings});setDraftPatches([]);setDraftCredentials(null);setKeys({asr:'',tts:'',llm:'',search:''});setHostProvider('');setMessage('');setClosePrompt(false);if(typeof section==='string')navigateSettings(section);setEditing(true)}
+    const gotoSettings=section=>{setModeSettings(false);openSettings(section)}
+    const selectMode=async selection=>{
+      setMessage('')
+      const ok=await invoke({action:'voice-mode',sessionId:state.sessionId,...selection})
+      if(ok&&selection.mode==='duplex'&&!modes.duplex.configured)setModeSettings(true)
+    }
+    const controlVoice=()=>{
+      setMessage('')
+      if(live.action==='start'&&voiceGaps.length){
+        const {section}=voiceGaps[0]
+        if(section==='mode')setModeSettings(true)
+        else openSettings(section)
+      }else void invoke({action:live.action})
+    }
     const navigateSettings=id=>{setSettingsTab(id==='asr'||id==='tts'?'speech':id);if(id==='asr'||id==='tts')setSpeechKind(id);setParameterSearch('');if(pages.current)pages.current.scrollTop=0}
     const previewSelection=async patch=>{
       validateSpeechDraft()
@@ -569,7 +612,9 @@ export function createAssistantPanel(React, { Button = 'button', Input = 'input'
         ?h('fieldset',null,h('legend',null,'对话模型'),providerSelect('llm'),h('p',{className:'va-help'},state.capabilities?.modelProviders?.find(item=>item.id===providerId('llm'))?.hint||'填写连接信息，刷新模型列表，选择模型后保存。'),providerId('llm')!=='workbuddy-cli'&&credential('llm'),modelSelect('llm'),providerId('llm')!=='workbuddy-cli'&&connectionDetails('llm'))
         :h('fieldset',null,h('legend',null,'DSH 对话模型'),!hostModels.length&&h('p',{role:'status',className:'va-help'},state?.capabilities?.hostModelsError?'未能读取 DSH 模型目录，请点击“刷新模型”重试。':'尚未读到可用模型。请先在 DSH 的模型提供商中完成登录或连接，再回这里刷新。'),h('label',{style:label},'提供商',h('select',{'aria-label':'宿主提供商',value:selectedHost,disabled:busy||!hostGroups.length,onChange:event=>setHostProvider(event.target.value)},hostGroups.map(([id,name])=>h('option',{key:id,value:id},name)))),h('label',{style:label},'模型',h('select',{'aria-label':'宿主模型',value:state?.selectedModel?.provider===selectedHost?state.selectedModel.model:'',disabled:busy||!hostModels.length,onChange:event=>invoke({action:'select-model',provider:selectedHost,model:event.target.value},'模型已切换。')},h('option',{value:'',disabled:true},'选择模型'),hostModels.filter(item=>item.provider===selectedHost).map(item=>h('option',{key:item.model,value:item.model},item.label)))),h(Button,{disabled:busy,onClick:()=>invoke({action:'refresh-models'})},'刷新模型'),h('p',null,'这里自动读取 DSH 已配置的提供商和模型，无需重复填写密钥。选择模型立即生效。'),state?.capabilities?.presets&&select('助手预设','agentPreset',[['','使用默认预设'],...state.capabilities.presets.map(item=>[item.id,item.label])]))),
       state?.capabilities?.contextManagement&&h('section',{className:'va-context-settings','aria-label':'上下文与记录'},h('h3',null,'上下文与记录'),h('p',null,state.context?.storage==='native'?'由宿主原生会话保存；刷新和重启后继续使用同一段对话。':'聊天记录和模型上下文加密保存在本机，刷新和重启后继续使用。'),h('div',{className:'va-context-stats'},h('span',null,'聊天记录：'+(state.context?.messageCount||0)+' 条'),h('span',null,'模型上下文：'+(state.context?.contextMessageCount??'由宿主管理')+(state.context?.contextMessageCount===undefined?'':' 条'))),state.context?.maxContextMessages&&h('p',{className:'va-note'},'模型使用最近 '+state.context.maxContextMessages+' 条、最多 '+state.context.maxContextCharacters.toLocaleString()+' 字符；较早聊天记录仍可查看。')),
-      ),h('section',{className:'va-identity-settings'},h('h3',null,'助手身份'),field('助手名称','assistantName'),h('label',{style:label},'人设',h('textarea',{rows:4,readOnly:Boolean(state?.hostSettings?.personaId),value:draft.persona??'',onChange:event=>edit('persona',event.target.value),'aria-label':'人设'})),state?.capabilities?.host==='dsh'&&check('管理全部工作区的对话','manageAllWorkspaces'))),
+      ),h('section',{className:'va-identity-settings'},
+        state?.hostSettings?.personaId?h('h3',null,'角色人设'):h(React.Fragment,null,h('h3',null,'助手身份'),field('助手名称','assistantName')),
+        h('label',{style:label},state?.hostSettings?.personaId?'跟随当前角色':'人设',h('textarea',{rows:4,readOnly:Boolean(state?.hostSettings?.personaId),value:draft.persona??'',onChange:event=>edit('persona',event.target.value),'aria-label':'人设'})),state?.capabilities?.host==='dsh'&&check('管理全部工作区的对话','manageAllWorkspaces'))),
       searchSettings,
       h('div',{hidden:settingsTab!=='speech',style:{display:settingsTab==='speech'?'grid':'none',gap:20}},
       h('fieldset',{hidden:speechKind!=='asr'||state?.hostSettings?.asrSource==='host',className:'va-service'},h('legend',null,'语音识别'),
@@ -610,39 +655,44 @@ export function createAssistantPanel(React, { Button = 'button', Input = 'input'
         closePrompt?h('div',{style:row},h(Button,{disabled:busy,onClick:()=>setClosePrompt(false)},'继续编辑'),h(Button,{disabled:busy,onClick:closeSettings},'放弃更改'),h(Button,{className:'va-primary',disabled:busy,onClick:()=>void saveSettings(true)},'保存并关闭')):h(Button,{className:'va-primary',disabled:busy||!dirty,onClick:()=>void saveSettings()},busy?'处理中…':'保存设置')))
     if(detailId)return h('section',{style:layout,className:'va-panel va-full-page'},h('style',null,assistantPanelStyles),h(MessageDetails,{key:detailId,data:detailData,loading:detailLoading,error:detailError,catalogs:state?.speechCatalogs,onBack:()=>setDetailId(null),onRetry:()=>void readDetails(detailId)}))
     if(editing&&settingsPresentation==='page'&&Modal)return h('section',{style:layout,className:'va-panel va-full-page'},h('style',null,assistantPanelStyles),h(Modal,{open:true,title:({conversation:'对话设置',speech:speechKind==='asr'?'语音识别设置':'语音播报设置',devices:'音频设备',appearance:'字幕与外观',search:'联网搜索设置',setup:'连接与测试'})[settingsTab]||'助手设置',onClose:requestClose},settingsBody))
-    return h('section',{style:layout,className:'va-panel'+(state?.canvas?.visible&&state.canvas.persistent?' va-has-canvas':''),'aria-label':'语音助手'},h('style',null,assistantPanelStyles),
+    return h('section',{style:layout,'data-modes':modes?.mode,className:'va-panel'+(state?.canvas?.visible&&state.canvas.persistent?' va-has-canvas':''),'aria-label':'语音助手'},h('style',null,assistantPanelStyles),
       preview&&h('div',{className:'va-preview'},h('strong',null,'这是设置预览，不能实际对话'),h('p',null,'这里可以查看设置操作。模型列表是示例，不会连接服务、录音或播放声音。'),state?.capabilities?.assistantUrl&&/^http:\/\/127\.0\.0\.1:\d+\/\?voice-assistant=1$/.test(state.capabilities.assistantUrl)&&h('a',{href:state.capabilities.assistantUrl},'打开 DSH 语音助手 →')),
-      h('div',{className:'va-live-header'},h('div',null,!beforeVoice&&state?.settings?.assistantName&&state.settings.assistantName!=='语音助手'&&h('strong',null,state.settings.assistantName),!idleBackground&&h('span',{className:'va-status','data-running':!connectionError&&live.listening,role:'status'},live.title),!idleBackground&&h('span',{className:'va-voice-state','data-state':voiceState,'aria-hidden':'true'},h('span',{className:'va-voice-state-halo'}),h('span',{className:'va-voice-state-dots'},[0,1,2].map(index=>h('i',{key:index}))),h('span',{className:'va-voice-state-bars'},[0,1,2,3,4].map(index=>h('i',{key:index}))))),h('div',{style:row},voiceSwitch,
-        !beforeVoice&&state?.capabilities?.contextManagement&&h(Button,{disabled:busy||connectionError||state.context?.busy||testRunning,onClick:()=>setClearPrompt(true),...(BackgroundTranscript?{title:'清除上下文','aria-label':'清除上下文'}:{})},BackgroundTranscript?assistantIcon('clear'):'清除上下文'),
-        h(Button,{disabled:!state||connectionError,onClick:openSettings,...(BackgroundTranscript?{title:'设置','aria-label':'设置'}:{})},BackgroundTranscript?assistantIcon('settings'):'设置'))),
+      h('div',{className:'va-live-header'},h('div',null,!beforeVoice&&!modes&&state?.settings?.assistantName&&state.settings.assistantName!=='语音助手'&&h('strong',null,state.settings.assistantName),(!idleBackground||modes)&&h('span',{className:'va-status','data-running':!connectionError&&live.listening,role:'status'},modes&&idleBackground&&state?.hostSettings?.wake?.phase==='armed'?'等待唤醒词':live.title),!idleBackground&&(!modes||voiceState!=='idle')&&h('span',{className:'va-voice-state','data-state':voiceState,'aria-hidden':'true'},h('span',{className:'va-voice-state-halo'}),h('span',{className:'va-voice-state-dots'},[0,1,2].map(index=>h('i',{key:index}))),h('span',{className:'va-voice-state-bars'},[0,1,2,3,4].map(index=>h('i',{key:index}))))),h('div',{style:row},voiceSwitch,
+        !beforeVoice&&state?.capabilities?.contextManagement&&h(Button,{disabled:busy||connectionError||state.context?.busy||testRunning,onClick:()=>setClearPrompt(true),...(BackgroundTranscript||modes?{title:'清除上下文','aria-label':'清除上下文'}:{})},BackgroundTranscript||modes?assistantIcon('clear'):'清除上下文'),
+        h(Button,{disabled:!state||connectionError,onClick:openSettings,...(BackgroundTranscript||modes?{title:'设置','aria-label':'设置'}:{})},BackgroundTranscript||modes?assistantIcon('settings'):'设置'))),
+      modes&&h(ModeBar,{state,busy:busy||testRunning||connectionError,locked:modeLock,open:()=>setModeSettings(true),select:selectMode,settings:gotoSettings,
+        choose:personaId=>{setMessage('');return invoke({action:'persona-select',sessionId:state.sessionId,personaId,...(personaId===''?{custom:true}:{})})}}),
+      modes&&modeSettings&&h(ModeSettings,{key:state.sessionId+'-'+modes.mode,state,busy:busy||testRunning,locked:connectionError?'与助手的连接已断开':modeLock,
+        rows:serviceRows,save:request=>command(request,'模式设置已保存。'),settings:gotoSettings,close:()=>setModeSettings(false),errors}),
       connectionError&&h(Button,{disabled:busy,onClick:()=>void refresh().catch(report)},'重新连接'),
-      state&&!BackgroundTranscript&&h('div',{className:'va-duplex-status','aria-label':'并行语音状态',role:'status'},h('span',{'data-active':live.listening},live.captureLabel),h('span',{'data-active':live.working},live.generationLabel),h('span',{'data-active':live.playing},live.playbackLabel)),
-      !idleBackground&&(!BackgroundTranscript||connectionError||testRunning||state?.voice?.phase==='failed')&&h('p',{className:'va-live-hint'},testRunning?'连接测试正在运行，可在设置中查看进度。':!resident&&!connectionError&&!voiceDisabled&&live.action==='start'&&setupGaps.length?'先在设置中完成语音配置。':live.detail),
+      state&&!BackgroundTranscript&&!direct&&(!modes||state.voice.phase==='running')&&h('div',{className:'va-duplex-status','aria-label':'并行语音状态',role:'status'},h('span',{'data-active':live.listening},live.captureLabel),h('span',{'data-active':live.working},live.generationLabel),h('span',{'data-active':live.playing},live.playbackLabel)),
+      !idleBackground&&(!BackgroundTranscript&&!modes||connectionError||testRunning||state?.voice?.phase==='failed')&&h('p',{className:'va-live-hint'},testRunning?'连接测试正在运行，可在设置中查看进度。':!resident&&!connectionError&&!voiceDisabled&&live.action==='start'&&setupGaps.length?'先在设置中完成语音配置。':live.detail),
       message&&!editing&&h('p',{role:'status'},message),[...new Set([state?.voice?.error,state?.error].filter(Boolean))].map(code=>h('p',{key:code,role:'alert'},errors[code]||code)),
       clearPrompt&&h('section',{className:'va-context-confirm',role:'alertdialog','aria-label':'清除上下文确认'},h('h3',null,'清除这段对话？'),h('p',null,state.context?.storage==='native'?'将开启新的宿主会话并结束语音。原记录由宿主管理，密钥和人设保持不变。':'将清空当前聊天记录和模型上下文，并结束语音。密钥和人设保持不变。'),h('div',{style:row},h(Button,{disabled:busy,onClick:()=>setClearPrompt(false)},'保留对话'),h(Button,{disabled:busy||state.context?.busy,onClick:()=>void clearContext()},'确认清除'))),
       state?.context?.error&&h('section',{className:'va-context-error',role:'alert'},h('strong',null,'对话尚未保存到本机'),h('p',null,state.context.error==='ASSISTANT_CONTEXT_STORAGE_FULL'?'请释放对话所在磁盘的空间，再重试保存。成功前请保持助手运行。':'请重试保存；成功前不要退出助手。'),h(Button,{disabled:busy,onClick:()=>invoke({action:'retry-context-save'},'对话已保存。')},'重试保存')),
       state?.context?.interruptedCount>0&&h('p',{className:'va-note'},'上次有 '+state.context.interruptedCount+' 条消息未完成，已保留记录，没有自动重发。'),
       beforeVoice?h('div',{style:{flex:1},'aria-hidden':true}):
-        h('div',{'aria-label':'对话',className:'va-conversation',role:'log','aria-live':'polite','aria-relevant':'additions text',ref:chat,onScroll:()=>{const node=chat.current;follow.current=node.scrollHeight-node.scrollTop-node.clientHeight<60;if(follow.current)setUnseen(false)}},state?.capabilities?.messageHistory&&messages.length>0&&moreHistory!==false&&(moreHistory===true||state.context?.messageCount>messages.length)&&h(Button,{className:'va-history-more',disabled:historyBusy,onClick:()=>void loadHistory()},historyBusy?'正在加载…':'加载更早消息'),!voiceDisabled&&!messages.length&&!live.listening&&!live.working&&h('div',{className:'va-empty'},h('strong',null,preview?'请在实际助手中开始对话':conversationMissing?'先选择一个对话模型':'开始实时语音，直接说话'),h('p',null,preview?'本页只展示设置，语音功能不可用。':conversationMissing?'完成“对话”设置并保存后，即可开启语音。':'可以请助手查资料、处理任务，或画一张图。')),messages.map((item,index)=>renderMessage(item,index)),live.listening&&state?.inputPreview&&!state.inputPreview.final&&h('div',{className:'va-message va-message-live','data-role':'user',role:'status'},avatar(participants.user,'user'),h('div',{className:'va-message-main'},h('div',{className:'va-message-heading'},h('div',{className:'va-message-author'},h('strong',null,participants.user.name),h('span',{className:'va-message-source'},'正在说话'))),h('div',{className:'va-live-input'},h('p',null,state.inputPreview.text||'正在聆听…'))))),
+        h('div',{'aria-label':'对话',className:'va-conversation',role:'log','aria-live':'polite','aria-relevant':'additions text',ref:chat,onScroll:()=>{const node=chat.current;follow.current=node.scrollHeight-node.scrollTop-node.clientHeight<60;if(follow.current)setUnseen(false)}},state?.capabilities?.messageHistory&&messages.length>0&&moreHistory!==false&&(moreHistory===true||state.context?.messageCount>messages.length)&&h(Button,{className:'va-history-more',disabled:historyBusy,onClick:()=>void loadHistory()},historyBusy?'正在加载…':'加载更早消息'),modes&&!messages.length&&!live.working&&h(Welcome,{state,live}),!modes&&!voiceDisabled&&!messages.length&&!live.listening&&!live.working&&h('div',{className:'va-empty'},h('strong',null,preview?'请在实际助手中开始对话':conversationMissing?'先选择一个对话模型':'开始实时语音，直接说话'),h('p',null,preview?'本页只展示设置，语音功能不可用。':conversationMissing?'完成“对话”设置并保存后，即可开启语音。':'可以请助手查资料、处理任务，或画一张图。')),messages.map((item,index)=>renderMessage(item,index)),live.listening&&state?.inputPreview&&!state.inputPreview.final&&h('div',{className:'va-message va-message-live','data-role':'user',role:'status'},avatar(participants.user,'user'),h('div',{className:'va-message-main'},h('div',{className:'va-message-heading'},h('div',{className:'va-message-author'},h('strong',null,participants.user.name),h('span',{className:'va-message-source'},'正在说话'))),h('div',{className:'va-live-input'},h('p',null,state.inputPreview.text||'正在聆听…'))))),
       h('style',null,visualCanvasStyles),!beforeVoice&&state?.canvas?.visible&&state.canvas.persistent&&h(VisualCanvas,{value:state.canvas,pinned:true,onClose:()=>invoke({action:'canvas-close'})}),
       !beforeVoice&&unseen&&h(Button,{className:'va-latest',onClick:()=>{follow.current=true;chat.current.scrollTop=chat.current.scrollHeight;setUnseen(false)}},'回到最新回复'),
-      state?.voice.phase==='running'&&state?.asrFeedback==='utterance'&&h('div',{className:'va-waveform','data-active':live.listening},h('span',null,live.listening?(Date.now()-(state.waveform?.updatedAt||0)<1500?'正在收音 · 说完后转写':'等待麦克风数据'):'麦克风已暂停'),h('svg',{viewBox:'0 0 288 56',role:'img','aria-label':live.listening?'真实麦克风音量波形':'麦克风已暂停，波形停止'},Array.from({length:48},(_,i)=>{const fresh=live.listening&&Date.now()-(state.waveform?.updatedAt||0)<1500,value=fresh?(state.waveform?.samples?.[i]||0):0,height=Math.max(1,Math.min(52,Math.sqrt(value)*170));return h('rect',{key:i,x:i*6,y:(56-height)/2,width:3,height,rx:1})}))),
+      !direct&&state?.voice.phase==='running'&&state?.asrFeedback==='utterance'&&h('div',{className:'va-waveform','data-active':live.listening},h('span',null,live.listening?(Date.now()-(state.waveform?.updatedAt||0)<1500?'正在收音 · 说完后转写':'等待麦克风数据'):'麦克风已暂停'),h('svg',{viewBox:'0 0 288 56',role:'img','aria-label':live.listening?'真实麦克风音量波形':'麦克风已暂停，波形停止'},Array.from({length:48},(_,i)=>{const fresh=live.listening&&Date.now()-(state.waveform?.updatedAt||0)<1500,value=fresh?(state.waveform?.samples?.[i]||0):0,height=Math.max(1,Math.min(52,Math.sqrt(value)*170));return h('rect',{key:i,x:i*6,y:(56-height)/2,width:3,height,rx:1})}))),
       showBackground&&h(BackgroundTranscript,{resident,disconnected:connectionError,liveListening:live.listening,cache:adapter.transcriptCache}),
       beforeVoice&&h(VoiceLobby,{state,disabled:busy||connectionError||!state,canStart:!voiceDisabled&&!testRunning&&state?.voice?.phase!=='starting',
         choose:personaId=>invoke({action:'persona-select',sessionId:state.sessionId,personaId}),
         start:()=>setupGaps.length?openSettings(setupGaps[0].section):invoke({action:'start'})}),
       !beforeVoice&&h('div',{className:'va-actions'},
-        h(Button,{className:VoiceLobby?'':'va-primary',disabled:preview||busy||testRunning||!state||connectionError||voiceDisabled||state?.voice.phase==='starting',
-          ...(VoiceLobby?{title:live.actionLabel,'aria-label':live.actionLabel}:{}),
-          onClick:()=>live.action==='start'&&setupGaps.length?openSettings(setupGaps[0].section):invoke({action:live.action})},
-          VoiceLobby?assistantIcon(live.action==='stop'?'stop':live.action==='pause'?'pause':'resume'):preview?'预览不支持语音':live.actionLabel),
+        h(Button,{className:VoiceLobby&&!modes?'':'va-primary',disabled:preview||busy||testRunning||!state||connectionError||voiceDisabled||state?.voice.phase==='starting',
+          ...(VoiceLobby&&!modes?{title:live.actionLabel,'aria-label':live.actionLabel}:{}),
+          onClick:controlVoice},
+          modes?h(React.Fragment,null,assistantIcon(live.action==='start'?'mic':live.action==='stop'?'stop':live.action==='pause'?'pause':'resume'),
+            live.action==='start'?direct?'开始双工通话':'开始语音':live.actionLabel):VoiceLobby?assistantIcon(live.action==='stop'?'stop':live.action==='pause'?'pause':'resume'):preview?'预览不支持语音':live.actionLabel),
         state?.interaction?.outputActive&&h(Button,{disabled:busy,onClick:()=>invoke({action:'interrupt-speech'})},'停止本次播报'),
         h(Button,{disabled:preview||!state||busy||testRunning||connectionError,onClick:()=>invoke({action:'mute',enabled:!state.voice.outputEnabled}),
-          ...(BackgroundTranscript?{title:state?.voice.outputEnabled?'播报静音':'恢复播报','aria-label':'播报静音','aria-pressed':state?.voice.outputEnabled===false}:{})},
-          BackgroundTranscript?assistantIcon(state?.voice.outputEnabled?'speaker':'mute'):state?.voice.outputEnabled?'播报静音':'恢复播报'),
+          ...(BackgroundTranscript||modes?{title:state?.voice.outputEnabled?'播报静音':'恢复播报','aria-label':'播报静音','aria-pressed':state?.voice.outputEnabled===false}:{})},
+          BackgroundTranscript||modes?assistantIcon(state?.voice.outputEnabled?'speaker':'mute'):state?.voice.outputEnabled?'播报静音':'恢复播报'),
         state?.voice.phase==='running'&&(!BackgroundTranscript||live.action!=='stop')&&h(Button,{disabled:busy||testRunning,onClick:()=>invoke({action:'stop'})},'结束语音')),
       !beforeVoice&&pending&&h('p',{role:'status'},'这条消息的受理结果尚未确认。重试会沿用同一请求编号。'),
-      !beforeVoice&&state?.capabilities?.textInput===true&&h('div',{className:'va-compose'},h(Input,{ref:composer,value:text,disabled:preview||testRunning||conversationMissing||Boolean(pending),'aria-label':'消息',placeholder:preview?'预览不能发送消息':conversationMissing?'请先配置对话模型':'输入消息，按 Enter 发送',onChange:event=>setText(event.target.value),onKeyDown:event=>{if(event.key==='Enter'&&!event.nativeEvent?.isComposing){event.preventDefault();void send()}}}),
+      !direct&&!beforeVoice&&state?.capabilities?.textInput===true&&h('div',{className:'va-compose'},h(Input,{ref:composer,value:text,disabled:preview||testRunning||conversationMissing||Boolean(pending),'aria-label':'消息',placeholder:preview?'预览不能发送消息':conversationMissing?'请先配置对话模型':'输入消息，按 Enter 发送',onChange:event=>setText(event.target.value),onKeyDown:event=>{if(event.key==='Enter'&&!event.nativeEvent?.isComposing){event.preventDefault();void send()}}}),
         h(Button,{className:'va-primary',disabled:preview||testRunning||conversationMissing||busy||!state||connectionError||!pending&&!text.trim(),onClick:()=>void send()},pending?'核对并重试':'发送')),
       Modal?h(Modal,{open:editing,title:'助手设置',closeLabel:'关闭',onClose:requestClose},settingsBody):editing&&h('div',null,h(Button,{onClick:requestClose},'关闭设置'),settingsBody))
   }

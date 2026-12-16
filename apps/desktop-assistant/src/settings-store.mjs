@@ -32,6 +32,7 @@ export async function openSettingsStore(directory, { protect = value => transfor
   };
   const reference = (kind, endpoint, provider) => {
     if(kind==='search')return webSearchCredentialRef(provider);
+    if(kind==='realtime')return 'realtime:'+createHash('sha256').update(endpoint).digest('hex');
     if (kind === 'llm') {
       return modelCredentialRef(provider || settings.llmProvider || 'compatible',endpoint);
     }

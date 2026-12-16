@@ -13,6 +13,7 @@ import {asrMessageDetails} from './speech-details.mjs'
 import {projectCaptionText,projectCaptionPlayback} from './caption-progress.mjs'
 import {asrDictionaryMaxLength,asrDictionaryPolicy} from './asr-dictionary.mjs'
 import {createPlaybackEchoFilter} from './playback-echo.mjs'
+import {openRealtimeServices} from './realtime-service.mjs'
 
 const PET_FINAL_TRANSCRIPT_MS = 4000
 
@@ -159,12 +160,51 @@ export function createResidentHost({ conversation, observeOutput, settings, save
     }, 50)
   }
   const playbackEcho = createPlaybackEchoFilter()
+  let realtime
+  const outputListeners = new Set()
+  const interaction = () => realtime?.status ?? voice.getPresentationState()
+  const updateRealtime = event => {
+    if (event.role) {
+      presentation=projectCaptionText(presentation,{text:event.text,responseId:event.role==='assistant'?event.id:null})
+      if(event.role==='user') inputPreview={text:event.text,final:true}
+      else inputPreview=null
+    }
+    changed()
+    for(const listener of outputListeners) listener()
+  }
+  async function openDuplex(config, signal) {
+    const session = await native.realtime(wakeBackground)
+    wakeBackground = undefined
+    signal.throwIfAborted()
+    const opened = await leaseDevice(config,signal)
+    try {
+      signal.throwIfAborted()
+      await opened.configurePresenter(captionSettings(config))
+      signal.throwIfAborted()
+      const transport = await openRealtimeServices({
+        device:opened,createRecording:borrowedCapture,config:session,signal,outputEnabled:config.outputEnabled,
+        onError:report,onPresentation:updateRealtime,onRecord:message=>native.recordRealtime(message),
+        onActivity:onCaptureActivity,
+      })
+      realtime=transport
+      return {runtime:transport.runtime, async dispose(){
+        try {await transport.dispose()}
+        finally {
+          if(realtime===transport)realtime=undefined
+          native.finishRealtime()
+          for(const listener of outputListeners)listener()
+        }
+      }}
+    } catch(error){await opened.close();throw error}
+  }
   const voice = createResidentInteraction({ outputEnabled: settings().outputEnabled,
     voiceOptions: { acceptTranscript: playbackEcho.acceptTranscript },
     async openServices({ signal }) {
       if (failedDiagnostic) throw Error('ASSISTANT_DEVICE_CLEANUP_UNCONFIRMED')
       if (diagnostic) throw Error('ASSISTANT_DEVICE_TEST_BUSY')
-      const config = settings(), http = providers(config)
+      const config = settings()
+      if (native.mode==='duplex') return openDuplex(config,signal)
+      const http = providers(config)
       if (!config.ttsModel || !config.ttsVoice) throw Error('SPEECH_TTS_MODEL_REQUIRED')
       if (config.asrMode !== 'native' && !config.asrModel) throw Error('SPEECH_ASR_MODEL_REQUIRED')
       let catalog, nativeSpeech
@@ -357,10 +397,10 @@ export function createResidentHost({ conversation, observeOutput, settings, save
       case 'text': return native.submit(request.text, request.requestId)
       case 'start': await startVoice(); return state()
       case 'stop': await stopVoice(); return state()
-      case 'interrupt-speech': voice.interruptSpeech('manual'); changed(); return state()
+      case 'interrupt-speech': if(realtime)realtime.interrupt('manual');else voice.interruptSpeech('manual'); changed(); return state()
       case 'pause': voice.pauseCapture(); inputPreview=null; clearPetFinalPreview(); changed(); return state()
       case 'resume': assertVoiceEnabled(); await voice.resumeCapture(); return state()
-      case 'mute': await saveSettings({ outputEnabled: Boolean(request.enabled) }); voice.setOutputEnabled(Boolean(request.enabled)); return state()
+      case 'mute': await saveSettings({ outputEnabled: Boolean(request.enabled) }); voice.setOutputEnabled(Boolean(request.enabled)); realtime?.setOutputEnabled(Boolean(request.enabled)); return state()
       case 'test-captions': {
         if(!settings().captionsEnabled)throw Error('ASSISTANT_CAPTIONS_DISABLED')
         await synchronizePresenter()
@@ -393,6 +433,7 @@ export function createResidentHost({ conversation, observeOutput, settings, save
         if ('voiceEnabled' in patch && !voiceEnabled()) await stopVoice()
         native.configure?.()
         voice.setOutputEnabled(settings().outputEnabled)
+        realtime?.setOutputEnabled(settings().outputEnabled)
         await synchronizePresenter()
         changed()
         return state()
@@ -425,7 +466,7 @@ export function createResidentHost({ conversation, observeOutput, settings, save
       try { return await credentials.describe(kind, config[kind + 'Endpoint'], kind === 'asr' ? config.asrMode : config.ttsProvider || 'compatible') }
       catch { return { configured: false, writable: false, error: 'SPEECH_ENDPOINT_INVALID' } }
     }
-    return { revision, sessionId: native.getSessionId() ?? null, canvas:native.canvasState?.(),voice: voice.getState(), interaction: voice.getPresentationState(), inputPreview, waveform:{samples:levels,updatedAt:levelUpdatedAt},asrFeedback:recognitionFeedback(config), presentation, caption, playback, error, settings: config, settingsDraft:Boolean(previewSettings&&saveSettingsBatch),
+    return { revision, sessionId: native.getSessionId() ?? null, canvas:native.canvasState?.(),voice: voice.getState(), interaction: interaction(), inputPreview, waveform:{samples:levels,updatedAt:levelUpdatedAt},asrFeedback:recognitionFeedback(config), presentation, caption, playback, error, settings: config, settingsDraft:Boolean(previewSettings&&saveSettingsBatch),
       speechProgress:[...speechProgress.values()].map(({responseId,spokenEnd,timingMode,speechStatus})=>({responseId,spokenEnd,timingMode,speechStatus})),
       speechCatalogs:{volcengine:volcanoCatalog,compatible:openaiCatalog},
       asrDictionary:{maxLength:asrDictionaryMaxLength,recognition:dictionaryPolicy(config)},
@@ -447,19 +488,19 @@ export function createResidentHost({ conversation, observeOutput, settings, save
     await voice.start()
   }
   function captureHasWork() {
-    const activity = voice.getPresentationState()
+    const activity = interaction()
     return recognizing > 0 || Boolean(activity?.inputPending || activity?.outputActive || activity?.outputQueued)
   }
   function waitForSpeechIdle(signal) {
     return new Promise(resolve => {
       const check = () => {
-        const activity = voice.getPresentationState();
+        const activity = interaction();
         if (!signal.aborted && (activity?.outputActive || activity?.outputQueued)) return;
-        unsubscribe();
+        unsubscribe();outputListeners.delete(check);
         signal.removeEventListener('abort',check);
         resolve();
       };
-      const unsubscribe = voice.subscribe(check);
+      const unsubscribe = voice.subscribe(check);outputListeners.add(check);
       signal.addEventListener('abort',check,{once:true});
       check();
     });

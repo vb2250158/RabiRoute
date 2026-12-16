@@ -143,7 +143,11 @@ onBeforeUnmount(()=>{activeUpload?.abort();dispose?.()});
   justify-content: space-between;
   gap: 8px;
   flex-shrink: 0;
-  margin-bottom: 8px;
+  width: 100%;
+  max-width: 1000px;
+  margin: 0 auto 8px;
+  padding-inline: 16px;
+  box-sizing: border-box;
 }
 .assistant-page-heading h1 {
   font-size: 22px;
@@ -200,5 +204,6 @@ onBeforeUnmount(()=>{activeUpload?.abort();dispose?.()});
 }
 @media (max-width: 600px) {
   .rabi-voice-assistant { padding: 12px; }
+  .assistant-page-heading { padding-inline: 10px; }
 }
 </style>

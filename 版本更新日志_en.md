@@ -38,6 +38,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Fixed a connection that could stay busy and keep sending video after a viewer crash or network outage. Windows Agent 0.4.59 and the local host now extend the session on video delivery confirmed by the receiver.
 
+## 0.15.252 - 2026-12-16
+
+- Voice Assistant 1.1.111 (io.rabiroute.manager.voice-assistant) adds Delivery, Agent and Duplex modes on desktop. Delivery uses the existing persona chat. Agent has its own text model and tools. Duplex connects to a realtime voice model. All modes share the main persona selector and preserve existing chats.
+
 ## 0.15.251 - 2026-12-16
 
 - Windows upgrades that preserve autostart now accept case-only changes to the install path in the task description. The ownership marker and user SID must still match exactly.

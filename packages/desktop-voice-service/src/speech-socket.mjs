@@ -1,7 +1,7 @@
 import WebSocket from 'ws';
 
 /** Bounded transport; reject redirects and never propagate URL/header/provider response text. */
-export async function openSpeechSocket({ endpoint, headers, signal, handshakeSignalOnly = false, onMessage, onError, WebSocketClass = WebSocket }) {
+export async function openSpeechSocket({ endpoint, headers, signal, handshakeSignalOnly = false, textFrames = false, onMessage, onError, WebSocketClass = WebSocket }) {
   signal?.throwIfAborted();
   const socket = new WebSocketClass(endpoint, { headers, followRedirects: false, maxPayload: 2 * 1024 * 1024, handshakeTimeout: 15000 });
   let ready = false, stopping = false, closed = false, closeTask, queued = 0, readingPaused=false, chain = Promise.resolve();
@@ -12,7 +12,7 @@ export async function openSpeechSocket({ endpoint, headers, signal, handshakeSig
   socket.on('error', () => { if (ready && !stopping) failure(); });
   socket.on('message', (value, binary) => {
     if (stopping || !ready) return;
-    if (!binary) { onError?.(Error('SPEECH_BINARY_FRAME_REQUIRED')); return; }
+    if (binary === textFrames) { onError?.(Error(textFrames ? 'SPEECH_TEXT_FRAME_REQUIRED' : 'SPEECH_BINARY_FRAME_REQUIRED')); return; }
     queued += value.length;
     if (queued > 4 * 1024 * 1024) { onError?.(Error('SPEECH_RECEIVE_BACKLOG')); void close(); return; }
     if(!readingPaused&&queued>=256*1024){socket.pause();readingPaused=true;}
@@ -49,7 +49,7 @@ export async function openSpeechSocket({ endpoint, headers, signal, handshakeSig
     async send(bytes) {
       if (stopping || closed || (!handshakeSignalOnly && signal?.aborted)) throw Error('SPEECH_SOCKET_CLOSED');
       if (bytes.length + socket.bufferedAmount > 1024 * 1024) throw Error('SPEECH_SEND_BACKLOG');
-      await new Promise((resolve, reject) => socket.send(bytes, { binary: true }, error => error ? reject(Error('SPEECH_SOCKET_SEND_FAILED')) : resolve()));
+      await new Promise((resolve, reject) => socket.send(bytes, { binary: !textFrames }, error => error ? reject(Error('SPEECH_SOCKET_SEND_FAILED')) : resolve()));
     }, close,
   };
 }

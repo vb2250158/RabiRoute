@@ -4,7 +4,14 @@
 
 The Speech tab selects a provider, model, recognition mode and voice. Grouped parameters can be searched by label or API name. Invalid numbers show inline errors; unavailable dependencies remain disabled with reasons. See the [speech capability contract](../../packages/desktop-voice-service/SPEECH_CAPABILITIES.md) for implemented vendor fields and remaining limitations.
 
-Configure conversation, recognition and synthesis services in a standalone window. This app uses the same voice loop and settings panel as DSH. The first accepted recognition text interrupts playback while the text response continues. Web search is available; other host tools are not connected in this entry point.
+Configure conversation, recognition and synthesis services in a standalone window. Delivery and Agent use the same voice loop and settings panel as DSH. The first accepted recognition text interrupts playback while the text response continues. Web search is available; other host tools are not connected in this entry point.
+
+## Choose a mode
+
+Set the persona name and instructions under **Settings → Conversation**, then choose a mode on the home screen. Select **Mode settings** to edit its parameters. End voice before switching modes.
+
+- Delivery continues the original chat. Agent keeps separate local chats for the same persona. Start a new chat, return to a previous one or change access to enabled external tools. Both modes share recognition and playback and accept interruptions.
+- Duplex connects directly to an OpenAI Realtime compatible WebSocket service. Enter its URL and key and configure the model, voice, silence threshold, interruptions and input transcription. When a call starts, audio, persona instructions and relevant context go to the chosen service. Charges may apply. Keys are encrypted locally and bound to the service address. This mode accepts voice only and displays connection errors. Test the duplex service separately from recognition and playback.
 
 ## Playback and captions
 

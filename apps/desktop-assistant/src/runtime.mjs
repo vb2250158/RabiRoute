@@ -12,11 +12,12 @@ import { modelProviders, listProviderModels } from '@rabilink/desktop-voice-serv
 import { createLocalRecognizer } from './local-asr.mjs';
 import { createAssistantDiagnostics } from './diagnostics.mjs';
 import {openConversationStore} from './conversation-store.mjs';
+import {openVoiceModes} from './voice-modes.mjs';
 import {createWebSearchService} from '@rabilink/desktop-voice-service/web-search';
 import { createResidentWake, parseWakeAliases } from '../../../packages/desktop-voice-service/src/resident-wake.mjs';
 
 /** Thin binding only: shared host owns lifecycle and the shared SDK owns conversation. */
-export async function openAssistantRuntime({ directory, settingsDirectory=directory, settingsStore, deviceFactory = openDesktopDevice, providerFactory = createSpeechProviders, hostOptions, recognitionSampleUrl, discoverTools, pet, settingsOverlay = value => value, capabilities = {}, onOpenSettings = () => {}, createModel = createChatModel, credentialDescription = value => value, onSubmitted, onTurnSettled, prepareCompanionContext, expressionPolicy, onCaptureActivity, onCaptureStopped, residentSpeech, dictionaryPolicy, onSearchUsage }) {
+export async function openAssistantRuntime({ directory, settingsDirectory=directory, settingsStore, deviceFactory = openDesktopDevice, providerFactory = createSpeechProviders, hostOptions, recognitionSampleUrl, discoverTools, pet, settingsOverlay = value => value, capabilities = {}, onOpenSettings = () => {}, createModel = createChatModel, credentialDescription = value => value, onSubmitted, onTurnSettled, prepareCompanionContext, expressionPolicy, onCaptureActivity, onCaptureStopped, residentSpeech, dictionaryPolicy, onSearchUsage, modeRoleReady, assertModeCurrent }) {
   const saved = settingsStore ?? await openSettingsStore(settingsDirectory);
   const store = { ...saved, credentials: { ...saved.credentials } };
   let options={};
@@ -30,9 +31,9 @@ export async function openAssistantRuntime({ directory, settingsDirectory=direct
   const localAsr=createLocalRecognizer(options.localAsr);
   const listModels=request=>listProviderModels({...request,workbuddyCli:options.workbuddyCli});
   const conversationStore=await openConversationStore(directory);
+  let conversation, diagnostics, disposed = false, closing = false;
   try {
   const webSearch=createWebSearchService({settings:store.read,credentials:store.credentials,workbuddyCli:options.workbuddyCli,onUsage:onSearchUsage});
-  let conversation, diagnostics, disposed = false, closing = false;
   let wakeSettings, wakeUpdate = Promise.resolve();
   const providers=(config,context={})=>{
     const result=providerFactory({config,credentials:store.credentials,...context});
@@ -46,7 +47,7 @@ export async function openAssistantRuntime({ directory, settingsDirectory=direct
     acquireTarget: () => ({ host, conversation }),
     assertCurrent() { if (closing || !store.read().keywordWakeEnabled) throw Error('ASSISTANT_WAKE_DISABLED'); },
     canStart: () => diagnostics.snapshot().job.status !== 'running',
-    shouldUseFallback: () => store.read().asrMode !== 'local-whisper',
+    shouldUseFallback: () => conversation.mode!=='duplex'&&store.read().asrMode !== 'local-whisper',
   });
   function syncWake() {
     if (!wake) return;
@@ -73,9 +74,30 @@ export async function openAssistantRuntime({ directory, settingsDirectory=direct
     }
     return {llm:catalogCache};
   };
+  let notifyError = () => {};
+  const roleReady = () => modeRoleReady ? modeRoleReady() : Boolean(store.read().persona?.trim());
+  function createConversation(storage,agent) {
+    const read=()=>{
+      const base=store.read();
+      if (!agent) return base;
+      const {serviceId,model,tools}=agent.preferences;
+      const row=serviceId ? store.modelServices?.get(serviceId,'llm') : undefined;
+      return {...base,...(serviceId?{llmEndpoint:row?.endpoint||base.llmEndpoint,llmProvider:'compatible',
+        llmModel:row?model||row.model:''}:{}),webSearchEnabled:tools&&base.webSearchEnabled};
+    };
+    const credentials=agent?{resolve:(kind,endpoint,provider)=>agent.preferences.serviceId?
+      agent.resolve(agent.preferences.serviceId,endpoint):store.credentials.resolve(kind,endpoint,provider)}:store.credentials;
+    const search=agent?{...webSearch,available:()=>agent.preferences.tools&&webSearch.available()}:webSearch;
+    return createStandaloneConversation({settings:read,credentials,onError:error=>notifyError(error),store:storage,webSearch:search,
+      discoverTools:agent?context=>agent.preferences.tools?discoverTools?.(context):undefined:discoverTools,
+      onSubmitted,onTurnSettled,prepareCompanionContext,expressionPolicy,
+      createModel:(optionsForModel,sessionId)=>createModel({...optionsForModel,workbuddyCli:options.workbuddyCli},sessionId),
+      onCompleted:config=>diagnostics?.recordModel(config)});
+  }
+  conversation=await openVoiceModes({directory,settings:store,deliveryStore:conversationStore,
+    createConversation,roleReady,assertCurrent:assertModeCurrent});
   const host = createResidentHost({ settings: store.read, saveSettings: store.save, previewSettings: store.preview, saveSettingsBatch: store.saveBatch, credentials: store.credentials, deviceFactory,pet,supportsDynamicExpression:true,listModels,dictionaryPolicy,
-    conversation: ({ onError }) => conversation = createStandaloneConversation({ settings: store.read, credentials: store.credentials, onError,store:conversationStore,webSearch,discoverTools,onSubmitted,onTurnSettled,prepareCompanionContext,expressionPolicy,createModel:optionsForModel=>createModel({...optionsForModel,workbuddyCli:options.workbuddyCli}),
-      onCompleted:config=>diagnostics?.recordModel(config) }),
+    conversation: ({onError}) => {notifyError=onError;return conversation},
     observeOutput: ({ conversation, ...observer }) => conversation.observe(observer),
     createProviders: providers,
     openSettings: onOpenSettings,
@@ -91,13 +113,23 @@ export async function openAssistantRuntime({ directory, settingsDirectory=direct
   diagnostics=await createAssistantDiagnostics({directory,settings:store.read,host,conversation,sampleUrl:recognitionSampleUrl,
     recognize:(audio,signal)=>recognizeAudio(audio,signal,{sample:true})});
   const bound = {
-    async state() {
+    async state(view) {
       const state = await host.state();
-      return { ...state,context:conversation.contextState(), diagnostics:diagnostics.snapshot(),activity:conversation.activity(),...(expressionPolicy?{speechExpression:{...expressionPolicy(store.read()),available:true}}:{}),webSearch:webSearch.snapshot(), capabilities: { host: 'standalone',contextManagement:true,messageHistory:true, tools: webSearch.available(),webSearch:true, serviceTests:true,localAsr:localAsr.configured,modelConfiguration:true,...capabilities,modelProviders, modelCatalogs:await modelCatalog(), speechProviders: Object.fromEntries(Object.entries(speechProviders).map(([kind, values]) => [kind, values.filter(item => !item.host||item.host==='standalone'&&(item.id!=='local-whisper'||localAsr.configured)).map(({ id, label, credentialMode }) => ({ id, label, credentialMode }))])) },
+      const chat = view==='mobile'?conversation.delivery:conversation;
+      return { ...state,sessionId:chat.getSessionId(),canvas:chat.canvasState(),
+        ...(view==='mobile'?{}:{desktopModes:await conversation.status()}),
+        context:chat.contextState(), diagnostics:diagnostics.snapshot(),activity:chat.activity(),...(expressionPolicy?{speechExpression:{...expressionPolicy(store.read()),available:true}}:{}),webSearch:webSearch.snapshot(), capabilities: { host: 'standalone',contextManagement:true,messageHistory:true, tools: webSearch.available(),webSearch:true, serviceTests:true,localAsr:localAsr.configured,modelConfiguration:true,...capabilities,modelProviders, modelCatalogs:await modelCatalog(), speechProviders: Object.fromEntries(Object.entries(speechProviders).map(([kind, values]) => [kind, values.filter(item => !item.host||item.host==='standalone'&&(item.id!=='local-whisper'||localAsr.configured)).map(({ id, label, credentialMode }) => ({ id, label, credentialMode }))])) },
         ...(wake ? { keywordWake: wake.snapshot() } : {}),
         credentials: { ...state.credentials, search:await store.credentials.describe('search','https://api.tavily.com/search','tavily'),llm: await store.credentials.describe('llm', store.read().llmEndpoint,store.read().llmProvider) } };
     },
     async command(request) {
+      if(request.action==='voice-mode'||request.action==='voice-mode-settings'){
+        return conversation.update(request,()=>{
+          if(closing||diagnostics.snapshot().job.status==='running')throw Error('ASSISTANT_CONTEXT_BUSY');
+          if(!['stopped','failed'].includes(host.captureState().phase))throw Error('ASSISTANT_MODE_VOICE_BUSY');
+        });
+      }
+      if(conversation.switching&&!['stop','settings'].includes(request.action))throw Error('ASSISTANT_CONTEXT_BUSY');
       if(request.action==='web-search-test'){
         if(conversation.activity().pending||diagnostics.snapshot().job.status==='running')throw Error('WEB_SEARCH_BUSY');
         return webSearch.search('Rokid AIUI 官方开发文档');
@@ -107,7 +139,10 @@ export async function openAssistantRuntime({ directory, settingsDirectory=direct
         const result=await store.credentials.set('search','https://api.tavily.com/search',request.key,'tavily');webSearch.invalidate();return result;
       }
       if(webSearch.snapshot().status==='searching'&&['settings','credential','run-checks'].includes(request.action))throw Error('WEB_SEARCH_BUSY');
-      if(request.action==='message-history')return conversation.messageHistory(request.before);
+      if(request.action==='message-history'){
+        if(request.sessionId!==undefined&&request.sessionId!==conversation.getSessionId())throw Error('ASSISTANT_CONTEXT_CHANGED');
+        return conversation.messageHistory(request.before);
+      }
       if(request.action==='retry-context-save'){const result=conversation.retryContextSave();await host.command({action:'prepare'});return result}
       if(request.action==='clear-context'){
         if(request.confirm!==true)throw Error('ASSISTANT_CONTEXT_CONFIRM_REQUIRED');
@@ -141,12 +176,18 @@ export async function openAssistantRuntime({ directory, settingsDirectory=direct
   };
   try { await host.initialize(); await syncWake(); }
   catch (error) { await bound.dispose(); throw error; }
-  return { ...bound, messages:conversation.messages, conversation, host,
+  return { ...bound, messages:conversation.messages, conversation, delivery:conversation.delivery, host,
     speechSettings:store.read,
     speechCredentialDescription:config=>store.credentials.describe('tts',config.ttsEndpoint,config.ttsProvider),
     speechProviders:config=>providers(config),
     recognitionDictionary: () => store.read().asrDictionary,
     recognizeAudio,
     streamingAsr: () => providers(store.read()).createAsr };
-  } catch(error){await conversationStore.close();throw error}
+  } catch(error){
+    if(!disposed){
+      conversation?.close();
+      try {await conversation?.drain()} finally {await conversationStore.close()}
+    }
+    throw error;
+  }
 }
