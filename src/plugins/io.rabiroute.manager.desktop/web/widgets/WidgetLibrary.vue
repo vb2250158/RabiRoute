@@ -232,6 +232,7 @@ function clockTick() {
 }
 onMounted(() => {
   void load();
+  // event-driven-allow: local display clock; advances the visible widget clock only, no business state.
   clock = window.setInterval(clockTick, 1000);
   document.addEventListener("visibilitychange", clockTick);
 });

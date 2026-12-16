@@ -242,7 +242,7 @@
     {
       "id": "manager:desktop",
       "package": "io.rabiroute.manager.desktop",
-      "version": "0.1.21",
+      "version": "0.1.22",
       "enabled": true,
       "config": {},
       "grants": []

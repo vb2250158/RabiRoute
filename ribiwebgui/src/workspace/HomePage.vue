@@ -50,6 +50,11 @@ function order(block: HomeBlock) { return layout.value.order.indexOf(block); }
 const hasAside = computed(() => (deviceAccess.value && visible("devices")) || (agentAccess.value && visible("pending")));
 let tick = 0;
 let disposed = false;
+function advanceClock() {
+  if (disposed) return;
+  now.value = new Date();
+  tick = window.setTimeout(advanceClock, 60_000);
+}
 async function toggleTheme() {
   if (themeBusy.value) return;
   themeBusy.value = true;
@@ -68,12 +73,12 @@ function write() {
   else panel.value = "all";
 }
 onMounted(async () => {
-  tick = window.setInterval(() => { now.value = new Date(); }, 60000);
+  tick = window.setTimeout(advanceClock, 60_000);
   themeWatcher.observe(document.documentElement, { attributes: true, attributeFilter: ["data-rabiroute-theme"] });
   try { const saved = await readHome(); if (!disposed && !editor.value) layout.value = saved; }
   catch { if (!disposed) notify(t("本次无法读取自定义首页，已显示默认布局。"), "warning"); }
 });
-onBeforeUnmount(() => { disposed = true; clearInterval(tick); themeWatcher.disconnect(); });
+onBeforeUnmount(() => { disposed = true; clearTimeout(tick); themeWatcher.disconnect(); });
 </script>
 
 <template>
