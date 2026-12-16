@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- The website adds daylight and night themes and a searchable directory of agents and message sources. Look up a name or host to check session support and release inclusion. The first delivery guide uses an existing Codex task and links to a full-size Message Services screenshot in each language.
+
 - RabiLink Android 0.3.152-dev (155) separates continuous transcription from message playback settings. Home controls have larger touch targets and the Agent list keeps your place on refresh. Jump to new messages in chat and set up recognition, playback or duplex voice separately. Recording recovery uses fewer file scans and preserves integrity checks and recovery order. iOS build 21 includes the updated Home and Model services views.
 
 - Rabi Glass 0.3.11 (22) adds task completion notices. Agent questions show the prompt and options, with answers on the phone. Voice assistant shows the microphone and live input level during capture, uses the desktop and phone pen animation during transcription, then types out the result.

@@ -52,7 +52,7 @@ Caddy serves the [official website](https://rabiroute.cottongame.com/) as a stat
 
 The Vite build produces the page, its assets, and the link preview image at `hero.webp`. The preview and the static hero use the same artwork. The download section also links to the separate Android release and its checksum file.
 
-The homepage includes an adapter compatibility list and three interactive demos. The list shows which adapters ship in the public release. Refresh its data with `node site/generate-agent-data.mjs --release <tag> --source HEAD`.
+The homepage includes a searchable directory of agents and message sources, a device network and four interactive demos. The directory identifies adapters included in the specified release. See [website maintenance](site-homepage-redesign_en.md) for data updates and checks on both sites.
 
 ## Connection metadata
 

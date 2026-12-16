@@ -13,7 +13,7 @@ export default defineConfig({
       this.emitFile({
         type: "asset",
         fileName: "hero.webp",
-        source: readFileSync(new URL("./media/rabi-nightfall.webp", import.meta.url)),
+        source: readFileSync(new URL("./media/rabi-day.webp", import.meta.url)),
       });
     },
   }],

@@ -1,9 +1,9 @@
-// 滚动显现、指针高光、数字滚动和标签指示器。全部遵循系统的「减少动态效果」设置。
+// 滚动显现、指针高光和标签指示器。全部遵循系统的「减少动态效果」设置。
 
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
 export function setupReveal() {
-  const items = [...document.querySelectorAll("[data-reveal]")];
+  const items = [...document.querySelectorAll("[data-reveal]:not(.sync-message)")];
   if (!items.length) return;
 
   // 只有脚本确实运行到这里，元素才先隐藏再显现；脚本失败时页面内容保持可见。
@@ -33,21 +33,6 @@ export function setupSpotlight() {
     card.style.setProperty("--mx", `${event.clientX - rect.left}px`);
     card.style.setProperty("--my", `${event.clientY - rect.top}px`);
   }, { passive: true });
-}
-
-export function countUp(element, value) {
-  if (reducedMotion.matches) {
-    element.textContent = String(value);
-    return;
-  }
-  const duration = 900;
-  const start = performance.now();
-  const tick = now => {
-    const progress = Math.min(1, (now - start) / duration);
-    element.textContent = String(Math.round(value * (1 - Math.pow(1 - progress, 3))));
-    if (progress < 1) requestAnimationFrame(tick);
-  };
-  requestAnimationFrame(tick);
 }
 
 // 标签指示器：按当前选中项的实际位置滑动，宽屏单行和窄屏多行都适用。

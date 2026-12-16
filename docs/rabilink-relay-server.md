@@ -52,7 +52,7 @@ Windows 部署使用 `scripts/deploy-rabilink-relay-windows.ps1`。`scripts/rabi
 
 官网的 Vite 构建同时生成页面、静态资源和链接分享图 `hero.webp`。分享图和首屏静态图使用同一张原画。下载区也提供独立的 Android 发布包和对应校验文件。
 
-首页提供 Agent 兼容列表和三段交互演示。兼容列表区分主线适配器与公开发行版已包含的适配器。使用 `node site/generate-agent-data.mjs --release <tag> --source HEAD` 更新列表数据。
+首页提供可搜索的 Agent 和消息端目录、设备连接图及四段交互演示。目录标明适配器是否已收入指定发行版。数据更新和双站验收见[官网维护](site-homepage-redesign.md)。
 
 ## 连接元数据
 

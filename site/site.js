@@ -1,8 +1,9 @@
 import { languages, messageSourceCopy, translations } from "./i18n.js";
+import { setupDirectory } from "./directory.js";
 import { setupHeroMotion } from "./hero-motion.js";
 import { setupReveal, setupSpotlight, setupTabIndicator } from "./motion.js";
 // 品牌素材由 site/generate-agent-data.mjs 连同清单一起生成，来源登记见 site/media/brands/SOURCES.md。
-import { agentLogos, endpointIcons, neutralEndpointIcons } from "./brand-assets.js";
+import { agentLogos, endpointIcons } from "./brand-assets.js";
 // 消息服务页面截图：按语言各一张。
 import realEn from "../assets/readme-preview/message-services-en.webp";
 import realJa from "../assets/readme-preview/message-services-ja.webp";
@@ -55,6 +56,12 @@ function currentReleaseTag() {
   return href.match(/\/download\/(v\d+\.\d+\.\d+)\//)?.[1] ?? "";
 }
 
+function renderVersion() {
+  const tag = currentReleaseTag();
+  document.querySelector("[data-version]").textContent = tag;
+  document.querySelector("[data-release-tag]").textContent = translate("releaseTag", { tag });
+}
+
 function applyLanguage(language) {
   currentLanguage = language;
   const { index, tag } = languages[language];
@@ -76,11 +83,12 @@ function applyLanguage(language) {
     button.setAttribute("aria-pressed", String(button.dataset.language === language));
   }
 
-  const tagLabel = document.querySelector("[data-release-tag]");
-  if (tagLabel) tagLabel.textContent = translate("releaseTag", { tag: currentReleaseTag() });
+  renderVersion();
 
   const realShot = document.querySelector("[data-real-shot]");
-  if (realShot) realShot.src = realShots[language] ?? realShots.zh;
+  realShot.src = realShots[language] ?? realShots.zh;
+  document.querySelector("[data-open-shot]").href = realShot.src;
+  renderScenarioPlayback();
 
   renderAll();
 }
@@ -154,6 +162,10 @@ function renderMarquee() {
     return;
   }
 
+  band.querySelector("[data-marquee-title]").textContent = translate("marqueeTitle", {
+    agents: agentData.agents.length,
+    sources: agentData.messageSources.length,
+  });
   const items = agentData.agents.map(agent => {
     const item = document.createElement("li");
     const name = document.createElement("span");
@@ -183,7 +195,6 @@ const CAPABILITY_KEYS = {
   imageAttachments: "capImageAttachments",
   deliveryReceiptRecovery: "capDeliveryReceiptRecovery",
 };
-const MATURITY_COLORS = { verified: "#6fdcae", experimental: "#ecc56b", stub: "#9fb0bd" };
 
 const mapRoot = document.querySelector("[data-map]");
 const mapSvg = document.querySelector("[data-map-svg]");
@@ -225,6 +236,7 @@ function buildMapNodes() {
     nodes.push({
       key: `app:${source.type}`,
       kind: "app",
+      entry: source,
       label: splitLabel(label).name,
       tag: receiving,
       lines: [description, `${translate(source.group === "chat" ? "archGroupChat" : "archGroupOther")} · ${receiving}`],
@@ -241,6 +253,7 @@ function buildMapNodes() {
     nodes.push({
       key: `agent:${agent.type}`,
       kind: "agent",
+      entry: agent,
       label: splitLabel(agent.label).name,
       tag: sessionLabel(agent),
       lines: [
@@ -465,6 +478,9 @@ function routePath(points, bends) {
 function createNodeElement(node) {
   const group = svgEl("g", { class: "map-node map-node-" + node.kind, transform: "translate(" + node.x.toFixed(1) + " " + node.y.toFixed(1) + ")" });
   group.dataset.key = node.key;
+  group.setAttribute("role", "button");
+  group.setAttribute("aria-label", node.label);
+  group.setAttribute("tabindex", "-1");
   const device = node.kind === "device";
   // 图标和底圈放进 body，收到消息时整体放大；名称留在外面，不跟着放大。
   const body = svgEl("g", { class: "map-node-body" });
@@ -502,7 +518,7 @@ function createNodeElement(node) {
     body.append(text);
   }
   if (node.maturity) {
-    body.append(svgEl("circle", { cx: 9.5, cy: -9.5, r: 3.2, fill: MATURITY_COLORS[node.maturity], stroke: "#0b1522", "stroke-width": 1 }));
+    body.append(svgEl("circle", { cx: 9.5, cy: -9.5, r: 3.2, class: "map-status " + node.maturity }));
   }
   return group;
 }
@@ -594,6 +610,7 @@ function renderMap() {
 
   mapSvg.setAttribute("viewBox", "0 0 " + mapSize.width + " " + mapSize.height);
   mapSvg.replaceChildren(...links, ...pulses, meshLabel, ...elements, ...messageGroups);
+  elements[0]?.setAttribute("tabindex", "0");
   mapPinned = null;
   hideMapTip();
 
@@ -898,7 +915,8 @@ function stopMapRoutes() {
     node.parts.hold = null;
   }
   resetLive();
-  hideMapTip();
+  // 视口变化只控制自动演示，保留用户选中的节点。
+  if (!mapPinned) hideMapTip();
 }
 
 function syncMapRoutes() {
@@ -912,15 +930,15 @@ let mapTipElements = [];
 function hideMapTip() {
   if (!mapTip) return;
   mapTip.hidden = true;
-  for (const element of mapTipElements) element.classList.remove("is-active");
+  for (const element of mapTipElements) element.classList.remove("is-selected");
   mapTipElements = [];
 }
 
 function showMapTip(node, pinned) {
   if (!mapTip) return;
   hideMapTip();
-  node.element.classList.add("is-active");
-  for (const link of node.links) link.classList.add("is-active");
+  node.element.classList.add("is-selected");
+  for (const link of node.links) link.classList.add("is-selected");
   mapTipElements = [node.element, ...node.links];
 
   const title = document.createElement("strong");
@@ -964,8 +982,27 @@ function setupMap() {
     if (event.pointerType !== "mouse" || mapPinned) return;
     if (nodeOf(event)) hideMapTip();
   });
-  mapSvg.addEventListener("click", event => {
-    const node = nodeOf(event);
+  mapSvg.addEventListener("click", event => pin(nodeOf(event)));
+  mapSvg.addEventListener("keydown", event => {
+    const key = event.key;
+    if (key === "Escape") pin(null);
+    if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(key)) {
+      event.preventDefault();
+      const nodes = [...mapNodes.values()];
+      const delta = key === "ArrowLeft" || key === "ArrowUp" ? -1 : 1;
+      const current = nodeOf(event);
+      const next = nodes[(nodes.indexOf(current) + nodes.length + delta) % nodes.length];
+      current?.element.setAttribute("tabindex", "-1");
+      next.element.setAttribute("tabindex", "0");
+      next.element.focus();
+      if (mapPinned) pin(next);
+    }
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      pin(nodeOf(event));
+    }
+  });
+  function pin(node) {
     if (!node || mapPinned === node) {
       mapPinned = null;
       hideMapTip();
@@ -977,8 +1014,11 @@ function setupMap() {
     mapTip.style.left = "";
     mapTip.style.top = "";
     showMapTip(node, true);
-  });
+  }
 
+  mapSvg.addEventListener("focusout", event => {
+    if (!mapSvg.contains(event.relatedTarget)) pin(null);
+  });
   new IntersectionObserver(([entry]) => {
     mapInView = entry.isIntersecting;
     syncMapRoutes();
@@ -988,9 +1028,14 @@ function setupMap() {
   mapPortrait.addEventListener("change", renderMap);
 }
 
+const renderDirectory = setupDirectory({ translate, createAgentLogo, buildMapNodes });
+
 function renderAll() {
   renderMarquee();
-  renderMap();
+  renderDirectory(agentData, currentLanguage, agentDataState);
+  mapRoot.hidden = agentDataState !== "ready";
+  document.querySelector(".map-heading").hidden = mapRoot.hidden;
+  if (!mapRoot.hidden) renderMap();
 }
 
 /* ---------- 场景演示 ---------- */
@@ -1002,9 +1047,9 @@ const LOOP_VISIBLE_RATIO = .45;
 const SCENARIO_STEP_MS = 2300;
 // 气泡弹入：带一点过冲，同时向外扩散一圈光。
 const POP_KEYFRAMES = [
-  { opacity: 0, transform: "translateY(10px) scale(.7)", boxShadow: "0 0 0 0 rgba(140, 239, 240, 0)", easing: "cubic-bezier(.2, .9, .3, 1)" },
-  { opacity: 1, transform: "translateY(-1px) scale(1.07)", boxShadow: "0 0 0 7px rgba(140, 239, 240, .3)", offset: 0.5, easing: "cubic-bezier(.4, 0, .2, 1)" },
-  { opacity: 1, transform: "none", boxShadow: "0 0 0 16px rgba(140, 239, 240, 0)" },
+  { opacity: 0, transform: "translateY(10px) scale(.7)", boxShadow: "0 0 0 0 transparent", easing: "cubic-bezier(.2, .9, .3, 1)" },
+  { opacity: 1, transform: "translateY(-1px) scale(1.07)", boxShadow: "0 0 0 7px var(--rr-glow)", offset: 0.5, easing: "cubic-bezier(.4, 0, .2, 1)" },
+  { opacity: 1, transform: "none", boxShadow: "0 0 0 16px transparent" },
 ];
 
 const scenarioTabs = [...document.querySelectorAll("[data-scenario]")];
@@ -1216,20 +1261,40 @@ function setupNavigation() {
     window.addEventListener("scroll", sync, { passive: true });
     sync();
   }
-  if (!toggle || !links) return;
+  const sections = [...links.querySelectorAll('a[href^="#"]')].map(link => [link, document.querySelector(link.hash)]);
+  let highlighted;
+  const highlight = () => {
+    const active = sections.find(([, section]) => {
+      const { top, bottom } = section.getBoundingClientRect();
+      return top <= 130 && bottom > 130;
+    });
+    if (highlighted === active?.[0]) return;
+    highlighted?.removeAttribute("aria-current");
+    highlighted = active?.[0];
+    highlighted?.setAttribute("aria-current", "location");
+  };
+  window.addEventListener("scroll", highlight, { passive: true });
+  highlight();
 
   const setOpen = open => {
     links.classList.toggle("is-open", open);
     toggle.setAttribute("aria-expanded", String(open));
+    if (open) links.querySelector("a")?.focus({ preventScroll: true });
   };
   toggle.addEventListener("click", () => setOpen(!links.classList.contains("is-open")));
   links.addEventListener("click", event => {
     if (event.target instanceof Element && event.target.closest("a")) setOpen(false);
   });
   document.addEventListener("keydown", event => {
-    if (event.key === "Escape") setOpen(false);
+    if (event.key === "Escape" && links.classList.contains("is-open")) {
+      setOpen(false);
+      toggle.focus();
+    }
   });
-  window.matchMedia("(min-width: 901px)").addEventListener("change", event => {
+  document.addEventListener("click", event => {
+    if (links.classList.contains("is-open") && !top.contains(event.target)) setOpen(false);
+  });
+  window.matchMedia("(min-width: 1041px)").addEventListener("change", event => {
     if (event.matches) setOpen(false);
   });
 }
@@ -1256,8 +1321,7 @@ async function resolveWindowsDownloads() {
       const url = urls[link.dataset.asset];
       if (url) link.href = url;
     }
-    const tagLabel = document.querySelector("[data-release-tag]");
-    if (tagLabel) tagLabel.textContent = translate("releaseTag", { tag: currentReleaseTag() });
+    renderVersion();
   } catch {
     // 查询失败时保留文档中已验证的发行包链接。
   }
@@ -1288,7 +1352,27 @@ if (communityCode) {
 setupNavigation();
 setupScenarios();
 setupMap();
-setupHeroMotion(reducedMotion);
+const themeToggle = document.querySelector("[data-theme-toggle]");
+const syncHero = setupHeroMotion(reducedMotion);
+function applyTheme(dark) {
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  themeToggle.setAttribute("aria-pressed", String(dark));
+  document.querySelector('meta[name="theme-color"]').content = getComputedStyle(document.documentElement).getPropertyValue("--rr-surface").trim();
+  syncHero();
+}
+applyTheme(document.documentElement.dataset.theme === "dark");
+themeToggle.addEventListener("click", () => {
+  applyTheme(document.documentElement.dataset.theme !== "dark");
+  try {
+    localStorage.setItem("rabiroute-theme", document.documentElement.dataset.theme);
+  } catch { /* Keep this tab's selection. */ }
+});
+const pauseLogos = document.querySelector("[data-marquee-toggle]");
+pauseLogos.addEventListener("click", () => {
+  const paused = pauseLogos.getAttribute("aria-pressed") !== "true";
+  pauseLogos.setAttribute("aria-pressed", String(paused));
+  document.querySelector("[data-marquee-track]").classList.toggle("is-paused", paused);
+});
 setupReveal();
 setupSpotlight();
 applyLanguage(savedLanguage());

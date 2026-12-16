@@ -1,0 +1,192 @@
+[data-directory] {
+  container-type: inline-size;
+  margin-block: 2rem 3rem;
+}
+
+.directory-bar:not([hidden]), .directory-kinds, .directory-search {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+}
+.directory-bar {
+  justify-content: space-between;
+  margin-bottom: 1.25rem;
+}
+[data-directory] button {
+  border: none;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+  font-weight: 600;
+  transition: color var(--rr-duration-fast), background-color var(--rr-duration-fast);
+}
+.directory-kinds {
+  gap: .25rem;
+  padding: .25rem;
+  border-radius: var(--rr-radius-m);
+  background: var(--rr-subtle);
+}
+.directory-kinds button {
+  flex: 1 0 auto;
+  min-height: 2.5rem;
+  padding: .35rem 1rem;
+  color: var(--rr-muted);
+  font-size: var(--rr-text-sm);
+  border-radius: calc(var(--rr-radius-m) - .25rem);
+}
+.directory-kinds button:hover { color: var(--rr-heading); }
+.directory-kinds button[aria-pressed="true"] {
+  color: var(--rr-accent-strong);
+  background: var(--rr-surface);
+}
+.directory-search {
+  width: min(50%, 21rem);
+  padding: 0 1rem;
+  background: var(--rr-surface);
+  border: 1px solid var(--rr-border-strong);
+  border-radius: var(--rr-radius-m);
+  color: var(--rr-muted);
+}
+.directory-search svg { width: 1.1rem; flex: none; }
+.directory-search input {
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--rr-heading);
+  width: 100%;
+  min-width: 0;
+  height: 2.75rem;
+  padding: 0;
+}
+.directory-search input::placeholder { color: var(--rr-muted); }
+.directory-search input:focus { outline: none; }
+.directory-search:focus-within { outline: 2px solid var(--rr-accent); outline-offset: 2px; }
+[data-directory] [role="status"]:not(.visually-hidden) {
+  color: var(--rr-muted);
+  text-align: center;
+  padding-block: 2rem;
+}
+
+.directory-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: .75rem;
+}
+.directory-grid button, .directory-detail h3 {
+  display: flex;
+  gap: .9rem;
+  align-items: center;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+  text-align: start;
+  color: var(--rr-heading);
+}
+.directory-grid button {
+  background: var(--rr-surface);
+  border-radius: var(--rr-radius-m);
+  border: 1px solid var(--rr-border);
+  padding: .95rem 1.15rem;
+}
+.directory-grid button:hover, .directory-grid button:focus-visible {
+  border-color: var(--rr-accent);
+  background: var(--rr-accent-surface);
+}
+[data-directory] :is(.directory-grid, .directory-detail) img {
+  flex: none;
+  width: 2.2rem;
+  height: 2.2rem;
+  margin: 0;
+  padding: .3rem;
+  background: var(--rr-logo-bg);
+  border-radius: calc(var(--rr-radius-m) * .65);
+  object-fit: contain;
+}
+/* 这两个品牌提供白色图形，需要深色底。 */
+[data-directory] img.brand-icon:is([data-brand="opencode"], [data-brand="cursor-cli"]) {
+  background: var(--rr-logo-dark);
+}
+.directory-more, .directory-grid:not(.is-expanded) button:nth-child(n+9) { display: none; }
+.directory-grid:has(:nth-child(9)) + .directory-more {
+  display: flex;
+}
+.directory-more {
+  margin: 1rem auto 0;
+  min-height: 2.75rem;
+  align-items: center;
+  gap: .75rem;
+  font-size: var(--rr-text-sm);
+  color: var(--rr-accent-strong);
+}
+.directory-more:hover { color: var(--rr-heading); }
+.directory-more::after, .directory-grid button::after {
+  content: "";
+  width: .44rem;
+  height: .44rem;
+  flex: none;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+.directory-more[aria-expanded="true"]::after { transform: rotate(225deg); }
+.directory-grid button::after {
+  color: var(--rr-muted);
+  margin-inline-start: auto;
+  transform: rotate(-45deg);
+}
+
+.directory-detail {
+  width: min(28rem, 100% - 2rem);
+  border: 1px solid var(--rr-border);
+  border-radius: var(--rr-radius-l);
+  background: var(--rr-surface);
+  color: var(--rr-text);
+  box-shadow: var(--rr-shadow-card);
+  padding: 1.7rem;
+}
+.directory-detail::backdrop {
+  background: color-mix(in srgb, var(--rr-heading) 18%, transparent);
+  backdrop-filter: blur(4px);
+}
+.directory-detail form { position: absolute; top: 1rem; right: 1rem; }
+.directory-detail button {
+  font-size: 1.5rem;
+  font-weight: 400;
+  color: var(--rr-muted);
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: var(--rr-radius-m);
+}
+.directory-detail button:hover { background: var(--rr-subtle); }
+.directory-detail h3 { margin-inline-end: 2.5rem; font-size: 1.25rem; }
+.directory-description {
+  margin-block: 1.4rem;
+  display: grid;
+  gap: .55rem;
+  overflow-wrap: anywhere;
+}
+.directory-release {
+  border-top: 1px solid var(--rr-border);
+  padding-top: 1rem;
+  color: var(--rr-muted);
+  font-size: var(--rr-text-sm);
+}
+
+/* 只展示两行，折叠时其余按钮同时退出键盘导航。 */
+@container (max-width: 57rem) {
+  .directory-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .directory-grid:not(.is-expanded) button:nth-child(n+5) { display: none; }
+  .directory-grid:has(:nth-child(5)) + .directory-more { display: flex; }
+}
+@container (max-width: 39rem) {
+  .directory-bar { flex-direction: column; margin-bottom: .85rem; }
+  .directory-search, .directory-kinds { width: 100%; }
+  .directory-kinds button { padding-inline: .375rem; }
+  .directory-grid { gap: .5rem; }
+  .directory-grid button {
+    gap: .5rem;
+    font-size: var(--rr-text-sm);
+    padding: .75rem .55rem;
+  }
+  .directory-grid button::after { display: none; }
+  [data-directory] .directory-grid img { width: 1.75rem; height: 1.75rem; padding: .2rem; }
+}

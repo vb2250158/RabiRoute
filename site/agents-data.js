@@ -1,16 +1,16 @@
 // 由 site/generate-agent-data.mjs 生成，请勿手改。
-// 发行版 v0.15.192 · 共 35 个已启用 Agent 适配器（发行版已含 33 个）
+// 发行版 v0.15.251 · 共 35 个已启用 Agent 适配器（发行版已含 35 个）
 export const agentData = {
   "release": {
-    "tag": "v0.15.192"
+    "tag": "v0.15.251"
   },
   "counts": {
     "total": 35,
-    "inRelease": 33,
-    "mainOnly": 2,
+    "inRelease": 35,
+    "mainOnly": 0,
     "verified": 2,
-    "experimental": 29,
-    "stub": 4
+    "experimental": 32,
+    "stub": 1
   },
   "agents": [
     {
@@ -31,18 +31,19 @@ export const agentData = {
         "hooks": true,
         "agentThreads": true,
         "imageAttachments": true,
-        "deliveryReceiptRecovery": true
+        "deliveryReceiptRecovery": true,
+        "configuredSessionRecovery": true
       },
       "featured": true,
       "inRelease": true,
-      "version": "0.1.53",
-      "mainVersion": "0.1.54"
+      "version": "0.1.73",
+      "mainVersion": "0.1.74"
     },
     {
       "id": "agent:claude-code",
       "type": "claude-code",
       "package": "io.rabiroute.agent.claude-code",
-      "label": "Claude Code（CLI）",
+      "label": "Claude Code",
       "maturity": "experimental",
       "host": "Claude Code CLI",
       "hostRequired": true,
@@ -52,14 +53,14 @@ export const agentData = {
       "capabilities": {},
       "featured": true,
       "inRelease": true,
-      "version": "0.1.0",
-      "mainVersion": "0.1.2"
+      "version": "0.1.3",
+      "mainVersion": "0.1.3"
     },
     {
       "id": "agent:opencode",
       "type": "opencode",
       "package": "io.rabiroute.agent.opencode",
-      "label": "opencode",
+      "label": "OpenCode",
       "maturity": "verified",
       "host": null,
       "hostRequired": false,
@@ -69,25 +70,27 @@ export const agentData = {
       "capabilities": {},
       "featured": true,
       "inRelease": true,
-      "version": "0.1.0",
-      "mainVersion": "0.1.3"
+      "version": "0.1.6",
+      "mainVersion": "0.1.6"
     },
     {
       "id": "agent:cursor-cli",
       "type": "cursor-cli",
       "package": "io.rabiroute.agent.cursor-cli",
-      "label": "Cursor CLI",
+      "label": "Cursor Agent CLI",
       "maturity": "experimental",
       "host": null,
       "hostRequired": false,
       "transport": "process",
       "transportMode": "cursor-agent-cli",
       "resumesSessions": true,
-      "capabilities": {},
+      "capabilities": {
+        "agentThreads": true
+      },
       "featured": true,
       "inRelease": true,
-      "version": "0.1.0",
-      "mainVersion": "0.1.2"
+      "version": "0.1.3",
+      "mainVersion": "0.1.3"
     },
     {
       "id": "agent:gemini-cli",
@@ -100,11 +103,13 @@ export const agentData = {
       "transport": "process",
       "transportMode": "gemini-cli-headless",
       "resumesSessions": true,
-      "capabilities": {},
+      "capabilities": {
+        "agentThreads": true
+      },
       "featured": true,
       "inRelease": true,
-      "version": "0.1.0",
-      "mainVersion": "0.1.1"
+      "version": "0.1.2",
+      "mainVersion": "0.1.2"
     },
     {
       "id": "agent:dsh",
@@ -123,12 +128,13 @@ export const agentData = {
         "memoryConsolidationAgent": true,
         "hooks": true,
         "agentThreads": true,
+        "configuredSessionRecovery": true,
         "imageAttachments": true
       },
       "featured": true,
       "inRelease": true,
-      "version": "0.1.27",
-      "mainVersion": "0.1.30"
+      "version": "0.1.41",
+      "mainVersion": "0.1.41"
     },
     {
       "id": "agent:workbuddy",
@@ -150,8 +156,8 @@ export const agentData = {
       },
       "featured": true,
       "inRelease": true,
-      "version": "0.1.22",
-      "mainVersion": "0.1.24"
+      "version": "0.1.33",
+      "mainVersion": "0.1.34"
     },
     {
       "id": "agent:aider",
@@ -181,11 +187,13 @@ export const agentData = {
       "transport": "process",
       "transportMode": "amp-cli-execute",
       "resumesSessions": true,
-      "capabilities": {},
+      "capabilities": {
+        "agentThreads": true
+      },
       "featured": false,
       "inRelease": true,
-      "version": "0.1.0",
-      "mainVersion": "0.1.1"
+      "version": "0.1.2",
+      "mainVersion": "0.1.2"
     },
     {
       "id": "agent:antigravity-cli",
@@ -201,8 +209,8 @@ export const agentData = {
       "capabilities": {},
       "featured": false,
       "inRelease": true,
-      "version": "0.1.9",
-      "mainVersion": "0.1.9"
+      "version": "0.1.10",
+      "mainVersion": "0.1.10"
     },
     {
       "id": "agent:astrbot",
@@ -213,13 +221,15 @@ export const agentData = {
       "host": null,
       "hostRequired": false,
       "transport": "http",
-      "transportMode": "astrbot-plugin",
+      "transportMode": "astrbot-chatui",
       "resumesSessions": true,
-      "capabilities": {},
+      "capabilities": {
+        "agentThreads": true
+      },
       "featured": false,
       "inRelease": true,
-      "version": "0.1.9",
-      "mainVersion": "0.1.10"
+      "version": "0.1.11",
+      "mainVersion": "0.1.11"
     },
     {
       "id": "agent:cline",
@@ -232,17 +242,19 @@ export const agentData = {
       "transport": "process",
       "transportMode": "cline-cli-headless",
       "resumesSessions": true,
-      "capabilities": {},
+      "capabilities": {
+        "agentThreads": true
+      },
       "featured": false,
       "inRelease": true,
-      "version": "0.1.0",
-      "mainVersion": "0.1.1"
+      "version": "0.1.2",
+      "mainVersion": "0.1.2"
     },
     {
       "id": "agent:codebuddy",
       "type": "codebuddy",
       "package": "io.rabiroute.agent.codebuddy",
-      "label": "CodeBuddy（腾讯 AI 编程 Agent）",
+      "label": "CodeBuddy Code",
       "maturity": "experimental",
       "host": null,
       "hostRequired": false,
@@ -254,25 +266,8 @@ export const agentData = {
       },
       "featured": false,
       "inRelease": true,
-      "version": "0.1.0",
-      "mainVersion": "0.1.2"
-    },
-    {
-      "id": "agent:copilot-cli",
-      "type": "copilot-cli",
-      "package": "io.rabiroute.agent.copilot-cli",
-      "label": "Copilot CLI",
-      "maturity": "experimental",
-      "host": null,
-      "hostRequired": false,
-      "transport": "process",
-      "transportMode": "copilot-cli",
-      "resumesSessions": true,
-      "capabilities": {},
-      "featured": false,
-      "inRelease": true,
-      "version": "0.1.5",
-      "mainVersion": "0.1.7"
+      "version": "0.1.3",
+      "mainVersion": "0.1.3"
     },
     {
       "id": "agent:crush",
@@ -285,11 +280,32 @@ export const agentData = {
       "transport": "process",
       "transportMode": "crush-cli-non-interactive",
       "resumesSessions": true,
-      "capabilities": {},
+      "capabilities": {
+        "agentThreads": true
+      },
       "featured": false,
       "inRelease": true,
-      "version": "0.1.0",
-      "mainVersion": "0.1.0"
+      "version": "0.1.1",
+      "mainVersion": "0.1.1"
+    },
+    {
+      "id": "agent:copilot-cli",
+      "type": "copilot-cli",
+      "package": "io.rabiroute.agent.copilot-cli",
+      "label": "GitHub Copilot CLI",
+      "maturity": "experimental",
+      "host": null,
+      "hostRequired": false,
+      "transport": "process",
+      "transportMode": "copilot-cli",
+      "resumesSessions": true,
+      "capabilities": {
+        "agentThreads": true
+      },
+      "featured": false,
+      "inRelease": true,
+      "version": "0.1.10",
+      "mainVersion": "0.1.10"
     },
     {
       "id": "agent:antigravity",
@@ -312,8 +328,8 @@ export const agentData = {
       },
       "featured": false,
       "inRelease": true,
-      "version": "0.1.11",
-      "mainVersion": "0.1.14"
+      "version": "0.1.18",
+      "mainVersion": "0.1.18"
     },
     {
       "id": "agent:goose",
@@ -326,11 +342,13 @@ export const agentData = {
       "transport": "process",
       "transportMode": "goose-cli-run",
       "resumesSessions": true,
-      "capabilities": {},
+      "capabilities": {
+        "agentThreads": true
+      },
       "featured": false,
       "inRelease": true,
-      "version": "0.1.0",
-      "mainVersion": "0.1.1"
+      "version": "0.1.2",
+      "mainVersion": "0.1.2"
     },
     {
       "id": "agent:grok-bot",
@@ -348,7 +366,7 @@ export const agentData = {
       },
       "featured": false,
       "inRelease": true,
-      "version": "0.1.7",
+      "version": "0.1.8",
       "mainVersion": "0.1.8"
     },
     {
@@ -365,8 +383,8 @@ export const agentData = {
       "capabilities": {},
       "featured": false,
       "inRelease": true,
-      "version": "0.1.0",
-      "mainVersion": "0.1.1"
+      "version": "0.1.2",
+      "mainVersion": "0.1.2"
     },
     {
       "id": "agent:kilo-code",
@@ -379,11 +397,13 @@ export const agentData = {
       "transport": "process",
       "transportMode": "kilo-cli-one-shot",
       "resumesSessions": true,
-      "capabilities": {},
+      "capabilities": {
+        "agentThreads": true
+      },
       "featured": false,
       "inRelease": true,
-      "version": "0.1.0",
-      "mainVersion": "0.1.1"
+      "version": "0.1.4",
+      "mainVersion": "0.1.4"
     },
     {
       "id": "agent:kimi-cli",
@@ -396,11 +416,13 @@ export const agentData = {
       "transport": "process",
       "transportMode": "kimi-code-print",
       "resumesSessions": true,
-      "capabilities": {},
+      "capabilities": {
+        "agentThreads": true
+      },
       "featured": false,
       "inRelease": true,
-      "version": "0.1.0",
-      "mainVersion": "0.1.1"
+      "version": "0.1.2",
+      "mainVersion": "0.1.2"
     },
     {
       "id": "agent:kiro",
@@ -413,11 +435,32 @@ export const agentData = {
       "transport": "process",
       "transportMode": "kiro-cli-headless",
       "resumesSessions": true,
-      "capabilities": {},
+      "capabilities": {
+        "agentThreads": true
+      },
       "featured": false,
       "inRelease": true,
-      "version": "0.1.0",
-      "mainVersion": "0.1.1"
+      "version": "0.1.2",
+      "mainVersion": "0.1.2"
+    },
+    {
+      "id": "agent:minimax-code",
+      "type": "minimax-code",
+      "package": "io.rabiroute.agent.minimax-code",
+      "label": "MiniMax Code",
+      "maturity": "experimental",
+      "host": "MiniMax Code",
+      "hostRequired": true,
+      "transport": "process",
+      "transportMode": "mcode-headless",
+      "resumesSessions": true,
+      "capabilities": {
+        "agentThreads": true
+      },
+      "featured": false,
+      "inRelease": true,
+      "version": "0.1.12",
+      "mainVersion": "0.1.12"
     },
     {
       "id": "agent:openclaw",
@@ -430,11 +473,13 @@ export const agentData = {
       "transport": "gateway-ws",
       "transportMode": "openclaw-gateway",
       "resumesSessions": true,
-      "capabilities": {},
+      "capabilities": {
+        "agentThreads": true
+      },
       "featured": false,
       "inRelease": true,
-      "version": "0.1.0",
-      "mainVersion": "0.1.1"
+      "version": "0.1.2",
+      "mainVersion": "0.1.2"
     },
     {
       "id": "agent:openhands",
@@ -447,11 +492,13 @@ export const agentData = {
       "transport": "http",
       "transportMode": "openhands-agent-server",
       "resumesSessions": true,
-      "capabilities": {},
+      "capabilities": {
+        "agentThreads": true
+      },
       "featured": false,
       "inRelease": true,
-      "version": "0.1.0",
-      "mainVersion": "0.1.1"
+      "version": "0.1.3",
+      "mainVersion": "0.1.3"
     },
     {
       "id": "agent:qoder",
@@ -464,11 +511,13 @@ export const agentData = {
       "transport": "process",
       "transportMode": "qoder-cli",
       "resumesSessions": true,
-      "capabilities": {},
+      "capabilities": {
+        "agentThreads": true
+      },
       "featured": false,
       "inRelease": true,
-      "version": "0.1.0",
-      "mainVersion": "0.1.1"
+      "version": "0.1.3",
+      "mainVersion": "0.1.3"
     },
     {
       "id": "agent:qwen-code",
@@ -481,11 +530,13 @@ export const agentData = {
       "transport": "process",
       "transportMode": "qwen-code-headless",
       "resumesSessions": true,
-      "capabilities": {},
+      "capabilities": {
+        "agentThreads": true
+      },
       "featured": false,
       "inRelease": true,
-      "version": "0.1.0",
-      "mainVersion": "0.1.1"
+      "version": "0.1.2",
+      "mainVersion": "0.1.2"
     },
     {
       "id": "agent:roo-code",
@@ -498,28 +549,89 @@ export const agentData = {
       "transport": "process",
       "transportMode": "roo-code-cli-print",
       "resumesSessions": true,
-      "capabilities": {},
+      "capabilities": {
+        "agentThreads": true
+      },
       "featured": false,
       "inRelease": true,
-      "version": "0.1.0",
-      "mainVersion": "0.1.1"
+      "version": "0.1.3",
+      "mainVersion": "0.1.3"
     },
     {
       "id": "agent:trae",
       "type": "trae",
       "package": "io.rabiroute.agent.trae",
-      "label": "Trae（字节跳动）",
+      "label": "TRAE",
       "maturity": "experimental",
       "host": null,
       "hostRequired": false,
       "transport": "process",
       "transportMode": "traecode-cli-exec",
       "resumesSessions": false,
-      "capabilities": {},
+      "capabilities": {
+        "agentThreads": true
+      },
       "featured": false,
       "inRelease": true,
-      "version": "0.1.0",
+      "version": "0.1.3",
+      "mainVersion": "0.1.3"
+    },
+    {
+      "id": "agent:warp",
+      "type": "warp",
+      "package": "io.rabiroute.agent.warp",
+      "label": "Warp",
+      "maturity": "experimental",
+      "host": null,
+      "hostRequired": false,
+      "transport": "manual",
+      "transportMode": "open-or-copy",
+      "resumesSessions": false,
+      "capabilities": {
+        "agentThreads": true
+      },
+      "featured": false,
+      "inRelease": true,
+      "version": "0.1.1",
+      "mainVersion": "0.1.1"
+    },
+    {
+      "id": "agent:windsurf",
+      "type": "windsurf",
+      "package": "io.rabiroute.agent.windsurf",
+      "label": "Windsurf",
+      "maturity": "experimental",
+      "host": null,
+      "hostRequired": false,
+      "transport": "manual",
+      "transportMode": "open-or-copy",
+      "resumesSessions": false,
+      "capabilities": {
+        "agentThreads": true
+      },
+      "featured": false,
+      "inRelease": true,
+      "version": "0.1.2",
       "mainVersion": "0.1.2"
+    },
+    {
+      "id": "agent:zed",
+      "type": "zed",
+      "package": "io.rabiroute.agent.zed",
+      "label": "Zed",
+      "maturity": "experimental",
+      "host": null,
+      "hostRequired": false,
+      "transport": "manual",
+      "transportMode": "open-or-copy",
+      "resumesSessions": false,
+      "capabilities": {
+        "agentThreads": true
+      },
+      "featured": false,
+      "inRelease": true,
+      "version": "0.1.1",
+      "mainVersion": "0.1.1"
     },
     {
       "id": "agent:device-agent",
@@ -537,93 +649,8 @@ export const agentData = {
       },
       "featured": false,
       "inRelease": true,
-      "version": "0.1.9",
+      "version": "0.1.10",
       "mainVersion": "0.1.10"
-    },
-    {
-      "id": "agent:marvis",
-      "type": "marvis",
-      "package": "io.rabiroute.agent.marvis",
-      "label": "Marvis",
-      "maturity": "stub",
-      "host": null,
-      "hostRequired": false,
-      "transport": "manual",
-      "transportMode": "open-or-copy",
-      "resumesSessions": false,
-      "capabilities": {},
-      "featured": false,
-      "inRelease": true,
-      "version": "0.1.5",
-      "mainVersion": "0.1.5"
-    },
-    {
-      "id": "agent:warp",
-      "type": "warp",
-      "package": "io.rabiroute.agent.warp",
-      "label": "Warp",
-      "maturity": "stub",
-      "host": null,
-      "hostRequired": false,
-      "transport": "manual",
-      "transportMode": "open-or-copy",
-      "resumesSessions": false,
-      "capabilities": {},
-      "featured": false,
-      "inRelease": true,
-      "version": "0.1.0",
-      "mainVersion": "0.1.0"
-    },
-    {
-      "id": "agent:windsurf",
-      "type": "windsurf",
-      "package": "io.rabiroute.agent.windsurf",
-      "label": "Windsurf（Codeium）",
-      "maturity": "stub",
-      "host": null,
-      "hostRequired": false,
-      "transport": "manual",
-      "transportMode": "open-or-copy",
-      "resumesSessions": false,
-      "capabilities": {},
-      "featured": false,
-      "inRelease": true,
-      "version": "0.1.0",
-      "mainVersion": "0.1.1"
-    },
-    {
-      "id": "agent:zed",
-      "type": "zed",
-      "package": "io.rabiroute.agent.zed",
-      "label": "Zed",
-      "maturity": "stub",
-      "host": null,
-      "hostRequired": false,
-      "transport": "manual",
-      "transportMode": "open-or-copy",
-      "resumesSessions": false,
-      "capabilities": {},
-      "featured": false,
-      "inRelease": true,
-      "version": "0.1.0",
-      "mainVersion": "0.1.0"
-    },
-    {
-      "id": "agent:minimax-code",
-      "type": "minimax-code",
-      "package": "io.rabiroute.agent.minimax-code",
-      "label": "MiniMax Code",
-      "maturity": "experimental",
-      "host": "MiniMax Code",
-      "hostRequired": true,
-      "transport": "process",
-      "transportMode": "mcode-headless",
-      "resumesSessions": true,
-      "capabilities": {},
-      "featured": false,
-      "inRelease": false,
-      "version": "0.1.7",
-      "mainVersion": "0.1.7"
     },
     {
       "id": "agent:doubao-cli",
@@ -640,9 +667,26 @@ export const agentData = {
         "agentThreads": true
       },
       "featured": false,
-      "inRelease": false,
-      "version": "0.1.3",
-      "mainVersion": "0.1.3"
+      "inRelease": true,
+      "version": "0.1.5",
+      "mainVersion": "0.1.5"
+    },
+    {
+      "id": "agent:marvis",
+      "type": "marvis",
+      "package": "io.rabiroute.agent.marvis",
+      "label": "Marvis",
+      "maturity": "stub",
+      "host": null,
+      "hostRequired": false,
+      "transport": "manual",
+      "transportMode": "open-or-copy",
+      "resumesSessions": false,
+      "capabilities": {},
+      "featured": false,
+      "inRelease": true,
+      "version": "0.1.6",
+      "mainVersion": "0.1.6"
     }
   ],
   "messageSources": [
@@ -746,13 +790,22 @@ export const agentData = {
       "inRelease": true
     },
     {
+      "id": "endpoint:bilibili",
+      "type": "bilibili",
+      "group": "chat",
+      "label": "哔哩哔哩",
+      "description": "接收 B 站私信、赞、回复、@ 和直播弹幕，支持视频投稿",
+      "egress": true,
+      "inRelease": true
+    },
+    {
       "id": "endpoint:dingtalk",
       "type": "dingtalk",
       "group": "chat",
       "label": "钉钉",
       "description": "连接钉钉机器人，接收单聊与群聊消息并回发",
       "egress": true,
-      "inRelease": false
+      "inRelease": true
     },
     {
       "id": "endpoint:discord",
@@ -761,7 +814,25 @@ export const agentData = {
       "label": "Discord",
       "description": "连接 Discord 服务器频道与私信",
       "egress": true,
-      "inRelease": false
+      "inRelease": true
+    },
+    {
+      "id": "endpoint:douyin",
+      "type": "douyin",
+      "group": "chat",
+      "label": "抖音企业号",
+      "description": "接收并回复已授权抖音企业号的私信",
+      "egress": true,
+      "inRelease": true
+    },
+    {
+      "id": "endpoint:douyin-personal",
+      "type": "douyin-personal",
+      "group": "chat",
+      "label": "抖音个人号",
+      "description": "通过个人账号投稿，使用本机桥接转交和回复私信",
+      "egress": true,
+      "inRelease": true
     },
     {
       "id": "endpoint:email",
@@ -770,7 +841,16 @@ export const agentData = {
       "label": "邮件",
       "description": "用 SMTP 与 IMAP 连接邮箱收发邮件消息",
       "egress": true,
-      "inRelease": false
+      "inRelease": true
+    },
+    {
+      "id": "endpoint:facebook-messenger",
+      "type": "facebook-messenger",
+      "group": "chat",
+      "label": "Facebook Page Messenger",
+      "description": "接收 Facebook 公共主页私信并通过 Messenger 回复",
+      "egress": true,
+      "inRelease": true
     },
     {
       "id": "endpoint:googlechat",
@@ -779,7 +859,7 @@ export const agentData = {
       "label": "Google Chat",
       "description": "连接 Google Chat",
       "egress": true,
-      "inRelease": false
+      "inRelease": true
     },
     {
       "id": "endpoint:irc",
@@ -788,7 +868,7 @@ export const agentData = {
       "label": "IRC",
       "description": "连接 IRC 频道与私聊消息",
       "egress": true,
-      "inRelease": false
+      "inRelease": true
     },
     {
       "id": "endpoint:line",
@@ -797,7 +877,7 @@ export const agentData = {
       "label": "LINE",
       "description": "连接 LINE Messaging API",
       "egress": true,
-      "inRelease": false
+      "inRelease": true
     },
     {
       "id": "endpoint:matrix",
@@ -806,7 +886,7 @@ export const agentData = {
       "label": "Matrix",
       "description": "连接 Matrix 聊天室",
       "egress": true,
-      "inRelease": false
+      "inRelease": true
     },
     {
       "id": "endpoint:mattermost",
@@ -815,7 +895,7 @@ export const agentData = {
       "label": "Mattermost",
       "description": "连接 Mattermost 团队协作",
       "egress": true,
-      "inRelease": false
+      "inRelease": true
     },
     {
       "id": "endpoint:signal",
@@ -824,7 +904,7 @@ export const agentData = {
       "label": "Signal",
       "description": "连接 Signal 私聊与群聊",
       "egress": true,
-      "inRelease": false
+      "inRelease": true
     },
     {
       "id": "endpoint:slack",
@@ -833,7 +913,7 @@ export const agentData = {
       "label": "Slack",
       "description": "连接 Slack 工作区的频道与私聊",
       "egress": true,
-      "inRelease": false
+      "inRelease": true
     },
     {
       "id": "endpoint:sms",
@@ -842,7 +922,7 @@ export const agentData = {
       "label": "短信",
       "description": "连接 Twilio 兼容短信网关",
       "egress": true,
-      "inRelease": false
+      "inRelease": true
     },
     {
       "id": "endpoint:teams",
@@ -851,7 +931,7 @@ export const agentData = {
       "label": "Microsoft Teams",
       "description": "连接 Microsoft Teams 机器人",
       "egress": true,
-      "inRelease": false
+      "inRelease": true
     },
     {
       "id": "endpoint:telegram",
@@ -860,7 +940,25 @@ export const agentData = {
       "label": "Telegram",
       "description": "连接 Telegram 机器人消息",
       "egress": true,
-      "inRelease": false
+      "inRelease": true
+    },
+    {
+      "id": "endpoint:tiktok-business",
+      "type": "tiktok-business",
+      "group": "chat",
+      "label": "TikTok Business",
+      "description": "接收和回复已授权 TikTok 企业号私信",
+      "egress": true,
+      "inRelease": true
+    },
+    {
+      "id": "endpoint:wechat-official-account",
+      "type": "wechat-official-account",
+      "group": "chat",
+      "label": "微信公众号",
+      "description": "通过微信公众平台接收用户消息并发送客服回复",
+      "egress": true,
+      "inRelease": true
     },
     {
       "id": "endpoint:whatsapp",
@@ -869,7 +967,25 @@ export const agentData = {
       "label": "WhatsApp",
       "description": "连接 WhatsApp Cloud API",
       "egress": true,
-      "inRelease": false
+      "inRelease": true
+    },
+    {
+      "id": "endpoint:xiaohongshu-miniapp",
+      "type": "xiaohongshu-miniapp",
+      "group": "chat",
+      "label": "小红书小程序客服",
+      "description": "通过小红书小程序开放平台接收和回复客服消息",
+      "egress": true,
+      "inRelease": true
+    },
+    {
+      "id": "endpoint:xiaohongshu-personal",
+      "type": "xiaohongshu-personal",
+      "group": "chat",
+      "label": "小红书个人号",
+      "description": "通过个人账号投稿，使用本机桥接转交和回复私信",
+      "egress": true,
+      "inRelease": true
     },
     {
       "id": "endpoint:zulip",
@@ -878,7 +994,7 @@ export const agentData = {
       "label": "Zulip",
       "description": "连接 Zulip 团队聊天",
       "egress": true,
-      "inRelease": false
+      "inRelease": true
     }
   ]
 };

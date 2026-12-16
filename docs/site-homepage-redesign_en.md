@@ -8,11 +8,11 @@ The [website](https://rabiroute.cottongame.com/) shows what RabiRoute can do, wh
 
 | Section | Anchor | Content |
 | --- | --- | --- |
-| Hero | — | Slogan, introduction, download actions and the hero artwork |
-| Compatible agent endpoints | — | A looping strip of every adapter in the release data |
-| What it does | `#uses` | Four interactive scenario demos |
-| What it connects | `#connect` | The net of message endpoints, Agent endpoints and devices, plus a Message services page capture |
-| Setup | `#setup` | Four configuration steps |
+| Hero | `#windows-download` | Slogan, release version, installer, portable archive, Android and setup guide |
+| Adapter counts | `#agents` | A pausable logo strip with a link to the directory |
+| Demos | `#uses`, `#scenarios` | Four interactive scenarios |
+| Integrations | `#connect`, `#message-endpoints` | Searchable directory, support details and device network |
+| Quick start | `#setup` | First delivery test and a full-size view of Message Services |
 | Why | — | Self-hosting, open source, devices, open API |
 | Download | `#download` | Windows and Android downloads |
 | Community | `#community` | QQ group QR code |
@@ -20,6 +20,8 @@ The [website](https://rabiroute.cottongame.com/) shows what RabiRoute can do, wh
 The styles follow the RibiWebGUI theme layering: [`site.css`](../site/site.css) goes from a foundation layer (type, geometry, motion) to theme tokens, components and responsive rules, and components only reference `--rr-*` semantic variables. The scripts are [`site.js`](../site/site.js) (language, demos, the net, downloads, navigation), [`motion.js`](../site/motion.js) (scroll reveal, pointer spotlight, tab indicator) and [`hero-motion.js`](../site/hero-motion.js) (hero motion). Copy lives in [`i18n.js`](../site/i18n.js), one entry each for Simplified Chinese, English and Japanese.
 
 The hero headline has a separate size cap per language so the first line never wraps. After changing the copy, check it at both desktop and phone widths.
+
+The default daylight theme uses [Rabi and the paper plane](../site/media/rabi-day.webp). The build also emits this artwork as `hero.webp` for link previews. Use the moon and sun buttons to switch between the original night scene and daylight. The browser remembers the theme and language in `rabiroute-theme` and `rabiroute-lang`. The night animation loads only when visible in dark mode with motion enabled.
 
 ## What it does
 
@@ -33,6 +35,8 @@ The hero headline has a separate size cap per language so the first line never w
 The demo draws the phone and the computers as devices, with RabiRoute on the link between them. During playback the four phases above it (you send, RabiRoute processes, the agent works, the reply comes back) light up, and an agent bubble shows a typing indicator until its reply arrives. The first conversation demo loops while visible and holds the full replies at the end of each round. It pauses out of view or in a background tab and resumes on return, and visitors can pause and resume it manually. On narrow screens the chats stack vertically. Reduced-motion mode displays the complete conversation. All demos use sample content and link to the relevant guides.
 
 ## What it connects
+
+The [directory](../site/directory.js) and network use the same release data. Search by a name in any supported language, type or host. Open an entry for host requirements, session support, maturity and inclusion in the specified release. Clear the search to restore the list. Counts include experimental integrations and manual handoffs. The `#agents` and `#message-endpoints` links select the agent and message lists respectively.
 
 The net is an SVG drawn by [`site.js`](../site/site.js) from the release data, and it shows the topology of the actual feature: three computers and one phone on the inside, every device linked directly to the others with no central node. Each computer carries its own message services (outer left fan) and Agent services (outer right fan); the phone is only a client that connects, with no message adapter. Which service sits on which computer is illustrative; the routes decide that in practice.
 
@@ -63,7 +67,7 @@ The Windows download links use the published GitHub release for the installer, p
 
 ## Setup
 
-The four steps are install and open, enable a message endpoint, pick the agent and its session, and send a delivery test. Entry names match the current WebGUI, and each step links to its guide. When a WebGUI page is renamed, update this copy.
+Install and open RabiRoute, select a local persona, link an existing Codex Desktop task and run a delivery test in Channel Check. Look for the same test ID in the original session. The first test needs no chat login. Follow the [adapter guide](user-guide/routes-and-adapters_en.md) to connect a chat app later.
 
 ## Community
 
@@ -77,4 +81,4 @@ node node_modules/vite/bin/vite.js --config site/vite.config.ts --host 127.0.0.1
 
 Check all three languages, scenario selection and playback, the four phases lighting up, the nodes, hints, three transfers and linked view of the net, the Message services page capture, the narrow layout with its navigation menu, and download links. Enable reduced motion and confirm that the hero keeps the still image, the demos show the complete conversation and the signals on the net stop.
 
-On relevant pushes to `main`, the [Pages workflow](../.github/workflows/pages.yml) builds and uploads the website before a separate job deploys it. After deployment, check the public homepage, the assets it actually loads, and the download links.
+On relevant pushes to `main`, the [Pages workflow](../.github/workflows/pages.yml) publishes the [mirror](https://vb2250158.github.io/RabiRoute/). Caddy serves the [primary domain](https://rabiroute.cottongame.com/) separately. Keep a rollback copy and verify new assets before switching the share image and HTML. Check both sites for HTML, scripts, styles and downloads, then test both themes, directory search and details, mobile navigation and reduced motion.

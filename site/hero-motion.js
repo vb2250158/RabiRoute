@@ -4,8 +4,6 @@ const introDurationMs = 4460;
 
 export function setupHeroMotion(reducedMotion) {
   const stage = document.querySelector("[data-hero-stage]");
-  if (!stage) return;
-  const replay = document.querySelector("[data-hero-replay]");
 
   let visible = false;
   let played = false;
@@ -14,7 +12,7 @@ export function setupHeroMotion(reducedMotion) {
   let timer;
 
   function canPlay() {
-    return visible && !document.hidden && !reducedMotion.matches && !unavailable;
+    return document.documentElement.dataset.theme === "dark" && visible && !document.hidden && !reducedMotion.matches && !unavailable;
   }
 
   function showPoster() {
@@ -44,23 +42,20 @@ export function setupHeroMotion(reducedMotion) {
       if (motion !== image) return;
       unavailable = true;
       showPoster();
-      if (replay) replay.hidden = true;
     }, { once: true });
     image.src = introFrames;
   }
 
   function syncPlayback() {
-    if (replay) replay.hidden = reducedMotion.matches || unavailable;
     if (!canPlay()) showPoster();
     else if (!played && !motion) play();
   }
 
-  replay?.addEventListener("click", play);
   new IntersectionObserver(([entry]) => {
     visible = entry.isIntersecting;
     syncPlayback();
   }).observe(stage);
   document.addEventListener("visibilitychange", syncPlayback);
   reducedMotion.addEventListener("change", syncPlayback);
-  syncPlayback();
+  return syncPlayback;
 }
