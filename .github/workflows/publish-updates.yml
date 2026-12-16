@@ -71,6 +71,12 @@ jobs:
           if ($commit -notmatch '^[a-f0-9]{40}$') { throw "Invalid commit" }
           git merge-base --is-ancestor $commit origin/main
           if ($LASTEXITCODE) { throw "The requested commit is outside main." }
+          # Keep the CI reader on main when resuming an older tag. All manifests,
+          # package sources, rules, locked dependencies and trust keys stay pinned.
+          if (!$env:PLUGINS) {
+            $reader = New-Item -ItemType Directory -Path .github/catalog-runner
+            Copy-Item -LiteralPath .github/update-channel/prepare-windows.mjs, .github/update-channel/prepare-windows.test.mjs -Destination $reader.FullName
+          }
           git switch --detach $commit
           if ($LASTEXITCODE) { throw "Could not select the release source." }
           "UPDATE_COMMIT=$commit" >> $env:GITHUB_ENV
@@ -84,13 +90,22 @@ jobs:
         run: npm ci --ignore-scripts
       - name: Verify compatibility and signing contracts
         run: node --import tsx --test scripts/update-publisher.test.mjs (Get-ChildItem src/manager/updates -Filter '*.test.ts').FullName
+      - name: Check portable ZIP selection and Unicode paths
+        if: env.UPDATE_PLUGINS == ''
+        run: node --import tsx --test .github/catalog-runner/prepare-windows.test.mjs
       - name: Build and test selected plugin packages
         if: env.UPDATE_PLUGINS != ''
         run: |
           npm run build
           if ($LASTEXITCODE) { throw "Build failed" }
           npm run test:plugins
-      - name: Assemble from published bytes and verify the previous signed catalog
+      - name: Assemble from the verified Windows release
+        if: env.UPDATE_PLUGINS == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node --import tsx .github/catalog-runner/prepare-windows.mjs $env:UPDATE_STAGE $env:UPDATE_COMMIT $env:UPDATE_TAG
+      - name: Assemble selected plugins against the signed catalog
+        if: env.UPDATE_PLUGINS != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: node --import tsx scripts/publish-update-channel.mjs prepare $env:UPDATE_STAGE $env:UPDATE_COMMIT $env:UPDATE_TAG $env:UPDATE_PLUGINS
