@@ -47,13 +47,17 @@ internal static class GenerationLifecycleTests
         internal readonly CancellationTokenSource Cancellation = new();
         internal readonly HostLog Log;
         internal readonly HostRuntime Runtime;
+        internal Action<string> ReportHealth = null!;
+        internal Action<string> ReportFailure = null!;
         internal Task<int>? Loop;
         internal Fixture(string? releaseId = null)
         {
             Directory.CreateDirectory(DirectoryPath);
             Log = new HostLog(Path.Combine(DirectoryPath,"logs"));
             var packageRoot = releaseId is null ? DirectoryPath : Path.Combine(DirectoryPath, "versions", releaseId);
-            Runtime = new HostRuntime(packageRoot, DirectoryPath, Log, Audit, Commands, (id, _, _, _) => {
+            Runtime = new HostRuntime(packageRoot, DirectoryPath, Log, Audit, Commands, (id, health, failure, _) => {
+                ReportHealth = health;
+                ReportFailure = failure;
                 var generation = new Generation(id) { CanExit = Started.Count != 0 };
                 Started.Add(generation);
                 return Task.FromResult<IApplicationGeneration>(generation);
@@ -93,6 +97,38 @@ internal static class GenerationLifecycleTests
 
     internal static async Task RunAsync(Action<bool,string> check)
     {
+        await using (var f = new Fixture())
+        {
+            // A reader without FileShare.Delete can temporarily prevent the READY rename.
+            var path = Path.Combine(f.DirectoryPath, "manager-endpoint.json");
+            File.WriteAllText(path, """{"state":"starting"}""");
+            JsonElement Hint() => JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(path));
+            HostResponse ready;
+            using (var reader = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                f.Run();
+                ready = await f.Ready();
+                f.ReportHealth("healthy");
+                check(Hint().GetProperty("state").GetString() == "starting" && ready.ManagerInstanceId != null,
+                    "locked hint cannot block admission or change live Host identity");
+            }
+            f.ReportHealth("healthy");
+            var hint = Hint();
+            check(hint.TryGetProperty("managerInstanceId", out var instance) && instance.GetString() == ready.ManagerInstanceId &&
+                hint.GetProperty("applicationGenerationId").GetString() == ready.ApplicationGenerationId &&
+                hint.GetProperty("managerBaseUrl").GetString() == ready.ManagerBaseUrl,
+                "next successful probe repairs a failed publication even when health has not changed");
+            f.ReportHealth("degraded");
+            check(Hint().GetProperty("state").GetString() == "degraded", "degraded probes keep a live endpoint");
+            f.ReportFailure("fixture");
+            f.ReportHealth("healthy");
+            var revoked = Hint();
+            check(revoked.GetProperty("state").GetString() == "stopping" &&
+                revoked.TryGetProperty("managerBaseUrl", out var url) && url.ValueKind == JsonValueKind.Null,
+                "late health callbacks cannot republish a revoked generation");
+            f.Started.Single().CanExit = true;
+            await f.Send("quit", ready.ControlFenceGenerationId);
+        }
         await using(var f=new Fixture("1.2.3-aaaaaaaaaaaa"))
         {
             f.Run();var ready=await f.Ready();var original=f.Started.Single();

@@ -7,6 +7,7 @@ import type { PluginPackageStore } from "./pluginPackageStore.js";
 import type { PluginManifest } from "../plugin-kernel/types.js";
 import { PluginSettingsConflict, type PluginProfileSettings } from "../plugin-runtime-host/profileSettings.js";
 import type { PluginCatalogApiContext, PluginCatalogInvocation } from "./pluginCatalogRoutes.js";
+import type { ManualChange } from "./updates/changeGuard.js";
 
 /** Listing an inactive package needs its manifest, never executable package preparation. */
 export async function readPluginManagementManifest(catalog: Pick<PluginPackageCatalog, "resolve">, packageId: string, version: string): Promise<PluginManifest> {
@@ -30,6 +31,7 @@ export function createPluginManagement(options: {
   /** A committed settings change remains owned after the requesting HTTP client leaves. */
   reconcile(): Promise<void>;
   packages?: PluginPackageStore;
+  guard?(change: ManualChange): Promise<void>;
   packageSource?(packageId: string, version: string): Promise<string>;
   /** Schedules only actual presentation work, never joins plugin initialization. */
   changed?(): void;
@@ -142,6 +144,7 @@ export function createPluginManagement(options: {
         config: prior?.config ?? {}, grants: prior?.grants ?? []
       }] }).instances[0];
       if (!definition) throw Object.assign(new Error("Plugin instance definition is invalid."), { status: 400 });
+      await options.guard?.({ instanceId, manifest, enabled: true, expectedRevision: input.expectedRevision });
       await options.settings.install(definition, input.expectedRevision, invocation.assertCurrent);
       await options.reconcile();
       options.changed?.();
@@ -149,6 +152,8 @@ export function createPluginManagement(options: {
       return list(invocation);
     },
     async uninstall(instanceId, expectedRevision, invocation) {
+      invocation.assertCurrent();
+      await options.guard?.({ instanceId, expectedRevision, remove: true });
       await options.settings.uninstall(instanceId, expectedRevision, invocation.assertCurrent);
       // The original Kernel owns cancellation and late resources. Stored user data is retained.
       await options.reconcile();
@@ -157,6 +162,7 @@ export function createPluginManagement(options: {
       return list(invocation);
     },
     async update(instanceId, input, invocation) {
+      let selectedManifest: PluginManifest | undefined;
       if (input.version !== undefined) {
         invocation.assertCurrent();
         const before = await options.settings.snapshot();
@@ -167,11 +173,17 @@ export function createPluginManagement(options: {
         const selection = parsePluginProfile({ schemaVersion: 2, readyRequires: [], instances: [{ ...instance, version: input.version }] }).instances[0];
         if (!selection) throw Object.assign(new Error("Plugin version is invalid."), { status: 400 });
         const manifest = await options.manifest(selection.package, selection.version);
-        if (options.packages && options.packageSource) {
+        if (instance.version !== selection.version) selectedManifest = manifest;
+        if (options.packages && options.packageSource &&
+            !(await options.settings.selections()).bundled?.includes(manifest.id + "@" + manifest.version)) {
           await options.packages.importDirectory(await options.packageSource(manifest.id, manifest.version), invocation.assertCurrent,
             { id: manifest.id, version: manifest.version, useManagedSelection: true });
         }
         input = { ...input, version: selection.version };
+      }
+      if (selectedManifest || input.enabled !== undefined) {
+        invocation.assertCurrent();
+        await options.guard?.({ instanceId, expectedRevision: input.expectedRevision, manifest: selectedManifest, enabled: input.enabled });
       }
       await options.settings.update(instanceId, input, invocation.assertCurrent);
       await options.reconcile();

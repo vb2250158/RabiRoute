@@ -1,6 +1,6 @@
 {
   "name": "rabiroute",
-  "version": "0.15.253",
+  "version": "0.15.254",
   "license": "MIT",
   "private": true,
   "type": "module",
@@ -89,6 +89,7 @@
     "quickjs-emscripten-core": "0.32.0",
     "tesseract.js": "7.0.0",
     "typescript": "^5.7.3",
+    "undici": "7.30.5",
     "werift": "0.24.4",
     "ws": "^8.18.0",
     "yazl": "3.3.1"

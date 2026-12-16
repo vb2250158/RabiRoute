@@ -1,4 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { createHash, createPublicKey, randomUUID, verify } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { mkdir, readFile, rename, rm, rmdir, writeFile } from 'node:fs/promises';
@@ -98,22 +99,7 @@ export async function stageSignedInstaller(release, directory, request = fetch) 
   } catch (error) { await rm(target, { force: true }).catch(() => {}); throw error; }
 }
 
-async function main(installRoot, launchedReleaseId) {
-  if (process.platform !== 'win32' || process.arch !== 'x64' || !path.isAbsolute(installRoot)) throw new Error('UPGRADE_UNSUPPORTED_HOST');
-  const data = path.join(installRoot, 'data', 'rabilink');
-  const policy = JSON.parse(await readFile(path.join(data, 'host-upgrade.json'), 'utf8'));
-  if (policy.enabled !== true) return;
-  const directory = path.join(data, 'host-upgrade');
-  await mkdir(directory, { recursive: true });
-  const lock = path.join(directory, 'running');
-  await mkdir(lock);
-  const staged = [];
-  const statusFile = path.join(directory, 'status.json');
-  const record = async status => {
-    const target = path.join(directory, `${randomUUID()}.tmp`);
-    await writeFile(target, JSON.stringify({ ...status, updatedAt: new Date().toISOString() }), { flag: 'wx', mode: 0o600 });
-    await rename(target, statusFile);
-  };
+export function createWindowsUpgradeOwner(installRoot, startSetup = spawn) {
   const environment = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(RABIROUTE_|GATEWAY_MANAGER_|REMOTE_AGENT_)/i.test(key)));
   const bootstrap = path.join(installRoot, 'RabiRouteHost.exe');
   const pointer = async () => {
@@ -142,13 +128,41 @@ async function main(installRoot, launchedReleaseId) {
           const meta = await fetch(new URL('/meta', endpoint), { signal: AbortSignal.timeout(4000), redirect: 'error' });
           const result = meta.ok && await meta.json();
           if (result?.health?.live && result.health.requiredReady && result.version === release.version
-            && result.applicationGenerationId === host.generation && result.managerInstanceId === host.managerInstanceId) return;
+            && result.applicationGenerationId === host.generation && result.managerInstanceId === host.managerInstanceId) return host;
         }
       } catch { /* Wait for the installed Host to publish its authoritative Manager. */ }
       await delay(1000);
     }
     throw new Error('UPGRADE_NEW_GENERATION_NOT_READY');
   }
+  async function install(artifact, options = []) {
+    // Setup owns the transaction until it exits. Killing its bootstrap on a
+    // timer can leave its child writing files as we try to recover the Host.
+    const setup = startSetup(artifact, ['/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', `/DIR=${installRoot}`, ...options],
+      { cwd: path.dirname(artifact), windowsHide: true, stdio: 'ignore', env: environment });
+    const [code] = await once(setup, 'close');
+    if (code !== 0) throw new Error('UPGRADE_INSTALL_FAILED');
+  }
+  return { current, pointer, ready, install };
+}
+
+async function main(installRoot, launchedReleaseId) {
+  if (process.platform !== 'win32' || process.arch !== 'x64' || !path.isAbsolute(installRoot)) throw new Error('UPGRADE_UNSUPPORTED_HOST');
+  const data = path.join(installRoot, 'data', 'rabilink');
+  const policy = JSON.parse(await readFile(path.join(data, 'host-upgrade.json'), 'utf8'));
+  if (policy.enabled !== true) return;
+  const directory = path.join(data, 'host-upgrade');
+  await mkdir(directory, { recursive: true });
+  const lock = path.join(directory, 'running');
+  await mkdir(lock);
+  const staged = [];
+  const statusFile = path.join(directory, 'status.json');
+  const record = async status => {
+    const target = path.join(directory, `${randomUUID()}.tmp`);
+    await writeFile(target, JSON.stringify({ ...status, updatedAt: new Date().toISOString() }), { flag: 'wx', mode: 0o600 });
+    await rename(target, statusFile);
+  };
+  const { current, pointer, ready, install } = createWindowsUpgradeOwner(installRoot);
   try {
     const original = await pointer();
     if (original.releaseId !== launchedReleaseId) return;
@@ -169,9 +183,7 @@ async function main(installRoot, launchedReleaseId) {
     await applySignedUpgrade(plan, {
       current, pointer, ready, record,
       async stage(release) { const artifact = await stageSignedInstaller(release, directory); staged.push(artifact); return artifact; },
-      async install(artifact) {
-        await run(artifact, ['/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', `/DIR=${installRoot}`], { cwd: directory, windowsHide: true, timeout: 1200000, env: environment });
-      }
+      install
     });
   } catch (error) {
     const previous = await readFile(statusFile, 'utf8').then(JSON.parse).catch(() => ({}));

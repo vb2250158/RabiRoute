@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { once } from "node:events";
+import { listen } from "./rabiLinkTestServer.js";
 import type { TestContext } from "node:test";
 import { GenerationRuntime, PluginPackageCatalog, loadPluginProfile, type HostService } from "../plugin-kernel/index.js";
 import { renderPluginCatalog } from "./pluginCatalogPresentation.js";
@@ -94,8 +94,7 @@ export async function pluginCatalogFixture(t: TestContext, options: {
     }
     if (!registry.handle(request, new URL(request.url!, "http://localhost"), response)) response.writeHead(404).end();
   });
-  server.listen(0, "127.0.0.1"); await once(server, "listening");
-  const address = server.address(); if (!address || typeof address === "string") throw new Error("Fixture did not listen.");
+  const baseUrl = `http://127.0.0.1:${await listen(server)}`;
   t.after(async () => {
     server.closeAllConnections();
     await registration.dispose(); await tail; await runtime.dispose();
@@ -103,7 +102,7 @@ export async function pluginCatalogFixture(t: TestContext, options: {
     await fs.rm(root, { recursive: true, force: true });
   });
   return { root, packageDirectory, profilePath, profile, runtime, context, modules, registry, registration, authority, definitions,
-    source, headers, baseUrl: `http://127.0.0.1:${address.port}`, count: () => count,
-    fetch: (route: string, init: RequestInit = {}) => fetch(`http://127.0.0.1:${address.port}${route}`, { ...init, headers: { ...headers, ...init.headers } }),
+    source, headers, baseUrl, count: () => count,
+    fetch: (route: string, init: RequestInit = {}) => fetch(baseUrl + route, { ...init, headers: { ...headers, ...init.headers } }),
     blockQueue: (barrier: Promise<void>) => { tail = tail.then(() => barrier); }, reconcile };
 }

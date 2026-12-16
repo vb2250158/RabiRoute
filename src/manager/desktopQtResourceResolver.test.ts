@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 import { buildDesktopQtPackage } from '../../scripts/build-desktop-qt-package.mjs';
 import { PluginPackageStore } from './pluginPackageStore.js';
 import { PluginPackageCatalog } from '../plugin-kernel/profile.js';
-import { createDesktopResourceResolver } from './desktopQtResourceResolver.js';
+import { bundledDesktopQtPresentation, createDesktopResourceResolver } from './desktopQtResourceResolver.js';
 import { LanAgentReleaseStore } from './lanAgentReleaseStore.js';
 import { ComputerService } from '../../apps/rabi-agent/lib/computer-service.mjs';
 import { DEFAULT_COMPUTER_SETTINGS } from '../../apps/rabi-agent/lib/computer-control-contract.mjs';
@@ -36,6 +36,14 @@ async function fixture(t:test.TestContext){
  const resolve=createDesktopResourceResolver({native,packages:()=>catalog,runtimeRoot:path.join(root,'qt-snapshots')});return{root,runtime,managed,pin,store,catalog,native,resolve,owners};
 }
 
+test('bundled overlay suppresses bytecode before Python imports from the immutable release', () => {
+  const root = path.join(os.tmpdir(), 'Release with spaces');
+  assert.deepEqual(bundledDesktopQtPresentation(root), {
+    command: path.join(root, 'desktop-runtime', 'python', 'python.exe'),
+    args: ['-B', path.join(root, 'desktop-runtime', 'rabiroute_tray', 'computer_control_overlay.py')],
+  });
+});
+
 test('official Qt producer preserves existing GUI/binary bytes and imports a complete declarative resource package',async t=>{
  const f=await fixture(t),descriptor=JSON.parse(await fs.readFile(path.join(f.pin.outputRoot,'computer-qt.json'),'utf8'));
  assert.equal(descriptor.protocol,'rabi-computer-overlay-jsonl@1');assert.equal(descriptor.dependencies.length,2);assert.ok(descriptor.notices.some((v:string)=>v.includes('PySide6')));
@@ -47,6 +55,8 @@ test('official Qt producer preserves existing GUI/binary bytes and imports a com
  await assert.rejects(buildDesktopQtPackage({runtimeRoot:f.runtime,outputRoot:f.pin.outputRoot,version:'0.1.1'}),{code:'EEXIST'});
  if(process.platform==='win32'&&process.arch==='x64'){
   const release=await f.resolve({qtPackageRef:f.pin});assert.equal(release.version,'builtin');assert.equal(release.qtPackageRef?.revision,f.pin.revision);assert.ok('qtPresentation' in release.nativeOptions);assert.ok(release.nativeOptions.qtPresentation?.command.endsWith('python.exe'));
+  assert.equal(release.nativeOptions.qtPresentation?.args[0], '-B');
+  assert.equal(path.basename(release.nativeOptions.qtPresentation!.args[1]), 'computer_control_overlay.py');
   await assert.rejects(f.resolve({qtPackageRef:{...f.pin,revision:'a'.repeat(64)}}),/exact imported identity/);
   assert.equal(await fs.stat(path.join(f.root,'data/lan-agent-release-signing-key.json')).then(()=>true,()=>false),false,'Qt-only import/resolve does not create an SDK signer');
  }

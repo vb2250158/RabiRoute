@@ -39,6 +39,7 @@ The [capability matrix](current-capabilities_en.md) lists platform verification.
 - [Configuration](configuration_en.md) — **Current guide**. Configure message inputs, handlers, local directories, and optional plugin permissions.
 - [Resident performance recording and inspection](performance-monitoring_en.md) — **Current guide** for optional continuous Manager, Gateway, and WebGUI metrics, trends, slow operations, and independent JSONL files.
 - [Troubleshooting](troubleshooting_en.md) — NapCat, encoding, Codex Desktop task ownership, models, and approval boundaries.
+- [Update Center](update-center_en.md) — Update the Host and plugins, automate checks, review requirements and optional integrations, and restore versions.
 - [Windows launcher and packaging](windows-launcher-and-packaging_en.md) — Windows installation, startup, and packaging.
 - [Linux Host](linux-host_en.md) — **New implementation**. Build and open WebGUI on Linux, discover the current address, stop safely, and understand RabiLink setup and pending acceptance.
 - [PC identities and instance ID reset](user-guide/instance-identity_en.md) — Repair a copied identity so separate PCs appear independently as role sources.

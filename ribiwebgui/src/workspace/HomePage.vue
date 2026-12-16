@@ -14,6 +14,7 @@ import { homePeriod, nextHomeChange } from "./homeClock";
 import { useDirectory } from "./directory";
 import HomeBanner from "./HomeBanner.vue";
 import HomeComputers from "./HomeComputers.vue";
+import HomeUpdates from "../updates/HomeUpdates.vue";
 import { readHome, defaultHome, type HomeLayout, type HomeBlock } from "./homeLayout";
 
 const HomeEditor = defineAsyncComponent(() => import("./HomeEditor.vue"));
@@ -85,6 +86,7 @@ onBeforeUnmount(() => { disposed = true; themeWatcher.disconnect(); });
         <button type="button" v-if="!drawer" class="show-features" :aria-label="t('全部功能')" @click="panel = 'all'">
           <v-icon icon="mdi-view-grid-outline" /><span>{{ t("全部功能") }}</span>
         </button>
+        <HomeUpdates v-if="links.has('plugins')" />
         <button type="button" v-rr-tip="t('自定义首页')" :aria-label="t('自定义首页')" @click="editor = 'modules'"><v-icon icon="mdi-tune-variant" /></button>
         <router-link v-if="links.has('global.settings')" v-rr-tip="t('主题工坊')" :aria-label="t('主题工坊')" :to="target('global.settings', { tab: 'desktop', workshop: 'open' })">
           <v-icon icon="mdi-palette-outline" />

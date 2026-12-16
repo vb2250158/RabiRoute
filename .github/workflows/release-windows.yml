@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_release:
-        description: Publish or update a GitHub Release
+        description: Publish a new GitHub Release and sign the update catalog
         required: true
         type: boolean
         default: false
@@ -140,7 +140,7 @@ jobs:
 
   publish:
     needs: [windows-x64, verify-setup]
-    if: inputs.publish_release == true
+    if: inputs.publish_release == true && github.ref == 'refs/heads/main'
     runs-on: windows-2022
     permissions:
       contents: write
@@ -159,7 +159,17 @@ jobs:
           $files = Get-ChildItem -LiteralPath "$env:RUNNER_TEMP/release-assets" -File | Where-Object { $_.Extension -in '.exe', '.zip', '.txt' } | ForEach-Object FullName
           gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag @files --clobber
+            throw "Release already exists. Do not overwrite versioned packages."
           } else {
-            gh release create $tag @files --title "RabiRoute $tag" --generate-notes --verify-tag
+            gh release create $tag @files --title "RabiRoute $tag" --generate-notes --target $env:GITHUB_SHA
           }
+
+  sign-updates:
+    needs: [windows-x64, publish]
+    permissions:
+      contents: write
+    uses: ./.github/workflows/publish-updates.yml
+    with:
+      tag: v${{ needs.windows-x64.outputs.version }}
+    secrets:
+      RABIROUTE_UPDATE_SIGNING_KEY: ${{ secrets.RABIROUTE_UPDATE_SIGNING_KEY }}

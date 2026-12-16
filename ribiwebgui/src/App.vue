@@ -47,6 +47,7 @@ import { API_REFERENCE_CHANGED } from "./docs/apiReferenceClient";
 import { disposeWebPluginModules } from "./pluginModules";
 import { refreshWebPluginCatalog, webPluginPageLoading } from "./pluginModuleBootstrap";
 import { webBrandIconUrl } from "./webRelease";
+import { monitorSummary, refreshSummary, summary as updateSummary, updateLocation } from "./updates/client";
 import {
   webCommandForHandler,
   webCommandsInSlot,
@@ -471,6 +472,7 @@ const releaseRoleGuard = router.beforeEach(async to => {
   });
 });
 
+let stopUpdateSummary: (() => void) | undefined;
 onMounted(() => {
   window.addEventListener("keydown", onWorkspaceKey);
   sidebarDesktop.addEventListener("change", syncDrawerSize);
@@ -479,6 +481,10 @@ onMounted(() => {
   window.addEventListener(INTERFACE_THEME_CHANGED, onInterfaceThemeChanged);
   systemThemeQuery.addEventListener("change", onSystemThemeChanged);
   managerEvents = managerEventSource("/api/events");
+  if (!embeddedPlanView.value) {
+    stopUpdateSummary = monitorSummary();
+    managerEvents.addEventListener("update_catalog_changed", () => { void refreshSummary(); });
+  }
   managerEvents.addEventListener(DATA_UPGRADE_STATUS_EVENT, event => {
     try { dataUpgradeController.event(JSON.parse((event as MessageEvent<string>).data) as DataUpgradeStatus); }
     catch { /* Ignore an incomplete event; the next server status remains authoritative. */ }
@@ -562,6 +568,7 @@ watch(drawer, value => {
 });
 
 onBeforeUnmount(() => {
+  stopUpdateSummary?.();
   pageHeaderObserver.disconnect();
   dataUpgradeController.dispose();
   window.removeEventListener("keydown", onWorkspaceKey);
@@ -680,11 +687,12 @@ async function selectGateway(id: string): Promise<void> {
       <nav class="sidebar-scroll" :aria-label="t('导航')">
         <div v-for="group in sidebarGroups" :key="group.key" class="sidebar-group">
           <div class="sidebar-group-label" data-no-i18n>{{ menu.labels[group.key] || t(group.title) }}</div>
-          <router-link v-for="item in group.items" :key="item.routeId" :to="item.to" class="sidebar-link" active-class="is-active"
+          <router-link v-for="item in group.items" :key="item.routeId" :to="item.routeId === 'plugins' && updateSummary.count ? updateLocation : item.to" class="sidebar-link" active-class="is-active"
             :class="{ 'is-active': (item.routeId === 'route.overview' && roleServicesActive)
               || (item.routeId === 'route.runtime' && showDiagnosticsHistoryTabs) }">
             <v-icon :icon="item.icon" />
             <span class="sidebar-link-label">{{ item.title }}</span>
+            <v-chip v-if="item.routeId === 'plugins' && updateSummary.count" color="primary" size="x-small" class="ml-auto" :aria-label="t('待更新') + ' ' + updateSummary.count">{{ updateSummary.count }}</v-chip>
           </router-link>
         </div>
       </nav>

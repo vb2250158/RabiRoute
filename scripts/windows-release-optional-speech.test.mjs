@@ -75,6 +75,10 @@ test("Windows release explicitly includes required discovery and Agent transport
       "packages/rabi-companion/observation.json",
       "scripts/Resolve-RabiRouteManagerUrl.ps1",
       "scripts/resolve-manager.mjs",
+      "scripts/start-rabilink-host-upgrade.ps1",
+      "scripts/rabilink-host-upgrade.mjs",
+      "scripts/rabiroute-update-worker.mjs",
+      "scripts/windows-release-components.json",
       "scripts/upgrade-persona-message-config.mjs",
       "scripts/lib/discover-manager-url.mjs",
       "scripts/lib/windows-host-discovery.mjs",
@@ -237,13 +241,49 @@ test("Windows PowerShell 5.1 copies runtime sources with zero, one and multiple 
     const preserved = ["src/plugins/io.fixture/src/auth/authorize.ts", "src/plugins/io.fixture/catalog.json", "scripts/test-rabispeech-tts-loop.mjs"];
     for (const relative of [...blocked, ...preserved]) write(relative, "public fixture " + relative);
     for (const count of [0, 1, 3]) write("manifest-" + count + ".json", JSON.stringify({ version: 1, files: [...blocked.slice(0, count), ...preserved].map(relative => ({ path: relative, sha256: createHash("sha256").update(fs.readFileSync(path.join(root, relative))).digest("hex") })) }));
-    const program = "param([string]$Release,[string]$Helper,[string]$Fixture,[string]$Result)\n$ErrorActionPreference='Stop'\n. $Helper\n$text=Get-Content -LiteralPath $Release -Raw -Encoding UTF8\n$start=$text.IndexOf('# Runtime selection is owned')\n$end=$text.IndexOf('function Copy-TrackedTree')\nif($start -lt 0 -or $end -le $start){throw 'Actual runtime selection block missing'}\n$selection=$text.Substring($start,$end-$start)\n$tokens=$null;$errors=$null\n$ast=[Management.Automation.Language.Parser]::ParseFile($Release,[ref]$tokens,[ref]$errors)\nif($errors.Count){throw ($errors|Out-String)}\n$copy=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Copy-TrackedTree'},$true)\n$counts=@()\nforeach($count in @(0,1,3)){\n  $repo=$Fixture\n  $TrackedFilesManifest=Join-Path $Fixture ('manifest-'+$count+'.json')\n  $trackedManifestEntries=Read-ReleaseTrackedManifest $TrackedFilesManifest $repo\n  $payload=Join-Path $Fixture ('payload-'+$count)\n  $null=New-Item -ItemType Directory -Path $payload\n  $excludedRuntimeFiles=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)\n  . ([ScriptBlock]::Create($selection))\n  . ([ScriptBlock]::Create($copy.Extent.Text))\n  foreach($tree in @('src/plugins','plugins','scripts')){Copy-TrackedTree $tree}\n  if($runtimeSourceExclusions.Count -ne $count){throw ('Wrong exclusion array count: '+$count)}\n  foreach($entry in $trackedManifestEntries){\n    $destination=Join-Path $payload $entry.path\n    if($entry.path -match '\\.test\\.ts$|builder\\.test\\.mjs$|/tests/'){\n      if(Test-Path -LiteralPath $destination){throw ('Development test entered runtime payload: '+$entry.path)}\n    }else{\n      if(!(Test-Path -LiteralPath $destination -PathType Leaf)){throw ('Public runtime source disappeared: '+$entry.path)}\n      if((Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash -ne $entry.sha256){throw 'Public runtime source bytes changed'}\n    }\n  }\n  $counts+=$runtimeSourceExclusions.Count\n}\n[IO.File]::WriteAllText($Result,(($counts|ConvertTo-Json)+[Environment]::NewLine),[Text.UTF8Encoding]::new($false))\n";
+    // Exercise the production manifest and hash index together with its copier.
+    const program = String.raw`param([string]$Release,[string]$Fixture,[string]$Result)
+$ErrorActionPreference='Stop'
+$scriptDir=Split-Path -Parent $Release
+$text=Get-Content -LiteralPath $Release -Raw -Encoding UTF8
+$start=$text.IndexOf('$trackedManifestEntries = $null')
+$end=$text.IndexOf('function Copy-TrackedTree')
+if($start -lt 0 -or $end -le $start){throw 'Actual runtime selection block missing'}
+$selection=$text.Substring($start,$end-$start)
+$tokens=$null;$errors=$null
+$ast=[Management.Automation.Language.Parser]::ParseFile($Release,[ref]$tokens,[ref]$errors)
+if($errors.Count){throw ($errors|Out-String)}
+$copy=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Copy-TrackedTree'},$true)
+$counts=@()
+foreach($count in @(0,1,3)){
+  $repo=$Fixture
+  $TrackedFilesManifest=Join-Path $Fixture ('manifest-'+$count+'.json')
+  $payload=Join-Path $Fixture ('payload-'+$count)
+  $null=New-Item -ItemType Directory -Path $payload
+  $excludedRuntimeFiles=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+  . ([ScriptBlock]::Create($selection))
+  . ([ScriptBlock]::Create($copy.Extent.Text))
+  foreach($tree in @('src/plugins','plugins','scripts')){Copy-TrackedTree $tree}
+  if($runtimeSourceExclusions.Count -ne $count){throw ('Wrong exclusion array count: '+$count)}
+  foreach($entry in $trackedManifestEntries){
+    $destination=Join-Path $payload $entry.path
+    if($entry.path -match '\.test\.ts$|builder\.test\.mjs$|/tests/'){
+      if(Test-Path -LiteralPath $destination){throw ('Development test entered runtime payload: '+$entry.path)}
+    }else{
+      if(!(Test-Path -LiteralPath $destination -PathType Leaf)){throw ('Public runtime source disappeared: '+$entry.path)}
+      if((Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash -ne $entry.sha256){throw 'Public runtime source bytes changed'}
+    }
+  }
+  $counts+=$runtimeSourceExclusions.Count
+}
+[IO.File]::WriteAllText($Result,(($counts|ConvertTo-Json)+[Environment]::NewLine),[Text.UTF8Encoding]::new($false))
+`;
     const probe = path.join(root, "copy.ps1"), resultFile = path.join(root, "copy-result.json");
     fs.writeFileSync(probe, program, "utf8");
     const shell = path.join(process.env.SystemRoot, "System32/WindowsPowerShell/v1.0/powershell.exe");
     const result = spawnSync(shell, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", probe,
       "-Release", fileURLToPath(new URL("./build-windows-release.ps1", import.meta.url)),
-      "-Helper", fileURLToPath(new URL("./lib/release-tracked-manifest.ps1", import.meta.url)), "-Fixture", root, "-Result", resultFile],
+      "-Fixture", root, "-Result", resultFile],
     { encoding: "utf8", windowsHide: true, env: Object.fromEntries(Object.entries({ ...process.env, PATH: path.dirname(process.execPath) + path.delimiter + process.env.PATH }).filter(([key]) => key.toLowerCase() !== "psmodulepath")) });
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.deepEqual(JSON.parse(fs.readFileSync(resultFile, "utf8")), [0, 1, 3]);

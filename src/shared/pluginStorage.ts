@@ -284,10 +284,13 @@ export async function prepareApplicationPluginStorage(options: Readonly<{
   // selected. The running Manager already omits those unshipped packages; inspect the same omission here so a
   // component that was never installed is not reported as a failed storage-upgrade check.
   const bundledProfile = !options.profilePath && !configuredProfile;
-  const snapshot = await new PluginProfileSettings({ profilePath, settingsRoot: options.settingsRoot ?? path.join(layout.stateRoot, "data", "plugins", "settings"),
+  const settings = new PluginProfileSettings({ profilePath, settingsRoot: options.settingsRoot ?? path.join(layout.stateRoot, "data", "plugins", "settings"),
     migrationsPath: options.migrationsPath ?? path.join(layout.packageRoot, "dist", "plugins", "profiles", "package-migrations.json"),
-    ...(bundledProfile ? { bundledComponentRoot: layout.packageRoot } : {}) }).snapshot();
-  const catalog = new PluginPackageCatalog(options.packageRoots ?? resolvePluginPackageRoots(layout, environment));
+    ...(bundledProfile ? { bundledComponentRoot: layout.packageRoot } : {}) });
+  const snapshot = await settings.snapshot();
+  const catalog = new PluginPackageCatalog(options.packageRoots ?? resolvePluginPackageRoots(layout, environment), {
+    release: await settings.catalogRelease()
+  });
   const results: PluginStorageMigrationResult[] = [], packages = new Map<string, typeof snapshot.profile.instances[number][]>();
   for (const instance of snapshot.profile.instances) packages.set(instance.package, [...(packages.get(instance.package) ?? []), instance]);
   try {

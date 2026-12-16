@@ -488,6 +488,11 @@ export async function executeEndpointAgentDelivery(request: AgentThreadRequest, 
 // Pre-send verification is async; concurrent retries of one prepared delivery must share a single dispatch.
 const inflightDispatches = new WeakMap<object, Map<string, Promise<AgentThreadRequestResult>>>();
 
+/** An unresolved historical receipt does not imply a running transport. */
+export function hasActiveEndpointDelivery(store: AgentRequestStore): boolean {
+  return !!inflightPreparations.get(store)?.size || !!inflightDispatches.get(store)?.size;
+}
+
 function dispatchPreparedDelivery(delivery: PreparedEndpointDelivery, options: EndpointDeliveryOptions): Promise<AgentThreadRequestResult> {
   let byStore = inflightDispatches.get(options.store);
   if (!byStore) inflightDispatches.set(options.store, byStore = new Map());

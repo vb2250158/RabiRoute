@@ -11,6 +11,7 @@ param(
     [Parameter(Mandatory = $true)][string]$AutostartScript,
     [ValidateSet("true", "false")][string]$AutostartEnabled = "false",
     [switch]$PreserveAutostart,
+    [switch]$ReuseVerifiedRelease,
     [switch]$RecoverOnly,
     [ValidateSet("", "after-recovery", "after-stage", "after-legacy-task-remove", "after-legacy-task-remove-before-journal", "after-version-move-before-journal", "before-pointer", "after-bootstrap", "after-pointer", "after-autostart-before-journal", "after-autostart")][string]$FaultPoint = "",
     [string]$TestSelfTestScript,
@@ -182,10 +183,23 @@ function Invoke-Autostart([switch]$Preflight, [switch]$Restore, [string]$Snapsho
     if ($LASTEXITCODE -ne 0) { throw "$label failed with ExitCode=$LASTEXITCODE." }
 }
 function Assert-NoReparse([string]$Root) {
-    $rootItem = Get-Item -LiteralPath $Root -Force
-    $items = @($rootItem) + @(Get-ChildItem -LiteralPath $Root -Recurse -Force)
-    $bad = @($items | Where-Object { ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 })
-    if ($bad.Count) { throw "Candidate contains a reparse point: $($bad[0].FullName)" }
+    # Enumerate one directory at a time. Reject links before descending, even
+    # for hidden entries. Avoid constructing a PowerShell provider object for
+    # every file in every archive already expanded.
+    $pending = [Collections.Generic.Stack[IO.DirectoryInfo]]::new()
+    $pending.Push([IO.DirectoryInfo]::new($Root))
+    while ($pending.Count) {
+        $directory = $pending.Pop()
+        if ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "Candidate contains a reparse point: $($directory.FullName)"
+        }
+        foreach ($entry in $directory.EnumerateFileSystemInfos()) {
+            if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                throw "Candidate contains a reparse point: $($entry.FullName)"
+            }
+            if ($entry -is [IO.DirectoryInfo]) { $pending.Push($entry) }
+        }
+    }
 }
 function Get-Sha256File([string]$Path) {
     $stream = [IO.File]::OpenRead($Path)
@@ -200,7 +214,8 @@ function Expand-ReleaseArchive([string]$LiteralPath, [string]$DestinationPath) {
     Assert-NoReparse $DestinationPath
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     [IO.Compression.ZipFile]::ExtractToDirectory($LiteralPath, $DestinationPath, [Text.Encoding]::UTF8)
-    Assert-NoReparse $DestinationPath
+    # The next archive checks this tree before writing. Read-Candidate checks
+    # it after the last archive, before reading any of its contents.
 }
 function Read-Candidate([string]$Candidate, [string]$Expected) {
     Assert-NoReparse $Candidate
@@ -305,6 +320,23 @@ function Read-Candidate([string]$Candidate, [string]$Expected) {
     $computedRelease = "$([string]$manifest.packageVersion)-$($computedPayload.Substring(0,12))"
     if ($computedPayload -ne ([string]$manifest.payloadSha256).ToLowerInvariant() -or $computedRelease -ne $Expected) { throw "Canonical payload identity does not match manifest/releaseId." }
     return [pscustomobject]@{ pointer = $pointer; version = $version; bootstrap = $bootstrap }
+}
+function Assert-IdenticalRelease([string]$Verified, [string]$Existing) {
+    # The existing directory belongs to the prior installation. Require an
+    # exact match with the already verified, component-specific candidate.
+    Assert-NoReparse $Existing
+    $expected = @(Get-ChildItem -LiteralPath $Verified -Recurse -Force -File)
+    $actual = @(Get-ChildItem -LiteralPath $Existing -Recurse -Force -File)
+    if ($actual.Count -ne $expected.Count) { throw "Existing release has a different file set." }
+    foreach ($file in $expected) {
+        $relative = $file.FullName.Substring($Verified.Length + 1)
+        $target = Join-Path $Existing $relative
+        if (-not (Test-Path -LiteralPath $target -PathType Leaf) -or
+            (Get-Item -LiteralPath $target).Length -ne $file.Length -or
+            (Get-Sha256File $target) -ne (Get-Sha256File $file.FullName)) {
+            throw "Existing release differs from the verified candidate: $relative"
+        }
+    }
 }
 function Assert-RecoveryPointer([string]$Path, [string]$ExpectedReleaseId = "") {
     $pointer = Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -654,6 +686,7 @@ if ($hadPointer) { Write-Durable $pointerBackup ([IO.File]::ReadAllBytes($pointe
 if ($hadBootstrap) { Write-Durable $bootstrapBackup ([IO.File]::ReadAllBytes($bootstrapPath)) }
 $switched = $false
 $versionCommitted = $false
+$reuseExisting = $false
 $quarantineMoves = @()
 $legacyTaskMigrationState = "not-started"
 $legacyTaskBackupRoot = Join-Path $backup "legacy-wearable-task"
@@ -661,6 +694,8 @@ $autostartState = "not-started"
 $autostartSnapshotRoot = Join-Path $backup "autostart"
 $destinationVersion = Join-Path (Join-Path $install "versions") $ExpectedReleaseId
 function Save-Journal([string]$State, [string]$VersionMoveState, [bool]$VersionIsCommitted, [string]$ErrorMessage = "") {
+    # Crash recovery may remove only a directory moved by this transaction.
+    if ($reuseExisting) { $VersionMoveState = "not-started"; $VersionIsCommitted = $false }
     $entry = [ordered]@{
         schemaVersion=1; appId=$AppId; state=$State; releaseId=$ExpectedReleaseId
         transactionRoot=$transactionRoot; destinationVersion=$destinationVersion
@@ -681,6 +716,10 @@ try {
         Expand-ReleaseArchive -LiteralPath $archive -DestinationPath $candidate
     }
     $release = Read-Candidate $candidate $ExpectedReleaseId
+    if ($ReuseVerifiedRelease -and (Test-Path -LiteralPath $destinationVersion)) {
+        Assert-IdenticalRelease $release.version $destinationVersion
+        $reuseExisting = $true
+    }
     if ($ComponentsInstalled) {
         $release.pointer | Add-Member -NotePropertyName componentsInstalled -NotePropertyValue $ComponentsInstalled -Force
         Write-JsonDurable (Join-Path $candidate "current.json") $release.pointer
@@ -713,12 +752,16 @@ try {
         }
     }
     $versionsRoot = Join-Path $install "versions"; [IO.Directory]::CreateDirectory($versionsRoot) | Out-Null
-    if (Test-Path -LiteralPath $destinationVersion) { throw "Immutable release already exists; refusing to overwrite: $ExpectedReleaseId" }
-    Save-Journal "version-move-planned" "planned" $false
-    Move-DirectoryWithRetry $release.version $destinationVersion "Version directory commit"
-    if ($FaultPoint -eq "after-version-move-before-journal") { exit 97 }
-    $versionCommitted = $true
-    Save-Journal "version-committed" "committed" $true
+    if ($reuseExisting) {
+        Assert-IdenticalRelease $release.version $destinationVersion
+    } else {
+        if (Test-Path -LiteralPath $destinationVersion) { throw "Immutable release already exists; refusing to overwrite: $ExpectedReleaseId" }
+        Save-Journal "version-move-planned" "planned" $false
+        Move-DirectoryWithRetry $release.version $destinationVersion "Version directory commit"
+        if ($FaultPoint -eq "after-version-move-before-journal") { exit 97 }
+        $versionCommitted = $true
+        Save-Journal "version-committed" "committed" $true
+    }
     if ($FaultPoint -eq "before-pointer") { throw "Injected fault before-pointer" }
     Save-Journal "switching" "committed" $true
     Write-Durable "$bootstrapPath.new" ([IO.File]::ReadAllBytes($release.bootstrap))

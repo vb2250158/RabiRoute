@@ -18,6 +18,8 @@ flowchart TB
 
 ## Plugin collaboration
 
+The runtime manifest declares required and optional capabilities. [Update Center](update-center_en.md) uses `update.json` for Host, component, plugin and provider version ranges. Only required relationships determine installation and recovery groups. Missing optional integrations do not block an update.
+
 The owner publishes events for business changes. Subscribers handle stable event names and payload contracts and release subscriptions with their lifecycle. Events carry business identifiers and relevant revisions. Recover missed notifications by reading the owner's API, and reconcile side effects using the original request ID and receipt.
 
 For a command, stream, or immediate result, dispatch through the Host registry to the active operation. Preserve the original caller identity, validation, and request lease. In-process dispatch can carry parsed arguments and streams directly. Cross-process callers and Agents retain the normal API transport. Use events and public operation contracts to keep plugin lifecycles independent.

@@ -409,6 +409,8 @@ begin
     ' -LegacyTaskMigrationScript ' + PsQuote(ExpandConstant('{tmp}\Migrate-LegacyWearableHealthTask.ps1')) +
     ' -AutostartScript ' + PsQuote(ExpandConstant('{tmp}\Configure-WindowsAutostart.ps1')) +
     AutostartArguments;
+  if WizardSilent and (ExpandConstant('{param:RABIUPDATE|}') = '1') then
+    Arguments := Arguments + ' -ReuseVerifiedRelease';
   Result := RunPowerShell('Install-RabiRouteReleaseTransaction.ps1', Arguments, ResultCode);
 end;
 

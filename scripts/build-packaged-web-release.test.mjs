@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { createHash } from 'node:crypto';
-import { buildPackagedWebRelease } from './build-packaged-web-release.mjs';
+import { buildPackagedWebRelease, verifyPackagedWebRelease } from './build-packaged-web-release.mjs';
 import { verifyWebPatch, webPatchBackend } from '../dist/manager/webPatchCatalog.js';
 
 test('the shipped Web manifest binds the final runtime and remains stable outside the source cache', async t => {
@@ -24,8 +24,18 @@ test('the shipped Web manifest binds the final runtime and remains stable outsid
   assert.ok(manifest.files.some(item => item.path === 'web/assets/app.js'));
   assert.ok(manifest.files.some(item => item.path === 'docs/README.md'));
   assert.equal((await buildPackagedWebRelease(root)).revision, first.revision);
+  const info = path.join(root, 'ribiwebgui/web-release-info.json');
+  await fs.writeFile(info, JSON.stringify({ backend: first.backend, revision: first.revision }));
+  assert.equal((await verifyPackagedWebRelease(root)).revision, first.revision);
+  await fs.writeFile(path.join(root, 'dist/plugins/update-runtime.json'), '{"capabilities":[]}');
+  await assert.rejects(verifyPackagedWebRelease(root), /backend changed/);
+  const rebound = await buildPackagedWebRelease(root);
+  await fs.writeFile(info, JSON.stringify({ backend: rebound.backend, revision: rebound.revision }));
+  assert.equal((await verifyPackagedWebRelease(root)).backend, rebound.backend);
+  await fs.appendFile(path.join(root, 'ribiwebgui/web-release.json'), ' ');
+  await assert.rejects(verifyPackagedWebRelease(root), /manifest or backend changed/);
   await fs.writeFile(path.join(root, 'dist/runtime.js'), 'export const version = 2;\n');
   const next = await buildPackagedWebRelease(root);
-  assert.notEqual(next.backend, first.backend);
-  assert.notEqual(next.revision, first.revision);
+  assert.notEqual(next.backend, rebound.backend);
+  assert.notEqual(next.revision, rebound.revision);
 });

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useI18n } from "../i18n/index";
 import { userFacingError } from "../userFacingError";
@@ -12,8 +12,11 @@ import { previewAccessDenied, readPersistentPreview, writePersistentPreview } fr
 import RrAnimatedNumber from "../components/ui/RrAnimatedNumber.vue";
 import RrEmptyState from "../components/ui/RrEmptyState.vue";
 import RrStatusBadge from "../components/ui/RrStatusBadge.vue";
+import { summary as updateSummary } from "../updates/client";
 
-const { t } = useI18n();
+const UpdateCenter = defineAsyncComponent(() => import("../updates/UpdateCenter.vue"));
+
+const { t, locale } = useI18n();
 const route = useRoute();
 const router = useRouter();
 const pluginPreviewKey = ["installed-plugins"];
@@ -24,7 +27,13 @@ const removedInstances = ref<readonly RemovedPluginInstance[]>([]);
 const versionChoice = ref("");
 const packageError = ref("");
 const packageNotice = ref("");
-const tab = ref("installed");
+const tab = computed({
+  get: () => ["updates", "market"].includes(String(route.query.tab)) && !route.query.instance ? String(route.query.tab) : "installed",
+  set: value => { void router.replace({ path: "/plugins", query: value === "installed" ? {} : { tab: value } }); }
+});
+function showUpdates(instance: string) {
+  void router.push({ path: "/plugins", query: { tab: "updates", plugin: instance } });
+}
 const marketQuery = ref("");
 const onlinePackages = ref<MarketPackage[]>([]);
 const marketLoading = ref(false);
@@ -44,7 +53,10 @@ async function loadMarket() {
   catch (cause) { marketError.value = userFacingError(cause); }
   finally { marketLoading.value = false; }
 }
-watch(tab, value => { if (value === "market") void loadMarket(); });
+watch(tab, (value, previous) => {
+  if (value === "market") void loadMarket();
+  if (previous === "updates") void refresh();
+});
 const installing = ref(new Set<string>());
 const query = ref("");
 const status = ref("all");
@@ -182,6 +194,8 @@ async function refreshResources(): Promise<void> {
 }
 async function applyMarketPackage(pack: MarketPackage): Promise<void> {
   if (marketBusy.value.has(pack.pluginId)) return;
+  const installed = plugins.value.find(item => item.installed && item.pluginId === pack.pluginId);
+  if (installed && pack.release) return showUpdates(installed.instanceId);
   marketBusy.value = new Set([...marketBusy.value, pack.pluginId]);
   packageError.value = ""; packageNotice.value = "";
   try {
@@ -257,9 +271,12 @@ async function uninstallPlugin(plugin: ManagedPlugin): Promise<void> {
   await saveQueue;
 }
 // Reuse the shell's existing plugin catalog event refresh, without another timer or EventSource.
-watch(() => pluginCatalogStore.contributions.value, () => { if (live) void refresh(); });
+watch(() => pluginCatalogStore.contributions.value, () => { if (live && tab.value !== "updates") void refresh(); });
 watch(() => selected.value?.instanceId, () => { versionChoice.value = ""; });
-onMounted(refresh);
+onMounted(() => {
+  if (tab.value !== "updates") void refresh();
+  if (tab.value === "market") void loadMarket();
+});
 onBeforeUnmount(() => { live = false; controller?.abort(); });
 </script>
 
@@ -268,10 +285,11 @@ onBeforeUnmount(() => { live = false; controller?.abort(); });
     <header class="plugins-toolbar">
       <v-btn v-if="selected" variant="text" size="small" prepend-icon="mdi-chevron-left" @click="selectPlugin()">{{ t("返回插件") }}</v-btn>
       <v-tabs v-else v-model="tab" class="plugin-tabs" height="38" hide-slider>
-        <v-tab value="installed" prepend-icon="mdi-puzzle-outline">{{ t("已安装") }}</v-tab>
-        <v-tab value="market" prepend-icon="mdi-storefront-outline">{{ t("插件市场") }}</v-tab>
+        <v-tab value="installed" prepend-icon="mdi-puzzle-outline">{{ locale === "ja" ? "導入済み" : t("已安装") }}</v-tab>
+        <v-tab value="updates" prepend-icon="mdi-cloud-download-outline">{{ t("更新") }}<span v-if="updateSummary.count" class="update-count">{{ updateSummary.count }}</span></v-tab>
+        <v-tab value="market" prepend-icon="mdi-storefront-outline">{{ locale === "ja" ? "ストア" : locale === "en" ? "Market" : t("插件市场") }}</v-tab>
       </v-tabs>
-      <div class="plugin-filters">
+      <div v-if="tab !== 'updates'" class="plugin-filters">
         <template v-if="!selected">
           <v-text-field v-if="tab === 'installed'" v-model="query" :label="t('搜索插件')" prepend-inner-icon="mdi-magnify" variant="outlined" density="compact" hide-details clearable />
           <v-text-field v-else v-model="marketQuery" :label="t('搜索插件')" prepend-inner-icon="mdi-magnify" variant="outlined" density="compact" hide-details clearable />
@@ -279,10 +297,12 @@ onBeforeUnmount(() => { live = false; controller?.abort(); });
         </template>
         <v-btn variant="text" icon="mdi-refresh" density="comfortable" :aria-label="t('刷新')" :title="t('刷新')" @click="refresh(); if (tab === 'market') loadMarket()" />
       </div>
+      <div v-else id="update-tools" />
     </header>
 
-    <v-alert v-if="error" type="error" variant="tonal" class="mb-5" role="alert">{{ error }}</v-alert>
-    <v-progress-linear v-if="loading && !hasPluginList" indeterminate color="primary" :aria-label="t('正在读取插件')" />
+    <UpdateCenter v-if="tab === 'updates'" />
+    <v-alert v-if="tab !== 'updates' && error" type="error" variant="tonal" class="mb-5" role="alert">{{ error }}</v-alert>
+    <v-progress-linear v-if="tab !== 'updates' && loading && !hasPluginList" indeterminate color="primary" :aria-label="t('正在读取插件')" />
 
     <template v-if="selected">
       <section class="plugin-detail-header">
@@ -300,6 +320,7 @@ onBeforeUnmount(() => { live = false; controller?.abort(); });
         {{ t("缺少依赖") }}: {{ selected.missingCapabilities.join(", ") }}
       </v-alert>
       <section v-if="loaded" class="plugin-detail-section">
+        <v-btn v-if="selected.installed" prepend-icon="mdi-cloud-download-outline" class="me-3" variant="tonal" color="primary" @click="showUpdates(selected.instanceId)">{{ t("版本与依赖") }}</v-btn>
         <form v-if="selected.installed && otherVersions.length" class="plugin-import" @submit.prevent="selectVersion(selected)">
           <v-autocomplete v-model="versionChoice" :items="otherVersions" :label="t('已导入版本')" variant="outlined" density="compact" hide-details />
           <v-btn type="submit" variant="tonal" :loading="saving.has(selected.instanceId)" :disabled="!versionChoice || saving.has(selected.instanceId)">{{ t("切换版本") }}</v-btn>
@@ -377,12 +398,18 @@ onBeforeUnmount(() => { live = false; controller?.abort(); });
 
 <style scoped>
 .plugin-import { display:flex; align-items:center; gap:12px; margin-block:16px; }
-.plugins-page { max-width: 1480px; margin-inline: auto; container-type: inline-size; gap: 0; }
+.plugins-page { width: 100%; min-width: 0; max-width: 1480px; margin-inline: auto; container-type: inline-size; gap: 0; }
 .plugins-toolbar, .plugin-filters, .card-heading, .market-heading, .card-footer, .market-footer, .plugin-open, .plugin-list-heading, .plugin-name-line, .plugin-row-state { display: flex; align-items: center; }
 .plugins-toolbar { justify-content: space-between; flex-wrap: wrap; gap: 12px 24px; padding-block: 4px 16px; border-bottom: 1px solid var(--rr-border-soft); }
 .plugin-tabs { flex: none; padding: 3px; height: auto; background: var(--rr-subtle); border-radius: 10px; }
 .plugin-tabs :deep(.v-tab) { border-radius: 7px; font-weight: 600; }
 .plugin-tabs :deep(.v-tab--selected) { color: var(--rr-accent-text); background: var(--rr-accent-surface); }
+.update-count { margin-inline-start: 6px; padding-inline: 6px; border-radius: 10px; background: var(--rr-accent-surface); color: var(--rr-accent-text); font-size: .75rem; }
+@container (max-width: 490px) {
+  .plugin-tabs { width: 100%; min-width: 0; }
+  .plugin-tabs :deep(.v-tab) { flex: 1; min-width: 0; padding-inline: 6px; }
+  .plugin-tabs :deep(.v-btn__prepend) { display: none; }
+}
 .plugin-filters { flex: 1 1 330px; max-width: 520px; min-width: 0; gap: 10px; }
 .plugin-filters > :last-child { margin-left: auto; }
 .plugin-status-filter { flex: 0 1 150px; }

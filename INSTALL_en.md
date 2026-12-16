@@ -2,7 +2,9 @@ English | [简体中文](INSTALL.md)
 
 # Install or update RabiRoute
 
-Open your usual Agent on the target computer and send the line for your situation.
+On a Windows x64 release with Update Center, open **Plugins → Update → Update all**. You can also update compatible plugins only, upgrade the Host only or enable automatic updates. The local program handles routine updates. See [Update Center](docs/update-center_en.md).
+
+For a first installation, an older release or troubleshooting assistance, open your usual Agent on the target computer and send the line for your situation.
 
 - **First use.** Read https://github.com/vb2250158/RabiRoute/blob/main/docs/agent-install-prompt_en.md in full, check this computer's prerequisites and ask what connection I'd like to set up.
 - **Update an existing installation.** Follow https://github.com/vb2250158/RabiRoute/blob/main/INSTALL_en.md to check for and apply an update on this computer.

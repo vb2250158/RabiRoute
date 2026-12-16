@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { messageEndpointCommandEnabled } from "./messageEndpointCommandSettings.js";
+import { PluginProfileSettings } from "./profileSettings.js";
 import { GenerationRuntime } from "../plugin-kernel/generationRuntime.js";
 import { parsePluginManifest } from "../plugin-kernel/manifest.js";
 import type { PluginCandidate } from "../plugin-kernel/types.js";
@@ -36,6 +37,28 @@ test("manual CLI checks the native dependency graph and exact package identity w
     await fs.writeFile(path.join(root, "packages", manifests[0]!.id, "1.0.0/rabi.plugin.json"), JSON.stringify({ ...manifests[0], version: "2.0.0" }));
     assert.equal(await messageEndpointCommandEnabled("speech", options), false);
   } finally { await fs.rm(root, { recursive: true, force: true }); }
+});
+
+test("offline CLI uses the release-selected build even when the managed copy has the same version", async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "endpoint-release-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const plugins = path.join(root, "release", "dist/plugins");
+  const options = { profilePath: path.join(plugins, "profiles/desktop.json"), settingsRoot: path.join(root, "settings"),
+    packageRoots: [path.join(root, "managed"), path.join(plugins, "packages")] };
+  const id = "io.test.speech", version = "1.0.0";
+  await fs.mkdir(path.dirname(options.profilePath), { recursive: true });
+  await fs.writeFile(options.profilePath, JSON.stringify({ schemaVersion: 2, readyRequires: [],
+    instances: [{ id: "speech", package: id, version, enabled: true, grants: [], config: {} }] }));
+  for (const [index, base] of options.packageRoots.entries()) {
+    const directory = path.join(base, id, version);
+    await fs.mkdir(directory, { recursive: true });
+    await fs.writeFile(path.join(directory, "rabi.plugin.json"), JSON.stringify(manifest(id, [index ? "endpoint.speech@1" : "endpoint.example@1"])));
+    await fs.writeFile(path.join(directory, "manager.mjs"), "");
+  }
+  assert.equal(await messageEndpointCommandEnabled("speech", options), false);
+  const settings = new PluginProfileSettings(options);
+  await settings.selectVersions({ ...await settings.selections(), bundled: [id + "@" + version] }, (await settings.snapshot()).revision, () => {});
+  assert.equal(await messageEndpointCommandEnabled("speech", options), true);
 });
 
 test("Manager CLI uses actual native publication, current identity and exact endpoint instance", async () => {

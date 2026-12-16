@@ -35,7 +35,7 @@ export async function mountAgentPluginRuntime(options: AgentPluginRuntimeOptions
 }> {
     const settings = new PluginProfileSettings({ profilePath: options.profilePath, settingsRoot: options.settingsRoot, migrationsPath: options.migrationsPath });
     const stateRoot = options.stateRoot ?? options.hostPorts.environment?.RABIROUTE_STATE_ROOT ?? applicationRuntimeLayout().stateRoot;
-    const catalog = new PluginPackageCatalog(options.packageRoots);
+    const catalog = new PluginPackageCatalog(options.packageRoots, { release: await settings.catalogRelease() });
     const kernel = new GenerationRuntime({ host: options.host, hostServices: [{ capability: "host.agent-adapters@1", value: options.hostPorts }] });
     const publication = new PluginProfilePublication();
     let declaredManifests: AgentAdapterManifest[] = [];
@@ -182,7 +182,9 @@ export async function mountAgentPluginRuntime(options: AgentPluginRuntimeOptions
             watchers.push(watch(path.dirname(options.profilePath), (_event, name) => { if (name === null || name.toString() === path.basename(options.profilePath))
                 changed(); }));
             await fs.mkdir(options.settingsRoot, { recursive: true });
-            watchers.push(watch(options.settingsRoot, changed));
+            watchers.push(watch(options.settingsRoot, { recursive: true }, (_event, name) => {
+                if (settings.affectsProfile(name)) changed();
+            }));
         }
         await reconcile();
         return { current: () => kernel.current(), reconcile: () => reconcile(), ensureProvider, diagnostics: () => diagnostics, dispose };

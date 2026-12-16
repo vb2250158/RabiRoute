@@ -75,6 +75,8 @@ Manifest mode rejects duplicates, path escapes, private data/environment paths, 
 
 ## Installation, upgrades, and recovery
 
+For routine upgrades, use [Update Center](update-center_en.md). The public channel selects a release and recovery assets from signed history. A separate worker verifies the live generation, idle state, plugin settings and local digests before handing the selected components to the installer transaction. It checks the new Manager generation and running plugin versions and attempts recovery on failure. Both Host releases must appear in the signed catalog.
+
 ### Release and acceptance criteria for installation and updates
 
 The Windows Setup base installation includes Host, Manager, the Web UI, the tray, and their shared runtime. Custom installation offers individual Agents, message endpoints, and the Remote Controller. Select Remote Controller to let this PC receive remote desktop control, capture screenshots, record, and display annotations. The base Web UI can still control connected computers with a desktop worker. The Roles module lets you select Memory, Plans, and Desktop Pet independently. Setup includes the dependencies of each selection and verifies every component archive against SHA-256. Place the component ZIPs next to Setup for an offline installation. The full portable ZIP includes all modules.

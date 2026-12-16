@@ -417,6 +417,18 @@ export class ManagerPluginRouteRegistry {
     return [...this.streamRetirements].map(owner => owner.snapshot());
   }
 
+  /** Use the same lease as request retirement. Closing a browser tab alone
+   * does not imply that its native operation has settled. */
+  pendingUpdateWork(instances?: readonly string[]): string | undefined {
+    for (const [key, slot] of this.operationAdmissions) {
+      const [id, operation] = JSON.parse(key) as [string, string];
+      if (!slot.active || operation.startsWith("manager.updates.") || (instances && !instances.includes(id))) continue;
+      if (/^manager\.(?:events|webgui\.events|plugins\.instances\.read|plugins\.modules\.list)(?:\.|$)/.test(operation)) continue;
+      return operation;
+    }
+    return undefined;
+  }
+
   private admitOperation(instanceId: string, operationId: string): (() => void) | undefined {
     // A retired activation may still own an unknown operation. Keep its quota
     // on the stable endpoint identity, so a new activation cannot erase it.

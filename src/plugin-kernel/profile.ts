@@ -257,12 +257,15 @@ export async function migratePluginProfile(profile: PluginProfile, migrationsPat
 
 export class PluginPackageCatalog {
   readonly #roots: readonly Readonly<{ path: string; inProcessTrusted: boolean }>[];
+  readonly #bundled: ReadonlySet<string>;
+  readonly #bundledRoots: readonly Readonly<{ path: string; inProcessTrusted: boolean }>[];
   readonly #restrictInProcess: boolean;
   readonly #loader: PluginPackageLoader;
   readonly #configurationDiagnostics: readonly PluginExecutionConfigurationDiagnostic[];
   constructor(
     roots: readonly string[],
-    options: Readonly<{ trustedInProcessRoots?: readonly string[]; configurationDiagnostics?: readonly PluginExecutionConfigurationDiagnostic[]; loading?: PluginPackageLoadingOptions }> = {}
+    options: Readonly<{ trustedInProcessRoots?: readonly string[]; configurationDiagnostics?: readonly PluginExecutionConfigurationDiagnostic[]; loading?: PluginPackageLoadingOptions;
+      release?: { root: string; bundled?: readonly string[] } }> = {}
   ) {
     if (!roots.length) throw new Error("At least one plugin package root is required.");
     const trustedRoots = new Set((options.trustedInProcessRoots ?? roots).map(packageRootKey));
@@ -279,15 +282,25 @@ export class PluginPackageCatalog {
       path: root,
       inProcessTrusted: !this.#restrictInProcess || trustedRoots.has(packageRootKey(root))
     })));
+    // An approved host transition may select the bundled build for a specific
+    // identity. Never overwrite a same-version package in the user's store.
+    this.#bundled = new Set(options.release?.bundled);
+    this.#bundledRoots = this.#roots.filter(root => options.release && packageRootKey(root.path) === packageRootKey(options.release.root));
     this.#loader = new PluginPackageLoader(options.loading);
   }
+  #rootsFor(id: string, version: string) {
+    return this.#bundled.has(id + "@" + version) ? this.#bundledRoots : this.#roots;
+  }
   loadPackage(packageId: string, packageVersion: string, runtimeRoot: string, host: PluginHost, options: Readonly<{ layout?: "revision" }> = {}): Promise<LoadedPluginPackage> {
-    return this.#loader.load({ kind: "package", packageId, version: packageVersion, runtimeRoot: path.resolve(runtimeRoot), host, roots: this.#roots, ...(options.layout ? { layout: options.layout } : {}) }) as Promise<LoadedPluginPackage>;
+    return this.#loader.load({ kind: "package", packageId, version: packageVersion, runtimeRoot: path.resolve(runtimeRoot), host, roots: this.#rootsFor(packageId, packageVersion), ...(options.layout ? { layout: options.layout } : {}) }) as Promise<LoadedPluginPackage>;
   }
   loadProfile(profilePath: string): Promise<PluginProfile> {
     return this.#loader.load({ kind: "profile", profilePath: path.resolve(profilePath) }) as Promise<PluginProfile>;
   }
   snapshot() { return Object.freeze({ ...this.#loader.snapshot(), configurationDiagnostics: this.#configurationDiagnostics }); }
+  trustsInProcessRoot(root: string): boolean {
+    return this.#roots.some(entry => entry.inProcessTrusted && packageRootKey(entry.path) === packageRootKey(root));
+  }
   dispose(): Promise<void> { return this.#loader.dispose(); }
   async assertPackageExecutionAllowed(plugin: Pick<LoadedPluginPackage, "sourceRoot" | "execution">): Promise<void> {
     if (plugin.execution !== "in_process" || !this.#restrictInProcess) return;
@@ -306,7 +319,7 @@ export class PluginPackageCatalog {
     throw new Error(`Plugin in_process execution is disabled by the configured trustedInProcessRoots: ${JSON.stringify(this.#roots.filter(root => root.inProcessTrusted).map(root => root.path))}; sourceRoot=${plugin.sourceRoot}. Change or clear RABIROUTE_PLUGIN_IN_PROCESS_ROOTS in the Manager startup environment (or trustedInProcessRoots in an embedded catalog).`);
   }
   async resolve(packageId: string, packageVersion: string): Promise<Readonly<{ sourceRoot: string; inProcessTrusted: boolean }>> {
-    for (const root of this.#roots) {
+    for (const root of this.#rootsFor(packageId, packageVersion)) {
       const candidate = path.join(root.path, encodeURIComponent(packageId), packageVersion);
       try {
         if ((await fs.stat(candidate)).isDirectory()) {

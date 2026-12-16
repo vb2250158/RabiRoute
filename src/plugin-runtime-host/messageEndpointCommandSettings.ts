@@ -39,8 +39,9 @@ export async function messageEndpointCommandEnabled(type: string, options: {
 }): Promise<boolean> {
   // A Manager-launched command must use its actual publication, including dependency failures.
   if (options.manager) return managerEndpointActive(type, options.instanceId, options.manager);
-  const snapshot = await new PluginProfileSettings(options).snapshot();
-  const catalog = new PluginPackageCatalog(options.packageRoots);
+  const settings = new PluginProfileSettings(options);
+  const snapshot = await settings.snapshot();
+  const catalog = new PluginPackageCatalog(options.packageRoots, { release: await settings.catalogRelease() });
   const candidates: PluginCandidate[] = [];
   const hostCapabilities = new Set<string>();
   const invalidSettings = new Set(snapshot.diagnostics.map(row => row.instanceId));

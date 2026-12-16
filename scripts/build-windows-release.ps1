@@ -102,6 +102,10 @@ $requiredPortableRuntimeFiles = @(
     "packages/rabi-companion/observation.json",
     "scripts/Resolve-RabiRouteManagerUrl.ps1",
     "scripts/resolve-manager.mjs",
+    "scripts/start-rabilink-host-upgrade.ps1",
+    "scripts/rabilink-host-upgrade.mjs",
+    "scripts/rabiroute-update-worker.mjs",
+    "scripts/windows-release-components.json",
     "scripts/upgrade-persona-message-config.mjs",
     "scripts/lib/discover-manager-url.mjs",
     "scripts/lib/windows-host-discovery.mjs",
@@ -164,6 +168,8 @@ $trackedManifestEntries = $null
 . (Join-Path $scriptDir 'lib/release-tracked-manifest.ps1')
 if ($TrackedFilesManifest) {
     $trackedManifestEntries = Read-ReleaseTrackedManifest $TrackedFilesManifest $repo
+    $trackedHashes = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($entry in $trackedManifestEntries) { $trackedHashes.Add($entry.path, $entry.sha256) }
 }
 
 # Runtime selection is owned by the same plugin copier as native/standalone packages.
@@ -187,7 +193,7 @@ function Copy-TrackedTree([string]$RelativeRoot) {
         if ($excludedRuntimeFiles.Contains($relative) -or $runtimeSourceExclusions.Contains($relative)) { continue }
         $source = Resolve-ReleaseTrackedSourcePath $relative $repo
         if ($null -ne $trackedManifestEntries) {
-            $expectedHash = ($trackedManifestEntries | Where-Object path -EQ $relative).sha256
+            $expectedHash = $trackedHashes[$relative]
             if ((Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash -ne $expectedHash) { throw "Tracked hash changed before copy: $relative" }
         }
         $destination = Join-Path $payload ($relative -replace "/", "\")
@@ -598,6 +604,10 @@ if ($rg) {
     }
 }
 
+# The update catalog metadata under dist/plugins is part of the Web backend fingerprint.
+& node.exe (Join-Path $scriptDir "build-update-runtime.mjs") $payload $NodeVersion
+if ($LASTEXITCODE -ne 0) { throw "Update compatibility metadata creation failed." }
+
 Write-Step "Archiving the standard Web snapshot against the final packaged backend"
 $webSnapshotJson = & node.exe (Join-Path $repo "scripts/build-packaged-web-release.mjs") --package-root $payload
 if ($LASTEXITCODE -ne 0) { throw "Packaged Web snapshot construction failed." }
@@ -699,6 +709,10 @@ if (-not $SkipSmokeTest) {
     $smokeProcess = Start-Process -FilePath (Join-Path $distribution "RabiRouteHost.exe") -ArgumentList "--self-test" -WorkingDirectory $distribution -WindowStyle Hidden -Wait -PassThru
     if ($smokeProcess.ExitCode -ne 0) { throw "Versioned distribution self-test failed with exit code $($smokeProcess.ExitCode)." }
 }
+
+Write-Step "Verifying Web compatibility with the delivered runtime"
+& (Join-Path $distributionVersion "node.exe") (Join-Path $scriptDir "build-packaged-web-release.mjs") --package-root $distributionVersion --verify
+if ($LASTEXITCODE -ne 0) { throw "The Web snapshot does not match the final distribution." }
 
 $portableName = "RabiRoute-$Version-windows-x64-portable.zip"
 $portablePath = Join-Path $OutputRoot $portableName

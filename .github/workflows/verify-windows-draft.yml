@@ -1,0 +1,146 @@
+name: Verify Windows release draft
+
+# Test an already built candidate. The privileged downloader never executes
+# the payload. Both disposable test runners use read-only credentials.
+on:
+  workflow_dispatch:
+    inputs:
+      draft_id:
+        description: Numeric GitHub release ID of the unpublished draft
+        type: string
+        required: true
+      sums_sha256:
+        description: Local SHA-256 of the verified SHA256SUMS.txt
+        type: string
+        required: true
+      release_id:
+        description: Expected installed releaseId from the candidate current.json
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  candidate:
+    if: github.repository == 'vb2250158/RabiRoute' && github.ref == 'refs/heads/main'
+    runs-on: windows-2022
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.fetch.outputs.version }}
+      source: ${{ steps.fetch.outputs.source }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify source, checksums and draft assets
+        id: fetch
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRAFT_ID: ${{ inputs.draft_id }}
+          EXPECTED: ${{ inputs.sums_sha256 }}
+          RELEASE_ID: ${{ inputs.release_id }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:DRAFT_ID -notmatch '^\d+$' -or $env:EXPECTED -notmatch '^[a-f0-9]{64}$' -or
+              $env:RELEASE_ID -cnotmatch '^(\d+\.\d+\.\d+)-[a-f0-9]{12}$') { throw 'Invalid draft inputs.' }
+          $version = $Matches[1]
+          $api = "repos/$env:GITHUB_REPOSITORY/releases"
+          $draft = gh api "$api/$env:DRAFT_ID" | ConvertFrom-Json
+          if ($LASTEXITCODE -or !$draft.draft -or $draft.prerelease -or $draft.tag_name -cne "v$version" -or
+              $draft.target_commitish -cnotmatch '^[a-f0-9]{40}$') { throw 'Expected a versioned draft targeting a specific commit.' }
+          $source = $draft.target_commitish
+          git merge-base --is-ancestor $source $env:GITHUB_SHA
+          if ($LASTEXITCODE) { throw 'Draft source must be on main.' }
+          $package = git show "$($source):package.json" | ConvertFrom-Json
+          if ($LASTEXITCODE -or $package.version -cne $version) { throw 'Source version mismatch.' }
+          $dir = Join-Path $env:RUNNER_TEMP 'candidate'
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          function Receive-CheckedAsset([string]$Name, [string]$Digest) {
+            $rows = @($draft.assets | Where-Object { $_.name -ceq $Name })
+            if ($rows.Count -ne 1 -or $rows[0].state -ne 'uploaded' -or $rows[0].digest -ne "sha256:$Digest") {
+              throw "Unexpected digest or incomplete upload for $Name."
+            }
+            $assetId = [long]$rows[0].id
+            $file = Join-Path $dir $Name
+            $headers = @{ Accept='application/octet-stream'; Authorization="Bearer $env:GH_TOKEN" }
+            Invoke-WebRequest "$env:GITHUB_API_URL/$api/assets/$assetId" -Headers $headers -OutFile $file -MaximumRetryCount 2
+            if ((Get-FileHash -LiteralPath $file).Hash -ne $Digest) { throw "Checksum mismatch for $Name." }
+          }
+          Receive-CheckedAsset 'SHA256SUMS.txt' $env:EXPECTED
+          $definition = git show "$($source):scripts/windows-release-components.json" | ConvertFrom-Json
+          if ($LASTEXITCODE -or !$definition.components) { throw 'Missing component list.' }
+          $files = @("RabiRoute-$version-windows-x64-setup.exe", "RabiRoute-$version-windows-x64-portable.zip")
+          foreach ($component in $definition.components) {
+            if ($component.id -cnotmatch '^[a-z][a-z0-9-]*$') { throw 'Invalid component ID.' }
+            $files += "component-$($component.id).zip"
+          }
+          $digests = @{}
+          foreach ($line in Get-Content -LiteralPath (Join-Path $dir 'SHA256SUMS.txt')) {
+            if ($line -cnotmatch '^([a-f0-9]{64})  ([A-Za-z0-9._-]+)$' -or
+                $Matches[2] -cnotin $files -or $digests.ContainsKey($Matches[2])) { throw 'Unexpected checksum entry.' }
+            $digests.Add($Matches[2], $Matches[1])
+          }
+          if ($draft.assets.Count -ne $files.Count + 1 -or $digests.Count -ne $files.Count) { throw 'Incomplete asset list.' }
+          foreach ($file in $files) { Receive-CheckedAsset $file $digests[$file] }
+          "source=$source" >> $env:GITHUB_OUTPUT
+          "version=$version" >> $env:GITHUB_OUTPUT
+          Write-Host "Verified $($draft.assets.Count) release files at $source."
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: verified-setup
+          path: |
+            ${{ runner.temp }}/candidate/*.exe
+            ${{ runner.temp }}/candidate/component-*.zip
+            ${{ runner.temp }}/candidate/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  setup:
+    needs: candidate
+    runs-on: windows-2022
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [clean, upgrade]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.candidate.outputs.source }}
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: verified-setup
+          path: ${{ runner.temp }}/release-assets
+      - name: Exercise Setup, the installed Host and Update Center
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.candidate.outputs.version }}
+          RELEASE_ID: ${{ inputs.release_id }}
+        run: |
+          ./scripts/Test-WindowsSetupOnRunner.ps1 -Assets "$env:RUNNER_TEMP/release-assets" -Version $env:VERSION -Scenario '${{ matrix.scenario }}'
+          $root = Join-Path $env:RUNNER_TEMP 'Rabi Setup QA'
+          $hostExe = Join-Path $root 'RabiRouteHost.exe'
+          $state = (& $hostExe --command status --json | Out-String) | ConvertFrom-Json
+          $base = $state.managerBaseUrl
+          $meta = Invoke-RestMethod "$base/meta" -TimeoutSec 10
+          if (!$meta.health.live -or $meta.applicationGenerationId -ne $state.applicationGenerationId -or
+              $meta.managerInstanceId -ne $state.managerInstanceId) { throw 'Host identity changed.' }
+          $view = (Invoke-RestMethod "$base/api/updates/status" -TimeoutSec 90).data
+          if ($view.host -cne $env:VERSION -or $view.releaseId -cne $env:RELEASE_ID -or !$view.rows.Count -or
+              !$view.plans.all -or !$view.plans.plugins -or !$view.plans.host -or $view.job) { throw 'Installed update plans or release identity mismatch.' }
+          Write-Host "Verified $env:RELEASE_ID, $($view.rows.Count) installed plugins and all three update plans."
+      - name: Preserve Setup diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: setup-diagnostics-${{ matrix.scenario }}
+          path: ${{ runner.temp }}/setup-*.log
+          retention-days: 3

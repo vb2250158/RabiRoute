@@ -733,6 +733,7 @@ internal sealed class HostRuntime
     private readonly RestartFailureWindow _failureWindow = new(RestartBackoff.Length, RestartFailureWindow.DefaultWindow);
     private readonly object _publicationGate = new();
     private readonly ManagerEndpointCache _endpointCache;
+    private bool _endpointPublicationPending;
     private readonly ConditionalWeakTable<HostOperationContext, TerminalAuditMarker> _terminalAuditOperations = new();
     private string _state = "starting";
     private IApplicationGeneration? _generation;
@@ -1448,10 +1449,21 @@ internal sealed class HostRuntime
                 tray?.ManagerInstanceId,
                 active.JobMemberPids.ToArray(),
                 tray);
-        try { _endpointCache.Publish(_publication); }
+        PublishEndpointLocked();
+    }
+
+    private void PublishEndpointLocked()
+    {
+        try
+        {
+            _endpointCache.Publish(_publication);
+            _endpointPublicationPending = false;
+        }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            _log.Write($"Manager endpoint cache publication failed ({error.GetType().Name}); live Host status remains available.");
+            if (!_endpointPublicationPending)
+                _log.Write($"Manager endpoint cache publication failed ({error.GetType().Name}); live Host status remains available.");
+            _endpointPublicationPending = true;
         }
     }
 
@@ -1500,7 +1512,11 @@ internal sealed class HostRuntime
         lock (_publicationGate)
         {
             if (!string.Equals(_publication.ApplicationGenerationId, generationId, StringComparison.Ordinal)) return;
+            // A reader can briefly block the READY rename. Retry only the current
+            // publication on its next good probe, even if health did not change.
+            if (!_endpointPublicationPending && _publication.State == healthState) return;
             _publication = _publication with { State = healthState };
+            PublishEndpointLocked();
         }
     }
 
@@ -1511,6 +1527,7 @@ internal sealed class HostRuntime
             if (!string.Equals(_fenceGenerationId, generationId, StringComparison.Ordinal)) return;
             _state = "stopping";
             _publication = new LifecyclePublication("stopping", _fenceGenerationId);
+            PublishEndpointLocked();
         }
         _log.Write($"generation={generationId} revoked published endpoint before failure completion reason={reason}");
     }

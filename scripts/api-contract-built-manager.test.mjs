@@ -267,6 +267,50 @@ async function startBuiltManager(t, readOnly = true, bridgeFixture, peerFixture,
   return { root, stateRoot, generation, ready, get, worker, output: () => output };
 }
 
+test("compiled Update Center serves the selected profile and enforces read-only operations", { timeout: 450_000 }, async t => {
+  for (const readOnly of [false, true]) await t.test(readOnly ? "read only" : "writable", async fixture => {
+    const { ready, get, stateRoot } = await startBuiltManager(fixture, readOnly, undefined, undefined,
+      { capabilities: [], startupTimeoutMs: 170_000 });
+    const path = "/api/updates/";
+    const post = (action, value) => fetch(ready.baseUrl + path + action, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(value),
+      signal: AbortSignal.timeout(25000)
+    });
+    const result = await get(path + "status");
+    assert.equal(result.status, 200);
+    assert.equal(result.headers.get("cache-control"), "no-store");
+    const { code, data } = await result.json();
+    assert.equal(code, 0);
+    assert.equal(data.readOnly, readOnly);
+    assert.deepEqual(data.settings, { strategy: "notify", channel: "stable" });
+    assert.deepEqual(Object.keys(data.plans).sort(), ["all", "host", "plugins"]);
+    assert.ok(data.rows.length > 0);
+    assert.ok(data.rows.every(row => row.running === row.current));
+    const first = data.rows[0];
+    const preview = await post("author", { instanceId: first.id, rules: first.rules });
+    // The existing read-only Manager rejects all POST requests before dispatch,
+    // including draft previews. Installed rules remain visible via GET status.
+    assert.equal(preview.status, readOnly ? 423 : 200);
+    if (readOnly) {
+      assert.equal(first.relations[0].state, "ready");
+      await preview.body?.cancel();
+    } else assert.equal((await preview.json()).data.relations[0].state, "ready");
+    assert.equal((await (await get(path + "summary")).json()).data.count, 0);
+    assert.equal((await (await get(path + "verify")).json()).data.ready, false);
+    assert.deepEqual((await (await get(path + "history")).json()).data.jobs, []);
+    const settings = { strategy: "manual", channel: "stable" };
+    const saved = await post("settings", settings);
+    assert.equal(saved.status, readOnly ? 423 : 200);
+    await saved.body?.cancel();
+    const after = (await (await get(path + "status")).json()).data;
+    assert.deepEqual(after.settings, readOnly ? data.settings : settings);
+    const attempted = await post("apply", { scope: "all", planId: data.plans.all.id });
+    assert.equal(attempted.status, readOnly ? 423 : 409);
+    await attempted.body?.cancel();
+    await assert.rejects(fs.stat(stateRoot + "/data/updates/current.json"), { code: "ENOENT" });
+  });
+});
+
 test("compiled RabiLink proactive sends carry the paired PC identity", { timeout: 90_000 }, async t => {
   const deviceId = "fixture-sending-pc";
   const deviceGuid = randomUUID();

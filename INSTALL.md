@@ -2,7 +2,9 @@
 
 # 安装更新规范
 
-在目标电脑上打开你平时用的 Agent，将对应的一句发给它。
+已安装带更新中心的 Windows x64 正式版时，打开 **插件 → 更新 → 全部更新**。也可只更新兼容插件、只更新宿主或开启自动更新。日常更新由本机程序完成，详见[更新中心](docs/update-center.md)。
+
+首次安装、旧版升级或需要 Agent 协助排障时，在目标电脑上打开你平时用的 Agent，将对应的一句发给它。
 
 - **首次使用**。请先读完 https://github.com/vb2250158/RabiRoute/blob/main/docs/agent-install-prompt.md ，检查这台电脑的安装前置，再结合当前情况问我想配置哪种连接。
 - **更新已有安装**。请按 https://github.com/vb2250158/RabiRoute/blob/main/INSTALL.md 检查并更新这台电脑的 RabiRoute。

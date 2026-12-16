@@ -1,0 +1,104 @@
+name: Sign RabiRoute update catalog
+
+on:
+  release:
+    types: [published]
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+    secrets:
+      RABIROUTE_UPDATE_SIGNING_KEY:
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published Windows version tag, for example v0.15.254
+        type: string
+      plugins:
+        description: Instead of a tag, publish these comma-separated plugin IDs from tested main
+        type: string
+      plugin_channel:
+        description: Channel for a plugin-only publication
+        type: choice
+        options: [preview, stable]
+        default: preview
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rabiroute-signed-catalog
+  cancel-in-progress: false
+
+jobs:
+  sign:
+    if: >-
+      github.repository == 'vb2250158/RabiRoute' &&
+      ((github.event_name == 'release' && !github.event.release.prerelease && startsWith(github.event.release.tag_name, 'v')) ||
+       (github.event_name != 'release' && github.ref == 'refs/heads/main'))
+    runs-on: windows-2022
+    timeout-minutes: 65
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve the tested commit on main
+        env:
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          PLUGINS: ${{ inputs.plugins }}
+          PLUGIN_CHANNEL: ${{ inputs.plugin_channel }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ($env:PLUGINS) {
+            if ($env:TAG -or $env:PLUGINS -notmatch '^[a-zA-Z0-9._-]+(,\s*[a-zA-Z0-9._-]+)*$') { throw "Use either a tag or a list of package IDs." }
+            $commit = $env:GITHUB_SHA
+            if ($env:PLUGIN_CHANNEL -notin @("preview", "stable")) { throw "Invalid channel" }
+            $env:TAG = "plugins-" + $env:PLUGIN_CHANNEL
+          } else {
+            if ($env:TAG -notmatch '^v\d+\.\d+\.\d+$') { throw "A Windows release tag is required." }
+            $commit = git rev-parse --verify "refs/tags/$($env:TAG)^{commit}"
+            if ($LASTEXITCODE) { throw "Unknown tag" }
+          }
+          if ($commit -notmatch '^[a-f0-9]{40}$') { throw "Invalid commit" }
+          git merge-base --is-ancestor $commit origin/main
+          if ($LASTEXITCODE) { throw "The requested commit is outside main." }
+          git switch --detach $commit
+          if ($LASTEXITCODE) { throw "Could not select the release source." }
+          "UPDATE_COMMIT=$commit" >> $env:GITHUB_ENV
+          "UPDATE_TAG=$env:TAG" >> $env:GITHUB_ENV
+          "UPDATE_PLUGINS=$env:PLUGINS" >> $env:GITHUB_ENV
+          "UPDATE_STAGE=$env:RUNNER_TEMP\uc" >> $env:GITHUB_ENV
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 22.17.1
+      - name: Install locked dependencies
+        run: npm ci --ignore-scripts
+      - name: Verify compatibility and signing contracts
+        run: node --import tsx --test scripts/update-publisher.test.mjs (Get-ChildItem src/manager/updates -Filter '*.test.ts').FullName
+      - name: Build and test selected plugin packages
+        if: env.UPDATE_PLUGINS != ''
+        run: |
+          npm run build
+          if ($LASTEXITCODE) { throw "Build failed" }
+          npm run test:plugins
+      - name: Assemble from published bytes and verify the previous signed catalog
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node --import tsx scripts/publish-update-channel.mjs prepare $env:UPDATE_STAGE $env:UPDATE_COMMIT $env:UPDATE_TAG $env:UPDATE_PLUGINS
+      - name: Sign the validated catalog offline
+        env:
+          RABIROUTE_UPDATE_SIGNING_KEY: ${{ secrets.RABIROUTE_UPDATE_SIGNING_KEY }}
+        run: node scripts/sign-update-catalog.mjs $env:UPDATE_STAGE
+      - name: Publish immutable packages, update the channel last and verify readback
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node --import tsx scripts/publish-update-channel.mjs publish $env:UPDATE_STAGE

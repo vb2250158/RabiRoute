@@ -15,7 +15,7 @@ English | <a href="./README_zh.md">简体中文</a> | <a href="./README_ja.md">�
 <p align="center">
   <a href="https://github.com/vb2250158/RabiRoute/commits/main"><img alt="Last commit" src="https://img.shields.io/github/last-commit/vb2250158/RabiRoute?color=19bfc1"></a>
   <a href="./LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-f2c744"></a>
-  <img alt="Current version: 0.15.253" src="https://img.shields.io/badge/version-0.15.253-3178c6">
+  <img alt="Current version: 0.15.254" src="https://img.shields.io/badge/version-0.15.254-3178c6">
   <img alt="Status: active development" src="https://img.shields.io/badge/status-active%20development-19bfc1">
   <a href="#community"><img alt="QQ community: 1130935416" src="https://img.shields.io/badge/QQ-1130935416-12b9bf?logo=qq&amp;logoColor=white"></a>
 </p>
@@ -32,7 +32,7 @@ Use one Windows PC and an existing Codex Desktop task. The delivery test works w
 2. Select or create a local role. Under **Role services → Role settings → Message connectors**, add a message route if prompted. Choose **Add Agent**, select Codex and its existing task, verify the working directory, set Codex as the **Primary Agent**, and save.
 3. Keep Codex Desktop open. Under **Channel check**, choose **Delivery test** on the Codex node. **Delivery is working when the same test ID appears in the original Codex conversation.**
 
-[First delivery and troubleshooting](docs/user-guide/first-route_en.md) · [Run from source](docs/getting-started_en.md) · [Ask an Agent to install or update RabiRoute](INSTALL_en.md)
+[First delivery and troubleshooting](docs/user-guide/first-route_en.md) · [Update Center](docs/update-center_en.md) · [Run from source](docs/getting-started_en.md) · [Agent-assisted installation](INSTALL_en.md)
 
 ## Everyday tasks
 
@@ -49,7 +49,7 @@ Home lets you resume the last conversation, answer a waiting question or connect
 
 ## Support and extensions
 
-The repository version is `0.15.253`. Check the release page for the version of the downloadable installer. [Windows releases](https://github.com/vb2250158/RabiRoute/releases/latest)
+The repository version is `0.15.254`. Check the release page for the version of the downloadable installer. [Windows releases](https://github.com/vb2250158/RabiRoute/releases/latest)
 
 - **Chat platforms and Agent hosts.** The project has verified the QQ (NapCat / OneBot) to Codex Desktop path. Check each integration’s maturity and setup requirements for other platforms and hosts. [Capability matrix](docs/current-capabilities_en.md) · [Agent compatibility list](https://rabiroute.cottongame.com/#agents)
 - **Other devices.** Available actions depend on the host platform and connected services. [Linux, mobile and wearable clients](apps/README_en.md)

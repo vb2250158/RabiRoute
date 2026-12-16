@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "pluginId": "io.rabiroute.manager.desktop-pet",
+  "version": "0.1.14",
+  "host": ">=0.15.249 <0.16.0",
+  "providers": {
+    "manager.desktop@1": { "id": "io.rabiroute.manager.desktop", "range": ">=0.1.20 <0.2.0" }
+  },
+  "features": {
+    "manager.speech@1": "让桌面伙伴用语音朗读回复",
+    "host.manager.voice-assistant@2": "连接宿主的语音助手服务"
+  }
+}

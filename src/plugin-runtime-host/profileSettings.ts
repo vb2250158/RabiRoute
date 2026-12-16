@@ -7,11 +7,14 @@ import { applicationRuntimeLayout } from "../shared/runtimeLayout.js";
 import { parsePluginProfile, migratePluginProfile, type PluginProfile, type PluginProfileDiagnostic, type PluginProfileEntry } from "../plugin-kernel/profile.js";
 
 type Override = { enabled?: boolean; config?: Record<string, unknown> };
+export type PluginSelection = Pick<PluginProfileEntry, "id" | "package" | "version" | "enabled" | "grants">;
+export type ReleaseSelections = { schemaVersion: 1; instances: PluginSelection[]; excluded: string[]; bundled?: string[] };
 export type PluginProfileSettingsSnapshot = Readonly<{
   revision: string;
   profile: PluginProfile;
   /** Removed membership retains its original settings and storage identity for reinstall. */
   removedInstances: readonly PluginProfileEntry[];
+  pinnedInstances?: readonly string[];
   diagnostics: readonly Readonly<{ instanceId?: string; message: string; rowIndex?: number; source?: PluginProfileDiagnostic["source"] }>[];
 }>;
 export type PluginInstanceSettingsUpdate = Override & { expectedRevision: string; version?: string; followPackageMigrations?: true };
@@ -56,6 +59,55 @@ export class PluginProfileSettings {
     return path.join(this.options.settingsRoot, createHash("sha256").update(instanceId).digest("hex") + ".json");
   }
 
+  /** A single atomic overlay owns the selected versions for one release.
+   * A candidate can be prepared while its predecessor remains live. No user
+   * config, credentials or activation state is copied into the overlay. */
+  private selectionPath(release = path.basename(path.resolve(this.options.profilePath, "../../../.."))): string {
+    const key = createHash("sha256").update(release).digest("hex");
+    return path.join(this.options.settingsRoot, "selections", key + ".json");
+  }
+
+  /** Every loader must resolve the same release, including the Gateway and storage checks. */
+  async catalogRelease() {
+    const { bundled } = await this.selections();
+    if (!bundled?.length) return undefined;
+    return { root: path.resolve(path.dirname(this.options.profilePath), "../packages"), bundled };
+  }
+
+  affectsProfile(name: string | null) {
+    if (name === null) return true;
+    if (path.basename(name) === name) return name.endsWith(".json");
+    return path.resolve(this.options.settingsRoot, name) === path.resolve(this.selectionPath());
+  }
+
+  async selections(release?: string): Promise<ReleaseSelections> {
+    let source: string;
+    try { source = await fs.readFile(this.selectionPath(release), "utf8"); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return { schemaVersion: 1, instances: [], excluded: [] };
+      throw error;
+    }
+    const row = JSON.parse(source) as ReleaseSelections;
+    if (row?.schemaVersion !== 1 || !Array.isArray(row.instances) || !Array.isArray(row.excluded) ||
+      (row.bundled !== undefined && (!Array.isArray(row.bundled) || !row.bundled.every(x => typeof x === "string"))) ||
+      !row.excluded.every(x => typeof x === "string")) throw new Error("Invalid update selection file.");
+    return row;
+  }
+
+  async selectVersions(next: ReleaseSelections, expectedRevision: string, assertCurrent: () => void, release?: string) {
+    await fs.mkdir(this.options.settingsRoot, { recursive: true });
+    const unlock = acquireFileLockSync(path.join(this.options.settingsRoot, "profile-settings.lock"), { timeoutMs: 1 });
+    try {
+      const snapshot = await this.snapshot();
+      if (snapshot.revision !== expectedRevision) throw new PluginSettingsConflict();
+      const normalized = parsePluginProfile({ schemaVersion: 2, readyRequires: [], instances: next.instances.map(p => ({ ...p, config: {} })) });
+      if (normalized.instances.length !== next.instances.length || normalized.diagnostics?.length) throw new Error("Invalid update selections.");
+      assertCurrent();
+      atomicWriteFileSync(this.selectionPath(release), JSON.stringify(next) + "\n", { mode: 0o600 });
+      return await this.snapshot();
+    } finally { unlock(); }
+  }
+
   private migrationsPath(): string {
     return this.options.migrationsPath
       ?? path.join(applicationRuntimeLayout().packageRoot, "dist", "plugins", "profiles", "package-migrations.json");
@@ -76,7 +128,17 @@ export class PluginProfileSettings {
     const diagnostics: Array<PluginProfileSettingsSnapshot["diagnostics"][number]> = [];
     const hash = createHash("sha256").update(JSON.stringify(base));
     const omittedPackages = await this.bundledPackageOmissions();
-    const definitions = new Map(base.instances.filter(instance => !omittedPackages.has(instance.package)).map(instance => [instance.id, instance]));
+    const selections = await this.selections();
+    const excluded = new Set(selections.excluded);
+    const definitions = new Map(base.instances.filter(instance => !excluded.has(instance.id) && !omittedPackages.has(instance.package)).map(instance => [instance.id, instance]));
+    const selected = new Map(selections.instances.map(p => [p.id, p]));
+    if (selected.size || excluded.size || selections.bundled?.length) hash.update(JSON.stringify(selections));
+    for (const [id, row] of selected) {
+      const prior = definitions.get(id);
+      if (prior && prior.package !== row.package) throw new Error("Selected package does not match this instance.");
+      const definition = this.readDefinition({ ...prior, ...row, config: prior?.config ?? {} }, id);
+      if (definition) definitions.set(id, definition);
+    }
     const extraFiles = new Map<string, string>();
     let filenames: string[] = [];
     try { filenames = await traceFsAwait(trace, "settings.readdir", fs.readdir(this.options.settingsRoot)); }
@@ -111,7 +173,11 @@ export class PluginProfileSettings {
       }
       try {
         const saved = this.decodeSettings(raw, instance.id);
-        const definition = this.readDefinition(saved.definition, instance.id) ?? instance;
+        let definition = this.readDefinition(saved.definition, instance.id) ?? instance;
+        const pick = selected.get(instance.id);
+        if (pick && pick.package === definition.package && saved.pinnedVersion !== definition.version && saved.installed !== false) {
+          definition = { ...definition, version: pick.version, grants: pick.grants };
+        }
         return { instance: { ...definition, ...(saved.enabled !== undefined ? { enabled: saved.enabled as boolean } : {}),
           ...(saved.config !== undefined ? { config: saved.config } : {}) }, revision: raw, removed: saved.installed === false,
           pinned: saved.pinnedVersion === definition.version };
@@ -129,10 +195,10 @@ export class PluginProfileSettings {
     // Apply the same explicit migration rules after combining both sources.
     const profile = await traceFsAwait(trace, "profile.migrateEffective", migratePluginProfile(
       { ...base, instances: rows.filter(row => !row.removed).map(row => row.instance) }, this.migrationsPath(),
-      new Set(rows.filter(row => row.pinned).map(row => row.instance.id))));
+      new Set(rows.filter(row => row.pinned || selected.has(row.instance.id)).map(row => row.instance.id))));
     diagnostics.unshift(...(profile.diagnostics ?? []));
     hash.update(JSON.stringify(profile));
-    return { revision: hash.digest("hex"), profile,
+    return { revision: hash.digest("hex"), profile, pinnedInstances: rows.filter(row => row.pinned).map(row => row.instance.id),
       removedInstances: rows.filter(row => row.removed).map(row => row.instance), diagnostics };
   }
 

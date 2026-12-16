@@ -60,6 +60,46 @@ function cleanupFixture(fixture, processOwner) {
   fs.rmSync(fixture.root, { recursive: true, force: true });
 }
 
+test("component extraction rejects a nested junction before writing the next archive", { skip: process.platform !== "win32" }, () => {
+  const fixture = { root: fs.mkdtempSync(path.join(os.tmpdir(), "rabiroute-scan-")) };
+  const target = path.join(fixture.root, "outside");
+  const candidate = path.join(fixture.root, "candidate");
+  const parent = path.join(candidate, "plugins", "sample");
+  const link = path.join(parent, "web");
+  try {
+    fs.mkdirSync(parent, { recursive: true });
+    fs.mkdirSync(target);
+    fs.writeFileSync(path.join(parent, "entry.js"), "export {}");
+    fs.symlinkSync(target, link, "junction");
+    const child = spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-Command", String.raw`
+$ErrorActionPreference = "Stop"
+$errors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($env:RABI_INSTALL_TEST, [ref]$null, [ref]$errors)
+if ($errors.Count) { throw "Unable to parse installer" }
+foreach ($name in @("Assert-NoReparse","Expand-ReleaseArchive")) {
+    $def = $ast.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name}, $true)
+    . ([scriptblock]::Create($def.Extent.Text))
+}
+Assert-NoReparse $env:RABI_EMPTY_TEST
+try {
+    Expand-ReleaseArchive -LiteralPath "never-open-this.zip" -DestinationPath $env:RABI_CANDIDATE_TEST
+    throw "Accepted a junction"
+} catch {
+    if ($_.Exception.Message -notlike "Candidate contains a reparse point:*web") { throw }
+    Write-Output "junction rejected"
+}
+`], { encoding: "utf8", windowsHide: true, timeout: transactionWatchdogMs,
+      env: windowsPowerShellEnvironment({ RABI_INSTALL_TEST: transaction, RABI_EMPTY_TEST: target, RABI_CANDIDATE_TEST: candidate }) });
+    requireFixtureProcessExit(fixture, child, "Nested junction check");
+    assert.equal(child.status, 0, child.stderr || child.stdout);
+    assert.equal(child.stdout.trim(), "junction rejected");
+    assert.deepEqual(fs.readdirSync(target), []);
+  } finally {
+    if (!fixture.unconfirmedProcess && fs.lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink()) fs.unlinkSync(link);
+    cleanupFixture(fixture);
+  }
+});
+
 test("release replacement retries a held Windows file and preserves both files if the lock persists", { skip: process.platform !== "win32" }, () => {
   const fixture = { root: fs.mkdtempSync(path.join(os.tmpdir(), "rabiroute-replace-lock-")) };
   const script = String.raw`
@@ -242,6 +282,7 @@ function run(fixture, fault = "", {
   autostartScript = fixture.helper,
   autostartEnabled = "false",
   preserveAutostart = false,
+  reuseVerified = false,
   recoverOnly = false,
   extraEnv = {},
 } = {}) {
@@ -252,6 +293,7 @@ function run(fixture, fault = "", {
     "-AutostartScript", autostartScript, "-AutostartEnabled", autostartEnabled, "-TestSelfTestScript", fixture.helper];
   if (fault) args.push("-FaultPoint", fault);
   if (preserveAutostart) args.push("-PreserveAutostart");
+  if (reuseVerified) args.push("-ReuseVerifiedRelease");
   if (recoverOnly) args.push("-RecoverOnly");
   return requireFixtureProcessExit(fixture, spawnSync(powershell, args, {
     encoding: "utf8",
@@ -659,6 +701,24 @@ test("power loss after immutable version move is reconciled before retry", { ski
     assert.equal(retry.status, 0, retry.stderr || retry.stdout);
     assert.equal(JSON.parse(fs.readFileSync(path.join(fixture.install, "current.json"), "utf8")).releaseId, fixture.releaseId);
     assert.equal(fs.existsSync(path.join(fixture.install, ".rabiroute-install-transaction.json")), false);
+  } finally { cleanupFixture(fixture); }
+});
+
+test("update recovery accepts only identical retained payloads and never owns their deletion", { skip: process.platform !== "win32" }, () => {
+  const fixture = makeFixture();
+  try {
+    const saved = path.join(fixture.install, "versions", fixture.releaseId);
+    const first = run(fixture);
+    assert.equal(first.status, 0, first.stderr);
+    const previous = snapshotTree(saved);
+    assert.notEqual(run(fixture, "after-pointer", { reuseVerified: true }).status, 0);
+    assert.deepEqual(snapshotTree(saved), previous);
+    const reused = run(fixture, "", { reuseVerified: true });
+    assert.equal(reused.status, 0, reused.stderr);
+    assert.deepEqual(snapshotTree(saved), previous);
+    fs.appendFileSync(path.join(saved, "node.exe"), "changed");
+    assert.notEqual(run(fixture, "", { reuseVerified: true }).status, 0);
+    assert.match(fs.readFileSync(path.join(saved, "node.exe"), "utf8"), /changed$/);
   } finally { cleanupFixture(fixture); }
 });
 

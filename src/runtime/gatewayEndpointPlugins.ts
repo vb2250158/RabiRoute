@@ -56,7 +56,7 @@ export type GatewayEndpointPluginRuntime = {
 /** A shared profile controls individual package activations; a broken endpoint cannot dispose the Gateway. */
 export async function mountGatewayEndpointPlugins(host: RabiCordisHost, options: GatewayEndpointPluginOptions): Promise<GatewayEndpointPluginRuntime> {
   const settings = new PluginProfileSettings({ profilePath: options.profilePath, settingsRoot: options.settingsRoot, migrationsPath: options.migrationsPath });
-  const catalog = new PluginPackageCatalog(options.packageRoots);
+  const catalog = new PluginPackageCatalog(options.packageRoots, { release: await settings.catalogRelease() });
   const basePorts = options.hostPorts ?? await createMessageEndpointHostPorts();
   const stateRoot = options.stateRoot ?? applicationRuntimeLayout().stateRoot;
   const resourceCache = new ResourceCache(path.join(stateRoot, "data"));
@@ -278,8 +278,8 @@ export async function mountGatewayEndpointPlugins(host: RabiCordisHost, options:
             if (filename === null || filename.toString() === path.basename(options.profilePath)) changed();
           }));
           await fs.mkdir(options.settingsRoot, { recursive: true });
-          watchers.push(watch(options.settingsRoot, (_event, filename) => {
-            if (filename === null || filename.toString().endsWith(".json")) changed();
+          watchers.push(watch(options.settingsRoot, { recursive: true }, (_event, filename) => {
+            if (settings.affectsProfile(filename)) changed();
           }));
         }
         await reconcile();

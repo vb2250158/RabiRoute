@@ -62,6 +62,14 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - With Windows Agent 0.4.60, the viewer can use the local pointer without a second cursor in the video. Motion skips outdated positions while preserving presses, drag endpoints and releases in order. Motion and keepalives no longer wait for the first recording frame.
 - When the local service restarts and its address cache stays stale, the desktop viewer checks the active Host and verifies the Manager instance before connecting.
 
+## 0.15.254 - 2026-12-16
+
+- Windows x64 now includes [Update Center](docs/update-center_en.md). Open it from Home, Plugins or the tray to update everything, compatible plugins only or the Host only, without using an Agent.
+- Pin plugin versions, compare the three plans and see Host ranges, required components, plugin dependencies and optional integrations. Publishers can preview and export compatibility rules.
+- By default RabiRoute checks GitHub Stable every six hours and sends a notification. Automatic installation verifies signatures and files, waits for idle time and asks before adding dependencies or permissions. Failed verification triggers a recovery attempt. Check History for the result.
+- Releases now generate a signed catalog and individual plugin packages from the matching portable archive. Maintainers can also publish tested plugins independently.
+- If another program briefly locks the Manager endpoint file, the Host retries on its next health check so hooks and Update Center can reconnect to the current instance.
+
 ## 0.15.253 - 2026-12-16
 
 - io.rabiroute.agent.codex 0.1.74 selects persistent rabi-codex-context 0.4.5 MCP hooks on supported desktops and rabi-codex-context 0.4.4 command hooks on older CLIs. io.rabiroute.agent.workbuddy 0.1.34 recognizes rabi-workbuddy-context 0.4.5. rabi-antigravity-context 0.1.4 excludes system-injected prompts. rabi-dsh-context 0.1.11 verifies the local endpoint and instance before dispatch. The shared transport isolates concurrent events, shares overlapping identity reads and never replays a timed-out request.

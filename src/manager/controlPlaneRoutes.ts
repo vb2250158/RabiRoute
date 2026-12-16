@@ -137,6 +137,7 @@ import { recordCommittedEndpointHistory, recordPersonaAgentDelivery } from "./pe
 import { readChatDeliveryParties } from "./personaChatDeliveryLookup.js";
 import { agentIdentityForMessageSource, type RabiAgentMessageSource, type RabiDeliveryEnvelope, type RabiMessageSource } from "../shared/rabiMessage.js";
 import { AgentRequestStore, type AgentRequestParty, type FreezeUnsentEndpointDelivery } from "../agentRequests/store.js";
+import { hasActiveEndpointDelivery } from "../agentRequests/endpointDelivery.js";
 import { planBindingMatchesSource, planBindingTargetKey, type PlanBindingSource } from "../shared/planBindingOwner.js";
 import { desktopPetWorkKey, desktopPetWorkSessionKey } from "../shared/desktopPetWorkIdentity.js";
 import { agentRequestStatePath } from "../agentRequests/persistence.js";
@@ -330,7 +331,7 @@ import { spawnGatewayCommandProcess } from "./gatewayCommandProcess.js";
 import { createPluginCatalogOperations } from "./pluginCatalogOperations.js";
 import type { PluginCatalogInvocation } from "./pluginCatalogRoutes.js";
 import { PluginPackageStore } from "./pluginPackageStore.js";
-import { createDesktopResourceResolver } from "./desktopQtResourceResolver.js";
+import { bundledDesktopQtPresentation, createDesktopResourceResolver } from "./desktopQtResourceResolver.js";
 import { createStartupPresentationProjector } from "./startupPresentation.js";
 import { createSourcePatchHostService, ManagerSourcePatchService } from "./sourcePatchService.js";
 import { SourcePatchWatcher } from "./sourcePatchWatcher.js";
@@ -356,6 +357,10 @@ import { PluginProfileSettings } from "../plugin-runtime-host/profileSettings.js
 import { pluginStorageMigrationFailure } from "../shared/pluginStorage.js";
 import { createPluginManagement, readPluginManagementManifest } from "./pluginManagement.js";
 import { createPluginManagementOperations } from "./pluginManagementOperations.js";
+import { createUpdateOperations } from "./updates/operations.js";
+import { InstalledRuntime } from "./updates/runtime.js";
+import { UpdateStore } from "./updates/store.js";
+import { UpdateService } from "./updates/service.js";
 import { registerManagerBootstrap, splitManagerBootstrapPublicOperations } from "./managerBootstrap.js";
 import { AsyncPluginOutcomeArchive } from "../plugin-runtime-host/asyncOutcomeArchive.js";
 import type { RuntimeObservation } from "../plugin-runtime-host/bridge/executor.mjs";
@@ -8861,7 +8866,7 @@ export async function startManager(options: StartManagerOptions = {}): Promise<v
       },
       resolveDesktopRelease: createDesktopResourceResolver({ native: lanAgentReleaseStore, packages: () => managerPluginPackageCatalog }),
       getPresentationTheme: () => computerPresentationTheme,
-      ...(process.platform === "win32" ? {qtPresentation: {command:path.join(packageRoot,"desktop-runtime","python","python.exe"),args:[path.join(packageRoot,"desktop-runtime","rabiroute_tray","computer_control_overlay.py")]}} : {}),
+      ...(process.platform === "win32" ? { qtPresentation: bundledDesktopQtPresentation(packageRoot) } : {}),
       stateDirectory: path.join(rootDir, "data", ".runtime", "local-computer"), emit, timeout: getTimeoutMs
       });
       applyComputerPresentationTheme = () => computer.setPresentationTheme(computerPresentationTheme);
@@ -9886,6 +9891,7 @@ get roleDirForApi() { return roleDirForApi; } }) }),
   const managerPluginPackageRoots = resolvePluginPackageRoots({ packageRoot, stateRoot: rootDir });
   const managerPluginExecutionSettings = resolveInProcessRoots();
   const managerPluginPackageCatalog = new PluginPackageCatalog(managerPluginPackageRoots, {
+    release: await managerPluginSettings.catalogRelease(),
     trustedInProcessRoots: managerPluginExecutionSettings.roots,
     configurationDiagnostics: managerPluginExecutionSettings.diagnostics
   });
@@ -10292,18 +10298,65 @@ createManagerEventOperationDefinition
     catalog: managerPluginPackageCatalog, runtimeRoot: path.join(rootDir, "data", "plugins", ".runtime") }));
   const pluginManagement = createPluginManagement({
     runtime: managerPluginKernel!, settings: managerPluginSettings,
+    guard: change => updateService.guard(change),
     manifest: (packageId, version) => readPluginManagementManifest(managerPluginPackageCatalog, packageId, version),
     packageSource: async (packageId, version) => (await managerPluginPackageCatalog.resolve(packageId, version)).sourceRoot,
     reconcile: () => reconcileManagerPlugins("committed plugin instance settings changed", { reuseUnchangedPackages: true }),
     packages: managerPluginPackageStore,
     changed: () => { webPluginModules.invalidatePackageCatalog(); refreshStartupPresentation(); }
   });
-  const pluginManagementRegistration = managerApplicationRoutes.run(() => managerPluginRoutes.registerOperations(managerApplicationRoutes.instanceId, createPluginManagementOperations({
+  const pluginManagementContext = {
     runtime: managerPluginKernel!, root: () => packageRoot,
     renderCatalog: async () => ({ revision: managerPluginKernel!.current().sequence, contract: {}, value: {} }),
     management: pluginManagement
-  }, managerReadOnly)));
+  };
+  const pluginManagementRegistration = managerApplicationRoutes.run(() => managerPluginRoutes.registerOperations(managerApplicationRoutes.instanceId,
+    createPluginManagementOperations(pluginManagementContext, managerReadOnly)));
   managerRuntimeOwner.register("plugin_management_api", () => pluginManagementRegistration.dispose());
+
+  const updateRuntime = new InstalledRuntime({
+    root: rootDir, packageRoot, profile: managerPluginSettings, store: managerPluginPackageStore, management: pluginManagement,
+    capabilities: [...managerPluginHostServices.map(s => s.capability), "host.message-endpoints@2", "host.message-endpoints@3", "host.message-endpoints@4"],
+    source: async (id, version) => (await managerPluginPackageCatalog.resolve(id, version)).sourceRoot,
+    hosted: Boolean(managerHostIdentity), configuredProfile: Boolean(configuredPluginProfile),
+    trustManaged: managerPluginPackageCatalog.trustsInProcessRoot(managedPluginPackageRoot),
+    gateways() {
+      const owners = new Map<string, readonly import("../runtime/gatewayListenerRuntime.js").GatewayEndpointPluginInstance[]>();
+      for (const { definition, process } of runtimes.values()) {
+        if (!process) continue;
+        const snapshot = gatewayListenerPublicationHost?.readEndpointPlugins(definition.id, process);
+        if (snapshot) owners.set(definition.id, snapshot.instances);
+      }
+      return owners;
+    },
+    starting: () => !managerListenerReady || !activeStorageLifecycleGeneration || shuttingDown ||
+      managerPluginKernel!.current().records.some(record => record.initialization?.state === "initializing"),
+    async reconcile() {
+      await reconcileManagerPlugins("update center changed the selected package versions", { reuseUnchangedPackages: true });
+      webPluginModules.invalidatePackageCatalog();
+      refreshStartupPresentation();
+    },
+    modules: () => webPluginModules.list(),
+    readModule: async (id, revision, entry) =>
+      await managerWebPatches.module(webPluginModules.list(), id, revision, entry) ?? webPluginModules.read(id, revision, entry),
+    busy(instances) {
+      if (shuttingDown || !activeStorageLifecycleGeneration) return "本机服务就绪";
+      if (managerPluginKernel!.pendingRetirements().some(r => !instances || instances.includes(r.identity.instanceId))) return "上次插件切换完成";
+      if (managerPluginKernel!.current().records.some(r => r.initialization && (!instances || instances.includes(r.identity.instanceId)))) return "插件初始化";
+      const request = managerPluginRoutes.pendingUpdateWork(instances);
+      if (request) return /transfer|file/i.test(request) ? "文件传输" : /remote|control|terminal/i.test(request) ? "远程操作" :
+        /agent|dispatch|message/i.test(request) ? "消息投递" : "正在处理的请求";
+      if (hasActiveEndpointDelivery(agentRequests)) return "消息投递与任务交接";
+      if (!instances && screenRecordingPending) return "录屏保存";
+      return undefined;
+    }
+  });
+  const updateService = new UpdateService(new UpdateStore(rootDir), updateRuntime, managerReadOnly,
+    () => publishManagerEvent("update_catalog_changed", {}));
+  const updateRegistration = managerApplicationRoutes.run(() => managerPluginRoutes.registerOperations(managerApplicationRoutes.instanceId,
+    createUpdateOperations(pluginManagementContext, updateService, rabiLinkTransportAssertionPresent)));
+  managerRuntimeOwner.register("update_center", async () => { await updateService.close(); await updateRegistration.dispose(); });
+  if (process.env.RABIROUTE_MANAGER_ACCEPTANCE_MODE !== "1") updateService.start();
 
   const restartForDataUpgrade = createDataUpgradeHostRestart({
     layout: { packageRoot, stateRoot: rootDir },

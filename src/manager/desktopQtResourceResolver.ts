@@ -6,6 +6,16 @@ import { resolvePluginPackageFile } from '../plugin-kernel/packageLoader.js';
 import type { LanAgentReleaseStore } from './lanAgentReleaseStore.js';
 import { desktopResourceReference, type DesktopResourceReference } from '../../apps/rabi-agent/lib/desktop-resource-reference.mjs';
 
+function qtOverlay(command: string, overlay: string) {
+  // Both release trees are verified on reuse. Python must not add __pycache__ files.
+  return { command, args: ['-B', overlay] };
+}
+
+export function bundledDesktopQtPresentation(packageRoot: string) {
+  const runtime = path.join(packageRoot, 'desktop-runtime');
+  return qtOverlay(path.join(runtime, 'python', 'python.exe'), path.join(runtime, 'rabiroute_tray', 'computer_control_overlay.py'));
+}
+
 /** Compose independently verified resource references; never chooses common/node SDK versions. */
 export function createDesktopResourceResolver(options: {
   native: Pick<LanAgentReleaseStore, 'desktopResourceRelease'>;
@@ -26,7 +36,7 @@ export function createDesktopResourceResolver(options: {
       const descriptor = JSON.parse(await fs.readFile(loaded.entryPath, 'utf8'));
       if (descriptor?.schemaVersion !== 1 || descriptor.protocol !== 'rabi-computer-overlay-jsonl@1' || descriptor.platform !== `${process.platform}-${process.arch}` || typeof descriptor.command !== 'string' || typeof descriptor.overlay !== 'string' || !Array.isArray(descriptor.files) || !Array.isArray(descriptor.dependencies) || !Array.isArray(descriptor.notices)) throw new Error('The selected Qt resource descriptor is incompatible or incomplete.');
       const [command, overlay] = await Promise.all([resolvePluginPackageFile(loaded.runtimeRoot, descriptor.command), resolvePluginPackageFile(loaded.runtimeRoot, descriptor.overlay)]);
-      qtPresentation = { command, args: ['-B', overlay] };
+      qtPresentation = qtOverlay(command, overlay);
     } } catch (error) {
       if (!context.restoring) throw error;
       presentationIssue = Object.freeze({ code: 'COMPUTER_PRESENTATION_UNAVAILABLE', message: `The selected Qt resource ${reference.qtPackageRef!.id}@${reference.qtPackageRef!.version} is unavailable: ${error instanceof Error ? error.message : String(error)}` });

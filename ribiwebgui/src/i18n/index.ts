@@ -2,6 +2,7 @@ import { computed, readonly, ref } from "vue";
 import { englishCatalog, englishPatterns } from "./catalog";
 import { japaneseCatalog, japanesePatterns } from "./japanese";
 import { onPluginTranslationsChanged, pluginTranslation } from "./translationRegistry";
+import { updateTranslation } from "../updates/copy";
 
 export type AppLocale = "zh-CN" | "en" | "ja";
 
@@ -67,7 +68,7 @@ export function translateText(source: string, locale: AppLocale = activeLocale.v
   const text = source.slice(leading.length, source.length - trailing.length || undefined);
   const catalog = locale === "ja" ? japaneseCatalog : englishCatalog;
   const patterns = locale === "ja" ? japanesePatterns : englishPatterns;
-  const exact = catalog[text] ?? pluginTranslation(locale, text);
+  const exact = catalog[text] ?? pluginTranslation(locale, text) ?? updateTranslation(locale, text);
   if (exact) return `${leading}${exact}${trailing}`;
   for (const [pattern, replacer] of patterns) {
     const match = text.match(pattern);

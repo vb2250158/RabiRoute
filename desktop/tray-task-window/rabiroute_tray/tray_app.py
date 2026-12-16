@@ -234,6 +234,7 @@ def run(
     refresh_action = QAction("刷新")
     task_action = QAction("任务与记忆")
     webgui_action = QAction("打开 RabiRoute WebGUI")
+    updates_action = QAction("更新中心")
     desktop_pet_menu = QMenu("虚拟形象") if desktop_pet_enabled else None
     status_action = QAction("状态：加载中")
     persona_heading_action = QAction("角色配置")
@@ -258,6 +259,7 @@ def run(
         menu.addMenu(desktop_pet_menu)
     menu.addAction(task_action)
     menu.addAction(webgui_action)
+    menu.addAction(updates_action)
     menu.addAction(refresh_action)
     menu.addSeparator()
     menu.addAction(quit_action)
@@ -649,6 +651,7 @@ def run(
     refresh_action.triggered.connect(lambda _checked=False: refresh_plugin_catalog())
     task_action.triggered.connect(lambda: open_panel())
     webgui_action.triggered.connect(lambda: desktop.open_url(manager.manager_url))
+    updates_action.triggered.connect(lambda: desktop.open_url(state["manager"].manager_url.rstrip("/") + "/#/plugins?tab=updates"))
     quit_action.triggered.connect(lambda: _quit(app, tray, tray_available, lifecycle))
 
     def selection_delivery_targets() -> list[SelectionDeliveryTarget]:

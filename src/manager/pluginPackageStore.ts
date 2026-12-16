@@ -280,7 +280,7 @@ export class PluginPackageStore {
   }
 
   async importDirectory(sourceDirectory: string, assertCurrent: () => void,
-    expected?: Readonly<{ id: string; version: string; useManagedSelection?: true }>): Promise<ImportedPluginPackage> {
+    expected?: Readonly<{ id: string; version: string; revision?: string; useManagedSelection?: true }>): Promise<ImportedPluginPackage> {
     assertCurrent();
     const source = path.resolve(sourceDirectory);
     const manifest = parsePluginManifest(JSON.parse(await fs.readFile(path.join(source, "rabi.plugin.json"), "utf8")));
@@ -292,7 +292,8 @@ export class PluginPackageStore {
     try {
       const prepared = await loadPluginPackage(source, operationRoot, host);
       const imported = Object.freeze({ id: prepared.manifest.id, version: prepared.manifest.version, revision: prepared.revision });
-      if (expected && (prepared.manifest.id !== expected.id || prepared.manifest.version !== expected.version)) {
+      if (expected && (prepared.manifest.id !== expected.id || prepared.manifest.version !== expected.version ||
+        (expected.revision && prepared.revision !== expected.revision))) {
         throw Object.assign(new Error("The selected plugin package changed while it was being imported."), { status: 409, code: "PLUGIN_PACKAGE_IDENTITY_CHANGED" });
       }
       const target = path.join(this.options.managedRoot, prepared.manifest.id, prepared.manifest.version);
@@ -339,6 +340,22 @@ export class PluginPackageStore {
       // This exact immutable staging snapshot belongs to this import, never a caller-supplied deletion path.
       const relative = path.relative(importRoot, operationRoot);
       if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) throw new Error("Plugin import cleanup escaped its operation root.");
+      await fs.rm(operationRoot, { recursive: true, force: true });
+    }
+  }
+
+  /** Called only with a signed release that has already passed archive size and SHA-256 checks.
+   * Check the extracted identity and immutable package digest again before publication. */
+  async importVerifiedRelease(archive: string, expected: { id: string; version: string; revision: string; manifest: PluginManifest },
+    assertCurrent: () => void): Promise<ImportedPluginPackage> {
+    const operationRoot = path.resolve(this.options.importRuntimeRoot, randomUUID());
+    assertCurrent();
+    try {
+      await extractArchive(archive, operationRoot);
+      const actual = parsePluginManifest(JSON.parse(await fs.readFile(path.join(operationRoot, MANIFEST_NAME), "utf8")));
+      if (JSON.stringify(expected.manifest) !== JSON.stringify(actual)) throw new Error("发布包与签名目录的运行清单不一致");
+      return await this.importDirectory(operationRoot, assertCurrent, expected);
+    } finally {
       await fs.rm(operationRoot, { recursive: true, force: true });
     }
   }

@@ -15,7 +15,7 @@
 <p align="center">
   <a href="https://github.com/vb2250158/RabiRoute/commits/main"><img alt="最近提交" src="https://img.shields.io/github/last-commit/vb2250158/RabiRoute?color=19bfc1"></a>
   <a href="./LICENSE"><img alt="许可证：MIT" src="https://img.shields.io/badge/license-MIT-f2c744"></a>
-  <img alt="当前版本：0.15.253" src="https://img.shields.io/badge/version-0.15.253-3178c6">
+  <img alt="当前版本：0.15.254" src="https://img.shields.io/badge/version-0.15.254-3178c6">
   <img alt="状态：积极开发中" src="https://img.shields.io/badge/status-active%20development-19bfc1">
   <a href="#交流与反馈"><img alt="QQ 交流群：1130935416" src="https://img.shields.io/badge/QQ-1130935416-12b9bf?logo=qq&amp;logoColor=white"></a>
 </p>
@@ -32,7 +32,7 @@
 2. 选择或创建本机角色。在「角色服务 → 角色配置 → 消息连接器」中按需新增消息路由，点击「添加 Agent」并选择 Codex，选中已有任务和对应工作区，设为主控 Agent 并保存。
 3. 保持 Codex Desktop 打开。在「通道检查」的 Codex 节点点击「投递测试」。**原 Codex 会话收到同一测试编号，即完成首次投递。**
 
-[首次投递与排障](docs/user-guide/first-route.md) · [从源码启动](docs/getting-started.md) · [让 Agent 安装或更新](INSTALL.md)
+[首次投递与排障](docs/user-guide/first-route.md) · [更新中心](docs/update-center.md) · [从源码启动](docs/getting-started.md) · [让 Agent 协助安装](INSTALL.md)
 
 ## 日常工作
 
@@ -49,7 +49,7 @@
 
 ## 支持范围与扩展
 
-仓库当前版本为 `0.15.253`。可下载安装的版本以发行页为准。[Windows 发行版](https://github.com/vb2250158/RabiRoute/releases/latest)
+仓库当前版本为 `0.15.254`。可下载安装的版本以发行页为准。[Windows 发行版](https://github.com/vb2250158/RabiRoute/releases/latest)
 
 - **消息平台与 Agent。** QQ（NapCat / OneBot）到 Codex Desktop 的核心路径已验证。查看微信、企业微信、飞书和其他 Agent 的接入条件与成熟度。[能力矩阵](docs/current-capabilities.md) · [Agent 兼容列表](https://rabiroute.cottongame.com/#agents)
 - **其他设备。** 可用操作由目标平台和已连接服务决定。[Linux、移动端与穿戴设备](apps/README.md)
