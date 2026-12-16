@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import { computed, ref, useId } from "vue";
+import { useDisplay } from "vuetify";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 import { managerAccessToken } from "../../../../../ribiwebgui/src/managerApi";
-import { defaultSettings, viewerAvailable, frameRates, readRemoteSettings, saveRemoteSettings,
+import { defaultSettings, probeViewer, type ViewerStatus, frameRates, readRemoteSettings, saveRemoteSettings,
   screenWidths, shortcutFromEvent, shortcutLabel } from "./remoteDesktopSettings";
 
 const { t } = useI18n();
+const { xs } = useDisplay();
 const titleId = useId();
 const visible = ref(false);
-const installed = ref<boolean>();
+const viewerStatus = ref<ViewerStatus>();
 let check = 0;
 const recording = ref(false);
 const failed = ref(false);
@@ -22,14 +24,18 @@ const modes = [
   { value: "desktop", label: "桌面渲染", icon: "mdi-monitor" },
   { value: "browser", label: "浏览器渲染", icon: "mdi-web" }
 ];
+async function detectViewer() {
+  const current = ++check;
+  viewerStatus.value = undefined;
+  const status = await probeViewer(managerAccessToken() ?? "");
+  if (current === check) viewerStatus.value = status;
+}
 function toggle(open: boolean) {
   if (open) {
     draft.value = readRemoteSettings();
-    const current = ++check;
-    installed.value = undefined;
-    void viewerAvailable(managerAccessToken() ?? "").then(value => { if (current === check) installed.value = value; });
+    void detectViewer();
     failed.value = false;
-  }
+  } else check++;
   recording.value = false;
   visible.value = open;
 }
@@ -55,7 +61,7 @@ function save() {
     </template>
     <v-card>
       <v-card-title class="d-flex align-center">
-        <span :id="titleId">{{ t('远程控制设置') }}</span>
+        <span :id="titleId" class="settings-heading">{{ t('远程控制设置') }}</span>
         <v-spacer />
         <v-btn icon="mdi-close" variant="text" size="small" :aria-label="t('关闭')" @click="toggle(false)" />
       </v-card-title>
@@ -63,16 +69,21 @@ function save() {
         <p class="text-body-2 text-medium-emphasis mb-5">{{ t('适用于当前浏览器连接的所有电脑。') }}</p>
         <div class="text-subtitle-2 mb-2">{{ t('渲染方式') }}</div>
         <v-btn-toggle v-model="draft.renderer" mandatory color="primary" variant="outlined" divided
-          class="render-modes" :aria-label="t('渲染方式')">
+          :direction="xs ? 'vertical' : 'horizontal'" class="render-modes" :aria-label="t('渲染方式')">
           <v-btn v-for="mode in modes" :key="mode.value" :value="mode.value" size="small"
             :aria-pressed="draft.renderer === mode.value"><v-icon :icon="mode.icon" start />{{ t(mode.label) }}</v-btn>
         </v-btn-toggle>
         <p class="text-body-2 text-medium-emphasis mt-2 mb-6" role="status">
           <template v-if="draft.renderer === 'browser'">{{ t('始终在浏览器中打开远程桌面。') }}</template>
-          <template v-else-if="installed === undefined">{{ t('正在检测桌面渲染模块…') }}</template>
-          <template v-else-if="installed">{{ t('已检测到桌面渲染模块，将使用桌面渲染。') }}</template>
-          <template v-else-if="draft.renderer === 'auto'">{{ t('未检测到桌面渲染模块，将使用浏览器。安装后自动切换。') }}</template>
-          <span v-else class="text-warning">{{ t('未检测到桌面渲染模块。请先安装，或选择自动或浏览器渲染。') }}</span>
+          <template v-else-if="viewerStatus === undefined">{{ t('正在检测桌面渲染模块…') }}</template>
+          <template v-else-if="viewerStatus === 'available'">{{ t('已检测到桌面渲染模块，将使用桌面渲染。') }}</template>
+          <template v-else-if="viewerStatus === 'unconfirmed'">
+            {{ t('暂时无法确认桌面渲染是否可用。连接时会重新检测。') }}
+            <v-btn variant="text" size="small" color="primary" prepend-icon="mdi-refresh" @click="detectViewer">{{ t('重试') }}</v-btn>
+          </template>
+          <template v-else-if="viewerStatus === 'denied'">{{ t('当前页面无权使用桌面渲染。') }}</template>
+          <template v-else-if="draft.renderer === 'auto'">{{ t('当前页面无法使用桌面渲染，将在浏览器中打开。') }}</template>
+          <span v-else class="text-warning">{{ t('当前页面无法使用桌面渲染。请检查本机组件，或选择浏览器渲染。') }}</span>
         </p>
         <p v-if="draft.fps > 60" class="text-body-2 text-medium-emphasis mb-3">
           {{ t('高帧率需要桌面渲染和支持的远端节点。浏览器和旧节点最高 60 FPS，实际显示受屏幕刷新率限制。') }}
@@ -96,24 +107,24 @@ function save() {
         <v-alert v-if="failed" class="mt-3" type="error" variant="tonal">{{ t('浏览器无法保存远程控制设置。') }}</v-alert>
       </v-card-text>
       <v-divider />
-      <v-card-actions class="px-4">
+      <v-card-actions class="settings-actions px-4">
         <v-btn variant="text" @click="draft = { ...defaultSettings }">{{ t('恢复默认') }}</v-btn>
-        <v-spacer />
-        <v-btn variant="text" @click="toggle(false)">{{ t('取消') }}</v-btn>
-        <v-btn variant="flat" color="primary" @click="save">{{ t('保存') }}</v-btn>
+        <div class="d-flex ga-2 ms-auto">
+          <v-btn variant="text" @click="toggle(false)">{{ t('取消') }}</v-btn>
+          <v-btn variant="flat" color="primary" @click="save">{{ t('保存') }}</v-btn>
+        </div>
       </v-card-actions>
     </v-card>
   </v-dialog>
 </template>
 
 <style scoped>
-.remote-settings-options { container: remote-settings / inline-size; }
-.render-modes { display: flex; width: 100%; }
-.render-modes .v-btn { flex: 1; padding-inline: 4px; min-width: 0; }
-.quality-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 182px), 1fr)); gap: 16px; }
-@container remote-settings (max-width: 490px) {
-  .render-modes :deep(.v-icon) { display: none; }
-  .render-modes { flex-direction: column; height: auto; }
-  .render-modes .v-btn { min-height: 36px; }
+.settings-heading { white-space: normal; line-height: 1.3; }
+.settings-actions { flex-wrap: wrap; justify-content: flex-start; }
+@media (max-width: 480px) {
+  .settings-actions .v-btn { min-width: 0; padding-inline: 8px; text-transform: none; letter-spacing: normal; }
 }
+.render-modes { display: flex; width: 100%; }
+.render-modes .v-btn { flex: 1; padding-inline: 4px; min-width: 0; min-height: 36px; }
+.quality-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 182px), 1fr)); gap: 16px; }
 </style>

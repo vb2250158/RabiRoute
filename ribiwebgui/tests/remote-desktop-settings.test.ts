@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { defaultSettings, launchRemote, readRemoteSettings, saveRemoteSettings, type DesktopRenderer }
+import { defaultSettings, launchRemote, probeViewer, readRemoteSettings, saveRemoteSettings, type DesktopRenderer }
   from "../../src/plugins/io.rabiroute.manager.core/web/computer/remoteDesktopSettings";
 import type { ComputerTarget } from "../../src/plugins/io.rabiroute.manager.core/web/computer/computerControlPresentation";
 
@@ -85,4 +85,80 @@ test("Manager launch passes the requested desktop rate and treats a lost receipt
   assert.equal(await launchRemote(target, { ...settings, renderer: "desktop" }, 1280, ""), "unavailable");
   assert.equal(await launchRemote(target, { ...settings, renderer: "browser" }, 1280, ""), "browser");
   assert.deepEqual(actions, ["probe", "open", "probe", "open", "probe", "probe"]);
+});
+
+test("a slow probe can recover without replaying the desktop launch", async t => {
+  const actions: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_: string, init: RequestInit) => {
+    const { action } = JSON.parse(String(init.body));
+    actions.push(action);
+    if (actions.length === 1) throw new DOMException("slow", "TimeoutError");
+    return Response.json({ data: { available: true, opened: action === "open" } });
+  });
+  assert.equal(await launchRemote(target, defaultSettings, 1280, ""), "desktop");
+  assert.deepEqual(actions, ["probe", "probe", "open"]);
+});
+
+test("a probe distinguishes a missing renderer, access denial and an inconclusive response", async t => {
+  let status = 200;
+  let requests = 0;
+  t.mock.method(globalThis, "fetch", async (_: string, init: RequestInit) => {
+    assert.equal(JSON.parse(String(init.body)).action, "probe");
+    requests++;
+    return Response.json({ data: { available: false, opened: false } }, { status });
+  });
+  assert.equal(await probeViewer(""), "unavailable");
+  status = 403;
+  assert.equal(await probeViewer(""), "denied");
+  status = 401;
+  assert.equal(await launchRemote(target, { ...defaultSettings, renderer: "desktop" }, 960, ""), "denied");
+  status = 404;
+  assert.equal(await probeViewer(""), "unconfirmed");
+  assert.equal(requests, 4);
+  status = 503;
+  assert.equal(await probeViewer(""), "unconfirmed");
+  assert.equal(requests, 6);
+  assert.equal(await launchRemote(target, defaultSettings, 960, ""), "browser");
+  assert.equal(await launchRemote(target, { ...defaultSettings, renderer: "desktop" }, 960, ""), "unconfirmed");
+  assert.equal(requests, 10);
+});
+
+test("a damaged probe reply is not evidence of an uninstalled viewer", async t => {
+  const request = t.mock.method(globalThis, "fetch", async () => Response.json({ data: {} }));
+  assert.equal(await probeViewer(""), "unconfirmed");
+  assert.equal(request.mock.callCount(), 1);
+});
+
+test("transient probe failures may retry, but an uncertain open never retries or starts the browser", async t => {
+  for (const lost of ["timeout", "busy", "malformed"]) {
+    const actions: string[] = [];
+    const request = t.mock.method(globalThis, "fetch", async (_: string, init: RequestInit) => {
+      const action = JSON.parse(String(init.body)).action;
+      actions.push(action);
+      if (actions.length === 1) throw new TypeError("fetch failed");
+      if (action === "probe") return Response.json({ data: { available: true } });
+      if (lost === "timeout") throw new DOMException("slow", "TimeoutError");
+      if (lost === "busy") return new Response(null, { status: 503 });
+      return Response.json({ data: {} });
+    });
+    assert.equal(await launchRemote(target, defaultSettings, 960, ""), "uncertain");
+    assert.deepEqual(actions, ["probe", "probe", "open"]);
+    request.mock.restore();
+  }
+});
+
+test("an obsolete card never opens a viewer or retries its probe for a replacement device", async t => {
+  for (const status of [200, 503]) {
+    let current = true;
+    const device = { ...target };
+    const request = t.mock.method(globalThis, "fetch", async (_: string, init: RequestInit) => {
+      assert.equal(JSON.parse(String(init.body)).action, "probe");
+      current = false;
+      device.instanceId = "another-device";
+      return Response.json({ data: { available: true } }, { status });
+    });
+    assert.equal(await launchRemote(device, defaultSettings, 960, "", () => current), "cancelled");
+    assert.equal(request.mock.callCount(), 1);
+    request.mock.restore();
+  }
 });

@@ -63,34 +63,65 @@ export function desktopRenderer(): DesktopRenderer | undefined {
     if (typeof module?.open === "function" && module.isAvailable() === true) return module;
   } catch { /* The local integration is unavailable. */ }
 }
-async function viewerRequest(token: string, launch?: Launch & { name: string }) {
-  const response = await fetch("/api/lan-agent/desktop-renderer", {
+function viewerRequest(token: string, timeoutMs: number, launch?: Launch & { name: string }) {
+  return fetch("/api/lan-agent/desktop-renderer", {
     method: "POST", headers: { "Content-Type": "application/json", ...(token ? { "x-rabiroute-webgui-token": token } : {}) },
     body: JSON.stringify(launch ? { action: "open", ...launch } : { action: "probe" }),
-    signal: AbortSignal.timeout(launch ? 18000 : 3000)
+    signal: AbortSignal.timeout(timeoutMs)
   });
-  if (!response.ok) throw new Error("Viewer unavailable");
-  return (await response.json()).data;
 }
 
-export async function viewerAvailable(token: string) {
-  if (desktopRenderer()) return true;
-  try { return (await viewerRequest(token)).available === true; }
-  catch { return false; }
+export type ViewerStatus = "available" | "unavailable" | "unconfirmed" | "denied";
+
+async function probeInstalledViewer(token: string, current?: () => boolean): Promise<ViewerStatus> {
+  // Only the read-only probe is safe to repeat. An open may already own a session.
+  for (const timeoutMs of [3000, 5000]) {
+    if (current && !current()) return "unconfirmed";
+    try {
+      const response = await viewerRequest(token, timeoutMs);
+      if (response.status === 401 || response.status === 403) return "denied";
+      if ([408, 502, 503, 504].includes(response.status)) continue;
+      if (!response.ok) return "unconfirmed";
+      const available = (await response.json())?.data?.available;
+      if (typeof available !== "boolean") return "unconfirmed";
+      return available ? "available" : "unavailable";
+    } catch (error) {
+      if (!(error instanceof TypeError || (error instanceof DOMException && error.name === "TimeoutError"))) {
+        return "unconfirmed";
+      }
+    }
+  }
+  return "unconfirmed";
 }
 
-export async function launchRemote(target: ComputerTarget, settings: RemoteSettings, deviceWidth: number, token?: string) {
+export async function probeViewer(token: string): Promise<ViewerStatus> {
+  return desktopRenderer() ? "available" : probeInstalledViewer(token);
+}
+
+export async function launchRemote(target: ComputerTarget, settings: RemoteSettings, deviceWidth: number,
+                                   token?: string, current?: () => boolean) {
+  const { instanceId, ownerDeviceId, name } = target;
   const { renderer, fps, maxWidth, exitShortcut } = settings;
+  if (current && !current()) return "cancelled";
   if (renderer === "browser") return "browser";
   const module = desktopRenderer();
-  if (module || (token !== undefined && await viewerAvailable(token))) {
-    try {
-      const request = { instanceId: target.instanceId, ownerDeviceId: target.ownerDeviceId,
-        fps: fps || 60, maxWidth: maxWidth || deviceWidth, autoFps: !fps, autoWidth: !maxWidth, exitShortcut };
-      const accepted = module ? module.open(request) : (await viewerRequest(token!, { ...request, name: target.name })).opened;
-      if (accepted === true) return "desktop";
-      if (accepted !== false) return "uncertain";
-    } catch { return "uncertain"; }
+  if (!module) {
+    const state = token === undefined ? "unavailable" : await probeInstalledViewer(token, current);
+    if (current && !current()) return "cancelled";
+    if (state !== "available") return renderer === "auto" ? "browser" : state;
   }
+  const request = { instanceId, ownerDeviceId,
+    fps: fps || 60, maxWidth: maxWidth || deviceWidth, autoFps: !fps, autoWidth: !maxWidth, exitShortcut };
+  try {
+    let accepted: unknown;
+    if (module) accepted = module.open(request);
+    else {
+      const response = await viewerRequest(token!, 18000, { ...request, name });
+      if (!response.ok) return "uncertain";
+      accepted = (await response.json())?.data?.opened;
+    }
+    if (accepted === true) return "desktop";
+    if (accepted !== false) return "uncertain";
+  } catch { return "uncertain"; }
   return renderer === "auto" ? "browser" : "unavailable";
 }

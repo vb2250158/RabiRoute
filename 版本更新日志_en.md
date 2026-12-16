@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Remote control settings (`io.rabiroute.manager.core` 0.1.199) distinguish an unavailable desktop renderer from a failed check or a permission issue. Temporary failures trigger one more check, and you can retry manually. Leaving the page or switching devices cancels a pending check. If a launch remains unconfirmed, you’ll be prompted to check the taskbar before opening another window. On narrow screens, all three rendering modes stack vertically with their icons and labels visible.
+
 - Windows remote control now shows the latest frame on the GPU when connecting or returning from Mini. When the stream is faster than the display, the window draws at the current monitor’s refresh rate to reduce pointer lag. A slow decoder start under load is also less likely to trigger a premature switch to 60 FPS.
 
 - Persona 0.1.187 keeps all three Agent tabs visible on narrow screens. Drafts, attachments and pending receipts stay with each conversation when you switch tabs. Use the checklist button to search by Agent name, type or integration.

@@ -8,6 +8,7 @@ import { type ComputerTarget, type ComputerFieldSchema, computerTargetKey, compu
 import { deviceSystemIcon, deviceSystemName } from "./deviceSystem";
 import { COMPUTER_ACTIONS, computerActionDefinition, isComputerReadOnlyAction } from "@shared/agentInteractiveProtocol";
 import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
+import { confirmDialog } from "../../../../../ribiwebgui/src/components/ui/confirmDialog";
 import { managerAccessToken } from "../../../../../ribiwebgui/src/managerApi";
 import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
 import ComputerControlSchemaFields from "./ComputerControlSchemaFields.vue";
@@ -138,16 +139,43 @@ const previewKey = computed(() => {
 const settingSchema = computed(() => draft.value?.saved.schema as ComputerFieldSchema | undefined);
 const desktopQuality = computed(() => computerRecordingQuality(draft.value?.saved.settings.recording ?? props.target.computerSettings?.recording));
 const rendererIssue = ref("");
+const remoteTarget = computed(() => props.active && connected.value && enabled.value &&
+  features.value.input !== false && features.value.observation !== false &&
+  available("input") && available("observation") ? computerTargetKey(props.target) : "");
+let launchRevision = 0;
+let unconfirmedTarget: string | undefined;
+watch(remoteTarget, () => { ++launchRevision; rendererIssue.value = ""; });
+
 async function openRemoteDesktop() {
-  if (remoteDesktopClosing.value || remoteDesktopOpen.value) return;
+  const key = remoteTarget.value;
+  if (!key || remoteDesktopClosing.value || remoteDesktopOpen.value) return;
+  const revision = ++launchRevision;
+  const current = () => !disposed && revision === launchRevision && key === remoteTarget.value;
   remoteDesktopIssue.value = "";
   rendererIssue.value = "";
   remoteDesktopClosing.value = true;
-  const result = await launchRemote(props.target, readRemoteSettings(), desktopQuality.value.maxWidth, managerAccessToken() ?? "");
-  remoteDesktopClosing.value = false;
-  if (result === "unavailable") rendererIssue.value = t("未检测到桌面渲染模块。请先安装，或选择自动或浏览器渲染。");
-  if (result === "uncertain") rendererIssue.value = t("请检查桌面窗口，尚未确认远控是否打开。");
-  if (result === "browser") remoteDesktopOpen.value = true;
+  try {
+    if (unconfirmedTarget === key) {
+      const retry = await confirmDialog({
+        title: t("重新打开远控窗口？"),
+        message: t("上次启动还没有收到确认。请先查看任务栏，确认没有远控窗口后再打开。"),
+        confirmText: t("再次打开")
+      });
+      if (!retry || !current()) return;
+      unconfirmedTarget = undefined;
+    }
+    const result = await launchRemote(props.target, readRemoteSettings(), desktopQuality.value.maxWidth,
+      managerAccessToken() ?? "", current);
+    if (result === "uncertain") unconfirmedTarget = key;
+    if (!current()) return;
+    if (result === "unconfirmed") rendererIssue.value = t("无法确认桌面渲染是否可用，请重试。");
+    if (result === "denied") rendererIssue.value = t("当前页面无权使用桌面渲染。");
+    if (result === "unavailable") rendererIssue.value = t("当前页面无法使用桌面渲染。请检查本机组件，或选择浏览器渲染。");
+    if (result === "uncertain") rendererIssue.value = t("请检查桌面窗口，尚未确认远控是否打开。");
+    if (result === "browser") remoteDesktopOpen.value = true;
+  } finally {
+    remoteDesktopClosing.value = false;
+  }
 }
 function closeRemoteDesktop(completion: Promise<boolean>) {
   remoteDesktopOpen.value = false;
@@ -326,7 +354,7 @@ onBeforeUnmount(() => { disposed = true; ++readRevision; ++actionRevision; readC
       </v-chip>
     </div>
     <footer class="device-control-card__actions">
-      <v-btn v-if="connected && located && available('input') && available('observation')" data-remote-control prepend-icon="mdi-remote-desktop" size="small" variant="tonal" :loading="remoteDesktopClosing" :disabled="!enabled || features.input === false || features.observation === false" @click="openRemoteDesktop">{{ t('远程控制') }}</v-btn>
+      <v-btn v-if="connected && located && available('input') && available('observation')" data-remote-control prepend-icon="mdi-remote-desktop" size="small" variant="tonal" :loading="remoteDesktopClosing" :disabled="!remoteTarget" @click="openRemoteDesktop">{{ t('远程控制') }}</v-btn>
       <DeviceSettingsDialog :open="settingsOpen && active" :eager="detailsVisited" :name="target.name"
       :icon="systemIcon" @update:open="emit('update:settingsOpen', $event)">
     <div v-if="detailsVisited" class="computer-details">
@@ -359,7 +387,7 @@ onBeforeUnmount(() => { disposed = true; ++readRevision; ++actionRevision; readC
           <p v-if="workReadAt" class="computer-note">{{ t('最近状态读取：') }} {{ new Date(workReadAt).toLocaleTimeString() }}</p>
         </div>
         <div class="work-buttons">
-          <v-btn :disabled="!connected || !enabled || features.input === false || features.observation === false || !available('input') || !available('observation')" :loading="remoteDesktopClosing" variant="tonal" @click="openRemoteDesktop">{{ t('远程控制') }}</v-btn>
+          <v-btn :disabled="!remoteTarget" :loading="remoteDesktopClosing" variant="tonal" @click="openRemoteDesktop">{{ t('远程控制') }}</v-btn>
           <v-btn v-if="hasControlSession" color="warning" variant="tonal" :loading="busy === 'control.end'" @click="endControl">{{ t('退出控制') }}</v-btn>
           <v-btn v-if="hasTrackingWork" variant="tonal" :disabled="!connected" :loading="busy === 'annotation.track.stop'" @click="stopTracking">{{ t('停止跟踪') }}</v-btn>
           <v-btn variant="text" :disabled="!connected" @click="refreshWork">{{ t('刷新工作状态') }}</v-btn>

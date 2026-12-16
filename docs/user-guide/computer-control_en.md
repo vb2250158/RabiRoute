@@ -49,6 +49,8 @@ Press Ctrl+Alt+Enter to disconnect immediately. To change it, select **Disconnec
 
 Before connecting, choose **Remote control settings** next to **Device list**. Rendering mode, target frame rate, maximum width and exit shortcut apply to every computer you connect to from this browser. **Auto** (default) uses the local desktop renderer when available and opens in the browser otherwise. **Desktop** requires the module. **Browser** always opens in the browser.
 
+A temporary connection problem triggers one more check. You can also select **Retry**. Each connection checks again. **Auto** uses the browser if desktop rendering cannot be confirmed before launch. Leaving the page or losing the device during detection cancels the launch. If a desktop launch was requested but remains unconfirmed, clicking again prompts you to check the taskbar first.
+
 On the controlling Windows PC, use Python 3.13 and run the [installer](../../desktop/tray-task-window/remote-control/install.ps1) from the source tree. Select Remote control in the local Manager web page. The window shows the Rabi startup animation while connecting. Move to the top margin to reveal the toolbar and hover over icons for details.
 
 - Use the taskbar or Alt+Tab to switch to the window. It stays at the normal stacking level. Drag the top margin to move it or the edges to resize it. Close it or press Alt+F4 to disconnect. Returning from Mini or the bubble, or reconnecting, restores the position, size and full-size state saved for that device. The pointer remains free in both window modes.
