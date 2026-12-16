@@ -11,6 +11,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Fixed a Windows packaging failure caused by the stale migration target for io.rabiroute.manager.persona. Version 0.1.184 is now a migration source and the target matches the bundled version, 0.1.185.
 
+- Home now offers separate resets for the card, section layout and sidebar menu. Resetting one keeps the others intact. The last visible Home section stays on.
+
 - io.rabiroute.manager.core 0.1.198 / io.rabiroute.manager.desktop 0.1.21 / io.rabiroute.manager.persona 0.1.186 update the WebGUI and desktop windows. Home resumes existing Agent conversations, shows pending replies and opens remote control for supported computers. The grouped sidebar supports search, ordering and hidden links. Customize the Home card and filter a flat list of Agent conversations. Role settings, plans and memory are now in Role services. Existing conversation and role links still work.
 
 - Themes now cover WebGUI, plugin controls and Windows desktop windows. In the desktop widget library, edit built-in notifications, add clocks, notes, countdowns or photos, filter by type, pin, switch to a compact list and share through files or GitHub. [Setup and sharing](docs/user-guide/interface-theme_en.md) · [Widget format](widgets/README_en.md)

@@ -16,6 +16,7 @@ Choose Create theme to import an image, animated image or HTML. Drag to position
 
 - On Home, choose **Edit card**. Keep the landscape, follow the theme, or use a picture, GIF, video or HTML. Images can be up to 16 MB and videos up to 64 MB. HTML can contain static markup and CSS animations up to 96 KB. Scripts and external assets are disabled. Leave the title empty to use the conversation name, or choose another destination for the card.
 - In **Customize Home → Home sections**, reorder the card, recent conversations, pending replies and devices. Keep at least one section. Choose **Customize menu** next to **All features** to rename groups and reorder or hide links. Hidden links remain in **All features**.
+- **Reset card** restores the background, text and click action. **Reset layout** restores the order and visibility of Home sections. **Reset menu** restores the sidebar. Save to apply a change or cancel to keep your previous settings.
 - This browser stores the layout, media and sidebar preferences. Keep the original media before clearing site data or moving browsers. The host saves its theme and widgets separately.
 
 ## Edit, create and share desktop widgets

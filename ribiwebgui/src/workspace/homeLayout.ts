@@ -13,6 +13,14 @@ export function defaultHome(): HomeLayout {
   return { type: "landscape", x: 50, y: 50, shade: 0, zoom: 100, headline: "", caption: "", action: "",
     order: [...homeBlocks], hidden: [] };
 }
+export function resetHomeSection(layout: HomeLayout, section: "card" | "modules"): HomeLayout {
+  const fresh = defaultHome();
+  if (section === "modules") return { ...layout, order: fresh.order, hidden: fresh.hidden };
+  return { ...fresh, order: [...layout.order], hidden: [...layout.hidden] };
+}
+export function lastVisibleBlock(layout: HomeLayout, block: HomeBlock) {
+  return !layout.hidden.includes(block) && layout.order.every(id => id === block || layout.hidden.includes(id));
+}
 export function validateMedia(blob: Blob, type: HeroKind) {
   const video = type === "video";
   const valid = video ? /^(video\/(mp4|webm|ogg))$/ : /^image\/(png|jpeg|gif|webp|avif)$/;

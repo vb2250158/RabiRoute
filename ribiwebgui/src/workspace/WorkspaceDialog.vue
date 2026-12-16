@@ -119,7 +119,7 @@ watch([sessions, devices], () => { focused.value = 0; void nextTick(mark); });
           </section>
         </div>
         <footer class="workspace-dialog-head">
-          <v-btn variant="text" prepend-icon="mdi-restore" @click="draft = readMenu(null)">{{ t("恢复默认") }}</v-btn><v-spacer />
+          <v-btn variant="text" prepend-icon="mdi-restore" @click="draft = readMenu(null)">{{ t("重置菜单") }}</v-btn><v-spacer />
           <v-btn variant="text" @click="close">{{ t("取消") }}</v-btn><v-btn color="primary" @click="save">{{ t("保存菜单") }}</v-btn>
         </footer>
       </template>

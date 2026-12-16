@@ -2,7 +2,7 @@
 import { computed, ref, shallowRef } from "vue";
 import { useI18n } from "../i18n";
 import { userFacingError } from "../userFacingError";
-import { defaultHome, saveHome, starterCode, validateMedia, type HeroKind, type HomeBlock, type HomeLayout } from "./homeLayout";
+import { lastVisibleBlock, resetHomeSection, saveHome, starterCode, validateMedia, type HeroKind, type HomeBlock, type HomeLayout } from "./homeLayout";
 import { useWorkspace } from "./directory";
 import HomeBanner from "./HomeBanner.vue";
 
@@ -46,7 +46,16 @@ function step(idx: number, diff: number) {
   const order = draft.value.order;
   order.splice(idx + diff, 0, ...order.splice(idx, 1));
 }
+function resetSection() {
+  draft.value = resetHomeSection(draft.value, tab.value);
+  if (tab.value === "card") {
+    media.value = {};
+    failed.value = false;
+  }
+  issues.value = "";
+}
 function toggle(id: HomeBlock) {
+  if (lastVisibleBlock(draft.value, id)) return;
   const off = draft.value.hidden;
   draft.value.hidden = off.includes(id) ? off.filter(v => v !== id) : [...off, id];
 }
@@ -108,14 +117,15 @@ async function save() {
             <span>{{ t(blocks[block]) }}</span>
             <v-btn icon="mdi-arrow-up" size="small" variant="text" :disabled="i === 0" :aria-label="t('上移') + t(blocks[block])" @click="step(i, -1)" />
             <v-btn icon="mdi-arrow-down" size="small" variant="text" :disabled="i === draft.order.length-1" :aria-label="t('下移') + t(blocks[block])" @click="step(i, 1)" />
-            <v-switch :aria-label="t(blocks[block])" :model-value="!draft.hidden.includes(block)" hide-details inset color="primary" @update:model-value="toggle(block)" />
+            <v-switch :aria-label="t(blocks[block])" :model-value="!draft.hidden.includes(block)"
+              :disabled="lastVisibleBlock(draft, block)" hide-details inset color="primary" @update:model-value="toggle(block)" />
           </div>
         </template>
         <small>{{ t("首页布局和媒体只保存在当前浏览器。") }}</small>
         <v-alert v-if="failed || issues" type="error" variant="tonal" density="compact">{{ failed ? t("文件无法播放，请选择其他格式。") : issues }}</v-alert>
       </div>
       <footer class="workspace-dialog-head">
-        <v-btn variant="text" @click="draft = defaultHome(); failed = false; issues = ''">{{ t("恢复默认") }}</v-btn>
+        <v-btn variant="text" :disabled="busy" @click="resetSection">{{ tab === "card" ? t("重置卡片") : t("重置布局") }}</v-btn>
         <v-spacer /><v-btn variant="text" @click="emit('close')">{{ t("取消") }}</v-btn>
         <v-btn color="primary" :loading="busy" :disabled="failed" @click="save">{{ t("保存更改") }}</v-btn>
       </footer>
