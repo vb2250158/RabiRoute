@@ -9,7 +9,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
-- Completed the package migration target for io.rabiroute.manager.persona 0.1.185: the migration list now includes 0.1.184 as a source and targets 0.1.185, fixing the 0.15.250 Windows packaging failure caused by the missing persona 0.1.185 manifest entry.
+- Fixed a Windows packaging failure caused by the stale migration target for io.rabiroute.manager.persona. Version 0.1.184 is now a migration source and the target matches the bundled version, 0.1.185.
 
 - io.rabiroute.manager.persona 0.1.185 / io.rabiroute.endpoint.douyin-personal 0.1.2 / io.rabiroute.endpoint.xiaohongshu-personal 0.1.2 — Show the account form when adding a Douyin or Xiaohongshu personal endpoint. Save the alias and optional inbox settings for that endpoint.
 

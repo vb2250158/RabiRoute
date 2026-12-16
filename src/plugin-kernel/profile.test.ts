@@ -663,14 +663,17 @@ test("speech receipt update migrates existing package selections without changin
   assert.equal(await fs.readFile(profilePath, "utf8"), raw);
 });
 
-test("desktop package migration targets are present in the single-version build profile", async () => {
+test("desktop package migrations target the shipped version in both the plugin and the build profile", async () => {
   const profileRoot = new URL("../../plugins/profiles/", import.meta.url);
   const [profile, migrations] = await Promise.all(["desktop.json", "package-migrations.json"].map(async name =>
     JSON.parse(await fs.readFile(new URL(name, profileRoot), "utf8"))));
   for (const migration of migrations.packages) {
+    const { packageId, toVersion, fromVersions } = migration;
+    assert.equal(toVersion, await packageReleaseVersion(packageId), `${packageId} migration target differs from the shipped plugin`);
+    assert.ok(!fromVersions.includes(toVersion), `${packageId} cannot migrate to itself`);
     assert.ok(profile.instances.some((instance: { package: string; version: string }) =>
-      instance.package === migration.packageId && instance.version === migration.toVersion),
-      `Missing migration target ${migration.packageId}@${migration.toVersion}`);
+      instance.package === packageId && instance.version === toVersion),
+      `Missing migration target ${packageId}@${toVersion}`);
   }
 });
 
