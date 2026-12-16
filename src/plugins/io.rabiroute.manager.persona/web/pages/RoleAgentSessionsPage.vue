@@ -7,6 +7,7 @@ import { isWebPageRouteActive, onTrustedWebPageRegistrationChange, registeredWeb
 import AgentAdapterCapabilitiesDialog from "../components/AgentAdapterCapabilitiesDialog.vue";
 import AgentEndDirectory from "../components/AgentEndDirectory.vue";
 import PersonaAgentSessions from "../components/PersonaAgentSessions.vue";
+import { provideAgentSessionDrafts } from "../persona/agentWebChatDrafts";
 import { providePersonaService } from "../persona/personaServiceClient";
 
 const route = useRoute();
@@ -14,6 +15,7 @@ const router = useRouter();
 const { t } = useI18n();
 const roleId = String(route.params.roleId || "");
 providePersonaService(String(route.query.source || ""));
+provideAgentSessionDrafts();
 
 function configureAgent(type: string) {
   void router.push({
@@ -54,7 +56,7 @@ watch([tab, usageView], ([active, view], _, onCleanup) => {
 <template>
   <div class="page-shell agent-services-page" :class="{ 'agent-services-page--sessions': tab === 'sessions' }">
     <div class="agent-services-toolbar">
-      <v-tabs :model-value="tab" color="primary" show-arrows :aria-label="t('Agent服务')" @update:model-value="selectTab">
+      <v-tabs :model-value="tab" color="primary" :aria-label="t('Agent服务')" @update:model-value="selectTab">
         <v-tab id="agent-services-tab-sessions" value="sessions" aria-controls="agent-services-panel-sessions">{{ t('Agent 会话') }}</v-tab>
         <v-tab id="agent-services-tab-usage" value="usage" aria-controls="agent-services-panel-usage">{{ t('用量统计') }}</v-tab>
         <v-tab id="agent-services-tab-agents" value="agents" aria-controls="agent-services-panel-agents">{{ t('Agent端列表') }}</v-tab>
@@ -88,6 +90,7 @@ watch([tab, usageView], ([active, view], _, onCleanup) => {
 }
 .agent-services-panel { min-width: 0; min-height: 0; }
 .agent-services-toolbar {
+  container: agent-toolbar / inline-size;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -95,4 +98,23 @@ watch([tab, usageView], ([active, view], _, onCleanup) => {
   min-width: 0;
 }
 .agent-services-toolbar > .v-tabs { min-width: 0; }
+@container agent-toolbar (max-width: 560px) {
+  .agent-services-toolbar > .v-tabs { flex: 1 1 auto; }
+  .agent-services-toolbar :deep(.v-slide-group__content) {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+  .agent-services-toolbar :deep(.v-tab) {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding-inline: 4px;
+    font-size: .8125rem;
+    letter-spacing: 0;
+  }
+  .agent-services-toolbar :deep(.v-btn__content) {
+    white-space: normal;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+  }
+}
 </style>

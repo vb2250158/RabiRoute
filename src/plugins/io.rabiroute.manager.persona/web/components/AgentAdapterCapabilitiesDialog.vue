@@ -17,6 +17,19 @@ const unavailable = shallowRef<string[]>([]);
 const descriptors = import.meta.glob<ModuleDeclaration>("../../../*/agent-adapter.json", { eager: true, import: "default" });
 const versions = import.meta.glob<string>("../../../*/rabi.plugin.json", { eager: true, import: "version" });
 const selection = shallowRef<{ adapter: AdapterRow; tag: Enhancement } | null>(null);
+let detailTrigger: HTMLElement | undefined;
+
+function showDetail(adapter: AdapterRow, tag: Enhancement, event: MouseEvent) {
+  detailTrigger = event.currentTarget as HTMLElement;
+  selection.value = { adapter, tag };
+}
+
+function restoreDetailFocus() {
+  if (selection.value) return;
+  if (open.value && detailTrigger?.isConnected) detailTrigger.focus({ preventScroll: true });
+  detailTrigger = undefined;
+}
+
 defineProps<{ canConfigure?: boolean }>();
 const emit = defineEmits<{ configure: [type: string] }>();
 const hookTab = ref("events");
@@ -63,6 +76,16 @@ type AdapterRow = { key: string; manifest: PublishedManifest; enhancements: Enha
 type CellStatus = { kind: "full" | "partial" | "none"; icon: string; text: string; label: string; title: string };
 const inlineEnhancementLimit = 3;
 const adapters = shallowRef<AdapterRow[]>([]);
+const search = ref<string | null>("");
+const filterText = computed(() => search.value?.trim().toLowerCase() ?? "");
+const filteredAdapters = computed(() => {
+  const query = filterText.value;
+  if (!query) return adapters.value;
+  return adapters.value.filter(({ manifest, enhancements }) =>
+    [manifest.label, manifest.type, ...enhancements.map(tag => t(tag.label))]
+      .some(label => label.toLowerCase().includes(query))
+  );
+});
 
 /**
  * 单元格状态的唯一判定处。
@@ -149,6 +172,7 @@ function adapterRows(catalog: WebPluginCatalog) {
 const reload = ref(0);
 watch([open, reload], async ([visible], _, onCleanup) => {
   if (!visible) {
+    search.value = "";
     selection.value = null;
     return;
   }
@@ -172,20 +196,41 @@ watch([open, reload], async ([visible], _, onCleanup) => {
 </script>
 
 <template>
-  <v-dialog v-model="open" :persistent="selection !== null" no-click-animation max-width="1120" aria-labelledby="agent-capabilities-title">
+  <v-dialog v-model="open" :persistent="selection !== null" no-click-animation max-width="1120" height="720" aria-labelledby="agent-capabilities-title">
     <template #activator="{ props: activator }">
-      <v-btn v-bind="activator" variant="text" rounded="pill" size="small" class="agent-capabilities-trigger" prepend-icon="mdi-format-list-checks">
+      <v-btn
+        v-bind="activator"
+        variant="text"
+        rounded="pill"
+        size="small"
+        class="agent-capabilities-trigger"
+        prepend-icon="mdi-format-list-checks"
+        :aria-label="t('Agent 能力支持列表')"
+        :title="t('Agent 能力支持列表')"
+      >
         {{ t('Agent 能力支持列表') }}
       </v-btn>
     </template>
     <v-card class="agent-capabilities-card">
       <div class="agent-capabilities-heading">
-        <v-card-title id="agent-capabilities-title">{{ t('Agent 能力支持列表') }}</v-card-title>
+        <v-card-title id="agent-capabilities-title" class="text-wrap">{{ t('Agent 能力支持列表') }}</v-card-title>
         <v-btn icon="mdi-close" variant="text" size="small" :aria-label="t('关闭')" @click="open = false" />
       </div>
       <v-card-subtitle class="agent-capabilities-caption">
         {{ t('按 Rabi 的 Agent 插件声明列出支持的功能。✓ 完全支持，○ 部分支持，— 未声明。点击增强标签查看详情。') }}
       </v-card-subtitle>
+      <v-text-field
+        v-if="adapters.length && !failed"
+        v-model="search"
+        class="agent-capabilities-search"
+        :label="t('搜索')"
+        :placeholder="t('Agent 插件')"
+        prepend-inner-icon="mdi-magnify"
+        variant="outlined"
+        density="compact"
+        clearable
+        hide-details
+      />
       <v-card-text class="agent-capabilities-content">
         <v-progress-linear v-if="loading" indeterminate color="primary" :aria-label="t('正在读取 Agent 能力')" />
         <v-alert v-else-if="failed" type="error" variant="tonal">
@@ -195,6 +240,7 @@ watch([open, reload], async ([visible], _, onCleanup) => {
         <template v-else>
           <v-alert v-if="partial" type="warning" variant="tonal" class="mb-3">{{ t('部分适配器信息暂不可用。') }} {{ unavailable.join('、') }}</v-alert>
           <p v-if="!adapters.length">{{ t('当前服务没有可显示的 Agent 适配器。') }}</p>
+          <p v-else-if="!filteredAdapters.length" role="status">{{ t('没有匹配的 Agent 端') }}</p>
           <v-table v-else fixed-header density="compact" class="agent-capabilities-table" :aria-label="t('Agent 能力支持列表')">
             <thead>
               <tr>
@@ -204,7 +250,7 @@ watch([open, reload], async ([visible], _, onCleanup) => {
               </tr>
             </thead>
             <tbody>
-              <tr v-for="adapter in adapters" :key="adapter.key">
+              <tr v-for="adapter in filteredAdapters" :key="adapter.key">
                 <th scope="row">
                   <span class="agent-capabilities-adapter">
                     <AgentAvatar :provider="adapter.manifest.type" :size="24" aria-hidden="true" />
@@ -212,6 +258,7 @@ watch([open, reload], async ([visible], _, onCleanup) => {
                   </span>
                 </th>
                 <td v-for="column in columns" :key="column.feature">
+                  <span class="agent-capabilities-feature" aria-hidden="true">{{ t(column.label) }}</span>
                   <span
                     class="agent-capabilities-status"
                     :class="`is-${statusOf(adapter, column.feature).kind}`"
@@ -225,19 +272,20 @@ watch([open, reload], async ([visible], _, onCleanup) => {
                   </span>
                 </td>
                 <td class="agent-enhancements-cell">
+                  <span class="agent-capabilities-feature" aria-hidden="true">{{ t('Rabi 集成增强') }}</span>
                   <div v-if="adapter.enhancements.length" class="agent-enhancements-inline">
                     <v-btn
-                      v-for="tag in adapter.enhancements.slice(0, inlineEnhancementLimit)"
+                      v-for="tag in filterText ? adapter.enhancements : adapter.enhancements.slice(0, inlineEnhancementLimit)"
                       :key="tag.id" size="x-small" rounded="pill" variant="tonal"
                       class="agent-enhancements-chip"
                       :aria-label="`${adapter.manifest.label} · ${t(tag.label)}`"
                       aria-haspopup="dialog"
-                      @click="selection = { adapter, tag }"
+                      @click="showDetail(adapter, tag, $event)"
                     >{{ t(tag.label) }}</v-btn>
-                    <v-btn v-if="adapter.enhancements.length > inlineEnhancementLimit"
+                    <v-btn v-if="!filterText && adapter.enhancements.length > inlineEnhancementLimit"
                       variant="tonal" size="x-small" rounded="pill" aria-haspopup="dialog"
                       :aria-label="`${t('查看全部增强标签')} · ${adapter.manifest.label}`"
-                      @click="selection = { adapter, tag: adapter.enhancements[inlineEnhancementLimit]! }"
+                      @click="showDetail(adapter, adapter.enhancements[inlineEnhancementLimit]!, $event)"
                     >…</v-btn>
                   </div>
                   <span v-else :aria-label="t('暂无 Rabi 集成增强')">—</span>
@@ -249,7 +297,7 @@ watch([open, reload], async ([visible], _, onCleanup) => {
       </v-card-text>
     </v-card>
     <v-dialog :model-value="!!selection" :max-width="detail?.steps.length ? 880 : 640" scrollable aria-labelledby="enhancement-title"
-      @update:model-value="value => { if (!value) selection = null; }">
+      @update:model-value="value => { if (!value) selection = null; }" @after-leave="restoreDetailFocus">
       <v-card v-if="selection && detail" :class="{ 'hook-card': detail.steps.length }">
         <div class="agent-capabilities-heading">
           <v-card-title id="enhancement-title" class="text-wrap d-flex align-center ga-2">
@@ -345,6 +393,17 @@ watch([open, reload], async ([visible], _, onCleanup) => {
   background: var(--rr-accent-surface);
   color: var(--rr-accent-text);
 }
+@container agent-toolbar (max-width: 560px) {
+  .agent-capabilities-trigger.v-btn {
+    width: 40px;
+    min-width: 40px;
+    height: 40px;
+    padding: 0;
+  }
+  .agent-capabilities-trigger :deep(.v-btn__content) { display: none; }
+  .agent-capabilities-trigger :deep(.v-btn__prepend) { margin: 0; }
+  .agent-capabilities-trigger :deep(.v-icon) { font-size: 20px; }
+}
 .agent-capabilities-heading {
   display: flex;
   align-items: center;
@@ -356,6 +415,7 @@ watch([open, reload], async ([visible], _, onCleanup) => {
 .agent-capabilities-content,
 .agent-capabilities-table { min-height: 0; }
 .agent-capabilities-card.v-card {
+  container: agent-capabilities / inline-size;
   max-height: 100%;
   overflow: hidden;
 }
@@ -364,10 +424,24 @@ watch([open, reload], async ([visible], _, onCleanup) => {
   flex-direction: column;
   overflow: hidden;
 }
-.agent-capabilities-table { max-height: 60dvh; }
+.agent-capabilities-search {
+  flex: none;
+  margin: 12px 24px 0;
+}
+.agent-capabilities-feature { display: none; }
+.agent-capabilities-table { flex: 1 1 auto; }
 .agent-capabilities-table :deep(.v-table__wrapper) { overscroll-behavior: contain; }
+.agent-capabilities-table :deep(table) { table-layout: fixed; }
 .agent-capabilities-table th,
-.agent-capabilities-table td { white-space: nowrap; }
+.agent-capabilities-table td { white-space: normal; overflow-wrap: anywhere; }
+.agent-capabilities-table.v-table thead tr th {
+  font-size: .8125rem;
+  letter-spacing: 0;
+  text-wrap: balance;
+}
+.agent-capabilities-table thead th:first-child { width: 17%; }
+.agent-capabilities-table .agent-enhancements-heading { width: 22%; }
+.agent-capabilities-table.v-table tr > :is(th, td) { padding: 6px; }
 .agent-capabilities-table th:not(:first-child),
 .agent-capabilities-table td { text-align: center; }
 .agent-capabilities-table tbody th { font-weight: 500; }
@@ -377,12 +451,10 @@ watch([open, reload], async ([visible], _, onCleanup) => {
 .agent-enhancements-all {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
 }
-.agent-enhancements-all {
-  align-content: flex-start;
-  flex-wrap: wrap;
-}
+.agent-enhancements-all { align-content: flex-start; }
 .agent-enhancements-chip { max-width: 110px; }
 .agent-enhancements-chip { text-transform: none; letter-spacing: normal; min-width: 0; }
 .agent-enhancements-all .v-btn { text-transform: none; letter-spacing: normal; }
@@ -471,12 +543,12 @@ watch([open, reload], async ([visible], _, onCleanup) => {
   align-items: baseline;
   gap: 3px;
   cursor: help;
-  white-space: nowrap;
+  white-space: normal;
 }
 .agent-capabilities-status-icon { font-size: 14px; line-height: 1; }
 .agent-capabilities-status-text { font-size: 11.5px; }
-.agent-capabilities-status.is-full { color: rgb(var(--v-theme-success)); }
-.agent-capabilities-status.is-partial { color: rgb(var(--v-theme-warning)); }
+.agent-capabilities-status.is-full { color: var(--rr-success-text); }
+.agent-capabilities-status.is-partial { color: var(--rr-warning-text); }
 .agent-capabilities-status.is-none { color: var(--rr-muted); }
 .agent-capabilities-status-label {
   position: absolute;
@@ -485,5 +557,54 @@ watch([open, reload], async ([visible], _, onCleanup) => {
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
+}
+@container agent-capabilities (max-width: 1000px) {
+  .agent-capabilities-heading .v-card-title { font-size: 1.0625rem; }
+  .agent-capabilities-search { margin-inline: 16px; }
+  .agent-capabilities-card > .agent-capabilities-content.v-card-text { padding: 8px 16px 16px; }
+  .agent-capabilities-table :deep(table),
+  .agent-capabilities-table tbody { display: block; }
+  .agent-capabilities-table.v-table thead {
+    display: block;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .agent-capabilities-table tbody tr {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+    padding-block: 12px;
+  }
+  .agent-capabilities-table tbody tr + tr { border-top: 1px solid var(--rr-border); }
+  .agent-capabilities-content .agent-capabilities-table.v-table tbody tr > :is(th, td) {
+    height: auto;
+    padding: 0;
+    border: 0;
+    text-align: start;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .agent-capabilities-table th,
+  .agent-capabilities-table .agent-enhancements-cell { grid-column: 1 / -1; }
+  .agent-capabilities-adapter { font-weight: 600; }
+  .agent-capabilities-feature {
+    display: block;
+    color: var(--rr-muted);
+    font-size: .8125rem;
+    margin-bottom: 2px;
+  }
+  .agent-capabilities-status-text { font-size: .8125rem; }
+  .agent-enhancements-inline .v-btn { min-height: 32px; }
+}
+@container agent-capabilities (max-width: 440px) {
+  .agent-capabilities-table tbody tr { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-height: 520px) {
+  .agent-capabilities-card.v-card { overflow-y: auto; }
+  .agent-capabilities-card > .agent-capabilities-content,
+  .agent-capabilities-table { flex: none; }
 }
 </style>

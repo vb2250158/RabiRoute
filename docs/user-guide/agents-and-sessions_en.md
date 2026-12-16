@@ -10,7 +10,11 @@ English | <a href="./agents-and-sessions.md">简体中文</a> | <a href="./agent
 
 Messages run from oldest to newest, with new messages at the bottom. A thin scrollbar stays inside the message pane. Loading earlier messages preserves the reading position, while the conversation list and details remain independently accessible.
 
-Open **Agent services** in the sidebar. Choose an Agent and its connection instance, then select an existing session. Search, refresh, or load more from the list. The conversation shows the inputs and replies available from that Agent.
+Open **Agent services → Agent sessions**. Select a conversation from the chronological list, search by title or filter by status. Each row shows the computer, project and Agent. On a wide screen, the right pane lists subagents. On a narrow screen, use the back arrow to return to the list.
+
+Open **Agent capabilities** to search by Agent name, type or integration. On a narrow screen, use the checklist button beside the tabs to see six capabilities under each Agent. This list shows what each plugin declares. The **Agent directory** shows which Agents are installed on each computer.
+
+Switching to **Usage statistics** or **Agent directory** keeps unsent text, attachments and pending receipts with the original conversation. Drafts stay in memory on the current page. Reloading clears them.
 
 Use the composer at the bottom to send a WebChat message directly to the selected session. For local Agents, choose files with the paperclip or paste files into the composer. Select **Send** or press Ctrl+Enter (Command+Enter on macOS). If delivery is unconfirmed, check the original receipt from the composer.
 

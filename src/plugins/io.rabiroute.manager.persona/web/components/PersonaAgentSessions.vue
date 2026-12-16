@@ -25,6 +25,7 @@ import { deviceSystemIcon } from '../../../../../ribiwebgui/src/deviceSystem';
 import AgentAvatar from '../../../../../ribiwebgui/src/components/AgentAvatar.vue';
 import HistoryConversationLayout from './HistoryConversationLayout.vue';
 import PersonaAgentSessionComposer from './PersonaAgentSessionComposer.vue';
+import { agentSessionDraftKey } from '../persona/agentWebChatDrafts';
 import ChatMessageBody from './ChatMessageBody.vue';
 import LoadOlderHistory from './LoadOlderHistory.vue';
 
@@ -204,7 +205,7 @@ const historyError = ref(''), partialHistory = ref(false);
 
 const composerTarget = computed(() => props.active && selectedEntry.value?.live && agent.value && currentSession.value && !currentSession.value.archived && !currentSession.value.readOnly
   && (!agent.value.services || agent.value.services.sendMessages === true)
-  ? { key: JSON.stringify([selectedEntry.value?.node.id, agent.value.key, currentSessionId.value]), agent: agent.value, threadId: currentSessionId.value }
+  ? { key: agentSessionDraftKey(selectedEntry.value, currentSessionId.value), agent: agent.value, threadId: currentSessionId.value }
   : undefined);
 /** Remote sessions are sent through the owning computer, never through this Manager. */
 const composerRequest = computed<typeof fetch>(() => {
@@ -274,7 +275,10 @@ function projectDevice(id: string) {
     const key = entryKey(id, agent.key);
     retained.add(key);
     const previous = entries.get(key);
-    const cached = previous?.sourceId && previous.sourceId !== source.sourceId ? undefined : previous;
+    const replaced = previous && (previous.agent.provider !== agent.provider ||
+      (previous.sourceId !== undefined && previous.sourceId !== source.sourceId));
+    if (replaced && selection.value?.entry === key) selection.value = undefined;
+    const cached = replaced ? undefined : previous;
     if (!Array.isArray(source.items) || (!source.items.length && source.hasMore)) {
       partial = true;
       if (cached) cached.live = false;

@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue';
+import { computed, ref } from 'vue';
 import { WEB_CHAT_ATTACHMENT_COUNT, WEB_CHAT_ATTACHMENT_MAX_BYTES, WEB_CHAT_ATTACHMENTS_MAX_BYTES } from '@shared/agentWebChat';
 import { useI18n } from '../../../../../ribiwebgui/src/i18n/index';
 import { chatComposerAction, readChatComposerShortcuts } from '../../../../../ribiwebgui/src/chatComposerShortcuts';
 import { usePersonaService } from '../persona/personaServiceClient';
-import { canAttachToWebChat, createAgentWebChatClient, createWebChatIntent, type WebChatIntent, type WebChatTarget } from '../persona/agentWebChatClient';
+import { useAgentSessionDrafts } from '../persona/agentWebChatDrafts';
+import { canAttachToWebChat, createAgentWebChatClient, createWebChatIntent, type WebChatTarget } from '../persona/agentWebChatClient';
 
 const props = defineProps<{ target?: WebChatTarget; request?: typeof fetch }>();
 const emit = defineEmits<{ sent: [key: string] }>();
@@ -12,8 +13,7 @@ const { t } = useI18n();
 const service = usePersonaService();
 const client = computed(() => createAgentWebChatClient(props.request ?? service.fetch));
 const picker = ref<HTMLInputElement>();
-type Draft = { text: string; files: File[]; busy: boolean; status: 'editing' | 'uncertain' | 'retry'; message: string; intent?: WebChatIntent };
-const drafts = reactive(new Map<string, Draft>());
+const drafts = useAgentSessionDrafts();
 const draft = computed(() => {
   const key = props.target?.key;
   return key ? drafts.get(key) : undefined;
@@ -46,9 +46,17 @@ function addFiles(files: File[]) {
   current.message = '';
 }
 
+let pickerOwner: string | undefined;
+function openPicker() {
+  if (!props.target || !picker.value || !canAttach.value) return;
+  pickerOwner = props.target.key;
+  picker.value.click();
+}
+
 function pickFiles(event: Event) {
   const input = event.target as HTMLInputElement;
-  addFiles(Array.from(input.files ?? []));
+  if (pickerOwner && pickerOwner === props.target?.key) addFiles(Array.from(input.files ?? []));
+  pickerOwner = undefined;
   input.value = '';
 }
 
@@ -65,9 +73,10 @@ async function submit() {
   current.busy = true;
   current.message = '';
   try {
+    const sender = client.value;
     const intent = current.intent ?? await createWebChatIntent(current.text, current.files);
     current.intent = intent;
-    const result = current.status === 'uncertain' ? await client.value.receipt(target, intent) : await client.value.send(target, intent);
+    const result = current.status === 'uncertain' ? await sender.receipt(target, intent) : await sender.send(target, intent);
     if (result.state === 'accepted') {
       drafts.delete(target.key);
       emit('sent', target.key);
@@ -107,9 +116,9 @@ function handleKey(event: KeyboardEvent) {
       </v-chip>
     </div>
     <div class="composer-row">
-      <input ref="picker" type="file" multiple hidden @change="pickFiles" />
-      <v-btn icon="mdi-paperclip" variant="text" size="small" :aria-label="t('添加附件')" :title="t(canAttach ? '添加附件' : '此 Agent 端仅支持发送文字。')" :disabled="!canAttach || draft?.busy || !!draft?.intent" @click="picker?.click()" />
-      <v-textarea :model-value="draft?.text || ''" @update:model-value="edit" @keydown="handleKey" @paste="pasteFiles" :aria-label="t('发送消息到此会话')" :placeholder="t('发送消息到此会话')" :readonly="draft?.busy || !!draft?.intent" :maxlength="200000" rows="1" max-rows="5" auto-grow density="compact" variant="plain" hide-details />
+      <input ref="picker" type="file" multiple hidden @change="pickFiles" @cancel="pickerOwner = undefined" />
+      <v-btn icon="mdi-paperclip" variant="text" size="small" :aria-label="t('添加附件')" :title="t(canAttach ? '添加附件' : '此 Agent 端仅支持发送文字。')" :disabled="!canAttach || draft?.busy || !!draft?.intent" @click="openPicker" />
+      <v-textarea :model-value="draft?.text || ''" @update:model-value="edit" @keydown="handleKey" @paste="pasteFiles" :aria-label="t('发送消息到此会话')" :placeholder="t('输入消息')" :readonly="draft?.busy || !!draft?.intent" :maxlength="200000" rows="1" max-rows="5" auto-grow density="compact" variant="plain" hide-details />
       <v-btn type="submit" :icon="draft?.status === 'uncertain' ? 'mdi-receipt-text-check-outline' : 'mdi-send'" color="secondary" variant="text" :aria-label="t(draft?.status === 'uncertain' ? '查询发送回执' : draft?.status === 'retry' ? '重试原消息' : '发送消息')" :title="t(draft?.status === 'uncertain' ? '查询发送回执' : draft?.status === 'retry' ? '重试原消息' : '发送消息')" :loading="draft?.busy" :disabled="draft?.busy || (!draft?.text.trim() && !draft?.files.length)" />
     </div>
     <p v-if="draft?.message" class="text-caption text-medium-emphasis" role="status">{{ t(draft.message) }}</p>

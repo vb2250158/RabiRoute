@@ -3,7 +3,9 @@ import test from 'node:test';
 import fs from 'node:fs';
 import ts from 'typescript';
 import { parse } from '@vue/compiler-sfc';
-import { computed, effectScope, nextTick, reactive, ref, watch } from 'vue';
+import { renderToString } from 'vue/server-renderer';
+import { agentSessionDraftKey, provideAgentSessionDrafts, useAgentSessionDrafts } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentWebChatDrafts';
+import { createSSRApp, h, computed, effectScope, nextTick, reactive, ref, watch } from 'vue';
 import { agentHistoryEvents, agentHistoryMessages, agentHistoryNextCursor, latestAgentConversationPage } from '../src/agentSessionHistory';
 import { createAgentSessionClient, personaSessionAgents, agentSessionProject, agentSessionMembersAvailable, agentNodeLabel, agentSessionRunning } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionClient';
 import { deviceSystemIcon } from '../src/deviceSystem';
@@ -179,6 +181,53 @@ test('the Agent capabilities dialog belongs to the shared toolbar, not any tab p
   const source = fs.readFileSync(new URL('../../src/plugins/io.rabiroute.manager.persona/web/pages/RoleAgentSessionsPage.vue', import.meta.url), 'utf8');
   assert.match(source, /<div class="agent-services-toolbar">[\s\S]*?<\/v-tabs>\s*<AgentAdapterCapabilitiesDialog\b[^>]*\/\s*>\s*<\/div>/);
   assert.equal([...source.matchAll(/<AgentAdapterCapabilitiesDialog\b/g)].length, 1);
+});
+
+test('compact Agent navigation keeps three labeled tabs and an accessible capabilities button', () => {
+  const web = new URL('../../src/plugins/io.rabiroute.manager.persona/web/', import.meta.url);
+  const page = fs.readFileSync(new URL('pages/RoleAgentSessionsPage.vue', web), 'utf8');
+  const dialog = fs.readFileSync(new URL('components/AgentAdapterCapabilitiesDialog.vue', web), 'utf8');
+  assert.equal([...page.matchAll(/<v-tab\s[^>]*aria-controls="agent-services-panel-[^"]+"/g)].length, 3);
+  assert.doesNotMatch(page, /<v-tabs\b[^>]*\bshow-arrows\b/);
+  assert.match(page, /container:\s*agent-toolbar\s*\/\s*inline-size/);
+  assert.match(page, /@container agent-toolbar[\s\S]*?\.v-tab\)[^}]*min-width:\s*0/);
+  assert.match(dialog, /class="agent-capabilities-trigger"[^>]*:aria-label="t\('Agent 能力支持列表'\)"/);
+  assert.match(dialog, /@container agent-toolbar[\s\S]*?\.agent-capabilities-trigger[^{}]*\.v-btn__content\)[^{]*\{[^}]*display:\s*none/);
+});
+
+test('detail dialogs return keyboard focus to the triggering chip, including the overflow button', () => {
+  const web = new URL('../../src/plugins/io.rabiroute.manager.persona/web/', import.meta.url);
+  const dialog = fs.readFileSync(new URL('components/AgentAdapterCapabilitiesDialog.vue', web), 'utf8');
+  assert.equal([...dialog.matchAll(/@click="showDetail\(adapter, [^"]*\$event\)"/g)].length, 2);
+  assert.match(dialog, /@after-leave="restoreDetailFocus"/);
+  assert.match(dialog, /detailTrigger\?\.isConnected\) detailTrigger\.focus\(\{ preventScroll: true \}\)/);
+});
+
+test('drafts never follow a reused thread ID to another source, provider or computer', () => {
+  const entry = { node: { id: 'local' }, sourceId: 'source-a', agent: { key: 'local:dsh', provider: 'dsh' } };
+  const key = agentSessionDraftKey(entry, 'thread');
+  assert.equal(key, agentSessionDraftKey({ ...entry }, 'thread'));
+  assert.notEqual(key, agentSessionDraftKey({ ...entry, sourceId: 'source-b' }, 'thread'));
+  assert.notEqual(key, agentSessionDraftKey({ ...entry, agent: { ...entry.agent, provider: 'codex' } }, 'thread'));
+  assert.notEqual(key, agentSessionDraftKey({ ...entry, node: { id: 'peer' } }, 'thread'));
+  assert.notEqual(key, agentSessionDraftKey(entry, 'child'));
+});
+
+test('composers share pending receipts only within the same Agent page', async () => {
+  const stores: ReturnType<typeof useAgentSessionDrafts>[] = [];
+  const composer = { setup() { stores.push(useAgentSessionDrafts()); return () => null; } };
+  const page = { setup() { provideAgentSessionDrafts(); return () => [h(composer), h(composer)]; } };
+  await renderToString(createSSRApp({ render: () => [h(page), h(page)] }));
+  const [original, returning, another] = stores;
+  original!.set('node-agent-session', {
+    text: 'draft', files: [], busy: false, status: 'uncertain', message: '',
+    intent: { prompt: 'draft', deliveryId: 'original-delivery', webChatAttachments: [] }
+  });
+  assert.equal(returning!.get('node-agent-session')?.intent?.deliveryId, 'original-delivery');
+  assert.equal(returning!.has('another-session'), false);
+  assert.equal(another!.size, 0);
+  returning!.delete('node-agent-session');
+  assert.equal(original!.size, 0);
 });
 
 test('session projects normalize Windows prefixes and case while preserving distinct paths and POSIX case', () => {

@@ -1,5 +1,11 @@
 export const pluginTranslations = {
   "en": {
+    "仅排队": "Queue only",
+    "仅插入": "Insert only",
+    "可查看运行状态": "Shows the current runtime state",
+    "实时": "Live",
+    "插入 · 排队": "Insert · Queue",
+    "跟随设置": "Use Agent settings",
     "桌面待答": "Desktop replies",
     "异步提问": "Async",
     "本地服务": "Local server",
@@ -331,6 +337,7 @@ export const pluginTranslations = {
     "复制请求与返回": "Copy request and response",
     "按项目分组": "Group by project",
     "提示词注入": "Injected prompt",
+    "输入消息": "Message",
     "发送消息到此会话": "Message this session",
     "此 Agent 端仅支持发送文字。": "This Agent accepts text only.",
     "查询发送回执": "Check delivery receipt",
@@ -1433,6 +1440,12 @@ export const pluginTranslations = {
     "WebGUI 只读取安全摘要，不显示真实 voice ID 或 API key；改配置请直接编辑 voice-profile.json。": "The WebGUI reads only a safe summary and never shows real voice IDs or API keys. Edit voice-profile.json to change the settings."
   },
   "ja": {
+    "仅排队": "キューのみ",
+    "仅插入": "挿入のみ",
+    "可查看运行状态": "実行状況を確認できます",
+    "实时": "リアルタイム",
+    "插入 · 排队": "挿入・キュー",
+    "跟随设置": "設定に従う",
     "桌面待答": "デスクトップ回答",
     "异步提问": "非同期",
     "本地服务": "ローカルサーバー",
@@ -1759,6 +1772,7 @@ export const pluginTranslations = {
     "复制请求与返回": "リクエストとレスポンスをコピー",
     "按项目分组": "プロジェクト別に表示",
     "提示词注入": "追加されたプロンプト",
+    "输入消息": "メッセージ",
     "发送消息到此会话": "このセッションにメッセージを送信",
     "此 Agent 端仅支持发送文字。": "この Agent はテキストのみ送信できます。",
     "查询发送回执": "送信結果を確認",

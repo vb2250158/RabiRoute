@@ -9,6 +9,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Persona 0.1.187 keeps all three Agent tabs visible on narrow screens. Drafts, attachments and pending receipts stay with each conversation when you switch tabs. Use the checklist button to search by Agent name, type or integration.
 - The Update Center signing workflow now reads the Windows portable ZIP with UTF-8 support and checks the selected files against the release manifest. Chinese changelog filenames no longer block catalog publication. No Host reinstall is needed.
 - RabiLink Android 0.3.154-dev (157) fixes a crash when opening On-device capture with a large recording history. Home and Voice show microphone and transcription status separately. You can return to the session menu after setting up a model. The Agent list keeps session titles and distinguishes the last change from the last sync. Home no longer lists stale requests for replies. iOS build 22 includes the shared Agent list changes.
 

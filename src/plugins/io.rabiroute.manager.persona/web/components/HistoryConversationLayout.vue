@@ -143,7 +143,7 @@ watch(() => props.selected, () => { if(props.infoOpen===undefined) infoOpen.valu
 <template>
   <div ref="root" class="history-conversations" :class="{'history-project-view':grouped,'history-compact':compact,'history-flat':flatSessions,'history-tree':Boolean(devices),'history-with-details':hasDetails,'history-detail-open':detailOpen,'history-dragging':dragging||details.dragging.value}" :style="style">
     <aside class="history-list" :aria-label="t(listLabel || '会话列表')">
-      <div class="history-search"><v-text-field :model-value="search" @update:model-value="emit('update:search',$event||'')" @keydown.enter.prevent="emit('search')" :placeholder="t(searchLabel || '搜索会话或任务')" :aria-label="t(searchLabel || '搜索会话或任务')" prepend-inner-icon="mdi-magnify" density="compact" variant="solo-filled" flat clearable hide-details /><slot name="list-actions" /></div>
+      <div class="history-search"><v-text-field :model-value="search" @update:model-value="emit('update:search',$event||'')" @keydown.enter.prevent="emit('search')" :placeholder="t(searchLabel || (flatSessions ? '搜索会话' : '搜索会话或任务'))" :aria-label="t(searchLabel || '搜索会话或任务')" prepend-inner-icon="mdi-magnify" density="compact" variant="solo-filled" flat clearable hide-details /><slot name="list-actions" /></div>
       <div class="history-list-meta">
         <span class="history-list-count">{{ conversationCount ?? items.length }} {{ t(countLabel || '个会话') }}</span>
         <span v-if="loading" class="history-list-state">{{ t('正在加载') }}</span>
