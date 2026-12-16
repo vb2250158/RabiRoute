@@ -9,12 +9,13 @@ from unittest.mock import Mock, patch
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import av
 from PySide6.QtCore import QEvent, QPoint, QRect, Qt
-from PySide6.QtGui import QKeyEvent
+from PySide6.QtGui import QKeyEvent, QSurfaceFormat
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 from rabiroute_tray.widget_position import Placement
-from viewer import Viewer, create_session_widget
+from viewer import Viewer, create_session_widget, create_viewer_application
 
 
 class WindowTest(unittest.TestCase):
@@ -52,6 +53,100 @@ class WindowTest(unittest.TestCase):
         self.assertFalse(view.windowIcon().isNull())
         self.assertIn(view.minimize, view.actions)
         self.assertFalse(view.surface.testAttribute(Qt.WA_TransparentForMouseEvents))
+
+    def test_viewer_requests_zero_swap_interval_before_startup(self):
+        previous = QSurfaceFormat.defaultFormat()
+        self.addCleanup(QSurfaceFormat.setDefaultFormat, previous)
+
+        def start(args):
+            self.assertEqual(QSurfaceFormat.defaultFormat().swapInterval(), 0)
+            return self.app
+
+        with patch("viewer.QApplication", start):
+            self.assertIs(create_viewer_application(), self.app)
+
+    def test_high_rate_coalesces_on_screen_clock_and_flushes_the_last_frame(self):
+        view = self.open()
+        view.set_rate(240)
+        with patch.object(view, "screen") as screen, patch("viewer.time.monotonic") as clock, \
+                patch.object(view.surface, "display_frame") as paint:
+            screen.return_value.refreshRate.return_value = 60
+            clock.return_value = 100.
+            view.latest = "first"
+            view.present()
+            clock.return_value += .004
+            view.latest = "next"
+            view.present()
+            self.assertTrue(view.paint_timer.isActive())
+            self.assertTrue(view.paint_timer.isSingleShot())
+            view.publish("last")
+            paint.assert_called_once_with("first")
+            self.assertEqual(view.latest, "last")
+            clock.return_value = 100.017
+            QTest.qWait(60)
+            paint.assert_called_with("last")
+            self.assertEqual(paint.call_count, 2)
+            self.assertIsNone(view.latest)
+            self.assertFalse(view.paint_timer.isActive())
+
+            screen.return_value.refreshRate.return_value = 239.97
+            view.latest = "new screen"
+            view.present()
+            paint.assert_called_with("new screen")
+            self.assertFalse(view.paint_timer.isActive())
+
+    def test_early_timer_tick_does_not_add_an_extra_paint(self):
+        view = self.open()
+        view.set_rate(240)
+        with patch.object(view, "screen") as screen, patch("viewer.time.monotonic") as clock, \
+                patch.object(view.surface, "display_frame") as paint:
+            screen.return_value.refreshRate.return_value = 120
+            clock.return_value = 100.
+            view.latest = "first"
+            view.present()
+            # At 120 Hz the first 8 ms tick is 0.33 ms before the deadline.
+            clock.return_value += .008
+            view.latest = "second"
+            view.present()
+            clock.return_value += .0002
+            view.latest = "third"
+            view.present()
+            self.assertTrue(view.paint_timer.isActive())
+            self.assertEqual(paint.call_count, 2)
+            self.assertEqual(view.latest, "third")
+
+    def test_pending_presentation_stops_at_close(self):
+        view = self.open()
+        view.set_rate(240)
+        with patch.object(view, "screen") as screen, patch("viewer.time.monotonic", return_value=10.):
+            screen.return_value.refreshRate.return_value = 60
+            view.next_paint = 10.012
+            view.latest = "pending"
+            view.present()
+            self.assertTrue(view.paint_timer.isActive())
+        view.close()
+        self.assertFalse(view.paint_timer.isActive())
+
+    def test_hidden_surface_presents_latest_frame_on_show(self):
+        surface = self.open().surface
+        layer = surface.layer = Mock()
+        layer.present.side_effect = lambda frame: surface.isVisible()
+        surface.hide()
+        latest = av.VideoFrame(16, 16, "yuv420p")
+        surface.display_frame(av.VideoFrame(16, 16, "yuv420p"))
+        surface.display_frame(latest)
+        layer.present.assert_not_called()
+        layer.hide.assert_not_called()
+        surface.show()
+        layer.present.assert_called_once_with(latest)
+        layer.hide.assert_not_called()
+
+        surface.hide()
+        layer.reset_mock()
+        surface.display_frame("AA==")
+        surface.show()
+        layer.present.assert_not_called()
+        layer.hide.assert_called_once_with()
 
     def test_switcher_minimize_and_compact_modes(self):
         view = self.open()

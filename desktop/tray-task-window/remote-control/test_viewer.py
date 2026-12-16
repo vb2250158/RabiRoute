@@ -337,6 +337,87 @@ class StreamTest(unittest.IsolatedAsyncioTestCase):
             for invocation in session.manager.call.await_args_list:
                 self.assertEqual(invocation.kwargs, dict(controlSessionId="ours"))
 
+    async def poll_video(self, ticks, *, fast=True, grant=True, active=True):
+        session = Session({}, Mock())
+        session.control = "existing"
+        session.frames = 17  # A previous screen may have received frames.
+        image = dict(source=dict(layoutRevision="A"), desktopLayoutEpoch=3,
+                     desktopVideoAnswer={"sdp": "a=x-rabi-desktop-fps:144"})
+        status = dict(state="active", controlSessionId=session.control, desktopVideoInputEpoch=3)
+        responses = [status] * len(ticks) if active else [dict(state="ended")]
+        session.manager = Mock(call=AsyncMock(side_effect=[image, status, *responses]))
+        peer = Mock(close=AsyncMock(), setRemoteDescription=AsyncMock())
+        frames = asyncio.Queue()
+        buffer = DesktopBuffer()
+        peer.addTransceiver.return_value.receiver.track.recv = frames.get
+        now = 100
+        checks = iter(ticks)
+
+        async def wait(seconds):
+            nonlocal now
+            self.assertEqual(seconds, 1)
+            now, state = next(checks)
+            peer.connectionState = "connected"
+            if state == "frame":
+                frames.put_nowait(object())
+            elif state in ("picture", "fragment"):
+                packet = RtpPacket(sequence_number=0, timestamp=1, marker=int(state == "picture"))
+                packet._data = b"x"
+                buffer.add(packet)
+            elif state == "switch":
+                session.switch.set()
+            elif state == "stop":
+                session.stopped.set()
+            elif state != "done":
+                peer.connectionState = state
+            await asyncio.sleep(0)
+
+        session.wait = wait
+        if ticks[0][1] == "done":
+            session.receive = AsyncMock()
+        with (patch("session.RTCPeerConnection", return_value=peer),
+              patch("session.offer", AsyncMock(return_value={"sdp": ""})),
+              patch("session.DesktopBuffer", return_value=buffer),
+              patch("session.time", Mock(monotonic=lambda: now)),
+              patch("session.bound_source", return_value=image["source"] if grant else None)):
+            result = await session.video({}, 144, False, fast)
+        peer.close.assert_awaited_once()
+        calls = session.manager.call.await_args_list
+        self.assertEqual(calls[0].args, ("screen.capture",))
+        for call in calls[1:]:
+            self.assertEqual(call.args, ("control.status",))
+            self.assertEqual(call.kwargs, {"controlSessionId": session.control})
+        return result, session.frames - 17, len(calls) - 1
+
+    async def test_delayed_first_poll_gives_connected_decoder_one_turn(self):
+        self.assertEqual(await self.poll_video([(106, "connected"), (107, "frame"), (108, "switch")]),
+                         ("switch", 1, 3))
+        self.assertEqual(await self.poll_video([(106, "connected"), (107, "connected")]),
+                         ("retry", 0, 2))
+        with self.assertRaisesRegex(RuntimeError, "远端控制"):
+            await self.poll_video([(106, "connected")], active=False)
+
+    async def test_picture_waiting_in_decoder_uses_the_same_single_turn(self):
+        self.assertEqual(await self.poll_video([(101, "connected"), (106, "picture"),
+                                                (107, "frame"), (108, "switch")]), ("switch", 1, 4))
+        self.assertEqual(await self.poll_video([(101, "connected"), (106, "picture"),
+                                                (107, "connected")]), ("retry", 0, 3))
+        self.assertEqual(await self.poll_video([(106, "connected"), (107, "picture")]), ("retry", 0, 2))
+        self.assertEqual(await self.poll_video([(101, "connected"), (106, "fragment")]), ("retry", 0, 2))
+
+    async def test_first_poll_grace_never_extends_other_video_deadlines(self):
+        for state in ("connecting", "disconnected", "failed", "closed", "done"):
+            with self.subTest(state=state):
+                self.assertEqual(await self.poll_video([(106, state)]), ("retry", 0, 1))
+        for state in ("switch", "stop"):
+            self.assertEqual(await self.poll_video([(106, state)]), ("switch", 0, 1))
+        self.assertEqual(await self.poll_video([(101, "connected"), (106, "connected")]),
+                         ("retry", 0, 2))
+        self.assertEqual(await self.poll_video([(101, "frame"), (107, "connected")]),
+                         ("lost", 1, 2))
+        self.assertEqual(await self.poll_video([(109, "connected")], fast=False), ("retry", 0, 1))
+        self.assertEqual(await self.poll_video([(106, "connected")], grant=False), ("retry", 0, 0))
+
     async def test_stream_prefers_primary_and_retries_without_second_control_session(self):
         s = Session({"fps": 144, "maxWidth": 1920}, Mock())
         s.manager = Mock(call=AsyncMock(return_value={"displays": [
@@ -540,17 +621,20 @@ class WidgetTest(unittest.TestCase):
             peer = RTCPeerConnection(RTCConfiguration(iceServers=[]))
             try:
                 video = peer.addTransceiver("video", direction="recvonly")
-                description = await offer(peer, 144)
+                buffer = DesktopBuffer()
+                description = await offer(peer, 144, buffer)
                 self.assertEqual(description["fps"], 60)
                 self.assertEqual(description["sdp"].splitlines().count("a=x-rabi-local-cursor:1"), 1)
                 self.assertEqual(negotiated_fps(description["sdp"], 144), 144)
-                buffer = video.receiver._RTCRtpReceiver__jitter_buffer
+                self.assertIs(buffer, video.receiver._RTCRtpReceiver__jitter_buffer)
+                self.assertFalse(buffer.has_picture)
                 for i in range(176):
                     packet = RtpPacket(sequence_number=i, timestamp=1 if i < 175 else 2)
                     packet._data = b"x"
                     lost, frame = buffer.add(packet)
                     self.assertFalse(lost)
                 self.assertEqual(len(frame.data), 175)
+                self.assertTrue(buffer.has_picture)
             finally:
                 await peer.close()
         asyncio.run(check())

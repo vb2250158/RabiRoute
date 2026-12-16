@@ -112,14 +112,14 @@ class Manager:
         return await asyncio.to_thread(self.send, action, body)
 
 
-async def offer(peer, fps):
+async def offer(peer, fps, buffer):
     video = peer.getTransceivers()[0]
     # aiortc 1.14 has no public sizing option. A desktop IDR can exceed its
     # 128-packet limit. Leave prefetch at zero and change only this video receiver
     # before ICE starts. 4096 packets cover the sender's bounded access unit.
     if not hasattr(video.receiver, "_RTCRtpReceiver__jitter_buffer"):
         raise RuntimeError("请重新安装匹配版本的桌面渲染模块")
-    video.receiver._RTCRtpReceiver__jitter_buffer = DesktopBuffer()
+    video.receiver._RTCRtpReceiver__jitter_buffer = buffer
     video.setCodecPreferences([c for c in RTCRtpReceiver.getCapabilities("video").codecs
                                if c.mimeType.lower() == "video/h264" and c.parameters.get("profile-level-id") == "42e01f"])
     await peer.setLocalDescription(await peer.createOffer())
@@ -160,6 +160,7 @@ class DesktopBuffer(JitterBuffer):
         self.furthest = 0
         self.waiting_for_key = False
         self.last_pli = -float("inf")
+        self.has_picture = False
 
     def add(self, packet):
         now = time.monotonic()
@@ -186,6 +187,7 @@ class DesktopBuffer(JitterBuffer):
             self.waiting_for_key = False
         pli, frame = super().add(packet)
         if frame:
+            self.has_picture = True
             self.furthest = 0
         if frame or self.scanned > self.furthest:
             self.gap_started = None
@@ -432,7 +434,8 @@ class Session:
         try:
             transceiver = peer.addTransceiver("video", direction="recvonly")
             self.direct = DirectInput(peer) if direct else None
-            video = await offer(peer, fps)
+            buffer = DesktopBuffer()
+            video = await offer(peer, fps, buffer)
             if fast:
                 video["sdp"] += "a=x-rabi-lan:1\r\n"
             image = await self.manager.call("screen.capture", **request, desktopVideoOffer=video)
@@ -457,12 +460,22 @@ class Session:
             self.last_frame = 0
             receiver = asyncio.create_task(self.receive(transceiver.receiver.track, source))
             first = time.monotonic()
+            seen_connected = False
+            startup_grace = bool(fast and grant)
             while not self.switch.is_set():
                 await self.wait(1)
-                if self.switch.is_set():
+                if self.switch.is_set() or self.stopped.is_set():
                     break
-                if (receiver.done() or peer.connectionState in ("failed", "closed")
-                        or time.monotonic() - (self.last_frame or first) > (5 if fast else 8)):
+                state = peer.connectionState
+                timed_out = time.monotonic() - (self.last_frame or first) > (5 if fast else 8)
+                # A late first poll or a picture still decoding can cost the fast path.
+                # Share one extra receive turn and keep checking the control lease.
+                if (timed_out and startup_grace and state == "connected" and not self.last_frame
+                        and (not seen_connected or buffer.has_picture)):
+                    timed_out = False
+                    startup_grace = False
+                seen_connected = seen_connected or state == "connected"
+                if receiver.done() or state in ("failed", "closed") or timed_out:
                     return "lost" if self.frames != received_before else "retry"
                 if grant:
                     await self.confirm(image["desktopLayoutEpoch"])

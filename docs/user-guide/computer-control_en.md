@@ -59,6 +59,8 @@ With Windows Agent 0.4.60 or later, the local cursor indicator in the status too
 
 Frame rate and width default to Auto. Windows desktop widget 1.1.0 starts with the local display’s refresh rate and physical width. On a multi-monitor PC, the primary display opens first. Use the monitor icon on the top bar to switch to another display or the entire desktop. Manual choices set upper limits. Supported nodes (rabi-agent 0.4.57 or later) accept 90, 120, 144, 165 and 240 FPS. Browsers and older nodes are limited to 60 FPS.
 
+When video arrives faster than the local display refreshes, the viewer draws the latest frame at the display’s refresh rate. A 60 Hz screen receiving a 144 FPS stream will normally draw about 60 FPS. If you move the window to a faster display, drawing follows that display up to the current session’s frame rate limit.
+
 On Windows, rabi-agent 0.4.58 can capture, scale and encode a single display on the GPU. It adapts to the display refresh rate, packet loss, delay and queued frames. A still screen needs fewer frames. If the driver or display is unsupported, other video encoders are tried. The widget retries interrupted video, labels screenshot fallback at up to 15 FPS and periodically tries video again. Hover over the status area to check the rendering path and received and drawn frame rates. Input acknowledgement time excludes the time to capture, encode, transfer, decode and draw the result.
 
 On Windows Agent 0.4.59 or later, if the viewer closes unexpectedly or loses its connection, the remote computer ends the session after about 20 seconds without a new control request or confirmation of video delivery. You can then reconnect from the device list.

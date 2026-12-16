@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, Qt, Signal, QSize, QTimer, QEvent, Slot, QRectF, QRect, QPoint, QVariantAnimation, QEasingCurve
-from PySide6.QtGui import QImage, QPainter, QCursor, QPainterPath, QIcon, QRegion
+from PySide6.QtGui import QImage, QPainter, QCursor, QPainterPath, QIcon, QRegion, QSurfaceFormat
 from PySide6.QtWidgets import QApplication, QWidget, QAbstractButton, QMenu
 from rabiroute_tray.desktop_widgets import create_session_widget
 from rabiroute_tray.widget_style import (DesktopSurface, ACTION_SIZE, APPEAR_MS, EXIT_MS, PRESS_MS,
@@ -128,12 +128,21 @@ class Surface(QWidget):
     def display_frame(self, frame):
         self.image = frame
         self.new_frame = True
+        if self.isVisible():
+            self.present_image()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        # The first frame can arrive while connecting or switching window modes.
+        if self.image is not None:
+            self.present_image()
+
+    def present_image(self):
         if self.layer:
-            if not isinstance(frame, str) and self.layer.present(frame):
+            if not isinstance(self.image, str) and self.layer.present(self.image):
                 return
             self.layer.hide()
-        if self.isVisible():
-            self.update()
+        self.update()
 
     def paintEvent(self, event):
         if self.layer and self.layer.isVisible():
@@ -303,6 +312,9 @@ class Viewer(DesktopSurface):
         self.indicator = ""
         self.lock = threading.Lock()
         self.latest = None
+        self.next_paint = 0.
+        self.paint_timer = QTimer(self, singleShot=True, timerType=Qt.PreciseTimer)
+        self.paint_timer.timeout.connect(self.present)
         self.keys, self.buttons = set(), set()
         self.pending_alt = False
         self.previous, self.submitted, self.negotiated = 0, 0, None
@@ -653,6 +665,25 @@ class Viewer(DesktopSurface):
 
     @Slot()
     def present(self):
+        # Keep draining the video and input channel. When video outruns the
+        # display, leave one wakeup pending and take the newest frame then.
+        hz = self.screen().refreshRate() if self.connected and self.surface.isVisible() else 0
+        if hz > 0 and self.negotiated and self.negotiated > round(hz):
+            now = time.monotonic()
+            period = 1 / hz
+            remaining = self.next_paint - now
+            delay_ms = round(remaining * 1000)
+            # An early timer tick can leave slightly more than one period
+            # until the next slot. It is still a future deadline.
+            if delay_ms > 0:
+                self.paint_timer.start(delay_ms)
+                return
+            # Keep fractional milliseconds across ticks, but skip missed slots.
+            if remaining <= -period:
+                self.next_paint = now
+            self.next_paint += period
+        else:
+            self.next_paint = 0.
         with self.lock:
             image, self.latest = self.latest, None
         if not self.closing and not self.failed:
@@ -701,11 +732,13 @@ class Viewer(DesktopSurface):
     @Slot(int)
     def set_rate(self, value):
         self.negotiated = value
+        self.next_paint = 0.
 
     @Slot(str)
     def failure(self, message):
         if self.closing:
             return
+        self.paint_timer.stop()
         minimized = self.isMinimized()
         self.remember_window()
         self.unlock()
@@ -865,6 +898,7 @@ class Viewer(DesktopSurface):
             return super().closeEvent(event)
         self.remember_window()
         self.closing = True
+        self.paint_timer.stop()
         self.unlock()
         self.surface.hide()
         self.motion.stop()
@@ -897,11 +931,20 @@ class Viewer(DesktopSurface):
             self.loop = None
 
 
+def create_viewer_application():
+    # The stream paces redraws. Waiting for the monitor here can starve the
+    # worker receiving both video and input receipts on high-rate streams.
+    surface = QSurfaceFormat.defaultFormat()
+    surface.setSwapInterval(0)
+    QSurfaceFormat.setDefaultFormat(surface)
+    return QApplication([])
+
+
 def main():
     config = json.load(sys.stdin.buffer)
     if config["fps"] not in RATES:
         raise ValueError("Unsupported rate")
-    app = QApplication([])
+    app = create_viewer_application()
     directory = Path(__file__).resolve().parents[4] / "Programs/RabiRoute/data/desktop"
     apply_rabi_application_theme(app, "system")
     view = create_session_widget("remote-control", Viewer, directory, config)
