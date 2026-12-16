@@ -8,7 +8,12 @@ test('all effectful glasses callbacks are guarded',()=>{
   }
   assert.match(s,/onGlassBtConnectionChanged\(boolean connected\) \{\s*notificationHandler.post\(\(\) -> glassConnectionChanged\(connected, callbackGeneration\)\)/);
   assert.match(s,/private void glassConnectionChanged\(boolean connected, long generation\) \{\s*if \(!acceptsGlassCallback\(generation\)\) return/);
-  assert.ok(s.includes('glassesGeneration = -1')); assert.ok(!s.includes('glassController.startGlassAsrApp()'));
+  // A fresh generation on both stop and restart invalidates callbacks from every earlier connection.
+  assert.match(s,/return generation == glassesGeneration && glassesCaptureGeneration == captureGeneration\s*&& !shutdownComplete && s\.running && "audio"\.equals\(s\.mode\)/);
+  assert.match(s,/glassesCaptureGeneration = captureGeneration;\s*final long callbackGeneration = \+\+glassesGeneration;/);
+  assert.match(s,/private void stopGlassesBackend\(\) \{\s*\+\+glassesGeneration;/);
+  assert.doesNotMatch(s,/\bglassesGeneration\s*=(?!=)/);
+  assert.ok(!s.includes('glassController.startGlassAsrApp()'));
 });
 test('save failure blocks restart and unexpected video stop revokes running intent',()=>{assert.ok(s.includes('captureSaveFailed = !videoController.getSaveSucceeded()')); assert.match(s,/CaptureCompletionPolicy.mayRestart\(after != null,[\s\S]{0,120}captureSaveFailed/); assert.ok(s.includes('videoController != ownedVideo[0]')); assert.match(s,/if \(!captureTransition\) \{\s+AllDayRecordingSettings.load\(this\).withRunning\(false/);});
 test('foreground type uses actual frozen source and source freezes after prior stop',()=>{

@@ -362,8 +362,21 @@ body:has(#backgroundIssue:not([hidden])) .voice-focus { gap:clamp(12px,2.6dvh,24
 .background-notice:has(#backgroundIssue[hidden]):has(#backgroundAction[hidden]) { display:none; }
 .background-notice svg { width:18px; height:18px; flex:none; stroke:var(--mab-muted); stroke-width:1.8; fill:none; stroke-linecap:round; }
 #backgroundIssue { flex:1; min-width:0; margin:0; padding:11px 0; color:var(--mab-muted); font-size:var(--layout-text-label); overflow-wrap:anywhere; }
+.background-notice .retry-icon { display:none; }
+#backgroundDock:is([data-phase="timeout"],[data-phase="retryTimeout"]) ~ .background-notice {
+  background:color-mix(in srgb,var(--rr-spark) 8%,var(--mab-surface));
+  > svg:first-child { display:none; }
+  .retry-icon { display:block; width:20px; height:20px; stroke:var(--mab-muted); stroke-linejoin:round; }
+  #backgroundIssue { white-space:pre-line; line-height:1.6; }
+  #backgroundIssue::first-line { color:var(--mab-text); font-weight:600; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  #backgroundDock[data-phase="retryTimeout"] ~ .background-notice .retry-icon {
+    animation:spin var(--motion-duration-ambient) var(--motion-ease-enter);
+  }
+}
 #backgroundAction {
-  flex:none; max-width:42%; color:var(--mab-accent); font-size:14px; font-weight:600;
+  min-height:var(--layout-target-comfortable); flex:none; max-width:42%; color:var(--mab-accent); font-size:14px; font-weight:600;
   padding:0 4px; border:0; background:transparent;
 }
 body:has(#voiceLobby:not([hidden])) footer:not(:has(> :not([hidden],#status))) { display:none; }

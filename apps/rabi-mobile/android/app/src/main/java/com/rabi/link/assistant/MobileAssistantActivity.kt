@@ -724,7 +724,7 @@ class MobileAssistantActivity : Activity() {
             if (!settings.running || !settings.isAssistantAudioTranscription()) return "paused"
             if (RecordingSignal.freshFrameAge(settings.windowStartedAt, runtime.getLong("captureLastReceivedAt", 0),
                     System.currentTimeMillis(), maxAgeMs = 3500L) == null) return "paused"
-            return com.rabi.link.modules.rokid.RabiEventAsrUploader.status(RabiLinkRelaySettings.load(applicationContext))
+            return com.rabi.link.modules.rokid.RabiEventAsrUploader.status(applicationContext, RabiLinkRelaySettings.load(applicationContext))
         }
         @JavascriptInterface fun readBackgroundTranscripts() {
             if (!inForeground) return

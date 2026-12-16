@@ -45,10 +45,11 @@ internal data class HomeVoiceStatus(
             // RabiEventAsrUploader publishes active only after saving the recognition receipt.
             return when (recognition()) {
                 "active" -> HomeVoiceStatus("常驻转写中", "live", expires)
-                "processing" -> HomeVoiceStatus("正在识别录音", "waiting", expires)
+                "processing" -> HomeVoiceStatus("等待转写结果", "waiting", expires)
                 "ready" -> HomeVoiceStatus("转写已就绪", "waiting", expires)
                 "starting" -> HomeVoiceStatus("正在连接识别服务", "waiting", expires)
                 "timeout" -> HomeVoiceStatus("正在收音 · 识别超时", "attention", expires)
+                "retryTimeout" -> HomeVoiceStatus("正在收音 · 超时重试", "attention", expires)
                 "offline" -> HomeVoiceStatus("正在收音 · 电脑离线", "attention", expires)
                 "network" -> HomeVoiceStatus("正在收音 · 网络断开", "attention", expires)
                 "reconnecting", "noOnline" -> HomeVoiceStatus("正在收音 · 等待重连", "attention", expires)

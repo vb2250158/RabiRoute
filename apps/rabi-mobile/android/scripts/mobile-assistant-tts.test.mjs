@@ -202,6 +202,35 @@ test('capture and provider status stay independent, including cached directory f
   assert.equal(nodes.voiceState.dataset.state, 'ready');
 });
 
+test('a retry keeps the last failure visible until ASR confirms a saved result', async () => {
+  const bridge = {phase:'processing', openAsrSettings(){}, voiceSettings:()=>'{"shared":true,"global":true,"limit":6}'};
+  const { nodes, refreshBackground, requests } = await open(custom, {}, true, bridge);
+  assert.equal(nodes.voiceState.textContent, '全局 · 等待转写结果');
+  assert.equal(nodes.voiceState.dataset.state, 'waiting');
+  const settings = nodes.contextButton.getAttribute('aria-label');
+  const count = requests.length;
+  for (bridge.phase of ['timeout','retryTimeout','timeout','retryTimeout']) {
+    refreshBackground();
+    assert.equal(nodes.voiceState.textContent, '全局 · 正在收音');
+    assert.equal(nodes.voiceState.dataset.state, 'notice');
+    assert.equal(nodes.backgroundIssue.hidden, false);
+    assert.match(nodes.backgroundIssue.textContent, /^连接识别电脑超时\n/);
+    assert.match(nodes.backgroundIssue.textContent,
+      bridge.phase === 'retryTimeout' ? /录音已保留，正在重试/ : /继续收音，稍后重试/);
+    assert.equal(nodes.backgroundAction.textContent, '转写设置');
+    assert.equal(nodes.backgroundAction.dataset.target, 'computer');
+    assert.equal(nodes.contextButton.getAttribute('aria-label'), settings);
+  }
+  bridge.phase = 'active';
+  refreshBackground();
+  assert.equal(nodes.backgroundIssue.hidden, true);
+  assert.equal(nodes.backgroundIssue.textContent, '');
+  assert.equal(nodes.backgroundAction.hidden, true);
+  assert.equal(nodes.voiceState.textContent, '全局 · 常驻转写中');
+  assert.equal(nodes.voiceState.dataset.state, 'active');
+  assert.equal(requests.length, count, 'status updates never resubmit speech or reload a role');
+});
+
 test('only a confirmed selected computer can show offline, phone errors retain their own action', async () => {
   const bridge = {phase:'offline', selectModel:()=>assert.fail('status may not change the selected model')};
   const pc = await open(custom, {asr:{machine:'pc',model:'fixture'}}, true, bridge);
@@ -211,9 +240,17 @@ test('only a confirmed selected computer can show offline, phone errors retain t
   pc.refreshBackground();
   assert.match(pc.nodes.backgroundIssue.textContent, /连接识别电脑超时/);
   assert.equal(pc.nodes.backgroundAction.dataset.target,'model');
+  bridge.phase = 'retryTimeout';
+  pc.refreshBackground();
+  assert.match(pc.nodes.backgroundIssue.textContent, /正在重试/);
+  assert.equal(pc.nodes.backgroundAction.dataset.target,'model');
   bridge.phase = 'offline';
   const local = await open(custom, {asr:{machine:'@phone',model:'local'}}, true, bridge);
   assert.doesNotMatch(local.nodes.backgroundIssue.textContent, /电脑离线|电脑已离线/);
+  bridge.phase = 'retryTimeout';
+  local.refreshBackground();
+  assert.equal(local.nodes.backgroundIssue.hidden, true);
+  assert.equal(local.nodes.backgroundDock.dataset.phase, 'starting');
   bridge.phase = 'phoneError';
   local.refreshBackground();
   assert.match(local.nodes.backgroundIssue.textContent,/本机识别/);

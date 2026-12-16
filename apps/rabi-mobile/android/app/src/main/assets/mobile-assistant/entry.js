@@ -41,7 +41,8 @@ function renderPreferences() {
   if (ui.syncNotice.textContent !== notice) ui.syncNotice.textContent = notice;
   const current = ui.backgroundDock.dataset.phase;
   const state = !enabled ? 'off' : !canReceive ? 'notice'
-    : current === 'active' || current === 'processing' ? 'active'
+    : current === 'active' ? 'active'
+    : current === 'processing' ? 'waiting'
     : current === 'ready' ? 'ready'
     : current === 'starting' || !current ? 'starting' : 'notice';
   // The native bridge checks for fresh microphone frames before returning any service error.
@@ -597,13 +598,14 @@ const backgroundLabels = {
   phoneError: ['本机转写暂时中断', '本机识别服务暂时不可用，录音已保留。', '更换模型', 'model'],
   ready: ['转写已就绪'],
   active: ['转写中'],
-  processing: ['正在识别录音'],
+  processing: ['等待转写结果'],
   paused: ['等待收音'],
   unconfigured: ['还没设置转写电脑', '选择一台提供语音识别的电脑，保存后自动转写。', '去设置'],
   noProviders: ['未共享识别服务', '还没有共享的识别服务，请在电脑上启用。', '转写设置'],
   noOnline: ['等待识别服务', '暂无在线的识别服务，录音已保留。', '转写设置'],
   offline: ['指定电脑离线', '指定的识别电脑已离线，上线后自动补转。', '更换模型', 'model'],
-  timeout: ['连接超时', '连接识别电脑超时，稍后自动重试。', '转写设置'],
+  timeout: ['连接超时', '连接识别电脑超时\n手机继续收音，稍后重试', '转写设置'],
+  retryTimeout: ['连接超时，正在重试', '连接识别电脑超时\n录音已保留，正在重试', '转写设置'],
   network: ['网络已断开', '网络已断开，联网后自动补转。'],
   handshake: ['转写连接失败', '连接识别服务失败，请检查连接设置。', '转写设置'],
   directory: ['识别列表更新失败', '无法更新识别列表，请检查配对电脑的连接。', '转写设置'],
@@ -625,7 +627,7 @@ function refreshBackground() {
     return;
   }
   let phase = native.backgroundTranscriptionPhase?.() ?? 'starting';
-  const machine = phase === 'offline' || phase === 'timeout' ? selectedModel('asr')?.machine : null;
+  const machine = ['offline', 'timeout', 'retryTimeout'].includes(phase) ? selectedModel('asr')?.machine : null;
   // A model selection can change while the previous computer's check is in flight.
   if (machine === phoneMachine) phase = 'starting';
   else if (phase === 'offline' && !machine) phase = 'noOnline';

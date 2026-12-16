@@ -432,32 +432,142 @@ final class RabiDurableAudioSpool {
         catch (Exception error) { return false; }
     }
 
+    private static final int MAX_ASR_EVENT_BYTES = 4 * 1024 * 1024;
+
     /** A complete VAD event may span several storage shards. Never transcribe a partial event. */
-    synchronized List<Segment> transcriptionEvent(Segment head) throws Exception {
+    List<Segment> transcriptionEvent(Segment head) throws Exception {
         List<Segment> result = new ArrayList<>();
-        if (head.eventId.isEmpty() || !eventCommitted(head.eventId) || !new File(root, "event-" + head.eventId + ".json").isFile()) return result;
-        long bytes = 0;
-        for (long sequence : new ArrayList<>(pendingSequences)) {
-            Segment item = readSegment(metadataForSequence(sequence));
-            if (item == null) continue;
-            if (!item.eventId.equals(head.eventId) || !item.captureId.equals(head.captureId)) {
-                if (!result.isEmpty()) break;
-                continue;
+        if (head.eventId.isEmpty() || !eventCommitted(head.eventId)
+                || !new File(root, "event-" + head.eventId + ".json").isFile()) return result;
+        // Read just the selected event. A long-lived recording can have 100,000 pending entries.
+        try (AutoCloseable pin = pinLocalEvents(java.util.Collections.singleton(head.eventId))) {
+            long bytes = 0;
+            synchronized (this) {
+                if (!pendingSequences.contains(head.sequence)) return result;
+                for (Long sequence = head.sequence; sequence != null; sequence = pendingSequences.higher(sequence)) {
+                    Segment item = readSegment(metadataForSequence(sequence));
+                    if (item == null) continue;
+                    if (!item.eventId.equals(head.eventId) || !item.captureId.equals(head.captureId)) break;
+                    bytes += item.bytes;
+                    if (bytes > MAX_ASR_EVENT_BYTES) throw new IllegalStateException("ASR event exceeds size bound");
+                    result.add(item);
+                }
             }
-            bytes += item.bytes;
-            if (bytes > 4 * 1024 * 1024) throw new IllegalStateException("ASR event exceeds size bound");
-            result.add(item);
+            File intentFile = new File(root, "event-intent-" + head.eventId + ".json");
+            if (intentFile.exists()) {
+                JSONObject intent = readJson(intentFile);
+                if (bytes != intent.getLong("expectedBytes") || !matchesAsrDigest(result, intent.getString("sha256"), false))
+                    return new ArrayList<>();
+            }
+            return result;
         }
-        result.sort(Comparator.comparingLong(item -> item.sequence));
+    }
+
+    // Hash immutable, pinned local media outside the capture lock, one shard at a time.
+    private static boolean matchesAsrDigest(List<Segment> parts, String expected, boolean verifyShards) throws Exception {
+        MessageDigest event = MessageDigest.getInstance("SHA-256");
+        for (Segment part : parts) {
+            if (part.bytes <= 0 || part.bytes > MAX_ASR_EVENT_BYTES || part.pcmFile.length() != part.bytes) return false;
+            byte[] bytes = Files.readAllBytes(part.pcmFile.toPath());
+            if (bytes.length != part.bytes || (verifyShards && !sha256(bytes).equals(part.sha256))) return false;
+            event.update(bytes);
+        }
+        return hexDigest(event.digest()).equals(expected);
+    }
+
+    /**
+     * appendCompleteEvent seals consecutive shards and records the last sequence. The uploader
+     * saves the final transcript and notifies listeners before its first ACK. Never replay those
+     * side effects or send a suffix for ASR. Require proof of the entire original event first.
+     */
+    boolean resumeTranscriptionAcknowledgements(Segment head, java.util.function.BooleanSupplier current) throws Exception {
+        String account = currentAsrIdentity;
+        if (!account.startsWith("asr:") || account.length() == 4 || !"transcribe".equals(head.processingPolicy)
+                || !head.eventId.matches("[A-Za-z0-9_-]{1,120}") || !head.captureId.matches("[A-Za-z0-9_-]{1,100}"))
+            return false;
+        try (AutoCloseable pin = pinLocalEvents(java.util.Collections.singleton(head.eventId))) {
+            List<Segment> event = new ArrayList<>();
+            try {
+                if (!verifiedAsrRecovery(head, account, event)) return false;
+            } catch (org.json.JSONException | java.io.IOException | IllegalStateException invalid) {
+                return false; // An incomplete file cannot substitute for a durable receipt.
+            }
+            for (Segment part : event) {
+                if (part.sequence < head.sequence) continue;
+                if (!current.getAsBoolean()) return false; // May call back into the owner. Never hold the spool lock here.
+                synchronized (this) {
+                    if (!account.equals(currentAsrIdentity) || !transcriptionSequences.contains(part.sequence)
+                            || (!head.captureId.startsWith("call_") && isArchiveAuthorizedCapture(head.captureId))) return false;
+                    Segment assigned = assignServerSequence(part, part.sequence);
+                    if (!acknowledge(assigned.id, assigned.serverSequence, assigned.bytes, assigned.sha256)) return false;
+                }
+            }
+            return true;
+        }
+    }
+
+    private boolean verifiedAsrRecovery(Segment head, String account, List<Segment> event) throws Exception {
         File intentFile = new File(root, "event-intent-" + head.eventId + ".json");
-        if (intentFile.exists()) {
-            JSONObject intent = readJson(intentFile);
-            if (bytes != intent.getLong("expectedBytes")) return new ArrayList<>();
-            java.io.ByteArrayOutputStream body = new java.io.ByteArrayOutputStream((int) bytes);
-            for (Segment item : result) body.write(Files.readAllBytes(item.pcmFile.toPath()));
-            if (!sha256(body.toByteArray()).equals(intent.getString("sha256"))) return new ArrayList<>();
+        if (!intentFile.isFile()) return false; // Legacy append() has no full-event manifest.
+        JSONObject intent = readJson(intentFile);
+        String policy = intent.optString("processingPolicy");
+        // Explicit enrollment upgrades every local shard and the capture binding, not the original intent.
+        if (!"committed".equals(intent.opt("state")) || !head.eventId.equals(intent.opt("eventId"))
+                || !head.captureId.equals(intent.opt("captureId")) || !head.source.equals(intent.opt("source"))
+                || !head.routeProfileId.equals(intent.opt("route"))
+                || !("transcribe".equals(policy) || "local_only".equals(policy))) return false;
+        long remaining = intent.optLong("expectedBytes", 0L), last = intent.optLong("sequence", 0L);
+        if (remaining <= 0 || remaining > MAX_ASR_EVENT_BYTES || last < head.sequence || head.sequence < 2
+                || !Boolean.TRUE.equals(readJson(new File(root, "event-" + head.eventId + ".json")).opt("complete"))
+                || !importComplete(head.captureId)) return false;
+
+        JSONObject descriptor = readJson(new File(root, "capture-" + head.captureId + ".json"));
+        JSONObject receipt = eventReceipt(head.eventId);
+        if (!head.captureId.equals(descriptor.opt("captureId")) || !account.equals(descriptor.opt("endpointIdentity"))
+                || receipt == null || !account.equals(receipt.opt("timelineScope"))
+                || !head.eventId.equals(receipt.opt("eventId")) || !head.captureId.equals(receipt.opt("captureId"))
+                || !(receipt.opt("text") instanceof String) || receipt.has("transcriptionState")
+                || !(receipt.opt("workerId") instanceof String) || receipt.optString("workerId").trim().isEmpty()
+                || !(receipt.opt("transport") instanceof String) || receipt.optString("transport").trim().isEmpty()
+                || !(receipt.opt("processedAt") instanceof Number) || receipt.optLong("processedAt") <= 0) return false;
+
+        // 4 MiB is at most 26 production shards (160 KiB). Bound even a corrupt chain of tiny rows.
+        for (long seq = last; remaining > 0; --seq) {
+            if (seq < 1 || event.size() >= 128) return false;
+            File metadata = metadataForSequence(seq);
+            if (!metadata.isFile()) return false;
+            JSONObject row = readJson(metadata);
+            String name = row.optString("pcmFileName");
+            if (row.has("remoteRef") || !name.equals(new File(name).getName()) || name.contains("\\")
+                    || !name.endsWith(".pcm") || sequenceFromName(name) != seq) return false;
+            Segment part = new Segment(row, new File(segmentsDirectory, name), metadata);
+            if (!idFor(seq).equals(row.opt("id")) || part.sequence != seq || !head.eventId.equals(part.eventId)
+                    || !(row.opt("bytes") instanceof Number) || !head.source.equals(row.opt("source"))
+                    || !head.routeProfileId.equals(row.opt("routeProfileId"))
+                    || !head.captureId.equals(part.captureId) || !"transcribe".equals(part.processingPolicy)
+                    || part.bytes <= 0 || (part.bytes & 1) != 0 || part.bytes > remaining || !part.pcmFile.isFile()) return false;
+            File proof = ackJournalForSequence(seq);
+            if (seq < head.sequence) {
+                if (!"acked".equals(part.uploadState) || part.serverSequence != seq || !proof.isFile()) return false;
+                JSONObject ack = readAckJournalRecord(proof);
+                if (!ackTupleMatchesMetadata(ack, row) || !part.source.equals(ack.opt("source"))
+                        || part.acknowledgedAt != ack.getLong("ackedAt")) return false;
+            } else if (!("sealed".equals(row.opt("uploadState")) || "uploading".equals(part.uploadState)
+                    || "failed".equals(part.uploadState)) || part.acknowledgedAt != 0 || proof.exists()
+                    || (part.serverSequence != 0 && part.serverSequence != seq)) return false;
+            event.add(part);
+            remaining -= part.bytes;
         }
-        return result;
+        java.util.Collections.reverse(event);
+        if (event.get(0).sequence >= head.sequence) return false;
+        synchronized (this) {
+            for (Segment part : event) {
+                boolean prefix = part.sequence < head.sequence;
+                if (prefix != acknowledgedSequences.contains(part.sequence)
+                        || prefix == transcriptionSequences.contains(part.sequence)) return false;
+            }
+        }
+        return matchesAsrDigest(event, intent.getString("sha256"), true);
     }
 
     /** Explicit ASR enrollment of retained local events; never reassign Agent or already-bound ASR work. */
@@ -687,12 +797,15 @@ final class RabiDurableAudioSpool {
     Segment nextUpload() { return nextUpload(pendingSequences); }
     Segment nextTranscriptionUpload() { return nextUpload(transcriptionSequences); }
     private Segment nextUpload(TreeSet<Long> candidates) {
-        List<Long> snapshot;
-        synchronized (this) { snapshot = new ArrayList<>(candidates); }
-        for (long sequence : snapshot) {
-            // Yield the writer between historical candidates. Never hold its lock over a full scan.
+        long sequence = 0L;
+        final long last;
+        synchronized (this) { last = candidates.isEmpty() ? 0L : candidates.last(); }
+        while (sequence < last) {
+            // Yield the writer between candidates without copying the entire queue on every ACK.
             synchronized (this) {
-                if (!candidates.contains(sequence)) continue;
+                Long next = candidates.higher(sequence);
+                if (next == null || next > last) return null;
+                sequence = next;
                 File metadata = metadataForSequence(sequence);
                 try {
                     Segment segment = readSegment(metadata);
@@ -2442,7 +2555,9 @@ final class RabiDurableAudioSpool {
         }
     }
     private static String sha256(byte[] data) throws Exception {
-        byte[] digest = MessageDigest.getInstance("SHA-256").digest(data);
+        return hexDigest(MessageDigest.getInstance("SHA-256").digest(data));
+    }
+    private static String hexDigest(byte[] digest) {
         char[] hex = "0123456789abcdef".toCharArray();
         char[] value = new char[digest.length * 2];
         for (int index = 0; index < digest.length; index++) {

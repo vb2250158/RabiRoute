@@ -42,7 +42,7 @@ class HomeVoiceStatusTest {
 
     @Test fun availabilityAndProcessingAreDistinctFromASavedTranscript() {
         assertEquals("转写已就绪", read("ready").label)
-        assertEquals("正在识别录音", read("processing").label)
+        assertEquals("等待转写结果", read("processing").label)
         for (phase in listOf("ready", "starting", "processing")) assertEquals("waiting", read(phase).tone)
         val transcribing = read("active")
         assertEquals("live", transcribing.tone)
@@ -53,7 +53,10 @@ class HomeVoiceStatusTest {
         val timeout = read("timeout")
         assertEquals("正在收音 · 识别超时", timeout.label)
         assertTrue(timeout.enabled)
-        for (phase in listOf("timeout", "offline", "network", "noOnline", "service", "reconnecting",
+        assertEquals("正在收音 · 超时重试", read("retryTimeout").label)
+        assertEquals("等待收音", read("retryTimeout", now = 5_501L).label)
+        assertEquals("通话中 · 转写暂停", read("retryTimeout", call = true).label)
+        for (phase in listOf("timeout", "retryTimeout", "offline", "network", "noOnline", "service", "reconnecting",
             "unconfigured", "missing", "phoneMissing", "phoneDenied", "phoneQuota", "phoneError", "unknown")) {
             assertEquals(phase, "attention", read(phase).tone)
         }

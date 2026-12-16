@@ -46,7 +46,7 @@ internal class MobileDashboard(private val context: Context) {
             windowStartedAt = settings.windowStartedAt,
             lastReceivedAt = runtime.getLong("captureLastReceivedAt", 0L),
             now = System.currentTimeMillis(),
-        ) { RabiEventAsrUploader.status(relay) }
+        ) { RabiEventAsrUploader.status(context, relay) }
     }
 
     fun populate(snapshot: JSONObject, page: String, relay: RabiLinkRelayConfig, workers: Map<String, RabiLinkPc>?, loading: Boolean): HomeVoiceStatus {

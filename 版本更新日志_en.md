@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- RabiLink Android 0.3.155-dev (158) distinguishes pending recognition, timeouts and retries on Home and in Voice. Background transcription is shown as active only after the phone saves a result. If an interruption leaves a recording partly acknowledged, the phone verifies the saved result and original audio, then finishes the remaining acknowledgements so later recordings can proceed.
+
 - Remote control settings (`io.rabiroute.manager.core` 0.1.199) distinguish an unavailable desktop renderer from a failed check or a permission issue. Temporary failures trigger one more check, and you can retry manually. Leaving the page or switching devices cancels a pending check. If a launch remains unconfirmed, you’ll be prompted to check the taskbar before opening another window. On narrow screens, all three rendering modes stack vertically with their icons and labels visible.
 
 - Windows remote control now shows the latest frame on the GPU when connecting or returning from Mini. When the stream is faster than the display, the window draws at the current monitor’s refresh rate to reduce pointer lag. A slow decoder start under load is also less likely to trigger a premature switch to 60 FPS.

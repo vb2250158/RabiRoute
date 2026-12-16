@@ -2,6 +2,7 @@ package com.rabi.link.modules.rokid;
 
 import android.content.Context;
 import com.rabi.link.recording.AssistantSpeech;
+import com.rabi.link.recording.TargetWorkerIdentity;
 import com.rabi.link.models.PhoneModelStore;
 import com.rabi.link.models.PhoneSpeech;
 import com.rabi.link.RabiLinkRelayConfig;
@@ -33,54 +34,181 @@ public final class RabiEventAsrUploader implements AutoCloseable {
     RabiEventAsrUploader(Context context) { this(context, () -> RabiLinkRelaySettings.INSTANCE.load(context)); }
     RabiEventAsrUploader(Context context, java.util.function.Supplier<RabiLinkRelayConfig> relayConfiguration) {
         this.context = context.getApplicationContext(); this.relayConfiguration = relayConfiguration;
+        activeProjection = projection;
     }
 
-    // All connection work runs on the backend's serial audio executor.
+    // The serial audio executor owns requests. Network changes and shutdown can invalidate one in flight.
     static final class Snapshot {
         final String scope, phase, machine, model;
+        final boolean automatic, inFlight;
         final long checkedAt;
-        Snapshot(String scope, String phase, JSONObject choice, long checkedAt) {
-            this.checkedAt = checkedAt;
+
+        Snapshot(String scope, String phase, JSONObject choice, long now) {
             this.scope = scope;
             this.phase = phase;
-            this.machine = choice == null ? "" : choice.optString("machine");
-            this.model = choice == null ? "" : choice.optString("model");
+            automatic = choice == null;
+            machine = automatic ? "" : choice.optString("machine");
+            model = automatic ? "" : choice.optString("model");
+            checkedAt = now;
+            inFlight = false;
         }
+
+        Snapshot(Snapshot selection, String phase, long now, boolean inFlight) {
+            scope = selection.scope;
+            automatic = selection.automatic;
+            machine = selection.machine;
+            model = selection.model;
+            this.phase = phase;
+            checkedAt = now;
+            this.inFlight = inFlight;
+        }
+
+        boolean matches(String account, JSONObject choice) {
+            return scope.equals(account) && (choice == null ? automatic : !automatic
+                && machine.equals(choice.optString("machine")) && model.equals(choice.optString("model")));
+        }
+
         boolean expired(long now) {
-            return now - checkedAt > ("processing".equals(phase) ? 200_000 : 75_000);
-        }
-        boolean blocksReady(String account, JSONObject choice, long now) {
-            if (!scope.equals(account) || expired(now)) return false;
-            return choice == null ? machine.isEmpty()
-                : machine.equals(choice.optString("machine")) && model.equals(choice.optString("model"));
+            return now < checkedAt || now - checkedAt > (inFlight ? 200_000 : 75_000);
         }
     }
-    private static volatile Snapshot snapshot;
+
+    static final class Projection {
+        private Snapshot selection, visible, failure;
+        private boolean closed;
+        private volatile String unboundWorker;
+
+        // Migrated accounts can have an active saved computer with workerId "", distinct from
+        // no active computer (null). Only the background owner resolves this ambiguity.
+        String modelWorker(String verified, Supplier<String> resolveUnbound) {
+            if (!verified.isEmpty()) return verified;
+            if (resolveUnbound == null) return unboundWorker;
+            String selected = resolveUnbound.get();
+            if (selected != null && !selected.isEmpty()) throw new IllegalStateException("MOBILE_MODEL_CHANGED");
+            unboundWorker = selected;
+            return selected;
+        }
+
+        synchronized Snapshot select(String scope, JSONObject choice, long now) {
+            if (closed) return null;
+            if (selection == null || !selection.matches(scope, choice) || visible.expired(now)) {
+                selection = visible = new Snapshot(scope, "starting", choice, now);
+                failure = null;
+            }
+            return selection;
+        }
+
+        synchronized String status(String scope, JSONObject choice, long now) {
+            if (visible == null || !visible.matches(scope, choice)) return "starting";
+            return visible.expired(now) ? "reconnecting" : visible.phase;
+        }
+
+        synchronized void probe(Snapshot route, String phase, long now) {
+            if (route == null || route != selection || visible.inFlight && !visible.expired(now)) return;
+            // Listing a model cannot confirm that the last real transcription recovered.
+            if ("ready".equals(phase) && failure != null && !failure.expired(now)) {
+                visible = failure;
+                return;
+            }
+            visible = new Snapshot(route, phase, now, false);
+            if ("timeout".equals(phase) && (failure == null || failure.expired(now))) failure = visible;
+        }
+
+        synchronized Snapshot begin(Snapshot route, long now) {
+            if (route == null || route != selection) return null;
+            String phase = "processing";
+            if (failure != null && !failure.expired(now))
+                phase = "timeout".equals(failure.phase) ? "retryTimeout" : failure.phase;
+            return visible = new Snapshot(route, phase, now, true);
+        }
+
+        synchronized void finish(Snapshot request, String result, long now) {
+            if (request == null || request != visible || !request.inFlight) return;
+            if (result == null || request.expired(now)) {
+                clear();
+                return;
+            }
+            visible = new Snapshot(request, result, now, false);
+            failure = "active".equals(result) ? null : visible;
+        }
+
+        synchronized void offline(String scope, JSONObject choice, long now) {
+            if (closed) return;
+            selection = visible = new Snapshot(scope, "network", choice, now);
+            failure = null;
+        }
+
+        synchronized void clear() { selection = visible = failure = null; }
+
+        synchronized void close() {
+            closed = true;
+            clear();
+        }
+    }
+
+    private static volatile Projection activeProjection;
+    private final Projection projection = new Projection();
     private long lastUse;
-    private Snapshot pendingFailure;
     private final TargetDirectory directory = new TargetDirectory();
 
-    private void publish(RabiLinkRelayConfig relay, String state) {
-        snapshot = new Snapshot(AsrDirectory.accountIdentity(relay.getBaseUrl(), relay.getToken()), state, null, SystemClock.elapsedRealtime());
+    // A poll must not load or migrate the saved computer directory. Use the same model preference key
+    // as ResidentAssistant, scoped to the verified target, credential digest and signed-in account.
+    private static String modelKey(Context context, RabiLinkRelayConfig relay, Projection owner, boolean refresh) {
+        String verified = TargetWorkerIdentity.load(context, relay.getBaseUrl(), relay.getToken());
+        String worker = owner.modelWorker(verified, refresh ? () -> ResidentAssistant.Companion.selectedComputer(context) : null);
+        return ResidentAssistant.Companion.modelKey(relay, worker, "asr");
     }
-    private void failed(RabiLinkRelayConfig relay, JSONObject choice, String phase) {
-        pendingFailure = new Snapshot(AsrDirectory.accountIdentity(relay.getBaseUrl(), relay.getToken()), phase, choice, SystemClock.elapsedRealtime());
-        snapshot = pendingFailure;
+
+    private static String scope(Context context, String key) {
+        return key + "\n" + RabiLinkRelaySettings.accountId(context);
     }
-    private void ready(RabiLinkRelayConfig relay, JSONObject choice) {
-        // A failing request only takes precedence over a probe of that same selection.
-        if (pendingFailure != null && pendingFailure == snapshot && pendingFailure.blocksReady(
-                AsrDirectory.accountIdentity(relay.getBaseUrl(), relay.getToken()), choice, SystemClock.elapsedRealtime())) return;
-        publish(relay, "ready");
+
+    private static JSONObject choice(Context context, String key) throws org.json.JSONException {
+        String raw = context.getSharedPreferences("mobile_assistant", Context.MODE_PRIVATE).getString(key, null);
+        return raw == null ? null : new JSONObject(raw);
     }
-    public static String status(RabiLinkRelayConfig relay) {
+
+    private Snapshot selectStatus(RabiLinkRelayConfig relay, JSONObject choice) {
+        try {
+            return projection.select(scope(context, modelKey(context, relay, projection, true)), choice, SystemClock.elapsedRealtime());
+        } catch (Exception unavailable) {
+            projection.clear();
+            return null;
+        }
+    }
+
+    private void publish(Snapshot route, String phase) {
+        projection.probe(route, phase, SystemClock.elapsedRealtime());
+    }
+
+    private void finish(Snapshot request, java.util.function.BooleanSupplier current, String result) {
+        if (request == null) return;
+        // The service generation can remain valid across a model change. A status check must never
+        // turn a successfully committed receipt into a failed upload.
+        try {
+            String key = modelKey(context, RabiLinkRelaySettings.load(context), projection, true);
+            if (!current.getAsBoolean() || !request.matches(scope(context, key), choice(context, key))) result = null;
+        } catch (Exception changed) { result = null; }
+        projection.finish(request, result, SystemClock.elapsedRealtime());
+    }
+
+    public static String status(Context context, RabiLinkRelayConfig relay) {
         if (!relay.getConfigured()) return "unconfigured";
-        Snapshot current = snapshot;
-        if (current == null || !current.scope.equals(AsrDirectory.accountIdentity(relay.getBaseUrl(), relay.getToken()))) return "starting";
-        if (current.expired(SystemClock.elapsedRealtime())) return "reconnecting";
-        return current.phase;
+        Projection active = activeProjection;
+        if (active == null) return "starting";
+        try {
+            String key = modelKey(context, relay, active, false);
+            return active.status(scope(context, key), choice(context, key), SystemClock.elapsedRealtime());
+        } catch (Exception unavailable) { return "starting"; }
     }
-    void offline() { directory.clear(); publish(relayConfiguration.get(), "network"); }
+
+    void offline() {
+        directory.clear();
+        try {
+            String key = modelKey(context, relayConfiguration.get(), projection, true);
+            projection.offline(scope(context, key), choice(context, key), SystemClock.elapsedRealtime());
+        } catch (Exception changed) { projection.clear(); }
+    }
 
     // The owner orders automatic transcription only. A pinned model may start a stopped
     // engine, so resolve its exact PC from the signed-in application, even without an ASR ad.
@@ -152,8 +280,8 @@ public final class RabiEventAsrUploader implements AutoCloseable {
         return error instanceof javax.net.ssl.SSLException ? "handshake" : "reconnecting";
     }
 
-    private List<RabiLinkPc> targets(RabiLinkRelayConfig relay, JSONObject choice, boolean report) throws Exception {
-        if (!relay.getConfigured()) { close(); if (report) publish(relay, "unconfigured"); return Collections.emptyList(); }
+    private List<RabiLinkPc> targets(RabiLinkRelayConfig relay, JSONObject choice, Snapshot route) throws Exception {
+        if (!relay.getConfigured()) { disconnect(); publish(route, "unconfigured"); return Collections.emptyList(); }
         List<RabiLinkPc> workers;
         try {
             String account = AsrDirectory.accountIdentity(relay.getBaseUrl(), relay.getToken());
@@ -168,15 +296,15 @@ public final class RabiEventAsrUploader implements AutoCloseable {
                 () -> new VoiceComputerDirectory(context, active).refresh().getWorkers(),
                 () -> AsrDirectory.INSTANCE.load(context, relay).getWorkers());
         } catch (Exception error) {
-            close();
-            if (report) publish(relay, directoryFailure(error));
+            disconnect();
+            publish(route, directoryFailure(error));
             throw error;
         }
         List<RabiLinkPc> candidates = new java.util.ArrayList<>();
         for (RabiLinkPc worker : workers) {
             if (worker.getOnline()) candidates.add(worker);
         }
-        if (report && candidates.isEmpty()) publish(relay, noTarget(choice, workers));
+        if (candidates.isEmpty()) publish(route, noTarget(choice, workers));
         return candidates;
     }
     private void select(RabiLinkRelayConfig relay, RabiLinkPc worker) {
@@ -189,25 +317,26 @@ public final class RabiEventAsrUploader implements AutoCloseable {
     void keepAlive() throws Exception {
         RabiLinkRelayConfig relay = relayConfiguration.get();
         JSONObject choice = ResidentAssistant.asrChoice(context, relay);
+        Snapshot route = selectStatus(relay, choice);
         if (phone(choice)) {
-            close();
+            disconnect();
             try {
-                if (!deviceSpeech().available("asr", choice.optString("model"))) publish(relay, "phoneMissing");
-                else ready(relay, choice);
-            } catch (Exception ignored) { publish(relay, "phoneError"); }
+                if (!deviceSpeech().available("asr", choice.optString("model"))) publish(route, "phoneMissing");
+                else publish(route, "ready");
+            } catch (Exception ignored) { publish(route, "phoneError"); }
             return;
         }
         if (tunnel != null && SystemClock.elapsedRealtime() - lastUse < 18000) return;
-        List<RabiLinkPc> workers = targets(relay, choice, true);
-        if (workers.isEmpty()) { close(); return; }
+        List<RabiLinkPc> workers = targets(relay, choice, route);
+        if (workers.isEmpty()) { disconnect(); return; }
         for (RabiLinkPc worker : workers) {
             try {
                 select(relay, worker);
                 RabiLinkManagerHttpResponse response = tunnel.request(activeUrl, activeToken, worker, "GET",
                     "/api/speech/models?computeDeviceId=", java.util.Collections.emptyMap(), new byte[0]);
                 if (response.getStatusCode() != 200) {
-                    publish(relay, connectionFailure(null, response.getStatusCode()));
-                    close();
+                    publish(route, connectionFailure(null, response.getStatusCode()));
+                    disconnect();
                     continue;
                 }
                 org.json.JSONArray models = new JSONObject(new String(response.getBody(), StandardCharsets.UTF_8)).getJSONObject("data").getJSONArray("models");
@@ -218,15 +347,15 @@ public final class RabiEventAsrUploader implements AutoCloseable {
                     found = true;
                     if (item.optBoolean("available")) {
                         lastUse = SystemClock.elapsedRealtime();
-                        ready(relay, choice);
+                        publish(route, "ready");
                         return;
                     }
                 }
-                publish(relay, !found && choice != null ? "missing" : "unavailable");
+                publish(route, !found && choice != null ? "missing" : "unavailable");
             } catch (Exception failure) {
                 int http = failure instanceof RabiHttpException ? ((RabiHttpException) failure).getStatusCode() : 0;
-                publish(relay, denied(failure) ? "denied" : connectionFailure(failure, http));
-                close();
+                publish(route, denied(failure) ? "denied" : connectionFailure(failure, http));
+                disconnect();
             }
         }
     }
@@ -252,7 +381,12 @@ public final class RabiEventAsrUploader implements AutoCloseable {
 
     boolean process(RabiDurableAudioSpool spool, RabiDurableAudioSpool.Segment head, java.util.function.BooleanSupplier current) throws Exception {
         List<RabiDurableAudioSpool.Segment> event = spool.transcriptionEvent(head);
-        if (event.isEmpty()) return false;
+        if (event.isEmpty()) {
+            // An interrupted ACK sequence already published the transcript. Resume only its durable tail.
+            if (!spool.resumeTranscriptionAcknowledgements(head, current)) return false;
+            com.rabi.link.transport.AsrEventProgress.complete(head.eventId);
+            return true;
+        }
         try {
             return processEvent(spool, head, current, event);
         } catch (Exception error) {
@@ -270,17 +404,18 @@ public final class RabiEventAsrUploader implements AutoCloseable {
             RabiLinkRelayConfig relay = relayConfiguration.get();
             JSONObject selected = ResidentAssistant.asrChoice(context, relay);
             JSONObject choice = eventChoice(selected, head.captureId, head.startedAt);
-            boolean report = reportsSelection(selected, choice, head.captureId);
+            Snapshot route = reportsSelection(selected, choice, head.captureId) ? selectStatus(relay, selected) : null;
             if (phone(choice)) {
-                receipt = transcribeOnPhone(relay, choice, pcmBytes, event, spool, current);
-            } else for (RabiLinkPc worker : targets(relay, choice, report)) {
+                receipt = transcribeOnPhone(relay, choice, pcmBytes, event, spool, current, route);
+            } else for (RabiLinkPc worker : targets(relay, choice, route)) {
                 if (!current.getAsBoolean()) throw new IllegalStateException("ASR processing context changed");
+                Snapshot request = null;
                 try {
                     select(relay, worker);
                     com.rabi.link.transport.AsrEventProgress.processing(head.eventId);
                     RabiRecordingEventSync.enqueue(context, new JSONObject().put("eventId",head.eventId).put("text","").put("transcriptionState","processing")
                         .put("timelineWorker",worker.getRawJson()).put("timelineScope",com.rabi.link.transport.AsrDirectory.accountIdentity(relay.getBaseUrl(),relay.getToken())), event);
-                    if (report) publish(relay, "processing");
+                    request = projection.begin(route, SystemClock.elapsedRealtime());
                     JSONObject result = transcribe(worker, choice, pcmBytes, event, spool, current);
                     if (!(result.opt("text") instanceof String)) throw new IllegalStateException("Invalid ASR response");
                     if (!current.getAsBoolean()) throw new IllegalStateException("ASR processing context changed");
@@ -291,17 +426,18 @@ public final class RabiEventAsrUploader implements AutoCloseable {
                     // Commit text before acknowledging any shard. A crash during ACK resumes from this receipt.
                     spool.saveEventReceipt(head.eventId, receipt);
                     lastUse = SystemClock.elapsedRealtime();
-                    if (report) publish(relay, "active");
+                    finish(request, current, "active");
                     break;
                 } catch (Exception error) {
                     receipt = null;
                     int http = error instanceof AsrFailure ? ((AsrFailure)error).code :
                         error instanceof com.rabiroute.sdk.RabiHttpException ? ((com.rabiroute.sdk.RabiHttpException)error).getStatusCode() : 0;
-                    if (report && current.getAsBoolean()) failed(relay, choice,
-                        http == 404 || http == 422 || http == 400 ? "modelError" : connectionFailure(error, http));
+                    String phase = http == 404 || http == 422 || http == 400 ? "modelError" : connectionFailure(error, http);
+                    if (request != null) finish(request, current, phase);
+                    else if (route != null && current.getAsBoolean()) publish(route, phase);
                     android.util.Log.w("RabiBackgroundAsr", "transcription HTTP " + http + " " + error.getClass().getSimpleName() +
                         " at " + (error.getStackTrace().length == 0 ? "unknown" : error.getStackTrace()[0]));
-                    close();
+                    disconnect();
                 }
                 finally {
                     if (receipt == null) RabiRecordingEventSync.enqueue(context, new JSONObject().put("eventId",head.eventId).put("text","").put("transcriptionState","pending")
@@ -359,14 +495,14 @@ public final class RabiEventAsrUploader implements AutoCloseable {
 
     private JSONObject transcribeOnPhone(RabiLinkRelayConfig relay, JSONObject choice, long pcmBytes,
             List<RabiDurableAudioSpool.Segment> event, RabiDurableAudioSpool spool,
-            java.util.function.BooleanSupplier current) throws Exception {
-        close();
+            java.util.function.BooleanSupplier current, Snapshot route) throws Exception {
+        disconnect();
         RabiDurableAudioSpool.Segment head = event.get(0);
         String model = choice.getString("model");
         java.util.function.BooleanSupplier active = () -> phoneCurrent(relay, model, current);
         if (!active.getAsBoolean()) throw new IllegalStateException("MOBILE_MODEL_CHANGED");
         com.rabi.link.transport.AsrEventProgress.processing(head.eventId);
-        publish(relay, "processing");
+        Snapshot request = projection.begin(route, SystemClock.elapsedRealtime());
         try (AsrUpload audio = upload(wavHeader(pcmBytes), new byte[0], event, spool, active)) {
             request(event, true);
             JSONObject result = deviceSpeech().transcribe(model, audio, pcmBytes + 44L);
@@ -377,15 +513,16 @@ public final class RabiEventAsrUploader implements AutoCloseable {
                 .put("processedAt", System.currentTimeMillis())
                 .put("timelineScope", AsrDirectory.accountIdentity(relay.getBaseUrl(), relay.getToken()));
             spool.saveEventReceipt(head.eventId, receipt);
+            finish(request, current, "active");
             // Live delivery only, never replay an older receipt or a retried acknowledgement.
             AssistantSpeech.publish(model, head.startedAt, event.get(event.size() - 1).endedAt, result);
-            publish(relay, "active");
             return receipt;
         } catch (Exception error) {
             String code = error.getMessage();
-            if (active.getAsBoolean()) failed(relay, choice, "PHONE_MODEL_DENIED".equals(code) ? "phoneDenied" :
+            String phase = "PHONE_MODEL_DENIED".equals(code) ? "phoneDenied" :
                 "PHONE_MODEL_QUOTA".equals(code) ? "phoneQuota" :
-                "PHONE_MODEL_MISSING".equals(code) || "PHONE_MODEL_UNSUPPORTED".equals(code) ? "phoneMissing" : "phoneError");
+                "PHONE_MODEL_MISSING".equals(code) || "PHONE_MODEL_UNSUPPORTED".equals(code) ? "phoneMissing" : "phoneError";
+            finish(request, current, phase);
             throw error;
         }
     }
@@ -448,5 +585,6 @@ public final class RabiEventAsrUploader implements AutoCloseable {
         return b.array();
     }
     private void closeTransport() { if (tunnel != null) tunnel.close(); tunnel = null; activeWorker = ""; activeUrl = ""; activeToken = ""; }
-    @Override public void close() { directory.clear(); closeTransport(); }
+    private void disconnect() { directory.clear(); closeTransport(); }
+    @Override public void close() { projection.close(); disconnect(); }
 }

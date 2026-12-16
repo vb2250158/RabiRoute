@@ -224,7 +224,8 @@ test("home voice changes keep the button, cards and tap target while ASR fails, 
   assert.ok(firstCard);
   for(const [label,tone,enabled,phase=tone] of [
     ["已开启，本机未收音","waiting"],["正在恢复记录","waiting"],
-    ["正在收音 · 识别超时","attention"],["正在识别录音","waiting"],
+    ["等待转写结果","waiting"],["正在收音 · 识别超时","attention"],
+    ["正在收音 · 超时重试","attention"],["正在收音 · 识别超时","attention"],
     ["转写已就绪","waiting"],["常驻转写中","live"],["等待收音","waiting"],
     ["正在收音 · 电脑离线","attention"],["语音助手已关闭","off",false],
     ["已关闭","live",false,"off"],["常驻转写中","unknown",true,"waiting"],

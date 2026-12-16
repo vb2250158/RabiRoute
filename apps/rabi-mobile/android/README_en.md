@@ -34,7 +34,9 @@ To use a voice service from your phone, open **Model services**. If a service is
 
 When new messages arrive while you are reading earlier ones, the conversation keeps your place. Tap the new message count or **Jump to latest** above the composer to catch up. Your unsent draft stays in place.
 
-Recording and recognition have separate indicators. **Receiving audio** means the phone is receiving microphone input. If no recognition service is online, you can type or select a configured local recognition model under **Voice models**. Only a computer you selected explicitly can be marked offline here.
+**Receiving audio** means microphone input is reaching the phone. **Waiting for a transcript** means a recognition request has started. If the connection times out, the phone keeps the recording and shows the timeout during retries. Home and Voice only show **Transcribing in the background** once the phone has received and saved a result.
+
+If no recognition service is online, you can type or select a configured local recognition model under **Voice models**. Only a computer you selected explicitly can be marked offline here.
 
 ## Agent services
 
@@ -126,7 +128,7 @@ Use the grid icon to compare widget sizes. Use Display conditions above the canv
 - **Task completion**. Add this widget on its own. A checkmark and session title appear for five seconds by default. Larger sizes include the computer and agent. Simultaneous completions appear in sequence. Agent activity is optional.
 - **Voice assistant**. A microphone and a live level meter appear during audio capture for transcription, even in the background or before wake-up. The pen moves when a new recording is sent for transcription. The result replaces the icon with text alone. Longer results page within the chosen duration. Mini and icon-only layouts hide transcripts.
 
-RabiLink slim `0.3.154-dev (157)` bundles Rabi Glass `0.3.11 (22)`. Tap the download icon at the top right, review the versions and confirm the update in the dialog. Open Rokid (打开乐奇) launches the app. Go to Home → Toolbox → Glasses app management to check the installed version. See [updates and troubleshooting](../../../docs/rokid-glass-widgets_en.md).
+RabiLink slim `0.3.155-dev (158)` bundles Rabi Glass `0.3.11 (22)`. Tap the download icon at the top right, review the versions and confirm the update in the dialog. Open Rokid (打开乐奇) launches the app. Go to Home → Toolbox → Glasses app management to check the installed version. See [updates and troubleshooting](../../../docs/rokid-glass-widgets_en.md).
 
 - **Add widgets**. Search the library or Added tab. Each uses a scrolling four-column grid. Tap a tile or long-press and drag it into the preview. A layout holds up to 16 widgets.
 - **Arrange**. The 480 × 640 outline marks the visible area. Move widgets past the edge or into the center. Toggle the magnet on the left to disable snapping. Select a hidden widget in Added and use Move into view to recover it.
